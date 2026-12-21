@@ -117,6 +117,11 @@ RSpec.describe RebuildRequest do
     expect(refusal).to start_with("db-1's move (#7) still has its import and removed files on main")
     allow(ChangeRequest).to receive(:pending_tidy_for).with("db-1").and_return(move)
     expect(refusal).to eq("db-1's move's tidy change (#7) is still open: apply it first.")
+    expect(described_class.new(instance:).blocked).to have_attributes(short: "Finish [its move] first", target: move)
+    # Another instance's move holds the tenant.
+    allow(ChangeRequest).to receive_messages(pending_tidy_for: nil, untidy_move_of: nil, hold_refusal: "Tenant fleet is held by move #7 (web): resume or finish it first.")
+    allow(RootHold).to receive(:on).and_return(instance_double(RootHold, change_request: move))
+    expect(described_class.new(instance:).blocked).to have_attributes(message: start_with("Tenant fleet is held"), short: "Finish [the move under way] first", target: move)
   end
 
   it "asks for the name typed when a service keeps data on the system disk, which the rebuild makes again, and records what it confirmed" do
@@ -129,7 +134,7 @@ RSpec.describe RebuildRequest do
     # Only what the card listed is confirmed (review of #359): the labels it showed come with the form.
     unlisted = described_class.new(instance:, confirm_name: "db-1", confirmed: [ "PostgreSQL data directory" ])
     expect(unlisted.submit!(actor: operator)).to be_nil
-    expect(unlisted.errors[:base]).to eq([ "Docker data root is on the system disk too, which the confirmation didn't cover: look at the card again, then rebuild." ])
+    expect(unlisted.errors[:base]).to eq([ "Docker data root is on the system disk too, which the confirmation didn't cover: look again, then rebuild." ])
     change = described_class.new(instance:, confirm_name: " db-1\u00a0", confirmed: [ " Docker data root ", 7, "" ]).submit!(actor: operator)
     expect(change.rebuild_data_lost).to eq([ "Docker data root" ])
     expect(AuditEvent.where(action: Audit::Actions::CHANGE_PROPOSED).last.changeset).to include("backup" => "none", "data_lost" => [ "Docker data root" ])

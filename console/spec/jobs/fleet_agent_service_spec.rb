@@ -174,7 +174,11 @@ RSpec.describe "The fleet agent as a service" do
     # A re-enrollment whose token was never redeemed: fleet-cmdb gives no second token.
     reads(245, state: "pending")
     stub_request(:post, "#{api}/hosts/245/enrollment_token").to_return(json({ error: { code: "host_enrolled" } }, status: 409))
-    expect { env_for(rebuilt:) }.to raise_error(Runs::Failure, /a re-enrollment a rebuild started is waiting for a token that was never redeemed. Retire the host in fleet-cmdb, then Retry/)
+    expect { env_for(rebuilt:) }.to raise_error(Runs::Failure, /waiting for a token that was never redeemed. To keep the host and its history, use Re-enroll, Issue one-time token on it.*Or retire the host in fleet-cmdb, then Retry/)
+    # The operator enrolled the new instance's agent with a token from fleet-cmdb's dashboard: Retry leaves it as it is.
+    reads(245, state: "active", liveness: "online", last_seen_at: 1.minute.ago.utc.iso8601)
+    expect(env_for(rebuilt:)).to eq("OP_WORKS_FLEET_SERVER" => "https://fleet.example.lan", "OP_WORKS_FLEET_HOST_ID" => "245")
+    expect(instance.reload.fleet_host_id).to eq(245)
   end
 
   it "uses a name fleet-cmdb has already only when it is the console's pending host and no other VM's" do

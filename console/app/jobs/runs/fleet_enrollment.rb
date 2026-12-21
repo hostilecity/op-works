@@ -150,7 +150,9 @@ module Runs
 
     # A token never redeemed (the play failed before the agent's role) leaves the host pending, and fleet-cmdb gives the
     # API no second one: reenroll takes only an active host (409 host_not_active), enrollment_token only one that never
-    # enrolled (409 host_enrolled, which FleetCmdbWork.explain says how to get past).
+    # enrolled (409 host_enrolled, which FleetCmdbWork.explain says how to get past). A token from fleet-cmdb's dashboard,
+    # used on the new VM by hand, makes the host active with an agent seen since the old VM was off (its installer ends
+    # with a heartbeat), so Retry finds it enrolled and leaves it as it is.
     #
     # The rebuilt instance keeps its host (owner, 2026-12-21): re-enrolled, its token for the new VM's agent. Not kept as
     # an issued host: it is the instance's own, never retired as unused (drop_unused_host).

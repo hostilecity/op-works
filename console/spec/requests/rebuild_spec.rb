@@ -1,8 +1,11 @@
 require "rails_helper"
 
-# The Settings tab's Rebuild card (VOLUME-REBUILD, FR-7.2, ADR 0017; mockup storage.html; owner, 2026-12-21): its
-# backup first when PostgreSQL's backup is on, skipped only with a fresh second factor; data on the system disk said
-# and confirmed by typing the name; and the card's states. The change page re-checks that confirmation at approval.
+# The Settings tab's Image card and its Rebuild dialog (VOLUME-REBUILD, FR-7.2, ADR 0017; mockups settings-tab*.html;
+# owner, 2026-12-21): the backup first when PostgreSQL's backup is on, skipped only with a fresh second factor; data on
+# the system disk said and confirmed by typing the name; and the card's states, each one line. The change page re-checks
+# that confirmation at approval.
+#
+# REBUILD_DUMPS=<folder> saves each page as it renders, for the pull request's screenshots.
 RSpec.describe "Rebuild", :signed_in, type: :request do
   let(:old_image) { "/rails/storage/images/debian13-2026-w47/debian13-2026-w47.ova" }
   let(:data) { { "name" => "data", "size_gb" => 10, "unit" => 1, "path" => "volumes/db-1/data.vmdk" } }
@@ -19,6 +22,24 @@ RSpec.describe "Rebuild", :signed_in, type: :request do
   def page = Nokogiri::HTML(response.body)
 
   def card = page.at_css("#rebuild")
+
+  def text(css) = page.at_css(css)&.text&.squish
+
+  def dialog = page.at_css("dialog#rebuild_dialog")
+
+  def open_dialog(**params) = get(instance_path(instance, tab: "settings", dialog: "rebuild", **params))
+
+  def kept = page.css("#rebuild_kept li").map { _1.text.squish }
+
+  def dump(name)
+    return unless ENV["REBUILD_DUMPS"]
+
+    FileUtils.mkdir_p(ENV["REBUILD_DUMPS"])
+    File.write(File.join(ENV["REBUILD_DUMPS"], "#{name}.html"), response.body)
+  end
+
+  # No card or dialog names a mechanism (screen principles; owner, 2026-12-21).
+  after { expect([ card, dialog ].compact.map(&:text).join(" ")).not_to match(/pull request|\bplan\b|\bapply\b|\bADR\b|\.tf\b|worker/i) if response&.media_type == "text/html" && page.at_css("#rebuild") }
 
   def image!(version)
     run = Run.create!(job_type: "image_build", state: "succeeded", parameters: { "family" => "debian13" }, **Run.starter_columns(operator))
@@ -53,24 +74,49 @@ RSpec.describe "Rebuild", :signed_in, type: :request do
       integrations!
     end
 
-    it "shows the images, what is kept and replaced, the backup step and its skip, and no downtime estimate" do
+    it "shows the image, that a newer one is promoted and what a rebuild keeps, on one line, with the rest in the dialog" do
       settings
-      expect(card.at_css("h2").text).to eq("Rebuild on the current image")
-      expect(card.text.squish).to include("Running", "debian13-2026-w47", "Current", "debian13-2026-w51 Promoted", "Volumes data", "DNS name",
-                                          "The instance and its 40 GB system disk", "SSH host keys",
-                                          "Back up db-1's databases now (pg_dump weekly at 03:00 UTC) and wait for it to succeed. If it fails, the rebuild stops here.",
-                                          "shut db-1 down cleanly", "Skip the backup (asks for your second factor and is recorded in the audit log)")
-      expect(card.text).not_to match(/downtime/i)
-      expect(card.at_css("fieldset[data-rebuild-skip-target='code']")).to have_attribute("disabled")
-      expect(card.at_css("button[type=submit]").text).to eq("Back up and rebuild")
-      expect(card.at_css("#rebuild_data_lost")).to be_nil # PostgreSQL is on its volume
-      # Its MAC address is ESXi's: this one time, its address may change (owner, 2026-12-21). Once its file sets a static
-      # one, every rebuild keeps it.
-      expect(card.at_css("#rebuild_new_mac").text.squish).to eq("This one time, its address may change: it gets a MAC address of its own, which later rebuilds keep.")
+      dump("card")
+      expect(card.at_css("h2").text).to eq("Image")
+      expect(text("#rebuild .setting-state")).to eq("debian13-2026-w47 Update available")
+      expect(text("#rebuild_line")).to eq("Volumes and data are kept. Backed up first.")
+      expect(dialog).to be_nil
+      expect(card.at_css("#rebuild_open")["href"]).to eq(instance_path(instance, tab: "settings", dialog: "rebuild"))
+
+      open_dialog
+      dump("dialog-first-legacy")
+      expect(dialog.at_css("h2").text).to eq("Rebuild db-1?")
+      expect(dialog.text.squish).to include("Starts db-1 again from debian13-2026-w51.",
+                                            "Its system disk is replaced: packages, system logs, home folders and SSH host keys. db-1 is offline while it rebuilds.")
+      expect(kept).to eq([ "Volumes: data", "Name and DNS", "Services and their settings", "A backup is taken first; if it fails, the rebuild stops" ])
+      expect(dialog.css("#rebuild_data_lost, #rebuild_skipped, input[name=confirm_name], input[name=second_factor_code], input[name=skip_backup]")).to be_empty # PostgreSQL is on its volume
+      expect(dialog.at_css("form")["action"]).to eq(rebuild_instance_path(instance))
+      expect(dialog.at_css("button[type=submit]").text).to eq("Rebuild")
+      # Its MAC address is ESXi's: this one time, its address may change, and a legacy tenant's DHCP reservation, made by
+      # hand, needs the new one (owner, 2026-12-21). Once its file sets a static one, every rebuild keeps it.
+      expect(text("#rebuild_new_mac")).to eq("Its address may change, this one time. Then update any DHCP reservation to its new MAC address.")
+      new_tenant!("shop", posture: "protected", vlan_id: 2701, subnet: "10.27.192.0/28", state: "ready", interface_identifier: "opt9", root_written: true)
+      api = Instance.create!(instance.attributes.except("id", "created_at", "updated_at").merge("tenant" => "shop", "name" => "api-1", "address" => "module.api-1", "disk_count" => 1))
+      ChangeRequest.create!(root: "shop", title: "Request api-1", state: "applied", files: [ { "write" => values.except("volumes").merge("name" => "api-1", "network" => "tenant") } ],
+                            merge_sha: "c" * 40, merged_at: 1.day.ago, **ChangeRequest.requested_by(operator))
+      get instance_path(api, tab: "settings", dialog: "rebuild")
+      expect(text("#rebuild_new_mac")).to eq("Its address may change, this one time.")
       ChangeRequest.find_by!(title: "Request db-1").update_columns(files: [ { "write" => values.merge("mac_address" => "00:50:56:00:00:01") } ])
-      settings
-      expect(card.text.squish).to include("DNS name and MAC address")
-      expect(card.at_css("#rebuild_new_mac")).to be_nil
+      open_dialog
+      dump("dialog")
+      expect(dialog.at_css("#rebuild_new_mac")).to be_nil
+    end
+
+    it "asks for a second factor in the dialog to skip the backup, by a link, so without script too" do
+      secret
+      open_dialog
+      get dialog.at_css("#rebuild_skip")["href"]
+      dump("dialog-skip")
+      expect(kept).to eq([ "Volumes: data", "Name and DNS", "Services and their settings" ])
+      expect(text("#rebuild_skipped")).to eq("No backup is taken first.")
+      expect(dialog.at_css("input[name=skip_backup]")["value"]).to eq("1")
+      expect(dialog.at_css("input[name=second_factor_code]")).to be_present
+      expect(dialog.at_css("a.quiet-link")["href"]).to eq(instance_path(instance, tab: "settings", dialog: "rebuild"))
     end
 
     it "starts the backup, which holds the instance, and shows it backing up" do
@@ -78,25 +124,38 @@ RSpec.describe "Rebuild", :signed_in, type: :request do
       run = Run.find_by!(job_type: "backup_now")
       expect(run.parameters).to eq("tenant" => "legacy/fleet", "instance" => "db-1", "rebuild" => "rebuild")
       expect(response).to redirect_to(instance_path(instance, tab: "settings", anchor: "rebuild_heading"))
-      expect(flash[:notice]).to eq("Backing up db-1. The worker opens the rebuild's change once the backup succeeds.")
+      expect(flash[:notice]).to eq("Rebuilding db-1: it is backed up first.")
       expect(ChangeRequest.where(kind: "rebuild")).to be_empty
       settings
-      expect(card.at_css("#rebuild_state").text.squish).to include("Backing up", "Until then, db-1 can't be changed.", "Run ##{run.id}")
-      expect(card.at_css("form")).to be_nil
+      dump("backing-up")
+      expect(text("#rebuild_state")).to eq("Rebuilding… backing up Details")
+      expect(card.at_css("#rebuild_state a")["href"]).to eq(run_path(run))
+      expect(card.css("#rebuild_open, #rebuild_image_state, #rebuild_line")).to be_empty
+      expect(page.at_css("turbo-cable-stream-source[signed-stream-name='#{Turbo::StreamsChannel.signed_stream_name(:runs)}']")).to be_present # the line follows its runs
+      open_dialog
+      expect(dialog).to be_nil # none while one is under way
       expect(page.at_css("#resize").text).to include("db-1 is being backed up for a rebuild (run ##{run.id})")
       # Its failure is the card's, with the form again.
       run.update_columns(state: "failed", failure_reason: "exit_status")
       RunLog.new(run).console("Failed: A pg_dump of each database failed (op-works-backup.service: exit-code). A backup check was started.")
       settings
-      expect(card.at_css("#rebuild_state").text.squish).to include("The rebuild failed: A pg_dump of each database failed", "Backup now ##{run.id}")
-      expect(card.at_css("button[type=submit]").text).to eq("Back up and rebuild")
+      dump("failed-before")
+      expect(text("#rebuild_state")).to eq("The backup failed, so db-1 was not rebuilt. Details Retry")
+      expect(card.at_css("#rebuild_state a")["href"]).to eq(run_path(run))
+      expect(card.at_css("#rebuild_open")["href"]).to eq(instance_path(instance, tab: "settings", dialog: "rebuild")) # Retry asks again
+      # The backup succeeded, and a refusal kept the rebuild from being opened.
+      RunLog.new(run).console("Failed: #{RebuildRequest::NOT_OPENED}: db-1 is protected.")
+      instance.update!(protected: true)
+      settings
+      expect(text("#rebuild_state")).to eq("db-1 was backed up, but not rebuilt. Details")
+      expect(text("#rebuild_blocked")).to eq("Protected: can't be rebuilt")
     end
 
     it "says why nothing started when a backup runs already" do
       Runs.back_up_now!(tenant: "legacy/fleet", name: "db-1", actor: operator)
       rebuild
       expect(response).to have_http_status(:unprocessable_content)
-      expect(card.at_css("[role=alert]").text).to include("A backup of db-1 is running already: rebuild once it ends.")
+      expect(dialog.at_css("[role=alert]").text).to include("A backup of db-1 is running already: rebuild once it ends.")
     end
 
     it "skips the backup only with a fresh second factor, audited, opening the change at once" do
@@ -124,30 +183,37 @@ RSpec.describe "Rebuild", :signed_in, type: :request do
   end
 
   describe "without a backup" do
-    it "has no backup step or skip, opens the change at once, and shows it waiting, then rebuilding" do
+    it "has no backup step or skip, opens the change at once, and shows it on one line until it is done" do
       settings
-      expect(card.text).not_to include("Skip the backup", "Back up db-1")
-      expect(card.at_css("button[type=submit]").text).to eq("Rebuild db-1")
-      expect(card.at_css("[data-controller='rebuild-skip']")).to be_nil
+      expect(text("#rebuild_line")).to eq("Volumes and data are kept.")
+      open_dialog(skip_backup: "1")
+      expect(kept).to eq([ "Volumes: data", "Name and DNS" ]) # it has no services
+      expect(dialog.css("#rebuild_skip, #rebuild_skipped, input[name=skip_backup]")).to be_empty
       rebuild
       change = ChangeRequest.find_by!(kind: "rebuild")
       expect(response).to redirect_to(change_request_path(change))
-      expect(flash[:notice]).to eq("Rebuilding db-1. The worker is opening the pull request and planning it.")
+      expect(flash[:notice]).to eq("Rebuilding db-1. It needs your approval once it is ready.")
       settings
-      expect(card.at_css("#rebuild_state").text.squish).to eq("Planning the rebuild Change ##{change.id} →")
+      expect(card.at_css("#rebuild_state").text.squish).to eq("Rebuilding… getting ready Details")
       change.update_columns(state: "waiting_for_approval")
       settings
-      expect(card.at_css("#rebuild_state").text.squish).to start_with("Waiting for approval")
+      expect(card.at_css("#rebuild_state").text.squish).to eq("Rebuild is ready for your approval Review")
+      expect(card.at_css("#rebuild_state a")["href"]).to eq(change_request_path(change))
+      dump("approval")
       change.update_columns(state: "applying", approved_plan_hash: "f" * 64)
       settings
-      expect(card.at_css("#rebuild_state").text.squish).to eq("Rebuilding Change ##{change.id} →")
+      expect(card.at_css("#rebuild_state").text.squish).to eq("Rebuilding… new system disk Details")
+      dump("rebuilding")
       change.update_columns(state: "applied")
       run = Runs.mount_volumes!(tenant: "legacy/fleet", name: "db-1", actor: operator, change:)
       settings
+      expect(text("#rebuild_state")).to eq("Rebuilding… starting Details")
       expect(card.at_css("#rebuild_state a")["href"]).to eq(run_path(run))
       run.update_columns(state: "failed", failure_reason: "exit_status")
       settings
-      expect(card.at_css("#rebuild_state").text.squish).to include("The rebuild failed: A command exited with an error")
+      expect(text("#rebuild_state")).to start_with("db-1 was rebuilt, but its setup did not finish. Details")
+      expect(card.at_css("#rebuild_state a")["href"]).to eq(run_path(run))
+      expect(card.css("#rebuild_open, #rebuild_image_state")).to be_empty # Retry runs what is left
       # Retry carries the rebuild (review of #359): its volumes run again, which installs the services once it succeeds.
       expect(card.at_css("#rebuild_retry")).to be_present
       get run_path(run)
@@ -171,7 +237,47 @@ RSpec.describe "Rebuild", :signed_in, type: :request do
       grow.update_columns(state: "rejected")
       change.update_columns(state: "failed", failure: "the plan would update module.db-1")
       settings
-      expect(card.at_css("#rebuild_state").text.squish).to include("The rebuild failed: the plan would update module.db-1")
+      expect(text("#rebuild_state")).to eq("The rebuild failed. db-1 was not changed. Details Retry")
+      expect(card.at_css("#rebuild_state a")["href"]).to eq(change_request_path(change))
+    end
+
+    it "says what state a rebuild that failed partway left the instance in, its change's page being where it goes on" do
+      change = RebuildRequest.new(instance:).submit!(actor: operator)
+      said = ->(**columns) do
+        change.update_columns(state: "failed", merge_sha: "d" * 40, merged_at: Time.current, rebuild_identity: { "id" => "old" }, failure: "terraform exited with status 1",
+                              host_key_retrust_at: nil, volume_powered_off_at: nil, **columns)
+        settings
+        text("#rebuild_state")
+      end
+      expect(said.()).to eq("The rebuild failed. db-1 was not changed. Details")
+      expect(said.(volume_powered_off_at: Time.current)).to eq("The rebuild failed, and db-1 may be off. Details")
+      expect(said.(failure: "db-1 may be powered off: the apply didn't finish", host_key_retrust_at: Time.current)).to eq("The rebuild failed, and db-1 may be off. Details")
+      expect(said.(host_key_retrust_at: Time.current)).to eq("The rebuild failed partway. db-1 may be down until it is finished. Details")
+      expect(said.(failure: "db-1 is gone: the apply destroyed it", host_key_retrust_at: Time.current)).to eq("The rebuild failed partway: db-1 is gone. Its volumes are kept. Details")
+      dump("failed-gone")
+      expect(card.at_css("#rebuild_state a")["href"]).to eq(change_request_path(change))
+      expect(card.css("#rebuild_open, #rebuild_retry, #rebuild_blocked")).to be_empty
+    end
+
+    it "retries the services once the rest is done, and offers another rebuild when nothing is left to retry" do
+      services!({ "docker" => { "data_root_volume" => "data" } })
+      integrations!
+      change = RebuildRequest.new(instance:).submit!(actor: operator)
+      change.update_columns(state: "applied", services_plan_hash: "f" * 64)
+      run = Runs.install_services!(change:, actor: operator)
+      settings
+      dump("services")
+      expect(text("#rebuild_state")).to eq("Rebuilding… setting up services Details")
+      run.update_columns(state: "failed", failure_reason: "exit_status")
+      settings
+      dump("failed-after")
+      expect(text("#rebuild_state")).to start_with("db-1 was rebuilt, but its services did not start. Details")
+      expect(card.at_css("form:has(#rebuild_retry)")["action"]).to eq(install_services_instance_path(instance))
+      expect(card.at_css("#rebuild_open")).to be_nil
+      run.update_columns(failure_reason: "needs_approval") # main's services changed since: Retry can't run them
+      settings
+      expect(card.at_css("#rebuild_retry")).to be_nil
+      expect(card.at_css("#rebuild_open").text).to eq("Rebuild")
     end
 
     it "refuses the plain volumes step while the rebuild's services are installed again (review of #359)" do
@@ -188,22 +294,57 @@ RSpec.describe "Rebuild", :signed_in, type: :request do
       change = RebuildRequest.new(instance:).submit!(actor: operator)
       change.update_columns(state: "applied", host_key_retrust_at: Time.current)
       settings
-      expect(card.at_css("#rebuild_state").text.squish).to include("The rebuild failed: its volumes run, which trusts the new instance's SSH host key, didn't start.")
+      expect(text("#rebuild_state")).to start_with("db-1 was rebuilt, but its setup did not finish. Details")
+      expect(card.at_css("#rebuild_state a")["href"]).to eq(change_request_path(change))
       expect(card.at_css("form:has(#rebuild_retry)")["action"]).to eq(rebuild_volumes_instance_path(instance))
       post rebuild_volumes_instance_path(instance), params: { change_request: "x" }
       expect(response).to redirect_to(instance_path(instance, tab: "settings", anchor: "rebuild_heading"))
     end
 
-    it "says when the instance runs the current image already, and shows a refusal in place of the form" do
-      Image.find_by!(version: "debian13-2026-w51").update!(promoted_at: nil)
+    it "says when it is up to date, and still offers a rebuild" do
+      instance.update!(ovf_path: Image.find_by!(version: "debian13-2026-w51").ova_path)
       settings
-      expect(card.at_css("#rebuild_same_image").text).to eq("Already on the current image: a rebuild starts it again from it.")
+      dump("up-to-date")
+      expect(text("#rebuild .setting-state")).to eq("debian13-2026-w51 Up to date")
+      expect(card.at_css("#rebuild_open")).to be_present
+    end
+
+    it "shows a short reason in the button's place when it can't be rebuilt, linked to where it is dealt with" do
       instance.update!(protected: true)
       settings
-      expect(card.text.squish).to include("Can't rebuild here", "db-1 is protected: it can't be rebuilt.")
-      expect(card.at_css("form")).to be_nil
+      dump("protected")
+      expect(text("#rebuild_blocked")).to eq("Protected: can't be rebuilt")
+      expect(card.css("#rebuild_open, #rebuild_line")).to be_empty
+      open_dialog
+      expect(dialog).to be_nil
       rebuild
       expect(response).to have_http_status(:unprocessable_content)
+      expect(dialog.at_css("[role=alert]").text.squish).to eq("Nothing was done. Protected: can't be rebuilt.")
+      expect(dialog.at_css("button[type=submit]")).to be_nil
+
+      instance.update!(protected: false, disk_count: 3)
+      settings
+      expect(card.at_css("#rebuild_blocked a")["href"]).to eq(disks_path(instance: "db-1"))
+      instance.update!(disk_count: 2, guest_id: "otherGuest", ovf_path: nil)
+      settings
+      expect(text("#rebuild")).to eq("Image Not known No image for its operating system")
+      Image.update_all(promoted_at: nil)
+      allow(VmRequest).to receive(:image).and_return({ label: "x", ovf_path: "relative.ova" })
+      instance.update!(guest_id: "debian11_64Guest", ovf_path: old_image)
+      settings
+      expect(text("#rebuild_blocked")).to eq("Promote an image first")
+      expect(card.at_css("#rebuild_blocked a")["href"]).to eq(images_path)
+      open = ChangeRequest.create!(root: "legacy/fleet", title: "Resize db-1", kind: "resize", state: "waiting_for_approval", files: [ { "write" => values } ], **ChangeRequest.requested_by(operator))
+      Image.find_by!(version: "debian13-2026-w51").update!(promoted_at: Time.current)
+      settings
+      expect(text("#rebuild_blocked")).to eq("Finish the open change first")
+      expect(card.at_css("#rebuild_blocked a")["href"]).to eq(change_request_path(open))
+      # Asked for again from a page opened before its backup started.
+      open.update_columns(state: "rejected")
+      run = Runs.start_once!("backup_now", tenant: "legacy/fleet", name: "db-1", actor: operator, rebuild: "rebuild")
+      rebuild
+      expect(dialog.at_css("[role=alert]").text.squish).to eq("Nothing was done. Being backed up for a rebuild.")
+      expect(dialog.at_css("[role=alert] a")["href"]).to eq(run_path(run))
     end
   end
 
@@ -212,15 +353,21 @@ RSpec.describe "Rebuild", :signed_in, type: :request do
 
     it "lists it, asks for the name typed, and records the confirmation on the change, which the change page shows and approval checks again" do
       settings
-      expect(card.at_css("#rebuild_data_lost").text).to eq("Docker data root is on the system disk: rebuilding loses it.")
-      expect(card.at_css("input[name=confirm_name]")).to be_present
+      dump("card-lost")
+      expect(text("#rebuild_line")).to eq("Volumes are kept. Docker's data is not.")
+      open_dialog
+      dump("dialog-lost")
+      expect(text("#rebuild_data_lost")).to eq("Docker's data is on the system disk and will be lost.")
+      expect(dialog.at_css("form")["data-confirm-name-expected-value"]).to eq("db-1")
+      expect(dialog.at_css("input[name=confirm_name]")).to be_present
+      expect(dialog.at_css("button[type=submit]")["class"]).to eq("btn-danger")
       rebuild
       expect(response).to have_http_status(:unprocessable_content)
-      expect(card.at_css("[role=alert]").text).to include("Type db-1 to confirm that rebuilding loses the data on its system disk.")
-      # The card's list comes with the form: what it showed is what is confirmed (review of #359).
-      expect(card.css("input[name='confirmed_data[]']").map { _1["value"] }).to eq([ "Docker data root" ])
+      expect(dialog.at_css("[role=alert]").text).to include("Type db-1 to confirm that rebuilding loses the data on its system disk.")
+      # The dialog's list comes with the form: what it showed is what is confirmed (review of #359).
+      expect(dialog.css("input[name='confirmed_data[]']").map { _1["value"] }).to eq([ "Docker data root" ])
       rebuild(confirm_name: "db-1")
-      expect(card.at_css("[role=alert]").text).to include("Docker data root is on the system disk too, which the confirmation didn't cover")
+      expect(dialog.at_css("[role=alert]").text).to include("Docker data root is on the system disk too, which the confirmation didn't cover")
       rebuild(confirm_name: "db-1", confirmed_data: [ "Docker data root" ])
       change = ChangeRequest.find_by!(kind: "rebuild")
       expect(change.rebuild_data_lost).to eq([ "Docker data root" ])
@@ -238,6 +385,19 @@ RSpec.describe "Rebuild", :signed_in, type: :request do
       expect(response).to redirect_to(change_request_path(change))
       expect(flash[:alert]).to start_with("Nothing was approved: PostgreSQL data directory is on the system disk now")
       expect(change.reload.state).to eq("waiting_for_approval")
+    end
+
+    it "never says data is kept without volumes, and nothing at all with neither" do
+      ChangeRequest.find_by!(title: "Request db-1").update_columns(files: [ { "write" => values.except("volumes") } ])
+      instance.update!(disk_count: 1)
+      InstanceService.update_all(services: { "docker" => {}, "postgres" => {} })
+      open_dialog
+      expect(text("#rebuild_line")).to eq("Docker's and PostgreSQL's data is not kept.")
+      expect(text("#rebuild_data_lost")).to eq("Docker's and PostgreSQL's data is on the system disk and will be lost.")
+      expect(kept).to eq([ "Name and DNS", "Services and their settings" ])
+      InstanceService.delete_all
+      settings
+      expect(card.at_css(".setting-foot")).to be_nil
     end
   end
 end

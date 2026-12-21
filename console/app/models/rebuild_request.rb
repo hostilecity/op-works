@@ -1,5 +1,5 @@
-# Rebuild an instance on the current image, keeping its volumes (VOLUME-REBUILD, FR-7.2, ADR 0017; mockup storage.html's
-# Rebuild card): a change that writes its generated file again with its family's current image and the rebuild marker
+# Rebuild an instance on the current image, keeping its volumes (VOLUME-REBUILD, FR-7.2, ADR 0017; the Settings tab's
+# Image card, mockups settings-tab*.html): a change that writes its generated file again with its family's current image and the rebuild marker
 # set to the change's own id. modules/vm's replace_triggered_by turns the new marker into a replace of the VM, and only
 # the VM: the plan check (Runs::ChangeRequestWork#refuse_rebuild_plan!, Runs::TerraformPlan#rebuild_refusal) refuses
 # anything else, any volume's file deleted or replaced, and a new VM whose volumes aren't the old one's at the same
@@ -23,6 +23,8 @@ class RebuildRequest
   # The backup methods that count as the instance having a backup (owner, 2026-12-21).
   BACKUP_METHODS = %w[pg_dump pgbackrest].freeze
   GATE = "rebuild".freeze
+  # How the backup's run says that it opened no rebuild after all (Runs::BackupNowJob); the Image card tells it by this.
+  NOT_OPENED = "The backup succeeded, but the rebuild wasn't opened".freeze
 
   attr_reader :instance, :confirm_name, :gate
 
@@ -67,13 +69,12 @@ class RebuildRequest
        .order(:id).first
   end
 
-  # Where the instance's latest rebuild stands, for the Rebuild card, or nil when none is under way or failed: state
+  # Where the instance's latest rebuild stands, for the Image card, or nil when none is under way or failed: state
   # backing_up (its backup run holds the instance), waiting (its change is planned or waits for approval), rebuilding
   # (applying, or its volumes or services run after the apply), or failed (the backup, opening the change, the change, or
   # a run after it; message says why, run links it). A rebuild applied with its runs done is no longer shown.
   Status = Data.define(:state, :change, :run, :message)
 
-  #
   # Only this VM's: rebuilds and backup runs since the request that created it (review of #359), never an earlier VM's
   # of the same name.
   def status
@@ -137,35 +138,16 @@ class RebuildRequest
   # Its OS family: its image's, else the one family its guest ID names.
   def family = instance.image&.family || ImageFamilies.by_guest_id[instance.guest_id]
 
-  # Why it can't be rebuilt here, or nil. Shown in place of the button.
-  def refusal
-    return "#{instance.name} isn't created yet: rebuild it once main is applied." unless instance.in_state && instance.in_git && instance.instance_file
-    return "#{instance.name} is protected: it can't be rebuilt. Unprotect it first (an audited change)." if instance.protected
-    return "#{instance.name} runs the console: rebuilding it would stop the worker mid-apply." if MoveRequest.console_vm?(instance)
-    return "Its file is hand-written: convert it to the generated form in a pull request whose plan shows no changes, then rebuild here." unless generated_values
-    return "#{instance.name} wasn't created from an image (imported or moved): there is no image to rebuild it from." if generated_values["image_ovf"].blank?
-    return "#{instance.name}'s OS family isn't known: there is no current image to rebuild it on." unless image
-    return "#{image[:label] || 'The current image'} isn't a console image: rebuild once one is promoted." unless image[:ovf_path].to_s.match?(Generated::InstanceFile::IMAGE)
-    return "#{instance.name} has disks its file doesn't declare: rebuild it in a pull request." if instance.disk_count.to_i > 1 + Array(generated_values["volumes"]).size
-    if (mac = generated_values["mac_address"].presence) && !Generated::InstanceFile::MAC_ADDRESS.match?(mac.to_s)
-      return "Its file sets the MAC address #{mac}, outside ESXi's static range: ESXi wouldn't power the new instance on. Fix it in a pull request, then rebuild."
-    end
-    return "#{instance.name} already has a change waiting (##{pending_change.id}): finish it first." if pending_change
-    return "Change ##{services_change.id} for #{instance.name}'s services is still open: finish it first." if services_change
-    if (tidy = ChangeRequest.pending_tidy_for(instance.name))
-      return "#{instance.name}'s move's tidy change (##{tidy.id}) is still open: apply it first."
-    end
-    if (move = ChangeRequest.untidy_move_of(instance.name))
-      return "#{instance.name}'s move (##{move.id}) still has its import and removed files on main: open its tidy change from the move's page and apply it first."
-    end
-    return ChangeRequest.hold_refusal([ instance.tenant ]) if ChangeRequest.hold_refusal([ instance.tenant ])
-    if (run = self.class.backing_up(instance)) && run != gate
-      return "#{instance.name} is being backed up for a rebuild already (run ##{run.id}): the worker opens the change once the backup succeeds."
-    end
-    return "Its services can't be checked until a plan records the catalog from main: Refresh on Instances, then rebuild." if data_on_system_disk.nil? && ServicesRequest.new(instance:).current.any?
+  # Why it can't be rebuilt here, or nil: the server's words, for the backup run's log and anything else that tries.
+  def refusal = blocked&.message
 
-    nil
+  # The same as the Image card shows it, in place of the button: message, a few words (short, with what it links to in
+  # brackets), and where that link goes (target: a change, a run, or :disks, :images or :services), or nil.
+  Blocked = Data.define(:message, :short, :target) do
+    def initialize(message:, short:, target: nil) = super
   end
+
+  def blocked = blocked_by_instance || blocked_by_image || blocked_by_change
 
   # The services whose data a rebuild would lose: a catalog path that isn't placed on a volume, so it is on the system
   # disk, which the rebuild makes again from the image. [labels]; nil while no plan has recorded the catalog.
@@ -174,6 +156,20 @@ class RebuildRequest
     services = ServicesRequest.new(instance:).current
     services.flat_map { |role, inputs| catalog.entries[role]&.placements.to_h.keys.reject { inputs.to_h[_1].present? }.map { catalog.fetch(role).placement_label(_1) } }
   end
+
+  # The same services by name, as the Image card and the dialog say them: "PostgreSQL's data".
+  def services_losing_data
+    catalog = StoredCatalog.catalog or return []
+    lost = data_on_system_disk.to_a
+    ServicesRequest.new(instance:).current.keys.filter_map { |role| catalog.entries[role] }
+                   .select { |entry| entry.placements.keys.any? { lost.include?(entry.placement_label(_1)) } }.map(&:title)
+  end
+
+  # The names of its volumes, which a rebuild keeps.
+  def volumes = Array(generated_values.to_h["volumes"]).map { _1["name"] }
+
+  # Whether it has services, which a rebuild sets up again.
+  def services? = ServicesRequest.new(instance:).current.any?
 
   # Creates the change and starts its propose run, under the request lock. Returns the change, or nil when it can't be
   # rebuilt. Its id is taken first, so the marker the file writes is that id. backup: what came first, for the audit
@@ -212,6 +208,56 @@ class RebuildRequest
 
   private
 
+  def block(message, short, target = nil) = Blocked.new(message:, short:, target:)
+
+  def blocked_by_instance
+    name = instance.name
+    return block("#{name} isn't created yet: rebuild it once main is applied.", "Not created yet") unless instance.in_state && instance.in_git && instance.instance_file
+    return block("#{name} is protected: it can't be rebuilt. Unprotect it first (an audited change).", "Protected: can't be rebuilt") if instance.protected
+    return block("#{name} runs the console: rebuilding it would stop the worker mid-apply.", "Runs this console: can't be rebuilt") if MoveRequest.console_vm?(instance)
+
+    return if generated_values
+
+    block("Its file is hand-written: convert it to the generated form in a pull request whose plan shows no changes, then rebuild here.", "Managed by hand: can't be rebuilt here")
+  end
+
+  def blocked_by_image
+    name = instance.name
+    return block("#{name} wasn't created from an image (imported or moved): there is no image to rebuild it from.", "Not created from an image: can't be rebuilt") if generated_values["image_ovf"].blank?
+    return block("#{name}'s OS family isn't known: there is no current image to rebuild it on.", "No image for its operating system", :images) unless image
+    unless image[:ovf_path].to_s.match?(Generated::InstanceFile::IMAGE)
+      return block("#{image[:label] || 'The current image'} isn't a console image: rebuild once one is promoted.", "[Promote an image] first", :images)
+    end
+    if instance.disk_count.to_i > 1 + volumes.size
+      return block("#{name} has disks its file doesn't declare: rebuild it in a pull request.", "Has [disks] the console doesn't manage", :disks)
+    end
+    return unless (mac = generated_values["mac_address"].presence) && !Generated::InstanceFile::MAC_ADDRESS.match?(mac.to_s)
+
+    block("Its file sets the MAC address #{mac}, outside ESXi's static range: ESXi wouldn't power the new instance on. Fix it in a pull request, then rebuild.",
+          "Its MAC address can't be used: fix it by hand first")
+  end
+
+  def blocked_by_change
+    name = instance.name
+    return block("#{name} already has a change waiting (##{pending_change.id}): finish it first.", "Finish [the open change] first", pending_change) if pending_change
+    return block("Change ##{services_change.id} for #{name}'s services is still open: finish it first.", "Finish [the open change] first", services_change) if services_change
+    if (tidy = ChangeRequest.pending_tidy_for(name))
+      return block("#{name}'s move's tidy change (##{tidy.id}) is still open: apply it first.", "Finish [its move] first", tidy)
+    end
+    if (move = ChangeRequest.untidy_move_of(name))
+      return block("#{name}'s move (##{move.id}) still has its import and removed files on main: open its tidy change from the move's page and apply it first.", "Finish [its move] first", move)
+    end
+    if (held = ChangeRequest.hold_refusal([ instance.tenant ]))
+      return block(held, "Finish [the move under way] first", RootHold.on([ instance.tenant ]).change_request)
+    end
+    if (run = self.class.backing_up(instance)) && run != gate
+      return block("#{name} is being backed up for a rebuild already (run ##{run.id}): the worker opens the change once the backup succeeds.", "[Being backed up] for a rebuild", run)
+    end
+    return unless data_on_system_disk.nil? && services?
+
+    block("Its services can't be checked until a plan records the catalog from main: Refresh on Instances, then rebuild.", "Refresh first: its services aren't read yet")
+  end
+
   def change_status(change)
     case change.state
     when "proposing", "waiting_for_approval" then Status.new(state: :waiting, change:, run: nil, message: nil)
@@ -249,7 +295,7 @@ class RebuildRequest
     unlisted = @confirmed_digest ? (lost unless self.class.confirmed_digest(lost) == @confirmed_digest) : lost - @confirmed
     return if unlisted.blank?
 
-    errors.add(:base, "#{unlisted.to_sentence} #{unlisted.one? ? 'is' : 'are'} on the system disk too, which the confirmation didn't cover: look at the card again, then rebuild.")
+    errors.add(:base, "#{unlisted.to_sentence} #{unlisted.one? ? 'is' : 'are'} on the system disk too, which the confirmation didn't cover: look again, then rebuild.")
   end
 
   def generated_values

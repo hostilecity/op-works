@@ -269,7 +269,7 @@ RSpec.describe "Rebuild runs" do
     allow(Runs).to receive(:mount_volumes!).and_raise(ActiveRecord::ConnectionTimeoutError)
     change = apply!(approved(plan))
     expect(change.state).to eq("applied")
-    expect(lines(change.apply_run)).to include("Couldn't start db-1's volumes run after the rebuild (ConnectionTimeoutError); start it from the Rebuild card.")
+    expect(lines(change.apply_run)).to include("Couldn't start db-1's volumes run after the rebuild (ConnectionTimeoutError); start it with Retry on its Settings tab.")
   end
 
   it "says when another volumes run was on its way, so the rebuild's own wasn't started, and the card offers Retry" do
@@ -279,7 +279,7 @@ RSpec.describe "Rebuild runs" do
     expect(change.state).to eq("applied")
     expect(Run.where(job_type: "volumes").pluck(:id)).to eq([ other.id ])
     expect(lines(change.apply_run)).to include("Another volumes run is already on its way for db-1, so the rebuild's own, which trusts its new SSH host key and installs its services again, " \
-                                               "wasn't started: start it from the Rebuild card once that run ends.")
+                                               "wasn't started: start it with Retry on its Settings tab once that run ends.")
     expect(lines(change.apply_run).grep(/Checking db-1's volumes/)).to be_empty
     expect(RebuildRequest.new(instance:).status).to have_attributes(state: :failed, run: nil)
   end

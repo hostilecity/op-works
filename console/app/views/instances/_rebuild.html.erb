@@ -1,100 +1,50 @@
-<%# Rebuild on the current image, volumes kept (VOLUME-REBUILD, FR-7.2, ADR 0017; mockup storage.html's Rebuild card).
-    Its states: backing up (the backup run holds the instance), waiting (the change is planned or waits for approval),
-    rebuilding (the apply, then the volumes and services runs), failed (the reason, then the form again). A refusal is said
-    in place of the form. Owner, 2026-12-21: a backup step only with a PostgreSQL backup on; data on the system disk is a
-    warning confirmed by typing the name; no downtime estimate. %>
+<%# The Settings tab's Image card (VOLUME-REBUILD, FR-7.2, ADR 0017; mockups settings-tab*.html): the image it runs, whether
+    a newer one is promoted, and Rebuild, whose dialog has the detail. Under the hairline, one line: what is kept, where a
+    rebuild under way is, or how the last one failed, with Retry. When it can't be rebuilt, a short reason is in the
+    button's place. %>
 <%# locals: (instance:, rebuild:) %>
 <% progress = rebuild.status %>
-<section class="card flex flex-col gap-3" id="rebuild" aria-labelledby="rebuild_heading">
-  <h2 id="rebuild_heading" class="text-base font-medium">Rebuild on the current image</h2>
-  <% case progress&.state %>
-  <% when :backing_up %>
-    <div role="status" id="rebuild_state" class="flex flex-col gap-1">
-      <p><%= status(:off, "Backing up") %></p>
-      <p class="hint">The worker opens the rebuild's change once the backup succeeds. Until then, <%= instance.name %> can't be changed. <%= link_to "Run ##{progress.run.id} →", run_path(progress.run), class: "text-primary" %></p>
+<% failed = progress&.state == :failed %>
+<% under_way = rebuild_under_way?(rebuild) %>
+<% again = rebuild_retry(instance, rebuild) if failed %>
+<% running = running_image(instance) %>
+<% current = rebuild_up_to_date?(instance, rebuild) unless under_way || (failed && progress.change&.applied?) %>
+<section class="setting" id="rebuild" aria-labelledby="rebuild_heading">
+  <div class="setting-row">
+    <h2 id="rebuild_heading">Image</h2>
+    <div class="setting-state">
+      <% if running %><span class="font-mono text-[13px] break-all"><%= running %></span><% else %><span class="text-muted">Not known</span><% end %>
+      <% unless current.nil? %><span id="rebuild_image_state" class="<%= current ? "pill-ok" : "pill-new" %>"><%= current ? "Up to date" : "Update available" %></span><% end %>
     </div>
-  <% when :waiting %>
-    <div role="status" id="rebuild_state" class="flex flex-col gap-1">
-      <p><%= status(:off, progress.change.proposing? ? "Planning the rebuild" : "Waiting for approval") %></p>
-      <p class="hint"><%= link_to "Change ##{progress.change.id} →", change_request_path(progress.change), class: "text-primary" %></p>
-    </div>
-  <% when :rebuilding %>
-    <div role="status" id="rebuild_state" class="flex flex-col gap-1">
-      <p><%= status(:off, "Rebuilding") %></p>
-      <p class="hint"><%= progress.run ? link_to("#{progress.run.title} →", run_path(progress.run), class: "text-primary") : link_to("Change ##{progress.change.id} →", change_request_path(progress.change), class: "text-primary") %></p>
-    </div>
-  <% end %>
-  <% if progress.nil? || progress.state == :failed %>
-    <% if progress %>
-      <div class="notice-alert flex flex-col gap-1" role="alert" id="rebuild_state">
-        <p><strong>The rebuild failed</strong><% if progress.message.present? %>: <%= progress.message %><% end %></p>
-        <p><%= link_to (progress.run ? "#{progress.run.title} →" : "Change ##{progress.change.id} →"), (progress.run ? run_path(progress.run) : change_request_path(progress.change)), class: "text-primary" %></p>
-        <% if progress.change && RebuildRequest.retry_change(instance, progress.change.id) %>
-          <%= button_to "Retry", rebuild_volumes_instance_path(instance), params: { change_request: progress.change.id }, method: :post, id: "rebuild_retry", class: "btn-outline btn-sm2 self-start" %>
-        <% end %>
-      </div>
+    <%# A failed rebuild's own change stops another one: its page, linked below, is where it goes on. %>
+    <% if !under_way && rebuild.blocked && !(progress&.change && rebuild.blocked.target == progress.change) %>
+      <span class="setting-why setting-act" id="rebuild_blocked"><%= rebuild_why(instance, rebuild.blocked) %></span>
+    <% elsif !under_way && !again && rebuild.blocked.nil? %>
+      <%= link_to "Rebuild", rebuild_dialog_path(instance), id: "rebuild_open", class: "btn-outline setting-act" %>
     <% end %>
-    <% if (refusal = rebuild.refusal) %>
-      <p><%= status(:warn, "Can't rebuild here") %></p>
-      <p class="hint"><%= refusal %></p>
-    <% else %>
-      <% running = instance.image&.version || File.basename(instance.ovf_path.to_s, ".ova").presence %>
-      <% current = rebuild.image[:label] %>
-      <div class="flex flex-wrap gap-6">
-        <div><span class="hint">Running</span><br><span class="font-mono text-xs"><%= running || "Not known" %></span></div>
-        <div><span class="hint">Current</span><br><span class="font-mono text-xs"><%= current %></span> <span class="chip">Promoted</span></div>
-      </div>
-      <% if running == current %><p class="hint" id="rebuild_same_image">Already on the current image: a rebuild starts it again from it.</p><% end %>
-      <% volumes = Array(ChangeRequest.generated_values(instance)&.fetch("volumes", nil)).map { _1["name"] } %>
-      <div class="grid gap-4 sm:grid-cols-2">
-        <div>
-          <h3 class="text-sm font-medium">Kept</h3>
-          <ul class="ml-5 list-disc text-sm">
-            <li><%= volumes.any? ? "Volumes #{volumes.to_sentence}" : "No volumes" %></li>
-            <li>Name, size, network</li>
-            <li><%= rebuild.new_mac? ? "DNS name" : "DNS name and MAC address" %></li>
-            <li>Services and their inputs, applied again</li>
-          </ul>
-        </div>
-        <div>
-          <h3 class="text-sm font-medium">Replaced</h3>
-          <ul class="ml-5 list-disc text-sm">
-            <li>The instance and its <%= instance.disk_gb %> GB system disk</li>
-            <li>Everything outside <span class="font-mono text-xs">/srv</span>: packages, logs, home folders</li>
-            <li>SSH host keys</li>
-          </ul>
-        </div>
-      </div>
-      <% if rebuild.new_mac? %><p class="hint" id="rebuild_new_mac">This one time, its address may change: it gets a MAC address of its own, which later rebuilds keep.</p><% end %>
-      <% backup = rebuild.backup? %>
-      <ol class="ml-5 list-decimal text-sm">
-        <% if backup %><li>Back up <%= instance.name %>'s databases now (<%= BackupPolicy.describe(InstanceService.for(instance).services["backup_agent"]) %>) and wait for it to succeed. If it fails, the rebuild stops here.</li><% end %>
-        <li>Open a pull request that replaces <%= instance.name %>; its plan shows the instance replaced and every volume kept.</li>
-        <li>After your approval and second factor: shut <%= instance.name %> down cleanly, create the new instance from the current image and attach its volumes again.</li>
-        <li>First boot mounts each volume by label; then its services are applied again, and find their data on the volumes.</li>
-      </ol>
-      <% lost = rebuild.data_on_system_disk.to_a %>
-      <% if lost.any? %>
-        <div class="notice-alert" role="note" id="rebuild_data_lost"><p><%= lost.to_sentence %> <%= lost.one? ? "is" : "are" %> on the system disk: rebuilding loses <%= lost.one? ? "it" : "them" %>.</p></div>
+  </div>
+  <% if under_way %>
+    <% words, target = rebuild_progress(progress) %>
+    <% ready = progress.state == :waiting && !progress.change.proposing? %>
+    <div class="setting-foot now" role="status" id="rebuild_state">
+      <% if ready %><%= status(:warn, "") %><% else %><span class="setting-spin" aria-hidden="true"></span><% end %>
+      <span><%= words %></span>
+      <span class="end"><%= link_to ready ? "Review" : "Details", target %></span>
+    </div>
+  <% elsif failed %>
+    <div class="setting-foot bad" role="alert" id="rebuild_state">
+      <%= status(:fail, "") %>
+      <span class="msg"><%= rebuild_failure(instance, rebuild) %> <%= link_to "Details", (progress.change&.applied? && progress.run) || progress.change || progress.run %></span>
+      <% case again %>
+      <% when :volumes %>
+        <%= button_to "Retry", rebuild_volumes_instance_path(instance), params: { change_request: progress.change.id }, method: :post, id: "rebuild_retry", class: "btn-outline btn-sm2" %>
+      <% when :services %>
+        <%= button_to "Retry", install_services_instance_path(instance), method: :post, id: "rebuild_retry", class: "btn-outline btn-sm2" %>
+      <% when :dialog %>
+        <%= link_to "Retry", rebuild_dialog_path(instance), id: "rebuild_open", class: "btn-outline btn-sm2" %>
       <% end %>
-      <% if rebuild.errors[:base].any? %>
-        <div class="notice-alert" role="alert"><% rebuild.errors[:base].each do |message| %><p><%= message %></p><% end %></div>
-      <% end %>
-      <%= form_with url: rebuild_instance_path(instance), method: :post, class: "flex flex-col gap-3", data: { turbo: false, controller: ("rebuild-skip" if backup) } do %>
-        <% if backup %>
-          <label class="flex items-start gap-2 text-sm"><%= check_box_tag :skip_backup, "1", params[:skip_backup] == "1", class: "mt-1", data: { rebuild_skip_target: "box", action: "rebuild-skip#toggle" } %> <span>Skip the backup <span class="hint">(asks for your second factor and is recorded in the audit log)</span></span></label>
-          <%= tag.fieldset disabled: params[:skip_backup] != "1", hidden: params[:skip_backup] != "1", data: { rebuild_skip_target: "code" } do %>
-            <%= render "second_factors/prompt", result: second_factor_result, ask: true, label: "Second factor code", id: "rebuild_second_factor_code" %>
-          <% end %>
-        <% end %>
-        <% lost.each do |label| %><%= hidden_field_tag "confirmed_data[]", label, id: nil %><% end %>
-        <% button = backup ? "Back up and rebuild" : "Rebuild #{instance.name}" %>
-        <% if lost.any? %>
-          <%= render "shared/confirm_name", name: instance.name, button:, id: "rebuild_confirm_name", action: "rebuild", button_class: "btn-danger" %>
-        <% else %>
-          <div><button type="submit" class="btn-outline"><%= button %></button></div>
-        <% end %>
-      <% end %>
-    <% end %>
+    </div>
+  <% elsif rebuild.blocked.nil? && (line = rebuild_line(rebuild)) %>
+    <p class="setting-foot" id="rebuild_line"><%= line %></p>
   <% end %>
 </section>

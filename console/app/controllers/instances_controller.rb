@@ -270,7 +270,7 @@ class InstancesController < ApplicationController
     redirect_to change_request_path(change), notice: "Retiring #{@instance.name}. The worker is opening the pull request and planning it."
   end
 
-  # Rebuild on the current image, volumes kept (VOLUME-REBUILD, FR-7.2; mockup storage.html's Rebuild card; owner,
+  # Rebuild on the current image, volumes kept (VOLUME-REBUILD, FR-7.2; the Settings tab's Image card and its dialog, mockups settings-tab*.html; owner,
   # 2026-12-21). With a PostgreSQL backup on, Back up and rebuild starts the backup, which holds the instance, and the
   # worker opens the change once it succeeds; skipping it (a fresh second factor) opens the change at once, as does Rebuild
   # without a backup. The instance's name, typed, confirms losing what is on its system disk, when anything is.
@@ -278,21 +278,22 @@ class InstancesController < ApplicationController
     # The services the card listed as on the system disk: the change opens only if they are all there is (review of #359).
     confirmed = params[:confirmed_data].is_a?(Array) ? params[:confirmed_data] : []
     @rebuild = RebuildRequest.new(instance: @instance, confirm_name: params[ConfirmsName::PARAM], confirmed:)
+    params[:dialog] = "rebuild" # a refused one shows its dialog again, with the reason
     back = instance_path(@instance, tab: "settings", anchor: "rebuild_heading")
     if @rebuild.backup? && !skip_rebuild_backup?
       run = @rebuild.back_up!(actor: Current.operator)
       return render(:show, status: :unprocessable_content) unless run
 
-      return redirect_to(back, notice: "Backing up #{@instance.name}. The worker opens the rebuild's change once the backup succeeds.")
+      return redirect_to(back, notice: "Rebuilding #{@instance.name}: it is backed up first.")
     end
 
     change = @rebuild.submit!(actor: Current.operator, skipped: skip_rebuild_backup?)
     return render(:show, status: :unprocessable_content) unless change
 
-    redirect_to change_request_path(change), notice: "Rebuilding #{@instance.name}. The worker is opening the pull request and planning it."
+    redirect_to change_request_path(change), notice: "Rebuilding #{@instance.name}. It needs your approval once it is ready."
   end
 
-  # A rebuild's volumes run again (VOLUME-REBUILD; review of #359): the failed run's Retry, or the Rebuild card's when it
+  # A rebuild's volumes run again (VOLUME-REBUILD; review of #359): the failed run's Retry, or the Image card's when it
   # never started. It carries the rebuild, so that its first contact trusts the new SSH host key while the change marks
   # it, and its success installs the services again. Only this VM's latest rebuild, and only while it needs it.
   def rebuild_volumes

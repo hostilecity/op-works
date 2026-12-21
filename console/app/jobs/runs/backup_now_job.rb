@@ -17,7 +17,7 @@ module Runs
     parameter :tenant, :tenant
     parameter :instance, :name
     parameter :rebuild, :choice, in: [ RebuildRequest::GATE ], optional: true
-    # The instance's name, typed on the Rebuild card to confirm losing the data on its system disk.
+    # The instance's name, typed in the Rebuild dialog to confirm losing the data on its system disk.
     parameter :confirm_name, :name, optional: true
     # The services the card listed as on the system disk, as one digest (RebuildRequest.confirmed_digest): the change
     # opens only if the list is the same then (review of #359).
@@ -62,7 +62,7 @@ module Runs
       tenant, name = run.parameters.values_at("tenant", "instance")
       starter = run.starter
       unless starter.is_a?(Operator) && starter.allowlisted?
-        raise Runs::Failure.new("refused", "The backup succeeded, but the rebuild wasn't opened: whoever started it is no longer on the allowlist.")
+        raise Runs::Failure.new("refused", "#{RebuildRequest::NOT_OPENED}: whoever started it is no longer on the allowlist.")
       end
 
       instance = Instance.current.find_by(tenant:, name:)
@@ -70,7 +70,7 @@ module Runs
       change = request&.submit!(actor: starter)
       unless change
         reason = request ? request.errors[:base].first : "#{name} isn't an instance in #{Tenants::Roots.label(tenant)} now."
-        raise Runs::Failure.new("refused", "The backup succeeded, but the rebuild wasn't opened: #{reason}")
+        raise Runs::Failure.new("refused", "#{RebuildRequest::NOT_OPENED}: #{reason}")
       end
 
       run.update_columns(summary: "#{run.summary} Opened the rebuild, change ##{change.id}.")

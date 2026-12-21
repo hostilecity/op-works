@@ -69,8 +69,10 @@ module Runs
         "the console's service credential lacks the scope this needs (hosts:read, hosts:preregister, hosts:reenroll and hosts:retire). Replace keeps a credential's " \
           "scopes, so this needs a new credential in fleet-cmdb; the hosts the console pre-registered with the old one are then retired there by hand"
       when "host_enrolled"
+        # Only fleet-cmdb's dashboard issues another token for such a host (Enrollment::IssueToken; its API answers 409).
         "fleet-cmdb's host has had an agent, so it gives no new token: a re-enrollment a rebuild started is waiting for a token that was never redeemed. " \
-          "Retire the host in fleet-cmdb, then Retry, which pre-registers a new one"
+          "To keep the host and its history, use Re-enroll, Issue one-time token on it in fleet-cmdb, install the agent on the instance with that token as fleet-cmdb shows, " \
+          "and once the installer has finished, Retry. Or retire the host in fleet-cmdb, then Retry, which pre-registers a new one"
       when "overloaded", "rate_limited"
         "fleet-cmdb is busy#{" (it asked to wait #{refused.retry_after} seconds)" if refused.retry_after}: try again"
       else refused.message
