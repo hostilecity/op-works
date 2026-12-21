@@ -1,0 +1,97 @@
+module Runs
+  class ChangeSummary
+    # Services, which have no plan: what changes is main's services file against the approved commit's, whose bytes the
+    # approval binds to, and what Ansible's check said. A request's are the ones its commit installs.
+    module ServiceRules
+      # before, after: the file's services, { role => inputs }; before is nil for a request. catalog: the commit's.
+      # recaps: each check's (Runs::AnsibleWork::Recap), the services' last, nil for one with no result.
+      Facts = Data.define(:before, :after, :catalog, :recaps)
+
+      private
+
+      def about_services
+        return if @services.nil?
+        return @services.after.each { |role, inputs| installs(role, inputs) } if @change.kind == "request"
+
+        (@services.before.keys | @services.after.keys).each do |role|
+          was, now = @services.before[role], @services.after[role]
+          next if was == now
+
+          if was.nil? then installs(role, now)
+          elsif now.nil? then removes(role, was)
+          else edits(role, was, now)
+          end
+        end
+        checked
+      end
+
+      # What main had before this change was merged, kept for its next check, when main has the change itself.
+      def services_baseline = @change.kind == "services" && @services ? { "services_before" => @services.before } : {}
+
+      def checked
+        name = @name
+        unless @services.recaps.all? { _1&.finished? }
+          @read_log = true
+          return effect("warn", "The check didn't finish. Read the log before approving.")
+        end
+        found = @services.recaps.last.changed
+        effect("note", found.zero? ? "The check found nothing to change on #{name}" : "#{found} #{found == 1 ? 'thing' : 'things'} to change on #{name}")
+      end
+
+      def installs(role, inputs)
+        entry = @services.catalog.fetch(role)
+        shown = inputs.except("routes")
+        row("Installs", entry.title, lines: shown.map { |key, value| "#{input_label(entry, key)}: #{input_words(value)}" }.presence)
+        Array(inputs["routes"]).each { row(_1["hostname"], route_words(_1)) }
+      end
+
+      def removes(role, inputs)
+        entry = @services.catalog.fetch(role)
+        gone("Service", entry.title) if entry.uninstalls?
+        row("Service", "No longer managed", was: entry.title, note: "It stays on #{@name} and keeps running") unless entry.uninstalls?
+        effect("warn", "Each runner finishes its job first") if entry.runner?
+        Array(inputs["routes"]).each do |route|
+          gone(route["hostname"], route_words(route))
+          effect("warn", "#{route['hostname']} stops working")
+        end
+      end
+
+      def edits(role, was, now)
+        entry = @services.catalog.fetch(role)
+        (was.keys | now.keys).each do |key|
+          next if was[key] == now[key]
+          next routes(Array(was[key]), Array(now[key])) if key == "routes"
+
+          row("#{entry.title}: #{input_label(entry, key)}", input_words(now[key]), was: input_words(was[key]))
+        end
+      end
+
+      def routes(was, now)
+        was, now = [ was, now ].map { |routes| routes.to_h { [ _1["hostname"], _1 ] } }
+        (was.keys | now.keys).each do |host|
+          next if was[host] == now[host]
+
+          if now[host] then row(host, route_words(now[host]), was: (route_words(was[host]) if was[host]))
+          else
+            gone(host, route_words(was[host]))
+            effect("warn", "#{host} stops working")
+          end
+        end
+      end
+
+      def route_words(route) = "#{route['vm']}, port #{route['port']}#{" (#{route['scheme'].upcase})" if route['scheme'] == 'https'}"
+
+      def input_label(entry, key) = entry.inputs.dig(key, "label") || key.humanize
+
+      # A secret by its name only, which is all a services file holds.
+      def input_words(value)
+        case value
+        when nil then "Not set"
+        when Hash then value.key?("secret") ? "secret #{value['secret']}" : value.map { |key, inner| "#{key} #{inner}" }.join(", ")
+        when Array then value.map { input_words(_1) }.join(", ")
+        else value.to_s
+        end
+      end
+    end
+  end
+end

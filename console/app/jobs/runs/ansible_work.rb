@@ -159,6 +159,25 @@ module Runs
       raise Runs::Failure.new("refused", room.squish) if room
     end
 
+    # What a services change's summary is made from (Runs::ChangeSummary::ServiceRules): the commit's services file against
+    # main's, and what the checks said. before: main's file as it was before this change wrote it, or nil once main has the
+    # change itself: then what its first check recorded, or for Check and approve, whose file is main's, the file itself.
+    # Read when called, so a file that can't be read leaves the change with no summary.
+    def services_facts(change, workspace, before, recaps)
+      lambda do
+        repo = workspace.join("repo")
+        catalog = ServiceCatalog.new(repo)
+        read = ->(text) { text.blank? ? {} : Generated::ServicesFile.read(text, catalog:) }
+        file = repo.join(change.target_path)
+        after = read.(file.file? ? file.read : "")
+        was = if before then read.(before)
+        elsif change.checks_main? then after
+        else change.plan_summary.to_h.fetch("services_before")
+        end
+        Runs::ChangeSummary::ServiceRules::Facts.new(before: was, after:, catalog:, recaps:)
+      end
+    end
+
     # What a check's recap says, for a change's plan summary.
     def check_summary(recap)
       if recap&.finished?

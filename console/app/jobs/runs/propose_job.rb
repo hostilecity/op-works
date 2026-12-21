@@ -54,7 +54,7 @@ module Runs
 
           plan = replannable(change, head) { plan_change(log, workspace, change) }
           run.update_columns(summary: plan.summary)
-          change.waiting_on!(plan_run: run, plan:, head_sha: head, base_sha: base)
+          waits_for_approval!(change, run, plan, head_sha: head, base_sha: base, workspace:)
           log.console("#{plan.summary} Waiting for approval: #{pull[:url]}")
         end
       end
@@ -111,7 +111,7 @@ module Runs
         run.update_columns(commit_sha: head)
         plan = replannable(change, head) { plan_change(log, workspace, change) }
         run.update_columns(summary: plan.summary)
-        change.waiting_on!(plan_run: run, plan:, head_sha: head, base_sha: base)
+        waits_for_approval!(change, run, plan, head_sha: head, base_sha: base, workspace:)
         log.console("#{plan.summary} Pull request ##{change.pr_number}'s head, planned again, waits for approval.")
       end
     end
@@ -141,7 +141,7 @@ module Runs
         pull = github.update_pull(change.pr_number, branch: change.branch, title: change.title, body: pull_body(change))
         plan = plan_change(log, workspace, change)
         run.update_columns(summary: plan.summary)
-        change.waiting_on!(plan_run: run, plan:, head_sha: head, base_sha: change.base_sha)
+        waits_for_approval!(change, run, plan, head_sha: head, base_sha: change.base_sha, workspace:)
         change.update_columns(joined_from: nil)
         log.console("#{plan.summary} Waiting for approval: #{pull[:url]}")
       end
@@ -187,7 +187,7 @@ module Runs
         run.update_columns(commit_sha: main)
         plan = on_main { plan_change(log, workspace, change) }
         run.update_columns(summary: plan.summary)
-        change.waiting_on!(plan_run: run, plan:, head_sha: main, base_sha: nil)
+        waits_for_approval!(change, run, plan, head_sha: main, base_sha: nil, workspace:)
         log.console("#{plan.summary} #{change.of_main? ? "Main as it is, with allow list #{change.access_list['name']}'s new addresses," : 'Main, with the change merged,'} waits for approval.")
       end
     end
@@ -215,7 +215,7 @@ module Runs
         remote_git(log, workspace, [ "git", "push", "origin", "HEAD:refs/heads/#{change.branch}" ], chdir: repo.to_s, push: true)
         pull = github.open_pull(branch: change.branch, title: change.title, body: root_deletion_body(change, deleted))
         change.update!(pr_number: pull[:number])
-        change.waiting_on!(plan_run: run, plan:, head_sha: head, base_sha: base)
+        waits_for_approval!(change, run, plan, head_sha: head, base_sha: base, workspace:)
         log.console("#{plan.summary} (#{Tenants::Roots.path(change.root)} on main, before the deletion) Waiting for approval: #{pull[:url]}")
       end
     end

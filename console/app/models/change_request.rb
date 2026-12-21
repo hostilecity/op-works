@@ -768,9 +768,19 @@ class ChangeRequest < ApplicationRecord
   end
 
   # A new plan waits for approval: after the propose run, or when main moved or the merged commit's plan differs.
-  def waiting_on!(plan_run:, plan:, head_sha:, base_sha:)
-    update!(state: "waiting_for_approval", plan_run:, plan_hash: plan.fingerprint, head_sha:, base_sha:, needs_power_off: plan.power_off?,
+  # summary: what the worker made of this plan (Runs::ChangeSummary), stored in the same update and marked with the plan's
+  # fingerprint, so it can never be shown beside another one's (plan_facts); nil when it couldn't make one.
+  def waiting_on!(plan_run:, plan:, head_sha:, base_sha:, summary: nil)
+    update!(state: "waiting_for_approval", plan_run:, plan_hash: plan.fingerprint, plan_summary: summary&.merge("plan_hash" => plan.fingerprint), head_sha:, base_sha:, needs_power_off: plan.power_off?,
             approved_plan_hash: nil, approved_head_sha: nil, approved_base_sha: nil, approved_by_label: nil, approved_at: nil, replan_head_sha: nil)
+  end
+
+  # The summary of the plan that waits or was approved, or nil: none was made (a change from before CHANGE-PAGE), or the
+  # one stored is another plan's.
+  def plan_facts
+    return nil unless plan_summary.is_a?(Hash) && plan_hash.present? && plan_summary["plan_hash"] == plan_hash
+
+    plan_summary
   end
 
   APPROVAL_CLEARED = { approved_plan_hash: nil, approved_head_sha: nil, approved_base_sha: nil, approved_by_label: nil, approved_at: nil, replan_head_sha: nil }.freeze

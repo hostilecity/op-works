@@ -55,11 +55,12 @@ module Runs
           services = ServicesPlan.for(content, tree, nil)
           if (terraform ? TunnelPlan.for(services, terraform) : services).fingerprint != change.approved_plan_hash
             # Checked again first, so what waits for approval is a check of main as it is now.
-            recheck = check_summary(playbook(log, workspace, host, env, check: true))
+            recap = playbook(log, workspace, host, env, check: true)
+            recheck = check_summary(recap)
             services = ServicesPlan.for(content, tree, "Main changed since the approved check. #{recheck}")
             plan = terraform ? TunnelPlan.for(services, terraform, summary: "Main changed since the approved check. Terraform: #{terraform.summary} #{recheck}") : services
             run.update_columns(summary: plan.summary)
-            change.waiting_on!(plan_run: run, plan:, head_sha: main, base_sha: nil)
+            waits_for_approval!(change, run, plan, head_sha: main, base_sha: nil, workspace:, terraform:, services: services_facts(change, workspace, nil, [ recap ]))
             raise Runs::Failure.new("needs_approval", "main's services file#{', Terraform plan' if terraform} or Ansible roles aren't the ones approved: nothing was applied, and a new check waits for approval")
           end
 

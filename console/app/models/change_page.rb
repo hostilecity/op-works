@@ -1,0 +1,252 @@
+# What a change's page says (CHANGE-PAGE, FR-S.2, FR-S.6; mockups change-*.html): one headline, one status, and when
+# something needs saying, one sentence with the reason under it. The spec's table of states is this class; the change's
+# own states and what each allows stay ChangeRequest's.
+class ChangePage
+  # tone: "bad", "warn" or "info". now: the sentence. why: the failure's own words, whole.
+  Notice = Data.define(:tone, :now, :why)
+
+  # How long the worker starts an instance it shut down again by itself (Runs::VolumeSize).
+  RESTORES = Runs::VolumeSize::POWER_RESTORE_WITHIN
+
+  attr_reader :change, :title
+
+  def initialize(change)
+    @change = change
+    @title = ChangeTitle.new(change)
+    @name = change.instance_name
+  end
+
+  # The summary of the plan this change has, or nil. Not while another is being made, and not of a change that stopped:
+  # what its plan would have done isn't what happened.
+  def summary = (change.plan_facts if change.waiting_for_approval? || change.applying? || change.applied?)
+
+  # Closed, unless something is deleted or replaced, or there is no summary to go by.
+  def details_open?
+    facts = change.plan_facts
+    return change.waiting_for_approval? if facts.nil?
+
+    facts["destroys"] == true && !change.proposing?
+  end
+
+  # Whether the page may refresh itself: never while a code may be being typed on it (review R88-4).
+  def live? = !change.waiting_for_approval? && !resumable?
+
+  def resumable? = change.resumable? && !change.abandoning?
+
+  # [the pill's class, its words].
+  def status
+    return [ "off", "History" ] if change.legacy?
+    return [ "run", "Final checks" ] if change.apply_wait
+
+    case change.state
+    when "proposing" then [ "run", "Checking" ]
+    when "waiting_for_approval" then [ "", "Needs you" ]
+    when "applying" then [ "run", "In progress" ]
+    when "applied" then applied_status
+    when "rejected" then [ "off", "Rejected" ]
+    when "superseded" then [ "off", undone? ? "Undone" : "Replaced" ]
+    else attention? ? [ "bad", "Needs attention" ] : [ "off", "Not done" ]
+    end
+  end
+
+  # A failure something can still be done about here: Try again, or a move's Resume.
+  def attention? = change.failed? && (change.plan_again? || change.resume?)
+
+  FLEET_ATTENTION = %w[absent by_hand unchecked retire_failed].freeze
+
+  def fleet_attention? = change.applied? && FLEET_ATTENTION.include?(change.fleet_state)
+
+  def ungrown? = change.applied? && change.filesystem_ungrown_at.present?
+
+  def headline
+    return failed_headline if change.failed?
+    return "Volume #{volume} grew, its filesystem didn't yet" if ungrown?
+
+    case change.state
+    when "applying" then title.doing
+    when "applied" then title.done
+    else title.now
+    end
+  end
+
+  # Whether the headline is something else than the change's title, which then goes under it.
+  def retitled? = ![ title.now, title.doing, title.done ].include?(headline)
+
+  # What to say before anything else on the page, or nil.
+  def notice
+    if change.waiting_for_approval? then waiting_notice
+    elsif change.failed? then failed_notice
+    elsif power_off_at && !change.applying? then power_notice
+    end
+  end
+
+  # Why Approve can't go ahead now, checked again when it's pressed.
+  def blocked
+    return nil unless change.waiting_for_approval?
+
+    @blocked ||= change.volume_in_use || change.move_refusal || change.root_deletion_refusal
+  end
+
+  def power_off_at = change.volume_powered_off_at
+
+  # The worker no longer starts the instance by itself, so its power is confirmed before anything else (Try again would
+  # be refused until then).
+  def confirm_power_first? = power_off_at.present? && power_off_at <= RESTORES.ago
+
+  def try_again? = change.plan_again? && !confirm_power_first?
+
+  # The instances the approval lets the worker power off.
+  def power_off_names = change.plan_facts&.fetch("power_off", nil).presence
+
+  # The tenant the change is in: its root's, or for a network change the tenant it is about. nil when it is about none.
+  def tenant
+    return change.root unless Tenants::Roots.system?(change.root)
+
+    change.tenant_key || change.files.first.to_h.dig("tenant_access", "tenant") || change.files.first.to_h.dig("access", "state", "tenant")
+  end
+
+  def undone? = change.superseded? && change.superseded_by_id.nil? && change.kind == "move"
+
+  # The change an apply waits for, from the run its wait names.
+  def behind
+    return nil unless change.apply_wait == "behind"
+
+    Run.find_by(id: change.apply_run.ci_wait["said"].to_s[/#(\d+)/, 1])&.change_request
+  end
+
+  # What the worker is doing, in one line.
+  def progress
+    return "Waiting for tests to pass. Nothing has been done yet." if change.apply_wait && change.apply_wait != "behind"
+    return "Checking once more before anything is touched." if !change.merged? && !change.of_main?
+    return MOVE_DOING.fetch(change.move_step.to_s).call(self) if change.kind == "move"
+    return "#{@name} was shut down for this, and is started again after it." if power_off_at
+
+    "Working on it."
+  end
+
+  def volume = File.basename(change.volume_path.to_s, ".vmdk")
+
+  def name = @name
+
+  # A move's step in progress, and one that failed, by the last step done.
+  MOVE_DOING = {
+    "" => ->(page) { "Connecting #{page.name} to #{page.change.target_label}'s network." }, "target_applied" => ->(page) { "Releasing it from #{page.change.source_label}." },
+    "forgotten" => ->(_) { "Moving its outbound rules." }, "network_applied" => ->(page) { "Restarting #{page.name}." }, "restarted" => ->(_) { "Waiting for its new address." },
+    "addressed" => ->(_) { "Updating its DNS name." }, "dns" => ->(_) { "Moving its services, backups and history." }, "done" => ->(_) { "Finishing." }
+  }.freeze
+  MOVE_FAILED = {
+    "" => ->(page) { "Couldn't connect #{page.name} to #{page.change.target_label}" }, "target_applied" => ->(page) { "Couldn't release #{page.name} from #{page.change.source_label}" },
+    "forgotten" => ->(page) { "Couldn't move #{page.name}'s outbound rules" }, "network_applied" => ->(page) { "Couldn't restart #{page.name}" },
+    "restarted" => ->(page) { "#{page.name} has no new address" }, "addressed" => ->(page) { "Couldn't update #{page.name}'s DNS name" },
+    "dns" => ->(page) { "Couldn't move #{page.name}'s services, backups and history" }, "done" => ->(page) { "#{page.title.now} didn't finish" }
+  }.freeze
+  MOVE_NOW = {
+    "target_applied" => ->(page) { "#{page.name} is on #{page.change.target_label}'s network, and still recorded in #{page.change.source_label} too." },
+    "forgotten" => ->(page) { "#{page.name} is in #{page.change.target_label}. Its outbound rules may be partly moved." },
+    "network_applied" => ->(page) { "#{page.name} is on #{page.change.target_label}'s network, with its rules, and not known to have restarted." },
+    "restarted" => ->(page) { "#{page.name} is on #{page.change.target_label}'s network and restarted, but isn't known to have an address there." },
+    "addressed" => ->(page) { "#{page.name} has its new address. Its DNS name may still have the old one." },
+    "dns" => ->(page) { "#{page.name} is running in #{page.change.target_label}. The console still lists it in #{page.change.source_label}." },
+    "done" => ->(_) { "Every step is done, but the console didn't record it." }
+  }.freeze
+
+  private
+
+  def applied_status
+    return [ "", "Waiting for #{@name}" ] if ungrown?
+
+    fleet_attention? ? [ "bad", "Needs attention" ] : [ "ok", "Done" ]
+  end
+
+  # The fleet agent uninstalled before the rest failed: that part is done.
+  def agent_gone? = change.removes_agent? && change.fleet_state.present?
+
+  # The worker said the instance is off, rather than that it may be.
+  def known_off? = change.failure.to_s.match?(/\A#{Regexp.escape(@name)} is powered off:/)
+
+  def failed_headline
+    return "Couldn't start #{@name}" if power_off_at && known_off? && !confirm_power_first?
+    return "#{@name} may be off" if power_off_at
+    return "The fleet agent is gone from #{@name}" if agent_gone?
+    return MOVE_FAILED.fetch(change.move_step.to_s).call(self) if change.resume?
+    return title.now if change.checks_main? && !change.plan_again?
+    return "#{title.now} can't go ahead" unless attention?
+    return "Couldn't check this change" if change.replan?
+    return "Allow list #{change.access_list['name']} is half saved" if change.unfinished_save?
+
+    change.merged? ? "#{title.now} didn't finish" : "#{title.now} stopped"
+  end
+
+  def failed_notice
+    why = change.failure
+    return Notice.new(tone: "warn", now: power_sentence, why:) if power_off_at
+    return Notice.new(tone: attention? ? "bad" : "info", now: failed_now, why:) unless change.resume?
+
+    Notice.new(tone: "bad", now: move_now, why:)
+  end
+
+  def failed_now
+    return "The rest didn't finish." if agent_gone?
+    return "Nothing was done." if change.replan?
+    return "Nothing was done." if change.checks_main?
+    return "#{'Something else changed it first. ' if change.failure.to_s.include?('conflicts with main')}Nothing was done. Make the change again." unless attention?
+    return "Some hostnames may already use the new addresses. Other changes to them wait until this is finished." if change.unfinished_save?
+    return "Nothing was touched. Try again finds out where it stopped." unless change.merged?
+    return "Nothing was touched." if untouched?
+
+    [ "It failed partway, so #{subject} may be partly changed.", ("Volume #{volume} is disconnected from #{@name}." if change.kind == "volume_delete" && change.attached_volume?) ].compact.join(" ")
+  end
+
+  # Whether its one apply said it stopped before anything changed, and nothing has run since.
+  def untouched?
+    run = change.apply_run
+    run.present? && run.failure_reason == "refused" && change.latest_run == run && Run.where(job_type: run.job_type).where("parameters->>'change_request' = ?", change.id.to_s).one?
+  end
+
+  def subject
+    return "the firewall" if ChangeRequest::NETWORK_KINDS.include?(change.kind) && change.kind != "tenant"
+
+    change.kind == "tenant" ? Tenants::Roots.label(change.tenant_key) : @name.presence || "it"
+  end
+
+  # Step 1 says what is where from what the worker read of the target's state after it failed.
+  def move_now
+    return MOVE_NOW.fetch(change.move_step).call(self) if change.move_step
+    return "#{@name} is still in #{change.source_label}. Nothing moved." if change.move_target_state == []
+
+    change.move_target_state.nil? ? "#{@name} may be recorded in both #{change.source_label} and #{change.target_label}: that couldn't be read." : "#{@name} is recorded in both #{change.source_label} and #{change.target_label}."
+  end
+
+  # Its sentences about power, whatever state the change is in.
+  def power_notice = Notice.new(tone: "warn", now: power_sentence, why: nil)
+
+  def power_sentence
+    return "The disk grew to #{change.grown_to} GB. #{@name} is still off." if known_off? && change.failure.to_s.include?("the volume was grown")
+
+    "#{@name} was shut down at #{power_off_at.utc.strftime('%-d %b %H:%M UTC')} for this change, and isn't known to be on again."
+  end
+
+  # A refusal before anything was done, by what the worker wrote (Runs::ApplyJob).
+  REFUSALS = [
+    [ /\A.+ failed on pull request #\d+:/, "Tests failed, so nothing was done." ],
+    [ /\A.+ (?:was|were) cancelled on pull request #\d+:/, "Tests were cancelled, so nothing was done." ],
+    [ /\ACI hasn't started on /, "Tests never started, so nothing was done." ],
+    [ /\A(?:.+ (?:hasn't|haven't) finished on |CI on .+ couldn't be read for |CI hasn't passed on )/, "Tests didn't finish in time, so nothing was done." ]
+  ].freeze
+
+  def waiting_notice
+    return Notice.new(tone: "warn", now: blocked, why: change.failure) if blocked
+    return Notice.new(tone: "warn", now: power_sentence, why: change.failure) if power_off_at
+
+    if change.failure.present?
+      plain = REFUSALS.find { |pattern, _| change.failure.match?(pattern) }&.last
+      return Notice.new(tone: "warn", now: plain || change.failure.upcase_first, why: (change.failure if plain))
+    end
+    # The plan that waits is an apply's own: something moved since the approval.
+    return unless change.plan_run&.job_type.to_s.end_with?("apply")
+
+    now = "Something changed since you approved, so nothing was done. Check it and approve again."
+    now = "#{now} Volume #{volume} is disconnected from #{@name} until this is approved." if change.kind == "volume_delete" && change.attached_volume?
+    Notice.new(tone: "info", now:, why: nil)
+  end
+end

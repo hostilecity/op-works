@@ -38,6 +38,8 @@ module Runs
           repo = workspace.join("repo")
           refuse_existing_records!(change, workspace, log) if change.tunnel?
           git(log).run([ "git", "checkout", "-b", change.branch ], env: base_env(workspace), chdir: repo.to_s)
+          file = repo.join(change.target_path)
+          before = file.file? ? file.read : "" # main's, before the change writes over it
           write_files(change, repo, log)
           locked = change.tunnel_values ? lock_providers!(change, workspace, log) : []
           git(log).run([ "git", "add", "--", *change.paths, *locked ], env: base_env(workspace), chdir: repo.to_s)
@@ -49,7 +51,7 @@ module Runs
           run.update_columns(commit_sha: head)
 
           plan = check(change, run, log, workspace)
-          change.waiting_on!(plan_run: run, plan:, head_sha: head, base_sha: base)
+          waits_for_approval!(change, run, plan, head_sha: head, base_sha: base, workspace:, terraform: @terraform, services: services_facts(change, workspace, before, @recaps))
           log.console("#{plan.summary} Waiting for approval: #{pull[:url]}")
         end
       end
@@ -62,7 +64,7 @@ module Runs
         main = clone(log, workspace)
         run.update_columns(commit_sha: main)
         plan = on_main { check(change, run, log, workspace) }
-        change.waiting_on!(plan_run: run, plan:, head_sha: main, base_sha: nil)
+        waits_for_approval!(change, run, plan, head_sha: main, base_sha: nil, workspace:, terraform: @terraform, services: services_facts(change, workspace, nil, @recaps))
         log.console("#{plan.summary} #{change.checks_main? ? "Main's services file and Ansible roles, as they are now," : 'Main, with the change merged,'} waits for approval.")
       end
     end
@@ -83,13 +85,19 @@ module Runs
     def check(change, run, log, workspace)
       path = workspace.join("repo", change.target_path)
       content = path.file? ? path.read : "" # main without the file, after a merge someone reverted
-      terraform = change.tunnel? ? tunnel_terraform(change, log, workspace) : nil
+      terraform = @terraform = change.tunnel? ? tunnel_terraform(change, log, workspace) : nil
       host = ansible_host(log, workspace, change.root, change.instance_name)
       env = secret_env(log)
       removal = change.removes_agent? ? playbook(log, workspace, host, env, check: true, file: "fleet_agent_remove.yml") : nil
       tunnel_removal = change.removes_tunnel? ? playbook(log, workspace, host, env, check: true, file: "cloudflare_tunnel_remove.yml") : nil
       runner_removal = change.removes_runner? ? playbook(log, workspace, host, env, check: true, file: "github_runner_remove.yml") : nil
       recap = playbook(log, workspace, host, env, check: true)
+      # Every check that ran, nil for one with no result.
+      @recaps = []
+      @recaps << removal if change.removes_agent?
+      @recaps << tunnel_removal if change.removes_tunnel?
+      @recaps << runner_removal if change.removes_runner?
+      @recaps << recap
       summary = check_summary(recap)
       summary = "#{summary} #{removal_summary(removal)}" if change.removes_agent?
       summary = "#{summary} #{removal_summary(tunnel_removal, tunnel: true)}" if change.removes_tunnel?

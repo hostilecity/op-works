@@ -22,6 +22,34 @@ module Runs
 
     def change_request(run) = ChangeRequest.find(run.parameters.fetch("change_request"))
 
+    # The plan waits for approval, with the summary the page shows, made from that same plan and stored with it
+    # (ChangeRequest#waiting_on!). A summary that can't be made is none at all, never part of one: the page then shows
+    # the plan's counts, with its technical details open.
+    def waits_for_approval!(change, run, plan, head_sha:, base_sha:, workspace:, terraform: plan, services: nil)
+      change.waiting_on!(plan_run: run, plan:, head_sha:, base_sha:, summary: change_summary(change, terraform, services || requested_services(change, workspace)))
+    end
+
+    # The error's class and place alone are reported: its message could quote the plan.
+    def change_summary(change, terraform, services)
+      Runs::ChangeSummary.for(change, terraform, services: services.respond_to?(:call) ? services.call : services)
+    rescue StandardError => e
+      place = e.backtrace_locations.to_a.find { _1.path.include?("/app/") }
+      Rails.error.report(RuntimeError.new("change ##{change.id}'s summary couldn't be made: #{e.class.name} at #{"#{File.basename(place.path)}:#{place.lineno}" if place}"), handled: true, source: "runs")
+      nil
+    end
+
+    # The services a request installs, from the services file in the commit that was planned.
+    def requested_services(change, workspace)
+      return nil unless change.kind == "request" && change.services_file
+
+      lambda do
+        repo = workspace.join("repo")
+        catalog = ServiceCatalog.new(repo)
+        after = Generated::ServicesFile.read(repo.join(Generated::ServicesFile.path_for(change.root, change.instance_name)).read, catalog:)
+        Runs::ChangeSummary::ServiceRules::Facts.new(before: nil, after:, catalog:, recaps: [])
+      end
+    end
+
     # The roots the change plans and applies, in order: two for a tenant's first change (ADR 0021 section 5).
     def roots_for(run) = change_request(run).roots
 

@@ -57,7 +57,7 @@ module Runs
       run.update_columns(summary: plan.summary)
       return unless moved || plan.fingerprint != change.approved_plan_hash
 
-      change.waiting_on!(plan_run: run, plan:, head_sha: main, base_sha: nil)
+      waits_for_approval!(change, run, plan, head_sha: main, base_sha: nil, workspace:)
       reason = moved ? "main moved after the approved plan" : "the merged commit's plan isn't the approved one"
       raise Runs::Failure.new("needs_approval", "#{reason}: nothing was applied, and the new plan waits for approval")
     end
