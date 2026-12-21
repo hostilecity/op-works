@@ -1,0 +1,199 @@
+require "rails_helper"
+
+# Grow and Delete a volume on the Disks screen (VOLUME-DISKS part 3, FR-7.1, ADR 0017; mockup disks-dialogs.html#grow
+# and #delete, disks-states.html "Changes waiting").
+RSpec.describe "Disks: grow and delete volumes", :signed_in, type: :request do
+  let(:values) do
+    { "name" => "db-1", "num_cpus" => 2, "memory_mb" => 4096, "disk_gb" => 60, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "disk_label" => "disk0",
+      "image_ovf" => "/rails/storage/images/debian13-2026-w47.ova", "disk_uuid" => true }
+  end
+  let(:data) { { "name" => "data", "size_gb" => 100, "unit" => 1, "path" => "volumes/db-1/data.vmdk" } }
+  let(:logs) { { "name" => "logs", "size_gb" => 10, "unit" => 2, "path" => "volumes/db-1/logs.vmdk" } }
+  let!(:db) { Instance.create!(tenant: "legacy/fleet", name: "db-1", address: "module.db-1", in_git: true, in_state: true, num_cpus: 2, memory_mb: 4096, disk_gb: 60, disk_count: 3) }
+  let(:secret) { enrol_second_factor(operator).first }
+
+  def volume!(name, path:, instance: nil, file: nil, **sizes)
+    Volume.create!(tenant: "legacy/fleet", address: "vsphere_virtual_disk.#{path.split('/')[1]}_#{name}", path:, name:, instance_name: instance, attached_to: instance,
+                   volumes_file: file, observed_at: Time.current, **{ declared_gb: 50, recorded_gb: 50, real_gb: 50 }.merge(sizes))
+  end
+
+  let!(:db_data) { volume!("data", path: data["path"], instance: "db-1", declared_gb: 100, recorded_gb: 100, real_gb: 100) }
+  let!(:db_logs) { volume!("logs", path: logs["path"], instance: "db-1", declared_gb: 10, recorded_gb: 10, real_gb: 10) }
+  let!(:kept) { volume!("data", path: "volumes/web-old/data.vmdk", file: "web-old") }
+  let!(:kept_logs) { volume!("logs", path: "volumes/web-old/logs.vmdk", file: "web-old", declared_gb: 3, recorded_gb: 3, real_gb: 3) }
+
+  before do
+    ChangeRequest.create!(root: "legacy/fleet", title: "Request db-1", state: "applied", files: [ { "write" => values.merge("volumes" => [ data, logs ]) } ], merge_sha: "c" * 40,
+                          merged_at: 1.day.ago, **ChangeRequest.requested_by(operator))
+  end
+
+  def page = Nokogiri::HTML(response.body)
+
+  def dialog = page.at_css("dialog#volume_change_dialog")
+
+  def grow(volume, size, **params) = post grow_volume_path(volume), params: { volume_change_request: { size_gb: size } }.merge(params)
+
+  def delete(volume, name: volume.name, code: totp_code(secret)) = post delete_volume_path(volume), params: { confirm_name: name, second_factor_code: code }
+
+  describe "Grow" do
+    it "opens over the list, saying an attached volume's instance is powered off for it, an unattached one's isn't" do
+      get disks_path(grow_volume: db_data.id, instance: "db-1")
+      expect(dialog.at_css("h2").text).to eq("Grow data")
+      expect(dialog.text).to include("data on db-1, /srv/data, now 100 GB.", "Powers db-1 off", "Approval asks you to confirm.")
+      expect(dialog.at_css("input#volume_change_request_size_gb")["min"]).to eq("101")
+      expect(dialog["data-drawer-close-url-value"]).to eq(disks_path(instance: "db-1"))
+      get disks_path(grow_volume: kept.id)
+      expect(dialog.text).to include("data, unattached, volumes/web-old/data.vmdk, now 50 GB.")
+      expect(dialog.at_css("#volume_change_powers_off")).to be_nil
+      get disks_path(grow_volume: 0)
+      expect(dialog).to be_nil
+    end
+
+    it "writes the instance's file with the volume grown, the change naming its file" do
+      grow(db_data, "200")
+      change = ChangeRequest.order(:id).last
+      expect(response).to redirect_to(change_request_path(change))
+      expect(change).to have_attributes(kind: "volume_grow", volume_path: data["path"], title: "Grow volume data on db-1 to 200 GB in fleet (Legacy)", grown_to: 200, attached_volume?: true)
+      expect(change.files).to eq([ { "write" => values.merge("volumes" => [ data.merge("size_gb" => 200), logs ]) } ])
+      expect(flash[:notice]).to start_with("Growing data.")
+      get disks_path
+      expect(page.at_css("#volume_#{db_data.id} .c-disk").text).to include("Growing")
+      expect(page.at_css("#volume_#{db_data.id} .c-size").text.squish).to eq("100 → 200 GB")
+      expect(page.at_css("#volume_#{db_data.id} .c-act a")["href"]).to eq(change_request_path(change))
+    end
+
+    it "grows an unattached volume in its volumes file" do
+      grow(kept, "80")
+      change = ChangeRequest.order(:id).last
+      expect(change).to have_attributes(kind: "volume_grow", title: "Grow volume data (unattached, from web-old) to 80 GB in fleet (Legacy)", attached_volume?: false, target_path: "tf-config/projects/fleet/volumes_web-old.tf")
+      expect(change.files).to eq([ { "volumes" => { "name" => "web-old", "volumes" => [ kept.file_values.merge("size_gb" => 80), kept_logs.file_values ] } } ])
+    end
+
+    it "takes only more than both vSphere's size and state's, and refuses a size it doesn't know" do
+      db_data.update!(real_gb: 90, recorded_gb: 120) # a grow that failed on the lock left state ahead
+      {
+        "120" => "More than 120 GB: a disk can grow, never shrink", "100" => "More than 120 GB: a disk can grow, never shrink",
+        "" => "Use a whole number of GB", "70000" => "Use a whole number of GB up to 65,536"
+      }.each do |size, words|
+        grow(db_data, size, q: "data")
+        expect(response).to have_http_status(:unprocessable_content), size
+        expect(dialog.at_css("#volume_change_request_size_gb_error").text).to eq(words), size
+        expect(dialog.css("input[type=hidden]").to_h { [ _1["name"], _1["value"] ] }).to include("q" => "data")
+      end
+      db_data.update!(real_gb: nil)
+      grow(db_data, "300")
+      expect(dialog.at_css("#volume_change_request_size_gb_error").text).to eq("Its real size isn't known yet: refresh, then grow it")
+      expect(ChangeRequest.where(kind: "volume_grow")).to be_empty
+    end
+
+    it "refuses the console's own instance, an instance with a change waiting, and a volume its file doesn't declare" do
+      allow(Rails.configuration.x).to receive(:console).and_return(Rails.configuration.x.console.merge(console_vm: { tenant: "legacy/fleet", name: "db-1" }))
+      get disks_path(grow_volume: db_data.id)
+      expect(dialog.at_css("#volume_change_refused").text).to eq("db-1 runs the console: growing its volume would power it off mid-apply.")
+      expect(dialog.at_css("button[type=submit]")).to be_nil
+      expect(VolumeChangeRequest.new(action: "delete", volume_id: db_data.id).refusal).to be_nil # a Delete doesn't power it off
+      allow(Rails.configuration.x).to receive(:console).and_call_original
+      open = ChangeRequest.propose!(root: "legacy/fleet", title: "Resize", kind: "resize", actor: operator, files: [ { "write" => values.merge("num_cpus" => 4, "volumes" => [ data, logs ]) } ])
+      grow(db_data, "200")
+      expect(dialog.at_css("#volume_change_refused").text).to include("already has a change waiting (##{open.id})")
+      open.update!(state: "rejected")
+      extra = volume!("extra", path: "volumes/db-1/extra.vmdk", instance: "db-1")
+      expect(VolumeChangeRequest.new(action: "grow", volume_id: extra.id).refusal).to eq("db-1's file on main doesn't declare extra: refresh, then grow it.")
+      db.update!(removed_at: Time.current)
+      expect(VolumeChangeRequest.new(action: "grow", volume_id: db_data.id).refusal).to eq("Its instance, db-1, isn't current: refresh, then grow it.")
+      expect(VolumeChangeRequest.new(action: "grow", volume_id: 0).refusal).to eq("That volume is gone.")
+    end
+
+    it "refuses an unattached volume whose file isn't known or is changing, or whose root a move holds" do
+      kept.update!(volumes_file: nil)
+      expect(VolumeChangeRequest.new(action: "grow", volume_id: kept.id).refusal).to eq("Its volumes file isn't on main yet: refresh, then grow it.")
+      kept.update!(volumes_file: "web-old")
+      open = ChangeRequest.propose!(root: "legacy/fleet", title: "Delete logs", kind: "volume_delete", actor: operator, volume_path: kept_logs.path,
+                                    files: [ { "volumes" => { "name" => "web-old", "volumes" => [ kept.file_values ] } } ])
+      expect(VolumeChangeRequest.new(action: "grow", volume_id: kept.id).refusal).to eq("Change ##{open.id} changes its volumes file: finish it first.")
+      open.update!(state: "rejected")
+      allow(ChangeRequest).to receive(:hold_refusal).and_return("A move holds fleet (Legacy).")
+      expect(VolumeChangeRequest.new(action: "grow", volume_id: kept.id).refusal).to eq("A move holds fleet (Legacy).")
+    end
+
+    it "turns the database's refusal of a second pending change into the form's error" do
+      form = VolumeChangeRequest.new(action: "grow", volume_id: db_data.id, size_gb: 200)
+      allow(ChangeRequest).to receive(:propose!).and_raise(ActiveRecord::RecordNotUnique)
+      expect(form.submit!(actor: operator)).to be_nil
+      expect(form.errors[:base]).to eq([ "Another change of data's file was opened just now: open it from Activity, or try again." ])
+      expect(VolumeChangeRequest.new(action: "grow").conflict_message).to include("this volume")
+    end
+  end
+
+  describe "Delete" do
+    it "opens over the list with the name to type and a fresh code" do
+      secret
+      get disks_path(delete_volume: db_logs.id)
+      expect(dialog.at_css("h2").text).to eq("Delete logs from db-1?")
+      expect(dialog.text).to include("The apply deletes volumes/db-1/logs.vmdk and everything on it. This can't be undone. It is unmounted first.", "Type logs to confirm", "Authenticator code")
+      expect(dialog.at_css("form")["action"]).to eq(delete_volume_path(db_logs))
+    end
+
+    it "takes the name typed and a fresh code, then writes the instance's file without the volume" do
+      secret
+      delete(db_logs, name: "nope")
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(dialog.text).to include("Nothing was done: type logs exactly to confirm.")
+      delete(db_logs, code: "000000")
+      expect(response).to have_http_status(:forbidden)
+      expect(dialog.text).to include("That code didn't match.")
+      expect(ChangeRequest.where(kind: "volume_delete")).to be_empty
+      delete(db_logs)
+      change = ChangeRequest.order(:id).last
+      expect(response).to redirect_to(change_request_path(change))
+      expect(change).to have_attributes(kind: "volume_delete", volume_path: logs["path"], title: "Delete volume logs on db-1 in fleet (Legacy)", attached_volume?: true)
+      expect(change.files).to eq([ { "write" => values.merge("volumes" => [ data ]) } ])
+      expect(change.file_operations.sole.last.body).not_to include("db-1_logs")
+      get disks_path
+      expect(page.at_css("#volume_#{db_logs.id} .c-disk .pill.bad").text).to eq("Deleting")
+    end
+
+    it "deletes an unattached volume from its volumes file, and the file with its last" do
+      secret
+      delete(kept)
+      change = ChangeRequest.order(:id).last
+      expect(change.files).to eq([ { "volumes" => { "name" => "web-old", "volumes" => [ kept_logs.file_values ] } } ])
+      change.update!(state: "rejected")
+      kept_logs.update!(removed_at: Time.current)
+      delete(kept, code: totp_code(secret, offset: 1))
+      expect(ChangeRequest.order(:id).last.file_operations.sole).to eq([ :delete, "tf-config/projects/fleet/volumes_web-old.tf" ])
+    end
+
+    it "is refused, disabled on its row, while a service's input on main names a path on the volume" do
+      InstanceService.create!(tenant: "legacy/fleet", name: "db-1", state: "generated", services: { "postgres" => { "data_dir" => "/srv/data/postgresql/17" }, "docker" => {} }, commit_sha: "a" * 40, synced_at: Time.current)
+      get disks_path
+      expect(page.at_css("#volume_#{db_data.id} .c-act button[disabled]").text).to eq("Delete")
+      expect(page.at_css("#volume_#{db_data.id}_in_use").text).to eq("In use")
+      expect(page.at_css("#delete_volume_#{db_logs.id}")).to be_present
+      secret
+      delete(db_data)
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(dialog.at_css("#volume_change_refused").text).to eq("postgres's data_dir is on /srv/data: it can't be deleted while a service uses it")
+      expect(ChangeRequest.where(kind: "volume_delete")).to be_empty
+    end
+
+    it "is refused while a services change of its instance is open, and again at approval when a service's input came onto it since" do
+      services = ChangeRequest.new(root: "legacy/fleet", title: "Services", state: "waiting_for_approval", kind: "services", target_path: Generated::ServicesFile.path_for("legacy/fleet", "db-1"),
+                                   files: [ { "services" => { "name" => "db-1", "services" => {} } } ], **ChangeRequest.requested_by(operator))
+      services.save!(validate: false) # its catalog isn't this spec's
+      get disks_path(delete_volume: db_data.id)
+      expect(dialog.at_css("#volume_change_refused").text).to include("Change ##{services.id} changes db-1's services: finish it first.")
+      services.update_columns(state: "rejected")
+      delete(db_data)
+      change = ChangeRequest.order(:id).last
+      change.update!(state: "waiting_for_approval", plan_hash: "p" * 64, head_sha: "b" * 40, base_sha: "a" * 40)
+      InstanceService.create!(tenant: "legacy/fleet", name: "db-1", state: "generated", services: { "docker" => { "data_root" => "/srv/data/docker" } }, commit_sha: "a" * 40, synced_at: Time.current)
+      post approve_change_request_path(change), params: { plan_hash: "p" * 64, power_off: "1", second_factor_code: totp_code(secret, offset: 1) }
+      expect(flash[:alert]).to eq("Nothing was approved: docker's data_root is on /srv/data: it can't be deleted while a service uses it. Reject this change.")
+      expect(change.reload.state).to eq("waiting_for_approval")
+      expect(change.approve!(actor: operator, plan_hash: "p" * 64)).to be(false)
+      InstanceService.where(name: "db-1").delete_all
+      expect(change.approve!(actor: operator, plan_hash: "p" * 64)).to be(true)
+    end
+  end
+end

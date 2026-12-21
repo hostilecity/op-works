@@ -34,4 +34,28 @@ RSpec.describe InstancesHelper do
     expect(helper.fleet_agent_listed?(InstanceService.new(services: { "docker" => {} }))).to be(false)
     expect(helper.fleet_agent_listed?(InstanceService.new(services: { "fleet_agent" => {} }))).to be(true)
   end
+
+  # The Disk signal watches / and the instance's volumes at /srv/<name> (VOLUME-DISKS): the worst speaks for it.
+  it "shows the worst of / and the volumes' filesystems: the first to fill, else the fullest" do
+    series = lambda do |subject, *bytes|
+      samples = bytes.each_with_index.map { |used, i| SizeSample.new(kind: "filesystem", subject:, bytes: used, capacity: 100_000, taken_at: Time.current - ((bytes.size - 1 - i) * 30).days) }
+      SizeSample::Series.new(kind: "filesystem", subject:, samples:)
+    end
+    flat = [ series.("/", 50_000, 50_000), series.("/srv/data", 85_000, 85_000), series.("/srv/other", 99_000, 99_000) ]
+    expect(helper.send(:disk_signal, flat)).to have_attributes(subject: "/", value: "50% used", level: :ok)
+    expect(helper.send(:disk_signal, flat, %w[/srv/data])).to have_attributes(subject: "/srv/data", value: "85% used", level: :warn)
+    filling = [ series.("/", 40_000, 70_000), *flat.drop(1) ]
+    expect(helper.send(:disk_signal, filling, %w[/srv/data])).to have_attributes(subject: "/", level: :fail)
+    # A full / that isn't growing outranks a volume growing slowly (filling beyond the alert's 30 days).
+    mixed = [ series.("/", 95_000, 95_000), series.("/srv/data", 10_000, 11_000) ]
+    expect(helper.send(:disk_signal, mixed, %w[/srv/data])).to have_attributes(subject: "/", value: "95% used", level: :warn)
+    # Of two filling soon, the first to fill; of two at the same level not filling, the fullest.
+    soon = [ series.("/", 10_000, 60_000), series.("/srv/data", 80_000, 95_000) ]
+    expect(helper.send(:disk_signal, soon, %w[/srv/data])).to have_attributes(subject: "/srv/data", level: :fail)
+    quiet = [ series.("/", 81_000, 81_000), series.("/srv/data", 90_000, 90_000) ]
+    expect(helper.send(:disk_signal, quiet, %w[/srv/data])).to have_attributes(subject: "/srv/data", level: :warn)
+    # A current filesystem before a stale one at the same level.
+    stale = SizeSample::Series.new(kind: "filesystem", subject: "/srv/data", samples: [ SizeSample.new(kind: "filesystem", subject: "/srv/data", bytes: 99_000, capacity: 100_000, taken_at: 5.days.ago) ])
+    expect(helper.send(:disk_signal, [ stale, series.("/", 81_000, 81_000) ], %w[/srv/data])).to have_attributes(subject: "/", level: :warn)
+  end
 end

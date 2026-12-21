@@ -40,6 +40,7 @@ class ServicesRequest
   validate :fixed_kept, if: -> { errors.none? && @fixed_changed }, prepend: true
   validate :services_fit_catalog, if: -> { errors.none? }
   validate :secrets_named_well, if: -> { errors.none? }
+  validate :volumes_kept # beside the open change refusing every services change of the instance (vm_change), said for itself
   validate :something_changes, if: -> { errors.none? }
   validate :operation_fits, if: -> { operation }, prepend: true
   validate :backups_possible, if: -> { errors.none? && operation == "install" }
@@ -444,6 +445,15 @@ class ServicesRequest
     @file = Generated::ServicesFile.new(tenant: instance.tenant, name: instance.name, services:, catalog:)
   rescue ServiceCatalog::Invalid, ArgumentError => e
     errors.add(:base, e.message.upcase_first)
+  end
+
+  # No input on a volume an open change deletes (VOLUME-DISKS part 3): its data would go with the volume.
+  def volumes_kept
+    ChangeRequest.pending.where(kind: "volume_delete", root: instance.tenant, target_path: instance.instance_file).find_each do |change|
+      mount = "/srv/#{File.basename(change.volume_path, '.vmdk')}"
+      users = Volume.users(services, mount)
+      errors.add(:base, "#{Volume.users_sentence(users, mount)}, which change ##{change.id} deletes") if users.any?
+    end
   end
 
   # A secret input names a service secret that is set, and not one the worker's own settings use (review R152-7).

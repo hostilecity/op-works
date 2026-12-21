@@ -52,7 +52,7 @@ RSpec.describe "Disks: volumes", :signed_in, type: :request do
                                                      [ "System disk, System", "web-1" ], [ "data, Volume", "Unattached, From web-old, retired" ] ])
     attached = page.at_css("#volume_#{db_data.id}")
     expect(cells(attached)[2..4]).to eq([ "100 GB", "/srv/data", "71% · 71 Bytes of 100 Bytes" ])
-    expect(attached.at_css(".c-act").text.strip).to eq("") # Grow and Delete come with the worker's power-off (part 3)
+    expect(attached.css(".c-act a").map { [ _1.text, _1["href"] ] }).to eq([ [ "Grow", disks_path(grow_volume: db_data.id) ], [ "Delete", disks_path(delete_volume: db_data.id) ] ])
     unattached = page.at_css("#volume_#{kept.id}")
     expect(cells(unattached)[2..4]).to eq([ "50 GB", "—", "Not mounted" ])
     expect(unattached.at_css("a#attach_#{kept.id}")["href"]).to eq(disks_path(attach: kept.id))

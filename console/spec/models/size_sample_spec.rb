@@ -34,6 +34,19 @@ RSpec.describe SizeSample do
     expect(described_class.filling(now:)).to be_empty
   end
 
+  it "counts an attached volume's filesystem at /srv/<name> as filling too, and an unattached or removed one's not (VOLUME-DISKS)" do
+    Instance.create!(tenant: "legacy/shadetree", name: "kiosk-3", address: "module.kiosk-3", in_git: true, in_state: true)
+    volume = ->(name, **rest) { Volume.create!(tenant: "legacy/shadetree", address: "vsphere_virtual_disk.kiosk-3_#{name}", path: "volumes/kiosk-3/#{name}.vmdk", name:, observed_at: now, declared_gb: 50, **rest) }
+    volume.("data", instance_name: "kiosk-3", attached_to: "kiosk-3")
+    volume.("logs", instance_name: "kiosk-3", attached_to: "kiosk-3", removed_at: now)
+    %w[/srv/data /srv/logs /srv/other].each do |subject|
+      sample(subject, 60_000, 60, name: "kiosk-3")
+      sample(subject, 95_000, 0, name: "kiosk-3")
+    end
+    expect(described_class.filling(now:).map { [ _2, _3.subject ] }).to eq([ %w[kiosk-3 /srv/data] ])
+    expect(Volume.mounts_by_instance(tenants: [ "legacy/shadetree" ], names: %w[kiosk-3 other])).to eq([ "legacy/shadetree", "kiosk-3" ] => %w[/srv/data])
+  end
+
   it "doesn't guess with under a week of samples, a shrinking filesystem, or no capacity" do
     sample("/", 60_000, 3)
     sample("/", 90_000, 0)

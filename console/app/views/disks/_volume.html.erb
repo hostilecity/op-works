@@ -51,7 +51,7 @@
         </div>
       <% end %>
       <% if form.powers_off? %>
-        <p class="hint" id="volume_powers_off"><%= status(:warn, "Powers #{form.instance.name} off") %> Its first volume turns on disk UUIDs, which powers it off and on again during the apply. Approval asks you to confirm.</p>
+        <div class="hint space-y-1" id="volume_powers_off"><p><%= status(:warn, "Powers #{form.instance.name} off") %></p><p>Its first volume turns on disk UUIDs, which powers it off and on again during the apply. Approval asks you to confirm.</p></div>
       <% end %>
     </div>
     <div class="svc-df">

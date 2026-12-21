@@ -39,6 +39,8 @@ Rails.application.routes.draw do
   get "disks" => "disks#index", as: :disks
   post "disks/:id/grow" => "disks#grow", as: :grow_disk
   post "disks/volumes" => "disks#volume", as: :disk_volume
+  post "disks/volumes/:id/grow" => "disks#grow_volume", as: :grow_volume
+  post "disks/volumes/:id/delete" => "disks#delete_volume", as: :delete_volume
   post "disks/:id/mount" => "disks#mount", as: :mount_volumes
   resources :instances, only: %i[index show] do
     post :refresh, on: :collection
@@ -147,6 +149,8 @@ Rails.application.routes.draw do
       post :approve
       post :reject
       post :plan_again
+      # A Grow's instance the worker powered off and didn't power on again (VOLUME-DISKS part 3): its power is as wanted.
+      post :power_checked
       # fleet-cmdb (ADR 0015): retiring a retired VM's host again, or the fleet agent's after its Remove (FLEET-AGENT-SERVICE).
       post :retire_fleet_host
       # A move's ways on (TENANT-MOVE): Resume and Abandon need a second factor; Revert and the tidy change open changes.

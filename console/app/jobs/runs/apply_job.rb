@@ -25,6 +25,7 @@ module Runs
     include TerraformWork
     include ChangeRequestWork
     include MoveWork
+    include VolumeSequence
 
     job_type "apply"
     CHANGE_STATE = "applying"
@@ -50,11 +51,13 @@ module Runs
       failing_change(change, from: "applying") do
         raise Runs::Failure.new("refused", "the change has no approval") unless change.approved_plan_hash && change.approved_head_sha
 
+        restore_power!(change, log) # an instance an earlier run powered off for a Grow (Runs::VolumeSequence)
         refuse_held!(change) # at once, and again once CI has passed: a move may have taken the root meanwhile
         await_checks!(change, run, log)
         refuse_held!(change)
         recheck_removable!(change, run, log)
-        merged_now = merge!(change, log) unless change.merged? || change.of_main?
+        unmount_before_merge!(change, run, log) unless change.merged? # a volume's Delete (Runs::VolumeSequence)
+        merged_now = remounting_unmerged(change, log) { merge!(change, log) } unless change.merged? || change.of_main?
 
         in_workspace(run) do |workspace|
           main = clone(log, workspace, depth: HISTORY)
@@ -66,10 +69,10 @@ module Runs
           if moved || plan.fingerprint != change.approved_plan_hash
             change.waiting_on!(plan_run: run, plan:, head_sha: main, base_sha: nil)
             reason = moved ? "main moved after the approved plan" : "the merged commit's plan isn't the approved one"
-            raise Runs::Failure.new("needs_approval", "#{reason}: nothing was applied, and the new plan waits for approval")
+            raise Runs::Failure.new("needs_approval", "#{reason}: nothing was applied, and the new plan waits for approval#{unmounted_note(change)}")
           end
 
-          apply_roots(log, workspace, change.roots)
+          volume_apply(change, run, log, workspace, plan) { apply_roots(log, workspace, change.roots) }
           services_plan_hash = request_services_plan(change, log, workspace)
           ChangeRequest.transaction do # a revert's holds and its move go with it, all or none
             change.update!(state: "applied", guest_grows_disk: grows_disk?(change, workspace), services_plan_hash:)
@@ -278,9 +281,11 @@ module Runs
     end
 
     # An Add or an Attach (VOLUME-DISKS): once Terraform attached the disk, the volumes step formats a blank one and mounts
-    # it (Runs::VolumesJob). The disk stays attached whatever it finds; a failure to start it is only logged.
+    # it (Runs::VolumesJob). After an attached volume's Grow, it grows the filesystem online. The disk stays attached whatever it finds; a failure to start it is only logged.
     def mount_volumes(change, log)
-      return unless ChangeRequest::VOLUME_KINDS.include?(change.kind) && change.applied?
+      return unless (ChangeRequest::VOLUME_KINDS.include?(change.kind) || (change.kind == "volume_grow" && change.attached_volume?)) && change.applied?
+      # An instance a Grow found off and left off (Runs::VolumeSequence): Ansible can't reach it.
+      return log.console("#{@volume_left_off} is off, so no volumes run was started: its filesystem grows when the volumes step next runs on it, once it is on.") if @volume_left_off
 
       Runs.mount_volumes!(tenant: change.root, name: change.instance_name, actor: Audit::SYSTEM)
       log.console("Mounting #{change.instance_name}'s volumes with Ansible, in a run of its own.")

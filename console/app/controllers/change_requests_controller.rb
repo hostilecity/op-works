@@ -28,6 +28,8 @@ class ChangeRequestsController < ApplicationController
 
   def approve
     plan_hash = params[:plan_hash].is_a?(String) ? params[:plan_hash] : nil
+    return redirect_to(change_request_path(@change), alert: "Nothing was approved: #{@change.volume_in_use}") if @change.volume_in_use
+
     if @change.approve!(actor: Current.operator, plan_hash:, power_off: params[:power_off] == "1")
       show_run @change.apply_run, notice: @change.checks_main? ? "Approved. The worker applies main with Ansible." : "Approved. The worker merges the pull request and applies the merged commit."
     else
@@ -83,6 +85,15 @@ class ChangeRequestsController < ApplicationController
     show_run tidy.latest_run, change: tidy, notice: "Tidying move ##{@change.id}. Approve it once both plans show no changes."
   rescue ChangeRequest::Held, ActiveRecord::RecordInvalid => e
     redirect_to change_request_path(@change), alert: "Nothing was proposed: #{e.message}"
+  end
+
+  def power_checked
+    notice = if @change.power_checked!(actor: Current.operator)
+      "Noted: the console no longer powers #{@change.instance_name} on for this change."
+    else
+      "There was nothing to confirm."
+    end
+    redirect_to change_request_path(@change), notice:
   end
 
   def plan_again

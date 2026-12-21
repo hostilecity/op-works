@@ -106,4 +106,105 @@ RSpec.describe VsphereGuestinfo do
     soap("FindByInventoryPath", body: envelope(%(<FindByInventoryPathResponse xmlns="urn:vim25"/>)))
     expect(reader.dhcp("gone")).to be_nil
   end
+
+  # Volumes (VOLUME-DISKS part 3): an attached volume's Grow powers its instance off and on; sizes come from vSphere.
+  describe "volumes" do
+    def property(path, val, type: "VirtualMachine")
+      stub_request(:post, sdk).with(body: %r{<vim25:type>#{type}</vim25:type><vim25:pathSet>#{Regexp.escape(path)}</vim25:pathSet>})
+                              .to_return(status: 200, headers: { "Content-Type" => "text/xml" },
+                                         body: envelope(%(<RetrievePropertiesExResponse xmlns="urn:vim25" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><returnval><objects><propSet><name>#{path}</name><val>#{val}</val></propSet></objects></returnval></RetrievePropertiesExResponse>)))
+    end
+
+    def task(*states, reason: nil)
+      responses = states.map do |state|
+        { status: 200, headers: { "Content-Type" => "text/xml" },
+          body: envelope(%(<RetrievePropertiesExResponse xmlns="urn:vim25"><returnval><objects><propSet><name>info</name><val><key>haTask-1</key><state>#{state}</state>) +
+                         (reason ? %(<error><localizedMessage>#{reason}</localizedMessage></error>) : "") + "#{yield if block_given?}</val></propSet></objects></returnval></RetrievePropertiesExResponse>") }
+      end
+      stub_request(:post, sdk).with(body: %r{<vim25:type>Task</vim25:type>}).to_return(*responses)
+    end
+
+    def no_vm = soap("FindByInventoryPath", body: envelope(%(<FindByInventoryPathResponse xmlns="urn:vim25"/>)))
+
+    before { allow(reader).to receive(:sleep) }
+
+    it "reads the power state and the guest tools, asks the guest to shut down, and powers the VM on, waiting for the task" do
+      property("runtime.powerState", "poweredOn")
+      expect(reader.power_state("db-1")).to eq("poweredOn")
+      property("guest.toolsRunningStatus", "guestToolsNotRunning")
+      expect(reader.tools_running?("db-1")).to be(false)
+      property("guest.toolsRunningStatus", "guestToolsRunning")
+      expect(reader.tools_running?("db-1")).to be(true)
+      shutdown = soap("ShutdownGuest", body: envelope("<ShutdownGuestResponse/>"))
+      expect(reader.shutdown_guest("db-1")).to be(true)
+      expect(shutdown.with(body: %r{<vim25:_this type="VirtualMachine">42</vim25:_this>})).to have_been_made
+      soap("PowerOnVM_Task", body: envelope(%(<PowerOnVM_TaskResponse xmlns="urn:vim25"><returnval type="Task">haTask-1</returnval></PowerOnVM_TaskResponse>)))
+      task("running", "success")
+      expect(reader.power_on("db-1")).to be(true)
+      expect(a_request(:post, sdk).with(body: %r{<vim25:obj type="Task">haTask-1</vim25:obj>})).to have_been_made.twice
+      no_vm
+      expect(reader.power_state("gone")).to be_nil
+      expect(reader.tools_running?("gone")).to be(false)
+      expect(reader.shutdown_guest("gone")).to be(false)
+      expect(reader.power_on("gone")).to be(false)
+    end
+
+    it "raises when the task fails or doesn't finish, beating the run while it waits" do
+      beats = 0
+      reader = described_class.new(settings: { "server" => "esxi.lan", "user" => "svc-console" }, password: "pw", beat: -> { beats += 1 })
+      allow(reader).to receive(:sleep)
+      soap("PowerOnVM_Task", body: envelope(%(<PowerOnVM_TaskResponse xmlns="urn:vim25"><returnval type="Task">haTask-1</returnval></PowerOnVM_TaskResponse>)))
+      task("error", reason: "The attempted operation cannot be performed in the current state (Powered on).")
+      expect { reader.power_on("db-1") }.to raise_error(described_class::Error, "the host's task failed: The attempted operation cannot be performed in the current state (Powered on).")
+      task("error")
+      expect { reader.power_on("db-1") }.to raise_error(described_class::Error, "the host's task failed: no reason given")
+      stub_const("VsphereGuestinfo::TASK_WAIT", -1.second)
+      task("running")
+      expect { reader.power_on("db-1") }.to raise_error(described_class::Error, /didn't finish within/)
+      expect(beats).to be_positive
+    end
+
+    it "reads an attached disk's size from its VM, by its file, whole GB or not" do
+      disks = ->(kb) do
+        property("config.hardware.device", %(<VirtualDevice xsi:type="VirtualDisk"><key>2000</key><backing><fileName>[datastore1] db-1/db-1.vmdk</fileName></backing><capacityInKB>62914560</capacityInKB></VirtualDevice>) +
+                                           %(<VirtualDevice xsi:type="VirtualDisk"><key>2001</key><backing><fileName>[datastore1] volumes/db-1/data.vmdk</fileName></backing><capacityInKB>#{kb}</capacityInKB></VirtualDevice>) +
+                                           %(<VirtualDevice xsi:type="VirtualCdrom"><key>3000</key></VirtualDevice>))
+      end
+      disks.(209_715_200)
+      expect(reader.attached_disk_gb("db-1", "volumes/db-1/data.vmdk")).to eq(200)
+      disks.(1_572_864)
+      expect(reader.attached_disk_gb("db-1", "volumes/db-1/data.vmdk")).to eq(1.5)
+      expect(reader.attached_disk_gb("db-1", "volumes/db-1/logs.vmdk")).to be_nil
+      disks.("")
+      expect(reader.attached_disk_gb("db-1", "volumes/db-1/data.vmdk")).to be_nil
+      no_vm
+      expect(reader.attached_disk_gb("gone", "volumes/gone/data.vmdk")).to be_nil
+    end
+
+    it "reads a disk file's size with the datastore's browser, attached or not" do
+      soap("FindByInventoryPath", body: envelope(%(<FindByInventoryPathResponse xmlns="urn:vim25"><returnval type="Datastore">ds-1</returnval></FindByInventoryPathResponse>)))
+      property("browser", "ha-browser", type: "Datastore")
+      soap("SearchDatastore_Task", body: envelope(%(<SearchDatastore_TaskResponse xmlns="urn:vim25"><returnval type="Task">haTask-1</returnval></SearchDatastore_TaskResponse>)))
+      task("success") { %(<result><folderPath>[datastore1] volumes/web-old</folderPath><file><path>data.vmdk</path><capacityKb>52428800</capacityKb></file></result>) }
+      expect(reader.file_disk_gb("volumes/web-old/data.vmdk")).to eq(50)
+      expect(a_request(:post, sdk).with(body: %r{<vim25:inventoryPath>ha-datacenter/datastore/datastore1</vim25:inventoryPath>})).to have_been_made
+      expect(a_request(:post, sdk).with(body: %r{<vim25:_this type="HostDatastoreBrowser">ha-browser</vim25:_this><vim25:datastorePath>\[datastore1\] volumes/web-old</vim25:datastorePath>.*VmDiskFileQuery.*<vim25:matchPattern>data.vmdk</vim25:matchPattern>}m)).to have_been_made
+      expect(reader.file_disk_gb("volumes/web-old/logs.vmdk")).to be_nil
+      logins = a_request(:post, sdk).with(body: /<vim25:Login>/)
+      expect(logins).to have_been_made.times(2)
+      task("error", reason: "NoPermission")
+      found = reader.file_disk_gbs(%w[volumes/web-old/data.vmdk volumes/web-old/logs.vmdk])
+      expect(found.transform_values { _1.is_a?(described_class::Error) ? _1.message : _1 }).to eq("volumes/web-old/data.vmdk" => "the host's task failed: NoPermission",
+                                                                                                "volumes/web-old/logs.vmdk" => "the host's task failed: NoPermission")
+      expect(logins).to have_been_made.times(3) # both, signed in once
+      expect { reader.file_disk_gb("volumes/web-old/data.vmdk") }.to raise_error(described_class::Error, "the host's task failed: NoPermission")
+      no_vm
+      expect { reader.file_disk_gb("volumes/web-old/data.vmdk") }.to raise_error(described_class::Error, "the host has no datastore datastore1")
+    end
+
+    it "names the datastore modules/placement puts volumes on" do
+      placement = Rails.root.join("../tf-config/modules/placement").glob("*.tf").map(&:read).join
+      expect(placement).to match(/"#{described_class::DATASTORE}"/)
+    end
+  end
 end

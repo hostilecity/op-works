@@ -7,10 +7,12 @@ class SizeSample < ApplicationRecord
   ALERT_WITHIN = 30.days
   # Sizes older than this aren't news: a host whose checks fail stops raising alerts from them (review R157-4).
   STALE_AFTER = 3.days
-  # The filesystems of the disks that can be resized and monitored: the system disk's root, for now; volumes join when
-  # they exist. The Disk signal, the disk chip and the disk-fill alert read only these; other filesystems, such as
-  # /boot/efi, a separate /var or tmpfs, are kept in the CSV only (owner, 2026-12-19).
+  # The filesystems of the disks that can be resized and monitored: the system disk's root, and each attached volume at
+  # /srv/<name> (monitored; VOLUME-DISKS). The Disk signal, the disk chip and the disk-fill alert read only these; other
+  # filesystems, such as /boot/efi, a separate /var or tmpfs, are kept in the CSV only (owner, 2026-12-19).
   MONITORED = %w[/].freeze
+  # Later than any filesystem fills: one that isn't filling sorts after those that are.
+  FAR = Time.utc(9999)
 
   belongs_to :run, optional: true
 
@@ -77,12 +79,18 @@ class SizeSample < ApplicationRecord
         .map { |(kind, subject), samples| Series.new(kind:, subject:, samples:) }
   end
 
-  # MONITORED filesystems on current instances, measured within STALE_AFTER, expected to fill within ALERT_WITHIN:
+  # The filesystems monitored on an instance with these volume mounts: / and each of them.
+  def self.monitored(volume_mounts) = [ *MONITORED, *volume_mounts ]
+
+  # Monitored filesystems on current instances, measured within STALE_AFTER, expected to fill within ALERT_WITHIN:
   # [[tenant, name, series]]. Only instances with a recent sample are read.
   def self.filling(now: Time.current)
-    recent = where(kind: "filesystem", subject: MONITORED, taken_at: (now - STALE_AFTER)..).distinct.pluck(:tenant, :name)
-    (recent & Instance.current.pluck(:tenant, :name)).flat_map do |tenant, name|
-      series_for(tenant, name, now:).select { _1.subject.in?(MONITORED) && _1.full_at && _1.full_at < now + ALERT_WITHIN }.map { [ tenant, name, _1 ] }
+    recent = where(kind: "filesystem", taken_at: (now - STALE_AFTER)..).distinct.pluck(:tenant, :name)
+    current = recent & Instance.current.pluck(:tenant, :name)
+    mounts = Volume.mounts_by_instance(tenants: current.map(&:first).uniq, names: current.map(&:last).uniq)
+    current.flat_map do |tenant, name|
+      watched = monitored(mounts.fetch([ tenant, name ], []))
+      series_for(tenant, name, now:).select { _1.subject.in?(watched) && _1.full_at && _1.full_at < now + ALERT_WITHIN }.map { [ tenant, name, _1 ] }
     end
   end
 

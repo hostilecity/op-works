@@ -5,6 +5,7 @@ module Integrations
     # the network privilege, and nothing that manages VMs, other host configuration or permissions (NFR-1).
     class VsphereNetwork < Vsphere
       NEEDED = %w[Host.Config.Network].freeze
+      VOLUMES = {}.freeze # volumes are the VM account's
       # An allowlist, the other way round from the VM account's: anything but the network privilege and the read-only
       # System ones is more than it needs, so a privilege no list here names still fails.
       FORBIDDEN = /\A(?!Host\.Config\.Network\z|System\.(?:Anonymous|Read|View)\z)/

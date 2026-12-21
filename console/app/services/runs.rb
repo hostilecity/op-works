@@ -249,6 +249,7 @@ module Runs
   def fail_change(run, message)
     from = { "propose" => "proposing", "apply" => "applying", "fleet_retire" => :fleet }[run.job_type] or return
     change = ChangeRequest.find_by(id: run.parameters["change_request"]) or return
+    message = change.with_power_note(message) # a Grow's sequence stopped with its instance off (Runs::VolumeSequence)
     from == :fleet ? change.fleet_failed!(message) : change.failed!(from:, message:)
   end
 

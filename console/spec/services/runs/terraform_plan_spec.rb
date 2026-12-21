@@ -302,11 +302,14 @@ RSpec.describe Runs::TerraformPlan do
     it "refuses a grow of a volume attached to an instance that isn't powered off, until the worker powers it off for one" do
       %w[on suspended].each do |state|
         expect(plan_with(power_state: state, changes: [ grow(10, 12) ]).disk_refusals).to eq([
-          "The plan would grow volume volumes/web/data.vmdk while web isn't powered off: ESXi locks the disk of a running instance, and the console doesn't power one off for a grow yet. Refused."
+          "The plan would grow volume volumes/web/data.vmdk while web isn't powered off: ESXi locks the disk of a running instance, and only the volume's own Grow powers it off for one. Refused."
         ])
       end
       expect(plan_with(power_state: "off", changes: [ grow(10, 12) ]).disk_refusals).to eq([])
       expect(plan_with(disks: [ system ], power_state: "on", changes: [ grow(10, 12) ]).disk_refusals).to eq([]) # unattached: no lock
+      # The volume's own Grow: the worker powers the instance off for the apply (Runs::VolumeSequence).
+      expect(plan_with(power_state: "on", changes: [ grow(10, 12) ]).disk_refusals(growing: [ "[datastore1] volumes/web/data.vmdk" ])).to eq([])
+      expect(plan_with(power_state: "on", changes: [ grow(10, 12) ]).disk_refusals(growing: [ "volumes/web/other.vmdk" ]).size).to eq(1)
     end
 
     it "gives vSphere's size beside state's when it refuses a shrink of a volume whose state is stale" do
@@ -358,6 +361,27 @@ RSpec.describe Runs::TerraformPlan do
       expect(declared.()).not_to include("volumes")
       call["expressions"].except!("volume_units", "volume_paths", "enable_disk_uuid")
       expect(declared.().keys).not_to include("volumes", "disk_uuid")
+    end
+    # A Delete's detach as the provider plans it (VOLUME-DISKS part 3): removing the middle of three disks shifts the last
+    # one up, and leaves computed fields (key, device_address, uuid) unknown.
+    it "takes a detach of a middle disk as the provider plans it, and nothing that changes another disk's identity or settings" do
+      disk = ->(label, unit, path = nil, size: 10) { { "label" => label, "unit_number" => unit, "size" => size, "attach" => !path.nil?, "path" => path, "key" => 2000 + unit, "device_address" => "scsi:0:#{unit}", "uuid" => "6000c29#{unit}", "io_share_count" => 1000, "thin_provisioned" => true } }
+      before = { "name" => "db-1", "num_cpus" => 2, "memory" => 4096, "disk" => [ disk.("disk0", 0, size: 60), disk.("volume-data", 1, "volumes/db-1/data.vmdk"), disk.("volume-logs", 2, "volumes/db-1/logs.vmdk") ] }
+      computed = { "key" => true, "device_address" => true, "uuid" => true }
+      change = lambda do |after_disks, unknown = [ {}, computed ], **rest|
+        after = before.merge(rest, "disk" => after_disks.map { |d| d.reject { |k, _| computed.key?(k) && d["label"] == "volume-logs" } })
+        { "address" => "module.db-1.vsphere_virtual_machine.this", "type" => "vsphere_virtual_machine", "mode" => "managed",
+          "change" => { "actions" => %w[update], "before" => before, "after" => after, "after_unknown" => { "disk" => unknown, "vapp_transport" => true } } }
+      end
+      plan = described_class.new({})
+      kept = [ before["disk"][0], before["disk"][2] ]
+      expect(plan.detaches_only?(change.(kept), "volumes/db-1/data.vmdk")).to be(true)
+      expect(plan.detaches_only?(change.(kept, num_cpus: 8), "volumes/db-1/data.vmdk")).to be(false)
+      expect(plan.detaches_only?(change.([ kept[0].merge("size" => 80), kept[1] ]), "volumes/db-1/data.vmdk")).to be(false)
+      # An identity key is never the provider's to compute: a path or unit it says it doesn't know yet is a change.
+      expect(plan.detaches_only?(change.([ kept[0], kept[1].merge("path" => nil) ], [ {}, computed.merge("path" => true) ]), "volumes/db-1/data.vmdk")).to be(false)
+      expect(plan.detaches_only?(change.([ kept[0], kept[1].merge("unit_number" => 1) ], [ {}, computed.merge("unit_number" => true) ]), "volumes/db-1/data.vmdk")).to be(false)
+      expect(plan.detaches_only?(change.(before["disk"]), "volumes/db-1/data.vmdk")).to be(false) # nothing detached
     end
   end
 end

@@ -5,7 +5,13 @@
 # disk_only); Add volume and Attach open a volume change (VolumeRequest); each is approved like any resize. While a
 # volume's change is open, its row says Adding or Attaching, linked to its pull request.
 class DisksController < ApplicationController
+  include ConfirmsName
+
   before_action -> { response.headers["Cache-Control"] = "no-store" }
+  before_action :load_volume_change, only: :delete_volume
+  # Deleting a volume takes its name typed and a fresh second factor (ADR 0017), checked before anything else.
+  before_action -> { refuse_unconfirmed_name(@volume_change.volume&.name.to_s, action: :index) unless name_confirmed?(@volume_change.volume&.name) }, only: :delete_volume
+  require_second_factor "delete_volume", fresh: true, only: :delete_volume
 
   SHOW = %w[all attached unattached].freeze
 
@@ -15,6 +21,7 @@ class DisksController < ApplicationController
       format.html do
         @grow = grow_request(params[:grow])
         @volume = volume_request
+        @volume_change = volume_change_request
       end
       format.csv { send_data(csv, type: "text/csv", filename: @filters[:instance] ? "#{@filters[:instance]}-sizes.csv" : "sizes.csv") }
     end
@@ -46,6 +53,16 @@ class DisksController < ApplicationController
     render :index, status: :unprocessable_content
   end
 
+  # Grow a volume: a larger size only. A refused one shows its dialog again, with the reason.
+  def grow_volume
+    form = params[:volume_change_request].is_a?(ActionController::Parameters) ? params[:volume_change_request].permit(:size_gb) : {}
+    @volume_change = VolumeChangeRequest.new(action: "grow", volume_id: params[:id], **form.to_h.symbolize_keys)
+    submit_volume_change("Growing")
+  end
+
+  # Delete a volume, its name typed and a fresh second factor given (both checked before this runs).
+  def delete_volume = submit_volume_change("Deleting")
+
   # Runs the volumes step on an instance again (VOLUME-DISKS), from a failed run's page.
   def mount
     instance = Instance.current.find(params[:id])
@@ -57,6 +74,37 @@ class DisksController < ApplicationController
 
   private
 
+  def load_volume_change
+    load_rows
+    @volume_change = VolumeChangeRequest.new(action: "delete", volume_id: params[:id])
+  end
+
+  def submit_volume_change(verb)
+    change = @volume_change.submit!(actor: Current.operator)
+    return redirect_to(change_request_path(change), notice: "#{verb} #{@volume_change.volume.name}. The worker is opening the pull request and planning it.") if change
+
+    load_rows
+    render :index, status: :unprocessable_content
+  end
+
+  # A refused code shows the Delete dialog again, with the reason.
+  def second_factor_refused(result)
+    return super unless action_name == "delete_volume"
+
+    render :index, status: (result.status == :locked ? :too_many_requests : :forbidden)
+  end
+
+  # Grow (?grow_volume=<id>) or Delete (?delete_volume=<id>) of a volume listed.
+  def volume_change_request
+    [ %w[grow grow_volume], %w[delete delete_volume] ].each do |action, param|
+      next if params[param].blank?
+
+      volume = Volume.current.find_by(id: params[param]) or return nil
+      return VolumeChangeRequest.new(action:, volume_id: volume.id)
+    end
+    nil
+  end
+
   def load_rows
     instances = Instance.current.to_a
     @instance_names = instances.map(&:name).uniq.sort
@@ -65,10 +113,19 @@ class DisksController < ApplicationController
     by_key = instances.index_by { [ _1.tenant, _1.name ] }
     filesystems = ->(instance) { instance ? sizes.fetch([ instance.tenant, instance.name ], []) : [] }
     system = instances.map { helpers.system_disk_row(_1, filesystems.(_1)) }
-    pending, taken = pending_volume_rows(by_key)
-    kept = Volume.current.order(:name, :path).reject { taken.include?([ _1.tenant, _1.path ]) }.filter_map do |volume|
+    current_volumes = Volume.current.order(:name, :path).to_a
+    pending, taken = pending_volume_rows(by_key, current_volumes)
+    # The services using each attached volume, which disable its Delete: every instance's recorded services, read once.
+    services = InstanceService.where(tenant: instances.map(&:tenant).uniq, name: instances.map(&:name).uniq).index_by { [ _1.tenant, _1.name ] }
+    @volume_users = current_volumes.select(&:instance_name).to_h { [ _1.id, Volume.users(services[[ _1.tenant, _1.instance_name ]]&.services, _1.mount) ] }
+    changing = ChangeRequest.pending.where(kind: ChangeRequest::VOLUME_CHANGE_KINDS).order(:id).index_by { [ _1.root, _1.volume_path ] }
+    kept = current_volumes.reject { taken.include?([ _1.tenant, _1.path ]) }.filter_map do |volume|
       instance = volume.instance_name && by_key[[ volume.tenant, volume.instance_name ]]
-      helpers.volume_row(volume, instance, filesystems.(instance)) if instance || volume.volumes_file
+      next unless instance || volume.volumes_file
+
+      row = helpers.volume_row(volume, instance, filesystems.(instance))
+      change = changing[[ volume.tenant, volume.path ]]
+      change ? row.with(state: change.kind == "volume_grow" ? "growing" : "deleting", change:) : row
     end
     rows = (system + kept + pending).sort_by { |row| [ row.instance ? 0 : 1, row.instance&.name.to_s, row.instance&.tenant.to_s, system_row?(row) ? "" : row.name ] }.select { matches?(_1) }
     @counts = { "all" => rows.size, "attached" => rows.count { _1.instance }, "unattached" => rows.count { _1.instance.nil? } }
@@ -80,11 +137,12 @@ class DisksController < ApplicationController
 
   # Rows for the volumes open changes add or attach, and the unattached volumes those attaches take ([tenant, path]): a
   # change's new volume is one its instance file has that its instance doesn't yet.
-  def pending_volume_rows(by_key)
+  def pending_volume_rows(by_key, current_volumes)
     rows, taken = [], []
+    attached = current_volumes.select(&:instance_name).group_by { [ _1.tenant, _1.instance_name ] }
     ChangeRequest.pending.where(kind: ChangeRequest::VOLUME_KINDS).order(:id).each do |change|
       instance = by_key[[ change.root, change.instance_name ]] or next
-      have = Volume.current.where(tenant: change.root, instance_name: instance.name).pluck(:path)
+      have = attached.fetch([ change.root, instance.name ], []).map(&:path)
       Array(change.files.first.dig("write", "volumes")).reject { have.include?(_1["path"]) }.each do |added|
         taken << [ change.root, added["path"] ] if change.kind == "volume_attach"
         rows << DisksHelper::VolumeRow.new(name: added["name"], instance:, volume: nil, size_gb: added["size_gb"], filesystem: nil,

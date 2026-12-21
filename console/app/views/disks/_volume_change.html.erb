@@ -1,0 +1,47 @@
+<%# Grow or Delete a volume (VOLUME-DISKS, FR-7.1, ADR 0017; mockup disks-dialogs.html#grow and #delete): each through a
+    pull request. Delete takes the volume's name typed and a fresh code. A refusal is said in place of the form. %>
+<%# locals: (form:, filters:) %>
+<% back = disks_list_path(filters) %>
+<% volume = form.volume %>
+<% errors = form.errors %>
+<% grow = form.grow? %>
+<% refusal = form.refusal || (errors[:base].first unless grow) %>
+<div class="svc-scrim" aria-hidden="true"></div>
+<dialog id="volume_change_dialog" class="svc-dialog" open aria-labelledby="volume_change_dialog_title" data-controller="drawer" data-drawer-close-url-value="<%= back %>"
+        data-drawer-opener-value="<%= "#{grow ? 'grow' : 'delete'}_volume_#{volume&.id}" %>" data-action="cancel->drawer#cancel">
+  <%= form_with model: form, scope: :volume_change_request, url: volume ? (grow ? grow_volume_path(volume) : delete_volume_path(volume)) : back, method: :post, data: { turbo: false } do |f| %>
+    <% filters.compact.each do |name, value| %><%= hidden_field_tag name, value, id: nil %><% end %>
+    <div class="svc-dh">
+      <h2 id="volume_change_dialog_title"><%= grow ? "Grow #{volume&.name}" : "Delete #{volume&.name}#{" from #{form.instance.name}" if form.instance}?" %></h2>
+      <%= link_to back, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %>
+    </div>
+    <div class="svc-db">
+      <% if refusal %>
+        <p><%= status(:warn, grow ? "Can't grow it here" : "Can't delete it here") %></p>
+        <p class="hint" id="volume_change_refused"><%= refusal %></p>
+      <% elsif grow %>
+        <p><strong><%= volume.name %></strong><%= form.instance ? " on #{form.instance.name}, " : ", unattached, " %><span class="font-mono"><%= form.instance ? volume.mount : volume.path %></span>, now <%= volume.size_gb %> GB.</p>
+        <div class="svc-f">
+          <%= f.label :size_gb, "New size" %>
+          <span class="flex items-center gap-1.5 text-ink">
+            <%= f.number_field :size_gb, min: form.floor_gb.to_i + 1, step: 1, required: true, class: "fld w-28",
+                               "aria-invalid": ("true" if errors[:size_gb].any?), "aria-describedby": ("volume_change_request_size_gb_error" if errors[:size_gb].any?) %> GB
+          </span>
+          <% if errors[:size_gb].any? %><span id="volume_change_request_size_gb_error" class="text-xs text-fail"><%= errors[:size_gb].first %></span><% end %>
+        </div>
+        <% if form.powers_off? %>
+          <div class="hint space-y-1" id="volume_change_powers_off"><p><%= status(:warn, "Powers #{form.instance.name} off") %></p><p>ESXi grows a disk only with its instance off: the worker shuts it down for the apply and starts it again straight after. Approval asks you to confirm.</p></div>
+        <% end %>
+      <% else %>
+        <div class="notice-alert" role="note"><p>The apply deletes <span class="font-mono"><%= volume.path %></span> and everything on it. This can't be undone.<%= " It is unmounted first." if form.instance %></p></div>
+        <%= render "second_factors/prompt", result: second_factor_result, ask: true, label: "Authenticator code", id: "volume_second_factor" %>
+        <%= render "shared/confirm_name", name: volume.name, button: "Delete #{volume.name}", id: "confirm_volume_name", action: :delete_volume %>
+      <% end %>
+    </div>
+    <div class="svc-df">
+      <span class="l">Opens a pull request</span>
+      <%= link_to "Cancel", back, class: "btn-outline", data: { action: "drawer#close" } %>
+      <% if grow && !refusal %><button type="submit" class="btn">Open pull request</button><% end %>
+    </div>
+  <% end %>
+</dialog>

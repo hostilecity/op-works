@@ -63,13 +63,19 @@ class ChangeRequest < ApplicationRecord
   # The later change of the same file that took this one's place (CHANGE-PR-CLEANUP).
   belongs_to :superseded_by, class_name: "ChangeRequest", optional: true
 
-  KINDS = %w[request resize retire services access access_migrate tenant move tidy revert tenant_root access_control access_list volume_add volume_attach].freeze
+  KINDS = %w[request resize retire services access access_migrate tenant move tidy revert tenant_root access_control access_list volume_add volume_attach volume_grow volume_delete].freeze
   # Volumes (VOLUME-DISKS, ADR 0017): an Add writes the instance's file with a new volume; an Attach writes it with an
   # unattached volume, then the volumes file it leaves, written without it or deleted with its last
   # ([{ "write" => ... }, { "volumes" => { "name" => <retired instance>, "volumes" => [...] } }]). A retire of an instance
   # with volumes writes its volumes file last, with the volumes it already holds. Each is applied by Terraform, then
   # the volumes Ansible step formats and mounts an added or attached one (Runs::VolumesJob).
   VOLUME_KINDS = %w[volume_add volume_attach].freeze
+  # A Grow or a Delete of one volume (volume_path, its disk file): an attached one's instance file, written with the
+  # volume grown or without it ([{ "write" => ... }]); an unattached one's volumes file, the same way
+  # ([{ "volumes" => { "name", "volumes" } }], deleted with its last). A Delete's file has no block for the volume, so
+  # no prevent_destroy for it either: the plan check allows that one deletion and nothing else. An attached volume's
+  # Grow powers its instance off and on again around the apply, and a Delete unmounts it first (Runs::VolumeSequence).
+  VOLUME_CHANGE_KINDS = %w[volume_grow volume_delete].freeze
   # Kinds kept only for the history of their rows (LEGACY_KINDS): read-only, never made again, never planned or applied.
   # agent_version: Settings, Fleet agent's changes of the version file, gone with it (owner, 2026-12-17).
   LEGACY_KINDS = %w[agent_version].freeze
@@ -78,7 +84,7 @@ class ChangeRequest < ApplicationRecord
   # The kinds a later change of the same file supersedes when they failed unmerged (CHANGE-PR-CLEANUP): one instance's
   # file, which nothing else follows. A tenant's changes are its tenant's to end (Tenant.release!,
   # TenantDeletion), and a move's are its own (Resume, Revert, Abandon); a tenant_root change holds a whole folder.
-  SUPERSEDABLE_KINDS = %w[request resize retire services access access_migrate access_control volume_add volume_attach].freeze
+  SUPERSEDABLE_KINDS = %w[request resize retire services access access_migrate access_control volume_add volume_attach volume_grow volume_delete].freeze
   TENANT_STEPS = %w[create assign drop remove root].freeze
   # The job types each kind proposes and applies with: Terraform's, or Ansible's for a change of services (P4-INSTALL).
   PROPOSE_JOB = Hash.new("propose").merge("services" => "service_propose").freeze
@@ -102,6 +108,8 @@ class ChangeRequest < ApplicationRecord
   validates :root, inclusion: { in: ->(change) { NETWORK_KINDS.include?(change.kind) ? [ Tenants::Roots::NETWORK ] : Tenants::Roots.vm } }, if: :roots_checked?
   validates :source_root, inclusion: { in: ->(change) { Tenants::Roots.vm - [ change.root ] } }, allow_nil: true, if: :roots_checked?
   validates :title, presence: true, length: { maximum: 120 }
+  validates :volume_path, format: { with: Generated::InstanceFile::VOLUME_PATH }, if: -> { VOLUME_CHANGE_KINDS.include?(kind) }
+  validates :volume_path, absence: true, unless: -> { VOLUME_CHANGE_KINDS.include?(kind) }
   validate :files_are_generated_files, unless: :legacy?
   validate :files_match_kind, unless: :legacy?
   validate :image_not_retired
@@ -237,6 +245,48 @@ class ChangeRequest < ApplicationRecord
 
   # The instance this change is for, by its file's name: also the VM's hostname.
   def instance_name = File.basename(target_path.to_s).sub(/(?:\.services\.yml|\.tf)\z/, "").sub(/\A(?:instance|access_control|access|import|removed)_/, "")
+
+  # Whether the volume a Grow or Delete acts on is attached: its instance's file is the change's.
+  def attached_volume? = VOLUME_CHANGE_KINDS.include?(kind) && files.first.to_h.key?("write")
+
+  # Why a volume's Delete can't be approved, or nil: a service whose input on main, as the worker last recorded it, is on
+  # the volume (Volume.users; owner, 2026-12-19). Checked when it is opened and here; the apply checks main's file again
+  # just before the unmount (Runs::VolumeSequence).
+  def volume_in_use
+    return nil unless kind == "volume_delete" && attached_volume?
+
+    mount = "/srv/#{File.basename(volume_path, '.vmdk')}"
+    users = Volume.users(InstanceService.find_by(tenant: root, name: instance_name)&.services, mount)
+    "#{Volume.users_sentence(users, mount)}: it can't be deleted while a service uses it. Reject this change." if users.any?
+  end
+
+  # The operator says the instance the worker powered off for this change's Grow, and didn't power on again, is on or
+  # off as they want it: the change's runs stop powering it on (Runs::VolumeSize#restore_power!). False when there is
+  # nothing to confirm.
+  def power_checked!(actor:)
+    self.class.transaction do
+      lock!
+      next false unless volume_powered_off_at
+
+      off_at = volume_powered_off_at
+      update_columns(volume_powered_off_at: nil, updated_at: Time.current)
+      Audit.record(actor:, action: Audit::Actions::CHANGE_POWER_CHECKED, target: self, changes: { "powered_off_at" => off_at.utc.iso8601, "instance" => instance_name })
+      true
+    end
+  end
+
+  # A failure's message, saying so when the worker powered the change's instance off for a Grow and didn't power it on
+  # again (Runs::VolumeSequence), unless it says so already.
+  def with_power_note(message)
+    return message unless volume_powered_off_at
+    return message if message.to_s.match?(/may (?:still )?(?:be )?power(?:ed)? off|is powered off|powered \S+ off for this grow/)
+
+    "#{message.to_s.delete_suffix('.')}. #{instance_name} may be powered off: the worker powered it off for this grow. Plan again powers it on first, or power it on in ESXi's host client " \
+      "and confirm on this change's page."
+  end
+
+  # The size a Grow asks for.
+  def grown_to = Array(files.first.dig("write", "volumes") || files.first.dig("volumes", "volumes")).find { _1["path"] == volume_path }&.fetch("size_gb")
 
   # The services file a request writes beside its VM (SERVICES-MARKETPLACE), or nil.
   def services_file = kind == "request" ? files.find { _1.is_a?(Hash) && _1.key?("services") }&.fetch("services") : nil
@@ -391,6 +441,7 @@ class ChangeRequest < ApplicationRecord
       next false unless waiting_for_approval? && plan_hash.present? && ActiveSupport::SecurityUtils.secure_compare(plan_hash.to_s, self.plan_hash.to_s)
       next false if needs_power_off && !power_off
       next false if kind == "tidy" && !tidy_plans_empty?
+      next false if volume_in_use
       if kind == "tenant_root" # its refusals again, under the request lock (LEGACY-TENANT-DELETE)
         RequestLock.take
         next false if root_deletion_refusal
@@ -777,6 +828,7 @@ class ChangeRequest < ApplicationRecord
     shape = [ [ "write" ] ] if kind == "request" && shape == [ [ "write" ], [ "services" ] ]
     return tunnel_files_match(shape) if kind == "services" && shape.size == 2
     return volume_files_match(shape) if VOLUME_KINDS.include?(kind)
+    return volume_change_files_match(shape) if VOLUME_CHANGE_KINDS.include?(kind)
     return retire_files_match if kind == "retire" && shape.size > 1
     wanted = { "request" => [ [ "write" ] ], "resize" => [ [ "write" ] ], "retire" => [ [ "delete" ] ], "services" => [ [ "services" ] ] }[kind]
     return errors.add(:files, "must be one #{{ 'retire' => 'delete', 'services' => 'services file' }.fetch(kind, 'write')} for a #{kind}") if wanted && shape != wanted
@@ -832,6 +884,18 @@ class ChangeRequest < ApplicationRecord
     return if kind == "volume_attach" && shape.size == 2 && values.is_a?(Hash) && Generated::InstanceFile::NAME.match?(values["name"].to_s) && values["name"] != instance_name
 
     errors.add(:files, "must be the instance's file, then the volumes file its volume leaves, for a volume_attach")
+  end
+
+  # A Grow or a Delete: the one file that declares the volume, written with it grown (still declared) or without it.
+  def volume_change_files_match(shape)
+    declared = case shape
+    when [ [ "write" ] ] then Array(files.first.dig("write", "volumes"))
+    when [ [ "volumes" ] ] then Generated::InstanceFile::NAME.match?(files.first.dig("volumes", "name").to_s) ? Array(files.first.dig("volumes", "volumes")) : nil
+    end
+    return errors.add(:files, "must be the file that declares the volume, alone, for a #{kind}") unless declared
+    return if declared.any? { _1.is_a?(Hash) && _1["path"] == volume_path } == (kind == "volume_grow")
+
+    errors.add(:files, kind == "volume_grow" ? "must still declare the volume it grows" : "must no longer declare the volume it deletes")
   end
 
   # An allow list's save (ADR 0025): one list, its new addresses, and the roots whose files use it.
@@ -989,7 +1053,7 @@ class ChangeRequest < ApplicationRecord
       next move_delete_allowed(target.to_s) if MOVE_KINDS.include?(kind)
 
       match = Generated::Writer::PATH.match(target.to_s) || (Generated::TunnelFile::PATH.match(target.to_s) if %w[services retire].include?(kind)) ||
-              (Generated::VolumesFile::PATH.match(target.to_s) if kind == "volume_attach")
+              (Generated::VolumesFile::PATH.match(target.to_s) if %w[volume_attach volume_delete].include?(kind))
       errors.add(:files, "can delete only #{Tenants::Roots.label(root)}'s instance files") unless match && Tenants::Roots.key_at(match[:root]) == root
     end
     errors.add(:files, "can't name one file twice") if paths.uniq.size != paths.size

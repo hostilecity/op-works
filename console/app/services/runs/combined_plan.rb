@@ -25,7 +25,7 @@ module Runs
     def managed_changes = plans.values.flat_map(&:managed_changes)
 
     # Every root's VMs (VM-ONE-SHAPE's disk check).
-    def disk_refusals(deleting: []) = plans.values.flat_map { _1.disk_refusals(deleting:) }
+    def disk_refusals(deleting: [], growing: []) = plans.values.flat_map { _1.disk_refusals(deleting:, growing:) }
 
     # Named by root, since two roots may hold one address.
     def removing(pattern) = plans.flat_map { |key, plan| plan.removing(pattern).map { "#{_1} (#{key})" } }

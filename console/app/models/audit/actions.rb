@@ -25,6 +25,9 @@ module Audit
     CHANGE_APPROVED = "change_request.approved"
     CHANGE_REJECTED = "change_request.rejected"
     CHANGE_SUPERSEDED = "change_request.superseded"
+    # An operator said the instance a Grow's worker powered off and didn't power on again is as they want it
+    # (VOLUME-DISKS part 3).
+    CHANGE_POWER_CHECKED = "change_request.power_checked"
     # An access change took another operation while it waited for approval (ACCESS-V3): a new commit on its branch.
     CHANGE_JOINED = "change_request.joined"
     TENANT_DELETING = "tenant.deleting"
@@ -76,6 +79,7 @@ module Audit
       CHANGE_APPROVED => "Change approved",
       CHANGE_REJECTED => "Change rejected",
       CHANGE_SUPERSEDED => "Change superseded",
+      CHANGE_POWER_CHECKED => "Instance's power confirmed after a grow",
       CHANGE_JOINED => "Change extended",
       TENANT_DELETING => "Tenant deletion started",
       TENANT_DELETED => "Tenant deleted",

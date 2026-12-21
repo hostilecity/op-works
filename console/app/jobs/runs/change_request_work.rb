@@ -42,7 +42,7 @@ module Runs
       plans = roots.to_h { |key, root| [ key, terraform_plan(log, @root_workspaces[key], root, lock:) ] }
       plan = plans.size == 1 ? plans.values.first : Runs::CombinedPlan.new(plans)
       refuse_protected!(plan, change.root)
-      refuse_disk_changes!(plan)
+      refuse_disk_changes!(plan, change)
       refuse_unexpected_plan!(plan, change)
       refuse_outside_access_apps!(plans, change)
       plan
@@ -90,7 +90,8 @@ module Runs
     rescue Runs::Parked
       raise # waiting, not failing: the change stays as it is
     rescue Runs::Failure, StandardError => e
-      change.failed!(from:, message: e.is_a?(Runs::Failure) ? e.message : "the worker hit an error (#{e.class.name.demodulize})", final: e.is_a?(Runs::Final))
+      message = e.is_a?(Runs::Failure) ? e.message : "the worker hit an error (#{e.class.name.demodulize})"
+      change.failed!(from:, message: change.reload.with_power_note(message), final: e.is_a?(Runs::Final))
       raise
     end
 
@@ -104,8 +105,12 @@ module Runs
 
     # A plan that changes any VM's disks beyond growing one, whatever the change's kind (VM-ONE-SHAPE): a wrong disk label
     # would delete a disk, and the provider doesn't stop it (TerraformPlan#disk_refusals).
-    def refuse_disk_changes!(plan)
-      refusals = plan.disk_refusals
+    # A volume's Delete may delete that one volume; an attached volume's Grow may grow it while its instance runs, as the
+    # worker powers the instance off for the apply (Runs::VolumeSequence).
+    def refuse_disk_changes!(plan, change = nil)
+      path = change&.volume_path
+      growing = change&.kind == "volume_grow" && change.attached_volume? ? [ path ] : []
+      refusals = plan.disk_refusals(deleting: change&.kind == "volume_delete" ? [ path ] : [], growing:)
       return if refusals.empty?
 
       raise Runs::Failure.new("refused", "#{refusals.first(3).join(' ')} Nothing was changed.")
@@ -125,6 +130,7 @@ module Runs
       return refuse_move_plan!(plan, change) if change.kind == "move"
       return refuse_unless_empty!(plan, change) if %w[tidy revert].include?(change.kind)
       return if change.kind == "services" # Cloudflare Tunnel's: only its own module may change (Runs::TunnelWork#tunnel_terraform)
+      return refuse_volume_plan!(plan, change) if ChangeRequest::VOLUME_CHANGE_KINDS.include?(change.kind)
 
       address = "module.#{change.instance_name}"
       action = plan.instances.find { _1.address == address }&.planned_action
@@ -132,6 +138,49 @@ module Runs
       return if ALLOWED_ACTIONS.fetch(change.kind).include?(action)
 
       raise Runs::Failure.new("refused", "the plan would #{action || 'not touch'} #{address}, which a #{change.kind} never does: nothing was changed")
+    end
+
+    # A volume's Grow changes its vsphere_virtual_disk's size in place to the size asked, and nothing else; its Delete
+    # deletes it and, when attached, updates its instance's VM only to detach it (TerraformPlan#detaches_only?), and
+    # nothing else (ADR 0017). Anything else on main is the owner's to apply first. A plan that leaves the disk alone is
+    # refused: for a Grow, state already records that size, though vSphere may not have it (a grow that failed on ESXi's
+    # lock, VOLUMES-SPIKE quirk 1), unless vSphere has the size asked already, as an earlier run grew it; for a Delete,
+    # nothing would delete it.
+    def refuse_volume_plan!(plan, change)
+      path = change.volume_path
+      grow = change.kind == "volume_grow"
+      disk = volume_disk(plan, path)
+      if disk.nil? || (!grow && disk.dig("change", "actions") != %w[delete])
+        refuse_untouched_volume!(change, path) unless grow && disk.nil? && grown_already?(change, plan)
+      end
+
+      vm = "module.#{change.instance_name}.vsphere_virtual_machine.this"
+      wrong = plan.managed_changes.filter_map do |resource|
+        actions, address = resource.dig("change", "actions"), resource["address"].to_s
+        next if resource.equal?(disk) && (!grow || (actions == %w[update] && resource.dig("change", "after", "size") == change.grown_to))
+        next if !grow && change.attached_volume? && address == vm && actions == %w[update] && plan.detaches_only?(resource, path)
+
+        "#{actions.join(' and ')} #{address}"
+      end
+      return if wrong.empty?
+
+      raise Runs::Failure.new("refused", "a volume's #{grow ? 'Grow' : 'Delete'} changes only #{path}#{' and its detach' unless grow}, but the plan would " \
+                                         "#{wrong.first(3).to_sentence}: apply main first, then Plan again; nothing was changed", plan_again: true)
+    end
+
+    # The plan's change of the volume's own vsphere_virtual_disk, or nil.
+    def volume_disk(plan, path) = plan.managed_changes.find { _1["type"] == "vsphere_virtual_disk" && Runs::TerraformPlan.volume_path((_1.dig("change", "before") || _1.dig("change", "after")).to_h["vmdk_path"]) == path }
+
+    # A Grow whose earlier run grew the disk and stopped after (a power-on that failed): vSphere has the size asked.
+    def grown_already?(change, plan) = real_volume_gb(change, vm: plan.attached_instance(change.volume_path)) == change.grown_to
+
+    def refuse_untouched_volume!(change, path)
+      if change.kind == "volume_grow"
+        raise Runs::Failure.new("refused", "the plan leaves #{path} alone: Terraform's state already records #{change.grown_to} GB, though vSphere may not have it " \
+                                           "(a grow that failed). Grow it beyond #{change.grown_to} GB instead; nothing was changed")
+      end
+
+      raise Runs::Failure.new("refused", "the plan doesn't delete #{path}: is it in Terraform's state? Nothing was changed")
     end
 
     # Cloudflare Access (ADR 0025): an allow list's save may only update the list's reusable Allow policies, in place; an
