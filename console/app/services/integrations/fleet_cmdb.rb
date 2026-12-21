@@ -25,9 +25,10 @@ module Integrations
       end
     end
 
-    # liveness: online, stale or offline for an active host; nil otherwise, and before its first heartbeat.
-    Host = Data.define(:id, :hostname, :enrollment_state, :managed, :liveness) do
-      def initialize(liveness: nil, **rest) = super
+    # liveness: online, stale or offline for an active host; nil otherwise, and before its first heartbeat. last_seen_at:
+    # its agent's last heartbeat, or nil.
+    Host = Data.define(:id, :hostname, :enrollment_state, :managed, :liveness, :last_seen_at) do
+      def initialize(liveness: nil, last_seen_at: nil, **rest) = super
     end
     Issued = Data.define(:host, :token, :expires_at)
 
@@ -61,6 +62,11 @@ module Integrations
     # POST /hosts/:id/enrollment_token: a new token for the console's own pending host that has never enrolled; earlier
     # unused tokens for it stop working (scope hosts:preregister).
     def enrollment_token(id) = issued(call(:post, "/hosts/#{Integer(id)}/enrollment_token", {}, expect: 201))
+
+    # POST /hosts/:id/reenroll: a token that re-enrolls the console's own active host on a new machine, its agent's old
+    # credential refused once the token is redeemed (scope hosts:reenroll, high risk: ADR 0015 as amended; owner,
+    # 2026-12-21). Only a rebuilt instance's services install asks for one (Runs::FleetEnrollment).
+    def reenroll(id) = issued(call(:post, "/hosts/#{Integer(id)}/reenroll", {}, expect: 201))
 
     # GET /hosts?hostname=: the hosts that are not retired with exactly this hostname (scope hosts:read). One page of 50
     # is plenty: fleet-cmdb lets the API pre-register one host per hostname, and the dashboard rarely makes more.
@@ -120,8 +126,9 @@ module Integrations
 
     def host(json)
       liveness = json["liveness"].to_s[/\A[a-z_]{1,16}\z/]
+      seen = json["last_seen_at"].is_a?(String) ? Time.iso8601(json["last_seen_at"]) : nil
       Host.new(id: Integer(json.fetch("id")), hostname: json.fetch("hostname").to_s, enrollment_state: json.fetch("enrollment_state").to_s,
-               managed: json.fetch("managed") == true, liveness:)
+               managed: json.fetch("managed") == true, liveness:, last_seen_at: seen)
     rescue KeyError, ArgumentError, TypeError, NoMethodError
       raise Http::Unreachable, "fleet-cmdb's answer wasn't a host"
     end

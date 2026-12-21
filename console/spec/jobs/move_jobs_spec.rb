@@ -291,6 +291,13 @@ RSpec.describe "Move jobs" do
       expect(RetireRequest.new(instance: moved.reload).refusal).to be_nil
     end
 
+    it "takes a rebuild marker's creation in a tidy's or a revert's plan for nothing (VOLUME-REBUILD; review of #359)" do
+      marker = resource_change("module.sandbox.terraform_data.rebuild", "terraform_data", %w[create], after: { "input" => "42" })
+      check = Object.new.extend(Runs::ChangeRequestWork)
+      both = Runs::CombinedPlan.new({ "ci" => Runs::TerraformPlan.new(plan_document([ marker ])), "legacy/shadetree" => Runs::TerraformPlan.new(empty_plan) })
+      %w[tidy revert].each { |kind| expect(check.send(:refuse_unless_empty!, both, ChangeRequest.new(kind:))).to be_nil }
+    end
+
     it "refuses a tidy plan that isn't empty, and the approval of one whose plans aren't" do
       show("ci", 3, move_dns_plan)
       change = approved

@@ -43,8 +43,13 @@ resource "vsphere_virtual_machine" "this" {
   memory           = var.memory
   guest_id         = var.guest_id
 
+  # A rebuilt instance keeps its MAC address (owner, 2026-12-21), so its DHCP reservation, made by MAC, and its address
+  # survive the replace: the rebuild's instance file pins the address its VM had in state. Without it, vSphere assigns one
+  # (use_static_mac false and mac_address unset, as every instance had before), and the plan is unchanged.
   network_interface {
-    network_id = var.network_id
+    network_id     = var.network_id
+    use_static_mac = var.mac_address != null
+    mac_address    = var.mac_address
   }
 
   # Only at creation: ignored afterwards (below).

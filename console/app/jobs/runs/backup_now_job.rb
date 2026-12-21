@@ -19,6 +19,9 @@ module Runs
     parameter :rebuild, :choice, in: [ RebuildRequest::GATE ], optional: true
     # The instance's name, typed on the Rebuild card to confirm losing the data on its system disk.
     parameter :confirm_name, :name, optional: true
+    # The services the card listed as on the system disk, as one digest (RebuildRequest.confirmed_digest): the change
+    # opens only if the list is the same then (review of #359).
+    parameter :confirmed_data, :identifier, optional: true
     # Its own key, not the Ansible one: a backup may take hours, and reads, checks and maintenance go on beside it as
     # they do beside the timer's.
     limits_concurrency to: 1, key: ->(run_id) { "backup_now:#{Run.find(run_id).parameters['instance']}" }, duration: 7.hours
@@ -52,13 +55,19 @@ module Runs
 
     private
 
-    # The rebuild's change, opened by the worker for whoever clicked, once the backup succeeded: refused, nothing is
-    # opened, and the run fails saying the backup succeeded and why the rebuild wasn't opened.
+    # The rebuild's change, opened by the worker for whoever clicked, once the backup succeeded, and only while they may
+    # still sign in (on the allowlist): refused, nothing is opened, and the run fails saying the backup succeeded and why
+    # the rebuild wasn't opened.
     def open_rebuild(run, log)
       tenant, name = run.parameters.values_at("tenant", "instance")
+      starter = run.starter
+      unless starter.is_a?(Operator) && starter.allowlisted?
+        raise Runs::Failure.new("refused", "The backup succeeded, but the rebuild wasn't opened: whoever started it is no longer on the allowlist.")
+      end
+
       instance = Instance.current.find_by(tenant:, name:)
-      request = instance && RebuildRequest.new(instance:, confirm_name: run.parameters["confirm_name"], gate: run)
-      change = request&.submit!(actor: run.starter)
+      request = instance && RebuildRequest.new(instance:, confirm_name: run.parameters["confirm_name"], confirmed_digest: run.parameters["confirmed_data"], gate: run)
+      change = request&.submit!(actor: starter)
       unless change
         reason = request ? request.errors[:base].first : "#{name} isn't an instance in #{Tenants::Roots.label(tenant)} now."
         raise Runs::Failure.new("refused", "The backup succeeded, but the rebuild wasn't opened: #{reason}")

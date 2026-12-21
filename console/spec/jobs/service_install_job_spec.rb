@@ -126,21 +126,17 @@ RSpec.describe Runs::ServiceInstallJob do
     expect(Runs.install_services!(change: rebuild, actor: Audit::SYSTEM)).to have_attributes(job_type: "service_install", parameters: { "tenant" => "fleet", "change_request" => rebuild.id })
   end
 
-  # SSH host keys (owner, 2026-12-21): a rebuild without volumes installs first, so its install is the run that trusts
-  # the new VM's key; a request's install never forgets one.
-  it "forgets the host's pinned key before first_boot.yml only for a rebuild its apply marked" do
+  # SSH host keys (review of #359): the volumes run is a rebuild's first contact, always; its install never touches a key.
+  it "never forgets or replaces a pinned key, a rebuild's install included" do
     known = workspaces.join("ssh/known_hosts")
     FileUtils.mkdir_p(known.dirname)
     known.write("#{host} ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOld\n")
-    expect(install.log_lines.pluck(:text).grep(/Forgot/)).to be_empty
-    expect(known.read).to include(host)
     id = ChangeRequest.maximum(:id).to_i + 1
     rebuild = ChangeRequest.create!(id:, root: "fleet", title: "Rebuild web", kind: "rebuild", state: "applied", services_plan_hash: approved, host_key_retrust_at: Time.current,
                                     files: [ { "write" => change.files.first["write"].merge("rebuild" => id.to_s) } ], **ChangeRequest.requested_by(operator))
-    recaps({}, { changed: 12 })
-    fake.join("count").delete
     run = Runs.install_services!(change: rebuild, actor: Audit::SYSTEM).tap { described_class.perform_now(_1.id) }.reload
-    expect(run.log_lines.pluck(:text)).to include("Forgot #{host}'s pinned SSH host key: the rebuild replaced its instance, so this run trusts the new key on first contact.")
-    expect(known.read).not_to include(host) # the stand-in pins no new key
+    expect(run.log_lines.pluck(:text).grep(/Trusted|Connecting/)).to be_empty
+    expect(known.read).to eq("#{host} ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOld\n")
+    expect(calls.select { _1["tool"] == "ssh-keygen" }).to be_empty
   end
 end

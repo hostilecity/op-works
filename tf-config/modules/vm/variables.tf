@@ -155,3 +155,14 @@ variable "rebuild" {
     error_message = "rebuild is a change's id: a whole number."
   }
 }
+
+variable "mac_address" {
+  description = "The network card's MAC address, pinned by a rebuild (ADR 0017, VOLUME-REBUILD) so the instance keeps its DHCP reservation, or null for one vSphere assigns."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.mac_address == null || can(regex("^([0-9a-f]{2}:){5}[0-9a-f]{2}$", var.mac_address))
+    error_message = "mac_address is six lowercase hexadecimal pairs separated by colons."
+  }
+}

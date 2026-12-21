@@ -48,10 +48,10 @@ module Runs
 
         host = ansible_host(log, workspace, change.root, name)
         env = secret_env(log)
-        booted = with_rebuilt_host_key(change, log, workspace, host) { playbook(log, workspace, host, env, check: false, file: "first_boot.yml") }
+        booted = playbook(log, workspace, host, env, check: false, file: "first_boot.yml")
         raise Runs::Failure.new("exit_status", "#{name} didn't come up for Ansible: #{unfinished(booted)}") unless booted&.finished?
 
-        recap = playbook(log, workspace, host, env.merge(fleet_env(log, change.root, name, content)), check: false)
+        recap = playbook(log, workspace, host, env.merge(fleet_env(log, change.root, name, content, rebuilt: (change if change.kind == "rebuild"))), check: false)
         drop_unused_host(run, log, change.root, name)
         raise Runs::Failure.new("exit_status", "Ansible didn't finish installing #{name}'s services: #{unfinished(recap)}") unless recap&.finished?
 

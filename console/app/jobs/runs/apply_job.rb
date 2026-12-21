@@ -304,22 +304,17 @@ module Runs
     end
 
     # A rebuild (VOLUME-REBUILD) applied: the new VM mounts its volumes at first boot, then the volumes step checks them
-    # (and formats only a blank one, as ever); its services are installed again only once that has succeeded
-    # (Runs::VolumesJob#services_next), so none starts before its volumes are mounted. Without volumes, the services
-    # install starts at once. A failure to start either is only logged: the volumes run's Retry, or the Services tab's,
-    # starts it again.
+    # (and formats only a blank one, as ever). It is always started, volumes or none, as it is the first contact with the
+    # new VM, which trusts its new SSH host key (review of #359); with none, it only waits for the instance and cloud-init.
+    # Its services are installed again only once it has succeeded (Runs::VolumesJob#services_next), so none starts
+    # before its volumes are mounted. A failure to start it is only logged: the run page's Retry starts it again.
     def rebuilt(change, log)
       return unless change.applied?
 
-      if Array(change.files.first.dig("write", "volumes")).any?
-        Runs.mount_volumes!(tenant: change.root, name: change.instance_name, actor: Audit::SYSTEM, change:)
-        log.console("Mounting #{change.instance_name}'s volumes with Ansible, in a run of its own; its services are installed again once they are mounted.")
-      elsif change.services_plan_hash
-        Runs.install_services!(change:, actor: Audit::SYSTEM)
-        log.console("Installing #{change.instance_name}'s services again with Ansible, in a run of its own.")
-      end
+      Runs.mount_volumes!(tenant: change.root, name: change.instance_name, actor: Audit::SYSTEM, change:)
+      log.console("Checking #{change.instance_name}'s volumes with Ansible, in a run of its own, which trusts its new SSH host key; its services are installed again once it succeeds.")
     rescue StandardError => e
-      log.console("Couldn't start #{change.instance_name}'s next step after the rebuild (#{e.class.name.demodulize}); Retry it from its run.")
+      log.console("Couldn't start #{change.instance_name}'s volumes run after the rebuild (#{e.class.name.demodulize}); start it from the Rebuild card.")
     end
 
     # What the request's approval covers of its services (SERVICES-MARKETPLACE): its services file and the ansible/ tree on

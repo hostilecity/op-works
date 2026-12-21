@@ -9,13 +9,12 @@ RSpec.describe Runs::IntegrationCheckJob do
 
   before do
     Integration.transaction { integration.change!(settings: { url: "https://fleet.lan", dashboard_url: "https://fleet.example.com" }, secret: token, actor: operator) }
-    # The scope probes (ADR 0015): past the scope check for the scopes the console uses, refused for hosts:reenroll.
-    stub_request(:post, %r{\Ahttps://fleet.lan/api/operator/v1/hosts(/\d+/retire)?\z}).to_return(status: 404, body: "{}")
-    stub_request(:post, %r{/reenroll\z}).to_return(status: 403, body: "{}")
+    # The scope probes (ADR 0015 as amended): past the scope check for every scope the console uses, hosts:reenroll among them.
+    stub_request(:post, %r{\Ahttps://fleet.lan/api/operator/v1/hosts(/\d+/(retire|reenroll))?\z}).to_return(status: 404, body: "{}")
   end
 
   let(:passed) do
-    [ "Reads hosts through fleet-cmdb's operator API", "Holds hosts:preregister and hosts:retire, to pre-register and retire its own hosts", "Doesn't hold hosts:reenroll" ]
+    [ "Reads hosts through fleet-cmdb's operator API", "Holds hosts:preregister, hosts:retire, and hosts:reenroll, to pre-register, retire and re-enroll its own hosts" ]
   end
 
   # As Settings starts one: the run becomes the integration's latest test.

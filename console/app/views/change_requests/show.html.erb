@@ -111,6 +111,12 @@
         <p class="hint">Merges the pull request once Infra CI has passed, and only after the worker has read the root again on main, holding its lock: its folder unchanged, its state still holding nothing, its plan still showing no changes. Nothing is applied: the tenant is then marked deleted, and its empty state object stays in the bucket.</p>
       <% elsif @change.kind == "rebuild" %>
         <p class="hint" id="rebuild_approve">Merges the pull request once Infra CI has passed, then shuts <%= @change.instance_name %> down cleanly and applies the merged commit, which replaces it, and only if its plan is this one. Then its volumes are checked and its services applied again.</p>
+        <% case (backup = @change.rebuild_backup) %>
+        <% when :skipped %>
+          <p id="rebuild_backup"><%= status(:warn, "Backup skipped") %></p>
+        <% when Run %>
+          <p id="rebuild_backup"><%= status(:ok, "Backed up") %> <span class="hint"><%= clock(backup.finished_at || backup.created_at) %> · <%= link_to "Run ##{backup.id} →", run_path(backup), class: "text-primary" %></span></p>
+        <% end %>
         <% if (lost = Array(@change.rebuild_data_lost)).any? %>
           <div class="notice-alert" role="note" id="rebuild_data_lost"><p><%= lost.to_sentence %> <%= lost.one? ? "is" : "are" %> on the system disk: rebuilding loses <%= lost.one? ? "it" : "them" %>, as confirmed when the change opened.</p></div>
         <% end %>

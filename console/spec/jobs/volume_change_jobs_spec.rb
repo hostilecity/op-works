@@ -480,6 +480,18 @@ RSpec.describe "Volume Grow and Delete runs" do
                                            "apply main first, then Plan again; nothing was changed")
     end
 
+    # Every VM's marker, created by the first plan of a root not applied since modules/vm took it, is harmless: a create
+    # never replaces anything (VOLUME-REBUILD; review of #359).
+    it "takes a rebuild marker's creation for nothing, beside a Grow or a Delete" do
+      marker = { "address" => "module.lb.terraform_data.rebuild", "module_address" => "module.lb", "mode" => "managed", "type" => "terraform_data", "name" => "rebuild",
+                 "change" => { "actions" => %w[create], "before" => nil, "after" => { "input" => nil }, "after_unknown" => {} } }
+      vm_access!
+      allow(Runs::VolumeAnsible).to receive(:new).and_return(instance_double(Runs::VolumeAnsible, unmount: Runs::AnsibleWork::Recap.new(ok: 1, changed: 1, unreachable: 0, failed: 0)))
+      expect(apply!(grow_attached(plan(%w[update], extra: [ marker ]))).state).to eq("applied")
+      ChangeRequest.update_all(state: "rejected")
+      expect(apply!(approved("volume_delete", [ { "write" => values.merge("volumes" => []) } ], plan(%w[delete], extra: [ detach, marker ]))).state).to eq("applied")
+    end
+
     it "refuses a Delete that deletes nothing, or changes anything beyond its disk and its detach" do
       vm_access!
       allow(Runs::VolumeAnsible).to receive(:new).and_return(instance_double(Runs::VolumeAnsible, unmount: Runs::AnsibleWork::Recap.new(ok: 1, changed: 1, unreachable: 0, failed: 0)))

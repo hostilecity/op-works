@@ -135,6 +135,8 @@ RSpec.describe VsphereGuestinfo do
       expect(reader.tools_running?("db-1")).to be(false)
       property("guest.toolsRunningStatus", "guestToolsRunning")
       expect(reader.tools_running?("db-1")).to be(true)
+      property("config.uuid", "4213a2b0-0000-0000-0000-000000000001")
+      expect(reader.vm_id("db-1")).to eq("4213a2b0-0000-0000-0000-000000000001")
       shutdown = soap("ShutdownGuest", body: envelope("<ShutdownGuestResponse/>"))
       expect(reader.shutdown_guest("db-1")).to be(true)
       expect(shutdown.with(body: %r{<vim25:_this type="VirtualMachine">42</vim25:_this>})).to have_been_made
@@ -145,6 +147,7 @@ RSpec.describe VsphereGuestinfo do
       no_vm
       expect(reader.power_state("gone")).to be_nil
       expect(reader.tools_running?("gone")).to be(false)
+      expect(reader.vm_id("gone")).to be_nil
       expect(reader.shutdown_guest("gone")).to be(false)
       expect(reader.power_on("gone")).to be(false)
     end

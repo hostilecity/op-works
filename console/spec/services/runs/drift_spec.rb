@@ -131,10 +131,10 @@ RSpec.describe Runs::Drift do
     expect(described_class.new({ "resource_drift" => [ change("vsphere_virtual_machine", created, seen) ] }).for("module.sandbox")).to eq([])
   end
 
-  it "leaves out the rebuild marker's first creation, which changes nothing, but shows a rebuild's (VOLUME-REBUILD)" do
-    marker = ->(input) { change("terraform_data", nil, { "input" => input }, actions: %w[create]).merge("name" => "rebuild", "address" => "module.sandbox.terraform_data.rebuild") }
+  it "leaves out any creation of the rebuild marker, which changes nothing, but shows its update (VOLUME-REBUILD; review of #359)" do
+    marker = ->(input, actions: %w[create]) { change("terraform_data", nil, { "input" => input }, actions:).merge("name" => "rebuild", "address" => "module.sandbox.terraform_data.rebuild") }
     expect(described_class.new({ "resource_changes" => [ marker.(nil) ] }).for("module.sandbox")).to eq([])
-    expect(described_class.new({ "resource_changes" => [ marker.("42") ] }).for("module.sandbox"))
-      .to eq([ { "kind" => "unapplied", "resource" => "module.sandbox.terraform_data.rebuild", "setting" => "Whole resource", "change" => "Would be created" } ])
+    expect(described_class.new({ "resource_changes" => [ marker.("42") ] }).for("module.sandbox")).to eq([])
+    expect(described_class.new({ "resource_changes" => [ marker.("42", actions: %w[update]) ] }).for("module.sandbox").map { _1["resource"] }).to eq([ "module.sandbox.terraform_data.rebuild" ])
   end
 end

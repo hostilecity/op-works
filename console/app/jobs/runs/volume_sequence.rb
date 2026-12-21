@@ -95,7 +95,7 @@ module Runs
 
     # Applies (the block) in the change's sequence. plan: the merged commit's, which says what the volume is attached to.
     def volume_apply(change, run, log, workspace, plan, &apply)
-      return rebuild_apply(change, log, &apply) if change.kind == "rebuild"
+      return rebuild_apply(change, log, plan, &apply) if change.kind == "rebuild"
       return apply.call unless ChangeRequest::VOLUME_CHANGE_KINDS.include?(change.kind)
 
       if change.kind == "volume_delete"
@@ -177,42 +177,80 @@ module Runs
       confirm_size!(change, log, guest, vm:)
     end
 
-    # A rebuild (VOLUME-REBUILD; owner, 2026-12-21): Grow's sequence around the replace. The worker records the power-off
-    # and shuts the guest down cleanly, so PostgreSQL stops cleanly; Terraform's replace then destroys the old VM and
-    # creates and boots the new one. If the apply fails, the VM with the name is powered on again, as Grow does, and one
-    # the apply destroyed without creating the new one is said loudly. Once applied, the record is cleared and the new
-    # VM's SSH host key is to be trusted by this change's own runs alone (host_key_retrust_at, Runs::AnsibleWork).
-    def rebuild_apply(change, log, &apply)
+    # A rebuild (VOLUME-REBUILD; owner, 2026-12-21): Grow's sequence around the replace. The worker records the VM it
+    # replaces (rebuild_identity: its id, MAC address and disks) and the power-off, and shuts the guest down cleanly, so
+    # PostgreSQL stops cleanly; Terraform's replace then destroys the old VM and creates and boots the new one. If the
+    # apply fails, the VM with the name is powered on again, as Grow does, and one the apply destroyed without creating
+    # the new one is said loudly, whether or not it was running. Once the VM with the name isn't the one recorded, its SSH
+    # host key is to be trusted by this change's own volumes run alone (host_key_retrust_at, Runs::AnsibleWork), applied
+    # or not, so a partial apply is marked too (review of #359).
+    #
+    # A plan that finishes an earlier apply of it (ChangeRequestWork#finishing_rebuild!: the VM gone, or replaced with its
+    # record left) has nothing to shut down: it is applied, and the instance marked for its new key.
+    def rebuild_apply(change, log, plan, &apply)
       vm = change.instance_name
       guest = volume_guest
+      replace = plan.vm_change("module.#{vm}")
+      return finish_rebuild(change, log, guest, vm, &apply) unless replace && replace.dig("change", "actions").include?("delete")
+
+      identity = Runs::TerraformPlan.rebuild_identity(replace)
+      change.update_columns(rebuild_identity: identity)
       off = shut_down!(change, guest, vm, log)
       log.console("#{vm} was off before the rebuild: the new instance starts once it is created.") unless off
+      # From here the old VM is off: its fleet agent no longer reports (Runs::FleetEnrollment#old_machine?).
+      change.update_columns(rebuild_identity: identity.merge("recorded_at" => Time.current.utc.iso8601))
       begin
         apply.call
       rescue StandardError => e # Runs::Ended too
-        rebuild_failed!(change, guest, vm, log, e) if off
+        rebuild_failed!(change, guest, vm, log, e, off)
         raise e
       end
       change.update_columns(host_key_retrust_at: Time.current)
       rebuilt_running!(change, guest, vm, log)
     end
 
-    # The apply failed after the shutdown: the VM with the name is powered on (the old one, or a new one Terraform
-    # created and didn't boot). One it destroyed without creating the new one has nothing to power on: said loudly.
-    def rebuild_failed!(change, guest, vm, log, failure)
+    # The rest of an earlier apply: the VM created, if it is gone, and its record. The VM with the name is the new one.
+    def finish_rebuild(change, log, guest, vm, &apply)
+      log.console("Finishing #{vm}'s rebuild: an earlier apply of it stopped after its marker was applied.")
+      apply.call
+      change.update_columns(host_key_retrust_at: Time.current)
+      rebuilt_running!(change, guest, vm, log)
+    rescue StandardError
+      identity_changed!(change, guest, vm, log)
+      raise
+    end
+
+    # The apply failed: the VM with the name is powered on if this run shut it down (the old one, or a new one Terraform
+    # created and didn't boot). One it destroyed without creating the new one has nothing to power on: said loudly, even
+    # when it was off before. off: whether this run shut it down.
+    def rebuild_failed!(change, guest, vm, log, failure, off)
       why = (failure.message.presence || failure.class.name.demodulize).first(200)
       state = guest.power_state(vm)
       if state.nil?
-        change.update_columns(volume_powered_off_at: nil)
+        change.update_columns(volume_powered_off_at: nil, host_key_retrust_at: Time.current)
         raise Runs::Failure.new("error", "#{vm} is gone: the apply destroyed it and didn't create the new instance (#{why}). Its volumes are kept, detached. " \
-                                         "Read this run's log before anything else")
+                                         "Read this run's log, then Plan again on this change, which creates it")
       end
+      identity_changed!(change, guest, vm, log)
+      return unless off
       return change.update_columns(volume_powered_off_at: nil) if state == "poweredOn"
 
       powered_on!(change, guest, vm, log, "the apply didn't finish (#{why}), and")
     rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
+      change.update_columns(host_key_retrust_at: Time.current) # which VM it is now can't be read: only the rebuild's own run may trust a key
       raise Runs::Failure.new("error", "#{vm} may be powered off: the apply didn't finish (#{why}), and its power state can't be read (#{e.message.first(200)}). " \
                                        "Power it on in ESXi's host client now")
+    end
+
+    # Marks the change for its new host key when the VM with the name isn't the one it recorded before the apply.
+    def identity_changed!(change, guest, vm, log)
+      now = guest.vm_id(vm)
+      return if now.present? && now == change.rebuild_identity.to_h["id"]
+
+      change.update_columns(host_key_retrust_at: Time.current)
+      log.console("#{vm} isn't the instance it was before this apply: its new SSH host key is trusted only by this rebuild's own volumes run.")
+    rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable
+      change.update_columns(host_key_retrust_at: Time.current)
     end
 
     # Applied: Terraform created and powered on the new VM. It is confirmed on, powered on if not, and waited for.

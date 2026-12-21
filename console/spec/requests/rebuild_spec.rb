@@ -13,7 +13,7 @@ RSpec.describe "Rebuild", :signed_in, type: :request do
   let(:secret) { enrol_second_factor(operator).first }
   let!(:instance) do
     Instance.create!(tenant: "legacy/fleet", name: "db-1", address: "module.db-1", in_git: true, in_state: true, num_cpus: 2, memory_mb: 4096, disk_gb: 40,
-                     guest_id: "debian11_64Guest", ovf_path: old_image, disk_count: 2)
+                     guest_id: "debian11_64Guest", ovf_path: old_image, disk_count: 2, mac_address: "00:0c:29:aa:bb:cc")
   end
 
   def page = Nokogiri::HTML(response.body)
@@ -56,7 +56,8 @@ RSpec.describe "Rebuild", :signed_in, type: :request do
     it "shows the images, what is kept and replaced, the backup step and its skip, and no downtime estimate" do
       settings
       expect(card.at_css("h2").text).to eq("Rebuild on the current image")
-      expect(card.text.squish).to include("Running", "debian13-2026-w47", "Current", "debian13-2026-w51 Promoted", "Volumes data", "The instance and its 40 GB system disk", "SSH host keys",
+      expect(card.text.squish).to include("Running", "debian13-2026-w47", "Current", "debian13-2026-w51 Promoted", "Volumes data", "DNS name and address are kept",
+                                          "The instance and its 40 GB system disk", "SSH host keys",
                                           "Back up db-1's databases now (pg_dump weekly at 03:00 UTC) and wait for it to succeed. If it fails, the rebuild stops here.",
                                           "shut db-1 down cleanly", "Skip the backup (asks for your second factor and is recorded in the audit log)")
       expect(card.text).not_to match(/downtime/i)
@@ -100,6 +101,18 @@ RSpec.describe "Rebuild", :signed_in, type: :request do
       expect(response).to redirect_to(change_request_path(change))
       expect(Run.where(job_type: "backup_now")).to be_empty
       expect(AuditEvent.where(action: Audit::Actions::CHANGE_PROPOSED).last.changeset).to include("backup" => "skipped")
+      change.update_columns(state: "waiting_for_approval", plan_hash: "p" * 64, head_sha: "b" * 40)
+      get change_request_path(change)
+      expect(page.at_css("#rebuild_backup").text.squish).to eq("Backup skipped")
+    end
+
+    it "shows the backup's time on the change it opened" do
+      run = Run.create!(job_type: "backup_now", state: "succeeded", root: "legacy/fleet", finished_at: Time.utc(2026, 12, 21, 3, 4),
+                        parameters: { "tenant" => "legacy/fleet", "instance" => "db-1", "rebuild" => "rebuild" }, **Run.starter_columns(operator))
+      change = RebuildRequest.new(instance:, gate: run).submit!(actor: operator)
+      change.update_columns(state: "waiting_for_approval", plan_hash: "p" * 64, head_sha: "b" * 40)
+      get change_request_path(change)
+      expect(page.at_css("#rebuild_backup").text.squish).to eq("Backed up 21 Dec 03:04 UTC · Run ##{run.id} →")
     end
   end
 
@@ -128,9 +141,40 @@ RSpec.describe "Rebuild", :signed_in, type: :request do
       run.update_columns(state: "failed", failure_reason: "exit_status")
       settings
       expect(card.at_css("#rebuild_state").text.squish).to include("The rebuild failed: A command exited with an error")
+      # Retry carries the rebuild (review of #359): its volumes run again, which installs the services once it succeeds.
+      expect(card.at_css("#rebuild_retry")).to be_present
+      get run_path(run)
+      retry_form = page.at_css("form:has(#retry_volumes)")
+      expect(retry_form["action"]).to eq(rebuild_volumes_instance_path(instance))
+      expect(retry_form.at_css("input[name=change_request]")["value"]).to eq(change.id.to_s)
+      post rebuild_volumes_instance_path(instance), params: { change_request: change.id }
+      again = Run.where(job_type: "volumes").order(:id).last
+      expect(again).to have_attributes(id: be > run.id, parameters: { "tenant" => "legacy/fleet", "instance" => "db-1", "change_request" => change.id })
+      expect(response).to redirect_to(run_path(again))
+      post rebuild_volumes_instance_path(instance), params: { change_request: change.id }
+      expect(flash[:alert]).to eq("There is no rebuild of db-1 whose volumes run is to be started again.") # one under way
+      again.update_columns(state: "failed", failure_reason: "exit_status")
+      allow(Runs).to receive(:mount_volumes!).and_return(nil)
+      post rebuild_volumes_instance_path(instance), params: { change_request: change.id }
+      expect(flash[:alert]).to eq("The volumes step on db-1 is already running.")
+      grow = ChangeRequest.create!(root: "legacy/fleet", title: "Grow data", kind: "volume_grow", state: "waiting_for_approval", volume_path: data["path"],
+                                   files: [ { "write" => values } ], **ChangeRequest.requested_by(operator))
+      post rebuild_volumes_instance_path(instance), params: { change_request: change.id }
+      expect(flash[:alert]).to eq("Change ##{grow.id} (Grow data) is open on db-1: run the volumes step once it is done.")
+      grow.update_columns(state: "rejected")
       change.update_columns(state: "failed", failure: "the plan would update module.db-1")
       settings
       expect(card.at_css("#rebuild_state").text.squish).to include("The rebuild failed: the plan would update module.db-1")
+    end
+
+    it "offers Retry on the card when the volumes run after the apply never started" do
+      change = RebuildRequest.new(instance:).submit!(actor: operator)
+      change.update_columns(state: "applied", host_key_retrust_at: Time.current)
+      settings
+      expect(card.at_css("#rebuild_state").text.squish).to include("The rebuild failed: its volumes run, which trusts the new instance's SSH host key, didn't start.")
+      expect(card.at_css("form:has(#rebuild_retry)")["action"]).to eq(rebuild_volumes_instance_path(instance))
+      post rebuild_volumes_instance_path(instance), params: { change_request: "x" }
+      expect(response).to redirect_to(instance_path(instance, tab: "settings", anchor: "rebuild_heading"))
     end
 
     it "says when the instance runs the current image already, and shows a refusal in place of the form" do
@@ -156,7 +200,11 @@ RSpec.describe "Rebuild", :signed_in, type: :request do
       rebuild
       expect(response).to have_http_status(:unprocessable_content)
       expect(card.at_css("[role=alert]").text).to include("Type db-1 to confirm that rebuilding loses the data on its system disk.")
+      # The card's list comes with the form: what it showed is what is confirmed (review of #359).
+      expect(card.css("input[name='confirmed_data[]']").map { _1["value"] }).to eq([ "Docker data root" ])
       rebuild(confirm_name: "db-1")
+      expect(card.at_css("[role=alert]").text).to include("Docker data root is on the system disk too, which the confirmation didn't cover")
+      rebuild(confirm_name: "db-1", confirmed_data: [ "Docker data root" ])
       change = ChangeRequest.find_by!(kind: "rebuild")
       expect(change.rebuild_data_lost).to eq([ "Docker data root" ])
 

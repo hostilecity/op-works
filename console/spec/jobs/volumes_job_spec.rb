@@ -134,9 +134,11 @@ RSpec.describe Runs::VolumesJob do
       expect(lines(run)).to include("Couldn't start the install of web's services (ConnectionTimeoutError); Retry on its Services tab starts it.")
     end
 
-    # SSH host keys (owner, 2026-12-21): only a rebuild's own run, after the apply that replaced its VM, forgets that one
-    # host's pinned key and trusts the new one on first contact. Real ssh-keygen; the stand-in playbook pins a key as
-    # ssh's accept-new would when new_key exists.
+    # SSH host keys (owner, 2026-12-21; review of #359): only a rebuild's own volumes run, while its apply's mark is set,
+    # connects to the address the new VM's guest tools report and pins its key in a file of the run's own; the shared
+    # file's line is replaced, and the mark cleared, only once that run finished. Real ssh-keygen. The stand-in playbook
+    # acts as ssh with accept-new on the known_hosts file its SSH arguments name: no line for the host, it pins the key
+    # the instance offers (offered); the same line, it connects; another key, it is unreachable.
     describe "the new VM's host key" do
       let(:known) { workspaces.join("known_hosts") }
       let(:keys) { Pathname(Dir.mktmpdir) }
@@ -152,53 +154,101 @@ RSpec.describe Runs::VolumesJob do
 
       def fingerprint(name) = IO.popen([ "ssh-keygen", "-l", "-f", keys.join("#{name}.pub").to_s ], &:read).split[1]
 
+      def offer(public_key) = fake.join("offered").write("#{host} #{public_key}\n")
+
+      def connection = JSON.parse(fake.join("connection.json").read)
+
       before do
         known.write("#{host} #{old_key}\nother-vm.example.net #{other_key}\n")
         fake.join("ansible-playbook").write(<<~SH)
           #!/bin/sh
-          [ -f "#{fake}/new_key" ] && cat "#{fake}/new_key" >> "#{known}"
+          file=$(echo "$ANSIBLE_SSH_ARGS" | sed -n 's/.*UserKnownHostsFile=\\([^ ]*\\).*/\\1/p')
+          echo "$file" > "#{fake}/known_used"
+          for arg; do case "$arg" in @*) cp "${arg#@}" "#{fake}/connection.json" ;; esac; done
+          offered=$(cat "#{fake}/offered")
+          pinned=$(grep "^#{host} " "$file" || true)
+          if [ -z "$pinned" ]; then echo "$offered" >> "$file"; pinned="$offered"; fi
+          if [ "$pinned" != "$offered" ]; then echo "PLAY RECAP ****"; echo "#{host} : ok=0 changed=0 unreachable=1 failed=0"; exit 4; fi
           cat "#{fake}/out"
         SH
+        offer(new_key)
         answer("ok=3 changed=0 unreachable=0 failed=0")
       end
 
       after { FileUtils.rm_rf(keys) }
 
-      it "forgets only that host's pinned key before the run's first contact, then logs the new key's fingerprint and clears the mark" do
+      it "pins the new key at the address the guest tools report, in the run's own file, and only then replaces the shared line and clears the mark" do
         change = rebuild!
         change.update_columns(host_key_retrust_at: Time.current)
-        fake.join("new_key").write("#{host} #{new_key}\n")
+        allow(guest).to receive(:ipv4).and_return(nil, "10.27.192.3") # its guest tools report it a moment after boot
+        allow_any_instance_of(described_class).to receive(:sleep) # rubocop:disable RSpec/AnyInstance
         run = mount_after(change)
         expect(run.state).to eq("succeeded")
+        expect(fake.join("known_used").read.strip).to end_with("ssh/first_contact_known_hosts")
+        expect(connection).to include("ansible_host" => "10.27.192.3", "ansible_ssh_args" => include("-o HostKeyAlias=#{host}"))
         expect(known.read.lines.map { _1.split.first(3).join(" ") }).to contain_exactly("other-vm.example.net #{other_key}", "#{host} #{new_key}")
-        expect(lines(run)).to include("Forgot #{host}'s pinned SSH host key: the rebuild replaced its instance, so this run trusts the new key on first contact.",
+        expect(lines(run)).to include("Connecting to #{host} at 10.27.192.3, the address its guest tools report, to trust its new SSH host key on first contact.",
                                       "Trusted #{host}'s new SSH host key: ED25519 #{fingerprint('new')}.")
         expect(change.reload.host_key_retrust_at).to be_nil
-        # Its next run, a Retry, checks the key it pinned.
-        fake.join("new_key").delete
-        expect(lines(mount_after(change)).grep(/Forgot|Trusted/)).to be_empty
+        # Its next run, a Retry, checks the key it pinned, in the shared file.
+        retried = mount_after(change)
+        expect([ retried.state, fake.join("known_used").read.strip ]).to eq([ "succeeded", known.to_s ])
+        expect(connection.keys).not_to include("ansible_host")
+        expect(lines(retried).grep(/Connecting|Trusted/)).to be_empty
       end
 
-      it "keeps the mark when the instance wasn't reached, so Retry trusts the key" do
+      it "leaves the shared file and the mark when the run doesn't finish, so Retry tries again" do
         change = rebuild!
         change.update_columns(host_key_retrust_at: Time.current)
-        answer("ok=0 changed=0 unreachable=1 failed=0")
+        answer("ok=1 changed=0 unreachable=0 failed=1")
         run = mount_after(change)
-        expect(lines(run)).to include("#{host} wasn't reached, so no new SSH host key is pinned yet: Retry trusts it on first contact.")
+        expect(run.state).to eq("failed")
+        expect(lines(run)).to include("web's run didn't finish, so its new SSH host key isn't trusted yet: Retry tries again.")
         expect(change.reload.host_key_retrust_at).to be_present
-        expect(known.read).not_to include(host)
+        expect(known.read).to eq("#{host} #{old_key}\nother-vm.example.net #{other_key}\n")
       end
 
-      # Anywhere else a host key that changed still fails the run: nothing forgets it.
-      it "forgets nothing in a plain volumes run, nor in a rebuild's run its apply didn't mark, nor for a change that isn't applied" do
+      # Anywhere else a host key that changed still fails the run: nothing trusts it.
+      it "never trusts a new key in another run: a plain volumes run, a rebuild's its apply didn't mark, or one for a change not applied" do
         before = known.read
         [ mount, mount_after(rebuild!) ].each do |run|
-          expect(lines(run).grep(/Forgot|Trusted|ssh-keygen/)).to be_empty
+          expect(run.state).to eq("failed") # the instance offers the new key, and the old one is pinned
+          expect(fake.join("known_used").read.strip).to eq(known.to_s)
+          expect(lines(run).grep(/Connecting|Trusted/)).to be_empty
         end
         unapplied = rebuild!
         unapplied.update_columns(host_key_retrust_at: Time.current, state: "failed")
-        expect(described_class.new.send(:with_rebuilt_host_key, unapplied, nil, workspaces, host) { :played }).to eq(:played) # no log: nothing to say
+        expect(described_class.new.send(:with_rebuilt_host_key, unapplied, nil, workspaces, host, tenant: "web", name: "web") { :played }).to eq(:played) # no log: nothing to say
         expect(known.read).to eq(before)
+      end
+
+      it "refuses an address outside the tenant's pool, none, or an inventory name that isn't a host name, trusting nothing" do
+        change = rebuild!
+        change.update_columns(host_key_retrust_at: Time.current)
+        allow(guest).to receive(:ipv4).and_return("192.0.2.9")
+        run = mount_after(change)
+        expect(run.failure_said).to eq("web's guest tools report 192.0.2.9, not one in tenant web's 10.27.192.0/28: its new SSH host key isn't trusted. Retry once it has its address")
+        allow(guest).to receive(:ipv4).and_return(nil)
+        allow_any_instance_of(described_class).to receive(:sleep) # rubocop:disable RSpec/AnyInstance
+        stub_const("Runs::AnsibleWork::ADDRESS_WAIT", -1.second)
+        expect(mount_after(change).failure_said).to start_with("web's guest tools report no address: its new SSH host key isn't trusted")
+        allow(guest).to receive(:ipv4).and_raise(VsphereGuestinfo::Error, "no session")
+        expect(mount_after(change).failure_said).to start_with("the worker couldn't read web's address over the vSphere API (no session)")
+        job = described_class.new
+        expect { job.send(:with_rebuilt_host_key, change, nil, workspaces, "bad host;", tenant: "web", name: "web") { :played } }
+          .to raise_error(Runs::Failure, "the inventory's name for web (bad host;) isn't a host name")
+        expect(change.reload.host_key_retrust_at).to be_present
+        expect(known.read).to include(old_key)
+      end
+
+      it "takes the address as reported in a legacy tenant, which has no pool, and says when no key was pinned" do
+        change = rebuild!
+        change.update_columns(host_key_retrust_at: Time.current)
+        allow(Tenant).to receive(:by_key).and_return(instance_double(Tenant, legacy?: true))
+        fake.join("ansible-playbook").write("#!/bin/sh\ncat \"#{fake}/out\"\n") # reached, but nothing pinned
+        run = mount_after(change)
+        expect(lines(run)).to include("No SSH host key for #{host} was pinned in this run: Retry tries again.")
+        expect(change.reload.host_key_retrust_at).to be_present
       end
     end
 

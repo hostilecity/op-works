@@ -24,8 +24,8 @@ RSpec.describe "The fleet agent as a service" do
 
   def json(body, status: 200) = { status:, body: body.to_json, headers: { "Content-Type" => "application/json" } }
 
-  def host(id, state:, managed: true, liveness: nil)
-    { id:, name: "stg-shadetree", hostname: "stg-shadetree", enrollment_state: state, liveness:, agent_version: nil, first_seen_at: nil, last_seen_at: nil, tags: [],
+  def host(id, state:, managed: true, liveness: nil, last_seen_at: nil)
+    { id:, name: "stg-shadetree", hostname: "stg-shadetree", enrollment_state: state, liveness:, agent_version: nil, first_seen_at: nil, last_seen_at:, tags: [],
       managed:, distribution: nil }
   end
 
@@ -55,13 +55,13 @@ RSpec.describe "The fleet agent as a service" do
   end
 
   # The job's fleet_env alone, as an apply would call it, for the cases an apply reaches the same way.
-  def env_for(content = file.content)
+  def env_for(content = file.content, rebuilt: nil)
     run = Runs.start!(job_type: "service_check", parameters: { tenant: "legacy/shadetree", instance: "stg-shadetree" }, actor: operator)
     job = Runs::ServiceApplyJob.new
     job.instance_variable_set(:@run, run)
     job.send(:fleet_secrets)
     @run = run
-    job.send(:fleet_env, RunLog.new(run), "legacy/shadetree", "stg-shadetree", content)
+    job.send(:fleet_env, RunLog.new(run), "legacy/shadetree", "stg-shadetree", content, rebuilt:)
   end
 
   def fleet_cmdb! = Integration.transaction { Integration.for("fleet_cmdb").change!(settings: { url: "https://fleet.example.lan", dashboard_url: "https://fleet.example.com" }, secret: credential, actor: operator) }
@@ -136,6 +136,35 @@ RSpec.describe "The fleet agent as a service" do
 
     stub_request(:get, "#{api}/hosts/301").to_return(json({ error: { code: "unauthorized" } }, status: 401))
     expect { env_for }.to raise_error(Runs::Failure) { expect([ _1.reason, _1.message ]).to eq([ "error", Runs::FleetCmdbWork.explain(Integrations::FleetCmdb::Refused.new(status: 401, code: "unauthorized")) ]) }
+  end
+
+  # A rebuilt instance keeps its host (VOLUME-REBUILD; owner, 2026-12-21): hosts:reenroll, ADR 0015 as amended.
+  it "re-enrolls a rebuilt instance's host while its agent is the replaced machine's, and leaves one seen since" do
+    instance.update!(fleet_host_id: 245)
+    rebuilt = ChangeRequest.new(kind: "rebuild", rebuild_identity: { "recorded_at" => 1.hour.ago.utc.iso8601 })
+    reenroll = stub_request(:post, "#{api}/hosts/245/reenroll").with(body: "{}", headers: { "Authorization" => "Bearer #{credential}" }).to_return(issued(245))
+    [ 2.hours.ago.utc.iso8601, nil ].each do |seen|
+      reads(245, state: "active", liveness: "offline", last_seen_at: seen)
+      expect(env_for(rebuilt:)).to include("OP_WORKS_FLEET_TOKEN" => fleet_token)
+    end
+    expect(reenroll).to have_been_made.twice
+    expect(lines(@run)).to include("fleet-cmdb has stg-shadetree's host #245 enrolled with the agent of the instance the rebuild replaced: re-enrolling it, " \
+                                   "so the new instance's agent keeps the host.")
+    expect(instance.reload.fleet_host_id).to eq(245)
+
+    # Seen since the rebuild: the new instance's agent, enrolled by an earlier install. As is an install with no record.
+    reads(245, state: "active", liveness: "online", last_seen_at: Time.current.utc.iso8601)
+    expect(env_for(rebuilt:)).to eq("OP_WORKS_FLEET_SERVER" => "https://fleet.example.lan", "OP_WORKS_FLEET_HOST_ID" => "245")
+    reads(245, state: "active", last_seen_at: 2.hours.ago.utc.iso8601)
+    [ ChangeRequest.new(kind: "rebuild"), ChangeRequest.new(kind: "rebuild", rebuild_identity: { "recorded_at" => "not a time" }), nil ].each do |other|
+      expect(env_for(rebuilt: other)).to eq("OP_WORKS_FLEET_SERVER" => "https://fleet.example.lan", "OP_WORKS_FLEET_HOST_ID" => "245")
+    end
+    expect(reenroll).to have_been_made.twice
+
+    # A re-enrollment whose token was never redeemed: fleet-cmdb gives no second token.
+    reads(245, state: "pending")
+    stub_request(:post, "#{api}/hosts/245/enrollment_token").to_return(json({ error: { code: "host_enrolled" } }, status: 409))
+    expect { env_for(rebuilt:) }.to raise_error(Runs::Failure, /a re-enrollment a rebuild started is waiting for a token that was never redeemed. Retire the host in fleet-cmdb, then Retry/)
   end
 
   it "uses a name fleet-cmdb has already only when it is the console's pending host and no other VM's" do

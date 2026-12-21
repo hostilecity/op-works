@@ -33,6 +33,9 @@ module Generated
     VOLUME_PATH = %r{\Avolumes/(?<origin>[a-z][a-z0-9-]{0,61}[a-z0-9])/(?<name>[a-z](?:[a-z0-9-]{0,10}[a-z0-9])?)\.vmdk\z}
     # The rebuild marker: a change's id, as modules/vm validates it.
     REBUILD = /\A[1-9][0-9]{0,18}\z/
+    # A network card's MAC address as the provider reports it, pinned by a rebuild (owner, 2026-12-21); modules/vm
+    # validates the same.
+    MAC_ADDRESS = /\A(?:[0-9a-f]{2}:){5}[0-9a-f]{2}\z/
     # The SCSI units a volume can take on the first controller: 0 is the system disk's, 7 the controller's own.
     VOLUME_UNITS = [ *1..6, *8..15 ].freeze
 
@@ -58,8 +61,10 @@ module Generated
     # rebuild: the rebuild marker (ADR 0017, VOLUME-REBUILD), the id of the change that last rebuilt the instance, as a
     # string; nil, and no line, for one never rebuilt. Only a VM created from an image has one. Every later file keeps it
     # as it is: a marker that changes or goes replaces the VM.
+    # mac_address: the network card's MAC address, pinned by the rebuild that wrote rebuild (owner, 2026-12-21), so the
+    # instance keeps its DHCP reservation and address; nil, and no line, for one never rebuilt. Kept by every later file.
     def initialize(tenant:, name:, num_cpus:, memory_mb:, disk_gb:, guest_id:, dns_zone: nil, network: "public", dns_name: nil, fleet_agent: nil, image_ovf: nil,
-                   disk_label: nil, disk_uuid: nil, volumes: nil, rebuild: nil)
+                   disk_label: nil, disk_uuid: nil, volumes: nil, rebuild: nil, mac_address: nil)
       raise ArgumentError, "unknown tenant #{tenant.to_s.first(64).inspect}" unless Tenants::Roots.vm.include?(tenant)
       raise ArgumentError, "name must be a lowercase DNS label" unless NAME.match?(name.to_s)
       raise ArgumentError, "#{name} is reserved" if RESERVED.include?(name)
@@ -73,6 +78,7 @@ module Generated
       raise ArgumentError, "disk_uuid must be true or nil" unless [ true, nil ].include?(disk_uuid)
       raise ArgumentError, "rebuild must be a change's id" unless rebuild.nil? || (rebuild.is_a?(String) && REBUILD.match?(rebuild))
       raise ArgumentError, "only an instance created from an image is rebuilt" if rebuild && image_ovf.nil?
+      raise ArgumentError, "mac_address must be a MAC address, as 00:50:56:00:00:01" unless mac_address.nil? || (mac_address.is_a?(String) && MAC_ADDRESS.match?(mac_address))
 
       @volumes = self.class.volumes(volumes)
       raise ArgumentError, "an instance with a volume sets disk_uuid" if @volumes.any? && !disk_uuid
@@ -97,7 +103,8 @@ module Generated
         "guestinfo" => image_ovf && "module.#{cloud_init_name}.guestinfo",
         "fleet_agent" => fleet_agent&.to_s,
         "enable_disk_uuid" => disk_uuid&.to_s,
-        "rebuild" => rebuild && quoted(rebuild)
+        "rebuild" => rebuild && quoted(rebuild),
+        "mac_address" => mac_address && quoted(mac_address)
       }.compact
     end
 

@@ -15,8 +15,9 @@ RSpec.describe RebuildRequest do
   let(:operator) { create(:operator) }
   let!(:instance) do
     Instance.create!(tenant: "legacy/fleet", name: "db-1", address: "module.db-1", in_git: true, in_state: true, num_cpus: 2, memory_mb: 4096, disk_gb: 40,
-                     guest_id: "debian11_64Guest", ovf_path: old_image, disk_count: 2)
+                     guest_id: "debian11_64Guest", ovf_path: old_image, disk_count: 2, mac_address: mac)
   end
+  let(:mac) { "00:0c:29:aa:bb:cc" }
   let!(:requested) do
     ChangeRequest.create!(root: "legacy/fleet", title: "Request db-1", state: "applied", files: [ { "write" => values } ], merge_sha: "c" * 40, merged_at: 1.day.ago,
                           **ChangeRequest.requested_by(operator))
@@ -40,9 +41,10 @@ RSpec.describe RebuildRequest do
   it "opens a change that writes its file again with the current image and its marker set to the change's own id, volumes as they are" do
     change = described_class.new(instance:).submit!(actor: operator)
     expect(change).to have_attributes(kind: "rebuild", root: "legacy/fleet", title: "Rebuild db-1 in fleet (Legacy) on debian13-2026-w51", state: "proposing")
-    expect(change.files).to eq([ { "write" => values.merge("image_ovf" => new_image, "rebuild" => change.id.to_s) } ])
+    expect(change.files).to eq([ { "write" => values.merge("image_ovf" => new_image, "rebuild" => change.id.to_s, "mac_address" => mac) } ])
     content = change.file_operations.sole.last.content
-    expect(content).to include(%(  rebuild          = "#{change.id}"\n), %(ovf_path         = "#{new_image}"), "prevent_destroy = true")
+    # Its MAC address pinned, so its DHCP reservation and address survive (owner, 2026-12-21).
+    expect(content).to include(%(  rebuild          = "#{change.id}"\n  mac_address      = "#{mac}"\n), %(ovf_path         = "#{new_image}"), "prevent_destroy = true")
     expect(Run.order(:id).last).to have_attributes(job_type: "propose", parameters: { "root" => "legacy/fleet", "change_request" => change.id })
     expect(AuditEvent.where(action: Audit::Actions::CHANGE_PROPOSED).last.changeset).to include("image" => new_image)
     # A second marker is another id: no two rebuilds write the same one.
@@ -69,7 +71,9 @@ RSpec.describe RebuildRequest do
     expect(refusal).to eq("db-1 is protected: it can't be rebuilt. Unprotect it first (an audited change).")
     instance.update!(protected: false, disk_count: 3)
     expect(refusal).to eq("db-1 has disks its file doesn't declare: rebuild it in a pull request.")
-    instance.update!(disk_count: 2)
+    instance.update!(disk_count: 2, mac_address: nil)
+    expect(refusal).to eq("db-1's MAC address isn't known until a plan records it: Refresh on Instances, then rebuild.")
+    instance.update!(mac_address: mac)
     requested.update_columns(files: [ { "write" => values.except("image_ovf").merge("disk_label" => "Hard disk 1") } ])
     expect(refusal).to eq("db-1 wasn't created from an image (imported or moved): there is no image to rebuild it from.")
     requested.update_columns(files: [ { "write" => values.except("dns_zone") } ])
@@ -102,7 +106,11 @@ RSpec.describe RebuildRequest do
     expect(request.data_on_system_disk).to eq([ "Docker data root" ])
     expect(request.submit!(actor: operator)).to be_nil
     expect(request.errors[:base]).to eq([ "Type db-1 to confirm that rebuilding loses the data on its system disk." ])
-    change = described_class.new(instance:, confirm_name: " db-1\u00a0").submit!(actor: operator)
+    # Only what the card listed is confirmed (review of #359): the labels it showed come with the form.
+    unlisted = described_class.new(instance:, confirm_name: "db-1", confirmed: [ "PostgreSQL data directory" ])
+    expect(unlisted.submit!(actor: operator)).to be_nil
+    expect(unlisted.errors[:base]).to eq([ "Docker data root is on the system disk too, which the confirmation didn't cover: look at the card again, then rebuild." ])
+    change = described_class.new(instance:, confirm_name: " db-1\u00a0", confirmed: [ " Docker data root ", 7, "" ]).submit!(actor: operator)
     expect(change.rebuild_data_lost).to eq([ "Docker data root" ])
     expect(AuditEvent.where(action: Audit::Actions::CHANGE_PROPOSED).last.changeset).to include("backup" => "none", "data_lost" => [ "Docker data root" ])
     expect(change.rebuild_unconfirmed).to be_nil
@@ -111,7 +119,7 @@ RSpec.describe RebuildRequest do
     expect(change.rebuild_unconfirmed).to start_with("PostgreSQL data directory is on the system disk now")
     InstanceService.update_all(services: { "docker" => { "data_root_volume" => "data" }, "postgres" => { "data_volume" => "data" } })
     change.update!(state: "rejected")
-    expect(described_class.new(instance: instance.reload).submit!(actor: operator).tap { _1.update!(state: "rejected") }.rebuild_data_lost).to be_nil # nothing to confirm
+    expect(described_class.new(instance: instance.reload, confirmed: [ "Docker data root" ]).submit!(actor: operator).tap { _1.update!(state: "rejected") }.rebuild_data_lost).to be_nil # nothing to confirm
     StoredCatalog.delete_all
     expect(refusal).to eq("Its services can't be checked until a plan records the catalog from main: Refresh on Instances, then rebuild.")
     InstanceService.delete_all
@@ -174,12 +182,23 @@ RSpec.describe RebuildRequest do
       expect(busy.errors[:base]).to eq([ "A backup of db-1 is running already: rebuild once it ends." ])
     end
 
-    it "carries the typed name to the run, and is refused without a backup to take" do
+    it "carries the typed name and what the card listed to the run, and is refused without a backup to take" do
       backup!("pg_dump")
       integrations!
       InstanceService.update_all(services: { "docker" => {}, "postgres" => { "data_volume" => "data" }, "backup_agent" => { "method" => "pg_dump" } })
       expect(described_class.new(instance:, confirm_name: "nope").back_up!(actor: operator)).to be_nil
-      expect(described_class.new(instance:, confirm_name: "db-1").back_up!(actor: operator).tap { _1.update_columns(state: "succeeded") }.parameters).to include("confirm_name" => "db-1")
+      expect(described_class.new(instance:, confirm_name: "db-1").back_up!(actor: operator)).to be_nil # the card's list didn't come
+      run = described_class.new(instance:, confirm_name: "db-1", confirmed: [ "Docker data root" ]).back_up!(actor: operator).tap { _1.update_columns(state: "succeeded") }
+      digest = described_class.confirmed_digest([ "Docker data root" ])
+      expect(run.parameters).to include("confirm_name" => "db-1", "confirmed_data" => digest)
+      expect(digest).to match(/\Ad[0-9a-f]{62}\z/)
+      expect(described_class.confirmed_digest([])).to be_nil
+      # Opened from the run: the list is the one confirmed, or nothing is opened.
+      expect(described_class.new(instance:, confirm_name: "db-1", confirmed_digest: digest, gate: run)).to be_valid
+      InstanceService.update_all(services: { "docker" => {}, "postgres" => {}, "backup_agent" => { "method" => "pg_dump" } })
+      moved = described_class.new(instance:, confirm_name: "db-1", confirmed_digest: digest, gate: run)
+      expect(moved).not_to be_valid
+      expect(moved.errors[:base].sole).to start_with("Docker data root and PostgreSQL data directory are on the system disk too")
       InstanceService.update_all(services: {})
       none = described_class.new(instance:)
       expect(none.back_up!(actor: operator)).to be_nil
@@ -228,6 +247,55 @@ RSpec.describe RebuildRequest do
       expect(status).to be_nil
       change.update_columns(state: "rejected")
       expect(status).to be_nil
+    end
+
+    it "says when the volumes run after an apply never started, and offers its Retry while the new key isn't trusted or the run failed" do
+      change = described_class.new(instance:).submit!(actor: operator)
+      change.update_columns(state: "applied", host_key_retrust_at: Time.current)
+      expect(status).to have_attributes(state: :failed, change:, run: nil, message: "its volumes run, which trusts the new instance's SSH host key, didn't start.")
+      expect(described_class.retry_change(instance, change.id)).to eq(change)
+      expect(described_class.retry_change(instance, change.id + 1)).to be_nil
+      volumes = Run.create!(job_type: "volumes", state: "running", root: "legacy/fleet", parameters: { "tenant" => "legacy/fleet", "instance" => "db-1", "change_request" => change.id },
+                            **Run.starter_columns(operator))
+      expect(described_class.retry_change(instance, change.id)).to be_nil # under way
+      volumes.update_columns(state: "failed", failure_reason: "exit_status")
+      change.update_columns(host_key_retrust_at: nil)
+      expect(described_class.retry_change(instance, change.id)).to eq(change)
+      volumes.update_columns(state: "succeeded")
+      expect(described_class.retry_change(instance, change.id)).to be_nil
+      change.update_columns(state: "failed")
+      expect(described_class.retry_change(instance, change.id)).to be_nil
+      expect(described_class.retry_change(Instance.new(tenant: "legacy/fleet", name: "gone"), change.id)).to be_nil
+    end
+
+    it "shows only this instance's rebuilds and backups, not an earlier one's of the same name (review of #359)" do
+      earlier = described_class.new(instance:).submit!(actor: operator)
+      earlier.update_columns(state: "failed", failure: "an earlier instance's")
+      gate!("running").update_columns(state: "failed", failure_reason: "exit_status")
+      expect(status).to have_attributes(state: :failed)
+      travel 1.second
+      # Retired and requested again since: a new instance of the name.
+      ChangeRequest.create!(root: "legacy/fleet", title: "Request db-1", state: "applied", files: [ { "write" => values } ], merge_sha: "d" * 40, merged_at: Time.current,
+                            **ChangeRequest.requested_by(operator))
+      expect(status).to be_nil
+    end
+  end
+
+  describe ".busy_refusal, for PostgreSQL's restore, upgrade and maintenance" do
+    it "refuses while the rebuild's backup runs, its change is open, or its runs after the apply go on" do
+      expect(described_class.busy_refusal(instance)).to be_nil
+      gate = Run.create!(job_type: "backup_now", state: "running", root: "legacy/fleet", parameters: { "tenant" => "legacy/fleet", "instance" => "db-1", "rebuild" => "rebuild" },
+                         **Run.starter_columns(operator))
+      expect(described_class.busy_refusal(instance)).to start_with("db-1 is being backed up for a rebuild")
+      gate.update_columns(state: "succeeded")
+      change = described_class.new(instance:).submit!(actor: operator)
+      expect(described_class.busy_refusal(instance)).to eq("db-1's rebuild (change ##{change.id}) is open: run it once the rebuild is done.")
+      change.update_columns(state: "applied")
+      Run.create!(job_type: "service_install", state: "queued", root: "legacy/fleet", parameters: { "tenant" => "legacy/fleet", "change_request" => change.id },
+                  **Run.starter_columns(operator))
+      expect(described_class.busy_refusal(instance)).to eq("db-1 is being rebuilt: run it once its services are applied again.")
+      Run.update_all(state: "succeeded")
+      expect(described_class.busy_refusal(instance)).to be_nil
     end
   end
 end

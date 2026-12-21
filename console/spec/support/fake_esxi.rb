@@ -2,7 +2,8 @@
 # that takes polls, the disk sizes read in turn, and errors: an exception raised on every call of a method, or a list of
 # them (nil for none) taken one per call.
 class FakeEsxi
-  attr_accessor :state, :sizes, :boots, :shutdown_polls, :errors
+  # vm_id: the VM's UUID now (a rebuild's new VM has another); address: what its guest tools report.
+  attr_accessor :state, :sizes, :boots, :shutdown_polls, :errors, :vm_id_now, :address
   attr_reader :calls
 
   def initialize
@@ -12,6 +13,8 @@ class FakeEsxi
     @shutdown_polls = 1
     @errors = {}
     @calls = []
+    @vm_id_now = "old-uuid"
+    @address = nil
   end
 
   def power_state(vm) = call(:power_state, vm) { settle || @state }
@@ -19,6 +22,8 @@ class FakeEsxi
 
   def power_on(vm) = call(:power_on, vm) { @state = "poweredOn" if @state }
   def tools_running?(vm) = call(:tools_running?, vm) { @boots }
+  def vm_id(vm) = call(:vm_id, vm) { @state && @vm_id_now }
+  def ipv4(vm) = call(:ipv4, vm) { @address }
   def attached_disk_gb(vm, _path) = call(:attached_disk_gb, vm) { size }
   def file_disk_gb(path) = call(:file_disk_gb, path) { size }
 

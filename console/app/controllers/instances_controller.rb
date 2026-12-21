@@ -7,7 +7,7 @@ class InstancesController < ApplicationController
   include ShowsTenantPage
 
   before_action -> { refuse_unknown_tenant(instances_path) }
-  before_action :load_instance, only: %i[show resize retire rebuild move check_services install_service edit_service remove_service install_services check_approve_services expose unexpose change_backups sizes check_backups refresh_tunnel tunnel_route test_restore restore refresh_runner restart_runner restart_services]
+  before_action :load_instance, only: %i[show resize retire rebuild rebuild_volumes move check_services install_service edit_service remove_service install_services check_approve_services expose unexpose change_backups sizes check_backups refresh_tunnel tunnel_route test_restore restore refresh_runner restart_runner restart_services]
   before_action -> { response.headers["Cache-Control"] = "no-store" }, only: %i[show resize retire rebuild move restore]
   # Replacing a database (SERVICE-TABS-POSTGRES, FR-5.4): its name typed, checked before the code so a wrong name doesn't
   # spend one, then a fresh second factor.
@@ -137,6 +137,10 @@ class InstancesController < ApplicationController
     row = InstanceService.for(@instance)
     policy = row&.services&.dig("backup_agent") if row&.backup_policy?
     return redirect_to(instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "#{@instance.name} has no backup policy on main.") unless policy.is_a?(Hash)
+    # VOLUME-REBUILD: not while a rebuild holds the instance, which would back it up, shut it down or replace it.
+    if (busy = RebuildRequest.busy_refusal(@instance))
+      return redirect_to(instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "Nothing was restored: #{busy}")
+    end
     unless Array(policy["databases"]).include?(parameters[:database])
       return redirect_to(instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "Nothing was restored: #{parameters[:database].presence || 'no database'} isn't one the policy backs up.")
     end
@@ -271,7 +275,9 @@ class InstancesController < ApplicationController
   # worker opens the change once it succeeds; skipping it (a fresh second factor) opens the change at once, as does Rebuild
   # without a backup. The instance's name, typed, confirms losing what is on its system disk, when anything is.
   def rebuild
-    @rebuild = RebuildRequest.new(instance: @instance, confirm_name: params[ConfirmsName::PARAM])
+    # The services the card listed as on the system disk: the change opens only if they are all there is (review of #359).
+    confirmed = params[:confirmed_data].is_a?(Array) ? params[:confirmed_data] : []
+    @rebuild = RebuildRequest.new(instance: @instance, confirm_name: params[ConfirmsName::PARAM], confirmed:)
     back = instance_path(@instance, tab: "settings", anchor: "rebuild_heading")
     if @rebuild.backup? && !skip_rebuild_backup?
       run = @rebuild.back_up!(actor: Current.operator)
@@ -284,6 +290,23 @@ class InstancesController < ApplicationController
     return render(:show, status: :unprocessable_content) unless change
 
     redirect_to change_request_path(change), notice: "Rebuilding #{@instance.name}. The worker is opening the pull request and planning it."
+  end
+
+  # A rebuild's volumes run again (VOLUME-REBUILD; review of #359): the failed run's Retry, or the Rebuild card's when it
+  # never started. It carries the rebuild, so that its first contact trusts the new SSH host key while the change marks
+  # it, and its success installs the services again. Only this VM's latest rebuild, and only while it needs it.
+  def rebuild_volumes
+    back = instance_path(@instance, tab: "settings", anchor: "rebuild_heading")
+    change = RebuildRequest.retry_change(@instance, params[:change_request])
+    return redirect_to(back, alert: "There is no rebuild of #{@instance.name} whose volumes run is to be started again.") unless change
+    if (open = ChangeRequest.open_volume_change(@instance.tenant, @instance.name))
+      return redirect_to(back, alert: "Change ##{open.id} (#{open.title}) is open on #{@instance.name}: run the volumes step once it is done.")
+    end
+
+    run = Runs.mount_volumes!(tenant: @instance.tenant, name: @instance.name, actor: Current.operator, change:)
+    return redirect_to(run_path(run), notice: "Checking #{@instance.name}'s volumes again after its rebuild.") if run
+
+    redirect_to(back, alert: "The volumes step on #{@instance.name} is already running.")
   end
 
   # Move to another tenant (TENANT-MOVE, ADR 0023 point 5; mockup instance-move.html): one change across the target's,

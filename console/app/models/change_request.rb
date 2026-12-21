@@ -448,6 +448,20 @@ class ChangeRequest < ApplicationRecord
   # again runs the newest run is the new plan, not the failed apply.
   def latest_run = Run.where("parameters->>'change_request' = ?", id.to_s).order(:id).last
 
+  # A rebuild's backup (VOLUME-REBUILD; review of #359), as its change page shows it: the backup run it was opened from,
+  # :skipped, or nil (none on, or not a rebuild).
+  def rebuild_backup
+    return nil unless kind == "rebuild"
+
+    said = AuditEvent.where(action: Audit::Actions::CHANGE_PROPOSED, target_type: "ChangeRequest", target_id: id).pick(Arel.sql("changeset ->> 'backup'"))
+    return :skipped if said == "skipped"
+
+    said.to_s[/\Arun (\d+)\z/, 1]&.then { Run.find_by(id: _1) }
+  end
+
+  # A rebuild's runs after its apply (VOLUME-REBUILD): its volumes run, then its services install.
+  def after_runs = Run.where(job_type: %w[volumes service_install], root:).where("parameters->>'change_request' = ?", id.to_s)
+
   def self.requested_by(actor)
     Run.starter_columns(actor).transform_keys { _1.to_s.sub("started_by", "requested_by").to_sym }
   end
@@ -552,11 +566,12 @@ class ChangeRequest < ApplicationRecord
   # nil: a retire of that name, or an Attach of one of its volumes.
   def self.pending_volumes_file(root, name) = pending.where(root:).where("files @> ?", [ { volumes: { name: } } ].to_json).order(:id).first
 
-  # The open volume change on an instance (an Add, Attach, Grow or Delete whose file is its instance file), but except's,
-  # or nil. While one is open, the volumes step isn't started on the instance by hand or by a plan (review of #358): a
-  # Delete may have unmounted its volume, or a Grow be shutting the instance down.
+  # The open volume change on an instance (an Add, Attach, Grow or Delete whose file is its instance file, or a rebuild,
+  # which shuts it down and replaces it), but except's, or nil. While one is open, the volumes step isn't started on the
+  # instance by hand or by a plan (review of #358): a Delete may have unmounted its volume, or a Grow or a rebuild be
+  # shutting the instance down.
   def self.open_volume_change(root, name, except: nil)
-    pending.where(root:, kind: VOLUME_KINDS + VOLUME_CHANGE_KINDS).where.not(id: except).order(:id).find { _1.instance_name == name }
+    pending.where(root:, kind: VOLUME_KINDS + VOLUME_CHANGE_KINDS + [ "rebuild" ]).where.not(id: except).order(:id).find { _1.instance_name == name }
   end
 
   def self.last_merged(instance) = instance.instance_file && merged_newest_first.find_by(target_path: instance.instance_file)

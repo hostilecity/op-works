@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_21_030000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_21_040000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -129,6 +129,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_21_030000) do
     t.datetime "filesystem_auto_started_at"
     t.jsonb "rebuild_data_lost"
     t.datetime "host_key_retrust_at"
+    t.jsonb "rebuild_identity"
     t.index ["apply_run_id"], name: "index_change_requests_on_apply_run_id"
     t.index ["fleet_run_id"], name: "index_change_requests_on_fleet_run_id"
     t.index ["move_change_request_id"], name: "index_change_requests_on_move_change_request_id"
@@ -262,6 +263,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_21_030000) do
     t.bigint "fleet_host_id"
     t.string "fleet_liveness", limit: 16
     t.datetime "fleet_read_at"
+    t.string "mac_address", limit: 17
     t.index ["last_plan_run_id"], name: "index_instances_on_last_plan_run_id"
     t.index ["name"], name: "index_instances_current_name", unique: true, where: "(removed_at IS NULL)"
     t.index ["tenant", "name"], name: "index_instances_on_tenant_and_name", unique: true

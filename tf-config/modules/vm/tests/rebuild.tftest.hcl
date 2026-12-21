@@ -53,3 +53,36 @@ run "refuses_a_marker_that_isnt_an_id" {
 
   expect_failures = [var.rebuild]
 }
+
+run "no_mac_pinned" {
+  command = plan
+
+  assert {
+    condition     = vsphere_virtual_machine.this.network_interface[0].use_static_mac == false
+    error_message = "Without a pinned MAC address, vSphere assigns one, as before."
+  }
+}
+
+run "rebuild_keeps_the_mac" {
+  command = plan
+
+  variables {
+    rebuild     = "42"
+    mac_address = "00:50:56:00:00:01"
+  }
+
+  assert {
+    condition     = vsphere_virtual_machine.this.network_interface[0].use_static_mac && vsphere_virtual_machine.this.network_interface[0].mac_address == "00:50:56:00:00:01"
+    error_message = "A rebuild pins the MAC address its VM had."
+  }
+}
+
+run "refuses_a_mac_that_isnt_one" {
+  command = plan
+
+  variables {
+    mac_address = "00:50:56:00:00"
+  }
+
+  expect_failures = [var.mac_address]
+}

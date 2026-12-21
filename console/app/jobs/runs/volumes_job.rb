@@ -11,7 +11,8 @@ module Runs
     include AnsibleWork
 
     job_type "volumes"
-    NEEDED = %w[github_app vm_access].freeze
+    # vsphere: a rebuild's run reads its new VM's address there for its first contact (AnsibleWork#with_rebuilt_host_key).
+    NEEDED = %w[github_app vm_access vsphere].freeze
     parameter :tenant, :tenant
     parameter :instance, :name
     # A rebuild's (VOLUME-REBUILD): once its volumes are mounted, the run installs its services again.
@@ -24,6 +25,8 @@ module Runs
     end
     limits_concurrency to: 1, key: ->(run_id) { "ansible:#{Run.find(run_id).parameters['instance']}" }, duration: 1.hour
 
+    def secrets_for(run) = super.merge("vsphere_password" => @credentials["vsphere"])
+
     def execute(run, log)
       tenant, name = run.parameters.values_at("tenant", "instance")
       in_workspace(run) do |workspace|
@@ -31,7 +34,7 @@ module Runs
         run.update_columns(commit_sha: commit)
         host = ansible_host(log, workspace, tenant, name)
         rebuild = run.parameters["change_request"]&.then { ChangeRequest.find(_1) }
-        recap = with_rebuilt_host_key(rebuild, log, workspace, host) { playbook(log, workspace, host, {}, check: false, file: "volumes.yml") }
+        recap = with_rebuilt_host_key(rebuild, log, workspace, host, tenant:, name:) { playbook(log, workspace, host, {}, check: false, file: "volumes.yml") }
         unless recap&.finished?
           summary = "#{name}'s volumes aren't all mounted#{": #{recap.unreachable} unreachable, #{recap.failed} failed" if recap}. Read the log, then Retry."
           run.update_columns(summary:)
@@ -48,8 +51,8 @@ module Runs
 
     private
 
-    # A rebuild's services, installed again only now that its volumes are mounted (VOLUME-REBUILD). A failure to start
-    # the install is only logged: the Services tab's Retry starts it.
+    # A rebuild's services, installed again only now that its volumes are mounted and its new SSH host key is trusted
+    # (VOLUME-REBUILD). A failure to start the install is only logged: the Services tab's Retry starts it.
     def services_next(run, log)
       change = run.parameters["change_request"]&.then { ChangeRequest.find(_1) }
       return unless change&.services_plan_hash

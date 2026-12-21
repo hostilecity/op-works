@@ -112,7 +112,10 @@ module Runs
       growing = change&.kind == "volume_grow" && change.attached_volume? ? [ path ] : []
       # A rebuild (VOLUME-REBUILD) may replace its own VM, with the same disks; never any other, nor any volume's file.
       rebuilding = change&.kind == "rebuild" ? change.instance_name : nil
-      refusals = plan.disk_refusals(deleting: change&.kind == "volume_delete" ? [ path ] : [], growing:, rebuilding:)
+      # One whose apply stopped after the old VM was destroyed is finished by the new VM's create, checked against the old
+      # VM as the apply recorded it (rebuild_identity).
+      rebuilt_from = change.rebuild_identity if rebuilding
+      refusals = plan.disk_refusals(deleting: change&.kind == "volume_delete" ? [ path ] : [], growing:, rebuilding:, rebuilt_from:)
       return if refusals.empty?
 
       raise Runs::Failure.new("refused", "#{refusals.first(3).join(' ')} Nothing was changed.")
@@ -174,17 +177,52 @@ module Runs
     # A rebuild (ADR 0017, VOLUME-REBUILD) replaces its instance's VM, through its marker, and nothing else: its marker
     # updated, its VM replaced, its record updated to the new VM's address. Its volumes' files are left alone (the disk
     # check refuses anything else of them). Anything else on main is the owner's to apply first.
+    #
+    # Its own marker only being created (not in state: main's file was never applied since modules/vm took it) would
+    # replace nothing, so it is refused until main is applied. Once state holds this change's own marker, an earlier apply
+    # of it got that far and stopped (review of #359): Plan again then finishes it, and its plan may only create the VM,
+    # when it is gone, and update its record (finishing_rebuild!).
     REBUILD_ACTIONS = { "terraform_data.rebuild" => [ %w[update] ], "vsphere_virtual_machine.this" => [ %w[delete create] ],
                         "cloudflare_record.this[0]" => [ %w[update], %w[no-op] ] }.freeze
+    FINISHING_ACTIONS = { "vsphere_virtual_machine.this" => [ %w[create] ], "cloudflare_record.this[0]" => [ %w[update], %w[create], %w[no-op] ] }.freeze
 
     def refuse_rebuild_plan!(plan, change)
       address = "module.#{change.instance_name}"
+      if plan.marker_created?(address)
+        raise Runs::Failure.new("refused", "#{change.instance_name}'s rebuild marker isn't in Terraform's state yet, so this plan would replace nothing: apply main first, " \
+                                           "then Plan again; nothing was changed", plan_again: true)
+      end
+      return finishing_rebuild!(plan, change, address) if plan.marker_in_state(address) == change.id.to_s
+
       action = plan.instances.find { _1.address == address }&.planned_action
       raise Runs::Failure.new("refused", "the plan would #{action || 'not touch'} #{address}, but a rebuild replaces it: nothing was changed") unless action == "replace"
 
+      refuse_beyond_rebuild!(plan, change, address, REBUILD_ACTIONS)
+    end
+
+    # An earlier apply of this rebuild updated its marker and stopped: the VM was replaced already (its record may be
+    # left), or destroyed and not created again, or never destroyed. The last can't be finished here, since the marker no
+    # longer changes: a new rebuild sets a new one. A create is allowed only for a VM that is gone, and is checked against
+    # the old VM as the apply recorded it (refuse_disk_changes!, which runs first: disks and MAC address).
+    def finishing_rebuild!(plan, change, address)
+      recorded = change.rebuild_identity.to_h
+      if recorded["id"].blank?
+        raise Runs::Failure.new("refused", "Terraform's state holds this rebuild's marker, but the instance it replaces wasn't recorded before the apply: read the apply's log, " \
+                                           "then rebuild #{change.instance_name} again; nothing was changed")
+      end
+      vm = plan.vm_change(address)
+      if vm.nil? && plan.state_vm_id(address) == recorded["id"]
+        raise Runs::Failure.new("refused", "Terraform's state holds this rebuild's marker, but #{change.instance_name} is still the instance it was to replace: the apply stopped " \
+                                           "before the replace. Rebuild it again from its Settings tab, which sets a new marker; nothing was changed")
+      end
+
+      refuse_beyond_rebuild!(plan, change, address, FINISHING_ACTIONS)
+    end
+
+    def refuse_beyond_rebuild!(plan, change, address, allowed)
       wrong = plan.managed_changes.filter_map do |resource|
         actions = resource.dig("change", "actions")
-        own = resource["module_address"] == address && REBUILD_ACTIONS.fetch(resource["address"].to_s.delete_prefix("#{address}."), []).include?(actions)
+        own = resource["module_address"] == address && allowed.fetch(resource["address"].to_s.delete_prefix("#{address}."), []).include?(actions)
         "#{actions.join(' and ')} #{resource['address']}" unless own
       end
       return if wrong.empty?

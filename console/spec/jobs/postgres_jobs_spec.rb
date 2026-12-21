@@ -328,12 +328,14 @@ RSpec.describe "PostgreSQL jobs" do
         host("backup_agent_method" => "pg_dump", "backup_agent_databases" => %w[shadetree_production])
         play("OP_WORKS_BACKUP_NOW #{{ unit: 'op-works-backup.service', result: 'success', started: now.to_i - 5, ended: now.to_i }.to_json}")
         allow(RebuildRequest).to receive(:new).and_return(request)
+        OperatorAllowlistEntry.allow!(operator.email)
       end
 
       it "opens the rebuild's change for whoever clicked, with the confirmation typed, once the backup succeeds" do
-        run = perform("backup_now", rebuild: "rebuild", confirm_name: "shadetree")
+        digest = RebuildRequest.confirmed_digest([ "Docker data root" ])
+        run = perform("backup_now", rebuild: "rebuild", confirm_name: "shadetree", confirmed_data: digest)
         expect(run).to have_attributes(state: "succeeded", summary: end_with("A backup check was started: the tab shows its size from there. Opened the rebuild, change #77."))
-        expect(RebuildRequest).to have_received(:new).with(instance:, confirm_name: "shadetree", gate: run)
+        expect(RebuildRequest).to have_received(:new).with(instance:, confirm_name: "shadetree", confirmed_digest: digest, gate: run)
         expect(request).to have_received(:submit!).with(actor: operator)
         expect(lines(run)).to include("Opened the rebuild of shadetree, change #77: approve its plan to rebuild.")
         expect(perform("backup_now").summary).not_to include("Opened") # a plain Back up now opens nothing
@@ -351,6 +353,13 @@ RSpec.describe "PostgreSQL jobs" do
         expect([ run.state, run.failure_reason, run.failure_said ]).to eq([ "failed", "refused", "The backup succeeded, but the rebuild wasn't opened: shadetree is protected." ])
         instance.update!(removed_at: Time.current)
         expect(perform("backup_now", rebuild: "rebuild").failure_said).to eq("The backup succeeded, but the rebuild wasn't opened: shadetree isn't an instance in shadetree now.")
+      end
+
+      it "opens nothing for whoever clicked once they are no longer on the allowlist (review of #359)" do
+        OperatorAllowlistEntry.disallow!(operator.email)
+        run = perform("backup_now", rebuild: "rebuild")
+        expect(run.failure_said).to eq("The backup succeeded, but the rebuild wasn't opened: whoever started it is no longer on the allowlist.")
+        expect(request).not_to have_received(:submit!)
       end
     end
   end

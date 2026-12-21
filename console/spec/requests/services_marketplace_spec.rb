@@ -328,6 +328,25 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     expect(ServiceMarketplace.new(fleet).retry_install?).to be(false)
   end
 
+  # VOLUME-REBUILD (review of #359): a rebuild's install of the services again is the VM's first, whose Retry runs it again.
+  it "takes the latest applied rebuild's install for the first, and retries it" do
+    record("fleet", "docker" => {})
+    request = request!({ "docker" => {} })
+    id = ChangeRequest.maximum(:id).to_i + 1
+    rebuild = ChangeRequest.create!(id:, root: "fleet", title: "Rebuild fleet", kind: "rebuild", state: "applied", services_plan_hash: "e" * 64, **ChangeRequest.requested_by(operator),
+                                    files: [ { "write" => request.files.first["write"].merge("rebuild" => id.to_s) } ])
+    expect(ServiceMarketplace.new(fleet).request_change).to eq(rebuild)
+    run!("service_install", "failed", { "tenant" => "fleet", "change_request" => request.id }) # the request's, before the rebuild: not this VM's
+    expect(ServiceMarketplace.new(fleet).retry_install?).to be(false)
+    run!("service_install", "failed", { "tenant" => "fleet", "change_request" => rebuild.id })
+    expect(ServiceMarketplace.new(fleet).retry_install?).to be(true)
+    vm_access!
+    post install_services_instance_path(fleet)
+    expect(Run.where(job_type: "service_install").order(:id).last.parameters).to eq("tenant" => "fleet", "change_request" => rebuild.id)
+    rebuild.update_columns(services_plan_hash: nil) # nothing to install again
+    expect(ServiceMarketplace.new(fleet).request_change).to be_nil
+  end
+
   # SERVICES-CHECK-APPROVE: a first install refused because main changed after the request's approval, then Check and
   # approve: the existing check, shown on the change's page, approved with a fresh second factor, then applied from main.
   it "checks and approves main's services for a refused first install, a failed check-and-approve, or drift, and says when it can't" do

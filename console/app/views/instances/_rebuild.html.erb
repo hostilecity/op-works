@@ -29,6 +29,9 @@
       <div class="notice-alert flex flex-col gap-1" role="alert" id="rebuild_state">
         <p><strong>The rebuild failed</strong><% if progress.message.present? %>: <%= progress.message %><% end %></p>
         <p><%= link_to (progress.run ? "#{progress.run.title} →" : "Change ##{progress.change.id} →"), (progress.run ? run_path(progress.run) : change_request_path(progress.change)), class: "text-primary" %></p>
+        <% if progress.change && RebuildRequest.retry_change(instance, progress.change.id) %>
+          <%= button_to "Retry", rebuild_volumes_instance_path(instance), params: { change_request: progress.change.id }, method: :post, id: "rebuild_retry", class: "btn-outline btn-sm2 self-start" %>
+        <% end %>
       </div>
     <% end %>
     <% if (refusal = rebuild.refusal) %>
@@ -48,7 +51,8 @@
           <h3 class="text-sm font-medium">Kept</h3>
           <ul class="ml-5 list-disc text-sm">
             <li><%= volumes.any? ? "Volumes #{volumes.to_sentence}" : "No volumes" %></li>
-            <li>Name, address, DNS record, size, network</li>
+            <li>Name, size, network</li>
+            <li>DNS name and address are kept</li>
             <li>Services and their inputs, applied again</li>
           </ul>
         </div>
@@ -82,6 +86,7 @@
             <%= render "second_factors/prompt", result: second_factor_result, ask: true, label: "Second factor code", id: "rebuild_second_factor_code" %>
           <% end %>
         <% end %>
+        <% lost.each do |label| %><%= hidden_field_tag "confirmed_data[]", label, id: nil %><% end %>
         <% button = backup ? "Back up and rebuild" : "Rebuild #{instance.name}" %>
         <% if lost.any? %>
           <%= render "shared/confirm_name", name: instance.name, button:, id: "rebuild_confirm_name", action: "rebuild", button_class: "btn-danger" %>

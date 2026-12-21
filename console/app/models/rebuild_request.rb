@@ -29,14 +29,21 @@ class RebuildRequest
   validate :rebuildable
   validate :data_loss_confirmed, if: -> { errors.none? }
 
-  # confirm_name: what the operator typed to confirm losing the data on the system disk. gate: the backup run this
-  # rebuild is opened from, which holds the instance until then and so isn't a refusal of its own.
-  def initialize(instance:, confirm_name: nil, gate: nil)
+  # confirm_name: what the operator typed to confirm losing the data on the system disk. confirmed: the services the
+  # card listed as on the system disk, posted with the form (review of #359); confirmed_digest: the same, as a backup
+  # run carries it (confirmed_digest). gate: the backup run this rebuild is opened from, which holds the instance until
+  # then and so isn't a refusal of its own.
+  def initialize(instance:, confirm_name: nil, confirmed: nil, confirmed_digest: nil, gate: nil)
     @instance = instance
     @confirm_name = confirm_name.to_s.gsub(/\A[[:space:]]+|[[:space:]]+\z/, "")
+    @confirmed = Array(confirmed).grep(String).map { _1.strip.first(200) }.reject(&:empty?).uniq.first(50)
+    @confirmed_digest = confirmed_digest
     @gate = gate
     super()
   end
+
+  # The services the card listed, as a backup run's typed parameter carries them: one identifier, nil for none.
+  def self.confirmed_digest(labels) = labels.blank? ? nil : "d#{Digest::SHA256.hexdigest(labels.sort.to_json).first(62)}"
 
   # Whether the instance has a backup to take first: its PostgreSQL backup on main, by pg_dump or pgBackRest.
   def self.backup?(instance)
@@ -62,11 +69,17 @@ class RebuildRequest
   # a run after it; message says why, run links it). A rebuild applied with its runs done is no longer shown.
   Status = Data.define(:state, :change, :run, :message)
 
+  #
+  # Only this VM's: rebuilds and backup runs since the request that created it (review of #359), never an earlier VM's
+  # of the same name.
   def status
     return @status if defined?(@status)
 
-    gate = Run.where(job_type: "backup_now", root: instance.tenant).where("parameters->>'instance' = ? AND parameters->>'rebuild' = ?", instance.name, GATE).order(:id).last
-    change = instance.instance_file && ChangeRequest.where(kind: "rebuild", target_path: instance.instance_file).order(:id).last
+    since = ChangeRequest.creating_request(instance)
+    gate = Run.where(job_type: "backup_now", root: instance.tenant).where("parameters->>'instance' = ? AND parameters->>'rebuild' = ?", instance.name, GATE)
+    gate = gate.where(created_at: since.created_at..) if since
+    gate = gate.order(:id).last
+    change = instance.instance_file && ChangeRequest.where(kind: "rebuild", target_path: instance.instance_file).where("id > ?", since&.id.to_i).order(:id).last
     @status = if gate && %w[queued running].include?(gate.state) then Status.new(state: :backing_up, change: nil, run: gate, message: nil)
     elsif gate&.state == "failed" && (change.nil? || change.created_at < gate.created_at)
       Status.new(state: :failed, change: nil, run: gate, message: gate.failure_said || gate.failure_text)
@@ -78,6 +91,32 @@ class RebuildRequest
   def self.hold_refusal(instance)
     run = backing_up(instance) or return nil
     "#{instance.name} is being backed up for a rebuild (run ##{run.id}): change it once the rebuild's change is open, or the backup has failed."
+  end
+
+  # The refusal of a PostgreSQL restore, upgrade or maintenance run while the instance's rebuild holds it: its backup
+  # runs, or its change is open, or not yet followed by its volumes and services runs (review of #359). Or nil.
+  def self.busy_refusal(instance)
+    return hold_refusal(instance) if hold_refusal(instance)
+
+    change = instance.instance_file && ChangeRequest.pending.find_by(kind: "rebuild", target_path: instance.instance_file)
+    return "#{instance.name}'s rebuild (change ##{change.id}) is open: run it once the rebuild is done." if change
+
+    status = new(instance:).status
+    "#{instance.name} is being rebuilt: run it once its services are applied again." if status&.state == :rebuilding
+  end
+
+  # The applied rebuild whose volumes run Retry may start again (the run page, or the card when it never started):
+  # this VM's latest rebuild, when it is id, and only while its new SSH host key isn't trusted yet or its latest volumes
+  # run failed (review of #359). nil otherwise.
+  def self.retry_change(instance, id)
+    status = new(instance:).status or return nil
+    change = status.change
+    return nil unless change&.applied? && change.id.to_s == id.to_s
+
+    last = change.after_runs.where(job_type: "volumes").order(:id).last
+    return nil if last && %w[queued running].include?(last.state)
+
+    change.host_key_retrust_at || last&.state == "failed" ? change : nil
   end
 
   # The image it is rebuilt on: its family's promoted one ({ label:, ovf_path: }); before any is, Request instance's
@@ -104,6 +143,9 @@ class RebuildRequest
     return "#{instance.name}'s OS family isn't known: there is no current image to rebuild it on." unless image
     return "#{image[:label] || 'The current image'} isn't a console image: rebuild once one is promoted." unless image[:ovf_path].to_s.match?(Generated::InstanceFile::IMAGE)
     return "#{instance.name} has disks its file doesn't declare: rebuild it in a pull request." if instance.disk_count.to_i > 1 + Array(generated_values["volumes"]).size
+    unless instance.mac_address.to_s.match?(Generated::InstanceFile::MAC_ADDRESS)
+      return "#{instance.name}'s MAC address isn't known until a plan records it: Refresh on Instances, then rebuild."
+    end
     return "#{instance.name} already has a change waiting (##{pending_change.id}): finish it first." if pending_change
     return "Change ##{services_change.id} for #{instance.name}'s services is still open: finish it first." if services_change
     if (tidy = ChangeRequest.pending_tidy_for(instance.name))
@@ -137,8 +179,9 @@ class RebuildRequest
 
     RequestLock.hold(self) do
       id = ChangeRequest.connection.select_value("SELECT nextval(pg_get_serial_sequence('change_requests', 'id'))").to_i
-      values = generated_values.merge("image_ovf" => image[:ovf_path], "rebuild" => id.to_s)
-      lost = data_on_system_disk.presence
+      # Its MAC address, as state has it, pinned so its DHCP reservation and address survive (owner, 2026-12-21).
+      values = generated_values.merge("image_ovf" => image[:ovf_path], "rebuild" => id.to_s, "mac_address" => instance.mac_address)
+      lost = confirmed_lost
       backup = if gate then "run #{gate.id}" elsif skipped then "skipped" else "none" end
       ChangeRequest.propose!(id:, root: instance.tenant, title: "Rebuild #{instance.name} in #{instance.tenant_label} on #{image[:label]}".first(120),
                              files: [ { "write" => values } ], actor:, kind: "rebuild", rebuild_data_lost: lost,
@@ -156,7 +199,8 @@ class RebuildRequest
     end
 
     RequestLock.hold(self) do
-      run = Runs.start_once!("backup_now", tenant: instance.tenant, name: instance.name, actor:, rebuild: GATE, confirm_name: (instance.name if confirm_name == instance.name))
+      run = Runs.start_once!("backup_now", tenant: instance.tenant, name: instance.name, actor:, rebuild: GATE, confirm_name: (instance.name if confirm_name == instance.name),
+                                           confirmed_data: self.class.confirmed_digest(data_on_system_disk))
       run || refused("A backup of #{instance.name} is running already: rebuild once it ends.")
     end
   end
@@ -169,11 +213,20 @@ class RebuildRequest
     when "applying" then Status.new(state: :rebuilding, change:, run: change.apply_run, message: nil)
     when "failed" then Status.new(state: :failed, change:, run: change.latest_run, message: change.failure)
     when "applied"
-      after = Run.where(job_type: %w[volumes service_install], root: change.root).where("parameters->>'change_request' = ?", change.id.to_s).order(:id).last
+      after = change.after_runs.order(:id).last
       if after && %w[queued running].include?(after.state) then Status.new(state: :rebuilding, change:, run: after, message: nil)
       elsif after&.state == "failed" then Status.new(state: :failed, change:, run: after, message: after.failure_said || after.failure_text)
+      elsif after.nil? && change.host_key_retrust_at
+        Status.new(state: :failed, change:, run: nil, message: "its volumes run, which trusts the new instance's SSH host key, didn't start.")
       end
     end
+  end
+
+  # What the change records as confirmed lost: the services the card listed (or, from a backup run, those it listed at
+  # the click, which the digest matched), when anything is on the system disk.
+  def confirmed_lost
+    lost = data_on_system_disk.presence or return nil
+    @confirmed_digest ? lost : @confirmed.presence
   end
 
   def refused(message)
@@ -181,11 +234,17 @@ class RebuildRequest
     nil
   end
 
-  # Typing the instance's name confirms losing what is on its system disk (owner, 2026-12-21).
+  # Typing the instance's name confirms losing what is on its system disk (owner, 2026-12-21), and only what the card
+  # listed: a service on the system disk that it didn't list refuses (review of #359).
   def data_loss_confirmed
-    return if data_on_system_disk.blank? || confirm_name == instance.name
+    lost = data_on_system_disk
+    return if lost.blank?
+    return errors.add(:base, "Type #{instance.name} to confirm that rebuilding loses the data on its system disk.") unless confirm_name == instance.name
 
-    errors.add(:base, "Type #{instance.name} to confirm that rebuilding loses the data on its system disk.")
+    unlisted = @confirmed_digest ? (lost unless self.class.confirmed_digest(lost) == @confirmed_digest) : lost - @confirmed
+    return if unlisted.blank?
+
+    errors.add(:base, "#{unlisted.to_sentence} #{unlisted.one? ? 'is' : 'are'} on the system disk too, which the confirmation didn't cover: look at the card again, then rebuild.")
   end
 
   def generated_values

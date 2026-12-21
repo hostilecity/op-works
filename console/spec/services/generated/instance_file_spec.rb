@@ -233,10 +233,19 @@ RSpec.describe Generated::InstanceFile do
       expect { web(rebuild: "42", image_ovf: nil) }.to raise_error(ArgumentError, "only an instance created from an image is rebuilt")
     end
 
+    it "pins a rebuilt instance's MAC address, and no other's (VOLUME-REBUILD; owner, 2026-12-21)" do
+      expect(web(rebuild: "42", mac_address: "00:50:56:00:00:01").body).to include(%(  rebuild          = "42"\n  mac_address      = "00:50:56:00:00:01"\n))
+      expect(web.body).not_to include("mac_address")
+      [ "00:50:56:00:00", "00:50:56:00:00:0G", "00-50-56-00-00-01", "00:50:56:00:00:01\"}", 1 ].each do |mac|
+        expect { web(mac_address: mac) }.to raise_error(ArgumentError, "mac_address must be a MAC address, as 00:50:56:00:00:01"), mac.inspect
+      end
+    end
+
     it "matches the rendered copy Infra CI checks with terraform fmt and validate (tf-config/test-instance-file/example)" do
       fixture = Rails.root.join("../tf-config/test-instance-file/example")
       expect(fixture.children.map { _1.basename.to_s }.sort).to eq((Generated::TenantRoot::FILES + [ "instance_web.tf", "volumes_old-web.tf" ]).sort)
-      expect(fixture.join("instance_web.tf").read).to eq(web(rebuild: "42").content) # rebuilt once, so Infra CI validates the marker too
+      # Rebuilt once, so Infra CI validates the marker and the pinned MAC address too.
+      expect(fixture.join("instance_web.tf").read).to eq(web(rebuild: "42", mac_address: "00:50:56:00:00:01").content)
       kept = Generated::VolumesFile.new(tenant: "example", name: "old-web", volumes: [ { "name" => "logs", "size_gb" => 3, "path" => "volumes/old-web/logs.vmdk" } ])
       expect(fixture.join("volumes_old-web.tf").read).to eq(kept.content)
       Generated::TenantRoot.files(tenant: "example", bucket: "tf-state-example").each { expect(fixture.join(_1.file).read).to eq(_1.content), _1.file }
