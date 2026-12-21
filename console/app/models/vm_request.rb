@@ -152,6 +152,9 @@ class VmRequest
   # The new volumes asked for: the rows with anything typed (Add volume's empty row asks for nothing).
   def new_volumes = volume_rows.reject { _1.values.all?(&:empty?) }
 
+  # The names of the volumes the instance gets, new and attached: where the Services step can place a path (VOLUME-ROLES).
+  def volume_names = new_volumes.map { _1["name"] }.grep(Generated::InstanceFile::VOLUME_NAME) + attached.map(&:name)
+
   # The unattached volumes the step attaches: of the tenant's own root only (owner, 2026-12-20), as asked.
   def attached
     return @attached if defined?(@attached)
@@ -352,6 +355,12 @@ class VmRequest
 
     if services.key?(ServicesRequest::BACKUP_ROLE) && !Integration.for("backup_bucket").set_up?
       return errors.add(:services, "backups need the Backup bucket: set it up in Settings, Integrations, or choose None")
+    end
+    # A placeable path goes on one of the volumes of step 3 (VOLUME-ROLES), or stays on the system disk.
+    misplaced = services.flat_map { |role, inputs| catalog.fetch(role).placements.keys.filter_map { |input| [ role, input, inputs[input] ] if inputs[input] && !volume_names.include?(inputs[input]) } }
+    if misplaced.any?
+      role, input, volume = misplaced.first
+      return errors.add(:services, "can't put #{catalog.fetch(role).placement_label(input)} on #{volume}: it isn't one of the instance's volumes in step 3")
     end
     # The worker gets the agent's token from fleet-cmdb when it installs it (FLEET-AGENT-SERVICE, ADR 0015).
     if services.key?(ServiceCatalog::FLEET_AGENT) && !Integrations::FleetCmdb.ready?

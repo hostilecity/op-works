@@ -122,7 +122,11 @@ class DisksController < ApplicationController
     pending, taken = pending_volume_rows(by_key, current_volumes)
     # The services using each attached volume, which disable its Delete: every instance's recorded services, read once.
     services = InstanceService.where(tenant: instances.map(&:tenant).uniq, name: instances.map(&:name).uniq).index_by { [ _1.tenant, _1.name ] }
-    @volume_users = current_volumes.select(&:instance_name).to_h { [ _1.id, Volume.users(services[[ _1.tenant, _1.instance_name ]]&.services, _1.mount) ] }
+    catalog = Volume.recorded_catalog
+    @volume_users = current_volumes.select(&:instance_name).to_h { [ _1.id, Volume.users(services[[ _1.tenant, _1.instance_name ]]&.services, _1.mount, catalog) ] }
+    # The Service data column (VOLUME-ROLES): what each disk holds of its instance's services, by the catalog's names.
+    @volume_data = @volume_users.transform_values { Volume.user_labels(_1, catalog) }
+    @system_data = services.transform_values { |row| Volume.placements(row.services, catalog).filter_map { |volume, label| label if volume.nil? } }
     # A Grow on an instance that was off left the volume's filesystem as it was (owner, 2026-12-21): the row says so while
     # the volume is attached, the latest Grow's mark by the volume's path, which a tenant move or rename keeps.
     ungrown = ChangeRequest.where(kind: "volume_grow").where.not(filesystem_ungrown_at: nil).order(:id).index_by(&:volume_path)

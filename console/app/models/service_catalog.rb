@@ -15,7 +15,10 @@ class ServiceCatalog
   # which the form offers from the GitHub App integration's last passing test (Integrations::GithubApp). unix_user: a
   # Linux user name, never root or one of the input's reserved names. A count may set its max (up to 3650); an input may
   # be fixed: set at install, never changed by an edit; and have a default, which an install fills in when it is left blank.
-  TYPES = %w[identifier identifiers labels label repository subnet24 secret choice time count routes release runner_target unix_user].freeze
+  # volume (VOLUME-ROLES, ADR 0017's amendment): a placeable path, the name of one of the instance's volumes it is on, left
+  # out when it stays on the system disk at its default_path; on a volume it is /srv/<volume>/<folder>, a folder no other
+  # input in the catalog has, so services share a volume. Always fixed (set at install only) and never required.
+  TYPES = %w[identifier identifiers labels label repository subnet24 secret choice time count routes release runner_target unix_user volume].freeze
   TIME = /\A(?:[01]\d|2[0-3]):[0-5]\d\z/
   IDENTIFIER = /\A[a-z_][a-z0-9_]{0,62}\z/
   LABEL = /\A[a-z][a-z0-9-]{0,62}\z/
@@ -48,7 +51,10 @@ class ServiceCatalog
   # is installed from an instance's Services tab, not a request's Services step, and its apply mints its runners' tokens.
   RUNNER = "github_runner".freeze
   FIELDS = %w[name title version description installed_by depends_on inputs ports check uninstall category icon part_of removes family_gate egress].freeze
-  INPUT_FIELDS = %w[label type required together_with description choices max reserved fixed default].freeze
+  INPUT_FIELDS = %w[label type required together_with description choices max reserved fixed default default_path folder].freeze
+  # A volume input's folder on a volume, and its path on the system disk.
+  FOLDER = %r{\A[a-z0-9][a-z0-9._-]{0,62}(?:/[a-z0-9][a-z0-9._-]{0,62}){0,3}\z}
+  ABSOLUTE_PATH = %r{\A(?:/(?!\.\.?(?:/|\z))[A-Za-z0-9._-]+)+\z}
 
   class Invalid < StandardError; end
 
@@ -73,8 +79,20 @@ class ServiceCatalog
 
     def runner? = name == RUNNER
 
-    # The inputs an edit keeps as installed (fixed: true): the GitHub runner's user.
+    # The inputs an edit keeps as installed (fixed: true): the GitHub runner's user, and every placeable path.
     def fixed_inputs = inputs.select { |_, spec| spec["fixed"] == true }.keys
+
+    # Its settings: the inputs a form types, every one but its placeable paths.
+    def settings = inputs.reject { |_, spec| spec["type"] == "volume" }
+
+    # Its placeable paths (VOLUME-ROLES): { input => spec } of its volume inputs.
+    def placements = inputs.select { |_, spec| spec["type"] == "volume" }
+
+    # Where a placeable path is: on the volume named, in its folder, else at its default path on the system disk.
+    def placed_path(input, volume) = volume.present? ? "/srv/#{volume}/#{inputs.dig(input, 'folder')}" : inputs.dig(input, "default_path")
+
+    # How the console names a placeable path beside other services': "PostgreSQL data directory".
+    def placement_label(input) = "#{title} #{inputs.dig(input, 'label').to_s.sub(/\A[A-Z](?![A-Z])/, &:downcase)}"
 
     # Its tab's label: Cloudflare Tunnel's is Tunnel, Cloudflare Access's Access Control (owner, 2026-12-17); the others'
     # their title.
@@ -120,6 +138,14 @@ class ServiceCatalog
       raise Invalid, "#{entry.name} is part of #{entry.part_of}, not in the catalog" unless parent
       raise Invalid, "#{entry.name} is part of #{entry.part_of}, which is itself part of another" if parent.part_of
       raise Invalid, "#{entry.name} is part of #{entry.part_of}, so it depends on it" unless entry.depends_on.include?(entry.part_of)
+    end
+    # Each placeable path's folder is its own across the catalog, so services can share a volume (VOLUME-ROLES).
+    folders = @entries.values.flat_map { |entry| entry.placements.map { |input, spec| [ spec["folder"], "#{entry.name}.#{input}" ] } }
+    folders.group_by(&:first).each { |folder, owners| raise Invalid, "#{owners.map(&:last).join(' and ')} share the folder #{folder}" if owners.size > 1 }
+    # Nor inside another's, which would hold it.
+    folders.each do |folder, owner|
+      inner = folders.find { |other, _| other.start_with?("#{folder}/") }
+      raise Invalid, "#{inner.last}'s folder #{inner.first} is inside #{owner}'s, #{folder}" if inner
     end
   end
 
@@ -208,6 +234,21 @@ class ServiceCatalog
     raise Invalid, "#{role}.#{key}: reserved is for a unix_user, a list of user names" if spec.key?("reserved") && !(spec["type"] == "unix_user" && list_of?(spec["reserved"], UNIX_USER))
     raise Invalid, "#{role}.#{key}: fixed is true or false" if spec.key?("fixed") && ![ true, false ].include?(spec["fixed"])
     raise Invalid, "#{role}.#{key}: its default isn't a valid #{spec['type']}" if spec.key?("default") && !valid?(spec["type"], spec["default"], spec)
+    check_volume_spec(role, key, spec)
+  end
+
+  # A placeable path (VOLUME-ROLES): fixed, never required, with its path on the system disk and its folder on a volume.
+  def check_volume_spec(role, key, spec)
+    if spec["type"] != "volume"
+      raise Invalid, "#{role}.#{key}: default_path and folder are for a volume" if spec.key?("default_path") || spec.key?("folder")
+
+      return
+    end
+    raise Invalid, "#{role}.#{key}: a volume is fixed, set at install" unless spec["fixed"] == true
+    raise Invalid, "#{role}.#{key}: a volume isn't required: its path stays on the system disk without one" if spec["required"]
+    raise Invalid, "#{role}.#{key}: a volume has no default" if spec.key?("default")
+    raise Invalid, "#{role}.#{key}: default_path must be an absolute path" unless spec["default_path"].is_a?(String) && ABSOLUTE_PATH.match?(spec["default_path"])
+    raise Invalid, "#{role}.#{key}: folder must be a relative path of lowercase names" unless spec["folder"].is_a?(String) && FOLDER.match?(spec["folder"])
   end
 
   def valid?(type, value, spec = {})
@@ -219,6 +260,7 @@ class ServiceCatalog
     when "runner_target" then value.is_a?(String) && RUNNER_TARGET.match?(value)
     when "unix_user" then value.is_a?(String) && UNIX_USER.match?(value) && value != "root" && Array(spec["reserved"]).exclude?(value)
     when "identifier" then value.is_a?(String) && IDENTIFIER.match?(value)
+    when "volume" then value.is_a?(String) && Generated::InstanceFile::VOLUME_NAME.match?(value)
     when "identifiers" then list_of?(value, IDENTIFIER)
     when "labels" then list_of?(value, LABEL)
     when "label" then value.is_a?(String) && LABEL.match?(value)

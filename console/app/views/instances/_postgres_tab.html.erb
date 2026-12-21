@@ -67,7 +67,8 @@
           </div>
         <% end %>
         <% main = databases.values.reject { _1.subject == "postgres" }.max_by { _1.latest.bytes } %>
-        <% disk = pg_data_disk(series) %>
+        <% data_dir = entry.placed_path("data_volume", marketplace.current.dig("postgres", "data_volume")) %>
+        <% disk = pg_data_disk(series, data_dir) %>
         <% if main && main.samples.size > 1 && disk&.latest&.capacity %>
           <figure class="mt-3.5">
             <figcaption class="pg-small mb-1.5"><%= main.subject %>, daily size for <%= SizeSample::WINDOW.in_days.to_i %> days, against the disk</figcaption>
@@ -85,7 +86,7 @@
           <% if disk.full_at && disk.full_at < Time.current + SizeSample::ALERT_WITHIN %>
             <p class="mt-1.5"><%= status(:fail, "#{disk.subject} is expected to fill by #{disk.full_at.utc.to_date.to_fs(:long)} (UTC) at the last 90 days' rate") %></p>
           <% end %>
-          <p class="pg-small mt-1.5">The data is in <span class="font-mono">/opt/postgres/data</span> on the instance's <%= pg_bytes(disk.latest.capacity) %> disk (<span class="font-mono"><%= disk.subject %></span>). At the last 90 days' rate<%= " (all databases #{size_change(databases.values.sum(&:change))})" if databases.any? %> the disk is <%= pg_full_in(disk) %>; an alert fires when it is due within <%= SizeSample::ALERT_WITHIN.in_days.to_i %> days.</p>
+          <p class="pg-small mt-1.5">The data is in <span class="font-mono" id="pg_data_dir"><%= data_dir %></span> on the instance's <%= pg_bytes(disk.latest.capacity) %> disk (<span class="font-mono"><%= disk.subject %></span>). At the last 90 days' rate<%= " (all databases #{size_change(databases.values.sum(&:change))})" if databases.any? %> the disk is <%= pg_full_in(disk) %>; an alert fires when it is due within <%= SizeSample::ALERT_WITHIN.in_days.to_i %> days.</p>
         <% elsif series.empty? %>
           <p class="pg-small mt-1.5">Sizes aren't measured yet: they are read daily over SSH once Instance access is set up.</p>
         <% end %>

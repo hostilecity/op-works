@@ -159,6 +159,29 @@ RSpec.describe "Request a VM: volumes", :signed_in, type: :request do
     expect(step.css("li input[name$='[name]']").size).to eq(14)
   end
 
+  # VOLUME-ROLES: the Services step places each path on one of step 3's volumes, or leaves it on the system disk.
+  it "places services' paths on the step's volumes, and only on them" do
+    StoredCatalog.record!(catalog: ServiceCatalog.new(Rails.root.join("..")), commit_sha: "c" * 40)
+    ServiceSecret.put!(name: "WEB_APP_DB", value: "the database password", actor: operator)
+    Integration.transaction { Integration.for("vm_access").change!(settings: { user: "opsuser" }, secret: "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXk=\n-----END OPENSSH PRIVATE KEY-----", actor: operator) }
+    uploads = kept!("uploads", "web-old")
+    services = ->(placed) { { selected: { postgres: "1" }, inputs: { postgres: { app_user: "web_app", app_databases: "web_app_production", app_password: "WEB_APP_DB", data_volume: placed }, docker: { data_root_volume: "" } },
+                              backups: { choice: "none" } } }
+    ask({ check: "1" }, volumes: [ { name: "data", size_gb: "100" } ], attach_ids: [ uploads.id ], services: services.("data"))
+    postgres = page.at_css("#vm_request_inputs_postgres_data_volume")
+    expect(postgres.css("option").map(&:text)).to eq([ "System disk", "data", "uploads" ])
+    expect(postgres.at_css("option[selected]").text).to eq("data")
+    expect(page.at_css("#vm_request_inputs_postgres_data_volume_path").text).to eq("/srv/data/postgresql/17")
+    expect(page.at_css("label[for=vm_request_inputs_docker_data_root_volume]").text).to eq("Data root")
+    ask({ check: "1" }, volumes: [ { name: "data", size_gb: "100" } ], services: services.("logs"))
+    expect(page.at_css("#vm_request_services_error").text).to include("can't put PostgreSQL data directory on logs: it isn't one of the instance's volumes in step 3")
+    ask(volumes: [ { name: "data", size_gb: "100" } ], services: services.("data"))
+    expect(ChangeRequest.sole.files.second.dig("services", "services", "postgres", "data_volume")).to eq("data")
+    ChangeRequest.sole.update!(state: "rejected")
+    ask({ check: "1" }, name: "web-3")
+    expect(page.css("[data-controller=placement]")).to be_empty # no volumes in step 3: no placement
+  end
+
   it "shows an open request's attached volumes as attaching on Disks" do
     uploads = kept!("uploads", "web-old")
     ask(attach_ids: [ uploads.id ])

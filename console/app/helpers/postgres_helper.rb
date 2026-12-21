@@ -146,9 +146,10 @@ module PostgresHelper
     "full in #{distance_of_time_in_words(now, disk.full_at)}"
   end
 
-  # The filesystem holding /opt/postgres/data: the longest mount that is a prefix of it.
-  def pg_data_disk(series)
-    series.select { _1.kind == "filesystem" && "/opt/postgres/data/".start_with?(_1.subject.delete_suffix("/") + "/") }.max_by { _1.subject.length }
+  # The filesystem holding its data directory (data_dir: /opt/postgres/data on the system disk, or where it was placed on
+  # a volume, VOLUME-ROLES): the longest mount that is a prefix of it.
+  def pg_data_disk(series, data_dir = "/opt/postgres/data")
+    series.select { _1.kind == "filesystem" && "#{data_dir}/".start_with?(_1.subject.delete_suffix("/") + "/") }.max_by { _1.subject.length }
   end
 
   def pg_recent_runs(instance, limit: 5)

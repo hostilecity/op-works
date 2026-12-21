@@ -35,7 +35,7 @@
       <% when :failed %>
         <%# A setting is often the cause (an expired runner token): Edit settings opens a services change with new ones. %>
         <span class="inline-flex flex-wrap gap-2">
-          <% if entry.inputs.any? %><%= link_to "Edit settings", instance_path(instance, tab: entry.name, edit: entry.name), class: "btn-outline btn-sm2" %><% end %>
+          <% if entry.settings.any? %><%= link_to "Edit settings", instance_path(instance, tab: entry.name, edit: entry.name), class: "btn-outline btn-sm2" %><% end %>
           <% if marketplace.retry_install? %>
             <%= button_to "Retry", install_services_instance_path(instance), method: :post, class: "btn-outline btn-sm2", form: { class: "inline" } %>
           <%# SERVICES-CHECK-APPROVE: main as it is, checked, then approved; for a service with no settings, the only way on. %>

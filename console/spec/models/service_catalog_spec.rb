@@ -21,7 +21,8 @@ RSpec.describe ServiceCatalog do
     expect(catalog.entries.keys).to eq(%w[backup_agent cloudflare_tunnel docker fleet_agent github_runner postgres])
     expect(catalog.fetch("postgres")).to have_attributes(title: "PostgreSQL", depends_on: [ "docker" ], ansible?: true)
     expect(catalog.fetch("postgres").inputs.transform_values { _1["type"] }).to eq("app_user" => "identifier", "app_databases" => "identifiers",
-                                                                                 "app_password" => "secret", "kamal_network" => "identifier", "kamal_subnet" => "subnet24")
+                                                                                 "app_password" => "secret", "kamal_network" => "identifier", "kamal_subnet" => "subnet24",
+                                                                                 "data_volume" => "volume")
     expect(catalog.fetch("fleet_agent")).to have_attributes(installed_by: "ansible", ansible?: true, inputs: { "version" => include("type" => "release", "required" => false) }, removes: "uninstall", uninstalls?: true, family_gate: "fleet_agent",
                                                             egress: [ "raw.githubusercontent.com", "fleet-cmdb's agent API" ], agent?: true, tab?: false)
     expect(catalog.fetch("postgres")).to have_attributes(removes: "stop_managing", uninstalls?: false, family_gate: nil, egress: [], agent?: false, tab?: true)
@@ -54,7 +55,11 @@ RSpec.describe ServiceCatalog do
     end
     expect { catalog.check_inputs("github_runner", runner.merge("registration_token" => { "secret" => "RUNNER_TOKEN" })) }.to raise_error(described_class::Invalid, "github_runner has no input registration_token")
     expect(catalog.fetch("github_runner")).to have_attributes(runner?: true, fixed_inputs: [ "user" ], removes: "uninstall", uninstalls?: true)
-    expect(catalog.fetch("docker")).to have_attributes(runner?: false, fixed_inputs: [])
+    expect(catalog.fetch("docker")).to have_attributes(runner?: false, fixed_inputs: [ "data_root_volume" ], settings: {})
+    # VOLUME-ROLES: a placeable path is a volume's name; the instance's own volumes are the form's and the inventory's to check.
+    expect(catalog.check_inputs("docker", "data_root_volume" => "data")).to eq("data_root_volume" => "data")
+    expect { catalog.check_inputs("docker", "data_root_volume" => "/srv/data") }.to raise_error(described_class::Invalid, "docker.data_root_volume isn't a valid volume")
+    expect(catalog.fetch("postgres").placements.keys).to eq([ "data_volume" ])
     {
       good.merge("shell" => "rm -rf /") => "postgres has no input shell",
       good.except("app_user") => "postgres.app_user is required",
@@ -104,6 +109,7 @@ RSpec.describe ServiceCatalog do
 
   it "refuses a malformed entry" do
     input = { "label" => "L", "type" => "identifier" }
+    placed = { "label" => "Data", "type" => "volume", "fixed" => true, "default_path" => "/var/lib/x", "folder" => "x" }
     {
       "not a mapping" => "x: its catalog entry must be a mapping",
       entry("x", "extra" => 1) => "x: unknown fields extra",
@@ -115,7 +121,7 @@ RSpec.describe ServiceCatalog do
       entry("x", "inputs" => { "Bad" => input }) => "x.Bad: input names are lowercase identifiers",
       entry("x", "inputs" => { "a" => "b" }) => "x.a: must be a mapping",
       entry("x", "inputs" => { "a" => input.merge("shell" => true) }) => "x.a: unknown fields shell",
-      entry("x", "inputs" => { "a" => input.merge("type" => "string") }) => "x.a: type must be one of identifier, identifiers, labels, label, repository, subnet24, secret, choice, time, count, routes, release, runner_target, unix_user",
+      entry("x", "inputs" => { "a" => input.merge("type" => "string") }) => "x.a: type must be one of identifier, identifiers, labels, label, repository, subnet24, secret, choice, time, count, routes, release, runner_target, unix_user, volume",
       entry("x", "inputs" => { "a" => input.merge("max" => 3) }) => "x.a: max is for a count, a whole number from 1 to 3650",
       entry("x", "inputs" => { "a" => input.merge("type" => "count", "max" => 4000) }) => "x.a: max is for a count, a whole number from 1 to 3650",
       entry("x", "inputs" => { "a" => input.merge("reserved" => [ "root" ]) }) => "x.a: reserved is for a unix_user, a list of user names",
@@ -136,7 +142,17 @@ RSpec.describe ServiceCatalog do
       entry("x", "family_gate" => "ubuntu") => "x: family_gate must be one of fleet_agent",
       entry("x", "egress" => "anywhere") => "x: egress must list destinations in words",
       entry("x", "egress" => [ "" ]) => "x: egress must list destinations in words",
-      entry("x", "installed_by" => "cloud-init", "inputs" => { "a" => input }) => "x: a role cloud-init installs takes no inputs"
+      entry("x", "installed_by" => "cloud-init", "inputs" => { "a" => input }) => "x: a role cloud-init installs takes no inputs",
+      # VOLUME-ROLES: a placeable path is fixed, never required, with its path on the system disk and its folder.
+      entry("x", "inputs" => { "a" => input.merge("folder" => "x") }) => "x.a: default_path and folder are for a volume",
+      entry("x", "inputs" => { "a" => placed.merge("fixed" => false) }) => "x.a: a volume is fixed, set at install",
+      entry("x", "inputs" => { "a" => placed.merge("required" => true) }) => "x.a: a volume isn't required: its path stays on the system disk without one",
+      entry("x", "inputs" => { "a" => placed.merge("default" => "data") }) => "x.a: a volume has no default",
+      entry("x", "inputs" => { "a" => placed.merge("default_path" => "var/lib/x") }) => "x.a: default_path must be an absolute path",
+      entry("x", "inputs" => { "a" => placed.merge("folder" => "../x") }) => "x.a: folder must be a relative path of lowercase names",
+      entry("x", "inputs" => { "a" => placed, "b" => placed.dup }) => "x.a and x.b share the folder x",
+      entry("x", "inputs" => { "a" => placed.merge("default_path" => "/opt/../etc") }) => "x.a: default_path must be an absolute path",
+      entry("x", "inputs" => { "a" => placed, "b" => placed.merge("folder" => "x/y") }) => "x.b's folder x/y is inside x.a's, x"
     }.each do |data, message|
       FileUtils.rm_rf(root.join(described_class::ROLES))
       role("x", data)

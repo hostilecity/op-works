@@ -173,11 +173,16 @@ RSpec.describe "Disks: grow and delete volumes", :signed_in, type: :request do
       secret
       delete(db_data)
       expect(response).to have_http_status(:unprocessable_content)
+      # No catalog recorded yet: a placement can't be read, so it fails closed (review of #354).
+      expect(dialog.at_css("#volume_change_refused").text).to eq("The console hasn't recorded main's service catalog, so it can't tell which services use /srv/data: refresh, then try again")
+      StoredCatalog.record!(catalog: ServiceCatalog.new(Rails.root.join("..")), commit_sha: "a" * 40)
+      delete(db_data, code: totp_code(secret, offset: 1))
       expect(dialog.at_css("#volume_change_refused").text).to eq("postgres's data_dir is on /srv/data: it can't be deleted while a service uses it")
       expect(ChangeRequest.where(kind: "volume_delete")).to be_empty
     end
 
     it "is refused while a services change of its instance is open, and again at approval when a service's input came onto it since" do
+      StoredCatalog.record!(catalog: ServiceCatalog.new(Rails.root.join("..")), commit_sha: "a" * 40)
       services = ChangeRequest.new(root: "legacy/fleet", title: "Services", state: "waiting_for_approval", kind: "services", target_path: Generated::ServicesFile.path_for("legacy/fleet", "db-1"),
                                    files: [ { "services" => { "name" => "db-1", "services" => {} } } ], **ChangeRequest.requested_by(operator))
       services.save!(validate: false) # its catalog isn't this spec's
@@ -193,6 +198,10 @@ RSpec.describe "Disks: grow and delete volumes", :signed_in, type: :request do
       expect(change.reload.state).to eq("waiting_for_approval")
       expect(change.approve!(actor: operator, plan_hash: "p" * 64)).to be(false)
       InstanceService.where(name: "db-1").delete_all
+      # An open services change of db-1 that places Docker's data root on it, opened since: refused too (review of #354).
+      services.update_columns(state: "waiting_for_approval", files: [ { "services" => { "name" => "db-1", "services" => { "docker" => { "data_root_volume" => "data" } } } } ])
+      expect(change.volume_in_use).to eq("Docker data root is on /srv/data: it can't be deleted while a service uses it. Reject this change.")
+      services.update_columns(state: "rejected")
       expect(change.approve!(actor: operator, plan_hash: "p" * 64)).to be(true)
     end
   end

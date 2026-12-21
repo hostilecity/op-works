@@ -33,7 +33,7 @@
   <table class="disk-table">
     <caption class="sr-only">Disks<%= ", #{@filters[:instance]}" if @filters[:instance] %></caption>
     <thead>
-      <tr><th scope="col">Disk</th><th scope="col">Instance</th><th scope="col">Size</th><th scope="col">Mounted at</th><th scope="col">Use</th><th scope="col"><span class="sr-only">Actions</span></th></tr>
+      <tr><th scope="col">Disk</th><th scope="col">Instance</th><th scope="col">Size</th><th scope="col">Mounted at</th><th scope="col">Use</th><th scope="col">Service data</th><th scope="col"><span class="sr-only">Actions</span></th></tr>
     </thead>
     <tbody>
       <% @rows.each do |row| %>
@@ -45,6 +45,7 @@
             <td class="c-size"><%= instance.disk_gb ? "#{instance.disk_gb} GB" : "—" %></td>
             <td class="c-mount font-mono"><%= row.mount %></td>
             <td class="c-use"><%= disk_use(row) %></td>
+            <td class="c-data"><%= service_data(@system_data.fetch([ instance.tenant, instance.name ], [])) %></td>
             <td class="c-act"><%= link_to "Grow", disks_list_path(@filters, grow: instance.name), id: "grow_#{instance.name}", class: "btn-outline btn-sm2", "aria-label": "Grow #{instance.name}'s system disk" %></td>
           </tr>
         <% else %>
@@ -67,6 +68,7 @@
               <%= volume_use(row) %>
               <% if row.volume && @ungrown.key?(row.volume.id) %><span class="mt-0.5 block text-xs text-warn-text" id="<%= key %>_ungrown">Filesystem not grown: <%= @ungrown[row.volume.id].instance_name %> was off</span><% end %>
             </td>
+            <td class="c-data"><%= service_data(row.volume ? @volume_data.fetch(row.volume.id, []) : []) %></td>
             <td class="c-act">
               <% if row.change %>
                 <%= change_link(row.change) %>
@@ -84,7 +86,7 @@
                 <%= link_to "Grow", disks_list_path(@filters, grow_volume: volume.id), id: "grow_volume_#{volume.id}", class: "btn-outline btn-sm2", "aria-label": "Grow #{row.name}#{" on #{instance.name}" if instance}" %>
                 <% if (users = @volume_users.fetch(volume.id, [])).any? %>
                   <button type="button" class="btn-outline btn-sm2 text-fail! cursor-not-allowed opacity-45" disabled aria-describedby="<%= key %>_in_use">Delete</button>
-                  <span class="text-xs text-muted" id="<%= key %>_in_use" title="<%= users.map { |role, input| "#{role}'s #{input}" }.to_sentence %>">In use</span>
+                  <span class="text-xs text-muted" id="<%= key %>_in_use" title="<%= @volume_data.fetch(volume.id, []).to_sentence %>">In use</span>
                 <% else %>
                   <%= link_to "Delete", disks_list_path(@filters, delete_volume: volume.id), id: "delete_volume_#{volume.id}", class: "btn-outline btn-sm2 text-fail",
                               "aria-label": "Delete #{row.name}#{" from #{instance.name}" if instance}" %>
@@ -95,7 +97,7 @@
         <% end %>
       <% end %>
       <% if @rows.empty? %>
-        <tr><td colspan="6" class="hint">
+        <tr><td colspan="7" class="hint">
           <% if @filters.compact.any? %>No disks match. <%= link_to "Show all", disks_path, class: "text-primary" %><% else %>No instances yet.<% end %>
         </td></tr>
       <% end %>

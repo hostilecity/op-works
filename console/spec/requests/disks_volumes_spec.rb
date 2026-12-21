@@ -95,10 +95,10 @@ RSpec.describe "Disks: volumes", :signed_in, type: :request do
     other.update!(removed_at: Time.current)
     get disks_path
     logs = page.at_css("#change_#{adding.id}_logs")
-    expect(cells(logs)).to eq([ "logs Adding, Volume", "db-1", "10 GB", "/srv/logs", "Not applied yet", "Change ##{adding.id}" ])
+    expect(cells(logs)).to eq([ "logs Adding, Volume", "db-1", "10 GB", "/srv/logs", "Not applied yet", "None", "Change ##{adding.id}" ])
     expect(logs.at_css(".c-act a")["href"]).to eq(change_request_path(adding))
     taking = page.at_css("#change_#{attaching.id}_data")
-    expect(cells(taking)).to eq([ "data Attaching, Volume", "web-1", "50 GB", "/srv/data", "Not applied yet", "Pull request #55" ])
+    expect(cells(taking)).to eq([ "data Attaching, Volume", "web-1", "50 GB", "/srv/data", "Not applied yet", "None", "Pull request #55" ])
     expect(page.at_css("#volume_#{kept.id}")).to be_nil
     expect(page.css("nav[aria-label=Show] a").map { _1.text.squish }).to eq([ "All 5", "Attached 5", "Unattached 0" ])
   end

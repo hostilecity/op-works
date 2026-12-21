@@ -455,7 +455,7 @@ RSpec.describe "Volume Grow and Delete runs" do
       services = fake.join("files", Generated::ServicesFile.path_for("legacy/fleet", "db-1"))
       services.dirname.mkpath
       services.write("generated\n")
-      allow(ServiceCatalog).to receive(:new).and_return(instance_double(ServiceCatalog))
+      allow(ServiceCatalog).to receive(:new).and_return(instance_double(ServiceCatalog, entries: {}))
       allow(Generated::ServicesFile).to receive(:read).and_return("postgres" => { "data_dir" => "/srv/data/postgresql/17" }, "docker" => {})
       change = deleting
       expect(apply!(change).failure).to eq("postgres's data_dir on main is on /srv/data: it can't be deleted while a service uses it; nothing was merged or applied. " \
@@ -465,6 +465,25 @@ RSpec.describe "Volume Grow and Delete runs" do
       allow(Generated::ServicesFile).to receive(:read).and_return("docker" => { "data_root" => "/srv/database" })
       expect(again!(change).state).to eq("applied")
       expect(ansible).to have_received(:unmount).once
+    end
+
+    # VOLUME-ROLES (review of #354): a placement, read with main's own catalog, stops the Delete at apply too.
+    it "refuses a Delete at apply when main's services file places a service's data on the volume, with main's catalog" do
+      allow(ansible).to receive(:unmount).and_return(finished)
+      catalog = ServiceCatalog.new(Rails.root.join(".."))
+      %w[docker postgres].each do |role|
+        meta = fake.join("files/ansible/roles/#{role}/meta/console.yml")
+        meta.dirname.mkpath
+        FileUtils.cp(Rails.root.join("../ansible/roles/#{role}/meta/console.yml"), meta)
+      end
+      services = { "docker" => {}, "postgres" => { "app_user" => "app", "app_databases" => [ "app" ], "app_password" => { "secret" => "APP_PG_PASSWORD" }, "data_volume" => "data" } }
+      file = Generated::ServicesFile.new(tenant: "legacy/fleet", name: "db-1", services:, catalog:)
+      fake.join("files", file.path).dirname.mkpath
+      fake.join("files", file.path).write(file.content)
+      change = deleting
+      expect(apply!(change).failure).to eq("PostgreSQL data directory on main is on /srv/data: it can't be deleted while a service uses it; nothing was merged or applied. " \
+                                           "Read the log, then Plan again")
+      expect(ansible).not_to have_received(:unmount)
     end
 
     it "fails when Instance access isn't set up or its credential can't be opened" do

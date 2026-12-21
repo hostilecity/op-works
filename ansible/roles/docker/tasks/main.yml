@@ -1,6 +1,7 @@
 ---
-# Docker Engine from Docker's Debian repository (P4-ROLES, FR-4.1; was tasks/docker.yml). Idempotent: a run on a host
-# that has it changes nothing, so --check shows drift only (FR-4.2).
+# Docker Engine from Docker's Debian repository (P4-ROLES, FR-4.1; was tasks/docker.yml), its data root on a volume
+# when docker_data_root_volume places it there (VOLUME-ROLES).
+# Idempotent: a run on a host that has it changes nothing, so --check shows drift only (FR-4.2).
 - name: Install Docker Engine
   become: true
   block:
@@ -27,6 +28,163 @@
         state: present
       register: docker_repository
       notify: Restart Docker
+
+    # Its data root on a volume (VOLUME-ROLES): set before Docker is first installed, only while that volume's own
+    # filesystem is mounted at /srv/<volume>, in its own folder there (the catalog's), and Docker starts at boot only
+    # once the volume is mounted (RequiresMountsFor). A Docker installed already keeps its data where it is: the data
+    # root is set at install only, and nothing ever moves. Docker Engine 29 and later keep images and layers in
+    # containerd's image store, outside the data root, on a fresh install: a placed Docker keeps its own store instead,
+    # so they are on the volume too. That is written only before the first install, as turning it on or off later hides
+    # every image and container; an installed placed Docker must have it off already, and is never restarted for it.
+    # Not placed, its data root must not be on a volume.
+    - name: Read Docker's settings
+      ansible.builtin.command:
+        argv: [python3, -c, "{{ docker_read_settings }}", /etc/docker/daemon.json]
+      register: docker_daemon_json
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Stop if Docker's settings can't be read
+      ansible.builtin.assert:
+        that:
+          - docker_daemon_json.rc == 0
+        fail_msg: >-
+          /etc/docker/daemon.json isn't valid JSON, or isn't an object ({{ docker_daemon_json.stderr | default('') | trim }}): Docker
+          couldn't start with it either. Fix it, then run this again.
+        quiet: true
+
+    - name: Stop if Docker's data root is on a volume it wasn't placed on
+      ansible.builtin.assert:
+        that:
+          - (docker_data_root ~ '/') is not match('/srv/')
+        fail_msg: >-
+          Docker's data root is {{ docker_data_root }} (/etc/docker/daemon.json), on a volume, but its services file keeps
+          it on the system disk: its data stays where its install put it, and nothing moves it. Install it as it was.
+        quiet: true
+      when: docker_data_root_volume is not defined
+
+    - name: Place the data root on its volume
+      when: docker_data_root_volume is defined
+      block:
+        - name: Check its volume is mounted
+          ansible.builtin.command:
+            argv: [findmnt, -rn, -S, "LABEL=opw-{{ docker_data_root_volume }}", --mountpoint, "/srv/{{ docker_data_root_volume }}"]
+          register: docker_volume_mounted
+          changed_when: false
+          failed_when: false
+          check_mode: false
+
+        - name: Look for an installed Docker
+          ansible.builtin.stat:
+            path: /usr/bin/dockerd
+          register: docker_installed
+
+        - name: Stop unless the volume is mounted at the catalog's path
+          ansible.builtin.assert:
+            that:
+              - instance_volumes_refused is not defined
+              - docker_data_root_volume is match('^[a-z]([a-z0-9-]{0,10}[a-z0-9])?$')
+              - docker_data_root_volume_path == '/srv/' ~ docker_data_root_volume ~ '/' ~ docker_catalog_data_root.folder
+              - docker_volume_mounted.rc == 0
+            fail_msg: >-
+              Docker's data root goes on /srv/{{ docker_data_root_volume }} only when that is mounted from its volume
+              (and the instance's volumes were read): run the instance's volumes step first, or keep Docker on the system
+              disk.
+            quiet: true
+
+        - name: Read the storage driver of the installed Docker
+          ansible.builtin.command:
+            argv: [docker, info, --format, "{{ '{{' }}.Driver{{ '}}' }}"]
+          register: docker_driver
+          changed_when: false
+          failed_when: false
+          check_mode: false
+          when: docker_installed.stat.exists
+
+        - name: Stop if the installed Docker's data isn't where it was placed, or isn't in its own store
+          ansible.builtin.assert:
+            that:
+              - docker_data_root == docker_data_root_volume_path
+              - docker_snapshotter is sameas false
+              - docker_driver.rc != 0 or docker_driver.stdout | trim == 'overlay2'
+            fail_msg: >-
+              Docker is installed already, and its data root is {{ docker_data_root }}, containerd's image store is
+              {{ 'off' if docker_snapshotter is sameas false else 'not turned off in /etc/docker/daemon.json' }}, and its
+              storage driver is {{ (docker_driver.stdout | trim) if docker_driver.rc == 0 else "unknown (Docker isn't
+              running)" }}. Placed on {{ docker_data_root_volume_path }}, they must be that, off ("features":
+              {"containerd-snapshotter": false}) and overlay2: its data stays where it is, and turning containerd's
+              image store on or off would hide every image and container. Nothing was changed, and Docker wasn't
+              restarted. Keep Docker on the system disk, or install it on a new instance.
+            quiet: true
+          when: docker_installed.stat.exists
+
+        - name: Look for data of a Docker or containerd that was here before
+          ansible.builtin.command:
+            argv:
+              - sh
+              - -c
+              - >-
+                for d; do if [ -e "$d" ] || [ -L "$d" ]; then
+                found=$(ls -A "$d") || found=unreadable; [ -z "$found" ] || echo "$d"; fi; done; true
+              - sh
+              - /var/lib/docker
+              - /var/lib/containerd
+          register: docker_left_data
+          changed_when: false
+          check_mode: false
+          when: not docker_installed.stat.exists
+
+        - name: Stop if a Docker or containerd left data on the system disk
+          ansible.builtin.assert:
+            that:
+              - docker_left_data.stdout_lines | length == 0
+            fail_msg: >-
+              {{ docker_left_data.stdout_lines | join(' and ') }} isn't empty: a Docker or containerd was here before, and
+              its data stays on the system disk. Move it aside or delete it, then run this again, or keep Docker on the
+              system disk.
+            quiet: true
+          when: not docker_installed.stat.exists
+
+        - name: Create Docker's folder on the volume
+          ansible.builtin.file:
+            path: "{{ docker_data_root_volume_path }}"
+            state: directory
+            owner: root
+            group: root
+            mode: '0710'
+
+        - name: Create Docker's settings and unit folders
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: directory
+            owner: root
+            group: root
+            mode: '0755'
+          loop: [/etc/docker, /etc/systemd/system/docker.service.d]
+
+        - name: Set Docker's data root, and its own image store, before its first install
+          ansible.builtin.copy:
+            dest: /etc/docker/daemon.json
+            content: "{{ docker_placed_settings | to_nice_json }}\n"
+            owner: root
+            group: root
+            mode: '0644'
+          when: not docker_installed.stat.exists
+          notify: Restart Docker
+
+        # systemd reads it for the next boot: Docker, running already from this volume, needs no restart for it.
+        - name: Start Docker only once its volume is mounted
+          ansible.builtin.copy:
+            dest: /etc/systemd/system/docker.service.d/opw-volume.conf
+            content: |
+              # Written by the console's docker role (VOLUME-ROLES): Docker's data root is on this volume.
+              [Unit]
+              RequiresMountsFor=/srv/{{ docker_data_root_volume }}
+            owner: root
+            group: root
+            mode: '0644'
+          notify: Reload systemd
 
     - name: Install Docker Engine
       ansible.builtin.apt:
