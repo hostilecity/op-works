@@ -35,6 +35,21 @@ The console already has everything this needs: create a tenant (TENANT-CREATE), 
 4. **Delete** `legacy/fleet`, `legacy/homealert` and `legacy/platform` once each is empty (LEGACY-TENANT-DELETE). `spike.tf` creates nothing while `spike_image_ovf` is null, so `legacy/platform`'s state can be empty with the file still there, and the whole-root delete removes it.
 5. **Take `legacy_protected` out of `tenant_management`.** This is possible only once the console, lb, the runner and image builds have all left that /24. Point it at where the worker and runner now are (hand-written, applied from a laptop, as CONSOLE-MOVE's runbook step 3).
 
+## To record
+
+Record these in the issue while the moves are under way. The moves already create tenants and change rules, so they're a natural moment for both checks. They close AC-6.1 and AC-6.3 in `docs/requirements.md`, which were built but never checked live (audit of 2026-12-21).
+
+- **AC-6.1, revoke blocks.**
+  - A VM in a private tenant is granted a port on a VM in a protected tenant, and it connects. The change's pull request shows the rule.
+  - Then the rule is removed through a change and applied, and the same connection is blocked.
+  - A scratch VM and tenant are fine for this.
+  - Record the commands and their output (no secrets).
+- **AC-6.3, retire leaves no plan.**
+  - Retire a VM that a tenant rule targets: a scratch VM, or one that the moves make redundant.
+  - Apply the retire and the rules change opened beside it.
+  - Then Plan the network project. It must show "No changes."
+  - Record the plan's summary.
+
 ## Edge cases
 
 - **Refusals a move can meet** (TENANT-MOVE's spec): a powered-off VM, a static address, persistent volumes the VM owns, a grant the target's posture refuses, or an open change on any of the roots. Check each VM before its window.
