@@ -26,6 +26,7 @@ module Runs
           # Its volumes, attached or not, for the Disks screen (VOLUME-DISKS).
           Runs::VolumeSync.new(run:, tenant: run.root, plan:, now: Time.current, repo: workspace.join("repo")).call
           read_unattached_sizes(run, log)
+          grow_filesystems(run, log)
           # What main says about the tenant's services, for the web app, which has no checkout (P4-INSTALL).
           Runs::ServicesSync.new(repo: workspace.join("repo"), tenant: run.root, names: plan.instances.map(&:name), commit_sha: commit, log:).call
           # Each tunnel's route records as main's plan finds them, for the Tunnel tab (CLOUDFLARE-TUNNEL-SERVICE).
@@ -38,6 +39,19 @@ module Runs
     end
 
     private
+
+    # A volume's Grow left its filesystem as it was, its instance off (owner, 2026-12-21): the first plan that sees the
+    # instance running again starts the volumes run on it, once, which grows the filesystem online. Its success clears the
+    # change's mark (Runs::VolumesJob); a failure leaves Disks' Grow filesystem.
+    def grow_filesystems(run, log)
+      ChangeRequest.where(root: run.root, kind: "volume_grow", filesystem_auto_started_at: nil).where.not(filesystem_ungrown_at: nil).order(:id).each do |change|
+        next unless Instance.current.find_by(tenant: run.root, name: change.instance_name)&.running?
+
+        change.update_columns(filesystem_auto_started_at: Time.current)
+        started = Runs.mount_volumes!(tenant: run.root, name: change.instance_name, actor: Audit::SYSTEM)
+        log.console("#{change.instance_name} is running again: #{started ? 'started' : 'a volumes run is already on its way for'} the volumes step, which grows #{change.volume_path}'s filesystem.")
+      end
+    end
 
     # An unattached volume's size as vSphere has it (VOLUME-DISKS part 3): no VM reports it, and Terraform's state isn't
     # trusted for it, so the datastore's browser reads each file (Datastore.Browse), signed in once. Best effort: a

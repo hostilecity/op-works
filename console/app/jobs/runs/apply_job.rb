@@ -287,8 +287,13 @@ module Runs
       # A request with volumes too (owner, 2026-12-21): cloud-init mounts them at first boot, and the run shows whether it did.
       requested = change.kind == "request" && Array(change.files.first.dig("write", "volumes")).any?
       return unless (ChangeRequest::VOLUME_KINDS.include?(change.kind) || (change.kind == "volume_grow" && change.attached_volume?) || requested) && change.applied?
-      # An instance a Grow found off and left off (Runs::VolumeSequence): Ansible can't reach it.
-      return log.console("#{@volume_left_off} is off, so no volumes run was started: its filesystem grows when the volumes step next runs on it, once it is on.") if @volume_left_off
+      # An instance a Grow found off and left off (Runs::VolumeSequence): Ansible can't reach it. The change says its
+      # filesystem isn't grown (owner, 2026-12-21): Disks shows it with Grow filesystem, and the first plan that sees the
+      # instance running starts the volumes run once (Runs::PlanJob#grow_filesystems).
+      if @volume_left_off
+        change.update_columns(filesystem_ungrown_at: Time.current, filesystem_auto_started_at: nil)
+        return log.console("#{@volume_left_off} is off, so no volumes run was started: the first plan that sees it running starts one, and Disks offers Grow filesystem.")
+      end
 
       Runs.mount_volumes!(tenant: change.root, name: change.instance_name, actor: Audit::SYSTEM)
       log.console("Mounting #{change.instance_name}'s volumes with Ansible, in a run of its own.")

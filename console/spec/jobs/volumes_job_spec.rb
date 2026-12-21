@@ -58,6 +58,26 @@ RSpec.describe Runs::VolumesJob do
     expect(calls.last["args"]).not_to include("--check")
   end
 
+  # A Grow that left its instance off marked its filesystem as not grown (owner, 2026-12-21): this step grows it.
+  it "clears the mark of each Grow whose filesystem waited for the instance, or for a volume now attached to it, once it succeeds" do
+    ungrown = lambda do |instance, path|
+      change = ChangeRequest.new(root: "web", title: "Grow a volume", kind: "volume_grow", state: "applied", volume_path: path, target_path: "tf-config/tenants/web/instance_#{instance}.tf",
+                                 filesystem_ungrown_at: Time.current, files: [], **ChangeRequest.requested_by(operator))
+      change.save!(validate: false)
+      change
+    end
+    own = ungrown.("web", "volumes/web/data.vmdk")
+    moved = ungrown.("old", "volumes/old/logs.vmdk")
+    other = ungrown.("api", "volumes/api/data.vmdk")
+    Volume.create!(tenant: "web", address: "vsphere_virtual_disk.old_logs", path: "volumes/old/logs.vmdk", name: "logs", instance_name: "web", attached_to: "web", observed_at: Time.current)
+    answer("ok=1 changed=0 unreachable=0 failed=1")
+    mount
+    expect(own.reload.filesystem_ungrown_at).to be_present # a failure leaves Disks' Grow filesystem
+    answer("ok=3 changed=1 unreachable=0 failed=0")
+    mount
+    expect([ own, moved, other ].map { _1.reload.filesystem_ungrown_at.present? }).to eq([ false, false, true ])
+  end
+
   it "fails, saying so, when the play doesn't finish" do
     answer("ok=1 changed=0 unreachable=0 failed=1")
     run = mount

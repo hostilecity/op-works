@@ -4,7 +4,9 @@ module Runs
   # a disk with a filesystem or partitions), mounts it by label at /srv/<name> with nofail, and grows a filesystem to
   # its disk. Its volumes come from main's instance file, through the inventory. Started by the apply of an Add or an
   # Attach, or of a request with volumes (owner, 2026-12-21; it waits for the instance and for cloud-init, which mounts
-  # them at first boot), and again from the run's Retry.
+  # them at first boot), and again from the run's Retry. After a Grow that left its instance off (owner, 2026-12-21): by
+  # the first plan that sees the instance running again, and from Disks' Grow filesystem; its success clears the Grow's
+  # mark.
   class VolumesJob < RunJob
     include AnsibleWork
 
@@ -27,9 +29,22 @@ module Runs
           raise Runs::Failure.new("exit_status", summary)
         end
 
+        filesystems_grown(tenant, name)
         summary = "#{name}'s volumes are mounted, from #{commit[0, 7]}: #{recap.changed} tasks changed."
         run.update_columns(summary:)
         log.console(summary)
+      end
+    end
+
+    private
+
+    # Every Grow whose filesystem waited (owner, 2026-12-21) for this instance, or for a volume now attached to it: the
+    # step grew each filesystem to its disk.
+    def filesystems_grown(tenant, name)
+      paths = Volume.current.where(tenant:, instance_name: name).pluck(:path)
+      waiting = ChangeRequest.where(root: tenant, kind: "volume_grow").where.not(filesystem_ungrown_at: nil)
+      waiting.select { _1.instance_name == name || paths.include?(_1.volume_path) }.each do |change|
+        change.update_columns(filesystem_ungrown_at: nil)
       end
     end
   end

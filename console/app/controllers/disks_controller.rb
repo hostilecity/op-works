@@ -63,7 +63,7 @@ class DisksController < ApplicationController
   # Delete a volume, its name typed and a fresh second factor given (both checked before this runs).
   def delete_volume = submit_volume_change("Deleting")
 
-  # Runs the volumes step on an instance again (VOLUME-DISKS), from a failed run's page.
+  # Runs the volumes step on an instance again (VOLUME-DISKS): from a failed run's page, and Grow filesystem on Disks (owner, 2026-12-21).
   def mount
     instance = Instance.current.find(params[:id])
     run = Runs.mount_volumes!(tenant: instance.tenant, name: instance.name, actor: Current.operator)
@@ -118,6 +118,11 @@ class DisksController < ApplicationController
     # The services using each attached volume, which disable its Delete: every instance's recorded services, read once.
     services = InstanceService.where(tenant: instances.map(&:tenant).uniq, name: instances.map(&:name).uniq).index_by { [ _1.tenant, _1.name ] }
     @volume_users = current_volumes.select(&:instance_name).to_h { [ _1.id, Volume.users(services[[ _1.tenant, _1.instance_name ]]&.services, _1.mount) ] }
+    # A Grow on an instance that was off left the volume's filesystem as it was (owner, 2026-12-21): the row says so.
+    ungrown = ChangeRequest.where(kind: "volume_grow").where.not(filesystem_ungrown_at: nil).index_by { [ _1.root, _1.volume_path ] }
+    # Only while the volume is still on the instance its Grow found off: on another, that one's volumes step grows it.
+    waiting = current_volumes.filter_map { |volume| (change = ungrown[[ volume.tenant, volume.path ]]) && change.instance_name == volume.instance_name && [ volume.id, change ] }
+    @ungrown = waiting.to_h
     changing = ChangeRequest.pending.where(kind: ChangeRequest::VOLUME_CHANGE_KINDS).order(:id).index_by { [ _1.root, _1.volume_path ] }
     # Unattached volumes an open request attaches to the instance it creates (VOLUME-DISKS part 4).
     requesting = ChangeRequest.pending.where(kind: "request").where("jsonb_array_length(files) > 1").order(:id).each_with_object({}) do |change, found|

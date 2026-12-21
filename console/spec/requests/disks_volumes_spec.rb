@@ -240,6 +240,27 @@ RSpec.describe "Disks: volumes", :signed_in, type: :request do
     end
   end
 
+  # A Grow that left db-1 off left the filesystem as it was (owner, 2026-12-21).
+  it "says when a Grow left a volume's filesystem as it was, its instance off, and offers Grow filesystem" do
+    grow = ChangeRequest.create!(root: "legacy/fleet", title: "Grow volume data on db-1", state: "applied", kind: "volume_grow", volume_path: db_data.path,
+                                 files: [ { "write" => db_values.merge("volumes" => [ data.merge("size_gb" => 200) ]) } ], merge_sha: "c" * 40, merged_at: 1.hour.ago,
+                                 filesystem_ungrown_at: 1.hour.ago, **ChangeRequest.requested_by(operator))
+    # A volume moved off the instance its Grow found off: the step on its new instance grows it, so nothing waits.
+    moved = ChangeRequest.new(root: "legacy/fleet", title: "Grow volume data on web-old", state: "applied", kind: "volume_grow", volume_path: kept.path,
+                              target_path: "tf-config/projects/fleet/instance_web-old.tf", files: [], filesystem_ungrown_at: 1.hour.ago, **ChangeRequest.requested_by(operator))
+    moved.save!(validate: false)
+    get disks_path
+    ENV["RUN_DUMPS"] && File.write(File.join(ENV["RUN_DUMPS"], "disks-ungrown.html"), response.body)
+    expect(page.at_css("#volume_#{db_data.id}_ungrown").text).to eq("Filesystem not grown: db-1 was off")
+    expect(page.at_css("#grow_filesystem_#{db_data.id}").ancestors("form").first["action"]).to eq(mount_volumes_path(db))
+    expect(page.at_css("#volume_#{kept.id}_ungrown, #grow_filesystem_#{kept.id}")).to be_nil
+    post mount_volumes_path(db)
+    expect(Run.order(:id).last).to have_attributes(job_type: "volumes", parameters: { "tenant" => "legacy/fleet", "instance" => "db-1" })
+    grow.update_columns(filesystem_ungrown_at: nil) # its success clears the mark (Runs::VolumesJob)
+    get disks_path
+    expect(page.at_css("#volume_#{db_data.id}_ungrown, #grow_filesystem_#{db_data.id}")).to be_nil
+  end
+
   it "runs the volumes step again from a failed run's page, once at a time" do
     run = Run.create!(job_type: "volumes", parameters: { "tenant" => "legacy/fleet", "instance" => "db-1" }, root: "legacy/fleet", state: "failed", failure_reason: "exit_status", **Run.starter_columns(operator))
     get run_path(run)
