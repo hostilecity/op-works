@@ -1,0 +1,57 @@
+/* The Settings tab (owner, 2026-12-21): one card per setting, its state on the left and its action on the right; detail is in the dialog. */
+.ip .sets{display:flex;flex-direction:column;gap:12px;max-width:760px}
+.ip .set{background:#fff;border:1px solid var(--rule);border-radius:10px}
+.ip .set-r{display:grid;grid-template-columns:84px minmax(0,1fr) auto;gap:4px 16px;align-items:center;min-height:36px;padding:14px 16px 14px 20px}
+.ip .set-r h2{font-size:14px;font-weight:600}
+.ip .set-v{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;min-width:0;font-size:14px}
+.ip .set-v .mono{font-size:13px;overflow-wrap:anywhere}
+.ip .set-r .why{font-size:13px;color:var(--muted);text-align:right;max-width:230px;line-height:1.4}
+.ip .set-f{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:0 20px;padding:11px 0 12px;border-top:1px solid #eceff2;font-size:13px;color:var(--muted)}
+.ip .set-f .end{margin-left:auto}
+.ip .set-f.bad{color:var(--bad)}
+.ip .set-f.bad svg{flex:none}
+.ip .set-f.bad .msg{flex:1 1 200px;min-width:0}
+.ip .set-f.now{color:var(--ink)}
+.ip .set-f a{font-weight:500;text-decoration:none}
+.ip .set.gone{border-color:#f0c2c2}
+.ip .set.gone .set-r{grid-template-columns:minmax(0,1fr) auto}
+.ip .set.gone h2{color:var(--bad)}
+.ip .set.gone p{font-size:13px;color:var(--muted);margin-top:2px}
+.ip .pill.new{background:#e8f0fe;color:#174ea6}
+.ip .spin{width:14px;height:14px;box-sizing:border-box;border-radius:50%;border:2px solid #d2e3fc;border-top-color:var(--accent);flex:none}
+.ip .figs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:28px 24px;align-items:start}
+.ip .figs figure{margin:0;min-width:0;display:flex;flex-direction:column;gap:8px}
+.ip .figs figcaption{font-size:12.5px;color:var(--muted);line-height:1.45}
+.ip .figs figcaption b{color:var(--ink);font-weight:600}
+.ip .figs h2.grp,.ip .sheet h2.grp{grid-column:1 / -1;font-size:16px;margin-top:4px}
+/* Its dialogs. */
+.dlg .db > p:first-child{margin-top:2px}
+.dlg ul.kept{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:7px;font-size:14px}
+.dlg ul.kept li{display:flex;gap:9px;align-items:flex-start;line-height:1.4}
+.dlg ul.kept svg{flex:none;margin-top:1px;color:var(--ok)}
+.dlg ul.kept.gone svg{color:var(--bad)}
+.dlg .quiet{align-self:flex-start;font-size:13px;color:var(--muted);text-decoration:underline;text-underline-offset:2px}
+.dlg .sz{display:grid;grid-template-columns:1fr 1fr;gap:10px;border:0;margin:0;padding:0;min-width:0}
+.dlg .sz .opt{cursor:pointer}
+.dlg .sz .opt b{font-weight:600}
+.dlg .sz .opt.off{background:#f6f8fa;color:var(--muted);cursor:not-allowed}
+.dlg label.ck{display:flex;gap:8px;align-items:flex-start;font-size:13px}
+.dlg label.ck input{margin:2px 0 0}
+.dlg label.f .mono{color:var(--ink)}
+.dlg .callout ul{margin:4px 0 0;padding-left:18px;display:flex;flex-direction:column;gap:4px}
+.dlg .callout > div{min-width:0}
+@media (max-width:760px){
+  .ip .figs{grid-template-columns:minmax(0,1fr)}
+  .ip .set-r{grid-template-columns:minmax(0,1fr) auto;padding:14px 16px}
+  .ip .set-r h2{grid-column:1;font-size:12.5px;font-weight:500;color:var(--muted)}
+  .ip .set-r .set-v{grid-column:1;grid-row:2}
+  .ip .set-r > .btn2,.ip .set-r > .why{grid-column:2;grid-row:1 / 3}
+  .ip .set-r > .why{max-width:150px}
+  .ip .set.gone .set-r > .btn2,.ip .set.gone .set-r > .why{grid-row:1}
+  .ip .set.gone h2{font-size:14px;font-weight:600;color:var(--bad)}
+  .ip .set-f{margin:0 16px}
+}
+@media (max-width:420px){.dlg .sz{grid-template-columns:minmax(0,1fr)}}
+.ip .rail.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+.ip .btn2,.dlg .btn2{box-sizing:border-box}
+@media (max-width:760px){.ip .rail.three{grid-template-columns:1fr 1fr}}
