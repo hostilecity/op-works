@@ -1375,3 +1375,47 @@
   - "The 7 instance files that set fleet_agent (fleet, sandbox, security, console, lb, shadetree, stg-shadetree) are rewritten through the console without it; their plans show no change."
   - "modules/vm has no fleet_agent variable, and git grep finds no fleet_agent = in tf-config outside comments; Infra CI passes."
   blocked_by: [FLEET-AGENT-SERVICE]
+
+- key: CHANGE-PAGE
+  title: "FR-S.2, FR-S.6: one change page that says plainly what changes, with Technical details closed"
+  milestone: 7
+  labels:
+  - "area:console"
+  - "area:worker"
+  covers: [FR-S.2, FR-S.6]
+  spec: specs/change-page.md
+  goal: "A change's page leads with a plain summary made from its checked plan, one status and one next action, and keeps the plan, files, pull request, commits and runs in Technical details; every approval rule stays as it is."
+  done:
+  - "The owner has approved the change-*.html mockups; the built page matches them at 1400 and 390 px in every state of the spec's table, and each fact of today's page is where the spec puts it."
+  - "The summary is stored with the plan it was made from. Nothing else changes shows only when every action of that plan is described; specs prove an undescribed action is shown in full, and a delete or replace opens Technical details."
+  - "Approval, second factor, power-off confirmation, plan checks, Plan again, Reject, holds, Resume, Revert, Abandon and audit entries are unchanged: their existing specs pass."
+  blocked_by: [P2-APPROVE-APPLY]
+
+- key: CHANGE-STEPS
+  title: "FR-S.1, FR-S.6: a change's runs as one live list of steps"
+  milestone: 7
+  labels:
+  - "area:console"
+  - "area:worker"
+  covers: [FR-S.1, FR-S.6]
+  spec: specs/change-steps.md
+  goal: "The worker records each step it already takes for a change, and the change's page lists them live with elapsed time and each step's own log, the runs that follow an apply included."
+  done:
+  - "Each kind lists the spec's steps in the order its job runs them; the page follows them live, and View log opens that step's lines in place."
+  - "The volumes, services, restart, interface and fleet-cmdb runs a change starts are recorded as its own; one that fails shows on the change with today's retry."
+  - "Recording a step never changes what a job does or fails it; what a job does, and in what order, is the same as before."
+  blocked_by: [CHANGE-PAGE]
+
+- key: ACTIVITY-CHANGES
+  title: "FR-1.4: Activity lists changes first, and runs that belong to no change have their own place"
+  milestone: 7
+  labels:
+  - "area:console"
+  covers: [FR-1.4, FR-S.6]
+  spec: specs/activity-changes.md
+  goal: "Activity opens on changes with one status each, Other activity holds the runs that belong to no change, and the bell, Overview and a tenant's page name changes the same way."
+  done:
+  - "The owner has approved activity-v2.html, activity-v2-other.html and run-v2.html; the built pages match them at 1400 and 390 px, with the tenant, type, instance and status filters in the address."
+  - "Every run listed today can still be found from Activity, changes' runs included, and an old filtered address still opens the runs it named."
+  - "The bell, Overview and the tenant's page use the change page's titles and statuses; what counts as needing the owner is unchanged."
+  blocked_by: [CHANGE-STEPS]

@@ -1,0 +1,83 @@
+# CHANGE-STEPS: a change's runs as one live list of steps
+
+Implementation details for the GitHub issue with this key. Requirements: FR-S.1, FR-S.6. After [CHANGE-PAGE](change-page.md), whose owner decisions and rules apply. Mockups: `change-running.html`, `change-done.html`, `change-failed.html`, `change-move.html`.
+
+## What to build
+
+- **Record steps.** Only a move records its steps today (`move_step`); every other kind has log lines alone. The worker records each step it already takes: change, run, name, state, start, end, and the first and last log line. A resumed or repeated change adds a new attempt; the page shows the latest, and earlier ones stay in Technical details.
+- **Recording never changes the work.** A failure to record is logged and swallowed. No job gains, loses or reorders anything.
+- **View log** shows that step's lines in place, the newest 2,000 as today, with the count of earlier ones. It isn't announced to screen readers; a step's change of state is.
+- **Runs that follow an apply belong to the change.** Some name it already (`service_install`, `fleet_retire`, `pull_close`, `abandon`). `volumes`, `services_restart`, `tenant_assign` and `tenant_unassign` don't, so the change that started one records it. When one was already queued, the change records that one.
+- **Done** waits for those follow-ups, on the page only. `state` still becomes `applied` when it does today, so holds, retries and later changes behave the same.
+- **Not steps:** closing the pull request, the refresh after an apply and the services check after an install. They're housekeeping, listed in Technical details. A closing that fails still shows in the bell, or on the change, as it does today.
+- **Changes from before this ships** show their runs in Technical details and no steps.
+
+## Final checks
+
+The first step of every kind, from the approval to the first thing touched:
+
+1. wait for an earlier apply on the same root or instance, then for CI;
+2. check the holds, and whatever that kind checks again;
+3. merge;
+4. plan main and compare it with what was approved.
+
+For a kind with nothing to merge it's 1 and 4. For a delete of an attached volume, the unmount comes between 2 and 3, so Final checks is followed by Unmount and the compare is part of Delete the disk.
+
+## Steps of each kind
+
+"→" starts a run of its own.
+
+| Kind | After Final checks |
+|---|---|
+| `request` | Create web-1 (its address and volumes in the same apply) → Install its services → Check its volumes |
+| `resize` | Resize web-1, or Grow the system disk. Terraform restarts it inside this step, so there is no separate one |
+| `retire` | Delete old-1 (its address, tunnel and Cloudflare Access in the same apply; volumes detached and kept) → Retire its host in fleet-cmdb |
+| `volume_add`, `volume_attach` | Attach data → Set it up (formats only a blank disk, then mounts it) |
+| `volume_grow`, attached and running | Shut down db-1; Grow the disk; Start db-1 (waits for it to boot, then confirms the size) → Grow the filesystem |
+| `volume_grow`, attached and off | Grow the disk; "Grow the filesystem" waits until db-1 runs |
+| `volume_grow`, unattached | Grow the disk |
+| `volume_delete`, attached | Unmount logs; Delete the disk |
+| `volume_delete`, unattached | Delete the disk |
+| `services` | Update db-1's services |
+| `services`, installing a tunnel or changing its routes | Update the tunnel in Cloudflare; Update db-1's services |
+| `services`, removing the agent | Uninstall the agent → Retire its host in fleet-cmdb; Update db-1's services, at the same time |
+| `services`, removing a tunnel | Stop the tunnel; Delete it in Cloudflare; Update db-1's services |
+| `services`, removing the runner | Remove the runner (after its job); Update db-1's services |
+| `access`, `access_migrate` | Update the firewall |
+| `access_control` | Update Cloudflare Access, one step per tenant |
+| `access_list` | Update Cloudflare Access, one step per tenant; Save the list |
+| `tenant`, create | Prepare shop; Create its network on the host; Create it on the firewall → Assign its interface. Then Finish setting up shop needs its own approval, as today |
+| `tenant`, assign | Set up its addresses and rules |
+| `tenant`, root | Prepare shop |
+| `tenant`, drop | Remove its rules and addresses → Unassign its interface |
+| `tenant`, remove | Delete its network on the firewall; Delete it on the host |
+| `tenant_root` | Delete the tenant. Its rechecks and the merge are Final checks, under the root's lock |
+| `move` | Connect app-1 to shop's network; Release it from lab; Move its outbound rules; Restart app-1; Get its new address; Update its DNS name; Move its services, backups and history → Restart its containers (with Docker) |
+| `tidy` | Finish tidying up |
+| `revert` | Put its files back; Release the hold |
+| `rebuild` (#359, open) | Added by whichever lands second |
+
+A move without outbound rules still runs that step: it reads "No outbound rules to move". A step skipped because it was done already ("db-1 was off already", "already on shop's network") says so and counts as done.
+
+Before approval, Checking is one run (`propose` or `service_propose`) and shows as a status, not a list.
+
+## Failure
+
+A step that fails is red, and later steps stay "not started". The page's headline is that step's failure ("Couldn't start db-1"). Its card and its one action come from CHANGE-PAGE's table.
+
+| Follow-up that failed | Try again is today's |
+|---|---|
+| `volumes` | Retry on its run |
+| `service_install` | Retry on the Services tab; Check and approve when main's files changed since |
+| `services_restart` | Retry on its run; the move stays done |
+| `fleet_retire` | Retire in fleet-cmdb again |
+| `tenant_assign`, `tenant_unassign` | The tenant page's own step, linked |
+
+## Known gap, not fixed here
+
+`Runs.fail_change` maps `propose`, `apply` and `fleet_retire`, not `service_propose` or `service_apply`. A services change whose worker stops mid-run therefore looks as if it stays proposing or applying, with no way on. Confirm it with a spec and fix it on its own: this page would show it as in progress for ever.
+
+## Open questions
+
+1. **Is Final checks a step?** The owner's sketch began at "Shut down db-1". *Recommended:* yes. It can take minutes, and it's the last point where Reject works.
+2. **Does Done wait for the runs after an apply?** Today a grow is Applied before its filesystem grows. *Recommended:* yes, on the page only, as above.

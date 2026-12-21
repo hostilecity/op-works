@@ -145,6 +145,8 @@ Renamed from Projects (owner, 2026-12-13, DEC-23): "project" becomes "tenant" in
 
 - The console looks like a light cloud console: a top bar with the bell, which lists what needs you live, and the account menu (no search box or Help button: TOPBAR-BELL; no tenant picker, since each tenant has its own page and each list its own Tenant filter: PROJECT-PAGES; owner, 2026-12-12), a left navigation (Overview, Instances, Tenants, Images, Activity; Projects became Tenants, DEC-23; no Backups or Services area, since backups are part of each VM's PostgreSQL tab and services are managed on each instance's page: owner, 2026-12-17), tables with status icons, and blue text actions in each page header. The approved screens are in [`mockups/console/`](mockups/console/index.html).
 - Every page works at phone width: the navigation stacks and wide tables scroll inside their box.
+- **The change is the story, runs are its steps** (owner, 2026-12-21): one change page is followed from start to finish, and its runs are steps inside it. (CHANGE-PAGE, CHANGE-STEPS, ACTIVITY-CHANGES)
+- **A change's Technical details start closed** (owner, 2026-12-21), and open by themselves when something is being deleted or replaced. (CHANGE-PAGE)
 - Agent status is a column on Instances, not its own area (owner, 2026-11-25). The mockups were approved as drawn on 2026-11-25.
 
 ## 5. Phase 0 — Spike: prove the image and the module
