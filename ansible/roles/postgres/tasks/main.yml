@@ -1,9 +1,10 @@
 ---
 # The PostgreSQL container with the app's user and databases (P4-ROLES, FR-4.1; was tasks/postgres-container.yml).
 # Inputs: postgres_app_user, postgres_app_databases, postgres_app_password, and optionally postgres_kamal_network with
-# postgres_kamal_subnet (ADR 0011), and postgres_data_volume with its postgres_data_volume_path (VOLUME-ROLES). Idempotent: on a host that has them, a run changes nothing, so --check shows drift
-# only (FR-4.2): reads run even in check mode, and each write is reported as a change there instead of run, since
-# docker_container_exec has no check mode (R116-3). The password never reaches the log or a process's arguments.
+# postgres_kamal_subnet (ADR 0011), and postgres_data_volume with its postgres_data_volume_path (VOLUME-ROLES).
+# Idempotent: on a host that has them, a run changes nothing, so --check shows drift only (FR-4.2): reads run even in
+# check mode, and each write is reported as a change there instead of run, since docker_container_exec has no check
+# mode (R116-3). The password never reaches the log or a process's arguments.
 - name: Check the inputs (the inventory checks them too; a break-glass -e doesn't, R116-12)
   ansible.builtin.assert:
     that:
