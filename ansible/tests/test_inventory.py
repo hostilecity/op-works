@@ -150,6 +150,23 @@ class RefusalTest(unittest.TestCase):
             self.refused(generated(base + f"  app_databases: [a]\n  kamal_subnet: {subnet}\n"), "valid subnet24")
         self.refused(generated(base + "  app_databases: [{a: 1}]\n  kamal_subnet: 10.0.0.0/24\n"), "valid identifiers")
 
+    def test_placeable_paths(self):
+        """VOLUME-ROLES: a placeable path names one of the instance's volumes, or is left out for the system disk; each gives
+        <role>_<input>_path, so the role takes the path the catalog says."""
+        good = "docker:\n  data_root_volume: data\npostgres:\n  app_user: a\n  app_password: {secret: A_PW}\n  app_databases: [a]\n  data_volume: data\n"
+        self.path.write_text(generated(good))
+        found, _ = inventory.host_vars(self.path, inventory.body(self.path), self.entries, ["data", "logs"])
+        self.assertEqual((found["docker_data_root_volume"], found["docker_data_root_volume_path"], found["postgres_data_volume"], found["postgres_data_volume_path"]),
+                         ("data", "/srv/data/docker", "data", "/srv/data/postgresql/17"))
+        self.path.write_text(generated("docker: {}\npostgres:\n  app_user: a\n  app_password: {secret: A_PW}\n  app_databases: [a]\n"))
+        found, _ = inventory.host_vars(self.path, inventory.body(self.path), self.entries, [])
+        self.assertEqual((found["docker_data_root_volume_path"], found["postgres_data_volume_path"]), ("/var/lib/docker", "/opt/postgres/data"))
+        self.assertNotIn("postgres_data_volume", found)
+        self.path.write_text(generated(good))
+        with self.assertRaisesRegex(inventory.Refused, "docker.data_root_volume isn't one of the instance's volumes"):
+            inventory.host_vars(self.path, inventory.body(self.path), self.entries, ["logs"])
+        self.refused(generated(good.replace("data_root_volume: data", "data_root_volume: [data]")), "isn't one of the instance's volumes")
+
     def test_runner_inputs(self):
         """RUNNER-REGISTRATION-SCOPE: one target (an organization or one repository), a count of runners up to the entry's
         max, the shared labels, and a user that is never root or a name the entry reserves."""
@@ -253,7 +270,7 @@ class RefusalTest(unittest.TestCase):
             (project / "instance_xy.services.yml").write_text(generated("docker: {}\n"))
             with contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(inventory.main(["inventory.py", "--host", "xy-vm.hostilecity.net"]), 0)
-            self.assertEqual(json.loads(out.getvalue()), {"instance_name": "xy", "instance_tenant": "legacy/fleet", "instance_volumes": []})
+            self.assertEqual(json.loads(out.getvalue()), {"instance_name": "xy", "instance_tenant": "legacy/fleet", "instance_volumes": [], "docker_data_root_volume_path": "/var/lib/docker"})
         finally:
             inventory.TF_CONFIG = original
 

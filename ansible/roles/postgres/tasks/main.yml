@@ -1,7 +1,7 @@
 ---
 # The PostgreSQL container with the app's user and databases (P4-ROLES, FR-4.1; was tasks/postgres-container.yml).
 # Inputs: postgres_app_user, postgres_app_databases, postgres_app_password, and optionally postgres_kamal_network with
-# postgres_kamal_subnet (ADR 0011). Idempotent: on a host that has them, a run changes nothing, so --check shows drift
+# postgres_kamal_subnet (ADR 0011), and postgres_data_volume with its postgres_data_volume_path (VOLUME-ROLES). Idempotent: on a host that has them, a run changes nothing, so --check shows drift
 # only (FR-4.2): reads run even in check mode, and each write is reported as a change there instead of run, since
 # docker_container_exec has no check mode (R116-3). The password never reaches the log or a process's arguments.
 - name: Check the inputs (the inventory checks them too; a break-glass -e doesn't, R116-12)
@@ -30,13 +30,66 @@
           - python3-docker
         state: present
 
+    # On a volume (VOLUME-ROLES): only while it is mounted, so the data never lands on the system disk under its mount
+    # point, in its own folder there, which services sharing the volume leave alone.
+    - name: Check its volume is mounted
+      ansible.builtin.command:
+        argv: [findmnt, -rn, --mountpoint, "/srv/{{ postgres_data_volume }}"]
+      register: postgres_volume_mounted
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: postgres_data_volume is defined
+
+    - name: Stop if its volume isn't mounted
+      ansible.builtin.assert:
+        that:
+          - postgres_data_volume is match('^[a-z]([a-z0-9-]{0,10}[a-z0-9])?$')
+          - postgres_volume_mounted.rc == 0
+        fail_msg: >-
+          /srv/{{ postgres_data_volume }} isn't mounted, so PostgreSQL's data directory on it isn't there: run the
+          instance's volumes step (Retry its volumes run), then this again.
+        quiet: true
+      when: postgres_data_volume is defined
+
+    - name: Create the folder for PostgreSQL on the volume
+      ansible.builtin.file:
+        path: "/srv/{{ postgres_data_volume }}/postgresql"
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+      when: postgres_data_volume is defined
+
     - name: Create host data directory
       ansible.builtin.file:
-        path: /opt/postgres/data
+        path: "{{ postgres_data_dir }}"
         state: directory
         owner: 999
         group: 999
         mode: '0700'
+
+    # An existing data directory is adopted when it is this major version's, never one of another (VOLUME-ROLES).
+    - name: Look for an existing cluster's version
+      ansible.builtin.stat:
+        path: "{{ postgres_data_dir }}/pgdata/PG_VERSION"
+      register: postgres_found_version_file
+
+    - name: Read the existing cluster's version
+      ansible.builtin.slurp:
+        src: "{{ postgres_data_dir }}/pgdata/PG_VERSION"
+      register: postgres_found_version
+      when: postgres_found_version_file.stat.exists
+
+    - name: Stop on a cluster of another major version
+      ansible.builtin.assert:
+        that:
+          - (postgres_found_version.content | b64decode | trim) == '17'
+        fail_msg: >-
+          {{ postgres_data_dir }} holds a PostgreSQL {{ postgres_found_version.content | b64decode | trim }} cluster, not 17:
+          PostgreSQL 17 can't start on it. Move it aside, or upgrade it by hand, then run this again.
+        quiet: true
+      when: postgres_found_version_file.stat.exists
 
     - name: Check if password file exists
       ansible.builtin.stat:

@@ -12,9 +12,13 @@
     <% if entry.name == "postgres" %>
       <dt>Image</dt><dd class="font-mono text-xs"><%= marketplace.current.dig("backup_agent", "method") == "pgbackrest" ? "op-works/postgres-pgbackrest:17" : "postgres:17" %></dd>
     <% end %>
-    <% entry.inputs.each do |input, spec| %>
+    <% entry.settings.each do |input, spec| %>
       <% next unless inputs.key?(input) %>
       <dt><%= spec["label"] %></dt><dd><%= service_input_value(inputs[input]) %></dd>
+    <% end %>
+    <%# Where its data is (VOLUME-ROLES), set at install. %>
+    <% entry.placements.each do |input, spec| %>
+      <dt><%= spec["label"] %></dt><dd><%= inputs[input] || "System disk" %> · <span class="font-mono text-xs"><%= entry.placed_path(input, inputs[input]) %></span></dd>
     <% end %>
     <% if entry.name == "postgres" %>
       <dt>Password auth</dt><dd><%= read&.server&.dig("password_encryption") || "scram-sha-256" %>, set by the postgres role</dd>
@@ -32,7 +36,7 @@
     <p class="hint text-[12.5px]"><%= refusal %><% if (pending = marketplace.request.pending_change) %> <%= link_to "Open change ##{pending.id}", change_request_path(pending), class: "text-primary" %><% end %></p>
   <% end %>
   <div class="flex flex-wrap gap-2">
-    <% if entry.inputs.any? %>
+    <% if entry.settings.any? %>
       <%= link_to edit_label, instance_path(instance, tab: entry.name, edit: entry.name), id: "edit_#{entry.name}", class: "btn-outline btn-sm2" %>
     <% end %>
     <%= link_to "Remove #{entry.title}", instance_path(instance, tab: entry.name, remove: entry.name), id: "remove_#{entry.name}", class: "btn-outline btn-sm2 text-fail!" %>

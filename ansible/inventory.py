@@ -129,8 +129,12 @@ def route(given):
     return None
 
 
-def value(path, role, key, spec, given):
+def value(path, role, key, spec, given, volumes=()):
     kind = spec["type"]
+    if kind == "volume":  # a placeable path (VOLUME-ROLES): one of the volumes the instance file attaches, by name
+        if isinstance(given, str) and given in volumes:
+            return given
+        raise Refused(f"{path}: {role}.{key} isn't one of the instance's volumes")
     if kind == "label" and isinstance(given, str) and LABEL.match(given):
         return given
     if kind == "routes" and isinstance(given, list) and given and len({r.get("hostname") if isinstance(r, dict) else None for r in given}) == len(given):
@@ -172,7 +176,10 @@ def value(path, role, key, spec, given):
     raise Refused(f"{path}: {role}.{key} isn't a valid {kind}")
 
 
-def host_vars(path, services, entries):
+def host_vars(path, services, entries, volumes=()):
+    """The services' role variables, and the roles. volumes: the names of the volumes the instance file attaches. Each
+    placeable path (a volume input, VOLUME-ROLES) also gives <role>_<input>_path: /srv/<volume>/<folder> on a volume, its
+    default_path on the system disk, so a role never works it out itself."""
     if not isinstance(services, dict):
         raise Refused(f"{path}: must map services to their inputs")
     found = {}
@@ -189,9 +196,11 @@ def host_vars(path, services, entries):
             raise Refused(f"{path}: {role} has no input {', '.join(sorted(unknown))}")
         for key, spec in specs.items():
             if key in inputs:
-                found[f"{role}_{key}"] = value(path, role, key, spec, inputs[key])
+                found[f"{role}_{key}"] = value(path, role, key, spec, inputs[key], volumes)
             elif spec.get("required"):
                 raise Refused(f"{path}: {role}.{key} is required")
+            if spec["type"] == "volume":
+                found[f"{role}_{key}_path"] = f"/srv/{inputs[key]}/{spec['folder']}" if key in inputs else spec["default_path"]
             partner = spec.get("together_with")
             if partner and (key in inputs) != (partner in inputs):
                 raise Refused(f"{path}: {role}.{key} and {role}.{partner} are set together")
@@ -249,12 +258,13 @@ def inventory():
             raise Refused(f"{tf}: {host} is already {hostvars[host]['instance_tenant']}'s")
         groups.setdefault(group, []).append(host)
         services = tf.with_name(f"instance_{name}.services.yml")
-        found, roles = host_vars(services, body(services), entries) if services.exists() else ({}, [])
         try:
             disks = {"instance_volumes": volumes(tf, text)}
         except Refused as e:  # that host's volumes step fails; nothing else does
             print(f"inventory.py: {e}", file=sys.stderr)
             disks = {"instance_volumes": [], "instance_volumes_refused": str(e)}
+        names = [v["name"] for v in disks["instance_volumes"]]
+        found, roles = host_vars(services, body(services), entries, names) if services.exists() else ({}, [])
         hostvars[host] = {"instance_name": name, "instance_tenant": key, **disks, **found}
         for role in roles:
             groups.setdefault(role, []).append(host)

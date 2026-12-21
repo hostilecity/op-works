@@ -40,6 +40,7 @@ class ServicesRequest
   validate :fixed_kept, if: -> { errors.none? && @fixed_changed }, prepend: true
   validate :services_fit_catalog, if: -> { errors.none? }
   validate :secrets_named_well, if: -> { errors.none? }
+  validate :placements_fit, if: -> { errors.none? }
   validate :volumes_kept # beside the open change refusing every services change of the instance (vm_change), said for itself
   validate :something_changes, if: -> { errors.none? }
   validate :operation_fits, if: -> { operation }, prepend: true
@@ -283,6 +284,10 @@ class ServicesRequest
     %i[@pending_change @vm_change].each { remove_instance_variable(_1) if instance_variable_defined?(_1) }
   end
 
+  # The names of the volumes attached to the instance, as its last plan recorded them: where the install dialog's Storage
+  # section can place a path (VOLUME-ROLES).
+  def volume_names = (@volume_names ||= Volume.current.where(tenant: instance.tenant, instance_name: instance.name).order(:name).pluck(:name))
+
   private
 
   def parse
@@ -445,6 +450,24 @@ class ServicesRequest
     @file = Generated::ServicesFile.new(tenant: instance.tenant, name: instance.name, services:, catalog:)
   rescue ServiceCatalog::Invalid, ArgumentError => e
     errors.add(:base, e.message.upcase_first)
+  end
+
+  # Placeable paths (VOLUME-ROLES): set at install only, on one of the instance's volumes or left on the system disk; an
+  # installed service's stay as they are, whatever the change (an edit keeps them too: fixed).
+  def placements_fit
+    services.each do |role, inputs|
+      found = catalog.entries[role] or next
+      found.placements.each_key do |input|
+        placed = inputs.to_h[input]
+        if current.key?(role)
+          next if placed == current[role].to_h[input]
+
+          errors.add(:base, "#{found.placement_label(input)} is set at install: it stays on #{current[role].to_h[input] || 'the system disk'}. Nothing ever moves.")
+        elsif placed && !volume_names.include?(placed)
+          errors.add(:base, "#{found.placement_label(input)} can't go on #{placed}: it isn't one of #{instance.name}'s volumes.")
+        end
+      end
+    end
   end
 
   # No input on a volume an open change deletes (VOLUME-DISKS part 3): its data would go with the volume.

@@ -24,7 +24,8 @@
    end %>
 <%# Cloudflare Tunnel's routes are set on its Tunnel tab (TunnelRoute), never typed here. %>
 <%# A release is always shown: the install chooses one. %>
-<% required, optional = entry.inputs.reject { |_, spec| spec["type"] == "routes" }.partition { |_, spec| spec["required"] || spec["type"] == "release" } %>
+<%# Placeable paths are the Storage section's (service_storage), never typed here. %>
+<% required, optional = entry.settings.reject { |_, spec| spec["type"] == "routes" }.partition { |_, spec| spec["required"] || spec["type"] == "release" } %>
 <% if required.any? %>
   <div class="svc-grid2"><% required.each do |input, spec| %><%= field_for.(input, spec) %><% end %></div>
 <% end %>

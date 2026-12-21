@@ -1,10 +1,13 @@
 # The console's catalog entry for this role (ADR 0009, FR-4.1). The console reads it; Ansible doesn't. Each input is
 # the role variable postgres_<input>. A secret input is named in an instance's services file, never stored: the
-# inventory reads it from that environment variable (break-glass runs), the worker from the console (P4-INSTALL).
+# inventory reads it from that environment variable (break-glass runs), the worker from the console (P4-INSTALL). A
+# volume input (VOLUME-ROLES) also gives postgres_<input>_path: /srv/<volume>/<folder>, or its default_path.
 name: postgres
 title: PostgreSQL
 version: 1
-description: A PostgreSQL 17 container with the app's user and databases, and their backups. The data stays in /opt/postgres on the VM.
+description: >-
+  A PostgreSQL 17 container with the app's user and databases, and their backups. Its data is in /opt/postgres/data on
+  the system disk, or on a volume chosen at install.
 installed_by: ansible
 category: databases
 icon: database
@@ -34,8 +37,16 @@ inputs:
     required: false
     together_with: kamal_network
     description: A /24 the app trusts as its proxy network. If the network exists with another subnet, the run stops.
+  data_volume:
+    label: Data directory
+    type: volume
+    required: false
+    fixed: true
+    default_path: /opt/postgres/data
+    folder: postgresql/17
+    description: The disk its data is on, set at install. On a volume, it is in its own folder there.
 ports: []
 check: The container, its compose file, the user, its password and every database are present, checked with --check --diff.
 uninstall: >-
-  The container and its data in /opt/postgres stay on the VM. The databases are the app's data; back them up and retire
+  The container and its data stay on the VM. The databases are the app's data; back them up and retire
   the VM instead of deleting them.

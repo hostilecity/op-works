@@ -11,7 +11,7 @@ services:
       PGDATA: /var/lib/postgresql/data/pgdata
     volumes:
       - type: bind
-        source: /opt/postgres/data
+        source: {{ postgres_data_dir }}
         target: /var/lib/postgresql/data
       - type: bind
         source: /opt/postgres/.pgpass

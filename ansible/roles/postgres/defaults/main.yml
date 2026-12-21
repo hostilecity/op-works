@@ -3,3 +3,7 @@
 # again before the deploy, so the container is recreated on a newer minor version if the tag moved. A plain apply or
 # check never pulls: the compose file's floating tag stays on whatever the host first pulled.
 postgres_pull: false
+
+# Where its data is (VOLUME-ROLES): the inventory's postgres_data_volume_path, /srv/<volume>/postgresql/17 when it was
+# placed on a volume at install, else the system disk's /opt/postgres/data, as before.
+postgres_data_dir: "{{ postgres_data_volume_path | default('/opt/postgres/data') }}"

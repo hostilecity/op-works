@@ -46,6 +46,13 @@ module DisksHelper
   end
 
   # The waiting state's pill (mockup disks-states.html, "Changes waiting").
+  # The Service data column (VOLUME-ROLES): a chip per service path on the disk, or None.
+  def service_data(labels)
+    return tag.span("None", class: "hint text-xs") if labels.empty?
+
+    safe_join(labels.map { tag.span(_1, class: "chip") }, " ")
+  end
+
   VOLUME_STATES = { "adding" => "Adding", "attaching" => "Attaching", "growing" => "Growing", "deleting" => "Deleting" }.freeze
 
   def change_link(change) = link_to(change.pr_number ? "Pull request ##{change.pr_number}" : "Change ##{change.id}", change_request_path(change), class: "text-primary text-xs")

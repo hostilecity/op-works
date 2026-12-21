@@ -84,7 +84,7 @@
               docker exec --interactive --user postgres postgres psql --no-psqlrc --no-align --tuples-only --quiet --set=ON_ERROR_STOP=1
               --dbname={{ pg_database }} --set=schema={{ pg_schema }} --set=tbl={{ pg_table }} --set=idx={{ pg_index }}
               <<< "SELECT CASE WHEN :'idx' = '' THEN pg_indexes_size({{ pg_relation }}::regclass) ELSE pg_relation_size({{ pg_relation }}::regclass) END";
-              df -B1 --output=avail /opt/postgres/data | tail -n 1
+              df -B1 --output=avail {{ postgres_data_volume_path | default('/opt/postgres/data') | quote }} | tail -n 1
             executable: /bin/bash
           register: pg_room
           changed_when: false

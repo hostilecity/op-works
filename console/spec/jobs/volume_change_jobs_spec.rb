@@ -441,7 +441,7 @@ RSpec.describe "Volume Grow and Delete runs" do
       services = fake.join("files", Generated::ServicesFile.path_for("legacy/fleet", "db-1"))
       services.dirname.mkpath
       services.write("generated\n")
-      allow(ServiceCatalog).to receive(:new).and_return(instance_double(ServiceCatalog))
+      allow(ServiceCatalog).to receive(:new).and_return(instance_double(ServiceCatalog, entries: {}))
       allow(Generated::ServicesFile).to receive(:read).and_return("postgres" => { "data_dir" => "/srv/data/postgresql/17" }, "docker" => {})
       change = deleting
       expect(apply!(change).failure).to eq("postgres's data_dir on main is on /srv/data: it can't be deleted while a service uses it; nothing was merged or applied. " \

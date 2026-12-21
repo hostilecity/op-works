@@ -1,6 +1,7 @@
 ---
-# Docker Engine from Docker's Debian repository (P4-ROLES, FR-4.1; was tasks/docker.yml). Idempotent: a run on a host
-# that has it changes nothing, so --check shows drift only (FR-4.2).
+# Docker Engine from Docker's Debian repository (P4-ROLES, FR-4.1; was tasks/docker.yml), its data root on a volume
+# when docker_data_root_volume places it there (VOLUME-ROLES).
+# Idempotent: a run on a host that has it changes nothing, so --check shows drift only (FR-4.2).
 - name: Install Docker Engine
   become: true
   block:
@@ -27,6 +28,85 @@
         state: present
       register: docker_repository
       notify: Restart Docker
+
+    # Its data root on a volume (VOLUME-ROLES): set before Docker is first installed, only while the volume is mounted,
+    # in its own folder there, and Docker starts at boot only once the volume is mounted (RequiresMountsFor). A Docker
+    # installed already keeps its data where it is: the data root is set at install only, and nothing ever moves.
+    - name: Place the data root on its volume
+      when: docker_data_root_volume is defined
+      vars:
+        docker_daemon_settings: "{{ (docker_daemon_json.content | b64decode | from_json) if (docker_daemon_json.content is defined) else {} }}"
+      block:
+        - name: Check its volume is mounted
+          ansible.builtin.command:
+            argv: [findmnt, -rn, --mountpoint, "/srv/{{ docker_data_root_volume }}"]
+          register: docker_volume_mounted
+          changed_when: false
+          failed_when: false
+          check_mode: false
+
+        - name: Read Docker's settings
+          ansible.builtin.slurp:
+            src: /etc/docker/daemon.json
+          register: docker_daemon_json
+          failed_when: false
+          check_mode: false
+
+        - name: Look for an installed Docker
+          ansible.builtin.stat:
+            path: /usr/bin/dockerd
+          register: docker_installed
+
+        - name: Stop unless the volume is mounted and Docker isn't installed elsewhere
+          ansible.builtin.assert:
+            that:
+              - docker_data_root_volume is match('^[a-z]([a-z0-9-]{0,10}[a-z0-9])?$')
+              - docker_volume_mounted.rc == 0
+              - not docker_installed.stat.exists or docker_daemon_settings.get('data-root') == docker_data_root_volume_path
+            fail_msg: >-
+              Docker's data root goes on /srv/{{ docker_data_root_volume }} only when that is mounted and Docker isn't
+              installed yet with its data elsewhere: run the instance's volumes step first, or keep Docker on the system disk.
+            quiet: true
+
+        - name: Create Docker's folder on the volume
+          ansible.builtin.file:
+            path: "{{ docker_data_root_volume_path }}"
+            state: directory
+            owner: root
+            group: root
+            mode: '0710'
+
+        - name: Create Docker's settings and unit folders
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: directory
+            owner: root
+            group: root
+            mode: '0755'
+          loop: [/etc/docker, /etc/systemd/system/docker.service.d]
+
+        - name: Set Docker's data root
+          ansible.builtin.copy:
+            dest: /etc/docker/daemon.json
+            content: "{{ docker_daemon_settings | combine({'data-root': docker_data_root_volume_path}) | to_nice_json }}\n"
+            owner: root
+            group: root
+            mode: '0644'
+          notify: Restart Docker
+
+        - name: Start Docker only once its volume is mounted
+          ansible.builtin.copy:
+            dest: /etc/systemd/system/docker.service.d/opw-volume.conf
+            content: |
+              # Written by the console's docker role (VOLUME-ROLES): Docker's data root is on this volume.
+              [Unit]
+              RequiresMountsFor=/srv/{{ docker_data_root_volume }}
+            owner: root
+            group: root
+            mode: '0644'
+          notify:
+            - Reload systemd
+            - Restart Docker
 
     - name: Install Docker Engine
       ansible.builtin.apt:

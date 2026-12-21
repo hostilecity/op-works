@@ -135,17 +135,19 @@ module Runs
         "the instance, then Retry with Plan again"
     end
 
-    # A service whose input on main (the clone's services file) is on the volume: the Delete stops (owner, 2026-12-19).
-    # Until VOLUME-ROLES, an input naming /srv/<name> or a path under it.
+    # A service with a path on the volume in main's services file (the clone's): the Delete stops (owner, 2026-12-19). A
+    # path placed on it at install (VOLUME-ROLES), or an input naming /srv/<name> or a path under it (Volume.users).
     def refuse_in_use!(change, repo, merged:)
       path = repo.join(Generated::ServicesFile.path_for(change.root, change.instance_name))
       return unless path.file?
 
-      users = Volume.users(Generated::ServicesFile.read(path.read, catalog: ServiceCatalog.new(repo)), "/srv/#{volume_name(change)}")
+      catalog = ServiceCatalog.new(repo)
+      mount = "/srv/#{volume_name(change)}"
+      users = Volume.users(Generated::ServicesFile.read(path.read, catalog:), mount, catalog)
       return if users.empty?
 
-      raise Runs::Failure.new("refused", "#{users.map { |role, input| "#{role}'s #{input}" }.to_sentence} on main #{users.one? ? 'is' : 'are'} on " \
-                                         "/srv/#{volume_name(change)}: it can't be deleted while a service uses it; #{unmount_next(merged)}")
+      raise Runs::Failure.new("refused", "#{Volume.users_sentence(users, mount, catalog).sub(/ (is|are) on /, ' on main \\1 on ')}: it can't be deleted while a service uses it; " \
+                                         "#{unmount_next(merged)}")
     rescue ServiceCatalog::Invalid, Psych::Exception => e
       raise Runs::Failure.new("refused", "#{change.instance_name}'s services file on main doesn't check (#{e.message.first(200)}), so whether a service uses " \
                                          "/srv/#{volume_name(change)} isn't known; #{unmount_next(merged)}")

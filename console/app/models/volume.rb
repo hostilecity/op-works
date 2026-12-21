@@ -16,16 +16,45 @@ class Volume < ApplicationRecord
     current.where(tenant: tenants, instance_name: names).order(:name).group_by { [ _1.tenant, _1.instance_name ] }.transform_values { |found| found.map(&:mount) }
   end
 
-  # The services whose inputs name a path on the volume mounted at mount: [role, input] pairs, from services
-  # ({ role => { input => value } }, a services file's). Until VOLUME-ROLES records where a role keeps its data, an input
-  # naming the mount or a path under it (VOLUME-DISKS part 3): what a Delete is refused for (owner, 2026-12-19).
-  def self.users(services, mount)
+  # The services with a path on the volume mounted at mount: [role, input] pairs, from services ({ role => { input =>
+  # value } }, a services file's), what a Delete is refused for (owner, 2026-12-19). A path placed on it at install
+  # (VOLUME-ROLES: a volume input naming it, which catalog says), and, for a file from before placement, an input naming
+  # the mount or a path under it (VOLUME-DISKS part 3), so an install made by hand that way still counts.
+  def self.users(services, mount, catalog = recorded_catalog)
+    name = mount.delete_prefix("/srv/")
     services.to_h.flat_map do |role, inputs|
-      inputs.to_h.filter_map { |input, value| [ role, input ] if value.to_s == mount || value.to_s.start_with?("#{mount}/") }
+      placed = catalog&.entries&.dig(role)&.placements.to_h
+      inputs.to_h.filter_map do |input, value|
+        on = placed.key?(input) ? value == name : (value.to_s == mount || value.to_s.start_with?("#{mount}/"))
+        [ role, input ] if on
+      end
     end
   end
 
-  def self.users_sentence(users, mount) = "#{users.map { |role, input| "#{role}'s #{input}" }.to_sentence} #{users.one? ? 'is' : 'are'} on #{mount}"
+  # The catalog as the worker last recorded it from main, or nil before a plan has recorded one.
+  def self.recorded_catalog
+    StoredCatalog.catalog
+  rescue ServiceCatalog::Invalid
+    nil
+  end
+
+  # "PostgreSQL data directory is on /srv/data": a placed path by its name in the catalog, another input by role and name.
+  def self.users_sentence(users, mount, catalog = recorded_catalog) = "#{user_labels(users, catalog).to_sentence} #{users.one? ? 'is' : 'are'} on #{mount}"
+
+  # Each user's words: a placed path by its name in the catalog, another input by role and name.
+  def self.user_labels(users, catalog = recorded_catalog)
+    users.map { |role, input| catalog&.entries&.dig(role)&.placements.to_h.key?(input) ? catalog.fetch(role).placement_label(input) : "#{role}'s #{input}" }
+  end
+
+  # Where each of an instance's services' placeable paths is (VOLUME-ROLES), for the Disks screen's Service data column:
+  # [[the volume's name, or nil for the system disk, its label]], from its services and the catalog.
+  def self.placements(services, catalog = recorded_catalog)
+    return [] unless catalog
+
+    services.to_h.flat_map do |role, inputs|
+      catalog.entries[role]&.placements.to_h.keys.map { |input| [ inputs.to_h[input].presence, catalog.fetch(role).placement_label(input) ] }
+    end
+  end
 
   # Where it mounts on the instance it is attached to (ADR 0017).
   def mount = "/srv/#{name}"
