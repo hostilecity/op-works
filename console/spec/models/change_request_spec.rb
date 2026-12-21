@@ -99,6 +99,22 @@ RSpec.describe ChangeRequest do
     expect(change.("volume_add", [ grown ]).tap(&:validate).errors[:volume_path]).to be_present
   end
 
+  # VOLUME-DISKS part 4: a request's files, its attached volumes' volumes files last.
+  it "takes a request's volumes files only after its instance's file and services file, each once, with volumes to attach" do
+    created = write["write"].merge("image_ovf" => "/rails/storage/images/d.ova", "disk_uuid" => true)
+    with = { "write" => created.merge("volumes" => [ { "name" => "uploads", "size_gb" => 2, "unit" => 1, "path" => "volumes/lab-3/uploads.vmdk" } ]) }
+    left = ->(name) { { "volumes" => { "name" => name, "volumes" => [] } } }
+    request = ->(files) { described_class.new(root: "legacy/fleet", kind: "request", title: "x", files:, **described_class.requested_by(operator)).tap(&:validate) }
+    expect(request.([ with, left.("lab-3") ]).errors[:files]).to be_empty
+    order = "must be the instance's file, then its services file, then the volumes files its volumes leave, for a request"
+    {
+      [ with, left.("lab-3"), left.("lab-3") ] => "can't name one file twice",
+      [ { "write" => created }, left.("lab-3") ] => order
+    }.each do |files, words|
+      expect(request.(files).errors[:files]).to include(words), files.inspect
+    end
+  end
+
   describe "resize and retire (P2-RESIZE-RETIRE)" do
     let(:instance) { Instance.create!(tenant: "legacy/fleet", name: "stg-fleet", address: "module.stg-fleet", in_git: true, in_state: true) }
 

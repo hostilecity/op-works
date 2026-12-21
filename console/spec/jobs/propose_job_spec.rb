@@ -155,6 +155,36 @@ RSpec.describe Runs::ProposeJob do
     expect(again.reload).to have_attributes(state: "failed", failure: "tf-config/projects/fleet/instance_stg-two.tf is already on main: stg-two exists or was requested before")
   end
 
+  # VOLUME-DISKS part 4: a request's attached volumes leave their retired instances' volumes files in the same change,
+  # each written again from main's.
+  it "requests an instance with volumes attached, writing each volumes file they leave from main's" do
+    change.update!(state: "rejected")
+    uploads = { "name" => "uploads", "size_gb" => 20, "path" => "volumes/web-old/uploads.vmdk" }
+    media = { "name" => "media", "size_gb" => 5, "path" => "volumes/web-old/media.vmdk" }
+    scratch = { "name" => "scratch", "size_gb" => 3, "path" => "volumes/lab-3/scratch.vmdk" }
+    web_old = Generated::VolumesFile.new(tenant: "legacy/fleet", name: "web-old", volumes: [ uploads, media ])
+    lab = Generated::VolumesFile.new(tenant: "legacy/fleet", name: "lab-3", volumes: [ scratch ])
+    FileUtils.mkdir_p(fake.join("files/tf-config/projects/fleet"))
+    [ web_old, lab ].each { fake.join("files", _1.path).write(_1.content) }
+    plan_json(fleet_plan_with("web-2", "create"))
+    stub_request(:post, "https://api.github.com/repos/hostilecity/op-works/pulls").to_return(status: 201, body: { number: 43, html_url: "x" }.to_json)
+    requested = { "write" => write["write"].merge("name" => "web-2", "disk_uuid" => true, "volumes" => [ uploads.merge("unit" => 1), scratch.merge("unit" => 2) ]) }
+    propose = lambda do |files|
+      proposed = ChangeRequest.propose!(root: "legacy/fleet", title: "Request web-2", files:, actor: operator)
+      described_class.perform_now(Run.where(job_type: "propose").last.id)
+      proposed.reload.tap { _1.update!(state: "rejected") if _1.waiting_for_approval? }
+    end
+    # What the console recorded is stale: main's web-old file holds media too, and lab-3's only scratch.
+    done = propose.([ requested, { "volumes" => { "name" => "lab-3", "volumes" => [] } }, { "volumes" => { "name" => "web-old", "volumes" => [] } } ])
+    expect(done).to have_attributes(state: "rejected", failure: nil)
+    expect(done.files.drop(1)).to eq([ { "volumes" => { "name" => "lab-3", "volumes" => [] } }, { "volumes" => { "name" => "web-old", "volumes" => [ media ] } } ])
+    log = lines(Run.where(job_type: "propose").last).join("\n")
+    expect(log).to include("Created tf-config/projects/fleet/instance_web-2.tf", "Deleted #{lab.path}", "Updated #{web_old.path}", "#{web_old.path} is written from main's files: volumes/web-old/media.vmdk.")
+    fake.join("files", lab.path).delete
+    gone = propose.([ requested, { "volumes" => { "name" => "lab-3", "volumes" => [] } }, { "volumes" => { "name" => "web-old", "volumes" => [ media ] } } ])
+    expect(gone.failure).to eq("#{lab.path} on main doesn't hold the volumes this request attaches: nothing was pushed")
+  end
+
   it "attaches a volume: the instance's file takes its declaration from its volumes file, which goes with its last; a retire writes it (VOLUME-DISKS)" do
     described_class.perform_now(run.id)
     change.update!(state: "applied")

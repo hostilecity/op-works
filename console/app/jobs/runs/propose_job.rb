@@ -333,6 +333,7 @@ module Runs
     # An unattached volume's Grow or Delete (VOLUME-DISKS part 3) keeps what main's volumes file holds, with that volume
     # grown to the size asked or without it.
     def rebuild_volumes_file!(change, repo, log)
+      return rebuild_request_volumes_files!(change, repo, log) if change.kind == "request"
       return unless %w[volume_attach retire].include?(change.kind) || (ChangeRequest::VOLUME_CHANGE_KINDS.include?(change.kind) && !change.attached_volume?)
 
       entry = change.files.index { _1.key?("volumes") }
@@ -362,6 +363,24 @@ module Runs
 
       change.update!(files:)
       log.console("#{path} is written from main's files: #{kept.map { _1['path'] }.to_sentence.presence || 'no volume'}.")
+    end
+
+    # A request's attached volumes (VOLUME-DISKS part 4): each volumes file they leave, written again from main's, without
+    # them, or deleted with its last. A file on main that holds none of them is refused: they were taken or deleted since.
+    def rebuild_request_volumes_files!(change, repo, log)
+      taken = Array(change.files.first.dig("write", "volumes")).map { _1["path"] }
+      files = change.files.map do |file|
+        next file unless file.key?("volumes")
+
+        path = Generated::VolumesFile.path_for(change.root, file["volumes"]["name"])
+        held = main_volumes(repo, path)
+        raise Runs::Failure.new("refused", "#{path} on main doesn't hold the volumes this request attaches: nothing was pushed") if held.none? { taken.include?(_1["path"]) }
+
+        kept = held.reject { taken.include?(_1["path"]) }.sort_by { _1["path"] }
+        log.console("#{path} is written from main's files: #{kept.map { _1['path'] }.to_sentence.presence || 'no volume'}.")
+        { "volumes" => { "name" => file["volumes"]["name"], "volumes" => kept } }
+      end
+      change.update!(files:) unless files == change.files
     end
 
     # The volumes a file on main declares, in the console's form, or none when it isn't there. A link or anything but a
@@ -420,6 +439,8 @@ module Runs
       return refuse_unexpected_move!(change, operation, target, result) if ChangeRequest::MOVE_KINDS.include?(change.kind)
       return if EXPECTED.fetch(change.kind).include?(result)
       return if change.kind == "services" && operation == :delete && result == :deleted # Cloudflare Tunnel's Remove (CLOUDFLARE-TUNNEL-SERVICE)
+      # A request's attached volumes leave their volumes files (VOLUME-DISKS part 4), which main has.
+      return if change.kind == "request" && Generated::VolumesFile::PATH.match?(operation == :write ? target.path : target.to_s) && %i[updated deleted].include?(result)
 
       path = operation == :write ? target.path : target
       name = change.instance_name

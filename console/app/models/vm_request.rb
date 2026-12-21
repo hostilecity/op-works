@@ -14,6 +14,13 @@
 # same change, checked with the catalog like any services file, and installed after the apply creates the VM
 # (Runs::ServiceInstallJob). The fleet agent is a card like the others (FLEET-AGENT-SERVICE), installed by the same run
 # with a one-time token the worker gets from fleet-cmdb then; it isn't offered where the image family has no agent release.
+#
+# Its optional Volumes step (VOLUME-DISKS part 4, ADR 0017's amendments; mockup request-volumes.html) adds new volumes,
+# each a name and a size, and attaches unattached volumes of the tenant's own root, each mounted at /srv/<name>. They are
+# all in the same change: new ones are created with the instance, attached ones move from their retired instance's
+# volumes file into its file, each at the next free SCSI unit, and cloud-init formats and mounts them at first boot. The
+# instance has disk UUIDs from its creation, so nothing powers off. The checks are Add's and Attach's on Disks
+# (VolumeRequest).
 class VmRequest
   include ActiveModel::Model
   include ActiveModel::Attributes
@@ -31,12 +38,15 @@ class VmRequest
   attribute :memory_gb, :integer
   attribute :disk_gb, :integer
   attribute :accept_warning, :boolean, default: false
+  attribute :volumes, default: -> { [] } # the Volumes step's new volumes: [{ "name", "size_gb" }] as typed
+  attribute :attach_ids, default: -> { [] } # the unattached volumes it attaches, by id
 
   validates :tenant, inclusion: { in: ->(_) { Tenants::Roots.tenants }, message: "isn't a tenant" }
   validate :tenant_has_room
   validate :name_is_free
   validate :dns_zone_is_offered
   validate :size_is_known
+  validate :volumes_fit
   validate :services_fit
   validate :image_is_set
   validate :fits_capacity
@@ -134,6 +144,30 @@ class VmRequest
 
   def name = super.to_s.strip.downcase
 
+  # The Volumes step's rows as the form shows them: [{ "name", "size_gb" }], the name stripped and the size as typed.
+  def volume_rows = Array(volumes).map { |row| row.to_h.stringify_keys.then { { "name" => _1["name"].to_s.strip, "size_gb" => _1["size_gb"].to_s.strip } } }
+
+  # The new volumes asked for: the rows with anything typed (Add volume's empty row asks for nothing).
+  def new_volumes = volume_rows.reject { _1.values.all?(&:empty?) }
+
+  # The unattached volumes the step attaches: of the tenant's own root only (owner, 2026-12-20), as asked.
+  def attached
+    return @attached if defined?(@attached)
+
+    ids = Array(attach_ids).map(&:to_s).grep(/\A\d{1,18}\z/).map(&:to_i).uniq
+    @attached = ids.empty? ? [] : Volume.unattached.where(id: ids, tenant:).order(:name, :path).to_a
+  end
+
+  # What the step can still attach: the tenant's unattached volumes, not attached already.
+  def attachable = tenant.present? ? Volume.unattached.where(tenant:).where.not(volumes_file: nil).where.not(id: attached.map(&:id)).order(:volumes_file, :name) : Volume.none
+
+  # Every volume the instance gets, at its SCSI unit, as its file declares it: the new ones, then the attached ones.
+  def volume_values
+    rows = new_volumes.map { { "name" => _1["name"], "size_gb" => _1["size_gb"].to_i, "path" => "volumes/#{name}/#{_1['name']}.vmdk" } }
+    rows += attached.map(&:file_values)
+    rows.zip(Generated::InstanceFile::VOLUME_UNITS).map { |row, unit| row.merge("unit" => unit) }
+  end
+
   # The zones the form offers, or nil when Cloudflare hasn't passed a check (Integrations::Cloudflare.refusal says why).
   def zones = (@zones ||= Integrations::Cloudflare.zones&.map(&:name))
 
@@ -163,9 +197,11 @@ class VmRequest
                  "guest_id" => ImageFamilies.fetch(FAMILY).guest_id, "dns_zone" => chosen_zone, "image_ovf" => self.class.image[:ovf_path],
                  "disk_label" => Generated::InstanceFile::CREATED_DISK_LABEL, # created from the image (VM-ONE-SHAPE)
                  "disk_uuid" => true } # disk.EnableUUID from the start, so a first volume needn't power it off (ADR 0017)
+      values["volumes"] = volume_values if volume_values.any?
       files = [ { "write" => values } ]
       files << { "services" => { "name" => name, "services" => services } } if services.any?
-      title = "Request #{name} in #{Tenants::Roots.label(tenant)}#{" with #{services.keys.join(', ')}" if services.any?}"
+      files.concat(left_volumes_files)
+      title = "Request #{name} in #{Tenants::Roots.label(tenant)}#{" with #{services.keys.join(', ')}" if services.any?}#{" and volumes #{volume_values.map { _1['name'] }.join(', ')}" if volume_values.any?}"
       ChangeRequest.propose!(root: tenant, title: title.first(120), files:, actor:)
     end
   end
@@ -210,12 +246,53 @@ class VmRequest
 
   private
 
+  # Each volumes file an attached volume leaves (VolumeRequest's Attach): written with the rest of its volumes, or with
+  # none, which deletes it.
+  def left_volumes_files
+    attached.map(&:volumes_file).uniq.sort.map do |file|
+      left = Volume.unattached.where(tenant:, volumes_file: file).where.not(id: attached.map(&:id)).order(:path).map(&:file_values)
+      { "volumes" => { "name" => file, "volumes" => left } }
+    end
+  end
+
   # Checked again under the request lock, with what was found the first time forgotten.
   def reset_checks
     super if defined?(super)
     @tenant_record = nil
     @name_holder = nil
     @zones = nil
+    remove_instance_variable(:@attached) if defined?(@attached)
+  end
+
+  # The Volumes step, checked as Add and Attach are on Disks (VolumeRequest): names of 1 to 12 characters, none twice,
+  # sizes from 1 to 65,536 GB, a free SCSI unit each, no new file whose path is a volume in any root (the datastore is
+  # shared), and attached volumes of the tenant's own root, unattached, with their sizes known and no other change of
+  # their volumes file open.
+  def volumes_fit
+    rows = new_volumes
+    asked = Array(attach_ids).map(&:to_s).compact_blank.uniq
+    return if rows.empty? && asked.empty?
+    return errors.add(:volumes, "can attach only unattached volumes of #{Tenants::Roots.label(tenant)}: refresh, then choose again") if attached.size != asked.size
+    return errors.add(:volumes, "can be #{Generated::InstanceFile::VOLUME_UNITS.size} at most: an instance has that many SCSI units for them") if rows.size + attached.size > Generated::InstanceFile::VOLUME_UNITS.size
+
+    rows.each { |row| volume_row_fits(row) }
+    names = rows.map { _1["name"] } + attached.map(&:name)
+    names.select { names.count(_1) > 1 }.uniq.each { errors.add(:volumes, "has two volumes named #{_1}: a name is used once on an instance") }
+    attached.each do |volume|
+      next errors.add(:volumes, "can't attach #{volume.name} yet: its size or its volumes file isn't known; refresh, then choose it again") unless volume.declared_gb && volume.volumes_file.present?
+
+      open = ChangeRequest.pending_volumes_file(volume.tenant, volume.volumes_file)
+      errors.add(:volumes, "can't attach #{volume.name}: change ##{open.id} changes volumes_#{volume.volumes_file}.tf; finish it first") if open
+    end
+  end
+
+  def volume_row_fits(row)
+    label = row["name"].presence || "a new volume"
+    return errors.add(:volumes, "#{label}: use 1 to 12 lowercase letters, digits and hyphens, starting with a letter") unless Generated::InstanceFile::VOLUME_NAME.match?(row["name"])
+    return errors.add(:volumes, "#{label}: use a whole number of GB from 1 to 65,536") unless row["size_gb"].match?(/\A\d{1,5}\z/) && row["size_gb"].to_i.between?(1, 65_536)
+
+    path = "volumes/#{name}/#{row['name']}.vmdk"
+    errors.add(:volumes, "#{label}: #{path} is already a volume; choose another name") if Generated::InstanceFile::NAME.match?(name) && Volume.current.exists?(path:)
   end
 
   def tenant_has_room
@@ -236,9 +313,13 @@ class VmRequest
     end
 
     # A retired instance of the name kept its volumes (VOLUME-DISKS): their files are volumes/<name>/ on the datastore,
-    # which every tenant shares, where the new instance's volumes would go.
-    if (kept = Volume.unattached.where(volumes_file: name).order(:tenant).first)
-      return errors.add(:name, "#{name}'s volumes are still kept in tenant #{Tenants::Roots.label(kept.tenant)} (volumes_#{name}.tf): attach or delete them, or choose another name")
+    # which every tenant shares, where the new instance's volumes would go, and a new instance never takes them back
+    # unasked. The request may take them all, explicitly, in its Volumes step: then its change deletes volumes_<name>.tf
+    # and nothing of the name is left kept. Any it leaves, in any root, still refuses the name.
+    kept = Volume.unattached.where(volumes_file: name).where.not(id: attached.map(&:id)).order(:tenant, :name).first
+    if kept
+      return errors.add(:name, "#{name}'s volumes are still kept in tenant #{Tenants::Roots.label(kept.tenant)} (volumes_#{name}.tf): attach them all in step 3, delete them, " \
+                               "or choose another name")
     end
 
     taken = Dns.taken(name)

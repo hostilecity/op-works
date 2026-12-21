@@ -99,6 +99,7 @@
         <p class="hint">Disk defaults to the size's; it can grow later but never shrink.</p>
         <p>Image: <% if VmRequest.image_set? %><span class="chip"><%= VmRequest.image[:label].presence || File.basename(VmRequest.image[:ovf_path]) %> (default)</span><% else %><span class="hint">none set</span><% end %></p>
       </section>
+      <%= render "volumes_step", f: %>
       <%= render "services_step", f:, invalid:, field_error: %>
     </div>
     <div class="flex min-w-0 flex-[1_1_320px] flex-col gap-4">
