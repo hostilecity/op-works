@@ -607,7 +607,7 @@
   goal: "An instance's Access tab allows outbound traffic to an alias made in OPNsense, chosen from a read-only list the worker syncs, through a change request like any grant."
   done:
   - "The worker syncs OPNsense's aliases (name, type, description; not `opw_` ones) on a schedule and on Sync now; the web app never calls OPNsense."
-  - "Allowing a VM egress to an alias writes a pass rule to it in `access_<name>.tf`, and the VM reaches the alias's addresses on the granted ports only (AC-6.4)."
+  - "Allowing egress to an alias writes a pass rule to it in the tenant's `access_tenant_<name>.tf` (ADR 0021 section 3, ACCESS-PORTS), and the tenant's VMs reach the alias's addresses on the granted ports only (AC-6.4)."
   - "A grant whose alias is gone from OPNsense is flagged; the console never creates, edits or deletes an alias."
   blocked_by: [ACCESS-POLICIES]
 
@@ -649,7 +649,7 @@
   goal: "Creating a tenant gives it its own VLAN, /28 and posture through one change request, and grants between tenants are enforced by OPNsense alone."
   done:
   - "Mockups first; then a tenant change request makes the port group, VLAN device and interface (by OPNsense's API, with a verified hand step only if it refuses), Kea DHCP, the baseline and posture rules; a VM requested in the tenant lands in it."
-  - "A legacy VM moves into its tenant by an edit (DNS updated after its new address), a VM request for a project without a ready tenant is refused, and AC-6.5 is recorded on the homelab."
+  - "A legacy VM moves into a tenant by TENANT-MOVE's cross-state move (ADR 0023, replacing the edit), a VM request into a tenant that isn't ready is refused, and AC-6.5 is recorded on the homelab with a second tenant."
   - "Isolation is checked on the homelab: VMs in one tenant reach each other, another tenant's VM can't until a grant, DNS and the mirrors work through the baseline, ESXi isn't reachable and there's no IPv6 (`tf-config/test-tenants/check.sh`)."
   blocked_by: [ACCESS-SEGMENTS-SPIKE, ACCESS-POLICIES, ACCESS-MOCKUPS, DHCP-KEA]
 
@@ -662,8 +662,8 @@
   covers: [FR-6.6]
   goal: "Protected and private allow nothing in or out but access grants, egress grants and a baseline every VM needs, switched over per network through a change request."
   done:
-  - "The baseline from ACCESS-SEGMENTS covers the legacy interfaces, and the console can still apply after the switch."
-  - "Switching a network over is a change request whose plan lists every flow still allowed; a flow without a grant is blocked afterwards."
+  - "Every tenant ends with a block of the rest, and protected and private tenants reach out only through rules (ADR 0024); the baseline (`tenant_baseline`, `tenant_management`) is in the network project."
+  - "The legacy /24s: either a switch-over change (baseline, block last, every flow still allowed in its plan, the console still applies) or the owner's decision to retire them by emptying them instead."
   - "Traffic between tenants is denied unless a grant allows it, checked through OPNsense between VMs of two tenants; nothing is added inside VMs (OQ-9)."
   blocked_by: [ACCESS-POLICIES, ACCESS-EGRESS, ACCESS-SEGMENTS]
 
@@ -1280,6 +1280,38 @@
   # Was blocked by OPS-RUNNER-VM; the owner approved building it first (2026-12-18). No services file on main lists github_runner yet.
   blocked_by: []
 
+- key: CONSOLE-MOVE
+  title: "FR-6.7: the owner moves the console's instance into its tenant with the runbook (owner-run)"
+  milestone: 8
+  labels:
+  - "area:ops"
+  - "area:network"
+  - "risk:high"
+  covers: [FR-6.7]
+  spec: specs/console-move.md
+  goal: "Owner-run: the owner moves the console's instance from legacy/platform into its own tenant by following docs/runbooks/move-console-to-tenant.md, so the legacy protected /24 no longer holds it."
+  done:
+  - "Owner-run: the runbook is followed step by step, each step's check is recorded in the issue (no secrets), and any runbook fix is merged."
+  - "The console runs in its tenant: both roots plan with no changes, Check now reaches a tenant VM and a legacy one, an image build passes, `console_vm` names the tenant and the tidy change is applied."
+  - "The legacy protected /24 no longer holds the console: its instance file is gone from tf-config/projects/platform/, and tenant_management lists its tenant."
+  blocked_by: [CONSOLE-MOVE-RUNBOOK]
+
+- key: LEGACY-TENANT-MOVES
+  title: "FR-6.7: move fleet, sandbox, security and lb into tenants and empty the legacy roots"
+  milestone: 8
+  labels:
+  - "area:network"
+  - "area:terraform"
+  - "risk:high"
+  covers: [FR-6.7, FR-S.7]
+  spec: specs/legacy-tenant-moves.md
+  goal: "The remaining legacy instances move into tenants the owner chooses with the console's Move, and the fleet, homealert and platform legacy tenants are deleted, so LEGACY-REMOVAL can start."
+  done:
+  - "The owner has decided the spec's open questions: each VM's tenant and posture, an images tenant (ADR 0021 section 4), and public tenants for lb and the runner (ADR 0024 section 5)."
+  - "fleet, sandbox, security and lb (after CONSOLE-MOVE) are moved with the console's Move, each keeping its vSphere UUID and DNS name, its outbound rules applied first."
+  - "The fleet, homealert and platform legacy tenants are deleted with their roots, and tenant_management and the network project no longer name a legacy VM or the legacy protected /24."
+  blocked_by: [LEGACY-TENANT-DELETE]
+
 - key: LEGACY-REMOVAL
   title: "FR-6.7, FR-S.7: remove every legacy reference once the last legacy tenant is deleted"
   milestone: 8
@@ -1294,7 +1326,7 @@
   - "Tenant::LEGACY_NAMES, legacy keys, deleted_legacy_tenants, the legacy networks and port groups, the read-only legacy screens and the move flow's legacy source are gone, with a migration for the legacy rows."
   - "tf-config/projects/ holds only network and host; Console CI and Infra CI pass; ADR 0021 and 0023 carry an amendment noting legacy retired."
   - "grep -ri legacy over console/, tf-config/, ansible/, images/, .github/ and docs/ finds nothing outside migrations, history and ADRs."
-  blocked_by: []
+  blocked_by: [CONSOLE-MOVE, LEGACY-TENANT-MOVES]
 
 - key: CLOUDFLARE-TUNNEL-SERVICE
   title: "FR-6.8, FR-4.1: Cloudflare Tunnel as a marketplace app, with routes configured in the console"

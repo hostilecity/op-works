@@ -378,12 +378,12 @@ The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 
 ### FR-6.1 OPNsense through Terraform
 
 - A `network` Terraform project, with its own state, manages OPNsense firewall rules and aliases through an OPNsense provider. The OPNsense API key is an integration sealed to the worker.
-- The console manages only the rules and aliases it creates (an `op-works:` prefix, in OPNsense's automation filter), never hand-made ones.
+- The console manages only the rules and aliases it creates (in OPNsense's automation filter, aliases named `opw_…` and rules described `opw …`; [ADR 0016](decisions/0016-access-policies-in-opnsense.md)'s as-built note), never hand-made ones.
 
 ### FR-6.2 Exposures
 
 - An instance can expose a named port or group of ports, each with a protocol: for example `postgres 5432/tcp`, or `web 80,443/tcp`. Exposing alone allows nothing.
-- Since ACCESS-PORTS (owner, 2026-12-16; proposed in its pull request): a VM in a tenant only exposes ports, saved at once in the console's database with no approval and no firewall change, audited ([ADR 0001](decisions/0001-git-is-the-source-of-truth.md)'s exception for exposures). A port a rule targets can't be removed. A VM on a legacy /24 is read-only, its `access_<name>.tf` as it is.
+- Since ACCESS-PORTS (owner, 2026-12-16; approved and merged in pull requests #299 and #302): a VM in a tenant only exposes ports, saved at once in the console's database with no approval and no firewall change, audited ([ADR 0001](decisions/0001-git-is-the-source-of-truth.md)'s exception for exposures). A port a rule targets can't be removed. A VM on a legacy /24 is read-only, its `access_<name>.tf` as it is.
 
 ### FR-6.3 Access grants
 
@@ -391,7 +391,7 @@ The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 
 - With tenants (FR-6.7, ADR 0021), the sources are a tenant, a legacy network or the internet. An instance source stays only for VMs still on a legacy network (proposed). A VM in a tenant takes them as its tenant's posture allows ([ADR 0024](decisions/0024-tenant-postures-explicit-egress.md), owner, 2026-12-15): public all of them; protected no internet; private only protected tenants, never a public or private tenant, a legacy network, a VM on one or the internet. Only public takes the internet (a port forward). A grant from its own tenant is refused as already allowed, and a grant the posture refuses is refused by the console, the generated access file and the network project's plan, never silently dropped.
 - A grant is a change request: a plan of the rules it adds, approval with a fresh second factor, and an apply from main. Revoking a grant is a change request too.
 - An instance's page lists what it exposes and who may reach it; retiring an instance removes its exposures and grants in the same change.
-- Since ACCESS-PORTS (owner, 2026-12-16; proposed in its pull request): grants become **rules per tenant**. A rule is a source and the VM ports picked for it (its targets: explicit VM ports, never every VM or a port name), one rule per source; all of a tenant's rules and its outbound rules are one generated file, `tf-config/projects/network/access_tenant_<name>.tf`, changed only through a change request. A VM's page lists its exposed ports and the sources that reach each; retiring a VM takes it out of its tenant's rules in a change opened beside the retire, removing a rule left with no target. Today's per-VM files of a tenant's VMs move into its file in one change whose plan only moves and updates in place.
+- Since ACCESS-PORTS (owner, 2026-12-16; approved and merged in pull requests #299 and #302): grants become **rules per tenant**. A rule is a source and the VM ports picked for it (its targets: explicit VM ports, never every VM or a port name), one rule per source; all of a tenant's rules and its outbound rules are one generated file, `tf-config/projects/network/access_tenant_<name>.tf`, changed only through a change request. A VM's page lists its exposed ports and the sources that reach each; retiring a VM takes it out of its tenant's rules in a change opened beside the retire, removing a rule left with no target. Today's per-VM files of a tenant's VMs move into its file in one change whose plan only moves and updates in place.
 
 ### FR-6.4 Addresses
 
@@ -434,11 +434,11 @@ The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 
 
 ### Access policy acceptance criteria
 
-- [ ] **AC-6.1** Granting a VM on private access to a port on a VM on protected lets it connect, and the pull request shows the rule. Revoking the grant blocks it again.
-- [ ] **AC-6.2** A hand-made rule in OPNsense is unchanged after any number of console applies.
-- [ ] **AC-6.3** Retiring a VM removes its exposures and grants, and the network project's next plan shows no changes.
-- [ ] **AC-6.4** Allowing a VM on private egress to an alias made in OPNsense lets it reach the alias's addresses on the granted ports and no others; renaming or deleting the alias in OPNsense flags the grant on the next sync, and the console never changed the alias.
-- [ ] **AC-6.5** Two VMs in different tenants can't connect until a grant from one tenant to the other's exposure is applied; two VMs of one tenant can, with no rule.
+- [x] **AC-6.1** Granting a VM on private access to a port on a VM on protected lets it connect, and the pull request shows the rule. Revoking the grant blocks it again. *Met (audit of 2026-12-21, #298): built by ACCESS-POLICIES (pull request #153) and carried into tenant rules by ACCESS-PORTS (#299, #302): each add, edit or removal is a change of `access_tenant_<name>.tf` whose pull request shows the rule (`TenantAccessRequest`, `spec/requests/tenant_access_spec.rb`); applied on the homelab in change #28 (pull request #314).*
+- [ ] **AC-6.2** A hand-made rule in OPNsense is unchanged after any number of console applies. *Open: the owner records it with the firewall inventory (#276).*
+- [x] **AC-6.3** Retiring a VM removes its exposures and grants, and the network project's next plan shows no changes. *Met (#298): a retire opens, beside it, a change that takes the VM out of its tenant's rules and removes a rule left with no target, and deletes its exposed ports when applied (`RetireRequest`, `spec/models/access_ports_guards_spec.rb`); a legacy VM's access file is deleted the same way (pull request #153).*
+- [x] **AC-6.4** Allowing a VM on private egress to an alias made in OPNsense lets it reach the alias's addresses on the granted ports and no others; renaming or deleting the alias in OPNsense flags the grant on the next sync, and the console never changed the alias. *Met (#139): egress rules are `opnsense_firewall_filter.egress` in `modules/tenant_access`, before the tenant's block of the rest; on the homelab tenant shadetree reaches out only through its 10 egress rules to the owner's aliases (`access_tenant_shadetree.tf`); `Runs::AliasSyncJob` marks a vanished alias (`missing_since`) and the Access tab flags its rule; no code writes to OPNsense's alias API.*
+- [ ] **AC-6.5** Two VMs in different tenants can't connect until a grant from one tenant to the other's exposure is applied; two VMs of one tenant can, with no rule. *Open: the owner records it on the homelab with a second tenant (#177, `tf-config/test-tenants/check.sh`).*
 
 ## 10b. Persistent volumes
 

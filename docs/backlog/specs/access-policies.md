@@ -12,7 +12,7 @@ Implementation details for the GitHub issue with this key. Goal, requirement IDs
   - Each instance is a host alias of its DNS name, and each exposure's ports are a port alias.
   - An instance or network grant is a filter rule on the source's network interface, passing from the source to the target alias and ports.
   - An internet grant is a destination NAT on WAN with its linked rule.
-  - Names carry the `op-works:` prefix and the change's id.
+  - Aliases are named `opw_…` and rules described `opw …` (as built; ADR 0016's note on naming replaces the `op-works:` prefix first planned).
 - **Sources after tenants.** Once ACCESS-SEGMENTS lands, grant sources become a tenant, a legacy network or the internet (ADR 0021); instance sources remain for legacy VMs.
 - **Change requests.** New kinds `expose`, `grant` and `revoke`, each with plan, approval with a fresh second factor (FR-S.2), and apply from main. Retiring an instance also removes its access file in the same change.
 - **Instance page.** Per ACCESS-MOCKUPS: what it exposes, who may reach it, and the forms.

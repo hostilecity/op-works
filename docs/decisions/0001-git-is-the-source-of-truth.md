@@ -1,6 +1,6 @@
 # ADR 0001: Git is the source of truth
 
-- Status: Proposed; one exception made by [ADR 0023](0023-tenants-own-roots-cross-state-moves.md), approved by the owner on 2026-12-13: abandoning a half-imported move between tenants runs `terraform state rm` of exactly its import addresses, under the target root's lock, as a console run the owner starts with a second factor, followed by a reviewed Revert; **a second exception proposed by ACCESS-PORTS (owner's decision of 2026-12-16, option A; for the owner's approval in its pull request): the ports a VM exposes live only in the console's database** (below, "Exception: exposed ports"); **a third exception made by CLOUDFLARE-ACCESS-SERVICE ([ADR 0025](0025-cloudflare-access-allow-lists.md)), approved by the owner on 2026-12-17 (mockup pull request #317): the email addresses on Cloudflare Access allow lists live only in the console's database** (below, "Exception: Cloudflare Access allow lists")
+- Status: Proposed; one exception made by [ADR 0023](0023-tenants-own-roots-cross-state-moves.md), approved by the owner on 2026-12-13: abandoning a half-imported move between tenants runs `terraform state rm` of exactly its import addresses, under the target root's lock, as a console run the owner starts with a second factor, followed by a reviewed Revert; **a second exception made by ACCESS-PORTS (owner's decision of 2026-12-16, option A), approved by the owner on 2026-12-16 (merged in pull requests #299 and #302; mockups #284): the ports a VM exposes live only in the console's database** (below, "Exception: exposed ports"); **a third exception made by CLOUDFLARE-ACCESS-SERVICE ([ADR 0025](0025-cloudflare-access-allow-lists.md)), approved by the owner on 2026-12-17 (mockup pull request #317): the email addresses on Cloudflare Access allow lists live only in the console's database** (below, "Exception: Cloudflare Access allow lists")
 - Decision issue: DEC-01
 - Requirements: `FR-S.1`, `FR-S.2`, `FR-2.2`, `FR-2.3`, `FR-4.2`, `NFR-1`
 
@@ -23,7 +23,7 @@ Rejected: the console as the source of truth with state written directly (loses 
 - The worker needs a GitHub credential limited to this repository (NFR-1).
 - If someone pushes to `main` between plan and apply, the plan is re-run (FR-S.2).
 
-## Exception: exposed ports (ACCESS-PORTS, proposed)
+## Exception: exposed ports (ACCESS-PORTS, approved)
 
 The owner chose on 2026-12-16 (option A of `docs/backlog/specs/access-ports.md`) that a VM's exposed ports are desired configuration kept only in the console's database (`port_exposures`), not in git:
 
