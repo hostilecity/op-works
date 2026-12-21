@@ -1,6 +1,6 @@
 # CHANGE-STEPS: a change's runs as one live list of steps
 
-Implementation details for the GitHub issue with this key. Requirements: FR-S.1, FR-S.6. After [CHANGE-PAGE](change-page.md), whose owner decisions and rules apply. Mockups: `change-running.html`, `change-done.html`, `change-failed.html`, `change-move.html`.
+Implementation details for the GitHub issue with this key. Requirements: FR-S.1, FR-S.6. After [CHANGE-PAGE](change-page.md), whose owner decisions and rules apply. The screens follow the [Screen principles](../../mockups/README.md) (owner, 2026-12-21). Mockups: `change-running.html`, `change-done.html`, `change-failed.html`, `change-move.html`.
 
 ## What to build
 

@@ -15,11 +15,13 @@ In `docs/mockups/console/`, with `changes.css`: `change-waiting.html`, `change-w
 
 ## Rules
 
+The screens follow the [Screen principles](../../mockups/README.md) (owner, 2026-12-21). For a change, they mean:
+
 - **Function is unchanged:** approvals bound to the plan's fingerprint, the fresh second factor, plan checks, the power-off confirmation, Plan again, Reject, retries, holds, audit entries, and no live refresh while a change waits for approval.
 - **The summary comes from the checked plan**, never from the request alone.
 - **"Nothing else changes"** shows only when every action of that plan is described in the summary.
 - **What the summary can't describe is shown in full** under "Also changes, from outside this request": address, action and changed values. Nothing is hidden or counted as "and 3 more".
-- Outside Technical details: no "pull request", "plan", "apply", file paths, commits or ADR numbers, except inside an undescribed action or a message shown as it came. No paragraphs on how approval works.
+- Mechanics (the plan, pull request, files, commits) are in Technical details only, except inside an undescribed action or a message shown as it came. No paragraphs on how approval works.
 - Elapsed times only, never estimates.
 
 ## The summary
