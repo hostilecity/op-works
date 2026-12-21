@@ -515,4 +515,30 @@ RSpec.describe Runs::ApplyJob do
       expect(lines(run)).to include("Couldn't start the volumes step on stg-fleet (ConnectionTimeoutError); retry it from its run.")
     end
   end
+
+  # VOLUME-DISKS part 4 (owner, 2026-12-21): cloud-init mounts a requested instance's volumes at first boot, and the
+  # volumes step after the apply shows in the console whether it did.
+  it "starts the volumes step once a request with volumes is applied, and none for one without" do
+    plan = Runs::TerraformPlan.new(fleet_plan_with("web-2", "create"))
+    plan_json(plan.instance_variable_get(:@plan))
+    write = { "name" => "web-2", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "disk_label" => "disk0",
+              "image_ovf" => "/rails/storage/images/d.ova", "disk_uuid" => true }
+    requested = lambda do |values|
+      ChangeRequest.create!(root: "legacy/fleet", title: "Request web-2", state: "waiting_for_approval", plan_hash: plan.fingerprint, head_sha: "b" * 40, base_sha: main_sha,
+                            pr_number: 42, branch: "console/change-1", files: [ { "write" => values } ], kind: "request", **ChangeRequest.requested_by(operator))
+    end
+    with = requested.(write.merge("volumes" => [ { "name" => "data", "size_gb" => 10, "unit" => 1, "path" => "volumes/web-2/data.vmdk" } ]))
+    with.approve!(actor: operator, plan_hash: with.plan_hash)
+    described_class.perform_now(with.apply_run.id)
+    expect(with.reload.state).to eq("applied")
+    expect(Run.find_by!(job_type: "volumes").parameters).to eq("tenant" => "legacy/fleet", "instance" => "web-2")
+    Run.where(job_type: "volumes").delete_all
+    with.update_columns(state: "rejected")
+    without = requested.(write)
+    without.approve!(actor: operator, plan_hash: without.plan_hash)
+    answer("head", merge_sha)
+    described_class.perform_now(without.apply_run.id)
+    expect(without.reload.state).to eq("applied")
+    expect(Run.where(job_type: "volumes")).to be_empty
+  end
 end

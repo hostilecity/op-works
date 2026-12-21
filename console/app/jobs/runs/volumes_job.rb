@@ -2,8 +2,9 @@ module Runs
   # The volumes step (VOLUME-DISKS, ADR 0017): after an Add or an Attach is applied, ansible/volumes.yml, limited to the
   # instance, finds each of its volumes by SCSI unit, formats one only when it is blank (ext4, label opw-<name>; never
   # a disk with a filesystem or partitions), mounts it by label at /srv/<name> with nofail, and grows a filesystem to
-  # its disk. Its volumes come from main's instance file, through the inventory. Started by the apply, and again from
-  # the run's Retry.
+  # its disk. Its volumes come from main's instance file, through the inventory. Started by the apply of an Add or an
+  # Attach, or of a request with volumes (owner, 2026-12-21; it waits for the instance and for cloud-init, which mounts
+  # them at first boot), and again from the run's Retry.
   class VolumesJob < RunJob
     include AnsibleWork
 

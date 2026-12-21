@@ -68,7 +68,8 @@ RSpec.describe "Request a VM: volumes", :signed_in, type: :request do
       { "name" => "scratch", "size_gb" => 20, "path" => "volumes/lab-3/scratch.vmdk", "unit" => 2 },
       { "name" => "uploads", "size_gb" => 20, "path" => "volumes/web-old/uploads.vmdk", "unit" => 3 }
     ])
-    expect(change.files.drop(1)).to eq([ { "volumes" => { "name" => "lab-3", "volumes" => [] } }, { "volumes" => { "name" => "web-old", "volumes" => [ media.file_values ] } } ])
+    expect(change.files.drop(1)).to eq([ { "volumes" => { "name" => "lab-3", "volumes" => [], "attaches" => [ scratch.path ] } },
+                                         { "volumes" => { "name" => "web-old", "volumes" => [ media.file_values ], "attaches" => [ uploads.path ] } } ])
     operations = change.file_operations
     expect(operations.map { [ _1, _2.is_a?(String) ? _2 : _2.path ] }).to eq([ [ :write, "tf-config/tenants/orchard/instance_web-2.tf" ], [ :delete, "tf-config/tenants/orchard/volumes_lab-3.tf" ],
                                                                                 [ :write, "tf-config/tenants/orchard/volumes_web-old.tf" ] ])
@@ -90,12 +91,15 @@ RSpec.describe "Request a VM: volumes", :signed_in, type: :request do
       [ { name: "data", size_gb: "0" } ] => "Volumes data: use a whole number of GB from 1 to 65,536",
       [ { name: "", size_gb: "5" } ] => "Volumes a new volume: use 1 to 12",
       [ { name: "data", size_gb: "1" }, { name: "data", size_gb: "2" } ] => "Volumes has two volumes named data: a name is used once on an instance",
-      [ { name: "taken", size_gb: "1" } ] => "Volumes taken: volumes/web-2/taken.vmdk is already a volume; choose another name",
-      Array.new(15) { |i| { name: "v#{i}", size_gb: "1" } } => "Volumes can be 14 at most: an instance has that many SCSI units for them"
+      [ { name: "taken", size_gb: "1" } ] => "Volumes taken: volumes/web-2/taken.vmdk is already a volume; choose another name"
     }.each do |rows, words|
       ask({ check: "1" }, volumes: rows)
       expect(step.at_css("#vm_request_volumes_error").text).to include(words), words
     end
+    one_more = kept!("one", "lab-1")
+    ask({ check: "1" }, volumes: Array.new(15) { |i| { name: "v#{i}", size_gb: "1" } }, attach_ids: [ one_more.id ]) # rows past 14 aren't read
+    expect(step.css("li input[name$='[name]']").size).to eq(14)
+    expect(step.at_css("#vm_request_volumes_error").text).to include("Volumes can be 14 at most: an instance has that many SCSI units for them")
     ask({ check: "1" }, attach_ids: [ other.id ])
     expect(step.at_css("#vm_request_volumes_error").text).to include("Volumes can attach only unattached volumes of orchard: refresh, then choose again")
     unsized = kept!("unsized", "web-old", declared_gb: nil)
@@ -124,6 +128,35 @@ RSpec.describe "Request a VM: volumes", :signed_in, type: :request do
     kept!("data", "web-2", tenant: "quarry", address: "vsphere_virtual_disk.web-2_data2") # the name kept in another root too
     ask({ check: "1" }, attach_ids: [ data.id, logs.id ])
     expect(page.at_css("#vm_request_name_error").text).to include("web-2's volumes are still kept in tenant quarry")
+  end
+
+  it "gives units past the controller's own 7 once six are taken" do
+    ask(volumes: Array.new(8) { |i| { name: "v#{i}", size_gb: "1" } })
+    expect(ChangeRequest.sole.files.first.dig("write", "volumes").map { _1["unit"] }).to eq([ 1, 2, 3, 4, 5, 6, 8, 9 ])
+  end
+
+  it "attaches only the tenant's own, refusing one attached before the tenant was switched, and offers none whose file another change has open" do
+    uploads = kept!("uploads", "web-old")
+    held = kept!("held", "lab-9")
+    ChangeRequest.create!(root: "orchard", title: "Delete", kind: "volume_delete", state: "waiting_for_approval", volume_path: held.path,
+                          files: [ { "volumes" => { "name" => "lab-9", "volumes" => [] } } ], **ChangeRequest.requested_by(operator))
+    get new_vm_request_path(tenant: "orchard")
+    expect(step.css("#attach_pick option").map(&:text)).to eq([ "uploads · 20 GB · from web-old" ])
+    ask({ check: "1" }, tenant: "quarry", attach_ids: [ uploads.id ])
+    expect(step.at_css("#vm_request_volumes_error").text).to include("Volumes can attach only unattached volumes of quarry: refresh, then choose again")
+    expect(step.at_css("#attach_row_#{uploads.id}")).to be_nil
+  end
+
+  it "presses Check on Enter, never a row's button, and ignores a Remove of a row it doesn't have" do
+    ask({ add_volume: "1" }, volumes: [ { name: "data", size_gb: "1" } ])
+    first = page.at_css("form[action='#{vm_request_path}']").css("button[type=submit]").first
+    expect([ first["name"], first["value"], first["id"] ]).to eq([ "check", "1", "enter_checks" ])
+    ask({ remove_volume: "5" }, volumes: [ { name: "data", size_gb: "1" } ])
+    expect(step.css("li input[name$='[name]']").map { _1["value"] }).to eq([ "data" ])
+    ask({ remove_volume: "-1" }, volumes: [ { name: "data", size_gb: "1" } ])
+    expect(step.css("li input[name$='[name]']").map { _1["value"] }).to eq([ "data" ])
+    ask({ add_volume: "1" }, volumes: Array.new(14) { |i| { name: "v#{i}", size_gb: "1" } })
+    expect(step.css("li input[name$='[name]']").size).to eq(14)
   end
 
   it "shows an open request's attached volumes as attaching on Disks" do

@@ -366,20 +366,38 @@ module Runs
     end
 
     # A request's attached volumes (VOLUME-DISKS part 4): each volumes file they leave, written again from main's, without
-    # them, or deleted with its last. A file on main that holds none of them is refused: they were taken or deleted since.
+    # them, or deleted with its last. Main's file must hold every volume the request takes from it (attaches), and nothing
+    # the console doesn't know of; each attached volume's size is main's.
     def rebuild_request_volumes_files!(change, repo, log)
-      taken = Array(change.files.first.dig("write", "volumes")).map { _1["path"] }
+      return unless change.files.any? { _1.key?("volumes") }
+
+      sizes = {}
       files = change.files.map do |file|
         next file unless file.key?("volumes")
 
-        path = Generated::VolumesFile.path_for(change.root, file["volumes"]["name"])
+        entry = file["volumes"]
+        path = Generated::VolumesFile.path_for(change.root, entry["name"])
         held = main_volumes(repo, path)
-        raise Runs::Failure.new("refused", "#{path} on main doesn't hold the volumes this request attaches: nothing was pushed") if held.none? { taken.include?(_1["path"]) }
+        missing = entry["attaches"] - held.map { _1["path"] }
+        raise Runs::Failure.new("refused", "#{path} on main doesn't hold #{missing.to_sentence}, which this request attaches: nothing was pushed") if missing.any?
 
-        kept = held.reject { taken.include?(_1["path"]) }.sort_by { _1["path"] }
+        unknown = held.map { _1["path"] } - entry["attaches"] - Array(entry["volumes"]).map { _1["path"] }
+        if unknown.any?
+          raise Runs::Failure.new("refused", "#{path} on main holds #{unknown.to_sentence}, which the console doesn't know of: refresh, then request again. Nothing was pushed")
+        end
+
+        held.each { sizes[_1["path"]] = _1["size_gb"] if entry["attaches"].include?(_1["path"]) }
+        kept = held.reject { entry["attaches"].include?(_1["path"]) }.sort_by { _1["path"] }
         log.console("#{path} is written from main's files: #{kept.map { _1['path'] }.to_sentence.presence || 'no volume'}.")
-        { "volumes" => { "name" => file["volumes"]["name"], "volumes" => kept } }
+        { "volumes" => entry.merge("volumes" => kept) }
       end
+      write = files.first["write"]
+      volumes = write["volumes"].map do |volume|
+        size = sizes.fetch(volume["path"], volume["size_gb"])
+        log.console("#{volume['path']} is #{size} GB on main, not #{volume['size_gb']} GB: its size is main's.") if size != volume["size_gb"]
+        volume.merge("size_gb" => size)
+      end
+      files[0] = { "write" => write.merge("volumes" => volumes) }
       change.update!(files:) unless files == change.files
     end
 

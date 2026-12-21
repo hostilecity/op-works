@@ -821,7 +821,11 @@ class ChangeRequest < ApplicationRecord
       rest = rest.drop(1)
     end
     names = rest.map { _1["volumes"].is_a?(Hash) && _1.keys == [ "volumes" ] ? _1["volumes"]["name"].to_s : nil }
-    unless names.all? { _1 && Generated::InstanceFile::NAME.match?(_1) } && names.uniq.size == names.size && (rest.empty? || Array(files.first.dig("write", "volumes")).any?)
+    # Each names the volumes the request takes from it (attaches): some of the instance's, none taken twice.
+    taken = rest.map { _1["volumes"]["attaches"] if names.all? }
+    declared = Array(files.first.dig("write", "volumes")).map { _1.is_a?(Hash) ? _1["path"] : nil }
+    attaching = names.all? && taken.all? { _1.is_a?(Array) && _1.any? && _1.all? { |path| declared.include?(path) } } && taken.flatten.uniq.size == taken.flatten.size
+    unless names.all? { _1 && Generated::InstanceFile::NAME.match?(_1) } && names.uniq.size == names.size && attaching
       errors.add(:files, "must be the instance's file, then its services file, then the volumes files its volumes leave, for a request")
       return nil
     end

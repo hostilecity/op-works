@@ -43,8 +43,8 @@ class VmRequestsController < ApplicationController
   def volume_step
     rows = @request.volume_rows
     ids = Array(@request.attach_ids).map(&:to_s)
-    if params[:add_volume].present? then rows << { "name" => "", "size_gb" => "" }
-    elsif params[:remove_volume].present? then rows.delete_at(params[:remove_volume].to_i)
+    if params[:add_volume].present? then rows << { "name" => "", "size_gb" => "" } if rows.size < VmRequest::MAX_VOLUMES
+    elsif params[:remove_volume].present? then rows.delete_at(params[:remove_volume].to_i) if params[:remove_volume].to_s.match?(/\A\d+\z/) && params[:remove_volume].to_i < rows.size
     elsif params[:attach_volume].present? then ids |= [ params[:attach_pick].to_s ].compact_blank
     elsif params[:detach_volume].present? then ids -= [ params[:detach_volume].to_s ]
     else return false
@@ -57,7 +57,7 @@ class VmRequestsController < ApplicationController
     form = params[:vm_request].is_a?(ActionController::Parameters) ? params[:vm_request] : ActionController::Parameters.new
     values = form.permit(:tenant, :name, :dns_zone, :size, :vcpus, :memory_gb, :disk_gb, :accept_warning, attach_ids: [])
     # The Volumes step (VOLUME-DISKS part 4): its rows, by their place, and the unattached volumes it attaches.
-    rows = form[:volumes].is_a?(ActionController::Parameters) ? form[:volumes].permit!.to_h.sort_by { _1.first.to_i }.map { |_, row| row.is_a?(Hash) ? row.slice("name", "size_gb") : {} } : []
+    rows = form[:volumes].is_a?(ActionController::Parameters) ? form[:volumes].permit!.to_h.sort_by { _1.first.to_i }.first(VmRequest::MAX_VOLUMES).map { |_, row| row.is_a?(Hash) ? row.slice("name", "size_gb") : {} } : []
     values = values.merge(volumes: rows)
     # The Services step (SERVICES-MARKETPLACE): which services, and their inputs, keyed by the catalog's roles.
     services = form[:services].is_a?(ActionController::Parameters) ? form[:services] : nil

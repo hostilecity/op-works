@@ -29,6 +29,8 @@ class VmRequest
   CUSTOM = SizeFields::CUSTOM
   # The family requests create VMs in until the OS choice arrives (UBI-REQUEST): Debian 13, the one that builds.
   FAMILY = "debian13".freeze
+  # The most volumes an instance takes: one per SCSI unit a volume can have.
+  MAX_VOLUMES = Generated::InstanceFile::VOLUME_UNITS.size
 
   attribute :tenant, :string # the new tenant's key, which is its name
   attribute :name, :string
@@ -158,8 +160,15 @@ class VmRequest
     @attached = ids.empty? ? [] : Volume.unattached.where(id: ids, tenant:).order(:name, :path).to_a
   end
 
-  # What the step can still attach: the tenant's unattached volumes, not attached already.
-  def attachable = tenant.present? ? Volume.unattached.where(tenant:).where.not(volumes_file: nil).where.not(id: attached.map(&:id)).order(:volumes_file, :name) : Volume.none
+  # What the step can still attach: the tenant's unattached volumes, not attached already, whose volumes file no other
+  # change has open.
+  def attachable
+    return [] if tenant.blank?
+
+    found = Volume.unattached.where(tenant:).where.not(volumes_file: nil).where.not(id: attached.map(&:id)).order(:volumes_file, :name).to_a
+    open = found.map(&:volumes_file).uniq.select { ChangeRequest.pending_volumes_file(tenant, _1) }
+    found.reject { open.include?(_1.volumes_file) }
+  end
 
   # Every volume the instance gets, at its SCSI unit, as its file declares it: the new ones, then the attached ones.
   def volume_values
@@ -247,11 +256,11 @@ class VmRequest
   private
 
   # Each volumes file an attached volume leaves (VolumeRequest's Attach): written with the rest of its volumes, or with
-  # none, which deletes it.
+  # none, which deletes it, and naming the files it attaches from it (attaches), which the propose run checks on main.
   def left_volumes_files
-    attached.map(&:volumes_file).uniq.sort.map do |file|
+    attached.group_by(&:volumes_file).sort.map do |file, taken|
       left = Volume.unattached.where(tenant:, volumes_file: file).where.not(id: attached.map(&:id)).order(:path).map(&:file_values)
-      { "volumes" => { "name" => file, "volumes" => left } }
+      { "volumes" => { "name" => file, "volumes" => left, "attaches" => taken.map(&:path).sort } }
     end
   end
 
@@ -273,7 +282,7 @@ class VmRequest
     asked = Array(attach_ids).map(&:to_s).compact_blank.uniq
     return if rows.empty? && asked.empty?
     return errors.add(:volumes, "can attach only unattached volumes of #{Tenants::Roots.label(tenant)}: refresh, then choose again") if attached.size != asked.size
-    return errors.add(:volumes, "can be #{Generated::InstanceFile::VOLUME_UNITS.size} at most: an instance has that many SCSI units for them") if rows.size + attached.size > Generated::InstanceFile::VOLUME_UNITS.size
+    return errors.add(:volumes, "can be #{MAX_VOLUMES} at most: an instance has that many SCSI units for them") if rows.size + attached.size > MAX_VOLUMES
 
     rows.each { |row| volume_row_fits(row) }
     names = rows.map { _1["name"] } + attached.map(&:name)

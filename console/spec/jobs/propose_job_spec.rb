@@ -174,15 +174,34 @@ RSpec.describe Runs::ProposeJob do
       described_class.perform_now(Run.where(job_type: "propose").last.id)
       proposed.reload.tap { _1.update!(state: "rejected") if _1.waiting_for_approval? }
     end
-    # What the console recorded is stale: main's web-old file holds media too, and lab-3's only scratch.
-    done = propose.([ requested, { "volumes" => { "name" => "lab-3", "volumes" => [] } }, { "volumes" => { "name" => "web-old", "volumes" => [] } } ])
+    leaving = lambda do |lab_left: [], web_left: [ media ]|
+      [ { "volumes" => { "name" => "lab-3", "volumes" => lab_left, "attaches" => [ scratch["path"] ] } },
+        { "volumes" => { "name" => "web-old", "volumes" => web_left, "attaches" => [ uploads["path"] ] } } ]
+    end
+    done = propose.([ requested, *leaving.() ])
     expect(done).to have_attributes(state: "rejected", failure: nil)
-    expect(done.files.drop(1)).to eq([ { "volumes" => { "name" => "lab-3", "volumes" => [] } }, { "volumes" => { "name" => "web-old", "volumes" => [ media ] } } ])
+    expect(done.files.drop(1)).to eq(leaving.())
     log = lines(Run.where(job_type: "propose").last).join("\n")
     expect(log).to include("Created tf-config/projects/fleet/instance_web-2.tf", "Deleted #{lab.path}", "Updated #{web_old.path}", "#{web_old.path} is written from main's files: volumes/web-old/media.vmdk.")
+    # Each attached volume's size is main's.
+    fake.join("files", lab.path).write(Generated::VolumesFile.new(tenant: "legacy/fleet", name: "lab-3", volumes: [ scratch.merge("size_gb" => 9) ]).content)
+    resized = propose.([ requested, *leaving.() ])
+    expect(resized.files.first.dig("write", "volumes").map { _1["size_gb"] }).to eq([ 20, 9 ])
+    expect(lines(Run.where(job_type: "propose").last)).to include("volumes/lab-3/scratch.vmdk is 9 GB on main, not 3 GB: its size is main's.")
+    # Main's file holds a volume the console doesn't know of.
+    unknown = propose.([ requested, *leaving.(web_left: []) ])
+    expect(unknown.failure).to eq("#{web_old.path} on main holds volumes/web-old/media.vmdk, which the console doesn't know of: refresh, then request again. Nothing was pushed")
+    # Main's file holds some but not all of what the request takes from it.
+    both = requested.deep_dup.tap { _1["write"]["volumes"] << media.merge("unit" => 3) }
+    fake.join("files", web_old.path).write(Generated::VolumesFile.new(tenant: "legacy/fleet", name: "web-old", volumes: [ uploads ]).content)
+    some = propose.([ both, leaving.().first, { "volumes" => { "name" => "web-old", "volumes" => [], "attaches" => [ media["path"], uploads["path"] ] } } ])
+    expect(some.failure).to eq("#{web_old.path} on main doesn't hold volumes/web-old/media.vmdk, which this request attaches: nothing was pushed")
+    # A volumes file edited by hand on main.
+    fake.join("files", web_old.path).write(web_old.content.sub("size               = 20", "size = 20"))
+    expect(propose.([ requested, *leaving.() ]).failure).to eq("#{web_old.path} isn't on main as the console wrote it: nothing was pushed")
     fake.join("files", lab.path).delete
-    gone = propose.([ requested, { "volumes" => { "name" => "lab-3", "volumes" => [] } }, { "volumes" => { "name" => "web-old", "volumes" => [ media ] } } ])
-    expect(gone.failure).to eq("#{lab.path} on main doesn't hold the volumes this request attaches: nothing was pushed")
+    gone = propose.([ requested, *leaving.() ])
+    expect(gone.failure).to eq("#{lab.path} on main doesn't hold volumes/lab-3/scratch.vmdk, which this request attaches: nothing was pushed")
   end
 
   it "attaches a volume: the instance's file takes its declaration from its volumes file, which goes with its last; a retire writes it (VOLUME-DISKS)" do

@@ -1,7 +1,7 @@
 ---
-# The volumes step (VOLUME-DISKS, ADR 0017): the console's volumes run, after an Add or an Attach is applied, limited
-# to the instance: ansible-playbook volumes.yml --limit <host>. Every volume its instance file attaches is formatted
-# only when blank, mounted by label at /srv/<name> with nofail, and its filesystem grown to its disk.
+# The volumes step (VOLUME-DISKS, ADR 0017): the console's volumes run, after an Add, an Attach or a request with volumes
+# is applied, limited to the instance: ansible-playbook volumes.yml --limit <host>. Every volume its instance file
+# attaches is formatted only when blank, mounted by label at /srv/<name> with nofail, and its filesystem grown to its disk.
 - name: Volumes
   hosts: all
   remote_user: engineer
@@ -11,5 +11,14 @@
     - name: Wait for the instance
       ansible.builtin.wait_for_connection:
         timeout: 900
+
+    # Just after a request created it (VOLUME-DISKS part 4): cloud-init formats and mounts its volumes at first boot, so
+    # this run goes after it. 2 is finished with recoverable errors; an instance without cloud-init has nothing to wait for.
+    - name: Wait for cloud-init to finish
+      ansible.builtin.shell:
+        cmd: if command -v cloud-init > /dev/null; then cloud-init status --wait > /dev/null; fi
+      register: volumes_cloud_init
+      changed_when: false
+      failed_when: volumes_cloud_init.rc not in [0, 2]
   roles:
     - role: volumes
