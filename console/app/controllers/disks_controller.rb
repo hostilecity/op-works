@@ -71,6 +71,11 @@ class DisksController < ApplicationController
       return redirect_to(disks_path(instance: instance.name), alert: "Change ##{open.id} (#{open.title}) is open on #{instance.name}: run the volumes step once it is done.")
     end
 
+    # Nor while a rebuild holds it, whose own volumes run comes first (VOLUME-REBUILD; review of #359).
+    if (busy = RebuildRequest.busy_refusal(instance))
+      return redirect_to(disks_path(instance: instance.name), alert: "The volumes step wasn't started: #{busy}")
+    end
+
     run = Runs.mount_volumes!(tenant: instance.tenant, name: instance.name, actor: Current.operator)
     return redirect_to(run_path(run), notice: "Mounting #{instance.name}'s volumes again.") if run
 

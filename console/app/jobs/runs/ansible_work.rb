@@ -8,7 +8,9 @@ module Runs
   # which beat any inventory, group_vars, play keyword or ansible.cfg, and an inventory that sets an ansible_ variable
   # for the host is refused. Host keys are trusted on first use and kept in the worker's storage (KNOWN_HOSTS): a key that
   # changes later fails the run, as a VM created again under the same name has new ones. ssh-keygen -R <host> -f
-  # storage/ssh/known_hosts in the worker container forgets the old one (docs/runbooks/console-setup.md).
+  # storage/ssh/known_hosts in the worker container forgets the old one (docs/runbooks/console-setup.md). The one
+  # exception is a rebuild's own volumes run, after its apply replaced the VM (with_rebuilt_host_key), which never
+  # forgets the pinned key before it has reached the new VM.
   module AnsibleWork
     extend ActiveSupport::Concern
     include TerraformWork
@@ -26,6 +28,11 @@ module Runs
     RESERVED_ENV = /\A(?:PATH|HOME|LANG|LC_\w*|TERM|SHELL|USER|TMPDIR|ANSIBLE_\w*|GIT_\w*|SSH_\w*|LD_\w*|PYTHON\w*|DYLD_\w*|OP_WORKS_\w*)\z/
     RECAP = /\A(?<host>\S+)\s+:\s+ok=(?<ok>\d+)\s+changed=(?<changed>\d+)\s+unreachable=(?<unreachable>\d+)\s+failed=(?<failed>\d+)/
     ENV_LOOKUP = /lookup\('env',\s*'(?<name>[A-Z][A-Z0-9_]{0,62})'\)/
+    # An inventory host name the worker may write into known_hosts, or pass as a host key alias.
+    HOST_NAME = /\A[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?\z/i
+    # How long a rebuilt instance's guest tools may take to report its address.
+    ADDRESS_WAIT = 10.minutes
+    ADDRESS_POLL = 5
 
     # status: ansible-playbook's exit status, which is not 0 when a host failed or was unreachable, or the play stopped.
     Recap = Data.define(:ok, :changed, :unreachable, :failed, :status) do
@@ -136,9 +143,109 @@ module Runs
       path
     end
 
+    # known_hosts: the shared file, but a rebuild's first contact, which pins into a file of its own run
+    # (with_rebuilt_host_key).
     def ssh_args(workspace)
-      "-o UserKnownHostsFile=#{self.class::KNOWN_HOSTS.()} -o StrictHostKeyChecking=accept-new -o IdentitiesOnly=yes -o ControlMaster=auto " \
+      "-o UserKnownHostsFile=#{@first_contact_hosts || self.class::KNOWN_HOSTS.()} -o StrictHostKeyChecking=accept-new -o IdentitiesOnly=yes -o ControlMaster=auto " \
         "-o ControlPersist=60s -o ControlPath=#{workspace.join('ssh')}/cm-%C#{" -o HostKeyAlias=#{@host_key_alias}" if @host_key_alias}"
+    end
+
+    # A rebuild's volumes run (VOLUME-REBUILD; owner, 2026-12-21; review of #359), around its first contact with the new
+    # VM (the block): only while the change's apply marked it (host_key_retrust_at), the play connects to the address the
+    # VM's guest tools report over the vSphere API, in its tenant's pool, with the inventory's name as the host key alias,
+    # and pins the key it is offered into a known_hosts file of this run's own (accept-new). The shared file is left as
+    # it is meanwhile, so the old key stays pinned and every other run still fails on the new one. Only once the play
+    # finished does the new key replace that host's line in the shared file, its fingerprint logged, and the mark clear;
+    # otherwise nothing changes, and Retry tries again. Returns what the block returns.
+    #
+    # What remains is trust on first use: the key pinned is whichever answers at that address in that first contact.
+    def with_rebuilt_host_key(change, log, workspace, host, tenant:, name:)
+      return yield unless change&.kind == "rebuild" && change.applied? && change.host_key_retrust_at
+
+      reach_rebuilt!(log, host, change, Tenant.by_key(tenant), name)
+      ansible_env(workspace) # makes ssh/
+      first = workspace.join("ssh/first_contact_known_hosts")
+      FileUtils.touch(first)
+      @first_contact_hosts = first
+      result = begin
+        yield
+      ensure
+        @first_contact_hosts = @ansible_address = @host_key_alias = nil
+      end
+      result&.finished? ? trust_rebuilt_key!(change, log, workspace, host, first) : log.console("#{name}'s run didn't finish, so its new SSH host key isn't trusted yet: Retry tries again.")
+      result
+    end
+
+    # Where the rebuilt VM is: what its guest tools report, waited for, and only on the network its file puts it on: its
+    # tenant's pool, or a legacy tenant's network's /24 (Tenants.legacy_subnet). Any other address, such as a second
+    # card's, is refused, and so is a tenant or a network the console doesn't know (review of #359). The play connects
+    # there, with the inventory's name as the host key alias. first_contact: the volumes run's, which trusts the new SSH host key; else the services install
+    # after it, as the rebuild may have changed the address (its first rebuild gives an instance a MAC address of its
+    # own; owner, 2026-12-21) and its DNS record, which the inventory's name resolves, may still give the old one.
+    def reach_rebuilt!(log, host, change, tenant, name, first_contact: true)
+      raise Runs::Failure.new("refused", "the inventory's name for #{name} (#{host}) isn't a host name") unless HOST_NAME.match?(host)
+
+      stopped = first_contact ? "its new SSH host key isn't trusted" : "nothing was installed"
+      where, addresses = rebuilt_network(change, tenant)
+      raise Runs::Failure.new("refused", "the console knows no network #{name}'s address must be on, so it can't be checked: #{stopped}") unless addresses
+
+      guest = VsphereGuestinfo.new(settings: @integrations.fetch("vsphere").settings, password: @credentials.fetch("vsphere"), beat: -> { @run.beat! || raise(Runs::Ended) })
+      deadline = Time.current + ADDRESS_WAIT
+      address = nil
+      until (address = guest.ipv4(name)) || Time.current > deadline
+        @run.beat! || raise(Runs::Ended)
+        sleep(ADDRESS_POLL)
+      end
+      unless address && addresses.cover?(IPAddr.new(address).to_i)
+        raise Runs::Failure.new("refused", "#{name}'s guest tools report #{address || 'no address'}#{", not one in #{where}" if address}: " \
+                                           "#{stopped}. Retry once it has its address")
+      end
+
+      @ansible_address = address
+      @host_key_alias = host
+      log.console("Connecting to #{host} at #{address}, the address its guest tools report#{', to trust its new SSH host key on first contact' if first_contact}.")
+    rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
+      raise Runs::Failure.new("error", "the worker couldn't read #{name}'s address over the vSphere API (#{log.mask(e.message)}): #{stopped}. Retry once it can")
+    end
+
+    # The network a rebuilt VM's address must be on, in words, and its addresses as a range of integers; nil when there
+    # is none to check against.
+    def rebuilt_network(change, tenant)
+      return nil unless tenant
+
+      unless tenant.legacy?
+        first, last = tenant.pool_range
+        return [ "tenant #{tenant.name}'s #{tenant.cidr}", first.to_i..last.to_i ]
+      end
+      network = change.files.first.dig("write", "network") || "public" # as Generated::InstanceFile takes a file without one
+      subnet = (Tenants.legacy_subnet(network) if Tenants::POSTURES.include?(network)) or return nil
+      range = IPAddr.new(subnet).to_range
+      [ "the legacy #{network} network's #{subnet}", range.first.to_i..range.last.to_i ]
+    end
+
+    # The key the first contact pinned replaces the host's line in the shared file; the mark clears.
+    def trust_rebuilt_key!(change, log, workspace, host, first)
+      found = workspace.join("ssh/first_contact_found")
+      command(log, timeout: 1.minute).run([ "ssh-keygen", "-F", host, "-f", first.to_s ], chdir: workspace.to_s, allow_failure: true, stdout_to: found.to_s)
+      lines = found.read.lines.grep_v(/\A#/).map(&:strip).reject(&:empty?)
+      return log.console("No SSH host key for #{host} was pinned in this run: Retry tries again.") if lines.empty?
+
+      known = self.class::KNOWN_HOSTS.()
+      # One rewrite of the shared file at a time, across the worker's processes (review of #359).
+      File.open("#{known}.lock", File::RDWR | File::CREAT, 0o600) do |lock|
+        lock.flock(File::LOCK_EX)
+        command(log, timeout: 1.minute).run([ "ssh-keygen", "-R", host, "-f", known.to_s ], chdir: workspace.to_s, allow_failure: true)
+        File.open(known, "a") { |file| lines.each { file.puts(_1) } }
+        FileUtils.rm_f("#{known}.old")
+      end
+      change.update_columns(host_key_retrust_at: nil)
+      log.console("Trusted #{host}'s new SSH host key: #{fingerprints(log, workspace, host, first).join(', ')}.")
+    end
+
+    def fingerprints(log, workspace, host, file)
+      out = workspace.join("ssh/first_contact_fingerprints")
+      command(log, timeout: 1.minute).run([ "ssh-keygen", "-F", host, "-l", "-f", file.to_s ], chdir: workspace.to_s, allow_failure: true, stdout_to: out.to_s)
+      out.read.lines.grep_v(/\A#/).map(&:split).filter_map { |_, type, fingerprint| "#{type} #{fingerprint}" if fingerprint&.start_with?("SHA256:") }
     end
 
     # The messages a play's debug tasks printed that start with marker, in order: Ansible's default output with JSON

@@ -144,3 +144,27 @@ variable "volume_paths" {
     error_message = "A volume's path is volumes/<instance>/<name>.vmdk, its file named as the volume."
   }
 }
+
+variable "rebuild" {
+  description = "The rebuild marker (ADR 0017, VOLUME-REBUILD): the id of the console change that last rebuilt the instance, or null. Changing it replaces the VM, keeping its volumes."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.rebuild == null || can(regex("^[1-9][0-9]{0,18}$", var.rebuild))
+    error_message = "rebuild is a change's id: a whole number."
+  }
+}
+
+variable "mac_address" {
+  description = "The network card's static MAC address, assigned by the console (ADR 0017, VOLUME-REBUILD) and kept by every rebuild, or null for one ESXi generates."
+  type        = string
+  default     = null
+
+  # ESXi takes a static MAC address only in 00:50:56:00:00:00 to 00:50:56:3f:ff:ff; it refuses any other, such as the
+  # 00:0c:29 ones it generates, when the VM powers on.
+  validation {
+    condition     = var.mac_address == null || can(regex("^00:50:56:[0-3][0-9a-f]:[0-9a-f]{2}:[0-9a-f]{2}$", var.mac_address))
+    error_message = "mac_address is a static MAC address in ESXi's range, 00:50:56:00:00:00 to 00:50:56:3f:ff:ff, in lowercase."
+  }
+}

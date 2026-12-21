@@ -68,10 +68,16 @@ module Runs
     # have unmounted its volume, or a Grow be shutting the instance down. Then the next plan tries again.
     def grow_filesystem(change, volume, log)
       name = volume.instance_name
-      return unless Instance.current.find_by(tenant: volume.tenant, name:)&.running?
+      instance = Instance.current.find_by(tenant: volume.tenant, name:)
+      return unless instance&.running?
 
       if (open = ChangeRequest.open_volume_change(volume.tenant, name, except: change.id))
         return log.console("#{name} is running again, but change ##{open.id} (#{open.title}) is open on it: a plan once it is done starts the volumes step, which grows #{change.volume_path}'s filesystem.")
+      end
+
+      # Nor while a rebuild holds it: its own volumes run comes first (VOLUME-REBUILD; review of #359).
+      if RebuildRequest.busy_refusal(instance)
+        return log.console("#{name} is running again, but a rebuild holds it: a plan once it is done starts the volumes step, which grows #{change.volume_path}'s filesystem.")
       end
 
       started = Runs.mount_volumes!(tenant: volume.tenant, name:, actor: Audit::SYSTEM)

@@ -34,6 +34,7 @@ class RetireRequest
       return "#{instance.name}'s move (##{move.id}) still has its import and removed files on main: open its tidy change from the move's page and apply it first."
     end
     return ChangeRequest.hold_refusal([ instance.tenant, Tenants::Roots::NETWORK ]) if ChangeRequest.hold_refusal([ instance.tenant, Tenants::Roots::NETWORK ])
+    return RebuildRequest.hold_refusal(instance) if RebuildRequest.hold_refusal(instance) # VOLUME-REBUILD
     # Cloudflare Access (owner, 2026-12-17): its file is deleted in the retire, which an open change of it would conflict with.
     access = AccessControl.new(instance)
     return "#{instance.name}'s Cloudflare Access has a change waiting (##{access.pending_change.id}): finish it first." if access.pending_change

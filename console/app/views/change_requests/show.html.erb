@@ -18,9 +18,9 @@
   <% if (latest = @change.latest_run) %><%= link_to "Latest run: #{latest.title} →", run_path(latest), class: "text-primary sm:ml-auto" %><% end %>
 </section>
 <% if (off_at = @change.volume_powered_off_at) %>
-  <%# VOLUME-DISKS part 3: a Grow's worker powered the instance off and didn't power it on again (Runs::VolumeSequence). %>
+  <%# VOLUME-DISKS part 3, VOLUME-REBUILD: a Grow's or a rebuild's worker powered the instance off and didn't power it on again (Runs::VolumeSequence). %>
   <section class="notice-alert flex flex-col gap-2 text-sm" id="powered_off" role="note">
-    <p>The worker powered <%= @change.instance_name %> off for this grow at <%= clock(off_at) %> and didn't power it on again, so it may still be off. Within the hour, Plan again or the apply powers it on first. After that, power it on (or leave it off) in ESXi's host client, then confirm here.</p>
+    <p>The worker powered <%= @change.instance_name %> off for this <%= @change.power_purpose %> at <%= clock(off_at) %> and didn't power it on again, so it may still be off. Within the hour, Plan again or the apply powers it on first. After that, power it on (or leave it off) in ESXi's host client, then confirm here.</p>
     <%= button_to "#{@change.instance_name}'s power is as I want it", power_checked_change_request_path(@change), class: "btn-outline btn-sm2 self-start" %>
   </section>
 <% end %>
@@ -109,6 +109,20 @@
         <p class="hint">Both plans show no changes, so this needs no code (owner, 2026-12-13): it merges once Infra CI has passed, and its applies change nothing.</p>
       <% elsif @change.kind == "tenant_root" %>
         <p class="hint">Merges the pull request once Infra CI has passed, and only after the worker has read the root again on main, holding its lock: its folder unchanged, its state still holding nothing, its plan still showing no changes. Nothing is applied: the tenant is then marked deleted, and its empty state object stays in the bucket.</p>
+      <% elsif @change.kind == "rebuild" %>
+        <p class="hint" id="rebuild_approve">Merges the pull request once Infra CI has passed, then shuts <%= @change.instance_name %> down cleanly and applies the merged commit, which replaces it, and only if its plan is this one. Then its volumes are checked and its services applied again.</p>
+        <% case (backup = @change.rebuild_backup) %>
+        <% when :skipped %>
+          <p id="rebuild_backup"><%= status(:warn, "Backup skipped") %></p>
+        <% when Run %>
+          <p id="rebuild_backup"><%= status(:ok, "Backed up") %> <span class="hint"><%= clock(backup.finished_at || backup.created_at) %> · <%= link_to "Run ##{backup.id} →", run_path(backup), class: "text-primary" %></span></p>
+        <% end %>
+        <% if (lost = Array(@change.rebuild_data_lost)).any? %>
+          <div class="notice-alert" role="note" id="rebuild_data_lost"><p><%= lost.to_sentence %> <%= lost.one? ? "is" : "are" %> on the system disk: rebuilding loses <%= lost.one? ? "it" : "them" %>, as confirmed when the change opened.</p></div>
+        <% end %>
+        <% if (unconfirmed = @change.rebuild_unconfirmed) %>
+          <div class="notice-alert" role="alert" id="rebuild_unconfirmed"><p><%= unconfirmed %></p></div>
+        <% end %>
       <% elsif @change.kind == "move" %>
         <p class="hint">One approval of the three plans. Merges the pull request once Infra CI has passed and the three roots are free, holds them, then runs the move's five steps from main, and only if the merged commit's plans are these.</p>
       <% else %>

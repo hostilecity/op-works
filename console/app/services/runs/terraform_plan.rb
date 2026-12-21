@@ -11,9 +11,12 @@ module Runs
     # network and declared: what the instance's module call in git says (review of ACCESS-SEGMENTS part 3), nil for a
     # call with for_each or count or one not in git. network: the port group its network_id names. declared: its values
     # as Generated::InstanceFile takes them, when every one is a literal, for checking the file against that form.
+    # mac_address: its network card's, as state holds it (VOLUME-REBUILD): never given out again (MacAddress).
     Instance = Data.define(:name, :address, :in_git, :in_state, :planned_action, :power_state, :num_cpus, :memory_mb,
                            :disk_gb, :ipv4, :dns_name, :guest_id, :drift, :ovf_path, :network, :declared, :disk_label,
-                           :disk_count)
+                           :disk_count, :mac_address) do
+      def initialize(mac_address: nil, **rest) = super
+    end
     # modules/placement's outputs a network_id names: tenant_network_id, or network_ids.<legacy network>.
     NETWORK_REFERENCE = /\Amodule\.placement\.(?:(tenant)_network_id|network_ids\.(public|protected|private))\z/
 
@@ -144,6 +147,42 @@ module Runs
     # slash, whichever the provider reports.
     def self.volume_path(path) = path.to_s.sub(/\A\[[^\]]*\]\s*/, "").delete_prefix("/")
 
+    # A create of a rebuild marker (VOLUME-REBUILD), whatever it holds: the first plan after modules/vm took the marker
+    # creates it for every VM, a move's target creates it beside the VM and record it imports, and a revert's source with
+    # its value. A create never triggers a replace (replace_triggered_by fires on an update or a replace only) and changes
+    # nothing in vSphere, so no plan check counts it (managed_changes, resource_actions; review of #359), and it is
+    # neither an action on the instance nor drift (Runs::Drift).
+    def self.marker_create?(change)
+      change["type"] == "terraform_data" && change["name"] == "rebuild" && change.dig("change", "actions") == %w[create]
+    end
+
+    # Whether the plan creates the rebuild marker of the module instance at address (module.<name>): its state has none.
+    def marker_created?(address) = changes.any? { _1["module_address"] == address && self.class.marker_create?(_1) }
+
+    # What the rebuild marker of the module instance at address holds in the state the plan started from, or nil.
+    def marker_in_state(address)
+      child = Array(@plan.dig("prior_state", "values", "root_module", "child_modules")).find { _1["address"].to_s == address } or return nil
+      Array(child["resources"]).find { _1["mode"] == "managed" && _1["type"] == "terraform_data" && _1["name"] == "rebuild" }&.dig("values", "input")
+    end
+
+    # The id of the VM state holds in the module instance at address (vSphere's UUID, as the provider has it), or nil.
+    def state_vm_id(address) = observed.dig(address, "vsphere_virtual_machine", "id")
+
+    # The plan's change of the VM in the module instance at address (module.<name>), or nil when it changes none.
+    def vm_change(address) = changes.find { _1["mode"] == "managed" && _1["module_address"] == address && _1["type"] == "vsphere_virtual_machine" }
+
+    # A VM's first network card's MAC address in values (state's or a plan's), or nil.
+    def self.mac_address(values) = Array(values.to_h["network_interface"]).first.to_h["mac_address"].presence
+
+    # What a rebuild records of the VM it replaces, before the apply (Runs::VolumeSequence#rebuild_apply): its id (the
+    # provider's, vSphere's UUID), its MAC address and its disks, from the plan's VM change. A rebuild whose apply stopped
+    # after the old VM was destroyed is finished from this (refuse_rebuild_plan!, rebuild_refusal).
+    def self.rebuild_identity(change)
+      before = change.dig("change", "before").to_h
+      disks = Array(before["disk"]).map { _1.to_h.slice("label", "size", "path", "attach", "unit_number") }
+      { "id" => before["id"], "mac_address" => mac_address(before), "disks" => disks }
+    end
+
     # The disk check (VM-ONE-SHAPE, spike #239; volumes, VOLUME-DISKS): one refusal per VM or volume, as words, or none.
     #
     # Every in-place update of a VM may change its system disk only by a larger size on the same label. The provider
@@ -158,10 +197,20 @@ module Runs
     #
     # growing: the files of volumes the change is a Grow of, whose instance the worker powers off for the apply
     # (Runs::VolumeSequence): their grow isn't refused for a running instance. Any other grow of an attached volume is.
-    def disk_refusals(deleting: [], growing: [])
+    #
+    # rebuilding: the instance the change is a rebuild of (ADR 0017, VOLUME-REBUILD), whose VM alone may be replaced, and
+    # only when the new VM has the same system disk label, a disk no smaller, and every volume attached again at the same
+    # unit from the same file, with none added or left off, and the static MAC address the rebuild's file sets
+    # (rebuild_mac; owner, 2026-12-21). Its volumes' files are checked as any change's: never deleted or replaced.
+    # rebuilt_from: what the rebuild recorded of the VM it replaces (rebuild_identity), for a plan that finishes it once
+    # the old VM is gone: the VM's create alone is then checked against it, as its replace would be.
+    #
+    # Whatever the change, a VM given a static MAC address outside ESXi's static range (00:50:56:00:00:00 to
+    # 00:50:56:3f:ff:ff), such as one of the 00:0c:29 ones ESXi generates, is refused: ESXi wouldn't power it on.
+    def disk_refusals(deleting: [], growing: [], rebuilding: nil, rebuilt_from: nil, rebuild_mac: nil)
       deleting = deleting.map { self.class.volume_path(_1) }
       growing = growing.map { self.class.volume_path(_1) }
-      vm_disk_refusals(deleting) + volume_refusals(deleting, growing)
+      vm_disk_refusals(deleting, rebuilding, rebuilt_from, rebuild_mac) + static_mac_refusals + volume_refusals(deleting, growing)
     end
 
     # Module addresses of instances the plan would destroy, alone or by replacing them.
@@ -189,10 +238,11 @@ module Runs
     def destroying = instances.select { %w[delete replace].include?(_1.planned_action) }.map(&:address)
 
     # Each managed resource the plan changes or imports, as resource_changes has it (TENANT-MOVE's move check).
-    def managed_changes = changes.select { _1["mode"] == "managed" }
+    # A create of a rebuild marker is left out (marker_create?).
+    def managed_changes = changes.select { _1["mode"] == "managed" && !self.class.marker_create?(_1) }
 
     # Each managed resource the plan changes, by address: its actions.
-    def resource_actions = changes.select { _1["mode"] == "managed" }.to_h { [ _1["address"], _1.dig("change", "actions") ] }
+    def resource_actions = managed_changes.to_h { [ _1["address"], _1.dig("change", "actions") ] }
 
     # The managed resources the root's state held when it was planned (prior_state), by address: none for a root that
     # holds nothing, such as a new tenant's empty root (TENANT-CREATE), whose data sources aren't counted.
@@ -211,12 +261,17 @@ module Runs
 
     private
 
-    def vm_disk_refusals(deleting)
+    def vm_disk_refusals(deleting, rebuilding, rebuilt_from, rebuild_mac)
       changes.filter_map do |change|
         next unless change["mode"] == "managed" && change["type"] == "vsphere_virtual_machine"
 
         actions = change.dig("change", "actions")
-        next "The plan would replace #{vm_name(change)}, deleting its disks: refused." if actions.include?("create") && actions.include?("delete")
+        next rebuild_refusal(change, rebuild_mac, rebuilt_from) if actions == %w[create] && rebuilt_from && rebuilding && vm_name(change) == rebuilding
+        if actions.include?("create") && actions.include?("delete")
+          next rebuild_refusal(change, rebuild_mac) if rebuilding && vm_name(change) == rebuilding
+
+          next "The plan would replace #{vm_name(change)}, deleting its disks: refused."
+        end
         next unless actions == %w[update]
 
         before, after = change.fetch("change").values_at("before", "after").map { Array(_1.to_h["disk"]).map(&:to_h) }
@@ -227,6 +282,70 @@ module Runs
         labels = before.reject { attached?(_1) }.map { _1["label"] }.compact.uniq
         "The plan would change #{vm_name(change)}'s disks beyond growing #{labels.any? ? labels.to_sentence : 'its disk'} (#{why}): refused."
       end
+    end
+
+    # A rebuild's replace of its own VM: why the new VM's disks aren't the old one's, or nil. The system disk is made
+    # again from the image, with the same label and a size no smaller; each volume is attached again from its own file
+    # at the unit it had, as the spike found the provider does (#142). Its network card has the static MAC address the
+    # rebuild's file sets (mac), in ESXi's static range: the one the console assigned it, kept, or, at the first rebuild
+    # of an instance whose MAC ESXi generated, a new one (owner, 2026-12-21). from: the old VM as recorded
+    # (rebuild_identity), for a create that finishes the rebuild; else the replace's own before.
+    def rebuild_refusal(change, mac, from = nil)
+      before_values, after_values = change.fetch("change").values_at("before", "after").map(&:to_h)
+      before = from ? Array(from["disks"]).map(&:to_h) : Array(before_values["disk"]).map(&:to_h)
+      why = rebuild_disk_difference(before, Array(after_values["disk"]).map(&:to_h))
+      return "The plan would rebuild #{vm_name(change)} with other disks (#{why}): refused." if why
+
+      why = rebuild_mac_difference(mac, after_values) or return nil
+      "The plan would rebuild #{vm_name(change)} without the static MAC address its file sets (#{why}): refused."
+    end
+
+    def rebuild_mac_difference(mac, after)
+      card = Array(after["network_interface"]).first.to_h
+      return "the rebuild's file sets none" if mac.blank?
+      return "#{mac} isn't in ESXi's static range" unless Generated::InstanceFile::MAC_ADDRESS.match?(mac)
+      return "its MAC address wouldn't be static" unless card["use_static_mac"] == true
+      return "#{mac} would be #{card['mac_address'].presence || 'one not known before the apply'}" unless card["mac_address"] == mac
+
+      nil
+    end
+
+    # Each VM the plan creates or updates with a static MAC address outside ESXi's static range: ESXi refuses one at
+    # power-on ("conflicts with VMware reserved MACs"), so the VM wouldn't start.
+    def static_mac_refusals
+      changes.filter_map do |change|
+        next unless change["mode"] == "managed" && change["type"] == "vsphere_virtual_machine"
+
+        cards = Array(change.dig("change", "after").to_h["network_interface"]).map(&:to_h)
+        wrong = cards.find { _1["use_static_mac"] == true && _1["mac_address"].is_a?(String) && !Generated::InstanceFile::MAC_ADDRESS.match?(_1["mac_address"]) } or next
+
+        "The plan would give #{vm_name(change)} the static MAC address #{wrong['mac_address']}, outside ESXi's static range (00:50:56:00:00:00 to 00:50:56:3f:ff:ff), " \
+          "so it wouldn't power on: refused."
+      end
+    end
+
+    def rebuild_disk_difference(before, after)
+      old_system, new_system = [ before, after ].map { |disks| disks.reject { attached?(_1) } }
+      return "#{old_system.size} system #{'disk'.pluralize(old_system.size)} before, #{new_system.size} after" unless old_system.size == 1 && new_system.size == 1
+
+      old, new = old_system.first, new_system.first
+      return "#{old['label'].inspect} relabelled #{new['label'].inspect}" if old["label"] != new["label"]
+      return "#{old['label'].inspect}'s new size isn't known before the apply" unless new["size"].is_a?(Integer)
+      return "#{old['label'].inspect} shrunk from #{old['size']} to #{new['size']} GB" if new["size"] < old["size"].to_i
+
+      volumes = ->(disks) { disks.select { attached?(_1) }.to_h { [ self.class.volume_path(_1["path"]), _1.values_at("label", "unit_number") ] } }
+      was, is = volumes.(before), volumes.(after)
+      left = was.keys - is.keys
+      return "#{left.first(3).to_sentence} would be left off" if left.any?
+      added = is.keys - was.keys
+      return "#{added.first(3).to_sentence} would be attached" if added.any?
+
+      moved = was.find { |path, (label, unit)| is[path] != [ label, unit ] } or return nil
+      path, (label, unit) = moved
+      new_label, new_unit = is[path]
+      return "#{label.inspect} (#{path}) relabelled #{new_label.inspect}" if label != new_label
+
+      "#{label.inspect} would move from unit #{self.class.scsi_target(unit)} to #{self.class.scsi_target(new_unit)}"
     end
 
     # The VM's name as its module instance has it: the key of a for_each or count call, else the call's name.
@@ -388,7 +507,8 @@ module Runs
                    # The OVA it was (or will be) created from, as state or the plan records it (P3-PROMOTE): one retirement keeps.
                    ovf_path: Array(vm["ovf_deploy"]).first&.dig("local_ovf_path").presence,
                    network: (network(base) if plain?(base, key || index)), declared: (declared(base) if plain?(base, key || index)),
-                   disk_label: disks.first&.fetch("label", nil).presence, disk_count: (disks.size if vm.key?("disk")))
+                   disk_label: disks.first&.fetch("label", nil).presence, disk_count: (disks.size if vm.key?("disk")),
+                   mac_address: self.class.mac_address(vm))
     end
 
     def plain?(base, key) = key.nil? && vm_calls.key?(base) && !indexed?(vm_calls.fetch(base))
@@ -415,7 +535,8 @@ module Runs
 
       values.merge("dns_name" => literal.("dns_name"), "image_ovf" => literal.("ovf_path"), "disk_label" => literal.("disk_label"),
                    "fleet_agent" => ([ true, false ].include?(agent) ? agent : nil), "disk_uuid" => (true if literal.("enable_disk_uuid") == true),
-                   "volumes" => volumes).compact
+                   "volumes" => volumes, "rebuild" => (literal.("rebuild") if literal.("rebuild").is_a?(String)),
+                   "mac_address" => (literal.("mac_address") if literal.("mac_address").is_a?(String))).compact
     end
 
     # The call's volumes as InstanceFile's values (VOLUME-DISKS): nil for a call without any, :unreadable when they aren't
@@ -491,7 +612,7 @@ module Runs
     def action(address)
       # Forgetting a resource (a removed block) changes nothing in vSphere, nor does an import that plans no update
       # (review R103-6).
-      actions = changes.select { _1["module_address"] == address }.map { _1.dig("change", "actions") } - [ [ "forget" ], [ "no-op" ] ]
+      actions = changes.select { _1["module_address"] == address && !self.class.marker_create?(_1) }.map { _1.dig("change", "actions") } - [ [ "forget" ], [ "no-op" ] ]
       return "no-op" if actions.empty?
       return "replace" if actions.any? { _1.include?("create") && _1.include?("delete") }
       return "delete" if actions.any? { _1 == [ "delete" ] }

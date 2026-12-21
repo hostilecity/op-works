@@ -127,9 +127,9 @@ module Integrations
                           "the certificate on the server. A new certificate needs a new pin, and the credential typed again.")
         ],
         secret: Secret.new(name: "api_token", label: "Service credential",
-                           hint: "From fleet-cmdb's Settings, Service credentials (its ADR 0033), with the scopes hosts:read, hosts:preregister and hosts:retire only. " \
+                           hint: "From fleet-cmdb's Settings, Service credentials (its ADR 0033), with the scopes hosts:read, hosts:preregister, hosts:retire and hosts:reenroll. " \
                                  "When it is replaced or expires, save the new one here (ADR 0015)"),
-        checks: [ "Reads hosts through fleet-cmdb's operator API", "Holds hosts:preregister and hosts:retire, and not hosts:reenroll (NFR-1)" ]
+        checks: [ "Reads hosts through fleet-cmdb's operator API", "Holds hosts:preregister, hosts:retire and hosts:reenroll (ADR 0015)" ]
       ),
       Provider.new(
         key: "opnsense", label: "OPNsense", checker_name: "Integrations::Checks::Opnsense",

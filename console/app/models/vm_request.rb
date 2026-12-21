@@ -208,7 +208,9 @@ class VmRequest
       values = { "name" => name, "network" => Generated::InstanceFile::TENANT, "num_cpus" => resources[:vcpus], "memory_mb" => resources[:memory_gb] * 1024, "disk_gb" => resources[:disk_gb],
                  "guest_id" => ImageFamilies.fetch(FAMILY).guest_id, "dns_zone" => chosen_zone, "image_ovf" => self.class.image[:ovf_path],
                  "disk_label" => Generated::InstanceFile::CREATED_DISK_LABEL, # created from the image (VM-ONE-SHAPE)
-                 "disk_uuid" => true } # disk.EnableUUID from the start, so a first volume needn't power it off (ADR 0017)
+                 "disk_uuid" => true, # disk.EnableUUID from the start, so a first volume needn't power it off (ADR 0017)
+                 # A static MAC address of its own, which every rebuild keeps (VOLUME-REBUILD; owner, 2026-12-21).
+                 "mac_address" => MacAddress.allocate!(tenant:, name:) }
       values["volumes"] = volume_values if volume_values.any?
       files = [ { "write" => values } ]
       files << { "services" => { "name" => name, "services" => services } } if services.any?

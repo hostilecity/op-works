@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_21_010000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_21_050000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -127,6 +127,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_21_010000) do
     t.datetime "volume_powered_off_at"
     t.datetime "filesystem_ungrown_at"
     t.datetime "filesystem_auto_started_at"
+    t.jsonb "rebuild_data_lost"
+    t.datetime "host_key_retrust_at"
+    t.jsonb "rebuild_identity"
     t.index ["apply_run_id"], name: "index_change_requests_on_apply_run_id"
     t.index ["fleet_run_id"], name: "index_change_requests_on_fleet_run_id"
     t.index ["move_change_request_id"], name: "index_change_requests_on_move_change_request_id"
@@ -138,7 +141,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_21_010000) do
     t.check_constraint "(volume_path IS NOT NULL) = (kind::text = ANY (ARRAY['volume_grow'::character varying, 'volume_delete'::character varying]::text[]))", name: "change_requests_volume_path_for_its_kinds"
     t.check_constraint "fleet_state IS NULL OR (fleet_state::text = ANY (ARRAY['registering'::character varying::text, 'registered'::character varying::text, 'register_failed'::character varying::text, 'retiring'::character varying::text, 'retired'::character varying::text, 'absent'::character varying::text, 'by_hand'::character varying::text, 'unchecked'::character varying::text, 'retire_failed'::character varying::text]))", name: "change_requests_fleet_state_known"
     t.check_constraint "jsonb_typeof(files) = 'array'::text", name: "change_requests_files_is_array"
-    t.check_constraint "kind::text = ANY (ARRAY['request'::character varying, 'resize'::character varying, 'retire'::character varying, 'agent_version'::character varying, 'services'::character varying, 'access'::character varying, 'tenant'::character varying, 'move'::character varying, 'tidy'::character varying, 'revert'::character varying, 'tenant_root'::character varying, 'access_migrate'::character varying, 'access_control'::character varying, 'access_list'::character varying, 'volume_add'::character varying, 'volume_attach'::character varying, 'volume_grow'::character varying, 'volume_delete'::character varying]::text[])", name: "change_requests_kind"
+    t.check_constraint "kind::text = ANY (ARRAY['request'::character varying, 'resize'::character varying, 'retire'::character varying, 'agent_version'::character varying, 'services'::character varying, 'access'::character varying, 'tenant'::character varying, 'move'::character varying, 'tidy'::character varying, 'revert'::character varying, 'tenant_root'::character varying, 'access_migrate'::character varying, 'access_control'::character varying, 'access_list'::character varying, 'volume_add'::character varying, 'volume_attach'::character varying, 'volume_grow'::character varying, 'volume_delete'::character varying, 'rebuild'::character varying]::text[])", name: "change_requests_kind"
     t.check_constraint "move_step IS NULL OR (move_step::text = ANY (ARRAY['target_applied'::character varying, 'forgotten'::character varying, 'network_applied'::character varying, 'restarted'::character varying, 'addressed'::character varying, 'dns'::character varying, 'done'::character varying]::text[]))", name: "change_requests_move_step_known"
     t.check_constraint "move_target_state IS NULL OR jsonb_typeof(move_target_state) = 'array'::text", name: "change_requests_move_target_state_is_array"
     t.check_constraint "state::text <> 'applying'::text OR approved_plan_hash IS NOT NULL", name: "change_requests_applying_is_approved"
@@ -260,6 +263,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_21_010000) do
     t.bigint "fleet_host_id"
     t.string "fleet_liveness", limit: 16
     t.datetime "fleet_read_at"
+    t.string "mac_address", limit: 17
     t.index ["last_plan_run_id"], name: "index_instances_on_last_plan_run_id"
     t.index ["name"], name: "index_instances_current_name", unique: true, where: "(removed_at IS NULL)"
     t.index ["tenant", "name"], name: "index_instances_on_tenant_and_name", unique: true
@@ -290,6 +294,19 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_21_010000) do
     t.check_constraint "jsonb_typeof(settings) = 'object'::text", name: "integrations_settings_is_object"
     t.check_constraint "last_check_state IS NULL OR (last_check_state::text = ANY (ARRAY['passed'::character varying::text, 'failed'::character varying::text]))", name: "integrations_check_state_valid"
     t.check_constraint "provider::text = ANY (ARRAY['vsphere'::character varying, 'cloudflare'::character varying, 'state_bucket'::character varying, 'fleet_cmdb'::character varying, 'opnsense'::character varying, 'vm_access'::character varying, 'backup_bucket'::character varying, 'vsphere_network'::character varying, 'github_app'::character varying]::text[])", name: "integrations_provider_known"
+  end
+
+  create_table "mac_addresses", force: :cascade do |t|
+    t.integer "number", null: false
+    t.string "address", limit: 17, null: false
+    t.string "tenant", limit: 64, null: false
+    t.string "instance_name", limit: 64, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["address"], name: "index_mac_addresses_on_address", unique: true
+    t.index ["number"], name: "index_mac_addresses_on_number", unique: true
+    t.check_constraint "address::text ~ '^00:50:56:[0-3][0-9a-f]:[0-9a-f]{2}:[0-9a-f]{2}$'::text", name: "mac_addresses_address_static"
+    t.check_constraint "number >= 0 AND number <= 4194303", name: "mac_addresses_number_in_range"
   end
 
   create_table "network_settings", force: :cascade do |t|

@@ -9,7 +9,8 @@
 <%# While a plan reads it again, runs too: a plan that fails changes no instance, and the notice below must still go. So
     too while a services check is on its way: the rail and the Services tab show its result when it ends. %>
 <% checking = service_check_run(@instance) %>
-<%= turbo_stream_from :runs if request.get? && (@planning_run || checking) %>
+<%# And while a rebuild is on its way, whose status line follows its runs (VOLUME-REBUILD). %>
+<%= turbo_stream_from :runs if request.get? && (@planning_run || checking || (instance_tab == "settings" && rebuild_under_way?(@rebuild))) %>
 <% content_for :breadcrumb do %>
   <%= link_to "Instances", instances_path, class: "text-muted no-underline hover:text-ink" %><span class="text-muted">›</span>
 <% end %>
@@ -160,9 +161,11 @@
 <% when "settings" %>
   <div class="grid items-start gap-4 lg:grid-cols-2">
     <%= render "resize", instance: @instance, resize: @resize %>
+    <%= render "rebuild", instance: @instance, rebuild: @rebuild %>
     <%= render "move", instance: @instance, move: @move %>
     <%= render "retire", instance: @instance, retire: @retire %>
   </div>
+  <% if rebuild_dialog?(@rebuild) %><%= render "rebuild_dialog", instance: @instance, rebuild: @rebuild %><% end %>
 <% else %>
   <%= render "service_tab", instance: @instance, marketplace: instance_marketplace, entry: instance_marketplace.entry(tab) %>
 <% end %>

@@ -507,6 +507,13 @@ RSpec.describe Runs::ApplyJob do
       expect(Run.find_by!(job_type: "volumes")).to have_attributes(parameters: { "tenant" => "legacy/fleet", "instance" => "stg-fleet" }, started_by_type: "system")
       expect(lines(run)).to include("Mounting stg-fleet's volumes with Ansible, in a run of its own.")
 
+      # That run is still queued: no second one, and the log says so (review of #359).
+      change.update_columns(state: "applying", merge_sha: nil)
+      run.update_columns(state: "queued")
+      described_class.perform_now(run.id)
+      expect(Run.where(job_type: "volumes").count).to eq(1)
+      expect(lines(run)).to include("A volumes run is already on its way for stg-fleet, so no other was started: if a volume isn't mounted once it ends, Retry it from its run.")
+
       allow(Runs).to receive(:mount_volumes!).and_raise(ActiveRecord::ConnectionTimeoutError)
       change.update_columns(state: "applying", merge_sha: nil)
       run.update_columns(state: "queued")

@@ -474,6 +474,14 @@ RSpec.describe Runs::PlanJob do
       expect(data.reload.filesystem_auto_started_at).to be_present
     end
 
+    # Review of #359: a rebuild's own volumes run comes first.
+    it "waits while a rebuild holds the instance, leaving the once unspent" do
+      data = ungrown("fleet", "data")
+      allow(RebuildRequest).to receive(:busy_refusal).and_return("fleet is being rebuilt: run it once its services are applied again.")
+      expect(lines(plan!)).to include("fleet is running again, but a rebuild holds it: a plan once it is done starts the volumes step, which grows volumes/fleet/data.vmdk's filesystem.")
+      expect([ Run.where(job_type: "volumes").count, data.reload.filesystem_auto_started_at ]).to eq([ 0, nil ])
+    end
+
     it "starts nothing, and leaves the once unspent, when the volumes run can't be started" do
       data = ungrown("fleet", "data")
       allow(Runs).to receive(:mount_volumes!).and_raise(ActiveRecord::ConnectionTimeoutError)

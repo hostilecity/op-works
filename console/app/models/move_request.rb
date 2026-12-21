@@ -19,8 +19,8 @@ class MoveRequest
   # The disk's label after an import: vSphere's own, whatever the source's was (VM-ONE-SHAPE spike step 7, #239).
   IMPORTED_DISK_LABEL = "Hard disk 1".freeze
   # The values the target's file keeps from the source's: the same VM, without its image or cloud-init (imported, not
-  # created).
-  KEPT = %w[name num_cpus memory_mb disk_gb guest_id dns_zone dns_name fleet_agent disk_uuid].freeze
+  # created), and with the static MAC address the console assigned (VOLUME-REBUILD), so its card changes only its port group.
+  KEPT = %w[name num_cpus memory_mb disk_gb guest_id dns_zone dns_name fleet_agent disk_uuid mac_address].freeze
 
   # A tenant the select lists: its words, and why it can't be chosen (nil when it can).
   Target = Data.define(:tenant, :left, :reason) do
@@ -82,6 +82,7 @@ class MoveRequest
       return "#{name} runs the console's worker, which a move would cut off mid-run: the owner moves it by hand with the runbook, with the same files and steps."
     end
     return "#{name} isn't created yet: it moves once main is applied." unless instance.in_state && instance.instance_file
+    return RebuildRequest.hold_refusal(instance) if RebuildRequest.hold_refusal(instance) # VOLUME-REBUILD: its backup holds the instance
     return "#{name} is powered off: start it first, since the move waits for its new address." unless instance.running?
     return "#{instance.instance_file} is hand-written: convert it to the generated form first, in a pull request whose plan shows no changes, then move #{name}." unless generated_values
     return "Its disk label isn't known yet: refresh, then move #{name}." unless generated_values.key?("disk_label") # from before VM-ONE-SHAPE

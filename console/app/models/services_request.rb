@@ -175,7 +175,7 @@ class ServicesRequest
     return "Change ##{vm_change.id} for #{instance.name} is still open: change its services once it is applied or ended." if vm_change
     return ChangeRequest.hold_refusal([ instance.tenant ]) if ChangeRequest.hold_refusal([ instance.tenant ]) # TENANT-MOVE
 
-    nil
+    RebuildRequest.hold_refusal(instance) # VOLUME-REBUILD: its backup holds the instance
   end
 
   def pending_change

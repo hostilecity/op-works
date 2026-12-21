@@ -63,7 +63,9 @@ class ChangeRequest < ApplicationRecord
   # The later change of the same file that took this one's place (CHANGE-PR-CLEANUP).
   belongs_to :superseded_by, class_name: "ChangeRequest", optional: true
 
-  KINDS = %w[request resize retire services access access_migrate tenant move tidy revert tenant_root access_control access_list volume_add volume_attach volume_grow volume_delete].freeze
+  KINDS = %w[request resize retire services access access_migrate tenant move tidy revert tenant_root access_control access_list volume_add volume_attach volume_grow volume_delete rebuild].freeze
+  # A rebuild (VOLUME-REBUILD, ADR 0017) writes the instance's file again with the current image and its rebuild marker
+  # set to the change's own id ([{ "write" => ... }]): the plan replaces its VM, and only it, keeping every volume.
   # Volumes (VOLUME-DISKS, ADR 0017): an Add writes the instance's file with a new volume; an Attach writes it with an
   # unattached volume, then the volumes file it leaves, written without it or deleted with its last
   # ([{ "write" => ... }, { "volumes" => { "name" => <retired instance>, "volumes" => [...] } }]). A retire of an instance
@@ -84,7 +86,7 @@ class ChangeRequest < ApplicationRecord
   # The kinds a later change of the same file supersedes when they failed unmerged (CHANGE-PR-CLEANUP): one instance's
   # file, which nothing else follows. A tenant's changes are its tenant's to end (Tenant.release!,
   # TenantDeletion), and a move's are its own (Resume, Revert, Abandon); a tenant_root change holds a whole folder.
-  SUPERSEDABLE_KINDS = %w[request resize retire services access access_migrate access_control volume_add volume_attach volume_grow volume_delete].freeze
+  SUPERSEDABLE_KINDS = %w[request resize retire services access access_migrate access_control volume_add volume_attach volume_grow volume_delete rebuild].freeze
   TENANT_STEPS = %w[create assign drop remove root].freeze
   # The job types each kind proposes and applies with: Terraform's, or Ansible's for a change of services (P4-INSTALL).
   PROPOSE_JOB = Hash.new("propose").merge("services" => "service_propose").freeze
@@ -260,6 +262,22 @@ class ChangeRequest < ApplicationRecord
     "#{refusal}. Reject this change." if refusal
   end
 
+  # Why a rebuild can't be approved, or nil (VOLUME-REBUILD; owner, 2026-12-21): a service whose data is on the system
+  # disk now that the operator didn't confirm losing when the change opened (rebuild_data_lost), or one whose data can't
+  # be told while no plan has recorded the catalog. Checked when it opens (RebuildRequest) and here.
+  def rebuild_unconfirmed
+    return nil unless kind == "rebuild"
+
+    instance = Instance.current.find_by(tenant: root, name: instance_name) or return "#{instance_name} isn't an instance now. Reject this change."
+    lost = RebuildRequest.new(instance:).data_on_system_disk
+    return "#{instance_name}'s services can't be checked until a plan records the catalog from main: Refresh on Instances, then approve." if lost.nil? && ServicesRequest.new(instance:).current.any?
+
+    unconfirmed = Array(lost) - Array(rebuild_data_lost)
+    return nil if unconfirmed.empty?
+
+    "#{unconfirmed.to_sentence} #{unconfirmed.one? ? 'is' : 'are'} on the system disk now, which this rebuild's confirmation didn't cover. Reject this change, then rebuild again."
+  end
+
   # The operator says the instance the worker powered off for this change's Grow, and didn't power on again, is on or
   # off as they want it: the change's runs stop powering it on (Runs::VolumeSize#restore_power!). False when there is
   # nothing to confirm.
@@ -279,11 +297,14 @@ class ChangeRequest < ApplicationRecord
   # again (Runs::VolumeSequence), unless it says so already.
   def with_power_note(message)
     return message unless volume_powered_off_at
-    return message if message.to_s.match?(/may (?:still )?(?:be )?power(?:ed)? off|is powered off|powered \S+ off for this grow/)
+    return message if message.to_s.match?(/may (?:still )?(?:be )?power(?:ed)? off|is powered off|powered \S+ off for this (?:grow|rebuild)/)
 
-    "#{message.to_s.delete_suffix('.')}. #{instance_name} may be powered off: the worker powered it off for this grow. Plan again powers it on first, or power it on in ESXi's host client " \
+    "#{message.to_s.delete_suffix('.')}. #{instance_name} may be powered off: the worker powered it off for this #{power_purpose}. Plan again powers it on first, or power it on in ESXi's host client " \
       "and confirm on this change's page."
   end
+
+  # What the worker powers the instance off for: a Grow's, or a rebuild's (VOLUME-REBUILD) clean shutdown.
+  def power_purpose = kind == "rebuild" ? "rebuild" : "grow"
 
   # The size a Grow asks for.
   def grown_to = Array(files.first.dig("write", "volumes") || files.first.dig("volumes", "volumes")).find { _1["path"] == volume_path }&.fetch("size_gb")
@@ -427,6 +448,20 @@ class ChangeRequest < ApplicationRecord
   # again runs the newest run is the new plan, not the failed apply.
   def latest_run = Run.where("parameters->>'change_request' = ?", id.to_s).order(:id).last
 
+  # A rebuild's backup (VOLUME-REBUILD; review of #359), as its change page shows it: the backup run it was opened from,
+  # :skipped, or nil (none on, or not a rebuild).
+  def rebuild_backup
+    return nil unless kind == "rebuild"
+
+    said = AuditEvent.where(action: Audit::Actions::CHANGE_PROPOSED, target_type: "ChangeRequest", target_id: id).pick(Arel.sql("changeset ->> 'backup'"))
+    return :skipped if said == "skipped"
+
+    said.to_s[/\Arun (\d+)\z/, 1]&.then { Run.find_by(id: _1) }
+  end
+
+  # A rebuild's runs after its apply (VOLUME-REBUILD): its volumes run, then its services install.
+  def after_runs = Run.where(job_type: %w[volumes service_install], root:).where("parameters->>'change_request' = ?", id.to_s)
+
   def self.requested_by(actor)
     Run.starter_columns(actor).transform_keys { _1.to_s.sub("started_by", "requested_by").to_sym }
   end
@@ -441,7 +476,7 @@ class ChangeRequest < ApplicationRecord
       next false unless waiting_for_approval? && plan_hash.present? && ActiveSupport::SecurityUtils.secure_compare(plan_hash.to_s, self.plan_hash.to_s)
       next false if needs_power_off && !power_off
       next false if kind == "tidy" && !tidy_plans_empty?
-      next false if volume_in_use
+      next false if volume_in_use || rebuild_unconfirmed
       if kind == "tenant_root" # its refusals again, under the request lock (LEGACY-TENANT-DELETE)
         RequestLock.take
         next false if root_deletion_refusal
@@ -531,11 +566,12 @@ class ChangeRequest < ApplicationRecord
   # nil: a retire of that name, or an Attach of one of its volumes.
   def self.pending_volumes_file(root, name) = pending.where(root:).where("files @> ?", [ { volumes: { name: } } ].to_json).order(:id).first
 
-  # The open volume change on an instance (an Add, Attach, Grow or Delete whose file is its instance file), but except's,
-  # or nil. While one is open, the volumes step isn't started on the instance by hand or by a plan (review of #358): a
-  # Delete may have unmounted its volume, or a Grow be shutting the instance down.
+  # The open volume change on an instance (an Add, Attach, Grow or Delete whose file is its instance file, or a rebuild,
+  # which shuts it down and replaces it), but except's, or nil. While one is open, the volumes step isn't started on the
+  # instance by hand or by a plan (review of #358): a Delete may have unmounted its volume, or a Grow or a rebuild be
+  # shutting the instance down.
   def self.open_volume_change(root, name, except: nil)
-    pending.where(root:, kind: VOLUME_KINDS + VOLUME_CHANGE_KINDS).where.not(id: except).order(:id).find { _1.instance_name == name }
+    pending.where(root:, kind: VOLUME_KINDS + VOLUME_CHANGE_KINDS + [ "rebuild" ]).where.not(id: except).order(:id).find { _1.instance_name == name }
   end
 
   def self.last_merged(instance) = instance.instance_file && merged_newest_first.find_by(target_path: instance.instance_file)
@@ -862,6 +898,7 @@ class ChangeRequest < ApplicationRecord
     return volume_files_match(shape) if VOLUME_KINDS.include?(kind)
     return volume_change_files_match(shape) if VOLUME_CHANGE_KINDS.include?(kind)
     return retire_files_match if kind == "retire" && shape.size > 1
+    return rebuild_files_match(shape) if kind == "rebuild"
     wanted = { "request" => [ [ "write" ] ], "resize" => [ [ "write" ] ], "retire" => [ [ "delete" ] ], "services" => [ [ "services" ] ] }[kind]
     return errors.add(:files, "must be one #{{ 'retire' => 'delete', 'services' => 'services file' }.fetch(kind, 'write')} for a #{kind}") if wanted && shape != wanted
     return errors.add(:files, "must be one access file, or its deletion, for an access change") if kind == "access" && ![ [ [ "access" ] ], [ [ "tenant_access" ] ], [ [ "delete" ] ] ].include?(shape)
@@ -897,6 +934,15 @@ class ChangeRequest < ApplicationRecord
     access_files = files.any? { _1["delete"] == access || _1.key?("tenant_root") }
     errors.add(:files, access_files ? "must delete the instance's file, then its tunnel file and its access-control file as it has them and, for the root's last, write its variables.tf without Access, for a retire" :
                                       "must be the instance's file, then its tunnel file, for a retire")
+  end
+
+  # A rebuild: the instance's file, created from an image, its marker the change's own id (reserved before it is saved,
+  # RebuildRequest), so no two rebuilds write the same marker.
+  def rebuild_files_match(shape)
+    write = files.first["write"]
+    return if shape == [ [ "write" ] ] && write.is_a?(Hash) && write["image_ovf"].present? && id.present? && write["rebuild"] == id.to_s
+
+    errors.add(:files, "must write the instance's file from an image, its rebuild marker the change's id, for a rebuild")
   end
 
   def retired_volumes_file?(values) = values.is_a?(Hash) && values["name"] == instance_name && Array(values["volumes"]).any?

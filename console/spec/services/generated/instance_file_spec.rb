@@ -225,10 +225,28 @@ RSpec.describe Generated::InstanceFile do
       expect { web(disk_uuid: nil) }.to raise_error(ArgumentError, "an instance with a volume sets disk_uuid")
     end
 
+    it "writes a rebuild's marker as the change's id, only on an instance created from an image (VOLUME-REBUILD)" do
+      expect(web(rebuild: "42").body).to include(%(  enable_disk_uuid = true\n  rebuild          = "42"\n))
+      expect(web.body).not_to include("rebuild")
+      expect(web(rebuild: "42").declarations).to eq(web.declarations)
+      [ 42, "0", "4 2", "x\" }" ].each { |marker| expect { web(rebuild: marker) }.to raise_error(ArgumentError, "rebuild must be a change's id"), marker.inspect }
+      expect { web(rebuild: "42", image_ovf: nil) }.to raise_error(ArgumentError, "only an instance created from an image is rebuilt")
+    end
+
+    it "writes a console-assigned static MAC address in ESXi's range, and no other (VOLUME-REBUILD; owner, 2026-12-21)" do
+      expect(web(rebuild: "42", mac_address: "00:50:56:00:00:01").body).to include(%(  rebuild          = "42"\n  mac_address      = "00:50:56:00:00:01"\n))
+      expect(web.body).not_to include("mac_address")
+      expect(web(mac_address: "00:50:56:3f:ff:ff").body).to include(%(mac_address      = "00:50:56:3f:ff:ff"))
+      [ "00:50:56:00:00", "00:50:56:00:00:0G", "00-50-56-00-00-01", "00:50:56:00:00:01\"}", 1, "00:0c:29:aa:bb:cc", "00:50:56:40:00:00", "00:50:56:0A:00:01" ].each do |mac|
+        expect { web(mac_address: mac) }.to raise_error(ArgumentError, "mac_address must be a static MAC address from 00:50:56:00:00:00 to 00:50:56:3f:ff:ff"), mac.inspect
+      end
+    end
+
     it "matches the rendered copy Infra CI checks with terraform fmt and validate (tf-config/test-instance-file/example)" do
       fixture = Rails.root.join("../tf-config/test-instance-file/example")
       expect(fixture.children.map { _1.basename.to_s }.sort).to eq((Generated::TenantRoot::FILES + [ "instance_web.tf", "volumes_old-web.tf" ]).sort)
-      expect(fixture.join("instance_web.tf").read).to eq(web.content)
+      # Rebuilt once, so Infra CI validates the marker and the static MAC address too.
+      expect(fixture.join("instance_web.tf").read).to eq(web(rebuild: "42", mac_address: "00:50:56:00:00:01").content)
       kept = Generated::VolumesFile.new(tenant: "example", name: "old-web", volumes: [ { "name" => "logs", "size_gb" => 3, "path" => "volumes/old-web/logs.vmdk" } ])
       expect(fixture.join("volumes_old-web.tf").read).to eq(kept.content)
       Generated::TenantRoot.files(tenant: "example", bucket: "tf-state-example").each { expect(fixture.join(_1.file).read).to eq(_1.content), _1.file }

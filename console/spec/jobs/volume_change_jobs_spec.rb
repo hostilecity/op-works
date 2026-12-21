@@ -5,52 +5,6 @@ require "rails_helper"
 RSpec.describe "Volume Grow and Delete runs" do
   include_context "terraform stand-ins"
 
-  # vSphere as the sequence sees one VM: its power state, a shutdown that takes polls, the disk sizes read in turn, and
-  # errors: an exception raised on every call of a method, or a list of them (nil for none) taken one per call.
-  class FakeEsxi
-    attr_accessor :state, :sizes, :boots, :shutdown_polls, :errors
-    attr_reader :calls
-
-    def initialize
-      @state = "poweredOn"
-      @sizes = [ 100, 200 ]
-      @boots = true
-      @shutdown_polls = 1
-      @errors = {}
-      @calls = []
-    end
-
-    def power_state(vm) = call(:power_state, vm) { settle || @state }
-    def shutdown_guest(vm) = call(:shutdown_guest, vm) { @shutting = @shutdown_polls }
-
-    def power_on(vm) = call(:power_on, vm) { @state = "poweredOn" if @state }
-    def tools_running?(vm) = call(:tools_running?, vm) { @boots }
-    def attached_disk_gb(vm, _path) = call(:attached_disk_gb, vm) { size }
-    def file_disk_gb(path) = call(:file_disk_gb, path) { size }
-
-    def called = calls.map(&:first)
-
-    private
-
-    def settle
-      return nil unless @shutting && (@shutting -= 1) <= 0
-
-      @shutting = nil
-      @state = "poweredOff"
-      nil
-    end
-
-    def size = @sizes.size > 1 ? @sizes.shift : @sizes.first
-
-    def call(name, *args)
-      @calls << [ name, *args ]
-      error = @errors[name].is_a?(Array) ? @errors[name].shift : @errors[name]
-      raise error if error
-
-      yield
-    end
-  end
-
   let(:merge_sha) { "c" * 40 }
   let(:path) { "volumes/db-1/data.vmdk" }
   let(:values) do
@@ -316,7 +270,7 @@ RSpec.describe "Volume Grow and Delete runs" do
       expect(again!(change).failure).to eq("couldn't read db-1's power state (the host answered HTTP 503): nothing was applied")
       esxi.errors = {}
       allow(MoveRequest).to receive(:console_vm?).and_return(true)
-      expect(again!(change).failure).to eq("db-1 runs the console: growing its volume would power it off mid-apply. Nothing was applied")
+      expect(again!(change).failure).to eq("db-1 runs the console: the grow would power it off mid-apply. Nothing was applied")
       expect(esxi.called).not_to include(:shutdown_guest)
       expect(tool_calls("terraform", "apply")).to be_empty
     end
@@ -524,6 +478,18 @@ RSpec.describe "Volume Grow and Delete runs" do
       change = grow_attached(plan(%w[update], after: 300, extra: [ other ]))
       expect(apply!(change).failure).to eq("a volume's Grow changes only #{path}, but the plan would update vsphere_virtual_disk.db-1_data and update module.lb.cloudflare_record.this[0]: " \
                                            "apply main first, then Plan again; nothing was changed")
+    end
+
+    # Every VM's marker, created by the first plan of a root not applied since modules/vm took it, is harmless: a create
+    # never replaces anything (VOLUME-REBUILD; review of #359).
+    it "takes a rebuild marker's creation for nothing, beside a Grow or a Delete" do
+      marker = { "address" => "module.lb.terraform_data.rebuild", "module_address" => "module.lb", "mode" => "managed", "type" => "terraform_data", "name" => "rebuild",
+                 "change" => { "actions" => %w[create], "before" => nil, "after" => { "input" => nil }, "after_unknown" => {} } }
+      vm_access!
+      allow(Runs::VolumeAnsible).to receive(:new).and_return(instance_double(Runs::VolumeAnsible, unmount: Runs::AnsibleWork::Recap.new(ok: 1, changed: 1, unreachable: 0, failed: 0)))
+      expect(apply!(grow_attached(plan(%w[update], extra: [ marker ]))).state).to eq("applied")
+      ChangeRequest.update_all(state: "rejected")
+      expect(apply!(approved("volume_delete", [ { "write" => values.merge("volumes" => []) } ], plan(%w[delete], extra: [ detach, marker ]))).state).to eq("applied")
     end
 
     it "refuses a Delete that deletes nothing, or changes anything beyond its disk and its detach" do

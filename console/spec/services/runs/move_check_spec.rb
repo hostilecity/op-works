@@ -28,6 +28,17 @@ RSpec.describe Runs::MoveCheck do
       expect(refusals("ci", move_target_plan(record_after: { "name" => "sandbox-vm", "type" => "A", "ttl" => 3600, "zone_id" => MovePlans::RECORD_ID.split("/").first, "content" => nil, "allow_overwrite" => false }))).to be_empty
     end
 
+    # A move imports the VM and its record only, so the target's plan creates the rebuild marker beside them: a create
+    # never replaces anything (VOLUME-REBUILD; review of #359).
+    it "takes the rebuild marker's creation for nothing, whatever it holds" do
+      [ nil, "42" ].each do |input|
+        marker = resource_change("module.sandbox.terraform_data.rebuild", "terraform_data", %w[create], after: { "input" => input })
+        expect(refusals("ci", move_target_plan(extra: [ marker ]))).to be_empty
+      end
+      updated = resource_change("module.sandbox.terraform_data.rebuild", "terraform_data", %w[update], before: { "input" => nil }, after: { "input" => "42" })
+      expect(refusals("ci", move_target_plan(extra: [ updated ]))).to eq([ "update module.sandbox.terraform_data.rebuild" ])
+    end
+
     it "lets a resume import what's left, but the first plan must import both" do
       expect(refusals("ci", move_target_plan(imports: [ :record ]), first: false)).to be_empty
       expect(refusals("ci", move_target_plan(imports: []), first: false)).to be_empty
