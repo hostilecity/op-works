@@ -119,11 +119,17 @@ class DisksController < ApplicationController
     services = InstanceService.where(tenant: instances.map(&:tenant).uniq, name: instances.map(&:name).uniq).index_by { [ _1.tenant, _1.name ] }
     @volume_users = current_volumes.select(&:instance_name).to_h { [ _1.id, Volume.users(services[[ _1.tenant, _1.instance_name ]]&.services, _1.mount) ] }
     changing = ChangeRequest.pending.where(kind: ChangeRequest::VOLUME_CHANGE_KINDS).order(:id).index_by { [ _1.root, _1.volume_path ] }
+    # Unattached volumes an open request attaches to the instance it creates (VOLUME-DISKS part 4).
+    requesting = ChangeRequest.pending.where(kind: "request").where("jsonb_array_length(files) > 1").order(:id).each_with_object({}) do |change, found|
+      Array(change.files.first.dig("write", "volumes")).each { found[[ change.root, _1["path"] ]] = change }
+    end
     kept = current_volumes.reject { taken.include?([ _1.tenant, _1.path ]) }.filter_map do |volume|
       instance = volume.instance_name && by_key[[ volume.tenant, volume.instance_name ]]
       next unless instance || volume.volumes_file
 
       row = helpers.volume_row(volume, instance, filesystems.(instance))
+      next row.with(state: "attaching", change: requesting[[ volume.tenant, volume.path ]]) if volume.instance_name.nil? && requesting.key?([ volume.tenant, volume.path ])
+
       change = changing[[ volume.tenant, volume.path ]]
       change ? row.with(state: change.kind == "volume_grow" ? "growing" : "deleting", change:) : row
     end

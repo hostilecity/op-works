@@ -805,8 +805,32 @@ class ChangeRequest < ApplicationRecord
     @services_error = e
   end
 
-  # A request's services file names the VM it creates.
-  def request_services_match = files.last["services"].is_a?(Hash) && files.last["services"]["name"] == files.first["write"].to_h["name"]
+  # A request's files (P2-REQUEST): the VM's file; then its services file, naming it (SERVICES-MARKETPLACE), installed
+  # after its apply; then the volumes file of each retired instance it attaches a volume from (VOLUME-DISKS part 4),
+  # written without them or deleted with its last, each once. Returns the shape the rest of the checks read, or nil when
+  # it said why it doesn't fit.
+  def request_files_shape(shape)
+    return shape unless shape.first == [ "write" ] && shape.size > 1
+
+    rest = files.drop(1)
+    if rest.first.key?("services")
+      unless rest.first["services"].is_a?(Hash) && rest.first["services"]["name"] == files.first["write"].to_h["name"]
+        errors.add(:files, "must be the instance's file, then its services file, for a request")
+        return nil
+      end
+      rest = rest.drop(1)
+    end
+    names = rest.map { _1["volumes"].is_a?(Hash) && _1.keys == [ "volumes" ] ? _1["volumes"]["name"].to_s : nil }
+    # Each names the volumes the request takes from it (attaches): some of the instance's, none taken twice.
+    taken = rest.map { _1["volumes"]["attaches"] if names.all? }
+    declared = Array(files.first.dig("write", "volumes")).map { _1.is_a?(Hash) ? _1["path"] : nil }
+    attaching = names.all? && taken.all? { _1.is_a?(Array) && _1.any? && _1.all? { |path| declared.include?(path) } } && taken.flatten.uniq.size == taken.flatten.size
+    unless names.all? { _1 && Generated::InstanceFile::NAME.match?(_1) } && names.uniq.size == names.size && attaching
+      errors.add(:files, "must be the instance's file, then its services file, then the volumes files its volumes leave, for a request")
+      return nil
+    end
+    [ [ "write" ] ]
+  end
 
   # Malformed files leave it empty: files_are_generated_files says why.
   def set_target_path
@@ -823,9 +847,10 @@ class ChangeRequest < ApplicationRecord
     return unless files_shaped? && errors[:files].none?
 
     shape = files.map(&:keys)
-    # A request may write the VM's services file too (SERVICES-MARKETPLACE): installed after its apply.
-    return errors.add(:files, "must be the instance's file, then its services file, for a request") if kind == "request" && shape == [ [ "write" ], [ "services" ] ] && !request_services_match
-    shape = [ [ "write" ] ] if kind == "request" && shape == [ [ "write" ], [ "services" ] ]
+    if kind == "request"
+      shape = request_files_shape(shape)
+      return unless shape
+    end
     return tunnel_files_match(shape) if kind == "services" && shape.size == 2
     return volume_files_match(shape) if VOLUME_KINDS.include?(kind)
     return volume_change_files_match(shape) if VOLUME_CHANGE_KINDS.include?(kind)
@@ -1053,7 +1078,7 @@ class ChangeRequest < ApplicationRecord
       next move_delete_allowed(target.to_s) if MOVE_KINDS.include?(kind)
 
       match = Generated::Writer::PATH.match(target.to_s) || (Generated::TunnelFile::PATH.match(target.to_s) if %w[services retire].include?(kind)) ||
-              (Generated::VolumesFile::PATH.match(target.to_s) if %w[volume_attach volume_delete].include?(kind))
+              (Generated::VolumesFile::PATH.match(target.to_s) if %w[volume_attach volume_delete request].include?(kind))
       errors.add(:files, "can delete only #{Tenants::Roots.label(root)}'s instance files") unless match && Tenants::Roots.key_at(match[:root]) == root
     end
     errors.add(:files, "can't name one file twice") if paths.uniq.size != paths.size

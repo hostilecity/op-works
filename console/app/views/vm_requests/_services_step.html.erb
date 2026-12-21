@@ -9,7 +9,7 @@
 <% locked = @request.locked %>
 <section class="card flex flex-col gap-3" aria-labelledby="services_step_heading" data-controller="service-picker">
   <div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-    <h2 id="services_step_heading" class="text-base font-medium">3. Services</h2>
+    <h2 id="services_step_heading" class="text-base font-medium">4. Services</h2>
     <span class="hint text-[12.5px]">Optional. Add or remove any later from the instance's Services tab.</span>
   </div>
   <% if @request.errors[:services].any? %><%= field_error.(:services) %><% end %>

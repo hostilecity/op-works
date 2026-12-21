@@ -281,9 +281,12 @@ module Runs
     end
 
     # An Add or an Attach (VOLUME-DISKS): once Terraform attached the disk, the volumes step formats a blank one and mounts
-    # it (Runs::VolumesJob). After an attached volume's Grow, it grows the filesystem online. The disk stays attached whatever it finds; a failure to start it is only logged.
+    # it (Runs::VolumesJob). After an attached volume's Grow, it grows the filesystem online. The disk stays attached
+    # whatever it finds; a failure to start it is only logged.
     def mount_volumes(change, log)
-      return unless (ChangeRequest::VOLUME_KINDS.include?(change.kind) || (change.kind == "volume_grow" && change.attached_volume?)) && change.applied?
+      # A request with volumes too (owner, 2026-12-21): cloud-init mounts them at first boot, and the run shows whether it did.
+      requested = change.kind == "request" && Array(change.files.first.dig("write", "volumes")).any?
+      return unless (ChangeRequest::VOLUME_KINDS.include?(change.kind) || (change.kind == "volume_grow" && change.attached_volume?) || requested) && change.applied?
       # An instance a Grow found off and left off (Runs::VolumeSequence): Ansible can't reach it.
       return log.console("#{@volume_left_off} is off, so no volumes run was started: its filesystem grows when the volumes step next runs on it, once it is on.") if @volume_left_off
 
