@@ -14,3 +14,18 @@ Implementation details for the GitHub issue with this key. Goal, requirement IDs
 
 - [ ] After the switch, a VM on private reaches only what its grants, egress grants and the baseline allow.
 - [ ] The console plans and applies the network project after its own network is switched.
+
+## Status (audit against main, 2026-12-21)
+
+- **Done for tenants:**
+  - Every tenant interface ends with a block of the rest (`modules/tenant`, sequence 9000).
+  - Only public tenants have web egress (ADR 0024). Protected and private tenants reach out only through rules.
+  - The baseline is in the network project (`tenant_baseline`, `tenant_management`).
+  - Enforcement between tenants is OPNsense's alone (OQ-9).
+- **Not built:** the switch-over for the legacy /24s (`lan`, `opt1`, `opt2`), meaning the baseline and a final block on them, a change kind whose plan lists every flow still allowed, and the lock-out guard.
+- **Needs the owner:** the check between two tenants' VMs, which needs a second tenant (as AC-6.5 does under ACCESS-SEGMENTS).
+
+## Open questions for the owner
+
+- **Is a legacy switch-over still worth building?** ADR 0023 empties the legacy tenants (CONSOLE-MOVE, LEGACY-TENANT-MOVES) and LEGACY-REMOVAL retires their /24s, and FIREWALL-CLEANUP removes the hand-made rules. So the owner may decide instead that the legacy /24s are retired by emptying them. If so, record that decision here; this issue then closes once the tenant check is recorded. If not, the switch-over is built before the console and lb leave the protected /24.
+- **The Ubuntu Pro egress alias** that `ubi-pro.md` expects from this issue. It either stays here or moves to UBI-PRO.
