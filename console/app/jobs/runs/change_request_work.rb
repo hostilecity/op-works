@@ -90,7 +90,8 @@ module Runs
     rescue Runs::Parked
       raise # waiting, not failing: the change stays as it is
     rescue Runs::Failure, StandardError => e
-      change.failed!(from:, message: e.is_a?(Runs::Failure) ? e.message : "the worker hit an error (#{e.class.name.demodulize})", final: e.is_a?(Runs::Final))
+      message = e.is_a?(Runs::Failure) ? e.message : "the worker hit an error (#{e.class.name.demodulize})"
+      change.failed!(from:, message: change.reload.with_power_note(message), final: e.is_a?(Runs::Final))
       raise
     end
 
@@ -143,12 +144,15 @@ module Runs
     # deletes it and, when attached, updates its instance's VM only to detach it (TerraformPlan#detaches_only?), and
     # nothing else (ADR 0017). Anything else on main is the owner's to apply first. A plan that leaves the disk alone is
     # refused: for a Grow, state already records that size, though vSphere may not have it (a grow that failed on ESXi's
-    # lock, VOLUMES-SPIKE quirk 1); for a Delete, nothing would delete it.
+    # lock, VOLUMES-SPIKE quirk 1), unless vSphere has the size asked already, as an earlier run grew it; for a Delete,
+    # nothing would delete it.
     def refuse_volume_plan!(plan, change)
       path = change.volume_path
       grow = change.kind == "volume_grow"
-      disk = plan.managed_changes.find { _1["type"] == "vsphere_virtual_disk" && Runs::TerraformPlan.volume_path((_1.dig("change", "before") || _1.dig("change", "after")).to_h["vmdk_path"]) == path }
-      refuse_untouched_volume!(change, path) if disk.nil? || (!grow && disk.dig("change", "actions") != %w[delete])
+      disk = volume_disk(plan, path)
+      if disk.nil? || (!grow && disk.dig("change", "actions") != %w[delete])
+        refuse_untouched_volume!(change, path) unless grow && disk.nil? && grown_already?(change, plan)
+      end
 
       vm = "module.#{change.instance_name}.vsphere_virtual_machine.this"
       wrong = plan.managed_changes.filter_map do |resource|
@@ -163,6 +167,12 @@ module Runs
       raise Runs::Failure.new("refused", "a volume's #{grow ? 'Grow' : 'Delete'} changes only #{path}#{' and its detach' unless grow}, but the plan would " \
                                          "#{wrong.first(3).to_sentence}: apply main first, then Plan again; nothing was changed", plan_again: true)
     end
+
+    # The plan's change of the volume's own vsphere_virtual_disk, or nil.
+    def volume_disk(plan, path) = plan.managed_changes.find { _1["type"] == "vsphere_virtual_disk" && Runs::TerraformPlan.volume_path((_1.dig("change", "before") || _1.dig("change", "after")).to_h["vmdk_path"]) == path }
+
+    # A Grow whose earlier run grew the disk and stopped after (a power-on that failed): vSphere has the size asked.
+    def grown_already?(change, plan) = real_volume_gb(change, vm: plan.attached_instance(change.volume_path)) == change.grown_to
 
     def refuse_untouched_volume!(change, path)
       if change.kind == "volume_grow"

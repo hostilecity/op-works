@@ -32,7 +32,9 @@ FAKE = textwrap.dedent('''\
     if tool == "findmnt":
         point = args[-1]
         if args[-2:] == ["-o", "TARGET,SOURCE"]:
-            print("\\n".join(f"{target} {source}" for target, source in world["mounts"].items()))
+            code = 1 if world.get("findmnt_fails") else 0
+            if not code:
+                print("\\n".join(f"{target.replace(' ', chr(92) + 'x20')} {source}" for target, source in world["mounts"].items()))
         elif args[0] == "-rn":
             code = 0 if point in world["mounts"] else 1
         else:
@@ -48,8 +50,9 @@ FAKE = textwrap.dedent('''\
             print("\\n".join(["disk"] + ["part"] * device(args[2]).get("parts", 0)))
         elif args[0] == "-rno":
             print("\\n".join(d.get("label") or "" for d in devices.values()))
-    elif tool == "blkid" and args[0] == "-L":
-        named = [n for n, d in devices.items() if d.get("label") == args[1]]
+    elif tool == "blkid" and args[0] in ("-L", "-U"):
+        key = "label" if args[0] == "-L" else "uuid"
+        named = [n for n, d in devices.items() if d.get(key) == args[1]]
         print("\\n".join(named))
         code = 0 if named else 2
     elif tool == "blkid":
@@ -71,7 +74,10 @@ FAKE = textwrap.dedent('''\
         world["mounts"][args[0]] = next(n for n, d in devices.items() if d.get("label") == label)
         save()
     elif tool == "umount":
-        if world.get("busy"):
+        if chr(92) + "x" in args[0]:
+            print(f"umount: {args[0]}: not mounted.", file=sys.stderr)
+            code = 32
+        elif world.get("busy"):
             print("umount: target is busy.", file=sys.stderr)
             code = 32
         elif not world.get("umount_keeps"):
@@ -85,7 +91,7 @@ FAKE = textwrap.dedent('''\
     save()
     sys.exit(code)
 ''')
-TOOLS = ["findmnt", "lsblk", "blkid", "wipefs", "blockdev", "mkfs.ext4", "mount", "umount", "dumpe2fs", "resize2fs", "udevadm"]
+TOOLS = ["findmnt", "lsblk", "blkid", "wipefs", "blockdev", "mkfs.ext4", "mount", "umount", "dumpe2fs", "resize2fs", "udevadm", "systemctl"]
 UNMOUNT = ROOT / "roles/volumes/files/opw-volume-unmount.sh"
 
 
@@ -312,13 +318,14 @@ class OpwVolumeTest(unittest.TestCase):
     def test_unmount_unmounts_the_label_wherever_it_is_mounted_and_checks_none_is_left(self):
         self.assertEqual(self.run_script().returncode, 0)
         sdb = self.world["mounts"]["/srv/data"]
-        self.world["mounts"]["/mnt/copy"] = sdb + "[/backup]"  # a bind of a folder on it, elsewhere
+        self.world["mounts"]["/mnt/old copy"] = sdb + "[/backup]"  # a bind of a folder on it, elsewhere, findmnt escaping its space
         result = self.unmount()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(sorted(self.world["mounts"]), ["/"])
         umounts = [c[1] for c in self.world["calls"] if c[0] == "umount"]
-        self.assertEqual(umounts, ["/srv/data", "/mnt/copy"])
+        self.assertEqual(umounts, ["/srv/data", "/mnt/old copy"])
         self.assertEqual(os.stat(self.root / "etc/fstab").st_mode & 0o777, 0o644)
+        self.assertIn(["systemctl", "daemon-reload"], self.world["calls"])
 
     def test_unmount_leaves_a_foreign_mount_at_the_mount_point_alone(self):
         self.assertEqual(self.run_script().returncode, 0)
@@ -329,8 +336,37 @@ class OpwVolumeTest(unittest.TestCase):
         self.assertIn("/srv/data is mounted from nas.example.net:/export, not opw-data's disk: left alone", result.stderr)
         self.assertEqual([c for c in self.world["calls"] if c[0] == "umount"], [])
         self.assertEqual((self.root / "etc/fstab").read_text(), fstab)
+        (self.root / "etc/fstab").write_text("UUID=1234 / ext4 errors=remount-ro 0 1\n")
         self.found("sdb")["label"] = ""  # no disk has the label: anything at the mount point is foreign
         self.assertIn("not opw-data's disk", self.unmount().stderr)
+
+    def test_unmount_stops_when_the_mounts_cant_be_listed_or_no_disk_has_the_label(self):
+        self.assertEqual(self.run_script().returncode, 0)
+        self.world["findmnt_fails"] = True
+        result = self.unmount()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("couldn't list the mounts: nothing was unmounted", result.stderr)
+        self.assertIn("/srv/data", self.world["mounts"])
+        self.assertIn("LABEL=opw-data /srv/data", (self.root / "etc/fstab").read_text())
+        self.world["findmnt_fails"] = False
+        self.found("sdb")["label"] = ""
+        self.assertIn("no disk has the label opw-data, though /etc/fstab mounts it", self.unmount().stderr)
+
+    def test_unmount_refuses_other_fstab_lines_on_the_disk_or_the_mount_point(self):
+        self.assertEqual(self.run_script().returncode, 0)
+        self.found("sdb")["uuid"] = "5e1f"
+        mine = (self.root / "etc/fstab").read_text()
+        for extra, words in [("/srv/data/www /var/www none bind 0 0", "binds /srv/data/www, on opw-data, at /var/www"),
+                             ("tmpfs /srv/data/cache tmpfs defaults 0 0", "mounts tmpfs at /srv/data/cache, on opw-data"),
+                             ("UUID=5e1f /mnt/data ext4 defaults 0 2", "mounts opw-data's disk as UUID=5e1f at /mnt/data"),
+                             (f"{self.root}/dev/sdb /mnt/raw ext4 defaults 0 2", "mounts opw-data's disk as")]:
+            (self.root / "etc/fstab").write_text(mine + extra + "\n")
+            result = self.unmount()
+            self.assertEqual(result.returncode, 1, extra)
+            self.assertIn(words, result.stderr, extra)
+            self.assertIn("/srv/data", self.world["mounts"], extra)  # refused before anything is unmounted
+        (self.root / "etc/fstab").write_text(mine + "UUID=0000 /mnt/other ext4 defaults 0 2\n# /srv/data/x /y none bind\n")
+        self.assertEqual(self.unmount().returncode, 0)
 
     def test_unmount_stops_when_the_label_is_still_mounted(self):
         self.assertEqual(self.run_script().returncode, 0)

@@ -63,6 +63,36 @@ module Runs
       @volume_unmounted = true
     end
 
+    # The merge after a Delete's unmount (the block): when anything stops it before it is merged, a volumes run of its own
+    # mounts the volume again from main, which still declares it, and the failure says so.
+    def remounting_unmerged(change, log)
+      yield
+    rescue Runs::Parked
+      raise
+    rescue StandardError => e
+      raise unless @volume_unmounted && !change.reload.merged?
+
+      message = "#{e.is_a?(Runs::Failure) ? e.message : "the worker hit an error (#{e.class.name.demodulize})"} #{remount!(change, log)}"
+      change.update_columns(failure: message.first(1000)) if change.waiting_for_approval? # refused unmerged: it waits again
+      raise e.is_a?(Runs::Failure) ? e.exception(message) : Runs::Failure.new("error", message)
+    end
+
+    def remount!(change, log)
+      Runs.mount_volumes!(tenant: change.root, name: change.instance_name, actor: Audit::SYSTEM)
+      log.console("Mounting #{change.instance_name}'s volumes again with Ansible, in a run of its own.")
+      "#{volume_name(change)} on #{change.instance_name} was unmounted for the Delete: a volumes run of its own mounts it again."
+    rescue StandardError => e
+      "#{volume_name(change)} on #{change.instance_name} was unmounted for the Delete, and its volumes run couldn't start (#{e.class.name.demodulize}): mount it again " \
+        "with sudo opw-volume #{volume_name(change)} <unit> on the instance."
+    end
+
+    # A Delete merged in this run after its unmount, whose apply waits for a new approval: the volume stays unmounted.
+    def unmounted_note(change)
+      return "" unless @volume_unmounted && change.kind == "volume_delete"
+
+      ". #{volume_name(change)} on #{change.instance_name} was unmounted for the Delete and stays so: main no longer declares it, and approving the new plan deletes it"
+    end
+
     # Applies (the block) in the change's sequence. plan: the merged commit's, which says what the volume is attached to.
     def volume_apply(change, run, log, workspace, plan, &apply)
       return apply.call unless ChangeRequest::VOLUME_CHANGE_KINDS.include?(change.kind)
@@ -76,6 +106,7 @@ module Runs
       if vm != (change.instance_name if change.attached_volume?)
         raise Runs::Failure.new("refused", "the plan has #{change.volume_path} #{vm ? "attached to #{vm}" : 'attached to no instance'}, which the change doesn't: nothing was changed")
       end
+      return grown_before(change, log, vm, &apply) unless volume_disk(plan, change.volume_path)
 
       check_volume_size!(change, log, vm:)
       return grow_attached(change, log, vm, &apply) if vm
@@ -130,7 +161,7 @@ module Runs
       rescue StandardError => e # Runs::Ended too: the instance is powered on again first
         failure = e
       end
-      powered_on!(change, guest, vm, log, failure)
+      powered_on!(change, guest, vm, log, failure ? "the apply didn't finish (#{(failure.message.presence || failure.class.name.demodulize).first(200)}), and" : "the volume was grown, but")
       raise failure if failure
 
       booted(guest, vm, log)
@@ -141,7 +172,18 @@ module Runs
     def grow_off(change, log, guest, vm, &apply)
       apply.call
       confirm_size!(change, log, guest, vm:)
-      log.console("#{vm} was off before the grow and stays off: its filesystem grows once it is on and the volumes step runs.")
+      @volume_left_off = vm
+      log.console("#{vm} was off before the grow and stays off.")
+    end
+
+    # A Grow whose disk the plan leaves alone, as vSphere has it at the size asked already (refuse_volume_plan!): an
+    # earlier run grew it, so it is applied as it is, and the volumes step grows the filesystem if its instance is on.
+    def grown_before(change, log, vm, &apply)
+      log.console("vSphere has #{change.volume_path} at #{change.grown_to} GB already: an earlier run grew it.")
+      apply.call
+      @volume_left_off = vm if vm && volume_guest.power_state(vm) != "poweredOn"
+    rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable
+      @volume_left_off = vm
     end
 
     # Shuts the instance down for the grow. Returns false, doing nothing, when it is off already.
@@ -178,7 +220,7 @@ module Runs
     def shutdown_failed!(change, guest, vm, log, why)
       state = guest.power_state(vm)
       if state == "poweredOff"
-        powered_on!(change, guest, vm, log, nil)
+        powered_on!(change, guest, vm, log, "nothing was applied, and")
         raise Runs::Failure.new("error", "#{vm}'s guest went down, but #{why}: it was powered on again, and nothing was applied")
       end
       raise Runs::Failure.new("error", "#{vm}: #{why}. Nothing was applied, and #{vm} may still power off, as its guest was asked to shut down. Look at it in " \
@@ -189,7 +231,8 @@ module Runs
     end
 
     # Always after the apply, whatever it did: an instance left off is said loudly, and the change keeps its record.
-    def powered_on!(change, guest, vm, log, failure)
+    # outcome: what happened before, as the message says it.
+    def powered_on!(change, guest, vm, log, outcome)
       guest.power_on(vm) or raise VsphereGuestinfo::Error, "no VM called #{vm}"
       state = guest.power_state(vm)
       raise VsphereGuestinfo::Error, "it is #{state || 'gone'} after the power-on" unless state == "poweredOn"
@@ -197,8 +240,7 @@ module Runs
       change.update_columns(volume_powered_off_at: nil)
       log.console("Powered #{vm} on.")
     rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
-      applied = failure ? "the apply didn't finish (#{(failure.message.presence || failure.class.name.demodulize).first(200)}), and" : "the volume was grown, but"
-      raise Runs::Failure.new("error", "#{vm} is powered off: #{applied} powering it on failed (#{e.message.first(200)}). Power it on in ESXi's host client now")
+      raise Runs::Failure.new("error", "#{vm} is powered off: #{outcome} powering it on failed (#{e.message.first(200)}). Power it on in ESXi's host client now")
     end
 
     # The grow is applied and the instance is on: a guest slow to boot is said, not a failure; the volumes step that

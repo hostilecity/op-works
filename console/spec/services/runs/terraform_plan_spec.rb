@@ -362,5 +362,26 @@ RSpec.describe Runs::TerraformPlan do
       call["expressions"].except!("volume_units", "volume_paths", "enable_disk_uuid")
       expect(declared.().keys).not_to include("volumes", "disk_uuid")
     end
+    # A Delete's detach as the provider plans it (VOLUME-DISKS part 3): removing the middle of three disks shifts the last
+    # one up, and leaves computed fields (key, device_address, uuid) unknown.
+    it "takes a detach of a middle disk as the provider plans it, and nothing that changes another disk's identity or settings" do
+      disk = ->(label, unit, path = nil, size: 10) { { "label" => label, "unit_number" => unit, "size" => size, "attach" => !path.nil?, "path" => path, "key" => 2000 + unit, "device_address" => "scsi:0:#{unit}", "uuid" => "6000c29#{unit}", "io_share_count" => 1000, "thin_provisioned" => true } }
+      before = { "name" => "db-1", "num_cpus" => 2, "memory" => 4096, "disk" => [ disk.("disk0", 0, size: 60), disk.("volume-data", 1, "volumes/db-1/data.vmdk"), disk.("volume-logs", 2, "volumes/db-1/logs.vmdk") ] }
+      computed = { "key" => true, "device_address" => true, "uuid" => true }
+      change = lambda do |after_disks, unknown = [ {}, computed ], **rest|
+        after = before.merge(rest, "disk" => after_disks.map { |d| d.reject { |k, _| computed.key?(k) && d["label"] == "volume-logs" } })
+        { "address" => "module.db-1.vsphere_virtual_machine.this", "type" => "vsphere_virtual_machine", "mode" => "managed",
+          "change" => { "actions" => %w[update], "before" => before, "after" => after, "after_unknown" => { "disk" => unknown, "vapp_transport" => true } } }
+      end
+      plan = described_class.new({})
+      kept = [ before["disk"][0], before["disk"][2] ]
+      expect(plan.detaches_only?(change.(kept), "volumes/db-1/data.vmdk")).to be(true)
+      expect(plan.detaches_only?(change.(kept, num_cpus: 8), "volumes/db-1/data.vmdk")).to be(false)
+      expect(plan.detaches_only?(change.([ kept[0].merge("size" => 80), kept[1] ]), "volumes/db-1/data.vmdk")).to be(false)
+      # An identity key is never the provider's to compute: a path or unit it says it doesn't know yet is a change.
+      expect(plan.detaches_only?(change.([ kept[0], kept[1].merge("path" => nil) ], [ {}, computed.merge("path" => true) ]), "volumes/db-1/data.vmdk")).to be(false)
+      expect(plan.detaches_only?(change.([ kept[0], kept[1].merge("unit_number" => 1) ], [ {}, computed.merge("unit_number" => true) ]), "volumes/db-1/data.vmdk")).to be(false)
+      expect(plan.detaches_only?(change.(before["disk"]), "volumes/db-1/data.vmdk")).to be(false) # nothing detached
+    end
   end
 end

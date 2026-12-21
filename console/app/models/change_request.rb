@@ -260,6 +260,31 @@ class ChangeRequest < ApplicationRecord
     "#{Volume.users_sentence(users, mount)}: it can't be deleted while a service uses it. Reject this change." if users.any?
   end
 
+  # The operator says the instance the worker powered off for this change's Grow, and didn't power on again, is on or
+  # off as they want it: the change's runs stop powering it on (Runs::VolumeSize#restore_power!). False when there is
+  # nothing to confirm.
+  def power_checked!(actor:)
+    self.class.transaction do
+      lock!
+      next false unless volume_powered_off_at
+
+      off_at = volume_powered_off_at
+      update_columns(volume_powered_off_at: nil, updated_at: Time.current)
+      Audit.record(actor:, action: Audit::Actions::CHANGE_POWER_CHECKED, target: self, changes: { "powered_off_at" => off_at.utc.iso8601, "instance" => instance_name })
+      true
+    end
+  end
+
+  # A failure's message, saying so when the worker powered the change's instance off for a Grow and didn't power it on
+  # again (Runs::VolumeSequence), unless it says so already.
+  def with_power_note(message)
+    return message unless volume_powered_off_at
+    return message if message.to_s.match?(/may (?:still )?(?:be )?power(?:ed)? off|is powered off|powered \S+ off for this grow/)
+
+    "#{message.to_s.delete_suffix('.')}. #{instance_name} may be powered off: the worker powered it off for this grow. Plan again powers it on first, or power it on in ESXi's host client " \
+      "and confirm on this change's page."
+  end
+
   # The size a Grow asks for.
   def grown_to = Array(files.first.dig("write", "volumes") || files.first.dig("volumes", "volumes")).find { _1["path"] == volume_path }&.fetch("size_gb")
 

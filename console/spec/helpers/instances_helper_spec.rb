@@ -54,5 +54,8 @@ RSpec.describe InstancesHelper do
     expect(helper.send(:disk_signal, soon, %w[/srv/data])).to have_attributes(subject: "/srv/data", level: :fail)
     quiet = [ series.("/", 81_000, 81_000), series.("/srv/data", 90_000, 90_000) ]
     expect(helper.send(:disk_signal, quiet, %w[/srv/data])).to have_attributes(subject: "/srv/data", level: :warn)
+    # A current filesystem before a stale one at the same level.
+    stale = SizeSample::Series.new(kind: "filesystem", subject: "/srv/data", samples: [ SizeSample.new(kind: "filesystem", subject: "/srv/data", bytes: 99_000, capacity: 100_000, taken_at: 5.days.ago) ])
+    expect(helper.send(:disk_signal, [ stale, series.("/", 81_000, 81_000) ], %w[/srv/data])).to have_attributes(subject: "/", level: :warn)
   end
 end

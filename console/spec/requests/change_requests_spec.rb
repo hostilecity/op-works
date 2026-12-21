@@ -19,6 +19,25 @@ RSpec.describe "Changes", :signed_in, type: :request do
 
   def approve(code: totp_code(totp_secret), plan_hash: change.plan_hash) = post approve_change_request_path(change), params: { second_factor_code: code, plan_hash: }
 
+  # VOLUME-DISKS part 3: a Grow's worker powered the instance off and didn't power it on again.
+  it "says when the worker left a Grow's instance powered off, and takes the operator's word that its power is as wanted" do
+    grow = ChangeRequest.new(root: "legacy/fleet", title: "Grow volume data on db-1", kind: "volume_grow", state: "failed", volume_path: "volumes/db-1/data.vmdk",
+                             target_path: "tf-config/projects/fleet/instance_db-1.tf", merge_sha: "c" * 40, merged_at: Time.current,
+                             volume_powered_off_at: Time.utc(2026, 12, 18, 9, 30), **ChangeRequest.requested_by(operator),
+                             files: [ { "write" => { "name" => "db-1", "num_cpus" => 2, "memory_mb" => 4096, "disk_gb" => 60, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net",
+                                                     "disk_label" => "disk0", "disk_uuid" => true, "volumes" => [ { "name" => "data", "size_gb" => 200, "unit" => 1, "path" => "volumes/db-1/data.vmdk" } ] } } ])
+    grow.save!(validate: false)
+    get change_request_path(grow)
+    expect(page.at_css("#powered_off p").text).to start_with("The worker powered db-1 off for this grow at 18 Dec 09:30 UTC and didn't power it on again")
+    post power_checked_change_request_path(grow)
+    expect(flash[:notice]).to eq("Noted: the console no longer powers db-1 on for this change.")
+    expect(grow.reload.volume_powered_off_at).to be_nil
+    get change_request_path(grow)
+    expect(page.at_css("#powered_off")).to be_nil
+    post power_checked_change_request_path(grow)
+    expect(flash[:notice]).to eq("There was nothing to confirm.")
+  end
+
   # Review of #337: Settings, Fleet agent's changes stay for their history, read-only (owner, 2026-12-17).
   it "shows a fleet agent version change from before 2026-12-17 read-only, with its version, and takes no action on it" do
     old = ChangeRequest.new(root: "legacy/fleet", title: "Fleet agent 0.2.0 for new instances", kind: "agent_version", state: "failed", files: [ { "agent_version" => "0.2.0" } ],

@@ -149,6 +149,8 @@ Rails.application.routes.draw do
       post :approve
       post :reject
       post :plan_again
+      # A Grow's instance the worker powered off and didn't power on again (VOLUME-DISKS part 3): its power is as wanted.
+      post :power_checked
       # fleet-cmdb (ADR 0015): retiring a retired VM's host again, or the fleet agent's after its Remove (FLEET-AGENT-SERVICE).
       post :retire_fleet_host
       # A move's ways on (TENANT-MOVE): Resume and Abandon need a second factor; Revert and the tidy change open changes.

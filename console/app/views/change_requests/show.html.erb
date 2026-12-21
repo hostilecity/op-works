@@ -17,6 +17,13 @@
   <% if @change.failure %><span><%= @change.failure %></span><% end %>
   <% if (latest = @change.latest_run) %><%= link_to "Latest run: #{latest.title} →", run_path(latest), class: "text-primary sm:ml-auto" %><% end %>
 </section>
+<% if (off_at = @change.volume_powered_off_at) %>
+  <%# VOLUME-DISKS part 3: a Grow's worker powered the instance off and didn't power it on again (Runs::VolumeSequence). %>
+  <section class="notice-alert flex flex-col gap-2 text-sm" id="powered_off" role="note">
+    <p>The worker powered <%= @change.instance_name %> off for this grow at <%= clock(off_at) %> and didn't power it on again, so it may still be off. Within the hour, Plan again or the apply powers it on first. After that, power it on (or leave it off) in ESXi's host client, then confirm here.</p>
+    <%= button_to "#{@change.instance_name}'s power is as I want it", power_checked_change_request_path(@change), class: "btn-outline btn-sm2 self-start" %>
+  </section>
+<% end %>
 <% if (move = @change.move_change_request) %>
   <div class="notice-info text-sm" role="note"><p><%= @change.kind == "tidy" ? "The tidy change of" : "The revert of" %> <%= link_to "move ##{move.id}", change_request_path(move), class: "text-primary" %>: <%= move.title %>.</p></div>
 <% end %>

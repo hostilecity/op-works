@@ -87,6 +87,15 @@ class ChangeRequestsController < ApplicationController
     redirect_to change_request_path(@change), alert: "Nothing was proposed: #{e.message}"
   end
 
+  def power_checked
+    notice = if @change.power_checked!(actor: Current.operator)
+      "Noted: the console no longer powers #{@change.instance_name} on for this change."
+    else
+      "There was nothing to confirm."
+    end
+    redirect_to change_request_path(@change), notice:
+  end
+
   def plan_again
     replan = @change.replan?
     return redirect_to(change_request_path(@change), notice: "Only a failed change that offers Plan again can be planned again, once no later change of its file is open.") unless @change.plan_again!(actor: Current.operator)

@@ -335,15 +335,17 @@ module InstancesHelper
   # monitored count, and other filesystems (/boot/efi, a separate /var, tmpfs) are ignored (SizeSample.monitored; owner,
   # 2026-12-19). The worst of them speaks for the instance (disk_rank). Only one measured within
   # STALE_AFTER is current. It links to Disks (instance_signal_path), so it has no tab.
-  # Worst first: by level (filling within SizeSample::ALERT_WITHIN, then 80% used or more, then the rest), then the
-  # first to fill, then the fullest. A full filesystem that isn't growing still outranks one that is growing slowly.
+  # Worst first: by level (filling within SizeSample::ALERT_WITHIN, then 80% used or more, then the rest), then current
+  # before stale (STALE_AFTER), then the first to fill, then the fullest. A full filesystem that isn't growing still
+  # outranks one that is growing slowly.
   def disk_rank(series)
     used = series.latest.bytes * 100.0 / series.latest.capacity
     level = if series.full_at && series.full_at < Time.current + SizeSample::ALERT_WITHIN then 0
     elsif used.round >= 80 then 1
     else 2
     end
-    [ level, series.full_at || SizeSample::FAR, -used ]
+    stale = series.latest.taken_at < Time.current - SizeSample::STALE_AFTER ? 1 : 0
+    [ level, stale, series.full_at || SizeSample::FAR, -used ]
   end
 
   def disk_signal(series, volume_mounts = [])

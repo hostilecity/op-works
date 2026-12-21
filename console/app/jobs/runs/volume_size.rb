@@ -33,11 +33,21 @@ module Runs
       raise Runs::Failure.new("refused", "vSphere has #{change.volume_path} at #{real} GB already: grow it beyond #{real} GB. Nothing was changed")
     end
 
-    # The instance an earlier run of the change powered off and didn't power on again: on, before anything else.
+    # How long after the worker powered an instance off it still powers it on unasked: its shutdown wait, the apply,
+    # and the power-on task's wait, with a margin. Later, the instance may have been powered on and off by hand since.
+    POWER_RESTORE_WITHIN = 1.hour
+
+    # The instance an earlier run of the change powered off and didn't power on again: on, before anything else, while
+    # that was recent; otherwise the operator says it is as they want it, on the change's page (power_checked).
     def restore_power!(change, log)
-      return unless change.volume_powered_off_at
+      return unless (off_at = change.volume_powered_off_at)
 
       vm = change.instance_name
+      if off_at < Time.current - POWER_RESTORE_WITHIN
+        raise Runs::Failure.new("refused", "the worker powered #{vm} off for this grow at #{off_at.utc.strftime('%Y-%m-%d %H:%M UTC')} and didn't power it on again; that was too " \
+                                           "long ago to power it on unasked. Power it on, or leave it off, in ESXi's host client, then confirm its power on this change's page")
+      end
+
       log.console("An earlier run powered #{vm} off for this grow and didn't power it on again.")
       guest = volume_guest
       state = guest.power_state(vm) or raise VsphereGuestinfo::Error, "no VM called #{vm}"

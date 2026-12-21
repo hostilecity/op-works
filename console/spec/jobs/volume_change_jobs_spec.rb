@@ -140,7 +140,9 @@ RSpec.describe "Volume Grow and Delete runs" do
       esxi.state = "poweredOff"
       expect(apply!(change)).to have_attributes(state: "applied", volume_powered_off_at: nil)
       expect(esxi.called).not_to include(:shutdown_guest, :power_on)
-      expect(lines(change.apply_run)).to include("db-1 was off before the grow and stays off: its filesystem grows once it is on and the volumes step runs.")
+      expect(lines(change.apply_run)).to include("db-1 was off before the grow and stays off.",
+                                                 "db-1 is off, so no volumes run was started: its filesystem grows when the volumes step next runs on it, once it is on.")
+      expect(Run.where(job_type: "volumes")).to be_empty
     end
 
     it "powers the instance on even when the apply fails, and fails with the apply's reason" do
@@ -214,12 +216,50 @@ RSpec.describe "Volume Grow and Delete runs" do
       expect(change.failure).to include("(it is poweredOff after the power-on)")
     end
 
+    it "powers on unasked only while the worker's power-off is recent, and otherwise waits for the operator to confirm" do
+      change = grow_attached
+      change.update_columns(volume_powered_off_at: Time.utc(2026, 12, 18, 9, 30))
+      esxi.state = "poweredOff"
+      expect(apply!(change).failure).to eq("the worker powered db-1 off for this grow at 2026-12-18 09:30 UTC and didn't power it on again; that was too long ago to power it on " \
+                                           "unasked. Power it on, or leave it off, in ESXi's host client, then confirm its power on this change's page")
+      expect(esxi.called).to be_empty
+      expect(change.power_checked!(actor: operator)).to be(true)
+      expect(change.reload.volume_powered_off_at).to be_nil
+      expect(AuditEvent.where(action: Audit::Actions::CHANGE_POWER_CHECKED).sole.changeset).to include("instance" => "db-1")
+      expect(change.power_checked!(actor: operator)).to be(false)
+    end
+
+    it "says the instance may be off when anything else fails while it is off" do
+      change = grow_attached
+      esxi.errors[:power_on] = RuntimeError.new("boom")
+      expect(apply!(change).failure).to eq("the worker hit an error (RuntimeError). db-1 may be powered off: the worker powered it off for this grow. Plan again powers it on " \
+                                           "first, or power it on in ESXi's host client and confirm on this change's page.")
+    end
+
+    it "treats a Grow vSphere already has as applied, as after a power-on that failed, and grows the filesystem" do
+      grown = plan(%w[update])
+      grown["resource_changes"] = []
+      change = grow_attached(grown)
+      esxi.sizes = [ 200 ]
+      expect(apply!(change).state).to eq("applied")
+      expect(lines(change.apply_run)).to include("vSphere has #{path} at 200 GB already: an earlier run grew it.", "Mounting db-1's volumes with Ansible, in a run of its own.")
+      expect(esxi.called).not_to include(:shutdown_guest)
+      Run.where(job_type: "volumes").delete_all
+      esxi.state = "poweredOff"
+      expect(again!(change).state).to eq("applied")
+      expect(lines(change.apply_run)).to include("db-1 is off, so no volumes run was started: its filesystem grows when the volumes step next runs on it, once it is on.")
+      esxi.errors[:power_state] = VsphereGuestinfo::Error.new("busy")
+      expect(again!(change).state).to eq("applied")
+      expect(Run.where(job_type: "volumes")).to be_empty
+    end
+
     it "says the instance may be off when the worker stops mid-grow and its run is recovered" do
       change = grow_attached
       change.update_columns(volume_powered_off_at: Time.current)
       change.apply_run.update_columns(state: "running", heartbeat_at: 1.hour.ago)
       Runs.recover_interrupted!
-      expect(change.reload.failure).to end_with("db-1 may be powered off: the worker powered it off for this grow. Plan again powers it on first, or power it on in ESXi's host client.")
+      expect(change.reload.failure).to end_with("db-1 may be powered off: the worker powered it off for this grow. Plan again powers it on first, or power it on in ESXi's host " \
+                                                "client and confirm on this change's page.")
     end
 
     # Once the guest was asked to shut down, every way out powers it on again if it is off, or says it may be off and
@@ -235,6 +275,12 @@ RSpec.describe "Volume Grow and Delete runs" do
       esxi.shutdown_polls = 2 # down just after the wait
       expect(again!(change).failure).to eq("db-1's guest went down, but it didn't shut down within 0 seconds: it was powered on again, and nothing was applied")
       expect([ esxi.state, change.volume_powered_off_at ]).to eq([ "poweredOn", nil ])
+      esxi.shutdown_polls = 2
+      esxi.errors[:power_on] = VsphereGuestinfo::Error.new("the host's task failed: no")
+      expect(again!(change).failure).to eq("db-1 is powered off: nothing was applied, and powering it on failed (the host's task failed: no). Power it on in ESXi's host client now")
+      esxi.errors = {}
+      esxi.state = "poweredOn"
+      change.update_columns(volume_powered_off_at: nil)
       esxi.errors[:shutdown_guest] = VsphereGuestinfo::Error.new("the host answered HTTP 500: tools not running")
       expect(again!(change).failure).to start_with("db-1: asking it to shut down failed (the host answered HTTP 500: tools not running). Nothing was applied, and db-1 may still")
       esxi.errors = { shutdown_guest: Integrations::Http::Unreachable.new("timed out"), power_state: [ nil, Integrations::Http::Unreachable.new("timed out") ] }
@@ -344,6 +390,50 @@ RSpec.describe "Volume Grow and Delete runs" do
       expect(apply!(change).failure).to eq("couldn't unmount data on db-1: nothing was applied, but main already lacks the volume, so its root's plans are refused until " \
                                            "this Delete is applied. Read the log, fix it on the instance, then Retry with Plan again")
       expect(tool_calls("terraform", "apply")).to be_empty
+    end
+
+    it "mounts the volume again when the merge is refused after the unmount, and says it stays unmounted when main moved after the merge" do
+      allow(ansible).to receive(:unmount).and_return(finished)
+      change = deleting
+      stub_request(:put, "https://api.github.com/repos/hostilecity/op-works/pulls/42/merge").to_return(status: 405, body: { message: "Base branch was modified" }.to_json, headers: { "Content-Type" => "application/json" })
+      stub_request(:get, "https://api.github.com/repos/hostilecity/op-works/pulls/42").to_return(status: 200, body: { merged: false, mergeable: true, head: { sha: "b" * 40 } }.to_json,
+                                                                                                    headers: { "Content-Type" => "application/json" })
+      apply!(change)
+      expect(change.state).to eq("waiting_for_approval")
+      expect(change.failure).to end_with("data on db-1 was unmounted for the Delete: a volumes run of its own mounts it again.")
+      expect(Run.find_by!(job_type: "volumes").parameters).to eq("tenant" => "legacy/fleet", "instance" => "db-1")
+      expect(lines(change.apply_run)).to include("Mounting db-1's volumes again with Ansible, in a run of its own.")
+      allow(Runs).to receive(:mount_volumes!).and_raise(ActiveRecord::ConnectionTimeoutError)
+      change.update_columns(state: "applying", failure: nil, approved_plan_hash: change.plan_hash, approved_head_sha: "b" * 40, approved_base_sha: main_sha)
+      change.apply_run.update_columns(state: "queued")
+      expect(apply!(change).failure).to end_with("data on db-1 was unmounted for the Delete, and its volumes run couldn't start (ConnectionTimeoutError): mount it again with " \
+                                                 "sudo opw-volume data <unit> on the instance.")
+      expect(tool_calls("terraform", "apply")).to be_empty
+    end
+
+    it "says the volume stays unmounted when main moved after the merge" do
+      allow(ansible).to receive(:unmount).and_return(finished)
+      change = deleting
+      answer("parent", "d" * 40) # main moved under the merge
+      expect(apply!(change).state).to eq("waiting_for_approval")
+      expect(lines(change.apply_run).last).to eq("Failed: main moved after the approved plan: nothing was applied, and the new plan waits for approval. data on db-1 was unmounted " \
+                                                 "for the Delete and stays so: main no longer declares it, and approving the new plan deletes it")
+    end
+
+    it "leaves the volume unmounted, mounting nothing, while the merge waits" do
+      allow(ansible).to receive(:unmount).and_return(finished)
+      change = deleting
+      allow_any_instance_of(Runs::ApplyJob).to receive(:merge!).and_raise(Runs::Parked.new(30.seconds)) # rubocop:disable RSpec/AnyInstance
+      apply!(change)
+      expect(change.state).to eq("applying")
+      expect(Run.where(job_type: "volumes")).to be_empty
+    end
+
+    it "fails the change, mounting the volume again, when the merge hits an error after the unmount" do
+      allow(ansible).to receive(:unmount).and_return(finished)
+      change = deleting
+      allow_any_instance_of(Runs::ApplyJob).to receive(:merge!).and_raise(KeyError) # rubocop:disable RSpec/AnyInstance
+      expect(apply!(change).failure).to eq("the worker hit an error (KeyError) data on db-1 was unmounted for the Delete: a volumes run of its own mounts it again.")
     end
 
     it "checks main's services file again just before the unmount" do

@@ -57,7 +57,7 @@ module Runs
         refuse_held!(change)
         recheck_removable!(change, run, log)
         unmount_before_merge!(change, run, log) unless change.merged? # a volume's Delete (Runs::VolumeSequence)
-        merged_now = merge!(change, log) unless change.merged? || change.of_main?
+        merged_now = remounting_unmerged(change, log) { merge!(change, log) } unless change.merged? || change.of_main?
 
         in_workspace(run) do |workspace|
           main = clone(log, workspace, depth: HISTORY)
@@ -69,7 +69,7 @@ module Runs
           if moved || plan.fingerprint != change.approved_plan_hash
             change.waiting_on!(plan_run: run, plan:, head_sha: main, base_sha: nil)
             reason = moved ? "main moved after the approved plan" : "the merged commit's plan isn't the approved one"
-            raise Runs::Failure.new("needs_approval", "#{reason}: nothing was applied, and the new plan waits for approval")
+            raise Runs::Failure.new("needs_approval", "#{reason}: nothing was applied, and the new plan waits for approval#{unmounted_note(change)}")
           end
 
           volume_apply(change, run, log, workspace, plan) { apply_roots(log, workspace, change.roots) }
@@ -284,6 +284,8 @@ module Runs
     # it (Runs::VolumesJob). After an attached volume's Grow, it grows the filesystem online. The disk stays attached whatever it finds; a failure to start it is only logged.
     def mount_volumes(change, log)
       return unless (ChangeRequest::VOLUME_KINDS.include?(change.kind) || (change.kind == "volume_grow" && change.attached_volume?)) && change.applied?
+      # An instance a Grow found off and left off (Runs::VolumeSequence): Ansible can't reach it.
+      return log.console("#{@volume_left_off} is off, so no volumes run was started: its filesystem grows when the volumes step next runs on it, once it is on.") if @volume_left_off
 
       Runs.mount_volumes!(tenant: change.root, name: change.instance_name, actor: Audit::SYSTEM)
       log.console("Mounting #{change.instance_name}'s volumes with Ansible, in a run of its own.")

@@ -281,8 +281,11 @@ module Runs
       nil
     end
 
+    # What tells a disk which one it is: never taken as computed, even when after_unknown says it is.
+    DISK_IDENTITY = %w[label path attach unit_number].freeze
+
     def differing(old, new, unknown)
-      computed = unknown.is_a?(Hash) ? unknown.select { _2 == true }.keys : []
+      computed = unknown.is_a?(Hash) ? unknown.select { _2 == true }.keys - DISK_IDENTITY : []
       ((old.keys | new.keys) - computed).select { old[_1] != new[_1] }
     end
 
