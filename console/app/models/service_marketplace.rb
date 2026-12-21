@@ -87,13 +87,15 @@ class ServiceMarketplace
     @failure = run&.state == "failed" ? Failure.new(run:, **failed_task(run)) : nil
   end
 
-  # The request change that created the VM, when it wrote its services file: what its first install is for.
+  # The change whose install is the VM's first: the request that created it, when it wrote its services file, or its
+  # latest rebuild since, applied with services to install again (VOLUME-REBUILD; review of #359), whose Retry runs
+  # that install again.
   def request_change
     return @request_change if defined?(@request_change)
 
     path = Generated::Writer.path_for(instance.tenant, instance.name)
-    found = ChangeRequest.where(kind: "request", root: instance.tenant, target_path: path, state: "applied").order(:id).last
-    @request_change = found&.services_file ? found : nil
+    found = ChangeRequest.where(kind: %w[request rebuild], root: instance.tenant, target_path: path, state: "applied").order(:id).last
+    @request_change = found && (found.kind == "rebuild" ? found.services_plan_hash : found.services_file) ? found : nil
   end
 
   # Whether Retry may run the first install again: it is what failed last, Ansible didn't refuse it for a changed file or
@@ -167,7 +169,7 @@ class ServiceMarketplace
     failed = lines.where("text ~ ?", FAILED_LINE).reorder(:position).first
     task = failed && lines.where("text LIKE 'TASK [%'").where(position: ...failed.position).reorder(position: :desc).first
     match = task && TASK.match(task.text.strip)
-    said = run.log_lines.where(stream: "console").where("text LIKE 'Failed: %'").reorder(position: :desc).first&.text&.delete_prefix("Failed: ")
+    said = run.failure_said
     { task: match && match[:task].strip, role: match && match[:role], message: said.presence || run.summary.presence }
   end
 end

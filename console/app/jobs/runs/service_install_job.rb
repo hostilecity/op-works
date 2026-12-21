@@ -14,7 +14,8 @@ module Runs
     include FleetEnrollment
 
     job_type "service_install"
-    NEEDED = %w[github_app vm_access].freeze
+    # vsphere: a rebuild's install connects at the address the new VM's guest tools report (AnsibleWork#reach_rebuilt!).
+    NEEDED = %w[github_app vm_access vsphere].freeze
     # The fleet agent role's report that it found an agent enrolled already (Runs::FleetEnrollment#drop_unused_host).
     READS_REPORTS = true
     parameter :tenant, :tenant
@@ -23,12 +24,15 @@ module Runs
       change = ChangeRequest.find(values["change_request"])
       next { "change_request" => "is for another tenant" } unless change.root == values["tenant"]
 
+      # A rebuild's (VOLUME-REBUILD): main's services file as its apply recorded it.
+      next nil if change.kind == "rebuild" && change.services_plan_hash
+
       { "change_request" => "isn't a request with services" } unless change.kind == "request" && change.services_file
     end
     # One Ansible run per instance at a time, as the checks and services applies (their key).
     limits_concurrency to: 1, key: ->(run_id) { Runs::ServiceProposeJob.ansible_key(run_id) }, duration: 2.hours
 
-    def secrets_for(run) = super.merge(fleet_secrets)
+    def secrets_for(run) = super.merge(fleet_secrets, "vsphere_password" => @credentials["vsphere"])
 
     def execute(run, log)
       change = ChangeRequest.find(run.parameters.fetch("change_request"))
@@ -44,11 +48,13 @@ module Runs
         end
 
         host = ansible_host(log, workspace, change.root, name)
+        # A rebuild's (VOLUME-REBUILD): at the new VM's own address, which its DNS record may not give yet.
+        reach_rebuilt!(log, host, change, Tenant.by_key(change.root), name, first_contact: false) if change.kind == "rebuild"
         env = secret_env(log)
         booted = playbook(log, workspace, host, env, check: false, file: "first_boot.yml")
         raise Runs::Failure.new("exit_status", "#{name} didn't come up for Ansible: #{unfinished(booted)}") unless booted&.finished?
 
-        recap = playbook(log, workspace, host, env.merge(fleet_env(log, change.root, name, content)), check: false)
+        recap = playbook(log, workspace, host, env.merge(fleet_env(log, change.root, name, content, rebuilt: (change if change.kind == "rebuild"))), check: false)
         drop_unused_host(run, log, change.root, name)
         raise Runs::Failure.new("exit_status", "Ansible didn't finish installing #{name}'s services: #{unfinished(recap)}") unless recap&.finished?
 

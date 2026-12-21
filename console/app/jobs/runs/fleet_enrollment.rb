@@ -13,6 +13,11 @@ module Runs
   #   enrolled before the console stored ids: the role finds it and changes nothing, and Remove says to retire it by hand);
   #   any other is refused with what to do.
   #
+  # A rebuilt instance's install (VOLUME-REBUILD; owner, 2026-12-21) keeps the instance's host: while fleet-cmdb has it
+  # enrolled with the old machine's agent (last seen no later than the rebuild's apply), it is re-enrolled
+  # (hosts:reenroll, ADR 0015 as amended) and its token goes to the new VM's agent. A host seen since is the new agent's,
+  # left as it is.
+  #
   # The token reaches the play only through its environment (OP_WORKS_FLEET_TOKEN), masked in the log first, and the role
   # hands it to the agent's stdin from a task with no_log: never git, a services file, a log, Activity or a command line.
   module FleetEnrollment
@@ -53,13 +58,14 @@ module Runs
     # The environment the fleet_agent role reads for the VM named name in tenant: the agent API's address, and a token,
     # or, when fleet-cmdb has the VM's host enrolled already, that host's id (not a secret), so the role can say what to
     # do if the agent isn't there. {} when content (its services file) doesn't list the agent.
-    def fleet_env(log, tenant, name, content)
+    # rebuilt: the rebuild whose install this is, or nil.
+    def fleet_env(log, tenant, name, content, rebuilt: nil)
       return {} unless listed?(content)
 
       fleet_ready!
       instance = Instance.current.find_by(tenant:, name:) or raise Runs::Failure.new("refused", "#{name} isn't an instance in #{Tenants::Roots.label(tenant)} now")
-      release_installable!(instance, content)
-      token, enrolled = fleet_token(log, instance)
+      release_installable!(instance, content, rebuilt)
+      token, enrolled = fleet_token(log, instance, rebuilt)
       env = { "OP_WORKS_FLEET_SERVER" => @fleet_url }
       return env.merge("OP_WORKS_FLEET_HOST_ID" => enrolled.to_s) unless token
 
@@ -75,10 +81,11 @@ module Runs
     # one its services file chose (owner, 2026-12-17). A file from before the version input names none, and a release
     # may have left fleet-cmdb's offer since; either is refused unless fleet-cmdb has the VM's host enrolled already,
     # whose agent the role leaves as it is, so no pending host is left behind by an install that couldn't run.
-    def release_installable!(instance, content)
+    # A rebuilt instance has no agent, enrolled host or not: it is installed again, so its release must be offered.
+    def release_installable!(instance, content, rebuilt)
       version = agent_version(content)
       offer = Integrations::FleetReleases.offer(family: instance.family) if version
-      return if offer&.include?(version) || agent_enrolled?(instance)
+      return if offer&.include?(version) || (rebuilt.nil? && agent_enrolled?(instance))
 
       reason = if version.nil?
         "#{instance.name}'s services file names no fleet agent release (it was written before the release was chosen at install), and fleet-cmdb has no enrolled host for it: " \
@@ -114,10 +121,12 @@ module Runs
     end
 
     # [token, nil], or [nil, the enrolled host's id].
-    def fleet_token(log, instance)
+    def fleet_token(log, instance, rebuilt = nil)
       stored = instance.fleet_host_id && stored_host(instance)
       case stored&.enrollment_state
       when "active"
+        return reenroll(log, instance, stored) if rebuilt && old_machine?(stored, rebuilt)
+
         return enrolled(log, instance, stored)
       when "pending"
         log.console("fleet-cmdb's host ##{stored.id} for #{instance.name} is pending: asking for a new one-time token for it.")
@@ -125,6 +134,38 @@ module Runs
         return [ @fleet.enrollment_token(stored.id).token, nil ]
       end
       preregister(log, instance)
+    end
+
+    # Whether the active host's agent is the old machine's: last seen no later than the old VM was off for the rebuild
+    # (Runs::VolumeSequence#rebuild_apply), with a margin for the clocks. The new VM's agent reports only once a token is
+    # redeemed, long after. Not recorded, it can't be told: no.
+    CLOCK_MARGIN = 2.minutes
+
+    def old_machine?(host, rebuilt)
+      recorded = rebuilt.rebuild_identity.to_h["recorded_at"]&.then { Time.iso8601(_1) } or return false
+      host.last_seen_at.nil? || host.last_seen_at <= recorded + CLOCK_MARGIN
+    rescue ArgumentError
+      false
+    end
+
+    # A token never redeemed (the play failed before the agent's role) leaves the host pending, and fleet-cmdb gives the
+    # API no second one: reenroll takes only an active host (409 host_not_active), enrollment_token only one that never
+    # enrolled (409 host_enrolled, which FleetCmdbWork.explain says how to get past). A token from fleet-cmdb's dashboard,
+    # used on the new VM by hand, makes the host active with an agent seen since the old VM was off (its installer ends
+    # with a heartbeat), so Retry finds it enrolled and leaves it as it is.
+    #
+    # The rebuilt instance keeps its host (owner, 2026-12-21): re-enrolled, its token for the new VM's agent. Not kept as
+    # an issued host: it is the instance's own, never retired as unused (drop_unused_host).
+    def reenroll(log, instance, host)
+      log.console("fleet-cmdb has #{instance.name}'s host ##{host.id} enrolled with the agent of the instance the rebuild replaced: re-enrolling it, so the new instance's " \
+                  "agent keeps the host.")
+      [ @fleet.reenroll(host.id).token, nil ]
+    rescue Integrations::FleetCmdb::Refused => e
+      raise unless e.code == "not_found"
+
+      # fleet-cmdb shows any credential the host, but re-enrolls only those its own lineage pre-registered.
+      raise Runs::Failure.new("refused", "fleet-cmdb's host ##{host.id} for #{instance.name} wasn't pre-registered with the console's current service credential, but with an " \
+                                         "earlier one or by hand, so the console can't re-enroll it: retire host ##{host.id} in fleet-cmdb, then Retry, which pre-registers a new one")
     end
 
     # The stored host is enrolled: no token. Offline, a warning: the role decides by what is on the VM.

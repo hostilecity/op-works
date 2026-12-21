@@ -52,6 +52,7 @@ module Runs
       actions.each { |action| list(action) unless action.managed? && !action.deposed? && described?(action) }
       outputs.each { |root, name, change| list_output(root, name, change) unless output_described?(root, name, change) }
       @plans.each { |root, plan| plan.unread_changes.each { |section, address| @also << { "address" => address.to_s, "root" => Tenants::Roots.label(root), "action" => section.humanize(capitalize: false), "changes" => [] } } }
+      marked
       restarts
       services = @change.kind == "services"
       { "rows" => @rows, "effects" => @effects.uniq, "also" => @also, "complete" => !services && @also.empty?, "nothing" => !services && actions.empty? && outputs.empty? && @also.empty?,
@@ -65,12 +66,14 @@ module Runs
               "access_migrate" => :about_migration }.freeze
     RULES = { "request" => :request?, "resize" => :resize?, "retire" => :retire?, "volume_add" => :volume_added?, "volume_attach" => :volume_added?, "volume_grow" => :volume_grown?,
               "volume_delete" => :volume_deleted?, "services" => :tunnel?, "access" => :access?, "access_migrate" => :migrated?, "access_control" => :access_control?,
-              "access_list" => :access_list?, "tenant" => :tenant?, "move" => :move? }.freeze
+              "access_list" => :access_list?, "tenant" => :tenant?, "move" => :move?, "rebuild" => :rebuild? }.freeze
 
     # What the change is about besides its plan's actions.
     def about = ABOUT.key?(@change.kind) && send(ABOUT.fetch(@change.kind))
 
-    def described?(action) = RULES.key?(@change.kind) && send(RULES.fetch(@change.kind), action) == true
+    def described?(action) = marker?(action).present? || by_kind?(action)
+
+    def by_kind?(action) = RULES.key?(@change.kind) && send(RULES.fetch(@change.kind), action) == true
 
     def row(label, value, was: nil, note: nil, lines: nil, gone: false)
       @rows << { "label" => label, "was" => was&.to_s, "value" => value.to_s, "note" => note.presence, "lines" => lines, "gone" => gone || nil }.compact

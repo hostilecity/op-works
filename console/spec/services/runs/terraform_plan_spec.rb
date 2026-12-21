@@ -8,14 +8,21 @@ RSpec.describe Runs::TerraformPlan do
     expect(plan.instances.map(&:to_h)).to eq([
       { name: "fleet", address: "module.fleet", in_git: true, in_state: true, planned_action: "no-op", power_state: "on", num_cpus: 2,
         memory_mb: 4096, disk_gb: 40, ipv4: "192.0.2.21", dns_name: "fleet-vm.example.net", guest_id: "debian11_64Guest", drift: [], ovf_path: nil, network: nil, declared: nil,
-        disk_label: "disk0", disk_count: 1 },
+        disk_label: "disk0", disk_count: 1, mac_address: nil },
       { name: "newbox", address: "module.newbox", in_git: true, in_state: false, planned_action: "create", power_state: nil, num_cpus: 2,
         memory_mb: 4096, disk_gb: 40, ipv4: nil, dns_name: nil, guest_id: "otherLinux64Guest", drift: [], ovf_path: nil, network: nil, declared: nil,
-        disk_label: nil, disk_count: 1 },
+        disk_label: nil, disk_count: 1, mac_address: nil },
       { name: "sandbox", address: "module.sandbox", in_git: true, in_state: true, planned_action: "update", power_state: "off", num_cpus: 2,
         memory_mb: 4096, disk_gb: 40, ipv4: "192.0.2.22", dns_name: "sandbox-vm.example.net", guest_id: "debian11_64Guest", drift: [], ovf_path: nil, network: nil, declared: nil,
-        disk_label: "disk0", disk_count: 1 }
+        disk_label: "disk0", disk_count: 1, mac_address: nil }
     ])
+  end
+
+  it "records a VM's MAC address as state holds it, which a rebuild pins (VOLUME-REBUILD)" do
+    json = JSON.parse(file_fixture("plan_fleet.json").read)
+    vm = json.dig("prior_state", "values", "root_module", "child_modules").find { _1["address"] == "module.fleet" }["resources"].find { _1["type"] == "vsphere_virtual_machine" }
+    vm["values"]["network_interface"] = [ { "mac_address" => "00:0c:29:aa:bb:cc", "use_static_mac" => false } ]
+    expect(described_class.new(json).instances.find { _1.name == "fleet" }.mac_address).to eq("00:0c:29:aa:bb:cc")
   end
 
   it "sums up the plan as Terraform does, counting resources and ignoring reads" do
@@ -382,6 +389,138 @@ RSpec.describe Runs::TerraformPlan do
       expect(plan.detaches_only?(change.([ kept[0], kept[1].merge("path" => nil) ], [ {}, computed.merge("path" => true) ]), "volumes/db-1/data.vmdk")).to be(false)
       expect(plan.detaches_only?(change.([ kept[0], kept[1].merge("unit_number" => 1) ], [ {}, computed.merge("unit_number" => true) ]), "volumes/db-1/data.vmdk")).to be(false)
       expect(plan.detaches_only?(change.(before["disk"]), "volumes/db-1/data.vmdk")).to be(false) # nothing detached
+    end
+  end
+
+  describe "a rebuild (VOLUME-REBUILD)" do
+    def system(size = 20) = { "label" => "disk0", "size" => size, "unit_number" => 0, "attach" => false }
+    def volume(name = "data", unit: 1, path: "volumes/web/#{name}.vmdk") = { "label" => "volume-#{name}", "size" => 10, "unit_number" => unit, "attach" => true, "path" => path }
+
+    # The old VM's MAC address, which ESXi generated, and the static one the rebuild's file sets (owner, 2026-12-21).
+    let(:mac) { "00:0c:29:aa:bb:cc" }
+    let(:assigned) { "00:50:56:00:00:07" }
+
+    def card(address = mac, static: false) = [ { "network_id" => "net", "mac_address" => address, "use_static_mac" => static } ]
+
+    def replace(before, after, name: "web", card_after: card(assigned, static: true))
+      { "address" => "module.#{name}.vsphere_virtual_machine.this", "module_address" => "module.#{name}", "mode" => "managed", "type" => "vsphere_virtual_machine",
+        "change" => { "actions" => %w[delete create], "before" => { "id" => "old-uuid", "disk" => before, "network_interface" => card },
+                      "after" => { "disk" => after, "network_interface" => card_after }, "after_unknown" => { "disk" => after.map { { "uuid" => true } } } } }
+    end
+
+    def refusals(*changes, rebuilding: "web", rebuilt_from: nil, rebuild_mac: assigned)
+      described_class.new({ "resource_changes" => changes }).disk_refusals(rebuilding:, rebuilt_from:, rebuild_mac:)
+    end
+
+    it "lets a rebuild replace its own VM with the same disks, and refuses any other replace" do
+      disks = [ system, volume, volume("logs", unit: 8, path: "volumes/old-web/logs.vmdk") ]
+      expect(refusals(replace(disks, disks))).to eq([])
+      expect(refusals(replace(disks, [ system(30), *disks.drop(1) ]))).to eq([]) # a larger system disk: the file's size, made again from the image
+      expect(refusals(replace(disks, disks), rebuilding: nil)).to eq([ "The plan would replace web, deleting its disks: refused." ])
+      expect(refusals(replace(disks, disks, name: "db"))).to eq([ "The plan would replace db, deleting its disks: refused." ])
+    end
+
+    it "refuses a rebuild whose new VM doesn't attach every volume again at its unit, from its file" do
+      disks = [ system, volume, volume("logs", unit: 2) ]
+      {
+        [ system, volume ] => "volumes/web/logs.vmdk would be left off",
+        [ *disks, volume("new", unit: 3) ] => "volumes/web/new.vmdk would be attached",
+        [ system, volume, volume("logs", unit: 3) ] => %("volume-logs" would move from unit 2 to 3),
+        [ system, volume, volume("logs", unit: 2).merge("label" => "volume-other") ] => %("volume-logs" (volumes/web/logs.vmdk) relabelled "volume-other"),
+        [ system, volume, volume("logs", unit: 2, path: "volumes/web/other.vmdk") ] => "volumes/web/logs.vmdk would be left off",
+        [ system(10), *disks.drop(1) ] => %("disk0" shrunk from 20 to 10 GB),
+        [ system.merge("label" => "Hard disk 1"), *disks.drop(1) ] => %("disk0" relabelled "Hard disk 1"),
+        [ system.merge("size" => nil), *disks.drop(1) ] => %("disk0"'s new size isn't known before the apply),
+        disks.drop(1) => "1 system disk before, 0 after"
+      }.each do |after, why|
+        expect(refusals(replace(disks, after))).to eq([ "The plan would rebuild web with other disks (#{why}): refused." ]), why
+      end
+    end
+
+    it "refuses a rebuild whose new VM hasn't the static MAC address its file sets, in ESXi's range (owner, 2026-12-21)" do
+      disks = [ system, volume ]
+      {
+        card(assigned) => "its MAC address wouldn't be static",
+        card(nil, static: true) => "#{assigned} would be one not known before the apply",
+        card(mac, static: true) => "#{assigned} would be #{mac}",
+        card("00:50:56:00:00:09", static: true) => "#{assigned} would be 00:50:56:00:00:09"
+      }.each do |after, why|
+        expect(refusals(replace(disks, disks, card_after: after)).first).to eq("The plan would rebuild web without the static MAC address its file sets (#{why}): refused."), why
+      end
+      expect(refusals(replace(disks, disks), rebuild_mac: nil)).to eq([ "The plan would rebuild web without the static MAC address its file sets (the rebuild's file sets none): refused." ])
+      # The old VM's ESXi-generated address, kept static, would never power on.
+      expect(refusals(replace(disks, disks, card_after: card(mac, static: true)), rebuild_mac: mac)).to eq(
+        [ "The plan would rebuild web without the static MAC address its file sets (#{mac} isn't in ESXi's static range): refused.",
+          "The plan would give web the static MAC address #{mac}, outside ESXi's static range (00:50:56:00:00:00 to 00:50:56:3f:ff:ff), so it wouldn't power on: refused." ]
+      )
+    end
+
+    it "refuses any VM given a static MAC address outside ESXi's static range, whatever the change (owner, 2026-12-21)" do
+      vm = ->(actions, cards) { { "address" => "module.db.vsphere_virtual_machine.this", "module_address" => "module.db", "mode" => "managed", "type" => "vsphere_virtual_machine",
+                                  "change" => { "actions" => actions, "before" => nil, "after" => { "disk" => [], "network_interface" => cards } } } }
+      check = ->(change) { described_class.new({ "resource_changes" => [ change ] }).disk_refusals }
+      expect(check.(vm.(%w[create], card(mac, static: true)))).to eq([ "The plan would give db the static MAC address #{mac}, outside ESXi's static range (00:50:56:00:00:00 to 00:50:56:3f:ff:ff), so it wouldn't power on: refused." ])
+      expect(check.(vm.(%w[create], card("00:50:56:40:00:00", static: true))).sole).to include("00:50:56:40:00:00")
+      expect(check.(vm.(%w[create], card(assigned, static: true)))).to eq([])
+      expect(check.(vm.(%w[create], card("00:50:56:3f:ff:ff", static: true)))).to eq([])
+      expect(check.(vm.(%w[create], card(mac)))).to eq([]) # ESXi's own, not static: every instance never given one
+      expect(check.(vm.(%w[create], card(nil, static: true)))).to eq([]) # not known before the apply
+      expect(check.(vm.(%w[create], [ *card(assigned, static: true), *card(mac, static: true) ])).sole).to include(mac)
+      expect(check.(vm.(%w[delete], nil).tap { _1["change"]["after"] = nil })).to eq([])
+    end
+
+    it "checks the create that finishes a rebuild against the VM it recorded and the MAC address its file sets" do
+      disks = [ system, volume ]
+      create = ->(after, card_after = card(assigned, static: true)) { replace(disks, after, card_after:).tap { _1["change"].merge!("actions" => %w[create], "before" => nil) } }
+      recorded = described_class.rebuild_identity(replace(disks, disks))
+      expect(recorded).to eq("id" => "old-uuid", "mac_address" => mac, "disks" => disks)
+      expect(refusals(create.(disks), rebuilt_from: recorded)).to eq([])
+      expect(refusals(create.([ system ]), rebuilt_from: recorded)).to eq([ "The plan would rebuild web with other disks (volumes/web/data.vmdk would be left off): refused." ])
+      expect(refusals(create.(disks, card), rebuilt_from: recorded).sole).to include("(its MAC address wouldn't be static)")
+      # Any other create is a request's, which no rebuild checks.
+      expect(refusals(create.([ system ]))).to eq([])
+      expect(refusals(create.([ system ]), rebuilding: "db", rebuilt_from: recorded)).to eq([])
+    end
+
+    it "still refuses a rebuild's plan that deletes or replaces a volume's file" do
+      values = { "vmdk_path" => "volumes/web/data.vmdk", "size" => 10, "type" => "thin" }
+      file = ->(actions) { { "address" => "vsphere_virtual_disk.web_data", "mode" => "managed", "type" => "vsphere_virtual_disk", "change" => { "actions" => actions, "before" => values, "after" => (values unless actions == %w[delete]) } } }
+      disks = [ system, volume ]
+      expect(refusals(replace(disks, disks), file.(%w[delete create]))).to eq([ "The plan would replace volume volumes/web/data.vmdk, deleting its data: refused." ])
+      expect(refusals(replace(disks, disks), file.(%w[delete]))).to eq([ "The plan would delete volume volumes/web/data.vmdk, which this change doesn't ask for: refused." ])
+    end
+
+    # A create never triggers a replace, whatever the marker holds (review of #359): no check counts it.
+    it "takes any creation of the marker for nothing, and reads a rebuilt file's marker and MAC address back" do
+      marker = ->(input, actions: %w[create], unknown: false) { { "address" => "module.a.terraform_data.rebuild", "module_address" => "module.a", "mode" => "managed", "type" => "terraform_data", "name" => "rebuild", "change" => { "actions" => actions, "after" => { "input" => input }, "after_unknown" => { "input" => unknown } } } }
+      calls = { "configuration" => { "root_module" => { "module_calls" => { "a" => { "source" => "../../modules/vm" } } } } }
+      action = ->(*changes) { described_class.new(calls.merge("resource_changes" => changes)).instances.sole.planned_action }
+      expect(action.(marker.(nil))).to eq("no-op") # every VM's, when modules/vm took the marker: nothing in vSphere
+      expect(action.(marker.("42"))).to eq("no-op") # a move's target, or a revert's source
+      expect(action.(marker.(nil, unknown: true))).to eq("no-op")
+      expect(action.(marker.("42", actions: %w[update]))).to eq("update")
+      plan = described_class.new(calls.merge("resource_changes" => [ marker.("42") ]))
+      expect([ plan.managed_changes, plan.resource_actions, plan.marker_created?("module.a"), plan.marker_created?("module.b") ]).to eq([ [], {}, true, false ])
+
+      literal = ->(value) { { "constant_value" => value } }
+      call = { "source" => "../../modules/vm",
+               "expressions" => { "name" => literal.("a"), "num_cpus" => literal.(1), "memory" => literal.(2048), "disk_gb" => literal.(20), "guest_id" => literal.("debian11_64Guest"),
+                                  "dns_zone" => literal.("example.net"), "disk_label" => literal.("disk0"), "ovf_path" => literal.("/rails/storage/images/x.ova"), "rebuild" => literal.("42"),
+                                  "mac_address" => literal.(assigned), "network_id" => { "references" => [ "module.placement.tenant_network_id" ] } } }
+      declared = -> { described_class.new({ "configuration" => { "root_module" => { "module_calls" => { "a" => call } } } }).instances.sole.declared }
+      expect(declared.()).to include("rebuild" => "42", "image_ovf" => "/rails/storage/images/x.ova", "mac_address" => assigned)
+      call["expressions"]["rebuild"] = { "references" => [ "var.x" ] }
+      call["expressions"]["mac_address"] = { "references" => [ "var.x" ] }
+      expect(declared.().keys).not_to include("rebuild", "mac_address")
+    end
+
+    it "reads the marker and the VM's id from the state the plan started from" do
+      child = { "address" => "module.web", "resources" => [ { "mode" => "managed", "type" => "terraform_data", "name" => "rebuild", "values" => { "input" => "42" } },
+                                                            { "mode" => "managed", "type" => "vsphere_virtual_machine", "name" => "this", "values" => { "id" => "new-uuid" } } ] }
+      plan = described_class.new({ "prior_state" => { "values" => { "root_module" => { "child_modules" => [ child ] } } } })
+      expect([ plan.marker_in_state("module.web"), plan.state_vm_id("module.web"), plan.marker_in_state("module.db"), plan.vm_change("module.web") ]).to eq([ "42", "new-uuid", nil, nil ])
+      bare = { "address" => "module.db", "resources" => [ { "mode" => "managed", "type" => "vsphere_virtual_machine", "name" => "this", "values" => {} } ] }
+      expect(described_class.new({ "prior_state" => { "values" => { "root_module" => { "child_modules" => [ bare ] } } } }).marker_in_state("module.db")).to be_nil
     end
   end
 end

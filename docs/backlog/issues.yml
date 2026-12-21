@@ -744,6 +744,20 @@
   - "A failed backup stops the rebuild; skipping it takes a second factor and is audited."
   blocked_by: [VOLUME-ROLES, P5-RUNS]
 
+- key: VOLUME-BACKUPS
+  title: "FR-7.1, FR-7.2: scope backups of persistent volumes"
+  milestone: 9
+  labels:
+  - "area:backups"
+  - "area:console"
+  covers: [FR-7.1, FR-7.2]
+  spec: specs/volume-backups.md
+  goal: "Backups of what persistent volumes hold, beyond PostgreSQL's, are scoped: the owner answers the spec's open questions before anything is designed or built."
+  done:
+  - "The owner has answered each open question in the spec: method, target, schedule, restore, and how a volume's backup gates a rebuild."
+  - "The answers are recorded in ADR 0017 or a new ADR, and the issues that build it are in the backlog."
+  blocked_by: []
+
 - key: MOUNT-MOVE
   title: "FR-7.3: move one mount point from one disk to another"
   milestone: 9
@@ -1375,6 +1389,20 @@
   - "The 7 instance files that set fleet_agent (fleet, sandbox, security, console, lb, shadetree, stg-shadetree) are rewritten through the console without it; their plans show no change."
   - "modules/vm has no fleet_agent variable, and git grep finds no fleet_agent = in tf-config outside comments; Infra CI passes."
   blocked_by: [FLEET-AGENT-SERVICE]
+
+- key: KEA-MATCH-MAC
+  title: "FR-6.7, FR-7.2: tenant Kea subnets match on MAC address only"
+  milestone: 9
+  labels:
+  - "area:network"
+  - "area:terraform"
+  covers: [FR-6.7, FR-7.2]
+  spec: specs/kea-match-mac.md
+  goal: "Kea on tenant subnets tells clients apart by MAC address only, with client-ID matching off (owner, 2026-12-21), so a rebuilt instance, which keeps its static MAC address but has a new client ID, keeps its lease and address."
+  done:
+  - "modules/tenant's Kea subnet turns client-ID matching off (the provider's match_client_id, on by default), in a pull request of its own after VOLUME-REBUILD's; the network project's plan changes only the tenants' Kea subnets, in place."
+  - "On the host, rebuilding an instance whose file already sets a static MAC address keeps its address."
+  blocked_by: [VOLUME-REBUILD]
 
 - key: SETTINGS-TAB
   title: "FR-S.6, FR-2.3: the instance's Settings tab as one line and one button per setting"

@@ -126,6 +126,9 @@ class Run < ApplicationRecord
 
   def failure_text = FAILURE_REASONS.fetch(failure_reason, failure_reason.to_s.humanize)
 
+  # What a failed run said about its failure (RunJob's "Failed: " line), or nil.
+  def failure_said = log_lines.where(stream: "console").where("text LIKE 'Failed: %'").reorder(position: :desc).first&.text&.delete_prefix("Failed: ")
+
   # The run's header and its change's card on open pages (runs/_header, runs/_change), replaced live by the worker.
   def broadcast_state
     Turbo::StreamsChannel.broadcast_replace_to(self, :state, target: "run_#{id}_header", partial: "runs/header", locals: { run: self })

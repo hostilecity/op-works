@@ -76,6 +76,12 @@ class VsphereGuestinfo
     session(vm_name) { |content, vm| properties(content, vm, "runtime.powerState").at_xpath("//vim25:propSet/vim25:val", NS)&.text }
   end
 
+  # The VM's UUID (config.uuid), which the provider takes for its id; nil when no VM has that name. A rebuild tells the
+  # VM it replaces from the new one by it (VOLUME-REBUILD).
+  def vm_id(vm_name)
+    session(vm_name) { |content, vm| properties(content, vm, "config.uuid").at_xpath("//vim25:propSet/vim25:val", NS)&.text.presence }
+  end
+
   # Whether the VM's guest tools run, so its guest has booted; false when no VM has that name.
   def tools_running?(vm_name)
     session(vm_name) { |content, vm| properties(content, vm, "guest.toolsRunningStatus").at_xpath("//vim25:propSet/vim25:val", NS)&.text == "guestToolsRunning" } || false

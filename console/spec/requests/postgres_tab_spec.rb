@@ -401,6 +401,20 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
       expect(flash[:notice]).to eq("Replacing shadetree_production on shadetree with its backup.")
     end
 
+    # VOLUME-REBUILD (review of #359): a rebuild holds the instance from its backup until its services are applied again.
+    it "restores, upgrades and maintains nothing while a rebuild holds the instance" do
+      vm_access!
+      bucket!
+      allow(RebuildRequest).to receive(:busy_refusal).and_return("shadetree is being rebuilt: run it once its services are applied again.")
+      post restore_instance_path(vm), params: { restore: { database: "shadetree_production", from: "latest", mode: "new" } }
+      expect(flash[:alert]).to eq("Nothing was restored: shadetree is being rebuilt: run it once its services are applied again.")
+      post maintain_postgres_instance_path(vm), params: { maintenance: { action: "vacuum", database: "shadetree_production" } }
+      expect(flash[:alert]).to eq("Nothing was run: shadetree is being rebuilt: run it once its services are applied again.")
+      PostgresRead.sole.update!(data: PostgresRead.sole.data.merge("latest_version" => "17.9"))
+      expect(Runs::PostgresUpgradeJob.refusal(vm)).to eq("shadetree is being rebuilt: run it once its services are applied again.")
+      expect(Run.where(job_type: %w[restore postgres_maintenance])).to be_empty
+    end
+
     it "restores into a new database in one step, leaves out a time when Latest is chosen, and refuses a bad time before step 2" do
       vm_access!
       bucket!

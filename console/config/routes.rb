@@ -47,6 +47,10 @@ Rails.application.routes.draw do
     # Resize and Retire (P2-RESIZE-RETIRE): each opens a change request.
     post :resize, on: :member
     post :retire, on: :member
+    # Rebuild on the current image, volumes kept (VOLUME-REBUILD): its backup first, or a change at once.
+    post :rebuild, on: :member
+    # Its volumes run again, carrying the rebuild (the run page's Retry, or the card's).
+    post :rebuild_volumes, on: :member
     post :move, on: :member
     post :check_services, on: :member
     # The Services tab's marketplace (SERVICES-MARKETPLACE): each opens a change of the VM's services file; install_services

@@ -59,7 +59,7 @@ class ResizeRequest
     end
     return ChangeRequest.hold_refusal([ instance.tenant ]) if ChangeRequest.hold_refusal([ instance.tenant ])
 
-    nil
+    RebuildRequest.hold_refusal(instance) # VOLUME-REBUILD: its backup holds the instance and its volumes
   end
 
   # A disk grow keeps the vCPU and memory it has; a resize, the disk.

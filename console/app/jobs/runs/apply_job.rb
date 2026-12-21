@@ -284,6 +284,8 @@ module Runs
     # it (Runs::VolumesJob). After an attached volume's Grow, it grows the filesystem online. The disk stays attached
     # whatever it finds; a failure to start it is only logged.
     def mount_volumes(change, log)
+      return rebuilt(change, log) if change.kind == "rebuild"
+
       # A request with volumes too (owner, 2026-12-21): cloud-init mounts them at first boot, and the run shows whether it did.
       requested = change.kind == "request" && Array(change.files.first.dig("write", "volumes")).any?
       return unless (ChangeRequest::VOLUME_KINDS.include?(change.kind) || (change.kind == "volume_grow" && change.attached_volume?) || requested) && change.applied?
@@ -295,19 +297,42 @@ module Runs
         return log.console("#{@volume_left_off} is off, so no volumes run was started: the first plan that sees it running starts one, and Disks offers Grow filesystem.")
       end
 
-      Runs.mount_volumes!(tenant: change.root, name: change.instance_name, actor: Audit::SYSTEM)
+      started = Runs.mount_volumes!(tenant: change.root, name: change.instance_name, actor: Audit::SYSTEM)
+      return log.console("A volumes run is already on its way for #{change.instance_name}, so no other was started: if a volume isn't mounted once it ends, Retry it from its run.") unless started
+
       log.console("Mounting #{change.instance_name}'s volumes with Ansible, in a run of its own.")
     rescue StandardError => e
       log.console("Couldn't start the volumes step on #{change.instance_name} (#{e.class.name.demodulize}); retry it from its run.")
     end
 
+    # A rebuild (VOLUME-REBUILD) applied: the new VM mounts its volumes at first boot, then the volumes step checks them
+    # (and formats only a blank one, as ever). It is always started, volumes or none, as it is the first contact with the
+    # new VM, which trusts its new SSH host key (review of #359); with none, it only waits for the instance and cloud-init.
+    # Its services are installed again only once it has succeeded (Runs::VolumesJob#services_next), so none starts
+    # before its volumes are mounted. A failure to start it is only logged: the run page's Retry starts it again.
+    def rebuilt(change, log)
+      return unless change.applied?
+
+      started = Runs.mount_volumes!(tenant: change.root, name: change.instance_name, actor: Audit::SYSTEM, change:)
+      unless started
+        return log.console("Another volumes run is already on its way for #{change.instance_name}, so the rebuild's own, which trusts its new SSH host key and installs its services again, " \
+                           "wasn't started: start it with Retry on its Settings tab once that run ends.")
+      end
+
+      log.console("Checking #{change.instance_name}'s volumes with Ansible, in a run of its own, which trusts its new SSH host key; its services are installed again once it succeeds.")
+    rescue StandardError => e
+      log.console("Couldn't start #{change.instance_name}'s volumes run after the rebuild (#{e.class.name.demodulize}); start it with Retry on its Settings tab.")
+    end
+
     # What the request's approval covers of its services (SERVICES-MARKETPLACE): its services file and the ansible/ tree on
     # main at the merge, fingerprinted as a services change's check is (ServicesPlan). Runs::ServiceInstallJob installs
     # only while main's are the same; otherwise a services change, checked and approved, does. nil without services.
+    # A rebuild's services are main's file as it is at the apply, which its approval covers as a request's does: the VM's
+    # file and tree at the merge (VOLUME-REBUILD). Without a services file, there is nothing to install again.
     def request_services_plan(change, log, workspace)
-      return nil unless change.kind == "request" && change.services_file
-
       file = workspace.join("repo", Generated::ServicesFile.path_for(change.root, change.instance_name))
+      return nil unless (change.kind == "request" && change.services_file) || (change.kind == "rebuild" && file.file?)
+
       ServicesPlan.for(file.file? ? file.read : "", ansible_tree(log, workspace), nil).fingerprint
     end
 
@@ -318,15 +343,16 @@ module Runs
     # A request's VM grows its disk by itself or not for as long as it exists: recorded on its instance (VM-ONE-SHAPE),
     # which Resize reads, and which TENANT-MOVE carries with the row. An instance row from a VM of the same name retired
     # before is the new VM's now; a new name's row is made by the next plan, which copies it (Runs::InstanceSync).
+    # A rebuild's new VM is created from main's template too.
     def guest_grows_disk_on_instance(change)
-      return unless change.kind == "request"
+      return unless %w[request rebuild].include?(change.kind)
 
       Instance.find_by(tenant: change.root, name: change.instance_name)&.update!(guest_grows_disk: change.guest_grows_disk)
     end
 
     def grows_disk?(change, workspace)
       template = workspace.join(GROW_ROOT_TEMPLATE)
-      change.kind == "request" && template.file? && template.read.include?("grow-root.timer")
+      %w[request rebuild].include?(change.kind) && template.file? && template.read.include?("grow-root.timer")
     end
 
     # Waits, before anything is locked, held or merged, for an earlier apply on the same root or instance to end, then for CI to pass

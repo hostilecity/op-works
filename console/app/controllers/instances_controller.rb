@@ -7,12 +7,14 @@ class InstancesController < ApplicationController
   include ShowsTenantPage
 
   before_action -> { refuse_unknown_tenant(instances_path) }
-  before_action :load_instance, only: %i[show resize retire move check_services install_service edit_service remove_service install_services check_approve_services expose unexpose change_backups sizes check_backups refresh_tunnel tunnel_route test_restore restore refresh_runner restart_runner restart_services]
-  before_action -> { response.headers["Cache-Control"] = "no-store" }, only: %i[show resize retire move restore]
+  before_action :load_instance, only: %i[show resize retire rebuild rebuild_volumes move check_services install_service edit_service remove_service install_services check_approve_services expose unexpose change_backups sizes check_backups refresh_tunnel tunnel_route test_restore restore refresh_runner restart_runner restart_services]
+  before_action -> { response.headers["Cache-Control"] = "no-store" }, only: %i[show resize retire rebuild move restore]
   # Replacing a database (SERVICE-TABS-POSTGRES, FR-5.4): its name typed, checked before the code so a wrong name doesn't
   # spend one, then a fresh second factor.
   before_action :confirm_replaced_name, only: :restore, if: :replace_confirmed?
   require_second_factor "replace_database", fresh: true, only: :restore, if: :replace_confirmed?
+  # Rebuild (VOLUME-REBUILD): skipping the instance's backup takes a fresh second factor and is audited (ADR 0017).
+  require_second_factor "skip_rebuild_backup", fresh: true, only: :rebuild, if: :skip_rebuild_backup?
 
   # The list (INSTANCES-TABLE, mockup instances-v2.html): attention first, then name, unless a header sorts it. The
   # filters are query parameters, so a filtered list can be linked; the Tenant select in the filter row scopes it.
@@ -135,6 +137,10 @@ class InstancesController < ApplicationController
     row = InstanceService.for(@instance)
     policy = row&.services&.dig("backup_agent") if row&.backup_policy?
     return redirect_to(instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "#{@instance.name} has no backup policy on main.") unless policy.is_a?(Hash)
+    # VOLUME-REBUILD: not while a rebuild holds the instance, which would back it up, shut it down or replace it.
+    if (busy = RebuildRequest.busy_refusal(@instance))
+      return redirect_to(instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "Nothing was restored: #{busy}")
+    end
     unless Array(policy["databases"]).include?(parameters[:database])
       return redirect_to(instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "Nothing was restored: #{parameters[:database].presence || 'no database'} isn't one the policy backs up.")
     end
@@ -264,6 +270,46 @@ class InstancesController < ApplicationController
     redirect_to change_request_path(change), notice: "Retiring #{@instance.name}. The worker is opening the pull request and planning it."
   end
 
+  # Rebuild on the current image, volumes kept (VOLUME-REBUILD, FR-7.2; the Settings tab's Image card and its dialog, mockups settings-tab*.html; owner,
+  # 2026-12-21). With a PostgreSQL backup on, Back up and rebuild starts the backup, which holds the instance, and the
+  # worker opens the change once it succeeds; skipping it (a fresh second factor) opens the change at once, as does Rebuild
+  # without a backup. The instance's name, typed, confirms losing what is on its system disk, when anything is.
+  def rebuild
+    # The services the card listed as on the system disk: the change opens only if they are all there is (review of #359).
+    confirmed = params[:confirmed_data].is_a?(Array) ? params[:confirmed_data] : []
+    @rebuild = RebuildRequest.new(instance: @instance, confirm_name: params[ConfirmsName::PARAM], confirmed:)
+    params[:dialog] = "rebuild" # a refused one shows its dialog again, with the reason
+    back = instance_path(@instance, tab: "settings", anchor: "rebuild_heading")
+    if @rebuild.backup? && !skip_rebuild_backup?
+      run = @rebuild.back_up!(actor: Current.operator)
+      return render(:show, status: :unprocessable_content) unless run
+
+      return redirect_to(back, notice: "Rebuilding #{@instance.name}: it is backed up first.")
+    end
+
+    change = @rebuild.submit!(actor: Current.operator, skipped: skip_rebuild_backup?)
+    return render(:show, status: :unprocessable_content) unless change
+
+    redirect_to change_request_path(change), notice: "Rebuilding #{@instance.name}. It needs your approval once it is ready."
+  end
+
+  # A rebuild's volumes run again (VOLUME-REBUILD; review of #359): the failed run's Retry, or the Image card's when it
+  # never started. It carries the rebuild, so that its first contact trusts the new SSH host key while the change marks
+  # it, and its success installs the services again. Only this VM's latest rebuild, and only while it needs it.
+  def rebuild_volumes
+    back = instance_path(@instance, tab: "settings", anchor: "rebuild_heading")
+    change = RebuildRequest.retry_change(@instance, params[:change_request])
+    return redirect_to(back, alert: "There is no rebuild of #{@instance.name} whose volumes run is to be started again.") unless change
+    if (open = ChangeRequest.open_volume_change(@instance.tenant, @instance.name))
+      return redirect_to(back, alert: "Change ##{open.id} (#{open.title}) is open on #{@instance.name}: run the volumes step once it is done.")
+    end
+
+    run = Runs.mount_volumes!(tenant: @instance.tenant, name: @instance.name, actor: Current.operator, change:)
+    return redirect_to(run_path(run), notice: "Checking #{@instance.name}'s volumes again after its rebuild.") if run
+
+    redirect_to(back, alert: "The volumes step on #{@instance.name} is already running.")
+  end
+
   # Move to another tenant (TENANT-MOVE, ADR 0023 point 5; mockup instance-move.html): one change across the target's,
   # the source's and the network project's roots, once a target is picked and the name typed (it restarts the VM and
   # changes its address).
@@ -324,6 +370,8 @@ class InstancesController < ApplicationController
     params[:dialog] = "restore_confirm"
     render(:show)
   end
+
+  def skip_rebuild_backup? = params[:skip_backup] == "1" && RebuildRequest.backup?(@instance)
 
   def confirm_replaced_name
     database = restore_form["database"].to_s.strip
@@ -394,6 +442,7 @@ class InstancesController < ApplicationController
     @planning_run = Run.where(job_type: "plan", state: %w[queued running], root: @instance.tenant).order(:id).last
     @planning = @planning_run.present?
     @retire = RetireRequest.new(instance: @instance)
+    @rebuild = RebuildRequest.new(instance: @instance)
     @move = MoveRequest.new(instance: @instance, target: move_target)
     @resize = default_resize
   end

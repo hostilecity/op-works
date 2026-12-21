@@ -127,7 +127,7 @@ docs/
 - Credentials are encrypted at rest, decrypted only in the worker, and never returned to the browser after saving.
 - Each integration has a connection test that proves it works and, where possible, that it has no more access than it needs (for example, that a VM's backup key cannot delete).
 - Cloudflare's test also lists the zones' account's Access applications and identity providers, writing nothing, which proves the token's two Access permissions for Cloudflare Access (FR-6.9, ADR 0025); it records the account, the applications' hostnames and whether there is a One-time PIN login method. These reads are optional results, as Cloudflare Tunnel's: their failure refuses only Cloudflare Access, never the integration's other uses.
-- fleet-cmdb's is a service credential for its operator API (its ADR 0033), on its private agent hostname. The test proves it holds `hosts:read`, `hosts:preregister` and `hosts:retire`, and not `hosts:reenroll`, without writing anything. (ADR 0015)
+- fleet-cmdb's is a service credential for its operator API (its ADR 0033), on its private agent hostname. The test proves it holds `hosts:read`, `hosts:preregister`, `hosts:retire` and `hosts:reenroll` (owner, 2026-12-21: a rebuilt instance's fleet agent keeps its host), without writing anything, and names a scope that is missing. (ADR 0015 as amended)
 
 ### FR-S.7 Tenants
 
@@ -457,6 +457,8 @@ The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 
 
 - An instance can be rebuilt on the current image: its VM and root disk are replaced, and its volumes, name, size, network, DNS record, grants and services are kept. The services are applied again after first boot.
 - A rebuild is a change request whose plan shows the VM replaced and each volume kept. If the instance has a database backup policy, the rebuild takes a backup first and stops if it fails; skipping it takes a fresh second factor and is audited.
+- The backup is the instance's PostgreSQL backup (pg_dump or pgBackRest); the worker opens the change once it succeeds, holding the instance meanwhile. Data a service keeps on the system disk is listed, and the instance's name typed to confirm losing it. The worker shuts the instance down cleanly before the apply (owner, 2026-12-21, ADR 0017 amendment).
+- Each instance has a static MAC address the console assigns, at its request or, for an existing instance, at its first rebuild (when its address may change, that one time), and every rebuild keeps it. Its fleet agent keeps its fleet-cmdb host, re-enrolled (owner, 2026-12-21, ADR 0017 and ADR 0015 amendments).
 
 ### FR-7.3 Roles on volumes
 

@@ -95,6 +95,7 @@ module Runs
 
     # Applies (the block) in the change's sequence. plan: the merged commit's, which says what the volume is attached to.
     def volume_apply(change, run, log, workspace, plan, &apply)
+      return rebuild_apply(change, log, plan, &apply) if change.kind == "rebuild"
       return apply.call unless ChangeRequest::VOLUME_CHANGE_KINDS.include?(change.kind)
 
       if change.kind == "volume_delete"
@@ -176,6 +177,97 @@ module Runs
       confirm_size!(change, log, guest, vm:)
     end
 
+    # A rebuild (VOLUME-REBUILD; owner, 2026-12-21): Grow's sequence around the replace. The worker records the VM it
+    # replaces (rebuild_identity: its id, MAC address and disks) and the power-off, and shuts the guest down cleanly, so
+    # PostgreSQL stops cleanly; Terraform's replace then destroys the old VM and creates and boots the new one. If the
+    # apply fails, the VM with the name is powered on again, as Grow does, and one the apply destroyed without creating
+    # the new one is said loudly, whether or not it was running. Once the VM with the name isn't the one recorded, its SSH
+    # host key is to be trusted by this change's own volumes run alone (host_key_retrust_at, Runs::AnsibleWork), applied
+    # or not, so a partial apply is marked too (review of #359).
+    #
+    # A plan that finishes an earlier apply of it (ChangeRequestWork#finishing_rebuild!: the VM gone, or replaced with its
+    # record left) has nothing to shut down: it is applied, and the instance marked for its new key.
+    def rebuild_apply(change, log, plan, &apply)
+      vm = change.instance_name
+      guest = volume_guest
+      replace = plan.vm_change("module.#{vm}")
+      return finish_rebuild(change, log, guest, vm, &apply) unless replace && replace.dig("change", "actions").include?("delete")
+
+      identity = Runs::TerraformPlan.rebuild_identity(replace)
+      change.update_columns(rebuild_identity: identity)
+      off = shut_down!(change, guest, vm, log)
+      log.console("#{vm} was off before the rebuild: the new instance starts once it is created.") unless off
+      # From here the old VM is off: its fleet agent no longer reports (Runs::FleetEnrollment#old_machine?).
+      change.update_columns(rebuild_identity: identity.merge("recorded_at" => Time.current.utc.iso8601))
+      begin
+        apply.call
+      rescue StandardError => e # Runs::Ended too
+        rebuild_failed!(change, guest, vm, log, e, off)
+        raise e
+      end
+      change.update_columns(host_key_retrust_at: Time.current)
+      rebuilt_running!(change, guest, vm, log)
+    end
+
+    # The rest of an earlier apply: the VM created, if it is gone, and its record. The VM with the name is the new one.
+    def finish_rebuild(change, log, guest, vm, &apply)
+      log.console("Finishing #{vm}'s rebuild: an earlier apply of it stopped after its marker was applied.")
+      apply.call
+      change.update_columns(host_key_retrust_at: Time.current)
+      rebuilt_running!(change, guest, vm, log)
+    rescue StandardError
+      identity_changed!(change, guest, vm, log)
+      raise
+    end
+
+    # The apply failed: the VM with the name is powered on if this run shut it down (the old one, or a new one Terraform
+    # created and didn't boot). One it destroyed without creating the new one has nothing to power on: said loudly, even
+    # when it was off before. off: whether this run shut it down.
+    def rebuild_failed!(change, guest, vm, log, failure, off)
+      why = (failure.message.presence || failure.class.name.demodulize).first(200)
+      state = guest.power_state(vm)
+      if state.nil?
+        change.update_columns(volume_powered_off_at: nil, host_key_retrust_at: Time.current)
+        raise Runs::Failure.new("error", "#{vm} is gone: the apply destroyed it and didn't create the new instance (#{why}). Its volumes are kept, detached. " \
+                                         "Read this run's log, then Plan again on this change, which creates it")
+      end
+      identity_changed!(change, guest, vm, log)
+      return unless off
+      return change.update_columns(volume_powered_off_at: nil) if state == "poweredOn"
+
+      powered_on!(change, guest, vm, log, "the apply didn't finish (#{why}), and")
+    rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
+      change.update_columns(host_key_retrust_at: Time.current) # which VM it is now can't be read: only the rebuild's own run may trust a key
+      raise Runs::Failure.new("error", "#{vm} may be powered off: the apply didn't finish (#{why}), and its power state can't be read (#{e.message.first(200)}). " \
+                                       "Power it on in ESXi's host client now")
+    end
+
+    # Marks the change for its new host key when the VM with the name isn't the one it recorded before the apply.
+    def identity_changed!(change, guest, vm, log)
+      now = guest.vm_id(vm)
+      return if now.present? && now == change.rebuild_identity.to_h["id"]
+
+      change.update_columns(host_key_retrust_at: Time.current)
+      log.console("#{vm} isn't the instance it was before this apply: its new SSH host key is trusted only by this rebuild's own volumes run.")
+    rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable
+      change.update_columns(host_key_retrust_at: Time.current)
+    end
+
+    # Applied: Terraform created and powered on the new VM. It is confirmed on, powered on if not, and waited for.
+    def rebuilt_running!(change, guest, vm, log)
+      state = begin
+        guest.power_state(vm)
+      rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
+        return log.console("#{vm} was rebuilt, but its power state couldn't be read (#{e.message.first(200)}): look at it in ESXi's host client.")
+      end
+      if state == "poweredOn"
+        change.update_columns(volume_powered_off_at: nil)
+      else
+        powered_on!(change, guest, vm, log, "the rebuild was applied, but it is off and")
+      end
+      booted(guest, vm, log)
+    end
+
     # A Grow that left its instance off, whether it was off already or the worker couldn't power it on again: its
     # filesystem grows once it runs (owner, 2026-12-21). Disks says so, with Grow filesystem, and the first plan that
     # sees the instance running starts the volumes step (Runs::PlanJob#grow_filesystems).
@@ -205,10 +297,10 @@ module Runs
       return false if state == "poweredOff"
       raise Runs::Failure.new("refused", "#{vm} is #{state}: power it on or off first. Nothing was applied") unless state == "poweredOn"
       # The Disks screen refuses this already; the worker checks too, as a shutdown would stop the worker itself.
-      raise Runs::Failure.new("refused", "#{vm} runs the console: growing its volume would power it off mid-apply. Nothing was applied") if console_vm?(change, vm)
+      raise Runs::Failure.new("refused", "#{vm} runs the console: the #{power_purpose(change)} would power it off mid-apply. Nothing was applied") if console_vm?(change, vm)
 
       change.update_columns(volume_powered_off_at: Time.current)
-      log.console("Shutting #{vm}'s guest down for the grow.")
+      log.console("Shutting #{vm}'s guest down for the #{power_purpose(change)}.")
       begin
         guest.shutdown_guest(vm)
         off = wait_until(SHUTDOWN_WAIT) { guest.power_state(vm) == "poweredOff" }

@@ -40,6 +40,7 @@ module Runs
       "cloudflare_zero_trust_access_policy" => %w[id],
       "cloudflare_zero_trust_tunnel_cloudflared" => %w[id cname tunnel_token],
       "random_bytes" => %w[base64 hex],
+      "terraform_data" => %w[id output],
       "opnsense_firewall_filter" => %w[id], "opnsense_firewall_nat_port_forward" => %w[id], "opnsense_firewall_alias" => %w[id],
       "opnsense_interfaces_vlan" => %w[id], "opnsense_kea_subnet" => %w[id]
     }.freeze
@@ -84,18 +85,23 @@ module Runs
       type = action.type
       action.changed.reject do |leaf|
         known.include?(leaf.key) || provider_only?(type, leaf) ||
-          (action.create? && (leaf.unknown ? PICKED.fetch(type, []).include?(leaf.key) : unset?(type, leaf)))
+          ((action.create? || action.replace?) && (leaf.unknown ? PICKED.fetch(type, []).include?(leaf.key) : fresh?(action, leaf)))
       end
     end
 
     def provider_only?(type, leaf) = PROVIDER_ONLY.fetch(type, []).any? { leaf.key == _1 || leaf.key.start_with?("#{_1}.") }
 
     # Whether a new thing's setting is what it is when nobody sets it.
-    def unset?(type, leaf)
-      defaults = DEFAULTS.fetch(type, {})
-      return leaf.after == defaults[leaf.key] if defaults.key?(leaf.key)
+    def unset?(type, leaf) = unset_value?(type, leaf.key, leaf.after)
 
-      leaf.after.blank? || leaf.after == 0
+    # The same for one made again, unless what it replaces had it set: then it is a change.
+    def fresh?(action, leaf) = unset?(action.type, leaf) && (action.create? || unset_value?(action.type, leaf.key, leaf.before))
+
+    def unset_value?(type, key, value)
+      defaults = DEFAULTS.fetch(type, {})
+      return value == defaults[key] if defaults.key?(key)
+
+      value.blank? || value == 0
     end
 
     # Whether the setting's value may be shown: a list of its own type's, and a DNS record's content only for a record

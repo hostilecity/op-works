@@ -1,19 +1,19 @@
 module Integrations
   module Checks
     # fleet-cmdb through its operator API (fleet-cmdb ADR 0033; ADR 0015 here): the credential holds the scopes the
-    # console uses (hosts:read, hosts:preregister, hosts:retire) and not hosts:reenroll, which could hand over an enrolled
-    # host's identity (NFR-1). The write scopes are proved without writing: fleet-cmdb checks the scope before the body
-    # and before looking up a host, so a request with an empty body, or for a host id that doesn't exist, answers 403
-    # without the scope and 400, 422 or 404 with it, and changes nothing.
+    # console uses (hosts:read, hosts:preregister, hosts:retire, and hosts:reenroll, which re-enrolls a rebuilt instance's
+    # host and which the owner accepted on 2026-12-21, ADR 0015 as amended). The write scopes are proved without writing:
+    # fleet-cmdb checks the scope before the body and before looking up a host, so a request with an empty body, or for a
+    # host id that doesn't exist, answers 403 without the scope and 400, 422 or 404 with it, and changes nothing.
     class FleetCmdb < Check
       PROBE = "console-integration-check.invalid".freeze
       NO_HOST = 999_999_999_999_999_999 # 18 digits, as fleet-cmdb's routes allow, and no host's id
-      USED = { "hosts:preregister" => [ "/hosts", {} ], "hosts:retire" => [ "/hosts/#{NO_HOST}/retire", { hostname: PROBE } ] }.freeze
-      UNWANTED = { "hosts:reenroll" => [ "/hosts/#{NO_HOST}/reenroll", {} ] }.freeze
-      # fleet-cmdb's Replace keeps a credential's scopes, so other scopes need a new credential, which doesn't manage the
-      # hosts the old one pre-registered (its lineage; fleet-cmdb ADR 0033).
-      NEW_CREDENTIAL = "Replace keeps a credential's scopes, so create a new one in fleet-cmdb with hosts:read, hosts:preregister and hosts:retire only; " \
-                       "the hosts the console pre-registered with the old one are then retired there by hand".freeze
+      USED = { "hosts:preregister" => [ "/hosts", {} ], "hosts:retire" => [ "/hosts/#{NO_HOST}/retire", { hostname: PROBE } ],
+               "hosts:reenroll" => [ "/hosts/#{NO_HOST}/reenroll", {} ] }.freeze
+      # fleet-cmdb fixes a credential's scopes when it is created, and Replace keeps them, so other scopes need a new
+      # credential, which doesn't manage the hosts the old one pre-registered (its lineage; fleet-cmdb ADR 0033).
+      NEW_CREDENTIAL = "fleet-cmdb fixes a credential's scopes when it is created, so create a new one there with hosts:read, hosts:preregister, hosts:retire " \
+                       "and hosts:reenroll; the hosts the console pre-registered with the old one are then retired there by hand".freeze
 
       private
 
@@ -30,17 +30,20 @@ module Integrations
         when 404 then stop("No operator API at this address: fleet-cmdb serves it on its private agent hostname (its ADR 0033)")
         else stop("fleet-cmdb answered #{said(response, 'error', 'message')}")
         end
-        held = USED.keys.select { scope?(_1, USED) }
+        held = USED.keys.select { scope?(_1) }
         missing = USED.keys - held
-        missing.empty? ? passed("Holds #{USED.keys.to_sentence}, to pre-register and retire its own hosts") : failed("The credential lacks #{missing.to_sentence}. #{NEW_CREDENTIAL}")
-        extra = UNWANTED.keys.select { scope?(_1, UNWANTED) }
-        extra.empty? ? passed("Doesn't hold hosts:reenroll") : failed("The credential holds #{extra.to_sentence}, which the console doesn't use. #{NEW_CREDENTIAL}")
+        return passed("Holds #{USED.keys.to_sentence}, to pre-register, retire and re-enroll its own hosts") if missing.empty?
+
+        failed("The credential lacks #{missing.to_sentence}#{REENROLL if missing.include?('hosts:reenroll')}. #{NEW_CREDENTIAL}")
       end
+
+      # Why the console needs the high-risk scope (owner, 2026-12-21).
+      REENROLL = " (a rebuilt instance's fleet agent keeps its host with it)".freeze
 
       # Whether fleet-cmdb let the request past its scope check. Anything but a 403 or a 404 for the probe's own reason
       # is a refusal the test can't read, so it stops.
-      def scope?(scope, probes)
-        path, body = probes.fetch(scope)
+      def scope?(scope)
+        path, body = USED.fetch(scope)
         response = http.post("#{api}#{path}", body: body.to_json, headers: auth.merge("Content-Type" => "application/json"))
         return false if response.status == 403
         return true if [ 400, 404, 422 ].include?(response.status)

@@ -1,0 +1,50 @@
+<%# The Settings tab's Image card (VOLUME-REBUILD, FR-7.2, ADR 0017; mockups settings-tab*.html): the image it runs, whether
+    a newer one is promoted, and Rebuild, whose dialog has the detail. Under the hairline, one line: what is kept, where a
+    rebuild under way is, or how the last one failed, with Retry. When it can't be rebuilt, a short reason is in the
+    button's place. %>
+<%# locals: (instance:, rebuild:) %>
+<% progress = rebuild.status %>
+<% failed = progress&.state == :failed %>
+<% under_way = rebuild_under_way?(rebuild) %>
+<% again = rebuild_retry(instance, rebuild) if failed %>
+<% running = running_image(instance) %>
+<% current = rebuild_up_to_date?(instance, rebuild) unless under_way || (failed && progress.change&.applied?) %>
+<section class="setting" id="rebuild" aria-labelledby="rebuild_heading">
+  <div class="setting-row">
+    <h2 id="rebuild_heading">Image</h2>
+    <div class="setting-state">
+      <% if running %><span class="font-mono text-[13px] break-all"><%= running %></span><% else %><span class="text-muted">Not known</span><% end %>
+      <% unless current.nil? %><span id="rebuild_image_state" class="<%= current ? "pill-ok" : "pill-new" %>"><%= current ? "Up to date" : "Update available" %></span><% end %>
+    </div>
+    <%# A failed rebuild's own change stops another one: its page, linked below, is where it goes on. %>
+    <% if !under_way && rebuild.blocked && !(progress&.change && rebuild.blocked.target == progress.change) %>
+      <span class="setting-why setting-act" id="rebuild_blocked"><%= rebuild_why(instance, rebuild.blocked) %></span>
+    <% elsif !under_way && !again && rebuild.blocked.nil? %>
+      <%= link_to "Rebuild", rebuild_dialog_path(instance), id: "rebuild_open", class: "btn-outline setting-act" %>
+    <% end %>
+  </div>
+  <% if under_way %>
+    <% words, target = rebuild_progress(progress) %>
+    <% ready = progress.state == :waiting && !progress.change.proposing? %>
+    <div class="setting-foot now" role="status" id="rebuild_state">
+      <% if ready %><%= status(:warn, "") %><% else %><span class="setting-spin" aria-hidden="true"></span><% end %>
+      <span><%= words %></span>
+      <span class="end"><%= link_to ready ? "Review" : "Details", target %></span>
+    </div>
+  <% elsif failed %>
+    <div class="setting-foot bad" role="alert" id="rebuild_state">
+      <%= status(:fail, "") %>
+      <span class="msg"><%= rebuild_failure(instance, rebuild) %> <%= link_to "Details", (progress.change&.applied? && progress.run) || progress.change || progress.run %></span>
+      <% case again %>
+      <% when :volumes %>
+        <%= button_to "Retry", rebuild_volumes_instance_path(instance), params: { change_request: progress.change.id }, method: :post, id: "rebuild_retry", class: "btn-outline btn-sm2" %>
+      <% when :services %>
+        <%= button_to "Retry", install_services_instance_path(instance), method: :post, id: "rebuild_retry", class: "btn-outline btn-sm2" %>
+      <% when :dialog %>
+        <%= link_to "Retry", rebuild_dialog_path(instance), id: "rebuild_open", class: "btn-outline btn-sm2" %>
+      <% end %>
+    </div>
+  <% elsif rebuild.blocked.nil? && (line = rebuild_line(rebuild)) %>
+    <p class="setting-foot" id="rebuild_line"><%= line %></p>
+  <% end %>
+</section>

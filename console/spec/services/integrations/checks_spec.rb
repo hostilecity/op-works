@@ -326,7 +326,7 @@ RSpec.describe Integrations::Check do
     def answer(status, body = {}) = stub_request(:get, "#{api}/hosts?hostname=console-integration-check.invalid").with(headers: { "Authorization" => "Bearer #{credential}" }).to_return(json(body, status:))
 
     # How fleet-cmdb answers each write probe: 403 without the scope, the body's or the lookup's refusal with it.
-    def scopes(preregister: 400, retire: 404, reenroll: 403)
+    def scopes(preregister: 400, retire: 404, reenroll: 404)
       stub_request(:post, "#{api}/hosts").with(body: "{}", headers: { "Authorization" => "Bearer #{credential}" }).to_return(json({ error: { code: "x" } }, status: preregister))
       stub_request(:post, "#{api}/hosts/#{no_host}/retire").with(body: { hostname: "console-integration-check.invalid" }.to_json).to_return(json({}, status: retire))
       stub_request(:post, "#{api}/hosts/#{no_host}/reenroll").with(body: "{}").to_return(json({}, status: reenroll))
@@ -334,13 +334,17 @@ RSpec.describe Integrations::Check do
 
     before { scopes }
 
-    it "reads hosts and holds the scopes the console uses and no other, writing nothing (ADR 0015)" do
+    # hosts:reenroll is required since the owner accepted it for rebuilds (ADR 0015 as amended, 2026-12-21).
+    it "reads hosts and holds the scopes the console uses, hosts:reenroll among them, writing nothing (ADR 0015)" do
       answer(200, hosts: [])
-      expect(results).to eq([ [ true, "Reads hosts through fleet-cmdb's operator API" ], [ true, "Holds hosts:preregister and hosts:retire, to pre-register and retire its own hosts" ],
-                              [ true, "Doesn't hold hosts:reenroll" ] ])
+      expect(results).to eq([ [ true, "Reads hosts through fleet-cmdb's operator API" ],
+                              [ true, "Holds hosts:preregister, hosts:retire, and hosts:reenroll, to pre-register, retire and re-enroll its own hosts" ] ])
+      new_one = "fleet-cmdb fixes a credential's scopes when it is created, so create a new one there with hosts:read, hosts:preregister, hosts:retire and hosts:reenroll; " \
+                "the hosts the console pre-registered with the old one are then retired there by hand"
       scopes(preregister: 422, retire: 403, reenroll: 404)
-      expect(results.drop(1)).to eq([ [ false, "The credential lacks hosts:retire. Replace keeps a credential's scopes, so create a new one in fleet-cmdb with hosts:read, hosts:preregister and hosts:retire only; the hosts the console pre-registered with the old one are then retired there by hand" ],
-                                      [ false, "The credential holds hosts:reenroll, which the console doesn't use. Replace keeps a credential's scopes, so create a new one in fleet-cmdb with hosts:read, hosts:preregister and hosts:retire only; the hosts the console pre-registered with the old one are then retired there by hand" ] ])
+      expect(results.drop(1)).to eq([ [ false, "The credential lacks hosts:retire. #{new_one}" ] ])
+      scopes(reenroll: 403)
+      expect(results.drop(1)).to eq([ [ false, "The credential lacks hosts:reenroll (a rebuilt instance's fleet agent keeps its host with it). #{new_one}" ] ])
       scopes(preregister: 500)
       expect(results.last).to eq([ false, "fleet-cmdb answered HTTP 500 when the test checked hosts:preregister" ])
     end

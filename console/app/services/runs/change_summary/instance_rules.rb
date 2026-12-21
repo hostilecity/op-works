@@ -5,7 +5,7 @@ module Runs
       private
 
       # What modules/vm and modules/cloud-init set on a new VM: shown (size, image, disks), or where it is placed.
-      NEW_VM = %w[name num_cpus memory guest_id datacenter_id resource_pool_id datastore_id host_system_id enable_disk_uuid network_interface[].network_id
+      NEW_VM = %w[name num_cpus memory guest_id datacenter_id resource_pool_id datastore_id host_system_id enable_disk_uuid network_interface[].network_id network_interface[].use_static_mac network_interface[].mac_address
                   ovf_deploy[].local_ovf_path ovf_deploy[].disk_provisioning disk[].label disk[].size disk[].attach disk[].path disk[].datastore_id disk[].unit_number disk[].io_share_count
                   extra_config.guestinfo.metadata extra_config.guestinfo.metadata.encoding extra_config.guestinfo.userdata extra_config.guestinfo.userdata.encoding].freeze
       NEW_DISK = %w[size vmdk_path datastore datacenter type create_directories].freeze
@@ -88,15 +88,72 @@ module Runs
         return access_control?(action) if action.address.start_with?("module.access_control_#{@name}.")
         return false unless action.delete?
         return gone("Address", fqdn(action, :before)) if own?(action, "cloudflare_record.this[0]")
+        return true if own?(action, MARKER) # goes with the instance
         return false unless own?(action, "vsphere_virtual_machine.this")
 
         disks = action.blocks("before", "disk") or return false
         gone("Instance", @name)
         effect("bad", "#{@name} and its system disk are erased, for good")
+        kept_volumes(disks)
+      end
+
+      # The volumes an instance leaves behind, which no action touches.
+      def kept_volumes(disks)
         touched = @actions.select { _1.type == "vsphere_virtual_disk" }.map { TerraformPlan.volume_path(_1.before("vmdk_path")) }
         disks.select { _1["attach"] }.map { [ TerraformPlan.volume_path(_1["path"]), _1["size"] ] }.reject { touched.include?(_1.first) }
              .each { |path, size| effect("note", "Kept: volume #{volume_name(path)}, #{gb(size)}") }
         true
+      end
+
+      # modules/vm's rebuild marker (VOLUME-REBUILD): the first plan after the module took it creates one for every
+      # instance, which changes nothing on it (TerraformPlan.marker_create?). Said once, whatever the change, so the plan's
+      # count of things to add is accounted for.
+      MARKER = "terraform_data.rebuild".freeze
+
+      def marker?(action)
+        return false unless action.create? && action.type == "terraform_data" && action.address.match?(/\Amodule\.[^.]+\.terraform_data\.rebuild\z/) && covers?(action, "input")
+
+        (@marked ||= []) << action.address[/\Amodule\.([^.\[]+)/, 1]
+      end
+
+      def marked
+        others = @marked.to_a - (%w[request move].include?(@change.kind) ? [ @name ] : [])
+        effect("note", "#{others.to_sentence} #{others.one? ? 'gets' : 'get'} an empty rebuild record, which changes nothing on #{others.one? ? 'it' : 'them'}") if others.any?
+      end
+
+      # A rebuild: the instance made again from an image with its volumes, through its marker, and its record after it. A
+      # plan that finishes one whose instance is gone already only creates it.
+      def rebuild?(action)
+        return action.update? && covers?(action, "input") if own?(action, MARKER)
+        return follows_address?(action) || (action.create? && new_record(action)) if own?(action, "cloudflare_record.this[0]")
+        return false unless own?(action, "vsphere_virtual_machine.this") && (action.replace? || action.create?)
+
+        disks = action.blocks("after", "disk") or return false
+        image = image_of(action.after("ovf_deploy", 0, "local_ovf_path"))
+        action.create? ? row(@name, "Created again", note: "From #{image}") : replaced(action, disks, image)
+        effect("warn", "#{@name} is down until it's done")
+        kept_volumes(disks)
+        covers?(action, *NEW_VM) && (action.create? || same_volumes?(action, disks))
+      end
+
+      def replaced(action, disks, image)
+        row("#{@name}'s image", image, was: image_of(action.before("ovf_deploy", 0, "local_ovf_path")))
+        sizes(action)
+        was, now = [ action.blocks("before", "disk"), disks ].map { |list| list.to_a.find { !_1["attach"] }.to_h["size"] }
+        row("#{@name}'s system disk", gb(now), was: gb(was)) if was != now
+        lost = Array(@change.rebuild_data_lost) | (Instance.current.find_by(tenant: @change.root, name: @name)&.then { RebuildRequest.new(instance: _1).data_on_system_disk }).to_a
+        effect("bad", "#{@name} is replaced: everything on its system disk is erased, for good#{", #{lost.to_sentence} included" if lost.any?}")
+        macs = [ :before, :after ].map { action.public_send(_1, "network_interface", 0, "mac_address") }
+        effect("warn", "#{@name}'s IP address may change") if macs.first != macs.last
+      end
+
+      def same_volumes?(action, disks)
+        action.blocks("before", "disk").to_a.select { _1["attach"] }.map { disk_id(_1) }.sort == disks.select { _1["attach"] }.map { disk_id(_1) }.sort
+      end
+
+      def image_of(path)
+        file = File.basename(path.to_s, ".ova")
+        Image.find_by(ova_path: path.to_s)&.version || file.presence || "Not known"
       end
 
       # An Add or an Attach: the volume's own file created, or left alone, and the instance given that one disk.

@@ -78,6 +78,9 @@ module DisksHelper
     Instance.current.find_by(tenant: run.root, name: run.parameters["instance"])
   end
 
+  # A failed volumes run's rebuild (VOLUME-REBUILD), which its Retry carries (InstancesController#rebuild_volumes), or nil.
+  def volumes_retry_rebuild(run) = run.parameters["change_request"]&.then { ChangeRequest.find_by(id: _1) }
+
   # The Disks screen with these filters and changes.
   def disks_list_path(filters, **changes) = disks_path(filters.merge(changes).compact)
 end

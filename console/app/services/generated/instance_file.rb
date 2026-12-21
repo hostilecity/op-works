@@ -31,6 +31,12 @@ module Generated
     # Its disk file on the datastore: volumes/<the instance it was added to>/<name>.vmdk, kept when it is attached to
     # another instance.
     VOLUME_PATH = %r{\Avolumes/(?<origin>[a-z][a-z0-9-]{0,61}[a-z0-9])/(?<name>[a-z](?:[a-z0-9-]{0,10}[a-z0-9])?)\.vmdk\z}
+    # The rebuild marker: a change's id, as modules/vm validates it.
+    REBUILD = /\A[1-9][0-9]{0,18}\z/
+    # A static MAC address the console assigns (MacAddress; owner, 2026-12-21): in ESXi's static range, 00:50:56:00:00:00
+    # to 00:50:56:3f:ff:ff, in lowercase. ESXi refuses any other static address, such as the 00:0c:29 ones it generates,
+    # when the VM powers on. modules/vm validates the same.
+    MAC_ADDRESS = /\A00:50:56:[0-3][0-9a-f]:[0-9a-f]{2}:[0-9a-f]{2}\z/
     # The SCSI units a volume can take on the first controller: 0 is the system disk's, 7 the controller's own.
     VOLUME_UNITS = [ *1..6, *8..15 ].freeze
 
@@ -53,8 +59,14 @@ module Generated
     # any with a volume; nil, and no line, for a file written before. volumes: the instance's volumes (ADR 0017), each a
     # hash of name, size_gb, unit (its SCSI unit, fixed once) and path (its disk file), or none. Each is declared in this
     # file as a vsphere_virtual_disk with prevent_destroy, named for its file, and attached by the module.
+    # rebuild: the rebuild marker (ADR 0017, VOLUME-REBUILD), the id of the change that last rebuilt the instance, as a
+    # string; nil, and no line, for one never rebuilt. Only a VM created from an image has one. Every later file keeps it
+    # as it is: a marker that changes or goes replaces the VM.
+    # mac_address: the network card's static MAC address, which the console assigns (MacAddress; owner, 2026-12-21) to a
+    # new instance at its request, and to an existing one at its first rebuild; nil, and no line, for one never given
+    # one, whose NIC ESXi addresses as before. Kept by every later file, so every rebuild keeps it.
     def initialize(tenant:, name:, num_cpus:, memory_mb:, disk_gb:, guest_id:, dns_zone: nil, network: "public", dns_name: nil, fleet_agent: nil, image_ovf: nil,
-                   disk_label: nil, disk_uuid: nil, volumes: nil)
+                   disk_label: nil, disk_uuid: nil, volumes: nil, rebuild: nil, mac_address: nil)
       raise ArgumentError, "unknown tenant #{tenant.to_s.first(64).inspect}" unless Tenants::Roots.vm.include?(tenant)
       raise ArgumentError, "name must be a lowercase DNS label" unless NAME.match?(name.to_s)
       raise ArgumentError, "#{name} is reserved" if RESERVED.include?(name)
@@ -66,6 +78,9 @@ module Generated
       raise ArgumentError, "image_ovf must be an absolute path to an .ova" unless image_ovf.nil? || IMAGE.match?(image_ovf)
       raise ArgumentError, "disk_label must be #{DISK_LABELS.map(&:inspect).join(' or ')}" unless disk_label.nil? || DISK_LABELS.include?(disk_label)
       raise ArgumentError, "disk_uuid must be true or nil" unless [ true, nil ].include?(disk_uuid)
+      raise ArgumentError, "rebuild must be a change's id" unless rebuild.nil? || (rebuild.is_a?(String) && REBUILD.match?(rebuild))
+      raise ArgumentError, "only an instance created from an image is rebuilt" if rebuild && image_ovf.nil?
+      raise ArgumentError, "mac_address must be a static MAC address from 00:50:56:00:00:00 to 00:50:56:3f:ff:ff" unless mac_address.nil? || (mac_address.is_a?(String) && MAC_ADDRESS.match?(mac_address))
 
       @volumes = self.class.volumes(volumes)
       raise ArgumentError, "an instance with a volume sets disk_uuid" if @volumes.any? && !disk_uuid
@@ -89,7 +104,9 @@ module Generated
         "dns_name" => dns_name && quoted(dns_name),
         "guestinfo" => image_ovf && "module.#{cloud_init_name}.guestinfo",
         "fleet_agent" => fleet_agent&.to_s,
-        "enable_disk_uuid" => disk_uuid&.to_s
+        "enable_disk_uuid" => disk_uuid&.to_s,
+        "rebuild" => rebuild && quoted(rebuild),
+        "mac_address" => mac_address && quoted(mac_address)
       }.compact
     end
 
