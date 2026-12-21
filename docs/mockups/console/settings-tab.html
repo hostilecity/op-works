@@ -21,7 +21,7 @@
 </nav>
 <main style="flex:999 1 560px;min-width:0;padding:16px 24px 28px;display:flex;flex-direction:column;gap:20px">
 <div class="ip">
-<p class="note">The Settings tab (owner, 2026-12-21): one line and one button per setting. Each button opens a dialog with only what applies to this instance: <a href="settings-tab-rebuild.html">Rebuild</a>, <a href="settings-tab-dialogs.html">all dialogs</a>, <a href="settings-tab-states.html">all states</a>. Replaces the cards in storage.html and instance-move.html. Move is drawn as approved; today an instance with volumes can't move, so a real db-1 would show the reason there, as in <a href="settings-tab-states.html#cant-move">Can't move now</a>.</p><nav class="crumb" aria-label="Breadcrumb"><a href="instances.html">Instances</a> / db-1</nav>
+<p class="note">The Settings tab (owner, 2026-12-21): one line and one button per setting. Each button opens a dialog with only what applies to this instance: <a href="settings-tab-rebuild.html">Rebuild</a>, <a href="settings-tab-dialogs.html">all dialogs</a>, <a href="settings-tab-states.html">all states</a>. Replaces the cards in storage.html and instance-move.html.</p><nav class="crumb" aria-label="Breadcrumb"><a href="instances.html">Instances</a> / db-1</nav>
 <div class="head">
  <div>
   <div class="title"><h1>db-1</h1><span class="state">Running</span></div>
@@ -32,12 +32,12 @@
    <div><dt>Operating system</dt><dd>Debian 13</dd></div>
   </dl>
  </div>
- <div class="actions"><a class="btn2" href="settings-tab-dialogs.html#resize">Resize</a><button class="btn2">Refresh</button></div>
+ <div class="actions"><button class="btn2">Refresh</button></div>
 </div>
 <ul class="rail three" aria-label="Health"><li><a class="sig" href="instance-v2-overview.html"><span class="k">Configuration</span><span class="v">In step</span><span class="s">Checked today 14:02</span></a></li><li><a class="sig" href="services-v3-marketplace.html"><span class="k">Services</span><span class="v">2 services, in sync</span><span class="s">Checked today 13:40</span></a></li><li><a class="sig" href="disks-states.html#instance"><span class="k">Disk</span><span class="v">41% used</span><span class="s">Read today 03:10</span></a></li></ul>
 <nav class="tabs" aria-label="Instance"><a class="tab" href="instance-v2-overview.html">Overview</a><a class="tab" href="services-v3-marketplace.html">Services</a><span class="sep" aria-hidden="true"></span><a class="tab" href="services-v3-docker.html"><span class="ti"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="10" width="5" height="4"/><rect x="9" y="10" width="5" height="4"/><rect x="15" y="10" width="5" height="4"/><rect x="9" y="5" width="5" height="4"/><path d="M2 17c1.5 2.5 4.5 3.5 9 3.5 5.5 0 9-2.5 10.5-7"/></svg></span>Docker</a><a class="tab" href="services-v3-postgres.html"><span class="ti"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5.5" rx="7.5" ry="2.8"/><path d="M4.5 5.5v13c0 1.6 3.4 2.8 7.5 2.8s7.5-1.2 7.5-2.8v-13"/><path d="M4.5 12c0 1.6 3.4 2.8 7.5 2.8s7.5-1.2 7.5-2.8"/></svg></span>PostgreSQL</a><a class="tab" href="settings-tab.html" aria-current="page">Settings</a></nav><div class="sets"><section class="set" aria-label="Size"><div class="set-r"><h2>Size</h2><div class="set-v">2 vCPU · 4 GB</div><a class="btn2 " href="settings-tab-dialogs.html#resize">Resize</a></div></section>
 <section class="set" aria-label="Image"><div class="set-r"><h2>Image</h2><div class="set-v"><span class="mono">debian13-2026-w47</span><span class="pill new">Update available</span></div><a class="btn2 " href="settings-tab-rebuild.html">Rebuild</a></div><p class="set-f">Volumes and data are kept. Backed up first.</p></section>
-<section class="set" aria-label="Tenant"><div class="set-r"><h2>Tenant</h2><div class="set-v">fleet</div><a class="btn2 " href="settings-tab-dialogs.html#move">Move</a></div></section>
+<section class="set" aria-label="Tenant"><div class="set-r"><h2>Tenant</h2><div class="set-v">fleet</div><span class="why">Can't move with <a href="disks-states.html#instance">volumes</a></span></div></section>
 <section class="set gone" aria-label="Retire instance"><div class="set-r"><div><h2>Retire instance</h2><p>Removes db-1 and its system disk</p></div><a class="btn2 danger" href="settings-tab-dialogs.html#retire">Retire</a></div></section></div>
 </div>
 </main>

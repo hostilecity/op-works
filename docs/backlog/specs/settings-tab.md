@@ -18,8 +18,9 @@ They replace the Settings cards in `storage.html`, `instance-v2-settings.html` a
 ## Scope
 
 - **Cards**, in one column: Size (Resize), Image (Rebuild), Tenant (Move), Retire instance (Retire). They replace `_resize`, `_move` and `_retire`.
+- **Header:** the instance page's Resize button goes, since the Size card has it (owner, 2026-12-21). Refresh stays.
 - **Rebuild:** [#359](https://github.com/hostilecity/op-works/pull/359)'s Rebuild card (`_rebuild.html.erb`) is to follow this design. Whichever merges second brings its card into line; its logic doesn't change.
-- **Dialogs** use the existing pattern (`svc-dialog`, the drawer controller, opened by a query parameter), so they work without script. A refused form shows its dialog again with the reason. The header's Resize, the Instances row menu and links to `#resize_heading`, `#move_heading`, `#retire_heading` and `#rebuild_heading` open or land on the matching card.
+- **Dialogs** use the existing pattern (`svc-dialog`, the drawer controller, opened by a query parameter), so they work without script. A refused form shows its dialog again with the reason. The Instances row menu and links to `#resize_heading`, `#move_heading`, `#retire_heading` and `#rebuild_heading` open or land on the matching card.
 
 ### The Image card's line
 
@@ -35,13 +36,14 @@ They replace the Settings cards in `storage.html`, `instance-v2-settings.html` a
 ### What each dialog must say when it applies
 
 - **Resize:** it turns off and on again; past 80% of the host, with Resize anyway; what doesn't fit; a protected instance only grows. The Check button goes: Resize runs the same check before anything opens. Custom's fields show only for Custom.
-- **Rebuild:** the image; what is kept; the backup first, and that its failure stops the rebuild; what is replaced (system disk, SSH host keys); that the instance is offline meanwhile, with no duration; data that will be lost, with the name typed; the one-time address change on a first rebuild (`new_mac?`); Skip the backup, which asks for a second factor.
+- **Rebuild:** the image; what is kept, its volumes listed by name ("Volumes: data, logs"); the backup first, and that its failure stops the rebuild; what is replaced (the system disk: packages, system logs, home folders; SSH host keys); that the instance is offline meanwhile, with no duration; data that will be lost, with the name typed; the one-time address change on a first rebuild (`new_mac?`); Skip the backup, which asks for a second factor.
 - **Move:** the target and its room; the address change and restart; every access change the card lists today (egress gained by the target's instances, egress lost, neighbours that need a rule, a posture with no web access out, grants that stop covering it); that other changes in both tenants wait; the name typed.
-- **Retire:** that it can't be undone; volumes and backups kept; the Cloudflare Tunnel and its hostnames, rules and tenant egress that go with it; a fleet-cmdb host to retire by hand; the name typed.
+- **Retire:** that it can't be undone; volumes ("Volumes: data, logs") and backups kept; the Cloudflare Tunnel and its hostnames, rules and tenant egress that go with it; a fleet-cmdb host to retire by hand; the name typed.
 
 ### States
 
 - **Can't act:** a short reason in place of the button, linking to where it is dealt with. Every refusal of `ResizeRequest`, `RebuildRequest`, `MoveRequest` and `RetireRequest` gets one; the server's checks don't change. A protected instance: "Protected: can't be rebuilt", "Protected: can't be retired".
+- **An instance with volumes** shows "Can't move with volumes" in place of Move, linking to its disks (owner, 2026-12-21).
 - **Progress:** one line with a link, for all four actions ("Resizing…", "Moving to shop…", "Retiring…"). When a change waits for approval: "Rebuild is ready for your approval", Review. The other cards say "After the rebuild".
 - **Failure:** one plain sentence and Retry. It says what state the instance is in: unchanged, off, gone, or rebuilt without its services. Before the apply, Retry opens the dialog again, with the same confirmations; after it, Retry is `rebuild_volumes` or the services Retry. When neither applies, the link is to the change, where Plan again is.
 
