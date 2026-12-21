@@ -64,13 +64,24 @@
               <% if row.stale? %><span class="mt-0.5 block text-xs text-warn-text" id="<%= key %>_stale">State says <%= row.volume.recorded_gb %> GB</span><% end %>
             </td>
             <td class="c-mount font-mono"><%= instance ? row.mount : "—" %></td>
-            <td class="c-use"><%= volume_use(row) %></td>
+            <td class="c-use">
+              <%= volume_use(row) %>
+              <% if row.volume && @ungrown.key?(row.volume.id) %><span class="mt-0.5 block text-xs text-warn-text" id="<%= key %>_ungrown">Filesystem not grown: <%= @ungrown[row.volume.id].instance_name %> was off</span><% end %>
+            </td>
             <td class="c-data"><%= service_data(row.volume ? @volume_data.fetch(row.volume.id, []) : []) %></td>
             <td class="c-act">
               <% if row.change %>
                 <%= change_link(row.change) %>
               <% else %>
                 <% volume = row.volume %>
+                <% if instance && @ungrown.key?(volume.id) %>
+                  <% if instance.running? %>
+                    <%= button_to "Grow filesystem", mount_volumes_path(instance), id: "grow_filesystem_#{volume.id}", class: "btn-outline btn-sm2", form_class: "inline",
+                                  "aria-label": "Grow #{row.name}'s filesystem on #{instance.name}" %>
+                  <% else %>
+                    <span class="text-xs text-muted" id="<%= key %>_grows_later">Grows when <%= instance.name %> is on</span>
+                  <% end %>
+                <% end %>
                 <% if instance.nil? %><%= link_to "Attach", disks_list_path(@filters, attach: volume.id), id: "attach_#{volume.id}", class: "btn-outline btn-sm2", "aria-label": "Attach #{row.name}" %><% end %>
                 <%= link_to "Grow", disks_list_path(@filters, grow_volume: volume.id), id: "grow_volume_#{volume.id}", class: "btn-outline btn-sm2", "aria-label": "Grow #{row.name}#{" on #{instance.name}" if instance}" %>
                 <% if (users = @volume_users.fetch(volume.id, [])).any? %>

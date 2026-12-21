@@ -533,6 +533,13 @@ class ChangeRequest < ApplicationRecord
   # nil: a retire of that name, or an Attach of one of its volumes.
   def self.pending_volumes_file(root, name) = pending.where(root:).where("files @> ?", [ { volumes: { name: } } ].to_json).order(:id).first
 
+  # The open volume change on an instance (an Add, Attach, Grow or Delete whose file is its instance file), but except's,
+  # or nil. While one is open, the volumes step isn't started on the instance by hand or by a plan (review of #358): a
+  # Delete may have unmounted its volume, or a Grow be shutting the instance down.
+  def self.open_volume_change(root, name, except: nil)
+    pending.where(root:, kind: VOLUME_KINDS + VOLUME_CHANGE_KINDS).where.not(id: except).order(:id).find { _1.instance_name == name }
+  end
+
   def self.last_merged(instance) = instance.instance_file && merged_newest_first.find_by(target_path: instance.instance_file)
 
   # The instance's access policies as main has them (ACCESS-POLICIES): the state the last merged change that wrote or
