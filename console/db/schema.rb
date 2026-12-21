@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_20_020000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_21_010000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -136,7 +136,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_20_020000) do
     t.check_constraint "(volume_path IS NOT NULL) = (kind::text = ANY (ARRAY['volume_grow'::character varying, 'volume_delete'::character varying]::text[]))", name: "change_requests_volume_path_for_its_kinds"
     t.check_constraint "fleet_state IS NULL OR (fleet_state::text = ANY (ARRAY['registering'::character varying::text, 'registered'::character varying::text, 'register_failed'::character varying::text, 'retiring'::character varying::text, 'retired'::character varying::text, 'absent'::character varying::text, 'by_hand'::character varying::text, 'unchecked'::character varying::text, 'retire_failed'::character varying::text]))", name: "change_requests_fleet_state_known"
     t.check_constraint "jsonb_typeof(files) = 'array'::text", name: "change_requests_files_is_array"
-    t.check_constraint "kind::text = ANY (ARRAY['request'::character varying, 'resize'::character varying, 'retire'::character varying, 'agent_version'::character varying, 'services'::character varying, 'access'::character varying, 'tenant'::character varying, 'move'::character varying, 'tidy'::character varying, 'revert'::character varying, 'tenant_root'::character varying, 'access_migrate'::character varying, 'access_control'::character varying, 'access_list'::character varying, 'volume_add'::character varying, 'volume_attach'::character varying, 'volume_grow'::character varying, 'volume_delete'::character varying]::text[])", name: "change_requests_kind"
+    t.check_constraint "kind::text = ANY (ARRAY['request'::character varying, 'resize'::character varying, 'retire'::character varying, 'agent_version'::character varying, 'services'::character varying, 'access'::character varying, 'tenant'::character varying, 'move'::character varying, 'tidy'::character varying, 'revert'::character varying, 'tenant_root'::character varying, 'access_migrate'::character varying, 'access_control'::character varying, 'access_list'::character varying, 'volume_add'::character varying, 'volume_attach'::character varying, 'volume_grow'::character varying, 'volume_delete'::character varying, 'rebuild'::character varying]::text[])", name: "change_requests_kind"
     t.check_constraint "move_step IS NULL OR (move_step::text = ANY (ARRAY['target_applied'::character varying, 'forgotten'::character varying, 'network_applied'::character varying, 'restarted'::character varying, 'addressed'::character varying, 'dns'::character varying, 'done'::character varying]::text[]))", name: "change_requests_move_step_known"
     t.check_constraint "move_target_state IS NULL OR jsonb_typeof(move_target_state) = 'array'::text", name: "change_requests_move_target_state_is_array"
     t.check_constraint "state::text <> 'applying'::text OR approved_plan_hash IS NOT NULL", name: "change_requests_applying_is_approved"

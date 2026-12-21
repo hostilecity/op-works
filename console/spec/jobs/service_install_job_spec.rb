@@ -116,4 +116,13 @@ RSpec.describe Runs::ServiceInstallJob do
     new_tenant!("other", posture: "protected", vlan_id: 2702, subnet: "10.27.192.16/28", state: "ready", interface_identifier: "opt10", root_written: true)
     expect { Runs.start!(job_type: "service_install", parameters: { tenant: "other", change_request: change.id }, actor: Audit::SYSTEM) }.to raise_error(Runs::Refused)
   end
+
+  it "takes a rebuild whose apply recorded main's services, as it took a request's (VOLUME-REBUILD)" do
+    id = ChangeRequest.maximum(:id).to_i + 1
+    rebuild = ChangeRequest.create!(id:, root: "fleet", title: "Rebuild web", kind: "rebuild", state: "applied", **ChangeRequest.requested_by(operator),
+                                    files: [ { "write" => change.files.first["write"].merge("rebuild" => id.to_s) } ])
+    expect { Runs.start!(job_type: "service_install", parameters: { tenant: "fleet", change_request: rebuild.id }, actor: Audit::SYSTEM) }.to raise_error(Runs::Refused)
+    rebuild.update!(services_plan_hash: approved)
+    expect(Runs.install_services!(change: rebuild, actor: Audit::SYSTEM)).to have_attributes(job_type: "service_install", parameters: { "tenant" => "fleet", "change_request" => rebuild.id })
+  end
 end

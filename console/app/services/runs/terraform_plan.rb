@@ -144,6 +144,14 @@ module Runs
     # slash, whichever the provider reports.
     def self.volume_path(path) = path.to_s.sub(/\A\[[^\]]*\]\s*/, "").delete_prefix("/")
 
+    # The rebuild marker's own creation with no rebuild in it (VOLUME-REBUILD): the first plan after modules/vm took the
+    # marker creates it for every VM, and that changes nothing in vSphere, nor triggers a replace. Neither an action on
+    # the instance nor drift (Runs::Drift).
+    def self.unset_marker?(change)
+      change["type"] == "terraform_data" && change["name"] == "rebuild" && change.dig("change", "actions") == %w[create] && change.dig("change", "after", "input").nil? &&
+        !change.dig("change", "after_unknown", "input")
+    end
+
     # The disk check (VM-ONE-SHAPE, spike #239; volumes, VOLUME-DISKS): one refusal per VM or volume, as words, or none.
     #
     # Every in-place update of a VM may change its system disk only by a larger size on the same label. The provider
@@ -158,10 +166,15 @@ module Runs
     #
     # growing: the files of volumes the change is a Grow of, whose instance the worker powers off for the apply
     # (Runs::VolumeSequence): their grow isn't refused for a running instance. Any other grow of an attached volume is.
-    def disk_refusals(deleting: [], growing: [])
+    #
+    # rebuilding: the instance the change is a rebuild of (ADR 0017, VOLUME-REBUILD), whose VM alone may be replaced, and
+    # only when the new VM has the same system disk label, a disk no smaller, and every volume attached again at the same
+    # unit from the same file, with none added or left off. Its volumes' files are checked as any change's: never
+    # deleted or replaced.
+    def disk_refusals(deleting: [], growing: [], rebuilding: nil)
       deleting = deleting.map { self.class.volume_path(_1) }
       growing = growing.map { self.class.volume_path(_1) }
-      vm_disk_refusals(deleting) + volume_refusals(deleting, growing)
+      vm_disk_refusals(deleting, rebuilding) + volume_refusals(deleting, growing)
     end
 
     # Module addresses of instances the plan would destroy, alone or by replacing them.
@@ -211,12 +224,16 @@ module Runs
 
     private
 
-    def vm_disk_refusals(deleting)
+    def vm_disk_refusals(deleting, rebuilding)
       changes.filter_map do |change|
         next unless change["mode"] == "managed" && change["type"] == "vsphere_virtual_machine"
 
         actions = change.dig("change", "actions")
-        next "The plan would replace #{vm_name(change)}, deleting its disks: refused." if actions.include?("create") && actions.include?("delete")
+        if actions.include?("create") && actions.include?("delete")
+          next rebuild_refusal(change) if rebuilding && vm_name(change) == rebuilding
+
+          next "The plan would replace #{vm_name(change)}, deleting its disks: refused."
+        end
         next unless actions == %w[update]
 
         before, after = change.fetch("change").values_at("before", "after").map { Array(_1.to_h["disk"]).map(&:to_h) }
@@ -227,6 +244,39 @@ module Runs
         labels = before.reject { attached?(_1) }.map { _1["label"] }.compact.uniq
         "The plan would change #{vm_name(change)}'s disks beyond growing #{labels.any? ? labels.to_sentence : 'its disk'} (#{why}): refused."
       end
+    end
+
+    # A rebuild's replace of its own VM: why the new VM's disks aren't the old one's, or nil. The system disk is made
+    # again from the image, with the same label and a size no smaller; each volume is attached again from its own file
+    # at the unit it had, as the spike found the provider does (#142).
+    def rebuild_refusal(change)
+      before, after = change.fetch("change").values_at("before", "after").map { Array(_1.to_h["disk"]).map(&:to_h) }
+      why = rebuild_disk_difference(before, after) or return nil
+      "The plan would rebuild #{vm_name(change)} with other disks (#{why}): refused."
+    end
+
+    def rebuild_disk_difference(before, after)
+      old_system, new_system = [ before, after ].map { |disks| disks.reject { attached?(_1) } }
+      return "#{old_system.size} system #{'disk'.pluralize(old_system.size)} before, #{new_system.size} after" unless old_system.size == 1 && new_system.size == 1
+
+      old, new = old_system.first, new_system.first
+      return "#{old['label'].inspect} relabelled #{new['label'].inspect}" if old["label"] != new["label"]
+      return "#{old['label'].inspect}'s new size isn't known before the apply" unless new["size"].is_a?(Integer)
+      return "#{old['label'].inspect} shrunk from #{old['size']} to #{new['size']} GB" if new["size"] < old["size"].to_i
+
+      volumes = ->(disks) { disks.select { attached?(_1) }.to_h { [ self.class.volume_path(_1["path"]), _1.values_at("label", "unit_number") ] } }
+      was, is = volumes.(before), volumes.(after)
+      left = was.keys - is.keys
+      return "#{left.first(3).to_sentence} would be left off" if left.any?
+      added = is.keys - was.keys
+      return "#{added.first(3).to_sentence} would be attached" if added.any?
+
+      moved = was.find { |path, (label, unit)| is[path] != [ label, unit ] } or return nil
+      path, (label, unit) = moved
+      new_label, new_unit = is[path]
+      return "#{label.inspect} (#{path}) relabelled #{new_label.inspect}" if label != new_label
+
+      "#{label.inspect} would move from unit #{self.class.scsi_target(unit)} to #{self.class.scsi_target(new_unit)}"
     end
 
     # The VM's name as its module instance has it: the key of a for_each or count call, else the call's name.
@@ -415,7 +465,7 @@ module Runs
 
       values.merge("dns_name" => literal.("dns_name"), "image_ovf" => literal.("ovf_path"), "disk_label" => literal.("disk_label"),
                    "fleet_agent" => ([ true, false ].include?(agent) ? agent : nil), "disk_uuid" => (true if literal.("enable_disk_uuid") == true),
-                   "volumes" => volumes).compact
+                   "volumes" => volumes, "rebuild" => (literal.("rebuild") if literal.("rebuild").is_a?(String))).compact
     end
 
     # The call's volumes as InstanceFile's values (VOLUME-DISKS): nil for a call without any, :unreadable when they aren't
@@ -491,7 +541,7 @@ module Runs
     def action(address)
       # Forgetting a resource (a removed block) changes nothing in vSphere, nor does an import that plans no update
       # (review R103-6).
-      actions = changes.select { _1["module_address"] == address }.map { _1.dig("change", "actions") } - [ [ "forget" ], [ "no-op" ] ]
+      actions = changes.select { _1["module_address"] == address && !self.class.unset_marker?(_1) }.map { _1.dig("change", "actions") } - [ [ "forget" ], [ "no-op" ] ]
       return "no-op" if actions.empty?
       return "replace" if actions.any? { _1.include?("create") && _1.include?("delete") }
       return "delete" if actions.any? { _1 == [ "delete" ] }

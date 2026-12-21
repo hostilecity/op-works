@@ -50,7 +50,7 @@ module Runs
     private
 
     def changes(key, address)
-      Array(@plan[key]).select { _1["module_address"] == address && _1["mode"] != "data" && !QUIET.include?(_1.dig("change", "actions")) }
+      Array(@plan[key]).select { _1["module_address"] == address && _1["mode"] != "data" && !QUIET.include?(_1.dig("change", "actions")) && !TerraformPlan.unset_marker?(_1) }
     end
 
     def entries(change, kind, put_back = {})

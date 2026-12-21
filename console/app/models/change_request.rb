@@ -63,7 +63,9 @@ class ChangeRequest < ApplicationRecord
   # The later change of the same file that took this one's place (CHANGE-PR-CLEANUP).
   belongs_to :superseded_by, class_name: "ChangeRequest", optional: true
 
-  KINDS = %w[request resize retire services access access_migrate tenant move tidy revert tenant_root access_control access_list volume_add volume_attach volume_grow volume_delete].freeze
+  KINDS = %w[request resize retire services access access_migrate tenant move tidy revert tenant_root access_control access_list volume_add volume_attach volume_grow volume_delete rebuild].freeze
+  # A rebuild (VOLUME-REBUILD, ADR 0017) writes the instance's file again with the current image and its rebuild marker
+  # set to the change's own id ([{ "write" => ... }]): the plan replaces its VM, and only it, keeping every volume.
   # Volumes (VOLUME-DISKS, ADR 0017): an Add writes the instance's file with a new volume; an Attach writes it with an
   # unattached volume, then the volumes file it leaves, written without it or deleted with its last
   # ([{ "write" => ... }, { "volumes" => { "name" => <retired instance>, "volumes" => [...] } }]). A retire of an instance
@@ -84,7 +86,7 @@ class ChangeRequest < ApplicationRecord
   # The kinds a later change of the same file supersedes when they failed unmerged (CHANGE-PR-CLEANUP): one instance's
   # file, which nothing else follows. A tenant's changes are its tenant's to end (Tenant.release!,
   # TenantDeletion), and a move's are its own (Resume, Revert, Abandon); a tenant_root change holds a whole folder.
-  SUPERSEDABLE_KINDS = %w[request resize retire services access access_migrate access_control volume_add volume_attach volume_grow volume_delete].freeze
+  SUPERSEDABLE_KINDS = %w[request resize retire services access access_migrate access_control volume_add volume_attach volume_grow volume_delete rebuild].freeze
   TENANT_STEPS = %w[create assign drop remove root].freeze
   # The job types each kind proposes and applies with: Terraform's, or Ansible's for a change of services (P4-INSTALL).
   PROPOSE_JOB = Hash.new("propose").merge("services" => "service_propose").freeze
@@ -855,6 +857,7 @@ class ChangeRequest < ApplicationRecord
     return volume_files_match(shape) if VOLUME_KINDS.include?(kind)
     return volume_change_files_match(shape) if VOLUME_CHANGE_KINDS.include?(kind)
     return retire_files_match if kind == "retire" && shape.size > 1
+    return rebuild_files_match(shape) if kind == "rebuild"
     wanted = { "request" => [ [ "write" ] ], "resize" => [ [ "write" ] ], "retire" => [ [ "delete" ] ], "services" => [ [ "services" ] ] }[kind]
     return errors.add(:files, "must be one #{{ 'retire' => 'delete', 'services' => 'services file' }.fetch(kind, 'write')} for a #{kind}") if wanted && shape != wanted
     return errors.add(:files, "must be one access file, or its deletion, for an access change") if kind == "access" && ![ [ [ "access" ] ], [ [ "tenant_access" ] ], [ [ "delete" ] ] ].include?(shape)
@@ -890,6 +893,15 @@ class ChangeRequest < ApplicationRecord
     access_files = files.any? { _1["delete"] == access || _1.key?("tenant_root") }
     errors.add(:files, access_files ? "must delete the instance's file, then its tunnel file and its access-control file as it has them and, for the root's last, write its variables.tf without Access, for a retire" :
                                       "must be the instance's file, then its tunnel file, for a retire")
+  end
+
+  # A rebuild: the instance's file, created from an image, its marker the change's own id (reserved before it is saved,
+  # RebuildRequest), so no two rebuilds write the same marker.
+  def rebuild_files_match(shape)
+    write = files.first["write"]
+    return if shape == [ [ "write" ] ] && write.is_a?(Hash) && write["image_ovf"].present? && id.present? && write["rebuild"] == id.to_s
+
+    errors.add(:files, "must write the instance's file from an image, its rebuild marker the change's id, for a rebuild")
   end
 
   def retired_volumes_file?(values) = values.is_a?(Hash) && values["name"] == instance_name && Array(values["volumes"]).any?

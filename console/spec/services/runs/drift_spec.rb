@@ -130,4 +130,11 @@ RSpec.describe Runs::Drift do
     seen = vm.merge("ovf_deploy" => [], "datacenter_id" => nil, "scsi_controller_count" => 2, "sata_controller_count" => 1, "ide_controller_count" => 0, "nvme_controller_count" => 1)
     expect(described_class.new({ "resource_drift" => [ change("vsphere_virtual_machine", created, seen) ] }).for("module.sandbox")).to eq([])
   end
+
+  it "leaves out the rebuild marker's first creation, which changes nothing, but shows a rebuild's (VOLUME-REBUILD)" do
+    marker = ->(input) { change("terraform_data", nil, { "input" => input }, actions: %w[create]).merge("name" => "rebuild", "address" => "module.sandbox.terraform_data.rebuild") }
+    expect(described_class.new({ "resource_changes" => [ marker.(nil) ] }).for("module.sandbox")).to eq([])
+    expect(described_class.new({ "resource_changes" => [ marker.("42") ] }).for("module.sandbox"))
+      .to eq([ { "kind" => "unapplied", "resource" => "module.sandbox.terraform_data.rebuild", "setting" => "Whole resource", "change" => "Would be created" } ])
+  end
 end

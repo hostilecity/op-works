@@ -110,7 +110,9 @@ module Runs
     def refuse_disk_changes!(plan, change = nil)
       path = change&.volume_path
       growing = change&.kind == "volume_grow" && change.attached_volume? ? [ path ] : []
-      refusals = plan.disk_refusals(deleting: change&.kind == "volume_delete" ? [ path ] : [], growing:)
+      # A rebuild (VOLUME-REBUILD) may replace its own VM, with the same disks; never any other, nor any volume's file.
+      rebuilding = change&.kind == "rebuild" ? change.instance_name : nil
+      refusals = plan.disk_refusals(deleting: change&.kind == "volume_delete" ? [ path ] : [], growing:, rebuilding:)
       return if refusals.empty?
 
       raise Runs::Failure.new("refused", "#{refusals.first(3).join(' ')} Nothing was changed.")
@@ -131,6 +133,7 @@ module Runs
       return refuse_unless_empty!(plan, change) if %w[tidy revert].include?(change.kind)
       return if change.kind == "services" # Cloudflare Tunnel's: only its own module may change (Runs::TunnelWork#tunnel_terraform)
       return refuse_volume_plan!(plan, change) if ChangeRequest::VOLUME_CHANGE_KINDS.include?(change.kind)
+      return refuse_rebuild_plan!(plan, change) if change.kind == "rebuild"
 
       address = "module.#{change.instance_name}"
       action = plan.instances.find { _1.address == address }&.planned_action
@@ -166,6 +169,28 @@ module Runs
 
       raise Runs::Failure.new("refused", "a volume's #{grow ? 'Grow' : 'Delete'} changes only #{path}#{' and its detach' unless grow}, but the plan would " \
                                          "#{wrong.first(3).to_sentence}: apply main first, then Plan again; nothing was changed", plan_again: true)
+    end
+
+    # A rebuild (ADR 0017, VOLUME-REBUILD) replaces its instance's VM, through its marker, and nothing else: its marker
+    # updated, its VM replaced, its record updated to the new VM's address. Its volumes' files are left alone (the disk
+    # check refuses anything else of them). Anything else on main is the owner's to apply first.
+    REBUILD_ACTIONS = { "terraform_data.rebuild" => [ %w[update] ], "vsphere_virtual_machine.this" => [ %w[delete create] ],
+                        "cloudflare_record.this[0]" => [ %w[update], %w[no-op] ] }.freeze
+
+    def refuse_rebuild_plan!(plan, change)
+      address = "module.#{change.instance_name}"
+      action = plan.instances.find { _1.address == address }&.planned_action
+      raise Runs::Failure.new("refused", "the plan would #{action || 'not touch'} #{address}, but a rebuild replaces it: nothing was changed") unless action == "replace"
+
+      wrong = plan.managed_changes.filter_map do |resource|
+        actions = resource.dig("change", "actions")
+        own = resource["module_address"] == address && REBUILD_ACTIONS.fetch(resource["address"].to_s.delete_prefix("#{address}."), []).include?(actions)
+        "#{actions.join(' and ')} #{resource['address']}" unless own
+      end
+      return if wrong.empty?
+
+      raise Runs::Failure.new("refused", "a rebuild replaces only #{change.instance_name}'s instance, but the plan would also #{wrong.first(3).to_sentence}: " \
+                                         "apply main first, then Plan again; nothing was changed", plan_again: true)
     end
 
     # The plan's change of the volume's own vsphere_virtual_disk, or nil.

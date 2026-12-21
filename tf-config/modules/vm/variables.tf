@@ -144,3 +144,14 @@ variable "volume_paths" {
     error_message = "A volume's path is volumes/<instance>/<name>.vmdk, its file named as the volume."
   }
 }
+
+variable "rebuild" {
+  description = "The rebuild marker (ADR 0017, VOLUME-REBUILD): the id of the console change that last rebuilt the instance, or null. Changing it replaces the VM, keeping its volumes."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.rebuild == null || can(regex("^[1-9][0-9]{0,18}$", var.rebuild))
+    error_message = "rebuild is a change's id: a whole number."
+  }
+}

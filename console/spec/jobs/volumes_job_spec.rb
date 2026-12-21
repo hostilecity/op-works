@@ -65,4 +65,55 @@ RSpec.describe Runs::VolumesJob do
     fake.join("out").write("")
     expect(mount.summary).to eq("web's volumes aren't all mounted. Read the log, then Retry.")
   end
+
+  describe "after a rebuild (VOLUME-REBUILD)" do
+    let(:values) do
+      { "name" => "web", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 20, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "disk_label" => "disk0",
+        "image_ovf" => "/rails/storage/images/debian13.ova", "disk_uuid" => true }
+    end
+
+    def rebuild!(services_plan_hash: "f" * 64)
+      id = ChangeRequest.maximum(:id).to_i + 1
+      ChangeRequest.create!(id:, root: "web", title: "Rebuild web", kind: "rebuild", state: "applied", files: [ { "write" => values.merge("rebuild" => id.to_s) } ],
+                            services_plan_hash:, **ChangeRequest.requested_by(operator))
+    end
+
+    def mount_after(change)
+      run = Runs.mount_volumes!(tenant: "web", name: "web", actor: operator, change:)
+      described_class.perform_now(run.id)
+      run.reload
+    end
+
+    it "installs the instance's services again only once its volumes are mounted" do
+      change = rebuild!
+      answer("ok=1 changed=0 unreachable=0 failed=1")
+      expect(mount_after(change).state).to eq("failed")
+      expect(Run.where(job_type: "service_install")).to be_empty
+      answer("ok=3 changed=0 unreachable=0 failed=0")
+      run = mount_after(change)
+      expect(run.parameters).to eq("tenant" => "web", "instance" => "web", "change_request" => change.id)
+      expect(Run.find_by!(job_type: "service_install").parameters).to eq("tenant" => "web", "change_request" => change.id)
+      expect(lines(run)).to include("Installing web's services again with Ansible, in a run of its own.")
+    end
+
+    it "installs nothing for a rebuild without services, and logs an install it couldn't start" do
+      answer("ok=3 changed=0 unreachable=0 failed=0")
+      expect(mount_after(rebuild!(services_plan_hash: nil)).state).to eq("succeeded")
+      expect(Run.where(job_type: "service_install")).to be_empty
+      allow(Runs).to receive(:install_services!).and_raise(ActiveRecord::ConnectionTimeoutError)
+      run = mount_after(rebuild!)
+      expect(run.state).to eq("succeeded")
+      expect(lines(run)).to include("Couldn't start the install of web's services (ConnectionTimeoutError); Retry on its Services tab starts it.")
+    end
+
+    it "takes only an applied rebuild of the same instance" do
+      change = rebuild!
+      other = ChangeRequest.create!(root: "web", title: "Resize web", kind: "resize", state: "applied", files: [ { "write" => values } ], **ChangeRequest.requested_by(operator))
+      [ [ other, "isn't a rebuild of this instance" ] ].each do |wrong, message|
+        expect { Runs.start!(job_type: "volumes", parameters: { tenant: "web", instance: "web", change_request: wrong.id }, actor: operator) }
+          .to raise_error(Runs::Refused) { expect(_1.errors).to eq("change_request" => message) }
+      end
+      expect { Runs.start!(job_type: "volumes", parameters: { tenant: "web", instance: "other", change_request: change.id }, actor: operator) }.to raise_error(Runs::Refused)
+    end
+  end
 end

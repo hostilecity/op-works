@@ -384,4 +384,69 @@ RSpec.describe Runs::TerraformPlan do
       expect(plan.detaches_only?(change.(before["disk"]), "volumes/db-1/data.vmdk")).to be(false) # nothing detached
     end
   end
+
+  describe "a rebuild (VOLUME-REBUILD)" do
+    def system(size = 20) = { "label" => "disk0", "size" => size, "unit_number" => 0, "attach" => false }
+    def volume(name = "data", unit: 1, path: "volumes/web/#{name}.vmdk") = { "label" => "volume-#{name}", "size" => 10, "unit_number" => unit, "attach" => true, "path" => path }
+
+    def replace(before, after, name: "web")
+      { "address" => "module.#{name}.vsphere_virtual_machine.this", "module_address" => "module.#{name}", "mode" => "managed", "type" => "vsphere_virtual_machine",
+        "change" => { "actions" => %w[delete create], "before" => { "disk" => before }, "after" => { "disk" => after }, "after_unknown" => { "disk" => after.map { { "uuid" => true } } } } }
+    end
+
+    def refusals(*changes, rebuilding: "web") = described_class.new({ "resource_changes" => changes }).disk_refusals(rebuilding:)
+
+    it "lets a rebuild replace its own VM with the same disks, and refuses any other replace" do
+      disks = [ system, volume, volume("logs", unit: 8, path: "volumes/old-web/logs.vmdk") ]
+      expect(refusals(replace(disks, disks))).to eq([])
+      expect(refusals(replace(disks, [ system(30), *disks.drop(1) ]))).to eq([]) # a larger system disk: the file's size, made again from the image
+      expect(refusals(replace(disks, disks), rebuilding: nil)).to eq([ "The plan would replace web, deleting its disks: refused." ])
+      expect(refusals(replace(disks, disks, name: "db"))).to eq([ "The plan would replace db, deleting its disks: refused." ])
+    end
+
+    it "refuses a rebuild whose new VM doesn't attach every volume again at its unit, from its file" do
+      disks = [ system, volume, volume("logs", unit: 2) ]
+      {
+        [ system, volume ] => "volumes/web/logs.vmdk would be left off",
+        [ *disks, volume("new", unit: 3) ] => "volumes/web/new.vmdk would be attached",
+        [ system, volume, volume("logs", unit: 3) ] => %("volume-logs" would move from unit 2 to 3),
+        [ system, volume, volume("logs", unit: 2).merge("label" => "volume-other") ] => %("volume-logs" (volumes/web/logs.vmdk) relabelled "volume-other"),
+        [ system, volume, volume("logs", unit: 2, path: "volumes/web/other.vmdk") ] => "volumes/web/logs.vmdk would be left off",
+        [ system(10), *disks.drop(1) ] => %("disk0" shrunk from 20 to 10 GB),
+        [ system.merge("label" => "Hard disk 1"), *disks.drop(1) ] => %("disk0" relabelled "Hard disk 1"),
+        [ system.merge("size" => nil), *disks.drop(1) ] => %("disk0"'s new size isn't known before the apply),
+        disks.drop(1) => "1 system disk before, 0 after"
+      }.each do |after, why|
+        expect(refusals(replace(disks, after))).to eq([ "The plan would rebuild web with other disks (#{why}): refused." ]), why
+      end
+    end
+
+    it "still refuses a rebuild's plan that deletes or replaces a volume's file" do
+      values = { "vmdk_path" => "volumes/web/data.vmdk", "size" => 10, "type" => "thin" }
+      file = ->(actions) { { "address" => "vsphere_virtual_disk.web_data", "mode" => "managed", "type" => "vsphere_virtual_disk", "change" => { "actions" => actions, "before" => values, "after" => (values unless actions == %w[delete]) } } }
+      disks = [ system, volume ]
+      expect(refusals(replace(disks, disks), file.(%w[delete create]))).to eq([ "The plan would replace volume volumes/web/data.vmdk, deleting its data: refused." ])
+      expect(refusals(replace(disks, disks), file.(%w[delete]))).to eq([ "The plan would delete volume volumes/web/data.vmdk, which this change doesn't ask for: refused." ])
+    end
+
+    it "takes the marker's first creation for nothing, and reads a rebuilt file's marker back" do
+      marker = ->(input, actions: %w[create], unknown: false) { { "address" => "module.a.terraform_data.rebuild", "module_address" => "module.a", "mode" => "managed", "type" => "terraform_data", "name" => "rebuild", "change" => { "actions" => actions, "after" => { "input" => input }, "after_unknown" => { "input" => unknown } } } }
+      calls = { "configuration" => { "root_module" => { "module_calls" => { "a" => { "source" => "../../modules/vm" } } } } }
+      action = ->(*changes) { described_class.new(calls.merge("resource_changes" => changes)).instances.sole.planned_action }
+      expect(action.(marker.(nil))).to eq("no-op") # every VM's, when modules/vm took the marker: nothing in vSphere
+      expect(action.(marker.("42"))).to eq("create")
+      expect(action.(marker.(nil, unknown: true))).to eq("create")
+      expect(action.(marker.("42", actions: %w[update]))).to eq("update")
+
+      literal = ->(value) { { "constant_value" => value } }
+      call = { "source" => "../../modules/vm",
+               "expressions" => { "name" => literal.("a"), "num_cpus" => literal.(1), "memory" => literal.(2048), "disk_gb" => literal.(20), "guest_id" => literal.("debian11_64Guest"),
+                                  "dns_zone" => literal.("example.net"), "disk_label" => literal.("disk0"), "ovf_path" => literal.("/rails/storage/images/x.ova"), "rebuild" => literal.("42"),
+                                  "network_id" => { "references" => [ "module.placement.tenant_network_id" ] } } }
+      declared = -> { described_class.new({ "configuration" => { "root_module" => { "module_calls" => { "a" => call } } } }).instances.sole.declared }
+      expect(declared.()).to include("rebuild" => "42", "image_ovf" => "/rails/storage/images/x.ova")
+      call["expressions"]["rebuild"] = { "references" => [ "var.x" ] }
+      expect(declared.().keys).not_to include("rebuild")
+    end
+  end
 end

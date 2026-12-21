@@ -97,10 +97,21 @@ resource "vsphere_virtual_machine" "this" {
   }
 
   lifecycle {
+    # A rebuild (ADR 0017, VOLUME-REBUILD): a new marker replaces the VM, and only the VM. Its volumes are detached and
+    # attached again at the same units (VOLUMES-SPIKE, #142); its system disk is made again from the image.
+    replace_triggered_by = [terraform_data.rebuild]
     # extra_config: cloud-init reads guestinfo once and clears the user data, and writing it back would restart the VM.
     # ovf_deploy and datacenter_id: creation only (above). The controller counts: as the import records them.
     ignore_changes = [extra_config, ovf_deploy, datacenter_id, scsi_controller_count, sata_controller_count, ide_controller_count, nvme_controller_count]
   }
+}
+
+# The rebuild marker (ADR 0017, VOLUME-REBUILD): the instance file's rebuild, the id of the change that last rebuilt it,
+# or null. A change of it is an update of this resource, which replace_triggered_by turns into a replace of the VM.
+# Creating it, as the first plan after this was added does for every VM, triggers nothing: only an update or a replace
+# of a referenced resource does.
+resource "terraform_data" "rebuild" {
+  input = var.rebuild
 }
 
 # The VM's address (VM-GUEST-ADDRESS): the provider's default_ip_address when it can be the VM's own, else the first of

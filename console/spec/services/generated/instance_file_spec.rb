@@ -225,10 +225,18 @@ RSpec.describe Generated::InstanceFile do
       expect { web(disk_uuid: nil) }.to raise_error(ArgumentError, "an instance with a volume sets disk_uuid")
     end
 
+    it "writes a rebuild's marker as the change's id, only on an instance created from an image (VOLUME-REBUILD)" do
+      expect(web(rebuild: "42").body).to include(%(  enable_disk_uuid = true\n  rebuild          = "42"\n))
+      expect(web.body).not_to include("rebuild")
+      expect(web(rebuild: "42").declarations).to eq(web.declarations)
+      [ 42, "0", "4 2", "x\" }" ].each { |marker| expect { web(rebuild: marker) }.to raise_error(ArgumentError, "rebuild must be a change's id"), marker.inspect }
+      expect { web(rebuild: "42", image_ovf: nil) }.to raise_error(ArgumentError, "only an instance created from an image is rebuilt")
+    end
+
     it "matches the rendered copy Infra CI checks with terraform fmt and validate (tf-config/test-instance-file/example)" do
       fixture = Rails.root.join("../tf-config/test-instance-file/example")
       expect(fixture.children.map { _1.basename.to_s }.sort).to eq((Generated::TenantRoot::FILES + [ "instance_web.tf", "volumes_old-web.tf" ]).sort)
-      expect(fixture.join("instance_web.tf").read).to eq(web.content)
+      expect(fixture.join("instance_web.tf").read).to eq(web(rebuild: "42").content) # rebuilt once, so Infra CI validates the marker too
       kept = Generated::VolumesFile.new(tenant: "example", name: "old-web", volumes: [ { "name" => "logs", "size_gb" => 3, "path" => "volumes/old-web/logs.vmdk" } ])
       expect(fixture.join("volumes_old-web.tf").read).to eq(kept.content)
       Generated::TenantRoot.files(tenant: "example", bucket: "tf-state-example").each { expect(fixture.join(_1.file).read).to eq(_1.content), _1.file }

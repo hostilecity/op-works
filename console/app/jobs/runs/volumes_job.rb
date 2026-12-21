@@ -12,6 +12,14 @@ module Runs
     NEEDED = %w[github_app vm_access].freeze
     parameter :tenant, :tenant
     parameter :instance, :name
+    # A rebuild's (VOLUME-REBUILD): once its volumes are mounted, the run installs its services again.
+    parameter :change_request, :change_request, optional: true, state: %w[applied]
+    validate_parameters do |values|
+      next nil unless values["change_request"]
+
+      change = ChangeRequest.find(values["change_request"])
+      { "change_request" => "isn't a rebuild of this instance" } unless change.kind == "rebuild" && change.root == values["tenant"] && change.instance_name == values["instance"]
+    end
     limits_concurrency to: 1, key: ->(run_id) { "ansible:#{Run.find(run_id).parameters['instance']}" }, duration: 1.hour
 
     def execute(run, log)
@@ -31,6 +39,21 @@ module Runs
         run.update_columns(summary:)
         log.console(summary)
       end
+      services_next(run, log)
+    end
+
+    private
+
+    # A rebuild's services, installed again only now that its volumes are mounted (VOLUME-REBUILD). A failure to start
+    # the install is only logged: the Services tab's Retry starts it.
+    def services_next(run, log)
+      change = run.parameters["change_request"]&.then { ChangeRequest.find(_1) }
+      return unless change&.services_plan_hash
+
+      Runs.install_services!(change:, actor: Audit::SYSTEM)
+      log.console("Installing #{change.instance_name}'s services again with Ansible, in a run of its own.")
+    rescue StandardError => e
+      log.console("Couldn't start the install of #{change.instance_name}'s services (#{e.class.name.demodulize}); Retry on its Services tab starts it.")
     end
   end
 end

@@ -436,7 +436,8 @@ module Runs
     # every file they delete there.
     # A retire's volumes file is new, or holds volumes kept before (VOLUME-DISKS); an Add or Attach changes an instance
     # file on main, and an Attach its volume's volumes file, or deletes it with its last volume.
-    EXPECTED = { "request" => [ :created ], "resize" => [ :updated ], "retire" => %i[deleted created updated], "volume_add" => [ :updated ], "volume_attach" => %i[updated deleted],
+    # A rebuild changes the file of an instance that exists: its marker, always new, and its image (VOLUME-REBUILD).
+    EXPECTED = { "request" => [ :created ], "resize" => [ :updated ], "rebuild" => [ :updated ], "retire" => %i[deleted created updated], "volume_add" => [ :updated ], "volume_attach" => %i[updated deleted],
                  "volume_grow" => [ :updated ], "volume_delete" => %i[updated deleted],
                  "services" => %i[created updated], "access" => %i[created updated deleted], "access_migrate" => %i[created deleted],
                  "tenant" => [ :updated ], "access_control" => %i[created updated deleted] }.freeze
@@ -466,6 +467,7 @@ module Runs
         "request" => "#{path} is already on main: #{name} exists or was requested before",
         "resize" => result == :unchanged ? "#{path} already has this size on main: nothing to resize" : "#{path} isn't on main: #{name} was retired or never created",
         "retire" => "#{path} isn't on main: #{name} was already retired",
+        "rebuild" => "#{path} isn't on main: #{name} was retired or never created",
         "services" => operation == :delete ? "#{path} isn't on main: nothing to delete" : "main already has these services for #{change.instance_name}: nothing to change",
         "access" => result == :absent ? "#{path} isn't on main: nothing to delete" : "main already has this access for #{change.instance_name}: nothing to change",
         "access_migrate" => "#{path} isn't as a migration expects on main (#{result}): its tenant's file is new, and its instances' files are there to delete",

@@ -23,6 +23,9 @@ module Runs
       change = ChangeRequest.find(values["change_request"])
       next { "change_request" => "is for another tenant" } unless change.root == values["tenant"]
 
+      # A rebuild's (VOLUME-REBUILD): main's services file as its apply recorded it.
+      next nil if change.kind == "rebuild" && change.services_plan_hash
+
       { "change_request" => "isn't a request with services" } unless change.kind == "request" && change.services_file
     end
     # One Ansible run per instance at a time, as the checks and services applies (their key).

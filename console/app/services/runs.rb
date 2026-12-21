@@ -171,7 +171,8 @@ module Runs
   def restart_services!(tenant:, name:, actor:) = start_once!("services_restart", tenant:, name:, actor:)
 
   # The volumes step (VOLUME-DISKS) on one instance: after an Add or an Attach, unless one is already queued or running.
-  def mount_volumes!(tenant:, name:, actor:) = start_once!("volumes", tenant:, name:, actor:)
+  # After a rebuild (VOLUME-REBUILD), with its change, so the run installs its services again once they are mounted.
+  def mount_volumes!(tenant:, name:, actor:, change: nil) = start_once!("volumes", tenant:, name:, actor:, **({ change_request: change.id } if change).to_h)
 
   # The Tunnel tab's read (CLOUDFLARE-TUNNEL-SERVICE) of one instance, unless one is already queued or running.
   def read_tunnel!(tenant:, name:, actor:) = start_once!("tunnel_read", tenant:, name:, actor:)
@@ -182,11 +183,11 @@ module Runs
   def back_up_now!(tenant:, name:, actor:) = start_once!("backup_now", tenant:, name:, actor:)
 
   # Starts job_type for one instance unless one is queued or running for it. Returns the run, or nil.
-  def start_once!(job_type, tenant:, name:, actor:)
+  def start_once!(job_type, tenant:, name:, actor:, **extra)
     Run.transaction do
       Run.connection.execute(Run.sanitize_sql([ "SELECT pg_advisory_xact_lock(hashtext(?))", "runs.#{job_type}:#{tenant}:#{name}" ]))
       busy = Run.where(job_type:, state: %w[queued running], root: tenant).where("parameters->>'instance' = ?", name).exists?
-      busy ? nil : start!(job_type:, parameters: { tenant:, instance: name }, actor:)
+      busy ? nil : start!(job_type:, parameters: { tenant:, instance: name, **extra }, actor:)
     end
   end
 
