@@ -106,7 +106,9 @@ class PostgresTest(unittest.TestCase):
         self.assertEqual(dropin["ansible.builtin.copy"]["dest"], "/etc/systemd/system/docker.service.d/opw-postgres-volume.conf")
         self.assertIn("RequiresMountsFor=/srv/data\n", templar("postgres", **PLACED).template(trust_as_template(dropin["ansible.builtin.copy"]["content"])))
         self.assertEqual(dropin["when"], "postgres_data_volume is defined")
-        self.assertEqual(task("postgres", "Read the drop-in again")["when"], "postgres_volume_dropin is changed")
+        self.assertEqual(dropin["notify"], "Read Docker's unit again")
+        handler = yaml.safe_load((ROOT / "roles/postgres/handlers/main.yml").read_text())[0]
+        self.assertEqual((handler["name"], handler["ansible.builtin.systemd_service"]), ("Read Docker's unit again", {"daemon_reload": True}))
 
 
 class DockerTest(unittest.TestCase):

@@ -119,13 +119,8 @@
         owner: root
         group: root
         mode: '0644'
-      register: postgres_volume_dropin
       when: postgres_data_volume is defined
-
-    - name: Read the drop-in again
-      ansible.builtin.systemd_service:
-        daemon_reload: true
-      when: postgres_volume_dropin is changed
+      notify: Read Docker's unit again
 
     - name: Create host data directory
       ansible.builtin.file:
