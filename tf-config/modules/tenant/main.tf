@@ -52,6 +52,10 @@ resource "opnsense_kea_subnet" "this" {
   routers     = [var.gateway]
   dns_servers = [var.gateway]
   description = local.description
+
+  # Clients are matched on their MAC address alone, so a rebuilt instance (same MAC address, new client ID) keeps its
+  # lease (owner, 2026-12-21, ADR 0021 section 7). The provider's default is true.
+  match_client_id = false
 }
 
 # The tenant's /28, as grants and posture rules name it.

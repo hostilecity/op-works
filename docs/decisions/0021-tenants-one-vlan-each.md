@@ -127,6 +127,7 @@ The provider manages Kea DHCPv4 subnets and reservations, but not ISC, so tenant
 - **Before the first tenant.** The move is its own issue (DHCP-KEA), done in one window with a rollback, and it blocks ACCESS-SEGMENTS.
 - **By hand, not Terraform (proposed).** Kea for the existing interfaces is set up in that window and stays outside Terraform, like the interfaces themselves. Only tenant subnets are generated.
 - **Kea's interface list.** A tenant's interface also joins Kea's list of interfaces it serves. The list is one setting that also holds the hand-made interfaces, so the worker reads it, adds or removes only the tenant's `t_<tenant>` interface, and writes it back; it never replaces the list.
+- **Clients matched by MAC address (owner, 2026-12-21).** Tenant subnets have client-ID matching off (`match_client_id = false`), as the hand-made subnets do, so a rebuilt instance, which keeps its static MAC address but may send a new client ID, keeps its lease (KEA-MATCH-MAC).
 
 ### 8. Uplink tagging
 

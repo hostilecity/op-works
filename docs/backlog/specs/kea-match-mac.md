@@ -8,7 +8,7 @@ Kea on tenant subnets matches clients on their MAC address only, with client-ID 
 
 ## Why
 
-A rebuild keeps the instance's static MAC address, but the new machine has a new machine ID, and so may send a new DHCP client ID. With client-ID matching on, which is the provider's default (`match_client_id = true`) and what `modules/tenant` gets today, Kea can take it for a new client and give it another address. The legacy subnets, set up by hand, have it off already ([the Kea runbook](../../runbooks/dhcp-kea.md)).
+A rebuild keeps the instance's static MAC address, but the new machine has a new machine ID, and so may send a new DHCP client ID. With client-ID matching on, which is the provider's default (`match_client_id = true`) and what `modules/tenant` had before this, Kea can take it for a new client and give it another address. The legacy subnets, set up by hand, have it off already ([the Kea runbook](../../runbooks/dhcp-kea.md)).
 
 ## Scope
 

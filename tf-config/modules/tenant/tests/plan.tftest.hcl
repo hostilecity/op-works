@@ -83,6 +83,17 @@ run "private" {
   }
 }
 
+# Kea matches a tenant's clients on their MAC address alone (KEA-MATCH-MAC, ADR 0021 section 7); the provider's default
+# is client ID first, and a rebuilt instance has a new one.
+run "dhcp" {
+  command = plan
+
+  assert {
+    condition     = length(opnsense_kea_subnet.this) == 1 && opnsense_kea_subnet.this[0].match_client_id == false
+    error_message = "A tenant's Kea subnet has client-ID matching off, so a rebuilt instance keeps its lease."
+  }
+}
+
 # Before the worker assigns its interface, a tenant is its VLAN device alone, whatever its posture.
 run "not_assigned" {
   command = plan
