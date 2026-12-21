@@ -84,22 +84,35 @@ class PostgresTest(unittest.TestCase):
         self.assertFalse(passes("postgres", name, postgres_other_clusters={"stdout_lines": ["/opt/postgres/data"]}, postgres_deployed_compose={"failed": True}, **PLACED))
         self.assertFalse(passes("postgres", name, postgres_other_clusters={"stdout_lines": ["/srv/old/postgresql/17"]}, postgres_deployed_compose=slurped(compose.format("/opt/postgres/data"))))
         self.assertTrue(passes("postgres", name, postgres_other_clusters=none, postgres_deployed_compose=slurped(compose.format("/opt/postgres/data"))))
+        # A compose file this role can't read its data directory from: refused, whichever the data directory.
+        for text in ("services:\n  postgres:\n    volumes:\n      - /opt/postgres/data:/var/lib/postgresql/data\n",
+                     "services:\n  other: {}\n", "{}\n", "services:\n  postgres:\n    volumes:\n      - type: bind\n        target: /var/lib/postgresql/data\n"):
+            with self.subTest(text):
+                self.assertFalse(passes("postgres", name, postgres_other_clusters=none, postgres_deployed_compose=slurped(text)))
+                self.assertFalse(passes("postgres", name, postgres_other_clusters=none, postgres_deployed_compose=slurped(text), **PLACED))
+        the_task = task("postgres", name)
+        message = templar("postgres", the_task, postgres_other_clusters=none, postgres_deployed_compose=slurped("{}\n")).template(trust_as_template(the_task["ansible.builtin.assert"]["fail_msg"]))
+        self.assertIn("binds no data directory at /var/lib/postgresql/data", message)
+        message = templar("postgres", the_task, postgres_other_clusters=none, postgres_deployed_compose=slurped(compose.format("/opt/postgres/data")), **PLACED) \
+            .template(trust_as_template(the_task["ansible.builtin.assert"]["fail_msg"]))
+        self.assertIn("PostgreSQL's data is already at /opt/postgres/data, not /srv/data/postgresql/17", message)
 
     def test_looks_for_clusters_at_the_catalogs_places_but_its_own(self):
         argv = task("postgres", "Look for a cluster where its data isn't")["ansible.builtin.command"]["argv"]
-        self.assertEqual([templar("postgres", **PLACED).template(trust_as_template(a)) for a in argv[4:]], ["/opt/postgres/data", "postgresql/17", "/srv/data/postgresql/17"])
+        self.assertEqual([templar("postgres", **PLACED).template(trust_as_template(a)) for a in argv[4:]], ["/opt/postgres/data", "postgresql", "/srv/data/postgresql/17"])
         with tempfile.TemporaryDirectory() as folder:  # the script itself, its /srv under a folder of the test's own
             script = argv[2].replace("/srv/", f"{folder}/srv/")
-            for cluster in ("opt/postgres/data", "srv/data/postgresql/17", "srv/old/postgresql/17"):
+            # Any major version's folder counts, so a cluster of one the catalog had before stays seen.
+            for cluster in ("opt/postgres/data", "srv/data/postgresql/17", "srv/old/postgresql/16"):
                 (Path(folder) / cluster / "pgdata").mkdir(parents=True)
                 (Path(folder) / cluster / "pgdata/PG_VERSION").write_text("17\n")
 
             def found(own):
-                result = subprocess.run(["sh", "-c", script, "sh", f"{folder}/opt/postgres/data", "postgresql/17", f"{folder}/{own}"], capture_output=True, text=True, check=True)
+                result = subprocess.run(["sh", "-c", script, "sh", f"{folder}/opt/postgres/data", "postgresql", f"{folder}/{own}"], capture_output=True, text=True, check=True)
                 return sorted(line.removeprefix(folder + "/") for line in result.stdout.splitlines())
 
-            self.assertEqual(found("srv/data/postgresql/17"), ["opt/postgres/data", "srv/old/postgresql/17"])
-            self.assertEqual(found("opt/postgres/data"), ["srv/data/postgresql/17", "srv/old/postgresql/17"])
+            self.assertEqual(found("srv/data/postgresql/17"), ["opt/postgres/data", "srv/old/postgresql/16"])
+            self.assertEqual(found("opt/postgres/data"), ["srv/data/postgresql/17", "srv/old/postgresql/16"])
 
     def test_docker_starts_only_once_its_volume_is_mounted(self):
         dropin = task("postgres", "Start Docker only once PostgreSQL's volume is mounted")
@@ -111,31 +124,128 @@ class PostgresTest(unittest.TestCase):
         self.assertEqual((handler["name"], handler["ansible.builtin.systemd_service"]), ("Read Docker's unit again", {"daemon_reload": True}))
 
 
+def settings(text):
+    """The result of the role's "Read Docker's settings" for a daemon.json that the script read as valid."""
+    return {"rc": 0, "stdout": json.dumps(json.loads(text))}
+
+
+NO_SETTINGS = {"rc": 0, "stdout": "{}"}
+
+
 class DockerTest(unittest.TestCase):
     PLACED = {"docker_data_root_volume": "data", "docker_data_root_volume_path": "/srv/data/docker"}
+    INSTALLED = {"docker_installed": {"stat": {"exists": True}}, "docker_driver": {"rc": 0, "stdout": "overlay2\n"}}
+    MINE = '{"data-root": "/srv/data/docker", "features": {"containerd-snapshotter": false}}'
 
-    def test_its_volume_must_be_mounted_from_its_label_at_the_catalogs_path_before_docker_is_installed(self):
-        name = "Stop unless the volume is mounted and Docker isn't installed elsewhere"
-        fresh = {"docker_volume_mounted": MOUNTED, "docker_installed": {"stat": {"exists": False}}, "docker_daemon_json": {"failed": True}}
+    def test_reads_daemon_json_and_says_when_it_isnt_valid(self):
+        argv = task("docker", "Read Docker's settings")["ansible.builtin.command"]["argv"]
+        script = templar("docker").template(trust_as_template(argv[2]))
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "daemon.json"
+
+            def read():
+                return subprocess.run(["python3", "-I", "-c", script, str(path)], capture_output=True, text=True)
+
+            self.assertEqual((read().returncode, read().stdout), (0, "{}\n"))  # no file: no settings
+            path.write_text('{"data-root": "/var/lib/docker/", "log-driver": "local"}')
+            self.assertEqual(json.loads(read().stdout), {"data-root": "/var/lib/docker/", "log-driver": "local"})
+            for text in ('{"data-root": ', "[]", ""):
+                path.write_text(text)
+                self.assertNotEqual(read().returncode, 0, text)
+                self.assertNotEqual(read().stderr, "", text)
+        name = "Stop if Docker's settings can't be read"
+        self.assertTrue(passes("docker", name, docker_daemon_json=NO_SETTINGS))
+        self.assertFalse(passes("docker", name, docker_daemon_json={"rc": 1, "stdout": "", "stderr": "Expecting value: line 1 column 1"}))
+        the_task = task("docker", name)
+        message = templar("docker", the_task, docker_daemon_json={"rc": 1, "stdout": "", "stderr": "Expecting value: line 1 column 1\n"}) \
+            .template(trust_as_template(the_task["ansible.builtin.assert"]["fail_msg"]))
+        self.assertIn("/etc/docker/daemon.json isn't valid JSON, or isn't an object (Expecting value: line 1 column 1)", message)
+
+    def test_its_volume_must_be_mounted_from_its_label_at_the_catalogs_path(self):
+        name = "Stop unless the volume is mounted at the catalog's path"
+        fresh = {"docker_volume_mounted": MOUNTED}
         self.assertTrue(passes("docker", name, **fresh, **self.PLACED))
         self.assertFalse(passes("docker", name, **dict(fresh, docker_volume_mounted={"rc": 1}), **self.PLACED))
         self.assertFalse(passes("docker", name, instance_volumes_refused="refused", **fresh, **self.PLACED))
         self.assertFalse(passes("docker", name, **fresh, **dict(self.PLACED, docker_data_root_volume_path="/srv/data/other")))
-        installed = dict(fresh, docker_installed={"stat": {"exists": True}})
-        self.assertFalse(passes("docker", name, **installed, **self.PLACED))
-        self.assertTrue(passes("docker", name, **dict(installed, docker_daemon_json=slurped('{"data-root": "/srv/data/docker"}')), **self.PLACED))
+        self.assertFalse(passes("docker", name, **fresh, **dict(self.PLACED, docker_data_root_volume="Data")))
 
-    def test_not_placed_its_data_root_must_be_the_system_disks(self):
+    # Review of d8552d40: an installed Docker is never switched to its own image store, nor restarted for it.
+    def test_an_installed_docker_must_be_placed_already_with_its_own_image_store(self):
+        name = "Stop if the installed Docker's data isn't where it was placed, or isn't in its own store"
+        self.assertEqual(task("docker", name)["when"], "docker_installed.stat.exists")
+        self.assertTrue(passes("docker", name, docker_daemon_json=settings(self.MINE), **self.INSTALLED, **self.PLACED))
+        self.assertTrue(passes("docker", name, docker_daemon_json=settings(self.MINE.replace("docker\"", "docker/\"")), **self.INSTALLED, **self.PLACED))
+        self.assertTrue(passes("docker", name, docker_daemon_json=settings(self.MINE), **dict(self.INSTALLED, docker_driver={"rc": 1, "stdout": ""}), **self.PLACED))
+        for text, driver, why in [('{"data-root": "/srv/data/docker"}', "overlay2", "the store not turned off (Engine 29's default)"),
+                                  (self.MINE.replace("false", "true"), "overlay2", "containerd's store on"),
+                                  (self.MINE.replace("false", '"false"'), "overlay2", "a string, not false"),
+                                  (self.MINE, "overlayfs", "containerd's snapshotter in use"),
+                                  ('{"features": {"containerd-snapshotter": false}}', "overlay2", "its data on the system disk"),
+                                  (self.MINE.replace("/srv/data/docker", "/srv/old/docker"), "overlay2", "another volume")]:
+            with self.subTest(why):
+                self.assertFalse(passes("docker", name, docker_daemon_json=settings(text), **dict(self.INSTALLED, docker_driver={"rc": 0, "stdout": driver}), **self.PLACED))
+        the_task = task("docker", name)
+        message = templar("docker", the_task, docker_daemon_json=settings('{"data-root": "/srv/data/docker"}'), **self.INSTALLED, **self.PLACED) \
+            .template(trust_as_template(the_task["ansible.builtin.assert"]["fail_msg"]))
+        self.assertIn("containerd's image store is not turned off in /etc/docker/daemon.json", message)
+        self.assertIn("Nothing was changed, and Docker wasn't restarted.", message)
+        argv = task("docker", "Read the storage driver of the installed Docker")["ansible.builtin.command"]["argv"]
+        self.assertEqual([templar("docker").template(trust_as_template(a)) for a in argv], ["docker", "info", "--format", "{{.Driver}}"])
+
+    def test_its_settings_are_written_only_before_its_first_install(self):
+        write = task("docker", "Set Docker's data root, and its own image store, before its first install")
+        self.assertEqual((write["when"], write["notify"]), ("not docker_installed.stat.exists", "Restart Docker"))
+        dropin = task("docker", "Start Docker only once its volume is mounted")
+        self.assertEqual(dropin["notify"], "Reload systemd")  # read for the next boot, never a restart
+        handlers = [h["name"] for h in yaml.safe_load((ROOT / "roles/docker/handlers/main.yml").read_text())]
+        self.assertEqual(handlers, ["Reload systemd", "Restart Docker"])
+
+    def test_a_fresh_placed_install_refuses_data_left_on_the_system_disk(self):
+        look = task("docker", "Look for data of a Docker or containerd that was here before")
+        self.assertEqual(look["when"], "not docker_installed.stat.exists")
+        argv = look["ansible.builtin.command"]["argv"]
+        self.assertEqual(argv[4:], ["/var/lib/docker", "/var/lib/containerd"])
+        with tempfile.TemporaryDirectory() as folder:
+            docker, containerd = Path(folder) / "docker", Path(folder) / "containerd"
+
+            def found():
+                return subprocess.run(["sh", "-c", argv[2], "sh", str(docker), str(containerd)], capture_output=True, text=True, check=True).stdout.splitlines()
+
+            self.assertEqual(found(), [])  # neither there
+            docker.mkdir()
+            self.assertEqual(found(), [])  # an empty folder
+            containerd.mkdir()
+            (containerd / "io.containerd.content.v1.content").mkdir()
+            self.assertEqual(found(), [str(containerd)])
+            (docker / "overlay2").mkdir()
+            self.assertEqual(found(), [str(docker), str(containerd)])
+        name = "Stop if a Docker or containerd left data on the system disk"
+        self.assertEqual(task("docker", name)["when"], "not docker_installed.stat.exists")
+        self.assertTrue(passes("docker", name, docker_left_data={"stdout_lines": []}))
+        self.assertFalse(passes("docker", name, docker_left_data={"stdout_lines": ["/var/lib/containerd"]}))
+
+    # Review of d8552d40: not placed, only a data root on a volume is refused, as written by hand or by a placed install.
+    def test_not_placed_its_data_root_must_not_be_on_a_volume(self):
         name = "Stop if Docker's data root is on a volume it wasn't placed on"
-        self.assertTrue(passes("docker", name, docker_daemon_json={"failed": True}))
-        self.assertTrue(passes("docker", name, docker_daemon_json=slurped('{"log-driver": "local"}')))
-        self.assertTrue(passes("docker", name, docker_daemon_json=slurped('{"data-root": "/var/lib/docker"}')))
-        self.assertFalse(passes("docker", name, docker_daemon_json=slurped('{"data-root": "/srv/data/docker"}')))
+        for text in ("{}", '{"log-driver": "local"}', '{"data-root": "/var/lib/docker"}', '{"data-root": "/var/lib/docker/"}',
+                     '{"data-root": "/data/docker"}', '{"data-root": "/srvdata/docker"}', '{"data-root": ""}'):
+            with self.subTest(text):
+                self.assertTrue(passes("docker", name, docker_daemon_json=settings(text)))
+        for text in ('{"data-root": "/srv/data/docker"}', '{"data-root": "/srv/data/docker/"}', '{"data-root": "//srv//data/docker"}', '{"data-root": "/srv"}'):
+            with self.subTest(text):
+                self.assertFalse(passes("docker", name, docker_daemon_json=settings(text)))
+
+    def test_its_data_root_is_normalised(self):
+        for text, root in [("{}", "/var/lib/docker"), ('{"data-root": "/var/lib/docker/"}', "/var/lib/docker"),
+                           ('{"data-root": "//srv//data/docker//"}', "/srv/data/docker"), ('{"data-root": "/"}', "/")]:
+            with self.subTest(text):
+                self.assertEqual(templar("docker", docker_daemon_json=settings(text)).template(trust_as_template("{{ docker_data_root }}")), root)
 
     def test_placed_it_keeps_its_own_image_store_and_other_settings(self):
-        settings = templar("docker", docker_daemon_json=slurped('{"log-driver": "local", "features": {"buildkit": true}}'), **self.PLACED) \
+        placed = templar("docker", docker_daemon_json=settings('{"log-driver": "local", "features": {"buildkit": true}}'), **self.PLACED) \
             .template(trust_as_template("{{ docker_placed_settings | to_json }}"))
-        self.assertEqual(json.loads(settings) if isinstance(settings, str) else settings,
+        self.assertEqual(json.loads(placed) if isinstance(placed, str) else placed,
                          {"log-driver": "local", "data-root": "/srv/data/docker", "features": {"buildkit": True, "containerd-snapshotter": False}})
 
     def test_docker_starts_only_once_its_volume_is_mounted(self):

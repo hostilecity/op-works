@@ -79,7 +79,7 @@ class LayoutTest(unittest.TestCase):
         self.assertEqual((web["docker_data_root_volume"], web["docker_data_root_volume_path"]), ("data", "/srv/data/docker"))
         self.assertIn("instance_volumes_refused", web)
         self.assertEqual(sorted(listing["docker"]["hosts"]), ["db-vm.hostilecity.net", "web-vm.hostilecity.net"])
-        self.assertEqual(listing["_meta"]["hostvars"]["db-vm.hostilecity.net"]["instance_catalog_folders"], ["docker", "postgresql/17"])
+        self.assertEqual(listing["_meta"]["hostvars"]["db-vm.hostilecity.net"]["instance_catalog_folders"], ["docker", "postgresql"])
         (root / "instance_web.services.yml").write_text(generated("docker:\n  data_root_volume: Data\n"))
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaisesRegex(inventory.Refused, "isn't one of the instance's volumes"):
             inventory.inventory()  # not a volume's name at all: the file is wrong, as before
@@ -300,7 +300,7 @@ class RefusalTest(unittest.TestCase):
             (project / "instance_xy.services.yml").write_text(generated("docker: {}\n"))
             with contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(inventory.main(["inventory.py", "--host", "xy-vm.hostilecity.net"]), 0)
-            self.assertEqual(json.loads(out.getvalue()), {"instance_name": "xy", "instance_tenant": "legacy/fleet", "instance_volumes": [], "instance_catalog_folders": ["docker", "postgresql/17"],
+            self.assertEqual(json.loads(out.getvalue()), {"instance_name": "xy", "instance_tenant": "legacy/fleet", "instance_volumes": [], "instance_catalog_folders": ["docker", "postgresql"],
                                                              "docker_data_root_volume_path": "/var/lib/docker"})
         finally:
             inventory.TF_CONFIG = original

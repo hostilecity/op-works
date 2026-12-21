@@ -275,9 +275,10 @@ def instance_files():
 
 def inventory():
     entries = catalog()
-    # Every placeable path's folder on a volume, which a volume's Delete refuses to unmount while any holds anything.
-    folders = sorted(spec["folder"] for entry in entries.values() for spec in ((entry or {}).get("inputs") or {}).values()
-                     if isinstance(spec, dict) and spec.get("type") == "volume")
+    # Every placeable path's folder on a volume, by its first segment, which a volume's Delete refuses to unmount while
+    # any holds anything: postgresql, not postgresql/17, so a cluster of a major version the catalog had before counts.
+    folders = sorted({spec["folder"].split("/")[0] for entry in entries.values() for spec in ((entry or {}).get("inputs") or {}).values()
+                      if isinstance(spec, dict) and spec.get("type") == "volume"})
     groups, hostvars = {}, {}
     for key, group, tf in instance_files():
         match = INSTANCE.match(tf.name)

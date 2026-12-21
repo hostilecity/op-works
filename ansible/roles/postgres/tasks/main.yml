@@ -57,20 +57,21 @@
         quiet: true
       when: postgres_data_volume is defined
 
-    # Its data stays where its install put it (nothing ever moves): a cluster at the other place means PostgreSQL was
-    # there before, and starting it here would start an empty one beside it. As would a compose file already deployed
-    # with another data directory.
+    # Its data stays where its install put it (nothing ever moves): a cluster at another of its places (the system
+    # disk's, or any major version's folder on any volume) means PostgreSQL was there before, and starting it here would
+    # start an empty one beside it. As would a compose file already deployed with another data directory, or with none
+    # this role can read.
     - name: Look for a cluster where its data isn't
       ansible.builtin.command:
         argv:
           - sh
           - -c
           - >-
-            for f in "$1"/pgdata/PG_VERSION /srv/*/"$2"/pgdata/PG_VERSION; do
+            for f in "$1"/pgdata/PG_VERSION /srv/*/"$2"/*/pgdata/PG_VERSION; do
             [ -e "$f" ] && [ "${f%/pgdata/PG_VERSION}" != "$3" ] && echo "${f%/pgdata/PG_VERSION}"; done; true
           - sh
           - "{{ postgres_catalog_data.default_path }}"
-          - "{{ postgres_catalog_data.folder }}"
+          - "{{ postgres_catalog_data.folder | dirname }}"
           - "{{ postgres_data_dir }}"
       register: postgres_other_clusters
       changed_when: false
@@ -87,17 +88,27 @@
       ansible.builtin.assert:
         that:
           - postgres_other_clusters.stdout_lines | length == 0
-          - postgres_deployed_dirs | length == 0 or postgres_deployed_dirs == [postgres_data_dir]
+          - postgres_deployed_compose.content is not defined or postgres_deployed_dirs == [postgres_data_dir]
         fail_msg: >-
+          {{ postgres_compose_unread if postgres_deployed_compose.content is defined and postgres_deployed_dirs | length == 0
+             else postgres_elsewhere }}
+        quiet: true
+      vars:
+        postgres_compose_unread: >-
+          The deployed compose file (docker-compose/postgres.yml) binds no data directory at /var/lib/postgresql/data as
+          this role writes it (a bind with source and target), so where PostgreSQL's data is can't be told. Put it back
+          as the role wrote it, then run this again.
+        postgres_elsewhere: >-
           PostgreSQL's data is already at
           {{ (postgres_other_clusters.stdout_lines + postgres_deployed_dirs) | unique | reject('equalto', postgres_data_dir) | join(', ') }},
           not {{ postgres_data_dir }}: its data stays where its install put it, and nothing moves it. Install it as it was.
-        quiet: true
-      vars:
+        postgres_deployed_volumes: >-
+          {{ ((((postgres_deployed_compose.content | b64decode | from_yaml) or {}).get('services') or {}).get('postgres') or {}).get('volumes') or []
+             if postgres_deployed_compose.content is defined else [] }}
         postgres_deployed_dirs: >-
-          {{ ((postgres_deployed_compose.content | b64decode | from_yaml).services.postgres.volumes | default([])
-              | selectattr('target', 'defined') | selectattr('target', 'equalto', '/var/lib/postgresql/data')
-              | map(attribute='source') | list) if postgres_deployed_compose.content is defined else [] }}
+          {{ postgres_deployed_volumes | select('mapping') | selectattr('target', 'defined')
+             | selectattr('target', 'equalto', '/var/lib/postgresql/data') | selectattr('source', 'defined')
+             | map(attribute='source') | list }}
 
     - name: Create PostgreSQL's folders on the volume, and Docker's unit folder
       ansible.builtin.file:

@@ -303,7 +303,7 @@ class OpwVolumeTest(unittest.TestCase):
     # VOLUME-ROLES: a service's data placed on the volume keeps it mounted, whatever the services files say now.
     def test_unmount_refuses_a_volume_whose_catalog_folders_hold_anything(self):
         self.assertEqual(self.run_script().returncode, 0)
-        folders = ("docker", "postgresql/17")
+        folders = ("docker", "postgresql")
         (self.root / "srv/data/postgresql/17").mkdir(parents=True)
         (self.root / "srv/data/docker").mkdir()
         (self.root / "srv/data/docker/overlay2").write_text("")
@@ -314,12 +314,46 @@ class OpwVolumeTest(unittest.TestCase):
         self.assertIn("LABEL=opw-data /srv/data", (self.root / "etc/fstab").read_text())
         (self.root / "srv/data/docker/overlay2").unlink()
         (self.root / "srv/data/postgresql/17/PG_VERSION").write_text("17\n")
-        self.assertIn("/srv/data/postgresql/17 holds a service's data", self.unmount(folders=folders).stderr)
+        self.assertIn("/srv/data/postgresql holds a service's data", self.unmount(folders=folders).stderr)
         (self.root / "srv/data/postgresql/17/PG_VERSION").unlink()
+        (self.root / "srv/data/postgresql/17").rmdir()
         result = self.unmount(folders=folders)  # empty folders: nothing placed is left
         self.assertEqual((result.returncode, result.stdout), (0, "changed\n"), result.stderr)
         for folder in ("../etc", "a/./b", "a//b", "A"):
             self.assertEqual(self.unmount(folders=(folder,)).returncode, 2, folder)
+
+    # Review of d8552d40: the folders are read only on the volume's own filesystem at /srv/<name>, never on the system
+    # disk under an empty mount point.
+    def test_unmount_checks_the_folders_only_with_the_volume_mounted_at_its_mount_point(self):
+        self.assertEqual(self.run_script().returncode, 0)
+        sdb = self.world["mounts"].pop("/srv/data")
+        folders = ("docker", "postgresql")
+        for mounts, why in [({}, "not mounted"), ({"/mnt/elsewhere": sdb}, "mounted elsewhere"),
+                            ({"/srv/data": sdb + "[/backup]"}, "a folder on it bound there")]:
+            with self.subTest(why):
+                self.world["mounts"] = {"/": self.world["mounts"]["/"], **mounts}
+                result = self.unmount(folders=folders)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("can't check its data: opw-data isn't mounted at /srv/data: left alone", result.stderr)
+                self.assertEqual([c for c in self.world["calls"] if c[0] == "umount"], [])
+                self.assertIn("LABEL=opw-data /srv/data", (self.root / "etc/fstab").read_text())
+        self.world["mounts"] = {"/": self.world["mounts"]["/"]}
+        result = self.unmount()  # no folders to check: a volume not mounted only loses its fstab line
+        self.assertEqual((result.returncode, result.stdout), (0, "changed\n"), result.stderr)
+
+    def test_unmount_refuses_a_folder_it_cant_read_or_that_isnt_one(self):
+        self.assertEqual(self.run_script().returncode, 0)
+        (self.root / "srv/data/docker").mkdir(parents=True)
+        (self.root / "srv/data/postgresql").write_text("")
+        result = self.unmount(folders=("postgresql",))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("/srv/data/postgresql isn't a folder: left alone", result.stderr)
+        (self.bin / "ls").write_text("#!/bin/sh\necho 'ls: cannot open directory' >&2\nexit 2\n")
+        (self.bin / "ls").chmod(0o755)
+        result = self.unmount(folders=("docker",))  # an ls that fails is never read as an empty folder
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("couldn't read /srv/data/docker: left alone", result.stderr)
+        self.assertIn("/srv/data", self.world["mounts"])
 
     def test_unmount_unmounts_and_drops_the_fstab_line_and_is_idempotent(self):
         self.assertEqual(self.run_script().returncode, 0)

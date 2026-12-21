@@ -6,7 +6,8 @@
 # /srv/<name> (a line left behind would stop the next boot); when no disk has the label though fstab mounts it; when the
 # mounts can't be listed; or when /srv/<name> is mounted from anything else (a bind, NFS or another disk: left alone).
 # It also refuses while any of the folders (the catalog's placeable paths' folders, VOLUME-ROLES) holds anything at
-# /srv/<name>/<folder>: a service's data, placed there at install, even one no services file names any more.
+# /srv/<name>/<folder>: a service's data, placed there at install, even one no services file names any more; and, given
+# folders, while the label's disk isn't itself mounted at /srv/<name>, where they could be read.
 # It stops when an unmount fails (something has files open on it) or anything of the label is still mounted after: the
 # worker then applies nothing. fstab keeps its mode, owner and SELinux context, and systemd reads it again. Prints
 # "changed" when it changed anything. The same lock as opw-volume. OPW_VOLUME_ROOT prefixes the paths it reads and
@@ -74,13 +75,6 @@ while read -r source target _rest; do
   fi
 done < "$fstab"
 
-# A service's data placed on the volume: left alone, with the volume mounted.
-for folder in "$@"; do
-  if [ -d "$root$mount_point/$folder" ] && [ -n "$(ls -A "$root$mount_point/$folder")" ]; then
-    fail "$mount_point/$folder holds a service's data: left alone"
-  fi
-done
-
 # Each mount's target, decoded (findmnt -r writes a space as \x20), and source, a bind's without its [/subfolder].
 listed() {
   table=$(findmnt -rn -o TARGET,SOURCE) || fail "couldn't list the mounts: nothing was unmounted"
@@ -100,6 +94,28 @@ at_point=$(printf '%s\n' "$table" | while read -r target source; do
 done)
 if [ -n "$at_point" ] && { [ -z "$device" ] || [ "$at_point" != "$device" ]; }; then
   fail "$mount_point is mounted from $at_point, not $label's disk: left alone"
+fi
+
+# A service's data placed on the volume: left alone, with the volume mounted. Its folders are read only where the
+# label's disk itself is mounted at /srv/<name> (not a bind of a folder on it): a volume that isn't mounted there, or is
+# mounted elsewhere, would show an empty folder on the system disk, and its Delete would destroy the data. No disk has
+# the label: nothing of the volume's filesystem is there to check, or to unmount.
+if [ "$#" -gt 0 ] && [ -n "$device" ]; then
+  at_source=$(printf '%s\n' "$table" | while read -r target source; do
+    if [ "$(env printf '%b' "$target")" = "$mount_point" ]; then printf '%s\n' "$source"; fi
+  done)
+  if [ "$at_point" != "$device" ] || [ "$at_source" != "${at_source%%\[*}" ]; then
+    fail "can't check its data: $label isn't mounted at $mount_point: left alone"
+  fi
+  for folder in "$@"; do
+    path="$root$mount_point/$folder"
+    if [ -d "$path" ]; then
+      found=$(ls -A "$path") || fail "couldn't read $mount_point/$folder: left alone"
+      [ -z "$found" ] || fail "$mount_point/$folder holds a service's data: left alone"
+    elif [ -e "$path" ] || [ -L "$path" ]; then
+      fail "$mount_point/$folder isn't a folder: left alone"
+    fi
+  done
 fi
 
 # Deepest first, so a mount inside another comes off before it.

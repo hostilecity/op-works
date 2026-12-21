@@ -3,11 +3,34 @@
 # volume, read from meta/console.yml so the role never names them itself.
 docker_catalog_data_root: "{{ (lookup('ansible.builtin.file', role_path ~ '/meta/console.yml') | from_yaml).inputs.data_root_volume }}"
 
+# Reads /etc/docker/daemon.json on the host: prints its settings as JSON, {} when there is no such file, and fails with
+# the reason when it isn't valid JSON or isn't an object, so the role can say so rather than fail in a filter.
+docker_read_settings: |-
+  import json, sys
+  try:
+      with open(sys.argv[1]) as f:
+          settings = json.load(f)
+  except FileNotFoundError:
+      settings = {}
+  except (OSError, ValueError) as error:
+      sys.exit(str(error))
+  if not isinstance(settings, dict):
+      sys.exit("it isn't an object")
+  print(json.dumps(settings))
+
 # /etc/docker/daemon.json as the host has it, or nothing.
-docker_daemon_settings: "{{ (docker_daemon_json.content | b64decode | from_json) if (docker_daemon_json.content is defined) else {} }}"
+docker_daemon_settings: "{{ (docker_daemon_json.stdout | from_json) if (docker_daemon_json.rc | default(1)) == 0 else {} }}"
+
+# Its data root as daemon.json sets it, its slashes normalised (/var/lib/docker/ is /var/lib/docker), or the default.
+docker_data_root: >-
+  {{ ((docker_daemon_settings.get('data-root') or docker_catalog_data_root.default_path) | string
+      | regex_replace('/+', '/') | regex_replace('(?<=.)/$', '')) }}
 
 # Placed on a volume: the data root there, and Docker's own image store rather than containerd's (Engine 29 and later
 # default to containerd's on a fresh install, which keeps images and layers outside the data root).
 docker_placed_settings: >-
   {{ docker_daemon_settings | combine({'data-root': docker_data_root_volume_path,
                                        'features': (docker_daemon_settings.get('features') or {}) | combine({'containerd-snapshotter': false})}) }}
+
+# Containerd's image store as daemon.json sets it: false when turned off, as a placed Docker must have it.
+docker_snapshotter: "{{ (docker_daemon_settings.get('features') or {}).get('containerd-snapshotter') }}"
