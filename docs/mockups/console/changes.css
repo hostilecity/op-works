@@ -147,6 +147,7 @@
 .ip .gc{display:flex;flex-direction:column}
 .ip .gc .top{padding:16px 20px;display:flex;flex-direction:column;gap:10px}
 .ip .gc .top .title{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:nowrap}
+.ip .hd h1,.ip .gc h3{text-wrap:balance}
 .ip .gc h3{font-size:17px;line-height:1.3;overflow-wrap:anywhere}
 .ip .gc p{font-size:14.5px}
 .ip .gc .ln{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}

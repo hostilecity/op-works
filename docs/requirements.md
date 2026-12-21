@@ -146,7 +146,7 @@ Renamed from Projects (owner, 2026-12-13, DEC-23): "project" becomes "tenant" in
 - The console looks like a light cloud console: a top bar with the bell, which lists what needs you live, and the account menu (no search box or Help button: TOPBAR-BELL; no tenant picker, since each tenant has its own page and each list its own Tenant filter: PROJECT-PAGES; owner, 2026-12-12), a left navigation (Overview, Instances, Tenants, Images, Activity; Projects became Tenants, DEC-23; no Backups or Services area, since backups are part of each VM's PostgreSQL tab and services are managed on each instance's page: owner, 2026-12-17), tables with status icons, and blue text actions in each page header. The approved screens are in [`mockups/console/`](mockups/console/index.html).
 - Every page works at phone width: the navigation stacks and wide tables scroll inside their box.
 - **The change is the story, runs are its steps** (owner, 2026-12-21): one change page is followed from start to finish, and its runs are steps inside it. (CHANGE-PAGE, CHANGE-STEPS, ACTIVITY-CHANGES)
-- **A change's Technical details start closed** (owner, 2026-12-21), and open by themselves when something is being deleted or replaced. (CHANGE-PAGE)
+- **A change's Technical details start closed** (owner, 2026-12-21), and open by themselves when the plan deletes or replaces anything, a single rule or DNS record included. (CHANGE-PAGE)
 - Agent status is a column on Instances, not its own area (owner, 2026-11-25). The mockups were approved as drawn on 2026-11-25.
 
 ## 5. Phase 0 — Spike: prove the image and the module
@@ -215,7 +215,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 ### FR-1.4 Overview and activity
 
 - The overview shows instance count by state, the newest image, last night's backups, and what is waiting for approval.
-- The activity page lists every run, filterable by type, instance and state, with its log.
+- Activity lists every change first, with one status each, filterable by tenant, type, instance and status. Every run stays reachable under Other activity, with the same filters and its log: runs that belong to no change by default, or every run. (Owner, 2026-12-21; ACTIVITY-CHANGES)
 - Except the system's scheduled reads for a VM's service tabs (the GitHub runner's every 5 minutes, PostgreSQL's hourly): while queued, running or once succeeded they're left out of Activity, Overview and a tenant's Activity tab; a failed or cancelled one is listed, a read someone started (Refresh) is listed like any run, and every read keeps its run page, linked from its VM's tab. (Owner, 2026-12-17)
 - The bell lists what waits on the owner on every page: approvals, failed applies, failed runs not superseded, backup problems and instances needing attention. It's read from the console's own records on each page load, with nothing stored or marked read, and an item goes once it's dealt with. (TOPBAR-BELL, owner, 2026-12-12)
 
@@ -246,7 +246,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 - The form takes name, DNS zone, size, disk, image, services and backup policy. The fleet agent is one of the services, **opt-in**, not offered where the image family has no agent release (FLEET-AGENT-SERVICE). It starts on a ready tenant's page and the VM goes into that tenant, on its VLAN; there is no network to choose (FR-6.7). Legacy tenants take no new VM. The DNS zone is one of those the Cloudflare token reached at its last passing check; with more than one, none is preselected and a request without one is refused (DEC-23).
 - When the agent is picked, the worker **pre-registers the host in fleet-cmdb** through its operator API when it installs the VM's services after the apply, and gets its one-time token; nothing is pasted. Picking it needs the fleet-cmdb integration set up. A host fleet-cmdb already has under that name is reused only if the console pre-registered it and it has never enrolled; otherwise the install fails and says why. (DEC-08, ADR 0015 as amended)
 - The name must be a valid hostname, unique across all tenants (a duplicate is refused with the tenant the existing VM is in), and not already in DNS. A VM's name is its vSphere name, hostname, fleet-cmdb host and access file name (DEC-23).
-- Submitting writes `tf-config/tenants/<tenant>/instance_<name>.tf` (and its services file, FR-4.2), opens a pull request, runs the plan on it, and shows the plan next to the diff.
+- Submitting writes `tf-config/tenants/<tenant>/instance_<name>.tf` (and its services file, FR-4.2), opens a pull request, runs the plan on it, and shows a plain summary made from that plan, with the plan and the changed files in Technical details (owner, 2026-12-21; CHANGE-PAGE).
 - On approval the console merges the pull request and the worker applies it (FR-S.2).
 - The token is never shown or stored: the worker gets it when it installs the agent and passes it to that Ansible run's environment only, from where the role hands it to the agent's installer on stdin. It never appears in git, a services file, the plan output, logs, Activity, a command line or the browser. A pre-registration that fails (fleet-cmdb down or refusing) fails that install, says why, and can be tried again.
 

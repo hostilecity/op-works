@@ -49,7 +49,7 @@ Title, status, who or what started it, when and how long; the result; a retry wh
 | Restart and volumes Retry, with their confirmations | Unchanged, beside the result |
 | Log, and the count of earlier lines | Unchanged |
 | Job type, parameters, secrets by name, commit, worker | Technical details |
-| Its change's state and failure, and the way back | "Part of Grow data on db-1", linked, with the change's status |
+| Its change's state and failure, and the way back | "Part of Grow volume data on db-1", linked, with the change's status |
 
 A change's run keeps this page and its address. It's reached from Technical details, Every run and old links.
 
@@ -61,8 +61,11 @@ A change's run keeps this page and its address. It's reached from Technical deta
 - **A tenant's Activity tab:** its changes with the same statuses, and its other activity under them, each linking to Activity filtered to the tenant.
 - **Alert emails** don't change: none links to a change or a run.
 
-## Open questions
+## Answered
 
-1. **FR-1.4 says "The activity page lists every run".** *Recommended:* amend it in the build to "lists every change, and every run under Other activity".
-2. **The second tab's name.** *Recommended:* Other activity. "Background" would be wrong for a restore someone started.
-3. **A follow-up run that failed without a bell item today** (`service_install`, `fleet_retire`). *Recommended:* keep the bell as it is here, and decide separately whether they should count.
+- **(owner, 2026-12-21)** FR-1.4 is amended: Activity lists changes, and every run stays reachable under Other activity.
+
+Proposed by the design, approved with the mockups (2026-12-21):
+
+- **The second tab is Other activity.** "Background" would be wrong for a restore someone started.
+- **What the bell covers stays as it is here.** A failed `service_install` or `fleet_retire` has no bell item today; whether it should is decided separately.

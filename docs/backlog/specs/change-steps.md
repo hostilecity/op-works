@@ -8,7 +8,7 @@ Implementation details for the GitHub issue with this key. Requirements: FR-S.1,
 - **Recording never changes the work.** A failure to record is logged and swallowed. No job gains, loses or reorders anything.
 - **View log** shows that step's lines in place, the newest 2,000 as today, with the count of earlier ones. It isn't announced to screen readers; a step's change of state is.
 - **Runs that follow an apply belong to the change.** Some name it already (`service_install`, `fleet_retire`, `pull_close`, `abandon`). `volumes`, `services_restart`, `tenant_assign` and `tenant_unassign` don't, so the change that started one records it. When one was already queued, the change records that one.
-- **Done** waits for those follow-ups, on the page only. `state` still becomes `applied` when it does today, so holds, retries and later changes behave the same.
+- **Done** shows only once those follow-ups have finished too (owner, 2026-12-21), on the page only. `state` still becomes `applied` when it does today, so holds, retries and later changes behave the same.
 - **Not steps:** closing the pull request, the refresh after an apply and the services check after an install. They're housekeeping, listed in Technical details. A closing that fails still shows in the bell, or on the change, as it does today.
 - **Changes from before this ships** show their runs in Technical details and no steps.
 
@@ -32,11 +32,11 @@ For a kind with nothing to merge it's 1 and 4. For a delete of an attached volum
 | `request` | Create web-1 (its address and volumes in the same apply) → Install its services → Check its volumes |
 | `resize` | Resize web-1, or Grow the system disk. Terraform restarts it inside this step, so there is no separate one |
 | `retire` | Delete old-1 (its address, tunnel and Cloudflare Access in the same apply; volumes detached and kept) → Retire its host in fleet-cmdb |
-| `volume_add`, `volume_attach` | Attach data → Set it up (formats only a blank disk, then mounts it) |
+| `volume_add`, `volume_attach` | Attach volume data → Set it up (formats only a blank disk, then mounts it) |
 | `volume_grow`, attached and running | Shut down db-1; Grow the disk; Start db-1 (waits for it to boot, then confirms the size) → Grow the filesystem |
 | `volume_grow`, attached and off | Grow the disk; "Grow the filesystem" waits until db-1 runs |
 | `volume_grow`, unattached | Grow the disk |
-| `volume_delete`, attached | Unmount logs; Delete the disk |
+| `volume_delete`, attached | Unmount volume logs; Delete the disk |
 | `volume_delete`, unattached | Delete the disk |
 | `services` | Update db-1's services |
 | `services`, installing a tunnel or changing its routes | Update the tunnel in Cloudflare; Update db-1's services |
@@ -73,11 +73,11 @@ A step that fails is red, and later steps stay "not started". The page's headlin
 | `fleet_retire` | Retire in fleet-cmdb again |
 | `tenant_assign`, `tenant_unassign` | The tenant page's own step, linked |
 
-## Known gap, not fixed here
+## A services change whose worker stops
 
-`Runs.fail_change` maps `propose`, `apply` and `fleet_retire`, not `service_propose` or `service_apply`. A services change whose worker stops mid-run therefore looks as if it stays proposing or applying, with no way on. Confirm it with a spec and fix it on its own: this page would show it as in progress for ever.
+Today it stays proposing or applying for good, since `Runs.fail_change` leaves out `service_propose` and `service_apply`; this page would show it in progress for ever. It is fixed under [CHANGE-PR-CLEANUP](change-pr-cleanup.md) (#291), not here.
 
-## Open questions
+## Answered
 
-1. **Is Final checks a step?** The owner's sketch began at "Shut down db-1". *Recommended:* yes. It can take minutes, and it's the last point where Reject works.
-2. **Does Done wait for the runs after an apply?** Today a grow is Applied before its filesystem grows. *Recommended:* yes, on the page only, as above.
+- **(owner, 2026-12-21)** Done waits for the runs that follow an apply, as above.
+- Proposed by the design, approved with the mockups (2026-12-21): **Final checks is a step.** The owner's sketch began at "Shut down db-1", but it can take minutes, and it's the last point where Reject works.

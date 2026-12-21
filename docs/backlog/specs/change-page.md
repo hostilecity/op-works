@@ -32,12 +32,14 @@ Today a run keeps only the plan's counts (`Runs::TerraformPlan#summary`) and its
 - **Services** have no Terraform plan. Their differences are the services file at the approved commit against main's; the approval binds to that file. Ansible's check only counts tasks, so a services change says "N things to change on db-1" and never "Nothing else changes". A check that didn't finish says to read the log first, with View log.
 - **A request's services** come from the services file in its approved commit; the rest from the plan.
 - **An allow list's addresses** come from the console, as today: the plan hides them.
-- **Technical details opens** when any action of the plan deletes or replaces.
+- **Technical details opens** when any action of the plan deletes or replaces, a single rule or DNS record included (owner, 2026-12-21).
 - **Changes from before this ships** have no stored summary: the page shows the stored title and the plan's counts, with Technical details open.
 
 `title` stays as it is, since commits and pull requests use it. The page's title is worked out from the kind and the files, in three forms: Grow, Growing, Grew.
 
 ## Every kind
+
+A title about a volume says "volume" (owner, 2026-12-21): "Delete logs on db-1" reads like deleting log files.
 
 Restarts apply only when the plan shows them. Steps are in [CHANGE-STEPS](change-steps.md).
 
@@ -46,11 +48,11 @@ Restarts apply only when the plan shows them. Steps are in [CHANGE-STEPS](change
 | `request` | Create web-1 | One row each: size, system and image, address, volumes (new or attached from), services | None |
 | `resize`, vCPU or memory | Resize web-1 | 2 → 4 vCPU; 4 → 8 GB | web-1 restarts |
 | `resize`, disk only | Grow web-1's system disk | 40 → 60 GB | None, unless the plan powers it off |
-| `retire` | Retire old-1 | old-1 → Deleted; its address, tunnel and Cloudflare Access when it has them; "Kept: data, 50 GB" for volumes | old-1 and its system disk are erased, for good |
-| `volume_add` | Add data to web-1 | New volume, 50 GB | web-1 restarts, the first time only (`disk.EnableUUID`) |
-| `volume_attach` | Attach data to web-1 | Unattached → web-1 | The same |
-| `volume_grow` | Grow data on db-1 | 20 → 40 GB | db-1 restarts, when attached and running |
-| `volume_delete` | Delete logs on db-1 | 10 GB → Deleted | Everything on this disk is erased, for good |
+| `retire` | Retire old-1 | old-1 → Deleted; its address, tunnel and Cloudflare Access when it has them; "Kept: volume data, 50 GB" | old-1 and its system disk are erased, for good |
+| `volume_add` | Add volume data to web-1 | New volume, 50 GB | web-1 restarts, the first time only (`disk.EnableUUID`) |
+| `volume_attach` | Attach volume data to web-1 | Unattached → web-1 | The same |
+| `volume_grow` | Grow volume data on db-1 | 20 → 40 GB | db-1 restarts, when attached and running |
+| `volume_delete` | Delete volume logs on db-1 | 10 GB → Deleted | Everything on this volume is erased, for good |
 | `services`, install, edit, remove | Install Docker on app-1; Change PostgreSQL on db-1; Remove the runner from ci-1 | Service and each input changed; secrets by name only | What a removal's check says: the runner finishes its job first, the tunnel's hostnames stop working |
 | `services`, whole file | Change services on db-1 | One row per service | As above |
 | `services`, backups | Change backups on db-1 | Method, times, kept for | None |
@@ -89,7 +91,7 @@ A kind or attribute without a rule falls to "shown in full", never to silence.
 | The same, `unfinished_save?` | No Reject, and one line: "This was started before, so it can't be rejected" |
 | The same, after a refusal before the merge (CI failed, cancelled, not started, too slow; GitHub refused; a root held; a deletion's recheck) | **Needs you**, "Tests failed, so nothing was done", or that refusal's own sentence, and Approve |
 | The same, after main moved or the plan differed | **Needs you**, "Something changed since you approved, so nothing was done. Check it and approve again" |
-| The same, a delete's volume left unmounted | That sentence, and "logs is disconnected from db-1 until this is approved" |
+| The same, a delete's volume left unmounted | That sentence, and "Volume logs is disconnected from db-1 until this is approved" |
 | Approve from a stale page | "Something changed since you opened this page. Check it and approve again" |
 | Approve refused: volume in use, move or deletion no longer fits, box not ticked | The reason, on the page |
 | Second factor not set up, locked, wrong, reused, expired | Unchanged: the shared code box's own messages |
@@ -158,10 +160,13 @@ Alert emails carry no link to a change or a run today: they name a page in words
 
 New actions, new states, changes to what a job does, and anything about image promotion, which isn't a change request.
 
-## Open questions
+## Answered
 
-1. **FR-2.2 (and proposal.md) say the console "shows the plan next to the diff".** The plan is now one click away, unless something is deleted. *Recommended:* amend both to "a plain summary of the plan, with the plan and the files in Technical details", in the build.
-2. **Which deletes open Technical details?** *Recommended:* every delete or replace in the plan, a firewall rule or DNS record included. It's the owner's rule as written, and needs no judgement in code.
-3. **Reject on a change that was merged and waits again.** Today it's offered, and its confirmation says nothing is merged, though main already holds the change. *Recommended:* keep the button, and correct the sentence to "The change stays saved but isn't carried out". Whether it should be offered at all is a separate decision.
-4. **Where Approve, Try again and Resume land.** Today they open the run's page. *Recommended:* stay on the change's page once CHANGE-STEPS ships; until then, the run's page.
-5. **Marking what's new when a change needs approving again.** *Recommended:* not now. The page shows the whole current summary.
+- **(owner, 2026-12-21)** Technical details opens for any delete or replace in the plan, a single rule or DNS record included.
+- **(owner, 2026-12-21)** FR-2.2 and `proposal.md`, which said the console shows the plan next to the diff, are amended to this design.
+
+Proposed by the design, approved with the mockups (2026-12-21):
+
+- **Reject on a change that was merged and waits again.** Its confirmation says today that nothing is merged, though main already holds the change. The button stays, and the sentence becomes "The change stays saved but isn't carried out".
+- **Approve, Try again and Resume** land on the change's page once CHANGE-STEPS ships; until then, on the run's page as today.
+- **No marker for what's new** when a change needs approving again, for now. The page shows the whole current summary.
