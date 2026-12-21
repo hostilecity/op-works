@@ -4,7 +4,9 @@ module Runs
   # a disk with a filesystem or partitions), mounts it by label at /srv/<name> with nofail, and grows a filesystem to
   # its disk. Its volumes come from main's instance file, through the inventory. Started by the apply of an Add or an
   # Attach, or of a request with volumes (owner, 2026-12-21; it waits for the instance and for cloud-init, which mounts
-  # them at first boot), and again from the run's Retry.
+  # them at first boot), and again from the run's Retry. After a Grow that left its instance off (owner, 2026-12-21): by
+  # the first plan that sees the instance running again, and from Disks' Grow filesystem; its success clears the Grow's
+  # mark.
   class VolumesJob < RunJob
     include AnsibleWork
 
@@ -27,10 +29,25 @@ module Runs
           raise Runs::Failure.new("exit_status", summary)
         end
 
+        filesystems_grown(tenant, name, log)
         summary = "#{name}'s volumes are mounted, from #{commit[0, 7]}: #{recap.changed} tasks changed."
         run.update_columns(summary:)
         log.console(summary)
       end
+    end
+
+    private
+
+    # Every Grow whose filesystem waited (owner, 2026-12-21) for a volume this run mounted: one attached to this instance
+    # now, by its path, whatever root the Grow was made in (a tenant move or rename keeps the path). The step grew each
+    # filesystem to its disk. A Grow of a volume attached elsewhere since, or no longer, is left (review of #358).
+    def filesystems_grown(tenant, name, log)
+      paths = Volume.current.where(tenant:, instance_name: name).pluck(:path)
+      grown = ChangeRequest.where(kind: "volume_grow", volume_path: paths).where.not(filesystem_ungrown_at: nil).order(:id).to_a
+      return if grown.empty?
+
+      ChangeRequest.where(id: grown.map(&:id)).update_all(filesystem_ungrown_at: nil)
+      log.console("Filesystem grown on #{grown.map(&:volume_path).uniq.to_sentence}, as a Grow that found its instance off left it: Disks no longer says it isn't.")
     end
   end
 end

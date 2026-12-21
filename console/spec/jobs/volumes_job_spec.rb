@@ -58,6 +58,34 @@ RSpec.describe Runs::VolumesJob do
     expect(calls.last["args"]).not_to include("--check")
   end
 
+  # A Grow that left its instance off marked its filesystem as not grown (owner, 2026-12-21): this step grows it. Only a
+  # volume this run mounted, by its path (review of #358).
+  it "clears the mark of each Grow of a volume attached to the instance now, once it succeeds, and no other" do
+    ungrown = lambda do |instance, path, attached_to: instance, root: "web"|
+      Volume.create!(tenant: "web", address: "vsphere_virtual_disk.#{File.basename(path, '.vmdk')}", path:, name: File.basename(path, ".vmdk"), instance_name: attached_to, observed_at: Time.current) unless attached_to == :gone
+      change = ChangeRequest.new(root:, title: "Grow a volume", kind: "volume_grow", state: "applied", volume_path: path, target_path: "tf-config/tenants/web/instance_#{instance}.tf",
+                                 filesystem_ungrown_at: Time.current, files: [], **ChangeRequest.requested_by(operator))
+      change.save!(validate: false)
+      change
+    end
+    own = ungrown.("web", "volumes/web/data.vmdk")
+    moved = ungrown.("old", "volumes/old/logs.vmdk", attached_to: "web") # attached to web since
+    renamed = ungrown.("web", "volumes/web/cache.vmdk", root: "legacy/web") # its tenant moved or renamed since its Grow
+    elsewhere = ungrown.("web", "volumes/web/media.vmdk", attached_to: "api") # attached elsewhere since
+    retired = ungrown.("web", "volumes/web/old.vmdk", attached_to: nil) # kept by a retire of web
+    deleted = ungrown.("web", "volumes/web/tmp.vmdk", attached_to: :gone)
+    answer("ok=1 changed=0 unreachable=0 failed=1")
+    mount
+    expect(own.reload.filesystem_ungrown_at).to be_present # a failure leaves Disks' Grow filesystem
+    answer("ok=3 changed=1 unreachable=0 failed=0")
+    run = mount
+    expect([ own, moved, renamed ].map { _1.reload.filesystem_ungrown_at }).to eq([ nil, nil, nil ])
+    expect([ elsewhere, retired, deleted ].map { _1.reload.filesystem_ungrown_at }).to all(be_present)
+    expect(lines(run)).to include("Filesystem grown on volumes/web/data.vmdk, volumes/old/logs.vmdk, and volumes/web/cache.vmdk, as a Grow that found its instance off left it: " \
+                                  "Disks no longer says it isn't.")
+    expect(lines(mount).grep(/Filesystem grown/)).to be_empty
+  end
+
   it "fails, saying so, when the play doesn't finish" do
     answer("ok=1 changed=0 unreachable=0 failed=1")
     run = mount

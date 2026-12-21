@@ -63,9 +63,14 @@ class DisksController < ApplicationController
   # Delete a volume, its name typed and a fresh second factor given (both checked before this runs).
   def delete_volume = submit_volume_change("Deleting")
 
-  # Runs the volumes step on an instance again (VOLUME-DISKS), from a failed run's page.
+  # Runs the volumes step on an instance again (VOLUME-DISKS): from a failed run's page, and Grow filesystem on Disks (owner, 2026-12-21).
   def mount
     instance = Instance.current.find(params[:id])
+    # Not while a volume change is open on it: a Delete may have unmounted its volume, or a Grow be shutting it down.
+    if (open = ChangeRequest.open_volume_change(instance.tenant, instance.name))
+      return redirect_to(disks_path(instance: instance.name), alert: "Change ##{open.id} (#{open.title}) is open on #{instance.name}: run the volumes step once it is done.")
+    end
+
     run = Runs.mount_volumes!(tenant: instance.tenant, name: instance.name, actor: Current.operator)
     return redirect_to(run_path(run), notice: "Mounting #{instance.name}'s volumes again.") if run
 
@@ -122,6 +127,10 @@ class DisksController < ApplicationController
     # The Service data column (VOLUME-ROLES): what each disk holds of its instance's services, by the catalog's names.
     @volume_data = @volume_users.transform_values { Volume.user_labels(_1, catalog) }
     @system_data = services.transform_values { |row| Volume.placements(row.services, catalog).filter_map { |volume, label| label if volume.nil? } }
+    # A Grow on an instance that was off left the volume's filesystem as it was (owner, 2026-12-21): the row says so while
+    # the volume is attached, the latest Grow's mark by the volume's path, which a tenant move or rename keeps.
+    ungrown = ChangeRequest.where(kind: "volume_grow").where.not(filesystem_ungrown_at: nil).order(:id).index_by(&:volume_path)
+    @ungrown = current_volumes.select { _1.instance_name && ungrown.key?(_1.path) }.to_h { [ _1.id, ungrown[_1.path] ] }
     changing = ChangeRequest.pending.where(kind: ChangeRequest::VOLUME_CHANGE_KINDS).order(:id).index_by { [ _1.root, _1.volume_path ] }
     # Unattached volumes an open request attaches to the instance it creates (VOLUME-DISKS part 4).
     requesting = ChangeRequest.pending.where(kind: "request").where("jsonb_array_length(files) > 1").order(:id).each_with_object({}) do |change, found|

@@ -141,8 +141,9 @@ RSpec.describe "Volume Grow and Delete runs" do
       expect(apply!(change)).to have_attributes(state: "applied", volume_powered_off_at: nil)
       expect(esxi.called).not_to include(:shutdown_guest, :power_on)
       expect(lines(change.apply_run)).to include("db-1 was off before the grow and stays off.",
-                                                 "db-1 is off, so no volumes run was started: its filesystem grows when the volumes step next runs on it, once it is on.")
+                                                 "db-1 is off, so no volumes run was started: the first plan that sees it running starts one, and Disks offers Grow filesystem.")
       expect(Run.where(job_type: "volumes")).to be_empty
+      expect(change.reload.filesystem_ungrown_at).to be_present # its filesystem waits for db-1 (owner, 2026-12-21)
     end
 
     it "powers the instance on even when the apply fails, and fails with the apply's reason" do
@@ -187,6 +188,19 @@ RSpec.describe "Volume Grow and Delete runs" do
       esxi.state = "poweredOn"
       change.update_columns(volume_powered_off_at: nil)
       expect(again!(change).failure).to match(/\Adb-1 is powered off: the apply didn't finish \(.+\), and powering it on failed \(gone\)\. Power it on in ESXi's host client now\z/)
+    end
+
+    # The same as an instance that was off (review of #358): once the operator powers it on, the first plan that sees it
+    # running grows the filesystem, and Disks offers Grow filesystem meanwhile. Not when the apply itself failed.
+    it "marks the filesystem as not grown when the grow applied but the instance couldn't be powered on again" do
+      change = grow_attached
+      esxi.errors[:power_on] = VsphereGuestinfo::Error.new("no")
+      expect(apply!(change)).to have_attributes(state: "failed", volume_powered_off_at: be_present, filesystem_ungrown_at: be_present, filesystem_auto_started_at: nil)
+      expect(Run.where(job_type: "volumes")).to be_empty
+      change.update_columns(filesystem_ungrown_at: nil, volume_powered_off_at: nil)
+      answer("apply_fails", "")
+      esxi.sizes = [ 100 ]
+      expect(again!(change)).to have_attributes(state: "failed", filesystem_ungrown_at: nil)
     end
 
     it "powers it on, or says it is on already, from the next propose run, before anything is planned" do
@@ -247,7 +261,7 @@ RSpec.describe "Volume Grow and Delete runs" do
       Run.where(job_type: "volumes").delete_all
       esxi.state = "poweredOff"
       expect(again!(change).state).to eq("applied")
-      expect(lines(change.apply_run)).to include("db-1 is off, so no volumes run was started: its filesystem grows when the volumes step next runs on it, once it is on.")
+      expect(lines(change.apply_run)).to include("db-1 is off, so no volumes run was started: the first plan that sees it running starts one, and Disks offers Grow filesystem.")
       esxi.errors[:power_state] = VsphereGuestinfo::Error.new("busy")
       expect(again!(change).state).to eq("applied")
       expect(Run.where(job_type: "volumes")).to be_empty

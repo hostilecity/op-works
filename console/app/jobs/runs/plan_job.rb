@@ -26,6 +26,7 @@ module Runs
           # Its volumes, attached or not, for the Disks screen (VOLUME-DISKS).
           Runs::VolumeSync.new(run:, tenant: run.root, plan:, now: Time.current, repo: workspace.join("repo")).call
           read_unattached_sizes(run, log)
+          grow_filesystems(run, log)
           # What main says about the tenant's services, for the web app, which has no checkout (P4-INSTALL).
           Runs::ServicesSync.new(repo: workspace.join("repo"), tenant: run.root, names: plan.instances.map(&:name), commit_sha: commit, log:).call
           # Each tunnel's route records as main's plan finds them, for the Tunnel tab (CLOUDFLARE-TUNNEL-SERVICE).
@@ -38,6 +39,48 @@ module Runs
     end
 
     private
+
+    # A volume's Grow left its filesystem as it was, its instance off (owner, 2026-12-21): the first plan that sees the
+    # instance the volume is attached to now running starts the volumes run on it, once, which grows the filesystem
+    # online. Its success clears the change's mark (Runs::VolumesJob); a failure leaves Disks' Grow filesystem. Marks are
+    # matched by the volume's path, which is one file on the shared datastore whatever root declares it, so a tenant move
+    # or rename keeps them (review of #358). A mark whose volume is gone or no longer attached is cleared: an Attach's own
+    # volumes run grows the filesystem.
+    def grow_filesystems(run, log)
+      paths = Volume.current.where(tenant: run.root).pluck(:path)
+      marks = ChangeRequest.where(kind: "volume_grow").where.not(filesystem_ungrown_at: nil)
+      marks.where(root: run.root).or(marks.where(volume_path: paths)).order(:id).each do |change|
+        found = Volume.current.where(path: change.volume_path).to_a
+        volume = found.find { _1.tenant == run.root } || found.first
+        next filesystem_mark_dropped(change, volume, log) unless volume&.instance_name
+        next if volume.tenant != run.root || change.filesystem_auto_started_at
+
+        grow_filesystem(change, volume, log)
+      end
+    end
+
+    def filesystem_mark_dropped(change, volume, log)
+      change.update_columns(filesystem_ungrown_at: nil)
+      log.console("#{change.volume_path} is #{volume ? 'attached to no instance' : 'gone'} now: change ##{change.id} no longer waits to grow its filesystem.")
+    end
+
+    # Once, and only while no other volume change is open on the instance (ChangeRequest.open_volume_change): a Delete may
+    # have unmounted its volume, or a Grow be shutting the instance down. Then the next plan tries again.
+    def grow_filesystem(change, volume, log)
+      name = volume.instance_name
+      return unless Instance.current.find_by(tenant: volume.tenant, name:)&.running?
+
+      if (open = ChangeRequest.open_volume_change(volume.tenant, name, except: change.id))
+        return log.console("#{name} is running again, but change ##{open.id} (#{open.title}) is open on it: a plan once it is done starts the volumes step, which grows #{change.volume_path}'s filesystem.")
+      end
+
+      started = Runs.mount_volumes!(tenant: volume.tenant, name:, actor: Audit::SYSTEM)
+      change.update_columns(filesystem_auto_started_at: Time.current)
+      log.console("#{name} is running again: #{started ? 'started' : 'a volumes run is already on its way for'} the volumes step, which grows #{change.volume_path}'s filesystem.")
+    rescue StandardError => e
+      log.console("Couldn't start the volumes step on #{name} (#{e.class.name.demodulize}): the next plan tries again, or Grow filesystem on Disks starts it.")
+      Rails.error.report(e, handled: true, source: "runs")
+    end
 
     # An unattached volume's size as vSphere has it (VOLUME-DISKS part 3): no VM reports it, and Terraform's state isn't
     # trusted for it, so the datastore's browser reads each file (Datastore.Browse), signed in once. Best effort: a
