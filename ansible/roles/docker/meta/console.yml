@@ -7,7 +7,15 @@ installed_by: ansible
 category: runtime
 icon: container
 depends_on: []
-inputs: {}
+inputs:
+  data_root_volume:
+    label: Data root
+    type: volume
+    required: false
+    fixed: true
+    default_path: /var/lib/docker
+    folder: docker
+    description: The disk its images, containers and volumes are on, set at install. On a volume, it is in its own folder there.
 ports: []
 check: The packages and the repository are as the role sets them, checked with --check --diff.
 uninstall: Docker and its containers stay on the VM and keep running. Removing Docker by hand would stop every container; retire the VM instead.

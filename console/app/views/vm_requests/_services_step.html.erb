@@ -50,11 +50,17 @@
           <% if gated %><p class="pk-h"><%= gated %>.</p><% end %>
           <% if entry.egress.any? && !gated %><p class="pk-h" id="service_<%= entry.name %>_egress">Needs outbound to <%= entry.egress.to_sentence %> from a protected or private tenant: add them on its Access tab first.</p><% end %>
           <% backups_part = @request.catalog&.parts_of(entry.name)&.any? { _1.name == ServicesRequest::BACKUP_ROLE } %>
-          <% if (entry.inputs.any? || backups_part) && !gated %>
+          <% placing = @request.volume_names.any? && entry.placements.any? %>
+          <% if (entry.settings.any? || backups_part || placing) && !gated %>
             <div class="pk-x">
-              <% if entry.inputs.any? %>
+              <% if entry.settings.any? %>
                 <%= render "instances/service_inputs", entry:, values: entry.inputs.keys.index_with { @request.typed(entry.name, _1) }.compact, scope: "vm_request", compact: true,
                                                        releases: (@request.agent_releases if entry.agent?) %>
+              <% end %>
+              <% if placing %>
+                <%# Placeable paths on the volumes of step 3 (VOLUME-ROLES; mockup request-volumes.html), set at install. %>
+                <div class="svc-grid2"><%= render "instances/service_storage", entry:, values: entry.placements.keys.index_with { @request.typed(entry.name, _1) }.compact, volumes: @request.volume_names,
+                                                                              scope: "vm_request", titled: false %></div>
               <% end %>
               <% if backups_part %>
                 <% backups = @request.backups %>

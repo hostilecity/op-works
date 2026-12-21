@@ -1,5 +1,11 @@
 ---
 # Only when the repository or the packages changed: a restart every run stopped every container on each run (P4-ROLES).
+# A unit's drop-in changed (VOLUME-ROLES): read again before the restart.
+- name: Reload systemd
+  become: true
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+
 - name: Restart Docker
   become: true
   ansible.builtin.service:

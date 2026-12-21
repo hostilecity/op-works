@@ -1,0 +1,23 @@
+<%# A service's placeable paths (VOLUME-ROLES; mockup services-v3-install-volumes.html): each with the disk it goes on,
+    the system disk by default or one of the instance's volumes, and under it the path it will use. Set at install only:
+    read_only shows them as installed. Not drawn at all when the instance has no volumes (owner, 2026-12-19). %>
+<%# locals: (entry:, values:, volumes:, scope: "services_request", titled: true, read_only: false) %>
+<% entry.placements.each do |input, spec| %>
+  <% id = "#{scope}_inputs_#{entry.name}_#{input}" %>
+  <% placed = values[input].presence %>
+  <% label = titled ? entry.placement_label(input) : spec["label"] %>
+  <% if read_only %>
+    <div class="svc-f" id="<%= id %>_placed">
+      <span class="text-[13px]"><%= label %></span>
+      <span class="text-[13px]"><%= placed || "System disk" %> · <span class="font-mono"><%= entry.placed_path(input, placed) %></span> <span class="svc-pill off">Set at install</span></span>
+    </div>
+  <% else %>
+    <% paths = { "" => entry.placed_path(input, nil) }.merge(volumes.to_h { [ _1, entry.placed_path(input, _1) ] }) %>
+    <div class="svc-f" data-controller="placement" data-placement-paths-value="<%= paths.to_json %>">
+      <label for="<%= id %>"><%= label %></label>
+      <%= select_tag "#{scope}#{scope == 'vm_request' ? '[services]' : ''}[inputs][#{entry.name}][#{input}]", options_for_select([ [ "System disk", "" ], *volumes.map { [ _1, _1 ] } ], placed.to_s),
+                     id:, class: "fld", "aria-describedby": "#{id}_path", data: { action: "placement#show", placement_target: "select" } %>
+      <span class="font-mono text-xs text-muted" id="<%= id %>_path" data-placement-target="path"><%= paths.fetch(placed.to_s, paths[""]) %></span>
+    </div>
+  <% end %>
+<% end %>

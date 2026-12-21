@@ -1,9 +1,10 @@
 ---
 # The PostgreSQL container with the app's user and databases (P4-ROLES, FR-4.1; was tasks/postgres-container.yml).
 # Inputs: postgres_app_user, postgres_app_databases, postgres_app_password, and optionally postgres_kamal_network with
-# postgres_kamal_subnet (ADR 0011). Idempotent: on a host that has them, a run changes nothing, so --check shows drift
-# only (FR-4.2): reads run even in check mode, and each write is reported as a change there instead of run, since
-# docker_container_exec has no check mode (R116-3). The password never reaches the log or a process's arguments.
+# postgres_kamal_subnet (ADR 0011), and postgres_data_volume with its postgres_data_volume_path (VOLUME-ROLES).
+# Idempotent: on a host that has them, a run changes nothing, so --check shows drift only (FR-4.2): reads run even in
+# check mode, and each write is reported as a change there instead of run, since docker_container_exec has no check
+# mode (R116-3). The password never reaches the log or a process's arguments.
 - name: Check the inputs (the inventory checks them too; a break-glass -e doesn't, R116-12)
   ansible.builtin.assert:
     that:
@@ -30,13 +31,137 @@
           - python3-docker
         state: present
 
+    # On a volume (VOLUME-ROLES): only while that volume's own filesystem is mounted at /srv/<volume>, so the data never
+    # lands on the system disk under its mount point, in its own folder there (the catalog's), which services sharing
+    # the volume leave alone. dockerd starts at boot only once it is mounted (nofail lets the boot go on without it).
+    - name: Check its volume is mounted
+      ansible.builtin.command:
+        argv: [findmnt, -rn, -S, "LABEL=opw-{{ postgres_data_volume }}", --mountpoint, "/srv/{{ postgres_data_volume }}"]
+      register: postgres_volume_mounted
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: postgres_data_volume is defined
+
+    - name: Stop if its volume isn't mounted, or its path isn't the catalog's
+      ansible.builtin.assert:
+        that:
+          - instance_volumes_refused is not defined
+          - postgres_data_volume is match('^[a-z]([a-z0-9-]{0,10}[a-z0-9])?$')
+          - postgres_data_dir == '/srv/' ~ postgres_data_volume ~ '/' ~ postgres_catalog_data.folder
+          - postgres_volume_mounted.rc == 0
+        fail_msg: >-
+          /srv/{{ postgres_data_volume }} isn't mounted from its volume (or the instance's volumes couldn't be read), so
+          PostgreSQL's data directory on it isn't there: run the instance's volumes step (Retry its volumes run), then this
+          again.
+        quiet: true
+      when: postgres_data_volume is defined
+
+    # Its data stays where its install put it (nothing ever moves): a cluster at another of its places (the system
+    # disk's, or any major version's folder on any volume) means PostgreSQL was there before, and starting it here would
+    # start an empty one beside it. As would a compose file already deployed with another data directory, or with none
+    # this role can read.
+    - name: Look for a cluster where its data isn't
+      ansible.builtin.command:
+        argv:
+          - sh
+          - -c
+          - >-
+            for f in "$1"/pgdata/PG_VERSION /srv/*/"$2"/*/pgdata/PG_VERSION; do
+            [ -e "$f" ] && [ "${f%/pgdata/PG_VERSION}" != "$3" ] && echo "${f%/pgdata/PG_VERSION}"; done; true
+          - sh
+          - "{{ postgres_catalog_data.default_path }}"
+          - "{{ postgres_catalog_data.folder | dirname }}"
+          - "{{ postgres_data_dir }}"
+      register: postgres_other_clusters
+      changed_when: false
+      check_mode: false
+
+    - name: Read the deployed compose file
+      ansible.builtin.slurp:
+        src: /home/{{ ansible_facts['user_id'] }}/docker-compose/postgres.yml
+      register: postgres_deployed_compose
+      failed_when: false
+      check_mode: false
+
+    - name: Stop if PostgreSQL's data is somewhere else already
+      ansible.builtin.assert:
+        that:
+          - postgres_other_clusters.stdout_lines | length == 0
+          - postgres_deployed_compose.content is not defined or postgres_deployed_dirs == [postgres_data_dir]
+        fail_msg: >-
+          {{ postgres_compose_unread if postgres_deployed_compose.content is defined and postgres_deployed_dirs | length == 0
+             else postgres_elsewhere }}
+        quiet: true
+      vars:
+        postgres_compose_unread: >-
+          The deployed compose file (docker-compose/postgres.yml) binds no data directory at /var/lib/postgresql/data as
+          this role writes it (a bind with source and target), so where PostgreSQL's data is can't be told. Put it back
+          as the role wrote it, then run this again.
+        postgres_elsewhere: >-
+          PostgreSQL's data is already at
+          {{ (postgres_other_clusters.stdout_lines + postgres_deployed_dirs) | unique | reject('equalto', postgres_data_dir) | join(', ') }},
+          not {{ postgres_data_dir }}: its data stays where its install put it, and nothing moves it. Install it as it was.
+        postgres_deployed_volumes: >-
+          {{ ((((postgres_deployed_compose.content | b64decode | from_yaml) or {}).get('services') or {}).get('postgres') or {}).get('volumes') or []
+             if postgres_deployed_compose.content is defined else [] }}
+        postgres_deployed_dirs: >-
+          {{ postgres_deployed_volumes | select('mapping') | selectattr('target', 'defined')
+             | selectattr('target', 'equalto', '/var/lib/postgresql/data') | selectattr('source', 'defined')
+             | map(attribute='source') | list }}
+
+    - name: Create PostgreSQL's folders on the volume, and Docker's unit folder
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+      loop: ["{{ postgres_data_dir | dirname }}", /etc/systemd/system/docker.service.d]
+      when: postgres_data_volume is defined
+
+    - name: Start Docker only once PostgreSQL's volume is mounted
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/docker.service.d/opw-postgres-volume.conf
+        content: |
+          # Written by the console's postgres role (VOLUME-ROLES): PostgreSQL's data is on this volume.
+          [Unit]
+          RequiresMountsFor=/srv/{{ postgres_data_volume }}
+        owner: root
+        group: root
+        mode: '0644'
+      when: postgres_data_volume is defined
+      notify: Read Docker's unit again
+
     - name: Create host data directory
       ansible.builtin.file:
-        path: /opt/postgres/data
+        path: "{{ postgres_data_dir }}"
         state: directory
         owner: 999
         group: 999
         mode: '0700'
+
+    # An existing data directory is adopted when it is this major version's, never one of another (VOLUME-ROLES).
+    - name: Look for an existing cluster's version
+      ansible.builtin.stat:
+        path: "{{ postgres_data_dir }}/pgdata/PG_VERSION"
+      register: postgres_found_version_file
+
+    - name: Read the existing cluster's version
+      ansible.builtin.slurp:
+        src: "{{ postgres_data_dir }}/pgdata/PG_VERSION"
+      register: postgres_found_version
+      when: postgres_found_version_file.stat.exists
+
+    - name: Stop on a cluster of another major version
+      ansible.builtin.assert:
+        that:
+          - (postgres_found_version.content | b64decode | trim) == '17'
+        fail_msg: >-
+          {{ postgres_data_dir }} holds a PostgreSQL {{ postgres_found_version.content | b64decode | trim }} cluster, not 17:
+          PostgreSQL 17 can't start on it. Move it aside, or upgrade it by hand, then run this again.
+        quiet: true
+      when: postgres_found_version_file.stat.exists
 
     - name: Check if password file exists
       ansible.builtin.stat:

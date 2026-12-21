@@ -66,6 +66,36 @@ class LayoutTest(unittest.TestCase):
             self.assertIn(words, err.getvalue())
             self.assertEqual(hostvars["db-vm.hostilecity.net"]["instance_volumes"], [])  # every other host as it was
 
+    def test_a_placement_on_a_host_whose_volumes_were_refused_fails_that_host_alone(self):
+        """VOLUME-ROLES (review of #354): the role refuses it there (instance_volumes_refused); every other host is as it was."""
+        root = self.dir / "tenants/app"
+        root.mkdir(parents=True)
+        (root / "instance_web.tf").write_text('module "web" {\n  volume_units = {\n    data = 7\n  }\n}\n')
+        (root / "instance_web.services.yml").write_text(generated("docker:\n  data_root_volume: data\n"))
+        self.vm("tenants/app", "db", "docker: {}\n")
+        with contextlib.redirect_stderr(io.StringIO()):
+            listing = inventory.inventory()
+        web = listing["_meta"]["hostvars"]["web-vm.hostilecity.net"]
+        self.assertEqual((web["docker_data_root_volume"], web["docker_data_root_volume_path"]), ("data", "/srv/data/docker"))
+        self.assertIn("instance_volumes_refused", web)
+        self.assertEqual(sorted(listing["docker"]["hosts"]), ["db-vm.hostilecity.net", "web-vm.hostilecity.net"])
+        self.assertEqual(listing["_meta"]["hostvars"]["db-vm.hostilecity.net"]["instance_catalog_folders"], ["docker", "postgresql"])
+        (root / "instance_web.services.yml").write_text(generated("docker:\n  data_root_volume: Data\n"))
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaisesRegex(inventory.Refused, "isn't one of the instance's volumes"):
+            inventory.inventory()  # not a volume's name at all: the file is wrong, as before
+
+    def test_catalog_placements(self):
+        """Each placeable path as ServiceCatalog checks it (review of #354)."""
+        spec = {"type": "volume", "fixed": True, "default_path": "/opt/a", "folder": "a"}
+        inventory.check_placements({"a": {"inputs": {"x": spec}}, "b": {"inputs": {"y": dict(spec, folder="b/c")}}})
+        for changed, words in (({"fixed": False}, "must be fixed"), ({"required": True}, "must be fixed"), ({"default_path": "/opt/../etc"}, "absolute path"),
+                               ({"default_path": "opt"}, "absolute path"), ({"folder": "../x"}, "relative path"), ({"folder": "/x"}, "relative path")):
+            with self.assertRaisesRegex(inventory.Refused, words):
+                inventory.check_placements({"a": {"inputs": {"x": dict(spec, **changed)}}})
+        for other in ("a", "a/b"):
+            with self.assertRaisesRegex(inventory.Refused, "inside it"):
+                inventory.check_placements({"a": {"inputs": {"x": spec}}, "b": {"inputs": {"y": dict(spec, folder=other)}}})
+
     def test_no_vms_at_all(self):
         (self.dir / "projects/network").mkdir(parents=True)
         (self.dir / "tenants").mkdir()
@@ -149,6 +179,23 @@ class RefusalTest(unittest.TestCase):
         for subnet in ("127.0.0.0/24", "169.254.1.0/24", "192.0.2.0/24", "198.18.0.0/24"):
             self.refused(generated(base + f"  app_databases: [a]\n  kamal_subnet: {subnet}\n"), "valid subnet24")
         self.refused(generated(base + "  app_databases: [{a: 1}]\n  kamal_subnet: 10.0.0.0/24\n"), "valid identifiers")
+
+    def test_placeable_paths(self):
+        """VOLUME-ROLES: a placeable path names one of the instance's volumes, or is left out for the system disk; each gives
+        <role>_<input>_path, so the role takes the path the catalog says."""
+        good = "docker:\n  data_root_volume: data\npostgres:\n  app_user: a\n  app_password: {secret: A_PW}\n  app_databases: [a]\n  data_volume: data\n"
+        self.path.write_text(generated(good))
+        found, _ = inventory.host_vars(self.path, inventory.body(self.path), self.entries, ["data", "logs"])
+        self.assertEqual((found["docker_data_root_volume"], found["docker_data_root_volume_path"], found["postgres_data_volume"], found["postgres_data_volume_path"]),
+                         ("data", "/srv/data/docker", "data", "/srv/data/postgresql/17"))
+        self.path.write_text(generated("docker: {}\npostgres:\n  app_user: a\n  app_password: {secret: A_PW}\n  app_databases: [a]\n"))
+        found, _ = inventory.host_vars(self.path, inventory.body(self.path), self.entries, [])
+        self.assertEqual((found["docker_data_root_volume_path"], found["postgres_data_volume_path"]), ("/var/lib/docker", "/opt/postgres/data"))
+        self.assertNotIn("postgres_data_volume", found)
+        self.path.write_text(generated(good))
+        with self.assertRaisesRegex(inventory.Refused, "docker.data_root_volume isn't one of the instance's volumes"):
+            inventory.host_vars(self.path, inventory.body(self.path), self.entries, ["logs"])
+        self.refused(generated(good.replace("data_root_volume: data", "data_root_volume: [data]")), "isn't one of the instance's volumes")
 
     def test_runner_inputs(self):
         """RUNNER-REGISTRATION-SCOPE: one target (an organization or one repository), a count of runners up to the entry's
@@ -253,7 +300,8 @@ class RefusalTest(unittest.TestCase):
             (project / "instance_xy.services.yml").write_text(generated("docker: {}\n"))
             with contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(inventory.main(["inventory.py", "--host", "xy-vm.hostilecity.net"]), 0)
-            self.assertEqual(json.loads(out.getvalue()), {"instance_name": "xy", "instance_tenant": "legacy/fleet", "instance_volumes": []})
+            self.assertEqual(json.loads(out.getvalue()), {"instance_name": "xy", "instance_tenant": "legacy/fleet", "instance_volumes": [], "instance_catalog_folders": ["docker", "postgresql"],
+                                                             "docker_data_root_volume_path": "/var/lib/docker"})
         finally:
             inventory.TF_CONFIG = original
 

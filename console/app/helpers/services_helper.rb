@@ -79,7 +79,7 @@ module ServicesHelper
   # approve when main as it is can be checked and approved (SERVICES-CHECK-APPROVE), else a services change (Edit settings,
   # or Plan again on the change that failed).
   def service_failure_words(card, marketplace)
-    settings = card.entry.inputs.any?
+    settings = card.entry.settings.any?
     if card.run.failure_reason == "needs_approval" && card.run.job_type == "service_install"
       return "Nothing was installed: main's services file or Ansible roles changed after its request was approved. #{service_check_fix(marketplace, settings)}."
     end

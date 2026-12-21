@@ -97,6 +97,7 @@
   .disk-table tbody tr:last-child td { @apply border-b-0; }
   .disk-table .c-size, .disk-table .c-mount { @apply whitespace-nowrap; }
   .disk-table .c-use { @apply min-w-[170px]; }
+  .disk-table .c-data .chip { @apply mr-1 mb-0.5 inline-block; }
   .disk-table .c-act { @apply text-right whitespace-nowrap; }
   .disk-bar { @apply my-1 block h-1.5 w-full max-w-[220px]; }
   @media (width < 760px) {
@@ -108,6 +109,7 @@
     .disk-table td { @apply border-0 p-0; }
     .disk-table .c-disk { @apply basis-full; }
     .disk-table .c-use { @apply min-w-0 basis-full; }
+    .disk-table .c-data { @apply basis-full; }
     .disk-table .c-act { @apply text-left; }
   }
   /* Instances (INSTANCES-TABLE; mockup instances-v2.html with instances-table.css). On a phone each row is a card. */

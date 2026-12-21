@@ -105,7 +105,7 @@
 
     - name: Read the room
       ansible.builtin.command:
-        argv: [df, -B1, '--output=target,avail', /var/lib/op-works-backup, /opt/postgres/data]
+        argv: [df, -B1, '--output=target,avail', /var/lib/op-works-backup, "{{ postgres_data_volume_path | default('/opt/postgres/data') }}"]
       register: restore_room
       changed_when: false
 

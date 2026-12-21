@@ -119,8 +119,8 @@ class VolumeChangeRequest
   end
 
   def unused
-    found = users
-    errors.add(:base, "#{Volume.users_sentence(found, volume.mount)}: it can't be deleted while a service uses it") if found.any?
+    refusal = instance && Volume.use_refusal(Volume.instance_services(instance.tenant, instance.name), volume.mount)
+    errors.add(:base, refusal) if refusal
   end
 
   def reset_checks
