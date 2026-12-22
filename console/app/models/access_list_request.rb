@@ -6,11 +6,11 @@
 #   picks it.
 # - save: a list in use opens a change of kind access_list with no files and no pull request. Its propose run plans,
 #   from main as it is, each tenant root whose access-control files use the list, with the new addresses passed in; its
-#   approval needs a fresh second factor and binds to those plans; its apply runs them, and the list takes the new
+#   approval needs a second factor and binds to those plans; its apply runs them, and the list takes the new
 #   addresses only once every apply succeeded. A list no hostname uses is saved at once instead.
 # - empty: the last address. An empty list lets no one in, so it is offered as removing protection from the hostnames
 #   that use it: one access_control change of those instances' files, with the list emptied once it is applied. The
-#   controller asks for the list's name typed and a fresh second factor first.
+#   controller asks for the list's name typed and a new code first.
 class AccessListRequest
   include ActiveModel::Model
 

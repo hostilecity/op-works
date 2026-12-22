@@ -58,7 +58,7 @@ module AuditHelper
   private
 
   # Times the log records for an event, in the words the page uses.
-  TIMES = { "valid_until" => "window until", "locked_until" => "locked until" }.freeze
+  TIMES = { "valid_until" => "window until", "locked_until" => "locked until", "accepted_at" => "code accepted" }.freeze
 
   def audit_change(key, value)
     label = key.to_s.humanize(capitalize: false)

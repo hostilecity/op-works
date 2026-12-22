@@ -1,5 +1,5 @@
 <%# Rebuild (VOLUME-REBUILD, FR-7.2, ADR 0017; mockups settings-tab-rebuild.html, settings-tab-dialogs.html): only what
-    applies to this instance. Skip the backup, a link, opens it again asking for a second factor; data on the system disk
+    applies to this instance. Skip the backup, a link, opens it again without one; data on the system disk
     takes the instance's name typed, and the services it named are posted with the form (review of #359). %>
 <%# locals: (instance:, rebuild:) %>
 <% back = instance_path(instance, tab: "settings", anchor: "rebuild_heading") %>
@@ -10,7 +10,7 @@
 <div class="svc-scrim" aria-hidden="true"></div>
 <dialog id="rebuild_dialog" class="svc-dialog" open aria-labelledby="rebuild_dialog_title" data-controller="drawer" data-drawer-close-url-value="<%= back %>"
         data-drawer-opener-value="rebuild_open" data-action="cancel->drawer#cancel">
-  <%= form_with url: rebuild_instance_path(instance), method: :post, data: { turbo: false, controller: ("confirm-name" if lost), confirm_name_expected_value: (instance.name if lost) } do %>
+  <%= form_with url: rebuild_instance_path(instance), method: :post, data: { turbo: false, second_factor: (true if skip), controller: ("confirm-name" if lost), confirm_name_expected_value: (instance.name if lost) } do %>
     <div class="svc-dh">
       <h2 id="rebuild_dialog_title">Rebuild <%= instance.name %>?</h2>
       <%= link_to back, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %>
@@ -41,7 +41,6 @@
         <% if skip %>
           <%= hidden_field_tag :skip_backup, "1", id: nil %>
           <p class="svc-callout" id="rebuild_skipped">No backup is taken first.</p>
-          <%= render "second_factors/prompt", result: second_factor_result, ask: true, label: "Authenticator code", id: "rebuild_second_factor_code" %>
           <%= link_to "Back up first instead", rebuild_dialog_path(instance), class: "quiet-link" %>
         <% elsif backup %>
           <%= link_to "Skip the backup", rebuild_dialog_path(instance, skip_backup: "1"), id: "rebuild_skip", class: "quiet-link" %>

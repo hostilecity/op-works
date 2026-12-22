@@ -115,7 +115,7 @@ class Image < ApplicationRecord
   # Built, not retired, not the default: what an operator may promote.
   def candidate? = built? && !retired? && promoted_at.nil?
 
-  # Makes this image the default for new requests (FR-3.3), audited. The caller checked a fresh second factor: promoting
+  # Makes this image the default for new requests (FR-3.3), audited. The caller checked a second factor: promoting
   # is an approval (FR-S.2). Returns false when it isn't a candidate any more.
   def promote!(actor:)
     self.class.transaction do

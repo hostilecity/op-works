@@ -3,7 +3,7 @@
 # delete. Then:
 #
 #   proposing             a propose run writes the files on a branch, opens the pull request and plans its head
-#   waiting_for_approval  an operator approves the plan with a fresh second factor, or rejects it
+#   waiting_for_approval  an operator approves the plan with a second factor, or rejects it
 #   applying              an apply run merges the pull request if its checks passed, plans the merged commit on main,
 #                         and applies only if main didn't move and the plan is the one approved; otherwise the new plan
 #                         waits for a new approval
@@ -498,14 +498,19 @@ class ChangeRequest < ApplicationRecord
     Run.starter_columns(actor).transform_keys { _1.to_s.sub("started_by", "requested_by").to_sym }
   end
 
+  # Whether the plan with this fingerprint is the one that waits for approval now.
+  def waiting_with?(plan_hash)
+    waiting_for_approval? && plan_hash.is_a?(String) && plan_hash.present? && ActiveSupport::SecurityUtils.secure_compare(plan_hash, self.plan_hash.to_s)
+  end
+
   # Approves the plan waiting now, binding the approval to it: its fingerprint, the commit it was made from and, before
-  # the merge, main's commit under it. Starts the apply run. The caller has checked a fresh second factor (FR-S.2).
+  # the merge, main's commit under it. Starts the apply run. The caller has checked a second factor (FR-S.2).
   # Returns false when there is nothing to approve (approved, rejected or replanned elsewhere since the page loaded).
   # power_off: the operator confirmed the VM may be powered off, which a plan changing vCPU or memory needs (FR-2.3).
   def approve!(actor:, plan_hash:, power_off: false)
     self.class.transaction do
       lock!
-      next false unless waiting_for_approval? && plan_hash.present? && ActiveSupport::SecurityUtils.secure_compare(plan_hash.to_s, self.plan_hash.to_s)
+      next false unless waiting_with?(plan_hash)
       next false if needs_power_off && !power_off
       next false if kind == "tidy" && !tidy_plans_empty?
       next false if volume_in_use || rebuild_unconfirmed || unreached_check || rename_refusal
