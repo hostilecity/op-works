@@ -80,8 +80,15 @@ module NeedsYouHelper
     ChangeRequest.plan_again.includes(:apply_run).order(:id).map do |change|
       failed_at = change.apply_run&.finished_at || change.updated_at
       Item.new(level: :fail, title: change.audit_label, tenant: change.root, detail: "#{change.replan? ? 'plan refused' : 'apply failed'} #{clock(failed_at)}: #{change.failure.to_s.truncate(160)}",
-               href: change_request_path(change), action: change.kind == "move" && change.merged? ? "Resume" : "Plan again")
+               href: change_request_path(change), action: needs_you_way_on(change))
     end
+  end
+
+  # What the change's page offers: a merged move is resumed, a rename with nothing left to plan is tried again (INSTANCE-RENAME).
+  def needs_you_way_on(change)
+    return "Resume" if change.kind == "move" && change.merged?
+
+    change.retry_rename? ? "Try again" : "Plan again"
   end
 
   # A later run of the same job type supersedes a failed one, whatever its outcome: with the same parameters, or, for a

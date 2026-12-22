@@ -82,13 +82,14 @@ RSpec.describe "Settings tab", :signed_in, type: :request do
     it "has one row per setting, in order, each opening its dialog, and no Resize in the header" do
       settings
       dump("tab")
-      expect(page.css(".settings > section h2").map(&:text)).to eq([ "Size", "Image", "Tenant", "Retire instance" ])
-      expect(page.css(".settings > section h2").map { _1["id"] }).to eq(%w[resize_heading rebuild_heading move_heading retire_heading])
+      expect(page.css(".settings > section h2").map(&:text)).to eq([ "Name", "Size", "Image", "Tenant", "Retire instance" ])
+      expect(page.css(".settings > section h2").map { _1["id"] }).to eq(%w[rename_heading resize_heading rebuild_heading move_heading retire_heading])
       expect(text("#resize .setting-state")).to eq("2 vCPU · 4 GB")
       expect(text("#move .setting-state")).to eq("fleet")
       expect(text("#retire")).to eq("Retire instance Removes db-1 and its system disk Retire")
       expect(page.css(".settings a.setting-act").map { [ _1.text, _1["href"] ] })
         .to eq([ [ "Resize", "resize" ], [ "Rebuild", "rebuild" ], [ "Retire", "retire" ] ].map { |label, name| [ label, instance_path(db, tab: "settings", dialog: name) ] })
+      expect(text("#rename_blocked")).to eq("Set up Instance access first")
       expect(text("#move_blocked")).to eq("Can't move with volumes") # owner, 2026-12-21
       expect(page.at_css("#move_blocked a")["href"]).to eq(disks_path(instance: "db-1"))
       expect(page.css(".setting-foot").map { _1.text.squish }).to eq([ "Volumes and data are kept. Backed up first." ])
@@ -179,7 +180,7 @@ RSpec.describe "Settings tab", :signed_in, type: :request do
       db.update!(in_git: false, observed_at: 1.minute.from_now)
       settings
       expect(page.at_css("#retire_state")).to be_nil
-      expect(page.css(".setting-why").map(&:text)).to eq([ "Already being removed" ] * 4)
+      expect(page.css(".setting-why").map(&:text)).to eq([ "Already being removed" ] * 5)
       expect(page.css(".setting-why a")).to be_empty # it may be an earlier instance's retire
     end
 
@@ -199,7 +200,7 @@ RSpec.describe "Settings tab", :signed_in, type: :request do
     it "says an instance declared by hand without a file of its own is managed by hand" do
       web.update!(address: 'module.nodes["web-1"]')
       settings(web)
-      expect(page.css(".setting-why").map(&:text)).to eq(%w[resized rebuilt moved retired].map { "Managed by hand: can't be #{_1} here" })
+      expect(page.css(".setting-why").map(&:text)).to eq(%w[renamed resized rebuilt moved retired].map { "Managed by hand: can't be #{_1} here" })
     end
 
     it "asks again for the size a failed resize wanted, and goes on at its change once it is merged" do

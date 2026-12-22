@@ -7,8 +7,8 @@ class InstancesController < ApplicationController
   include ShowsTenantPage
 
   before_action -> { refuse_unknown_tenant(instances_path) }
-  before_action :load_instance, only: %i[show resize retire rebuild rebuild_volumes move check_services install_service edit_service remove_service install_services check_approve_services expose unexpose change_backups sizes check_backups refresh_tunnel tunnel_route test_restore restore refresh_runner restart_runner restart_services]
-  before_action -> { response.headers["Cache-Control"] = "no-store" }, only: %i[show resize retire rebuild move restore]
+  before_action :load_instance, only: %i[show rename resize retire rebuild rebuild_volumes move check_services install_service edit_service remove_service install_services check_approve_services expose unexpose change_backups sizes check_backups refresh_tunnel tunnel_route test_restore restore refresh_runner restart_runner restart_services]
+  before_action -> { response.headers["Cache-Control"] = "no-store" }, only: %i[show rename resize retire rebuild move restore]
   # Replacing a database (SERVICE-TABS-POSTGRES, FR-5.4): its name typed, checked before the code so a wrong name doesn't
   # spend one, then a fresh second factor.
   before_action :confirm_replaced_name, only: :restore, if: :replace_confirmed?
@@ -244,6 +244,18 @@ class InstancesController < ApplicationController
     render(:show, status: :unprocessable_content)
   end
 
+  # Rename (INSTANCE-RENAME, FR-2.3; mockups settings-rename*.html): its name, its DNS name or both. A refused one opens
+  # nothing and shows its dialog again, with the reason under its field.
+  def rename
+    form = params[:rename_request].is_a?(ActionController::Parameters) ? params[:rename_request].permit(:name, :dns_label) : {}
+    @rename = RenameRequest.new(instance: @instance, name: form[:name].to_s, dns_label: form[:dns_label].to_s)
+    params[:dialog] = "rename"
+    change = @rename.submit!(actor: Current.operator)
+    return render(:show, status: :unprocessable_content) unless change
+
+    redirect_to change_request_path(change), notice: "#{ChangeTitle.new(change).doing}. It needs your approval once it is ready."
+  end
+
   # Resize (P2-RESIZE-RETIRE, FR-2.3; mockups instance.html card E, storage.html): vCPU and memory. A refused one,
   # by the host's capacity too, opens nothing and shows its dialog again, with the reason (SETTINGS-TAB).
   def resize
@@ -443,6 +455,15 @@ class InstancesController < ApplicationController
     @rebuild = RebuildRequest.new(instance: @instance)
     @move = MoveRequest.new(instance: @instance, target: move_target)
     @resize = default_resize
+    @rename = default_rename
+  end
+
+  # The names it has, or those a rename that didn't start asked for (Retry).
+  def default_rename
+    failed = InstanceSettings.new(instance: @instance, rebuild: @rebuild).status(:rename) if params[:dialog] == "rename"
+    return RenameRequest.new(instance: @instance) unless failed&.unchanged?
+
+    RenameRequest.new(instance: @instance, name: failed.change.instance_name, dns_label: failed.change.dns_to.split(".").first)
   end
 
   # The move's target tenant (its key), from the Settings tab's select; by default the first that can be chosen.

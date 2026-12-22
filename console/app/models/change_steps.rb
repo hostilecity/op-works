@@ -68,11 +68,12 @@ class ChangeSteps
 
   # Why nothing is left to do about what this change didn't finish, or nil: what it is about is gone since (:gone, the
   # instance or a tenant change's tenant); a later rebuild made the instance again, volumes and services included
-  # (:rebuilt); or it is a rebuild whose instance moved, which can't be tried again (RebuildRequest.retry_change), with
+  # (:rebuilt); it was renamed since, so what followed this change can't be tried again from here (:renamed); or it is a rebuild whose instance moved, which can't be tried again (RebuildRequest.retry_change), with
   # its services applied since or none to apply (:moved).
   def over
     return (:gone unless Tenant.current.exists?(key: @change.tenant_key)) if @change.kind == "tenant"
     return :gone if place.gone_at
+    return :renamed if place.renamed_to && stopped
     return unless stopped && (@change.kind == "rebuild" || REMADE.include?(stopped.name))
     return :rebuilt if place.rebuilt
 
@@ -108,27 +109,32 @@ class ChangeSteps
   def apply_run = @change.apply_run
 
   # tenants: those the instance has been in since, oldest first. gone_at: when it went, or nil. rebuilt: made again since.
-  Place = Data.define(:tenants, :gone_at, :rebuilt)
+  # renamed_to: the name it has had since a rename (INSTANCE-RENAME), or nil: what came after that isn't followed.
+  Place = Data.define(:tenants, :gone_at, :rebuilt, :renamed_to)
 
-  # Followed through the changes applied since. A request for the name ends the old instance, whatever became of it.
+  # Followed through the changes applied since. A request for the name ends the old instance, whatever became of it, and so
+  # does another's rename to it.
   def place
     @place ||= begin
       tenants = [ @change.root ]
       rebuilt = false
-      gone_at = nil
+      gone_at = renamed_to = nil
       later_changes.each do |later|
-        break gone_at = later.apply_run&.started_at || later.updated_at if later.kind == "request" || (later.kind == "retire" && later.root == tenants.last)
+        next if later.kind == "rename" && !later.name_changes?
+        break renamed_to = later.instance_name if later.kind == "rename" && later.renamed_from == @name && later.root == tenants.last
+        break gone_at = later.apply_run&.started_at || later.updated_at if %w[request rename].include?(later.kind) || (later.kind == "retire" && later.root == tenants.last)
 
         tenants << later.root if later.kind == "move" && later.source_root == tenants.last
         rebuilt ||= later.kind == "rebuild" && later.root == tenants.last
       end
-      Place.new(tenants:, gone_at: gone_at || removed_at(tenants.last), rebuilt:)
+      Place.new(tenants:, gone_at: gone_at || (removed_at(tenants.last) unless renamed_to), rebuilt:, renamed_to:)
     end
   end
 
   def later_changes
     file = ChangeRequest.sanitize_sql_like("instance_#{@name}.tf")
-    ChangeRequest.where(kind: %w[request move rebuild retire], state: "applied", id: (@change.id + 1)..).where("target_path LIKE ?", "%/#{file}").order(:id)
+    since = ChangeRequest.where(state: "applied", id: (@change.id + 1)..)
+    since.where(kind: %w[request move rebuild retire rename]).where("target_path LIKE ?", "%/#{file}").or(since.where(kind: "rename", renamed_from: @name)).order(:id)
   end
 
   # Gone from git and vSphere without the console. One not listed yet, as after a request, isn't.
@@ -218,9 +224,10 @@ class ChangeSteps
     ChangeRequest.where(kind: "services", state: "applied", root: place.tenants, created_at: row.created_at..place.gone_at).order(:id).reverse_each.find { _1.instance_name == @name }&.apply_run
   end
 
-  # A resumed move goes on where it stopped: what it did before that is done, in the attempt that did it.
+  # A resumed move goes on where it stopped, and so does a rename tried again: what it did before that is done, in the
+  # attempt that did it.
   def before_resume
-    return [] unless @change.kind == "move" && @change.merged?
+    return [] unless %w[move rename].include?(@change.kind) && @change.merged?
 
     order = plan.map(&:first)
     first = rows.keys.map(&:first).drop(1).filter_map { order.index(_1) }.min || moved_to(order)
@@ -234,7 +241,14 @@ class ChangeSteps
   # A move's steps done, by what it records of itself (MoveChange), while this attempt is still at its checks.
   MOVED = { "target_applied" => "release", "forgotten" => "outbound_rules", "network_applied" => "restart_instance", "restarted" => "new_address", "addressed" => "dns_name", "dns" => "move_records" }.freeze
 
-  def moved_to(order) = order.index(MOVED[@change.move_step]) || 1
+  # The same of a rename (RenameChange::RENAME_STEPS): the first of what may come next that this one has.
+  RENAMED = { "renamed" => %w[rename_rules rename_hostnames rename_hostname], "rules_updated" => %w[rename_hostnames rename_hostname], "hostnames_moved" => %w[rename_hostname] }.freeze
+
+  def moved_to(order)
+    return RENAMED[@change.rename_step].to_a.filter_map { order.index(_1) }.first || 1 if @change.kind == "rename"
+
+    order.index(MOVED[@change.move_step]) || 1
+  end
 
   # fleet-cmdb's step comes right after what removed the agent.
   def with_fleet(taken)
@@ -311,8 +325,14 @@ class ChangeSteps
     when "access_list" then [ *@change.roots.map { [ "update_access", _1 ] }, "save_list" ]
     when "tenant" then TENANT_PLANS.fetch(@change.tenant_step)
     when "move" then [ *MOVE_PLAN, ("restart_containers" if services&.services.to_h.key?("docker")) ].compact
+    when "rename" then rename_plan
     else PLANS.fetch(@change.kind, [])
     end
+  end
+
+  # Only the steps it has something to do in (Runs::RenameWork).
+  def rename_plan
+    [ "rename_instance", ("rename_rules" if @change.renames_rules?), ("rename_hostnames" if @change.dns_changes? && @change.rename_tunnels.any?), ("rename_hostname" if @change.name_changes?) ].compact
   end
 
   # An instance that is off isn't shut down or started, and one grown by an earlier run isn't either.
@@ -370,13 +390,26 @@ class ChangeSteps
     when "move_records" then [ "Move its services, backups and history", "move #{@name}'s services, backups and history" ]
     when "connect" then [ "Connect #{@name} to #{@change.target_label}'s network" ]
     when "release" then [ "Release it from #{@change.source_label}", "release #{@name} from #{@change.source_label}" ]
+    when "rename_instance", "rename_hostnames" then rename_words(name)
+    when "rename_hostname" then [ "Change its hostname", "change #{@name}'s hostname" ]
     when "put_files_back" then [ "Put its files back", "put #{@name}'s files back" ]
     when "update_access" then [ @change.roots.size > 1 ? "Update Cloudflare Access for #{Tenants::Roots.label(subject)}" : "Update Cloudflare Access", "update Cloudflare Access" ]
     else tenant_words(name)
     end
   end
 
+  def rename_words(step)
+    if step == "rename_hostnames"
+      hosts = @change.rename_hostnames
+      return [ "Point #{hosts.one? ? hosts.first : 'its hostnames'} at its new name", "point #{hosts.one? ? hosts.first : "#{@name}'s hostnames"} at its new name" ]
+    end
+
+    what = [ ("name" if @change.name_changes?), ("DNS name" if @change.dns_changes?) ].compact.to_sentence
+    [ "Change its #{what}", "change #{@change.renamed_from}'s #{what}" ]
+  end
+
   WORDS = {
+    "rename_rules" => [ "Update access rules" ],
     "final_checks" => [ "Final checks", "finish the final checks" ], "grow_disk" => [ "Grow the disk" ], "grow_filesystem" => [ "Grow the filesystem" ], "delete_disk" => [ "Delete the disk" ],
     "uninstall_agent" => [ "Uninstall the agent" ], "stop_tunnel" => [ "Stop the tunnel" ], "remove_runner" => [ "Remove the runner" ], "update_tunnel" => [ "Update the tunnel in Cloudflare" ],
     "delete_tunnel" => [ "Delete it in Cloudflare", "delete the tunnel in Cloudflare" ], "update_firewall" => [ "Update the firewall" ], "save_list" => [ "Save the list" ],

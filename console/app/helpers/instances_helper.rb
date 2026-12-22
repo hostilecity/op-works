@@ -155,7 +155,7 @@ module InstancesHelper
   # Network card, its rules its tenant's.
   INSTANCE_TABS = { "overview" => "Overview", "services" => "Services", "settings" => "Settings" }.freeze
   ACTION_TABS = { "install_service" => "services", "change_backups" => "postgres", "check_backups" => "postgres", "restore" => "postgres",
-                  "resize" => "settings", "retire" => "settings", "move" => "settings", "rebuild" => "settings" }.freeze
+                  "resize" => "settings", "retire" => "settings", "move" => "settings", "rename" => "settings", "rebuild" => "settings" }.freeze
 
   # The page's marketplace, read once per request.
   def instance_marketplace(instance = @instance) = (@instance_marketplace ||= ServiceMarketplace.new(instance, request: @services_request || ServicesRequest.new(instance:)))

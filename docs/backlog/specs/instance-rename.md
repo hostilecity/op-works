@@ -195,6 +195,9 @@ Where the code left a choice, the smallest safe one. The owner may change any of
 - **Another Ansible run on the same instance, such as a backup check, isn't kept waiting** by the hostname step. The play changes only the hostname and `/etc/hosts`.
 - **Retiring a renamed instance retires its fleet-cmdb host under the name fleet-cmdb has for it,** as the owner may or may not have renamed it there.
 - **The hostname play checks its own result** and fails with the reason, on Ubuntu too: the hostname, `/etc/hosts`, sudo, that the server resolves its own name, and that cloud-init won't put the old one back.
+- **Retry on the Name card** after a stop past the merge does what Try again on the change's page does: it asks for a new approval only when something is left to plan.
+- **A step that ran after an earlier change, such as setting up a volume, can't be tried again from that change's page once the instance was renamed.** The page says so. Its own tabs still offer it.
+- **A resize or other change that failed under the old name** is no longer shown on the renamed instance's Settings tab. It stays in Activity.
 
 ## Out of scope
 
@@ -202,9 +205,9 @@ Changing the DNS zone, keeping the old DNS name, undo, renaming the console's ow
 
 ## Acceptance criteria
 
-- [ ] The owner has approved the mockups and answered the questions, and the three spikes are recorded.
+- [x] The owner has approved the mockups and answered the questions, and the three spikes are recorded. Ubuntu 26.04 is not tried.
 - [ ] A rename changes the name in the console, vSphere, DNS and on the server, and survives a restart; the instance doesn't restart and keeps its address, volumes and backups.
-- [ ] Specs show that any plan which deletes or replaces the VM or a volume is refused, for a protected instance too.
-- [ ] Rules in every tenant and routes on every tunnel follow the new name.
-- [ ] Each step that can stop says what is true, and Try again finishes it.
-- [ ] Past changes, runs and audit entries are unchanged.
+- [x] Specs show that any plan which deletes or replaces the VM or a volume is refused, for a protected instance too.
+- [x] Rules in every tenant and routes on every tunnel follow the new name.
+- [x] Each step that can stop says what is true, and Try again finishes it.
+- [x] Past changes, runs and audit entries are unchanged.

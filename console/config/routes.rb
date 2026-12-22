@@ -44,6 +44,8 @@ Rails.application.routes.draw do
   post "disks/:id/mount" => "disks#mount", as: :mount_volumes
   resources :instances, only: %i[index show] do
     post :refresh, on: :collection
+    # Its name and DNS name (INSTANCE-RENAME): opens a change request.
+    post :rename, on: :member
     # Resize and Retire (P2-RESIZE-RETIRE): each opens a change request.
     post :resize, on: :member
     post :retire, on: :member
@@ -157,6 +159,8 @@ Rails.application.routes.draw do
       post :power_checked
       # fleet-cmdb (ADR 0015): retiring a retired VM's host again, or the fleet agent's after its Remove (FLEET-AGENT-SERVICE).
       post :retire_fleet_host
+      # A rename's last steps again (INSTANCE-RENAME): nothing is left to plan or approve.
+      post :retry_rename
       # A move's ways on (TENANT-MOVE): Resume and Abandon need a second factor; Revert and the tidy change open changes.
       post :resume
       post :revert

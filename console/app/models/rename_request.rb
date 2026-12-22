@@ -35,6 +35,16 @@ class RenameRequest
     super()
   end
 
+  # What is interrupted for a while when the DNS name changes, or nil: the public hostnames that reach it, and what its
+  # rules let in, each until it follows the new name.
+  def self.interrupts(hostnames, rules:, name:)
+    what = [ *hostnames, *("access rules for #{name}" if rules) ]
+    return if what.empty?
+
+    words = "#{what.to_sentence(last_word_connector: ' and ')} #{what.one? && !rules ? 'is' : 'are'} interrupted briefly"
+    hostnames.any? ? words : words.upcase_first
+  end
+
   def generated_values
     return @generated_values if defined?(@generated_values)
 

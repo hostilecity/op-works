@@ -1,0 +1,331 @@
+require "rails_helper"
+
+# Rename on the Settings tab, and a rename's page in every state (INSTANCE-RENAME, FR-2.3; mockups settings-rename*.html and
+# change-rename-*.html). What it refuses is rename_request_spec.rb's; its run, rename_jobs_spec.rb's.
+RSpec.describe "Rename", :signed_in, type: :request do
+  include ActiveJob::TestHelper
+
+  let!(:totp_secret) { enrol_second_factor(operator).first }
+  let!(:shop) { new_tenant!("shop", root_written: true, vlan_id: 2701, subnet: "10.27.192.0/28") }
+  let!(:web) { rename_instance! }
+
+  before do
+    infrastructure_app!("hostilecity/op-works", actor: operator)
+    vm_access!
+  end
+
+  def page = Nokogiri::HTML(response.body)
+
+  def text(selector) = page.at_css(selector)&.text&.squish
+
+  def settings(instance = web, **) = get(instance_path(instance.reload, tab: "settings", **))
+
+  def show(change)
+    get change_request_path(change)
+    expect(response).to have_http_status(:ok)
+  end
+
+  def shown?(selector) = page.at_css(selector)&.then { !_1.key?("hidden") }
+
+  # A tunnel's route to it and a rule on it.
+  def used!
+    services!("shop", "edge-1", tunnel_services(route("app.example.net", "web-1")))
+    rules!
+  end
+
+  def waits!(change, plan)
+    change.waiting_on!(plan_run: run!(change, "propose", summary: plan.summary), plan:, head_sha: "b" * 40, base_sha: "a" * 40, summary: Runs::ChangeSummary.for(change, plan))
+    change
+  end
+
+  def run!(change, type = "apply", state: "succeeded", **)
+    Run.create!(job_type: type, state:, root: change.root, parameters: { "root" => change.root, "change_request" => change.id }, started_at: 5.minutes.ago, failure_reason: ("error" if state == "failed"),
+                finished_at: (1.minute.ago unless state == "running"), **Run.starter_columns(operator), **)
+  end
+
+  def approved = { approved_plan_hash: "f" * 64, approved_head_sha: "b" * 40, approved_at: Time.utc(2026, 12, 22, 11, 8), approved_by_label: "jane@example.com" }
+
+  def merged = { merge_sha: "c" * 40, merged_at: 4.minutes.ago, touched_at: 3.minutes.ago }
+
+  # The rename in a state its run left it in, with the steps it took: { name => state }.
+  def stands!(change, state, steps: {}, **attributes)
+    run = run!(change, state: { "applying" => "running", "applied" => "succeeded", "failed" => "failed" }.fetch(state))
+    change.update_columns(state:, apply_run_id: run.id, **approved, **attributes)
+    steps.each { |name, at| ChangeStep.create!(change_request: change, apply_run: run, run:, name:, state: at, started_at: 4.minutes.ago, finished_at: (3.minutes.ago if at == "done"), first_line: 1, last_line: (1 if at == "done")) }
+    change
+  end
+
+  # As its records are once vSphere and DNS have the new name.
+  def renamed! = web.update!(name: "shop-1", address: "module.shop-1", dns_name: "shop-1-vm.example.net", file_values: rename_values("shop-1"))
+
+  def steps = page.css("#change_steps li").map { _1.at_css(".nm").text.squish }
+
+  describe "the Name card" do
+    it "comes first, with the name, the DNS name and Rename" do
+      settings
+      expect(page.css(".settings > section").first["id"]).to eq("rename")
+      expect(text("#rename .setting-state")).to eq("web-1 · web-1-vm.example.net")
+      expect(page.at_css("#rename_open")["href"]).to eq(instance_path(web, tab: "settings", dialog: "rename"))
+      expect(page.at_css("#rename_dialog")).to be_nil
+    end
+
+    it "gives a short reason in place of Rename" do
+      web.update!(power_state: "off")
+      settings(dialog: "rename")
+      expect(text("#rename_blocked")).to eq("Powered off: start it first")
+      expect(page.at_css("#rename_dialog")).to be_nil # not offered, so not opened
+      web.update!(power_state: "on")
+      services!("shop", "web-1", { "github_runner" => {} })
+      settings
+      expect(text("#rename_blocked")).to eq("Remove GitHub runner first")
+      expect(page.at_css("#rename_blocked a")["href"]).to eq(instance_path(web, tab: "github_runner"))
+    end
+
+    it "opens with today's names, its lines hidden and the reasons it can have left out" do
+      settings(dialog: "rename")
+      expect(text("#rename_dialog h2")).to eq("Rename web-1")
+      expect(page.css("#rename_dialog .fld").map { _1["value"] }).to eq(%w[web-1 web-1-vm])
+      expect(text("#rename_dialog .svc-f:nth-of-type(2)")).to include(".example.net")
+      expect([ shown?("#rename_keeps"), shown?("#rename_stops"), shown?("#rename_interrupts") ]).to eq([ false, false, nil ])
+    end
+
+    it "opens a change, which the other settings wait for" do
+      post rename_instance_path(web), params: { rename_request: { name: " Shop-1 ", dns_label: "" } }
+      change = ChangeRequest.find_by!(kind: "rename")
+      expect(response).to redirect_to(change_request_path(change))
+      expect(flash[:notice]).to eq("Renaming web-1 to shop-1. It needs your approval once it is ready.")
+      expect(change).to have_attributes(renamed_from: "web-1", instance_name: "shop-1", dns_to: "shop-1-vm.example.net")
+      settings
+      expect(text("#rename_state")).to eq("Renaming to shop-1… getting ready Details")
+      expect(page.css("#resize_blocked, #rebuild_blocked, #move_blocked, #retire_blocked").map { _1.text.squish }).to eq([ "After the rename" ] * 4)
+      change.update_columns(state: "waiting_for_approval")
+      settings
+      expect(text("#rename_state")).to eq("Rename is ready for your approval Review")
+    end
+
+    it "shows a refused form again, with the reason under its field and every line that applies" do
+      used!
+      rename_instance!("db-1", values: rename_values("db-1", "volumes" => [], "mac_address" => "00:50:56:00:00:09"))
+      post rename_instance_path(web), params: { rename_request: { name: "db-1", dns_label: "shop-1-vm" } }
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(text("#rename_request_name_error")).to eq("db-1 is already an instance in shop")
+      expect(page.css("#rename_dialog .fld").map { [ _1["value"], _1["aria-invalid"], _1.key?("autofocus") ] }).to eq([ [ "db-1", "true", true ], [ "shop-1-vm", nil, false ] ])
+      expect(text("#rename_keeps")).to eq("web-1 keeps running, with the same address, data and backups.")
+      expect(text("#rename_interrupts")).to eq("app.example.net and access rules for web-1 are interrupted briefly.")
+      expect(text("#rename_stops")).to eq("web-1-vm.example.net stops working right away. Update anything that uses it, such as deploy settings and GitHub variables.")
+      expect([ shown?("#rename_keeps"), shown?("#rename_interrupts"), shown?("#rename_stops") ]).to all(be(true))
+
+      post rename_instance_path(web), params: { rename_request: { name: "shop-1", dns_label: "db-1-vm" } }
+      expect(text("#rename_request_dns_label_error")).to eq("db-1-vm.example.net already exists")
+      post rename_instance_path(web), params: { rename_request: { name: "web-1", dns_label: "web-1-vm" } }
+      expect(text("#rename_problems")).to eq("That is its name already.")
+      post rename_instance_path(web), params: { rename_request: "x" }
+      expect(response).to have_http_status(:unprocessable_content)
+    end
+
+    it "says in the dialog what blocks it since it was opened" do
+      web.update!(power_state: "off")
+      post rename_instance_path(web), params: { rename_request: { name: "shop-1" } }
+      expect(text("#rename_dialog .notice-alert")).to eq("Nothing was done. Powered off: start it first.")
+      expect(page.at_css("#rename_dialog button[type=submit]")).to be_nil
+    end
+
+    it "says that nothing changed when it didn't start, and Retry opens it filled in" do
+      change = rename_change!(web, name: "shop-1", dns_label: "store", state: "failed", failure: "store.example.net already has a DNS record in Cloudflare")
+      settings
+      expect(text("#rename_state .msg")).to eq("The rename didn't start. web-1 is unchanged. Details")
+      expect(page.at_css("#rename_open").text).to eq("Retry")
+      settings(dialog: "rename")
+      expect(page.css("#rename_dialog .fld").map { _1["value"] }).to eq(%w[shop-1 store])
+      expect(change.reload).to be_failed
+    end
+
+    it "follows it past its merge, under the name it has by then, and goes on from what is left" do
+      used!
+      change = stands!(rename_change!(web), "applying", **merged)
+      settings
+      expect(text("#rename_state")).to eq("Renaming to shop-1… Details")
+      { "renamed" => "Renaming… access rules", "rules_updated" => "Renaming… public hostnames", "hostnames_moved" => "Renaming… hostname" }.each do |step, words|
+        renamed!
+        change.update_columns(rename_step: step)
+        settings
+        expect([ text("#rename .setting-state"), text("#rename_state") ]).to eq([ "shop-1 · shop-1-vm.example.net", "#{words} Details" ])
+      end
+
+      change.update_columns(state: "failed")
+      { "hostnames_moved" => [ "Renamed, but its hostname is still web-1.", :retry_rename ], "rules_updated" => [ "Renamed, but app.example.net may not work.", :retry_rename ],
+        "renamed" => [ "Renamed, but its access rules may not work.", :plan_again ] }.each do |step, (words, way)|
+        change.update_columns(rename_step: step)
+        settings
+        expect(text("#rename_state .msg")).to eq("#{words} Details")
+        expect(page.at_css("#rename_retry")["action"]).to eq(url_for([ way, change, { only_path: true } ]))
+      end
+      web.update!(name: "web-1", address: "module.web-1")
+      change.update_columns(rename_step: nil)
+      settings
+      expect(text("#rename_state .msg")).to eq("The rename stopped partway, and web-1 may be renamed only in part. Details")
+    end
+
+    it "says it plainly when only the DNS name changes" do
+      change = stands!(rename_change!(web, name: "web-1", dns_label: "store"), "applying", **merged)
+      settings
+      expect(text("#rename_state")).to eq("Changing its DNS name… Details")
+      change.update_columns(rename_step: "renamed")
+      settings
+      expect(text("#rename_state")).to eq("Changing its DNS name… access rules Details")
+      change.update_columns(state: "failed")
+      settings
+      expect(text("#rename_state .msg")).to eq("It has its new DNS name, but its access rules may not work. Details")
+      change.update_columns(state: "proposing", rename_step: nil)
+      settings
+      expect(text("#rename_state")).to eq("Changing its DNS name… getting ready Details")
+    end
+
+    it "says nothing of a rename that is done, nor of what failed under the name before it" do
+      ChangeRequest.create!(root: "shop", title: "Resize shop-1", kind: "resize", state: "failed", files: [ { "write" => rename_values("shop-1") } ], **ChangeRequest.requested_by(operator))
+      stands!(rename_change!(web), "applied", rename_step: "done", **merged)
+      renamed!
+      settings
+      expect(page.css(".setting-foot")).to be_empty
+      expect(page.at_css("#rename_open").text).to eq("Rename")
+    end
+  end
+
+  describe "its page" do
+    let(:change) do
+      used!
+      rename_change!(web)
+    end
+
+    def plans = Runs::CombinedPlan.new("shop" => rename_plan, "network" => rename_rules_plan)
+
+    it "says both names, what stops and what is interrupted, with Technical details open and Approve under it" do
+      waits!(change, plans)
+      show(change)
+      expect([ text("h1"), text("#change_status") ]).to eq([ "Rename web-1 to shop-1", "Needs you" ])
+      expect(page.css("#change_story .chg-rows > div, #change_story .chg-diff").map { _1.text.squish }).to eq([ "Name web-1 →becomes shop-1", "DNS name web-1-vm.example.net →becomes shop-1-vm.example.net" ])
+      expect(page.css(".chg-effects li").map { _1.text.squish }).to eq([ "web-1-vm.example.net stops working right away", "app.example.net and access rules for web-1 are interrupted briefly", "Nothing else changes" ])
+      expect(page.at_css("#technical_details")).to have_attribute("open")
+      expect(page.at_css("#approve_change button[type=submit]").text).to eq("Approve")
+      expect(page.at_css("#reject_change")).to be_present
+      expect(page.css("#technical_details .fl li").size).to eq(change.paths.size)
+    end
+
+    it "is approved with one code, unless something stops it now" do
+      waits!(change, plans)
+      web.update!(power_state: "off")
+      show(change)
+      expect(text("#change_notice .now")).to include("web-1 is powered off")
+      expect(page.at_css("#approve_change")).to be_nil
+      post approve_change_request_path(change), params: { plan_hash: change.plan_hash, second_factor_code: totp_code(totp_secret) }
+      expect(flash[:alert]).to start_with("Nothing was approved: web-1 is powered off")
+      web.update!(power_state: "on")
+      post approve_change_request_path(change), params: { plan_hash: change.plan_hash, second_factor_code: totp_code(totp_secret) }
+      expect(change.reload).to be_applying
+    end
+
+    it "can't be rejected once it is merged, when it waits again for what is left" do
+      waits!(change, plans)
+      change.update_columns(rename_step: "renamed", **merged)
+      show(change)
+      expect(page.at_css("#approve_change")).to be_present
+      expect(page.at_css("#reject_change")).to be_nil
+    end
+
+    it "lists its steps, only those with something to do" do
+      stands!(change, "applying", steps: { "final_checks" => "done", "rename_instance" => "running" }, **merged)
+      show(change)
+      expect(text("h1")).to eq("Renaming web-1 to shop-1")
+      expect(steps).to eq([ "Done: Final checks", "In progress: Change its name and DNS name", "Not started: Update access rules", "Not started: Point app.example.net at its new name", "Not started: Change its hostname" ])
+
+      change.update_columns(state: "rejected", merge_sha: nil, merged_at: nil)
+      dns = stands!(rename_change!(web, name: "web-1", dns_label: "store"), "applying", **merged)
+      dns.update_columns(rename_facts: dns.rename_facts.merge("hostnames" => %w[a.example.net b.example.net]))
+      ChangeStep.create!(change_request: dns, apply_run: dns.apply_run, run: dns.apply_run, name: "final_checks", state: "running", started_at: Time.current, first_line: 1)
+      show(dns)
+      expect(text("h1")).to eq("Changing web-1's DNS name to store.example.net")
+      expect(steps.drop(1)).to eq([ "Not started: Change its DNS name", "Not started: Update access rules", "Not started: Point its hostnames at its new name" ])
+    end
+
+    it "says what is true wherever it stopped, with one way on" do
+      done = { "final_checks" => "done" }
+      [ [ nil, "rename_instance", "Couldn't change web-1's name and DNS name", "web-1 keeps running, and may already have its new name in vSphere and its new DNS name. web-1-vm.example.net may have stopped working.",
+          :plan_again, "Checks it again, then asks you to approve." ],
+        [ "renamed", "rename_rules", "Couldn't update access rules", "web-1 is shop-1 now. Access rules for it may not work until this is finished.", :plan_again, "Checks it again, then asks you to approve." ],
+        [ "rules_updated", "rename_hostnames", "Couldn't point app.example.net at its new name", "web-1 is shop-1 now, but app.example.net may not work until this is finished.", :retry_rename,
+          "Goes on from here, then changes the hostname." ],
+        [ "hostnames_moved", "rename_hostname", "Couldn't change shop-1's hostname", "The rename is done everywhere but on the instance itself, which still calls itself web-1.", :retry_rename, "Only changes the hostname." ] ].each do |step, stopped, headline, now, way, small|
+        stands!(change, "failed", steps: done.merge(stopped => "failed"), rename_step: step, failure: "it stopped", **merged)
+        show(change)
+        expect([ text("h1"), text("#change_status"), text("#change_notice .now"), text("#change_notice .why") ]).to eq([ headline, "Needs attention", now, "it stopped" ])
+        expect(page.css("#change_notice form").map { _1["action"] }).to eq([ url_for([ way, change, { only_path: true } ]) ])
+        expect(text("#change_notice .chg-small")).to eq(small)
+      end
+    end
+
+    it "tries the last steps again without a code, with the steps done before shown as done" do
+      stands!(change, "failed", steps: { "final_checks" => "done", "rename_instance" => "done", "rename_rules" => "done", "rename_hostnames" => "done", "rename_hostname" => "failed" }, rename_step: "hostnames_moved", failure: "x", **merged)
+      get root_path
+      expect(response.body).to include("Try again")
+      get run_path(change.apply_run)
+      expect(response.body).to include("Try again on change ##{change.id} →")
+      get tenant_path("shop", tab: "activity")
+      expect(response.body).to include("Failed, merged: try again")
+
+      post retry_rename_change_request_path(change)
+      expect(response).to redirect_to(change_request_path(change))
+      expect(flash[:notice]).to eq("Trying again from where it stopped.")
+      expect(change.reload).to be_applying
+      ChangeStep.create!(change_request: change, apply_run: change.apply_run, run: change.apply_run, name: "final_checks", state: "running", started_at: Time.current, first_line: 1)
+      change.apply_run.update_columns(state: "running", started_at: Time.current)
+      show(change)
+      expect(steps).to eq([ "In progress: Final checks", "Done: Change its name and DNS name", "Done: Update access rules", "Done: Point app.example.net at its new name", "Not started: Change its hostname" ])
+      post retry_rename_change_request_path(change)
+      expect(flash[:notice]).to eq("Nothing was started: this page says where the rename stands.")
+    end
+
+    it "says once done what the console can't change, and links to its fleet-cmdb host only with the fleet agent" do
+      Integration.transaction { Integration.for("fleet_cmdb").change!(settings: { url: "https://fleet.example.lan", dashboard_url: "https://fleet.example.com" }, secret: "svc_#{'a' * 20}.#{'s' * 43}", actor: operator) }
+      stands!(change, "applied", steps: { "final_checks" => "done" }, rename_step: "done", **merged)
+      renamed!
+      show(change)
+      expect(text("h1")).to eq("Renamed web-1 to shop-1")
+      expect(text("#rename_done")).to eq("Update anything that still uses web-1-vm.example.net. The console can't see it in deploy settings, GitHub variables or SSH settings.")
+      services!("shop", "shop-1", { "fleet_agent" => {} })
+      show(change)
+      expect(page.at_css("#rename_done a")["href"]).to eq("https://fleet.example.com/?q=web-1")
+      expect(text("#rename_done a")).to start_with("Rename its host in fleet-cmdb ↗")
+    end
+
+    it "says nothing is left once done when only the name changed" do
+      web.update!(file_values: rename_values("web-1", "dns_name" => "store"), dns_name: "store.example.net")
+      only = stands!(rename_change!(web, name: "shop-1", dns_label: "store"), "applied", rename_step: "done", **merged)
+      show(only)
+      expect(page.at_css("#rename_done")).to be_nil
+    end
+
+    it "lists a renamed instance's file written again to free its old name" do
+      again = ChangeRequest.create!(root: "shop", title: "Request db-1 in shop", files: [ { "write" => rename_values("db-1", "volumes" => []) } ], unmoved_files: [ { "path" => "tf-config/tenants/shop/instance_shop-1.tf", "content" => "x" } ], **ChangeRequest.requested_by(operator))
+      show(again)
+      expect(page.css("#technical_details .fl li").map { _1.text.squish }).to eq([ "tf-config/tenants/shop/instance_db-1.tf generated", "tf-config/tenants/shop/instance_shop-1.tf generated" ])
+    end
+  end
+
+  # What followed an earlier change names the instance as it was then.
+  it "says an earlier change's failed follow-up can't be tried again once the instance was renamed, not that it is gone" do
+    added = ChangeRequest.create!(root: "shop", title: "Add volume data (10 GB) to web-1 in shop", kind: "volume_add", files: [ { "write" => rename_values } ], **ChangeRequest.requested_by(operator))
+    stands!(added, "applied", steps: { "final_checks" => "done" }, **merged)
+    volumes = run!(added, "volumes", state: "failed")
+    ChangeStep.create!(change_request: added, apply_run: added.apply_run, run: volumes, name: "set_up_volume", state: "follows")
+    show(added)
+    expect(text("#change_status")).to eq("Needs attention")
+    dns = stands!(rename_change!(web, name: "web-1", dns_label: "store"), "applied", rename_step: "done", **merged)
+    expect(ChangeSteps.new(added.reload).over).to be_nil # its name is the same
+    dns.update_columns(state: "rejected", merge_sha: nil, merged_at: nil)
+    stands!(rename_change!(web), "applied", rename_step: "done", **merged)
+    renamed!
+    show(added.reload)
+    expect(text("#change_notice .now")).to eq("web-1 was renamed since, so this can't be tried again.")
+    expect(text("#change_status")).to eq("Not finished")
+  end
+end

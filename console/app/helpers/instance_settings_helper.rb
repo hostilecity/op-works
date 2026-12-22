@@ -2,7 +2,7 @@
 # action's button, or the short reason in its place, its one status line, and what its dialog says. Rebuild's own words
 # are RebuildsHelper's. Nothing here decides anything: the requests' refusals do, again when a form is posted.
 module InstanceSettingsHelper
-  SETTING_WORDS = { resize: "resize", rebuild: "rebuild", move: "move", retire: "retire" }.freeze
+  SETTING_WORDS = { rename: "rename", resize: "resize", rebuild: "rebuild", move: "move", retire: "retire" }.freeze
 
   def instance_settings = (@instance_settings ||= InstanceSettings.new(instance: @instance, rebuild: @rebuild))
 
@@ -50,6 +50,8 @@ module InstanceSettingsHelper
   def setting_progress(status)
     return "#{SETTING_WORDS.fetch(status.action).capitalize} is ready for your approval" if status.state == :waiting
 
+    return renaming_words(status) if status.action == :rename
+
     doing = { resize: "Resizing…", move: "Moving to #{status.change.target_label}…", retire: "Retiring…" }.fetch(status.action)
     status.state == :proposing ? "#{doing} getting ready" : doing
   end
@@ -58,14 +60,19 @@ module InstanceSettingsHelper
   def setting_failure(instance, status)
     change = status.change
     name = instance.name
+    return "The rename didn't start. #{name} is unchanged." if status.unchanged? && status.action == :rename
     return "The #{SETTING_WORDS.fetch(status.action)} failed. #{name} was not changed." if status.unchanged?
 
     case status.action
+    when :rename then rename_failure(change)
     when :resize then "The resize failed, and #{name} may be off."
     when :retire then "The retire failed partway, and #{name} may be gone."
     else move_failure(name, change)
     end
   end
+
+  # What a rename interrupts for a while, or nil: "app.example.net and access rules for web-1 are interrupted briefly".
+  def rename_interrupts(rename) = RenameRequest.interrupts(rename.hostnames, rules: rename.rules.any?, name: rename.instance.name)
 
   # "2 vCPU · 4 GB", or nil when it isn't known.
   def size_words(size) = size[:vcpus] && size[:memory_gb] ? "#{size[:vcpus]} vCPU · #{size[:memory_gb]} GB" : nil
@@ -134,6 +141,29 @@ module InstanceSettingsHelper
     hostnames.any? ? "Its Cloudflare Access: the sign-in for #{and_list(hostnames)}" : "Its Cloudflare Access"
   end
 
+  # What it still does once the instance has its new name, by the last step done.
+  RENAMING = { "renamed" => "access rules", "rules_updated" => "public hostnames" }.freeze
+
+  def renaming_words(status)
+    change = status.change
+    doing = change.name_changes? ? "Renaming" : "Changing its DNS name"
+    return "#{doing}… #{RENAMING.fetch(change.rename_step, 'hostname')}" if change.rename_step
+    return "#{doing}… getting ready" if status.state == :proposing && !change.name_changes?
+
+    change.name_changes? ? "Renaming to #{change.instance_name}…#{' getting ready' if status.state == :proposing}" : "#{doing}…"
+  end
+
+  # A rename that stopped after its merge, by the last step done.
+  def rename_failure(change)
+    done = change.name_changes? ? "Renamed" : "It has its new DNS name"
+    case change.rename_step
+    when nil then "The rename stopped partway, and #{change.renamed_from} may be renamed only in part."
+    when "renamed" then "#{done}, but its access rules may not work."
+    when "rules_updated" then "#{done}, but #{and_list(change.rename_hostnames)} may not work."
+    else "Renamed, but its hostname is still #{change.renamed_from}."
+    end
+  end
+
   def move_failure(name, change)
     target = change.target_label
     return "The move to #{target} failed. #{name} was not changed." if change.move_step.nil? && change.move_target_state == []
@@ -161,6 +191,7 @@ module InstanceSettingsHelper
     when :disks then disks_path(instance: instance.name)
     when :images then images_path
     when :services then instance_path(instance, tab: "services")
+    when :runner then instance_path(instance, tab: ServiceCatalog::RUNNER)
     when :tunnel then instance_path(instance, tab: ServiceCatalog::TUNNEL)
     when :access_control then instance_path(instance, tab: AccessControl::SERVICE)
     when :integrations then integrations_path

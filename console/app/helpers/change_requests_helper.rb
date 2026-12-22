@@ -31,6 +31,7 @@ module ChangeRequestsHelper
   def change_link_text(change)
     if change.waiting_for_approval? then "Review and approve change ##{change.id} →"
     elsif change.plan_again? then "Plan again on change ##{change.id} →"
+    elsif change.retry_rename? then "Try again on change ##{change.id} →"
     elsif change.resume? then "Resume, revert or abandon on change ##{change.id} →"
     else "Back to change ##{change.id} →"
     end

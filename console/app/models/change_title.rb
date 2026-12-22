@@ -8,7 +8,7 @@ class ChangeTitle
     "Change" => %w[Changing Changed], "Create" => %w[Creating Created], "Delete" => %w[Deleting Deleted], "Edit" => %w[Editing Edited], "Finish" => %w[Finishing Finished],
     "Grow" => %w[Growing Grew], "Install" => %w[Installing Installed], "Move" => %w[Moving Moved], "Prepare" => %w[Preparing Prepared], "Protect" => %w[Protecting Protected],
     "Rebuild" => %w[Rebuilding Rebuilt],
-    "Remove" => %w[Removing Removed], "Resize" => %w[Resizing Resized], "Retire" => %w[Retiring Retired], "Route" => %w[Routing Routed], "Save" => %w[Saving Saved],
+    "Remove" => %w[Removing Removed], "Rename" => %w[Renaming Renamed], "Resize" => %w[Resizing Resized], "Retire" => %w[Retiring Retired], "Route" => %w[Routing Routed], "Save" => %w[Saving Saved],
     "Stop" => %w[Stopping Stopped], "Tidy" => %w[Tidying Tidied], "Undo" => %w[Undoing Undid]
   }.freeze
 
@@ -49,6 +49,7 @@ class ChangeTitle
     when "tenant" then tenant
     when "tenant_root" then "Delete tenant #{Tenants::Roots.label(@change.root)}"
     when "move" then "Move #{@name} to #{@change.target_label}"
+    when "rename" then @change.name_changes? ? "Rename #{@change.renamed_from} to #{@name}" : "Change #{@name}'s DNS name to #{@change.dns_to}"
     when "tidy" then "Tidy up after moving #{@name}"
     when "revert" then "Undo moving #{@name}"
     else stored

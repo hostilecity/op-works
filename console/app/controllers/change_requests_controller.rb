@@ -54,6 +54,14 @@ class ChangeRequestsController < ApplicationController
     redirect_to change_request_path(@change), notice:
   end
 
+  # A rename that stopped once every plan of it was applied (RenameChange#retry_rename!): the steps left, without a new
+  # approval.
+  def retry_rename
+    return redirect_to(change_request_path(@change), notice: "Nothing was started: this page says where the rename stands.") unless @change.retry_rename!(actor: Current.operator)
+
+    redirect_to change_request_path(@change), notice: "Trying again from where it stopped."
+  end
+
   # A move's ways on (MoveChange): each says whether it started.
   def resume
     return redirect_to(change_request_path(@change), notice: "Only a merged move that stopped can be resumed.") unless @change.resume!(actor: Current.operator)
@@ -105,10 +113,10 @@ class ChangeRequestsController < ApplicationController
 
   private
 
-  # A move and a legacy tenant's deletion are checked again at approval (ADR 0023 points 3 and 5): the reason, and
+  # A move, a rename and a legacy tenant's deletion are checked again at approval (ADR 0023 points 3 and 5): the reason, and
   # nothing approved. approve! checks a deletion once more under the request lock.
   def refuse_rechecked
-    reason = @change.move_refusal || (@change.root_deletion_refusal if @change.waiting_for_approval?) || @change.unreached_check or return
+    reason = @change.move_refusal || (@change.rename_refusal if @change.waiting_for_approval?) || (@change.root_deletion_refusal if @change.waiting_for_approval?) || @change.unreached_check or return
     redirect_to change_request_path(@change), alert: "Nothing was approved: #{reason}"
   end
 

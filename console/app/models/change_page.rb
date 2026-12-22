@@ -51,7 +51,7 @@ class ChangePage
   end
 
   # A failure something can still be done about here: Try again, or a move's Resume.
-  def attention? = change.failed? && (change.plan_again? || change.resume?)
+  def attention? = change.failed? && (change.plan_again? || change.resume? || change.retry_rename?)
 
   # A host in fleet-cmdb the console can try again to retire. One it never had, or that is the operator's to retire, is
   # done with a note (owner, 2026-12-21).
@@ -110,7 +110,7 @@ class ChangePage
   def blocked
     return nil unless change.waiting_for_approval?
 
-    @blocked ||= change.volume_in_use || change.rebuild_unconfirmed || unreached || change.move_refusal || change.root_deletion_refusal
+    @blocked ||= change.volume_in_use || change.rebuild_unconfirmed || unreached || change.move_refusal || change.rename_refusal || change.root_deletion_refusal
   end
 
   def power_off_at = change.volume_powered_off_at
@@ -202,6 +202,13 @@ class ChangePage
 
   def name = @name
 
+  # What a rename's Try again does, once nothing of it is left to plan (RenameChange#retry_rename?).
+  def rename_left
+    return "Only changes the hostname." if change.rename_step == "hostnames_moved"
+
+    "Goes on from here#{', then changes the hostname' if change.name_changes?}."
+  end
+
   # A move's step in progress, and one that failed, by the last step done.
   MOVE_DOING = {
     "" => ->(page) { "Connecting #{page.name} to #{page.change.target_label}'s network." }, "target_applied" => ->(page) { "Releasing it from #{page.change.source_label}." },
@@ -281,15 +288,29 @@ class ChangePage
     return "#{'Something else changed it first. ' if change.failure.to_s.include?('conflicts with main')}#{nothing_done} Make the change again." unless attention?
     return "Some hostnames may already use the new addresses. Other changes to them wait until this is finished." if change.unfinished_save?
     return "Nothing was touched.#{' Try again finds out where it stopped.' unless change.merged?}" if untouched?
+    return RENAME_NOW.fetch(change.rename_step.to_s).call(change) if change.kind == "rename" && change.merged?
     # A Delete disconnects its volume before the merge, so it may have got that far.
     return "Volume #{volume} may be disconnected from #{@name}, and nothing else was touched. Try again finds out where it stopped." if !change.merged? && disconnects?
 
     [ partly_changed, ("Volume #{volume} #{change.failure.to_s.start_with?("couldn't unmount") ? 'may be' : 'is'} disconnected from #{@name}." if disconnects?) ].compact.join(" ")
   end
 
+  # What is true of a rename that stopped after its merge, by the last step done.
+  RENAME_NOW = {
+    "" => lambda do |change|
+      had = [ ("its new name in vSphere" if change.name_changes?), ("its new DNS name" if change.dns_changes?) ].compact.join(" and ")
+      "#{change.renamed_from} keeps running, and may already have #{had}.#{" #{change.dns_from} may have stopped working." if change.dns_changes?}"
+    end,
+    "renamed" => ->(change) { "#{RENAME_DONE.call(change)}. Access rules for it may not work until this is finished." },
+    "rules_updated" => ->(change) { "#{RENAME_DONE.call(change)}, but #{change.rename_hostnames.to_sentence} may not work until this is finished." },
+    "hostnames_moved" => ->(change) { "The rename is done everywhere but on the instance itself, which still calls itself #{change.renamed_from}." }
+  }.freeze
+  RENAME_DONE = ->(change) { change.name_changes? ? "#{change.renamed_from} is #{change.instance_name} now" : "#{change.instance_name} has its new DNS name" }
+
   def past_notice
     now = case past
     when :gone then "#{change.kind == 'tenant' ? Tenants::Roots.label(change.tenant_key) : @name} is gone, so there's nothing left to do here."
+    when :renamed then "#{@name} was renamed since, so this can't be tried again."
     when :rebuilt then "#{@name} was rebuilt #{'again ' if change.kind == 'rebuild'}since, so there's nothing left to do here."
     else change.services_plan_hash ? "#{@name} moved since, and its services were applied there, so there's nothing left to do here." : "#{@name} moved since, so this can't be tried again."
     end

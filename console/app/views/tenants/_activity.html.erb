@@ -14,6 +14,7 @@
       <% kind, words = change_states.fetch(change.state) %>
       <% words = (change.merged? ? "Failed, merged: plan again" : "Failed: plan again") if change.plan_again? %>
       <% words = "Failed at step #{change.move_step_number}: resume" if change.resume? %>
+      <% words = "Failed, merged: try again" if change.retry_rename? %>
       <div class="feed-row">
         <div class="min-w-0 flex-1"><%= link_to "Change ##{change.id}", change_request_path(change), class: "text-primary" %>: <%= change.title %> <span class="block text-xs"><%= status(kind, words) %></span></div>
         <time class="text-xs whitespace-nowrap text-muted" datetime="<%= change.created_at.utc.iso8601 %>"><%= clock(change.created_at) %></time>
