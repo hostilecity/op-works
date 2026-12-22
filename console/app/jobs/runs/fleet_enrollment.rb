@@ -131,7 +131,7 @@ module Runs
       when "pending"
         log.console("fleet-cmdb's host ##{stored.id} for #{instance.name} is pending: asking for a new one-time token for it.")
         @fleet_issued = stored.id
-        return [ @fleet.enrollment_token(stored.id).token, nil ]
+        return [ writing_to_fleet { @fleet.enrollment_token(stored.id) }.token, nil ]
       end
       preregister(log, instance)
     end
@@ -159,7 +159,7 @@ module Runs
     def reenroll(log, instance, host)
       log.console("fleet-cmdb has #{instance.name}'s host ##{host.id} enrolled with the agent of the instance the rebuild replaced: re-enrolling it, so the new instance's " \
                   "agent keeps the host.")
-      [ @fleet.reenroll(host.id).token, nil ]
+      [ writing_to_fleet { @fleet.reenroll(host.id) }.token, nil ]
     rescue Integrations::FleetCmdb::Refused => e
       raise unless e.code == "not_found"
 
@@ -174,6 +174,10 @@ module Runs
       log.console("fleet-cmdb has #{instance.name}'s host ##{host.id} enrolled: no token is needed, and an agent that runs is left as it is.")
       [ nil, host.id ]
     end
+
+    # Around each write to fleet-cmdb before the play: a change's apply records that it touched something
+    # (Runs::ServiceApplyJob).
+    def writing_to_fleet = yield
 
     # The instance's stored host, or nil when fleet-cmdb has no such host any more.
     def stored_host(instance)
@@ -190,7 +194,7 @@ module Runs
       name = instance.name
       log.console("Pre-registering #{name} in fleet-cmdb")
       issued = begin
-        @fleet.preregister(name:, hostname: name, description: "Installed by the Homelab Cloud console (tenant #{instance.tenant_label}).")
+        writing_to_fleet { @fleet.preregister(name:, hostname: name, description: "Installed by the Homelab Cloud console (tenant #{instance.tenant_label}).") }
       rescue Integrations::FleetCmdb::Refused => e
         raise unless e.code == "host_exists" && e.host_id
 
@@ -223,7 +227,7 @@ module Runs
       end
 
       log.console("fleet-cmdb already has a pending host named #{instance.name} (##{id}) the console pre-registered: asking for a new token for it.")
-      issued = @fleet.enrollment_token(id)
+      issued = writing_to_fleet { @fleet.enrollment_token(id) }
       instance.update_columns(fleet_host_id: id)
       @fleet_issued = id
       [ issued.token, nil ]

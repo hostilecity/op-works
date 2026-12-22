@@ -6,7 +6,7 @@ Implementation details for the GitHub issue with this key. Requirements: FR-7.1.
 
 ## Today
 
-Only a volume attached to nothing can be deleted. For an attached one, Disks says "Can't delete yet: attached to db-1" in place of the button. The form and the approval refuse it, the plan check refuses it at propose and at apply, and the apply of one approved before that stops before it unmounts or merges anything. The one exception is a Delete merged already whose plan shows the volume on no instance: it still unmounts and applies, which is safe, since nothing has the file. One merged while an instance has the volume is refused: revert its pull request, refresh, then reject the change. Every option but the last needs the worker's unmount, so it stays in the code.
+Only a volume attached to nothing can be deleted. For an attached one, Disks says "Can't delete yet: attached to db-1" in place of the button. The form and the approval refuse it, the plan check refuses it at propose and at apply, and the apply of one approved before that stops before it unmounts or merges anything. The one exception is a Delete merged already whose plan shows the volume on no instance: it still unmounts and applies, which is safe, since nothing has the file. One merged while an instance has the volume is refused: revert its pull request, refresh, then reject the change. That works only when nothing was touched: one that touched something can't be rejected, and is settled by hand. Every option but the last needs the worker's unmount, so it stays in the code.
 
 To delete one today: retire its instance, which keeps the volume unattached, then delete it.
 

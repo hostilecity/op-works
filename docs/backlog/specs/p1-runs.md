@@ -28,6 +28,7 @@ Implementation details for the GitHub issue with this key. The issue states only
   - `finish!` applies only from the state it expects, so a job that finishes after recovery can't flip the run back. A queued run that never got its job is ended `not_queued` after 15 minutes.
   - Masking also covers URL-encoded, base64 and JSON-escaped forms, and overlapping matches. A secret value shorter than 6 characters is refused. A secret split across lines or cut by the 4,000-character line limit can't be matched, which is a known limit.
   - A log keeps at most 50,000 lines, and a run's page shows the newest 2,000.
+  - **Auto-scroll** (owner, 2026-12-22), a tick box beside the Log heading, ticked on each page load: the log's box stays at its newest line. Scrolling up in it unticks it; ticking it, or scrolling back to the end, follows again. The page itself doesn't scroll.
   - git options that set configuration or run programs are refused.
   - An apply's plan must be for the same project.
   - Live-update connections close when the session is signed out or the operator is removed from the allowlist, and every stream re-checks its session each minute.

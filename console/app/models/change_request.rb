@@ -499,7 +499,7 @@ class ChangeRequest < ApplicationRecord
       next false unless waiting_for_approval? && plan_hash.present? && ActiveSupport::SecurityUtils.secure_compare(plan_hash.to_s, self.plan_hash.to_s)
       next false if needs_power_off && !power_off
       next false if kind == "tidy" && !tidy_plans_empty?
-      next false if volume_in_use || rebuild_unconfirmed
+      next false if volume_in_use || rebuild_unconfirmed || unreached_check
       if kind == "tenant_root" # its refusals again, under the request lock (LEGACY-TENANT-DELETE)
         RequestLock.take
         next false if root_deletion_refusal
@@ -733,6 +733,18 @@ class ChangeRequest < ApplicationRecord
   # outside it (Runs::Failure#plan_again?). It may be rejected instead, which closes its pull request.
   def replan? = failed? && !merged? && approved_at.nil? && pr_number.present? && replan_head_sha.present?
 
+  # Why a services change that waits can't be approved, or nil: its check never got into the instance, so it says nothing
+  # of what the apply would do. The worker no longer puts one up for approval (Runs::ServiceProposeJob); one it did
+  # before may still wait.
+  def unreached_check
+    return nil unless kind == "services" && waiting_for_approval? && plan_run
+
+    Runs::Reach.problem(plan_run)&.then { Runs::Reach.words(_1, instance_name) }
+  end
+
+  # Such a change is checked again as it is, rather than made again (plan_again!).
+  def recheck? = unreached_check.present?
+
   # Whether the change can still go on with its pull request (CHANGE-PR-CLEANUP): open, merged and pending, or offering
   # Plan again or Resume. Its pull request is never closed while it can.
   def pull_live? = OPEN.include?(state) || pending? || plan_again? || resume?
@@ -815,12 +827,13 @@ class ChangeRequest < ApplicationRecord
   def plan_again!(actor:)
     self.class.transaction do
       lock!
-      next false if put_back? || !plan_again?
+      again = recheck?
+      next false if put_back? || !(plan_again? || again)
       # Unmerged, a later change of its file may be pending meanwhile (an approved change whose merge is unknown isn't
       # superseded by it): that one goes first.
       next false if !merged? && self.class.pending.where(target_path:).where.not(id:).exists?
 
-      update!(state: "proposing", failure: nil)
+      update!(state: "proposing", failure: nil, **(again && !merged? && !checks_main? ? { replan_head_sha: head_sha } : {}))
       Runs.start!(job_type: PROPOSE_JOB[kind], parameters: { self.class.root_parameter(kind) => root, change_request: id }, actor:)
       true
     end
@@ -848,6 +861,13 @@ class ChangeRequest < ApplicationRecord
     now = Time.current
     self.class.where(id:, touched_at: nil).update_all(touched_at: now)
     self.touched_at ||= now
+    clear_attribute_change(:touched_at)
+  end
+
+  # The first play, recorded before it started, never got into the instance: nothing was touched after all.
+  def never_touched!
+    self.class.where(id:).update_all(touched_at: nil)
+    self.touched_at = nil
     clear_attribute_change(:touched_at)
   end
 

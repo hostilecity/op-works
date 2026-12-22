@@ -246,10 +246,13 @@ module Runs
 
   # A change whose propose or apply run ended this way fails with it, so it never stays proposing or applying with no run
   # left to move it on (review R88-1). One merged before the stop offers Plan again. A fleet-cmdb run's change offers
-  # to try that again (ADR 0015).
+  # to try that again (ADR 0015). Not one a later propose or apply run has taken on since: a worker that died after it put
+  # a new plan up for approval ended this run's part, and the apply approved from it is that run's to end.
   def fail_change(run, message)
-    from = { "propose" => "proposing", "apply" => "applying", "fleet_retire" => :fleet }[run.job_type] or return
+    from = { "propose" => "proposing", "apply" => "applying", "service_propose" => "proposing", "service_apply" => "applying", "fleet_retire" => :fleet }[run.job_type] or return
     change = ChangeRequest.find_by(id: run.parameters["change_request"]) or return
+    return if from != :fleet && Run.where(job_type: %w[propose apply service_propose service_apply]).where("id > ? AND parameters->>'change_request' = ?", run.id, change.id.to_s).exists?
+
     message = change.with_power_note(message) # a Grow's sequence stopped with its instance off (Runs::VolumeSequence)
     from == :fleet ? change.fleet_failed!(message) : change.failed!(from:, message:)
   end

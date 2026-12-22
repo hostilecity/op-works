@@ -353,11 +353,18 @@ RSpec.describe "Cloudflare Tunnel jobs" do
       expect(tool_calls("terraform", "output")).to be_empty
 
       FileUtils.rm(fake.join("calls"))
-      recap(unreachable: 1)
+      recap(failed: 1)
       change = approved([ {}, { "delete" => "#{root}/instance_cloudflared.tunnel.tf" } ], content:, plan:, uninstall: [ ServiceCatalog::TUNNEL ])
       _run, change = applied(change)
-      expect(change.failure).to eq("Ansible didn't stop cloudflared on cloudflared (1 unreachable, 0 failed): nothing else was applied, and the tunnel is still there")
-      expect(change).not_to be_untouched # its removal started, though Terraform's apply didn't
+      expect(change.failure).to eq("Ansible didn't stop cloudflared on cloudflared (0 unreachable, 1 failed): nothing else was applied, and the tunnel is still there")
+      expect(change).not_to be_untouched # its removal ran, though Terraform's apply didn't
+      expect(tool_calls("terraform", "apply")).to be_empty
+
+      change.update_columns(state: "rejected")
+      answer("recap", "cloudflared-vm.hostilecity.net : ok=0 changed=0 unreachable=1 failed=0 skipped=0")
+      change = approved([ {}, { "delete" => "#{root}/instance_cloudflared.tunnel.tf" } ], content:, plan:, uninstall: [ ServiceCatalog::TUNNEL ])
+      _run, change = applied(change)
+      expect(change).to have_attributes(state: "failed", failure: start_with("Can't reach cloudflared"), untouched?: true)
       expect(tool_calls("terraform", "apply")).to be_empty
       answer("recap", "")
       change.update!(state: "applying", approved_plan_hash: change.plan_hash, approved_head_sha: "c" * 40)
