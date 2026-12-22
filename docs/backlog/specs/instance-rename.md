@@ -193,10 +193,15 @@ Where the code left a choice, the smallest safe one. The owner may change any of
 - **What is left is settled elsewhere too:** a tunnel by any services change applied to it, or when it no longer routes to the instance; the hostname by a rebuild; and the next rename takes over whatever is left.
 - **The tunnel step applies main's whole tunnel role** on each tunnel, not just the one route: a cloudflared version or another route that main has and the tunnel doesn't yet goes with it.
 - **Something changed by hand after the merge** stops the plan. The message names it, says to put it back in ESXi, OPNsense or Cloudflare, and never to apply main, which would apply the rename unchecked.
-- **A pull request merged by hand on GitHub** is taken as merged when the rename is approved, and goes on from there.
+- **A pull request merged by hand on GitHub** is taken as merged when the rename is approved, and goes on from there. Merged at another commit than the approved one, it stops, and Try again plans main as it is and asks for a new approval.
+- **Reject asks GitHub first,** which only the worker can. The rename waits, and can't be approved, until its pull request is closed. If it was merged, it isn't rejected, and Try again finishes it. If GitHub can't say, it waits as before.
+- **A rename that failed or was rejected still counts as maybe merged** until GitHub said its pull request is closed, so no plan of main records its new name as another instance. The hourly sweep of pull requests asks again.
+- **An old DNS name isn't free while a tunnel may still send traffic to it.** Requests and renames of other instances are refused it, with the change to finish first. After several renames, each earlier DNS name counts. The instance itself may take it back.
+- **An instance can't move to another tenant while its rename has something left.**
+- **A tunnel whose services file is missing on main stays left,** unless its tunnel file is gone too.
 - **A plan of main that started before the rename's records changed** doesn't record either name, or the tunnels' services.
 - **fleet-cmdb keeps the old host name,** so a new instance with that name and the fleet agent is told to rename the old host there, not to retire it.
-- **The tunnels are skipped when the DNS name doesn't change,** and the hostname step when the name doesn't. After a change of the DNS name alone, `/etc/hosts` on the server still has the old one beside its hostname; nothing on it uses that.
+- **The tunnels are skipped when the DNS name doesn't change,** and the hostname step when the name doesn't. After a change of the DNS name alone, `/etc/hosts` on the server still has the old one beside its hostname; nothing on it uses that. The next hostname step takes out every name the server had since the last one that worked.
 - **A merged rename can't be rejected.** It is finished, then renamed back.
 - **The change that uses the old name again writes the renamed instance's file without its `moved` block,** whatever kind of change it is.
 - **Another Ansible run on the same instance, such as a backup check, isn't kept waiting** by the hostname step. The play changes only the hostname and `/etc/hosts`.

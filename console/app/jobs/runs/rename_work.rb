@@ -53,9 +53,15 @@ module Runs
     end
 
     # The approved pull request, merged by someone on GitHub: main has the rename, so the run goes on from there. Its merge
-    # commit, or nil.
+    # commit, or nil. Merged at another commit than the approved one, the run stops: Plan again plans main as it is.
     def merged_by_hand!(change, log)
-      merge = github.merged_commit(change.pr_number, head: change.approved_head_sha) or return
+      merge = github.merged_commit(change.pr_number, head: change.approved_head_sha)
+      if merge.nil? && github.merged_head(change.pr_number)
+        change.merged!(github.merge_of(change.pr_number, branch: change.branch))
+        raise Runs::Failure.new("refused", "Pull request ##{change.pr_number} was merged on GitHub at another commit than you approved. Try again to finish the rename")
+      end
+      return unless merge
+
       change.merged!(merge)
       log.console("Pull request ##{change.pr_number} was merged on GitHub already, as #{merge[0, 7]}.")
       merge
@@ -194,7 +200,11 @@ module Runs
 
     # One that no longer routes to it, on main, has nothing to do.
     def tunnel_stopped(change, log, workspace, tenant, name)
-      unless routes_to?(workspace, tenant, name, change.instance_name)
+      services = Generated::ServicesFile.path_for(tenant, name)
+      there = workspace.join("repo", services).file?
+      # With no services file the tunnel is gone only when its own file is too.
+      return "#{services} isn't on main, so #{name}'s tunnel wasn't updated" if !there && workspace.join("repo", Generated::TunnelFile.path_for(tenant, name)).file?
+      unless there && routes_to?(workspace, tenant, name, change.instance_name)
         log.console("#{name} has no route to #{change.instance_name} any more.")
         return change.rename_done!(tunnels: [ [ tenant, name ] ]) && nil
       end
@@ -207,7 +217,7 @@ module Runs
 
     def routes_to?(workspace, tenant, name, vm)
       file = workspace.join("repo", Generated::ServicesFile.path_for(tenant, name))
-      services = file.file? ? YAML.safe_load(file.read) : nil
+      services = YAML.safe_load(file.read)
       services.is_a?(Hash) && Array(services.dig(ServiceCatalog::TUNNEL, "routes")).any? { _1["vm"] == vm }
     end
 

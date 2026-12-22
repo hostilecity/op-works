@@ -87,10 +87,11 @@ class Instance < ApplicationRecord
       other.update!(rename_facts: other.rename_facts.deep_merge("left" => { "tunnels" => other.left_tunnels.map { _1 == [ tenant, from ] ? [ tenant, to ] : _1 } }))
     end
     # What its earlier renames had left is this one's now.
-    earlier = ChangeRequest.where(kind: "rename", root: tenant, state: "applied").where("rename_facts->'left' <> '{}'").order(:id).select { _1.instance_name == from }
+    earlier = ChangeRequest.where(kind: "rename", root: tenant, state: "applied").where("rename_facts->'left' <> '{}' OR jsonb_exists(rename_facts, 'hosts')").order(:id).select { _1.instance_name == from }
     inherited = { "tunnels" => earlier.flat_map(&:left_tunnels).uniq, "hostname" => earlier.filter_map { |change| change.rename_left["hostname"] }.first }
+    names = change.names_left_of_rename(earlier)
     earlier.each { _1.rename_done!(tunnels: _1.left_tunnels, hostname: true) }
-    change.update!(rename_facts: change.rename_facts.merge("renamed_at" => Time.current.iso8601(6), "left" => change.left_of_rename(inherited)))
+    change.update!(rename_facts: change.rename_facts.merge(names).merge("renamed_at" => Time.current.iso8601(6), "left" => change.left_of_rename(inherited)))
     instance.update!(name: to, address: "module.#{to}", dns_name: change.dns_to, file_values: values)
     Audit.record(actor: Audit::SYSTEM, action: Audit::Actions::INSTANCE_RENAMED, target: instance, changes: { "name" => [ from, to ], "dns_name" => [ change.dns_from, change.dns_to ], "change_request" => change.id })
   end

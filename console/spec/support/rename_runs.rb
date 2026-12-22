@@ -93,7 +93,7 @@ RSpec.shared_context "a rename's runs" do
   # Whether GitHub has the pull request as merged, at which head.
   def on_github!(merged:, head: "b" * 40)
     stub_request(:get, "https://api.github.com/repos/hostilecity/op-works/pulls/42")
-      .to_return(status: 200, body: { merged:, merge_commit_sha: (merge_sha if merged), head: { sha: head } }.to_json, headers: { "Content-Type" => "application/json" })
+      .to_return(status: 200, body: { merged:, merge_commit_sha: (merge_sha if merged), state: (merged ? "closed" : "open"), base: { ref: "main" }, head: { sha: head, ref: "console/change-#{ChangeRequest.where(kind: "rename").maximum(:id)}", repo: { full_name: "hostilecity/op-works" } } }.to_json, headers: { "Content-Type" => "application/json" })
   end
 
   # What the merge does to main and vSphere.

@@ -22,7 +22,7 @@ spec.loader.exec_module(opw)
 DEBIAN = ["seed_random", "bootcmd", "write_files", "growpart", "resizefs", "disk_setup", "mounts", "set_hostname", "update_hostname", "update_etc_hosts", "ca_certs", "rsyslog", "users_groups", "ssh"]
 UBUNTU = ["seed_random", ["growpart", "always"], "mounts", "set_hostname", "update_hostname", ["update_etc_hosts", "once-per-instance"], "ssh"]
 HOSTS = "# Your system has configured 'manage_etc_hosts' as True: web-1\n127.0.1.1 web-1-vm.example.net web-1\n127.0.0.1 localhost\n10.0.0.5 web-10 old-web-1 web-1.other\n::1 localhost ip6-localhost\n"
-ARGS = ["--name", "shop-1", "--fqdn", "shop-1-vm.example.net", "--old-name", "web-1", "--old-fqdn", "web-1-vm.example.net"]
+ARGS = ["--name", "shop-1", "--fqdn", "shop-1-vm.example.net", "--old-names", "web-1", "--old-fqdns", "web-1-vm.example.net"]
 
 
 class Server:
@@ -126,9 +126,18 @@ class HostnameTest(unittest.TestCase):
         self.assertEqual(server.play()[1], "changed")
         self.assertEqual(server.play()[1], "unchanged")
 
+    def test_every_name_it_had_since_the_last_hostname_that_worked_goes(self):
+        server = self.server()
+        args = ["--name", "store-1", "--fqdn", "store-1-vm.example.net", "--old-names", "web-1,shop-1", "--old-fqdns", "web-1-vm.example.net,shop-1-vm.example.net"]
+        self.assertEqual(server.play(args)[0], 0)
+        self.assertEqual([line for line in server.hosts().splitlines() if line.startswith("127.0.1.1")], ["127.0.1.1 store-1-vm.example.net store-1"])
+        (server.root / "etc/hosts").write_text("127.0.1.1 shop-1-vm.example.net web-1 shop-1\n")  # a try that stopped halfway
+        self.assertEqual(server.play(args)[0], 0)
+        self.assertNotRegex(server.hosts(), "web-1|shop-1")
+
     def test_the_dns_name_kept_stays_in_hosts(self):
         server = self.server()
-        args = ["--name", "shop-1", "--fqdn", "web-1-vm.example.net", "--old-name", "web-1", "--old-fqdn", "web-1-vm.example.net"]
+        args = ["--name", "shop-1", "--fqdn", "web-1-vm.example.net", "--old-names", "web-1", "--old-fqdns", "web-1-vm.example.net"]
         self.assertEqual(server.play(args)[0], 0)
         self.assertIn("127.0.1.1 web-1-vm.example.net shop-1\n", server.hosts())
 
@@ -156,7 +165,7 @@ class HostnameTest(unittest.TestCase):
 
     def test_check_finds_each_name_left(self):
         server = self.server()
-        args = type("Args", (), {"name": "shop-1", "fqdn": "shop-1-vm.example.net", "old_name": "web-1", "old_fqdn": "web-1-vm.example.net"})
+        args = type("Args", (), {"name": "shop-1", "fqdn": "shop-1-vm.example.net", "old_names": "web-1", "old_fqdns": "web-1-vm.example.net"})
         before, opw.run = opw.run, server.run
         self.addCleanup(setattr, opw, "run", before)
         with self.assertRaisesRegex(opw.Failed, "the hostname is web-1, not shop-1"):
@@ -177,7 +186,7 @@ class HostnameTest(unittest.TestCase):
     def test_the_play_passes_the_names(self):
         change = next(t for t in self.tasks() if t["name"] == "Change the hostname")
         run = next(t for t in change["block"] if "ansible.builtin.command" in t)
-        given = {"hostname_name": "shop-1", "hostname_fqdn": "shop-1-vm.example.net", "hostname_old_name": "web-1", "hostname_old_fqdn": "web-1-vm.example.net"}
+        given = {"hostname_name": "shop-1", "hostname_fqdn": "shop-1-vm.example.net", "hostname_old_names": ["web-1"], "hostname_old_fqdns": ["web-1-vm.example.net"]}
         argv = [self.template(part, **given) for part in run["ansible.builtin.command"]["argv"]]
         copied = next(t for t in change["block"] if "ansible.builtin.copy" in t)["ansible.builtin.copy"]
         self.assertEqual(argv, ["python3", copied["dest"], *ARGS])

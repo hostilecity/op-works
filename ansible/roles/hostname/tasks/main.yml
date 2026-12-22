@@ -5,9 +5,9 @@
   ansible.builtin.assert:
     that:
       - hostname_name is match('^[a-z][a-z0-9-]{0,61}[a-z0-9]$')
-      - hostname_old_name is match('^[a-z][a-z0-9-]{0,61}[a-z0-9]$')
       - hostname_fqdn is match('^[a-z0-9][a-z0-9.-]{0,251}[a-z0-9]$')
-      - hostname_old_fqdn is match('^[a-z0-9][a-z0-9.-]{0,251}[a-z0-9]$')
+      - hostname_old_names | reject('match', '^[a-z][a-z0-9-]{0,61}[a-z0-9]$') | list | length == 0
+      - hostname_old_fqdns | reject('match', '^[a-z0-9][a-z0-9.-]{0,251}[a-z0-9]$') | list | length == 0
     fail_msg: The names must be hostnames in lowercase.
     quiet: true
 
@@ -43,10 +43,10 @@
           - "{{ hostname_name }}"
           - --fqdn
           - "{{ hostname_fqdn }}"
-          - --old-name
-          - "{{ hostname_old_name }}"
-          - --old-fqdn
-          - "{{ hostname_old_fqdn }}"
+          - --old-names
+          - "{{ hostname_old_names | join(',') }}"
+          - --old-fqdns
+          - "{{ hostname_old_fqdns | join(',') }}"
       register: hostname_changed
       changed_when: hostname_changed.stdout | default('') | trim != 'unchanged'
       failed_when: false

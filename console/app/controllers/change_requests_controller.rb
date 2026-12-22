@@ -40,7 +40,8 @@ class ChangeRequestsController < ApplicationController
 
   def reject
     notice = if @change.reject!(actor: Current.operator)
-      @change.pr_number && !@change.merged? ? "Rejected. A worker run closes its pull request on GitHub." : "Rejected."
+      next_words = "Rejecting: a worker run closes its pull request on GitHub first." if @change.rejecting?
+      next_words || (@change.pr_number && !@change.merged? ? "Rejected. A worker run closes its pull request on GitHub." : "Rejected.")
     else
       "Only a change waiting for approval, or whose apply is waiting before the merge, can be rejected. If its apply was looking at CI just now, try again."
     end
