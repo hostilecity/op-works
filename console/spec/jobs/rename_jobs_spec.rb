@@ -1,0 +1,384 @@
+require "rails_helper"
+
+# An instance's rename end to end (INSTANCE-RENAME; the stand-ins are in spec/support/rename_runs.rb): proposed, approved
+# once, merged with its roots held, then its steps; and each step stopped, with what is true then and how it is finished.
+RSpec.describe "Rename jobs" do
+  include_context "a rename's runs"
+
+  describe "proposing" do
+    it "writes every file that names it in one commit, and plans its tenant's root and the network project" do
+      change = proposed
+      expect(change).to have_attributes(state: "waiting_for_approval", failure: nil, roots: %w[shop network], held_roots: %w[shop network ci])
+      expect(tool_calls("git", "add").sole["args"].drop(2)).to match_array(change.paths)
+      written = change.file_operations.filter_map { |operation, file| [ file.path, file.content ] if operation == :write }.to_h
+      expect(YAML.safe_load(written["tf-config/tenants/shop/instance_shop-1.services.yml"])).to eq(instance_services.merge("backup_agent" => backups.merge("folder" => "web-1")))
+      expect(YAML.safe_load(written["tf-config/tenants/ci/instance_edge-1.services.yml"]).dig("cloudflare_tunnel", "routes", 0)).to eq(route("app.example.net", "shop-1"))
+      expect(change.plan_run.summary).to start_with("shop: ")
+      expect(lines(change.plan_run)).to include("No DNS record in Cloudflare for shop-1-vm.example.net.")
+      pull = nil
+      expect(a_request(:post, "https://api.github.com/repos/hostilecity/op-works/pulls").with { |request| pull = JSON.parse(request.body)["body"] }).to have_been_made
+      expect(pull).to include("Renames `web-1` to `shop-1` and its DNS name `web-1-vm.example.net` to `shop-1-vm.example.net` (INSTANCE-RENAME), planned in `tf-config/tenants/shop`, `tf-config/projects/network`")
+    end
+
+    it "keeps the first folder of its backups through a second rename, and writes none on the way back to that name" do
+      job = Object.new.extend(Runs::RenameFiles)
+      repo = fake.join("files")
+      renamed = lambda do |from, to, folder|
+        services = instance_services.merge("backup_agent" => backups.merge("folder" => folder).compact)
+        main_file("tf-config/tenants/shop/instance_#{from}.services.yml", services_file("shop", from, services).content)
+        change = ChangeRequest.new(kind: "rename", root: "shop", renamed_from: from, target_path: "tf-config/tenants/shop/instance_#{to}.tf")
+        YAML.safe_load(job.send(:renamed_services, change, repo, catalog, { "name" => to, "from" => from }))["backup_agent"]["folder"]
+      end
+      expect(renamed.("web-1", "shop-1", nil)).to eq("web-1")
+      expect(renamed.("shop-1", "store-1", "web-1")).to eq("web-1")
+      expect(renamed.("store-1", "web-1", "web-1")).to be_nil
+    end
+
+    it "refuses a DNS name Cloudflare has a record of, and pushes nothing" do
+      records!("shop-1-vm.example.net", found: [ { id: "r" } ])
+      change = proposed
+      expect(change.failure).to eq("shop-1-vm.example.net already has a DNS record in Cloudflare: choose another DNS name, or remove it there first. Nothing was pushed")
+      expect(tool_calls("git", "push")).to be_empty
+    end
+
+    it "refuses when Cloudflare can't say, or has no such zone" do
+      stub_request(:get, %r{/dns_records}).to_raise(Errno::ECONNREFUSED)
+      expect(proposed.state).to eq("failed")
+      allow(Integrations::Cloudflare).to receive(:zones).and_return([])
+      expect(proposed.failure).to eq("example.net isn't a zone the Cloudflare token can edit: nothing was pushed")
+    end
+
+    it "refuses when main names it in a file the console hasn't seen" do
+      main_file("tf-config/projects/fleet/instance_other.services.yml", services_file("legacy/fleet", "other", tunnel_services(route("b.example.net", "web-1"))).content)
+      expect(proposed.failure).to eq("tf-config/projects/fleet/instance_other.services.yml on main names web-1, which the console hasn't seen yet: refresh, then rename it again. Nothing was changed")
+      main_file("tf-config/projects/network/access_web-1.tf", "# by hand\n")
+      expect(proposed.failure).to start_with("tf-config/projects/fleet/instance_other.services.yml and tf-config/projects/network/access_web-1.tf on main name web-1")
+      expect(tool_calls("git", "push")).to be_empty
+    end
+
+    it "refuses a services file that is gone, edited or no longer allowed" do
+      path = "tf-config/tenants/shop/instance_web-1.services.yml"
+      main_file(path, "docker: {}\n")
+      expect(proposed.failure).to eq("#{path} isn't on main as the console wrote it: nothing was pushed")
+      main_file(path)
+      expect(proposed.failure).to eq("#{path} isn't on main as the console wrote it: nothing was pushed")
+      main_file(path, Generated::Header.wrap("nothing_known: {}\n"))
+      expect(proposed.failure).to start_with("#{path} on main can't be written again (")
+    end
+
+    it "refuses a new file main has already" do
+      main_file("tf-config/tenants/shop/instance_shop-1.tf", Generated::InstanceFile.new(tenant: "shop", **rename_values("shop-1").symbolize_keys).content.sub("num_cpus         = 2", "num_cpus         = 4"))
+      expect(proposed.failure).to start_with("tf-config/tenants/shop/instance_shop-1.tf ")
+      expect(tool_calls("git", "push")).to be_empty
+    end
+
+    it "refuses a plan that would delete or replace the VM, its disk or its volume" do
+      replaced = rename_plan.tap { |plan| plan.instance_variable_get(:@plan)["resource_changes"].first["change"]["actions"] = %w[delete create] }
+      [ replaced, rename_plan(extra: [ planned("vsphere_virtual_disk.web-1_data", "delete", before: volume_file(Renames::VOLUME, 10)) ]) ].each do |plan|
+        plans(shop: plan)
+        expect(proposed).to have_attributes(state: "failed", merge_sha: nil)
+      end
+      expect(tool_calls("terraform", "apply")).to be_empty
+    end
+
+    it "changes the DNS name alone: the instance's file and its rules, with no services file and no module moved" do
+      records!("store.example.net")
+      plans(shop: rename_plan("web-1", "web-1", dns: %w[web-1-vm store]), network: no_plan)
+      change = proposed("web-1", "store")
+      expect(change).to have_attributes(state: "waiting_for_approval", failure: nil, paths: %w[tf-config/tenants/shop/instance_web-1.tf tf-config/projects/network/access_tenant_shop.tf])
+    end
+  end
+
+  describe "the run" do
+    it "checks it gets in, merges holding the roots, and does each step, keeping the instance's row and all its records" do
+      volume = Volume.create!(tenant: "shop", address: "vsphere_virtual_disk.web-1_data", path: Renames::VOLUME, name: "data", instance_name: "web-1", attached_to: "web-1", observed_at: Time.current)
+      mac = MacAddress.create!(number: 1, tenant: "shop", address: "00:50:56:00:00:01", instance_name: "web-1")
+      SizeSample.create!(tenant: "shop", name: "web-1", kind: "filesystem", subject: "/", bytes: 1, capacity: 2, taken_at: Time.current)
+      PostgresRead.create!(tenant: "shop", name: "web-1", read_at: Time.current, data: {})
+      earlier = Runs.start!(job_type: "plan", parameters: { root: "shop" }, actor: operator).tap { _1.update_columns(state: "succeeded", finished_at: Time.current) }
+      held = nil
+      allow_any_instance_of(Runs::ApplyJob).to receive(:terraform_apply).and_wrap_original { |original, *args| (held ||= RootHold.order(:root).pluck(:root)) && original.call(*args) }
+      change = approved
+
+      expect(change).to have_attributes(state: "applied", failure: nil, rename_step: "done", merge_sha:)
+      expect(held).to eq(%w[tf-config/projects/network tf-config/tenants/ci tf-config/tenants/shop])
+      expect(RootHold.count).to eq(0)
+      expect(applied_roots).to eq(%w[shop network])
+      expect(playbooks).to eq([ %w[hostname.yml web-1-vm.example.net reach], %w[playbook.yml edge-1-vm.example.net cloudflare_tunnel], %w[hostname.yml shop-1-vm.example.net] ])
+
+      expect(web.reload).to have_attributes(name: "shop-1", address: "module.shop-1", dns_name: "shop-1-vm.example.net", tenant: "shop", removed_at: nil, file_values: rename_values("shop-1"))
+      expect(Instance.where(name: "web-1")).to be_empty
+      [ InstanceService, SizeSample, PostgresRead ].each { expect(_1.where(tenant: "shop").pluck(:name)).to eq([ "shop-1" ]) }
+      expect(InstanceService.for(web).services["backup_agent"]).to eq(backups.merge("folder" => "web-1"))
+      expect(InstanceService.find_by(name: "edge-1").services.dig("cloudflare_tunnel", "routes", 0, "vm")).to eq("shop-1")
+      expect(volume.reload).to have_attributes(instance_name: "shop-1", attached_to: "shop-1", address: "vsphere_virtual_disk.web-1_data", path: Renames::VOLUME)
+      expect(mac.reload.instance_name).to eq("shop-1")
+      expect(earlier.reload.parameters).to eq("root" => "shop")
+      renamed = AuditEvent.where(action: Audit::Actions::INSTANCE_RENAMED).sole
+      expect(renamed.changeset).to include("name" => %w[web-1 shop-1], "dns_name" => %w[web-1-vm.example.net shop-1-vm.example.net])
+      expect(lines(change.apply_run)).to include("web-1 answers at 10.27.192.3.", "web-1 is shop-1 in the console, with its history.", "edge-1 now reaches shop-1-vm.example.net.",
+                                                 "The hostname is shop-1, and stays shop-1 after a restart.", "web-1 is shop-1 everywhere.")
+      expect(Run.where(job_type: "plan").where.not(id: earlier).pluck(:root)).to eq([ "shop" ])
+    end
+
+    it "gets in at its own address with its pinned key, which moves to the new name and is never trusted afresh" do
+      approved
+      reach, tunnel, hostname = connections
+      expect(reach).to include("ansible_host" => "10.27.192.3", "ansible_user" => "engineer")
+      expect(reach["ansible_ssh_args"]).to include("HostKeyAlias=web-1-vm.example.net", "StrictHostKeyChecking=accept-new")
+      expect(tunnel).not_to have_key("ansible_host")
+      expect(tunnel["ansible_ssh_args"]).not_to include("HostKeyAlias")
+      expect(hostname["ansible_host"]).to eq("10.27.192.3")
+      expect(hostname["ansible_ssh_args"]).to include("HostKeyAlias=shop-1-vm.example.net", "StrictHostKeyChecking=yes")
+      expect(keys_of("shop-1-vm.example.net")).to eq([ host_key ])
+      expect(keys_of("web-1-vm.example.net")).to be_empty
+      names = JSON.parse(tool_calls("ansible-playbook").last["args"].find { _1.include?("hostname_name") })
+      expect(names).to eq("hostname_name" => "shop-1", "hostname_old_name" => "web-1", "hostname_fqdn" => "shop-1-vm.example.net", "hostname_old_fqdn" => "web-1-vm.example.net")
+    end
+
+    it "changes a DNS name alone with no look at the hostname" do
+      records!("store.example.net")
+      plans(shop: rename_plan("web-1", "web-1", dns: %w[web-1-vm store]), network: no_plan)
+      fake.join("inventory_old.json").write({ "_meta" => { "hostvars" => { "web-1-vm.example.net" => { "instance_tenant" => "shop", "instance_name" => "web-1" }, "edge-1-vm.example.net" => { "instance_tenant" => "ci", "instance_name" => "edge-1" } } } }.to_json)
+      addresses["web-1"] = "10.27.192.3"
+      change = proposed("web-1", "store")
+      moved = JSON.parse(fake.join("inventory_old.json").read.gsub("web-1-vm.example.net", "store.example.net"))
+      stub_request(:put, "https://api.github.com/repos/hostilecity/op-works/pulls/42/merge").to_return do
+        merged_main(change)
+        fake.join("inventory_old.json").write(moved.to_json)
+        answer("head", merge_sha)
+        { status: 200, body: { merged: true, sha: merge_sha }.to_json, headers: { "Content-Type" => "application/json" } }
+      end
+      change = approved(change)
+      expect(change).to have_attributes(state: "applied", failure: nil, rename_step: "done")
+      expect(playbooks.last).to eq(%w[playbook.yml edge-1-vm.example.net cloudflare_tunnel])
+      expect(web.reload).to have_attributes(name: "web-1", dns_name: "store.example.net")
+      expect(keys_of("store.example.net")).to eq([ host_key ])
+      expect(lines(change.apply_run)).to include("web-1's DNS name is store.example.net.")
+    end
+
+    it "changes a name alone, leaving its DNS name, its tunnel and its pinned key" do
+      web.update!(file_values: rename_values("web-1", dns_name: "store"), dns_name: "store.example.net")
+      main_file("tf-config/tenants/shop/instance_web-1.tf", Generated::InstanceFile.new(tenant: "shop", **web.file_values.symbolize_keys).content)
+      %w[old new].each { |side| fake.join("inventory_#{side}.json").write(fake.join("inventory_#{side}.json").read.gsub(/(web|shop)-1-vm.example.net/, "store.example.net")) }
+      ansible_answers("hostname", "store.example.net")
+      known_hosts.write("store.example.net #{host_key}\n")
+      ChangeRequest.where(kind: "access").delete_all
+      main_file(Generated::TenantAccessFile.path_for("shop"))
+      plans(shop: rename_plan(dns: %w[store store]))
+      change = approved(proposed("shop-1", "store"))
+      expect(change).to have_attributes(state: "applied", failure: nil, roots: %w[shop])
+      expect(playbooks.map(&:first)).to eq(%w[hostname.yml hostname.yml])
+      expect(keys_of("store.example.net")).to eq([ host_key ])
+    end
+  end
+
+  describe "stopped before the merge" do
+    # The change waits for a new approval, with nothing merged, held or changed.
+    def unmerged(change, failure)
+      expect(change).to have_attributes(state: "waiting_for_approval", merge_sha: nil, approved_plan_hash: nil, rename_step: nil)
+      expect(change.failure).to include(failure)
+      expect(RootHold.count).to eq(0)
+      expect(applied_roots).to be_empty
+      expect(web.reload.name).to eq("web-1")
+    end
+
+    it "says the console can't get in" do
+      change = proposed
+      fake.join("play_hostname_web-1-vm.example.net").write("PLAY RECAP ****\nweb-1-vm.example.net : ok=0 changed=0 unreachable=1 failed=0\n")
+      unmerged(approved(change), "Nothing was merged, and the change waits for your approval again")
+    end
+
+    it "says its address isn't known, isn't on its network, or can't be read" do
+      change = proposed
+      addresses.clear
+      unmerged(approved(change), "web-1's guest tools report no address")
+      addresses["web-1"] = "10.99.0.1"
+      unmerged(approved(change), "web-1's guest tools report 10.99.0.1, not one in tenant shop's 10.27.192.0/28")
+      allow(guest).to receive(:ipv4).and_raise(VsphereGuestinfo::Error, "no route")
+      unmerged(approved(change), "the worker couldn't read web-1's address over the vSphere API (no route)")
+    end
+
+    it "says a record of the new DNS name was made since" do
+      change = proposed
+      records!("shop-1-vm.example.net", found: [ { id: "r" } ])
+      unmerged(approved(change), "shop-1-vm.example.net already has a DNS record in Cloudflare")
+    end
+
+    it "says main names it somewhere new, and what blocks it now" do
+      change = proposed
+      main_file("tf-config/projects/network/access_web-1.tf", "# by hand\n")
+      unmerged(approved(change), "tf-config/projects/network/access_web-1.tf on main names web-1")
+      main_file("tf-config/projects/network/access_web-1.tf")
+      unmerged(approved(change) { web.update!(power_state: "off") }, "web-1 is powered off")
+    end
+
+    it "says another change took one of its roots just now" do
+      change = proposed
+      allow(RootHold).to receive(:take!).and_raise(ActiveRecord::RecordNotUnique)
+      unmerged(approved(change), "another change took one of its roots just now: nothing was merged")
+    end
+
+    it "fails with nothing merged when Instance access isn't set up any more" do
+      change = proposed
+      Integration.for("vm_access").destroy!
+      stub_ci(ci_passed, branch: change.branch)
+      change.update_columns(state: "applying", approved_plan_hash: change.plan_hash, approved_head_sha: change.head_sha, approved_by_label: "x", approved_at: Time.current)
+      run = Runs.start!(job_type: "apply", parameters: { root: "shop", change_request: change.id }, actor: operator)
+      Runs::ApplyJob.perform_now(run.id)
+      expect(change.reload.failure).to include("Instance access is not set up in Settings, Integrations")
+      expect(change.merge_sha).to be_nil
+    end
+
+    it "refuses a run with no approval" do
+      change = proposed
+      change.update_columns(state: "applying", approved_plan_hash: change.plan_hash, approved_by_label: "x", approved_at: Time.current)
+      allow_any_instance_of(ChangeRequest).to receive(:approved_head_sha).and_return(nil)
+      run = Runs.start!(job_type: "apply", parameters: { root: "shop", change_request: change.id }, actor: operator)
+      Runs::ApplyJob.perform_now(run.id)
+      expect(change.reload.failure).to eq("the change has no approval")
+    end
+  end
+
+  describe "stopped after the merge" do
+    it "waits for a new approval when the merged commit plans something else, and is applied from that one" do
+      change = proposed
+      plans(shop: rename_plan(vm: { unknown: { "change_version" => true } }))
+      change = approved(change)
+      expect(change).to have_attributes(state: "waiting_for_approval", merge_sha:, rename_step: nil)
+      expect(RootHold.count).to eq(3)
+      expect(change.reject!(actor: operator)).to be(false)
+      expect(applied_roots).to be_empty
+      expect(approved(change)).to have_attributes(state: "applied", rename_step: "done")
+    end
+
+    it "in its own root: nothing is renamed in the console, the roots stay held, and Plan again finishes it with the rest left" do
+      change = proposed
+      fake.join("apply_fails_shop").write("")
+      change = approved(change)
+      expect(change).to have_attributes(state: "failed", rename_step: nil, plan_again?: true, retry_rename?: false)
+      expect(RootHold.count).to eq(3)
+      expect(web.reload.name).to eq("web-1")
+      expect(keys_of("web-1-vm.example.net")).to eq([ host_key ])
+
+      # The VM was renamed and the old record deleted; the new one wasn't made.
+      FileUtils.rm_f(fake.join("apply_fails_shop"))
+      addresses["shop-1"] = addresses.delete("web-1")
+      left = rename_plan("shop-1", "shop-1", dns: %w[shop-1-vm shop-1-vm])
+      plans(shop: left)
+      change = planned_again(change)
+      expect(change).to have_attributes(state: "applied", failure: nil, rename_step: "done")
+      expect(web.reload.name).to eq("shop-1")
+      expect(keys_of("shop-1-vm.example.net")).to eq([ host_key ])
+    end
+
+    it "in the network project: the instance has its new name, and Plan again applies the rules alone" do
+      change = proposed
+      fake.join("apply_fails_network").write("")
+      change = approved(change)
+      expect(change).to have_attributes(state: "failed", rename_step: "renamed", plan_again?: true, retry_rename?: false)
+      expect(change.retry_rename!(actor: operator)).to be(false)
+      expect(web.reload.name).to eq("shop-1")
+      expect(RootHold.count).to eq(3)
+
+      FileUtils.rm_f(fake.join("apply_fails_network"))
+      plans(shop: no_plan)
+      fake.join("calls").write("")
+      change = planned_again(change)
+      expect(change).to have_attributes(state: "applied", rename_step: "done")
+      expect(applied_roots).to eq(%w[network])
+      expect(AuditEvent.where(action: Audit::Actions::INSTANCE_RENAMED).count).to eq(1)
+    end
+
+    it "on a tunnel: Try again needs no approval, plans nothing, and goes on from there" do
+      change = proposed
+      fails("playbook", "edge-1-vm.example.net")
+      change = approved(change)
+      expect(change).to have_attributes(state: "failed", rename_step: "rules_updated", plan_again?: false, retry_rename?: true, failure: "Ansible didn't finish on edge-1 (0 unreachable, 1 failed)")
+      expect(RootHold.count).to eq(3)
+
+      ansible_answers("playbook", "edge-1-vm.example.net")
+      fake.join("calls").write("")
+      change = retried(change)
+      expect(change).to have_attributes(state: "applied", failure: nil, rename_step: "done")
+      expect(tool_calls("terraform")).to be_empty
+      expect(playbooks.map(&:first)).to eq(%w[playbook.yml hostname.yml])
+      expect(RootHold.count).to eq(0)
+      expect(AuditEvent.where(action: Audit::Actions::RENAME_RETRIED).last.changeset).to eq("after" => "rules_updated")
+    end
+
+    it "on its hostname: the play's own words, no root held, and Try again changes the hostname alone" do
+      change = proposed
+      fails("hostname", "shop-1-vm.example.net", message: "OP_WORKS_HOSTNAME /etc/hosts still has web-1")
+      change = approved(change)
+      expect(change).to have_attributes(state: "failed", rename_step: "hostnames_moved", retry_rename?: true, failure: "Its hostname couldn't be changed: /etc/hosts still has web-1")
+      expect(RootHold.count).to eq(0)
+
+      fails("hostname", "shop-1-vm.example.net")
+      expect(retried(change).failure).to eq("Ansible didn't finish on shop-1 (0 unreachable, 1 failed)")
+      ansible_answers("hostname", "shop-1-vm.example.net")
+      fake.join("calls").write("")
+      expect(retried(change)).to have_attributes(state: "applied", rename_step: "done")
+      expect(playbooks).to eq([ %w[hostname.yml shop-1-vm.example.net] ])
+    end
+
+    it "with no key pinned under either name: says so, rather than trust another" do
+      change = proposed
+      known_hosts.write("")
+      change = approved(change)
+      expect(change).to have_attributes(state: "failed", rename_step: "renamed", failure: "the worker has no pinned SSH host key for web-1-vm.example.net")
+    end
+  end
+
+  describe "a tunnel of its own" do
+    let(:instance_services) { edge_services }
+    let(:edge_services) { tunnel_services(route("app.example.net", "web-1")) }
+
+    it "is reached at its own address, with its pinned key" do
+      ansible = Runs::RenameAnsible.new(run: Runs.start!(job_type: "plan", parameters: { root: "shop" }, actor: operator), integrations: { "vsphere" => Integration.for("vsphere") }, credentials: { "vsphere" => "p", "vm_access" => "key" }, ssh_user: "engineer")
+      main_file("tf-config/tenants/shop/instance_shop-1.tf", "x")
+      addresses["shop-1"] = "10.27.192.3"
+      ansible_answers("playbook", "shop-1-vm.example.net")
+      workspace = Pathname(Dir.mktmpdir)
+      FileUtils.mkdir_p(workspace.join("repo"))
+      FileUtils.cp_r(fake.join("files/."), workspace.join("repo"))
+      change = ChangeRequest.new(kind: "rename", root: "shop", renamed_from: "web-1", target_path: "tf-config/tenants/shop/instance_shop-1.tf")
+      ansible.update_tunnel(change, RunLog.new(Run.last), workspace, "shop", "shop-1")
+      expect(connections.sole).to include("ansible_host" => "10.27.192.3")
+      expect(connections.sole["ansible_ssh_args"]).to include("StrictHostKeyChecking=yes", "HostKeyAlias=shop-1-vm.example.net")
+    ensure
+      FileUtils.rm_rf(workspace)
+    end
+  end
+
+  describe "the steps recorded (CHANGE-STEPS)", :records_steps do
+    it "are its own, the ones done earlier left out when it is tried again" do
+      change = proposed
+      fails("hostname", "shop-1-vm.example.net")
+      change = approved(change)
+      expect(steps_of(change)).to eq([ "final_checks done", "rename_instance done", "rename_rules done", "rename_hostnames done", "rename_hostname running" ])
+      ansible_answers("hostname", "shop-1-vm.example.net")
+      expect(steps_of(retried(change))).to eq([ "final_checks done", "rename_hostname done" ])
+    end
+  end
+
+  describe "the old name afterwards" do
+    it "is free: the change that uses it leaves out the block of the rename, which Terraform would refuse beside it" do
+      change = approved
+      path = "tf-config/tenants/shop/instance_shop-1.tf"
+      expect(fake.join("files", path).read).to include("moved {")
+      job = Runs::ProposeJob.new
+      again = ChangeRequest.create!(root: "shop", title: "Request web-1 in shop", files: [ { "write" => rename_values("web-1", "volumes" => []) } ], **ChangeRequest.requested_by(operator))
+      log = RunLog.new(change.apply_run)
+      job.send(:drop_moved_blocks!, again, fake.join("files"), log)
+      expect(again.reload.unmoved_files).to match([ { "path" => path, "content" => a_string_including("module \"shop-1\"") } ])
+      expect(again.unmoved_files.sole["content"]).not_to include("moved {")
+      expect(again.paths).to include(path)
+      expect(lines(change.apply_run).last).to eq("#{path} leaves out the block of a rename that is done, so its old name can be used again.")
+
+      other = ChangeRequest.create!(root: "shop", title: "Request db-1 in shop", files: [ { "write" => rename_values("db-1", "volumes" => []) } ], **ChangeRequest.requested_by(operator))
+      job.send(:drop_moved_blocks!, other, fake.join("files"), log)
+      expect(other.reload.unmoved_files).to eq([])
+    end
+  end
+end

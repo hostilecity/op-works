@@ -186,6 +186,15 @@ Where the code left a choice, the smallest safe one. The owner may change any of
 - **What a rename would write is worked out again at approval and before the merge.** If a rule or a route that names the instance came or went meanwhile, it is refused, and is made again.
 - **An instance that another one's older access file (`access_<name>.tf`) grants from** is refused like one with such a file of its own.
 - **`modules/cloud-init` takes the DNS name and zone only when the DNS name isn't `<name>-vm`,** so no file on main changes.
+- **The console reaches the server after CI passed, right before the merge,** so what it checks is still true when it merges. It asks Cloudflare about the new DNS name again then, and looks on main for any other file that names the instance.
+- **Once merged, the server's SSH key is never trusted afresh:** only the key pinned before counts, and it moves to the new name.
+- **The holds go before the hostname step,** not after it: nothing is left to do on any root by then, so a hostname that can't be changed doesn't hold up other changes.
+- **The tunnels are skipped when the DNS name doesn't change,** and the hostname step when the name doesn't. After a change of the DNS name alone, `/etc/hosts` on the server still has the old one beside its hostname; nothing on it uses that.
+- **A merged rename can't be rejected.** It is finished, then renamed back.
+- **The change that uses the old name again writes the renamed instance's file without its `moved` block,** whatever kind of change it is.
+- **Another Ansible run on the same instance, such as a backup check, isn't kept waiting** by the hostname step. The play changes only the hostname and `/etc/hosts`.
+- **Retiring a renamed instance retires its fleet-cmdb host under the name fleet-cmdb has for it,** as the owner may or may not have renamed it there.
+- **The hostname play checks its own result** and fails with the reason, on Ubuntu too: the hostname, `/etc/hosts`, sudo, that the server resolves its own name, and that cloud-init won't put the old one back.
 
 ## Out of scope
 

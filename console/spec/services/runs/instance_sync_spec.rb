@@ -89,6 +89,10 @@ RSpec.describe Runs::InstanceSync do
       expect(Instance.find_by!(name: "fleet")).to have_attributes(network: "public", file_values: values)
       expect(Instance.find_by!(name: "sandbox")).to have_attributes(network: nil, file_values: nil)
 
+      path.write(Generated::InstanceFile.new(tenant: "legacy/fleet", **values.symbolize_keys, moved_from: "web-1").content) # renamed (INSTANCE-RENAME)
+      described_class.new(run:, tenant: "legacy/fleet", plan: Runs::TerraformPlan.new(json), now: Time.current, repo: Pathname(repo)).call
+      expect(Instance.find_by!(name: "fleet").file_values).to eq(values)
+
       path.write(path.read.sub("Don't edit", "Do not edit")) # the header changed: not the console's form
       described_class.new(run:, tenant: "legacy/fleet", plan: Runs::TerraformPlan.new(json), now: Time.current, repo: Pathname(repo)).call
       expect(Instance.find_by!(name: "fleet").file_values).to be_nil

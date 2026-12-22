@@ -243,6 +243,7 @@ RSpec.describe "bin/ci-scope" do
     "spec/services/generated/services_file_spec.rb" => { 'repo.join(path.sub(".services.yml", ".tf"))' => "tf-config/{projects,tenants}/*/instance_*.tf" },
     "spec/services/generated/tenant_root_spec.rb" => { 'Rails.root.join("../tf-config/test-tenant-root/example")' => "tf-config/test-tenant-root/example/**/*" },
     "spec/services/runs/services_sync_spec.rb" => { 'Rails.root.join("../ansible")' => CATALOG },
+    "spec/support/rename_runs.rb" => { 'Rails.root.join("../ansible/roles")' => CATALOG },
     "spec/tasks/console_move_tasks_spec.rb" => { "repo.join(_1)" => "tf-config/projects/platform/instance_console.*", "repo.join(source_files.last)" => "tf-config/projects/platform/instance_console.*" },
     "spec/tasks/services_tasks_spec.rb" => { 'Rails.root.join("../ansible")' => CATALOG }
   }.freeze

@@ -47,6 +47,9 @@ module Audit
     # (terraform state rm of exactly its addresses, ADR 0001's one exception).
     MOVE_RESUMED = "move.resumed"
     MOVE_ABANDONED = "move.abandoned"
+    # An instance's records have its new name, and a rename's last steps run again (INSTANCE-RENAME).
+    INSTANCE_RENAMED = "instance.renamed"
+    RENAME_RETRIED = "rename.retried"
     # CONSOLE-MOVE-RUNBOOK: the console's own VM, moved by hand, and its records moved to its new tenant (ConsoleMove).
     MOVE_RECORDED_BY_HAND = "move.recorded_by_hand"
     # ACCESS-PORTS (ADR 0001's exception): a VM's exposed port, saved at once in the console's database, changing no rule.
@@ -95,6 +98,8 @@ module Audit
       SERVICE_SECRET_REMOVED => "Service secret removed",
       MOVE_RESUMED => "Move resumed",
       MOVE_ABANDONED => "Move's import abandoned",
+      INSTANCE_RENAMED => "Instance renamed",
+      RENAME_RETRIED => "Rename tried again",
       MOVE_RECORDED_BY_HAND => "Move by hand recorded",
       EXPOSURE_ADDED => "Port exposed",
       EXPOSURE_REMOVED => "Port no longer exposed",

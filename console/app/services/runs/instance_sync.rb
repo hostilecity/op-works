@@ -71,8 +71,10 @@ module Runs
       path = @repo.join(Generated::Writer.path_for(@tenant, found.name))
       return nil unless path.file? && !path.symlink?
 
-      body = Generated::InstanceFile.new(tenant: @tenant, **found.declared.symbolize_keys).body
-      Generated::Header.wraps?(path.read, body) ? found.declared : nil
+      text = path.read
+      # A renamed one's file ends with its moved block, which its plan doesn't show (INSTANCE-RENAME).
+      body = Generated::InstanceFile.new(tenant: @tenant, **found.declared.symbolize_keys, moved_from: Generated::Moved.from(text, found.name)).body
+      Generated::Header.wraps?(text, body) ? found.declared : nil
     rescue ArgumentError
       nil
     end

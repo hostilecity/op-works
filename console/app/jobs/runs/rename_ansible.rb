@@ -1,0 +1,127 @@
+module Runs
+  # A rename's Ansible from inside its apply run (INSTANCE-RENAME), with AnsibleWork's helpers, as Runs::VolumeAnsible is for a
+  # volume: whether the console gets in before anything is merged, the tunnels that route to the instance, its hostname, and
+  # its SSH host key, which moves to its new name in the worker's known_hosts.
+  #
+  # The instance is reached at the address its guest tools report, checked to be on its tenant's network, with its name in
+  # the inventory as the host key alias, so no step waits for DNS. Its key is never trusted afresh: once the change is
+  # merged, only the one pinned already is taken.
+  class RenameAnsible
+    include AnsibleWork
+
+    SAID = "OP_WORKS_HOSTNAME ".freeze
+
+    def initialize(run:, integrations:, credentials:, ssh_user:)
+      @run = run
+      @integrations = integrations
+      @credentials = credentials
+      @ssh_user = ssh_user
+    end
+
+    # Its name in the inventory, from the workspace's clone.
+    def host(log, workspace, tenant, name) = ansible_host(log, workspace, tenant, name)
+
+    # Whether the console gets into the instance, with sudo, under the name it still has: [its name in the inventory, why not or nil].
+    def reach(change, log, workspace)
+      name = change.renamed_from
+      host = connect!(change, log, workspace, name, vsphere_names: [ name ])
+      recap = playbook(log, workspace, host, {}, check: false, file: "hostname.yml", tags: %w[reach])
+      [ host, (reason(recap, name) unless recap&.finished?) ]
+    end
+
+    # Its new hostname. Raises Runs::Failure, with the play's own reason when it gave one.
+    def change_hostname(change, log, workspace)
+      name = change.instance_name
+      host = connect!(change, log, workspace, name, vsphere_names: [ name, change.renamed_from ], pinned: true)
+      names = { "hostname_name" => name, "hostname_old_name" => change.renamed_from, "hostname_fqdn" => change.dns_to, "hostname_old_fqdn" => change.dns_from }
+      recap = playbook(log, workspace, host, {}, check: false, file: "hostname.yml", extra_vars: names)
+      return if recap&.finished?
+
+      said = play_messages(@run, SAID).last&.delete_prefix(SAID) unless @reach_problem
+      raise Runs::Failure.new("check_failed", said ? "Its hostname couldn't be changed: #{said.squish}" : reason(recap, name))
+    end
+
+    # Its new DNS name as the origin of the routes to it, on one tunnel: the tunnel role alone. The tunnel is reached as in
+    # any run, unless it is on the renamed instance itself: never at the address of the instance an earlier playbook was for.
+    def update_tunnel(change, log, workspace, tenant, name)
+      disconnect
+      if tenant == change.root && name == change.instance_name then host = connect!(change, log, workspace, name, vsphere_names: [ name, change.renamed_from ], pinned: true)
+      else host = ansible_host(log, workspace, tenant, name)
+      end
+      recap = playbook(log, workspace, host, {}, check: false, tags: [ ServiceCatalog::TUNNEL ])
+      raise Runs::Failure.new("check_failed", reason(recap, name)) unless recap&.finished?
+    end
+
+    # The key pinned for one name in the worker's known_hosts, now for another, under the file's lock. Written before the
+    # old line goes, so a worker that stops between the two loses nothing; done already, it does nothing.
+    def move_host_key(log, workspace, from, to)
+      return if from == to
+      raise Runs::Failure.new("refused", "the inventory's names for it (#{from}, #{to}) aren't host names") unless [ from, to ].all? { HOST_NAME.match?(_1) }
+
+      known = self.class::KNOWN_HOSTS.()
+      File.open("#{known}.lock", File::RDWR | File::CREAT, 0o600) do |lock|
+        lock.flock(File::LOCK_EX)
+        keys = pinned(log, workspace, from)
+        if keys.empty?
+          raise Runs::Failure.new("error", "the worker has no pinned SSH host key for #{from}") if pinned(log, workspace, to).empty?
+
+          next
+        end
+        forget(log, workspace, to) # an earlier instance's of that name
+        File.open(known, "a") { |file| keys.each { file.puts("#{to} #{_1}") } }
+        forget(log, workspace, from)
+        log.console("Its pinned SSH host key is #{to}'s now.")
+      end
+    end
+
+    private
+
+    # Where the next playbooks connect: the instance's own address. vsphere_names: what vSphere may call it now, first the
+    # likeliest. Returns its name in the inventory.
+    def connect!(change, log, workspace, name, vsphere_names:, pinned: false)
+      disconnect
+      host = ansible_host(log, workspace, change.root, name)
+      raise Runs::Failure.new("refused", "the inventory's name for #{name} (#{host}) isn't a host name") unless HOST_NAME.match?(host)
+
+      where, addresses = rebuilt_network(change, Tenant.by_key(change.root))
+      raise Runs::Failure.new("refused", "the console knows no network #{name}'s address must be on, so it can't be checked") unless addresses
+
+      guest = VsphereGuestinfo.new(settings: @integrations.fetch("vsphere").settings, password: @credentials.fetch("vsphere"), beat: -> { @run.beat! || raise(Runs::Ended) })
+      address = vsphere_names.uniq.lazy.filter_map { guest.ipv4(_1) }.first
+      unless address && addresses.cover?(IPAddr.new(address).to_i)
+        raise Runs::Failure.new("refused", "#{name}'s guest tools report #{address || 'no address'}#{", not one in #{where}" if address}")
+      end
+
+      @ansible_address, @host_key_alias, @pinned_only = address, host, pinned
+      log.console("#{name} answers at #{address}.")
+      host
+    rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
+      raise Runs::Failure.new("error", "the worker couldn't read #{name}'s address over the vSphere API (#{log.mask(e.message)})")
+    end
+
+    # The next playbook connects as any other run does.
+    def disconnect = @ansible_address = @host_key_alias = @pinned_only = nil
+
+    def reason(recap, name)
+      return Runs::Reach.words(@reach_problem, name).delete_suffix(".") if @reach_problem
+
+      "Ansible didn't finish on #{name} (#{recap ? "#{recap.unreachable} unreachable, #{recap.failed} failed" : 'no recap'})"
+    end
+
+    # The keys pinned for a host, each its type and itself, whether or not the file hides its names.
+    def pinned(log, workspace, host)
+      found = workspace.join("ssh/pinned")
+      ansible_env(workspace) # makes ssh/ and the known_hosts file
+      command(log, timeout: 1.minute).run([ "ssh-keygen", "-F", host, "-f", self.class::KNOWN_HOSTS.().to_s ], chdir: workspace.to_s, allow_failure: true, stdout_to: found.to_s)
+      found.read.lines.grep_v(/\A(?:#|@|\s*\z)/).map { _1.strip.split(" ", 2).last }.uniq
+    end
+
+    def forget(log, workspace, host)
+      known = self.class::KNOWN_HOSTS.()
+      command(log, timeout: 1.minute).run([ "ssh-keygen", "-R", host, "-f", known.to_s ], chdir: workspace.to_s, allow_failure: true)
+      FileUtils.rm_f("#{known}.old")
+    end
+
+    def command(log, **options) = Runs::Command.new(log, on_tick: -> { @run.beat! }, **options)
+  end
+end

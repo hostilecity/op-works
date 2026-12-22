@@ -1,0 +1,38 @@
+---
+# The server's own hostname (INSTANCE-RENAME, FR-2.3), after a rename changed the instance's name everywhere else. Not in
+# the catalog: only the console's rename runs it (ansible/hostname.yml), with the names as hostname_<name>.
+- name: Check the names
+  ansible.builtin.assert:
+    that:
+      - hostname_name is match('^[a-z][a-z0-9-]{0,61}[a-z0-9]$')
+      - hostname_old_name is match('^[a-z][a-z0-9-]{0,61}[a-z0-9]$')
+      - hostname_fqdn is match('^[a-z0-9][a-z0-9.-]{0,251}[a-z0-9]$')
+      - hostname_old_fqdn is match('^[a-z0-9][a-z0-9.-]{0,251}[a-z0-9]$')
+    fail_msg: The names must be hostnames in lowercase.
+    quiet: true
+
+# Just after the instance was made, cloud-init may still be writing the names itself. However it ended is no matter here,
+# only that it did: 124 is the time running out.
+- name: Wait for cloud-init to finish
+  ansible.builtin.shell:
+    cmd: if command -v cloud-init > /dev/null; then timeout 600 cloud-init status --wait > /dev/null; fi
+  register: hostname_cloud_init
+  changed_when: false
+  failed_when: hostname_cloud_init.rc == 124
+
+- name: Change the hostname
+  become: true
+  ansible.builtin.script:
+    cmd: >-
+      opw-hostname.py --name {{ hostname_name | quote }} --fqdn {{ hostname_fqdn | quote }}
+      --old-name {{ hostname_old_name | quote }} --old-fqdn {{ hostname_old_fqdn | quote }}
+    executable: python3
+  register: hostname_changed
+  changed_when: "'unchanged' not in hostname_changed.stdout"
+  failed_when: false
+
+# In words of its own, which the console shows: a failed script's result would bury them.
+- name: Say why it didn't work
+  ansible.builtin.fail:
+    msg: "OP_WORKS_HOSTNAME {{ (hostname_changed.stderr | default('') | trim).splitlines() | last | default('the script gave no reason') }}"
+  when: hostname_changed.rc | default(1) != 0

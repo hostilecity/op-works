@@ -150,7 +150,10 @@ class ChangeRequest < ApplicationRecord
   def audit_label = "Change ##{id}: #{title}"
 
   # The generated files, as the writer takes them: [[:write, InstanceFile] or [:delete, path]].
-  def file_operations
+  def file_operations = own_operations + unmoved_files.map { [ :write, Generated::Moved::Dropped.new(path: _1.fetch("path"), content: _1.fetch("content")) ] }
+
+  # Those of files alone, without the files written again only to leave out a done rename's block (unmoved_files).
+  def own_operations
     return [] if legacy? # its file is gone; its path stays in target_path
     return [ [ :delete_root, Tenants::Roots.path(root) ] ] if kind == "tenant_root" # the whole folder (LEGACY-TENANT-DELETE)
 
@@ -540,7 +543,7 @@ class ChangeRequest < ApplicationRecord
   def reject!(actor:)
     self.class.transaction do
       lock!
-      next false if kind == "move" && merged? # main holds it: only its own ways out (Resume, Revert, Abandon)
+      next false if %w[move rename].include?(kind) && merged? # main holds it: only its own ways out (Resume, Revert, Abandon; a rename is finished, then renamed back)
       next false if unfinished_save? # some root may have its addresses: approve it, or save the list again (ADR 0025)
       next false unless waiting_for_approval? || replan? || put_back? || stop_waiting_apply!(actor)
 
@@ -735,7 +738,7 @@ class ChangeRequest < ApplicationRecord
   # again (CHANGE-PR-CLEANUP).
   # Not a merged move: Resume continues it from its first step not done (MoveChange#resume?).
   # An allow list's save whose apply ran (ADR 0025) is planned again too, to finish it: some of its roots may have applied.
-  def plan_again? = !legacy? && failed? && (merged? || (pr_number.present? && (approved_at.present? || replan_head_sha.present?)) || unfinished_save?) && !(kind == "move" && merged?)
+  def plan_again? = !legacy? && failed? && (merged? || (pr_number.present? && (approved_at.present? || replan_head_sha.present?)) || unfinished_save?) && !(kind == "move" && merged?) && !retry_rename?
 
   # An allow list's save whose apply ran but didn't finish (ADR 0025): a root may have applied the new addresses while
   # the console still has the old ones.

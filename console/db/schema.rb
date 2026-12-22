@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_22_020000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_22_030000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -136,6 +136,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_020000) do
     t.string "renamed_from", limit: 64
     t.jsonb "rename_facts"
     t.string "rename_step", limit: 16
+    t.jsonb "unmoved_files", default: [], null: false
     t.index ["apply_run_id"], name: "index_change_requests_on_apply_run_id"
     t.index ["fleet_run_id"], name: "index_change_requests_on_fleet_run_id"
     t.index ["move_change_request_id"], name: "index_change_requests_on_move_change_request_id"
@@ -155,6 +156,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_020000) do
     t.check_constraint "rename_facts IS NULL OR jsonb_typeof(rename_facts) = 'object'::text", name: "change_requests_rename_facts_is_object"
     t.check_constraint "rename_step IS NULL OR (rename_step::text = ANY (ARRAY['renamed'::character varying, 'rules_updated'::character varying, 'hostnames_moved'::character varying, 'done'::character varying]::text[]))", name: "change_requests_rename_step_known"
     t.check_constraint "state::text <> 'applying'::text OR approved_plan_hash IS NOT NULL", name: "change_requests_applying_is_approved"
+    t.check_constraint "jsonb_typeof(unmoved_files) = 'array'::text", name: "change_requests_unmoved_files_is_array"
     t.check_constraint "state::text = ANY (ARRAY['proposing'::character varying::text, 'waiting_for_approval'::character varying::text, 'applying'::character varying::text, 'applied'::character varying::text, 'rejected'::character varying::text, 'failed'::character varying::text, 'superseded'::character varying::text])", name: "change_requests_state"
   end
 

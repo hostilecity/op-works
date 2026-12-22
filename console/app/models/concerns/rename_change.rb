@@ -16,7 +16,7 @@
 # the instance file and the rules, with nothing moved or deleted.
 #
 # rename_facts: { "dns" => [old, new], full names; "tunnels" => [[tenant, instance]], those that route to it; "hostnames" =>
-# the public hostnames they route }, and what the worker adds ("host" => [old, new], its names in the inventory).
+# the public hostnames they route }, and what the worker adds before the merge ("host" => its old name in the inventory).
 module RenameChange
   extend ActiveSupport::Concern
 
@@ -82,6 +82,22 @@ module RenameChange
 
   # The roots it holds from its merge until nothing of them is left to do: those, and each tunnel's that routes to it.
   def held_roots = kind == "rename" ? [ *rename_roots, *rename_tunnels.map(&:first) ].uniq : roots
+
+  # Try again without a new approval: it stopped after the last of its plans was applied, so nothing is left to plan. Before
+  # that, Plan again (ChangeRequest#plan_again?) asks for one of what is left.
+  def retry_rename? = kind == "rename" && failed? && merged? && %w[rules_updated hostnames_moved].include?(rename_step)
+
+  def retry_rename!(actor:)
+    self.class.transaction do
+      lock!
+      next false unless retry_rename?
+
+      update!(state: "applying", failure: nil)
+      update!(apply_run: Runs.start!(job_type: "apply", parameters: { root:, change_request: id, resume: "rename" }, actor:))
+      Audit.record(actor:, action: Audit::Actions::RENAME_RETRIED, target: self, changes: { "after" => rename_step })
+      true
+    end
+  end
 
   # Why an unmerged rename can't be approved or merged now, or nil: RenameRequest's refusals again, and that what it writes
   # is still what a rename opened now would.
