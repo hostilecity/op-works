@@ -57,6 +57,7 @@ class ChangeRequest < ApplicationRecord
 
   belongs_to :plan_run, class_name: "Run", optional: true
   belongs_to :apply_run, class_name: "Run", optional: true
+  has_many :steps, -> { order(:id) }, class_name: "ChangeStep", inverse_of: :change_request, dependent: nil # CHANGE-STEPS: Runs::StepRecorder writes them
   # The latest fleet-cmdb run for this change (ADR 0015): a retire's host retirement, or the fleet agent's Remove's
   # (FLEET-AGENT-SERVICE); a request's pre-registration before then.
   belongs_to :fleet_run, class_name: "Run", optional: true

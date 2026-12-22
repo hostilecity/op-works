@@ -287,6 +287,12 @@ RSpec.describe "Tenant change jobs" do
       other&.close
     end
 
+    it "records a step for each root, then the assignment (CHANGE-STEPS)", :records_steps do
+      change = applied
+      expect(steps_of(change)).to eq([ "final_checks done", "prepare_tenant done", "host_network done", "firewall_network done", "assign_interface follows" ])
+      expect(change.steps.last.run).to eq(Run.find_by!(job_type: "tenant_assign"))
+    end
+
     it "keeps the change applied when the assignment can't start" do
       allow_any_instance_of(Tenant).to receive(:start_assignment!).and_raise(ActiveRecord::ConnectionTimeoutError)
       change = applied
@@ -539,6 +545,20 @@ RSpec.describe "Tenant change jobs" do
       expect(lines(change.apply_run).last).to eq("Tenant fleet is ready.")
     end
   end
+  it "records the second change's one step (CHANGE-STEPS)", :records_steps do
+    applied
+    tenant = Tenant.find_by!(key: "fleet")
+    tenant.assigned!(device: "vlan05", identifier: "opt9")
+    answer("head", main_sha)
+    change = tenant.propose_assigned!(actor: operator)
+    Runs::ProposeJob.perform_now(Run.where(job_type: "propose").order(:id).last.id)
+    check_runs(change.reload)
+    answer("head", merge_sha)
+    change.approve!(actor: operator, plan_hash: change.plan_hash)
+    Runs::ApplyJob.perform_now(change.reload.apply_run_id)
+    expect(steps_of(change)).to eq([ "final_checks done", "tenant_rules done" ])
+  end
+
   # Write its root (TENANT-CREATE, ADR 0023 point 7): a tenant made before TENANT-CREATE, or mapped by TENANT-RENAME, gets
   # its root in a change of its own, which plans and applies that root alone, with no changes.
   describe "Write its root" do

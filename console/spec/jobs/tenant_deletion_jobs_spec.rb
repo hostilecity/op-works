@@ -103,6 +103,22 @@ RSpec.describe "Tenant deletion jobs" do
     expect(AuditEvent.where(action: Audit::Actions::TENANT_DELETED).count).to eq(1)
   end
 
+  it "records the drop's step and the unassignment, then the removal's two (CHANGE-STEPS)", :records_steps do
+    drop = apply(propose(TenantDeletion.new(tenant:).submit!(actor: operator)))
+    expect(steps_of(drop)).to eq([ "final_checks done", "remove_tenant_rules done", "unassign_interface follows" ])
+    unassign = Run.find_by!(job_type: "tenant_unassign")
+    expect(drop.steps.last.run).to eq(unassign)
+
+    stub_request(:get, %r{/assignment/search_item}).to_return(rows(lan, assigned), rows(lan, assigned), rows(lan, assigned), rows(lan))
+    ok("interfaces/assignment/set_item/opt9")
+    ok("interfaces/assignment/del_item/opt9", result: "deleted")
+    plans(network: root_plan(device), host: root_plan(port_group))
+    Runs::TenantUnassignJob.perform_now(unassign.id)
+    remove = propose(tenant.reload.delete_change_request)
+    answer("parent", merge_sha)
+    expect(steps_of(apply(remove))).to eq([ "final_checks done", "delete_firewall_network done", "delete_host_network done" ])
+  end
+
   # Past the drop and the unassignment: main holds fleet without its interface, and OPNsense has none.
   def unassigned_on_main
     tenant.update!(state: "deleting", interface_identifier: nil, unassigned_at: Time.current)

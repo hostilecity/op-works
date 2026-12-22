@@ -50,6 +50,18 @@ RSpec.describe Runs::ApplyJob do
     expect(infrastructure_token_request("op-works", "contents" => "read")).to have_been_made.once
   end
 
+  it "records Final checks once however often it parks, then the kind's step (CHANGE-STEPS)", :records_steps do
+    stub_ci(workflows: { "infra-ci.yml" => [ [ { status: "queued" } ], ci_passed ], "console-ci.yml" => [ ci_passed ] })
+    approve
+    described_class.perform_now(run.id)
+    expect(steps_of(change)).to eq([ "final_checks running" ])
+    started = change.steps.sole.started_at
+    travel_to(run.reload.parked_until)
+    described_class.perform_now(run.id)
+    expect(steps_of(change)).to eq([ "final_checks done", "delete_instance done" ])
+    expect(change.steps.first.started_at).to eq(started)
+  end
+
   it "merges nothing when GitHub won't mint CI's token, as for an app without Actions, and says why" do
     tokens = "https://api.github.com/app/installations/#{GithubAppSupport::INFRASTRUCTURE_INSTALLATION}/access_tokens"
     stub_request(:post, tokens).with(body: hash_including("permissions" => { "actions" => "read", "metadata" => "read" }))

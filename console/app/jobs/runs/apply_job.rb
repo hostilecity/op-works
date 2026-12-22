@@ -51,6 +51,7 @@ module Runs
       failing_change(change, from: "applying") do
         raise Runs::Failure.new("refused", "the change has no approval") unless change.approved_plan_hash && change.approved_head_sha
 
+        steps.start(:final_checks)
         restore_power!(change, log) # an instance an earlier run powered off for a Grow (Runs::VolumeSequence)
         refuse_held!(change) # at once, and again once CI has passed: a move may have taken the root meanwhile
         await_checks!(change, run, log)
@@ -72,13 +73,16 @@ module Runs
             raise Runs::Failure.new("needs_approval", "#{reason}: nothing was applied, and the new plan waits for approval#{unmounted_note(change)}")
           end
 
+          APPLY_STEP[change.kind]&.then { steps.start(_1) }
           volume_apply(change, run, log, workspace, plan) { apply_roots(log, workspace, change.roots) }
           services_plan_hash = request_services_plan(change, log, workspace)
+          LAST_STEP[change.kind]&.then { steps.start(_1) }
           ChangeRequest.transaction do # a revert's holds and its move go with it, all or none
             change.update!(state: "applied", guest_grows_disk: grows_disk?(change, workspace), services_plan_hash:)
             reverted(change, log) if change.kind == "revert"
             list_saved(change, run, log)
           end
+          steps.done
           guest_grows_disk_on_instance(change)
           log.console("Applied #{main[0, 7]}.")
         end
@@ -92,7 +96,34 @@ module Runs
       exposures_retired(change, log)
     end
 
+    # A change's step once Final checks is done (CHANGE-STEPS), for a kind with one apply. A volume's Grow and Delete and a
+    # rebuild have theirs in Runs::VolumeSequence, a move in Runs::MoveWork, and a kind whose roots are each a step in
+    # roots_applied.
+    APPLY_STEP = { "request" => :create_instance, "resize" => :resize_instance, "retire" => :delete_instance, "volume_add" => :attach_volume, "volume_attach" => :attach_volume, "access" => :update_firewall,
+                   "access_migrate" => :update_firewall, "tidy" => :tidy_up, "revert" => :put_files_back }.freeze
+    # One that is the console's own record, after the apply.
+    LAST_STEP = { "revert" => :release_hold, "access_list" => :save_list }.freeze
+
     private
+
+    # The steps this run takes, recorded beside them (Runs::StepRecorder): it never raises, and nothing waits for it.
+    def steps = @steps ||= Runs::StepRecorder.new(@run)
+
+    # A root's own step, where a change's roots are each one.
+    def root_step(change, key)
+      case change.kind
+      when "access_control", "access_list" then steps.start(:update_access, subject: key)
+      when "tenant" then steps.start(tenant_root_step(change, key))
+      end
+    end
+
+    def tenant_root_step(change, key)
+      deleting = change.tenant_step == "remove"
+      return deleting ? :delete_host_network : :host_network if Tenants::Roots.host?(key)
+      return :prepare_tenant unless key == Tenants::Roots::NETWORK
+
+      { "create" => :firewall_network, "assign" => :tenant_rules, "drop" => :remove_tenant_rules, "remove" => :delete_firewall_network }.fetch(change.tenant_step)
+    end
 
     # The first thing an apply does to anything is recorded before it is done (ChangeRequest#touched!): here every
     # Terraform apply, and a volume's disconnect, a shutdown and a play where they start.
@@ -121,14 +152,17 @@ module Runs
 
         raise Runs::Failure.new("refused", "it's merged already: Plan again it from its page") if change.merged?
 
+        steps.start(:final_checks)
         refuse_held!(change)
         await_checks!(change, run, log) # before the root's lock, which the merge is made under
         refuse_held!(change)
         in_workspace(run) do |workspace|
           merge_root_deletion!(change, run, log, workspace)
+          steps.start(:delete_tenant)
           remote_git(log, workspace, [ "git", "fetch", "--quiet", "--depth=1", "origin", change.merge_sha ], chdir: workspace.join("repo").to_s)
           # The merged commit itself must have no folder left: main may have moved between the tree check and the merge.
           settle_root_deletion!(change, run.starter, workspace, log, revision: change.merge_sha)
+          steps.done
         end
       end
     end
@@ -176,6 +210,7 @@ module Runs
 
     def roots_applied(log, _workspace, keys)
       keys.each do |key|
+        root_step(change_request(@run), key)
         dir = @root_workspaces.fetch(key)
         terraform_apply(log, dir, root_dir(dir, key))
         log.console("Applied #{Tenants::Roots.path(key)}.") if keys.size > 1
@@ -257,7 +292,7 @@ module Runs
 
         tenant.update!(state: "ready")
         log.console("Tenant #{tenant.name} is ready.")
-      elsif tenant.start_assignment!(actor: run.starter)
+      elsif assignment_started?(tenant, run)
         log.console("Assigning #{tenant.interface_name}'s interface in OPNsense in a run of its own.")
       end
     rescue StandardError => e
@@ -265,12 +300,21 @@ module Runs
       Rails.error.report(e, handled: true, source: "runs")
     end
 
+    def assignment_started?(tenant, run)
+      steps.follows(:assign_interface)
+      started = tenant.start_assignment!(actor: run.starter)
+      steps.following(:assign_interface, started, root: tenant.key)
+      started
+    end
+
     # A deleting tenant's own change applied (part 5): its rules gone (drop), the worker unassigns its interface; its VLAN
     # device and port group gone (remove), the row goes, freeing its VLAN ID and /28.
     def deletion_next(tenant, change, run, log)
       return unless tenant.state == "deleting" && tenant.delete_change_request_id == change.id
 
+      steps.follows(:unassign_interface) if change.tenant_step == "drop"
       result = Tenant.transaction { tenant.advance_deletion!(actor: run.starter) }
+      steps.following(:unassign_interface, result, root: tenant.key) if change.tenant_step == "drop"
       log.console(result == :cleared ? "Tenant #{tenant.name} is deleted: VLAN #{tenant.vlan_id} and #{tenant.cidr} are free again." :
                                        "Unassigning #{tenant.interface_name}'s interface in OPNsense in a run of its own.")
     end
@@ -281,7 +325,9 @@ module Runs
     def install_services(change, log)
       return unless change.kind == "request" && change.applied? && change.services_file
 
-      Runs.install_services!(change:, actor: Audit::SYSTEM)
+      steps.follows(:install_services)
+      started = Runs.install_services!(change:, actor: Audit::SYSTEM)
+      steps.following(:install_services, started, root: change.root)
       log.console("Installing #{change.instance_name}'s services with Ansible, in a run of its own.")
     rescue StandardError => e
       log.console("Couldn't start the install of #{change.instance_name}'s services (#{e.class.name.demodulize}); Retry on its Services tab starts it.")
@@ -304,13 +350,19 @@ module Runs
         return log.console("#{@volume_left_off} is off, so no volumes run was started: the first plan that sees it running starts one, and Disks offers Grow filesystem.")
       end
 
+      follow = VOLUMES_STEP.fetch(change.kind)
+      steps.follows(follow)
       started = Runs.mount_volumes!(tenant: change.root, name: change.instance_name, actor: Audit::SYSTEM)
+      steps.following(follow, started, root: change.root, instance: change.instance_name)
       return log.console("A volumes run is already on its way for #{change.instance_name}, so no other was started: if a volume isn't mounted once it ends, Retry it from its run.") unless started
 
       log.console("Mounting #{change.instance_name}'s volumes with Ansible, in a run of its own.")
     rescue StandardError => e
       log.console("Couldn't start the volumes step on #{change.instance_name} (#{e.class.name.demodulize}); retry it from its run.")
     end
+
+    # What the volumes run is for, as a step of each kind's change.
+    VOLUMES_STEP = { "request" => :check_volumes, "volume_add" => :set_up_volume, "volume_attach" => :set_up_volume, "volume_grow" => :grow_filesystem }.freeze
 
     # A rebuild (VOLUME-REBUILD) applied: the new VM mounts its volumes at first boot, then the volumes step checks them
     # (and formats only a blank one, as ever). It is always started, volumes or none, as it is the first contact with the
@@ -320,7 +372,9 @@ module Runs
     def rebuilt(change, log)
       return unless change.applied?
 
+      steps.follows(:check_volumes)
       started = Runs.mount_volumes!(tenant: change.root, name: change.instance_name, actor: Audit::SYSTEM, change:)
+      steps.following(:check_volumes, started, root: change.root, instance: change.instance_name)
       unless started
         return log.console("Another volumes run is already on its way for #{change.instance_name}, so the rebuild's own, which trusts its new SSH host key and installs its services again, " \
                            "wasn't started: start it with Retry on its Settings tab once that run ends.")

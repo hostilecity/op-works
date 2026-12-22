@@ -285,6 +285,31 @@ RSpec.describe "Rebuild runs" do
   end
 
   # A partial apply (review of #359): the marker applied, then the apply stopped. Plan again finishes it.
+  describe "the steps recorded (CHANGE-STEPS)", :records_steps do
+    it "are the shutdown and the replacement, then its volumes run, which adds its services'" do
+      FileUtils.mkdir_p(fake.join("files/tf-config/projects/fleet"))
+      fake.join("files/tf-config/projects/fleet/instance_db-1.services.yml").write("docker: {}\n")
+      change = apply!(approved(plan))
+      expect(steps_of(change)).to eq([ "final_checks done", "shut_down done", "replace_instance done", "check_volumes follows" ])
+      volumes = Run.find_by!(job_type: "volumes")
+      expect(change.steps.last.run).to eq(volumes)
+      Runs::VolumesJob.new.send(:services_next, volumes, RunLog.new(volumes))
+      expect(change.steps.reload.last).to have_attributes(name: "install_services", state: "follows", apply_run_id: change.apply_run_id, run: Run.find_by!(job_type: "service_install"))
+    end
+
+    it "say it was off already" do
+      esxi.state = "poweredOff"
+      expect(steps_of(apply!(approved(plan))).first(3)).to eq([ "final_checks done", "shut_down done was_off", "replace_instance done" ])
+    end
+
+    it "are the replacement alone when it finishes an earlier apply" do
+      change = approved(finishing)
+      change.update_columns(rebuild_identity: recorded)
+      esxi.state = nil
+      expect(steps_of(apply!(change))).to eq([ "final_checks done", "replace_instance done", "check_volumes follows" ])
+    end
+  end
+
   describe "Plan again after a partial apply" do
     it "creates the VM that the apply destroyed, checked against the one it recorded, and marks its new host key" do
       change = approved(finishing)

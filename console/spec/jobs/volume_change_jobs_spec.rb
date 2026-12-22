@@ -334,6 +334,83 @@ RSpec.describe "Volume Grow and Delete runs" do
     expect(Run.where(job_type: "volumes")).to be_empty
   end
 
+  describe "the steps recorded (CHANGE-STEPS)", :records_steps do
+    it "are the shutdown, the grow and the start, then the volumes run, each with its lines of the log" do
+      change = grow_attached
+      apply!(change)
+      expect(steps_of(change)).to eq([ "final_checks done", "shut_down done", "grow_disk done", "start_instance done", "grow_filesystem follows" ])
+      *own, follow = change.steps.to_a
+      expect(follow.run).to eq(Run.find_by!(job_type: "volumes"))
+      expect(own.map(&:run_id).uniq).to eq([ change.apply_run_id ])
+      expect(own.each_cons(2).map { |a, b| b.first_line - a.last_line }.uniq).to eq([ 1 ])
+      texts = change.apply_run.log_lines.where(position: own[1].first_line..own[1].last_line).pluck(:text)
+      expect(texts).to include("Shutting db-1's guest down for the grow.", "db-1 is powered off.")
+      expect(texts).not_to include("Powered db-1 on.")
+    end
+
+    it "name the volumes run that was on its way already" do
+      change = grow_attached
+      busy = Runs.mount_volumes!(tenant: "legacy/fleet", name: "db-1", actor: operator)
+      apply!(change)
+      expect(change.steps.last).to have_attributes(name: "grow_filesystem", run: busy)
+    end
+
+    it "keep a follow-up that couldn't be started, with no run" do
+      change = grow_attached
+      allow(Runs).to receive(:mount_volumes!).and_raise(ActiveRecord::ConnectionTimeoutError)
+      expect(apply!(change).state).to eq("applied")
+      expect(change.steps.last).to have_attributes(name: "grow_filesystem", state: "follows", run: nil)
+    end
+
+    it "say the instance was off, and start nothing" do
+      change = grow_attached(plan(%w[update], power: "poweredOff"))
+      esxi.state = "poweredOff"
+      apply!(change)
+      expect(steps_of(change)).to eq([ "final_checks done", "shut_down done was_off", "grow_disk done" ])
+    end
+
+    it "are the failed grow and the start that still followed" do
+      change = grow_attached
+      answer("apply_fails", "")
+      expect(apply!(change).state).to eq("failed")
+      expect(steps_of(change)).to eq([ "final_checks done", "shut_down done", "grow_disk failed", "start_instance done" ])
+    end
+
+    it "leave the step a run stopped on running, and a new attempt has its own" do
+      change = grow_attached
+      esxi.errors[:power_on] = VsphereGuestinfo::Error.new("the host's task failed: no")
+      apply!(change)
+      expect(steps_of(change)).to eq([ "final_checks done", "shut_down done", "grow_disk done", "start_instance running" ])
+      first = change.apply_run
+      esxi.errors = {}
+      esxi.sizes = [ 200 ]
+      change.update_columns(state: "applying", failure: nil, merge_sha: nil)
+      change.update_columns(apply_run_id: Runs.start!(job_type: "apply", parameters: { root: "legacy/fleet", change_request: change.id }, actor: operator).id)
+      apply!(change)
+      expect(steps_of(change, run: first).last).to eq("start_instance running")
+      expect(steps_of(change).first).to start_with("final_checks")
+    end
+
+    it "say a disk was grown already" do
+      change = grow_attached(plan(%w[no-op], before: 200, real: 200))
+      esxi.sizes = [ 200 ]
+      expect(apply!(change).state).to eq("applied")
+      expect(steps_of(change)).to eq([ "final_checks done", "grow_disk done grown_already", "grow_filesystem follows" ])
+    end
+
+    it "are the one step of an unattached volume's grow or delete" do
+      unattached = "volumes/web-old/data.vmdk"
+      files = [ { "volumes" => { "name" => "web-old", "volumes" => [ { "name" => "data", "size_gb" => 80, "path" => unattached } ] } } ]
+      change = approved("volume_grow", files, plan(%w[update], before: 50, after: 80, attached: false, file_path: unattached), volume: unattached)
+      esxi.sizes = [ 50, 80 ]
+      apply!(change)
+      expect(steps_of(change)).to eq([ "final_checks done", "grow_disk done" ])
+      change = approved("volume_delete", [ { "volumes" => { "name" => "web-old", "volumes" => [] } } ], plan(%w[delete], attached: false, file_path: unattached), volume: unattached)
+      apply!(change)
+      expect(steps_of(change)).to eq([ "final_checks done", "delete_disk done" ])
+    end
+  end
+
   describe "an attached volume's Delete" do
     let(:ansible) { instance_double(Runs::VolumeAnsible) }
     let(:finished) { Runs::AnsibleWork::Recap.new(ok: 3, changed: 2, unreachable: 0, failed: 0) }
@@ -361,6 +438,13 @@ RSpec.describe "Volume Grow and Delete runs" do
       expect(lines(change.apply_run)).to include("Unmounted data on db-1 and dropped its fstab line.")
       expect(tool_calls("terraform", "apply").size).to eq(1)
       expect(Run.where(job_type: "volumes")).to be_empty
+    end
+
+    it "records the unmount, then the deletion with its merge", :records_steps do
+      allow(ansible).to receive(:unmount).and_return(finished)
+      change = deleting
+      apply!(change)
+      expect(steps_of(change)).to eq([ "final_checks done", "unmount_volume done", "delete_disk done" ])
     end
 
     it "merges nothing when the unmount fails or prints no recap, and says main lacks the volume when it was merged already" do

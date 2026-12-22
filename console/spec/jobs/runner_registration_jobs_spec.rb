@@ -154,6 +154,12 @@ RSpec.describe "The GitHub runner's registration at apply" do
     expect(apply!({ "docker" => {} }, before: org, uninstall: [ "github_runner" ]).failure).to end_with("(0 unreachable, 1 failed): nothing else was applied")
   end
 
+  it "records the runner's removal, then the services (CHANGE-STEPS)", :records_steps do
+    org!
+    runners!("/orgs/example-org", [])
+    expect(steps_of(apply!({ "docker" => {} }, before: org, uninstall: [ "github_runner" ]))).to eq([ "final_checks done", "remove_runner done", "update_services done" ])
+  end
+
   it "doesn't sweep after a play that never got into the instance: its runners are as they were" do
     org!
     runners!("/orgs/example-org", %w[stg-shadetree-1])

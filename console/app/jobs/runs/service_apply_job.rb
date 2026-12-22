@@ -41,6 +41,7 @@ module Runs
       failing_change(change, from: "applying") do
         raise Runs::Failure.new("refused", "the change has no approval") unless change.approved_plan_hash && change.approved_head_sha
 
+        steps.start(:final_checks)
         await_checks!(change, run, log)
         merge!(change, log) unless change.merged? || change.checks_main?
         in_workspace(run) do |workspace|
@@ -74,7 +75,9 @@ module Runs
             remove_tunnel!(log, workspace, host, env, change) if change.removes_tunnel?
             @runner_next = true
             remove_runner!(log, workspace, host, env, change) if change.removes_runner?
+            steps.start(change.removes_tunnel? ? :delete_tunnel : :update_tunnel) if terraform
             apply_tunnel(change, log, workspace) if terraform
+            steps.start(:update_services)
             env = env.merge(tunnel_credential(change, log, workspace)) if change.tunnel_values
             recap = playbook(log, workspace, host, env.merge(fleet_env(log, change.root, change.instance_name, content)), check: false)
             drop_unused_host(run, log, change.root, change.instance_name)
@@ -89,6 +92,7 @@ module Runs
           end
 
           change.update!(state: "applied")
+          steps.done
           read_liveness(log, change.root, change.instance_name) if listed?(content)
           run.update_columns(summary: "Applied: #{recap.changed} tasks changed.")
           log.console("Applied #{main[0, 7]} to #{change.instance_name}: #{recap.changed} tasks changed.")
@@ -132,6 +136,7 @@ module Runs
     # Remove really uninstalls the fleet agent (FLEET-AGENT-SERVICE): its uninstall play, before the services; once it
     # has finished, the host is retired, whatever the rest of the apply does (the agent is gone either way).
     def remove_agent!(log, workspace, host, env, change, run)
+      steps.start(:uninstall_agent)
       recap = playbook(log, workspace, host, env, check: false, file: "fleet_agent_remove.yml")
       return retire_removed_agent(change, run, log) if recap&.finished?
 
@@ -143,6 +148,7 @@ module Runs
     # Remove deregisters every runner (RUNNER-REGISTRATION-SCOPE), each after its job, before the services; nothing else
     # is applied when it doesn't finish.
     def remove_runner!(log, workspace, host, env, change)
+      steps.start(:remove_runner)
       recap = playbook(log, workspace, host, env, check: false, file: "github_runner_remove.yml")
       return if recap&.finished?
 
@@ -154,6 +160,7 @@ module Runs
     # Remove stops cloudflared before Terraform destroys its tunnel (CLOUDFLARE-TUNNEL-SERVICE): a tunnel destroyed under a
     # running connector would leave it retrying. Nothing else is applied when it doesn't finish.
     def remove_tunnel!(log, workspace, host, env, change)
+      steps.start(:stop_tunnel)
       recap = playbook(log, workspace, host, env, check: false, file: "cloudflare_tunnel_remove.yml")
       return if recap&.finished?
 

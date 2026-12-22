@@ -6,6 +6,7 @@ Implementation details for the GitHub issue with this key. Requirements: FR-S.1,
 
 - **Record steps.** Only a move records its steps today (`move_step`); every other kind has log lines alone. The worker records each step it already takes: change, run, name, state, start, end, and the first and last log line. A resumed or repeated change adds a new attempt; the page shows the latest, and earlier ones stay in Technical details.
 - **Recording never changes the work.** A failure to record is logged and swallowed. No job gains, loses or reorders anything.
+  The jobs tell `Runs::StepRecorder` what they are about to do; it writes `change_steps` in a savepoint of its own and raises nothing. Every example of the job specs runs with each record call failing. A row holds fixed names and log line numbers, never text.
 - **View log** shows that step's lines in place, the newest 2,000 as today, with the count of earlier ones. It isn't announced to screen readers; a step's change of state is.
 - **Runs that follow an apply belong to the change.** Some name it already (`service_install`, `fleet_retire`, `pull_close`, `abandon`). `volumes`, `services_restart`, `tenant_assign` and `tenant_unassign` don't, so the change that started one records it. When one was already queued, the change records that one.
 - **Done** shows only once those follow-ups have finished too (owner, 2026-12-21), on the page only. `state` still becomes `applied` when it does today, so holds, retries and later changes behave the same.
@@ -36,7 +37,7 @@ For a kind with nothing to merge it's 1 and 4. For a delete of an attached volum
 | `volume_grow`, attached and running | Shut down db-1; Grow the disk; Start db-1 (waits for it to boot, then confirms the size) → Grow the filesystem |
 | `volume_grow`, attached and off | Grow the disk; "Grow the filesystem" waits until db-1 runs |
 | `volume_grow`, unattached | Grow the disk |
-| `volume_delete`, attached | Unmount volume logs; Delete the disk |
+| `volume_delete`, attached (only one merged before it was refused, below) | Unmount volume logs; Delete the disk |
 | `volume_delete`, unattached | Delete the disk |
 | `services` | Update db-1's services |
 | `services`, installing a tunnel or changing its routes | Update the tunnel in Cloudflare; Update db-1's services |
@@ -57,6 +58,8 @@ For a kind with nothing to merge it's 1 and 4. For a delete of an attached volum
 | `revert` | Put its files back; Release the hold |
 | `rebuild` | Shut down db-1; Replace db-1 (its volumes detached and attached again, its address updated in the same apply) → Check its volumes → Install its services |
 
+Deleting an attached volume is refused everywhere since [VOLUME-DELETE-ATTACHED](volume-delete-attached.md) (#373). Its two steps are only for a Delete merged before that, whose plan shows the volume on no instance.
+
 A move without outbound rules still runs that step: it reads "No outbound rules to move". A step skipped because it was done already ("db-1 was off already", "already on shop's network") says so and counts as done.
 
 Before approval, Checking is one run (`propose` or `service_propose`) and shows as a status, not a list.
@@ -72,10 +75,6 @@ A step that fails is red, and later steps stay "not started". The page's headlin
 | `services_restart` | Retry on its run; the move stays done |
 | `fleet_retire` | Retire in fleet-cmdb again |
 | `tenant_assign`, `tenant_unassign` | The tenant page's own step, linked |
-
-## A services change whose worker stops
-
-Today it stays proposing or applying for good, since `Runs.fail_change` leaves out `service_propose` and `service_apply`; this page would show it in progress for ever. It is fixed under [CHANGE-PR-CLEANUP](change-pr-cleanup.md) (#291), not here.
 
 ## Answered
 
