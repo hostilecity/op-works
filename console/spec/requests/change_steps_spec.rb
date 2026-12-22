@@ -296,6 +296,7 @@ RSpec.describe "A change's steps", :signed_in, type: :request do
     Instance.create!(tenant: "legacy/fleet", name: "db-1", address: "module.db-1", in_git: true, in_state: true)
     expect(listed(grow).last).to eq("Not started: Grow the filesystemAnother run was already going")
     expect([ text("h1"), text("#change_status") ]).to eq([ "Couldn't grow the filesystem", "Needs attention" ])
+    expect(text("#change_notice .now")).to eq("The disk grew to 40 GB, but its filesystem may not have.")
     expect(text("#change_notice .why")).to eq("Another run was already going, and it may have started without this change.")
     expect(page.at_css("#follow_up form")["action"]).to eq(mount_volumes_path(Instance.last))
     volumes!(grow, "succeeded")
