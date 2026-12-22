@@ -10,7 +10,7 @@ Implementation details for the GitHub issue with this key. Requirements: FR-2.2,
 2. **Old DNS name:** removed right away. Nothing keeps it working.
 3. **Hostname:** the rename also changes the server's own hostname. The name is the same in the console, vSphere, DNS and on the server.
 
-Everything else here is a proposal. What is open is under [Questions for the owner](#questions-for-the-owner).
+The owner approved the mockups on 2026-12-22, with the suggested answer to each question below: see [Answered](#answered). The spikes come before the build.
 
 ## Mockups
 
@@ -62,7 +62,7 @@ Paths under `console/` leave out `console/app/`. **Changes**: the rename changes
 | GitHub runners `<name>-<n>`, their folders and units | `ansible/filter_plugins/github_runner.py`; `roles/github_runner` | **Decide, question 2.** After a rename the role takes the old units for someone else's and refuses |
 | Service secrets | `service_secrets.name` | **Kept**: named by the owner, not the instance |
 | Containers and running programs | | Keep running. One that read the hostname at its start shows the old one until it restarts |
-| fleet-cmdb host | `services/integrations/fleet_cmdb.rb`; fleet-cmdb's `operator_api/v1/hosts_controller.rb`, `hosts_controller.rb` | Same host, same id, no new enrollment. **Its name can't be changed from here (question 3):** the operator API pre-registers, reads, re-enrolls and retires, and only the dashboard edits. A later retire must send the hostname fleet-cmdb has, read by id, not the instance's |
+| fleet-cmdb host | `services/integrations/fleet_cmdb.rb`; fleet-cmdb's `operator_api/v1/hosts_controller.rb`, `hosts_controller.rb` | Same host, same id, no new enrollment. **Its name can't be changed from here ([answer 3](#answered)):** the operator API pre-registers, reads, re-enrolls and retires, and only the dashboard edits. A later retire must send the hostname fleet-cmdb has, read by id, not the instance's |
 
 ### The console
 
@@ -93,14 +93,14 @@ The server checks at the request, again under the request lock, at approval and 
 | It is off | Powered off: start it first. The hostname is changed on the running server |
 | It isn't created yet, or its file is written by hand | As the other cards |
 | Instance access isn't set up | Set up Instance access first |
-| It has the GitHub runner | Remove GitHub runner first (question 2) |
+| It has the GitHub runner | Remove GitHub runner first ([answer 2](#answered)) |
 | It has an access file of its own | Its access rules must join its tenant's first |
 
 **Under a field**
 
 - **Name:** `InstanceFile::NAME` and `RESERVED`; not an instance or an open request in any tenant (`VmRequest.name_holder`, ADR 0023 point 8); no kept volumes under it; no retired instance of its tenant, whose row holds the name; no backup folder another instance writes to.
 - **DNS name:** one DNS label of at most 63 characters, so a name over 60 needs an edited one; not another instance's; no record of that name in the zone. The worker asks Cloudflare's API, as `TunnelWork#refuse_existing_records!` does. **The form never looks the new name up in DNS**, as `VmRequest::Dns.taken` does: a "no such name" answer would be remembered, and rules and tunnels could miss the new record for as long.
-- **DNS name in use by an integration** (question 6).
+- **DNS name in use by an integration** ([answer 6](#answered)).
 - Nothing changed: Rename stays off.
 
 `VmRequest` gains the backup folder check too: a new instance under the old name would write into the renamed one's backups.
@@ -147,16 +147,16 @@ On a throwaway instance with one volume, on the owner's host. Record the results
 2. **Hostname.** `hostnamectl set-hostname`, change `/etc/hosts`, add the `cloud.cfg.d` file. Restart **twice**. *Each time:* `hostname` and `getent hosts "$(hostname)"` give the new name, `sudo true` prints no warning, the SSH host keys are the same, and `cloud-init status` has no errors. Do it on Debian 13 and on Ubuntu 26.04.
 3. **OPNsense.** Rename a host alias and a port alias that a rule uses, through Terraform. *Plan:* updates only. *Then:* the rule still names both, and a connection through it works. Time how long until the alias has the new name's address.
 
-## Questions for the owner
+## Answered
 
-Each has a suggested answer, which the mockups show.
+The owner approved the suggested answer to each (2026-12-22).
 
-1. **Backups: keep the old name's folder in the bucket?** *Suggested: yes.* All backups stay restorable, with no new full backup. The old name then can't be used for a new instance with backups in the way: it is refused while this instance backs up to that folder. The folder's name goes in the services file.
-2. **An instance with the GitHub runner: refuse, or register its runners again?** *Suggested: refuse for now,* with "Remove GitHub runner first". Registering again waits for running jobs, in the middle of a rename.
-3. **fleet-cmdb: is it fine that you rename the host there yourself?** *Suggested: yes.* The done page links to it. Doing it from here needs a new endpoint in fleet-cmdb.
-4. **Can the DNS name be changed alone, with the name left as it is?** *Suggested: yes.* It is the same dialog, and only the DNS steps run.
-5. **Can a protected instance be renamed?** *Suggested: yes.* Protection is against being destroyed or shrunk.
-6. **When an address in Settings, Integrations uses the old DNS name, refuse a new one?** *Suggested: yes.* fleet-cmdb's own instance is the case: every agent reports to that name and would stop. The name can still change, with the DNS name kept.
+1. **Backups keep the old name's folder in the bucket.** All backups stay restorable, with no new full backup. The old name can't be used for a new instance with backups while this one backs up to that folder. The folder's name goes in the services file.
+2. **An instance with the GitHub runner is refused for now,** with "Remove GitHub runner first". Registering its runners again would wait for running jobs, in the middle of a rename.
+3. **The owner renames the host in fleet-cmdb,** from a link on the done page. Doing it from here needs a new endpoint in fleet-cmdb.
+4. **The DNS name can be changed alone,** in the same dialog. Only the DNS steps run.
+5. **A protected instance can be renamed.** Protection is against being destroyed or shrunk.
+6. **A new DNS name is refused while an address in Settings, Integrations uses the old one.** fleet-cmdb's own instance is the case: every agent reports to that name and would stop. The name can still change, with the DNS name kept.
 
 ## With the build
 
