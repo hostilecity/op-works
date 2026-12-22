@@ -1,0 +1,74 @@
+# Written by the console's plausible role (PLAUSIBLE-SERVICE), after Plausible Community Edition {{ plausible_version }}'s own
+# compose.yml. The two databases publish no port: only the containers of this project reach them.
+services:
+  plausible_db:
+    image: {{ plausible_postgres_image }}
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: postgres
+    volumes:
+      - type: bind
+        source: {{ plausible_data_dir }}/postgres
+        target: /var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U postgres]
+      start_period: 1m
+
+  plausible_events_db:
+    image: {{ plausible_clickhouse_image }}
+    restart: unless-stopped
+    environment:
+      CLICKHOUSE_SKIP_USER_SETUP: "1"
+    labels:
+      # A changed setting recreates the container: a bind-mounted file alone doesn't.
+      op-works.config: "{{ (lookup('ansible.builtin.file', 'clickhouse-config.xml') ~ lookup('ansible.builtin.file', 'clickhouse-users.xml')) | hash('sha256') }}"
+    volumes:
+      - type: bind
+        source: {{ plausible_data_dir }}/clickhouse
+        target: /var/lib/clickhouse
+      - type: bind
+        source: /etc/plausible/clickhouse-config.xml
+        target: /etc/clickhouse-server/config.d/plausible.xml
+        read_only: true
+      - type: bind
+        source: /etc/plausible/clickhouse-users.xml
+        target: /etc/clickhouse-server/users.d/plausible.xml
+        read_only: true
+    ulimits:
+      nofile: 262144
+    healthcheck:
+      test: [CMD-SHELL, "wget --no-verbose --tries=1 -O - http://127.0.0.1:8123/ping || exit 1"]
+      start_period: 1m
+
+  plausible:
+    image: ghcr.io/plausible/community-edition:{{ plausible_version }}
+    restart: unless-stopped
+    command: sh -c "/entrypoint.sh db createdb && /entrypoint.sh db migrate && /entrypoint.sh run"
+    depends_on:
+      plausible_db:
+        condition: service_healthy
+      plausible_events_db:
+        condition: service_healthy
+    environment:
+      BASE_URL: https://{{ plausible_hostname }}
+      HTTP_PORT: "8000"
+      # The first person to open it makes the first account; after that, only people it invites can register.
+      DISABLE_REGISTRATION: invite_only
+      TMPDIR: /var/lib/plausible/tmp
+    volumes:
+      - type: bind
+        source: {{ plausible_data_dir }}/app
+        target: /var/lib/plausible
+      # Plausible reads a setting from the file of its name in /run/secrets, so the key is in no environment or log.
+      - type: bind
+        source: {{ plausible_data_dir }}/secret_key_base
+        target: /run/secrets/SECRET_KEY_BASE
+        read_only: true
+    ports:
+      - "{{ plausible_port }}:8000"
+    ulimits:
+      nofile: 65535
+    healthcheck:
+      test: [CMD-SHELL, "wget -q -O /dev/null http://127.0.0.1:8000/api/health || exit 1"]
+      start_period: 5m
+      start_interval: 5s

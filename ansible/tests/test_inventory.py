@@ -79,7 +79,7 @@ class LayoutTest(unittest.TestCase):
         self.assertEqual((web["docker_data_root_volume"], web["docker_data_root_volume_path"]), ("data", "/srv/data/docker"))
         self.assertIn("instance_volumes_refused", web)
         self.assertEqual(sorted(listing["docker"]["hosts"]), ["db-vm.hostilecity.net", "web-vm.hostilecity.net"])
-        self.assertEqual(listing["_meta"]["hostvars"]["db-vm.hostilecity.net"]["instance_catalog_folders"], ["docker", "postgresql"])
+        self.assertEqual(listing["_meta"]["hostvars"]["db-vm.hostilecity.net"]["instance_catalog_folders"], ["docker", "plausible", "postgresql"])
         (root / "instance_web.services.yml").write_text(generated("docker:\n  data_root_volume: Data\n"))
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaisesRegex(inventory.Refused, "isn't one of the instance's volumes"):
             inventory.inventory()  # not a volume's name at all: the file is wrong, as before
@@ -219,6 +219,20 @@ class RefusalTest(unittest.TestCase):
         self.refused(generated(good.replace("  runners: 3\n", "")), "github_runner.runners is required")
         self.refused(generated(good + "  registration_token: {secret: RUNNER_TOKEN}\n"), "has no input registration_token")
 
+    def test_plausible(self):
+        """PLAUSIBLE-SERVICE: the hostname it is opened at, and its data on the system disk or a volume."""
+        good = "docker: {}\nplausible:\n  hostname: stats.example.com\n"
+        self.path.write_text(generated(good))
+        found, roles = inventory.host_vars(self.path, inventory.body(self.path), self.entries)
+        self.assertEqual((found["plausible_hostname"], found["plausible_data_volume_path"], roles), ("stats.example.com", "/opt/plausible", ["docker", "plausible"]))
+        self.path.write_text(generated(good + "  data_volume: data\n"))
+        found, _ = inventory.host_vars(self.path, inventory.body(self.path), self.entries, ["data"])
+        self.assertEqual(found["plausible_data_volume_path"], "/srv/data/plausible")
+        for bad in ("https://stats.example.com", "stats.example.com:8000", "Stats.example.com", "stats", "'*.example.com'", '"stats.example.com\\nX: y"', "[stats.example.com]"):
+            self.refused(generated(good.replace("stats.example.com", bad)), "valid hostname")
+        self.refused(generated("docker: {}\nplausible: {}\n"), "plausible.hostname is required")
+        self.refused(generated(good.replace("docker: {}\n", "")), "plausible needs docker on the same host")
+
     def test_fleet_agent(self):
         """FLEET-AGENT-SERVICE: the agent is a service Ansible installs, its token never in the file. Its one input is the
         release chosen at install (owner, 2026-12-17), the role's fleet_agent_version; a file from before has none."""
@@ -300,7 +314,7 @@ class RefusalTest(unittest.TestCase):
             (project / "instance_xy.services.yml").write_text(generated("docker: {}\n"))
             with contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(inventory.main(["inventory.py", "--host", "xy-vm.hostilecity.net"]), 0)
-            self.assertEqual(json.loads(out.getvalue()), {"instance_name": "xy", "instance_tenant": "legacy/fleet", "instance_volumes": [], "instance_catalog_folders": ["docker", "postgresql"],
+            self.assertEqual(json.loads(out.getvalue()), {"instance_name": "xy", "instance_tenant": "legacy/fleet", "instance_volumes": [], "instance_catalog_folders": ["docker", "plausible", "postgresql"],
                                                              "docker_data_root_volume_path": "/var/lib/docker"})
         finally:
             inventory.TF_CONFIG = original

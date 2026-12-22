@@ -1,0 +1,14 @@
+---
+# Plausible Community Edition's release and the database images that release's own compose.yml names
+# (https://github.com/plausible/community-edition, tag plausible_version). Change the three together, in a reviewed pull
+# request, after reading the release's upgrade notes: each start migrates its databases, and there is no way back.
+plausible_version: v3.2.1
+plausible_postgres_image: postgres:16-alpine
+plausible_clickhouse_image: clickhouse/clickhouse-server:24.12-alpine
+
+# The instance's port Plausible answers on, plain HTTP, for a tunnel or a proxy in front of it.
+plausible_port: 8000
+
+# Where its data is (VOLUME-ROLES): /srv/<volume>/plausible when it was placed on a volume at install, else the catalog's
+# folder on the system disk.
+plausible_data_dir: "{{ plausible_data_volume_path | default(plausible_catalog_data.default_path) }}"

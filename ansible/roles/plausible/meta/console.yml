@@ -1,0 +1,31 @@
+# The console's catalog entry for this role (ADR 0009, FR-4.1; PLAUSIBLE-SERVICE). The console reads it; Ansible doesn't.
+name: plausible
+title: Plausible
+version: 1
+description: Privacy-friendly web analytics for your sites, with its own databases. Needs an instance with 2 GB of memory or more.
+installed_by: ansible
+category: monitoring
+icon: monitor
+egress:
+  - ghcr.io and pkg-containers.githubusercontent.com
+  - "Docker Hub: registry-1.docker.io, auth.docker.io and its CDN"
+depends_on: [docker]
+inputs:
+  hostname:
+    label: Public hostname
+    type: hostname
+    required: true
+    description: Where it's opened, such as stats.example.com. Route it to port 8000 on this instance.
+  data_volume:
+    label: Data
+    type: volume
+    required: false
+    fixed: true
+    default_path: /opt/plausible
+    folder: plausible
+    description: The disk its databases and secret key are on, set at install. On a volume, it is in its own folder there.
+ports: ["8000 tcp (HTTP)"]
+check: Its configuration, compose file and containers are as the role sets them, checked with --check --diff.
+uninstall: >-
+  Its containers and data stay on the instance and keep running. To stop it, run docker compose -p plausible down there;
+  its data stays in its folder until you delete it.
