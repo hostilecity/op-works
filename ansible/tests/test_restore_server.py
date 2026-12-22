@@ -6,6 +6,8 @@ import unittest
 from pathlib import Path
 
 import yaml
+from ansible.parsing.dataloader import DataLoader
+from ansible.template import Templar, trust_as_template
 
 ANSIBLE = Path(__file__).resolve().parent.parent
 
@@ -42,6 +44,36 @@ class RestoredServerTest(unittest.TestCase):
                 (wait,) = [task for task in tasks(name) if task.get("register") == register]
                 self.assertIn("|| exit 3;", wait["ansible.builtin.shell"]["cmd"])
                 self.assertTrue(wait["until"].startswith(f"{register}.rc == 3 or "))
+
+    def message(self, name, lines, rc=3):
+        """The fail task's message for a container log of these lines."""
+        register = {"restore.yml": "restore_recovery", "restore_test.yml": "restore_ready"}[name]
+        (fail,) = [task for task in tasks(name) if "restore_why" in task.get("vars", {})]
+        variables = {key: trust_as_template(value) for key, value in fail["vars"].items()}
+        variables |= {"restore_logs": {"stdout_lines": [], "stderr_lines": lines}, "restore_time": "", register: {"rc": rc, "stdout": ""}}
+        return Templar(loader=DataLoader(), variables=variables).template(trust_as_template(fail["ansible.builtin.fail"]["msg"]))
+
+    def test_says_why_the_server_stopped(self):
+        # PostgreSQL's own log of shadetree's case, with the lines it always adds after the reason.
+        log = [
+            "LOG:  starting archive recovery",
+            "FATAL:  the database system is not yet accepting connections",
+            "DETAIL:  Hot standby mode is disabled.",
+            "FATAL:  recovery aborted because of insufficient parameter settings",
+            "DETAIL:  max_connections = 20 is a lower setting than on the primary server, where its value was 100.",
+            "HINT:  You can restart the server after making the necessary configuration changes.",
+            "LOG:  startup process (PID 29) exited with exit code 1",
+            "LOG:  terminating any other active server processes",
+            "LOG:  shutting down due to startup process failure",
+            "LOG:  database system is shut down",
+        ]
+        for name in ("restore.yml", "restore_test.yml"):
+            with self.subTest(name):
+                self.assertTrue(self.message(name, log).endswith(": " + " / ".join(log[3:6])), self.message(name, log))
+                # Still recovering when the wait ran out: how far it got, without the answers to the wait's questions.
+                waiting = self.message(name, ["LOG:  redo starts at 0/2000028", *log[1:3] * 20], rc=1)
+                self.assertTrue(waiting.endswith(": LOG:  redo starts at 0/2000028"), waiting)
+                self.assertIsInstance(self.message(name, []), str)
 
 
 if __name__ == "__main__":

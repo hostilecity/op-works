@@ -124,16 +124,24 @@
 
         - name: Read why the scratch server isn't ready
           ansible.builtin.command:
-            argv: [docker, logs, --tail, '15', "{{ restore_container }}"]
+            argv: [docker, logs, --tail, '60', "{{ restore_container }}"]
           register: restore_logs
           changed_when: false
+          failed_when: false
           when: not (restore_ready.rc == 0 and restore_ready.stdout == 'f')
 
         - name: Stop when the scratch server isn't ready
           ansible.builtin.fail:
             msg: >-
               The scratch server {{ 'stopped' if restore_ready.rc == 3 else "wasn't ready in 30 minutes" }}:
-              {{ ((restore_logs.stdout_lines | default([])) + (restore_logs.stderr_lines | default([])))[-3:] | join(' / ') }}
+              {{ (restore_why or restore_lines[-8:]) | join(' / ') }}
+          # The reason, not the shutdown lines PostgreSQL logs after it, nor its answers to the wait's own questions.
+          vars:
+            restore_noise: accepting connections|is starting up|Hot standby mode is disabled|onsistent recovery state has not
+            restore_lines: >-
+              {{ ((restore_logs.stdout_lines | default([])) + (restore_logs.stderr_lines | default([])))
+                 | reject('search', restore_noise) | list }}
+            restore_why: "{{ (restore_lines | select('search', '(ERROR|FATAL|PANIC|DETAIL|HINT):') | list)[-4:] }}"
           when: not (restore_ready.rc == 0 and restore_ready.stdout == 'f')
 
         - name: Restore each dump into its own database
