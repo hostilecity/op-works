@@ -262,6 +262,36 @@ RSpec.describe Runs::TerraformPlan do
       expect(plan_with(changes: [ grown, grow(10, 12) ]).disk_refusals).to eq([])
     end
 
+    # With ovf_deploy, Terraform matches the VM's disks by position: an added one takes the uuid of the disk it is put ahead of.
+    it "refuses a volume added ahead of a disk the VM has, on a VM with ovf_deploy, and takes one added last" do
+      ovf = [ { "local_ovf_path" => "/images/a.ova" } ]
+      data = volume(unit: 2)
+      ahead = volume("logs", unit: 1, path: "volumes/web/logs.vmdk", uuid: data["uuid"])
+      moved = data.merge("uuid" => nil)
+      last = volume("logs", unit: 3, path: "volumes/web/logs.vmdk", uuid: nil)
+      unknown = { "uuid" => true }
+      check = ->(after, unknown, deploy) { plan_with(changes: [ vm_change([ system, data ], after, unknown:, ovf_deploy: [ deploy, deploy ]) ]).disk_refusals }
+      expect(check.([ system, ahead, moved ], [ {}, {}, unknown ], ovf)).to eq([
+        %(The plan would change web's disks beyond growing disk0 ("volume-logs" would be added ahead of "volume-data", and Terraform would change the wrong disk): refused.)
+      ])
+      expect(check.([ system, data, last ], [ {}, {}, unknown ], ovf)).to eq([])
+      expect(check.([ system(30), data, last ], [ {}, {}, unknown ], ovf)).to eq([])
+      expect(check.([ system, data, ahead.merge("uuid" => nil) ], [ {}, {}, unknown ], [])).to eq([]) # the provider puts it last itself
+    end
+
+    it "takes a missing or zero size of an attached volume as not known, and still grows it only with its instance off" do
+      [ nil, 0 ].each do |size|
+        plan = plan_with(disks: [ system, volume(size:) ], planned: [ file("data", 12) ], changes: [ grow(10, 12) ])
+        expect(plan.volumes.sole).to have_attributes(real_gb: nil, stale?: false, instance: "web")
+        expect(plan.disk_refusals).to eq([])
+        on = plan_with(disks: [ system, volume(size:) ], power_state: "on", changes: [ grow(10, 12) ])
+        expect(on.disk_refusals.sole).to include("while web isn't powered off")
+        expect(on.disk_refusals(growing: [ "volumes/web/data.vmdk" ])).to eq([])
+        shrink = plan_with(disks: [ system, volume(size:) ], changes: [ grow(10, 8) ])
+        expect(shrink.disk_refusals).to eq([ "The plan would shrink volume volumes/web/data.vmdk from 10 to 8 GB: refused." ])
+      end
+    end
+
     it "reads a volume's unit back as its SCSI target: the provider's unit_number skips the controller's target 7" do
       plan = plan_with(disks: [ system, volume(unit: 1), volume("logs", unit: 7, path: "volumes/web/logs.vmdk"), volume("last", unit: 14, path: "volumes/web/last.vmdk") ],
                        files: [ file, file("logs", 5), file("last", 5) ])

@@ -117,7 +117,7 @@ module Runs
     # A volume (ADR 0017) as the plan sees it: its vsphere_virtual_disk's address and file; the size Terraform's state
     # records (recorded_gb), which the provider never reads back from vSphere, so a grow that failed on ESXi's lock still
     # records the new size (VOLUMES-SPIKE, #142, quirk 1); the size vSphere reports (real_gb), from the refreshed VM it is
-    # attached to, nil when it is attached to none; the size the plan sets (planned_gb), nil when the plan deletes it; the
+    # attached to, nil when it is attached to none or its VM doesn't say (attached_volumes); the size the plan sets (planned_gb), nil when the plan deletes it; the
     # plan's actions on it; and the instance it is attached to, at which SCSI unit (its target, as the console numbers it). declared_gb: its size as git declares
     # it, nil when git no longer does; declared_by: the instance whose module call attaches it in git, nil for a volume
     # declared alone (unattached, in a retired instance's volumes file, VOLUME-DISKS part 2).
@@ -335,7 +335,7 @@ module Runs
         unknown = Array(change.dig("change", "after_unknown", "disk"))
         next if before == after
 
-        why = disk_difference(before, after.zip(unknown), detaches_disks?(change) ? deleting : []) or next
+        why = disk_difference(before, after.zip(unknown), detaches_disks?(change) ? deleting : []) || (added_ahead(before, after) unless detaches_disks?(change)) or next
         labels = before.reject { attached?(_1) }.map { _1["label"] }.compact.uniq
         "The plan would change #{vm_name(change)}'s disks beyond growing #{labels.any? ? labels.to_sentence : 'its disk'} (#{why}): refused."
       end
@@ -435,6 +435,15 @@ module Runs
       system = after.reject { attached?(_1.first) }
       system_difference(before.reject { attached?(_1) }, system.map(&:first), system.map(&:last)) ||
         volume_difference(before.select { attached?(_1) }, after.select { attached?(_1.first) }, deleting)
+    end
+
+    # Whether a volume is added ahead of a disk the VM has, on a VM with ovf_deploy, or nil. The provider doesn't match
+    # that VM's disks by label (detaches_disks?), so Terraform does by position: the added one takes the uuid of the disk
+    # whose place it has, and the apply changes that disk (diskApplyOperationCreateUpdate).
+    def added_ahead(before, after)
+      known = ->(disk) { attached?(disk) ? self.class.volume_path(disk["path"]) : disk["label"] }
+      had, has = before.zip(after).find { |old, new| known.(old) != known.(new) }
+      had && "#{has['label'].inspect} would be added ahead of #{had['label'].inspect}, and Terraform would change the wrong disk"
     end
 
     # The system disks': nil when every disk keeps its label and its other settings and none shrinks. A setting only
@@ -548,9 +557,9 @@ module Runs
 
       others = changed_settings(before, after, unknown)
       return "The plan would change volume #{path}'s #{others.first(3).to_sentence}: refused." if others.any?
-      return nil if real.nil? || after["size"] == before["size"]
+      return nil if attached.empty? || after["size"] == before["size"]
 
-      if after["size"] <= real
+      if real && after["size"] <= real
         return "The plan would grow volume #{path} to #{after['size']} GB, but vSphere has it at #{real} GB already (Terraform's state records " \
                "#{before['size']} GB): grow it beyond #{real} GB. Refused."
       end
@@ -561,12 +570,13 @@ module Runs
     end
 
     # path => { instance:, size:, unit:, power_state: } for each volume attached to a VM, from the refreshed state the plan started
-    # from: the VM's disk reads its size from vSphere.
+    # from. size: nil when the VM's disk has none or 0, as hashicorp/vsphere 2.12.0 leaves an attached one's
+    # (DiskSubresource.Read sets it only for a disk that isn't attached); the worker reads it from vSphere (VolumeSize).
     def attached_volumes
       @attached_volumes ||= observed.each_with_object({}) do |(address, resources), found|
         Array(resources.dig("vsphere_virtual_machine", "disk")).map(&:to_h).select { attached?(_1) }.each do |disk|
           base, key, index = address.match(ADDRESS)&.captures
-          found[self.class.volume_path(disk["path"])] = { instance: key || index || base, size: disk["size"], unit: self.class.scsi_target(disk["unit_number"]),
+          found[self.class.volume_path(disk["path"])] = { instance: key || index || base, size: (disk["size"] if disk["size"].to_i.positive?), unit: self.class.scsi_target(disk["unit_number"]),
                                                           power_state: resources.dig("vsphere_virtual_machine", "power_state") }
         end
       end

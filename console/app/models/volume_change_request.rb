@@ -36,8 +36,10 @@ class VolumeChangeRequest
   # The instance it is attached to, or nil for an unattached one.
   def instance = (@instance ||= volume&.instance_name && Instance.current.find_by(tenant: volume.tenant, name: volume.instance_name))
 
-  # The size it can't go below or stay at: what vSphere has, and what Terraform's state records, whichever is more.
-  def floor_gb = [ volume&.real_gb, volume&.recorded_gb ].compact.max
+  # The size it can't go below or stay at: what vSphere has, and what Terraform's state records, whichever is more, and
+  # the size shown. An attached volume's size in vSphere may not be known here: the worker reads it from the VM before
+  # it proposes and again before it applies, and refuses a grow to no more than that (Runs::VolumeSize).
+  def floor_gb = [ volume&.real_gb, volume&.recorded_gb, (volume&.size_gb if volume&.real_gb.nil?) ].compact.max
 
   def powers_off? = grow? && instance.present?
 
@@ -118,7 +120,7 @@ class VolumeChangeRequest
   end
 
   def size_allowed
-    return errors.add(:size_gb, "Its real size isn't known yet: refresh, then grow it") unless volume.real_gb
+    return errors.add(:size_gb, "Its real size isn't known yet: refresh, then grow it") unless volume.real_gb || instance
     return errors.add(:size_gb, "Use a whole number of GB") unless size_gb
     return errors.add(:size_gb, "More than #{floor_gb} GB: a disk can grow, never shrink") unless size_gb > floor_gb
 

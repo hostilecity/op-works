@@ -84,6 +84,23 @@ RSpec.describe "Disks: volumes", :signed_in, type: :request do
     expect(page.at_css("#volume_#{db_data.id}_stale")).to be_nil
   end
 
+  # The provider never reads an attached volume's size, so a plan has none or 0 for it.
+  it "shows an attached volume's declared size, with no mismatch, when vSphere's is missing or zero" do
+    [ nil, 0 ].each do |real|
+      [ 100, 120 ].each do |recorded|
+        db_data.update!(real_gb: real, recorded_gb: recorded)
+        get disks_path
+        expect(page.at_css("#volume_#{db_data.id} .c-size").text.squish).to eq("100 GB"), [ real, recorded ].inspect
+      end
+    end
+    kept.update!(real_gb: nil, recorded_gb: 40)
+    get disks_path
+    expect(page.at_css("#volume_#{kept.id} .c-size").text.squish).to eq("40 GB") # unattached: what state records
+    kept.update!(real_gb: 50)
+    get disks_path
+    expect(page.at_css("#volume_#{kept.id} .c-size").text.squish).to eq("50 GB State says 40 GB")
+  end
+
   it "says Adding or Attaching while a volume's change is open, linked to it, in place of the volume it takes" do
     adding = ChangeRequest.propose!(root: "legacy/fleet", title: "Add logs", kind: "volume_add", actor: operator,
                                     files: [ { "write" => db_values.merge("volumes" => [ data, { "name" => "logs", "size_gb" => 10, "unit" => 2, "path" => "volumes/db-1/logs.vmdk" } ]) } ])

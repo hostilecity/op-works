@@ -234,6 +234,17 @@ RSpec.describe "Volume Grow and Delete runs" do
 
     # Once the guest was asked to shut down, every way out powers it on again if it is off, or says it may be off and
     # keeps the record for the change's next run. There is no hard power-off.
+    it "goes by the size it reads from vSphere, whatever the plan says of an attached volume's: none, or 0" do
+      [ nil, 0 ].each do |real|
+        ChangeRequest.update_all(state: "rejected")
+        change = grow_attached(plan(%w[update], real:))
+        esxi.sizes = [ 250 ]
+        expect(apply!(change).failure).to eq("vSphere has #{path} at 250 GB already: grow it beyond 250 GB. Nothing was changed")
+        expect(esxi.called).not_to include(:shutdown_guest)
+      end
+      expect(tool_calls("terraform", "apply")).to be_empty
+    end
+
     it "applies nothing when the guest won't shut down, and powers it on again or says it may be off" do
       stub_const("Runs::VolumeSequence::SHUTDOWN_WAIT", 0.seconds)
       change = grow_attached
@@ -571,6 +582,28 @@ RSpec.describe "Volume Grow and Delete runs" do
       expect(change.state).to eq("failed")
       expect(change.failure).to include("would be left out, which doesn't detach it")
       expect(merge).not_to have_been_requested
+    end
+
+    # An instance created from an image: Terraform matches its disks by position (Runs::TerraformPlan#added_ahead).
+    it "refuses, at propose and at apply, an Add that puts the volume ahead of one the instance has" do
+      write = values.merge("image_ovf" => "/rails/storage/images/a.ova")
+      logs = { "name" => "logs", "size_gb" => 5, "unit" => 2, "path" => "volumes/db-1/logs.vmdk" }
+      file = Generated::InstanceFile.new(tenant: "legacy/fleet", **write.merge("volumes" => [ logs ]).symbolize_keys)
+      fake.join("files", file.path).write(file.content)
+      disk = ->(name, unit, uuid) { { "label" => "volume-#{name}", "attach" => true, "path" => "volumes/db-1/#{name}.vmdk", "unit_number" => unit, "uuid" => uuid } }
+      adding = plan(%w[create])
+      adding["resource_changes"] = [ detach({ "ovf_deploy" => [ { "local_ovf_path" => "/rails/storage/images/a.ova" } ] }, disks: [ { "label" => "disk0", "size" => 60 }, disk.("data", 1, "u-1"), disk.("logs", 2, nil) ]) ]
+      adding["resource_changes"].sole["change"]["before"]["disk"] = [ { "label" => "disk0", "size" => 60 }, disk.("logs", 2, "u-1") ]
+      adding["resource_changes"].sole["change"]["after_unknown"] = { "disk" => [ {}, {}, { "uuid" => true } ] }
+      words = %("volume-data" would be added ahead of "volume-logs", and Terraform would change the wrong disk)
+      files = [ { "write" => write.merge("volumes" => [ data, logs ]) } ]
+      plan_json(adding)
+      proposed = propose("volume_add", files, nil)
+      expect(proposed).to have_attributes(state: "failed", failure: include(words))
+      proposed.update!(state: "rejected")
+      change = approved("volume_add", files, adding, volume: nil)
+      expect(apply!(change).failure).to include(words)
+      expect(tool_calls("terraform", "apply")).to be_empty
     end
 
     it "writes an unattached volume's grow and delete from main's volumes file, after reading its size from vSphere" do

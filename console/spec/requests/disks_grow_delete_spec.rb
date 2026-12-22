@@ -80,10 +80,21 @@ RSpec.describe "Disks: grow and delete volumes", :signed_in, type: :request do
         expect(dialog.at_css("#volume_change_request_size_gb_error").text).to eq(words), size
         expect(dialog.css("input[type=hidden]").to_h { [ _1["name"], _1["value"] ] }).to include("q" => "data")
       end
-      db_data.update!(real_gb: nil)
-      grow(db_data, "300")
+      kept.update!(real_gb: nil)
+      grow(kept, "300")
       expect(dialog.at_css("#volume_change_request_size_gb_error").text).to eq("Its real size isn't known yet: refresh, then grow it")
       expect(ChangeRequest.where(kind: "volume_grow")).to be_empty
+    end
+
+    it "grows an attached volume whose size vSphere didn't give, beyond the size shown and state's: the worker reads the true one" do
+      db_data.update!(real_gb: 0, recorded_gb: 90)
+      get disks_path(grow_volume: db_data.id)
+      expect(dialog.text).to include("now 100 GB.")
+      expect(dialog.at_css("input#volume_change_request_size_gb")["min"]).to eq("101")
+      grow(db_data, "100")
+      expect(dialog.at_css("#volume_change_request_size_gb_error").text).to eq("More than 100 GB: a disk can grow, never shrink")
+      grow(db_data, "200")
+      expect(ChangeRequest.order(:id).last).to have_attributes(kind: "volume_grow", grown_to: 200)
     end
 
     it "refuses the console's own instance, an instance with a change waiting, and a volume its file doesn't declare" do
