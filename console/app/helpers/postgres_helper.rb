@@ -77,7 +77,8 @@ module PostgresHelper
   # Where the policy's backups go in the Backup bucket.
   def pg_repository(inputs, instance)
     bucket = Integration.for("backup_bucket").settings.to_h["bucket"].presence || "BUCKET"
-    inputs["method"] == "pgbackrest" ? "gs://#{bucket}/pgbackrest/#{instance.name}" : "gs://#{bucket}/pgdump/#{inputs['interval'] || 'daily'}/#{instance.name}/"
+    folder = inputs["folder"] || instance.name # its first name, once it was renamed (INSTANCE-RENAME)
+    inputs["method"] == "pgbackrest" ? "gs://#{bucket}/pgbackrest/#{folder}" : "gs://#{bucket}/pgdump/#{inputs['interval'] || 'daily'}/#{folder}/"
   end
 
   def pg_encryption(inputs) = inputs["method"] == "pgbackrest" ? "Encrypted (AES-256, pgBackRest)" : "Encrypted (age)"

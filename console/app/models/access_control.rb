@@ -37,10 +37,13 @@ class AccessControl
     @instance = instance
   end
 
+  # The kinds that write or delete an instance's file: its own changes, its retire and its rename (INSTANCE-RENAME).
+  KINDS = %w[access_control retire rename].freeze
+
   # The changes that write or delete name's file in tenant's root.
   def self.changes_for(tenant, name)
     path = Generated::AccessControlFile.path_for(tenant, name)
-    ChangeRequest.where(kind: %w[access_control retire])
+    ChangeRequest.where(kind: KINDS)
                  .where("files @> ?::jsonb OR files @> ?::jsonb", [ { "access_control" => { "tenant" => tenant, "name" => name } } ].to_json, [ { "delete" => path } ].to_json)
   end
 
@@ -57,7 +60,7 @@ class AccessControl
 
   # Every access-control file as main has it: { path => hostnames }, files deleted since left out.
   def self.on_main
-    ChangeRequest.where(kind: %w[access_control retire]).where.not(merged_at: nil).order(:merged_at, :id)
+    ChangeRequest.where(kind: KINDS).where.not(merged_at: nil).order(:merged_at, :id)
                  .each_with_object({}) { |change, files| entries(change).each { |path, hostnames| files[path] = hostnames } }.compact
   end
 
@@ -94,7 +97,8 @@ class AccessControl
 
   def installed? = !main.nil?
 
-  def pending_change = (@pending_change ||= [ changes.pending.order(:id).last ]).first
+  # Not its instance's rename, which every other change of the instance waits for (ChangeRequest.pending_for).
+  def pending_change = (@pending_change ||= [ changes.pending.where.not(kind: "rename").order(:id).last ]).first
 
   # What the open change leaves: its hostnames, or nil when it deletes the file.
   def pending_state = pending_change && self.class.entries(pending_change).find { _1.first == path }&.last

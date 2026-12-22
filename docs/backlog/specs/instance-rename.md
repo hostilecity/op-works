@@ -147,6 +147,16 @@ The `moved` blocks go with the file's next write. Until then Terraform refuses a
 2. **Hostname.** `hostnamectl set-hostname`, change `/etc/hosts`, add the `cloud.cfg.d` file. Restart **twice**. *Each time:* `hostname` and `getent hosts "$(hostname)"` give the new name, `sudo true` prints no warning, the SSH host keys are the same, and `cloud-init status` has no errors. Do it on Debian 13 and on Ubuntu 26.04.
 3. **OPNsense.** Rename a host alias and a port alias that a rule uses, through Terraform. *Plan:* updates only. *Then:* the rule still names both. Time how long until the alias has the new name's address. The runbook's rule is off, so no traffic is sent through it: the first rename of a real instance with a rule shows that.
 
+### Results (owner, 2026-12-22, Debian 13, Terraform 1.17.3)
+
+All three passed. The spike's log is on [#401](https://github.com/hostilecity/op-works/issues/401).
+
+- **vSphere, Terraform and DNS:** only the VM's name changed, in place. It didn't restart, the volume stayed mounted and a second plan was empty. The new DNS name had the VM's address and the old one was gone. A rebuild under the new name brought the volume back with its data.
+- **Hostname:** right before a restart and after two, with `/etc/hosts`, sudo, cloud-init and the SSH host keys as they should be. The build uses the same method (`tf-config/test-rename/guest.sh`).
+- **OPNsense:** the aliases and the rule were renamed in place, and a second plan was empty.
+
+**Not tried:** Ubuntu 26.04; traffic through a renamed rule, and how long OPNsense takes to resolve the new name; an imported or moved instance.
+
 ## Answered
 
 The owner approved the suggested answer to each (2026-12-22).
@@ -164,6 +174,18 @@ The owner approved the suggested answer to each (2026-12-22).
 - No ADR is reversed. ADR 0018 gains the backup folder's name if question 1 is yes, and ADR 0004 the `moved` blocks.
 - `modules/cloud-init` makes the FQDN `<hostname>-vm.<domain>`, wrong after a rebuild with an edited DNS name: it takes the real one.
 - [CHANGE-PAGE](change-page.md) and [CHANGE-STEPS](change-steps.md) gain a `rename` row each.
+
+## Chosen while building
+
+Where the code left a choice, the smallest safe one. The owner may change any of them.
+
+- **`allow_overwrite`** may go to false with the record's replacement: Terraform doesn't read it back for an imported record.
+- **The plan check allows the rebuild marker's create** (`terraform_data.rebuild`), as every other plan check does: it changes nothing in vSphere.
+- **Another root's or instance's change on main that wasn't applied refuses the plan,** with Try again once it is applied. A changed output of another instance does too.
+- **A new instance may not take the name of a folder another one backs up to, with backups or without,** so turning them on later can't mix the two.
+- **What a rename would write is worked out again at approval and before the merge.** If a rule or a route that names the instance came or went meanwhile, it is refused, and is made again.
+- **An instance that another one's older access file (`access_<name>.tf`) grants from** is refused like one with such a file of its own.
+- **`modules/cloud-init` takes the DNS name and zone only when the DNS name isn't `<name>-vm`,** so no file on main changes.
 
 ## Out of scope
 

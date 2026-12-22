@@ -65,8 +65,10 @@ module Generated
     # mac_address: the network card's static MAC address, which the console assigns (MacAddress; owner, 2026-12-21) to a
     # new instance at its request, and to an existing one at its first rebuild; nil, and no line, for one never given
     # one, whose NIC ESXi addresses as before. Kept by every later file, so every rebuild keeps it.
+    # moved_from: the name a rename takes it from (INSTANCE-RENAME), which its file says in a moved block; nil for every
+    # other file, so the file's next write leaves the block out.
     def initialize(tenant:, name:, num_cpus:, memory_mb:, disk_gb:, guest_id:, dns_zone: nil, network: "public", dns_name: nil, fleet_agent: nil, image_ovf: nil,
-                   disk_label: nil, disk_uuid: nil, volumes: nil, rebuild: nil, mac_address: nil)
+                   disk_label: nil, disk_uuid: nil, volumes: nil, rebuild: nil, mac_address: nil, moved_from: nil)
       raise ArgumentError, "unknown tenant #{tenant.to_s.first(64).inspect}" unless Tenants::Roots.vm.include?(tenant)
       raise ArgumentError, "name must be a lowercase DNS label" unless NAME.match?(name.to_s)
       raise ArgumentError, "#{name} is reserved" if RESERVED.include?(name)
@@ -82,12 +84,16 @@ module Generated
       raise ArgumentError, "only an instance created from an image is rebuilt" if rebuild && image_ovf.nil?
       raise ArgumentError, "mac_address must be a static MAC address from 00:50:56:00:00:00 to 00:50:56:3f:ff:ff" unless mac_address.nil? || (mac_address.is_a?(String) && MAC_ADDRESS.match?(mac_address))
 
+      raise ArgumentError, "moved_from must be another instance's name" unless moved_from.nil? || (NAME.match?(moved_from.to_s) && moved_from != name)
+
       @volumes = self.class.volumes(volumes)
       raise ArgumentError, "an instance with a volume sets disk_uuid" if @volumes.any? && !disk_uuid
 
       @tenant = tenant
       @name = name
+      @moved_from = moved_from
       @dns_zone = dns_zone
+      @dns_name = dns_name
       @image_ovf = image_ovf
       @disk_label = disk_label
       @arguments = {
@@ -194,7 +200,7 @@ module Generated
     def content = Header.wrap(body)
 
     def body
-      [ (cloud_init_block if requested?), <<~HCL, *@volumes.map { self.class.volume_block(_1) } ].compact.join("\n")
+      found = [ (cloud_init_block if requested?), <<~HCL, *@volumes.map { self.class.volume_block(_1) } ].compact.join("\n")
         module "#{name}" {
           source = "../../modules/#{requested? || @disk_label ? 'vm' : 'vm/imported'}"
 
@@ -205,6 +211,7 @@ module Generated
           value = module.#{name}.ipv4
         }
       HCL
+      @moved_from ? found + Moved.block(@moved_from, name) : found
     end
 
     private
@@ -212,7 +219,9 @@ module Generated
     def cloud_init_block
       # No fleet agent at first boot (FLEET-AGENT-SERVICE): the worker's Ansible run installs it as a service.
       # Its volumes too (VOLUME-DISKS): at first boot, cloud-init formats and mounts them as the volumes step does.
-      arguments = { "hostname" => quoted(name), "admin_user" => "var.admin_user", "ssh_keys" => "var.admin_ssh_public_keys" }
+      # Its DNS name too when it isn't <name>-vm, for the full name first boot gives it (INSTANCE-RENAME).
+      dns = @dns_name && @dns_zone ? { "dns_name" => quoted(@dns_name), "domain" => quoted(@dns_zone) } : {}
+      arguments = { "hostname" => quoted(name), **dns, "admin_user" => "var.admin_user", "ssh_keys" => "var.admin_ssh_public_keys" }
       volumes = @volumes.empty? ? "" : "\n\n  volumes = {\n#{aligned(@volumes.to_h { [ _1['name'], _1['unit'].to_s ] }, indent: '    ')}\n  }"
       <<~HCL
         module "#{cloud_init_name}" {

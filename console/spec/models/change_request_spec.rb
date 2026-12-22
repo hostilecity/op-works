@@ -171,7 +171,7 @@ RSpec.describe ChangeRequest do
     end
 
     it "knows only its kinds, and no longer agent_version, which went with the version file (owner, 2026-12-17)" do
-      expect { described_class.propose!(root: "legacy/fleet", title: "x", files: [ write ], actor: operator, kind: "rename") }.to raise_error(ActiveRecord::RecordInvalid, /Kind/)
+      expect { described_class.propose!(root: "legacy/fleet", title: "x", files: [ write ], actor: operator, kind: "repaint") }.to raise_error(ActiveRecord::RecordInvalid, /Kind/)
       expect { described_class.propose!(root: "legacy/fleet", title: "x", files: [ write ], actor: operator, kind: "agent_version") }.to raise_error(ActiveRecord::RecordInvalid, /Kind/)
     end
   end
