@@ -16,7 +16,8 @@ module Runs
     # ssh-keygen (openssh-client, in the image): only a rebuild's own volumes run reads the key its first contact pinned
     # and, once that contact has succeeded, replaces one host's pinned key with it (VOLUME-REBUILD,
     # Runs::AnsibleWork#with_rebuilt_host_key).
-    TOOLS = %w[terraform packer ansible-playbook ansible-inventory ansible-galaxy age git ssh-keygen].freeze
+    # ssh: only a reboot's looks at its instance (Runs::RebootJob), one fixed command each.
+    TOOLS = %w[terraform packer ansible-playbook ansible-inventory ansible-galaxy age git ssh-keygen ssh].freeze
     BASE_ENV = { "PATH" => "/usr/local/bin:/usr/bin:/bin", "LANG" => "C.UTF-8" }.freeze
     # git options that set configuration or programs: with them git can run anything (an alias with "!", a hook path).
     GIT_REFUSED = /\A(?:-c|--config-env|--exec-path|-C|--upload-pack|--receive-pack|-u)(?:=|\z)|\A-c./
@@ -81,11 +82,13 @@ module Runs
     #
     # stdout_to: a path the tool's standard output goes to (mode 0600) instead of the log, for output that is data, not
     # for reading, and may hold values the log must not (terraform show -json, P1-IMPORT). Errors still reach the log.
-    def run(argv, env: {}, chdir:, allow_failure: false, stdout_to: nil)
+    #
+    # quiet: nothing of it reaches the log, for a look repeated every few seconds whose failure is an answer too.
+    def run(argv, env: {}, chdir:, allow_failure: false, stdout_to: nil, quiet: false)
       check!(argv, env)
-      @log.console("$ #{argv.join(' ')}#{' (output kept for the run, not shown)' if stdout_to}")
-      status = spawn(argv, BASE_ENV.merge("HOME" => chdir).merge(env), chdir, stdout_to)
-      @log.console(status.zero? ? "Finished." : "Exited with status #{status}.")
+      @log.console("$ #{argv.join(' ')}#{' (output kept for the run, not shown)' if stdout_to}") unless quiet
+      status = spawn(argv, BASE_ENV.merge("HOME" => chdir).merge(env), chdir, stdout_to, quiet)
+      @log.console(status.zero? ? "Finished." : "Exited with status #{status}.") unless quiet
       raise Runs::Failure.new("interrupted", "the worker stopped #{argv.first}", exit_status: status) if @interrupted
       raise Runs::Failure.new("exit_status", "#{argv.first} exited with status #{status}", exit_status: status) unless status.zero? || allow_failure
 
@@ -101,11 +104,11 @@ module Runs
       raise ArgumentError, "the environment is a hash of strings" unless env.is_a?(Hash) && env.all? { |k, v| k.is_a?(String) && v.is_a?(String) }
     end
 
-    def spawn(argv, env, chdir, stdout_to)
+    def spawn(argv, env, chdir, stdout_to, quiet)
       output, writer = IO.pipe
       out = stdout_to ? [ stdout_to, File::WRONLY | File::CREAT | File::TRUNC, 0o600 ] : writer
       begin
-        pid = Process.spawn(env, *argv, chdir:, unsetenv_others: true, pgroup: true, in: File::NULL, out:, err: writer)
+        pid = Process.spawn(env, *argv, chdir:, unsetenv_others: true, pgroup: true, in: File::NULL, out:, err: quiet ? File::NULL : writer)
       rescue SystemCallError
         output.close # the tool didn't start: close both ends now, not at GC (review R76-12)
         raise

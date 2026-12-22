@@ -504,6 +504,17 @@
     .setting.gone .setting-act { @apply row-span-1; }
     .setting-foot { @apply mx-4; }
   }
+  /* An instance's quick actions (INSTANCE-REBOOT; mockups instance-actions.css): one status line under its header. */
+  .act-why { @apply text-[13px] leading-[1.4] text-muted; }
+  .act-why a { @apply text-primary underline underline-offset-2; }
+  .act-line { @apply flex flex-wrap items-center gap-x-3 gap-y-2 rounded-[10px] border border-line bg-white px-4 py-[11px] leading-[1.45]; }
+  .act-line .msg { @apply min-w-0 flex-[1_1_150px] [overflow-wrap:anywhere]; }
+  .act-line .end { @apply ml-auto flex items-center gap-3; }
+  .act-line a:not([class]) { @apply font-medium text-primary no-underline; }
+  .act-line.fail { @apply border-[#f0c2c2] text-[#a50e0e]; }
+  .act-line.warn { @apply border-[#ecd28a]; }
+  .state-busy { @apply inline-flex items-center gap-1.5 rounded-full bg-primary-soft py-[3px] pr-2.5 pl-2 text-[13px] font-medium text-primary-dark; }
+  .state-busy::before { content: ""; @apply size-2 rounded-full bg-current; }
   .btn-sm2 { @apply px-3 py-1.5 text-[13px]; }
   .svc-dl { @apply grid grid-cols-[minmax(0,40%)_minmax(0,1fr)] gap-x-3.5 gap-y-1.5 text-[13.5px]; }
   .svc-dl dt { @apply text-muted; }

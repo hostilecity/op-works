@@ -68,7 +68,9 @@ RSpec.describe VsphereGuestinfo do
     expect(reader.reboot("sandbox")).to be(true)
     expect(reboot.with(body: %r{<vim25:_this type="VirtualMachine">42</vim25:_this>})).to have_been_made
     soap("RebootGuest", status: 500, body: envelope("<soapenv:Fault><faultstring>Permission to perform this operation was denied.</faultstring></soapenv:Fault>"))
-    expect { reader.reboot("sandbox") }.to raise_error(described_class::Error, /Permission to perform this operation was denied/)
+    expect { reader.reboot("sandbox") }.to raise_error(described_class::Fault, /Permission to perform this operation was denied/)
+    soap("RebootGuest", status: 503, body: "busy") # no fault: whether the guest was asked isn't known
+    expect { reader.reboot("sandbox") }.to raise_error { |error| expect(error).to be_instance_of(described_class::Error) }
     soap("FindByInventoryPath", body: envelope(%(<FindByInventoryPathResponse xmlns="urn:vim25"/>)))
     expect(reader.reboot("gone")).to be(false)
     expect(reader.ipv4("gone")).to be_nil

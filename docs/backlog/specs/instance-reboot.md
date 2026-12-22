@@ -1,6 +1,6 @@
 # INSTANCE-REBOOT: reboot an instance from its page
 
-Implementation details for the GitHub issue with this key. Requirements: FR-1.2, FR-S.1, FR-S.2, FR-S.4, FR-S.6. Follows the [screen principles](../../mockups/README.md#screen-principles-owner-2026-12-21). The inventory is of main at `2f3844a`; paths are under `console/app/` unless they say otherwise.
+Implementation details for the GitHub issue with this key. Requirements: FR-1.2, FR-2.5, FR-S.1, FR-S.2, FR-S.4, FR-S.6. Follows the [screen principles](../../mockups/README.md#screen-principles-owner-2026-12-21). The inventory is of main at `2f3844a`; paths are under `console/app/` unless they say otherwise.
 
 ## What the owner said and agreed to (2026-12-22)
 
@@ -58,8 +58,10 @@ The guest tools run, SSH answers, and the server's boot id isn't the one saved. 
 
 Without SSH, because Instance access isn't set up or sign-in fails, "back" is never said, only what was seen:
 
-- **The tools stopped and ran again:** it restarted, but the console can't sign in to it.
-- **The tools run and were never seen to stop:** it is running, and whether it restarted isn't known.
+- **The tools run:** it is running, and whether it restarted isn't known, even when they were seen to stop. The tools can be restarted alone.
+- **SSH showed the new boot and then stopped answering:** it restarted, but the console can't sign in to it.
+
+(Corrected while building: tools that stopped and ran again were taken for a restart.)
 
 "Away for 48 seconds" is from the last answer before to the first one after, so it is right to within one look (5 seconds).
 
@@ -101,8 +103,8 @@ In the button's place, checked again by the server when the form is posted and b
 |---|---|---|
 | Refused before asking: tools, power, a backup, vSphere | Was not rebooted, and why | Retry |
 | Asked, and after 10 minutes SSH shows the same boot | Is still running; it may yet restart | Retry |
-| Tools stopped and ran again, no SSH | Restarted, but the console can't sign in to it | Check again |
-| Tools run, no stop seen, no SSH | Is running; the console can't tell whether it restarted | None. It ends there |
+| SSH showed the new boot, then stopped answering | Restarted, but the console can't sign in to it | Check again |
+| Tools run, whether or not they were seen to stop, no new boot seen over SSH | Is running; the console can't tell whether it restarted | None. It ends there |
 | It went down and isn't back in 10 minutes | Isn't back after 10 minutes; look in ESXi | Check again |
 | vSphere stopped answering after asking | Can't tell whether it's back | Check again |
 
@@ -142,9 +144,25 @@ No name is typed: nothing is destroyed.
 - No duration is promised.
 - One instance at a time: no reboot of several from Instances.
 
+## Chosen while building
+
+- **A press stands for 15 minutes.** A reboot still waiting then (the worker was down, or a long check ran before it) ends with "was not rebooted: it waited too long" and Retry, by the worker before it asks or by the every-minute recovery. It never restarts an instance hours later, and the applies behind it go on.
+- **An apply's turn** is recorded on its run (`runs.turn_roots`), under the root's lock. A services change that writes a tunnel applies the root's Terraform too, so it takes a turn; other services changes don't.
+- **A move takes its roots' locks sorted**, not in its Terraform locks' order (target, source, network): two moves between the same tenants in opposite directions could otherwise wait for each other.
+- **A look over SSH is one fixed `ssh` command,** not a play, as a play every 5 seconds is too slow. Same user, key and pinned host keys. It connects to the instance's DNS name, as the inventory does, so no clone is needed. `ssh` joins the tools the worker may run.
+- **Which refusal of `RebootGuest` counts:** a fault from the host asked for nothing, so it is "was not rebooted: vSphere refused it". No answer, or an error that isn't a fault, may have come after the guest was asked, so the worker waits all the same.
+- **Without Instance access** the wait ends as soon as the tools have stopped and run again: nothing more could be learned. It ends with "can't tell whether it restarted". The log says when Instance access isn't set up or its key can't be opened, and that a running backup wasn't looked for.
+- **When SSH shows the new boot but the tools aren't running** after 10 minutes, it isn't back. If vSphere isn't answering then, it can't tell.
+- **Check again doesn't hold the root:** an apply doesn't wait for it, and it isn't refused. While it looks, the line says "Checking whether web-1 is back…". It says how long the instance was away only if it saw both ends.
+- **Each run that blocks is named for what it is:** the services change, services restart, runner restart, volume setup, PostgreSQL maintenance or update, backup, restore, restore test. Suspended says "Suspended: can't reboot".
+- **On the Settings tab** a card's own reason stays during a reboot, as in the mockup.
+- **How it ended is the run's failure reason** (`not_rebooted`, `still_running`, `no_sign_in`, `not_known`, `not_back`, `lost`), so the audit log's `run.finished` says it.
+- **A queued reboot whose job the queue lost** (the worker killed as it took it) is ended by the every-minute recovery, so no apply waits for it for good.
+- **What stops a reboot is said before a code is asked for,** so none is spent on it, and checked again under the root's lock.
+
 ## Text the build changes
 
-Proposed, not approved, and not changed in the mockup pull request.
+Proposed, not approved, and not changed in the mockup pull request. Changed in the build's, for the owner's approval there.
 
 **ADR 0001, a new exception.** "It never [...] changes vSphere, Cloudflare or DNS except by applying a merged commit" gets:
 
@@ -178,9 +196,9 @@ Power off, power on, forced reset, scheduled reboots, rebooting several at once,
 ## Acceptance criteria
 
 - [x] The owner has approved the mockups and answered the questions (2026-12-22).
-- [ ] The built screens match at 1400 and 390 px.
-- [ ] A reboot is reported as back only when the server's boot id changed or, with none saved, its uptime shows that it restarted.
-- [ ] Specs cover every row of "What blocks it"; a change approved, and an Ansible run queued, while a reboot waits, which then goes ahead; an apply of another instance in the root, in both orders; and the race for the lock.
-- [ ] Specs cover every row of both tables of endings, with the worker killed at each step. Check again restarts nothing.
-- [ ] A spec checks that `console_vm` in `config/console.yml` names an instance that exists in the repository, so the refusal can't quietly stop matching.
-- [ ] The audit log has who asked and how it ended. ADR 0001, ADR 0003 and the requirements say what is above.
+- [x] The built screens match at 1400 and 390 px.
+- [x] A reboot is reported as back only when the server's boot id changed or, with none saved, its uptime shows that it restarted.
+- [x] Specs cover every row of "What blocks it"; a change approved, and an Ansible run queued, while a reboot waits, which then goes ahead; an apply of another instance in the root, in both orders; and the race for the lock.
+- [x] Specs cover every row of both tables of endings, with the worker killed at each step. Check again restarts nothing.
+- [x] A spec checks that `console_vm` in `config/console.yml` names an instance that exists in the repository, so the refusal can't quietly stop matching.
+- [x] The audit log has who asked and how it ended. ADR 0001, ADR 0003 and the requirements say what is above.

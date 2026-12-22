@@ -45,6 +45,7 @@ In `docs/mockups/console/`: `code-waiting.html` (a waiting change without the bo
 | `skip_rebuild_backup` | `instances_controller.rb:17` | Always | `instances/_rebuild_dialog.html.erb:44`, a dialog | 8 hours |
 | `resume_move` | `change_requests_controller.rb:21` | Always | `change_requests/_move_ways.html.erb:13` | 8 hours |
 | `abandon_move` | `change_requests_controller.rb:23` | Always | `change_requests/_move_ways.html.erb:23` | 8 hours |
+| `reboot_instance` (added by [INSTANCE-REBOOT](instance-reboot.md)) | `instances_controller.rb` | New | `instances/_reboot_dialog.html.erb`, a dialog | 8 hours |
 | `upgrade_postgres` | `postgres_controller.rb:8` | Always | `instances/_postgres_dialogs.html.erb:201`, a dialog | 8 hours |
 | `promote_image` | `images_controller.rb:7` | Always | `images/show.html.erb:53` | 8 hours |
 | `change_service_secret` | `service_secrets_controller.rb:5` | By the window | `service_secrets/index.html.erb:30` (every row) and `:53` | 8 hours |
