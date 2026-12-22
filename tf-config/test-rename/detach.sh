@@ -10,7 +10,10 @@
 
 KEEP=vsphere_virtual_disk.spike-rename_keep
 TARGET="[datastore1] volumes/spike-rename/data.vmdk"
-REMOVE_DISK="Virtual machine > Change Configuration > Remove disk (VirtualMachine.Config.RemoveDisk)"
+TARGET_LINE='^([^ ]+ ){6}\[datastore1\] volumes/spike-rename/data\.vmdk$' # its line in DISKS, whole
+REMOVE_DISK=VirtualMachine.Config.RemoveDisk
+# Exported in the shell this was started from, they would reach every program run here.
+export -n COOKIE SESSION HEADERS ANSWER
 ROLE=$KIT/../../ansible/roles/volumes/files # the console's own mount and unmount
 COOKIE=
 BLANK_LINE=$'\n\n'
@@ -60,7 +63,7 @@ property() { xml "string(//$(el propSet)[$(el name)=\"$1\"]/$(el val))"; }
 
 # Which certificate the host must show: one this Mac trusts, or the one the console's settings name.
 certificate() {
-  local pem print answer
+  local pem print answer refused=0
   TLS=(--proto '=https')
   if curl -q -sS --noproxy '*' --connect-timeout 10 --max-time 30 "${TLS[@]}" -o /dev/null "https://$SERVER/" 2> /dev/null; then return 0; fi
   pem=$(openssl s_client -connect "$SERVER:443" -servername "$SERVER" < /dev/null 2> /dev/null | openssl x509 2> /dev/null) || pem=
@@ -74,10 +77,14 @@ certificate() {
   fi
   # -k only leaves out who signed it: curl still refuses any other key than this one, before it sends anything.
   TLS+=(-k --pinnedpubkey "sha256//$(openssl x509 -noout -pubkey <<< "$pem" | openssl pkey -pubin -outform der 2> /dev/null | openssl dgst -sha256 -binary | openssl enc -base64)")
+  # And that this Mac's curl does refuse one: a key that can't be the host's must end in its error 90.
+  curl -q -sS --noproxy '*' --connect-timeout 10 --max-time 30 --proto '=https' -k --pinnedpubkey "sha256//AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" -o /dev/null "https://$SERVER/" 2> /dev/null || refused=$?
+  [ "$refused" = 90 ] || stop "this Mac's curl didn't refuse a wrong certificate (it ended with $refused, not 90), so no password was asked for"
 }
 
 sign_in() {
-  local user password manager
+  local user password
+  export -n user password
   SERVER=$(setting vsphere_server)
   case $SERVER in "" | *[!A-Za-z0-9.-]*) echo "terraform.tfvars has no plain vsphere_server = \"...\" line." >&2; exit 2 ;; esac
   certificate
@@ -141,9 +148,11 @@ hardware() {
     DISKS="$DISKS$(xml "concat(($disk)[$at]/$(el key), ' ', ($disk)[$at]/$(el controllerKey), ' ', ($disk)[$at]/$(el unitNumber), ' ', ($disk)[$at]/$(el capacityInKB), ' ', ($disk)[$at]/$(el backing)/$(el diskMode), ' ', count(($disk)[$at]/$(el backing)/$(el parent)), ' ', ($disk)[$at]/$(el backing)/$(el fileName))")"$'\n'
     at=$((at + 1))
   done
+  # An answer without the disks would read as a volume that is off already.
+  others | grep -qE '^[^ ]+ [^ ]+ 0 ' || stop "the host didn't list the VM's system disk, so its answer can't be trusted"
 }
-targets() { grep -cE "^([^ ]+ ){6}\[datastore1\] volumes/spike-rename/data\.vmdk\$" <<< "$DISKS" || true; }
-others() { grep -vE "^([^ ]+ ){6}\[datastore1\] volumes/spike-rename/data\.vmdk\$" <<< "$DISKS" | grep . || true; }
+targets() { grep -cE "$TARGET_LINE" <<< "$DISKS" || true; }
+others() { grep -vE "$TARGET_LINE" <<< "$DISKS" | grep . || true; }
 
 # The request, for the one disk whose file is exactly the volume's: read just before, and refused by the host when the VM
 # changed since (changeVersion).
@@ -151,7 +160,8 @@ remove_disk() {
   local key controller unit kb mode parents file task state tries=0
   hardware
   [ "$(targets)" = 1 ] || stop "the VM has $(targets) disks with the volume's file, not one, so nothing was sent"
-  read -r key controller unit kb mode parents file < <(grep -F "$TARGET" <<< "$DISKS")
+  read -r key controller unit kb mode parents file < <(grep -E "$TARGET_LINE" <<< "$DISKS")
+  [ "$file" = "$TARGET" ] || stop "the disk picked isn't the volume's, so nothing was sent"
   [ "$unit" != 0 ] || stop "that is the system disk, so nothing was sent"
   if [ "$parents" != 0 ] || [ "$SNAPSHOTS" != 0 ]; then stop "the VM has a snapshot, so nothing was sent"; fi
   soap "$(sed -e "s|@VM@|$MACHINE|" -e "s|@VERSION@|$VERSION|" -e "s|@KEY@|$key|" -e "s|@FILE@|$file|" -e "s|@MODE@|$mode|" -e "s|@CONTROLLER@|$controller|" -e "s|@UNIT@|$unit|" -e "s|@KB@|$kb|" "$KIT/detach.xml")"

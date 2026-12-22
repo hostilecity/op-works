@@ -8,7 +8,7 @@ One throwaway VM, about 25 minutes. It tries what [VOLUME-DELETE-ATTACHED](../ba
 
 On your Mac, on the VPN, everything the rename spike needed: Terraform 1.17 and `jq`, your clone on up-to-date `main` with `tf-config/terraform.tfvars`, the SSH key loaded, and the Debian image's `.ova`. Also:
 
-- **The console's own ESXi user and password.** The user is in the console: Settings › Integrations › ESXi host. The console can't show the password, so take it from where you keep it. You type it in the window; the kit never saves it.
+- **The console's own ESXi user and password.** The user is in the console: Settings › Integrations › ESXi host. The console can't show the password, so take it from where you keep it. You type it in the window; the kit never saves it. **After two refusals, stop and check the password:** ESXi locks an account after several, and this is the console's own.
 - That page's certificate fingerprint. The kit asks you to compare it.
 - In ESXi's host client, no `spike-old` or `spike-new` under **Virtual Machines**, and no `spike-rename` folder under **datastore1 › volumes**.
 
@@ -39,7 +39,7 @@ One at a time. Each ends with `is done` and names the next. **`FAIL`** is an ans
 
 `keep` must stay mounted, with its label and its file, all the way through.
 
-**If `detach` says the role lacks Remove disk,** that is the first answer, and nothing was changed. In ESXi's host client: **Manage › Security & users › Roles**, edit the console's role, and tick **VirtualMachine › Config › RemoveDisk**. Save, and run `./spike.sh detach` again. The console will need this permission anyway, so leave it on.
+**If `detach` says the role lacks `VirtualMachine.Config.RemoveDisk`,** that is the first answer, and nothing was changed. In ESXi's host client: **Manage › Security & users › Roles**, edit the console's role, and tick `VirtualMachine.Config.RemoveDisk`. The role covers every VM on the host, so this lets the console take a disk off any of them, not only the spike's. Save, and run `./spike.sh detach` again. The console will need this permission anyway, so leave it on.
 
 ## Afterwards
 

@@ -63,7 +63,12 @@ PY
     echo "fstab=$(grep -c '^LABEL=opw-data ' /etc/fstab || true)"
     ;;
   # Something that uses the volume, so an unmount fails; and its end.
-  busy) systemd-run --quiet --unit=spike-busy --working-directory=/srv/data sleep 900; sleep 1 ;;
+  busy)
+    # One an earlier try left would refuse the new one its name.
+    systemctl stop spike-busy 2> /dev/null || true
+    systemd-run --quiet --unit=spike-busy --working-directory=/srv/data sleep 900
+    sleep 1
+    ;;
   idle) systemctl stop spike-busy ;;
   *) echo "guest.sh: $1?" >&2; exit 2 ;;
 esac
