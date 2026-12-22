@@ -27,6 +27,9 @@ RSpec.describe Runs::RenameCheck do
       dns_only = rename_change!(instance, name: "web-1", dns_label: "store", state: "rejected")
       expect(refusals(rename_plan("web-1", "web-1", dns: %w[web-1-vm store]), change: dns_only)).to eq([])
 
+      other = { "web-1-ipv4" => { "actions" => %w[delete] } }
+      expect(refusals(rename_plan("web-1", "web-1", dns: %w[web-1-vm store], outputs: other), change: dns_only)).to eq([ "delete output web-1-ipv4" ])
+
       name_only = rename_change!(instance, dns_label: "web-1-vm", state: "rejected")
       expect(refusals(rename_plan(dns: %w[web-1-vm web-1-vm]), change: name_only)).to eq([])
       expect(refusals(rename_plan, change: name_only)).to eq([ "delete and create module.shop-1.cloudflare_record.this[0]" ])
