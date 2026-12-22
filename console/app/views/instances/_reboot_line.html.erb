@@ -1,0 +1,23 @@
+<%# The one status line under an instance's header (INSTANCE-REBOOT; mockups instance-reboot-running.html and
+    instance-reboot-states.html): its reboot under way, back for 10 minutes, or how it failed until the next one. %>
+<%# locals: (instance:, reboot:) %>
+<% details = link_to("Details", run_path(reboot.run)) %>
+<% if reboot.under_way? %>
+  <div class="act-line" role="status" id="reboot_line">
+    <span class="setting-spin" aria-hidden="true"></span>
+    <span class="msg"><%= reboot_progress(reboot) %></span>
+    <span class="end"><%= details %></span>
+  </div>
+<% else %>
+  <% retrying = reboot.retry? && reboot_stop.nil? %>
+  <% button = retrying || reboot.check_again? %>
+  <div class="act-line <%= reboot.level %>" role="<%= reboot.level == :fail ? "alert" : "status" %>" id="reboot_line">
+    <%= status(reboot.level, "") %>
+    <span class="msg"><%= reboot.words %><% if reboot.unchecked? && InstanceService.for(instance)&.any? %> Its services check may not have started: <%= link_to "Check now", instance_path(instance, tab: "services") %><% end %><% if button %> <%= details %><% end %></span>
+    <span class="end">
+      <% if retrying %><%= link_to "Retry", reboot_dialog_path(instance, tab: instance_tab), id: "reboot_open", class: "btn-outline btn-sm2" %>
+      <% elsif reboot.check_again? %><%= button_to "Check again", check_reboot_instance_path(instance, tab: instance_tab), id: "check_reboot", class: "btn-outline btn-sm2" %>
+      <% else %><%= details %><% end %>
+    </span>
+  </div>
+<% end %>

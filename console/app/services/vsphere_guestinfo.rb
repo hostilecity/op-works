@@ -8,6 +8,8 @@ class VsphereGuestinfo
   class Error < StandardError; end
   # The host refused the sign-in: polling again won't help.
   class Refused < Error; end
+  # The host answered a request with a fault: it was not done. Any other Error, and no answer, leaves that open.
+  class Fault < Error; end
 
   NS = { "soapenv" => "http://schemas.xmlsoap.org/soap/envelope/", "vim25" => "urn:vim25" }.freeze
   # A standalone host's only datacenter (ADR 0005); the VM is at the top of its VM folder, as Terraform creates it.
@@ -60,7 +62,8 @@ class VsphereGuestinfo
   end
 
   # Asks the VM's guest tools to restart the guest (RebootGuest, which needs VirtualMachine.Interact.Reset). Returns
-  # false when no VM has that name; raises Error when the host refuses.
+  # false when no VM has that name; raises Fault or Refused when the host refuses. It returns as soon as the guest is asked:
+  # it doesn't mean the guest restarted.
   def reboot(vm_name)
     session(vm_name) do |_content, vm|
       soap("<vim25:RebootGuest><vim25:_this type=\"VirtualMachine\">#{x(vm)}</vim25:_this></vim25:RebootGuest>")
@@ -233,7 +236,7 @@ class VsphereGuestinfo
 
   def soap(body)
     response = raw_soap(body)
-    raise Error, "the host answered #{fault(response)}" unless response.ok?
+    raise (fault_text(response) ? Fault : Error), "the host answered #{fault(response)}" unless response.ok?
 
     Nokogiri::XML(response.body)
   end
@@ -247,10 +250,9 @@ class VsphereGuestinfo
 
   def text(doc, name) = doc.at_xpath("//vim25:#{name}", NS)&.text
 
-  def fault(response)
-    text = Nokogiri::XML(response.body).at_xpath("//faultstring")&.text
-    [ "HTTP #{response.status}", text.presence&.first(200) ].compact.join(": ")
-  end
+  def fault_text(response) = Nokogiri::XML(response.body).at_xpath("//faultstring")&.text.presence
+
+  def fault(response) = [ "HTTP #{response.status}", fault_text(response)&.first(200) ].compact.join(": ")
 
   def x(value) = ERB::Util.html_escape(value.to_s)
 end

@@ -16,13 +16,19 @@
 <% end %>
 <% tab = instance_tab %>
 <% content_for :actions do %>
-  <%= instance_state(@instance) %>
+  <%= instance_header_state(@instance) %>
   <% if @instance.protected %><span class="chip">Protected</span><% end %>
   <span class="grow"></span>
-  <%= button_to refresh_instances_path(tenant: @instance.tenant, instance_id: @instance.id, tab:), class: "text-action", form_class: "inline" do %>
-    <%= icon(:refresh, size: 18) %>Refresh
+  <%= button_to refresh_instances_path(tenant: @instance.tenant, instance_id: @instance.id, tab:), class: "btn-outline btn-sm2 gap-1.5", form_class: "inline" do %>
+    <%= icon(:refresh, size: 16) %>Refresh
+  <% end %>
+  <%# Reboot, on every tab (INSTANCE-REBOOT; mockup instance-reboot.html), or the short reason in its place. %>
+  <% if reboot_in_header? %>
+    <% if reboot_stop %><span class="act-why" id="reboot_blocked"><%= blocked_why(@instance, reboot_stop) %></span>
+    <% else %><%= link_to "Reboot", reboot_dialog_path(@instance, tab:), id: "reboot_open", class: "btn-outline btn-sm2" %><% end %>
   <% end %>
 <% end %>
+<% if instance_reboot %><%= render "reboot_line", instance: @instance, reboot: instance_reboot %><% end %>
 <% values = ChangeRequest.generated_values(@instance) %>
 <dl class="flex flex-wrap gap-x-8 gap-y-2 text-sm">
   <div class="flex flex-col"><dt class="hint text-xs">Tenant</dt><dd><%= tenant_label(@instance.tenant, link: true, class: "text-primary") %></dd></div>
@@ -178,3 +184,4 @@
 <% else %>
   <%= render "service_tab", instance: @instance, marketplace: instance_marketplace, entry: instance_marketplace.entry(tab) %>
 <% end %>
+<% if params[:dialog] == "reboot" %><%= render "reboot_dialog", instance: @instance, reboot: @reboot %><% end %>

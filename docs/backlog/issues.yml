@@ -1544,7 +1544,7 @@
   labels:
   - "area:console"
   - "area:worker"
-  covers: [FR-1.2, FR-S.1, FR-S.2, FR-S.4, FR-S.6]
+  covers: [FR-1.2, FR-2.5, FR-S.1, FR-S.2, FR-S.4, FR-S.6]
   spec: specs/instance-reboot.md
   goal: "Reboot on an instance's page asks its guest to restart cleanly through ESXi, with a confirmation and no pull request, and says when it is back."
   done:

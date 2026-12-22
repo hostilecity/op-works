@@ -41,6 +41,9 @@ module Runs
 
   class Ended < Error; end
 
+  # A backup asked for while its instance reboots (INSTANCE-REBOOT): nothing was started.
+  class Rebooting < Error; end
+
   # The job waits for something outside the console (CI, before an apply's merge) without holding a worker thread:
   # RunJob parks the run, still running, and enqueues its job again after wait (review of #253).
   class Parked < Error
@@ -75,7 +78,8 @@ module Runs
       "backup_now" => Runs::BackupNowJob,
       "runner_read" => Runs::RunnerReadJob, "runner_restart" => Runs::RunnerRestartJob,
       "services_restart" => Runs::ServicesRestartJob,
-      "tunnel_read" => Runs::TunnelReadJob, "volumes" => Runs::VolumesJob
+      "tunnel_read" => Runs::TunnelReadJob, "volumes" => Runs::VolumesJob,
+      "reboot" => Runs::RebootJob
     }
   end
 
@@ -180,7 +184,16 @@ module Runs
   # The PostgreSQL tab's read, and Back up now (SERVICE-TABS-POSTGRES), of one instance, unless one is queued or running.
   def read_postgres!(tenant:, name:, actor:) = start_once!("postgres_read", tenant:, name:, actor:)
 
-  def back_up_now!(tenant:, name:, actor:) = start_once!("backup_now", tenant:, name:, actor:)
+  # Its key isn't the Ansible one a reboot shares, so it is refused (Rebooting) while the instance reboots, decided under
+  # the root's lock (RootTurn, INSTANCE-REBOOT). extra: a rebuild's (RebuildRequest#back_up!).
+  def back_up_now!(tenant:, name:, actor:, **extra)
+    Run.transaction do
+      RootTurn.take([ tenant ])
+      raise Rebooting, "#{name} is rebooting: back it up when that's done." if Reboot.under_way?(tenant, name)
+
+      start_once!("backup_now", tenant:, name:, actor:, **extra)
+    end
+  end
 
   # Starts job_type for one instance unless one is queued or running for it. Returns the run, or nil.
   def start_once!(job_type, tenant:, name:, actor:, **extra)
@@ -195,7 +208,8 @@ module Runs
   # at worker start and every minute (config/recurring.yml). Another worker's live run keeps its heartbeat and is left
   # alone, so a deploy that starts the new worker before the old one finishes does not end the old one's run.
   #
-  # Also ends a queued run that never got its job (review R71-13). Returns how many runs it ended.
+  # Also ends a queued run that never got its job (review R71-13), and a queued reboot whose job the queue lost, which
+  # every apply on its root would wait for (INSTANCE-REBOOT). Returns how many runs it ended.
   def recover_interrupted!(now: Time.current)
     stale = Run.where(state: "running").where("heartbeat_at IS NULL OR heartbeat_at < ?", now - STALE_AFTER).pluck(:id)
     unqueued = Run.where(state: "queued", queued_job_id: nil).where(created_at: ...(now - UNQUEUED_AFTER)).pluck(:id)
@@ -205,11 +219,15 @@ module Runs
       end
     end
     DeployPause.clear_stale!(now:)
-    ended + unqueued.count do |id|
+    unqueued = unqueued.count do |id|
       end_run(id, now:, reason: "not_queued", note: ->(_) { "Not queued: the worker stopped before this run's job was queued." }) do |run|
         run.queued? && run.queued_job_id.nil?
       end
     end
+    lost = Run.where(job_type: "reboot", state: "queued").where.not(queued_job_id: nil).to_a.count do |waiting|
+      job_lost?(waiting.queued_job_id) && end_run(waiting.id, now:, reason: "not_queued", note: ->(_) { "Not started: the worker stopped as it took this run's job." }, &:queued?)
+    end
+    ended + unqueued + lost
   end
 
   def interrupted_note(run)
@@ -228,6 +246,14 @@ module Runs
     return false unless job_id && SolidQueue::Job.table_exists?
 
     SolidQueue::Job.where(active_job_id: job_id, finished_at: nil).exists?
+  end
+
+  # Whether the queue will never run the job: it has none unfinished, or its worker was killed as it took it, which leaves
+  # it failed.
+  def job_lost?(job_id)
+    return false unless SolidQueue::Job.table_exists?
+
+    SolidQueue::Job.where(active_job_id: job_id, finished_at: nil).where.missing(:failed_execution).none?
   end
 
   # Ends one run under its row lock if it is still in the state the block expects. finish! checks the state again.

@@ -25,6 +25,8 @@ class PostgresController < ApplicationController
     return back(dialog: "backup_busy", anchor: "backups") unless run
 
     back(dialog: "backup_started", run: run.id, anchor: "backups")
+  rescue Runs::Rebooting => e
+    back(alert: e.message, anchor: "backups")
   end
 
   def maintain

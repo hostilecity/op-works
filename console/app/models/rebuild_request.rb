@@ -205,9 +205,11 @@ class RebuildRequest
     end
 
     RequestLock.hold(self) do
-      run = Runs.start_once!("backup_now", tenant: instance.tenant, name: instance.name, actor:, rebuild: GATE, confirm_name: (instance.name if confirm_name == instance.name),
-                                           confirmed_data: self.class.confirmed_digest(data_on_system_disk))
+      run = Runs.back_up_now!(tenant: instance.tenant, name: instance.name, actor:, rebuild: GATE, confirm_name: (instance.name if confirm_name == instance.name),
+                              confirmed_data: self.class.confirmed_digest(data_on_system_disk))
       run || refused("A backup of #{instance.name} is running already: rebuild once it ends.")
+    rescue Runs::Rebooting => e
+      refused(e.message)
     end
   end
 

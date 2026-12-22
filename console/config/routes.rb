@@ -52,6 +52,9 @@ Rails.application.routes.draw do
     # Its volumes run again, carrying the rebuild (the run page's Retry, or the card's).
     post :rebuild_volumes, on: :member
     post :move, on: :member
+    # Reboot (INSTANCE-REBOOT), a worker run with no change; and Check again, which only looks.
+    post :reboot, on: :member
+    post :check_reboot, on: :member
     post :check_services, on: :member
     # The Services tab's marketplace (SERVICES-MARKETPLACE): each opens a change of the VM's services file; install_services
     # retries a requested VM's first install.

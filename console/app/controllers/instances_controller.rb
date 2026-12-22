@@ -7,7 +7,7 @@ class InstancesController < ApplicationController
   include ShowsTenantPage
 
   before_action -> { refuse_unknown_tenant(instances_path) }
-  before_action :load_instance, only: %i[show resize retire rebuild rebuild_volumes move check_services install_service edit_service remove_service install_services check_approve_services expose unexpose change_backups sizes check_backups refresh_tunnel tunnel_route test_restore restore refresh_runner restart_runner restart_services]
+  before_action :load_instance, only: %i[show resize retire rebuild rebuild_volumes move reboot check_reboot check_services install_service edit_service remove_service install_services check_approve_services expose unexpose change_backups sizes check_backups refresh_tunnel tunnel_route test_restore restore refresh_runner restart_runner restart_services]
   before_action -> { response.headers["Cache-Control"] = "no-store" }, only: %i[show resize retire rebuild move restore]
   # Replacing a database (SERVICE-TABS-POSTGRES, FR-5.4): its name typed, checked before the code so a wrong name doesn't
   # spend one, then a fresh second factor.
@@ -307,6 +307,21 @@ class InstancesController < ApplicationController
     redirect_to(back, alert: "The volumes step on #{@instance.name} is already running.")
   end
 
+  # Reboot (INSTANCE-REBOOT, FR-2.5; mockups instance-reboot*.html): a clean restart of the guest by the worker, with no
+  # change. Refused when something started since the dialog was opened, which then says so.
+  def reboot
+    params[:dialog] = "reboot"
+    return render(:show, status: :unprocessable_content) unless @reboot.submit!(actor: Current.operator)
+
+    redirect_to instance_path(@instance, tab: helpers.instance_tab)
+  end
+
+  # Check again: looks whether the last reboot is back, and restarts nothing. The page says how it goes.
+  def check_reboot
+    @reboot.check_again!(actor: Current.operator)
+    redirect_to instance_path(@instance, tab: helpers.instance_tab)
+  end
+
   # Move to another tenant (TENANT-MOVE, ADR 0023 point 5; mockup instance-move.html): one change across the target's,
   # the source's and the network project's roots, once a target is picked and the name typed (it restarts the VM and
   # changes its address).
@@ -443,6 +458,7 @@ class InstancesController < ApplicationController
     @rebuild = RebuildRequest.new(instance: @instance)
     @move = MoveRequest.new(instance: @instance, target: move_target)
     @resize = default_resize
+    @reboot = RebootRequest.new(instance: @instance)
   end
 
   # The move's target tenant (its key), from the Settings tab's select; by default the first that can be chosen.
