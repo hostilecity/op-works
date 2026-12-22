@@ -74,3 +74,12 @@ The rebuild in the decision above, as built. Each point is the owner's, 2026-12-
   - **The plan check** requires a rebuilt VM's MAC address to be the static one its file sets, in that range. A static MAC address outside the range is refused in any plan.
   - **Legacy instances** follow the same rules.
 - **No downtime estimate** is shown (owner, 2026-12-21).
+
+## Amendment: detaching a volume (VOLUME-DELETE-ATTACHED; owner, 2026-12-22)
+
+Not built yet: the mockups wait for the owner's approval, and the detach for its hand test.
+
+- **Detach, then Delete** (owner, 2026-12-22: "Two-step: Detach, then Delete"). Detach is a change of its own on an attached volume. The console unmounts it, and the worker takes its disk off the instance through the vSphere API and keeps the file ("the console detaches for you"). It is then unattached, in the instance's volumes file, as a retired instance's volume is. It can be attached again or deleted. Until now, only a retire detached a volume.
+- **Terraform can't do it.** On an instance created from an image it never takes the disk off (hand test, 2026-12-22, #386), and on any instance it deletes the file first.
+- **A failed unmount stops it before anything else** (owner, 2026-12-22), with nothing changed.
+- **Delete is for an unattached volume only, and is idempotent** (owner, 2026-12-22): tried again after a partial or finished delete, it ends well, a file already gone included.
