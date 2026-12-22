@@ -50,6 +50,10 @@ RSpec.describe Runs::ApplyJob do
     expect(infrastructure_token_request("op-works", "contents" => "read")).to have_been_made.once
   end
 
+  it "runs every other example here, and in the other jobs' specs, with nothing recorded (BrokenSteps)" do
+    expect { ChangeStep.transaction { nil } }.to raise_error(ActiveRecord::StatementInvalid)
+  end
+
   it "records Final checks once however often it parks, then the kind's step (CHANGE-STEPS)", :records_steps do
     stub_ci(workflows: { "infra-ci.yml" => [ [ { status: "queued" } ], ci_passed ], "console-ci.yml" => [ ci_passed ] })
     approve
