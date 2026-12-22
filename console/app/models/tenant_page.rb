@@ -112,8 +112,10 @@ class TenantPage
 
   def recent_changes = (@recent_changes ||= ChangePage.for(changes.order(id: :desc).limit(RECENT).to_a))
 
-  # Its changes that wait on the owner: approvals, and failed applies to plan again (as the bell lists them).
-  def changes_needing_you = (@changes_needing_you ||= changes.waiting.or(changes.plan_again).order(:id).to_a)
+  # Its changes that wait on the owner: approvals, and those that need attention (as the bell lists them).
+  def changes_needing_you
+    @changes_needing_you ||= changes.where(id: changes.waiting.select(:id)).or(changes.where(id: ChangePage.needing_attention.map { _1.change.id })).order(:id).to_a
+  end
 
   def recent_runs = (@recent_runs ||= RunTitle.for(Run.listed.apart.where(root: key).order(created_at: :desc, id: :desc).limit(RECENT).to_a))
 

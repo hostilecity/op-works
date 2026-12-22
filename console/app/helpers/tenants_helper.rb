@@ -104,6 +104,6 @@ module TenantsHelper
 
     detail = needing.map { "#{ChangeTitle.new(_1).now} #{_1.waiting_for_approval? ? 'waiting' : 'needs attention'}" }.join("; ")
     TenantSignal.new(label: "Changes", value: "#{needing.size} #{needing.one? ? 'needs' : 'need'} you", detail:,
-                     level: needing.any?(&:failed?) ? :fail : :warn, tab: "activity")
+                     level: needing.all?(&:waiting_for_approval?) ? :warn : :fail, tab: "activity")
   end
 end

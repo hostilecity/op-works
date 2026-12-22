@@ -44,9 +44,10 @@ RSpec.describe "Activity", :signed_in, type: :request do
     end
   end
 
+  # Those the query cache answers count too: whether two lists of ids are the same is chance.
   def queries
     count = 0
-    counter = ->(*, payload) { count += 1 unless payload[:name].in?(%w[SCHEMA TRANSACTION]) || payload[:cached] }
+    counter = ->(*, payload) { count += 1 unless payload[:name].in?(%w[SCHEMA TRANSACTION]) }
     ActiveSupport::Notifications.subscribed(counter, "sql.active_record") { yield }
     count
   end
@@ -170,6 +171,24 @@ RSpec.describe "Activity", :signed_in, type: :request do
       few = queries { get activity_path }
       20.times { |i| followed!("vm#{i}", "succeeded") }
       expect(queries { get activity_path }).to eq(few)
+    end
+
+    it "reads those that failed, stopped or were tried again in as few, and filters them by status in as few" do
+      add = lambda do |i|
+        change!("resize", "a#{i}", state: "failed", merge_sha: "c" * 40, apply_run: run!("apply", state: "failed", parameters: { "change_request" => 0 }))
+        followed!("b#{i}", "failed")
+        followed!("c#{i}", "failed")
+        run!("volumes", parameters: { "tenant" => "legacy/fleet", "instance" => "c#{i}" })
+        change!("retire", "d#{i}", fleet_state: "retire_failed", fleet_host_id: i)
+      end
+      add.(0)
+      paths = [ activity_path, activity_path(status: "needs_attention"), activity_path(status: "done") ]
+      paths.each { get _1 }
+      few = paths.map { |path| queries { get path } }
+      (1..8).each { add.(_1) }
+      expect(paths.map { |path| queries { get path } }).to eq(few)
+      get activity_path(status: "needs_attention")
+      expect(rows.size).to eq(27)
     end
   end
 

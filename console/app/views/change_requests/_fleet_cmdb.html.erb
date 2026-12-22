@@ -1,7 +1,7 @@
 <%# The change's host in fleet-cmdb (ADR 0015): a retire's, or a Remove of the fleet agent's (FLEET-AGENT-SERVICE), and
     what to do when it didn't go or is the operator's to do. A request's pre-registration, from before
     FLEET-AGENT-SERVICE, stays readable. %>
-<%# locals: (change:) %>
+<%# locals: (change:, attention:) %>
 <% name = change.instance_name %>
 <% said = {
      "registering" => "Pre-registering in fleet-cmdb.", "registered" => "Pre-registered in fleet-cmdb#{" as host ##{change.fleet_host_id}" if change.fleet_host_id}.",
@@ -10,8 +10,7 @@
      "retire_failed" => "Its host couldn't be retired in fleet-cmdb."
    }.fetch(change.fleet_state) %>
 <% said = "Its host may not be retired in fleet-cmdb." if change.fleet_lost? %>
-<% attention = ChangePage::FLEET_ATTENTION.include?(change.fleet_state) || change.fleet_lost? %>
-<% gone = change.kind == "retire" ? "#{name} is gone. " : "The agent is gone from #{name}. " if attention || %w[absent by_hand].include?(change.fleet_state) %>
+<% gone = change.kind == "retire" ? "#{name} is gone. " : "The agent is gone from #{name}. " if attention || %w[absent by_hand unchecked retire_failed].include?(change.fleet_state) || change.fleet_lost? %>
 <%# A host the console never had, or that is the operator's to retire, is a note: the change is done. %>
 <section class="chg-card <%= attention ? "chg-alert warn" : "chg-say" %>" id="fleet_cmdb" aria-label="fleet-cmdb">
   <p class="<%= attention ? "now" : "say" %>" role="status"><%= gone %><%= said %></p>

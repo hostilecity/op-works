@@ -165,21 +165,35 @@ RSpec.describe "The bell", :signed_in, type: :request do
     expect(groups["Other activity that failed (2)"].size).to eq(2)
   end
 
-  # CHANGE-STEPS made such a run a step of its change: the bell says so once, under the change, and links to its page.
-  describe "a failed run that follows a change" do
-    let(:apply) { run(job_type: "apply", state: "succeeded", parameters: { "root" => "legacy/fleet" }) }
+  # A failure is in the bell once: as its change's item while that change's page says it needs attention (owner,
+  # 2026-12-22), or by itself. It goes once the page says it is settled.
+  describe "what follows a change" do
+    let(:apply) { run(job_type: "apply", state: "succeeded", parameters: { "root" => "legacy/fleet", "change_request" => 0 }) }
     let(:add) { change("db-1", state: "applied", apply_run: apply) }
+    let(:on) { { "tenant" => "legacy/fleet", "instance" => "db-1" } }
 
-    def volumes(**) = run(job_type: "volumes", parameters: { "tenant" => "legacy/fleet", "instance" => "db-1" }, **)
+    def volumes(**) = run(job_type: "volumes", parameters: on, **)
+
+    def restart(**) = run(job_type: "services_restart", parameters: on, **)
+
+    def follows(change, name, run, at: now - 2.hours) = ChangeStep.create!(change_request: change, apply_run: change.apply_run, run:, name:, state: "follows", created_at: at)
+
+    # Another applied change of db-1, by its kind alone.
+    def later(kind, **attributes)
+      ran = run(job_type: "apply", state: "succeeded", parameters: {}, started_at: now)
+      change("db-1", state: "applied", apply_run: ran).tap { _1.update_columns(kind:, **attributes) }
+    end
+
+    def hrefs = bell.css("a.bell-item").pluck("href")
 
     before { instance("db-1") }
 
     it "is the change's item, for its first run and for another try, and one item either way" do
-      ChangeStep.create!(change_request: add, apply_run: apply, run: volumes(created_at: now - 2.hours), name: "check_volumes", state: "follows", created_at: now - 2.hours)
+      follows(add, "check_volumes", volumes(created_at: now - 2.hours))
       load
-      item = "Failure: Create db-1 fleet (Legacy) Legacy · Couldn't check db-1's volumes, 12 Dec 13:20 UTC Open →"
+      item = "Failure: Create db-1 fleet (Legacy) Legacy · 12 Dec 13:20 UTC: Couldn't check db-1's volumes Open →"
       expect(groups).to eq("Needs attention (1)" => [ item ])
-      expect(bell.at_css("a.bell-item")["href"]).to eq(change_request_path(add))
+      expect(hrefs).to eq([ change_request_path(add) ])
       volumes # tried again, from the change's page or the run's, which names no change
       load
       expect(groups).to eq("Needs attention (1)" => [ item ])
@@ -189,8 +203,8 @@ RSpec.describe "The bell", :signed_in, type: :request do
     end
 
     it "goes once a later run of any kind did the work, as the change's page says" do
-      ChangeStep.create!(change_request: add, apply_run: apply, run: volumes(created_at: now - 2.hours), name: "check_volumes", state: "follows", created_at: now - 2.hours)
-      run(job_type: "volumes", state: "succeeded", parameters: { "tenant" => "legacy/fleet", "instance" => "db-1", "change_request" => 0 })
+      follows(add, "check_volumes", volumes(created_at: now - 2.hours))
+      run(job_type: "volumes", state: "succeeded", parameters: on.merge("change_request" => 0))
       load
       expect(groups).to be_empty
     end
@@ -199,7 +213,146 @@ RSpec.describe "The bell", :signed_in, type: :request do
       failed = volumes
       load
       expect(groups).to eq("Other activity that failed (1)" => [ "Failure: Couldn't set up volumes on db-1 fleet (Legacy) Legacy · a command exited with an error, 12 Dec 13:20 UTC; not run again since Log →" ])
-      expect(bell.at_css("a.bell-item")["href"]).to eq(run_path(failed))
+      expect(hrefs).to eq([ run_path(failed) ])
+    end
+
+    # Review of #403, A: a restart that failed after its move's instance was rebuilt is no part of the move.
+    it "keeps a failed restart by itself when the change it might have followed is over" do
+      move = later("request", kind: "move", source_root: "legacy/shadetree", merge_sha: "c" * 40, move_step: "done")
+      InstanceService.create!(tenant: "legacy/fleet", name: "db-1", state: "generated", services: { "docker" => {} }, commit_sha: "a" * 40, synced_at: now)
+      follows(move, "restart_containers", restart(created_at: now - 2.hours))
+      load
+      expect(hrefs).to eq([ change_request_path(move) ])
+      later("rebuild").apply_run.update!(started_at: now - 1.hour)
+      load
+      expect(hrefs).to be_empty
+      failed = restart(created_at: now - 1.minute)
+      load
+      expect(hrefs).to eq([ run_path(failed) ])
+    end
+
+    # Review of #403, B: an assignment after the change's own succeeded.
+    it "keeps a tenant's later failed assignment by itself, on Other activity and in its count too" do
+      new_tenant!("shop", state: "ready", interface_identifier: "opt9")
+      assign = ->(**attributes) { run(job_type: "tenant_assign", parameters: { "tenant" => "shop", "step" => "assign" }, **attributes) }
+      create = change("shop", state: "applied", apply_run: apply)
+      create.update_columns(kind: "tenant", root: "network", files: [ { "tenants" => { "tenant" => "shop", "step" => "create", "entries" => [] } } ])
+      follows(create, "assign_interface", assign.(state: "succeeded", created_at: now - 2.hours))
+      failed = assign.(created_at: now - 1.minute)
+      load
+      expect(hrefs).to eq([ run_path(failed) ])
+      get activity_path
+      expect(page.at_css("#other_activity_today").text).to eq("Other activity: 1 today, 1 failed")
+      get other_activity_path
+      expect(page.css("ol.acts a").pluck("href")).to eq([ run_path(failed) ])
+      get run_path(failed)
+      expect(page.at_css("#run_change")).to be_nil
+    end
+
+    # The rule, for every short history of one instance's volumes and restarts: its last run of a kind, failed, is in the
+    # bell exactly once, as itself or as its change, unless a rebuild after it did its work over.
+    it "has every failed run nobody ran again since, once" do
+      change = later("request", created_at: now - 1.day)
+      InstanceService.create!(tenant: "legacy/fleet", name: "db-1", state: "generated", services: { "docker" => {} }, commit_sha: "a" * 40, synced_at: now)
+      { "check_volumes" => "volumes", "restart_containers" => "services_restart" }.each do |step, type|
+        %w[failed succeeded none].product(%w[none failed succeeded rebuild], %w[none failed succeeded]).each do |history|
+          Run.where(job_type: %w[volumes services_restart]).delete_all
+          ChangeStep.delete_all
+          ChangeRequest.where(kind: "rebuild").delete_all
+          runs = history.each_with_index.map do |event, i|
+            at = now - (30 - i * 10).minutes
+            if event == "rebuild" then later("rebuild").apply_run.update!(started_at: at)
+            elsif event != "none" then run(job_type: type, state: event, parameters: on, created_at: at, started_at: at)
+            end
+          end
+          first = runs.first if runs.first.is_a?(Run)
+          follows(change, step, first, at: now - 31.minutes)
+          load
+          last = Run.where(job_type: type).order(:id).last
+          items = hrefs.count { [ change_request_path(change), (run_path(last) if last) ].include?(_1) }
+          redone = history[1] == "rebuild" && history[2] == "none" && type == "services_restart"
+          expected = last&.failed? && !redone ? 1 : nil
+          expect(items).to eq(expected), "#{type} #{history}: #{hrefs}" if expected
+          expect(items).to be <= 1, "#{type} #{history}: #{hrefs}"
+          expect(hrefs.size).to eq(items), "#{type} #{history}: #{hrefs}"
+        end
+      end
+    end
+
+    # The four the owner added (2026-12-22), each with what settles it.
+    it "has a services install that failed, until it succeeds" do
+      install = run(job_type: "service_install", parameters: { "tenant" => "legacy/fleet", "change_request" => add.id })
+      follows(add, "install_services", install)
+      load
+      expect(groups).to eq("Needs attention (1)" => [ "Failure: Create db-1 fleet (Legacy) Legacy · 12 Dec 13:20 UTC: Couldn't install db-1's services Open →" ])
+      run(job_type: "service_install", state: "succeeded", parameters: { "tenant" => "legacy/fleet", "change_request" => add.id })
+      load
+      expect(groups).to be_empty
+    end
+
+    it "has a host that isn't retired in fleet-cmdb, until it is, or is the owner's to retire there" do
+      retire = later("retire", fleet_state: "retire_failed", fleet_host_id: 7, fleet_note: "fleet-cmdb is busy")
+      Instance.update_all(removed_at: now)
+      load
+      expect(groups).to eq("Needs attention (1)" => [ "Failure: Retire db-1 fleet (Legacy) Legacy · 12 Dec 13:20 UTC: Its host isn't retired in fleet-cmdb Open →" ])
+      retire.update_columns(fleet_state: "retired")
+      load
+      expect(groups).to be_empty
+    end
+
+    it "has a step that never started, until a run did its work" do
+      follows(add, "check_volumes", nil)
+      load
+      expect(groups).to eq("Needs attention (1)" => [ "Failure: Create db-1 fleet (Legacy) Legacy · 12 Dec 13:20 UTC: Couldn't check db-1's volumes Open →" ])
+      volumes(state: "succeeded")
+      load
+      expect(groups).to be_empty
+    end
+
+    it "has a rebuild's failed volumes, until its own run succeeds" do
+      rebuild = later("rebuild", host_key_retrust_at: now)
+      own = on.merge("change_request" => rebuild.id)
+      follows(rebuild, "check_volumes", run(job_type: "volumes", parameters: own))
+      load
+      expect(groups).to eq("Needs attention (1)" => [ "Failure: Rebuild db-1 fleet (Legacy) Legacy · 12 Dec 13:20 UTC: Couldn't check db-1's volumes Open →" ])
+      run(job_type: "volumes", state: "succeeded", parameters: own)
+      load
+      expect(groups).to be_empty
+    end
+
+    it "has a tenant that waits for its interface once, though its change's assignment failed too" do
+      new_tenant!("shop", state: "awaiting_assignment")
+      create = change("shop", state: "applied", apply_run: apply)
+      create.update_columns(kind: "tenant", root: "network", files: [ { "tenants" => { "tenant" => "shop", "step" => "create", "entries" => [] } } ])
+      failed = run(job_type: "tenant_assign", parameters: { "tenant" => "shop", "step" => "assign" })
+      load
+      expect(hrefs).to eq([ tenant_path("shop", anchor: "assign") ]) # from before steps were recorded
+      follows(create, "assign_interface", failed)
+      load
+      expect(hrefs).to eq([ tenant_path("shop", anchor: "assign") ])
+    end
+
+    it "reads them in the same few queries, however many" do
+      stop = lambda do |name|
+        instance(name)
+        ran = run(job_type: "apply", state: "succeeded", parameters: {})
+        parameters = { "tenant" => "legacy/fleet", "instance" => name }
+        follows(change(name, state: "applied", apply_run: ran), "check_volumes", run(job_type: "volumes", parameters:, created_at: now - 2.hours))
+        run(job_type: "volumes", parameters:) # tried again
+        run(job_type: "services_restart", parameters:)
+        change("#{name}-failed", state: "failed", merge_sha: "c" * 40, failure: "no")
+      end
+      count = lambda do
+        queries = 0
+        ActiveSupport::Notifications.subscribed(->(*, payload) { queries += 1 unless payload[:name].in?(%w[SCHEMA TRANSACTION]) }, "sql.active_record") { load } # the query cache's too
+        queries
+      end
+      %w[web-0 web-1].each { stop.(_1) }
+      load
+      few = count.call
+      (2..12).each { stop.("web-#{_1}") }
+      expect(count.call).to eq(few)
+      expect(hrefs.size).to eq(13 * 3)
     end
   end
 

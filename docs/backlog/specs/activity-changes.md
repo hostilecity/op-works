@@ -26,7 +26,7 @@ Implementation details for the GitHub issue with this key. Requirements: FR-1.4,
 | `postgres_maintenance`, `postgres_upgrade` | Maintained, or updated, PostgreSQL on db-1 | By hand |
 | `size_check` | Measured disks on db-1 | Schedule, daily |
 | `alias_sync` | Read the firewall's aliases | Schedule, daily; by hand |
-| `integration_check` | Tested the vSphere connection | By hand |
+| `integration_check` | Tested the ESXi host connection | By hand |
 | `image_build` | Built an image, Debian 13 | Schedule, weekly; by hand |
 | `pull_reconcile` | Cleaned up closed changes | Schedule, hourly |
 | `runner_restart` | Restarted the runner on ci-1 | By hand |
@@ -55,8 +55,8 @@ A change's run keeps this page and its address. It's reached from Technical deta
 
 ## Elsewhere
 
-- **Bell:** the same sources, order and counts. Changes use the page's titles. "Apply failed: plan again" becomes "Needs attention", with Try again or Resume. "Failed runs" becomes "Other activity that failed", with the titles above.
-- **A failed follow-up run** (`volumes`, `services_restart`) shows in the bell today as a failed run. Once it's a change's step, it's the change's item instead. `service_install` and `fleet_retire` name their change, so the bell leaves them out today and still does.
+- **Bell:** the same sources and order, and every change that needs attention (owner, 2026-12-22). Changes use the page's titles. "Apply failed: plan again" becomes "Needs attention", with Try again or Resume. "Failed runs" becomes "Other activity that failed", with the titles above.
+- **A failed follow-up run** (`volumes`, `services_restart`) shows in the bell today as a failed run. Once it's a change's step, it's the change's item instead. A failed `service_install` or `fleet_retire` is its change's item too (owner, 2026-12-22).
 - **Overview:** Waiting for you is unchanged, with the new titles. Recent activity lists changes.
 - **A tenant's Activity tab:** its changes with the same statuses, and its other activity under them, each linking to Activity filtered to the tenant.
 - **Alert emails** don't change: none links to a change or a run.
@@ -69,7 +69,11 @@ A change's run keeps this page and its address. It's reached from Technical deta
 - **Belongs to a change:** a run that names one, is recorded as a step of one, or assigns or unassigns the interface of a tenant whose change recorded that step. A tenant's run from before steps were recorded stays under Other activity, as no change shows it. A retry started from a run's or an instance's page is a run of its own there; the change's page counts it.
 - **Started by** says Schedule only for the types the console starts on nothing but a schedule. The others say Automatic, since a run doesn't record whether the hourly schedule or an apply started it.
 - **Old addresses:** `/activity` with a job type or a run's state goes to `/activity/other` with Every run and the same filters. A tenant or an instance alone stays on Changes, which has both filters.
-- **Bell:** a failed `volumes`, `services_restart`, `tenant_assign` or `tenant_unassign` run is its change's item while that change's page needs attention, a retry of it included, so it's counted once. It goes when the page says it's done or that nothing is left to do.
+- **The bell has every change that needs attention** (owner, 2026-12-22): exactly those under Activity's Needs attention, once each, a failed services install, a host not retired in fleet-cmdb, a follow-up that never started and a rebuild's volumes included. An item goes once its page says it is settled. Nothing in the bell means nothing needs the owner.
+- **A failed run nobody ran again since is always in the bell, once:** as its change's item, or under Other activity that failed when it came after its change's step was done or its instance was rebuilt. A tenant waiting for its interface has one item, its own.
+- **Settled without a retry:** a host the console can't try again to retire, because its name is in use again or the instance has another host, is the owner's to retire there, so its change is done with that note. A restart of containers is over once the instance has no Docker.
+- **What came after a change** is read once for a whole list (`ChangeHistory`), so a page, the Status filter and the bell take the same number of queries however many changes there are.
+- **Differs from the mockups:** times say UTC; the connection test is named as Settings names it ("Tested the ESXi host connection"); a drift check shows Terraform's counts ("0 to add, 2 to change, 0 to destroy"). "Waiting for db-1" is under In progress in the Status filter.
 - **A failed run's page** has Try again in place of Retry, as the change's page. Its confirmations are as they were.
 
 ## Answered
@@ -79,4 +83,4 @@ A change's run keeps this page and its address. It's reached from Technical deta
 Proposed by the design, approved with the mockups (2026-12-21):
 
 - **The second tab is Other activity.** "Background" would be wrong for a restore someone started.
-- **What the bell covers stays as it is here.** A failed `service_install` or `fleet_retire` has no bell item today; whether it should is decided separately.
+- ~~What the bell covers stays as it is here.~~ **(owner, 2026-12-22)** The bell shows every failure that needs the owner: a failed `service_install` and `fleet_retire`, a follow-up that never started and a rebuild's volumes too.

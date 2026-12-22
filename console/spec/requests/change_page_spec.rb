@@ -45,6 +45,7 @@ RSpec.describe "A change's page", :signed_in, type: :request do
     get change_request_path(change)
     expect(response).to have_http_status(:ok)
     expect_lists_to_agree(change)
+    expect_the_bell_to_agree(change)
     page
   end
 

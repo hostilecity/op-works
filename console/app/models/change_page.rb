@@ -11,26 +11,40 @@ class ChangePage
   attr_reader :change, :title, :steps
 
   # done: an applied change known to be done (ChangeSteps.undecided), so its steps aren't read for its status.
-  def initialize(change, done: false)
+  def initialize(change, done: false, history: ChangeHistory.new([ change ]))
     @change = change
     @done = done
     @title = ChangeTitle.new(change)
     @name = change.instance_name
-    @steps = ChangeSteps.new(change)
+    @history = history
+    @steps = ChangeSteps.new(change, history:)
   end
 
   # A status by what it asks of the owner, for a list's filter.
   GROUPS = { "needs_you" => "Needs you", "in_progress" => "In progress", "needs_attention" => "Needs attention", "done" => "Done", "not_done" => "Not done" }.freeze
   GROUP_OF = { "run" => "in_progress", "bad" => "needs_attention", "ok" => "done", "off" => "not_done" }.freeze
 
-  # The pages of a list's changes, for their titles and statuses: the steps are read of only those whose status they
-  # decide, so a long list of finished changes costs no more than a short one.
+  # The pages of a list's changes, for their titles and statuses, in the same few queries however many: the steps are read
+  # of only those whose status they decide or name, and what came after is read once for them all (ChangeHistory).
   def self.for(changes)
     undecided = ChangeSteps.undecided.where(id: changes.map(&:id)).ids.to_set
+    done = changes.select { _1.applied? && !_1.legacy? && undecided.exclude?(_1.id) }.to_set
     ActiveRecord::Associations::Preloader.new(records: changes, associations: :apply_run).call
-    ActiveRecord::Associations::Preloader.new(records: changes.select { undecided.include?(_1.id) || _1.applying? }, associations: { steps: %i[run apply_run] }).call
-    changes.map { new(_1, done: _1.applied? && !_1.legacy? && undecided.exclude?(_1.id)) }
+    ActiveRecord::Associations::Preloader.new(records: changes.reject { done.include?(_1) }, associations: [ :fleet_run, { steps: %i[run apply_run] } ]).call
+    history = ChangeHistory.new(changes.reject { done.include?(_1) })
+    changes.map { new(_1, done: done.include?(_1), history:) }
   end
+
+  # Every change that needs attention, oldest first: Activity's filter, and what the bell lists (owner, 2026-12-22).
+  def self.needing_attention
+    self.for(ChangeRequest.where(id: ChangeRequest.plan_again.select(:id)).or(ChangeRequest.where(id: ChangeSteps.undecided.select(:id))).order(:id).to_a).select { _1.group == "needs_attention" }
+  end
+
+  # What went wrong, for a change that needs attention: the page's headline, or its part in fleet-cmdb.
+  def trouble = change.applied? && stopped.nil? ? "Its host isn't retired in fleet-cmdb" : headline
+
+  # When it did.
+  def troubled_at = (stopped&.run || (stopped ? change.apply_run : change.fleet_run) || change.apply_run)&.finished_at || change.updated_at
 
   # The changes of a group: by their columns, but the undecided ones each by its page.
   def self.in_group(group)
@@ -99,7 +113,7 @@ class ChangePage
   # done with a note (owner, 2026-12-21).
   FLEET_ATTENTION = %w[unchecked retire_failed].freeze
 
-  def fleet_attention? = change.applied? && (FLEET_ATTENTION.include?(change.fleet_state) || change.fleet_lost?)
+  def fleet_attention? = change.applied? && (FLEET_ATTENTION.include?(change.fleet_state) || change.fleet_lost?) && change.fleet_retire_again?(@history)
 
   # A Grow whose instance was off. The plans forget it once the instance is gone, which doesn't mean that it grew.
   def ungrown? = change.applied? && (change.filesystem_ungrown_at.present? || (change.kind == "volume_grow" && steps.filesystem_left? && steps.over.present?))
@@ -333,6 +347,7 @@ class ChangePage
   def past_notice
     now = case past
     when :gone then "#{change.kind == 'tenant' ? Tenants::Roots.label(change.tenant_key) : @name} is gone, so there's nothing left to do here."
+    when :no_docker then "#{@name} has no Docker any more, so there's nothing left to do here."
     when :rebuilt then "#{@name} was rebuilt #{'again ' if change.kind == 'rebuild'}since, so there's nothing left to do here."
     else change.services_plan_hash ? "#{@name} moved since, and its services were applied there, so there's nothing left to do here." : "#{@name} moved since, so this can't be tried again."
     end

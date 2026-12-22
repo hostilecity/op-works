@@ -17,7 +17,7 @@ RSpec.describe "A change's steps", :signed_in, type: :request do
   def change!(kind, title: "A change", files: [ { "write" => write } ], root: "legacy/fleet", state: "proposing", **rest)
     ChangeRequest.new(kind:, title:, files:, root:, state:, **rest, **ChangeRequest.requested_by(operator)).tap do |made|
       made.valid?
-      made.target_path ||= "tf-config/projects/fleet/instance_db-1.tf"
+      made.target_path = rest.fetch(:target_path) { made.target_path || "tf-config/projects/fleet/instance_db-1.tf" }
       made.save!(validate: false)
     end
   end
@@ -53,6 +53,7 @@ RSpec.describe "A change's steps", :signed_in, type: :request do
     get change_request_path(change)
     expect(response).to have_http_status(:ok)
     expect_lists_to_agree(change)
+    expect_the_bell_to_agree(change)
     page
   end
 
@@ -441,7 +442,7 @@ RSpec.describe "A change's steps", :signed_in, type: :request do
     expect(text("h1")).to eq("Couldn't install db-1's services")
     expect(text("#change_notice")).to eq("db-1 is created, but its services aren't all installed. The worker hit an error Go to its Services tab")
     expect(page.css("#technical_details .runs a").map(&:text)).to include("Service check ##{check.id}")
-    later = applying!("services", files: [ { "services" => { "name" => "db-1", "services" => {} } } ])
+    later = applying!("services", target_path: "tf-config/projects/fleet/instance_db-1.services.yml", files: [ { "services" => { "name" => "db-1", "services" => {} } } ])
     ends!(later, "applied")
     expect(listed(request).last).to eq("Done: Install its services")
     expect(text("#change_status")).to eq("Done")
@@ -528,7 +529,7 @@ RSpec.describe "A change's steps", :signed_in, type: :request do
       expect(page.at_css("#follow_up form")).to be_nil
       expect(text("#follow_up")).to eq("Go to its Services tab It moved, so this can't be tried again. Use Check now there: it shows what its services still need.")
       expect(page.at_css("#follow_up a")["href"]).to eq(instance_path(instance, tab: "services"))
-      later!("services", root: "shop", files: [ { "services" => { "name" => "db-1", "services" => {} } } ])
+      later!("services", root: "shop", target_path: "tf-config/tenants/shop/instance_db-1.services.yml", files: [ { "services" => { "name" => "db-1", "services" => {} } } ])
       show(rebuild)
       expect(text("#change_status")).to eq("Not finished")
       expect(text("#change_notice .now")).to eq("db-1 moved since, and its services were applied there, so there's nothing left to do here.")
@@ -546,6 +547,21 @@ RSpec.describe "A change's steps", :signed_in, type: :request do
         expect(page.at_css("#follow_up")).to be_nil
       end
     end
+  end
+
+  it "is done with a restart of containers once its instance has no Docker, which no button could restart" do
+    new_tenant!("shop")
+    move = applying!("move", root: "shop", source_root: "legacy/fleet", merge_sha: "c" * 40, move_step: "done", target_path: "tf-config/tenants/shop/instance_db-1.tf")
+    %w[final_checks move_records].each { step!(move, _1) }
+    step!(move, "restart_containers", "follows", run: nil)
+    ends!(move, "applied")
+    Instance.create!(tenant: "shop", name: "db-1", address: "module.db-1", in_git: true, in_state: true)
+    services = InstanceService.create!(tenant: "shop", name: "db-1", state: "generated", services: { "docker" => {} }, commit_sha: "a" * 40, synced_at: Time.current)
+    show(move)
+    expect([ text("#change_status"), page.at_css("#follow_up form").present? ]).to eq([ "Needs attention", true ]) # never started
+    services.update!(services: { "postgres" => {} })
+    show(move)
+    expect([ text("#change_status"), text("#change_notice .now") ]).to eq([ "Not finished", "db-1 has no Docker any more, so there's nothing left to do here." ])
   end
 
   it "says a request's failed install is a later rebuild's to finish, as that installs them again" do
@@ -591,6 +607,11 @@ RSpec.describe "A change's steps", :signed_in, type: :request do
     expect(text("#change_status")).to eq("Needs attention")
     expect(text("#fleet_cmdb .now")).to eq("db-1 is gone. Its host may not be retired in fleet-cmdb.")
     expect(page.at_css("#retire_fleet_host")).to be_present
+    retire.update_columns(fleet_state: "retire_failed")
+    Instance.create!(tenant: "legacy/fleet", name: "db-1", address: "module.db-1", in_git: true, in_state: true) # its name is in use: the owner's to retire
+    expect(listed(retire).last).to eq("Done: Retire its host in fleet-cmdbRetire it there yourself")
+    expect(text("#change_status")).to eq("Done")
+    expect(page.at_css("#retire_fleet_host")).to be_nil
     retire.steps.where(name: "delete_instance").delete_all
     expect(listed(retire)).to eq([ "Done: Final checks" ])
   end

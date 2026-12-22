@@ -35,11 +35,15 @@ class Run < ApplicationRecord
   # A tenant's interface runs belong to its change once that recorded the step (CHANGE-STEPS), one started again from the
   # tenant's page too.
   TENANT_STEPS = { "tenant_assign" => "assign_interface", "tenant_unassign" => "unassign_interface" }.freeze
-  OF_TENANT = <<~SQL.squish.freeze
-    EXISTS (SELECT 1 FROM change_steps JOIN change_requests ON change_requests.id = change_steps.change_request_id
-            WHERE change_steps.name = CASE runs.job_type WHEN 'tenant_assign' THEN 'assign_interface' WHEN 'tenant_unassign' THEN 'unassign_interface' END
-            AND change_requests.files -> 0 -> 'tenants' ->> 'tenant' = runs.root AND change_steps.created_at <= runs.created_at)
+  # Until the step has succeeded: an assignment after that is a run of its own.
+  TENANT_STEP = <<~SQL.squish.freeze
+    FROM change_steps JOIN change_requests ON change_requests.id = change_steps.change_request_id
+    WHERE change_steps.name = CASE runs.job_type WHEN 'tenant_assign' THEN 'assign_interface' WHEN 'tenant_unassign' THEN 'unassign_interface' END
+    AND change_requests.files -> 0 -> 'tenants' ->> 'tenant' = runs.root AND change_steps.created_at <= runs.created_at
+    AND NOT EXISTS (SELECT 1 FROM runs done WHERE done.job_type = runs.job_type AND done.root = runs.root AND done.state = 'succeeded' AND done.id < runs.id
+                    AND (done.id = change_steps.run_id OR done.created_at >= change_steps.created_at))
   SQL
+  OF_TENANT = "EXISTS (SELECT 1 #{TENANT_STEP})".freeze
   OF_STEP = "EXISTS (SELECT 1 FROM change_steps WHERE change_steps.run_id = runs.id)".freeze
 
   # Runs that belong to no change (ACTIVITY-CHANGES): none names one, is a step of one, or is its tenant's.
@@ -49,7 +53,8 @@ class Run < ApplicationRecord
   def self.parts(runs)
     found = ChangeStep.where(run_id: runs.map(&:id)).order(:id).pluck(:run_id, :change_request_id).to_h
     runs.each { |run| run.parameters["change_request"]&.then { found[run.id] = _1.to_i } }
-    runs.each { |run| found[run.id] ||= run.tenant_change_id if TENANT_STEPS.key?(run.job_type) }
+    tenants = runs.select { TENANT_STEPS.key?(_1.job_type) && !found.key?(_1.id) }
+    found.merge!(of_tenants(tenants)) if tenants.any?
     changes = ChangeRequest.where(id: found.values.compact.uniq).index_by(&:id)
     found.filter_map { |id, change| [ id, changes[change] ] if changes[change] }.to_h
   end
@@ -57,10 +62,10 @@ class Run < ApplicationRecord
   # The change this run is part of, or nil.
   def part_of = self.class.parts([ self ])[id]
 
-  # The tenant's change a tenant's interface run is for (OF_TENANT): its latest before the run.
-  def tenant_change_id
-    ChangeStep.joins(:change_request).where(name: TENANT_STEPS.fetch(job_type), created_at: ..created_at)
-              .where("change_requests.files -> 0 -> 'tenants' ->> 'tenant' = ?", root).order(:id).last&.change_request_id
+  # The tenant's change each tenant's interface run is for (TENANT_STEP), the latest before it, by run id.
+  def self.of_tenants(runs)
+    latest = Arel.sql("(SELECT change_steps.change_request_id #{TENANT_STEP} ORDER BY change_steps.id DESC LIMIT 1)")
+    where(id: runs.map(&:id)).where(OF_TENANT).pluck(:id, latest).to_h
   end
 
   # Activity and Overview refresh when a run appears or changes state (P1-OVERVIEW). Later, so a burst of changes

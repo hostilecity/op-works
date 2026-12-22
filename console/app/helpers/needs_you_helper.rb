@@ -29,7 +29,7 @@ module NeedsYouHelper
       groups = [
         Group.new(key: "wait", title: "Waiting for your approval", items: waiting.sort_by { [ needs_you_plan_ready_at(_1), _1.id ] }.map { needs_you_waiting_item(_1) }),
         Group.new(key: "tenant", title: "Tenant waiting for you", items: needs_you_tenants),
-        Group.new(key: "apply", title: "Needs attention", items: needs_you_failed_changes + needs_you_stopped_changes),
+        Group.new(key: "apply", title: "Needs attention", items: needs_you_changes),
         Group.new(key: "runs", title: "Other activity that failed", items: needs_you_failed_runs),
         *needs_you_instance_groups
       ]
@@ -58,7 +58,7 @@ module NeedsYouHelper
   # A tenant whose interface OPNsense refused to assign (ADR 0021 section 5's fallback): the owner assigns it by hand and
   # enters its identifier on the tenant's page (PROJECT-PAGES).
   def needs_you_tenants
-    Tenant.networked.where(state: "awaiting_assignment").order(:key).map do |tenant|
+    needs_you_awaiting.map do |tenant|
       Item.new(level: :warn, title: "Tenant #{tenant.name}: assign #{tenant.interface_name} by hand", tenant: tenant.key,
                detail: "OPNsense refused the assignment", href: tenant_path(tenant.name, anchor: "assign"), action: "Assign")
     end
@@ -73,31 +73,24 @@ module NeedsYouHelper
   end
 
   # A change under its page's title and tenant (ChangePage).
-  def needs_you_change_item(change, **)
-    page = ChangePage.new(change)
+  def needs_you_change_item(change, page: ChangePage.new(change), **)
     Item.new(title: page.title.now, tenant: page.tenant || change.root, href: change_request_path(change), **)
   end
 
-  # Failed changes that can be tried again (ChangeRequest.plan_again): merged, or approved with a pull request and then
-  # stopped around the merge. Try again, on the change's page, plans main and asks again; a merged move is resumed
-  # there instead (TENANT-MOVE).
-  def needs_you_failed_changes
-    ChangeRequest.plan_again.includes(:apply_run).order(:id).map do |change|
-      failed_at = change.apply_run&.finished_at || change.updated_at
-      needs_you_change_item(change, level: :fail, detail: "#{clock(failed_at)}: #{change.failure.to_s.truncate(160)}", action: change.resume? ? "Resume" : "Try again")
+  # Every change whose page says it needs attention (owner, 2026-12-22), oldest first: one that failed, to try again or
+  # resume, and an applied one whose follow-up failed or never started, or whose host isn't retired in fleet-cmdb. It
+  # goes when its page says it is settled. A tenant that waits for its interface has its own item, above.
+  def needs_you_changes
+    ChangePage.needing_attention.reject { needs_you_assignment?(_1.change.tenant_key) && _1.stopped }.map do |page|
+      change = page.change
+      detail, action = if change.failed? then [ change.failure.to_s.truncate(160), change.resume? ? "Resume" : "Try again" ] else [ page.trouble, "Open" ] end
+      needs_you_change_item(change, page:, level: :fail, detail: "#{clock(page.troubled_at)}: #{detail}", action:)
     end
   end
 
-  # Applied changes one of whose follow-up runs failed (CHANGE-STEPS), oldest first: the run was the bell's before, and is
-  # the change's now, while the change's page says it needs attention.
-  def needs_you_stopped_changes
-    needs_you_runs.last.sort_by { |change, _| change.id }.filter_map do |change, run|
-      page = ChangePage.new(change)
-      next unless page.group == "needs_attention"
+  def needs_you_assignment?(tenant) = needs_you_awaiting.any? { _1.key == tenant }
 
-      needs_you_change_item(change, level: :fail, detail: "#{page.headline}, #{clock(run.finished_at || run.updated_at)}", action: "Open")
-    end
-  end
+  def needs_you_awaiting = (@needs_you_awaiting ||= Tenant.networked.where(state: "awaiting_assignment").order(:key).to_a)
 
   # A later run of the same job type supersedes a failed one, whatever its outcome: with the same parameters, or, for a
   # restore, of the same instance (its database, target and time are the owner's choice each time).
@@ -112,16 +105,13 @@ module NeedsYouHelper
                                                   AND instances.tenant = runs.root AND instances.name = runs.parameters->>'instance'))
   SQL
 
-  # Failed runs not yet superseded, newest first: [those that belong to no change, { change => its latest }]. A run naming
-  # a change is left out: a pending change has its own item, and an ended one has nothing left to act on.
-  def needs_you_runs
-    @needs_you_runs ||= begin
-      failed = needs_you_unanswered_runs
-      follow = failed.select { ChangeStep::FOLLOWS.value?(_1.job_type) }
-      parts = follow.any? ? Run.parts(follow) : {}
-      follow.each { |run| parts[run.id] ||= ChangeSteps.retried_by(run) }
-      of_change, apart = failed.partition { parts[_1.id] }
-      [ apart, of_change.reverse.to_h { [ parts[_1.id], _1 ] } ]
+  # Failed runs not yet superseded, newest first, that no change speaks for: a failed run nobody ran again since is always
+  # in the bell, once, here or as its change's item, unless what it was for is gone or was made again after it. One naming
+  # a change is that change's.
+  def needs_you_failed_runs
+    needs_you_apart(needs_you_unanswered_runs).map do |run|
+      Item.new(level: :fail, title: RunTitle.new(run, change: nil, failure: nil).to_s, tenant: run.root,
+               detail: "#{run.failure_text.downcase_first}, #{clock(run.finished_at || run.updated_at)}; not run again since", href: run_path(run), action: "Log")
     end
   end
 
@@ -131,11 +121,14 @@ module NeedsYouHelper
        .order(id: :desc).to_a
   end
 
-  def needs_you_failed_runs
-    needs_you_runs.first.map do |run|
-      Item.new(level: :fail, title: RunTitle.new(run, change: nil, failure: nil).to_s, tenant: run.root,
-               detail: "#{run.failure_text.downcase_first}, #{clock(run.finished_at || run.updated_at)}; not run again since", href: run_path(run), action: "Log")
-    end
+  # Without those that a change's step came to, or that were run again as part of one.
+  def needs_you_apart(runs)
+    follow = runs.select { ChangeStep::FOLLOWS.value?(_1.job_type) }
+    return runs if follow.empty?
+
+    changes = ChangeSteps.changes_of(follow)
+    pages = ChangePage.for(changes.values.uniq).index_by { _1.change.id }
+    runs.reject { |run| changes[run.id] ? !pages[changes[run.id].id].steps.apart?(run) : run.job_type == "tenant_assign" && needs_you_assignment?(run.root) }
   end
 
   BACKUP_TITLES = { "waiting" => "no backup yet", "problem" => "backups need attention", "failed" => "backup check failed" }.freeze
