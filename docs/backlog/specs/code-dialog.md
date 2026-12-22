@@ -15,7 +15,7 @@ Implementation details for the GitHub issue with this key. Requirements: FR-S.2,
 
 **His answers to the questions**, the same day: "1. no / 2. no / 3. just one approval, new code not needed / i understand the tradeoffs and smaller details sound good". They are under [Answered](#answered).
 
-The mockups still wait for his approval. The build starts after it.
+He approved the mockups the same day ("yes approve code dialog"), so the build can start.
 
 ## Mockups
 
@@ -150,7 +150,7 @@ Each action supplies its own, after "Enter your code to": "approve Grow volume d
 
 **Weaker.** Today a stolen cookie or an unlocked computer can approve nothing. From now on, for up to 8 hours after a code, whoever has that session can approve changes, and open one and approve it: create, resize, move, rebuild or retire an instance, change access rules and services. Typed names don't stop them, since the name is on the page. The owner was told that someone at his unlocked computer, or with a stolen session, could approve ordinary changes for up to 8 hours, and answered "i understand the tradeoffs" (2026-12-22).
 
-**Ways round the always list, within the 8 hours.** These are facts about the design. The owner had not been told of them when he answered, so nothing here says he accepted them:
+**Ways round the always list, within the 8 hours.** These are facts about the design. The owner was told of them after his answers, with bypass paths, access lists and backups as the examples, and that they stay on the 8 hours. He answered "No one is going to access my computer" and approved the design (2026-12-22):
 
 - **Protection:** a bypass path such as `/admin*` or `/api*` (`services/generated/access_control_file.rb:20` refuses only the whole site).
 - An address added to a list in use, or a hostname given another list (`access_control#list`, `#policy`).
@@ -224,7 +224,7 @@ By the owner on 2026-12-22, to the questions as the coordinator put them to him.
 
 1. **Does retiring an instance need a new code?** No. Its name typed, and the 8 hours.
 2. **Does rebuilding without a backup?** No.
-3. **Deleting a volume and removing protection ask twice today. Still both?** "just one approval, new code not needed". The coordinator reads this as: the new code is for the request, as agreed earlier, and the approval uses the 8 hours. He is being told it was read that way.
+3. **Deleting a volume and removing protection ask twice today. Still both?** "just one approval, new code not needed". The coordinator reads this as: the new code is for the request, as agreed earlier, and the approval uses the 8 hours. He was told it was read that way, and then approved the design.
 4. **"smaller details sound good":** the 8 hours count from the last code and don't restart with use. Sign-out, 2 hours idle or 12 hours signed in end them, and each device needs its own code. A page left open isn't activity. Your account shows the time left, with "Ask again now". Removing a service secret asks first. The audit log records which code an action relied on.
 
 **Chosen while designing; the owner was told:** the new-phone scan step and the page without JavaScript keep a box.
