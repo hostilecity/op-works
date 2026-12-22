@@ -129,9 +129,16 @@ class ChangeSteps
     return :gone if place.gone_at
     return unless stopped && (@change.kind == "rebuild" || REMADE.include?(stopped.name))
     return :rebuilt if place.rebuilt_at
-    return (:no_docker if @history.services([ tenant ], @name)&.services.to_h.then { _1.present? && !_1.key?("docker") }) if stopped.name == "restart_containers"
+    return (:no_docker if no_docker?) if stopped.name == "restart_containers"
 
     :moved if @change.kind == "rebuild" && moved? && (@change.services_plan_hash.nil? || services_changed_since(rows.fetch([ stopped.name, nil ])))
+  end
+
+  # Whether main's services of the instance are known, and Docker isn't one: none at all counts, a file that can't be read
+  # doesn't, nor an instance no plan has read yet.
+  def no_docker?
+    recorded = @history.services([ tenant ], @name)
+    recorded.present? && recorded.problem.blank? && !recorded.services.key?("docker")
   end
 
   # What a rebuild does over for any change before it: the services and their containers. A volumes run says for itself.
@@ -306,10 +313,8 @@ class ChangeSteps
     run = @change.fleet_run
     state = FLEET_STATES[@change.fleet_state] || (run&.queued? ? :queued : :running)
     state = :failed if state == :running && run&.finished?
-    by_hand = state == :failed && @change.applied? && !@change.fleet_retire_again?(@history) # nothing the console can try again
-    state = :done if by_hand
     step(FLEET, nil, state:, run:, started_at: run&.started_at, finished_at: run&.finished_at, lines: run&.started_at ? (1..) : nil,
-                     note: { "absent" => "fleet-cmdb has no matching host", "by_hand" => "Retire it there yourself" }[by_hand ? "by_hand" : @change.fleet_state])
+                     note: { "absent" => "fleet-cmdb has no matching host", "by_hand" => "Retire it there yourself" }[@change.fleet_state])
   end
 
   # What is still to come. Of an applied change only what waits for something: nothing else follows it any more, and a

@@ -105,9 +105,9 @@ module NeedsYouHelper
                                                   AND instances.tenant = runs.root AND instances.name = runs.parameters->>'instance'))
   SQL
 
-  # Failed runs not yet superseded, newest first, that no change speaks for: a failed run nobody ran again since is always
-  # in the bell, once, here or as its change's item, unless what it was for is gone or was made again after it. One naming
-  # a change is that change's.
+  # Failed runs not yet superseded, newest first, that no change speaks for, each once: a failed run nobody ran again since
+  # is here or is its change's item, unless what it was for is gone or was made again after it. One naming a change is
+  # that change's.
   def needs_you_failed_runs
     needs_you_apart(needs_you_unanswered_runs).map do |run|
       Item.new(level: :fail, title: RunTitle.new(run, change: nil, failure: nil).to_s, tenant: run.root,

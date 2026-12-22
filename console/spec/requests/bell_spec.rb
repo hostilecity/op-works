@@ -290,11 +290,11 @@ RSpec.describe "The bell", :signed_in, type: :request do
       expect(groups).to be_empty
     end
 
-    it "has a host that isn't retired in fleet-cmdb, until it is, or is the owner's to retire there" do
+    it "has a host that isn't retired in fleet-cmdb, until it is" do
       retire = later("retire", fleet_state: "retire_failed", fleet_host_id: 7, fleet_note: "fleet-cmdb is busy")
       Instance.update_all(removed_at: now)
       load
-      expect(groups).to eq("Needs attention (1)" => [ "Failure: Retire db-1 fleet (Legacy) Legacy · 12 Dec 13:20 UTC: Its host isn't retired in fleet-cmdb Open →" ])
+      expect(groups).to eq("Needs attention (1)" => [ "Failure: Retire db-1 fleet (Legacy) Legacy · 12 Dec 13:20 UTC: Its host may not be retired in fleet-cmdb Open →" ])
       retire.update_columns(fleet_state: "retired")
       load
       expect(groups).to be_empty

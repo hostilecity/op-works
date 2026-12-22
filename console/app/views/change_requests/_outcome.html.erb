@@ -45,4 +45,4 @@
 <% elsif change.kind == "move" && change.applied? %>
   <%= render "move_done", change:, page: %>
 <% end %>
-<% if change.fleet_state %><%= render "fleet_cmdb", change:, attention: page.fleet_attention? || (change.failed? && change.fleet_retire_again?) %><% end %>
+<% if change.fleet_state %><%= render "fleet_cmdb", change: %><% end %>

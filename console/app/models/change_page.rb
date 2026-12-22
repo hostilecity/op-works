@@ -41,7 +41,7 @@ class ChangePage
   end
 
   # What went wrong, for a change that needs attention: the page's headline, or its part in fleet-cmdb.
-  def trouble = change.applied? && stopped.nil? ? "Its host isn't retired in fleet-cmdb" : headline
+  def trouble = change.applied? && stopped.nil? ? "Its host may not be retired in fleet-cmdb" : headline
 
   # When it did.
   def troubled_at = (stopped&.run || (stopped ? change.apply_run : change.fleet_run) || change.apply_run)&.finished_at || change.updated_at
@@ -113,7 +113,7 @@ class ChangePage
   # done with a note (owner, 2026-12-21).
   FLEET_ATTENTION = %w[unchecked retire_failed].freeze
 
-  def fleet_attention? = change.applied? && (FLEET_ATTENTION.include?(change.fleet_state) || change.fleet_lost?) && change.fleet_retire_again?(@history)
+  def fleet_attention? = change.applied? && (FLEET_ATTENTION.include?(change.fleet_state) || change.fleet_lost?)
 
   # A Grow whose instance was off. The plans forget it once the instance is gone, which doesn't mean that it grew.
   def ungrown? = change.applied? && (change.filesystem_ungrown_at.present? || (change.kind == "volume_grow" && steps.filesystem_left? && steps.over.present?))

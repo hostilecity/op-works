@@ -69,9 +69,10 @@ A change's run keeps this page and its address. It's reached from Technical deta
 - **Belongs to a change:** a run that names one, is recorded as a step of one, or assigns or unassigns the interface of a tenant whose change recorded that step. A tenant's run from before steps were recorded stays under Other activity, as no change shows it. A retry started from a run's or an instance's page is a run of its own there; the change's page counts it.
 - **Started by** says Schedule only for the types the console starts on nothing but a schedule. The others say Automatic, since a run doesn't record whether the hourly schedule or an apply started it.
 - **Old addresses:** `/activity` with a job type or a run's state goes to `/activity/other` with Every run and the same filters. A tenant or an instance alone stays on Changes, which has both filters.
-- **The bell has every change that needs attention** (owner, 2026-12-22): exactly those under Activity's Needs attention, once each, a failed services install, a host not retired in fleet-cmdb, a follow-up that never started and a rebuild's volumes included. An item goes once its page says it is settled. Nothing in the bell means nothing needs the owner.
-- **A failed run nobody ran again since is always in the bell, once:** as its change's item, or under Other activity that failed when it came after its change's step was done or its instance was rebuilt. A tenant waiting for its interface has one item, its own.
-- **Settled without a retry:** a host the console can't try again to retire, because its name is in use again or the instance has another host, is the owner's to retire there, so its change is done with that note. A restart of containers is over once the instance has no Docker.
+- **The bell has every change that needs attention** (owner, 2026-12-22): exactly those under Activity's Needs attention, each change once, a failed services install, a host not retired in fleet-cmdb, a follow-up that never started and a rebuild's volumes included. An item goes once its page says it is settled. Nothing in the bell means nothing needs the owner.
+- **No failed run is lost:** each change that needs attention is listed once, and a failed run nobody ran again since that is no such change's is listed once, under Other activity that failed. Two changes that wait for the same run each have their item. A run is no change's when it came after its change's step was done or its instance was rebuilt. A tenant waiting for its interface has one item, its own.
+- **A restart of containers is over** once main's services of the instance are recorded without Docker, an empty list included.
+- **A retired instance's own row,** listed until the next plan, isn't its name being in use, so its host can be tried again at once.
 - **What came after a change** is read once for a whole list (`ChangeHistory`), so a page, the Status filter and the bell take the same number of queries however many changes there are.
 - **Differs from the mockups:** times say UTC; the connection test is named as Settings names it ("Tested the ESXi host connection"); a drift check shows Terraform's counts ("0 to add, 2 to change, 0 to destroy"). "Waiting for db-1" is under In progress in the Status filter.
 - **A failed run's page** has Try again in place of Retry, as the change's page. Its confirmations are as they were.
@@ -84,3 +85,7 @@ Proposed by the design, approved with the mockups (2026-12-21):
 
 - **The second tab is Other activity.** "Background" would be wrong for a restore someone started.
 - ~~What the bell covers stays as it is here.~~ **(owner, 2026-12-22)** The bell shows every failure that needs the owner: a failed `service_install` and `fleet_retire`, a follow-up that never started and a rebuild's volumes too.
+
+## Open
+
+- **A host in fleet-cmdb the console refuses to try again** (its name is in use again, or the fleet agent was installed again or its instance is gone) stays Needs attention, as [CHANGE-PAGE](change-page.md)'s table says, and in the bell. The owner retires it in fleet-cmdb by hand, but nothing in the console can say so, so its item never goes. Whether it should, and how, is the owner's to decide.

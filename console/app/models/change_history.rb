@@ -31,12 +31,21 @@ class ChangeHistory
   def last_check(change) = checks[change.id.to_s]
 
   # Whether an instance or another change holding its name (ChangeRequest.holding), in any tenant, has it now.
-  def name_in_use?(change) = current.any? { _1.name == change.instance_name } || holders.fetch(change.instance_name, []).any? { _1 != change.id }
+  # The change's own retired instance, listed until the next plan, hasn't.
+  def name_in_use?(change)
+    current.any? { _1.name == change.instance_name && !retired_row?(_1, change) } || holders.fetch(change.instance_name, []).any? { _1 != change.id }
+  end
 
   # Whether the change's instance is still there with the host in fleet-cmdb that the change is to retire.
   def same_host?(change) = change.fleet_host_id.present? && current.any? { [ _1.tenant, _1.name, _1.fleet_host_id ] == [ change.root, change.instance_name, change.fleet_host_id ] }
 
   private
+
+  # Whether the row is the instance the change retired, not seen by a plan since: not one that was made again under the name.
+  def retired_row?(instance, change)
+    retired_at = change.apply_run&.finished_at if change.kind == "retire"
+    retired_at.present? && instance.tenant == change.root && later_changes(change).none? && (instance.observed_at.nil? || instance.observed_at <= retired_at)
+  end
 
   def names = (@names ||= @changes.map(&:instance_name).uniq)
 

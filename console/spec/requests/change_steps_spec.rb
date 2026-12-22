@@ -559,9 +559,18 @@ RSpec.describe "A change's steps", :signed_in, type: :request do
     services = InstanceService.create!(tenant: "shop", name: "db-1", state: "generated", services: { "docker" => {} }, commit_sha: "a" * 40, synced_at: Time.current)
     show(move)
     expect([ text("#change_status"), page.at_css("#follow_up form").present? ]).to eq([ "Needs attention", true ]) # never started
-    services.update!(services: { "postgres" => {} })
+    over = [ "Not finished", "db-1 has no Docker any more, so there's nothing left to do here." ]
+    [ { services: { "postgres" => {} } }, { services: {} }, { services: {}, state: "none" } ].each do |main| # Docker was the only one, say
+      services.update!(main)
+      show(move)
+      expect([ text("#change_status"), text("#change_notice .now") ]).to eq(over)
+    end
+    services.update!(state: "edited", problem: "it isn't YAML") # not known
     show(move)
-    expect([ text("#change_status"), text("#change_notice .now") ]).to eq([ "Not finished", "db-1 has no Docker any more, so there's nothing left to do here." ])
+    expect(text("#change_status")).to eq("Needs attention")
+    services.destroy!
+    show(move)
+    expect(text("#change_status")).to eq("Needs attention")
   end
 
   it "says a request's failed install is a later rebuild's to finish, as that installs them again" do
@@ -608,10 +617,15 @@ RSpec.describe "A change's steps", :signed_in, type: :request do
     expect(text("#fleet_cmdb .now")).to eq("db-1 is gone. Its host may not be retired in fleet-cmdb.")
     expect(page.at_css("#retire_fleet_host")).to be_present
     retire.update_columns(fleet_state: "retire_failed")
-    Instance.create!(tenant: "legacy/fleet", name: "db-1", address: "module.db-1", in_git: true, in_state: true) # its name is in use: the owner's to retire
-    expect(listed(retire).last).to eq("Done: Retire its host in fleet-cmdbRetire it there yourself")
-    expect(text("#change_status")).to eq("Done")
-    expect(page.at_css("#retire_fleet_host")).to be_nil
+    # Its own row, listed until the next plan, isn't its name in use: it can be tried again at once.
+    row = Instance.create!(tenant: "legacy/fleet", name: "db-1", address: "module.db-1", in_git: true, in_state: true, observed_at: 1.hour.ago)
+    expect(listed(retire).last).to eq("Failed: Retire its host in fleet-cmdb")
+    expect([ text("#change_status"), page.at_css("#retire_fleet_host").present? ]).to eq([ "Needs attention", true ])
+    row.update!(observed_at: Time.current) # seen since: another instance has the name
+    expect(listed(retire).last).to eq("Failed: Retire its host in fleet-cmdb")
+    expect([ text("#change_status"), page.at_css("#retire_fleet_host") ]).to eq([ "Needs attention", nil ])
+    expect(text("#fleet_cmdb")).to include("db-1 is in use again, so the console won't retire this host.")
+    row.destroy!
     retire.steps.where(name: "delete_instance").delete_all
     expect(listed(retire)).to eq([ "Done: Final checks" ])
   end
