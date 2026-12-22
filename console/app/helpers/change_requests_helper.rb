@@ -96,22 +96,25 @@ module ChangeRequestsHelper
   def plan_line(text) = tag.span("#{text}\n", class: PLAN_SIGNS[text[/\A\s*(-\/\+|\+\/-|[-+~]) /, 1].to_s.first])
 
   # Every run started for the change, those its steps name included, oldest first; and the housekeeping its apply and its
-  # services' install started, which name no change: the refresh plans, and the check after an install.
+  # services' install started, which name no change: the refresh plans, and the check after an install. The refresh plans
+  # are the first of each root after the apply's own steps: one before that, as the hourly plans can be, isn't its.
   def change_runs(change, steps)
     runs = Run.where("parameters->>'change_request' = ?", change.id.to_s).or(Run.where(id: steps.run_ids))
     return runs.order(:id) if steps.none?
 
     system = Run.where(started_by_type: "system")
     during = ->(run) { run.started_at..(run.finished_at || Time.current) }
-    applied = change.apply_run
-    runs = runs.or(system.where(job_type: "plan", root: change.roots, created_at: during.(applied))) if change.applied? && applied&.started_at
+    if change.applied? && change.kind != "tenant" && (from = steps.applied_at)
+      refreshes = system.where(job_type: "plan", root: change.roots, created_at: from..(change.apply_run.finished_at || Time.current))
+      runs = runs.or(Run.where(id: refreshes.group(:root).minimum(:id).values))
+    end
     install = steps.to_a.find { _1.name == "install_services" }&.run
     runs = runs.or(system.where(job_type: "service_check", root: change.root, created_at: during.(install)).where("parameters->>'instance' = ?", change.instance_name)) if install&.started_at
     runs.order(:id)
   end
 
   STEP_CLASSES = { done: "done", running: "run", failed: "fail", unstarted: "fail" }.freeze
-  STEP_WORDS = { done: "Done", running: "In progress", queued: "Waiting", waiting: "Waiting", failed: "Failed", unstarted: "Not started", next: "Not started" }.freeze
+  STEP_WORDS = { done: "Done", running: "In progress", queued: "Waiting", waiting: "Waiting", failed: "Failed", unstarted: "Not started", rejected: "Stopped", next: "Not started" }.freeze
 
   def step_class(step) = STEP_CLASSES.fetch(step.state, "wait")
 
@@ -127,7 +130,7 @@ module ChangeRequestsHelper
 
   # How long a step took, or has taken so far, which the page counts on by itself (elapsed_controller).
   def step_time(step)
-    return tag.span(class: "tm") unless step.started_at && step.state != :queued
+    return tag.span(class: "tm") unless step.started_at && (step.finished_at || step.state == :running)
 
     seconds = [ ((step.finished_at || Time.current) - step.started_at).round, 0 ].max
     counting = { controller: "elapsed", elapsed_seconds_value: seconds } if step.state == :running

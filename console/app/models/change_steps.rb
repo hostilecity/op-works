@@ -6,7 +6,8 @@
 # progress, or reads as done, on a worker's silence.
 class ChangeSteps
   # name and subject: ChangeStep's. state: :done, :running, :queued (a run of its own that waits for a worker), :waiting
-  # (for something outside the console), :failed, :unstarted (a run of its own that couldn't be started) or :next.
+  # (for something outside the console), :failed, :unstarted (a run of its own that couldn't be started), :rejected (the
+  # owner stopped it while it waited) or :next.
   # lines: its own in run's log, nil for none to show.
   Step = Data.define(:name, :subject, :label, :failing, :state, :note, :started_at, :finished_at, :run, :lines) do
     # What the page and its address call it: "update_access-shadetree".
@@ -49,6 +50,29 @@ class ChangeSteps
 
   def finished_at = to_a.filter_map(&:finished_at).max
 
+  # When the worker finished the apply's own steps, as far as is recorded: its housekeeping comes after it.
+  def applied_at = own_rows.filter_map { _1.finished_at || _1.started_at }.max
+
+  # How many lines a run wrote after the last of its steps ended, where step is that one: they are no step's.
+  def lines_after(step)
+    own = to_a.select { _1.run == step.run && !_1.follows? && _1.lines }
+    return 0 if own.empty? || own.any? { _1.lines.end.nil? } || own.max_by { _1.lines.end } != step
+
+    step.run.log_lines.where(position: (step.lines.end + 1)..).count
+  end
+
+  # The tenants the instance has been in since, oldest first: the change's own, then where each later move took it.
+  def tenants = place.first
+
+  def tenant = tenants.last
+
+  # Whether what the change is about is gone since, so nothing is left to do about it: the instance, retired here or no
+  # longer found; or the tenant of a tenant change.
+  def gone? = @change.kind == "tenant" ? Tenant.current.find_by(key: @change.tenant_key).nil? : place.last.present?
+
+  # Whether a move waits for the owner to restart its instance, as vSphere wouldn't.
+  def restart_by_hand? = to_a.any? { _1.name == "restart_instance" && _1.state == :waiting }
+
   # Its other attempts, oldest first: [the apply run, its steps].
   def earlier
     records.reject { |id, _| id == @change.apply_run_id && any? }.sort.map { |_, rows| [ rows.first.apply_run, rows.map { own(_1) } ] }
@@ -64,7 +88,34 @@ class ChangeSteps
   # The latest of each, where the first was: a rebuild's volumes run, tried again, starts its services' install again.
   def rows = (@rows ||= records.fetch(@change.apply_run_id, []).index_by { [ _1.name, _1.subject ] })
 
+  def own_rows = rows.values.reject(&:follows?)
+
   def apply_run = @change.apply_run
+
+  # [its tenants, when it went or nil].
+  def place
+    @place ||= begin
+      tenants = [ @change.root ]
+      gone = nil
+      moved_or_retired.each do |later|
+        next tenants << later.root if later.kind == "move" && later.source_root == tenants.last
+        next unless later.kind == "retire" && later.root == tenants.last
+
+        break gone = later.apply_run&.started_at || later.updated_at
+      end
+      [ tenants, gone || removed_at(tenants.last) ]
+    end
+  end
+
+  def moved_or_retired
+    file = ChangeRequest.sanitize_sql_like("instance_#{@name}.tf")
+    ChangeRequest.where(kind: %w[move retire], state: "applied", id: (@change.id + 1)..).where("target_path LIKE ?", "%/#{file}").order(:id)
+  end
+
+  # Gone from git and vSphere without the console. One not listed yet, as after a request, isn't.
+  def removed_at(tenant)
+    Instance.where(tenant:, name: @name).where(removed_at: @change.created_at..).pick(:removed_at)
+  end
 
   # Applied, and its run still has what follows it to start.
   def applying_still? = @change.applied? && !apply_run.finished?
@@ -85,40 +136,67 @@ class ChangeSteps
     return following(row) if row.follows?
 
     run = row.run
-    state = row.state.to_sym
-    ended = row.running? && run.finished?
-    state = run.succeeded? ? :done : :failed if ended
-    step(row.name, row.subject, state:, note: note(row.note), run:, started_at: row.started_at, finished_at: ended ? run.finished_at : row.finished_at, lines: row.first_line..row.last_line)
+    ended = row.running? && (run.finished? || carried_out?(row))
+    state = ended ? ended_as(row) : row.state.to_sym
+    by_hand = row.note == "restart_by_hand" && RESTARTING.include?(@change.move_step)
+    state = :waiting if by_hand
+    step(row.name, row.subject, state:, note: by_hand ? "vSphere wouldn't restart it. Restart it yourself now." : note(row.note), run:, started_at: row.started_at,
+                                finished_at: ended ? run.finished_at : row.finished_at, lines: row.first_line..row.last_line)
   end
+
+  # A move that hasn't seen its instance come back yet.
+  RESTARTING = %w[network_applied restarted].freeze
+
+  # What a step left running came to. Every one of an applied change's own was done: it is applied only after them.
+  def ended_as(row)
+    return :done if carried_out?(row) || row.run.succeeded?
+
+    row.run.failure_reason == "rejected" ? :rejected : :failed
+  end
+
+  def carried_out?(row) = @change.applied? && row.apply_run_id == @change.apply_run_id
 
   # A run of its own: its state is the step's. One that failed or was never started may have been tried again since, from
   # wherever that is offered.
   def following(row)
     run = row.run
     run = tried_again(row) || run if run.nil? || (run.finished? && !run.succeeded?)
-    return step(row.name, row.subject, state: :unstarted) unless run
+    return step(row.name, row.subject, state: starting?(row) ? :queued : :unstarted, note: note(row.note)) unless run
 
     step(row.name, row.subject, state: { "queued" => :queued, "running" => :running, "succeeded" => :done }.fetch(run.state, :failed), run:,
                                 started_at: run.started_at, finished_at: run.finished_at, lines: run.started_at ? (1..) : nil)
   end
 
-  # The later run of the same work for the same target: one that succeeded, else the last.
+  # Whether the run that starts it is still at it: the apply, or for a rebuild's services its volumes run.
+  def starting?(row)
+    return false if row.note
+
+    starter = rows[[ "check_volumes", nil ]]&.run if @change.kind == "rebuild" && row.name == "install_services"
+    !(starter || row.apply_run).finished?
+  end
+
+  # The later run of the same work for the same target, wherever that is now: one that succeeded, else the last. A
+  # rebuild's volumes run must be its own (Runs::ApplyJob#rebuilt). After the instance went, a run is another's.
   def tried_again(row)
     type = ChangeStep::FOLLOWS.fetch(row.name)
-    runs = Run.where(job_type: type).where("created_at >= ?", row.created_at)
+    runs = Run.where(job_type: type, created_at: row.created_at..place.last)
     runs = runs.where("id > ?", row.run_id) if row.run_id
     runs = case type
-    when "service_install" then runs.where("parameters->>'change_request' = ?", @change.id.to_s)
-    when "volumes", "services_restart" then runs.where(root: @change.root).where("parameters->>'instance' = ?", @name)
+    when "service_install" then of_change(runs)
+    when "volumes", "services_restart" then of_instance(@change.kind == "rebuild" ? of_change(runs) : runs)
     else runs.where(root: @change.tenant_key).where.not(id: ChangeStep.where.not(change_request_id: @change.id).where.not(run_id: nil).select(:run_id))
     end
     done = runs.where(state: "succeeded").order(:id).last
     done || (services_changed_since(row) if type == "service_install") || runs.order(:id).last
   end
 
+  def of_change(runs) = runs.where("parameters->>'change_request' = ?", @change.id.to_s)
+
+  def of_instance(runs) = runs.where(root: tenants).where("parameters->>'instance' = ?", @name)
+
   # A services change of the instance applied since: it installed them, as Check and approve does.
   def services_changed_since(row)
-    ChangeRequest.where(kind: "services", state: "applied", root: @change.root).where("created_at >= ?", row.created_at).order(:id).reverse_each.find { _1.instance_name == @name }&.apply_run
+    ChangeRequest.where(kind: "services", state: "applied", root: tenants, created_at: row.created_at..place.last).order(:id).reverse_each.find { _1.instance_name == @name }&.apply_run
   end
 
   # A resumed move goes on where it stopped: what it did before that is done, in the attempt that did it.
@@ -127,8 +205,9 @@ class ChangeSteps
 
     order = plan.map(&:first)
     first = rows.keys.map(&:first).drop(1).filter_map { order.index(_1) }.min || moved_to(order)
+    done = records.values.flatten.select(&:done?).index_by(&:name)
     order[1...first].to_a.reject { |name| rows.key?([ name, nil ]) }.map do |name|
-      row = @change.steps.where(name:, state: "done").last
+      row = done[name]
       row ? own(row) : step(name, nil, state: :done, note: "Done earlier")
     end
   end
@@ -183,7 +262,7 @@ class ChangeSteps
   def grown_since
     return @grown_since if defined?(@grown_since)
 
-    @grown_since = Run.where(job_type: "volumes", root: @change.root, state: "succeeded", id: (@change.apply_run_id..)).where("parameters->>'instance' = ?", @name).order(:id).first
+    @grown_since = of_instance(Run.where(job_type: "volumes", state: "succeeded", id: (@change.apply_run_id..), created_at: ..place.last)).order(:id).first
   end
 
   # Every step of the change's kind, in the order its job takes them (the spec's table).
@@ -240,7 +319,8 @@ class ChangeSteps
   end
 
   def note(name)
-    { "was_off" => "#{@name} was off already", "grown_already" => "It was grown already", "there_already" => "It was on the new network already", "no_rules" => "No outbound rules to move" }[name]
+    { "was_off" => "#{@name} was off already", "grown_already" => "It was grown already", "there_already" => "It was on the new network already", "no_rules" => "No outbound rules to move",
+      "restart_by_hand" => "vSphere wouldn't restart it", "another_going" => "Another run was already going" }[name]
   end
 
   # [the step's name on the page, and after "Couldn't" where that needs more than it].

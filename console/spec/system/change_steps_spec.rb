@@ -20,6 +20,54 @@ RSpec.describe "A change's steps, live", type: :system do
 
   def refresh = turbo(%(<turbo-stream action="refresh"></turbo-stream>))
 
+  def appends(lines)
+    html = ApplicationController.render(partial: "runs/log_lines", locals: { lines: })
+    turbo(%(<turbo-stream action="append" targets="#run_#{run.id}_log, .run_#{run.id}_log"><template>#{html}</template></turbo-stream>))
+  end
+
+  def box(script) = page.evaluate_script("(box => #{script})(document.getElementById('step_final_checks_log'))")
+
+  # The reader's place, tick and focus as their step ends under them (review of #397).
+  describe "a log being read" do
+    before do
+      (1..80).each { line!(_1) }
+      recorder.start(:final_checks)
+      run.change_request.steps.first.update!(first_line: 1)
+      visit change_request_path(change)
+      find("#step_final_checks summary").click
+      expect(page).to have_css("#step_final_checks_log li", text: "line 80", visible: :all)
+      page.execute_script("window.readersBox = document.getElementById('step_final_checks_log')")
+    end
+
+    def ends
+      recorder.start(:delete_instance)
+      refresh
+      expect(page).to have_css("#step_final_checks.done")
+      expect(page).to have_no_css("#step_final_checks_log.run_#{run.id}_log")
+    end
+
+    it "stays where it was, unticked and focused, while its step goes on and when it ends" do
+      page.execute_script("readersBox.focus(); readersBox.scrollTop = 200")
+      expect(page).to have_unchecked_field("Auto-scroll")
+      appends([ line!(81) ])
+      expect(page).to have_css("#step_final_checks_log li", text: "line 81", visible: :all)
+      refresh
+      expect(page).to have_unchecked_field("Auto-scroll")
+      expect(box("box.scrollTop")).to eq(200)
+      ends
+      expect(box("box === window.readersBox && document.activeElement === box")).to be(true)
+      expect(box("box.scrollTop")).to eq(200)
+      expect(page).to have_no_field("Auto-scroll") # no more lines come
+    end
+
+    it "takes the focus from Auto-scroll, which goes when its step ends" do
+      page.execute_script("document.getElementById('step_final_checks_log_auto_scroll').focus()")
+      ends
+      expect(page).to have_no_field("Auto-scroll")
+      expect(box("document.activeElement === box")).to be(true)
+    end
+  end
+
   it "keeps the log being read open as the step ends, and counts the running step's time" do
     line!(1)
     recorder.start(:final_checks)
@@ -32,8 +80,7 @@ RSpec.describe "A change's steps, live", type: :system do
     before = find("#step_final_checks .tm").text
     expect(page).to have_css("#step_final_checks .tm", text: /\A(?!#{before}\z)\d+s\z/)
 
-    html = ApplicationController.render(partial: "runs/log_lines", locals: { lines: [ line!(3) ] })
-    turbo(%(<turbo-stream action="append" target="run_#{run.id}_log"><template>#{html}</template></turbo-stream>))
+    appends([ line!(3) ])
     expect(page).to have_css("#step_final_checks [role=log] li", count: 2)
     recorder.start(:delete_instance)
     line!(4)

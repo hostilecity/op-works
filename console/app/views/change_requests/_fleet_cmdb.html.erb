@@ -9,7 +9,8 @@
      "absent" => "fleet-cmdb has no matching host.", "by_hand" => "Retire its host in fleet-cmdb yourself.", "unchecked" => "Its host wasn't checked in fleet-cmdb.",
      "retire_failed" => "Its host couldn't be retired in fleet-cmdb."
    }.fetch(change.fleet_state) %>
-<% attention = ChangePage::FLEET_ATTENTION.include?(change.fleet_state) %>
+<% said = "Its host may not be retired in fleet-cmdb." if change.fleet_lost? %>
+<% attention = ChangePage::FLEET_ATTENTION.include?(change.fleet_state) || change.fleet_lost? %>
 <% gone = change.kind == "retire" ? "#{name} is gone. " : "The agent is gone from #{name}. " if attention || %w[absent by_hand].include?(change.fleet_state) %>
 <%# A host the console never had, or that is the operator's to retire, is a note: the change is done. %>
 <section class="chg-card <%= attention ? "chg-alert warn" : "chg-say" %>" id="fleet_cmdb" aria-label="fleet-cmdb">

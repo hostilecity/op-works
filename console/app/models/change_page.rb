@@ -57,7 +57,7 @@ class ChangePage
   # done with a note (owner, 2026-12-21).
   FLEET_ATTENTION = %w[unchecked retire_failed].freeze
 
-  def fleet_attention? = change.applied? && FLEET_ATTENTION.include?(change.fleet_state)
+  def fleet_attention? = change.applied? && (FLEET_ATTENTION.include?(change.fleet_state) || change.fleet_lost?)
 
   def ungrown? = change.applied? && change.filesystem_ungrown_at.present?
 
@@ -66,6 +66,9 @@ class ChangePage
   def following? = change.applied? && stopped.nil? && steps.unfinished?
 
   def stopped = (steps.stopped if change.applied?)
+
+  # It stopped, and what it was for is gone since: nothing is left to try again.
+  def past? = stopped.present? && steps.gone?
 
   def headline
     return title.now if change.legacy?
@@ -212,7 +215,7 @@ class ChangePage
   private
 
   def applied_status
-    return [ "bad", "Needs attention" ] if stopped
+    return past? ? [ "off", "Not finished" ] : [ "bad", "Needs attention" ] if stopped
     return [ "run", "In progress" ] if following?
     return [ "", "Waiting for #{@name}" ] if ungrown?
 
@@ -238,10 +241,14 @@ class ChangePage
     return "#{title.now} can't go ahead" unless attention?
     return "Couldn't check this change" if change.replan?
     return "Allow list #{change.access_list['name']} is half saved" if change.unfinished_save?
-    return "Couldn't #{steps.stopped.failing}" if steps.stopped && steps.stopped.name != "final_checks"
+    return "Couldn't #{steps.stopped.failing}" if steps.stopped && !UNNAMED.include?(steps.stopped.name)
 
     change.merged? ? "#{title.now} didn't finish" : "#{title.now} stopped"
   end
+
+  # Steps whose failure isn't the headline: the checks, and a start that didn't finish while the instance is on (its power
+  # record says when it may be off, above).
+  UNNAMED = %w[final_checks start_instance].freeze
 
   def failed_notice
     why = change.failure
@@ -269,15 +276,22 @@ class ChangePage
 
   # A run that follows the apply failed, or couldn't be started: what is done stays done.
   def stopped_notice
+    return Notice.new(tone: "info", now: "#{change.kind == 'tenant' ? Tenants::Roots.label(change.tenant_key) : @name} is gone, so there's nothing left to do here.", why: stopped_why) if past?
+
+    Notice.new(tone: "bad", now: STOPPED.fetch(stopped.name, ->(_) { "This step didn't finish." }).call(self), why: stopped_why)
+  end
+
+  def stopped_why
     run = stopped.run
-    why = run ? run.failure_said || run.failure_text : "The worker couldn't start it."
-    Notice.new(tone: "bad", now: STOPPED.fetch(stopped.name).call(self), why:)
+    return run.failure_said || run.failure_text if run
+
+    stopped.note ? "Another run was already going, and it may have started without this change." : "The worker couldn't start it."
   end
 
   STOPPED = {
     "install_services" => ->(page) { "#{page.made}, but its services aren't all installed." }, "check_volumes" => ->(page) { "#{page.made}, but its volumes may not be mounted." },
     "set_up_volume" => ->(page) { "It's attached to #{page.name}, but may not be mounted." }, "grow_filesystem" => ->(page) { "The disk grew to #{page.change.grown_to} GB, but its filesystem didn't." },
-    "restart_containers" => ->(page) { "#{page.name} is in #{page.change.target_label}. Its containers may still use the old network settings." },
+    "restart_containers" => ->(page) { "#{page.name} is in #{Tenants::Roots.label(page.steps.tenant)}. Its containers may still use the old network settings." },
     "assign_interface" => ->(page) { "Its network is there, but has no interface yet." }, "unassign_interface" => ->(page) { "Its rules are gone, but its interface may still be assigned." }
   }.freeze
 
@@ -295,6 +309,7 @@ class ChangePage
 
   # Step 1 says what is where from what the worker read of the target's state after it failed.
   def move_now
+    return "#{@name} is on #{change.target_label}'s network, but vSphere wouldn't restart it. Restart it yourself, then resume." if steps.restart_by_hand?
     return MOVE_NOW.fetch(change.move_step).call(self) if change.move_step
     return "#{@name} is still in #{change.source_label}. Nothing moved." if change.move_target_state == []
 

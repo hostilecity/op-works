@@ -36,7 +36,7 @@ module Runs
         rebuild = run.parameters["change_request"]&.then { ChangeRequest.find(_1) }
         recap = with_rebuilt_host_key(rebuild, log, workspace, host, tenant:, name:) { playbook(log, workspace, host, {}, check: false, file: "volumes.yml") }
         unless recap&.finished?
-          summary = "#{name}'s volumes aren't all mounted#{": #{recap.unreachable} unreachable, #{recap.failed} failed" if recap}. Read the log, then Retry."
+          summary = "#{name}'s volumes aren't all mounted#{": #{recap.unreachable} unreachable, #{recap.failed} failed" if recap}. Read the log, then try again."
           run.update_columns(summary:)
           raise Runs::Failure.new("exit_status", summary)
         end

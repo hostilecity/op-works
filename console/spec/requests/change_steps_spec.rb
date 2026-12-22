@@ -147,6 +147,53 @@ RSpec.describe "A change's steps", :signed_in, type: :request do
     expect(listed(grow)).not_to include(a_string_including("Start db-1")) # not claimed either way
   end
 
+  it "reads an applied change's own last step as done, however its run ended, and never fails on a step it doesn't know" do
+    services = applying!("services", files: [ { "services" => { "name" => "db-1", "services" => {} } } ])
+    step!(services, "final_checks")
+    step!(services, "update_services", "running")
+    services.update_columns(state: "applied") # its run goes on to what follows
+    expect(listed(services).last).to eq("Done: Update db-1's services")
+    ends!(services, "applied", run: "failed")
+    expect(listed(services).last).to eq("Done: Update db-1's services")
+    expect([ text("#change_status"), page.at_css("#change_notice") ]).to eq([ "Done", nil ])
+    services.steps.last.update!(state: "failed")
+    show(services)
+    expect(text("#change_notice .now")).to eq("This step didn't finish.")
+  end
+
+  it "says an instance couldn't be started only while its power record says it may be off" do
+    %w[final_checks shut_down grow_disk].each { step!(grow, _1) }
+    step!(grow, "start_instance", "running")
+    ends!(grow, "failed", failure: "the worker stopped", merge_sha: "c" * 40, touched_at: Time.current)
+    show(grow)
+    expect(text("h1")).to eq("Grow volume data on db-1 didn't finish")
+    grow.update_columns(volume_powered_off_at: 5.minutes.ago, failure: "db-1 is powered off: powering it on failed")
+    show(grow)
+    expect(text("h1")).to eq("Couldn't start db-1")
+    grow.steps.last.update!(state: "done") # a disk vSphere has at its old size
+    grow.steps.third.update!(state: "failed")
+    grow.update_columns(volume_powered_off_at: nil, failure: "the apply finished, but vSphere has it at 20 GB")
+    show(grow)
+    expect(text("h1")).to eq("Couldn't grow the disk")
+  end
+
+  it "says a change rejected while it waited was stopped, not failed" do
+    step!(grow, "final_checks", "running")
+    ends!(grow, "rejected", run: "cancelled")
+    grow.apply_run.update!(failure_reason: "rejected")
+    show(grow)
+    expect(text("#earlier_attempts li")).to eq("Apply ##{grow.apply_run_id} Final checks: stopped")
+  end
+
+  it "lists the apply's own refresh plan in Technical details, not another of the root" do
+    plans = [ 4.minutes.ago, 2.minutes.ago, 90.seconds.ago ].map { |at| run!(grow, "plan", state: "succeeded", created_at: at, parameters: { "change_request" => nil }) }
+    step!(grow, "final_checks")
+    step!(grow, "grow_disk")
+    ends!(grow, "applied")
+    show(grow)
+    expect(page.css("#technical_details .runs a").map(&:text).grep(/Plan/)).to eq([ "Plan ##{plans.second.id}, refresh" ])
+  end
+
   it "keeps today's headline for a failed final check, and shows the failed step and the one done after it otherwise" do
     step!(grow, "final_checks", "running")
     ends!(grow, "failed", failure: "x", touched_at: Time.current, merge_sha: "c" * 40)
@@ -225,15 +272,116 @@ RSpec.describe "A change's steps", :signed_in, type: :request do
       expect(text("#change_status")).to eq("Done")
     end
 
-    it "say one couldn't be started, until one is" do
+    it "say one couldn't be started, once the apply that starts it has ended, until one is" do
       grow.steps.last.update!(run: nil)
       follow.destroy!
+      grow.apply_run.update!(state: "running", finished_at: nil)
+      expect(listed(grow).last).to eq("Waiting: Grow the filesystem")
+      expect([ text("#change_status"), page.at_css("#change_notice") ]).to eq([ "In progress", nil ])
+      ends!(grow, "applied")
       expect(listed(grow).last).to eq("Not started: Grow the filesystem")
       expect(text("#change_status")).to eq("Needs attention")
       expect(text("#change_notice .why")).to eq("The worker couldn't start it.")
       volumes!(grow, "succeeded")
       expect(listed(grow).last).to eq("Done: Grow the filesystem")
     end
+  end
+
+  # A volumes run that was going before the apply finished may have read main without this change (review of #396).
+  it "isn't done by a run that was going already: it says so, and asks for Try again" do
+    %w[final_checks shut_down grow_disk start_instance].each { step!(grow, _1) }
+    volumes!(grow, "succeeded").update!(created_at: 10.minutes.ago, started_at: 10.minutes.ago)
+    step!(grow, "grow_filesystem", "follows", run: nil, note: "another_going")
+    ends!(grow, "applied")
+    Instance.create!(tenant: "legacy/fleet", name: "db-1", address: "module.db-1", in_git: true, in_state: true)
+    expect(listed(grow).last).to eq("Not started: Grow the filesystemAnother run was already going")
+    expect([ text("h1"), text("#change_status") ]).to eq([ "Couldn't grow the filesystem", "Needs attention" ])
+    expect(text("#change_notice .why")).to eq("Another run was already going, and it may have started without this change.")
+    expect(page.at_css("#follow_up form")["action"]).to eq(mount_volumes_path(Instance.last))
+    volumes!(grow, "succeeded")
+    expect(listed(grow).last).to eq("Done: Grow the filesystem")
+  end
+
+  describe "a run that follows, failed, once its instance" do
+    before do
+      %w[final_checks shut_down grow_disk start_instance].each { step!(grow, _1) }
+      step!(grow, "grow_filesystem", "follows", run: volumes!(grow, "failed"))
+      ends!(grow, "applied")
+    end
+
+    def later!(kind, **)
+      applying!(kind, **).tap { ends!(_1, "applied") }
+    end
+
+    it "moved, is retried and looked up where the instance is now" do
+      new_tenant!("shop")
+      later!("move", source_root: "legacy/fleet", root: "shop")
+      instance = Instance.create!(tenant: "shop", name: "db-1", address: "module.db-1", in_git: true, in_state: true)
+      show(grow)
+      expect(text("#change_status")).to eq("Needs attention")
+      expect(page.at_css("#follow_up form")["action"]).to eq(mount_volumes_path(instance))
+      run!(grow, "volumes", root: "shop", state: "succeeded", parameters: { "change_request" => nil, "instance" => "db-1" })
+      show(grow)
+      expect(text("#change_status")).to eq("Done")
+    end
+
+    it "was retired, says so and asks for nothing, whatever a new instance of the name does" do
+      later!("retire")
+      Instance.create!(tenant: "legacy/fleet", name: "db-1", address: "module.db-1", in_git: true, in_state: true)
+      volumes!(grow, "succeeded")
+      expect(listed(grow).last).to eq("Failed: Grow the filesystem")
+      expect([ text("h1"), text("#change_status") ]).to eq([ "Couldn't grow the filesystem", "Not finished" ])
+      expect(text("#change_notice .now")).to eq("db-1 is gone, so there's nothing left to do here.")
+      expect(page.at_css("#follow_up")).to be_nil
+    end
+
+    it "is no longer found, says so; and one not listed yet has no button, nor the words that go with it" do
+      show(grow)
+      expect(text("#change_status")).to eq("Needs attention")
+      expect(text("#follow_up")).to eq("")
+      Instance.create!(tenant: "legacy/fleet", name: "db-1", address: "module.db-1", removed_at: Time.current)
+      show(grow)
+      expect(text("#change_status")).to eq("Not finished")
+    end
+  end
+
+  describe "a move whose instance vSphere wouldn't restart" do
+    let(:move) { applying!("move", root: "shop", source_root: "legacy/fleet", merge_sha: "c" * 40, move_step: "restarted") }
+
+    before do
+      new_tenant!("shop")
+      %w[final_checks connect release outbound_rules].each { step!(move, _1) }
+      step!(move, "restart_instance", note: "restart_by_hand")
+      step!(move, "new_address", "running")
+    end
+
+    it "asks for the restart while it waits for the address, and not after" do
+      expect(listed(move)[4..5]).to eq([ "Waiting: Restart db-1vSphere wouldn't restart it. Restart it yourself now.", "In progress: Get its new address" ])
+      move.steps.last.update!(state: "done")
+      move.update_columns(move_step: "addressed")
+      expect(listed(move)[4]).to eq("Done: Restart db-1vSphere wouldn't restart it")
+    end
+
+    it "doesn't say it restarted when it stops there, nor in the attempt that resumes" do
+      ends!(move, "failed", failure: "db-1 has no address")
+      show(move)
+      expect(text("#change_notice .now")).to eq("db-1 is on shop's network, but vSphere wouldn't restart it. Restart it yourself, then resume.")
+      move.update_columns(state: "applying", apply_run_id: run!(move).id)
+      step!(move.reload, "final_checks", "running")
+      expect(listed(move)[4]).to start_with("Waiting: Restart db-1")
+    end
+  end
+
+  it "looks its earlier steps up once for a resumed move, however many there are" do
+    new_tenant!("shop")
+    move = applying!("move", root: "shop", source_root: "legacy/fleet", merge_sha: "c" * 40, move_step: "addressed")
+    %w[final_checks connect release outbound_rules restart_instance new_address].each { step!(move, _1) }
+    move.apply_run.update!(state: "failed", failure_reason: "interrupted", finished_at: 1.minute.ago)
+    move.update_columns(apply_run_id: run!(move).id)
+    step!(move.reload, "final_checks", "running")
+    queries = []
+    ActiveSupport::Notifications.subscribed(->(*, payload) { queries << payload[:sql] if payload[:sql].include?('FROM "change_steps"') }, "sql.active_record") { ChangeSteps.new(move).to_a }
+    expect(queries.size).to eq(1)
   end
 
   it "is in progress while its applied apply still has runs to start" do
@@ -306,6 +454,9 @@ RSpec.describe "A change's steps", :signed_in, type: :request do
     end
     retire.update_columns(fleet_state: "retiring") # its run ended without saying
     expect(listed(retire).last).to start_with("Failed")
+    expect(text("#change_status")).to eq("Needs attention")
+    expect(text("#fleet_cmdb .now")).to eq("db-1 is gone. Its host may not be retired in fleet-cmdb.")
+    expect(page.at_css("#retire_fleet_host")).to be_present
     retire.steps.where(name: "delete_instance").delete_all
     expect(listed(retire)).to eq([ "Done: Final checks" ])
   end
@@ -373,9 +524,10 @@ RSpec.describe "A change's steps", :signed_in, type: :request do
       expect(log(grow, "final_checks", frame: true)).to eq([ "line 1", "line 2" ])
       expect(page.at_css("turbo-cable-stream-source")).to be_nil
       expect(page.at_css("[role=log]").attributes.transform_values(&:value)).to include("aria-live" => "off", "aria-label" => "Log of Final checks", "id" => "step_final_checks_log")
-      expect(page.at_css("input[type=checkbox]")).to be_present # Auto-scroll
+      expect(page.at_css("[data-controller=log-scroll]")["data-log-scroll-live-value"]).to eq("false") # no Auto-scroll
       expect(log(grow, "shut_down")).to eq([ "line 3", "line 4", "line 5", "line 6" ])
-      expect(page.at_css("[role=log]")["id"]).to eq("run_#{grow.apply_run_id}_log") # where RunLog appends
+      expect(page.at_css("[role=log]")["id"]).to eq("step_shut_down_log") # the same once it ends
+      expect(page.at_css("[role=log]")["class"].split).to include("run_#{grow.apply_run_id}_log") # where RunLog appends
       expect(page.at_css("turbo-cable-stream-source")).to be_present
       expect(text("h1")).to eq("Shut down db-1, change ##{grow.id}")
       expect(page.at_css("a[href='#{change_request_path(grow)}']").text).to eq("← Change ##{grow.id}")
@@ -385,6 +537,15 @@ RSpec.describe "A change's steps", :signed_in, type: :request do
       stub_const("RunsController::LOG_TAIL", 3)
       expect(log(grow, "shut_down")).to eq([ "line 4", "line 5", "line 6" ])
       expect(text(".chg-step-log .hint")).to eq("1 earlier line not shown; the newest 3 are below.")
+    end
+
+    it "says how many lines came after the last step, and where they are" do
+      grow.steps.last.update!(state: "done", last_line: 4)
+      log(grow, "final_checks")
+      expect(page.css(".chg-step-log > p")).to be_empty
+      expect(log(grow, "shut_down")).to eq([ "line 3", "line 4" ])
+      expect(text(".chg-step-log > p")).to eq("2 more lines came after it, in the run's full log.")
+      expect(page.at_css(".chg-step-log > p a")["href"]).to eq(run_path(grow.apply_run))
     end
 
     it "is a following run's whole log, or says nothing was logged; and nothing for a step without one" do

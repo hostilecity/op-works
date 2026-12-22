@@ -7,7 +7,7 @@
   <% if page.power_off_at && notice.now != page.power_sentence %><p><%= page.power_sentence %></p><% end %>
   <% if page.confirm_power_first? %><p>Turn it on in ESXi, or leave it off, then confirm.</p><% end %>
   <% if page.stopped %>
-    <%= render "follow_up", change:, step: page.stopped %>
+    <% unless page.past? %><%= render "follow_up", change:, step: page.stopped, tenant: page.steps.tenant %><% end %>
   <% elsif change.resume? %>
     <%= render "move_ways", change:, page: %>
   <% else %>

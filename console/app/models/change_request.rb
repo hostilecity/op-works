@@ -418,11 +418,14 @@ class ChangeRequest < ApplicationRecord
 
   # A Remove's again even when the rest of its apply failed: the agent was uninstalled first.
   def fleet_retire_again?
-    return false unless fleet_kind? && [ nil, "retire_failed", "unchecked" ].include?(fleet_state)
+    return false unless fleet_kind? && ([ nil, "retire_failed", "unchecked" ].include?(fleet_state) || fleet_lost?)
     return applied? && !name_in_use? if kind == "retire"
 
     (applied? || (failed? && fleet_state.present?)) && fleet_host_id.present? && Instance.current.exists?(tenant: root, name: instance_name, fleet_host_id:)
   end
+
+  # Its fleet-cmdb run ended without saying what became of the host.
+  def fleet_lost? = fleet_state == "retiring" && fleet_run.present? && fleet_run.finished?
 
   def fleet_kind? = kind == "retire" || removes_agent?
 

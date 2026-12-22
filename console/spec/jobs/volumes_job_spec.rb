@@ -89,9 +89,9 @@ RSpec.describe Runs::VolumesJob do
   it "fails, saying so, when the play doesn't finish" do
     answer("ok=1 changed=0 unreachable=0 failed=1")
     run = mount
-    expect(run).to have_attributes(state: "failed", failure_reason: "exit_status", summary: "web's volumes aren't all mounted: 0 unreachable, 1 failed. Read the log, then Retry.")
+    expect(run).to have_attributes(state: "failed", failure_reason: "exit_status", summary: "web's volumes aren't all mounted: 0 unreachable, 1 failed. Read the log, then try again.")
     fake.join("out").write("")
-    expect(mount.summary).to eq("web's volumes aren't all mounted. Read the log, then Retry.")
+    expect(mount.summary).to eq("web's volumes aren't all mounted. Read the log, then try again.")
   end
 
   describe "after a rebuild (VOLUME-REBUILD)" do

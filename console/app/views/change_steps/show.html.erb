@@ -5,10 +5,12 @@
   <p><%= link_to "← Change ##{@change.id}", change_request_path(@change), class: "text-primary" %></p>
 <% end %>
 <%= turbo_frame_tag "step_#{@step.key}_frame" do %>
-  <% if @step.live? %><%= turbo_stream_from @step.run, :log %><% end %>
   <div class="chg-step-log">
-    <%# The worker appends to the run's own log while the step is live; one that ended keeps to its lines. %>
-    <%= render "runs/log", id: @step.live? ? "run_#{@step.run.id}_log" : "step_#{@step.key}_log", lines: @lines, hidden: @hidden_lines, label: "Log of #{@step.label}" %>
+    <%# One box for the step's life, so a refresh leaves the reader where they were. It follows the run's log while the step
+        is live; one that ended keeps to its lines. %>
+    <%= render "runs/log", id: "step_#{@step.key}_log", lines: @lines, hidden: @hidden_lines, label: "Log of #{@step.label}", live: @step.live?, follows: (@step.run if @step.live?) %>
     <% if @lines.empty? && !@step.live? %><p class="chg-small">Nothing was logged.</p><% end %>
+    <% if @later_lines.positive? %><p class="chg-small"><%= pluralize(number_with_delimiter(@later_lines), "more line") %> came after it, in the <%= link_to "run's full log", run_path(@step.run) %>.</p><% end %>
   </div>
+  <% if @step.live? %><%= turbo_stream_from @step.run, :log %><% end %>
 <% end %>
