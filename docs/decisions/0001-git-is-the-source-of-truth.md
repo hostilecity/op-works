@@ -44,6 +44,6 @@ Proposed on 2026-12-17 in [ADR 0025](0025-cloudflare-access-allow-lists.md) and 
 The owner chose "the console detaches for you" on 2026-12-22, after a hand test showed that Terraform can't take a volume's disk off a VM created from an image ([ADR 0017](0017-persistent-volumes.md), #386). So one change to vSphere is made by the worker itself, not by applying a commit:
 
 - **Only this:** removing one volume's disk from one VM, keeping its file. Never a file's deletion, and never another device.
-- **Git still comes first.** The change is a pull request with an approval, as any other. The worker takes the disk off only once it is merged and main says the volume is unattached. Terraform must then find nothing to change for that volume and that VM's disks.
+- **Git still comes first.** The change is a pull request with an approval, as any other. The worker takes the disk off only once it is merged and main says the volume is unattached. Terraform applies nothing for it, but an empty plan that saves what it read.
 - **Terraform state is still never written by the console,** other than by Terraform's own apply.
 - The worker's shutdown and power-on around a Grow or a rebuild (ADR 0017) change a VM's power, not its configuration, and are as they were.
