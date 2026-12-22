@@ -457,6 +457,13 @@ RSpec.describe "Move jobs" do
       expect(steps_of(approved)).to include("restart_instance done there_already", "new_address done")
     end
 
+    it "say vSphere wouldn't restart it, so it's to be restarted by hand, and wait for its address all the same" do
+      allow(guest).to receive(:reboot).and_raise(VsphereGuestinfo::Error, "no privilege")
+      change = approved
+      expect(change.state).to eq("applied")
+      expect(steps_of(change)).to include("restart_instance done restart_by_hand", "new_address done")
+    end
+
     it "start where a resumed move goes on, the attempt that stopped keeping its own" do
       change = proposed
       fake.join("apply_fails_network").write("")

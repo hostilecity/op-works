@@ -58,6 +58,57 @@ RSpec.describe Runs::StepRecorder do
     expect(change.steps.last).to have_attributes(name: "grow_filesystem", state: "follows", run: busy)
     steps.follows(:assign_interface)
     steps.following(:assign_interface, nil, root: "fleet")
-    expect(change.steps.reload.last.run).to be_nil
+    expect(change.steps.reload.last).to have_attributes(run: nil, note: nil)
+  end
+
+  describe "a run that was on its way already" do
+    let!(:busy) { Runs.start!(job_type: "volumes", parameters: { tenant: "legacy/fleet", instance: "db-1" }, actor: operator) }
+
+    before do
+      steps.start(:final_checks)
+      steps.done
+      steps.follows(:grow_filesystem)
+    end
+
+    def named
+      steps.following(:grow_filesystem, nil, root: "legacy/fleet", instance: "db-1")
+      change.steps.reload.last
+    end
+
+    def ran(from, to = nil) = busy.update_columns(state: to ? "succeeded" : "running", started_at: from, finished_at: to)
+
+    it "is the step's when it started after the apply finished, whatever it came to since" do
+      ran(1.second.from_now, 2.seconds.from_now)
+      expect(named).to have_attributes(run: busy, note: nil)
+    end
+
+    it "isn't when it started before, and the step says another was going" do
+      ran(1.minute.ago)
+      expect(named).to have_attributes(run: nil, note: "another_going")
+    end
+
+    it "isn't when it had started before and ended meanwhile" do
+      ran(1.minute.ago, 1.second.from_now)
+      expect(named).to have_attributes(run: nil, note: "another_going")
+    end
+
+    it "isn't one that ended before the apply did, which nothing waited for" do
+      ran(2.minutes.ago, 1.minute.ago)
+      expect(named).to have_attributes(run: nil, note: nil)
+    end
+
+    it "isn't one that runs while when the apply finished isn't known" do
+      change.steps.first.update!(state: "running", finished_at: nil)
+      ran(1.second.from_now)
+      expect(named).to have_attributes(run: nil, note: "another_going")
+    end
+  end
+
+  it "takes only this change's install of services for its own, not another instance's of the tenant" do
+    others = ChangeRequest.create!(root: "legacy/fleet", title: "Retire web-1", kind: "retire", files: [ { "delete" => "tf-config/projects/fleet/instance_web-1.tf" } ], **ChangeRequest.requested_by(operator))
+    mine, = [ change, others ].map { Run.create!(job_type: "service_install", state: "queued", root: "legacy/fleet", parameters: { "tenant" => "legacy/fleet", "change_request" => _1.id }, **Run.starter_columns(operator)) }
+    steps.follows(:install_services)
+    steps.following(:install_services, nil, root: "legacy/fleet")
+    expect(change.steps.last.run).to eq(mine)
   end
 end

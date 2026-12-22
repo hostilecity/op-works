@@ -236,6 +236,7 @@ module Runs
 
       log.console("Restarting #{name} so it asks the tenant's DHCP for an address.")
     rescue VsphereGuestinfo::Error => e
+      steps.noted(:restart_by_hand)
       log.console("vSphere wouldn't restart #{name} (#{log.mask(e.message)}): restart it by hand now; the worker waits for its new address.")
     end
 

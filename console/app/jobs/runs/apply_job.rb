@@ -374,7 +374,7 @@ module Runs
 
       steps.follows(:check_volumes)
       started = Runs.mount_volumes!(tenant: change.root, name: change.instance_name, actor: Audit::SYSTEM, change:)
-      steps.following(:check_volumes, started, root: change.root, instance: change.instance_name)
+      steps.following(:check_volumes, started, root: change.root, instance: change.instance_name, own: true)
       unless started
         return log.console("Another volumes run is already on its way for #{change.instance_name}, so the rebuild's own, which trusts its new SSH host key and installs its services again, " \
                            "wasn't started: start it with Retry on its Settings tab once that run ends.")
