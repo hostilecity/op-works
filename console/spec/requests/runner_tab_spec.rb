@@ -98,7 +98,7 @@ RSpec.describe "GitHub runner tab", :signed_in, type: :request do
     expect(page.at_css("#edit_github_runner")["href"]).to eq(instance_path(vm, tab: "github_runner", edit: "github_runner"))
     expect(page.at_css("#restart_runner")).to have_attributes(text: "Restart runners").and(satisfy { _1["href"] == instance_path(vm, tab: "github_runner", restart: "runner") })
     expect(page.at_css("#remove_github_runner")).to have_attributes(text: "Remove GitHub runner")
-    expect(page.css("main h2").map(&:text).uniq).to eq([ "Needs you", "Runners", "Last jobs", "Registration", "About" ])
+    expect(page.css("h2:not(#second_factor_dialog_title)").map(&:text).uniq).to eq([ "Needs you", "Runners", "Last jobs", "Registration", "About" ])
     expect(page.text).not_to include("VM")
   end
 
