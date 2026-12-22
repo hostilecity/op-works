@@ -138,7 +138,7 @@ It plays `ansible/maintenance.yml`, which uses the role's configuration tasks al
 
 ## With Reboot
 
-The mockup pull requests can merge in either order: both carry the same `instance-actions.css`. The build comes after INSTANCE-REBOOT, which makes the header's button, reason and status line.
+The mockups don't need each other: both pull requests carry the same `instance-actions.css`. Whichever merges second takes main first, as both add a row to the mockups index's one-line table, and adds INSTANCE-REBOOT to this issue's blockers. The build comes after INSTANCE-REBOOT, which makes the header's button, reason and status line.
 
 ## Text the build changes
 
