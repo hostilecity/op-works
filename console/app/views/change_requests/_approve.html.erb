@@ -3,7 +3,10 @@
 <% rejectable = !(%w[move rename].include?(change.kind) && change.merged?) && !change.unfinished_save? %>
 <% bad = facts.to_h.fetch("effects", []).any? { _1["level"] == "bad" } %>
 <div class="chg-act">
-  <% if page.blocked %>
+  <% if change.rejecting? %>
+    <% rejectable = false %>
+    <p role="status">Rejecting…</p>
+  <% elsif page.blocked %>
     <% if rejectable %><div class="chg-line"><button type="submit" form="reject_change" class="btn-outline">Reject</button></div><% end %>
   <% else %>
     <%= form_with url: approve_change_request_path(change), method: :post, id: "approve_change", data: { turbo: false, second_factor: true } do %>

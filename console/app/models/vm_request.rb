@@ -328,6 +328,13 @@ class VmRequest
     when ChangeRequest then return errors.add(:name, :taken, message: "#{name} is already #{@name_holder.kind == 'rename' ? 'part of a rename' : 'requested'} in tenant #{Tenants::Roots.label(@name_holder.root)} (change ##{@name_holder.id})")
     end
 
+    # Its DNS name, another instance's or one a tunnel still sends traffic to since a rename (INSTANCE-RENAME).
+    if (other = Instance.current.find_by(dns_name: dns_preview))
+      return errors.add(:name, :taken, message: "#{dns_preview} is #{other.name}'s DNS name")
+    elsif (held = ChangeRequest.holding_dns(dns_preview))
+      return errors.add(:name, :taken, message: held.dns_refusal(dns_preview))
+    end
+
     # A retired instance of the name kept its volumes (VOLUME-DISKS): their files are volumes/<name>/ on the datastore,
     # which every tenant shares, where the new instance's volumes would go, and a new instance never takes them back
     # unasked. The request may take them all, explicitly, in its Volumes step: then its change deletes volumes_<name>.tf

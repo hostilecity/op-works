@@ -7,6 +7,15 @@ module Runs
 
     private
 
+    # Someone merged its pull request on GitHub, at the approved commit or another: main has the rename, so main is planned.
+    def adopt_rename!(change, log)
+      return unless change.kind == "rename" && !change.merged? && change.pr_number
+
+      merge = github.merge_of(change.pr_number, branch: change.branch) or return
+      change.merged!(merge)
+      log.console("Pull request ##{change.pr_number} was merged on GitHub, as #{merge[0, 7]}.")
+    end
+
     def prepare_rename!(change, workspace, log)
       return unless change.kind == "rename"
 

@@ -2,7 +2,9 @@
 """Gives this server another hostname, and keeps it through cloud-init's next boots (INSTANCE-RENAME, FR-2.3): run once by
 ansible/hostname.yml, never installed. The method is the hand test's of 2026-12-22 (tf-config/test-rename/guest.sh).
 
-    opw-hostname.py --name shop-1 --fqdn shop-1-vm.example.net --old-name web-1 --old-fqdn web-1-vm.example.net
+    opw-hostname.py --name shop-1 --fqdn shop-1-vm.example.net --old-names web-1 --old-fqdns web-1-vm.example.net
+
+The old names are every one it had since its hostname was last changed, with commas between them.
 
 cloud-init leaves a hostname that was changed, but writes /etc/hosts again on each boot, with the name its user data has,
 and that user data wins over /etc/cloud/cloud.cfg.d. So a file there takes the two modules that write them out of its list.
@@ -111,11 +113,16 @@ def current():
     return run("hostname").stdout.strip()
 
 
+def listed(names):
+    return [name for name in names.split(",") if name]
+
+
 def rename(root, args):
     was = current()
     # Every name it had: the one the console knew, and the one it calls itself, as a server from before the console may.
-    names = [(args.old_fqdn, args.fqdn)] if args.old_fqdn != args.fqdn else []
-    names += [(old, args.name) for old in dict.fromkeys([args.old_name, was]) if old not in ("", "localhost", args.name, args.fqdn, args.old_fqdn)]
+    old_names, old_fqdns = listed(args.old_names), listed(args.old_fqdns)
+    names = [(old, args.fqdn) for old in old_fqdns if old != args.fqdn]
+    names += [(old, args.name) for old in dict.fromkeys([*old_names, was]) if old not in ("", "localhost", args.name, args.fqdn, *old_fqdns)]
     changed = keep_names(root)
     path = os.path.join(root, "etc/hosts")
     changed = write(path, hosts(read(path) if os.path.exists(path) else "", names, args.name, args.fqdn)) or changed
@@ -138,7 +145,7 @@ def check(root, args):
         raise Failed("the hostname is %s, not %s" % (current() or "empty", args.name))
     if not own_file(root, args.name):
         raise Failed("/etc/hostname doesn't say %s, so a restart would bring another name back" % args.name)
-    left = [old for old, new in ((args.old_name, args.name), (args.old_fqdn, args.fqdn)) if old != new and old != args.fqdn
+    left = [old for old in dict.fromkeys([*listed(args.old_names), *listed(args.old_fqdns)]) if old not in (args.name, args.fqdn)
             and any(whole(old).search(line.partition("#")[0]) for line in read(os.path.join(root, "etc/hosts")).splitlines())]
     if left:
         raise Failed("/etc/hosts still has %s" % " and ".join(left))
@@ -154,7 +161,7 @@ def check(root, args):
 
 def main(argv, root="/"):
     parser = argparse.ArgumentParser()
-    for option in ("--name", "--fqdn", "--old-name", "--old-fqdn"):
+    for option in ("--name", "--fqdn", "--old-names", "--old-fqdns"):
         parser.add_argument(option, required=True)
     args = parser.parse_args(argv)
     try:

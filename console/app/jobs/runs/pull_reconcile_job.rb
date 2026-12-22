@@ -27,6 +27,13 @@ module Runs
         log.console("Pull request ##{pull[:number]} (change ##{pull[:change_id]}): #{e.message}")
         nil
       end
+      ended_renames(pulls).each do |change|
+        PullCloseJob.settle_rename(github, change)
+        log.console("Change ##{change.id}: pull request ##{change.pr_number} was #{change.reload.merged? ? 'merged on GitHub, so the rename goes on' : 'closed already'}.")
+      rescue Runs::Failure => e
+        failed << change.pr_number
+        log.console("Pull request ##{change.pr_number} (change ##{change.id}): #{e.message}")
+      end
       said = "#{pulls.size} open #{pulls.one? ? 'pull request' : 'pull requests'} of console changes; closed #{closed.any? ? closed.map { "##{_1}" }.to_sentence : 'none'}."
       run.update_columns(summary: said)
       log.console(said)
@@ -34,6 +41,13 @@ module Runs
     end
 
     private
+
+    # The renames that ended here with their pull request no longer open, while the console doesn't know whether it was
+    # merged (INSTANCE-RENAME): until it does, no plan may take their new name for another instance.
+    def ended_renames(pulls)
+      open = pulls.map { _1[:number] }
+      ChangeRequest.maybe_merged.where(state: %w[rejected failed superseded]).where.not(pr_number: open).order(:id).reject(&:pull_live?)
+    end
 
     # Closes the pull request if its change can't go on. Returns its number when it closed it.
     def close(github, pull, log)
@@ -46,6 +60,7 @@ module Runs
 
       result = github.close_pull(pull[:number], branch: pull[:branch], comment: note)
       raise Runs::Failure.new("error", "it was merged on GitHub just now: settle it by hand") if result == :merged
+      change.pull_closed! if change&.kind == "rename" && change.pr_number == pull[:number]
 
       log.console("Pull request ##{pull[:number]} (change ##{pull[:change_id]}): #{result.to_s.humanize(capitalize: false)}.")
       pull[:number] if result == :closed

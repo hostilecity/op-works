@@ -133,7 +133,7 @@ RSpec.describe "Rename jobs" do
       expect(keys_of("shop-1-vm.example.net")).to eq([ host_key ])
       expect(keys_of("web-1-vm.example.net")).to be_empty
       names = JSON.parse(tool_calls("ansible-playbook").last["args"].find { _1.include?("hostname_name") })
-      expect(names).to eq("hostname_name" => "shop-1", "hostname_old_name" => "web-1", "hostname_fqdn" => "shop-1-vm.example.net", "hostname_old_fqdn" => "web-1-vm.example.net")
+      expect(names).to eq("hostname_name" => "shop-1", "hostname_fqdn" => "shop-1-vm.example.net", "hostname_old_names" => [ "web-1" ], "hostname_old_fqdns" => [ "web-1-vm.example.net" ])
     end
 
     it "changes a DNS name alone with no look at the hostname" do
@@ -488,6 +488,15 @@ RSpec.describe "Rename jobs" do
       expect(lines(change.apply_run)).to include("edge-1 has no route to shop-1 any more.")
     end
 
+    it "isn't a tunnel whose services file is missing on main while its own file is there" do
+      FileUtils.rm(fake.join("files/tf-config/tenants/ci/instance_edge-1.services.yml"))
+      main_file(Generated::TunnelFile.path_for("ci", "edge-1"), "# tunnel\n")
+      ansible_answers("hostname", "shop-1-vm.example.net")
+      expect(retried(change)).to have_attributes(rename_left: { "tunnels" => [ %w[ci edge-1] ] }, failure: "tf-config/tenants/ci/instance_edge-1.services.yml isn't on main, so edge-1's tunnel wasn't updated.")
+      FileUtils.rm(fake.join("files", Generated::TunnelFile.path_for("ci", "edge-1")))
+      expect(retried(change)).to have_attributes(rename_left?: false)
+    end
+
     it "can't be tried again while something else is open on it, or it is gone" do
       refusal = -> { change.reload.rename_retry_refusal }
       expect(refusal.call).to be_nil
@@ -502,6 +511,96 @@ RSpec.describe "Rename jobs" do
       expect(change.retry_rename!(actor: operator)).to be(false)
       web.reload.update!(removed_at: Time.current)
       expect(refusal.call).to eq("shop-1 is no longer in shop.")
+    end
+  end
+
+  describe "the old DNS name while a tunnel may still send traffic to it" do
+    let(:change) { approved(proposed) { on_merge { fails("playbook", "edge-1-vm.example.net") } } }
+    let!(:app) { new_tenant!("app", vlan_id: 2703, subnet: "10.27.194.0/28", root_written: true) }
+    let(:other) { rename_instance!("db-1", tenant: "app") }
+    let(:instance_services) { {} } # its backups would hold its first name too
+    let(:refusal) { "app.example.net may still go to web-1-vm.example.net: finish change ##{change.id} first" }
+
+    # Another rename of it, its records alone.
+    def then_renamed(name, dns = nil)
+      again = rename_change!(web.reload, name:, dns_label: dns, state: "rejected")
+      again.files.each { |file| file["services"]&.merge!("content" => "{}\n") }
+      again.update_columns(state: "applied", rename_step: "done")
+      ChangeRequest.transaction { Instance.rename_records!(again) }
+      again
+    end
+
+    def rename_error(name, dns = nil) = RenameRequest.new(instance: other, name:, dns_label: dns).tap(&:valid?).errors[:dns_label]
+
+    def request_error(name) = VmRequest.new(tenant: "shop", name:, dns_zone: "example.net").tap(&:valid?).errors[:name]
+
+    before { expect(change).to have_attributes(state: "applied", left_tunnels: [ %w[ci edge-1] ]) }
+
+    it "is refused to another instance's rename and to a request, and free once the tunnel is done" do
+      expect(rename_error("web-1")).to eq([ refusal ])
+      expect(rename_error("db-1", "web-1-vm")).to eq([ refusal ])
+      expect(request_error("web-1")).to eq([ refusal ])
+      expect(rename_error("web-1", "web-9-vm")).to be_empty # the name alone
+      ChangeRequest.settle_renames!(tunnel: %w[ci edge-1])
+      expect(rename_error("web-1") + rename_error("db-1", "web-1-vm") + request_error("web-1")).to be_empty
+    end
+
+    it "is looked at again under the request lock" do
+      form = RenameRequest.new(instance: other, name: "web-1")
+      facts = change.rename_facts
+      change.update_columns(rename_facts: facts.merge("left" => {}))
+      allow(RequestLock).to receive(:take).and_wrap_original do |original|
+        original.call
+        change.update_columns(rename_facts: facts)
+      end
+      expect(form.submit!(actor: operator)).to be_nil
+      expect(form.errors[:dns_label]).to eq([ refusal ])
+    end
+
+    it "is each one of a chain, but not to the instance itself, which has the traffic" do
+      last = then_renamed("store-1")
+      expect(last.routed_dns).to eq(%w[web-1-vm.example.net shop-1-vm.example.net])
+      expect([ "web-1", "shop-1" ].map { rename_error(_1).sole }).to all(include("finish change ##{last.id} first"))
+      expect(RenameRequest.new(instance: web.reload, name: "store-1", dns_label: "web-1-vm").tap(&:valid?).errors[:dns_label]).to be_empty
+      back = then_renamed("web-2", "web-1-vm")
+      expect(back.routed_dns).to eq(%w[shop-1-vm.example.net store-1-vm.example.net])
+    end
+
+    it "is also one that an open rename has or takes, or another instance's" do
+      ChangeRequest.settle_renames!(tunnel: %w[ci edge-1])
+      open = rename_change!(web.reload, name: "shop-1", dns_label: "store-vm")
+      expect(rename_error("db-1", "store-vm")).to eq([ "store-vm.example.net is part of change ##{open.id}" ])
+      expect(request_error("store")).to eq([ "store-vm.example.net is part of change ##{open.id}" ])
+      other.update!(dns_name: "cache-vm.example.net")
+      expect(request_error("cache")).to eq([ "cache-vm.example.net is db-1's DNS name" ])
+    end
+
+    it "keeps the instance from another tenant until it is finished" do
+      blocked = -> { MoveRequest.new(instance: web.reload).blocked }
+      expect(blocked.call).to have_attributes(message: "shop-1's rename isn't finished (change ##{change.id}): finish it first.", target: change)
+      ChangeRequest.settle_renames!(tunnel: %w[ci edge-1])
+      expect(blocked.call&.target).not_to eq(change)
+    end
+  end
+
+  describe "the names its /etc/hosts may still have" do
+    def renamed(name, dns = nil, step: "done")
+      change = rename_change!(web.reload, name:, dns_label: dns, state: "rejected")
+      change.files.each { |file| file["services"]&.merge!("content" => "{}\n") }
+      change.update_columns(state: "applied", rename_step: step)
+      ChangeRequest.transaction { Instance.rename_records!(change) }
+      change
+    end
+
+    it "are all since its hostname was last changed, a DNS name changed alone too" do
+      renamed("web-1", "front-vm")
+      expect(renamed("shop-1").hosts_names).to eq("names" => %w[web-1], "dns" => %w[web-1-vm.example.net front-vm.example.net])
+      last = renamed("store-1")
+      expect(last.hosts_names).to eq("names" => %w[web-1 shop-1], "dns" => %w[web-1-vm.example.net front-vm.example.net shop-1-vm.example.net])
+      last.rename_done!(hostname: true)
+      expect(renamed("web-2").hosts_names).to eq("names" => %w[store-1], "dns" => %w[store-1-vm.example.net])
+      ChangeRequest.settle_renames!(rebuilt: %w[shop web-2])
+      expect(renamed("web-3").hosts_names).to eq("names" => %w[web-2], "dns" => %w[web-2-vm.example.net])
     end
   end
 
@@ -567,6 +666,76 @@ RSpec.describe "Rename jobs" do
       expect(change.failure).to eq("Tenant ci is held by move ##{other.id} (x): resume or finish it first. Then try again")
       RootHold.release!(other)
       expect(planned_again(change)).to have_attributes(state: "applied", rename_left?: false)
+    end
+
+    # main's plan finds the new name before the console knows of the merge.
+    def main_seen
+      run = Run.create!(job_type: "plan", parameters: { "root" => "shop" }, root: "shop", state: "running", started_at: Time.current, **Run.starter_columns(Audit::SYSTEM))
+      Runs::InstanceSync.new(run:, tenant: "shop", plan: Struct.new(:instances).new([ Struct.new(:name, :ovf_path).new("shop-1", nil) ]), now: Time.current).call
+      expect(web.reload.removed_at).to be_nil
+      expect(Instance.where(name: "shop-1")).to be_empty
+    end
+
+    def closing(change)
+      perform(Runs::PullCloseJob, Run.where(job_type: "pull_close").order(:id).last.id, change)
+    end
+
+    it "is asked about before a Reject, which is refused then; it goes on from the merge, at any commit" do
+      change = proposed
+      on_github!(merged: true, head: "9" * 40)
+      merge!(change)
+      hash = change.plan_hash
+      expect(change.reject!(actor: operator)).to be_truthy
+      expect(change.reload).to have_attributes(state: "waiting_for_approval", rejecting?: true, rename_refusal: "It is being rejected.")
+      expect([ change.reject!(actor: operator), change.approve!(actor: operator, plan_hash: hash) ]).to eq([ false, false ])
+      main_seen
+      closing(change)
+      expect(change.reload).to have_attributes(state: "failed", merge_sha:, plan_again?: true, rejecting?: false, failure: "Pull request #42 was merged on GitHub, so it can't be rejected. Try again to finish the rename.")
+      expect(RootHold.where(change_request: change).count).to eq(3)
+      expect(change.reject!(actor: operator)).to be(false)
+      main_seen
+      expect(AuditEvent.where(action: Audit::Actions::CHANGE_REJECTED)).to be_empty
+      expect(planned_again(change)).to have_attributes(state: "applied", rename_left?: false)
+      expect(web.reload).to have_attributes(name: "shop-1", removed_at: nil)
+    end
+
+    it "is rejected once GitHub has closed it, and waits as it was when GitHub can't say" do
+      change = proposed
+      stub_request(:get, "https://api.github.com/repos/hostilecity/op-works/pulls/42").to_return(status: 500, body: "{}")
+      change.reject!(actor: operator)
+      closing(change)
+      expect(change.reload).to have_attributes(state: "waiting_for_approval", rejecting?: false, failure: start_with("It wasn't rejected: "))
+      on_github!(merged: false)
+      stub_request(:patch, "https://api.github.com/repos/hostilecity/op-works/pulls/42").to_return(status: 200, body: "{}")
+      stub_request(:get, %r{/issues/42/comments}).to_return(status: 200, body: "[]")
+      stub_request(:post, %r{/issues/42/comments}).to_return(status: 201, body: "{}")
+      change.reject!(actor: operator)
+      closing(change)
+      expect(change.reload).to have_attributes(state: "rejected", ended_by_label: operator.email, failure: nil)
+      expect(a_request(:post, %r{/issues/42/comments}).with(body: /was rejected in the console/)).to have_been_made
+      expect(ChangeRequest.maybe_merged).to be_empty
+    end
+
+    it "at another commit than the approved one stops there, and Try again finishes it" do
+      change = approved(proposed) do
+        on_github!(merged: true, head: "9" * 40)
+        merge!(ChangeRequest.where(kind: "rename").last)
+      end
+      expect(change).to have_attributes(state: "failed", merge_sha:, rename_step: nil, failure: start_with("Pull request #42 was merged on GitHub at another commit than you approved."))
+      expect(applied_roots).to be_empty
+      expect(planned_again(change)).to have_attributes(state: "applied", rename_left?: false)
+    end
+
+    it "is found by the sweep when the rename failed here and its closing never got an answer" do
+      change = proposed
+      change.update_columns(state: "failed", failure: "x")
+      main_seen
+      on_github!(merged: true)
+      stub_request(:get, %r{/repos/hostilecity/op-works/pulls\?}).to_return(status: 200, body: "[]", headers: { "Content-Type" => "application/json" })
+      run = Runs.start!(job_type: "pull_reconcile", parameters: {}, actor: operator)
+      Runs::PullReconcileJob.perform_now(run.id)
+      expect(run.reload.state).to eq("succeeded")
+      expect(change.reload).to have_attributes(state: "failed", merge_sha:, plan_again?: true)
     end
 
     it "isn't taken by a plan of main for another instance before the console knows" do
