@@ -46,4 +46,18 @@ RSpec.describe Runs::VolumeSync do
       expect(gone.reload).to have_attributes(removed_at: nil, recorded_gb: 3, size_gb: 3)
     end
   end
+
+  it "keeps the last size read when the plan has none, until the volume is another file, on another instance or was gone" do
+    Dir.mktmpdir do |repo|
+      address, path = "vsphere_virtual_disk.db-1_data", "volumes/db-1/data.vmdk"
+      known = Volume.create!(tenant: "legacy/fleet", address:, path:, name: "data", attached_to: "db-1", observed_at: 1.day.ago)
+      after = lambda do |found_path = path, **found|
+        known.update!(path:, attached_to: "db-1", removed_at: nil, real_gb: 90, **found.slice(:removed_at))
+        sync(volume(address, found_path, recorded_gb: 100, instance: "db-1", **found.except(:removed_at)), repo:)
+        known.reload.real_gb
+      end
+      expect([ after.(), after.(instance: nil), after.(real_gb: 80) ]).to eq([ 90, 90, 80 ])
+      expect([ after.(instance: "web-1"), after.("volumes/db-1/other.vmdk"), after.(removed_at: 1.hour.ago) ]).to eq([ nil, nil, nil ])
+    end
+  end
 end

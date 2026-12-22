@@ -2,7 +2,8 @@ module Runs
   # Records the volumes a tenant root's plan found (VOLUME-DISKS part 2, ADR 0017): each vsphere_virtual_disk in git or
   # state, with its size in git, in state and in vSphere (TerraformPlan#volumes), the instance whose file attaches it,
   # and, read from main's checkout, the volumes_<instance>.tf that declares it when no instance does. A volume no longer
-  # in git or state is marked removed, not deleted.
+  # in git or state is marked removed, not deleted. A plan rarely has vSphere's size, which the plan's run reads next
+  # (Runs::PlanJob#read_volume_sizes): without one, the last size read stays, in case that reading fails (known_gb).
   class VolumeSync
     # A volumes file's disk paths, as Generated::VolumesFile writes them.
     PATH_LINE = /^\s*vmdk_path\s*=\s*"(?<path>volumes\/[a-z0-9-]+\/[a-z0-9-]+\.vmdk)"\s*$/
@@ -30,9 +31,15 @@ module Runs
     def record(found, files)
       volume = Volume.find_or_initialize_by(tenant: @tenant, address: found.address)
       name = File.basename(found.path, ".vmdk")
-      volume.update!(path: found.path, name:, declared_gb: found.declared_gb, recorded_gb: found.recorded_gb, real_gb: found.real_gb,
+      volume.update!(path: found.path, name:, declared_gb: found.declared_gb, recorded_gb: found.recorded_gb, real_gb: found.real_gb || known_gb(volume, found),
                      instance_name: found.declared_by, attached_to: found.instance, unit_number: found.unit_number,
                      volumes_file: (files[found.path] unless found.declared_by), last_plan_run: @run, observed_at: @now, removed_at: nil)
+    end
+
+    # The last size read, while it is still of this file where it was: not once it is on another instance, nor for a
+    # volume that was gone.
+    def known_gb(volume, found)
+      volume.real_gb if volume.removed_at.nil? && volume.path == found.path && [ nil, volume.attached_to ].include?(found.instance)
     end
 
     # disk path => the instance a volumes_<instance>.tf on main is named for, from files in the console's form.

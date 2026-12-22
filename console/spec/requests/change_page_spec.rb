@@ -353,13 +353,36 @@ RSpec.describe "A change's page", :signed_in, type: :request do
       delete.update!(merge_sha: "c" * 40, failure: nil) # as Approve leaves it
       waits!(delete, plan_of(planned("vsphere_virtual_disk.db-1_data", "delete", before: volume_file(volume, 10))), run: run!(delete, "apply", state: "failed", failure_reason: "needs_approval"))
       show(delete) # an attached volume can't be deleted yet (VOLUME-DELETE-ATTACHED), so approving again isn't offered
-      expect(text("#change_notice .now")).to eq("Can't delete yet: volume data is attached to db-1. Main no longer declares volume data: put it back in db-1's file on main.")
+      expect(text("#change_notice .now")).to eq("Can't delete yet: volume data is attached to db-1. Main no longer declares volume data: revert pull request #7 on GitHub, then refresh and reject this change.")
       allow_any_instance_of(ChangeRequest).to receive(:attached_delete).and_return(nil) # rubocop:disable RSpec/AnyInstance
       show(delete)
       expect(text("#change_notice .now")).to end_with("Check it and approve again. Volume data is disconnected from db-1 until this is approved.")
       delete.update!(touched_at: nil)
       show(delete)
       expect(text("#change_notice .now")).to eq("Something changed since you approved, so nothing was done. Check it and approve again.")
+    end
+
+    # Nothing of a merged Delete of an attached volume can be applied (VOLUME-DELETE-ATTACHED).
+    it "offers Reject for a merged Delete once a plan since its merge finds the volume on main again" do
+      delete = change!("volume_delete", volume_path: volume, files: [ { "write" => write.merge("volumes" => []) } ], state: "failed", merge_sha: "c" * 40, merged_at: 1.hour.ago, pr_number: 7, failure: "x")
+      rejects = -> { show(delete).css("#change_notice form").select { _1["action"] == reject_change_request_path(delete) }.size }
+      reading = ->(at) { Run.create!(job_type: "plan", state: "succeeded", root: "legacy/fleet", parameters: { "root" => "legacy/fleet" }, started_at: at, **Run.starter_columns(operator)) }
+      expect(rejects.()).to eq(0)
+      expect(text("#change_notice")).to include("Try again")
+      found = Volume.create!(tenant: "legacy/fleet", address: "vsphere_virtual_disk.db-1_data", path: volume, name: "data", instance_name: "db-1", observed_at: Time.current, last_plan_run: reading.(2.hours.ago))
+      expect(rejects.()).to eq(0) # that plan read main from before the merge
+      found.update!(last_plan_run: reading.(1.minute.ago), instance_name: nil)
+      expect(rejects.()).to eq(0) # in state, and not in db-1's file
+      post reject_change_request_path(delete)
+      expect(delete.reload.state).to eq("failed")
+      found.update!(instance_name: "db-1")
+      expect(rejects.()).to eq(1)
+      expect(text("#change_notice .now")).to eq("Volume data is on db-1 on main again. Reject this change.")
+      expect(text("#change_notice")).not_to include("Try again")
+      post reject_change_request_path(delete)
+      expect(flash[:notice]).to eq("Rejected.")
+      expect(delete.reload).to have_attributes(state: "rejected", pending?: false)
+      expect(Run.where(job_type: "pull_close")).to be_empty
     end
 
     it "says each refusal before the merge in a sentence, with its own words under it, and any other as it is" do

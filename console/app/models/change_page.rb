@@ -98,7 +98,7 @@ class ChangePage
   # be refused until then).
   def confirm_power_first? = power_off_at.present? && power_off_at <= RESTORES.ago
 
-  def try_again? = change.plan_again? && !confirm_power_first?
+  def try_again? = change.plan_again? && !confirm_power_first? && !change.put_back?
 
   # The instances the approval lets the worker power off.
   def power_off_names = change.plan_facts&.fetch("power_off", nil).presence
@@ -225,6 +225,7 @@ class ChangePage
   end
 
   def failed_now
+    return "Volume #{volume} is on #{@name} on main again. Reject this change." if change.put_back?
     return "The rebuild stopped after the old instance was removed. Its volumes are kept. Try again creates the new one." if instance_gone?
     return "The rest didn't finish." if agent_gone?
     return nothing_done if change.replan?
