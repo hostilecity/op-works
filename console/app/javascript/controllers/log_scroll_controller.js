@@ -10,12 +10,11 @@ export default class extends Controller {
     this.following = true
     this.labelTarget.hidden = false // only here: without JavaScript there is nothing to tick
     this.show()
-    this.top = this.boxTarget.scrollTop
+    this.toEnd()
     this.lines = new MutationObserver(() => this.follow())
     this.lines.observe(this.boxTarget, { childList: true })
     this.size = new ResizeObserver(() => this.follow()) // lines wrap anew in a narrower box
     this.size.observe(this.boxTarget)
-    this.toEnd()
   }
 
   disconnect() {
@@ -30,17 +29,18 @@ export default class extends Controller {
     this.follow()
   }
 
-  // Only a move up stops it: a line that arrives moves nothing, and leaves the box short of its end for a moment.
+  // Any move up stops it, however small, so a slow drag on a phone isn't pulled back. A box that got shorter moves its
+  // end up by itself, which isn't the reader. Near enough to the end, going down, follows again.
   scrolled() {
     const { scrollTop, scrollHeight, clientHeight } = this.boxTarget
-    const up = scrollTop < this.top
-    const down = scrollTop > this.top
-    this.top = scrollTop
-    if (scrollHeight - clientHeight - scrollTop <= 4) {
-      if (down) this.following = true
-    } else if (up) {
-      this.following = false
-    }
+    const end = scrollHeight - clientHeight
+    const top = Math.min(scrollTop, end) // iOS bounces past the end
+    const up = top <= this.top - 1 && end >= this.end
+    const down = top > this.top
+    this.top = top
+    this.end = end
+    if (up) this.following = false
+    else if (down && end - top <= 4) this.following = true
     this.show()
   }
 
@@ -63,6 +63,7 @@ export default class extends Controller {
   toEnd() {
     this.boxTarget.scrollTop = this.boxTarget.scrollHeight
     this.top = this.boxTarget.scrollTop
+    this.end = this.boxTarget.scrollHeight - this.boxTarget.clientHeight
   }
 
   show() {

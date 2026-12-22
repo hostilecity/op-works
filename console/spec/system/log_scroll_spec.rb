@@ -70,6 +70,21 @@ RSpec.describe "A run's log, live", type: :system do
     expect(from_end).to be <= 1
   end
 
+  # As a finger dragging slowly on a phone: each move is a pixel or two, with lines arriving meanwhile.
+  it "lets a small move up go, and stays there as lines arrive" do
+    visit run_path(run)
+    settled
+    top = box("box.scrollTop")
+    scroll_to(top - 2)
+    expect(page).to have_unchecked_field("Auto-scroll")
+    arrives(201..210)
+    expect(box("box.scrollTop")).to eq(top - 2)
+    scroll_to("box.scrollHeight - box.clientHeight - 3") # near enough to the end
+    expect(page).to have_checked_field("Auto-scroll")
+    arrives(211..220)
+    expect(from_end).to be <= 1
+  end
+
   it "is unticked by hand, from the keyboard too, and stays where it is" do
     visit run_path(run)
     settled
