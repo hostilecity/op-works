@@ -89,7 +89,9 @@
         quiet: true
       vars:
         plausible_unread: a place its compose file (docker-compose/plausible.yml) no longer says
-        plausible_places: "{{ (plausible_elsewhere.stdout_lines + plausible_deployed_dirs) | unique | reject('equalto', plausible_data_dir) | join(', ') }}"
+        plausible_places: >-
+          {{ (plausible_elsewhere.stdout_lines + plausible_deployed_dirs) | unique
+             | reject('equalto', plausible_data_dir) | join(', ') }}
         plausible_deployed_volumes: >-
           {{ ((((plausible_deployed_compose.content | b64decode | from_yaml) or {}).get('services') or {}).get('plausible_db') or {}).get('volumes') or []
              if plausible_deployed_compose.content is defined else [] }}
