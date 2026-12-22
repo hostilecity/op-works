@@ -119,6 +119,53 @@ RSpec.describe "GitHub workflows" do
     expect(resume["if"]).to eq("failure() || cancelled()")
   end
 
+  # The wait for a run is a step of its own before Kamal takes its lock (a cancel in Kamal's hook would leave it held);
+  # whichever step fails or is cancelled, runs are resumed and this run's lock released.
+  it "waits for runs before Kamal, fits the wait and the longest stop in the job's time, and cleans up after either" do
+    job = WORKFLOWS.fetch("deploy.yml").dig("jobs", "deploy")
+    steps = job["steps"]
+    at = ->(text) { steps.index { _1["run"].to_s.include?(text) } }
+    pause = steps[at.("bin/deploy-pause pause")]
+    kamal = steps[at.("kamal deploy --skip-push")]
+    expect([ at.("bin/deploy-pause pause"), at.("kamal deploy --skip-push"), at.("bin/deploy-pause resume"), at.("bin/deploy-unlock") ]).to eq([ 0, 1, 2, 3 ].map { _1 + at.("bin/deploy-pause pause") })
+    expect(pause["env"]).to include("DEPLOY_PAUSE_WAIT" => "1800", "KAMAL_VERSION" => "${{ needs.gate.outputs.sha }}", "DEPLOY_SKIP_PAUSE" => kamal["env"]["DEPLOY_SKIP_PAUSE"])
+    expect(steps.select { _1.dig("env", "DEPLOY_PAUSE_WAIT") }).to eq([ pause ]) # the hook asks once
+    expect(job["env"]).not_to include("DEPLOY_PAUSE_WAIT")
+    %w[bin/deploy-pause\ resume bin/deploy-unlock].each { expect(steps[at.(_1)]["if"]).to eq("failure() || cancelled()") }
+
+    expect(kamal["env"]).to include("GIT_CONFIG_COUNT" => "1", "GIT_CONFIG_KEY_0" => "user.name", "GIT_CONFIG_VALUE_0" => "Deploy run ${{ github.run_id }}-${{ github.run_attempt }}")
+    expect(steps[at.("bin/deploy-unlock")]["run"]).to include('bin/deploy-unlock "Deploy run $GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"')
+
+    expect(pause["run"]).to eq("exec bin/deploy-pause pause") # so a cancel reaches it, not only the step's shell
+    expect(kamal["run"].scan(/^ *([^#\n]*)\bkamal (?:deploy|accessory reboot)\b/).flatten).to eq([ "stoppable ", "stoppable " ])
+
+    longest_stop = Integer(steps.find { _1["name"] == "Check the deploy settings" }["run"][/"\$WORKER_STOP_TIMEOUT" -le (\d+)/, 1])
+    expect(job["timeout-minutes"] * 60).to be >= longest_stop + Integer(pause["env"]["DEPLOY_PAUSE_WAIT"]) + 15 * 60
+  end
+
+  # GitHub signals only the step's shell on a cancel, then goes on to the clean-up once it ends.
+  it "stops Kamal when its step is cancelled, and ends only once Kamal has" do
+    script = WORKFLOWS.fetch("deploy.yml").dig("jobs", "deploy", "steps").find { _1["name"] == "Deploy with Kamal" }["run"]
+    env = %w[SECRET_KEY_BASE DATABASE_PASSWORD CREDENTIALS_PRIVATE_KEY DEPLOY_SHA].index_with("x").merge("IMAGE" => "o/i", "DEPLOY_TOKEN" => "x" * 40, "IMAGE_BUILD_HTTP" => "")
+    Dir.mktmpdir do |dir|
+      File.write("#{dir}/step", script)
+      # Takes a moment to stop, as Kamal does.
+      File.write("#{dir}/kamal", %(#!/usr/bin/env ruby\nbegin\n  File.write("#{dir}/started", "")\n  sleep 60\nensure\n  sleep 0.5\n  File.write("#{dir}/stopped", "")\nend\n))
+      File.chmod(0o755, "#{dir}/kamal")
+      %w[INT TERM].each do |signal|
+        FileUtils.rm_f([ "#{dir}/started", "#{dir}/stopped" ])
+        shell = Process.spawn(env.merge("PATH" => "#{dir}:#{ENV.fetch('PATH')}"), "bash", "--noprofile", "--norc", "-eo", "pipefail", "#{dir}/step", %i[out err] => "#{dir}/out")
+        Timeout.timeout(10) { sleep 0.05 until File.exist?("#{dir}/started") }
+        Process.kill(signal, shell)
+        Timeout.timeout(10) { Process.wait(shell) }
+        expect($?.exitstatus).to eq(130), File.read("#{dir}/out")
+        expect(File).to exist("#{dir}/stopped")
+      end
+      File.write("#{dir}/kamal", "#!/bin/sh\nexit 3\n")
+      expect(system(env.merge("PATH" => "#{dir}:#{ENV.fetch('PATH')}"), "bash", "-eo", "pipefail", "#{dir}/step")).to be(false) # a failed deploy still fails
+    end
+  end
+
   # Console CI's container jobs run as root and share RUNNER_TEMP with Deploy's host jobs (a root-owned kamal-gems
   # directory there broke Install Kamal on the runner, 2026-12-07).
   it "keeps every root-run container job out of RUNNER_TEMP, and installs Kamal into a directory of the deploy's own" do
@@ -141,52 +188,96 @@ RSpec.describe "GitHub workflows" do
     expect(run.index("kamal deploy")).to be < run.index("kamal accessory reboot")
   end
 
-  # Owner, 2026-12-15: a pull request whose only watched changes are instance files (the console opens these, and their
-  # apply waits for this check) runs just the specs that check the committed files; anything else bin/ci watches, and
-  # every push to main, runs it all. "Console CI" reports either way, for branch protection and the console.
-  INSTANCE_SPECS = %w[spec/services/generated/services_file_spec.rb spec/services/generated/instance_file_spec.rb].freeze
+  # Whether GitHub would run a step or job with this `if`, given each needed job's result and outputs.
+  def condition(text, needs)
+    ruby = text.gsub(/contains\(needs\.\*\.result, '(\w+)'\)/) { needs.values.any? { |job| job[:result] == $1 }.to_s }
+               .gsub(/needs\.(\w+)\.result/) { needs.fetch($1.to_sym)[:result].inspect }
+               .gsub(/needs\.(\w+)\.outputs\.(\w+)/) { needs.fetch($1.to_sym).fetch(:outputs, {}).fetch($2.to_sym, "").inspect }
+    expect(ruby).to match(/\A(?:"[^"]*"|'[^']*'|true|false|==|!=|&&|\|\||[()\s])+\z/), ruby
+    eval(ruby) # rubocop:disable Security/Eval -- only literals and operators, checked above
+  end
 
-  it "checks an instance-files-only pull request with their specs alone, and anything else with bin/ci" do
-    workflow = WORKFLOWS.fetch("console-ci.yml")
-    jobs = workflow["jobs"]
-    filters = YAML.safe_load(jobs.dig("changes", "steps").find { _1["id"] == "filter" }.dig("with", "filters"))
-    expect(filters.keys).to eq(%w[console services])
-    expect(filters["console"]).to include("console/**", "ansible/roles/*/meta/console.yml", "ansible/requirements.yml", ".github/workflows/**")
-    expect(filters["console"].grep(/instance_/)).to be_empty
-    # Every committed instance and services file, in any root (legacy tenants' projects/ and new tenants' tenants/), is
-    # watched, and so is a new tenant's.
-    repo = Rails.root.join("..")
-    watched = ->(file) { filters["services"].any? { File.fnmatch?(_1, file, File::FNM_PATHNAME) } }
-    files = repo.glob("tf-config/{projects,tenants}/*/instance_*.{tf,services.yml}").map { _1.relative_path_from(repo).to_s } # none, once every VM is retired
-    files.each { |file| expect(watched.(file)).to be(true), file }
-    %w[tenants/new-tenant projects/legacy-one].product(%w[instance_web.tf instance_web.services.yml]).each { |root, file| expect(watched.("tf-config/#{root}/#{file}")).to be(true), "#{root}/#{file}" }
-    expect(watched.("tf-config/projects/fleet/main.tf")).to be(false)
+  # Owner, 2026-12-22 (and 2026-12-15, for instance files on pull requests): a Terraform or Ansible change doesn't run the
+  # console's suite, on a pull request or on main. console/bin/ci-scope decides (spec/bin/ci_scope_spec.rb); "Console CI"
+  # reports either way, for branch protection, the console and Deploy.
+  it "decides both CI workflows' jobs with bin/ci-scope, on every event, reading only the repository and its runs" do
+    { "console-ci.yml" => %w[console specs], "infra-ci.yml" => %w[terraform packer ansible] }.each do |name, outputs|
+      workflow = WORKFLOWS.fetch(name)
+      expect(triggers(workflow)).to contain_exactly("pull_request", "push")
+      changes = workflow.dig("jobs", "changes")
+      expect(changes).not_to include("if", "continue-on-error")
+      expect(changes["outputs"]).to eq(outputs.to_h { [ _1, "${{ steps.scope.outputs.#{_1} }}" ] })
+      expect(workflow["permissions"]).to eq("contents" => "read")
+      expect(workflow["jobs"].select { |_, job| job["permissions"] }.transform_values { _1["permissions"] })
+        .to eq("changes" => { "contents" => "read", "actions" => "read" })
+      checkout, scope = changes["steps"]
+      expect(changes["steps"].size).to eq(2)
+      expect(checkout["with"]).to include("persist-credentials" => false, "fetch-depth" => "${{ github.event_name == 'pull_request' && 2 || 1000 }}")
+      expect(checkout["with"]).not_to include("ref", "repository")
+      expect(scope).to include("id" => "scope", "run" => "ruby console/bin/ci-scope #{name}", "env" => { "GH_TOKEN" => "${{ github.token }}" })
+      expect(scope).not_to include("if", "continue-on-error")
+    end
+  end
 
-    # Only the job that lists the pull request's files may read pull requests.
-    expect(workflow["permissions"]).to eq("contents" => "read")
-    expect(jobs.select { |_, job| job["permissions"] }.transform_values { _1["permissions"] })
-      .to eq("changes" => { "contents" => "read", "pull-requests" => "read" })
+  it "is green for Infra CI only when each job it needed passed" do
+    jobs = WORKFLOWS.dig("infra-ci.yml", "jobs")
+    checks = %w[terraform packer ansible]
+    expect(jobs.keys).to match_array(%w[changes wording result] + checks)
+    checks.each { expect(jobs.dig(_1, "if")).to eq("needs.changes.outputs.#{_1} == 'true'") }
+    expect(jobs["wording"]).not_to include("if", "needs")
+    expect(jobs.values.flat_map { [ _1, *_1["steps"] ] }.select { _1.key?("continue-on-error") }).to be_empty
+    result = jobs.fetch("result")
+    expect(result.values_at("name", "if")).to eq([ "Infra CI", "always()" ])
+    expect(result["needs"]).to match_array(jobs.keys - [ "result" ])
+    expect(result["steps"].first["run"]).to eq("exit 1")
+    fails = lambda do |needed: {}, **results|
+      needs = (%i[changes wording] + checks.map(&:to_sym)).to_h { |job| [ job, { result: results.fetch(job, %i[changes wording].include?(job) ? "success" : "skipped") } ] }
+      needs[:changes][:outputs] = checks.to_h { [ _1.to_sym, "false" ] }.merge(needed)
+      condition(result["steps"].first["if"], needs)
+    end
+    expect(fails.()).to be(false) # nothing it checks changed
+    expect(fails.(needed: { terraform: "true", packer: "true", ansible: "true" }, terraform: "success", packer: "success", ansible: "success")).to be(false)
+    checks.map(&:to_sym).each do |job|
+      expect(fails.(needed: { job => "true" }, job => "success")).to be(false), job.to_s
+      expect(fails.(needed: { job => "" })).to be(true), job.to_s # no answer isn't "not needed"
+      %w[failure cancelled skipped].each { |bad| expect(fails.(needed: { job => "true" }, job => bad)).to be(true), "#{job} #{bad}" }
+      %w[failure cancelled].each { |bad| expect(fails.(job => bad)).to be(true), "#{job} #{bad}" }
+    end
+    %i[changes wording].product(%w[failure cancelled skipped]).each { |job, bad| expect(fails.(job => bad)).to be(true), "#{job} #{bad}" }
+  end
 
-    outputs = jobs.dig("changes", "outputs")
-    expect(outputs["console"]).to eq("${{ github.event_name == 'push' && 'true' || steps.filter.outputs.console }}") # a push to main runs it all
-    expect(outputs["services_only"])
-      .to eq("${{ github.event_name == 'pull_request' && steps.filter.outputs.console != 'true' && steps.filter.outputs.services == 'true' }}")
+  it "runs the full suite, or else the specs of the files that changed, and is green only when what was needed passed" do
+    jobs = WORKFLOWS.dig("console-ci.yml", "jobs")
+    expect(jobs.keys).to contain_exactly("changes", "test", "services", "image", "result")
     expect(jobs.slice("test", "image").values.map { _1["if"] }).to all(eq("needs.changes.outputs.console == 'true'"))
 
     services = jobs.fetch("services")
-    expect(services["if"]).to eq("needs.changes.outputs.services_only == 'true'")
+    expect(services["if"]).to eq("needs.changes.outputs.console == 'false' && needs.changes.outputs.specs != ''")
     expect(services["container"]).to eq(jobs.dig("test", "container")) # the same Ruby
     expect(services["services"]).to eq(jobs.dig("test", "services")) # the specs boot the app, which needs the database
     expect(services["env"]).to eq(jobs.dig("test", "env"))
     expect(services["steps"].first).to include("with" => { "persist-credentials" => false })
-    expect(services["steps"].last["run"]).to eq("bundle exec rspec #{INSTANCE_SPECS.join(' ')}")
-    expect(Rails.root.join(INSTANCE_SPECS[0]).read).to include('repo.glob("tf-config/{projects,tenants}/*/instance_*.services.yml")')
-    expect(Rails.root.join(INSTANCE_SPECS[1]).read).to include('repo.glob("tf-config/{projects,tenants}/*/instance_*.tf")')
+    expect(services["steps"].last).to include("run" => "bundle exec rspec $SPECS", "env" => { "SPECS" => "${{ needs.changes.outputs.specs }}" })
+    expect(jobs.values.flat_map { [ _1, *_1["steps"] ] }.select { _1.key?("continue-on-error") }).to be_empty
 
     result = jobs.fetch("result")
     expect(result.values_at("name", "if")).to eq([ "Console CI", "always()" ])
     expect(result["needs"]).to match_array(jobs.keys - [ "result" ])
-    expect(result["steps"].first["if"]).to include(*(jobs.keys - [ "result" ]).map { "needs.#{_1}.result != 'success'" })
+    fails = lambda do |changes: "success", console: "false", specs: "", test: "skipped", image: "skipped", services: "skipped"|
+      condition(result["steps"].first["if"], changes: { result: changes, outputs: { console:, specs: } }, test: { result: test }, image: { result: image }, services: { result: services })
+    end
+    expect(result["steps"].first["run"]).to eq("exit 1")
+    expect(fails.()).to be(false) # nothing watched changed
+    expect(fails.(console: "true", test: "success", image: "success")).to be(false)
+    expect(fails.(specs: "spec/a_spec.rb", services: "success")).to be(false)
+    %w[failure cancelled skipped].each do |bad|
+      expect(fails.(changes: bad)).to be(true), bad
+      expect(fails.(console: "true", test: bad, image: "success")).to be(true), bad
+      expect(fails.(console: "true", test: "success", image: bad)).to be(true), bad
+      expect(fails.(specs: "spec/a_spec.rb", services: bad)).to be(true), bad
+    end
+    expect(fails.(console: "")).to be(true) # no answer isn't "not needed"
+    %w[failure cancelled].each { |bad| expect(fails.(services: bad)).to be(true), bad }
   end
 
   it "pins every action to a commit" do

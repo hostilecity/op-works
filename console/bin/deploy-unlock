@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Releases Kamal's deploy lock on the console VM if this run of the Deploy workflow took it (P1-DEPLOY). Kamal releases
+# its own lock after a deploy that succeeds or fails, but not when it is stopped by a cancel, and a lock left there
+# refuses every later deploy.
+#
+#   bin/deploy-unlock OWNER
+#
+# OWNER is the git user name the deploy ran Kamal with, which Kamal writes in the lock ("Locked by: OWNER at ..."): the
+# workflow's is its own run's and attempt's, so another run's lock, or one taken by hand, is never released. Only warns:
+# the owner can run `kamal lock release` (console/README.md, Deploy).
+set -uo pipefail
+
+owner="${1:?usage: bin/deploy-unlock OWNER}"
+status="$(timeout 60 kamal lock status 2>&1)" || { echo "::warning::couldn't read Kamal's deploy lock: if the next deploy finds one, see Deploy in console/README.md"; exit 0; }
+if ! grep -qF "Locked by: $owner at " <<< "$status"; then
+  echo "This run holds no deploy lock."
+  exit 0
+fi
+timeout 60 kamal lock release || echo "::warning::couldn't release Kamal's deploy lock, so the next deploy will be refused: see Deploy in console/README.md"
+exit 0

@@ -34,8 +34,23 @@ RSpec.describe "Deploy pause", type: :request do
     apply = Run.create!(job_type: "apply", parameters: {}, state: "running", **Run.starter_columns(operator))
     post(deploy_pause_path, params: { revision: "abc1234" }, headers:)
     expect(response).to have_http_status(:conflict)
-    expect(body).to include("paused" => false, "error" => "a run is applying changes", "busy_runs" => [ { "id" => apply.id, "job_type" => "apply" } ])
+    expect(body).to include("paused" => false, "error" => "a run that changes infrastructure is running", "busy_runs" => [ { "id" => apply.id, "job_type" => "apply" } ])
     expect(AuditEvent.sole).to have_attributes(action: "deploy.refused", changeset: { "revision" => "abc1234", "busy_runs" => [ apply.id ] })
+  end
+
+  it "records a wait's first and last refusal, not each time it asks again, and one pause for the workflow's and the hook's" do
+    apply = Run.create!(job_type: "apply", parameters: {}, state: "running", **Run.starter_columns(operator))
+    [ {}, { again: 1 }, { again: 1 }, {} ].each do |more|
+      post(deploy_pause_path, params: { revision: "abc1234", **more }, headers:)
+      expect(response).to have_http_status(:conflict)
+    end
+    apply.update_columns(state: "succeeded")
+    post(deploy_pause_path, params: { revision: "abc1234", again: 1 }, headers:)
+    post(deploy_pause_path, params: { revision: "abc1234" }, headers:)
+    expect(response).to have_http_status(:ok)
+    expect(AuditEvent.order(:id).pluck(:action)).to eq(%w[deploy.refused deploy.refused deploy.paused])
+    post(deploy_pause_path, params: { revision: "def5678" }, headers:) # another deploy's
+    expect(AuditEvent.where(action: "deploy.paused").count).to eq(2)
   end
 
   it "keeps only a revision that looks like a commit" do
