@@ -471,6 +471,7 @@
   .setting-state { @apply flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1; }
   .setting-why { @apply max-w-[230px] text-right text-[13px] leading-[1.4] text-muted; }
   .setting-why a { @apply text-primary underline underline-offset-2; }
+  .svc-db .notice-alert a { @apply font-medium underline underline-offset-2; }
   .setting-foot { @apply mx-5 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-line-soft pt-[11px] pb-3 text-[13px] text-muted; }
   .setting-foot.now { @apply text-ink; }
   .setting-foot.bad { @apply text-[#a50e0e]; }
