@@ -1,0 +1,76 @@
+module Runs
+  # Cloudflare Tunnel's credential for the Ansible runs that apply an instance's services (CLOUDFLARE-TUNNEL-SERVICE,
+  # TUNNEL-REBUILD): the services applies, and the install that follows a rebuild, whose new system disk has none. It is
+  # a sensitive output of the instance's tenant root, read with the state bucket's key alone, masked before anything else
+  # is logged, and passed in the play's environment only.
+  #
+  # Whether the instance has the tunnel is decided twice, since credentials are opened before the clone: from what the
+  # console last recorded of main (tunnel_secrets), then against main's own file (tunnel_env).
+  module TunnelCredential
+    private
+
+    # The state bucket's key opened, and returned to be masked, when the console recorded the tunnel on the instance;
+    # nothing for any other instance, or when the run has opened it already (a tunnel change's, Runs::TunnelWork).
+    def tunnel_secrets(tenant, name)
+      return {} if @credentials.key?("state_bucket")
+      return {} unless InstanceService.find_by(tenant:, name:)&.services.to_h.key?(ServiceCatalog::TUNNEL)
+
+      bucket = Integration.for("state_bucket")
+      raise Runs::Failure.new("error", "#{bucket.label} is not set up in Settings, Integrations: #{name}'s Cloudflare Tunnel needs it") unless bucket.set_up?
+
+      @integrations = @integrations.merge("state_bucket" => bucket)
+      @credentials = @credentials.merge("state_bucket" => bucket.credential)
+      Integrations::Checks::StateBucket.secrets(@credentials["state_bucket"], "state_bucket_key")
+    rescue CredentialBox::Unreadable, CredentialBox::NoKey
+      raise Runs::Failure.new("error", "a saved credential can't be opened by this worker: test the integrations in Settings")
+    end
+
+    # The play's environment for the tunnel when main's services file (content) lists it, read before any play runs. Main
+    # listing one the console hasn't recorded fails the run: without its credential the play would stop at the tunnel.
+    def tunnel_env(log, workspace, tenant, name, content)
+      return {} unless tunnel_listed?(content)
+      unless @credentials.key?("state_bucket")
+        raise Runs::Failure.new("refused", "main has Cloudflare Tunnel on #{name}, which the console hasn't read yet: nothing was changed on it. Press Refresh on its page, then try again")
+      end
+
+      tunnel_credential(log, workspace, tenant, name)
+    end
+
+    def tunnel_listed?(content)
+      services = YAML.safe_load(content.to_s)
+      services.is_a?(Hash) && services.key?(ServiceCatalog::TUNNEL)
+    rescue Psych::Exception
+      false
+    end
+
+    # The tunnel's credential from the root's state: masked at once, before anything else is logged, and returned for the
+    # play's environment only. Never stored or logged. The root is initialised first, as a run that planned nothing has
+    # a clone no Terraform has run in (TerraformWork#state_list does the same).
+    def tunnel_credential(log, workspace, tenant, name)
+      root = root_dir(workspace, tenant)
+      env = state_env(workspace)
+      tool = terraform_tool(log)
+      out = workspace.join("tunnel-credential")
+      with_plugin_cache { tool.run(%w[terraform init -input=false -no-color], env:, chdir: root.to_s) }
+      tool.run([ "terraform", "output", "-raw", "tunnel_#{name}_credential" ], env:, chdir: root.to_s, stdout_to: out.to_s)
+      value = out.read
+      out.delete
+      wrong = "the root's tunnel_#{name}_credential output isn't a tunnel's credentials"
+      raise Runs::Failure.new("error", wrong) if value.length < RunLog::Masker::MIN_LENGTH
+
+      log.add_secret("tunnel_credential", value)
+      parsed = begin
+        JSON.parse(value)
+      rescue JSON::ParserError
+        nil
+      end
+      secret = parsed["TunnelSecret"] if parsed.is_a?(Hash)
+      raise Runs::Failure.new("error", wrong) unless secret.is_a?(String) && secret.length >= RunLog::Masker::MIN_LENGTH
+
+      log.add_secret("tunnel_secret", secret)
+      { "OP_WORKS_TUNNEL_CREDENTIAL" => value }
+    ensure
+      FileUtils.rm_f(out) if out
+    end
+  end
+end
