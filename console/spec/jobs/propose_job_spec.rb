@@ -126,6 +126,17 @@ RSpec.describe Runs::ProposeJob do
     expect([ second.to_json, *RunLogLine.pluck(:text) ].join).not_to include("secret-value")
   end
 
+  it "says which services a request installs, from the services file in the commit it planned" do
+    change.update!(state: "rejected")
+    catalog = StoredCatalog.record!(catalog: ServiceCatalog.new(Rails.root.join("..")), commit_sha: main_sha) && StoredCatalog.catalog
+    FileUtils.mkdir_p(fake.join("files/ansible"))
+    FileUtils.cp_r(Rails.root.join("../ansible/roles"), fake.join("files/ansible"))
+    other = ChangeRequest.propose!(root: "legacy/fleet", title: "Request stg-fleet", files: [ write, { "services" => { "name" => "stg-fleet", "services" => { "docker" => {} } } } ], actor: operator)
+    described_class.perform_now(Run.where(job_type: "propose").last.id)
+    expect(other.reload.state).to eq("waiting_for_approval")
+    expect(other.plan_facts["rows"]).to include("label" => "Installs", "value" => catalog.fetch("docker").title)
+  end
+
   it "waits for approval with no summary, and logs nothing of the plan, when one can't be made" do
     allow(Runs::ChangeSummary).to receive(:for).and_raise(KeyError, "key not found in {token: s3cret}")
     allow(Rails.error).to receive(:unexpected)

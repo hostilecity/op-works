@@ -71,6 +71,13 @@ RSpec.describe Runs::ChangeSummary do
       expect(facts.to_json).not_to include("a value\"")
     end
 
+    it "says a setting that is emptied is none, whatever it held" do
+      cleared = planned("module.other.vsphere_virtual_disk.x", "update", before: { "type" => "thin", "datastore" => { "a" => 1 } }, after: { "type" => "", "datastore" => {} })
+      expect(summary(resize, plan_of(cleared))["also"].sole["changes"]).to eq([ { "name" => "type", "was" => "thin", "value" => "none" }, { "name" => "datastore.a", "was" => "1", "value" => "none" } ])
+      made = planned("module.other.vsphere_virtual_disk.x", "update", before: { "datastore" => nil }, after: { "datastore" => {} })
+      expect(summary(resize, plan_of(made))["also"].sole["changes"]).to eq([ { "name" => "datastore", "was" => "none", "value" => "none" } ])
+    end
+
     it "describes nothing for a kind it has no rules for" do
       facts = summary(change("agent_version"), plan_of(resize_of("web-1", num_cpus: 4)))
       expect(facts).to include("rows" => [], "complete" => false)

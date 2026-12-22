@@ -14,12 +14,13 @@
       <div class="chg-line">
         <% unless change.kind == "tidy" %><%= render "second_factors/prompt", result: second_factor_result, ask: true, label: "Authenticator code", inline: true %><% end %>
         <button type="submit" class="<%= bad ? "btn-danger" : "btn" %>">Approve</button>
-        <% if rejectable %><button type="submit" form="reject_change" formnovalidate class="chg-quiet">Reject</button><% end %>
+        <% if rejectable %><button type="submit" form="reject_change" formnovalidate data-turbo="true" class="chg-quiet">Reject</button><% end %>
       </div>
     <% end %>
   <% end %>
   <% if rejectable %>
-    <%# The Reject button above submits this form, so it sits in the row of the form it isn't part of. %>
+    <%# The Reject button above submits this form, so it sits in the row of the form it isn't part of.
+        Its own data-turbo keeps the confirmation: Turbo looks at what is around the button too, and Approve's form is outside Turbo. %>
     <%= button_to "Reject", reject_change_request_path(change), form: { id: "reject_change", data: { turbo_confirm: change.merged? ? "Reject this change? The change stays saved but isn't carried out." : "Reject this change? Nothing will be done." } } %>
   <% elsif change.unfinished_save? %>
     <p class="chg-small" id="unfinished_save">This was started before, so it can't be rejected.</p>
