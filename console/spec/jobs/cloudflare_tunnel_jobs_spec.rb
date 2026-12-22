@@ -340,6 +340,20 @@ RSpec.describe "Cloudflare Tunnel jobs" do
       expect(tool_calls("terraform", "plan").sole["args"]).to include("-lock-timeout=5m")
     end
 
+    it "records the tunnel's steps (CHANGE-STEPS)", :records_steps do
+      main_has("#{root}/instance_cloudflared.services.yml", services_file.content)
+      recap(changed: 7)
+      _run, change = applied(approved([ services, { "tunnel" => tunnel.merge("routes" => [], "install" => true) } ], content: services_file.content, plan: tunnel_plan))
+      expect(steps_of(change)).to eq([ "final_checks done", "update_tunnel done", "update_services done" ])
+
+      content = Generated::ServicesFile.new(tenant: "apps", name: "cloudflared", services: {}, catalog:).content
+      main_has("#{root}/instance_cloudflared.services.yml", content)
+      plan = tunnel_plan.merge("resource_changes" => tunnel_plan["resource_changes"].map { _1.deep_merge("change" => { "actions" => [ "delete" ] }) })
+      plan_json(plan)
+      _run, change = applied(approved([ {}, { "delete" => "#{root}/instance_cloudflared.tunnel.tf" } ], content:, plan:, uninstall: [ ServiceCatalog::TUNNEL ]))
+      expect(steps_of(change)).to eq([ "final_checks done", "stop_tunnel done", "delete_tunnel done", "update_services done" ])
+    end
+
     it "stops cloudflared before Terraform destroys the tunnel, reading no credential, and stops there when the play doesn't finish" do
       main_has("#{root}/instance_cloudflared.services.yml", Generated::ServicesFile.new(tenant: "apps", name: "cloudflared", services: {}, catalog:).content)
       content = fake.join("files", root, "instance_cloudflared.services.yml").read

@@ -64,6 +64,7 @@ module Runs
         clone(log, workspace)
         unmount_volume!(change, run, log, workspace, merged: false)
       end
+      steps.start(:delete_disk) # its merge and compare are part of it
       @volume_unmounted = true
     end
 
@@ -104,6 +105,7 @@ module Runs
 
       if change.kind == "volume_delete"
         unmount_volume!(change, run, log, workspace, merged: true) if change.attached_volume? && !@volume_unmounted
+        steps.start(:delete_disk)
         return apply.call
       end
 
@@ -113,7 +115,8 @@ module Runs
       end
       return grown_before(change, log, vm, &apply) unless volume_disk(plan, change.volume_path)
 
-      check_volume_size!(change, log, vm:)
+      check_volume_size!(change, log, vm:) # one of the Final checks
+      steps.start(vm ? :shut_down : :grow_disk)
       return grow_attached(change, log, vm, &apply) if vm
 
       apply.call
@@ -125,6 +128,7 @@ module Runs
     def unmount_volume!(change, run, log, workspace, merged:)
       name = volume_name(change)
       refuse_in_use!(change, workspace.join("repo"), merged:)
+      steps.start(:unmount_volume)
       change.touched!
       ansible = Runs::VolumeAnsible.new(run:, credentials: @credentials, ssh_user: @ssh_user)
       recap = ansible.unmount(log, workspace, change.root, change.instance_name, name)
@@ -162,12 +166,15 @@ module Runs
       guest = volume_guest
       return grow_off(change, log, guest, vm, &apply) unless shut_down!(change, guest, vm, log)
 
+      steps.start(:grow_disk)
       failure = nil
       begin
         apply.call
       rescue StandardError => e # Runs::Ended too: the instance is powered on again first
         failure = e
+        steps.failed
       end
+      steps.start(:start_instance)
       begin
         powered_on!(change, guest, vm, log, failure ? "the apply didn't finish (#{(failure.message.presence || failure.class.name.demodulize).first(200)}), and" : "the volume was grown, but")
       rescue Runs::Failure
@@ -175,10 +182,20 @@ module Runs
         filesystem_ungrown!(change) unless failure
         raise
       end
+      steps.done if failure # on again, which isn't what failed
       raise failure if failure
 
       booted(guest, vm, log)
+      confirm_grown!(change, log, guest, vm)
+    end
+
+    # A disk that didn't grow is that step's failure: the instance is on.
+    def confirm_grown!(change, log, guest, vm)
       confirm_size!(change, log, guest, vm:)
+    rescue Runs::Failure
+      steps.done
+      steps.undone(:grow_disk)
+      raise
     end
 
     # A rebuild (VOLUME-REBUILD; owner, 2026-12-21): Grow's sequence around the replace. The worker records the VM it
@@ -199,7 +216,10 @@ module Runs
 
       identity = Runs::TerraformPlan.rebuild_identity(replace)
       change.update_columns(rebuild_identity: identity)
+      steps.start(:shut_down)
       off = shut_down!(change, guest, vm, log)
+      steps.done(note: :was_off) unless off
+      steps.start(:replace_instance)
       log.console("#{vm} was off before the rebuild: the new instance starts once it is created.") unless off
       # From here the old VM is off: its fleet agent no longer reports (Runs::FleetEnrollment#old_machine?).
       change.update_columns(rebuild_identity: identity.merge("recorded_at" => Time.current.utc.iso8601))
@@ -215,6 +235,7 @@ module Runs
 
     # The rest of an earlier apply: the VM created, if it is gone, and its record. The VM with the name is the new one.
     def finish_rebuild(change, log, guest, vm, &apply)
+      steps.start(:replace_instance)
       log.console("Finishing #{vm}'s rebuild: an earlier apply of it stopped after its marker was applied.")
       apply.call
       change.update_columns(host_key_retrust_at: Time.current)
@@ -279,6 +300,8 @@ module Runs
 
     # An instance that was off already: grown, and left off.
     def grow_off(change, log, guest, vm, &apply)
+      steps.done(note: :was_off)
+      steps.start(:grow_disk)
       apply.call
       confirm_size!(change, log, guest, vm:)
       @volume_left_off = vm
@@ -288,8 +311,10 @@ module Runs
     # A Grow whose disk the plan leaves alone, as vSphere has it at the size asked already (refuse_volume_plan!): an
     # earlier run grew it, so it is applied as it is, and the volumes step grows the filesystem if its instance is on.
     def grown_before(change, log, vm, &apply)
+      steps.start(:grow_disk)
       log.console("vSphere has #{change.volume_path} at #{change.grown_to} GB already: an earlier run grew it.")
       apply.call
+      steps.done(note: :grown_already)
       @volume_left_off = vm if vm && volume_guest.power_state(vm) != "poweredOn"
     rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable
       @volume_left_off = vm

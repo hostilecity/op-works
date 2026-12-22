@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_21_070000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_22_010000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -150,6 +150,27 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_21_070000) do
     t.check_constraint "plan_summary IS NULL OR jsonb_typeof(plan_summary) = 'object'::text", name: "change_requests_plan_summary_is_object"
     t.check_constraint "state::text <> 'applying'::text OR approved_plan_hash IS NOT NULL", name: "change_requests_applying_is_approved"
     t.check_constraint "state::text = ANY (ARRAY['proposing'::character varying::text, 'waiting_for_approval'::character varying::text, 'applying'::character varying::text, 'applied'::character varying::text, 'rejected'::character varying::text, 'failed'::character varying::text, 'superseded'::character varying::text])", name: "change_requests_state"
+  end
+
+  create_table "change_steps", force: :cascade do |t|
+    t.bigint "change_request_id", null: false
+    t.bigint "apply_run_id", null: false
+    t.bigint "run_id"
+    t.string "name", limit: 32, null: false
+    t.string "subject", limit: 64
+    t.string "state", limit: 16, default: "running", null: false
+    t.string "note", limit: 32
+    t.integer "first_line"
+    t.integer "last_line"
+    t.datetime "started_at"
+    t.datetime "finished_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["apply_run_id", "id"], name: "index_change_steps_on_apply_run_id_and_id"
+    t.index ["change_request_id", "id"], name: "index_change_steps_on_change_request_id_and_id"
+    t.check_constraint "name::text ~ '^[a-z][a-z_]*$'::text", name: "change_steps_name_is_fixed"
+    t.check_constraint "note IS NULL OR note::text ~ '^[a-z][a-z_]*$'::text", name: "change_steps_note_is_fixed"
+    t.check_constraint "state::text = ANY (ARRAY['running'::character varying, 'done'::character varying, 'failed'::character varying, 'follows'::character varying]::text[])", name: "change_steps_state"
   end
 
   create_table "deploy_pauses", force: :cascade do |t|
