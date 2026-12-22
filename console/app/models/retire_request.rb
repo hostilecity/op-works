@@ -88,6 +88,11 @@ class RetireRequest
       return block_open("Change ##{open.id} changes #{name}'s volumes file: finish it first.", open)
     end
     return block_open("#{name} already has a change waiting (##{pending_change.id}): finish it first.", pending_change) if pending_change
+    # Its services file goes with it (Runs::ProposeJob#retire_services_file!), which one not merged yet would conflict
+    # with. One merged that failed doesn't hold it up: an instance that is broken can still be retired.
+    if (open = ChangeRequest.pending.find_by(target_path: Generated::ServicesFile.path_for(instance.tenant, name), merged_at: nil))
+      return block_open("Change ##{open.id} changes #{name}'s services: finish it first.", open)
+    end
 
     blocked_by_tidy
   end
