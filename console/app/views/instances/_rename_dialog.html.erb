@@ -42,8 +42,10 @@
           <p id="rename_interrupts" data-rename-target="dns"<%= " hidden" unless rename.dns_changes? %>><%= interrupted %>.</p>
         <% end %>
         <div class="svc-callout" id="rename_stops" data-rename-target="dns"<%= " hidden" unless rename.dns_changes? %>>
-          <%= tag.svg(status_mark(:warn), width: 18, height: 18, viewBox: "0 0 24 24", class: "float-left mr-2.5 mb-2", "aria-hidden": "true") %>
-          <strong><span class="font-mono break-all"><%= rename.old_dns %></span> stops working right away.</strong> Update anything that uses it, such as deploy settings and GitHub variables.
+          <div class="flex gap-2.5">
+            <%= tag.svg(status_mark(:warn), width: 18, height: 18, viewBox: "0 0 24 24", class: "flex-none", "aria-hidden": "true") %>
+            <div class="min-w-0"><strong><span class="font-mono break-all"><%= rename.old_dns %></span> stops working right away.</strong> Update anything that uses it, such as deploy settings and GitHub variables.</div>
+          </div>
         </div>
       <% end %>
     </div>
