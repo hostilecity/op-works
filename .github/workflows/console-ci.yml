@@ -156,6 +156,11 @@ jobs:
       - name: Check the image's Ruby is .ruby-version's
         run: test "ruby-$(ruby -e 'print RUBY_VERSION')" = "$(cat .ruby-version)"
 
+      # age-keygen, as in bin/ci: spec/requests/vm_requests_spec.rb needs it (main's first short run failed without it,
+      # 2026-12-22). No system spec runs here, so no Chromium.
+      - name: Install age
+        run: apt-get update -qq && apt-get install --no-install-recommends -y age
+
       - name: Install the gems
         run: bundle install --jobs 4
 
