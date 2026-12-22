@@ -1507,3 +1507,18 @@
   - "Every plan of a rename that would delete or replace the instance or a volume is refused; its address, volumes and backups stay, and the new hostname survives a restart."
   - "Access rules and tunnel routes in every tenant follow the new name; a step that stops says what is true, and Try again finishes it."
   blocked_by: [SETTINGS-TAB, CHANGE-STEPS]
+
+- key: CODE-DIALOG
+  title: "FR-S.2, FR-S.6: one dialog for the authenticator code, and one code for the working session"
+  milestone: 7
+  labels:
+  - "area:console"
+  - "security"
+  covers: [FR-S.2, FR-S.3, FR-S.6]
+  spec: specs/code-dialog.md
+  goal: "Pages and forms lose their code boxes; an action that needs a code opens one shared dialog that names it, one accepted code lasts 8 hours, and the riskiest actions always ask for a new one."
+  done:
+  - "The owner has approved the code-* mockups and answered the spec's questions; the built dialog matches them at 1400 and 390 px, over pages, forms and other dialogs."
+  - "The server refuses every action in the spec's table without a valid code and does nothing, with JavaScript or without; an approval still binds to the exact plan shown, and a wrong code keeps what was typed."
+  - "FR-S.2 and ADR 0006 say what the spec gives, the longer time's weaker side included."
+  blocked_by: [CHANGE-PAGE]
