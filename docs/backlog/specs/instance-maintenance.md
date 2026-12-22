@@ -15,7 +15,7 @@ Implementation details for the GitHub issue with this key. Requirements: FR-4.2,
 - If the tunnel is on another instance, the page stays up while the app's instance reboots. On the same one, visitors get Cloudflare's error during a reboot.
 - Not chosen: hosting the page at Cloudflare.
 
-The mockups and the questions below wait for his answer.
+He approved the mockups the same day ("i approve the Maintenance screens"), with the suggested answer to each question: see [Answered](#answered). The rest of this spec, the ADR text included, is how the build does it, and isn't his wording.
 
 ## Before anything else: no app can use it yet
 
@@ -25,12 +25,14 @@ The mockups and the questions below wait for his answer.
 
 In `docs/mockups/console/`: `instance-maintenance.html` (the button), `instance-maintenance-dialog.html` (the dialog), `instance-maintenance-on.html` (on, with the badge), `instance-maintenance-states.html` (every state, Instances and the tunnel's Routes), `maintenance-page.html` (what visitors see).
 
-## Questions for the owner
+## Answered
 
-1. **Can the page be edited?** Suggested: one plain page for every app, kept as a file in this repository. Changing it is a pull request. No editor in the console.
-2. **All of an instance's hostnames together, or one at a time?** Suggested: together. It is the instance that is in maintenance.
-3. **Turning it on or off restarts the tunnel, so every other site on that tunnel drops briefly. Is that fine?** Suggested: yes. A route change does the same today, and the dialog says so. Avoiding it means running a second copy of the tunnel's program during the switch.
-4. **Does it ask for an authenticator code?** Suggested: as he chose for Reboot (2026-12-22): the 8-hour rule, no approval step.
+The owner was asked "do you approve the Maintenance screens, with my suggestions for all four?" and answered "i approve the Maintenance screens" (2026-12-22).
+
+1. **The page can't be edited in the console.** One plain page for every app, kept as a file in this repository. Changing it is a pull request.
+2. **All of an instance's hostnames switch together.** It is the instance that is in maintenance.
+3. **Other sites on the tunnel may drop briefly on each switch,** as the tunnel restarts. A route change does the same today, and the dialog says so. No second copy of the tunnel's program is run to avoid it.
+4. **It asks for a code under the 8-hour rule** of [CODE-DIALOG](code-dialog.md), as Reboot does. No approval step.
 
 ## How it works today
 
@@ -170,7 +172,7 @@ The build comes after INSTANCE-REBOOT, whose mockups are on main. It makes the h
 
 ## With TUNNEL-REBUILD
 
-TUNNEL-REBUILD is built first. Without it, a rebuild of the tunnel's instance leaves the tunnel down, so the page can't come back with it. It is added to this issue's blockers once it is on main.
+TUNNEL-REBUILD is built first. Without it, a rebuild of the tunnel's instance leaves the tunnel down, so the page can't come back with it. It is one of this issue's blockers.
 
 ## Text the build changes
 
@@ -191,7 +193,7 @@ Proposed, not approved, and not changed in the mockup pull request.
 **`docs/requirements.md`, FR-6.8:**
 
 > - An instance can be put in maintenance only while a console tunnel routes to it: its hostnames show a static page with a 503, served on the tunnel's instance. It is a button, with no pull request, and is audited. Services runs never turn the app back on. (Owner, 2026-12-22)
-> - It needs a second factor (FR-S.2) and no approval. It stays on until it is turned off.
+> - All of the instance's hostnames switch together, to one page kept in the repository. It needs a second factor (FR-S.2) and no approval. (Owner, 2026-12-22) It stays on until it is turned off.
 
 CODE-DIALOG's table gains the purpose `change_maintenance`, on the 8 hours.
 
@@ -221,7 +223,8 @@ A page per app, a schedule or an end time, letting some visitors through, stoppi
 
 ## Acceptance criteria
 
-- [ ] The owner has approved the mockups and answered the questions, and the hand test is recorded on the issue. The built screens match at 1400 and 390 px.
+- [x] The owner has approved the mockups and answered the questions (2026-12-22).
+- [ ] The hand test is recorded on the issue. The built screens match at 1400 and 390 px.
 - [ ] Every hostname routed to the instance, from any tenant's tunnel, answers 503 with the page, and gets the app again after Turn off.
 - [ ] Specs cover each row of the "meanwhile" table that a run can change, with a restored console database and a run from a laptop among them.
 - [ ] A spec covers a route on another tunnel: the first one there to an instance in maintenance never shows the app. Another shows that a route added where the file already had one leaves the names alone, whatever the console says.
