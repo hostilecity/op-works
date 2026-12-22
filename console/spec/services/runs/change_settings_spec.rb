@@ -99,7 +99,7 @@ RSpec.describe Runs::ChangeSummary, "every setting of what it describes" do
   let(:its_tunnel) { { "#{tunnel}.cloudflare_zero_trust_tunnel_cloudflared.this" => { "id" => "t-1", "name" => "lab" } } }
   let(:tenant) { change("tenant", name: "tenants", root: "network", path: "tf-config/generated/tenants.tfvars", files: [ { "tenants" => { "tenant" => "shop", "step" => "create", "entries" => [] } } ]) }
 
-  # The change, the plan's action (address, actions, before, after, unknown, sensitive), and what else its plan has.
+  # The change, the plan's action (address, actions, before, after, unknown, sensitive, importing), and what else its plan has.
   def scenario(name)
     case name
     when "a new instance" then [ change("request"), [ vm, "create", nil, new_vm("web-1", volumes: [ volume ]), ChangePlans::NEW_VM_LATER ], { held: held_volume } ]
@@ -113,6 +113,10 @@ RSpec.describe Runs::ChangeSummary, "every setting of what it describes" do
     when "an instance created again" then [ change("rebuild"), [ vm, "create", nil, new_vm("web-1", volumes: [ volume ]), ChangePlans::NEW_VM_LATER ], { held: held_volume } ]
     when "a rebuild's marker" then [ change("rebuild"), [ "module.web-1.terraform_data.rebuild", "update", { "input" => "1", "triggers_replace" => nil }, { "input" => "1", "triggers_replace" => nil } ], {} ]
     when "an instance moved" then [ change("move", root: "ci", source_root: "legacy/fleet"), [ vm, "update", old_vm("web-1"), old_vm("web-1") ], {} ]
+    when "an instance's address moved with it" # an import reads back none of content, value and allow_overwrite (change #53)
+      unread = record("web-1-vm").merge("content" => nil, "value" => nil, "allow_overwrite" => nil)
+      own = planned(vm, "no-op", before: old_vm("web-1"), after: old_vm("web-1"), importing: { "id" => "/dc-01/vm/web-1" })
+      [ change("move", root: "ci", source_root: "legacy/fleet"), [ "module.web-1.cloudflare_record.this[0]", "update", unread, record("web-1-vm"), {}, {}, { "id" => "zone/record" } ], { with: [ own ] } ]
     when "an address read again" then [ change("resize"), [ "module.web-1.cloudflare_record.this[0]", "update", record("web-1-vm"), record("web-1-vm") ], {} ]
     when "a volume grown" then [ change("volume_grow", volume_path: volume), [ "vsphere_virtual_disk.web-1_data", "update", volume_file(volume, 20), volume_file(volume, 20) ], {} ]
     when "a volume deleted" then [ change("volume_delete", volume_path: volume), [ "vsphere_virtual_disk.web-1_data", "delete", volume_file(volume, 20), nil ], {} ]
@@ -157,14 +161,14 @@ RSpec.describe Runs::ChangeSummary, "every setting of what it describes" do
     end
   end
 
-  SCENARIOS = [ "a new instance", "a new address", "a new volume", "an instance resized", "an instance given a volume", "an instance rebuilt", "an instance created again", "a rebuild's marker", "an instance moved", "an address read again",
+  SCENARIOS = [ "a new instance", "a new address", "a new volume", "an instance resized", "an instance given a volume", "an instance rebuilt", "an instance created again", "a rebuild's marker", "an instance moved", "an instance's address moved with it", "an address read again",
                 "a volume grown", "a volume deleted", "a volume detached for its deletion", "a new hostname", "a hostname changed", "a path that skips sign-in", "a new allow policy", "a new bypass policy", "an allow policy changed", "an allow list's save", "a new tunnel", "a tunnel's secret",
                 "a new route", "a route put back", "a new firewall rule", "a firewall rule changed", "a new port forward", "a port forward changed", "a new alias", "an alias changed", "a new alias a rule uses", "a migrated rule",
                 "an outbound rule moved", "a tenant's port group", "a tenant's VLAN", "a tenant's addresses", "a tenant's rule" ].freeze
 
   def summary(change, action, after, held: {}, with: [], on: nil)
-    address, actions, before, _, unknown, sensitive = action
-    plan = plan_of(planned(address, actions, before:, after:, unknown: unknown || {}, sensitive: sensitive || {}), *with, held:, variables: network)
+    address, actions, before, _, unknown, sensitive, importing = action
+    plan = plan_of(planned(address, actions, before:, after:, unknown: unknown || {}, sensitive: sensitive || {}, importing:), *with, held:, variables: network)
     described_class.for(change, on ? Runs::CombinedPlan.new(on => plan) : plan, services: change.kind == "services" ? Runs::ChangeSummary::ServiceRules::Facts.new(before: {}, after: {}, catalog: nil, recaps: []) : nil)
   end
 

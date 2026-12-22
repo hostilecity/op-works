@@ -79,7 +79,7 @@ Restarts apply only when the plan shows them. Steps are in [CHANGE-STEPS](change
 | `tenant`, drop | Remove shop's rules and addresses | Each removed | shop's network stops working |
 | `tenant`, remove | Delete tenant shop | shop → Deleted; its range is free again | None left |
 | `tenant_root` | Delete tenant lab (Legacy) | lab → Deleted | "It holds nothing" (checked) |
-| `move` | Move app-1 to shop | Tenant lab → shop; address → a new one in shop's range | app-1 restarts, unless it's already on shop's range |
+| `move` | Move app-1 to shop | Tenant lab → shop; address → a new one in shop's range; its DNS name, which points to the new address once it has moved | app-1 restarts, unless it's already on shop's range |
 | `tidy` | Tidy up after moving app-1 | "Nothing changes" (checked) | None |
 | `revert` | Undo moving app-1 | "Nothing changes": app-1 stays in lab (checked) | None |
 | `agent_version` | Fleet agent 0.2.0 for new instances | The release | History, read only |
