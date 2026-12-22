@@ -41,9 +41,9 @@ module MovePlans
   end
 
   # The source's plan: module.<vm> forgotten, nothing destroyed.
-  def move_source_plan(name = "sandbox", address_now: "10.28.0.22", extra: [])
+  def move_source_plan(name = "sandbox", extra: [])
     forgets = [ "module.#{name}.vsphere_virtual_machine.this", "module.#{name}.cloudflare_record.this[0]" ].map do |address|
-      resource_change(address, address.include?("cloudflare") ? "cloudflare_record" : "vsphere_virtual_machine", %w[forget], before: address.include?("cloudflare") ? { "name" => "#{name}-vm", "content" => address_now } : { "name" => name })
+      resource_change(address, address.include?("cloudflare") ? "cloudflare_record" : "vsphere_virtual_machine", %w[forget], before: { "name" => name })
     end
     plan_document(forgets + extra)
   end
