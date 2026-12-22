@@ -4,7 +4,14 @@ require "open3"
 # bin/ci-scope, which decides what Console CI and Infra CI run (owner, 2026-12-22), in a repository of the spec's own,
 # with a stand-in for gh that answers with the runs and jobs it is given.
 RSpec.describe "bin/ci-scope" do
-  before(:all) { load Rails.root.join("bin/ci-scope").to_s unless defined?(CiScope) }
+  # The script's lists, read in a process of its own: loaded here, its lines would count in the suite's coverage of app/
+  # and lib/, though most of them run only in the processes these examples start.
+  def lists
+    script = 'load ARGV[0]; puts JSON.generate("areas" => CiScope::AREAS.transform_values { |areas| areas.transform_values(&:to_h) }, "specs" => CiScope::SPECS)'
+    out, status = Open3.capture2(RbConfig.ruby, "-rjson", "-e", script, Rails.root.join("bin/ci-scope").to_s)
+    expect(status).to be_success
+    JSON.parse(out)
+  end
 
   let(:dir) { Pathname(Dir.mktmpdir) }
   let(:repo) { dir.join("repo").tap(&:mkpath) }
@@ -210,19 +217,21 @@ RSpec.describe "bin/ci-scope" do
   end
 
   it "names the jobs as the workflows do, so a renamed job isn't one that never passed" do
-    CiScope::AREAS.each do |workflow, areas|
+    lists.fetch("areas").each do |workflow, areas|
       jobs = YAML.safe_load_file(Rails.root.join("../.github/workflows", workflow))["jobs"].values.map { _1["name"] }
-      areas.each_value { |area| expect(jobs).to include(*area.jobs) }
+      areas.each_value { |area| expect(jobs).to include(*area.fetch("jobs")) }
     end
   end
 
   # A spec that reads a file outside console/ which nothing watches would pass its pull request and fail on main later.
   it "watches every file outside console/ that a spec reads" do
     top = Rails.root.join("..")
-    whole = CiScope::AREAS.dig("console-ci.yml", "console").paths
+    areas, specs = lists.values_at("areas", "specs")
+    whole = areas.dig("console-ci.yml", "console", "paths")
+    matches = ->(patterns, name) { patterns.any? { File.fnmatch?(_1, name, File::FNM_PATHNAME | File::FNM_DOTMATCH | File::FNM_EXTGLOB) } }
     # Copies of these are made, of which only the catalog is read.
     copied = { "ansible" => %w[spec/services/runs/services_sync_spec.rb spec/tasks/services_tasks_spec.rb], "ansible/roles" => %w[spec/jobs/propose_job_spec.rb spec/jobs/service_change_jobs_spec.rb] }
-    expect(CiScope::SPECS.keys.reject { Rails.root.join(_1).file? }).to be_empty
+    expect(specs.keys.reject { Rails.root.join(_1).file? }).to be_empty
     found = Rails.root.glob("spec/**/*.rb").flat_map do |path|
       spec = path.relative_path_from(Rails.root).to_s
       next [] if %w[spec/bin/ci_scope_spec.rb spec/config/workflows_spec.rb].include?(spec) # the workflows, and names only
@@ -234,9 +243,9 @@ RSpec.describe "bin/ci-scope" do
     end
     expect(found.size).to be > 20
     found.each do |spec, name|
-      watched = whole + CiScope::SPECS.fetch(spec, [])
+      watched = whole + specs.fetch(spec, [])
       # A file is watched itself; a folder or a glob, by a pattern equal to it or for what is in it.
-      ok = CiScope.matches?(watched, name) || watched.include?(name) || (!top.join(name).file? && watched.any? { _1.start_with?("#{name}/") })
+      ok = matches.(watched, name) || watched.include?(name) || (!top.join(name).file? && watched.any? { _1.start_with?("#{name}/") })
       expect(ok).to be(true), "#{spec} reads #{name}, which console/bin/ci-scope doesn't watch: add it to SPECS"
     end
   end
