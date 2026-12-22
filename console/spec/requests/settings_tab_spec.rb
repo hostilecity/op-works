@@ -20,7 +20,7 @@ RSpec.describe "Settings tab", :signed_in, type: :request do
 
   def page = Nokogiri::HTML(response.body)
 
-  def dialog = page.at_css("dialog.svc-dialog")
+  def dialog = page.at_css("main dialog.svc-dialog")
 
   def text(css) = page.at_css(css)&.text&.squish
 

@@ -21,6 +21,13 @@
         <% if @factor.locked? %>
           <%= status(:fail, "Locked until #{clock(@factor.locked_until)} after #{SecondFactors::MAX_FAILURES} wrong codes.") %>
         <% end %>
+        <%# The one place that shows the time left (owner, 2026-12-22). %>
+        <% if (valid_until = SecondFactors.valid_until(Current.operator_session)) %>
+          <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2" id="second_factor_session">
+            <span>No code needed until <%= clock(valid_until) %></span>
+            <%= button_to "Ask again now", ask_again_second_factor_path, class: "btn-outline" %>
+          </div>
+        <% end %>
         <div class="flex flex-wrap gap-2">
           <%= link_to "Make new recovery codes", new_recovery_codes_path, class: "btn-outline" %>
           <%= link_to "Move to a new phone", setup_second_factor_path, class: "btn-outline", data: { turbo_prefetch: false } %>
@@ -29,7 +36,7 @@
           <code class="font-mono text-xs">bin/rails second_factor:reset EMAIL=<%= current_operator.email %></code>, then set up again here. It can't be done from the web.</p>
       <% else %>
         <%= status(:warn, "Not set up") %>
-        <p class="hint">Approvals need a code from an authenticator app. Setting one up starts with a fresh Google sign-in, so a session left open on another computer can't add its own.</p>
+        <p class="hint">Approvals need an authenticator app. Setting one up starts with a fresh Google sign-in, so a session left open on another computer can't add its own.</p>
         <%= link_to "Set up an authenticator app", setup_second_factor_path, class: "btn self-start", data: { turbo_prefetch: false } %>
       <% end %>
     </section>

@@ -35,6 +35,12 @@ RSpec.describe "Sizes and capacity", :signed_in, type: :request do
     expect(AuditEvent.where(action: "host_capacity.changed").count).to eq(2)
   end
 
+  it "asks for a code without a script too, carrying the totals typed" do
+    get sizes_path
+    expect_second_factor_form(page.at_css("form[data-second-factor]"), "change the host's totals", fill: { "host_capacity[vcpus]" => "16", "host_capacity[memory_gb]" => "32", "host_capacity[disk_gb]" => "500" })
+    expect(HostCapacity.count).to eq(0)
+  end
+
   it "refuses totals without a valid code, and says which total is wrong, saving nothing" do
     set_totals(code: "000000")
     expect(response).to have_http_status(:forbidden)
