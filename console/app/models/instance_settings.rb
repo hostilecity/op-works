@@ -43,13 +43,14 @@ class InstanceSettings
     end
   end
 
-  # The merged retire that explains why main has no file of the console's for it, or nil: under way, failed, or applied
-  # with the instance still listed. Without it, the instance would read as managed by hand.
+  # The merged retire that explains why main has no file of the console's for it, or nil: under way or failed
+  # (status). Without it, the instance would read as managed by hand. Not once it is applied and a plan has looked since:
+  # it may be an earlier instance's of the same name.
   def removal
     return @removal if defined?(@removal)
 
     change = latest(:retire)
-    @removal = (change if change&.merged? && (status(:retire) || !instance.in_git))
+    @removal = (change if change&.merged? && status(:retire))
   end
 
   # The change that failed after its merge and may have left the instance off or gone: where it goes on, whatever else

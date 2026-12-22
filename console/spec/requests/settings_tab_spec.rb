@@ -179,7 +179,8 @@ RSpec.describe "Settings tab", :signed_in, type: :request do
       db.update!(in_git: false, observed_at: 1.minute.from_now)
       settings
       expect(page.at_css("#retire_state")).to be_nil
-      expect(page.css(".setting-why a").map { [ _1.text, _1["href"] ] }).to eq([ [ "Already being removed", change_request_path(change) ] ] * 4)
+      expect(page.css(".setting-why").map(&:text)).to eq([ "Already being removed" ] * 4)
+      expect(page.css(".setting-why a")).to be_empty # it may be an earlier instance's retire
     end
 
     it "points at the change that failed and left it off, before anything else that stops a move" do
@@ -258,6 +259,13 @@ RSpec.describe "Settings tab", :signed_in, type: :request do
       resize(size: SizeFields::CUSTOM, vcpus: "2", memory_gb: "2")
       expect(page.at_css("#resize_problems")).to be_nil
       expect(page.at_css("[autofocus]")["id"]).to eq("resize_request_memory_gb")
+    end
+
+    it "says a protected instance's size isn't known yet, whatever size is posted" do
+      db.update!(protected: true, num_cpus: nil, memory_mb: nil)
+      resize(size: small.id.to_s)
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(dialog.at_css("[role=alert]").text.squish).to eq("Nothing was done. Refresh first: its size isn't known yet.")
     end
 
     it "checks the capacity when it is posted: past 80% it asks, and over the host it refuses" do

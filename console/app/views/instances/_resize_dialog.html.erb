@@ -6,7 +6,7 @@
 <% errors = resize.errors %>
 <% blocked = setting_reason(:resize, resize) %>
 <% current = resize.current %>
-<% chosen = resize_choice(resize) %>
+<% chosen = resize_choice(resize) unless blocked %>
 <%# A catalog size's problems are said at the top: the custom fields, where a custom size's are, don't show for it. %>
 <% problems = errors[:base] + (resize.custom? ? %i[size] : %i[size vcpus memory_gb]).flat_map { errors.full_messages_for(_1) } %>
 <% invalid = resize.custom? ? %i[vcpus memory_gb].find { errors[_1].any? } : nil %>
