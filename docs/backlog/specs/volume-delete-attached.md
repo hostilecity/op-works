@@ -2,7 +2,7 @@
 
 Implementation details for the GitHub issue with this key. Requirements: FR-7.1. Decision: [ADR 0017](../../decisions/0017-persistent-volumes.md). Builds on [VOLUME-DISKS](volume-disks.md) part 3.
 
-**Not built.** The build waits for two things: the owner's approval of the mockups, and the results of [the detach hand test](../../runbooks/volume-detach-spike.md) (its kit is in a pull request of its own).
+**Not built.** The build waits for two things: the owner's approval of the mockups, and the results of the detach hand test ([#412](https://github.com/hostilecity/op-works/pull/412), `docs/runbooks/volume-detach-spike.md`).
 
 ## Owner decisions (owner, 2026-12-22)
 
@@ -138,7 +138,7 @@ An imported or moved instance isn't tried: by the source, it behaves as one with
 
 **The results** (owner, 2026-12-22, on [#386](https://github.com/hostilecity/op-works/issues/386), Debian 13, Terraform 1.17.3, an instance created from an image): Terraform can't detach the volume. With the disk taken off by hand in ESXi and its file kept, Terraform had nothing to do on the VM, and then deleted the file.
 
-**Still to run:** [the detach hand test](../../runbooks/volume-detach-spike.md), for the detach through the API as the console's user, attaching it again, and a repeated delete. If it shows something else than this spec expects, the spec changes first.
+**Still to run:** the detach hand test (`docs/runbooks/volume-detach-spike.md`, #412), for the detach through the API as the console's user, attaching it again, and a repeated delete. If it shows something else than this spec expects, the spec changes first.
 
 ## Acceptance criteria
 
