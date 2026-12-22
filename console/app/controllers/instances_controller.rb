@@ -244,15 +244,11 @@ class InstancesController < ApplicationController
     render(:show, status: :unprocessable_content)
   end
 
-  # Resize (P2-RESIZE-RETIRE, FR-2.3; mockups instance.html card E, storage.html): vCPU and memory. Check shows the capacity check and any problem
-  # without opening anything.
+  # Resize (P2-RESIZE-RETIRE, FR-2.3; mockups instance.html card E, storage.html): vCPU and memory. A refused one,
+  # by the host's capacity too, opens nothing and shows its dialog again, with the reason (SETTINGS-TAB).
   def resize
     @resize = ResizeRequest.new(instance: @instance, **resize_params.to_h.symbolize_keys)
-    if params[:check].present?
-      @resize.validate
-      return render(:show, status: (@resize.errors.any? ? :unprocessable_content : :ok))
-    end
-
+    params[:dialog] = "resize"
     change = @resize.submit!(actor: Current.operator)
     return render(:show, status: :unprocessable_content) unless change
 
@@ -262,6 +258,7 @@ class InstancesController < ApplicationController
   # Retire (P2-RESIZE-RETIRE, FR-2.3; mockup instance.html card F), once the name is typed.
   def retire
     @retire = RetireRequest.new(instance: @instance)
+    params[:dialog] = "retire"
     return refuse_unconfirmed_name(@instance.name, action: :show) unless name_confirmed?(@instance.name)
 
     change = @retire.submit!(actor: Current.operator)
@@ -315,6 +312,7 @@ class InstancesController < ApplicationController
   # changes its address).
   def move
     @move = MoveRequest.new(instance: @instance, target: move_target)
+    params[:dialog] = "move"
     return refuse_unconfirmed_name(@instance.name, action: :show) unless name_confirmed?(@instance.name)
 
     change = @move.submit!(actor: Current.operator)
@@ -455,9 +453,15 @@ class InstancesController < ApplicationController
     MoveRequest.new(instance: @instance).targets.find { _1.reason.nil? }&.tenant&.key
   end
 
-  # The resize form as it starts: the size it has, picked from the catalog when one matches.
+  # The resize form as it starts: the size it has, or the one a failed resize asked for (Retry), picked from the catalog
+  # when one matches.
   def default_resize
     current = ResizeRequest.new(instance: @instance).current
+    failed = InstanceSettings.new(instance: @instance, rebuild: @rebuild).status(:resize) if params[:dialog] == "resize"
+    if failed&.unchanged?
+      asked = failed.change.files.first["write"]
+      current = { vcpus: asked["num_cpus"], memory_gb: asked["memory_mb"] / 1024 }
+    end
     type = InstanceType.by_size.find { _1.vcpus == current[:vcpus] && _1.memory_gb == current[:memory_gb] }
     ResizeRequest.new(instance: @instance, size: type ? type.id.to_s : SizeFields::CUSTOM, vcpus: current[:vcpus],
                       memory_gb: current[:memory_gb].is_a?(Integer) ? current[:memory_gb] : nil)

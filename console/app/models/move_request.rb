@@ -9,6 +9,7 @@
 # merge. A static address is checked on the worker (Runs::ProposeJob#refuse_static!), which alone reaches vSphere.
 class MoveRequest
   include ActiveModel::Model
+  include BlocksSetting
 
   # What may still hold a moved VM's old address, which the console can't change (the move's page and its run say so).
   HOLDERS = [ "fleet-cmdb's host record (it follows when the agent next reports)", "SSH known_hosts on machines that reach it by address",
@@ -24,7 +25,7 @@ class MoveRequest
 
   # A tenant the select lists: its words, and why it can't be chosen (nil when it can).
   Target = Data.define(:tenant, :left, :reason) do
-    def words = "#{tenant.name}: #{tenant.posture}, #{tenant.cidr}, #{left} #{left == 1 ? 'address' : 'addresses'} left#{" (#{reason})" if reason}"
+    def words = "#{tenant.name} · #{tenant.posture}#{reason ? " (#{reason})" : " · #{left} #{left == 1 ? 'address' : 'addresses'} left"}"
   end
 
   attr_reader :instance, :target_key
@@ -59,7 +60,7 @@ class MoveRequest
     @targets ||= Tenant.current.networked.where.not(key: instance.tenant).order(:name).map do |tenant|
       left = Tenants::VM_ADDRESSES - tenant.vm_count
       reason = if !tenant.ready? then tenant.state.humanize(capitalize: false)
-      elsif !tenant.root_written? then "its root isn't written yet"
+      elsif !tenant.root_written? then "not ready yet"
       elsif left <= 0 then "full"
       end
       Target.new(tenant:, left: [ left, 0 ].max, reason:)
@@ -75,30 +76,21 @@ class MoveRequest
     @generated_values = ChangeRequest.generated_values(instance)
   end
 
-  # Why it can't move at all, whatever the target, or nil. Shown in place of the form.
-  def refusal
-    name = instance.name
-    if console_vm? && !@by_hand
-      return "#{name} runs the console's worker, which a move would cut off mid-run: the owner moves it by hand with the runbook, with the same files and steps."
-    end
-    return "#{name} isn't created yet: it moves once main is applied." unless instance.in_state && instance.instance_file
-    return RebuildRequest.hold_refusal(instance) if RebuildRequest.hold_refusal(instance) # VOLUME-REBUILD: its backup holds the instance
-    return "#{name} is powered off: start it first, since the move waits for its new address." unless instance.running?
-    return "#{instance.instance_file} is hand-written: convert it to the generated form first, in a pull request whose plan shows no changes, then move #{name}." unless generated_values
-    return "Its disk label isn't known yet: refresh, then move #{name}." unless generated_values.key?("disk_label") # from before VM-ONE-SHAPE
-    return "#{name} owns volumes, which don't move with it yet." if instance.disk_count.to_i > 1
-    return "#{name}'s services file was edited by hand, so the console can't move it: convert it first." if services&.state == "edited"
-    # CLOUDFLARE-TUNNEL-SERVICE: its tunnel is Terraform in its tenant's root, which a move doesn't carry.
-    return "Cloudflare Tunnel is on #{name}: remove Cloudflare Tunnel first (from its Tunnel tab), then install it again in the new tenant." if services&.services.to_h.key?(ServiceCatalog::TUNNEL)
-    if (tidy = ChangeRequest.pending_tidy_for(name))
-      return "The tidy change of #{tidy.move_change_request_id ? "move ##{tidy.move_change_request_id}" : "the console's move by hand"} (##{tidy.id}) is still open: apply it first."
-    end
+  # Why it can't move at all, whatever the target, or nil. The Tenant card shows its short reason in place of Move
+  # (SETTINGS-TAB); its message (refusal) is checked at proposal and at approval.
+  def blocked
+    blocked_by_instance || blocked_by_services || blocked_by_own_tidy || blocked_by_cloudflare_access ||
+      blocked_by_open([ instance.tenant, Tenants::Roots::NETWORK ]) || blocked_by_source || blocked_by_rules
+  end
 
-    # Cloudflare Access is generated in its tenant's root and doesn't move with it (owner, 2026-12-17).
-    access = AccessControl.new(instance)
-    return "Remove Cloudflare Access first." if access.installed? || access.pending_change
+  # The same for the Tenant card, which also has no Move while no tenant can take the instance: a post is refused for the
+  # tenant it names (target_blocked).
+  def card_blocked
+    own = blocked
+    return own if own
+    return block(nil, "[Create a tenant] to move it to", :new_tenant) if targets.empty?
 
-    open_refusal([ instance.tenant, Tenants::Roots::NETWORK ]) || source_refusal || rules_refusal
+    block(nil, "No [tenant] can take it now", :tenants) if targets.all?(&:reason)
   end
 
   # ACCESS-PORTS: its tenant's rules that target it, on main or in an open change. The move doesn't rewrite its tenant's
@@ -108,23 +100,29 @@ class MoveRequest
     tenant ? TenantAccessRequest.held(tenant.key).then { [ _1.main, _1.after ] }.compact.flat_map { _1["rules"] }.uniq { _1["id"] }.select { |r| r["targets"].any? { _1["vm"] == instance.name } } : []
   end
 
-  # Why it can't move into the target picked, or nil.
-  def target_refusal
+  # Why it can't move into the target picked, or nil: the message, or with the few words the dialog shows (target_blocked).
+  def target_refusal = target_blocked&.message
+
+  def target_blocked
     return nil unless target_key
 
     name = instance.name
     tenant = Tenant.by_key(target_key)
-    return "#{name} can't move into #{Tenants::Roots.label(target_key)}: it's a legacy tenant, which takes no instances." if tenant&.legacy?
-    return "#{name} can't move into #{target_key}: there's no such tenant." unless target
-    return "#{name} can't move into #{target.name}: it's already its tenant." if target.key == instance.tenant
-    return "#{name} can't move into #{target.name}: its tenant is #{target.state.humanize(capitalize: false)}." unless target.ready?
-    return "#{name} can't move into #{target.name}: its root isn't written yet." unless target.root_written?
-    return "#{name} can't move into #{target.name}: its tenant is full (#{Tenants::VM_ADDRESSES} instances)." if target.vm_count - (@change ? 1 : 0) >= Tenants::VM_ADDRESSES
+    return block("#{name} can't move into #{Tenants::Roots.label(target_key)}: it's a legacy tenant, which takes no instances.", "A legacy tenant takes no instances") if tenant&.legacy?
+    return block("#{name} can't move into #{target_key}: there's no such tenant.", "There is no such tenant") unless target
+    return block("#{name} can't move into #{target.name}: it's already its tenant.", "It is in #{target.name} already") if target.key == instance.tenant
+    unless target.ready?
+      return block("#{name} can't move into #{target.name}: its tenant is #{target.state.humanize(capitalize: false)}.", "[#{target.name}] isn't ready yet", [ :tenant, target.key ])
+    end
+    return block("#{name} can't move into #{target.name}: its root isn't written yet.", "[#{target.name}] isn't ready yet", [ :tenant, target.key ]) unless target.root_written?
+    if target.vm_count - (@change ? 1 : 0) >= Tenants::VM_ADDRESSES
+      return block("#{name} can't move into #{target.name}: its tenant is full (#{Tenants::VM_ADDRESSES} instances).", "#{target.name} is full")
+    end
     if Instance.exists?(tenant: target.key, name:) || ChangeRequest.pending.where.not(id: @change&.id).exists?(target_path: Generated::Writer.path_for(target.key, name))
-      return "An instance named #{name} is already in tenant #{target.name}'s records: a move keeps its name, so it can't go there."
+      return block("An instance named #{name} is already in tenant #{target.name}'s records: a move keeps its name, so it can't go there.", "#{target.name} already has an instance named #{name}")
     end
 
-    open_refusal([ target.key ]) || posture_refusal || rules_target_refusal
+    blocked_by_open([ target.key ]) || blocked_by_posture || blocked_by_target_rules
   end
 
   # Its own egress (its access file's), which becomes the target tenant's.
@@ -244,56 +242,102 @@ class MoveRequest
 
   private
 
+  def blocked_by_instance
+    name = instance.name
+    if console_vm? && !@by_hand
+      return block("#{name} runs the console's worker, which a move would cut off mid-run: the owner moves it by hand with the runbook, with the same files and steps.",
+                   "Runs this console: [move it by hand]", RUNBOOK_URL)
+    end
+    return block_absent("#{name} isn't created yet: it moves once main is applied.") unless instance.in_state && instance.instance_file
+    return blocked_by_backup if blocked_by_backup # VOLUME-REBUILD: its backup holds the instance
+    return block("#{name} is powered off: start it first, since the move waits for its new address.", "Powered off: start it first") unless instance.running?
+    unless generated_values
+      return block("#{instance.instance_file} is hand-written: convert it to the generated form first, in a pull request whose plan shows no changes, then move #{name}.", "Managed by hand: can't be moved here")
+    end
+    return block("Its disk label isn't known yet: refresh, then move #{name}.", "Refresh first: its disk isn't read yet") unless generated_values.key?("disk_label") # from before VM-ONE-SHAPE
+
+    block("#{name} owns volumes, which don't move with it yet.", "Can't move with [volumes]", :disks) if instance.disk_count.to_i > 1
+  end
+
+  def blocked_by_services
+    name = instance.name
+    return block("#{name}'s services file was edited by hand, so the console can't move it: convert it first.", "Its [services] are managed by hand", :services) if services&.state == "edited"
+    return unless services&.services.to_h.key?(ServiceCatalog::TUNNEL)
+
+    # CLOUDFLARE-TUNNEL-SERVICE: its tunnel is Terraform in its tenant's root, which a move doesn't carry.
+    block("Cloudflare Tunnel is on #{name}: remove Cloudflare Tunnel first (from its Tunnel tab), then install it again in the new tenant.", "Remove [Cloudflare Tunnel] first", :tunnel)
+  end
+
+  def blocked_by_own_tidy
+    tidy = ChangeRequest.pending_tidy_for(instance.name) or return
+    block("The tidy change of #{tidy.move_change_request_id ? "move ##{tidy.move_change_request_id}" : "the console's move by hand"} (##{tidy.id}) is still open: apply it first.", "[Finish its move] first", tidy)
+  end
+
+  # Cloudflare Access is generated in its tenant's root and doesn't move with it (owner, 2026-12-17).
+  def blocked_by_cloudflare_access
+    access = AccessControl.new(instance)
+    return unless access.installed? || access.pending_change
+
+    block("Remove Cloudflare Access first.", "Remove [Cloudflare Access] first", access.installed? ? :access_control : access.pending_change)
+  end
+
   # An open change on any of these roots, or a move holding one (ADR 0023 point 5, "Holds").
-  def open_refusal(keys)
-    held = ChangeRequest.hold_refusal(keys, except: @change&.id)
+  def blocked_by_open(keys)
+    held = blocked_by_hold(keys, except: @change&.id)
     return held if held
 
     open = ChangeRequest.open_on(keys, except: @change&.id).first or return nil
     where = keys.find { open.roots.include?(_1) } || keys.first
-    "Change ##{open.id} is open on #{Tenants::Roots.system?(where) ? "the #{where} project" : "tenant #{Tenants::Roots.label(where)}"}: finish it first."
+    block_open("Change ##{open.id} is open on #{Tenants::Roots.system?(where) ? "the #{where} project" : "tenant #{Tenants::Roots.label(where)}"}: finish it first.", open)
   end
 
   # Grants on other VMs from it: rules that match its address, which would stop matching once it moves, and which no
   # change rewrites, since each is another VM's.
-  def source_refusal
-    granting = ChangeRequest.access_states.filter_map do |name, states|
+  def blocked_by_source
+    vms = ChangeRequest.access_states.filter_map do |name, states|
       name if name != instance.name && states.any? { |state| state["grants"].to_a.any? { _1["from"] == "instance" && _1["source"] == instance.name } }
     end
     # And tenants' rules from it (ACCESS-PORTS).
-    granting += ChangeRequest.tenant_access_states.filter_map do |key, states|
-      "tenant #{key}'s rules" if states.any? { |state| state["rules"].any? { _1["from"] == "instance" && _1["source"] == instance.name } }
+    tenants = ChangeRequest.tenant_access_states.filter_map do |key, states|
+      key if states.any? { |state| state["rules"].any? { _1["from"] == "instance" && _1["source"] == instance.name } }
     end
-    return nil if granting.empty?
+    return nil if vms.empty? && tenants.empty?
 
-    "#{instance.name} is the source of grants on #{granting.sort.to_sentence}, rules that match its current address and would stop once it moves: " \
-      "grant from its new tenant on each, revoke these, then move it."
+    granting = (vms + tenants.map { "tenant #{_1}'s rules" }).sort
+    on = vms.any? ? Instance.current.find_by(name: vms.min)&.tenant || instance.tenant : tenants.min
+    first, *rest = vms.sort + tenants.sort
+    block("#{instance.name} is the source of grants on #{granting.to_sentence}, rules that match its current address and would stop once it moves: " \
+          "grant from its new tenant on each, revoke these, then move it.",
+          "Remove its access to [#{first}]#{" and #{rest.to_sentence}" if rest.any?} first", [ :access, on ])
   end
 
   # Rules of its tenant that target it (rules_on_it), which would follow its old address.
-  def rules_refusal
+  def blocked_by_rules
     rules = rules_on_it
     return nil if rules.empty?
 
-    "#{rules.map { "#{TenantAccessRequest.source_label(_1)}'s rule" }.to_sentence.upcase_first} #{rules.one? ? 'targets' : 'target'} #{instance.name}: take it out of #{rules.one? ? 'that rule' : 'them'} on its tenant's Access tab, then move it."
+    block("#{rules.map { "#{TenantAccessRequest.source_label(_1)}'s rule" }.to_sentence.upcase_first} #{rules.one? ? 'targets' : 'target'} #{instance.name}: take it out of #{rules.one? ? 'that rule' : 'them'} on its tenant's Access tab, then move it.",
+          "Take it out of its tenant's [access rules] first", [ :access, instance.tenant ])
   end
 
   # A VM with its own access file moving into a tenant whose rules are in the tenant's file (ACCESS-PORTS): the move
   # would write an access file of its own there. Its rules go into the tenant's by hand first (a later step converts them).
-  def rules_target_refusal
+  def blocked_by_target_rules
     return nil unless access_before && (ChangeRequest.tenant_access_state(target.key) || ChangeRequest.pending_tenant_access(target.key))
 
-    "#{instance.name} has an access file of its own, which a move into tenant #{target.name}, whose rules are in the tenant's file, can't carry yet."
+    block("#{instance.name} has an access file of its own, which a move into tenant #{target.name}, whose rules are in the tenant's file, can't carry yet.",
+          "#{target.name} can't take its access rules yet")
   end
 
   # Grants on it the target's posture doesn't take (AccessPosture, ADR 0024: a protected tenant none from the internet,
   # a private one only grants from protected tenants).
-  def posture_refusal
+  def blocked_by_posture
     refused = AccessPosture.refused(target.posture, access_before&.fetch("grants", nil).to_a)
     return nil if refused.empty?
 
     named = refused.map { |g| "#{g['exposure']} from #{g['from'] == 'internet' ? 'the internet' : "#{g['from']} #{g['source']}"}" }.uniq
-    "Tenant #{target.name} is #{target.posture}, which #{AccessPosture.limit(target.posture)}: revoke #{named.to_sentence} on the Access tab first."
+    block("Tenant #{target.name} is #{target.posture}, which #{AccessPosture.limit(target.posture)}: revoke #{named.to_sentence} on the Access tab first.",
+          "#{target.name} is #{target.posture}: remove [access to #{named.to_sentence}] first", [ :access, instance.tenant ])
   end
 
   def reset_checks

@@ -1,6 +1,6 @@
 require "rails_helper"
 
-# Resize and Retire (P2-RESIZE-RETIRE, FR-2.3, AC-2.2; mockup instance.html cards E and F).
+# Resize and Retire (P2-RESIZE-RETIRE, FR-2.3, AC-2.2). Their cards and dialogs in each state are settings_tab_spec.rb's.
 RSpec.describe "Resize and retire", :signed_in, type: :request do
   include ActiveJob::TestHelper
 
@@ -19,32 +19,33 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
 
   def page = Nokogiri::HTML(response.body)
 
-  def resize(check: false, **form) = post resize_instance_path(instance), params: { resize_request: { size: medium.id.to_s }.merge(form), check: (check ? "1" : nil) }.compact
+  def dialog = page.at_css("dialog.svc-dialog")
+
+  def resize(**form) = post(resize_instance_path(instance), params: { resize_request: { size: medium.id.to_s }.merge(form) })
+
+  # What the Size and Retire cards show in place of their buttons.
+  def reasons
+    get instance_path(instance, tab: "settings")
+    page.css("#resize_blocked, #retire_blocked").map(&:text)
+  end
 
   before { HostCapacity.create!(vcpus: 16, memory_gb: 32, disk_gb: 500, set_by_label: "owner@example.com") }
 
-  it "shows both cards with the size it has picked, a link to Disks in place of the disk, and the name to type" do
-    get instance_path(instance, tab: "settings")
+  it "opens each dialog by its address, with the size it has picked, a link to Disks in place of the disk, and the name to type" do
+    get instance_path(instance, tab: "settings", dialog: "resize")
     expect(response.headers["Cache-Control"]).to include("no-store")
     expect(page.at_css("input[name='resize_request[size]'][checked]")["value"]).to eq(small.id.to_s)
     expect(page.at_css("input#resize_request_disk_gb")).to be_nil # the disk grows on Disks (VOLUME-DISKS)
-    expect(page.at_css("#resize a[href='#{disks_path(instance: 'sandbox')}']").text).to eq("Disks")
-    expect(page.text).to include("Now 1 vCPU, 2 GB, 40 GB, on the public network, which a resize keeps.", "Disks are on Disks.", "Type sandbox to confirm",
-                                 "tf-config/projects/fleet/instance_sandbox.tf", "the console retires its host in fleet-cmdb too", "the change's page says which")
-    expect(page.text).not_to include("Needs the instance off")
-  end
-
-  it "checks without opening anything: power-off notice and the capacity net of the size it has" do
-    resize(check: true)
-    expect(response).to have_http_status(:ok)
-    expect(page.text).to include("Needs the instance off", "Fits", "Adds 1 vCPU, 2 GB memory")
-    expect(ChangeRequest.count).to eq(1)
+    expect(dialog.at_css("a[href='#{disks_path(instance: 'sandbox')}']").text).to eq("Disks")
+    expect(dialog.at_css("button[name=check]")).to be_nil # Resize runs the check
+    get instance_path(instance, tab: "settings", dialog: "retire")
+    expect(dialog.text.squish).to include("Removes sandbox and its system disk. This can't be undone.", "Type sandbox to confirm")
   end
 
   it "refuses a resize that still sends a disk, pointing to Disks (VOLUME-DISKS)" do
     resize(disk_gb: "60")
     expect(response).to have_http_status(:unprocessable_content)
-    expect(page.at_css("#resize").text).to include("Resize doesn't change the disk: grow the system disk on Disks.")
+    expect(dialog.at_css("[role=alert]").text).to include("Resize doesn't change the disk: grow the system disk on Disks.")
     resize(disk_gb: "")
     expect(response).to have_http_status(:unprocessable_content)
     expect(ChangeRequest.count).to eq(1)
@@ -101,39 +102,45 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
 
   it "asks to accept a warning past 80% of the host" do
     resize(size: SizeFields::CUSTOM, vcpus: "14", memory_gb: "2")
-    expect(page.text).to include("Resize anyway, past 80% of the host")
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(dialog.text).to include("The host would use 14 of 16 vCPU.", "Resize anyway")
+    expect(ChangeRequest.count).to eq(1)
     resize(size: SizeFields::CUSTOM, vcpus: "14", memory_gb: "2", accept_warning: "1")
     expect(ChangeRequest.order(:id).last).to have_attributes(kind: "resize")
   end
 
   it "says why it can't resize or retire: hand-written, not created, size unknown, an open change, protected" do
     requested.update!(merge_sha: nil, merged_at: nil) # never merged: main's file isn't the console's
-    get instance_path(instance, tab: "settings")
-    expect(page.text).to include("Its file is hand-written: convert it", "Its file is hand-written: retire it in a pull request")
-    expect(page.at_css("input[name='resize_request[size]']")).to be_nil
+    expect(reasons).to eq([ "Managed by hand: can't be resized here", "Managed by hand: can't be retired here" ])
+    expect(page.css("#resize_open, #retire_open")).to be_empty
+    get instance_path(instance, tab: "settings", dialog: "resize")
+    expect(dialog).to be_nil
     resize
-    expect(page.at_css("#resize").text).to include("Its file is hand-written")
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(dialog.at_css("[role=alert]").text.squish).to eq("Nothing was done. Managed by hand: can't be resized here.")
+    expect(dialog.at_css("button[type=submit]")).to be_nil
     requested.update!(merge_sha: "c" * 40, merged_at: 1.day.ago)
 
-    open = ChangeRequest.propose!(root: "legacy/fleet", title: "Resize", files: [ { "write" => values.merge("disk_gb" => 50) } ], actor: operator, kind: "resize")
-    get instance_path(instance, tab: "settings")
-    expect(page.text).to include("already has a change waiting (##{open.id}): finish it first.")
+    open = ChangeRequest.propose!(root: "legacy/fleet", title: "Grow sandbox's system disk", files: [ { "write" => values.merge("disk_gb" => 50) } ], actor: operator, kind: "resize")
+    expect(reasons).to eq([ "Finish the open change first" ] * 2) # a disk's Grow isn't the Size card's
+    expect(page.css("#resize_blocked a, #retire_blocked a").map { _1["href"] }.uniq).to eq([ change_request_path(open) ])
+    post retire_instance_path(instance), params: { confirm_name: "sandbox" }
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(dialog.at_css("[role=alert]").text.squish).to eq("Nothing was done. Finish the open change first.")
     open.update!(state: "rejected")
 
     instance.update!(memory_mb: nil)
-    get instance_path(instance, tab: "settings")
-    expect(page.text).to include("Its size isn't known yet")
+    expect(reasons).to eq([ "Refresh first: its size isn't known yet" ])
+    expect(page.at_css("#resize .setting-state").text).to eq("Not known")
     instance.update!(in_state: false, memory_mb: 2048)
-    get instance_path(instance, tab: "settings")
-    expect(page.text).to include("sandbox isn't created yet")
+    expect(reasons.first).to eq("Not created yet")
     instance.update!(in_state: true, protected: true)
-    get instance_path(instance, tab: "settings")
-    expect(page.text).to include("sandbox is protected: it can't be retired")
+    expect(reasons).to eq([ "Protected: can't be retired" ])
     post retire_instance_path(instance), params: { confirm_name: "sandbox" }
     expect(response).to have_http_status(:unprocessable_content)
+    expect(ChangeRequest.where(kind: "retire")).to be_empty
     instance.update!(in_git: false, protected: false)
-    get instance_path(instance, tab: "settings")
-    expect(page.text).to include("sandbox is no longer in git")
+    expect(reasons).to eq([ "Already being removed" ] * 2)
   end
 
   it "grows an imported VM's disk from Disks like any other's, in the one VM shape, pointing to the runbook for its filesystem (VM-ONE-SHAPE)" do
@@ -151,8 +158,8 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
 
   it "refuses values from before VM-ONE-SHAPE, whose disk label isn't known until they're backfilled or a plan reads the converted file" do
     requested.update!(files: [ { "write" => values.except("disk_label") } ])
-    get instance_path(instance, tab: "settings")
-    expect(page.at_css("#resize").text).to include("Can't resize here", "Its disk label isn't known yet: refresh, then resize.")
+    expect(reasons).to eq([ "Refresh first: its disk isn't read yet" ])
+    expect(ResizeRequest.new(instance:).refusal).to eq("Its disk label isn't known yet: refresh, then resize.")
     resize
     expect(response).to have_http_status(:unprocessable_content)
     expect(ChangeRequest.count).to eq(1)
@@ -174,15 +181,15 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
   it "says a retired file is no longer the console's, even if one by that name is back" do
     ChangeRequest.create!(root: "legacy/fleet", title: "Retire", kind: "retire", state: "applied", files: [ { "delete" => instance.instance_file } ], merge_sha: "d" * 40,
                           merged_at: 1.hour.ago, **ChangeRequest.requested_by(operator))
-    get instance_path(instance, tab: "settings")
-    expect(page.text).to include("Its file is hand-written: convert it")
+    expect(reasons.first).to eq("Managed by hand: can't be resized here")
   end
 
   it "counts a change merged but not applied as waiting, and its values as main's (review R91-3)" do
     merged = ChangeRequest.create!(root: "legacy/fleet", title: "Resize", kind: "resize", state: "failed", files: [ { "write" => values.merge("disk_gb" => 50) } ],
                                    merge_sha: "e" * 40, merged_at: 1.hour.ago, **ChangeRequest.requested_by(operator))
     get instance_path(instance, tab: "settings")
-    expect(page.text).to include("already has a change waiting (##{merged.id})")
+    expect(page.at_css("#resize_state").text.squish).to eq("The resize failed, and sandbox may be off. Details")
+    expect(ResizeRequest.new(instance:).refusal).to eq("sandbox already has a change waiting (##{merged.id}): finish it first.")
     merged.update!(state: "applied")
     resize
     expect(ChangeRequest.order(:id).last.files.sole["write"]).to include("disk_gb" => 50, "num_cpus" => 2) # main's disk, not vSphere's

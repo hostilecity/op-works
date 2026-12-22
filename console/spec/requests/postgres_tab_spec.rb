@@ -173,6 +173,7 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
     dump("postgres-restore-test-refused")
     expect(dialog.text.squish).to include("Test restore failed", "Not enough free disk for a restore test", "Free disk space on the instance")
     expect(dialog.css(".svc-df a").map(&:text)).to eq([ "Resize disk", "Done" ])
+    expect(dialog.at_css(".svc-df a")["href"]).to eq(disks_path(instance: vm.name, grow: vm.name)) # the disk grows on Disks
 
     PostgresRead.sole.update!(data: PostgresRead.sole.data.merge("latest_version" => "17.6", "dead" => [], "bloat" => [], "unused" => [], "sessions" => [
       { "pid" => 9, "database" => "shadetree_production", "application" => "", "state" => "active", "seconds" => 400, "statement" => "SELECT pg_sleep($1)" }

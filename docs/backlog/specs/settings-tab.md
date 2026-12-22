@@ -49,6 +49,16 @@ They replace the Settings cards in `storage.html`, `instance-v2-settings.html` a
 
 After its button, an action goes where it goes today: to its change's page, or for a rebuild that backs up first, back to this tab.
 
+### As built
+
+- Each refusal is a `Blocked`: the server's words, the card's short reason and where it links. A refused form shows the short one.
+- While one action is under way the others say "After the …", but for a reason that will still hold ("Protected: can't be retired").
+- A system disk's Grow, a volume's change or a services change isn't one of the tab's actions: the cards say "Finish the open change first".
+- No tenant with room: "No tenant can take it now", linking to Tenants.
+- Retry opens Resize with the size that failed, and Move with its tenant.
+- Beyond the mockups, when they apply: Move says that rules for the instance can take up to an hour to follow its new address; Retire says that the console retires its fleet-cmdb host too, or, when it can't know of one, "If db-1 is listed in fleet-cmdb, retire it there".
+- "Resize disk" after a failed restore test opens the disk's Grow on Disks.
+
 ## Out of scope
 
 Moving an instance with volumes; removing protection; the change and run pages.

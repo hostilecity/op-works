@@ -134,7 +134,7 @@ RSpec.describe "Rebuild", :signed_in, type: :request do
       expect(page.at_css("turbo-cable-stream-source[signed-stream-name='#{Turbo::StreamsChannel.signed_stream_name(:runs)}']")).to be_present # the line follows its runs
       open_dialog
       expect(dialog).to be_nil # none while one is under way
-      expect(page.at_css("#resize").text).to include("db-1 is being backed up for a rebuild (run ##{run.id})")
+      expect(page.css("#resize_blocked, #move_blocked, #retire_blocked").map(&:text)).to eq([ "After the rebuild" ] * 3) # the other settings wait
       # Its failure is the card's, with the form again.
       run.update_columns(state: "failed", failure_reason: "exit_status")
       RunLog.new(run).console("Failed: A pg_dump of each database failed (op-works-backup.service: exit-code). A backup check was started.")
@@ -336,6 +336,9 @@ RSpec.describe "Rebuild", :signed_in, type: :request do
       expect(card.at_css("#rebuild_blocked a")["href"]).to eq(images_path)
       open = ChangeRequest.create!(root: "legacy/fleet", title: "Resize db-1", kind: "resize", state: "waiting_for_approval", files: [ { "write" => values } ], **ChangeRequest.requested_by(operator))
       Image.find_by!(version: "debian13-2026-w51").update!(promoted_at: Time.current)
+      settings
+      expect(text("#rebuild_blocked")).to eq("After the resize")
+      open.update_columns(kind: "volume_grow", volume_path: data["path"])
       settings
       expect(text("#rebuild_blocked")).to eq("Finish the open change first")
       expect(card.at_css("#rebuild_blocked a")["href"]).to eq(change_request_path(open))

@@ -17,7 +17,7 @@
     </div>
     <div class="svc-db">
       <% if blocked %>
-        <div class="notice-alert" role="alert"><p>Nothing was done. <%= rebuild_why(instance, blocked) %>.</p></div>
+        <div class="notice-alert" role="alert"><p>Nothing was done. <%= blocked_why(instance, blocked) %>.</p></div>
       <% else %>
         <% if rebuild.errors[:base].any? %>
           <div class="notice-alert" role="alert"><div><% rebuild.errors[:base].each do |message| %><p><%= message %></p><% end %></div></div>

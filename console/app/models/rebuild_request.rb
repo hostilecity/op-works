@@ -19,6 +19,7 @@
 # - A protected instance is refused, and so is the console's own (its shutdown would stop the worker mid-apply).
 class RebuildRequest
   include ActiveModel::Model
+  include BlocksSetting
 
   # The backup methods that count as the instance having a backup (owner, 2026-12-21).
   BACKUP_METHODS = %w[pg_dump pgbackrest].freeze
@@ -74,6 +75,10 @@ class RebuildRequest
   # (applying, or its volumes or services run after the apply), or failed (the backup, opening the change, the change, or
   # a run after it; message says why, run links it). A rebuild applied with its runs done is no longer shown.
   Status = Data.define(:state, :change, :run, :message)
+
+  RUNNING = %i[backing_up waiting rebuilding].freeze
+
+  def under_way? = RUNNING.include?(status&.state)
 
   # Only this VM's: rebuilds and backup runs since the request that created it (review of #359), never an earlier VM's
   # of the same name.
@@ -138,15 +143,8 @@ class RebuildRequest
   # Its OS family: its image's, else the one family its guest ID names.
   def family = instance.image&.family || ImageFamilies.by_guest_id[instance.guest_id]
 
-  # Why it can't be rebuilt here, or nil: the server's words, for the backup run's log and anything else that tries.
-  def refusal = blocked&.message
-
-  # The same as the Image card shows it, in place of the button: message, a few words (short, with what it links to in
-  # brackets), and where that link goes (target: a change, a run, or :disks, :images or :services), or nil.
-  Blocked = Data.define(:message, :short, :target) do
-    def initialize(message:, short:, target: nil) = super
-  end
-
+  # Why it can't be rebuilt here, or nil: its message (refusal) for the backup run's log and anything else that tries,
+  # its short reason for the Image card, in place of the button.
   def blocked = blocked_by_instance || blocked_by_image || blocked_by_change
 
   # The services whose data a rebuild would lose: a catalog path that isn't placed on a volume, so it is on the system
@@ -208,11 +206,9 @@ class RebuildRequest
 
   private
 
-  def block(message, short, target = nil) = Blocked.new(message:, short:, target:)
-
   def blocked_by_instance
     name = instance.name
-    return block("#{name} isn't created yet: rebuild it once main is applied.", "Not created yet") unless instance.in_state && instance.in_git && instance.instance_file
+    return block_absent("#{name} isn't created yet: rebuild it once main is applied.") unless instance.in_state && instance.in_git && instance.instance_file
     return block("#{name} is protected: it can't be rebuilt. Unprotect it first (an audited change).", "Protected: can't be rebuilt") if instance.protected
     return block("#{name} runs the console: rebuilding it would stop the worker mid-apply.", "Runs this console: can't be rebuilt") if MoveRequest.console_vm?(instance)
 
@@ -239,17 +235,10 @@ class RebuildRequest
 
   def blocked_by_change
     name = instance.name
-    return block("#{name} already has a change waiting (##{pending_change.id}): finish it first.", "Finish [the open change] first", pending_change) if pending_change
-    return block("Change ##{services_change.id} for #{name}'s services is still open: finish it first.", "Finish [the open change] first", services_change) if services_change
-    if (tidy = ChangeRequest.pending_tidy_for(name))
-      return block("#{name}'s move's tidy change (##{tidy.id}) is still open: apply it first.", "Finish [its move] first", tidy)
-    end
-    if (move = ChangeRequest.untidy_move_of(name))
-      return block("#{name}'s move (##{move.id}) still has its import and removed files on main: open its tidy change from the move's page and apply it first.", "Finish [its move] first", move)
-    end
-    if (held = ChangeRequest.hold_refusal([ instance.tenant ]))
-      return block(held, "Finish [the move under way] first", RootHold.on([ instance.tenant ]).change_request)
-    end
+    return block_open("#{name} already has a change waiting (##{pending_change.id}): finish it first.", pending_change) if pending_change
+    return block_open("Change ##{services_change.id} for #{name}'s services is still open: finish it first.", services_change) if services_change
+    waiting = blocked_by_tidy || blocked_by_hold([ instance.tenant ])
+    return waiting if waiting
     if (run = self.class.backing_up(instance)) && run != gate
       return block("#{name} is being backed up for a rebuild already (run ##{run.id}): the worker opens the change once the backup succeeds.", "[Being backed up] for a rebuild", run)
     end

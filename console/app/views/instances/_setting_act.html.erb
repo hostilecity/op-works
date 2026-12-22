@@ -1,0 +1,12 @@
+<%# A setting's action (SETTINGS-TAB): its button, which opens its dialog, or a short reason in the button's place. Neither
+    while it is under way; once it failed, Retry on its status line has the button's place, and its own change, linked
+    there, isn't a reason. %>
+<%# locals: (instance:, action:, request:, label:, css: "btn-outline") %>
+<% progress = instance_settings.status(action) %>
+<% blocked = setting_blocked(action, request) %>
+<% if progress&.under_way? %>
+<% elsif blocked %>
+  <% unless progress && blocked.target == progress.change %><span class="setting-why setting-act" id="<%= action %>_blocked"><%= blocked_why(instance, blocked) %></span><% end %>
+<% elsif progress.nil? %>
+  <%= link_to label, setting_dialog_path(instance, action), id: "#{action}_open", class: "#{css} setting-act" %>
+<% end %>

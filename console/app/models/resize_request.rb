@@ -10,6 +10,10 @@ class ResizeRequest
   include ActiveModel::Model
   include ActiveModel::Attributes
   include SizeFields
+  include BlocksSetting
+
+  # How a system disk's Grow is titled, which tells it from a resize (InstanceSettings).
+  GROW_TITLE = "Grow".freeze
 
   attribute :size, :string # an InstanceType id, or "custom"
   attribute :vcpus, :integer
@@ -43,23 +47,20 @@ class ResizeRequest
     @generated_values = ChangeRequest.generated_values(instance)
   end
 
-  # Why it can't be resized (or its disk grown: verb) here at all, or nil. Shown in place of the form.
-  def refusal(verb: disk_only ? "grow" : "resize")
-    return "#{instance.name} isn't created yet: #{verb} it once main is applied." unless instance.in_state && instance.in_git
-    return "Its size isn't known yet: refresh, then #{verb}." unless current.values.all?
-    return "Its file is hand-written: convert it to the generated form in a pull request whose plan shows no changes, then #{verb} here." unless generated_values
+  # Why it can't be resized (or its disk grown: verb) here at all, or nil. The Size card shows its short reason in place
+  # of Resize (SETTINGS-TAB); Disks and the volume forms, the message (refusal).
+  def blocked(verb: disk_only ? "grow" : "resize")
+    name = instance.name
+    return block_absent("#{name} isn't created yet: #{verb} it once main is applied.") unless instance.in_state && instance.in_git
+    return block("Its size isn't known yet: refresh, then #{verb}.", "Refresh first: its size isn't known yet") unless current.values.all?
+    unless generated_values
+      return block("Its file is hand-written: convert it to the generated form in a pull request whose plan shows no changes, then #{verb} here.", "Managed by hand: can't be resized here")
+    end
     # Values from before VM-ONE-SHAPE: its file can't be written until they're backfilled or a plan reads the converted one.
-    return "Its disk label isn't known yet: refresh, then #{verb}." unless generated_values.key?("disk_label")
-    return "#{instance.name} already has a change waiting (##{pending_change.id}): finish it first." if pending_change
-    if (tidy = ChangeRequest.pending_tidy_for(instance.name)) # TENANT-MOVE
-      return "#{instance.name}'s move's tidy change (##{tidy.id}) is still open: apply it first."
-    end
-    if (move = ChangeRequest.untidy_move_of(instance.name))
-      return "#{instance.name}'s move (##{move.id}) still has its import and removed files on main: open its tidy change from the move's page and apply it first."
-    end
-    return ChangeRequest.hold_refusal([ instance.tenant ]) if ChangeRequest.hold_refusal([ instance.tenant ])
+    return block("Its disk label isn't known yet: refresh, then #{verb}.", "Refresh first: its disk isn't read yet") unless generated_values.key?("disk_label")
+    return block_open("#{name} already has a change waiting (##{pending_change.id}): finish it first.", pending_change) if pending_change
 
-    RebuildRequest.hold_refusal(instance) # VOLUME-REBUILD: its backup holds the instance and its volumes
+    blocked_by_tidy || blocked_by_hold([ instance.tenant ]) || blocked_by_backup
   end
 
   # A disk grow keeps the vCPU and memory it has; a resize, the disk.
@@ -99,7 +100,7 @@ class ResizeRequest
   end
 
   def title
-    return "Grow #{instance.name}'s system disk in #{instance.tenant_label} to #{disk_gb} GB" if disk_only
+    return "#{GROW_TITLE} #{instance.name}'s system disk in #{instance.tenant_label} to #{disk_gb} GB" if disk_only
 
     "Resize #{instance.name} in #{instance.tenant_label} to #{resources[:vcpus]} vCPU, #{resources[:memory_gb]} GB"
   end

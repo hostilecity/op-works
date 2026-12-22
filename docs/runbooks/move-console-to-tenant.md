@@ -1,6 +1,6 @@
 # Move the console's instance into a tenant (CONSOLE-MOVE-RUNBOOK)
 
-The console moves every other instance into a tenant from the instance's **Settings** tab (**Move to another tenant**; TENANT-MOVE, [ADR 0023](../decisions/0023-tenants-own-roots-cross-state-moves.md) point 5). Its own instance is different: the worker that would run the move runs on it. Step 1 of a move switches the VM's network card, which cuts the worker off from ESXi, OPNsense, GitHub and the state bucket in the middle of its own run, and the restart ends it. So the owner decided (2026-12-12, ADR 0021 section 4; again 2026-12-13, ADR 0023 point 5) that it moves **by hand, with this runbook**. The console's Settings tab says "Can't move now" and links here ("Read the runbook").
+The console moves every other instance into a tenant from the instance's **Settings** tab (**Tenant**, **Move**; TENANT-MOVE, [ADR 0023](../decisions/0023-tenants-own-roots-cross-state-moves.md) point 5). Its own instance is different: the worker that would run the move runs on it. Step 1 of a move switches the VM's network card, which cuts the worker off from ESXi, OPNsense, GitHub and the state bucket in the middle of its own run, and the restart ends it. So the owner decided (2026-12-12, ADR 0021 section 4; again 2026-12-13, ADR 0023 point 5) that it moves **by hand, with this runbook**. The console's Settings tab says "Can't move now" and links here ("Read the runbook").
 
 It's the move the console runs for any other instance, across Terraform states, done from your laptop with `tf-config/bin/tf`:
 
