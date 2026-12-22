@@ -237,7 +237,7 @@ detach() {
   ask disks
   check "the guest sees its two other disks" "$GOT" 2
   keeps "after the detach"
-  plan detach
+  plan detach -var data_unit="$(if [ -f "$OUT/done-attach" ]; then echo 3; else echo 1; fi)"
   note "      with the volume still in the VM's file, Terraform would: ${CHANGES:-do nothing}. Not applied"
   plan detach -var attached=false
   check "with it out of the VM's file, Terraform has nothing to do, so the file is still there" "$CHANGES" ""
@@ -248,20 +248,21 @@ detach() {
 attach() {
   need detach; load
   ask boot; BEFORE=$GOT
-  plan detach
+  plan detach -var data_unit=3
   if [ -n "$CHANGES" ]; then
     expect "update $VM"
     note "      attaching it again changes the VM's ${SETTINGS:-nothing}; disks ${LABELS:-none}"
+    [ "$LABELS" = "disk0, volume-keep -> disk0, volume-keep, volume-data" ] || stop "it would change another disk, so nothing was applied"
     applied
   fi
   # On the VM again, whatever comes next: delete waits for another detach.
   rm -f "$OUT/done-detach"
-  script "$ROLE/opw-volume.sh" data 1 || stop "the volume couldn't be mounted again: $(tail -n 1 "$OUT/ssh.log")"
+  script "$ROLE/opw-volume.sh" data 3 || stop "the volume couldn't be mounted again: $(tail -n 1 "$OUT/ssh.log")"
   keeps "after the attach"
   check "the volume is back, with its label and data" "$(volume_of data)" "opw-data kept-data"
   ask boot
   check "the VM didn't restart" "$GOT" "$BEFORE"
-  plan detach
+  plan detach -var data_unit=3
   check "a second plan is empty" "$CHANGES" ""
 }
 

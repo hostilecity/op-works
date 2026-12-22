@@ -8,8 +8,14 @@ variable "attached" {
   default     = true
 }
 
+variable "data_unit" {
+  description = "Attached again, data goes behind keep. Ahead of it, Terraform would change keep's disk: it matches the disks of a VM made from an image by position."
+  type        = number
+  default     = 1
+}
+
 locals {
-  units = { for name, unit in { data = 1, keep = 2 } : name => unit if name != "data" || var.attached }
+  units = { for name, unit in { data = var.data_unit, keep = 2 } : name => unit if name != "data" || var.attached }
   paths = { for name, path in {
     data = vsphere_virtual_disk.spike-rename_data.vmdk_path
     keep = vsphere_virtual_disk.spike-rename_keep.vmdk_path
