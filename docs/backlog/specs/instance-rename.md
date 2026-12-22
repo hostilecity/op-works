@@ -141,11 +141,11 @@ The `moved` blocks go with the file's next write. Until then Terraform refuses a
 
 ## Spikes, by hand, before the build
 
-On a throwaway instance with one volume, on the owner's host. Record the results on the issue.
+[The runbook](../../runbooks/rename-and-volume-delete-spike.md) does these on a throwaway instance with one volume, on the owner's host, in one session with [VOLUME-DELETE-ATTACHED](volume-delete-attached.md)'s hand test. The results go on the issue.
 
 1. **vSphere and Terraform.** Write its file under a new name with the `moved` block. *Plan:* the VM moved and updated in `name` only, the record replaced, the volume untouched, nothing else. Apply. *Then:* uptime hasn't reset, the host client shows the new name, `/srv/<volume>` is still mounted, and a second plan is empty. Rebuild it once and check that the volume comes back.
 2. **Hostname.** `hostnamectl set-hostname`, change `/etc/hosts`, add the `cloud.cfg.d` file. Restart **twice**. *Each time:* `hostname` and `getent hosts "$(hostname)"` give the new name, `sudo true` prints no warning, the SSH host keys are the same, and `cloud-init status` has no errors. Do it on Debian 13 and on Ubuntu 26.04.
-3. **OPNsense.** Rename a host alias and a port alias that a rule uses, through Terraform. *Plan:* updates only. *Then:* the rule still names both, and a connection through it works. Time how long until the alias has the new name's address.
+3. **OPNsense.** Rename a host alias and a port alias that a rule uses, through Terraform. *Plan:* updates only. *Then:* the rule still names both. Time how long until the alias has the new name's address. The runbook's rule is off, so no traffic is sent through it: the first rename of a real instance with a rule shows that.
 
 ## Answered
 
