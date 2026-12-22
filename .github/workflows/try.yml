@@ -1,0 +1,82 @@
+name: Try the plausible role
+on: { push: { branches: [try-plausible-role] } }
+permissions: { contents: read }
+jobs:
+  try:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env: { ANSIBLE_INVENTORY_ENABLED: host_list }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Install Ansible
+        run: |
+          pipx install ansible-core==2.20.0 || pipx install ansible-core
+          ansible-galaxy collection install -r ansible/requirements.yml
+          docker compose version
+          cat > ansible/try.yml <<'Y'
+          - hosts: localhost
+            connection: local
+            gather_subset: [min]
+            vars: { plausible_hostname: stats.example.com }
+            roles: [plausible]
+          Y
+      - name: Check before the first install
+        working-directory: ansible
+        run: ansible-playbook -i localhost, try.yml --check --diff
+      - name: Install
+        working-directory: ansible
+        run: time ansible-playbook -i localhost, try.yml
+      - name: Look
+        run: |
+          docker compose -p plausible ps -a
+          sudo ls -lan /opt/plausible; free -m; docker stats --no-stream
+          curl -si http://127.0.0.1:8000/api/health | head -20
+          curl -sI http://127.0.0.1:8000/js/script.js | head -5
+          curl -si http://127.0.0.1:8000/ | head -8
+          docker inspect plausible-plausible-1 --format '{{json .Config.Env}}' | grep -c SECRET_KEY_BASE || true
+      - name: An event is counted
+        run: |
+          docker exec plausible-plausible-1 /app/bin/plausible rpc '
+            {:ok, u} = Plausible.Repo.insert(Plausible.Auth.User.new(%{name: "T", email: "t@example.com", password: "correct-horse-battery-1", password_confirmation: "correct-horse-battery-1"}))
+            IO.inspect(Plausible.Sites.create(u, %{"domain" => "example.com", "timezone" => "Etc/UTC"}) |> elem(0))' || echo "RPC FAILED"
+          sleep 100
+          UA='Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36'
+          for ip in 81.2.69.142 89.160.20.112; do
+            curl -si -XPOST http://127.0.0.1:8000/api/event -H "User-Agent: $UA" -H 'Content-Type: application/json' -H 'CF-Connecting-IP: 8.8.8.8' -H "X-Plausible-IP: $ip" -H "X-Forwarded-For: $ip" -d '{"name":"pageview","url":"https://example.com/","domain":"example.com"}' | grep -iE 'HTTP|dropped|^ok'
+          done
+          curl -si -XPOST http://127.0.0.1:8000/api/event -H "User-Agent: $UA" -H 'Content-Type: application/json' -H 'CF-Connecting-IP: 8.8.8.8' -H "X-Forwarded-For: 81.2.69.142" -d '{"name":"pageview","url":"https://example.com/xff","domain":"example.com"}' | grep -iE 'HTTP|dropped'
+          curl -si -XPOST http://127.0.0.1:8000/api/event -H "User-Agent: Shadetree" -H 'Content-Type: application/json' -H 'CF-Connecting-IP: 8.8.8.8' -d '{"name":"Plan Subscribed","url":"https://example.com/app/plan-subscribed","domain":"example.com","props":{"plan":"pro"}}' | grep -iE 'HTTP|dropped'
+          sleep 12
+          docker exec plausible-plausible_events_db-1 clickhouse-client -d plausible_events_db -q "select name, pathname, country_code, user_id from events_v2"
+      - name: Check, then run again
+        working-directory: ansible
+        run: |
+          ansible-playbook -i localhost, try.yml --check --diff | tee /tmp/check; ansible-playbook -i localhost, try.yml | tee /tmp/again
+          grep -q 'changed=0' /tmp/check; grep -q 'changed=0' /tmp/again
+      - name: A changed setting recreates ClickHouse, and data stays
+        working-directory: ansible
+        run: |
+          sed -i 's/<count>1</<count>2</' roles/plausible/files/clickhouse-config.xml
+          ansible-playbook -i localhost, try.yml
+          docker exec plausible-plausible_events_db-1 clickhouse-client -d plausible_events_db -q "select count() from events_v2"
+      - name: On a volume
+        working-directory: ansible
+        run: |
+          truncate -s 3G /tmp/v; mkfs.ext4 -q -L opw-data /tmp/v; sudo mkdir -p /srv/data; sudo mount -o loop /tmp/v /srv/data
+          V='{"plausible_data_volume":"data","plausible_data_volume_path":"/srv/data/plausible"}'
+          if ansible-playbook -i localhost, try.yml -e "$V"; then echo "MOVED DATA"; exit 1; fi
+          docker compose -p plausible down; sudo rm -rf /opt/plausible ~/docker-compose/plausible.yml
+          ansible-playbook -i localhost, try.yml -e "$V"; ansible-playbook -i localhost, try.yml -e "$V" | grep 'changed=0'
+          docker compose -p plausible down; sudo umount /srv/data
+          if ansible-playbook -i localhost, try.yml; then echo "STARTED EMPTY"; exit 1; fi
+          sudo mount -o loop /tmp/v /srv/data; ansible-playbook -i localhost, try.yml -e "$V"
+          python3 - <<'P'
+          import importlib.util,json,subprocess
+          s=importlib.util.spec_from_file_location('r','roles/docker/files/services_restart.py'); r=importlib.util.module_from_spec(s); s.loader.exec_module(r)
+          ids=subprocess.check_output(['docker','ps','-q'],text=True).split()
+          print('ORDER',[r.name_of(c) for c in r.ordered(json.loads(subprocess.check_output(['docker','inspect',*ids])))])
+          P
+          sudo ls -ln /srv/data/plausible; cat /etc/systemd/system/docker.service.d/opw-plausible-volume.conf
+      - if: always()
+        run: docker compose -p plausible logs --tail 60
