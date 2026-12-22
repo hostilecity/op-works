@@ -1,4 +1,4 @@
-"""The postgres and docker roles' guards for a data path placed on a volume (VOLUME-ROLES, review of #354): the volume's
+"""The postgres, docker and plausible roles' guards for a data path placed on a volume (VOLUME-ROLES, review of #354): the volume's
 own filesystem mounted, the path the catalog says, data that stays where its install put it, Docker's own image store,
 and the boot ordering. The roles' conditions and contents are evaluated as Ansible would, with stand-in results; nothing
 here touches this machine."""
@@ -253,6 +253,76 @@ class DockerTest(unittest.TestCase):
         self.assertIn("RequiresMountsFor=/srv/data\n", templar("docker", **self.PLACED).template(trust_as_template(dropin["content"])))
         argv = task("docker", "Check its volume is mounted")["ansible.builtin.command"]["argv"]
         self.assertEqual([templar("docker", **self.PLACED).template(trust_as_template(a)) for a in argv], ["findmnt", "-rn", "-S", "LABEL=opw-data", "--mountpoint", "/srv/data"])
+
+
+class PlausibleTest(unittest.TestCase):
+    PLACED = {"plausible_data_volume": "data", "plausible_data_volume_path": "/srv/data/plausible"}
+
+    def test_its_volume_must_be_mounted_from_its_label_at_the_catalogs_path(self):
+        argv = task("plausible", "Check its volume is mounted")["ansible.builtin.command"]["argv"]
+        self.assertEqual([templar("plausible", **self.PLACED).template(trust_as_template(a)) for a in argv],
+                         ["findmnt", "-rn", "-S", "LABEL=opw-data", "--mountpoint", "/srv/data"])
+        name = "Stop if its volume isn't mounted, or its path isn't the catalog's"
+        self.assertTrue(passes("plausible", name, plausible_volume_mounted=MOUNTED, **self.PLACED))
+        self.assertFalse(passes("plausible", name, plausible_volume_mounted={"rc": 1}, **self.PLACED))
+        self.assertFalse(passes("plausible", name, plausible_volume_mounted=MOUNTED, instance_volumes_refused="no", **self.PLACED))
+        self.assertFalse(passes("plausible", name, plausible_volume_mounted=MOUNTED, **dict(self.PLACED, plausible_data_volume_path="/srv/data/other")))
+
+    def test_refuses_data_that_is_somewhere_else_already(self):
+        look = task("plausible", "Look for Plausible's data where it isn't")["ansible.builtin.command"]["argv"]
+        self.assertEqual([templar("plausible", **self.PLACED).template(trust_as_template(a)) for a in look[4:]], ["/opt/plausible", "plausible", "/srv/data/plausible"])
+        with tempfile.TemporaryDirectory() as folder:
+            for place in ("opt/plausible", "srv/data/plausible"):
+                (Path(folder) / place).mkdir(parents=True)
+                (Path(folder) / place / "secret_key_base").write_text("x")
+            (Path(folder) / "srv/logs/plausible").mkdir(parents=True)  # an empty folder isn't data
+
+            def found(own):
+                script = look[2].replace("/srv/", f"{folder}/srv/")
+                return subprocess.run(["sh", "-c", script, "sh", f"{folder}/opt/plausible", "plausible", f"{folder}/{own}"], capture_output=True, text=True, check=True).stdout.splitlines()
+
+            self.assertEqual(found("srv/data/plausible"), [f"{folder}/opt/plausible"])
+            self.assertEqual(found("opt/plausible"), [f"{folder}/srv/data/plausible"])
+        name = "Stop if Plausible's data is somewhere else already"
+        none, absent = {"stdout_lines": []}, {"failed": True}
+        compose = "services:\n  plausible_db:\n    volumes:\n      - type: bind\n        source: {}/postgres\n        target: /var/lib/postgresql/data\n"
+        self.assertTrue(passes("plausible", name, plausible_elsewhere=none, plausible_deployed_compose=absent))
+        self.assertTrue(passes("plausible", name, plausible_elsewhere=none, plausible_deployed_compose=slurped(compose.format("/srv/data/plausible")), **self.PLACED))
+        self.assertFalse(passes("plausible", name, plausible_elsewhere={"stdout_lines": ["/opt/plausible"]}, plausible_deployed_compose=absent, **self.PLACED))
+        # Its volume detached since: nothing is found on disk, but the compose file still says where the data was.
+        self.assertFalse(passes("plausible", name, plausible_elsewhere=none, plausible_deployed_compose=slurped(compose.format("/srv/data/plausible"))))
+        self.assertFalse(passes("plausible", name, plausible_elsewhere=none, plausible_deployed_compose=slurped("{}\n")))
+
+    def test_never_makes_a_new_key_for_databases_that_had_one(self):
+        name, here, gone = "Stop if its secret key is gone", {"stat": {"exists": True}}, {"stat": {"exists": False}}
+        self.assertTrue(passes("plausible", name, plausible_secret_file=gone, plausible_found_database=gone))
+        self.assertTrue(passes("plausible", name, plausible_secret_file=here, plausible_found_database=here))
+        self.assertFalse(passes("plausible", name, plausible_secret_file=gone, plausible_found_database=here))
+
+    def test_docker_starts_only_once_its_volume_is_mounted(self):
+        dropin = task("plausible", "Start Docker only once Plausible's volume is mounted")
+        self.assertIn("RequiresMountsFor=/srv/data\n", templar("plausible", **self.PLACED).template(trust_as_template(dropin["ansible.builtin.copy"]["content"])))
+        self.assertEqual((dropin["when"], dropin["notify"]), ("plausible_data_volume is defined", "Read Docker's unit again"))
+
+    def test_its_hostname(self):
+        name = "Check the inputs (the inventory checks them too; a break-glass -e doesn't)"
+        self.assertTrue(passes("plausible", name, plausible_hostname="stats.example.com"))
+        for bad in ("stats.example.com\n", "https://stats.example.com", "stats", "stats.example.com:8000"):
+            self.assertFalse(passes("plausible", name, plausible_hostname=bad), bad)
+
+    def test_its_compose_file(self):
+        """Only the app publishes a port, its key is a file and in no environment, and its data is all under its folder."""
+        text = (ROOT / "roles/plausible/templates/plausible-compose.yml.j2").read_text()
+        loader = DataLoader()
+        loader.set_basedir(str(ROOT / "roles/plausible"))
+        rendered = Templar(loader=loader, variables={**role_vars("plausible"), **self.PLACED, "plausible_hostname": "stats.example.com"}).template(trust_as_template(text))
+        services = yaml.safe_load(rendered)["services"]
+        self.assertEqual({name: s.get("ports") for name, s in services.items()}, {"plausible_db": None, "plausible_events_db": None, "plausible": ["8000:8000"]})
+        self.assertEqual(services["plausible"]["environment"]["BASE_URL"], "https://stats.example.com")
+        self.assertNotIn("SECRET_KEY_BASE", services["plausible"]["environment"])
+        self.assertEqual({v["source"] for s in services.values() for v in s["volumes"] if v["source"].startswith("/srv/")},
+                         {f"/srv/data/plausible/{name}" for name in ("postgres", "clickhouse", "app", "secret_key_base")})
+        self.assertRegex(services["plausible_events_db"]["labels"]["op-works.config"], r"\A[0-9a-f]{64}\Z")
 
 
 if __name__ == "__main__":

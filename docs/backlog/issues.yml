@@ -1508,6 +1508,21 @@
   - "Access rules and tunnel routes in every tenant follow the new name; a step that stops says what is true, and Try again finishes it."
   blocked_by: [SETTINGS-TAB, CHANGE-STEPS]
 
+- key: PLAUSIBLE-SERVICE
+  title: "FR-4.1: Plausible analytics as a marketplace service"
+  milestone: 7
+  labels:
+  - "area:ansible"
+  - "area:console"
+  covers: [FR-4.1]
+  spec: specs/plausible-service.md
+  goal: "Plausible Community Edition installs on an instance from the marketplace, with its own databases, opened at a hostname given at install."
+  done:
+  - "Installing it asks for its public hostname and where its data goes, adds Docker, and starts Plausible and its two databases, pinned to one release; a second run changes nothing."
+  - "Only Plausible's own port is published, its secret key is made on the instance and is in no file of the repository, and registration is by invitation after the first account."
+  - "The role is checked end to end on a Linux host: install, health, the tracking script, an event, and a second run with no changes."
+  blocked_by: [SERVICES-MARKETPLACE]
+
 - key: CODE-DIALOG
   title: "FR-S.2, FR-S.6: one dialog for the authenticator code, and one code for the working session"
   milestone: 7

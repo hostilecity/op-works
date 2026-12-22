@@ -1,0 +1,3 @@
+---
+# Its placeable data path as the catalog has it (VOLUME-ROLES), read from meta/console.yml so the role never names it.
+plausible_catalog_data: "{{ (lookup('ansible.builtin.file', role_path ~ '/meta/console.yml') | from_yaml).inputs.data_volume }}"

@@ -311,6 +311,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 - The first entries come from today's task files: Docker, Postgres container. The fleet agent and the backup agent are services too.
 - The GitHub Actions runner registers to one target per install, an organization or one repository, picked from the GitHub App's installations, with a count of runners for parallel jobs; target and count can be changed at any time, and Remove deregisters every runner (owner, 2026-12-19; RUNNER-REGISTRATION-SCOPE).
 - The fleet agent is added and removed at any time from a VM's Services tab (FLEET-AGENT-SERVICE): installing it gets a one-time token from fleet-cmdb and Ansible installs the pinned release, its signature checked against fleet-cmdb's release key at that release's tag, and enrolls it; a rerun changes nothing. Removing it, after the VM's name is typed, really uninstalls it and retires its host in fleet-cmdb. It isn't offered on an image family no agent release supports.
+- Plausible, web analytics for the owner's sites, runs on an instance with its own databases, and is opened at the hostname given at install (owner, 2026-12-22; PLAUSIBLE-SERVICE).
 
 ### FR-4.2 Install and drift
 
