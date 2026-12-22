@@ -465,14 +465,14 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     get run_path(restart)
     expect(page.at_css("#retry_services_restart")).to be_nil
     restart.update!(state: "failed", failure_reason: "check_failed", finished_at: Time.current,
-                    summary: "Docker on fleet restarted, but web-web-1a2b: its upstream resolvers are loopback (127.0.0.1, ::1), which answer nothing. Retry.")
+                    summary: "Docker on fleet restarted, but web-web-1a2b: its upstream resolvers are loopback (127.0.0.1, ::1), which answer nothing. Try again.")
     get run_path(restart)
     dump("services-restart-failed")
     retry_button = page.at_css("#retry_services_restart")
-    expect(retry_button.text).to eq("Retry")
+    expect(retry_button.text).to eq("Try again")
     expect(retry_button.ancestors("form").first["action"]).to eq(restart_services_instance_path(fleet))
     expect(retry_button.ancestors("form").first["data-turbo-confirm"]).to start_with("Restart Docker and the long-lived containers on fleet?")
-    expect(page.text.squish).to include("Retry runs this restart of fleet's services again. A move it followed stays done.")
+    expect(page.text.squish).to include("Restarts them again. A move it followed stays done.")
     expect { post restart_services_instance_path(fleet) }.to change(Run, :count).by(1)
     expect(response).to redirect_to(run_path(Run.last))
 

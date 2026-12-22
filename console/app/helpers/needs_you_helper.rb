@@ -29,8 +29,8 @@ module NeedsYouHelper
       groups = [
         Group.new(key: "wait", title: "Waiting for your approval", items: waiting.sort_by { [ needs_you_plan_ready_at(_1), _1.id ] }.map { needs_you_waiting_item(_1) }),
         Group.new(key: "tenant", title: "Tenant waiting for you", items: needs_you_tenants),
-        Group.new(key: "apply", title: "Apply failed: plan again", items: needs_you_failed_applies),
-        Group.new(key: "runs", title: "Failed runs", items: needs_you_failed_runs),
+        Group.new(key: "apply", title: "Needs attention", items: needs_you_failed_changes + needs_you_stopped_changes),
+        Group.new(key: "runs", title: "Other activity that failed", items: needs_you_failed_runs),
         *needs_you_instance_groups
       ]
       NeedsYou.new(groups: groups.reject { _1.items.empty? })
@@ -69,18 +69,33 @@ module NeedsYouHelper
   def needs_you_plan_ready_at(change) = change.plan_run&.finished_at || change.updated_at
 
   def needs_you_waiting_item(change)
-    Item.new(level: :wait, title: change.audit_label, tenant: change.root, detail: "plan ready since #{clock(needs_you_plan_ready_at(change))}",
-             href: change_request_path(change), action: "Review")
+    needs_you_change_item(change, level: :wait, detail: "ready since #{clock(needs_you_plan_ready_at(change))}", action: "Review")
   end
 
-  # Failed changes Plan again can take up (ChangeRequest.plan_again): merged, or approved with a pull request and then
-  # stopped around the merge. Plan again, on the change's page, plans main and asks again; a merged move is resumed
+  # A change under its page's title and tenant (ChangePage).
+  def needs_you_change_item(change, **)
+    page = ChangePage.new(change)
+    Item.new(title: page.title.now, tenant: page.tenant || change.root, href: change_request_path(change), **)
+  end
+
+  # Failed changes that can be tried again (ChangeRequest.plan_again): merged, or approved with a pull request and then
+  # stopped around the merge. Try again, on the change's page, plans main and asks again; a merged move is resumed
   # there instead (TENANT-MOVE).
-  def needs_you_failed_applies
+  def needs_you_failed_changes
     ChangeRequest.plan_again.includes(:apply_run).order(:id).map do |change|
       failed_at = change.apply_run&.finished_at || change.updated_at
-      Item.new(level: :fail, title: change.audit_label, tenant: change.root, detail: "#{change.replan? ? 'plan refused' : 'apply failed'} #{clock(failed_at)}: #{change.failure.to_s.truncate(160)}",
-               href: change_request_path(change), action: change.kind == "move" && change.merged? ? "Resume" : "Plan again")
+      needs_you_change_item(change, level: :fail, detail: "#{clock(failed_at)}: #{change.failure.to_s.truncate(160)}", action: change.resume? ? "Resume" : "Try again")
+    end
+  end
+
+  # Applied changes one of whose follow-up runs failed (CHANGE-STEPS), oldest first: the run was the bell's before, and is
+  # the change's now, while the change's page says it needs attention.
+  def needs_you_stopped_changes
+    needs_you_runs.last.sort_by { |change, _| change.id }.filter_map do |change, run|
+      page = ChangePage.new(change)
+      next unless page.group == "needs_attention"
+
+      needs_you_change_item(change, level: :fail, detail: "#{page.headline}, #{clock(run.finished_at || run.updated_at)}", action: "Open")
     end
   end
 
@@ -97,13 +112,28 @@ module NeedsYouHelper
                                                   AND instances.tenant = runs.root AND instances.name = runs.parameters->>'instance'))
   SQL
 
-  # Failed runs not yet superseded, newest first. A run naming a change is left out: a pending change has its own item
-  # (approval, or Apply failed), and an ended one has nothing left to act on.
-  def needs_you_failed_runs
+  # Failed runs not yet superseded, newest first: [those that belong to no change, { change => its latest }]. A run naming
+  # a change is left out: a pending change has its own item, and an ended one has nothing left to act on.
+  def needs_you_runs
+    @needs_you_runs ||= begin
+      failed = needs_you_unanswered_runs
+      follow = failed.select { ChangeStep::FOLLOWS.value?(_1.job_type) }
+      parts = follow.any? ? Run.parts(follow) : {}
+      follow.each { |run| parts[run.id] ||= ChangeSteps.retried_by(run) }
+      of_change, apart = failed.partition { parts[_1.id] }
+      [ apart, of_change.reverse.to_h { [ parts[_1.id], _1 ] } ]
+    end
+  end
+
+  def needs_you_unanswered_runs
     Run.where(state: "failed").where.not(job_type: QUIET_JOB_TYPES).where.not("runs.parameters ? 'change_request'")
        .where.not(SUPERSEDED).where.not(GONE).where("runs.root IS NULL OR runs.root IN (?)", [ *Tenants::Roots.tenants, *Tenants::Roots::SYSTEM ])
-       .order(id: :desc).map do |run|
-      Item.new(level: :fail, title: "#{run.job_type.humanize} ##{run.id}", tenant: run.root,
+       .order(id: :desc).to_a
+  end
+
+  def needs_you_failed_runs
+    needs_you_runs.first.map do |run|
+      Item.new(level: :fail, title: RunTitle.new(run, change: nil, failure: nil).to_s, tenant: run.root,
                detail: "#{run.failure_text.downcase_first}, #{clock(run.finished_at || run.updated_at)}; not run again since", href: run_path(run), action: "Log")
     end
   end

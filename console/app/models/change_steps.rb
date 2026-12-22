@@ -28,6 +28,33 @@ class ChangeSteps
   FLEET_STATES = { "retired" => :done, "absent" => :done, "by_hand" => :done, "retire_failed" => :failed, "unchecked" => :failed }.freeze
   SHOWN = %w[applying applied failed].freeze
 
+  # Applied changes that may be other than done, for all that columns say: a run that follows one hasn't succeeded, its
+  # own apply still goes on, its host or its filesystem waits. Every other applied change is done, so a list needs no
+  # steps for it (ChangePage.for). It may name too many, never too few.
+  UNDECIDED = <<~SQL.squish.freeze
+    change_requests.filesystem_ungrown_at IS NOT NULL OR change_requests.fleet_state IN ('unchecked', 'retire_failed', 'retiring')
+    OR EXISTS (SELECT 1 FROM runs WHERE runs.id = change_requests.apply_run_id AND runs.state NOT IN ('succeeded', 'failed', 'cancelled'))
+    OR EXISTS (SELECT 1 FROM change_steps LEFT JOIN runs ON runs.id = change_steps.run_id
+               WHERE change_steps.change_request_id = change_requests.id AND change_steps.apply_run_id = change_requests.apply_run_id
+               AND (change_steps.state = 'failed' OR (change_steps.state = 'follows' AND runs.state IS DISTINCT FROM 'succeeded')))
+    OR (change_requests.kind = 'volume_grow'
+        AND EXISTS (SELECT 1 FROM change_steps WHERE change_steps.change_request_id = change_requests.id AND change_steps.apply_run_id = change_requests.apply_run_id)
+        AND NOT EXISTS (SELECT 1 FROM change_steps WHERE change_steps.change_request_id = change_requests.id AND change_steps.apply_run_id = change_requests.apply_run_id
+                        AND change_steps.name = 'grow_filesystem'))
+  SQL
+
+  def self.undecided = ChangeRequest.where(state: "applied").where.not(kind: ChangeRequest::LEGACY_KINDS).where(UNDECIDED)
+
+  # The applied change whose stopped step this failed run tried again, as its page reads it (tried_again), or nil: a retry
+  # names no change of its own.
+  def self.retried_by(run)
+    names = ChangeStep::FOLLOWS.filter_map { |name, type| name if type == run.job_type }
+    file = ChangeRequest.sanitize_sql_like("instance_#{run.parameters['instance']}.tf")
+    change = ChangeRequest.joins(:steps).where(state: "applied", root: run.root, change_steps: { state: "follows", name: names, created_at: ..run.created_at })
+                          .where("target_path LIKE ?", "%/#{file}").reorder(id: :desc).first
+    change if change && new(change).stopped&.run == run
+  end
+
   def initialize(change)
     @change = change
     @name = change.instance_name
@@ -47,6 +74,12 @@ class ChangeSteps
 
   # Whether the worker still has some of an applied change to do.
   def unfinished? = any? && (applying_still? || to_a.any?(&:unfinished?))
+
+  # The step the worker is on or that is due next, as what is happening: "Growing the disk"; nil for none.
+  def doing
+    step = to_a.find(&:unfinished?) or return
+    step.name == "final_checks" ? step.label : Wording.doing(step.failing.upcase_first)
+  end
 
   def finished_at = to_a.filter_map(&:finished_at).max
 
@@ -98,7 +131,7 @@ class ChangeSteps
 
   private
 
-  def records = (@records ||= @change.steps.includes(:run, :apply_run).group_by(&:apply_run_id))
+  def records = (@records ||= (@change.steps.loaded? ? @change.steps : @change.steps.includes(:run, :apply_run)).group_by(&:apply_run_id))
 
   # The latest of each, where the first was: a rebuild's volumes run, tried again, starts its services' install again.
   def rows = (@rows ||= records.fetch(@change.apply_run_id, []).index_by { [ _1.name, _1.subject ] })

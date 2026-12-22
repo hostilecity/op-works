@@ -58,7 +58,7 @@ RSpec.describe "The bell", :signed_in, type: :request do
     expect(bell.at_css("summary")["aria-label"]).to eq("Needs you: nothing")
     expect(bell.at_css(".bell-badge")).to be_nil
     expect(bell.at_css(".bell-head").text.squish).to eq("Needs you Nothing")
-    expect(bell.at_css(".bell-empty").text.squish).to eq("Nothing needs you No change waits for approval or needs planning again, no failed run is waiting to be run again, " \
+    expect(bell.at_css(".bell-empty").text.squish).to eq("Nothing needs you No change waits for approval or needs attention, no failed run is waiting to be run again, " \
                                                          "no backup has a problem and no instance needs attention.")
     expect(bell.at_css(".bell-foot a")["href"]).to eq(activity_path)
     expect(bell.css("section")).to be_empty
@@ -80,11 +80,11 @@ RSpec.describe "The bell", :signed_in, type: :request do
     load
     expect(groups.keys).to eq([ "Waiting for your approval (3)" ])
     expect(groups["Waiting for your approval (3)"]).to eq([
-      "Change ##{first.id}: Add first fleet (Legacy) Legacy · plan ready since 12 Dec 13:52 UTC Review →",
-      "Change ##{later.id}: Add later shadetree (Legacy) Legacy · plan ready since 12 Dec 14:20 UTC Review →",
-      "Change ##{calm.id}: Add calm fleet (Legacy) Legacy · plan ready since 12 Dec 14:20 UTC Review →"
+      "Create first fleet (Legacy) Legacy · ready since 12 Dec 13:52 UTC Review →",
+      "Create later shadetree (Legacy) Legacy · ready since 12 Dec 14:20 UTC Review →",
+      "Create calm fleet (Legacy) Legacy · ready since 12 Dec 14:20 UTC Review →"
     ])
-    expect(item("Add calm")["href"]).to eq(change_request_path(calm))
+    expect(item("Create calm")["href"]).to eq(change_request_path(calm))
     expect(bell.css("section").map { _1["aria-labelledby"] }).to eq(%w[bell_wait])
     expect(bell.css("section h3").map { _1["id"] }).to eq(%w[bell_wait])
     expect(bell.at_css("summary")["aria-label"]).to eq("Needs you: 3 items")
@@ -98,21 +98,21 @@ RSpec.describe "The bell", :signed_in, type: :request do
     expect(groups.keys).to eq([ "Waiting for your approval (2)" ])
   end
 
-  it "lists a pending change whose apply failed once, under Apply failed, and not its failed apply run, until it's planned again" do
+  it "lists a pending change whose apply failed once, under Needs attention, and not its failed apply run, until it's planned again" do
     failed = change("broken", state: "failed", merge_sha: "c" * 40, merged_at: now - 2.hours, approved_at: now - 3.hours, failure: "Terraform exited 1")
     apply = run(job_type: "apply", parameters: { "root" => "legacy/fleet", "change_request" => failed.id }, finished_at: Time.utc(2026, 12, 12, 12, 5))
     failed.update!(apply_run: apply)
     ended = change("dropped", state: "failed", failure: "fleet-cmdb: refused") # never merged: ended, nothing to act on
     run(job_type: "fleet_preregister", parameters: { "tenant" => "legacy/fleet", "change_request" => ended.id })
-    # Approved with a pull request, then stopped around the merge: not pending, but Plan again asks GitHub and goes on.
+    # Approved with a pull request, then stopped around the merge: not pending, but Try again asks GitHub and goes on.
     stopped = change("stopped", state: "failed", approved_at: now - 3.hours, failure: "The worker stopped while it was running", updated_at: Time.utc(2026, 12, 12, 13, 0))
     run(job_type: "apply", parameters: { "root" => "legacy/fleet", "change_request" => stopped.id }, failure_reason: "interrupted")
     load
-    expect(groups).to eq("Apply failed: plan again (2)" => [
-      "Failure: Change ##{failed.id}: Add broken fleet (Legacy) Legacy · apply failed 12 Dec 12:05 UTC: Terraform exited 1 Plan again →",
-      "Failure: Change ##{stopped.id}: Add stopped fleet (Legacy) Legacy · apply failed 12 Dec 13:00 UTC: The worker stopped while it was running Plan again →"
+    expect(groups).to eq("Needs attention (2)" => [
+      "Failure: Create broken fleet (Legacy) Legacy · 12 Dec 12:05 UTC: Terraform exited 1 Try again →",
+      "Failure: Create stopped fleet (Legacy) Legacy · 12 Dec 13:00 UTC: The worker stopped while it was running Try again →"
     ])
-    expect(item("Add broken")["href"]).to eq(change_request_path(failed))
+    expect(item("Create broken")["href"]).to eq(change_request_path(failed))
     expect(ChangeRequest.plan_again.to_a).to eq(ChangeRequest.where(state: "failed").select(&:plan_again?))
 
     failed.plan_again!(actor: operator)
@@ -129,11 +129,11 @@ RSpec.describe "The bell", :signed_in, type: :request do
   end
 
   it "escapes what changes and runs say" do
-    waiting = change("escaped").tap { _1.update!(title: "<script>alert(1)</script>") }
+    change("escaped", kind: "resize").tap { _1.update_columns(kind: "access_list", title: "<script>alert(1)</script>") } # a kind whose title is kept as it is
     change("failing", state: "failed", merge_sha: "c" * 40, failure: "<script>alert(2)</script><b>bold</b>")
     load
     expect(bell.css("script, .bell-text span b")).to be_empty
-    expect(bell.text).to include("Change ##{waiting.id}: <script>alert(1)</script>", "<script>alert(2)</script><b>bold</b>")
+    expect(bell.text).to include("<script>alert(1)</script>", "<script>alert(2)</script><b>bold</b>")
     expect(response.body).not_to include("<script>alert(")
   end
 
@@ -150,17 +150,57 @@ RSpec.describe "The bell", :signed_in, type: :request do
     waiting = change("waiting")
     run(job_type: "propose", parameters: { "root" => "legacy/fleet", "change_request" => waiting.id })
     load
-    expect(groups.keys).to eq([ "Waiting for your approval (1)", "Failed runs (3)" ])
-    expect(groups["Failed runs (3)"]).to eq([
-      "Failure: Alias sync ##{sync.id} the worker hit an error, 12 Dec 13:20 UTC; not run again since Log →",
-      "Failure: Plan ##{shadetree.id} shadetree (Legacy) Legacy · a command exited with an error, 12 Dec 13:20 UTC; not run again since Log →",
-      "Failure: Plan ##{fleet.id} fleet (Legacy) Legacy · another apply holds the Terraform root, 12 Dec 13:20 UTC; not run again since Log →"
+    expect(groups.keys).to eq([ "Waiting for your approval (1)", "Other activity that failed (3)" ])
+    expect(groups["Other activity that failed (3)"]).to eq([
+      "Failure: Couldn't read the firewall's aliases the worker hit an error, 12 Dec 13:20 UTC; not run again since Log →",
+      "Failure: Couldn't check for drift in shadetree (Legacy) shadetree (Legacy) Legacy · a command exited with an error, 12 Dec 13:20 UTC; not run again since Log →",
+      "Failure: Couldn't check for drift in fleet (Legacy) fleet (Legacy) Legacy · another apply holds the Terraform root, 12 Dec 13:20 UTC; not run again since Log →"
     ])
-    expect(item("Plan ##{fleet.id}")["href"]).to eq(run_path(fleet))
+    expect(item("drift in fleet")["href"]).to eq(run_path(fleet))
+    expect(item("aliases")["href"]).to eq(run_path(sync))
+    expect(item("drift in shadetree")["href"]).to eq(run_path(shadetree))
 
     run(state: "succeeded")
     load
-    expect(groups["Failed runs (2)"].size).to eq(2)
+    expect(groups["Other activity that failed (2)"].size).to eq(2)
+  end
+
+  # CHANGE-STEPS made such a run a step of its change: the bell says so once, under the change, and links to its page.
+  describe "a failed run that follows a change" do
+    let(:apply) { run(job_type: "apply", state: "succeeded", parameters: { "root" => "legacy/fleet" }) }
+    let(:add) { change("db-1", state: "applied", apply_run: apply) }
+
+    def volumes(**) = run(job_type: "volumes", parameters: { "tenant" => "legacy/fleet", "instance" => "db-1" }, **)
+
+    before { instance("db-1") }
+
+    it "is the change's item, for its first run and for another try, and one item either way" do
+      ChangeStep.create!(change_request: add, apply_run: apply, run: volumes(created_at: now - 2.hours), name: "check_volumes", state: "follows", created_at: now - 2.hours)
+      load
+      item = "Failure: Create db-1 fleet (Legacy) Legacy · Couldn't check db-1's volumes, 12 Dec 13:20 UTC Open →"
+      expect(groups).to eq("Needs attention (1)" => [ item ])
+      expect(bell.at_css("a.bell-item")["href"]).to eq(change_request_path(add))
+      volumes # tried again, from the change's page or the run's, which names no change
+      load
+      expect(groups).to eq("Needs attention (1)" => [ item ])
+      volumes(state: "succeeded")
+      load
+      expect(groups).to be_empty
+    end
+
+    it "goes once a later run of any kind did the work, as the change's page says" do
+      ChangeStep.create!(change_request: add, apply_run: apply, run: volumes(created_at: now - 2.hours), name: "check_volumes", state: "follows", created_at: now - 2.hours)
+      run(job_type: "volumes", state: "succeeded", parameters: { "tenant" => "legacy/fleet", "instance" => "db-1", "change_request" => 0 })
+      load
+      expect(groups).to be_empty
+    end
+
+    it "stays other activity when it follows no change" do
+      failed = volumes
+      load
+      expect(groups).to eq("Other activity that failed (1)" => [ "Failure: Couldn't set up volumes on db-1 fleet (Legacy) Legacy · a command exited with an error, 12 Dec 13:20 UTC; not run again since Log →" ])
+      expect(bell.at_css("a.bell-item")["href"]).to eq(run_path(failed))
+    end
   end
 
   it "takes a failed restore as superseded by any later restore of the instance, and drops runs of a gone instance or tenant" do
@@ -174,8 +214,8 @@ RSpec.describe "The bell", :signed_in, type: :request do
     network = run(parameters: { "root" => "network" })
     load
     expect(bell.css("a.bell-item").pluck("href")).to eq([ run_path(network), run_path(kept) ])
-    expect(item("Restore ##{kept.id}").text.squish).to eq("Failure: Restore ##{kept.id} fleet (Legacy) Legacy · a command exited with an error, 12 Dec 13:20 UTC; not run again since Log →")
-    expect(bell.text).not_to include("Restore ##{superseded.id}")
+    expect(item("restore a database on web").text.squish).to eq("Failure: Couldn't restore a database on web fleet (Legacy) Legacy · a command exited with an error, 12 Dec 13:20 UTC; not run again since Log →")
+    expect(bell.css("a.bell-item").pluck("href")).not_to include(run_path(superseded))
   end
 
   it "lists backup problems and failed restore tests of current instances with a policy, and instances needing attention without a Services chip about backups" do

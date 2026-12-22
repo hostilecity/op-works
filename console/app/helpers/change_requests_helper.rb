@@ -1,45 +1,16 @@
 module ChangeRequestsHelper
-  STATES = { "waiting_for_approval" => [ :warn, "Waiting for your approval" ], "applying" => [ :warn, "Approved: merging and applying" ], "applied" => [ :ok, "Applied" ],
-             "rejected" => [ :fail, "Rejected" ], "failed" => [ :fail, "Failed" ] }.freeze
-
-  # A change's state, as its page and the page of a run started for it say it.
-  def change_status(change)
-    status(*change_state(change))
-  end
-
-  def change_state(change)
-    return [ :fail, "Failed at step #{change.move_step_number}" ] if change.resume?
-    return [ :warn, "Applying, step #{change.move_step_number} of 5" ] if change.kind == "move" && change.merged? && change.applying?
-    if (wait = change.apply_wait)
-      return [ :warn, wait == "behind" ? "Approved: waiting for an earlier apply to end" : "Approved: waiting for CI on pull request ##{change.pr_number}" ]
-    end
-
-    case change.state
-    when "proposing" then [ :warn, change.fleet_state == "registering" ? "Pre-registering the host in fleet-cmdb" : "Opening the pull request and planning it" ]
-    when "superseded" then [ :warn, superseded_words(change) ]
-    else STATES.fetch(change.state)
-    end
-  end
-
-  def superseded_words(change)
-    return "Superseded by change ##{change.superseded_by_id}" if change.superseded_by_id # CHANGE-PR-CLEANUP
-
-    change.kind == "move" ? "Reverted" : "Superseded by its tenant's deletion"
-  end
-
-  # The way back from a run to its change (runs/_header), named for what the owner does there next.
-  def change_link_text(change)
-    if change.waiting_for_approval? then "Review and approve change ##{change.id} →"
-    elsif change.plan_again? then "Plan again on change ##{change.id} →"
-    elsif change.resume? then "Resume, revert or abandon on change ##{change.id} →"
-    else "Back to change ##{change.id} →"
-    end
-  end
-
   # The change's status on its own page (CHANGE-PAGE): a pill, its words beside a dot or a turning ring.
   def change_pill(page)
     kind, words = page.status
     tag.span(words, class: [ "chg-pill", kind.presence ])
+  end
+
+  # Where a change is, in a list: its tenant, or both of a move's.
+  def change_place(page)
+    change = page.change
+    return "#{change.source_label} → #{change.target_label}" if change.kind == "move"
+
+    page.tenant && Tenants::Roots.label(page.tenant)
   end
 
   EFFECT_MARKS = { "warn" => :warn, "bad" => :fail }.freeze

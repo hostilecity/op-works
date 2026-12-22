@@ -44,6 +44,7 @@ RSpec.describe "A change's page", :signed_in, type: :request do
   def show(change)
     get change_request_path(change)
     expect(response).to have_http_status(:ok)
+    expect_lists_to_agree(change)
     page
   end
 
@@ -468,8 +469,8 @@ RSpec.describe "A change's page", :signed_in, type: :request do
       create = change!("tenant", root: "network", files: [ { "tenants" => { "tenant" => "shop", "step" => "create", "entries" => [] } } ], state: "superseded", merge_sha: "c" * 40, failure: "x")
       show(create)
       expect(text("#change_replaced")).to eq("Its tenant's deletion took its place. x")
-      get run_path(run!(create)) # its runs' pages keep their own words until ACTIVITY-CHANGES
-      expect(text("#run_change")).to include("Superseded by its tenant's deletion")
+      get run_path(run!(create))
+      expect(text("#run_change")).to eq("Part of Create tenant shop Replaced")
       tenant.update!(delete_change_request: change)
       show(create)
       expect(page.at_css("#change_replaced a")["href"]).to eq(change_request_path(change))

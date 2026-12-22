@@ -1,61 +1,73 @@
-<%# A run's page (P1-RUNS; mockup run.html): its header and state, what it was given, its summary and its log. The header
-    and the log follow the run live (Turbo Streams over Action Cable) while it runs. %>
-<% content_for :title, @run.title %>
-<%= turbo_stream_from @run, :state %>
-<%= turbo_stream_from @run, :log %>
-<p><%= link_to "← Activity", activity_path, class: "text-primary" %></p>
-<%# The header is replaced as the run changes state; the region around it stays, so the change is announced. %>
-<div aria-live="polite"><%= render "runs/header", run: @run %></div>
-<%= render "runs/change", run: @run %>
-<%# A failed restart of an instance's services (MOVE-RESTARTS-SERVICES) is retried from here: the same run again. %>
-<% if (retry_instance = services_restart_retry(@run)) %>
-  <section class="card flex flex-wrap items-center gap-x-4 gap-y-2" aria-label="Retry">
-    <span>Retry runs this restart of <%= retry_instance.name %>'s services again. A move it followed stays done.</span>
-    <%= button_to "Retry", restart_services_instance_path(retry_instance), method: :post, id: "retry_services_restart", class: "btn-outline btn-sm2",
-                  form: { class: "inline", data: { turbo_confirm: "Restart Docker and the long-lived containers on #{retry_instance.name}? Each container is down briefly, and so is every connection through kamal-proxy." } } %>
-  </section>
-<% end %>
-<%# A failed volumes step (VOLUME-DISKS) is retried from here: the same step again, which formats nothing that has data. %>
-<% if (retry_volumes = volumes_retry(@run)) %>
-  <section class="card flex flex-wrap items-center gap-x-4 gap-y-2" aria-label="Retry">
-    <span>Retry runs the volumes step on <%= retry_volumes.name %> again. It never formats a disk that has data.</span>
-    <% if (rebuilt = volumes_retry_rebuild(@run)) %>
-      <%= button_to "Retry", rebuild_volumes_instance_path(retry_volumes), params: { change_request: rebuilt.id }, method: :post, id: "retry_volumes", class: "btn-outline btn-sm2", form: { class: "inline" } %>
-    <% else %>
-      <%= button_to "Retry", mount_volumes_path(retry_volumes), method: :post, id: "retry_volumes", class: "btn-outline btn-sm2", form: { class: "inline" } %>
-    <% end %>
-  </section>
-<% end %>
-<div class="flex flex-wrap gap-4">
-  <div class="flex min-w-0 flex-[1_1_560px] flex-col gap-4">
-    <% if @run.summary.present? %>
-      <section class="card flex flex-col gap-2" aria-labelledby="summary_heading">
-        <h2 id="summary_heading" class="text-base font-medium">Summary</h2>
-        <pre class="whitespace-pre-wrap font-mono text-xs"><%= @run.summary %></pre>
-      </section>
-    <% end %>
-    <section class="card flex flex-col gap-2 p-0" aria-labelledby="log_heading">
-      <%= render "runs/log", id: "run_#{@run.id}_log", lines: @lines, hidden: @hidden_lines %>
-      <% if @lines.empty? %><p class="hint px-6 pb-4"><%= @run.queued? ? "The log starts when the worker picks this run up." : "Nothing was logged." %></p><% end %>
+<%# A run's page (P1-RUNS, ACTIVITY-CHANGES; mockup run-v2.html): what it did and what came of it, its log, and the rest in
+    Technical details. The header and the log follow the run live (Turbo Streams over Action Cable) while it runs. %>
+<% title = RunTitle.new(@run) %>
+<% content_for :title, title.to_s %>
+<% content_for :own_header, "1" %>
+<div hidden><%= turbo_stream_from @run, :state %><%= turbo_stream_from @run, :log %></div>
+<div class="chg">
+  <nav class="chg-crumb" aria-label="Breadcrumb">
+    <% if title.change %><%= link_to "Activity", activity_path %> <span aria-hidden="true">/</span> <%= link_to "Change ##{title.change.id}", change_request_path(title.change) %>
+    <% else %><%= link_to "Other activity", other_activity_path %><% end %>
+    <span aria-hidden="true">/</span> <span>Run #<%= @run.id %></span>
+  </nav>
+  <%# The header is replaced as the run changes state; the region around it stays, so the change is announced. %>
+  <div aria-live="polite"><%= render "runs/header", run: @run %></div>
+  <%= render "runs/change", run: @run %>
+  <%# A failed restart of an instance's services (MOVE-RESTARTS-SERVICES), or volumes step (VOLUME-DISKS), is tried again
+      from here: the same run again, which formats nothing that has data. %>
+  <% retry_instance = services_restart_retry(@run) %>
+  <% retry_volumes = volumes_retry(@run) %>
+  <% said = @run.summary.presence unless @run.failed? && @run.summary == title.failure %>
+  <% if said || retry_instance || retry_volumes %>
+    <section class="chg-card chg-story slim" id="run_result" aria-labelledby="result_heading">
+      <% if said %>
+        <div class="chg-diff">
+          <h2 class="what" id="result_heading">Result</h2>
+          <% big, rest = run_result(said) %>
+          <% if big %><p class="big"><%= big %></p><% if rest %><p class="what"><%= rest %></p><% end %><% else %><p class="run-said"><%= said %></p><% end %>
+        </div>
+      <% else %><h2 class="sr-only" id="result_heading">Result</h2><% end %>
+      <% if retry_instance %>
+        <div class="chg-line">
+          <%= button_to "Try again", restart_services_instance_path(retry_instance), method: :post, id: "retry_services_restart", class: "btn",
+                        form: { data: { turbo_confirm: "Restart Docker and the long-lived containers on #{retry_instance.name}? Each container is down briefly, and so is every connection through kamal-proxy." } } %>
+          <span class="chg-small">Restarts them again. A move it followed stays done.</span>
+        </div>
+      <% elsif retry_volumes %>
+        <div class="chg-line">
+          <% if (rebuilt = volumes_retry_rebuild(@run)) %>
+            <%= button_to "Try again", rebuild_volumes_instance_path(retry_volumes), params: { change_request: rebuilt.id }, method: :post, id: "retry_volumes", class: "btn" %>
+          <% else %>
+            <%= button_to "Try again", mount_volumes_path(retry_volumes), method: :post, id: "retry_volumes", class: "btn" %>
+          <% end %>
+          <span class="chg-small">It never formats a disk that has data.</span>
+        </div>
+      <% end %>
     </section>
-  </div>
-  <section class="card flex min-w-0 flex-[1_1_300px] flex-col gap-3 self-start" aria-labelledby="details_heading">
-    <h2 id="details_heading" class="text-base font-medium">Details</h2>
-    <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2">
-      <dt class="text-muted">Job type</dt><dd class="font-mono text-xs"><%= @run.job_type %></dd>
-      <% @run.parameters.each do |name, value| %>
-        <dt class="text-muted"><%= name.humanize %></dt>
-        <dd class="font-mono text-xs"><%= { "plan_run" => -> { link_to("##{value}", run_path(value), class: "text-primary") }, "change_request" => -> { link_to("Change ##{value}", change_request_path(value), class: "text-primary") },
-               "tenant" => -> { tenant_label(value) }, "root" => -> { tenant_label(value) } }.fetch(name, -> { value }).call %></dd>
-      <% end %>
-      <% if @run.secret_names.any? %>
-        <dt class="text-muted">Secrets</dt><dd><%= safe_join(@run.secret_names.map { |n| tag.span(n, class: "chip") }, " ") %></dd>
-      <% end %>
-      <dt class="text-muted">Commit</dt><dd class="font-mono text-xs"><%= @run.commit_sha&.first(12) || "—" %></dd>
-      <dt class="text-muted">Started by</dt><dd><%= @run.started_by_label %></dd>
-      <dt class="text-muted">Queued</dt><dd><%= clock(@run.created_at) %></dd>
-      <dt class="text-muted">Worker</dt><dd class="font-mono text-xs"><%= @run.worker || "—" %></dd>
-    </dl>
-    <p class="hint">Secrets appear by name only; the worker masks every value it injects.</p>
+  <% end %>
+  <section class="chg-card run-log" aria-labelledby="log_heading">
+    <%= render "runs/log", id: "run_#{@run.id}_log", lines: @lines, hidden: @hidden_lines %>
+    <% if @lines.empty? %><p class="hint px-6 pb-4"><%= @run.queued? ? "The log starts when the worker picks this run up." : "Nothing was logged." %></p><% end %>
   </section>
+  <details class="chg-card chg-tech" id="technical_details">
+    <summary>Technical details</summary>
+    <div class="bd">
+      <section class="part" aria-label="Details">
+        <dl class="kv" id="run_details">
+          <dt>Job type</dt><dd class="font-mono"><%= @run.job_type %></dd>
+          <% @run.parameters.each do |name, value| %>
+            <dt><%= name.humanize %></dt>
+            <dd class="font-mono"><%= { "plan_run" => -> { link_to("##{value}", run_path(value)) }, "change_request" => -> { link_to("Change ##{value}", change_request_path(value)) },
+                   "tenant" => -> { tenant_label(value) }, "root" => -> { tenant_label(value) } }.fetch(name, -> { value }).call %></dd>
+          <% end %>
+          <% if @run.secret_names.any? %><dt>Secrets, by name</dt><dd><%= safe_join(@run.secret_names.map { |n| tag.span(n, class: "chip") }, " ") %></dd><% end %>
+          <% if @run.failed? %><dt>Failed with</dt><dd><%= @run.failure_text %><%= " (exit status #{@run.exit_status})" if @run.exit_status %></dd><% end %>
+          <dt>Commit</dt><dd class="font-mono"><%= @run.commit_sha&.first(12) || "—" %></dd>
+          <dt>Queued</dt><dd><%= clock(@run.created_at) %></dd>
+          <% if @run.finished_at %><dt>Finished</dt><dd><%= clock(@run.finished_at) %></dd><% end %>
+          <dt>Worker</dt><dd class="font-mono"><%= @run.worker || "—" %></dd>
+        </dl>
+      </section>
+    </div>
+  </details>
 </div>

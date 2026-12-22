@@ -61,6 +61,17 @@ A change's run keeps this page and its address. It's reached from Technical deta
 - **A tenant's Activity tab:** its changes with the same statuses, and its other activity under them, each linking to Activity filtered to the tenant.
 - **Alert emails** don't change: none links to a change or a run.
 
+## As built
+
+- **One source for a status.** Every list takes it from `ChangePage`, the change's own page. A list reads the steps only of the changes whose steps can decide it (`ChangeSteps.undecided`: a run that follows one hasn't succeeded, say), so finished changes cost no queries each. The change pages' specs check, for every state they show, that the list and the Status filter say the same.
+- **In a list** a status is the current step ("Installing web-2's services"), what went wrong in the page's own headline ("Couldn't grow the filesystem"), or the page's status. The Status filter's groups are Needs you, In progress, Needs attention, Done and Not done, which holds Rejected, Replaced, Undone, Not finished and History.
+- **Type:** growing a system disk is under Disks, and Cloudflare Access and allow lists are under Access.
+- **Belongs to a change:** a run that names one, is recorded as a step of one, or assigns or unassigns the interface of a tenant whose change recorded that step. A tenant's run from before steps were recorded stays under Other activity, as no change shows it. A retry started from a run's or an instance's page is a run of its own there; the change's page counts it.
+- **Started by** says Schedule only for the types the console starts on nothing but a schedule. The others say Automatic, since a run doesn't record whether the hourly schedule or an apply started it.
+- **Old addresses:** `/activity` with a job type or a run's state goes to `/activity/other` with Every run and the same filters. A tenant or an instance alone stays on Changes, which has both filters.
+- **Bell:** a failed `volumes`, `services_restart`, `tenant_assign` or `tenant_unassign` run is its change's item while that change's page needs attention, a retry of it included, so it's counted once. It goes when the page says it's done or that nothing is left to do.
+- **A failed run's page** has Try again in place of Retry, as the change's page. Its confirmations are as they were.
+
 ## Answered
 
 - **(owner, 2026-12-21)** FR-1.4 is amended: Activity lists changes, and every run stays reachable under Other activity.
