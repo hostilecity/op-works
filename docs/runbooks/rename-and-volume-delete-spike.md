@@ -18,6 +18,16 @@ On your Mac, on the VPN:
 - The SSH key named in `tf-config/shared.tfvars`, loaded: `ssh-add -l` lists it.
 - A copy of the current Debian image's `.ova`.
 
+Look at these first. Each must be so before you run anything:
+
+- In ESXi's host client, **Virtual Machines** lists no `spike-old` and no `spike-new`.
+- **Storage › datastore1 › Datastore browser › volumes** has no `spike-rename` folder.
+- For the OPNsense step only: OPNsense has no pending changes. **Apply or discard them first,** or the step would apply them. **Firewall › Aliases** has none that start with `spike_`.
+
+`create` checks the VMs again, and the DNS records when DNS is on. It makes nothing if it finds one.
+
+**While a step runs:** don't press Ctrl-C, don't close the window and don't close the Mac's lid. The script keeps the Mac from sleeping by itself.
+
 ## Setup
 
 1. Go to the kit:
@@ -61,6 +71,8 @@ If you see **`STOP`**, go to [If it stops](#if-it-stops).
 ### 3. OPNsense (3 minutes, optional)
 
 Skip it if `terraform.tfvars` has no `opnsense_url`, `opnsense_api_key` and `opnsense_api_secret`.
+
+**Apply or discard pending changes in OPNsense first.**
 
 ```
 ./spike.sh firewall
@@ -143,9 +155,10 @@ It tells you what to click in ESXi's host client, and waits.
    ./spike.sh clean
    ```
 
-   **Expect:** `everything the spike made is gone`.
+   **Expect:** `everything in the spike's state is gone`. It knows only what its state says, so look too:
 
-2. In ESXi's host client, open **Storage › datastore1 › Datastore browser › volumes**. If an empty `spike-rename` folder is there, delete that folder.
+2. In ESXi's host client, open **Virtual Machines**. Neither `spike-old` nor `spike-new` may be listed. If one is, go to [Remove it by hand](#remove-it-by-hand).
+3. Open **Storage › datastore1 › Datastore browser › volumes**. If an empty `spike-rename` folder is there, delete that folder.
 
 ## Ubuntu (10 minutes, optional)
 
@@ -163,7 +176,7 @@ It makes a VM, changes its hostname, restarts it twice and removes it.
 ./spike.sh answers
 ```
 
-Paste all of it, with the time you wrote down in step 3. It holds no password, key, plan or state. **Never paste anything else from `out/`.**
+Paste all of it, with the time you wrote down in step 3. It holds no password, key, IP address, plan or state. **Never paste anything else from `out/`.**
 
 ## If it stops
 
@@ -173,18 +186,31 @@ Paste all of it, with the time you wrote down in step 3. It holds no password, k
 2. Run `./spike.sh clean`.
 3. Paste the answers. Nothing needs to be run again until you hear back.
 
-**If `clean` stops too,** remove the VM by hand:
+**If `clean` stops too,** go to [Remove it by hand](#remove-it-by-hand).
 
-1. In the host client, find `spike-old` or `spike-new`. Power it off.
-2. **Actions › Delete.**
-3. In the datastore browser, delete the folder `volumes/spike-rename`. Nothing else.
-4. With DNS on: in Cloudflare, delete the records `spike-old-vm` and `spike-new-vm`, if they are there.
-5. With OPNsense: under **Firewall › Automation › Filter**, delete the rule that starts with "spike rule". Then under **Firewall › Aliases**, delete the four that can exist: `spike_old_host`, `spike_old_https`, `spike_new_host`, `spike_new_https`.
-6. On your Mac, in the kit's folder: `rm -rf out`.
+**If `clean` says a step was cut short,** it has kept the state. Look in the host client as it says.
+
+**If it says another step is running** and none is, because the Mac restarted or a window was closed, run the `rmdir` command it prints.
 
 **If the VM doesn't answer over SSH,** check that the VPN is on, and that `ssh-add -l` lists the key. Then run the same step again if it was `create`, `hostname` or `rebuild`. For any other, clean up and start again.
 
 **If step 7 deletes the file after all,** it says `FAIL` and goes on. The next step makes a new volume. Nothing on it was worth keeping.
+
+### Remove it by hand
+
+Only when `clean` stopped, or a spike VM is still listed after it.
+
+1. Check that the VPN is on. Run `./spike.sh clean` once more. If that works and neither VM is listed, go to the last step.
+2. In the host client, find `spike-old` or `spike-new`. Power it off.
+3. **Actions › Delete.**
+4. In the datastore browser, delete the folder `volumes/spike-rename`. Nothing else.
+5. With DNS on: in Cloudflare, delete the records `spike-old-vm` and `spike-new-vm`, if they are there.
+6. If you ran `firewall`: under **Firewall › Automation › Filter**, delete the rule that starts with "spike rule". Under **Firewall › Aliases**, delete those of `spike_old_host`, `spike_old_https`, `spike_new_host` and `spike_new_https` that are there. Then apply.
+7. **Last,** once nothing of the spike is left. On your Mac, in the kit's folder:
+
+   ```
+   rm -rf out */errored.tfstate
+   ```
 
 ## What stays unproven if you skip a part
 

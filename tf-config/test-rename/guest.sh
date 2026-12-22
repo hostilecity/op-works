@@ -38,6 +38,8 @@ PY
     echo "volume=$(cat /srv/data/proof 2> /dev/null || echo 'not there')"
     echo "disks=$(lsblk -dno TYPE | grep -c disk || true)"
     ;;
+  # In two seconds, so this SSH call ends well first.
+  reboot) systemd-run --quiet --on-active=2 --timer-property=AccuracySec=100ms systemctl reboot ;;
   boot) cat /proc/sys/kernel/random/boot_id ;;
   disks) lsblk -dno TYPE | grep -c disk || true ;;
   # Before a delete, as the worker does.
