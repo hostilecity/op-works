@@ -49,7 +49,9 @@ class PostgresController < ApplicationController
     refusal = Runs::PostgresUpgradeJob.refusal(@instance)
     return back(alert: "Nothing was upgraded: #{refusal}") if refusal
 
-    run = Runs.start!(job_type: "postgres_upgrade", parameters: { tenant: @instance.tenant, instance: @instance.name }, actor: Current.operator)
+    run = Runs.upgrade_postgres!(tenant: @instance.tenant, name: @instance.name, actor: Current.operator)
+    return back(alert: "An upgrade of #{@instance.name}'s PostgreSQL is already on its way.") unless run
+
     back(run: run.id)
   end
 

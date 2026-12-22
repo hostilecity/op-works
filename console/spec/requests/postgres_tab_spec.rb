@@ -344,6 +344,17 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
       expect(run).to have_attributes(job_type: "postgres_upgrade", parameters: { "tenant" => "shadetree", "instance" => "shadetree" }, started_by_id: operator.id)
       expect(response).to redirect_to(instance_path(vm, tab: "postgres", run: run.id))
 
+      # Once a session is enough for it, so pressing it again must not queue another.
+      %w[queued running].each do |state|
+        run.update_columns(state:)
+        post upgrade_postgres_instance_path(vm)
+        expect(flash[:alert]).to eq("An upgrade of shadetree's PostgreSQL is already on its way.")
+      end
+      expect(Run.where(job_type: "postgres_upgrade").count).to eq(1)
+      run.update_columns(state: "succeeded", finished_at: Time.current)
+      post upgrade_postgres_instance_path(vm)
+      expect(Run.where(job_type: "postgres_upgrade").count).to eq(2)
+
       PostgresRead.sole.update!(data: PostgresRead.sole.data.merge("latest_version" => "17.6"))
       travel_to now + 2.minutes
       post upgrade_postgres_instance_path(vm), params: { second_factor_code: totp_code(totp_secret) }
@@ -402,6 +413,9 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
                                                                         "time" => "2026-12-16 13:50:00", "mode" => "replace" })
       expect(response).to redirect_to(run_path(run))
       expect(flash[:notice]).to eq("Replacing shadetree_production on shadetree with its backup.")
+      post restore_instance_path(vm), params: confirm.merge(confirm_name: "shadetree_production", second_factor_code: totp_code(totp_secret, offset: 1))
+      expect(flash[:alert]).to eq("Nothing was replaced: a restore on shadetree is already on its way.")
+      expect(Run.where(job_type: "restore").count).to eq(1)
     end
 
     # VOLUME-REBUILD (review of #359): a rebuild holds the instance from its backup until its services are applied again.

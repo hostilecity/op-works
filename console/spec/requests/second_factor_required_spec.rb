@@ -309,6 +309,12 @@ RSpec.describe "Actions that need a second factor (require_second_factor)", type
     expect(response).to have_http_status(:ok)
   end
 
+  it "counts a post as activity whatever it says of itself" do
+    travel 100.minutes
+    approve(headers: { "X-Page-Refresh" => "1" })
+    expect(OperatorSession.sole.last_seen_at).to be_within(1.second).of(Time.current)
+  end
+
   it "rejects an unknown purpose when the controller is defined" do
     expect { Class.new(ApplicationController) { require_second_factor "anything", words: "", button: "", back: "" } }.to raise_error(ArgumentError, /unknown second factor purpose/)
   end

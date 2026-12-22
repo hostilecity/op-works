@@ -155,7 +155,11 @@ class InstancesController < ApplicationController
       return show_restore_step(form)
     end
 
-    run = Runs.start!(job_type: "restore", parameters:, actor: Current.operator)
+    run = if parameters[:mode] then Runs.replace_database!(name: @instance.name, actor: Current.operator, **parameters.except(:instance))
+    else Runs.start!(job_type: "restore", parameters:, actor: Current.operator)
+    end
+    return redirect_to(instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "Nothing was replaced: a restore on #{@instance.name} is already on its way.") unless run
+
     redirect_to run_path(run), notice: parameters[:mode] ? "Replacing #{parameters[:database]} on #{@instance.name} with its backup." : "Restoring #{parameters[:database]} into #{parameters[:into] || "#{parameters[:database]}_restored"} on #{@instance.name}."
   rescue Runs::Refused => e
     redirect_to instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "Nothing was restored: #{e.errors.map { |field, message| "#{field} #{message}" }.to_sentence}."

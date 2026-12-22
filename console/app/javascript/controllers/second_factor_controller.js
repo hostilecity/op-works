@@ -1,6 +1,7 @@
 import { Controller } from "@hotwired/stimulus"
 
 const HEADER = "X-Second-Factor" // AnswersScript
+const ANSWER_WITHIN_MS = 45000 // then it counts as no answer, so a stalled connection never holds the dialog
 
 // The dialog that asks for an authenticator code (CODE-DIALOG, FR-S.2). It takes every form marked data-second-factor:
 // posts it as it is to its own action, first without a code, and does what the server answers. The server alone decides
@@ -33,7 +34,8 @@ export default class extends Controller {
     if (code) body.set("second_factor_code", code)
     let response, answer
     try {
-      response = await fetch(this.form.getAttribute("action"), { method: "POST", body, headers: { [HEADER]: "ask" }, redirect: "manual", credentials: "same-origin" })
+      response = await fetch(this.form.getAttribute("action"), { method: "POST", body, headers: { [HEADER]: "ask" }, redirect: "manual", credentials: "same-origin",
+                                                                             signal: AbortSignal.timeout(ANSWER_WITHIN_MS) })
       if (response.headers.get(HEADER) !== "answer") throw new Error("not the console's answer")
       answer = response.headers.get("Content-Type").includes("json") ? await response.json() : await response.text()
     } catch {

@@ -11,6 +11,9 @@ RSpec.describe "The authenticator code dialog", type: :system do
                           **ChangeRequest.requested_by(operator))
   end
 
+  # Each step is a post, then a full page load: more than the usual 2 seconds on a busy machine.
+  around { |example| Capybara.using_wait_time(15) { example.run } }
+
   before do
     sign_in_in_browser
     @enrolment = enrol_second_factor(operator)
@@ -212,6 +215,25 @@ RSpec.describe "The authenticator code dialog", type: :system do
     expect(page).to have_css("h1", text: "Create stg-fleet")
   end
 
+  it "stops waiting for a console that never answers, without a code and with one" do
+    visit change_request_path(change)
+    page.execute_script("AbortSignal.timeout = ((within) => (ms) => { window.waited = ms; return within(300) })(AbortSignal.timeout.bind(AbortSignal))")
+    page.execute_script("window.console_fetch = window.fetch; window.stall = (url, { signal }) => new Promise((_, stop) => signal.addEventListener('abort', () => stop(signal.reason))); window.fetch = window.stall")
+    click_on "Approve"
+    expect(dialog).to have_css("h2", text: "No answer")
+    expect(page.evaluate_script("window.waited")).to eq(45_000)
+    dialog.find(".btn-outline", text: "Close").click
+    expect(page).to have_no_css("[data-busy]")
+
+    page.execute_script("window.fetch = (url, sent) => sent.body.get('second_factor_code') ? window.stall(url, sent) : window.console_fetch(url, { ...sent, signal: undefined })")
+    click_on "Approve"
+    expect_asked "approve Create stg-fleet"
+    fill_code totp_code(secret)
+    expect(dialog).to have_css("h2", text: "No answer") # not Checking for ever
+    dialog.find(".btn-outline", text: "Close").click
+    expect(page).to have_no_css("#second_factor_dialog[open]")
+  end
+
   it "draws a refused form in place, and leaves no text area secret in the page, Back or Turbo's cache after a save" do
     visit edit_integration_path("github_app")
     fill_in "App ID", with: "12x"
@@ -290,6 +312,27 @@ RSpec.describe "The authenticator code dialog", type: :system do
       dialog.click_on "Cancel"
       expect(page).to have_no_css("main[data-seen]")
       expect(page).to have_button("Approve and promote")
+    end
+
+    # What a page's requests say of the operator, long after the last key or press.
+    it "counts a click without a press, as assistive technology sends, and a form whose question was open a while" do
+      visit "/images/#{image.id}"
+      page.execute_script("window.sent = []; document.addEventListener('turbo:before-fetch-request', ({ detail }) => window.sent.push([detail.fetchOptions.method.toUpperCase(), detail.fetchOptions.headers['X-Page-Refresh'] || null]))")
+      page.execute_script("window.ahead = 0; performance.now = ((now) => () => now() + window.ahead)(performance.now.bind(performance)); window.ahead += 6000")
+      refresh
+      sleep 0.1 until page.evaluate_script("window.sent.length") == 1
+      expect(page.evaluate_script("window.sent[0]")).to eq([ "GET", "1" ])
+
+      page.execute_script("window.ahead += 6000; document.querySelector('nav a[href=\"/disks\"]').click()") # no pointerdown
+      expect(page).to have_css("h1", text: "Disks")
+      expect(page.evaluate_script("window.sent.at(-1)")).to eq([ "GET", nil ])
+
+      visit change_request_path(change)
+      page.execute_script("window.sent = []; document.addEventListener('turbo:before-fetch-request', ({ detail }) => window.sent.push([detail.fetchOptions.method.toUpperCase(), detail.fetchOptions.headers['X-Page-Refresh'] || null]))")
+      page.execute_script("window.confirm = () => { performance.now = ((now) => () => now() + 60000)(performance.now.bind(performance)); return true }") # open for a minute
+      click_on "Reject"
+      expect(page).to have_css("#change_status", text: "Rejected")
+      expect(page.evaluate_script("window.sent.find(([method]) => method === 'POST')")).to eq([ "POST", nil ])
     end
 
     # Its refreshes aren't the operator's activity (owner, 2026-12-22); a click is.

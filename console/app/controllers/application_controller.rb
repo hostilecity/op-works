@@ -8,7 +8,7 @@ class ApplicationController < ActionController::Base
   include SecondFactorRequired
 
   # Sent with what a page asks for by itself (app/javascript/application.js), which isn't the operator's activity: a page
-  # left open goes idle (owner, 2026-12-22). Leaving it off only keeps the session going, as any click does.
+  # left open goes idle (owner, 2026-12-22). Only a read can say so. Leaving it off only keeps the session going, as any click does.
   PAGE_REFRESH = "X-Page-Refresh".freeze
 
   # Only allow modern browsers supporting webp images, web push, badges, import maps, CSS nesting, and CSS :has.
@@ -58,7 +58,7 @@ class ApplicationController < ActionController::Base
       return nil
     end
 
-    operator_session.record_activity! unless request.headers[PAGE_REFRESH]
+    operator_session.record_activity! unless request.headers[PAGE_REFRESH] && (request.get? || request.head?)
     Current.operator_session = operator_session
     operator_session.operator
   end

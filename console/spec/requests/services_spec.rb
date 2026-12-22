@@ -323,6 +323,14 @@ RSpec.describe "Services", :signed_in, type: :request do
       expect(ServiceSecret.count).to eq(1)
     end
 
+    it "refuses a form that isn't one, saving nothing" do
+      post service_secrets_path, params: { service_secret: "x" }
+      expect(response).to have_http_status(:forbidden)
+      post service_secrets_path, params: { service_secret: "x", second_factor_code: totp_code(totp_secret) }
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(ServiceSecret.count).to eq(0)
+    end
+
     it "asks for the value again on the page without a script, and never shows it" do
       get service_secrets_path
       expect(page.at_css('meta[name="turbo-cache-control"]')["content"]).to eq("no-cache")

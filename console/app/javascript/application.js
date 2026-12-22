@@ -18,11 +18,13 @@ document.addEventListener("submit", (event) => {
 window.addEventListener("pageshow", () => { submitted = new WeakMap() }) // back to this page, from the browser's cache
 
 // What the page asks for by itself, a live refresh and the logs it opens again, isn't the operator's activity: a page left
-// open goes idle (CODE-DIALOG; owner, 2026-12-22; ApplicationController::PAGE_REFRESH). A click or a key just before is, and
-// so is a link pointed at: Turbo fetches it then, and a click on it makes no request of its own.
+// open goes idle (CODE-DIALOG; owner, 2026-12-22; ApplicationController::PAGE_REFRESH). A press, a click (all that
+// assistive technology may send) or a key just before is, and so are a form sent, however long its question was open, and a
+// link pointed at: Turbo fetches it then, and a click on it makes no request of its own.
 const ACTIVE_MS = 5000
 let active = -Infinity
-for (const type of ["pointerdown", "keydown"]) document.addEventListener(type, () => { active = performance.now() }, { capture: true, passive: true })
+for (const type of ["pointerdown", "click", "keydown"]) document.addEventListener(type, () => { active = performance.now() }, { capture: true, passive: true })
 document.addEventListener("turbo:before-fetch-request", ({ detail: { fetchOptions } }) => {
-  if (performance.now() - active > ACTIVE_MS && fetchOptions.headers["X-Sec-Purpose"] !== "prefetch") fetchOptions.headers["X-Page-Refresh"] = "1"
+  if (performance.now() - active <= ACTIVE_MS || fetchOptions.method.toUpperCase() !== "GET" || fetchOptions.headers["X-Sec-Purpose"] === "prefetch") return
+  fetchOptions.headers["X-Page-Refresh"] = "1"
 })

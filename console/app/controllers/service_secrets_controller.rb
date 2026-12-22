@@ -2,7 +2,7 @@
 # database password. Typed once, sealed to the worker at once (ServiceSecret), and never shown again: the page lists
 # names, who set each and when, and which instances' services name it. Setting or removing one needs a second factor.
 class ServiceSecretsController < ApplicationController
-  require_second_factor "change_service_secret", only: :create, words: -> { "save the secret #{params.dig(:service_secret, :name).to_s.first(63)}" }, button: "Save",
+  require_second_factor "change_service_secret", only: :create, words: -> { "save the secret #{form[:name].to_s.first(63)}" }, button: "Save",
                         back: -> { service_secrets_path }, carry: [ service_secret: %i[name] ], secrets: [ { name: "service_secret[value]", label: "Value", area: false } ]
   require_second_factor "change_service_secret", only: :destroy, words: -> { "remove the secret #{params[:name]}" }, button: "Remove", back: -> { service_secrets_path }
 
@@ -15,7 +15,6 @@ class ServiceSecretsController < ApplicationController
   end
 
   def create
-    form = params.fetch(:service_secret, {}).permit(:name, :value)
     secret = ServiceSecret.put!(name: form[:name], value: form[:value], actor: Current.operator)
     redirect_to service_secrets_path, notice: "Saved #{secret.name}. It reaches Ansible on the worker only."
   rescue ActiveRecord::RecordInvalid => e
@@ -32,6 +31,8 @@ class ServiceSecretsController < ApplicationController
   end
 
   private
+
+  def form = params[:service_secret].is_a?(ActionController::Parameters) ? params[:service_secret].permit(:name, :value) : {}
 
   def load_page
     @secrets = ServiceSecret.order(:name)
