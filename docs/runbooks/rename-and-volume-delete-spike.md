@@ -190,6 +190,8 @@ Paste all of it, with the time you wrote down in step 3. It holds no password, k
 
 **If `clean` says a step was cut short,** it has kept the state. Look in the host client as it says.
 
+**If a window closed during a step,** wait five minutes, so Terraform can finish. Then run `./spike.sh clean`.
+
 **If it says another step is running** and none is, because the Mac restarted or a window was closed, run the `rmdir` command it prints.
 
 **If the VM doesn't answer over SSH,** check that the VPN is on, and that `ssh-add -l` lists the key. Then run the same step again if it was `create`, `hostname` or `rebuild`. For any other, clean up and start again.
@@ -200,7 +202,7 @@ Paste all of it, with the time you wrote down in step 3. It holds no password, k
 
 Only when `clean` stopped, or a spike VM is still listed after it.
 
-1. Check that the VPN is on. Run `./spike.sh clean` once more. If that works and neither VM is listed, go to the last step.
+1. Check that the VPN is on. Run `./spike.sh clean` once more. If it works and neither VM is listed, go on from step 4: something else of the spike may be left.
 2. In the host client, find `spike-old` or `spike-new`. Power it off.
 3. **Actions › Delete.**
 4. In the datastore browser, delete the folder `volumes/spike-rename`. Nothing else.
@@ -209,7 +211,7 @@ Only when `clean` stopped, or a spike VM is still listed after it.
 7. **Last,** once nothing of the spike is left. On your Mac, in the kit's folder:
 
    ```
-   find . -name errored.tfstate -delete
+   rm -f {before,after,cbd,gone,fw-before,fw-after}/errored.tfstate
    rm -rf out
    ```
 

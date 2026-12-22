@@ -448,7 +448,7 @@ clean() {
   if [ -e "$OUT/unsure" ]; then
     rm -f "$OUT/x.tfplan"
     note "      clean: everything in the spike's state is gone, but a step was cut short, so something may be left. The state files are kept"
-    say "Now look in ESXi's host client. If spike-old or spike-new is there, follow \"Remove it by hand\" in the runbook. If neither is, follow its last step."
+    say "Now look in ESXi's host client. If spike-old or spike-new is there, follow \"Remove it by hand\" in the runbook. If neither is, still do its steps 4 to 7: something else of the spike may be left."
     return 0
   fi
   note "PASS  clean: everything in the spike's state is gone"
@@ -476,6 +476,7 @@ STEP=${1:-}
 TAIL=
 trap 'exit 130' INT
 trap '' HUP # a closed window doesn't end Terraform before it saves its state
+trap ':' TERM # nor does a kill of this script. Not '': tail would inherit that, and no_tail couldn't stop it
 case $STEP in
   answers | "") ;;
   *)
