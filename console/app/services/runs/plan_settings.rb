@@ -1,11 +1,15 @@
 module Runs
   # The settings of the resources op-works uses (CHANGE-PAGE), from the providers' schemas at the versions the roots lock
-  # (vsphere 2.12.0, cloudflare 4.52.8, opnsense 0.26.0, random 3): which a summary may show, which only the provider
+  # (VERSIONS; plan_settings_spec.rb fails when a lock file moves, so the tables are read against the new source): which a summary may show, which only the provider
   # sets, and what each is when nobody sets it. A setting that isn't here has no rule: the summary names it, never its
   # value, and never says nothing else changes.
   #
   # Moving a provider to a version with new settings can only make a summary say more than it needs to, never less.
   module PlanSettings
+    # What the tables below were last checked against, in each provider's own source at that tag. hashicorp/random 3 isn't
+    # here: no root locks it until its first tunnel, and random_bytes takes one setting, its length.
+    VERSIONS = { "hashicorp/vsphere" => "2.12.0", "cloudflare/cloudflare" => "4.52.8", "browningluke/opnsense" => "0.26.0" }.freeze
+
     # Top-level settings whose values may be shown and stored. A free-text one that could hold a secret (an annotation,
     # user data, a TXT record's content) is left out.
     READABLE = {
@@ -58,6 +62,8 @@ module Runs
     STATES = %w[timeout adaptive_timeouts.start adaptive_timeouts.end max.states max.source_nodes max.source_states max.source_connections max.new_connections.count
                 max.new_connections.seconds].freeze
 
+    PRIORITIES = %w[priority.match priority.set priority.low_delay_set].freeze
+
     # What a setting is when nobody sets it, where that isn't empty, zero or false.
     DEFAULTS = {
       "vsphere_virtual_machine" => {
@@ -71,7 +77,7 @@ module Runs
       "cloudflare_zero_trust_access_application" => { "app_launcher_visible" => true, "session_duration" => "24h", "type" => "self_hosted" },
       "opnsense_firewall_filter" => {
         "enabled" => true, "filter.ip_protocol" => "inet", "filter.quick" => true, "filter.source.net" => "any", "filter.destination.net" => "any", "stateful_firewall.type" => "keep"
-      }.merge(STATES.to_h { [ "stateful_firewall.#{_1}", -1 ] }),
+      }.merge(STATES.to_h { [ "stateful_firewall.#{_1}", -1 ] }, PRIORITIES.to_h { [ _1, -1 ] }),
       "opnsense_firewall_nat_port_forward" => { "enabled" => true, "ip_protocol" => "inet", "source.net" => "any", "destination.net" => "any", "nat_reflection" => "default" },
       "opnsense_firewall_alias" => { "enabled" => true, "update_freq" => -1 },
       "opnsense_kea_subnet" => { "match_client_id" => true, "auto_collect" => true }
@@ -79,14 +85,24 @@ module Runs
 
     module_function
 
-    # The settings an action changes that no rule covers. known: the keys the rule shows, or takes as part of what the
-    # thing is.
-    def left_over(action, known)
-      type = action.type
-      action.changed.reject do |leaf|
-        known.include?(leaf.key) || provider_only?(type, leaf) ||
-          ((action.create? || action.replace?) && (leaf.unknown ? PICKED.fetch(type, []).include?(leaf.key) : fresh?(action, leaf)))
-      end
+    # Whether nobody chose what the setting is: the provider keeps it, or it is a new thing's and is what it is when left
+    # out. Every other changed setting has to be said by a rule, or be on ChangeSummary::HARMLESS.
+    def nobodys?(action, leaf)
+      return true if provider_only?(action.type, leaf)
+      return false if leaf.hidden
+      return false unless action.create? || action.replace? || leaf.added
+
+      leaf.unknown ? picked?(action, leaf) : fresh?(action, leaf)
+    end
+
+    # What a thing made again keeps only when its file says so: picked anew, one that had another value loses it.
+    CHOSEN = { "annotation" => [ "" ], "storage_policy_id" => [ "" ], "disk[].storage_policy_id" => [ "" ], "hv_mode" => [ "", "hvAuto" ], "ept_rvi_mode" => [ "", "automatic" ],
+               "guest_id" => [], "network_interface[].mac_address" => [] }.freeze
+
+    def picked?(action, leaf)
+      return false unless PICKED.fetch(action.type, []).include?(leaf.key)
+
+      leaf.before.nil? || !CHOSEN.key?(leaf.key) || CHOSEN.fetch(leaf.key).include?(leaf.before)
     end
 
     def provider_only?(type, leaf) = PROVIDER_ONLY.fetch(type, []).any? { leaf.key == _1 || leaf.key.start_with?("#{_1}.") }
@@ -95,9 +111,12 @@ module Runs
     def unset?(type, leaf) = unset_value?(type, leaf.key, leaf.after)
 
     # The same for one made again, unless what it replaces had it set: then it is a change.
-    def fresh?(action, leaf) = unset?(action.type, leaf) && (action.create? || unset_value?(action.type, leaf.key, leaf.before))
+    def fresh?(action, leaf) = unset?(action.type, leaf) && (action.create? || leaf.added || unset_value?(action.type, leaf.key, leaf.before))
 
+    # nil is what a side that doesn't mention it says.
     def unset_value?(type, key, value)
+      return true if value.nil?
+
       defaults = DEFAULTS.fetch(type, {})
       return value == defaults[key] if defaults.key?(key)
 

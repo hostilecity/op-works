@@ -31,15 +31,19 @@
       <% end %>
       <% if change.access_list %><%= render "access_list", change: %><% end %>
       <% if facts["also"].any? %>
-        <div class="chg-also" id="also_changes">
-          <h2>Also changes, from outside this request</h2>
+        <%# Its own instance's settings nothing above says, then what isn't this request's at all. %>
+        <% facts["also"].partition { _1["own"] }.zip([ "Also changes", "Also changes, from outside this request" ], %w[also_own also_changes]).each do |list, heading, id| %>
+        <% next if list.empty? %>
+        <div class="chg-also" id="<%= id %>">
+          <h2><%= heading %></h2>
           <ul>
-            <% facts["also"].each do |also| %>
+            <% list.each do |also| %>
               <li><span class="font-mono"><%= also["address"] %></span><%= " (#{also['root']})" if change.roots.size > 1 %><br>
                 <%= also["action"] %><% if also["changes"].any? %>: <span class="font-mono"><%= also["changes"].map { also_setting(_1) }.join(", ") %></span><% end %></li>
             <% end %>
           </ul>
         </div>
+        <% end %>
       <% end %>
       <%# What approving brings; once it's approved, the page says what happened instead. %>
       <% bounds = change_bounds(change, facts) if waiting %>

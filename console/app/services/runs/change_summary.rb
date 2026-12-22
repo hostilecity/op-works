@@ -5,8 +5,8 @@ module Runs
   #
   # Every action of every root's plan, and every output it changes, is one of two things:
   #
-  # - described: a rule for this kind of change, this resource and every setting the action changes. It adds rows (label,
-  #   before, after) and effects;
+  # - described: a rule for this kind of change and this resource takes it, and each setting it changes is really in the
+  #   rows and effects, before and after (vouched?), or is on the short list of harmless ones (Harmless);
   # - anything else: listed whole in "also", by address, action and each changed setting. A setting, a resource type, an
   #   action or an address no rule knows lands here, so nothing is ever left out. complete ("Nothing else changes") is
   #   true only when also is empty, and never for a services change, whose check can't prove it.
@@ -21,6 +21,7 @@ module Runs
     # What the change does can't be told from what the worker has: it has no summary.
     class Unknown < StandardError; end
 
+    include Harmless
     include InstanceRules
     include CloudflareRules
     include FirewallRules
@@ -45,22 +46,28 @@ module Runs
       @also = []
       @power_off = plan ? plan.powering_off : []
       @off_already = plan ? plan.off_already : []
+      @texts = Hash.new { |held, action| held[action] = [] }.compare_by_identity # what each action's rule wrote
+      @said = Hash.new { |held, action| held[action] = {} }.compare_by_identity # each setting's words, by side
+      @parts = {}.compare_by_identity
+      @through = {}.compare_by_identity
     end
 
     def to_h
-      actions = @plans.flat_map { |root, plan| plan.resource_changes.map { PlanAction.new(_1, root:) } }
+      @actions = @plans.flat_map { |root, plan| plan.resource_changes.map { PlanAction.new(_1, root:) } }
       outputs = @plans.flat_map { |root, plan| plan.output_changes.map { |name, change| [ root, name, change ] } }
-      @actions = actions
       about
-      actions.each { |action| list(action) unless action.managed? && !action.deposed? && described?(action) }
+      ruled = @actions.select { |action| action.managed? && !action.deposed? && by_rule?(action) }
       about_services if @change.kind == "request" # after the instance they go on
+      nothing_planned
+      # Only once every rule has written, since one thing's setting may be said in another's row.
+      @actions.each { |action| list(action) unless ruled.any? { _1.equal?(action) } && vouched?(action) }
       outputs.each { |root, name, change| list_output(root, name, change) unless output_described?(root, name, change) }
-      @plans.each { |root, plan| plan.unread_changes.each { |section, address| @also << { "address" => address.to_s, "root" => Tenants::Roots.label(root), "action" => section.humanize(capitalize: false), "changes" => [] } } }
+      @plans.each { |root, plan| around(root, plan) }
       marked
       restarts
       services = @change.kind == "services"
-      { "rows" => @rows, "effects" => @effects.uniq, "also" => @also, "complete" => !services && @also.empty?, "nothing" => !services && actions.empty? && outputs.empty? && @also.empty?,
-        "destroys" => actions.any?(&:destroys?) || outputs.any? { |_, _, change| Array(change["actions"]).include?("delete") }, "power_off" => @power_off, "log" => @read_log == true }.merge(services_baseline)
+      { "rows" => @rows, "effects" => @effects.uniq, "also" => @also, "complete" => !services && @also.empty?, "nothing" => !services && @actions.empty? && outputs.empty? && @also.empty? && !@carries_on,
+        "destroys" => @actions.any?(&:destroys?) || outputs.any? { |_, _, change| Array(change["actions"]).include?("delete") }, "power_off" => @power_off, "log" => @read_log == true }.merge(services_baseline)
     end
 
     private
@@ -75,15 +82,82 @@ module Runs
     # What the change is about besides its plan's actions.
     def about = ABOUT.key?(@change.kind) && send(ABOUT.fetch(@change.kind))
 
-    def described?(action) = marker?(action).present? || by_kind?(action)
+    # Whether a rule takes the action. That isn't enough for it to count as described: vouched? checks the rule's words.
+    def by_rule?(action)
+      @acting = action
+      marker?(action).present? || (RULES.key?(@change.kind) && send(RULES.fetch(@change.kind), action) == true)
+    ensure
+      @acting = nil
+    end
 
-    def by_kind?(action) = RULES.key?(@change.kind) && send(RULES.fetch(@change.kind), action) == true
+    # Whether every setting the action changes is on the page: its value before and its value after, in words that
+    # differ and that a row or an effect really has. The one way past that is HARMLESS, a short list with a reason each.
+    # So a rule that takes an action and leaves a setting out can't make the summary say nothing else changes.
+    def vouched?(action)
+      told = @parts.key?(action) || @texts[action].any?
+      return told if action.delete? || action.forget?
+      return false if action.create? && !told
+      return false if action.update? && action.changed.all? { PlanSettings.provider_only?(action.type, _1) }
 
-    # Adds a row, unless the plan doesn't say what it is about: then nothing is described, and the action is listed.
+      action.changed.all? { |leaf| (PlanSettings.nobodys?(action, leaf) && !off?(action, leaf)) || harmless?(action, leaf) || told?(action, leaf) }
+    end
+
+    def told?(action, leaf)
+      return false if leaf.hidden
+
+      was, now = said_of(action, leaf.path)
+      # A disk that comes or goes is said by its volume; its other settings when it comes still have to be said.
+      return written?(action, leaf, @said[action].dig([ "disk", leaf.path[1], "path" ], :before)) if leaf.dropped
+      return written?(action, leaf, now) if action.create? || leaf.added
+
+      written?(action, leaf, was) && written?(action, leaf, now) && was != now
+    end
+
+    # A block's or a list's words cover what is in it.
+    def said_of(action, path)
+      found = path.size.downto(1).filter_map { @said[action][path.first(_1)] }.first.to_h
+      found.values_at(:before, :after)
+    end
+
+    # Whether the words are in what the action's rule wrote, as whole words, not part of a longer name or number; for a
+    # setting said through another's row, in anything written.
+    def written?(action, leaf, words)
+      return false if words.blank?
+
+      elsewhere = @through[action].to_a.any? { leaf.path.first(_1.size) == _1 }
+      whole = /(?<!\w|\w[.\-\/:])#{Regexp.escape(words)}(?!\w|[.\-\/:]\w)/
+      (elsewhere ? @texts.values.flatten : @texts[action]).any? { _1.match?(whole) }
+    end
+
+    # A setting's value on one side, in words for a row or an effect, remembered as what says it. The block puts it in
+    # words; without one it is the value itself.
+    def say(action, side, *path)
+      value = action.public_send(side, *path)
+      words = [ PlanAction::HIDDEN, PlanAction::LATER ].include?(value) || !block_given? ? value : yield(value)
+      tell(action, side, *path, words.to_s)
+    end
+
+    # The same for words a rule worked out from more than the value: the allow list a policy's ID is of.
+    def tell(action, side, *path, words)
+      (@said[action][path] ||= {})[side] = words
+      words
+    end
+
+    # The setting is said in another's row: an alias in the rule that uses it, a disk in its volume's row.
+    def through(action, *path) = (@through[action] ||= []) << path
+
+    # The action goes with another that has its row (a policy with its hostname). why: for whoever reads the rule.
+    def part_of(action, _why) = @parts[action] = true
+
     def row(label, value, was: nil, note: nil, lines: nil, gone: false)
-      return false if label.blank? || (value.blank? && lines.nil?)
+      return false if label.blank? || (value.blank? && lines.nil?) # the plan doesn't say what it is about
 
       @rows << { "label" => label, "was" => was&.to_s, "value" => value.to_s, "note" => note.presence, "lines" => lines, "gone" => gone || nil }.compact
+      written(label, was, value, note, *lines)
+    end
+
+    def written(*texts)
+      @texts[@acting].concat(texts.compact.map(&:to_s))
       true
     end
 
@@ -92,23 +166,61 @@ module Runs
     # level: "bad" (something is lost, for good), "warn" (something stops for a while), or "note".
     def effect(level, text)
       @effects << { "level" => level, "text" => text }
-      true
+      written(text)
     end
-
-    # Whether the rule covers every setting the action changes.
-    def covers?(action, *known) = PlanSettings.left_over(action, known).empty?
 
     # In the change's own instance's module.
     def own?(action, resource) = action.address == "module.#{@name}.#{resource}"
 
+    # What an empty plan's approval still does, when it isn't nothing.
+    def nothing_planned
+      return carries_on_growing if @change.kind == "volume_grow"
+
+      carries_on_rebuilding if @change.kind == "rebuild"
+    end
+
+    # What else the plan says about itself: that it isn't whole, sections nothing here reads, what changed outside
+    # Terraform before it, and records that only move.
+    def around(root, plan)
+      label = Tenants::Roots.label(root)
+      @also << { "address" => "The plan", "root" => label, "action" => "isn't complete: #{plan.unfinished}", "changes" => [] } if plan.unfinished
+      plan.unread_changes.each { |section, address| @also << { "address" => address.to_s, "root" => label, "action" => section.humanize(capitalize: false), "changes" => [] } }
+      plan.acted_on_drift.each { |change| list_drift(PlanAction.new(change, root:)) }
+      moved = plan.only_moved.size
+      effect("note", "#{moved} #{'record'.pluralize(moved)} in Terraform's state #{moved == 1 ? 'is' : 'are'} renamed, which changes nothing else") if moved.positive?
+    end
+
+    # Something changed by hand, or by itself, that this plan then acts on. What only the provider keeps isn't a change.
+    # One the plan sets again is in its own action already, from what it was changed to.
+    def list_drift(action)
+      again = @actions.find { _1.root == action.root && _1.address == action.address }.changed.map(&:path)
+      leaves = action.delete? ? [] : action.changed.reject { PlanSettings.provider_only?(action.type, _1) || again.include?(_1.path) || (action.type == "vsphere_virtual_machine" && _1.key == "disk[].size" && harmless?(action, _1)) }
+      return if leaves.empty? && !action.delete?
+
+      @also << { "address" => action.address, "root" => Tenants::Roots.label(action.root), "action" => action.delete? ? "was deleted outside Terraform" : "was changed outside Terraform", "own" => own_thing?(action.address),
+                 "changes" => leaves.map { listed(action, _1) } }.compact
+    end
+
     # An action no rule describes, whole: every setting it changes by name, and its value where it may be shown. One
-    # that creates leaves out what nobody set; one that only deletes says so.
+    # that creates leaves out what nobody set, of a type whose settings are known; one that only deletes says so.
     def list(action)
-      leaves = if action.delete? || action.forget? then []
-      else action.changed.reject { action.create? && !_1.unknown && PlanSettings.unset?(action.type, _1) }
-      end
-      leaves = leaves.reject { action.create? && _1.unknown && (PlanSettings.provider_only?(action.type, _1) || !PlanSettings.readable?(action, _1)) }
-      @also << { "address" => action.address, "root" => Tenants::Roots.label(action.root), "action" => action.words, "changes" => leaves.map { listed(action, _1) } }
+      leaves = action.delete? || action.forget? ? [] : action.changed
+      leaves = leaves.reject { action.create? && set_by_nobody?(action, _1) }
+      @also << { "address" => action.address, "root" => Tenants::Roots.label(action.root), "action" => action.words, "own" => own_thing?(action.address), "changes" => leaves.map { listed(action, _1) } }.compact
+    end
+
+    def set_by_nobody?(action, leaf)
+      known = PlanSettings::READABLE.key?(action.type)
+      return known ? PlanSettings.unset?(action.type, leaf) : leaf.after.nil? unless leaf.unknown
+
+      !known || PlanSettings.provider_only?(action.type, leaf) || !PlanSettings.readable?(action, leaf)
+    end
+
+    # Whether the address is one of the change's own things, so an action listed there isn't from outside the request.
+    def own_thing?(address)
+      own = [ "module.#{@name}.", "module.tunnel_#{@name}.", "module.access_control_#{@name}.", "module.access_#{@name}.", "vsphere_virtual_disk.#{@name}_" ]
+      own << %(module.tenant["#{@change.tenant_key}"].) << %(vsphere_host_port_group.tenant["#{@change.tenant_key}"]) if @change.kind == "tenant"
+      own.any? { address.start_with?(_1) } || nil
     end
 
     def listed(action, leaf)
@@ -161,12 +273,13 @@ module Runs
       (value % 1024).zero? ? "#{value / 1024} GB" : "#{value} MB"
     end
 
-    # A DNS record's full name: the zone's, as the plan read it, after the record's.
+    # A DNS record's full name: the zone's, as the plan read it, after the record's. It says the zone only when it knows it.
     def fqdn(action, side)
-      name = action.public_send(side, "name").to_s
       id = action.public_send(side, "zone_id")
       zone = plan_of(action).resources_of("cloudflare_zone", data: true).values.find { id.present? && [ _1["id"], _1["zone_id"] ].include?(id) }&.dig("name")
-      zone.nil? || name == zone || name.end_with?(".#{zone}") ? name : "#{name}.#{zone}"
+      full = say(action, side, "name") { |name| zone.nil? || name == zone || name.to_s.end_with?(".#{zone}") ? name : "#{name}.#{zone}" }
+      say(action, side, "zone_id") { full } if zone
+      full
     end
 
     def plan_of(action) = @plans.fetch(action.root)

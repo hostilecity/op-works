@@ -3,6 +3,7 @@
 <section class="chg-card chg-alert <%= notice.tone %>" id="change_notice" aria-label="What happened">
   <p class="now"><%= notice.now %></p>
   <% if notice.why.present? && notice.why != notice.now %><p class="why"><%= notice.why %></p><% end %>
+  <% if page.power_off_at && notice.now != page.power_sentence %><p><%= page.power_sentence %></p><% end %>
   <% if page.confirm_power_first? %><p>Turn it on in ESXi, or leave it off, then confirm.</p><% end %>
   <% if change.resume? %>
     <%= render "move_ways", change:, page: %>
@@ -13,7 +14,7 @@
         <%= button_to "#{page.name}'s power is how I want it", power_checked_change_request_path(change), class: page.confirm_power_first? ? "btn" : "btn-outline", form: { id: "power_checked" } %>
       <% end %>
       <% if change.replan? %>
-        <%= button_to "Reject", reject_change_request_path(change), class: "btn-outline", form: { data: { turbo_confirm: "Reject this change? Nothing will be done, and its pull request is closed." } } %>
+        <%= button_to "Reject", reject_change_request_path(change), class: "btn-outline", form: { data: { turbo_confirm: "Reject this change? #{page.reject_words} Its pull request is closed." } } %>
       <% end %>
       <% if change.failed? && change.checks_main? && (instance = Instance.current.find_by(tenant: change.root, name: change.instance_name)) %>
         <%= link_to "#{instance.name}'s Services tab", instance_path(instance, tab: "services") %>

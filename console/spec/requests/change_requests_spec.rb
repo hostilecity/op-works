@@ -172,7 +172,7 @@ RSpec.describe "Changes", :signed_in, type: :request do
   it "plans a merged change again after its apply failed, and only then" do
     post plan_again_change_request_path(change)
     expect(flash[:notice]).to eq("Only a failed change that offers Plan again can be planned again, once no later change of its file is open.")
-    change.update!(state: "failed", merge_sha: "c" * 40, failure: "terraform apply exited with status 1")
+    change.update!(state: "failed", merge_sha: "c" * 40, failure: "terraform apply exited with status 1", touched_at: Time.current)
     get change_request_path(change)
     expect(page.at_css("h1").text).to eq("Create stg-fleet didn't finish")
     expect(page.at_css("#change_notice").text.squish).to include("It failed partway, so stg-fleet may be partly changed.", "terraform apply exited with status 1", "Try again")
@@ -290,7 +290,8 @@ RSpec.describe "Changes", :signed_in, type: :request do
 
       retire.update_columns(fleet_state: "by_hand", fleet_host_id: nil, fleet_note: "The console didn't pre-register sandbox's host, so it doesn't retire it.")
       get change_request_path(retire)
-      expect(page.text).to include("Retire its host in fleet-cmdb yourself.", "Needs attention", "sandbox is gone.")
+      expect(page.text).to include("Retire its host in fleet-cmdb yourself.", "sandbox is gone.")
+      expect(page.at_css("#change_status").text).to eq("Done") # with a note: nothing here can be tried again
       expect(page.at_css("a[href='https://fleet.example.com/?q=sandbox']").text).to include("Find sandbox in fleet-cmdb")
       expect(page.css("form[action='#{retire_fleet_host_change_request_path(retire)}']")).to be_empty # never retried: no host is the console's
       post retire_fleet_host_change_request_path(retire)
@@ -299,12 +300,14 @@ RSpec.describe "Changes", :signed_in, type: :request do
       retire.update_columns(fleet_state: "absent", fleet_note: "fleet-cmdb has no host with the hostname sandbox.")
       get change_request_path(retire)
       expect(page.text).to include("fleet-cmdb has no matching host.", "Find sandbox in fleet-cmdb")
+      expect(page.at_css("#change_status").text).to eq("Done")
 
       retire.update_columns(fleet_state: nil, fleet_host_id: 245)
       post retire_fleet_host_change_request_path(retire)
       expect(retire.reload).to have_attributes(fleet_state: "unchecked", fleet_note: include("fleet-cmdb isn't set up")) # still not set up
       get change_request_path(retire)
       expect(page.text).to include("Its host wasn't checked in fleet-cmdb.", "Try again")
+      expect(page.at_css("#change_status").text).to eq("Needs attention")
 
       Instance.create!(tenant: "legacy/shadetree", name: "sandbox", address: "module.sandbox", in_git: true, in_state: true)
       get change_request_path(retire)

@@ -221,6 +221,7 @@ RSpec.describe "Services change jobs" do
       described_class.perform_now(run.id)
       expect(change.reload).to have_attributes(state: "waiting_for_approval", plan_hash: fingerprint(file.content, tree: "d" * 40))
       expect(tool_calls("ansible-playbook").map { _1["args"].include?("--check") }).to eq([ true ])
+      expect(change).to be_untouched # a check changes nothing
     end
 
     it "fails the merged change when Ansible doesn't finish, so Plan again can check main again" do
@@ -230,7 +231,7 @@ RSpec.describe "Services change jobs" do
       change.approve!(actor: operator, plan_hash: change.plan_hash)
       run = change.reload.apply_run
       described_class.perform_now(run.id)
-      expect(change.reload).to have_attributes(state: "failed", failure: "Ansible didn't finish on stg-shadetree (1 unreachable, 0 failed)", merge_sha: "c" * 40)
+      expect(change.reload).to have_attributes(state: "failed", failure: "Ansible didn't finish on stg-shadetree (1 unreachable, 0 failed)", merge_sha: "c" * 40, touched_at: be_present)
       expect(change.plan_again?).to be(true)
 
       answer("recap", "")

@@ -6,7 +6,7 @@ module ChangePlans
   # A new VM as the plan has it: what modules/vm sets, the provider's defaults, and what only the apply will know.
   def new_vm(name, cpus: 2, memory: 4096, disk: 40, image: "/rails/storage/images/debian13-1.0.0.ova", volumes: [], **over)
     defaults = Runs::PlanSettings::DEFAULTS.fetch("vsphere_virtual_machine").reject { |key, _| key.include?("[]") }
-    { **defaults, "name" => name, "num_cpus" => cpus, "memory" => memory, "guest_id" => "debian12_64Guest", "datacenter_id" => "dc", "resource_pool_id" => "pool", "datastore_id" => "ds",
+    { **defaults, "name" => name, "num_cpus" => cpus, "memory" => memory, "guest_id" => "debian11_64Guest", "datacenter_id" => "dc", "resource_pool_id" => "pool", "datastore_id" => "ds",
       "host_system_id" => "host", "enable_disk_uuid" => volumes.any?, "folder" => nil, "tags" => nil, "clone" => [], "vapp" => [], "cdrom" => [], "nested_hv_enabled" => false, "boot_delay" => 0,
       "ovf_deploy" => [ { "local_ovf_path" => image, "disk_provisioning" => "thin", "allow_unverified_ssl_cert" => false, "enable_hidden_properties" => false, "remote_ovf_url" => nil } ],
       "extra_config" => { "guestinfo.metadata" => "bWV0YQ==", "guestinfo.metadata.encoding" => "base64", "guestinfo.userdata" => "c2VjcmV0", "guestinfo.userdata.encoding" => "base64" },
@@ -38,14 +38,16 @@ module ChangePlans
 
   def firewall_rule(source: "any", to: "any", port: "", protocol: "TCP", on: "opt5", action: "pass", description: "opw rule", **over)
     states = Runs::PlanSettings::STATES.each_with_object({}) { |key, held| key.split(".").then { |*path, last| path.reduce(held) { |at, part| at[part] ||= {} }[last] = -1 } }
-    { "enabled" => true, "sequence" => 100, "no_xmlrpc_sync" => false, "description" => description, "categories" => [], "interface" => { "interface" => Array(on), "invert" => false },
+    { "enabled" => true, "sequence" => 5000, "no_xmlrpc_sync" => false, "description" => description, "categories" => [], "interface" => { "interface" => Array(on), "invert" => false },
       "filter" => { "quick" => true, "action" => action, "direction" => "in", "ip_protocol" => "inet", "protocol" => protocol, "allow_options" => false, "icmp_type" => [], "log" => false, "schedule" => "",
                     "tcp_flags" => [], "tcp_flags_out_of" => [], "source" => { "net" => source, "port" => "", "invert" => false }, "destination" => { "net" => to, "port" => port, "invert" => false } },
-      "stateful_firewall" => { **states, "type" => "keep", "policy" => "", "overload_table" => "", "no_pfsync" => false } }.merge(over.transform_keys(&:to_s))
+      "stateful_firewall" => { **states, "type" => "keep", "policy" => "", "overload_table" => "", "no_pfsync" => false },
+      "traffic_shaping" => { "shaper" => "", "reverse_shaper" => "" }, "source_routing" => { "gateway" => "", "disable_reply_to" => false, "reply_to" => "" },
+      "priority" => { "match" => -1, "set" => -1, "low_delay_set" => -1, "match_tos" => "" }, "internal_tagging" => { "set_local" => "", "match_local" => "" } }.merge(over.transform_keys(&:to_s))
   end
 
   def port_forward(port:, target:, target_port:, **over)
-    { "enabled" => true, "sequence" => 100, "interface" => [ "wan" ], "ip_protocol" => "inet", "protocol" => "tcp", "source" => { "net" => "any", "port" => "", "invert" => false }, "log" => false,
+    { "enabled" => true, "sequence" => 5000, "interface" => [ "wan" ], "ip_protocol" => "inet", "protocol" => "tcp", "source" => { "net" => "any", "port" => "", "invert" => false }, "log" => false,
       "destination" => { "net" => "wanip", "port" => port, "invert" => false }, "target" => { "ip" => target, "port" => target_port }, "nat_reflection" => "default", "description" => "opw forward" }.merge(over.transform_keys(&:to_s))
   end
 
@@ -62,6 +64,18 @@ module ChangePlans
     { "address" => address, "module_address" => address[/\Amodule\.[^.\[]+(?:\["[^"]+"\])?/], "mode" => mode, "type" => type, "name" => address.split(".").last[/\A[^\[]+/], "change" => change, "deposed" => deposed }.compact
   end
 
+  # What modules/placement looks up: the host's own place, and its networks. "net-1" is the private network.
+  LOOKUPS = { "vsphere_datacenter" => [ { "id" => "dc", "name" => "dc-01" } ], "vsphere_host" => [ { "id" => "host", "name" => "esxi-01", "resource_pool_id" => "pool" } ],
+              "vsphere_datastore" => [ { "id" => "ds", "name" => "datastore1" } ],
+              "vsphere_network" => [ { "id" => "net-1", "name" => "Private Network" }, { "id" => "net-public", "name" => "Public Network" }, { "id" => "net-ci", "name" => "t_ci" } ] }.freeze
+
+  def self.lookups
+    LOOKUPS.flat_map { |type, all| all.each_with_index.map { |values, i| { "address" => "module.placement.data.#{type}.n#{i}", "mode" => "data", "type" => type, "values" => values } } }
+  end
+
+  # The variables every root's plan takes.
+  SETTINGS = { "cloudflare_account_id" => "acc", "access_otp_idp_id" => "otp" }.freeze
+
   # held: other resources state has, by address; the rest of the plan's own come from its changes.
   def plan_of(*changes, held: {}, variables: {}, outputs: {}, **extra)
     calls = changes.filter_map { _1["module_address"] if _1["type"] == "vsphere_virtual_machine" }.uniq.to_h { [ _1.delete_prefix("module."), { "source" => "../../modules/vm" } ] }
@@ -71,9 +85,9 @@ module ChangePlans
       all = held.to_h { |address, values| [ address, [ planned(address, "no-op")["type"], values ] ] }.merge(own)
       resources = all.map { |address, (type, values)| { "address" => address, "mode" => "managed", "type" => type, "name" => address.split(".").last, "values" => values } }
       root, inside = resources.partition { !_1["address"].start_with?("module.") }
-      { "resources" => root + [ zone ], "child_modules" => inside.group_by { _1["address"][/\Amodule\.[^.\[]+(?:\["[^"]+"\])?/] }.map { |address, list| { "address" => address, "resources" => list } } }
+      { "resources" => root + [ zone, *ChangePlans.lookups ], "child_modules" => inside.group_by { _1["address"][/\Amodule\.[^.\[]+(?:\["[^"]+"\])?/] }.map { |address, list| { "address" => address, "resources" => list } } }
     end
-    Runs::TerraformPlan.new({ "format_version" => "1.2", "resource_changes" => changes, "output_changes" => outputs, "variables" => variables.transform_values { { "value" => _1 } },
+    Runs::TerraformPlan.new({ "format_version" => "1.2", "resource_changes" => changes, "output_changes" => outputs, "variables" => SETTINGS.merge(variables).transform_values { { "value" => _1 } },
                               "configuration" => { "root_module" => { "module_calls" => calls } }, "prior_state" => { "values" => { "root_module" => side.("before") } },
                               "planned_values" => { "root_module" => side.("after") } }.merge(extra.transform_keys(&:to_s)))
   end

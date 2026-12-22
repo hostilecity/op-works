@@ -67,6 +67,29 @@ RSpec.describe "A change's page", :signed_in, type: :request do
       expect(page.at_css("form#reject_change")["action"]).to eq(reject_change_request_path(change))
     end
 
+    it "says Also changes for a setting of its own instance, apart from what is outside this request" do
+      both = plan_of(planned("module.db-1.vsphere_virtual_machine.this", "update", before: old_vm("db-1"), after: old_vm("db-1").merge("cpu_hot_add_enabled" => true)),
+                     planned("module.cache-1.vsphere_virtual_machine.this", "update", before: old_vm("cache-1"), after: old_vm("cache-1", memory: 8192)))
+      show(waits!(change!("resize", title: "Resize db-1"), both))
+      expect([ text("#also_own h2"), text("#also_changes h2") ]).to eq([ "Also changes", "Also changes, from outside this request" ])
+      expect(text("#also_own li")).to include("module.db-1.vsphere_virtual_machine.this", "cpu_hot_add_enabled none → true")
+      expect(page.css("#also_changes li").size).to eq(1)
+    end
+
+    it "gives Terraform's words for outputs, and says when their start is further back" do
+      stub_const("RunsController::LOG_TAIL", 6)
+      waits!(change, grown)
+      lines = [ "Terraform will perform the following actions:", "  # vsphere_virtual_disk.db-1_data will be updated in-place", "  ~ size = 20 -> 40", "Plan: 0 to add, 1 to change, 0 to destroy.", "", "Changes to Outputs:", "  ~ db-1-ipv4 = (known after apply)", "", "Saved the plan" ]
+      lines.each.with_index(1) { |line, i| RunLogLine.create!(run: change.plan_run, position: i, stream: "out", text: line) }
+      show(change)
+      expect(text("#plan_cut")).to eq("Its start isn't here. It's in the full log.")
+      expect(page.css(".chg-log span").map { _1.text.strip }.compact_blank).to eq([ lines[3], lines[5], lines[6].strip ])
+      stub_const("RunsController::LOG_TAIL", 9)
+      show(change)
+      expect(page.at_css("#plan_cut")).to be_nil
+      expect(page.css(".chg-log span").size).to eq(7)
+    end
+
     it "shows what isn't described in full, without the last line, naming every instance the approval lets restart" do
       other = plan_of(planned("module.db-1.vsphere_virtual_machine.this", "update", before: old_vm("db-1"), after: old_vm("db-1", cpus: 4)),
                       planned("module.cache-1.vsphere_virtual_machine.this", "update", before: old_vm("cache-1"), after: old_vm("cache-1", memory: 8192)),
@@ -164,7 +187,7 @@ RSpec.describe "A change's page", :signed_in, type: :request do
       facts = Runs::ChangeSummary.for(change!("request"), request)
       facts["rows"] << { "label" => "Image", "was" => "a", "value" => "b", "gone" => true, "lines" => [ "one", "two" ] }
       show(waits!(ChangeRequest.last, request, summary: facts))
-      expect(page.css(".chg-rows > div").map { _1.text.squish }).to eq([ "New instance db-1 2 vCPU, 4 GB memory, 40 GB system disk", "System debian13-1.0.0", "Image a →becomes b onetwo" ])
+      expect(page.css(".chg-rows > div").map { _1.text.squish }).to eq([ "New instance db-1 2 vCPU, 4 GB memory, 40 GB system disk, on the private network", "System debian13-1.0.0", "Image a →becomes b onetwo" ])
     end
   end
 
@@ -251,26 +274,69 @@ RSpec.describe "A change's page", :signed_in, type: :request do
       expect(text("h1")).to eq("Rebuild db-1 didn't finish")
     end
 
-    it "says nothing was touched only when the one apply said it stopped before anything changed" do
+    it "says nothing was touched only when no apply is recorded as having touched anything, whatever its run said" do
       change.update!(state: "failed", merge_sha: "c" * 40, failure: "held")
-      apply = run!(change, "apply", state: "failed", failure_reason: "refused")
-      change.update!(apply_run: apply)
+      change.update!(apply_run: run!(change, "apply", state: "failed", failure_reason: "refused"))
       show(change)
       expect(text("#change_notice .now")).to eq("Nothing was touched.")
-      run!(change, "propose", state: "failed", failure_reason: "refused") # Try again failed since
+      change.touched! # a removal ran, and what followed was refused
+      first = change.touched_at
+      travel 1.hour # only the first time is kept
+      change.reload.touched!
+      expect(change.reload.touched_at).to be_within(1.second).of(first)
+      travel_back
       show(change)
       expect(text("#change_notice .now")).to eq("It failed partway, so db-1 may be partly changed.")
     end
 
+    it "never says a change from before that record was untouched, once an apply of it ran" do
+      change.update_columns(state: "failed", merge_sha: "c" * 40, failure: "held", touch_recorded: false)
+      show(change)
+      expect(text("#change_notice .now")).to eq("Nothing was touched.") # none ever ran
+      change.update!(apply_run: run!(change, "apply", state: "failed", failure_reason: "refused"))
+      show(change)
+      expect(text("#change_notice .now")).to eq("It failed partway, so db-1 may be partly changed.")
+      waits!(change, grown)
+      show(change)
+      expect(page.at_css("form#reject_change")["data-turbo-confirm"]).to eq("Reject this change? The rest isn't carried out. Anything done already stays done.")
+    end
+
+    it "says what a rejection leaves as it is after a partial apply, and that nothing more was done by a later refusal" do
+      waits!(change, grown)
+      change.update!(failure: "Infra CI failed on pull request #7: nothing was merged.", merge_sha: "c" * 40)
+      change.touched!
+      show(change)
+      expect(text("#change_notice .now")).to eq("Tests failed, so nothing more was done.")
+      expect(page.at_css("form#reject_change")["data-turbo-confirm"]).to eq("Reject this change? The rest isn't carried out. What was done already stays done.")
+      change.update!(state: "rejected", ended_by_label: "sam@example.com", failure: nil)
+      show(change)
+      expect(text(".chg-say")).to eq("Rejected by sam@example.com. It isn't carried out any further. What was done already stays done.")
+      waits!(change, grown, run: run!(change, "apply", state: "failed", failure_reason: "needs_approval"))
+      show(change)
+      expect(text("#change_notice .now")).to eq("Something changed since you approved, so nothing more was done. Check it and approve again.")
+    end
+
+    it "keeps why it can't be approved beside its instance's power" do
+      waits!(change, grown)
+      change.update!(volume_powered_off_at: 2.hours.ago)
+      allow_any_instance_of(ChangeRequest).to receive(:volume_in_use).and_return("PostgreSQL's data is on data. Reject this change.")
+      show(change)
+      expect(text("#change_notice .now")).to eq("PostgreSQL's data is on data. Reject this change.")
+      expect(text("#change_notice")).to include("db-1 was shut down at ", "isn't known to be on again.", "db-1's power is how I want it")
+    end
+
     it "names what may be partly changed, by kind" do
       { "access" => [ "network", [ { "tenant_access" => { "tenant" => "shop", "state" => rules } } ], "the firewall" ], "tenant" => [ "network", [ { "tenants" => { "tenant" => "shop", "step" => "assign", "entries" => [] } } ], "shop" ] }.each do |kind, (root, files, words)|
-        show(change!(kind, root:, files:, state: "failed", merge_sha: "c" * 40, failure: "x"))
+        show(change!(kind, root:, files:, state: "failed", merge_sha: "c" * 40, failure: "x", touched_at: Time.current))
         expect(text("#change_notice .now")).to eq("It failed partway, so #{words} may be partly changed.")
         expect(text(".chg-meta")).to end_with("tenant shop")
       end
-      delete = change!("volume_delete", volume_path: volume, files: [ { "write" => write.merge("volumes" => []) } ], state: "failed", merge_sha: "c" * 40, failure: "x")
+      delete = change!("volume_delete", volume_path: volume, files: [ { "write" => write.merge("volumes" => []) } ], state: "failed", merge_sha: "c" * 40, failure: "x", touched_at: Time.current)
       show(delete)
       expect(text("#change_notice .now")).to eq("It failed partway, so db-1 may be partly changed. Volume data is disconnected from db-1.")
+      delete.update!(failure: "couldn't unmount data on db-1: 1 unreachable, 0 failed")
+      show(delete)
+      expect(text("#change_notice .now")).to end_with("Volume data may be disconnected from db-1.")
       delete.update!(merge_sha: nil, pr_number: 7, approved_at: Time.current) # it unmounts before the merge
       show(delete)
       expect(text("#change_notice .now")).to eq("Volume data may be disconnected from db-1, and nothing else was touched. Try again finds out where it stopped.")
@@ -278,6 +344,9 @@ RSpec.describe "A change's page", :signed_in, type: :request do
       waits!(delete, plan_of(planned("vsphere_virtual_disk.db-1_data", "delete", before: volume_file(volume, 10))), run: run!(delete, "apply", state: "failed", failure_reason: "needs_approval"))
       show(delete)
       expect(text("#change_notice .now")).to end_with("Check it and approve again. Volume data is disconnected from db-1 until this is approved.")
+      delete.update!(touched_at: nil)
+      show(delete)
+      expect(text("#change_notice .now")).to eq("Something changed since you approved, so nothing was done. Check it and approve again.")
     end
 
     it "says each refusal before the merge in a sentence, with its own words under it, and any other as it is" do
@@ -346,7 +415,7 @@ RSpec.describe "A change's page", :signed_in, type: :request do
       check = change!("services", files: [ { "services" => { "name" => "db-1", "services" => {}, "main" => true } } ], state: "failed", failure: "x")
       show(check)
       expect([ text("h1"), text("#change_status"), text("#change_notice .now") ]).to eq([ "Bring db-1's services up to date", "Not done", "Nothing was done." ])
-      check.update_columns(apply_run_id: run!(check, "service_apply", state: "failed", failure_reason: "exit_status").id)
+      check.update_columns(apply_run_id: run!(check, "service_apply", state: "failed", failure_reason: "exit_status").id, touched_at: Time.current)
       show(check)
       expect(text("#change_notice .now")).to eq("It failed partway, so db-1 may be partly changed. Check and approve again from its Services tab.")
     end

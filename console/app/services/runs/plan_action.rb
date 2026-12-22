@@ -8,11 +8,12 @@ module Runs
 
     # One setting that changes. path: its keys from the resource down (["disk", 0, "size"]); key: the same with each
     # list position as [] ("disk[].size"), which rules go by. hidden: marked sensitive, before or after; unknown: only
-    # known after the apply.
-    Leaf = Data.define(:path, :before, :after, :hidden, :unknown) do
-      def key = path.each_with_object(+"") { |part, words| words << (part.is_a?(Integer) ? "[]" : "#{'.' unless words.empty?}#{part}") }
+    # known after the apply. A disk's second key is its volume's file or its label; added, dropped: that disk is only there
+    # after, or only before.
+    Leaf = Data.define(:path, :before, :after, :hidden, :unknown, :added, :dropped) do
+      def key = path.each_with_index.with_object(+"") { |(part, i), words| words << (part.is_a?(Integer) || (i == 1 && path.first == "disk") ? "[]" : "#{'.' unless words.empty?}#{part}") }
 
-      def name = path.each_with_object(+"") { |part, words| words << (part.is_a?(Integer) ? "[#{part}]" : "#{'.' unless words.empty?}#{part}") }
+      def name = path.each_with_object(+"") { |part, words| words << (part.is_a?(Integer) || (!words.empty? && words == "disk") ? "[#{part}]" : "#{'.' unless words.empty?}#{part}") }
 
       def top = path.first.to_s
     end
@@ -58,46 +59,95 @@ module Runs
       deposed? ? "#{said} (a leftover copy)" : said
     end
 
-    # A value before or after the action, by its keys.
+    # A value before or after the action, by its keys. A disk is known by its volume's file or its label, not its place in
+    # the list: before("disk", "disk0", "size").
     def before(*path) = read("before", path)
 
     def after(*path) = read("after", path)
 
-    # A list of blocks (disks), as it is before or after; nil when anything in it is marked sensitive.
-    def blocks(side, name)
-      return nil if hidden?([ name ])
+    # The disks before or after, by what each is known by; nil when a sensitive mark covers one, or two can't be told
+    # apart.
+    def disks(side)
+      return nil if hidden?([ "disk" ])
 
-      Array(@change.dig("change", side).to_h[name]).map(&:to_h)
+      held = sides[side].to_h["disk"]
+      held.is_a?(Hash) ? held : ({} if held.blank?)
     end
 
-    def unknown_blocks(name) = Array(@change.dig("change", "after_unknown").then { _1.is_a?(Hash) ? _1[name] : nil }).map { _1.is_a?(Hash) ? _1 : {} }
+    # Whether a list holds one thing, which only the apply will know (a new thing's ID), and nothing beside it.
+    def one_to_come?(name)
+      later = @change.dig("change", "after_unknown")
+      raw = Array(@change.dig("change", "after").to_h[name])
+      later.is_a?(Hash) && later[name] == [ true ] && raw.size <= 1 && raw.compact.empty?
+    end
 
     # Every setting that differs, or is only known after the apply.
     def changed
       @changed ||= begin
-        old, new = leaves(@change.dig("change", "before")), leaves(@change.dig("change", "after"))
-        later = marked(@change.dig("change", "after_unknown"))
+        old, new = leaves(sides["before"]), leaves(sides["after"])
+        later = marked(sides["after_unknown"])
         paths = old.keys | new.keys | later
         # An empty list before and its items after are one setting's change, the items'.
         paths.reject { |path| old[path].blank? && new[path].blank? && !later.include?(path) && paths.any? { _1.size > path.size && _1.first(path.size) == path } }
              .select { |path| old[path] != new[path] || later.include?(path) }
-             .map { |path| Leaf.new(path:, before: old[path], after: new[path], hidden: hidden?(path), unknown: later.include?(path)) }
+             .map do |path|
+               Leaf.new(path:, before: old[path], after: new[path], hidden: hidden?(path), unknown: later.include?(path), added: disk_missing?(path, "before"), dropped: disk_missing?(path, "after"))
+             end
+      end
+    end
+
+    # A resource's values with each part its mask (sensitive_values) marks as "a hidden value".
+    def self.masked(value, mask)
+      case mask
+      when true then HIDDEN
+      when Hash then value.is_a?(Hash) ? value.to_h { |key, inner| [ key, masked(inner, mask[key]) ] } : value
+      when Array then value.is_a?(Array) ? value.each_with_index.map { |inner, i| masked(inner, mask[i]) } : value
+      else value
       end
     end
 
     private
 
+    # The change's values and marks, with its disks keyed by what each is known by when every one can be told.
+    def sides
+      @sides ||= begin
+        change = @change["change"].to_h
+        ids = %w[before after].to_h { |side| [ side, disk_ids(change[side].to_h["disk"]) ] }
+        %w[before after after_unknown before_sensitive after_sensitive].to_h do |name|
+          value = change[name]
+          next [ name, value ] unless ids.values.all? && value.is_a?(Hash) && value["disk"].is_a?(Array)
+
+          known = ids.fetch(name.start_with?("before") ? "before" : "after")
+          [ name, value.merge("disk" => value["disk"].each_with_index.to_h { |disk, i| [ known[i] || i, disk ] }) ]
+        end
+      end
+    end
+
+    # Each disk's volume file, or its label; nil when one has neither, two have the same, or a sensitive mark covers
+    # what they are known by, so a hidden name is never part of a setting's.
+    def disk_ids(disks)
+      return [] if disks.blank?
+      return nil unless disks.is_a?(Array) && disks.all?(Hash)
+      return nil if %w[before_sensitive after_sensitive].any? { |side| marked(@change.dig("change", side)).any? { |path| path.empty? || (path.first == "disk" && (path.size < 3 || %w[label path].include?(path[2]))) } }
+
+      ids = disks.map { _1["attach"] ? TerraformPlan.volume_path(_1["path"]) : _1["label"].to_s }
+      ids if ids.none?(&:empty?) && ids.uniq.size == ids.size
+    end
+
+    # Whether the setting is of a disk that side doesn't have.
+    def disk_missing?(path, side) = path.first == "disk" && path[1].is_a?(String) && !sides[side].to_h["disk"].to_h.key?(path[1])
+
     def read(side, path)
       return HIDDEN if hidden?(path)
-      return LATER if side == "after" && under?(@change.dig("change", "after_unknown"), path)
+      return LATER if side == "after" && under?(sides["after_unknown"], path)
 
-      path.reduce(@change.dig("change", side)) { |value, key| (value.is_a?(Hash) || (value.is_a?(Array) && key.is_a?(Integer))) ? value[key] : nil }
+      path.reduce(sides[side]) { |value, key| (value.is_a?(Hash) || (value.is_a?(Array) && key.is_a?(Integer))) ? value[key] : nil }
     end
 
     # Whether Terraform marks the setting, anything it is in or anything in it as sensitive, before or after.
     def hidden?(path)
       %w[before_sensitive after_sensitive].any? do |side|
-        mask = @change.dig("change", side)
+        mask = sides[side]
         under?(mask, path) || marked(mask).any? { _1.first(path.size) == path }
       end
     end

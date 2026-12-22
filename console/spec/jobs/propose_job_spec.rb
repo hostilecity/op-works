@@ -146,6 +146,15 @@ RSpec.describe Runs::ProposeJob do
     expect(lines(run).join).not_to include("s3cret")
   end
 
+  it "reports what went wrong with a summary without the error itself, whose message may quote the plan" do
+    allow(Runs::ChangeSummary).to receive(:for).and_raise(KeyError, "key not found in {token: s3cret}")
+    reported = nil
+    allow(Rails.error).to receive(:unexpected) { |message, **| reported = [ message, $! ] }
+    described_class.perform_now(run.id)
+    expect(reported.first).to include("KeyError at ")
+    expect(reported.last).to be_nil # nothing is being rescued, so nothing becomes its cause
+  end
+
   it "plans main again for a change merged but not applied" do
     described_class.perform_now(run.id)
     change.update!(state: "failed", merge_sha: "c" * 40)

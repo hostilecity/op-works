@@ -10,7 +10,8 @@
      "retire_failed" => "Its host couldn't be retired in fleet-cmdb."
    }.fetch(change.fleet_state) %>
 <% attention = ChangePage::FLEET_ATTENTION.include?(change.fleet_state) %>
-<% gone = change.kind == "retire" ? "#{name} is gone. " : "The agent is gone from #{name}. " if attention %>
+<% gone = change.kind == "retire" ? "#{name} is gone. " : "The agent is gone from #{name}. " if attention || %w[absent by_hand].include?(change.fleet_state) %>
+<%# A host the console never had, or that is the operator's to retire, is a note: the change is done. %>
 <section class="chg-card <%= attention ? "chg-alert warn" : "chg-say" %>" id="fleet_cmdb" aria-label="fleet-cmdb">
   <p class="<%= attention ? "now" : "say" %>" role="status"><%= gone %><%= said %></p>
   <% if change.fleet_note.present? %><p class="why"><%= change.fleet_note %></p><% end %>

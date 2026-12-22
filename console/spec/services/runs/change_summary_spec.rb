@@ -67,7 +67,7 @@ RSpec.describe Runs::ChangeSummary do
         [ record_of("web-1"), "created again, then the old one deleted" ], [ vm("db-1"), "no longer managed, and left as it is" ], [ vm("db-2"), "imported" ],
         [ "output surprise", "created" ], [ "module.web-1.later.this", "deferred changes" ], [ "", "deferred changes" ]
       ])
-      expect(facts["also"].first["changes"]).to eq([ { "name" => "size", "note" => "a value not shown here" } ])
+      expect(facts["also"].first["changes"]).to eq([ { "name" => "size", "note" => "a value not shown here" }, { "name" => "off", "note" => "a value not shown here" } ])
       expect(facts.to_json).not_to include("a value\"")
     end
 
@@ -104,6 +104,43 @@ RSpec.describe Runs::ChangeSummary do
     end
   end
 
+  describe "what its own plan says about itself" do
+    let(:resize) { change("resize") }
+    let(:resized) { resize_of("web-1", num_cpus: 4) }
+
+    it "is never complete on a plan that stopped, or that leaves some for later" do
+      expect(summary(resize, plan_of(resized, errored: true))["also"]).to eq([ { "address" => "The plan", "root" => "fleet (Legacy)", "action" => "isn't complete: Terraform stopped before it planned everything", "changes" => [] } ])
+      expect(summary(resize, plan_of(resized, complete: false))).to include("complete" => false, "also" => [ include("action" => "isn't complete: Terraform left some of it for a later plan") ])
+      expect(summary(resize, plan_of(resized, errored: false, complete: true))["complete"]).to be(true)
+      expect(summary(resize, plan_of(complete: false))).to include("complete" => false, "nothing" => false)
+    end
+
+    it "lists what changed outside Terraform on what it acts on, but not what the plan sets again or only the provider keeps" do
+      drifted = lambda do |address, after, actions = "update"|
+        planned(address, actions, before: old_vm("web-1"), after: after && old_vm("web-1").merge(after))
+      end
+      facts = summary(resize, plan_of(resized, resource_drift: [ drifted.(vm("web-1"), { "memory" => 8192, "num_cpus" => 1, "power_state" => "off" }), drifted.(vm("db-1"), { "memory" => 1 }) ]))
+      expect(facts["also"]).to eq([ { "address" => vm("web-1"), "root" => "fleet (Legacy)", "action" => "was changed outside Terraform", "own" => true, "changes" => [ { "name" => "memory", "was" => "4096", "value" => "8192" } ] } ])
+      expect(facts["complete"]).to be(false)
+      expect(summary(resize, plan_of(resized, resource_drift: [ drifted.(vm("web-1"), { "power_state" => "off" }) ]))["complete"]).to be(true)
+      gone = summary(resize, plan_of(resized, resource_drift: [ drifted.(vm("web-1"), nil, "delete") ]))
+      expect(gone["also"].sole).to include("action" => "was deleted outside Terraform", "changes" => [])
+    end
+
+    it "mentions a record that only moves" do
+      moved = planned(vm("web-1"), "no-op", before: old_vm("web-1"), after: old_vm("web-1")).merge("previous_address" => "module.web-1.vsphere_virtual_machine.vm")
+      facts = summary(resize, plan_of(moved))
+      expect(effects(facts)).to eq([ "1 record in Terraform's state is renamed, which changes nothing else" ])
+      two = summary(resize, plan_of(moved, moved.merge("address" => record_of("web-1"))))
+      expect(effects(two)).to eq([ "2 records in Terraform's state are renamed, which changes nothing else" ])
+    end
+
+    it "lists an update that says nothing of what it changes, and marks what is the change's own" do
+      facts = summary(resize, plan_of(planned(vm("web-1"), "update", before: old_vm("web-1"), after: old_vm("web-1")), planned(vm("db-1"), "update", before: old_vm("db-1"), after: old_vm("db-1").merge("memory" => 1))))
+      expect(facts["also"].map { _1.slice("address", "own") }).to eq([ { "address" => vm("web-1"), "own" => true }, { "address" => vm("db-1") } ])
+    end
+  end
+
   describe "sensitive values" do
     let(:secret) { "s3cret-value-1234" }
 
@@ -120,14 +157,26 @@ RSpec.describe Runs::ChangeSummary do
       own = planned(vm("web-1"), "update", before: old_vm("web-1"), after: old_vm("web-1").merge("num_cpus" => secret), sensitive: { "num_cpus" => true })
       facts = summary(change("resize"), plan_of(own))
       expect(rows(facts)).to eq([ [ "web-1's vCPU", "a hidden value", "a hidden value" ] ])
+      expect(facts["also"].sole["changes"]).to eq([ { "name" => "num_cpus", "note" => "a hidden value" } ]) # what it says is the same before and after
       other = planned("module.web-1.password_thing.this", "update", before: { "token" => "old-#{secret}" }, after: { "token" => secret })
       text = planned('module.dns.cloudflare_record.verify[0]', "update", before: record("a", type: "TXT", content: "old"), after: record("a", type: "TXT", content: secret))
       config = planned(vm("db-1"), "update", before: old_vm("db-1"), after: old_vm("db-1").merge("extra_config" => { "guestinfo.token" => secret }))
       facts = summary(change("resize"), plan_of(own, other, text, config))
       expect(facts["also"].flat_map { _1["changes"] }.map { [ _1["name"], _1["note"] ] }).to eq([
-        [ "token", "a value not shown here" ], [ "content", "a value not shown here" ], [ "value", "a value not shown here" ],
+        [ "num_cpus", "a hidden value" ], [ "token", "a value not shown here" ], [ "content", "a value not shown here" ], [ "value", "a value not shown here" ],
         [ "extra_config.guestinfo.token", "a value not shown here" ]
       ])
+      expect(facts.to_json).not_to include(secret)
+    end
+
+    it "doesn't name a disk by a hidden label, or read an alias the state marks" do
+      facts = summary(change("resize"), plan_of(planned(vm("web-1"), "update", before: old_vm("web-1"), after: old_vm("web-1").merge("disk" => [ vm_disk(secret, 40) ]), sensitive: { "disk" => [ { "label" => true } ] })))
+      expect(facts["also"].sole["changes"]).to eq([ { "name" => "disk[0].label", "note" => "a hidden value" } ])
+      rule = planned('module.access_tenant_shop.opnsense_firewall_filter.targets["t1"]', "create", after: firewall_rule(source: "opw_src", to: "10.0.0.1", port: "22"))
+      plan = plan_of(rule, held: { "opnsense_firewall_alias.owners" => firewall_alias("opw_src", secret) })
+      plan.instance_variable_get(:@plan).values_at("prior_state", "planned_values").each { |part| part.dig("values", "root_module").to_h.fetch("resources", part.dig("root_module", "resources")).each { _1["sensitive_values"] = { "content" => true } if _1["type"] == "opnsense_firewall_alias" } }
+      facts = summary(change("access", root: "network"), plan)
+      expect(rows(facts).sole[1]).to eq("a hidden value → 10.0.0.1, arriving from opt5")
       expect(facts.to_json).not_to include(secret)
     end
 
@@ -135,7 +184,7 @@ RSpec.describe Runs::ChangeSummary do
       grown = old_vm("web-1").merge("disk" => [ vm_disk("disk0", 60) ])
       facts = summary(change("resize"), plan_of(planned(vm("web-1"), "update", before: old_vm("web-1"), after: grown, sensitive: { "disk" => [ { "size" => true } ] })))
       expect(facts).to include("rows" => [], "complete" => false)
-      expect(facts["also"].sole["changes"]).to eq([ { "name" => "disk[0].size", "note" => "a hidden value" } ])
+      expect(facts["also"].sole["changes"]).to eq([ { "name" => "disk[disk0].size", "note" => "a hidden value" } ])
     end
   end
 
@@ -153,7 +202,7 @@ RSpec.describe Runs::ChangeSummary do
       facts = summary(request, plan_of(create_vm, create_record, create_volume, held: { "vsphere_virtual_disk.old-1_logs" => volume_file("volumes/old-1/logs.vmdk", 10) },
                                                                                outputs: { "web-1-ipv4" => { "actions" => [ "create" ], "after_unknown" => true } }), services:)
       expect(rows(facts)).to eq([
-        [ "New instance", "web-1", "2 vCPU, 4 GB memory, 40 GB system disk" ], [ "System", "Debian 13", "Image debian13-1.0.0" ],
+        [ "New instance", "web-1", "2 vCPU, 4 GB memory, 40 GB system disk, on the private network" ], [ "System", "Debian 13", "Image debian13-1.0.0" ],
         [ "Attached volume", "logs, 10 GB", "With what's on it, from old-1" ], [ "Address", "web-1-vm.example.net" ], [ "New volume", "data, 50 GB" ],
         [ "Installs", "Docker" ], [ "Installs", "PostgreSQL", "Databases: app, jobs", "Application user's password: secret APP_PASSWORD", "Data directory on volume data" ]
       ])
@@ -165,9 +214,23 @@ RSpec.describe Runs::ChangeSummary do
       odd = planned(vm("web-1"), "create", after: new_vm("web-1", wait_for_guest_net_routable: false, image: nil), unknown: ChangePlans::NEW_VM_LATER)
       expect(summary(request, plan_of(odd))["also"].sole["changes"]).to include("name" => "wait_for_guest_net_routable", "value" => "false")
       expect(rows(summary(request, plan_of(planned(vm("web-1"), "create", after: new_vm("web-1", image: nil), unknown: ChangePlans::NEW_VM_LATER)))).last).to eq([ "System", "Not known" ])
-      two = planned(vm("web-1"), "create", after: new_vm("web-1", disk: [ vm_disk("a", 1), vm_disk("b", 1) ]))
+      two = planned(vm("web-1"), "create", after: new_vm("web-1", "disk" => [ vm_disk("a", 1), vm_disk("b", 1) ]))
       expect(summary(request, plan_of(two, planned(record_of("db-1"), "create", after: record("db-1-vm")), planned(record_of("web-1"), "create", after: record("web-1-vm", type: "CNAME")),
                                       planned("vsphere_virtual_disk.web-1_data", "create", after: volume_file("volumes/web-1/data.vmdk", 5).merge("adapter_type" => "ide"))))["also"].size).to eq(4)
+    end
+
+    it "lists a new instance on a network nothing looked up, and a volume that isn't its own" do
+      elsewhere = new_vm("web-1").tap { _1["network_interface"].first["network_id"] = "net-unknown" }
+      facts = summary(request, plan_of(planned(vm("web-1"), "create", after: elsewhere, unknown: ChangePlans::NEW_VM_LATER)))
+      expect(facts["also"].sole["changes"]).to include("name" => "network_interface[0].network_id", "value" => "net-unknown")
+      public_one = new_vm("web-1").tap { _1["network_interface"].first["network_id"] = "net-public" }
+      expect(rows(summary(request, plan_of(planned(vm("web-1"), "create", after: public_one, unknown: ChangePlans::NEW_VM_LATER)))).first.last).to end_with("on the public network")
+
+      %w[volumes/db-1/data.vmdk volumes/web-1/deep/data.vmdk elsewhere/data.vmdk].each do |path|
+        other = summary(request, plan_of(planned("vsphere_virtual_disk.db-1_data", "create", after: volume_file(path, 50))))
+        expect(other).to include("rows" => [], "complete" => false), path
+      end
+      expect(summary(change("volume_add"), plan_of(planned("vsphere_virtual_disk.db-1_data", "create", after: volume_file("volumes/db-1/data.vmdk", 50))))).to include("rows" => [], "complete" => false)
     end
 
     it "describes a resize of memory and the system disk, and its address read again after it" do
@@ -234,7 +297,7 @@ RSpec.describe Runs::ChangeSummary do
 
     it "says the system disk is lost, what was on it, and that the volumes are kept" do
       facts = summary(rebuild, plan_of(marker, replaced(after), new_address, held:, outputs: { "db-1-ipv4" => { "actions" => [ "update" ] } }))
-      expect(rows(facts)).to eq([ [ "db-1's image", "debian13-1.0.0", "debian13-1.1.0" ], [ "db-1-vm.example.net", "192.0.2.10", "known once it's done" ] ])
+      expect(rows(facts)).to eq([ [ "db-1's image", "debian13-1.0.0", "debian13-1.1.0" ], [ "db-1's network card", "00:0c:29:aa:bb:cc", "00:50:56:00:00:01" ], [ "db-1-vm.example.net", "192.0.2.10", "known once it's done" ] ])
       expect(effects(facts)).to eq([ "db-1's IP address may change", "db-1 is down until it's done", "db-1 is replaced: everything on its system disk is erased, for good, Docker data root included",
                                      "Kept: volume data, 100 GB" ])
       expect(facts).to include("complete" => true, "destroys" => true)
@@ -252,9 +315,28 @@ RSpec.describe Runs::ChangeSummary do
       expect(summary(rebuild, plan_of(planned(vm("db-1"), %w[delete create], before:, after:, sensitive: true)))["complete"]).to be(false)
     end
 
+    it "says a network it moves to, and lists one nothing looked up, a guest type or a note it loses" do
+      on = ->(id) { after.deep_dup.tap { |values| values["network_interface"].first["network_id"] = id } }
+      facts = summary(rebuild, plan_of(marker, replaced(on.("net-public")), held:))
+      expect(rows(facts)).to include([ "db-1's network", "the private network", "the public network" ])
+      expect(facts["complete"]).to be(true)
+      facts = summary(rebuild, plan_of(marker, replaced(on.("net-unknown")), held:))
+      expect(facts["also"].sole["changes"]).to include("name" => "network_interface[0].network_id", "was" => "net-1", "value" => "net-unknown")
+      expect(rows(summary(rebuild, plan_of(marker, replaced(after.merge("guest_id" => "other64Guest")), held:)))).to include([ "db-1's guest type", "debian11_64Guest", "other64Guest" ])
+      before["annotation"] = "keep me"
+      noted = summary(rebuild, plan_of(marker, planned(vm("db-1"), %w[delete create], before:, after: after.except("annotation"), unknown: ChangePlans::NEW_VM_LATER.merge("annotation" => true)), held:))
+      expect(noted["also"].sole["changes"]).to include("name" => "annotation", "note" => "a value not shown here")
+    end
+
+    it "says that approving a plan with nothing for the instance still sets it up" do
+      facts = summary(rebuild, plan_of(held: { vm("db-1") => after }))
+      expect(effects(facts)).to eq([ "db-1 is rebuilt already. Approving sets up its volumes and services." ])
+      expect(facts).to include("nothing" => false, "complete" => true)
+    end
+
     it "says a plan that finishes one only creates the instance again" do
       facts = summary(rebuild, plan_of(planned(vm("db-1"), "create", after:, unknown: ChangePlans::NEW_VM_LATER), planned(record_of("db-1"), "create", after: record("db-1-vm")), held:))
-      expect(rows(facts)).to eq([ [ "db-1", "Created again", "From debian13-1.1.0" ], [ "Address", "db-1-vm.example.net" ] ])
+      expect(rows(facts)).to eq([ [ "db-1", "Created again", "From debian13-1.1.0, 2 vCPU, 4 GB memory, 40 GB system disk, on the private network" ], [ "Address", "db-1-vm.example.net", "Points at 192.0.2.10" ] ])
       expect(effects(facts)).to eq([ "db-1 is down until it's done", "Kept: volume data, 100 GB" ])
       expect(facts).to include("complete" => true, "destroys" => false)
     end
@@ -310,6 +392,15 @@ RSpec.describe Runs::ChangeSummary do
       expect(summary(volume_change("volume_grow"), plan_of(grow, other, planned(record_of("db-1"), "update", before: record("a"), after: record("a", ttl: 5))))["also"].size).to eq(2)
     end
 
+    it "says that approving a Grow whose disk grew already still grows the filesystem" do
+      grown = volume_change("volume_grow").tap { _1.files = [ { "write" => { "name" => "db-1", "volumes" => [ { "path" => path, "size_gb" => 40 } ] } } ] }
+      facts = summary(grown, plan_of)
+      expect(effects(facts)).to eq([ "The disk is 40 GB already. Approving grows its filesystem." ])
+      expect(facts).to include("nothing" => false, "complete" => true)
+      loose = volume_change("volume_grow", attached: false).tap { _1.files = [ { "volumes" => { "name" => "db-1", "volumes" => [ { "path" => path, "size_gb" => 40 } ] } } ] }
+      expect(effects(summary(loose, plan_of))).to eq([ "The disk is 40 GB already." ])
+    end
+
     it "describes a Delete with its detach, and lists a mixed one: another disk detached, or another volume deleted" do
       delete = planned("vsphere_virtual_disk.db-1_data", "delete", before: volume_file(path, 20))
       logs = vm_volume("volumes/db-1/logs.vmdk", 2)
@@ -350,28 +441,28 @@ RSpec.describe Runs::ChangeSummary do
 
     it "says who reaches what, from what each rule holds" do
       forward = planned('module.access_tenant_shop.opnsense_firewall_nat_port_forward.internet["t3"]', "create", after: port_forward(port: "443", target: "opw_web", target_port: "443"))
-      facts = describe_rules(rule("t1", "create", after: firewall_rule(source: "opw_lab", to: "opw_web", port: "opw_https", description: "says something else")),
+      facts = describe_rules(rule("t1", "create", after: firewall_rule(source: "opw_lab", to: "opw_web", port: "opw_https", description: "opw says something else")),
                              rule("t2", "create", after: firewall_rule(on: "wan", to: "opw_web", port: "443")), forward,
                              rule("t4", "create", after: firewall_rule(source: "opw_src", on: "lan", to: "Stripe", port: "443", protocol: "TCP/UDP")),
                              rule("t5", "create", after: firewall_rule(source: "lan", on: "lan", to: "opw_db", protocol: "any")),
                              rule("t6", "create", after: firewall_rule(source: "opt9", on: %w[opt5 opt9], action: "block")))
       expect(rows(facts)).to eq([
         [ "New rule", "tenant lab (198.51.100.0/28) → web-1 (web-1-vm.example.net)", "TCP 443, 8443" ], [ "New rule", "the internet → web-1 (web-1-vm.example.net)", "TCP 443" ],
-        [ "New rule", "the internet, port 443 → web-1 (web-1-vm.example.net), port 443", "TCP" ], [ "New rule", "lb.example.net → Stripe", "TCP/UDP 443" ],
-        [ "New rule", "the protected network → db-1 (db-1-vm.example.net)", "Everything" ], [ "New block", "Block opt9 → anywhere", "TCP" ]
+        [ "New rule", "the internet, port 443 → web-1 (web-1-vm.example.net), port 443", "TCP" ], [ "New rule", "lb.example.net → Stripe, arriving from the protected network", "TCP/UDP 443" ],
+        [ "New rule", "the protected network → db-1 (db-1-vm.example.net)", "Everything" ], [ "New block", "Block opt9 → anywhere, arriving from tenant lab and opt9", "TCP any port" ]
       ])
       expect(facts["complete"]).to be(true)
-      expect(rows(describe_rules(rule("t7", "create", after: firewall_rule(on: "opt5")))).first[1]).to eq("tenant lab → anywhere")
+      expect(rows(describe_rules(rule("t7", "create", after: firewall_rule(on: "opt5")))).first[1]).to eq("anything from tenant lab → anywhere")
     end
 
     it "says what a removed, changed or renamed rule did, and lists one that isn't how the console makes them" do
       old = firewall_rule(source: "opw_lab", to: "opw_web", port: "443")
       facts = describe_rules(rule("t1", "delete", before: old), rule("t2", "update", before: old, after: firewall_rule(source: "opw_lab", to: "opw_web", port: "80")),
-                             rule("t3", "update", before: old, after: old.merge("description" => "new")), rule("t4", "delete", before: firewall_rule(action: "block")))
+                             rule("t3", "update", before: old, after: old.merge("description" => "opw new")), rule("t4", "delete", before: firewall_rule(action: "block")))
       expect(rows(facts)).to eq([
         [ "Rule removed", "tenant lab (198.51.100.0/28) → web-1 (web-1-vm.example.net)", "TCP 443" ],
         [ "Rule changed", "tenant lab (198.51.100.0/28) → web-1 (web-1-vm.example.net), TCP 443", "tenant lab (198.51.100.0/28) → web-1 (web-1-vm.example.net), TCP 80" ],
-        [ "Rule renamed", "tenant lab (198.51.100.0/28) → web-1 (web-1-vm.example.net)", "TCP 443" ], [ "Rule removed", "Block tenant lab → anywhere", "TCP" ]
+        [ "Rule renamed", "opw rule", "opw new", "tenant lab (198.51.100.0/28) → web-1 (web-1-vm.example.net), TCP 443" ], [ "Rule removed", "Block anything from tenant lab → anywhere", "TCP any port" ]
       ])
       expect(effects(facts)).to eq([ "What a removed rule allowed stops working" ])
       [ firewall_rule.tap { _1["filter"]["direction"] = "any" }, firewall_rule.tap { _1["filter"]["quick"] = false }, firewall_rule(action: "reject"), firewall_rule(enabled: false),
@@ -384,6 +475,37 @@ RSpec.describe Runs::ChangeSummary do
       expect(describe_rules(planned("module.access_tenant_shop.opnsense_kea_subnet.x", "delete", before: {}))["complete"]).to be(false)
     end
 
+    it "says the network a rule arrives on when its source doesn't, so moving it to the WAN never reads the same" do
+      lan, wan = %w[opt5 wan].map { firewall_rule(source: "opw_lab", to: "opw_web", port: "443", on: _1) }
+      facts = describe_rules(rule("t1", "update", before: lan, after: wan))
+      expect(rows(facts)).to eq([ [ "Rule changed", "tenant lab (198.51.100.0/28) → web-1 (web-1-vm.example.net), TCP 443", "tenant lab (198.51.100.0/28) → web-1 (web-1-vm.example.net), arriving from the internet, TCP 443" ] ])
+      expect(facts["complete"]).to be(true)
+      blocked = describe_rules(rule("t1", "update", before: lan, after: lan.deep_merge("filter" => { "action" => "block" })))
+      expect(effects(blocked)).to eq([ "What a removed rule allowed stops working" ])
+      expect(rows(blocked).sole.last).to start_with("Block tenant lab")
+    end
+
+    it "says a port forward's own address when it isn't the WAN's, and lists a rule in an unusual place or with the same words" do
+      to = ->(net) { port_forward(port: "443", target: "opw_web", target_port: "443").deep_merge("destination" => { "net" => net }) }
+      address = 'module.access_tenant_shop.opnsense_firewall_nat_port_forward.internet["t3"]'
+      facts = describe_rules(planned(address, "update", before: to.("wanip"), after: to.("203.0.113.9")))
+      expect(rows(facts)).to eq([ [ "Rule changed", "the internet, port 443 → web-1 (web-1-vm.example.net), port 443, TCP", "the internet, to 203.0.113.9, port 443 → web-1 (web-1-vm.example.net), port 443, TCP" ] ])
+      expect(facts["complete"]).to be(true)
+      expect(describe_rules(rule("t1", "create", after: firewall_rule(source: "opw_lab", sequence: 1)))["also"].sole["changes"]).to include("name" => "sequence", "value" => "1")
+      # Two aliases with the same address read the same: nothing says what changes, so it is listed.
+      twin = { 'module.access_tenant_shop.opnsense_firewall_alias.sources["t8"]' => firewall_alias("opw_twin", "lb.example.net") }
+      same = summary(access, plan_of(rule("t1", "update", before: firewall_rule(source: "opw_src"), after: firewall_rule(source: "opw_twin")), held: aliases.merge(twin), variables:))
+      expect(same).to include("rows" => [], "complete" => false)
+    end
+
+    it "reads a removed rule's aliases as they were, with the rule" do
+      host = 'module.access_tenant_shop.opnsense_firewall_alias.hosts["db-1"]'
+      facts = describe_rules(planned(host, "delete", before: firewall_alias("opw_db1", "db-1-vm.example.net")), rule("t1", "delete", before: firewall_rule(source: "opw_lab", to: "opw_db1", port: "5432")))
+      expect(rows(facts)).to eq([ [ "Rule removed", "tenant lab (198.51.100.0/28) → db-1 (db-1-vm.example.net)", "TCP 5432" ] ])
+      moved = describe_rules(planned(host, "update", before: firewall_alias("opw_db1", "a.example.net"), after: firewall_alias("opw_db1", "b.example.net")), rule("t1", "delete", before: firewall_rule(source: "opw_lab", to: "opw_db1", port: "5432")))
+      expect(rows(moved).last[1]).to eq("tenant lab (198.51.100.0/28) → db-1 (a.example.net)")
+    end
+
     it "reads an alias through the rules that use it, and gives one that changes what other rules let in a row" do
       host = 'module.access_tenant_shop.opnsense_firewall_alias.hosts["db-1"]'
       port = 'module.access_tenant_shop.opnsense_firewall_alias.ports["db-1/pg"]'
@@ -392,7 +514,7 @@ RSpec.describe Runs::ChangeSummary do
       expect(rows(facts)).to eq([ [ "New rule", "tenant lab (198.51.100.0/28) → db-1 (db-1-vm.example.net)", "TCP 5432" ] ])
       alone = describe_rules(planned(port, "create", after: firewall_alias("opw_pg", "5432", type: "port")), planned(host, "delete", before: firewall_alias("opw_new", "db-1-vm.example.net")),
                              planned('module.access_tenant_shop.opnsense_firewall_alias.hosts["web-1"]', "update", before: firewall_alias("opw_web", "a.example.net"), after: firewall_alias("opw_web", "b.example.net")),
-                             planned('module.access_tenant_shop.opnsense_firewall_alias.sources["x"]', "update", before: firewall_alias("opw_s", "a", description: "1"), after: firewall_alias("opw_s", "a", description: "2")),
+                             planned('module.access_tenant_shop.opnsense_firewall_alias.sources["x"]', "update", before: firewall_alias("opw_s", "a", description: "opw 1"), after: firewall_alias("opw_s", "a", description: "opw 2")),
                              planned('module.access_tenant_shop.opnsense_firewall_alias.sources["y"]', "create", after: firewall_alias("opw_y", [])))
       expect(rows(alone)).to eq([ [ "Port pg on db-1 added", "5432" ], [ "db-1's address removed", "db-1-vm.example.net" ], [ "web-1's address changes", "a.example.net", "b.example.net" ], [ "opw_y added", "none" ] ])
       expect(alone["complete"]).to be(true)
@@ -403,7 +525,7 @@ RSpec.describe Runs::ChangeSummary do
 
     it "says a migration's rules stay the same, and lists one that changes more than a description" do
       migrate = change("access_migrate", name: "tenant_shop", root: "network", files: [ { "tenant_access" => { "tenant" => "shop" } } ])
-      same = rule("t1", "update", before: firewall_rule, after: firewall_rule(description: "new"))
+      same = rule("t1", "update", before: firewall_rule, after: firewall_rule(description: "opw new"))
       expect(summary(migrate, plan_of(same))).to include("complete" => true, "rows" => [ { "label" => "Rules", "value" => "Stay the same", "note" => "They move into one place" } ])
       expect(summary(migrate, plan_of(rule("t1", "update", before: firewall_rule, after: firewall_rule(port: "22"))))["complete"]).to be(false)
     end
@@ -426,7 +548,7 @@ RSpec.describe Runs::ChangeSummary do
     it "describes its creation: its name, posture and range from the plan's own settings, and its network" do
       facts = summary(tenant_change("create"), combined(shop: plan_of, host: plan_of(planned('vsphere_host_port_group.tenant["shop"]', "create", after: group, unknown: { "key" => true, "computed_policy" => true }), outputs: { "port_groups" => { "actions" => [ "update" ] } }),
                                                         network: plan_of(planned('module.tenant["shop"].opnsense_interfaces_vlan.this', "create", after: vlan, unknown: { "id" => true }), variables: { "tenants" => { "shop" => entry } })))
-      expect(rows(facts)).to eq([ [ "Name", "shop" ], [ "Posture", "Protected" ], [ "Address range", "198.51.100.0/28" ], [ "Port group", "t_shop", "VLAN 2702 on vSwitch0" ], [ "Network", "VLAN 2702" ] ])
+      expect(rows(facts)).to eq([ [ "Name", "shop" ], [ "Posture", "Protected" ], [ "Address range", "198.51.100.0/28" ], [ "Port group", "t_shop", "VLAN 2702 on vSwitch0" ], [ "Network", "VLAN 2702", "On igb1" ] ])
       expect(facts).to include("complete" => true, "destroys" => false)
     end
 
@@ -443,11 +565,11 @@ RSpec.describe Runs::ChangeSummary do
       objects = ->(actions) do
         side = actions == "create" ? :after : :before
         [ planned('module.tenant["shop"].opnsense_kea_subnet.this[0]', actions, side => kea), planned('module.tenant["shop"].opnsense_firewall_alias.net[0]', actions, side => net),
-          planned('module.tenant["shop"].opnsense_firewall_filter.dns[0]', actions, side => firewall_rule(source: "opw_t_shop", to: "198.51.100.1", port: "53", protocol: "TCP/UDP", on: "opt7")),
-          planned('module.tenant["shop"].opnsense_firewall_filter.last[0]', actions, side => firewall_rule(source: "opw_t_shop", protocol: "any", on: "opt7", action: "block")) ]
+          planned('module.tenant["shop"].opnsense_firewall_filter.dns[0]', actions, side => firewall_rule(source: "opw_t_shop", to: "198.51.100.1", port: "53", protocol: "TCP/UDP", on: "opt7", sequence: 4100)),
+          planned('module.tenant["shop"].opnsense_firewall_filter.last[0]', actions, side => firewall_rule(source: "opw_t_shop", protocol: "any", on: "opt7", action: "block", sequence: 9000)) ]
       end
       facts = summary(tenant_change("assign"), plan_of(*objects.("create")))
-      expect(rows(facts)).to eq([ [ "Address range", "198.51.100.0/28", "Gives out 198.51.100.2-198.51.100.14" ],
+      expect(rows(facts)).to eq([ [ "Address range", "198.51.100.0/28", "Gives out 198.51.100.2-198.51.100.14, gateway and DNS 198.51.100.1" ],
                                   [ "Starting rules", "2 rules", "tenant shop (198.51.100.0/28) → 198.51.100.1, TCP/UDP 53", "Block tenant shop (198.51.100.0/28) → anywhere, Everything" ] ])
       expect(facts["complete"]).to be(true)
       dropped = summary(tenant_change("drop"), plan_of(*objects.("delete")))
@@ -485,8 +607,9 @@ RSpec.describe Runs::ChangeSummary do
         planned('module.access_sandbox.opnsense_firewall_filter.egress["e1"]', "update", before: firewall_rule(to: "Stripe", port: "443", on: "opt2"), after: firewall_rule(to: "Stripe", port: "443", on: "opt9")),
         planned('module.access_sandbox.opnsense_firewall_filter.egress["e2"]', "delete", before: firewall_rule(source: "10.28.0.22", to: "Debian", port: "80", on: "opt2")) ]))
       facts = summary(move, Runs::CombinedPlan.new("ci" => target, "legacy/fleet" => of(move_source_plan), "network" => network))
-      expect(rows(facts)).to eq([ [ "Tenant", "fleet (Legacy)", "ci" ], [ "IP address", "10.28.0.22", "a new one in #{range}" ], [ "Outbound rule moves", "opt9 → Stripe", "TCP 443" ],
-                                  [ "Outbound rule goes", "10.28.0.22 → Debian", "TCP 80, ci has it already" ] ])
+      expect(rows(facts)).to eq([ [ "Tenant", "fleet (Legacy)", "ci" ], [ "sandbox's network", "the public network", "tenant ci's network" ], [ "IP address", "10.28.0.22", "a new one in #{range}" ],
+                                  [ "Outbound rule moves", "anything from opt2 → Stripe, TCP 443", "anything from tenant ci → Stripe, TCP 443" ],
+                                  [ "Outbound rule goes", "10.28.0.22 → Debian, arriving from opt2", "TCP 80, ci has it already" ] ])
       expect(effects(facts)).to eq([ "sandbox restarts" ])
       expect(facts).to include("complete" => true, "destroys" => true)
     end
@@ -521,9 +644,9 @@ RSpec.describe Runs::ChangeSummary do
     let(:marks) { { "include" => [ { "email" => true } ] } }
 
     it "describes a new hostname: the list that gets in, how often it asks, and never an address" do
-      facts = summary(protect, plan_of(planned(at("application", "host", "app.example.net"), "create", after: app("app.example.net").except("policies"), unknown: { "policies" => true, "aud" => true }),
+      facts = summary(protect, plan_of(planned(at("application", "host", "app.example.net"), "create", after: app("app.example.net").merge("policies" => [ nil ]), unknown: { "policies" => [ true ], "aud" => true }),
                                        planned(at("policy", "allow", "office"), "create", after: policy("office").except("id"), unknown: { "id" => true }, sensitive: marks),
-                                       planned(at("application", "bypass", "app.example.net/up"), "create", after: app("app.example.net/up", policies: [ "p-bypass" ], auto_redirect_to_identity: false, allowed_idps: nil)),
+                                       planned(at("application", "bypass", "app.example.net/up"), "create", after: app("app.example.net/up", policies: [ nil ], auto_redirect_to_identity: false, allowed_idps: nil), unknown: { "policies" => [ true ] }),
                                        planned(at("policy", "bypass"), "create", after: policy("bypass", decision: "bypass", include: [ { "everyone" => true } ]).except("id"))))
       expect(rows(facts)).to eq([ [ "Protected", "app.example.net", "Allow list office, signs in again after 24 hours" ], [ "Skips sign-in", "app.example.net/up" ] ])
       expect(effects(facts)).to eq([ "Anyone who can reach app.example.net/up gets in without signing in" ])
@@ -546,10 +669,10 @@ RSpec.describe Runs::ChangeSummary do
 
     it "lists what it can't tell: an unknown policy, another way in, a policy with no hostname, another resource or setting" do
       host = at("application", "host", "app.example.net")
-      [ planned(host, "create", after: app("app.example.net", policies: [ "p-unknown" ])), planned(host, "create", after: app("app.example.net").except("policies"), unknown: { "policies" => true }),
+      [ planned(host, "create", after: app("app.example.net", policies: [ "p-unknown" ])), planned(host, "create", after: app("app.example.net").merge("policies" => [ nil ]), unknown: { "policies" => [ true ] }),
         planned(host, "create", after: app("app.example.net", name: "other")), planned(host, "create", after: app("app.example.net", cors_headers: [ { "allow_all_origins" => true } ])),
         planned(host, "update", before: app("app.example.net"), after: app("app.example.net", allowed_idps: [ "other" ])),
-        planned(host, "update", before: app("app.example.net"), after: app("app.example.net").except("policies"), unknown: { "policies" => true }),
+        planned(host, "update", before: app("app.example.net"), after: app("app.example.net").merge("policies" => [ nil ]), unknown: { "policies" => [ true ] }),
         planned(host, "update", before: app("app.example.net", policies: []), after: app("app.example.net")),
         planned(host, %w[delete create], before: app("app.example.net"), after: app("app.example.net")),
         planned(at("policy", "allow", "office"), "create", after: policy("office", include: [ { "everyone" => true } ])), planned(at("policy", "allow", "office"), "delete", before: policy("office")),
@@ -557,6 +680,30 @@ RSpec.describe Runs::ChangeSummary do
         planned(at("application", "bypass", "x/up"), "create", after: app("x/up", type: "ssh")), planned(at("application", "odd", "x"), "create", after: {}), planned("module.other.thing.x", "create", after: {}) ].each do |odd|
         expect(summary(protect, plan_of(odd))["also"].size).to eq(1), odd["address"]
       end
+    end
+
+    it "says who gets in from the plan, not from the request: two policies, or another one, are listed" do
+      held = { at("policy", "allow", "office") => policy("office"), at("policy", "allow", "everyone") => policy("everyone", include: [ { "everyone" => true } ]) }
+      host = at("application", "host", "app.example.net")
+      made = planned(at("policy", "allow", "office"), "create", after: policy("office").except("id"), unknown: { "id" => true }, sensitive: marks)
+      two = planned(host, "create", after: app("app.example.net", policies: [ nil, "p-everyone" ]), unknown: { "policies" => [ true, false ] })
+      [ planned(host, "create", after: app("app.example.net", policies: %w[p-office p-everyone])), planned(host, "create", after: app("app.example.net", policies: [])), two,
+        planned(host, "create", after: app("app.example.net").except("policies"), unknown: { "policies" => true }) ].each do |odd|
+        facts = summary(protect, plan_of(odd, made, held:))
+        expect(facts).to include("rows" => [], "complete" => false)
+        expect(facts["also"].map { _1["address"] }).to include(host)
+      end
+      theirs = summary(protect, plan_of(planned(at("application", "bypass", "app.example.net/up"), "create", after: app("app.example.net/up", auto_redirect_to_identity: false, allowed_idps: nil)), held:))
+      expect(theirs).to include("rows" => [], "effects" => [], "complete" => false)
+    end
+
+    it "doesn't say a path signs in when its hostname's protection goes with it" do
+      deleted = [ planned(at("application", "host", "app.example.net"), "delete", before: app("app.example.net")), planned(at("application", "bypass", "app.example.net/up"), "delete", before: app("app.example.net/up")) ]
+      facts = summary(protect, plan_of(*deleted))
+      expect(rows(facts)).to eq([ [ "app.example.net", "Protected", "No longer protected" ] ])
+      expect(effects(facts)).to eq([ "app.example.net is open to anyone who can reach it" ])
+      expect(facts["complete"]).to be(true)
+      expect(summary(protect, plan_of(deleted.last))).to include("rows" => [], "complete" => false) # nothing says its hostname is protected
     end
 
     it "says a list's addresses change without which, and for its save leaves them to the page" do
@@ -606,6 +753,22 @@ RSpec.describe Runs::ChangeSummary do
       expect(same["rows"]).to be_empty
     end
 
+    it "counts what every check would change, a removal's own too" do
+      facts = summary(services, nil, services: facts_of({ "docker" => {} }, {}, recaps: [ recap(changed: 4), recap ]))
+      expect(effects(facts)).to eq([ "4 things to change on db-1" ])
+    end
+
+    it "says a record points at this tunnel only when it is this tunnel's own" do
+      address = %(module.tunnel_db-1.cloudflare_record.route["app.example.net"])
+      cname = ->(content, **over) { record("app.example.net", type: "CNAME", content:, ttl: 1, proxied: true, **over) }
+      held = { "module.tunnel_db-1.cloudflare_zero_trust_tunnel_cloudflared.this" => { "id" => "t-1", "name" => "lab" } }
+      put = ->(before, after) { rows(summary(services, plan_of(planned(address, "update", before:, after:), held:), services: facts_of({}, {}))) }
+      expect(put.(cname.("t-9.cfargotunnel.com"), cname.("t-1.cfargotunnel.com"))).to eq([ [ "app.example.net's DNS record", "Points at t-9.cfargotunnel.com", "Points at this tunnel again" ] ])
+      expect(put.(cname.("t-1.cfargotunnel.com"), cname.("t-9.cfargotunnel.com"))).to eq([ [ "app.example.net's DNS record", "Points at this tunnel", "Points at t-9.cfargotunnel.com" ] ])
+      expect(put.(cname.("t-1.cfargotunnel.com", proxied: false), cname.("t-1.cfargotunnel.com"))).to eq([ [ "app.example.net's DNS record", "Not through Cloudflare's proxy", "Through Cloudflare's proxy" ] ])
+      expect(put.(cname.("t-1.cfargotunnel.com", allow_overwrite: nil), cname.("t-1.cfargotunnel.com"))).to be_empty
+    end
+
     it "describes a tunnel's routes with its Terraform, and lists what a route never changes" do
       tunnel = "module.tunnel_db-1"
       old = route.merge("hostname" => "old.example.net")
@@ -615,10 +778,11 @@ RSpec.describe Runs::ChangeSummary do
       cname = ->(host) { record(host, type: "CNAME", content: "id.cfargotunnel.com", ttl: 1, proxied: true) }
       plan = plan_of(planned(%(#{tunnel}.cloudflare_record.route["app.example.net"]), "create", after: cname.("app.example.net")), planned(%(#{tunnel}.cloudflare_record.route["old.example.net"]), "delete", before: cname.("old.example.net")),
                      planned(%(#{tunnel}.cloudflare_record.route["kept.example.net"]), "update", before: cname.("kept.example.net").merge("content" => "x"), after: cname.("kept.example.net")),
-                     planned(%(#{tunnel}.cloudflare_record.route["extra.example.net"]), "create", after: cname.("extra.example.net")))
+                     planned(%(#{tunnel}.cloudflare_record.route["extra.example.net"]), "create", after: cname.("extra.example.net")),
+                     held: { "#{tunnel}.cloudflare_zero_trust_tunnel_cloudflared.this" => { "id" => "id", "name" => "lab" } })
       facts = summary(services, plan, services: facts_of(before, after))
       expect(rows(facts)).to eq([ [ "old.example.net", "web-1, port 3000", "Deleted" ], [ "moved.example.net", "web-1, port 3000", "web-1, port 443 (HTTPS)" ], [ "app.example.net", "web-1, port 3000" ],
-                                  [ "kept.example.net's DNS record", "Changed in Cloudflare", "Points at this tunnel again" ], [ "New hostname", "extra.example.net" ] ])
+                                  [ "kept.example.net's DNS record", "Points at x", "Points at this tunnel again" ], [ "New hostname", "extra.example.net" ] ])
       expect(effects(facts)).to eq([ "old.example.net stops working", "3 things to change on db-1" ])
       expect(facts).to include("also" => [], "complete" => false, "destroys" => true)
       odd = plan_of(planned("#{tunnel}.cloudflare_zero_trust_tunnel_cloudflared.this", "update", before: { "name" => "a" }, after: { "name" => "b" }), planned("module.other.thing.x", "create", after: {}),

@@ -11,17 +11,23 @@ module Runs
       def move?(action)
         case action.root
         when @change.root then arrives?(action)
-        when @change.source_root then action.forget? && action.address.start_with?("module.#{@name}.")
+        when @change.source_root then action.forget? && action.address.start_with?("module.#{@name}.") && part_of(action, "the target's root has it now")
         else outbound?(action)
         end
       end
 
       def arrives?(action)
         return false unless action.actions == %w[update] || (action.import? && action.actions == %w[no-op])
-        return covers?(action, "content", "value", "allow_overwrite") if own?(action, "cloudflare_record.this[0]")
-        return false unless own?(action, "vsphere_virtual_machine.this") && covers?(action, "network_interface[].network_id")
+        return dns_record(action) if own?(action, "cloudflare_record.this[0]")
+        return false unless own?(action, "vsphere_virtual_machine.this")
 
+        network_moves(action)
         new_address(action)
+      end
+
+      def dns_record(action)
+        both(action, fqdn(action, :after), "content") if action.changed.any? { _1.key == "content" }
+        true
       end
 
       # Its address changes, and it restarts to get it, unless it has one in the target's range already (as
@@ -39,12 +45,14 @@ module Runs
       def outbound?(action)
         return false unless action.type == FirewallRules::FILTER && action.address.start_with?("module.access_#{@name}.#{FirewallRules::FILTER}.egress[")
 
-        moved = action.replace? || action.create? || action.update?
-        return false unless moved || action.delete?
-        return false if moved && !(covers?(action, *FirewallRules::FILTER_KNOWN) && ordinary?(action))
+        goes = action.delete?
+        return false unless goes || action.create? || action.update? || action.replace?
 
-        line = filter_words(action, moved ? "after" : "before")
-        row(moved ? "Outbound rule moves" : "Outbound rule goes", line[0], note: [ line[1], ("#{@change.target_label} has it already" unless moved) ].compact_blank.join(", "))
+        was = filter_words(action, :before) unless action.create?
+        now = filter_words(action, :after) unless goes
+        return row("Outbound rule goes", was[0], note: "#{was[1]}, #{@change.target_label} has it already") if goes
+
+        row("Outbound rule moves", now.first(2).join(", "), was: (was.first(2).join(", ") if was))
       end
     end
   end

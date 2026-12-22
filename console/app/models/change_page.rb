@@ -52,7 +52,9 @@ class ChangePage
   # A failure something can still be done about here: Try again, or a move's Resume.
   def attention? = change.failed? && (change.plan_again? || change.resume?)
 
-  FLEET_ATTENTION = %w[absent by_hand unchecked retire_failed].freeze
+  # A host in fleet-cmdb the console can try again to retire. One it never had, or that is the operator's to retire, is
+  # done with a note (owner, 2026-12-21).
+  FLEET_ATTENTION = %w[unchecked retire_failed].freeze
 
   def fleet_attention? = change.applied? && FLEET_ATTENTION.include?(change.fleet_state)
 
@@ -120,12 +122,41 @@ class ChangePage
   # What the worker is doing, in one line.
   def progress
     return "Waiting for an earlier change to finish." if change.apply_wait == "behind"
-    return "Waiting for tests to pass. Nothing has been done yet." if change.apply_wait
+    return "Waiting for tests to pass.#{' Nothing has been done yet.' if untouched?}" if change.apply_wait
     return "Checking once more before anything is touched." if !change.merged? && !change.of_main?
     return MOVE_DOING.fetch(change.move_step.to_s).call(self) if change.kind == "move"
     return "#{@name} was shut down for this, and is started again after it." if power_off_at
 
     "Working on it."
+  end
+
+  # Whether nothing was touched, as far as is recorded: never said otherwise (ChangeRequest#untouched?).
+  def untouched? = change.untouched?
+
+  # What rejecting it means for what was done already.
+  def reject_words
+    return "Nothing will be done." if untouched? && !change.merged?
+    return "The change stays saved but isn't carried out." if untouched?
+
+    "The rest isn't carried out. #{already_done}"
+  end
+
+  def rejected_words
+    return "Nothing was done." if untouched? && !change.merged?
+    return "The change stays saved but isn't carried out." if untouched?
+
+    "It isn't carried out any further. #{already_done}"
+  end
+
+  def already_done = change.touched_at ? "What was done already stays done." : "Anything done already stays done."
+
+  # Its sentences about power, whatever state the change is in.
+  def power_sentence
+    return "The disk grew to #{change.grown_to} GB. #{@name} is still off." if known_off? && change.failure.to_s.include?("the volume was grown")
+
+    return "#{@name} is still off." if known_off?
+
+    "#{@name} was shut down at #{power_off_at.utc.strftime('%-d %b %H:%M UTC')} for this change, and isn't known to be on again."
   end
 
   def volume = File.basename(change.volume_path.to_s, ".vmdk")
@@ -196,26 +227,22 @@ class ChangePage
   def failed_now
     return "The rebuild stopped after the old instance was removed. Its volumes are kept. Try again creates the new one." if instance_gone?
     return "The rest didn't finish." if agent_gone?
-    return "Nothing was done." if change.replan?
-    return "#{partly_changed} Check and approve again from its Services tab." if change.checks_main? && change.apply_run && change.apply_run.failure_reason != "refused"
-    return "Nothing was done." if change.checks_main?
-    return "#{'Something else changed it first. ' if change.failure.to_s.include?('conflicts with main')}Nothing was done. Make the change again." unless attention?
+    return nothing_done if change.replan?
+    return "#{nothing_done}#{' Check and approve again from its Services tab.' unless untouched?}" if change.checks_main?
+    return "#{'Something else changed it first. ' if change.failure.to_s.include?('conflicts with main')}#{nothing_done} Make the change again." unless attention?
     return "Some hostnames may already use the new addresses. Other changes to them wait until this is finished." if change.unfinished_save?
-    # A Delete unmounts its volume before the merge, so it may have got that far.
-    return "Volume #{volume} may be disconnected from #{@name}, and nothing else was touched. Try again finds out where it stopped." if !change.merged? && change.kind == "volume_delete" && change.attached_volume?
-    return "Nothing was touched. Try again finds out where it stopped." unless change.merged?
-    return "Nothing was touched." if untouched?
+    return "Nothing was touched.#{' Try again finds out where it stopped.' unless change.merged?}" if untouched?
+    # A Delete disconnects its volume before the merge, so it may have got that far.
+    return "Volume #{volume} may be disconnected from #{@name}, and nothing else was touched. Try again finds out where it stopped." if !change.merged? && disconnects?
 
-    [ partly_changed, ("Volume #{volume} is disconnected from #{@name}." if change.kind == "volume_delete" && change.attached_volume?) ].compact.join(" ")
+    [ partly_changed, ("Volume #{volume} #{change.failure.to_s.start_with?("couldn't unmount") ? 'may be' : 'is'} disconnected from #{@name}." if disconnects?) ].compact.join(" ")
   end
+
+  def nothing_done = untouched? ? "Nothing was done." : partly_changed
+
+  def disconnects? = change.kind == "volume_delete" && change.attached_volume?
 
   def partly_changed = "It failed partway, so #{subject} may be partly changed."
-
-  # Whether its one apply said it stopped before anything changed, and nothing has run since.
-  def untouched?
-    run = change.apply_run
-    run.present? && run.failure_reason == "refused" && change.latest_run == run && Run.where(job_type: run.job_type).where("parameters->>'change_request' = ?", change.id.to_s).one?
-  end
 
   def subject
     return "the firewall" if ChangeRequest::NETWORK_KINDS.include?(change.kind) && change.kind != "tenant"
@@ -231,23 +258,14 @@ class ChangePage
     change.move_target_state.nil? ? "#{@name} may be recorded in both #{change.source_label} and #{change.target_label}: that couldn't be read." : "#{@name} is recorded in both #{change.source_label} and #{change.target_label}."
   end
 
-  # Its sentences about power, whatever state the change is in.
   def power_notice = Notice.new(tone: "warn", now: power_sentence, why: nil)
 
-  def power_sentence
-    return "The disk grew to #{change.grown_to} GB. #{@name} is still off." if known_off? && change.failure.to_s.include?("the volume was grown")
-
-    return "#{@name} is still off." if known_off?
-
-    "#{@name} was shut down at #{power_off_at.utc.strftime('%-d %b %H:%M UTC')} for this change, and isn't known to be on again."
-  end
-
-  # A refusal before anything was done, by what the worker wrote (Runs::ApplyJob).
+  # A refusal before the apply did anything, by what the worker wrote (Runs::ApplyJob).
   REFUSALS = [
-    [ /\A.+ failed on pull request #\d+:/, "Tests failed, so nothing was done." ],
-    [ /\A.+ (?:was|were) cancelled on pull request #\d+:/, "Tests were cancelled, so nothing was done." ],
-    [ /\ACI hasn't started on /, "Tests never started, so nothing was done." ],
-    [ /\A(?:.+ (?:hasn't|haven't) finished on |CI on .+ couldn't be read for |CI hasn't passed on )/, "Tests didn't finish in time, so nothing was done." ]
+    [ /\A.+ failed on pull request #\d+:/, "Tests failed" ],
+    [ /\A.+ (?:was|were) cancelled on pull request #\d+:/, "Tests were cancelled" ],
+    [ /\ACI hasn't started on /, "Tests never started" ],
+    [ /\A(?:.+ (?:hasn't|haven't) finished on |CI on .+ couldn't be read for |CI hasn't passed on )/, "Tests didn't finish in time" ]
   ].freeze
 
   def waiting_notice
@@ -255,14 +273,14 @@ class ChangePage
     return Notice.new(tone: "warn", now: power_sentence, why: change.failure) if power_off_at
 
     if change.failure.present?
-      plain = REFUSALS.find { |pattern, _| change.failure.match?(pattern) }&.last
+      plain = REFUSALS.find { |pattern, _| change.failure.match?(pattern) }&.last&.then { "#{_1}, so nothing#{' more' unless untouched?} was done." }
       return Notice.new(tone: "warn", now: plain || change.failure.upcase_first, why: (change.failure if plain))
     end
     # The plan that waits is an apply's own: something moved since the approval.
     return unless change.plan_run&.job_type.to_s.end_with?("apply")
 
-    now = "Something changed since you approved, so nothing was done. Check it and approve again."
-    now = "#{now} Volume #{volume} is disconnected from #{@name} until this is approved." if change.kind == "volume_delete" && change.attached_volume?
+    now = "Something changed since you approved, so nothing#{' more' unless untouched?} was done. Check it and approve again."
+    now = "#{now} Volume #{volume} is disconnected from #{@name} until this is approved." if disconnects? && !untouched?
     Notice.new(tone: "info", now:, why: nil)
   end
 end

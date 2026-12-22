@@ -4,12 +4,8 @@ module Runs
     module InstanceRules
       private
 
-      # What modules/vm and modules/cloud-init set on a new VM: shown (size, image, disks), or where it is placed.
-      NEW_VM = %w[name num_cpus memory guest_id datacenter_id resource_pool_id datastore_id host_system_id enable_disk_uuid network_interface[].network_id network_interface[].use_static_mac network_interface[].mac_address
-                  ovf_deploy[].local_ovf_path ovf_deploy[].disk_provisioning disk[].label disk[].size disk[].attach disk[].path disk[].datastore_id disk[].unit_number disk[].io_share_count
-                  extra_config.guestinfo.metadata extra_config.guestinfo.metadata.encoding extra_config.guestinfo.userdata extra_config.guestinfo.userdata.encoding].freeze
-      NEW_DISK = %w[size vmdk_path datastore datacenter type create_directories].freeze
-      RECORD = %w[name type content value ttl zone_id].freeze
+      CARD = [ "network_interface", 0 ].freeze
+      IMAGE = [ "ovf_deploy", 0, "local_ovf_path" ].freeze
 
       def request?(action)
         if own?(action, "vsphere_virtual_machine.this") then action.create? && new_instance(action)
@@ -19,68 +15,102 @@ module Runs
       end
 
       def new_instance(action)
-        disks = action.blocks("after", "disk")
-        return false unless disks && covers?(action, *NEW_VM)
-
-        system = disks.reject { _1["attach"] }
-        return false unless system.one?
-
-        row("New instance", action.after("name"),
-            note: "#{action.after('num_cpus')} vCPU, #{memory(action.after('memory'))} memory, #{gb(system.first['size'])} system disk")
-        image(action.after("ovf_deploy", 0, "local_ovf_path"))
-        disks.select { _1["attach"] }.each { attached(_1, action) }
+        disks = action.disks("after") or return false
+        row("New instance", say(action, :after, "name"), note: made_of(action))
+        path = action.after(*IMAGE)
+        found = Image.find_by(ova_path: path.to_s)
+        say(action, :after, *IMAGE) { found ? "Image #{found.version}" : File.basename(path.to_s, ".ova") }
+        found ? row("System", ImageFamilies[found.family]&.label || found.family, note: "Image #{found.version}") : row("System", File.basename(path.to_s, ".ova").presence || "Not known")
+        disks.each { |file, disk| attached(action, file) if disk["attach"] }
         true
       end
 
-      def image(path)
-        found = Image.find_by(ova_path: path.to_s)
-        file = File.basename(path.to_s, ".ova")
-        found ? row("System", ImageFamilies[found.family]&.label || found.family, note: "Image #{found.version}") : row("System", file.presence || "Not known")
+      # A new instance's size, and the network it joins.
+      def made_of(action)
+        size = [ "#{say(action, :after, 'num_cpus') { "#{_1} vCPU" }}", say(action, :after, "memory") { "#{memory(_1)} memory" } ]
+        system = system_disk(action, "after")
+        size << say(action, :after, "disk", system, "size") { "#{gb(_1)} system disk" } if system
+        size << network_of(action, :after)&.then { "on #{_1}" }
+        size.compact.join(", ")
+      end
+
+      # The label of its one disk that isn't a volume, or nil.
+      def system_disk(action, side)
+        own = action.disks(side).to_h.reject { _2["attach"] }
+        own.keys.first if own.one?
+      end
+
+      # The network its card is on, or nil when no plan of the change looked it up: then nothing says it.
+      def network_of(action, side)
+        name = network_name(action.public_send(side, *CARD, "network_id"))
+        name && tell(action, side, *CARD, "network_id", name)
+      end
+
+      LEGACY_NETWORKS = { "Public Network" => "the public network", "Protected Network" => "the protected network", "Private Network" => "the private network" }.freeze
+
+      # A port group's name in words, from what the plans looked up (modules/placement): a tenant's is t_<name>.
+      def network_name(id)
+        name = id.present? && @plans.each_value.flat_map { _1.resources_of("vsphere_network", data: true).values }.find { _1["id"] == id }&.dig("name") or return nil
+        LEGACY_NETWORKS[name] || Tenant.networked.find { _1.interface_name == name }&.then { "tenant #{_1.name}'s network" } || "network #{name}"
       end
 
       # A volume the new instance takes: one this plan creates has its own row.
-      def attached(disk, action)
-        path = TerraformPlan.volume_path(disk["path"])
-        return if created_volumes.include?(path)
-
-        size = volume_sizes(action)[path]
-        row("Attached volume", [ volume_name(path), (gb(size) if size) ].compact.join(", "), note: "With what's on it, from #{volume_origin(path)}")
+      def attached(action, path)
+        through(action, "disk", path)
+        words = say(action, :after, "disk", path, "path") { volume_words(path, volume_sizes(action)[path]) }
+        row("Attached volume", words, note: "With what's on it, from #{volume_origin(path)}") unless created_volumes.include?(path)
       end
+
+      def volume_words(path, size) = [ volume_name(path), (gb(size) if size) ].compact.join(", ")
 
       def new_record(action)
-        return false unless covers?(action, *RECORD) && action.after("type") == "A"
-
-        row("Address", fqdn(action, :after))
+        address = action.after("content")
+        row("Address", fqdn(action, :after), note: ("Points at #{say(action, :after, 'content')}" unless address.blank? || address == PlanAction::LATER))
       end
 
+      # A volume of this instance's own, by its file: another's isn't this change's.
       def new_volume(action)
-        return false unless covers?(action, *NEW_DISK)
+        path = TerraformPlan.volume_path(action.after("vmdk_path"))
+        return false unless path == "volumes/#{@name}/#{volume_name(path)}.vmdk"
 
-        row("New volume", "#{volume_name(action.after('vmdk_path'))}, #{gb(action.after('size'))}")
+        say(action, :after, "vmdk_path") { volume_name(path) }
+        row("New volume", "#{volume_name(path)}, #{say(action, :after, 'size') { gb(_1) }}")
       end
 
       def resize?(action)
         return follows_address?(action) if own?(action, "cloudflare_record.this[0]")
         return false unless own?(action, "vsphere_virtual_machine.this") && action.update?
 
-        disks = disk_changes(action) or return false
         sizes(action)
-        disks[:grown].each { |old, new| row("#{@name}'s system disk", gb(new["size"]), was: gb(old["size"])) }
-        disks[:added].empty? && disks[:removed].empty? && covers_vm?(action, "num_cpus", "memory")
+        system_disk_grows(action)
+        true
       end
 
       def sizes(action)
         changed = action.changed.map(&:key)
-        row("#{@name}'s vCPU", action.after("num_cpus"), was: action.before("num_cpus")) if changed.include?("num_cpus")
-        row("#{@name}'s memory", memory(action.after("memory")), was: memory(action.before("memory"))) if changed.include?("memory")
+        both(action, "#{@name}'s vCPU", "num_cpus") if changed.include?("num_cpus")
+        both(action, "#{@name}'s memory", "memory") { memory(_1) } if changed.include?("memory")
       end
 
-      # The record's address, read again from the instance once it is back: the same name, a value the plan can't know yet
-      # or the one the instance has now.
-      def follows_address?(action)
-        return false unless action.update? && covers?(action, "content", "value", "allow_overwrite")
+      # A row of one setting, before and after.
+      def both(action, label, *path, note: nil, &) = row(label, say(action, :after, *path, &), was: say(action, :before, *path, &), note:)
 
-        row(fqdn(action, :after), action.after("content"), was: action.before("content"))
+      # Its system disk, bigger: a smaller one has no row, since no plan should have it.
+      def system_disk_grows(action)
+        label = system_disk(action, "after")
+        return unless label && label == system_disk(action, "before")
+
+        was, now = [ :before, :after ].map { action.public_send(_1, "disk", label, "size") }
+        both(action, "#{@name}'s system disk", "disk", label, "size") { gb(_1) } if was.is_a?(Integer) && now.is_a?(Integer) && now > was
+      end
+
+      # The record's address, read again from the instance once it is back: a value the plan can't know yet, or the one
+      # the instance has now.
+      def follows_address?(action)
+        return false unless action.update?
+
+        both(action, fqdn(action, :after), "content") if action.changed.any? { _1.key == "content" }
+        true
       end
 
       def retire?(action)
@@ -88,10 +118,10 @@ module Runs
         return access_control?(action) if action.address.start_with?("module.access_control_#{@name}.")
         return false unless action.delete?
         return gone("Address", fqdn(action, :before)) if own?(action, "cloudflare_record.this[0]")
-        return true if own?(action, MARKER) # goes with the instance
+        return part_of(action, "goes with the instance") if own?(action, MARKER)
         return false unless own?(action, "vsphere_virtual_machine.this")
 
-        disks = action.blocks("before", "disk") or return false
+        disks = action.disks("before") or return false
         gone("Instance", @name)
         effect("bad", "#{@name} and its system disk are erased, for good")
         kept_volumes(action, disks)
@@ -100,8 +130,8 @@ module Runs
       # The volumes an instance leaves behind, which no action touches.
       def kept_volumes(action, disks)
         touched = @actions.select { _1.type == "vsphere_virtual_disk" }.map { TerraformPlan.volume_path(_1.before("vmdk_path")) }
-        disks.select { _1["attach"] }.map { [ TerraformPlan.volume_path(_1["path"]), _1["size"] ] }.reject { touched.include?(_1.first) }
-             .each { |path, size| effect("note", "Kept: volume #{volume_name(path)}, #{gb(volume_sizes(action)[path] || size)}") }
+        disks.select { |path, disk| disk["attach"] && !touched.include?(path) }
+             .each { |path, disk| effect("note", "Kept: volume #{volume_words(path, volume_sizes(action)[path] || disk['size'])}") }
         true
       end
 
@@ -111,8 +141,9 @@ module Runs
       MARKER = "terraform_data.rebuild".freeze
 
       def marker?(action)
-        return false unless action.create? && action.type == "terraform_data" && action.address.match?(/\Amodule\.[^.]+\.terraform_data\.rebuild\z/) && covers?(action, "input")
+        return false unless action.create? && action.type == "terraform_data" && action.address.match?(/\Amodule\.[^.]+\.terraform_data\.rebuild\z/)
 
+        part_of(action, "a record for later rebuilds, which marked says")
         (@marked ||= []) << action.address[/\Amodule\.([^.\[]+)/, 1]
       end
 
@@ -124,36 +155,61 @@ module Runs
       # A rebuild: the instance made again from an image with its volumes, through its marker, and its record after it. A
       # plan that finishes one whose instance is gone already only creates it.
       def rebuild?(action)
-        return action.update? && covers?(action, "input") if own?(action, MARKER)
+        return action.update? if own?(action, MARKER)
         return follows_address?(action) || (action.create? && new_record(action)) if own?(action, "cloudflare_record.this[0]")
         return false unless own?(action, "vsphere_virtual_machine.this") && (action.replace? || action.create?)
 
-        disks = action.blocks("after", "disk") or return false
-        image = image_of(action.after("ovf_deploy", 0, "local_ovf_path"))
-        action.create? ? row(@name, "Created again", note: "From #{image}") : replaced(action, disks, image)
+        disks = action.disks("after") or return false
+        action.create? ? created_again(action, disks) : replaced(action)
         effect("warn", "#{@name} is down until it's done")
-        kept_volumes(action, disks)
-        covers?(action, *NEW_VM) && (action.create? || same_volumes?(action, disks))
+        kept_volumes(action, action.create? ? disks : disks.slice(*action.disks("before").to_h.keys))
       end
 
-      def replaced(action, disks, image)
-        row("#{@name}'s image", image, was: image_of(action.before("ovf_deploy", 0, "local_ovf_path")))
+      def created_again(action, disks)
+        disks.each { |path, disk| say(action, :after, "disk", path, "path") { volume_words(path, volume_sizes(action)[path] || disk["size"]) } if disk["attach"] }
+        row(say(action, :after, "name"), "Created again", note: "From #{say(action, :after, *IMAGE) { image_of(_1) }}, #{made_of(action)}")
+      end
+
+      def replaced(action)
+        both(action, "#{@name}'s image", *IMAGE) { image_of(_1) }
         sizes(action)
-        was, now = [ action.blocks("before", "disk"), disks ].map { |list| list.to_a.find { !_1["attach"] }.to_h["size"] }
-        row("#{@name}'s system disk", gb(now), was: gb(was)) if was != now
+        system_disk_grows(action)
+        network_moves(action)
+        both(action, "#{@name}'s guest type", "guest_id") if action.changed.any? { _1.key == "guest_id" && !harmless?(action, _1) }
         lost = Array(@change.rebuild_data_lost) | (Instance.current.find_by(tenant: @change.root, name: @name)&.then { RebuildRequest.new(instance: _1).data_on_system_disk }).to_a
         effect("bad", "#{@name} is replaced: everything on its system disk is erased, for good#{", #{lost.to_sentence} included" if lost.any?}")
-        macs = [ :before, :after ].map { action.public_send(_1, "network_interface", 0, "mac_address") }
-        effect("warn", "#{@name}'s IP address may change") if macs.first != macs.last
+        return unless action.changed.any? { _1.key == "network_interface[].mac_address" }
+
+        both(action, "#{@name}'s network card", *CARD, "mac_address")
+        effect("warn", "#{@name}'s IP address may change")
       end
 
-      def same_volumes?(action, disks)
-        action.blocks("before", "disk").to_a.select { _1["attach"] }.map { disk_id(_1) }.sort == disks.select { _1["attach"] }.map { disk_id(_1) }.sort
+      def network_moves(action)
+        return if action.changed.none? { _1.key == "network_interface[].network_id" }
+
+        was, now = network_of(action, :before), network_of(action, :after)
+        row("#{@name}'s network", now, was:) if was && now
       end
 
       def image_of(path)
         file = File.basename(path.to_s, ".ova")
         Image.find_by(ova_path: path.to_s)&.version || file.presence || "Not known"
+      end
+
+      # What approving a plan with nothing for the instance still does: its services and volumes are set up again (ApplyJob).
+      def carries_on_rebuilding
+        return if @actions.any? { _1.type == "vsphere_virtual_machine" && own?(_1, "vsphere_virtual_machine.this") }
+
+        @carries_on = true
+        effect("note", "#{@name} is rebuilt already. Approving sets up its volumes and services.")
+      end
+
+      # The same for a grow whose disk an earlier run grew (VolumeSequence#grown_before).
+      def carries_on_growing
+        return if @actions.any? { _1.type == "vsphere_virtual_disk" && own_volume?(_1) }
+
+        @carries_on = true
+        effect("note", "The disk is #{gb(@change.grown_to)} already.#{' Approving grows its filesystem.' if @change.attached_volume?}")
       end
 
       # An Add or an Attach: the volume's own file created, or left alone, and the instance given that one disk.
@@ -162,22 +218,23 @@ module Runs
         return @change.kind == "volume_add" && action.create? && new_volume(action) if action.type == "vsphere_virtual_disk"
         return false unless own?(action, "vsphere_virtual_machine.this") && action.update?
 
-        disks = disk_changes(action) or return false
-        return false unless disks[:added].one? && disks[:removed].empty? && disks[:grown].empty? && plain_disk?(disks[:added].first) &&
-                             action.after("enable_disk_uuid") != false && covers_vm?(action, "enable_disk_uuid")
+        added = action.disks("after").to_h.keys - action.disks("before").to_h.keys
+        return false unless added.one?
 
-        path = TerraformPlan.volume_path(disks[:added].first["path"])
-        return created_volumes.include?(path) if @change.kind == "volume_add"
+        path, size = added.first, volume_sizes(action)[added.first]
+        words = "#{volume_name(path)}, #{gb(size)}"
+        through(action, "disk", path) if @change.kind == "volume_add"
+        return false unless size && (@change.kind == "volume_attach" || created_volumes.include?(path))
 
-        size = volume_sizes(action)[path] or return false
-        row("Volume #{volume_name(path)}, #{gb(size)}", @name, was: "Unattached")
+        say(action, :after, "disk", path, "path") { words }
+        @change.kind == "volume_add" || row("Volume #{words}", @name, was: "Unattached")
       end
 
       def volume_grown?(action)
         return follows_address?(action) if @change.attached_volume? && own?(action, "cloudflare_record.this[0]")
-        return false unless action.type == "vsphere_virtual_disk" && action.update? && own_volume?(action) && covers?(action, "size")
+        return false unless action.type == "vsphere_virtual_disk" && action.update? && own_volume?(action)
 
-        row(volume_title, gb(action.after("size")), was: gb(action.before("size")))
+        both(action, volume_title, "size") { gb(_1) }
       end
 
       def volume_deleted?(action)
@@ -189,8 +246,10 @@ module Runs
         end
         return false unless @change.attached_volume? && own?(action, "vsphere_virtual_machine.this") && action.update?
 
-        disks = disk_changes(action) or return false # the detach, which the volume's row says
-        disks[:removed].one? && TerraformPlan.volume_path(disks[:removed].first["path"]) == @change.volume_path && disks[:added].empty? && disks[:grown].empty? && covers_vm?(action)
+        path = TerraformPlan.volume_path(@change.volume_path) # the detach, which the volume's row says
+        through(action, "disk", path)
+        say(action, :before, "disk", path, "path") { volume_title }
+        true
       end
 
       def own_volume?(action) = TerraformPlan.volume_path(action.before("vmdk_path")) == @change.volume_path
@@ -204,43 +263,6 @@ module Runs
       def created_volumes = @actions.select { _1.type == "vsphere_virtual_disk" && _1.create? }.map { TerraformPlan.volume_path(_1.after("vmdk_path")) }
 
       def volume_sizes(action) = plan_of(action).resources_of("vsphere_virtual_disk").values.to_h { [ TerraformPlan.volume_path(_1["vmdk_path"]), _1["size"] ] }
-
-      # Whether the rule covers what an update of the VM changes besides its disks, which disk_changes reads.
-      def covers_vm?(action, *known) = PlanSettings.left_over(action, known).all? { _1.top == "disk" }
-
-      # What an update of a VM does to its disks, each known by its file or its label: { grown: [[old, new]], added:,
-      # removed: }. nil when it does anything else to one, or a mark or an unknown value hides what it does. A volume's
-      # size is its own resource's, so its disk's here follows it.
-      def disk_changes(action)
-        old = action.blocks("before", "disk") or return nil
-        new = action.blocks("after", "disk")
-        later = new.zip(action.unknown_blocks("disk")).to_h { |disk, unknown| [ disk_id(disk), unknown.to_h.select { _2 == true }.keys ] }
-        before, after = [ old, new ].map { |disks| disks.to_h { [ disk_id(_1), _1 ] } }
-        return nil if before.size != old.size || after.size != new.size # two disks the plan doesn't tell apart
-
-        grown = []
-        (before.keys & after.keys).each do |id|
-          was, now = before[id], after[id]
-          differ = (was.keys | now.keys | later[id]).select { was[_1] != now[_1] || later[id].include?(_1) } - PROVIDER_DISK
-          differ -= %w[size] if id.first == :volume && volume_sizes(action)[id.last] == now["size"]
-          next if differ.empty?
-          return nil unless differ == %w[size] && id.first == :system && now["size"].is_a?(Integer) && now["size"] > was["size"].to_i
-
-          grown << [ was, now ]
-        end
-        { grown:, added: after.except(*before.keys).values, removed: before.except(*after.keys).values }
-      end
-
-      VOLUME_DISK = %w[label attach path size unit_number datastore_id io_share_count storage_policy_id].freeze
-
-      # Whether an added disk is only that volume: every other setting as it is when nobody sets it.
-      def plain_disk?(disk)
-        disk.except(*VOLUME_DISK, *PROVIDER_DISK).all? { |key, value| PlanSettings::DISK.key?(key) ? value == PlanSettings::DISK[key] : (value.blank? || value == 0) }
-      end
-
-      PROVIDER_DISK = %w[key device_address uuid].freeze
-
-      def disk_id(disk) = disk["attach"] ? [ :volume, TerraformPlan.volume_path(disk["path"]) ] : [ :system, disk["label"] ]
     end
   end
 end

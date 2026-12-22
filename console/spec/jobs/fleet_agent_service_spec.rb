@@ -335,6 +335,10 @@ RSpec.describe "The fleet agent as a service" do
     change = apply!({ "docker" => {} }, uninstall: [ "fleet_agent" ])
     expect(change).to have_attributes(state: "failed", failure: "Ansible didn't uninstall the fleet agent from stg-shadetree (0 unreachable, 1 failed): nothing else was applied")
     expect(playbooks).to eq(%w[fleet_agent_remove.yml])
+    expect(change).not_to be_untouched
+    # What is refused after it, by a later run, doesn't make it untouched again.
+    change.apply_run.update_columns(failure_reason: "refused")
+    expect(ChangePage.new(change).notice.now).to start_with("It failed partway")
     answer("recap", "")
     change.update!(state: "applying", approved_plan_hash: change.plan_hash, approved_head_sha: "c" * 40)
     Runs::ServiceApplyJob.perform_now(Runs.start!(job_type: "service_apply", parameters: { tenant: "legacy/shadetree", change_request: change.id }, actor: operator).id)

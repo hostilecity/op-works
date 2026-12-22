@@ -72,16 +72,23 @@ module ChangeRequestsHelper
     setting.key?("was") ? "#{setting['name']} #{setting['was']} → #{setting['value']}" : "#{setting['name']} #{setting['value']}"
   end
 
-  # Terraform's own words for the plan, from its run's log: from the first resource to the last count. Empty for a run
-  # that has none (a services check), or whose log doesn't read so.
-  PLAN_FIRST = /\A\s*# \S.* (?:will|must) be |\ATerraform will perform /
-  PLAN_LAST = /\A(?:Plan: \d|No changes\.)/
+  # Terraform's own words for the plan, from its run's log: from the first resource to the last count and the outputs it
+  # changes. Empty for a run that has none (a services check), or whose log doesn't read so.
+  PLAN_FIRST = /\A\s*# \S.* (?:will|must) be |\ATerraform will perform |\AChanges to Outputs:/
+  PLAN_LAST = /\A(?:Plan: \d|No changes\.|Changes to Outputs:)/
+
+  # cut: its start is further back than the newest lines read here.
+  PlanText = Data.define(:lines, :cut)
 
   def plan_text(run)
-    lines = run.log_lines.where(stream: "out").reorder(position: :desc).limit(RunsController::LOG_TAIL).pluck(:text).reverse
-    first = lines.index { _1.match?(PLAN_FIRST) }
+    printed = run.log_lines.where(stream: "out")
+    read = printed.reorder(position: :desc).limit(RunsController::LOG_TAIL).pluck(:position, :text).reverse
+    lines = read.map(&:last)
+    cut = read.size == RunsController::LOG_TAIL && printed.where(position: ...read.first.first).where("text ~ ?", "^Terraform will perform |^\\s*# \\S.* (will|must) be |^Changes to Outputs:").exists?
+    first = cut ? 0 : lines.index { _1.match?(PLAN_FIRST) }
     last = lines.rindex { _1.match?(PLAN_LAST) }
-    first && last && last > first ? lines[first..last] : []
+    last += lines.drop(last + 1).take_while { _1.match?(/\A\s+\S/) }.size if last && lines[last].start_with?("Changes to Outputs:")
+    PlanText.new(lines: first && last && last > first ? lines[first..last] : [], cut:)
   end
 
   PLAN_SIGNS = { "-" => "del", "+" => "add", "~" => "mod" }.freeze

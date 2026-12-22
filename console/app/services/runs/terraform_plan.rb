@@ -254,12 +254,34 @@ module Runs
     def unread_changes = UNREAD.flat_map { |section| Array(@plan[section]).map { [ section, _1.is_a?(Hash) ? (_1["address"] || _1.dig("resource_change", "address")) : nil ] } }
 
     # Every resource of a type the state holds or the plan leaves, by address: its values, the planned ones over state's.
-    # data: data sources, not managed resources.
-    def resources_of(type, data: false)
+    # A part Terraform marks as sensitive reads "a hidden value". side: "before", state's alone. data: data sources, not
+    # managed resources.
+    def resources_of(type, data: false, side: "after")
       walk = ->(mod) { Array(mod.to_h["resources"]) + Array(mod.to_h["child_modules"]).flat_map(&walk) }
-      held = walk.(@plan.dig("prior_state", "values", "root_module")) + walk.(@plan.dig("planned_values", "root_module"))
-      held.select { _1["type"] == type && (_1["mode"] == "data") == data }.to_h { [ _1["address"], _1["values"].to_h ] }
+      held = walk.(@plan.dig("prior_state", "values", "root_module"))
+      held += walk.(@plan.dig("planned_values", "root_module")) if side == "after"
+      marks = Array(@plan["resource_changes"]).to_h { [ _1["address"], _1.dig("change", "#{side}_sensitive") ] }
+      held.select { _1["type"] == type && (_1["mode"] == "data") == data }.to_h do |resource|
+        values = PlanAction.masked(resource["values"], resource["sensitive_values"])
+        [ resource["address"], PlanAction.masked(values, marks[resource["address"]]).then { _1.is_a?(Hash) ? _1 : {} } ]
+      end
     end
+
+    # Why the plan isn't the whole of what an apply would do, or nil: Terraform says it stopped, or left some for later.
+    def unfinished
+      return "Terraform stopped before it planned everything" if @plan["errored"] == true
+
+      "Terraform left some of it for a later plan" if @plan["complete"] == false
+    end
+
+    # What changed outside Terraform since the last apply, for what this plan acts on: resource_drift's entries.
+    def acted_on_drift
+      acted = resource_changes.map { _1["address"] }
+      Array(@plan["resource_drift"]).select { acted.include?(_1["address"]) }
+    end
+
+    # Addresses whose record moves, with nothing done to the thing itself.
+    def only_moved = Array(@plan["resource_changes"]).select { _1["previous_address"].present? && _1.dig("change", "actions") == %w[no-op] && !_1.dig("change", "importing") }.map { _1["address"] }
 
     # Each managed resource the plan changes, by address: its actions.
     def resource_actions = managed_changes.to_h { [ _1["address"], _1.dig("change", "actions") ] }

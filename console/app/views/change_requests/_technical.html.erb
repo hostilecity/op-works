@@ -8,7 +8,8 @@
       <h2 id="plan_heading">Plan <% if change.plan_run %><%= link_to "Full log", run_path(change.plan_run) %><% end %></h2>
       <% if change.plan_run&.summary.present? %>
         <% text = plan_text(change.plan_run) %>
-        <pre class="chg-log" tabindex="0" aria-label="Plan"><% text.each do |line| %><%= plan_line(line) %><% end %><% if text.empty? || change.roots.size > 1 %><%= change.plan_run.summary %><% end %></pre>
+        <% if text.cut && text.lines.any? %><p class="chg-small" id="plan_cut">Its start isn't here. It's in <%= link_to "the full log", run_path(change.plan_run) %>.</p><% end %>
+        <pre class="chg-log" tabindex="0" aria-label="Plan"><% text.lines.each do |line| %><%= plan_line(line) %><% end %><% if text.lines.empty? || change.roots.size > 1 %><%= change.plan_run.summary %><% end %></pre>
         <p class="chg-small" id="planned_of">
           <% if change.kind == "tenant_root" %>
             Terraform's plan, read only, of <span class="font-mono"><%= Tenants::Roots.path(change.root) %></span> on main before the deletion: the folder can't be planned once it's gone.

@@ -94,6 +94,13 @@ module Runs
 
     private
 
+    # The first thing an apply does to anything is recorded before it is done (ChangeRequest#touched!): here every
+    # Terraform apply, and a volume's disconnect, a shutdown and a play where they start.
+    def terraform_apply(...)
+      change_request(@run).touched!
+      super
+    end
+
     # A tenant deletion's last change, before its merge deletes the root's files: the propose run's checks again, on main
     # as it is now (ChangeRequestWork#check_tenant_removable!), since the tenant's root may have changed by hand since.
     # Refused, nothing is merged and the change waits again, to be rejected or approved once the root is empty.

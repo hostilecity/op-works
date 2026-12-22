@@ -32,13 +32,19 @@ module Runs
     # What a file the console can't read says is nobody's bug. Anything else is, and is reported by its class and place
     # alone, since its message could quote the plan (and raised in development and tests).
     def change_summary(change, terraform, services)
-      Runs::ChangeSummary.for(change, terraform, services: services.respond_to?(:call) ? services.call : services)
+      facts, wrong = made_summary(change, terraform, services)
+      # Outside the rescue: an error made inside it would carry the first one along as its cause, message and all.
+      Rails.error.unexpected("change ##{change.id}'s summary couldn't be made: #{wrong}", source: "runs") if wrong
+      facts
+    end
+
+    # [the summary, what went wrong making it].
+    def made_summary(change, terraform, services)
+      [ Runs::ChangeSummary.for(change, terraform, services: services.respond_to?(:call) ? services.call : services), nil ]
     rescue ServiceCatalog::Invalid, Runs::ChangeSummary::Unknown
-      nil
+      [ nil, nil ]
     rescue StandardError => e
-      place = e.backtrace.to_a.find { _1.include?("/app/") }.to_s[%r{/app/\S+:\d+}]
-      Rails.error.unexpected("change ##{change.id}'s summary couldn't be made: #{e.class.name} at #{place}", source: "runs")
-      nil
+      [ nil, "#{e.class.name} at #{e.backtrace.to_a.find { _1.include?('/app/') }.to_s[%r{/app/\S+:\d+}]}" ]
     end
 
     # The services a request installs, from the services file in the commit that was planned.

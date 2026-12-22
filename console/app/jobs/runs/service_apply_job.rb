@@ -95,6 +95,12 @@ module Runs
 
     private
 
+    # Every play but a check, a removal's too, recorded before it starts (ApplyJob#terraform_apply).
+    def playbook(*, check:, **)
+      change_request(@run).touched! unless check
+      super
+    end
+
     # Remove really uninstalls the fleet agent (FLEET-AGENT-SERVICE): its uninstall play, before the services; once it
     # has finished, the host is retired, whatever the rest of the apply does (the agent is gone either way).
     def remove_agent!(log, workspace, host, env, change, run)

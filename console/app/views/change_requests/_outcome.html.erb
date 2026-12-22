@@ -16,17 +16,17 @@
     </p>
     <div class="chg-line">
       <% if change.rejectable_while_waiting? %>
-        <%= button_to "Reject", reject_change_request_path(change), class: "btn-outline", form: { data: { turbo_confirm: "Reject this change? It stops here, and nothing is done." } } %>
+        <%= button_to "Reject", reject_change_request_path(change), class: "btn-outline", form: { data: { turbo_confirm: "Reject this change? It stops here. #{page.reject_words}" } } %>
       <% end %>
       <% if (run = change.latest_run) %><%= link_to "View log", run_path(run) %><% end %>
     </div>
   </section>
 <% elsif change.rejected? %>
-  <section class="chg-card chg-say"><p>Rejected by <%= change.ended_by_label %>. <%= change.merged? ? "The change stays saved but isn't carried out." : "Nothing was done." %></p></section>
+  <section class="chg-card chg-say"><p>Rejected by <%= change.ended_by_label %>. <%= page.rejected_words %></p></section>
 <% elsif change.superseded? %>
   <section class="chg-card chg-say" id="change_replaced">
     <% if (later = change.superseded_by) %>
-      <p>Nothing was done. <%= link_to "#{ChangeTitle.new(later).now}, change ##{later.id}", change_request_path(later) %>, took its place.</p>
+      <p><%= "Nothing was done. " if page.untouched? %><%= link_to "#{ChangeTitle.new(later).now}, change ##{later.id}", change_request_path(later) %>, took its place.</p>
     <% elsif page.undone? %>
       <% undo = change.revert_change %>
       <p><%= page.name %> stays in <%= change.source_label %>.<% if undo %> <%= link_to "#{ChangeTitle.new(undo).now}, change ##{undo.id}", change_request_path(undo) %>, put everything back.<% end %></p>

@@ -8,10 +8,6 @@ module Runs
       FILTER = "opnsense_firewall_filter".freeze
       FORWARD = "opnsense_firewall_nat_port_forward".freeze
       ALIAS = "opnsense_firewall_alias".freeze
-      FILTER_SHOWN = %w[interface.interface filter.action filter.protocol filter.source.net filter.destination.net filter.destination.port].freeze
-      FILTER_KNOWN = [ *FILTER_SHOWN, "description", "sequence", "filter.quick", "filter.direction" ].freeze
-      FORWARD_SHOWN = %w[interface protocol destination.net destination.port target.ip target.port].freeze
-      FORWARD_KNOWN = [ *FORWARD_SHOWN, "description", "sequence" ].freeze
       ACCESS_OBJECT = /\Amodule\.access_(?:tenant_)?[a-z0-9-]+\.opnsense_/
 
       def access?(action)
@@ -20,87 +16,105 @@ module Runs
         firewall?(action) { |label, line, note, was| row(label, line, note:, was:) }
       end
 
-      # A migration's plan check lets it update descriptions alone.
-      def migrated?(action) = action.address.match?(ACCESS_OBJECT) && action.update? && covers?(action, "description")
+      # A migration's plan check lets it update descriptions alone, which are harmless; anything else is listed.
+      def migrated?(action) = action.address.match?(ACCESS_OBJECT) && action.update?
 
       def about_migration
         row("Rules", "Stay the same", note: "They move into one place")
       end
 
-      # Yields each rule in words: what happens to it, the rule, and its ports.
+      # Yields each rule in words: what happens to it, the rule, its ports, and what it was.
       def firewall?(action, &)
         case action.type
-        when FILTER then rule?(action, FILTER_KNOWN, FILTER_SHOWN, :filter_words, &)
-        when FORWARD then rule?(action, FORWARD_KNOWN, FORWARD_SHOWN, :forward_words, &)
+        when FILTER then rule?(action, :filter_words, &)
+        when FORWARD then rule?(action, :forward_words, &)
         when ALIAS then alias?(action, &)
         end
       end
 
-      def rule?(action, known, shown, words)
+      def rule?(action, words)
         return false unless action.create? || action.update? || action.delete?
-        return false unless action.delete? || (covers?(action, *known) && ordinary?(action))
 
-        was = send(words, action, "before") unless action.create?
-        now = send(words, action, "after") unless action.delete?
-        if action.delete?
-          effect("warn", "What a removed rule allowed stops working") if was.last == "pass"
-          yield "Rule removed", was[0], was[1], nil
-        elsif action.create? then yield now.last == "pass" ? "New rule" : "New block", now[0], now[1], nil
-        else
-          # An update that changes only what a rule is called or its place among this console's own says so.
-          changed = action.changed.map(&:key)
-          return false if changed.include?("sequence")
-
-          return yield("Rule renamed", now[0], now[1], nil) if (changed & shown).empty?
-
-          yield "Rule changed", now.first(2).compact.join(", "), nil, was.first(2).compact.join(", ")
+        was = send(words, action, :before) unless action.create?
+        now = send(words, action, :after) unless action.delete?
+        if action.delete? then yield "Rule removed", was[0], was[1], nil
+        elsif action.create? then yield now.last == "block" ? "New block" : "New rule", now[0], now[1], nil
+        else rule_changes(action, was, now) { |*said| yield(*said) }
         end
+        effect("warn", "What a removed rule allowed stops working") if was&.last == "pass" && (action.delete? || now.last == "block")
         true
       end
 
-      # A rule as the console makes them: matching at once, on traffic coming in.
-      def ordinary?(action)
-        return true if action.type == FORWARD
+      # An update that changes only what a rule is called says so. One whose words are the same before and after has no
+      # row, so what it changes is listed.
+      def rule_changes(action, was, now)
+        return yield("Rule changed", now.first(2).join(", "), nil, was.first(2).join(", ")) if was != now
+        return unless action.changed.any? { _1.key == "description" }
 
-        action.after("filter", "direction") == "in" && action.after("filter", "quick") != false && %w[pass block].include?(action.after("filter", "action"))
+        yield "Rule renamed", say(action, :after, "description"), now.first(2).join(", "), say(action, :before, "description")
       end
 
-      # [who to whom, its ports, pass or block].
+      # [who to whom, its ports, pass or block], and each setting's words, for vouched?.
       def filter_words(action, side)
-        read = ->(*path) { action.public_send(side, *path) }
-        on = Array(read.("interface", "interface"))
-        source = read.("filter", "source", "net")
-        from = source.blank? || source == "any" ? on.map { network_on(_1, action) }.to_sentence : network(source, action)
-        to = network(read.("filter", "destination", "net"), action)
-        ports = [ protocol(read.("filter", "protocol")), ports(read.("filter", "destination", "port"), action) ].compact.join(" ")
-        block = read.("filter", "action") == "block"
-        [ "#{'Block ' if block}#{from} → #{to}", ports, read.("filter", "action") ]
+        on = Array(action.public_send(side, "interface", "interface")).map { network_on(_1, action) }.to_sentence
+        source = action.public_send(side, "filter", "source", "net")
+        any = source.blank? || source == "any"
+        from = say(action, side, "filter", "source", "net") { any ? from_anyone(on) : network(source, action, side) }
+        arriving = say(action, side, "interface", "interface") { any || own_interface?(source, action, side) ? from : "arriving from #{on}" }
+        line = "#{from} → #{say(action, side, 'filter', 'destination', 'net') { network(_1, action, side) }}"
+        line = "Block #{line}" if action.public_send(side, "filter", "action") == "block"
+        say(action, side, "filter", "action") { |found| %w[pass block].include?(found) ? line : nil }
+        [ [ line, *(arriving unless arriving == from) ].join(", "), protocol_and_ports(action, side), action.public_send(side, "filter", "action") ]
       end
 
+      def from_anyone(on) = on == "the internet" ? on : "anything from #{on}"
+
+      def protocol_and_ports(action, side)
+        protocol = say(action, side, "filter", "protocol") { protocol(_1) }
+        ports = say(action, side, "filter", "destination", "port") { ports(_1, action, side) }
+        protocol.match?(/TCP|UDP/) || ports != "any port" ? "#{protocol} #{ports}" : protocol
+      end
+
+      # Whether the source says by itself which network the rule is on: a tenant's or a network's own.
+      def own_interface?(source, action, side)
+        on = Array(action.public_send(side, "interface", "interface"))
+        return false unless on.one?
+        return true if on.first == source
+
+        tenant = aliases(action, side)[source].to_h[:address].to_s[/\Amodule\.tenant\["([^"]+)"\]/, 1]
+        tenant.present? && tenant == tenant_on(on.first, action)
+      end
+
+      # A forward's own address is the WAN's; any other is said.
       def forward_words(action, side)
-        read = ->(*path) { action.public_send(side, *path) }
-        from = Array(read.("interface")).map { network_on(_1, action) }.to_sentence
-        [ "#{from}, port #{read.('destination', 'port')} → #{network(read.('target', 'ip'), action)}, port #{read.('target', 'port')}", protocol(read.("protocol")), "pass" ]
+        on = Array(action.public_send(side, "interface"))
+        wan = plan_of(action).variable("wan_interface")
+        from = say(action, side, "interface") { from_anyone(on.map { network_on(_1, action) }.to_sentence) }
+        own = on == [ wan ] && action.public_send(side, "destination", "net") == "#{wan}ip"
+        to = say(action, side, "destination", "net") { own ? from : "to #{_1}" }
+        target = say(action, side, "target", "ip") { network(_1, action, side) }
+        line = "#{[ from, *(to unless own) ].join(', ')}, #{say(action, side, 'destination', 'port') { "port #{_1}" }} → #{target}, #{say(action, side, 'target', 'port') { "port #{_1}" }}"
+        [ line, say(action, side, "protocol") { protocol(_1) }, "pass" ]
       end
 
       def protocol(value) = value == "any" ? "Everything" : value.to_s.upcase
 
-      def ports(value, action)
-        return nil if value.blank?
+      def ports(value, action, side)
+        return "any port" if value.blank?
 
-        held = aliases(action)[value]
+        held = aliases(action, side)[value]
         held ? held[:content].join(", ") : value.to_s
       end
 
       # A rule's source or destination in words: a tenant, an instance, an address, or an alias of the owner's by its name.
-      def network(value, action)
+      def network(value, action, side)
         return "anywhere" if value.blank? || value == "any"
 
-        held = aliases(action)[value] or return network_on(value, action)
+        held = aliases(action, side)[value] or return network_on(value, action)
         case held[:address]
         when /\Amodule\.tenant\["(?<tenant>[^"]+)"\]/ then "tenant #{Regexp.last_match[:tenant]} (#{held[:content].join(', ')})"
         when /\.opnsense_firewall_alias\.hosts\["(?<vm>[^"]+)"\]\z/, /\Amodule\.access_(?<vm>[a-z0-9-]+)\.opnsense_firewall_alias\.host\z/ then "#{Regexp.last_match[:vm]} (#{held[:content].join(', ')})"
-        else held[:content].join(", ")
+        else held[:content].join(", ").presence || value.to_s
         end
       end
 
@@ -110,33 +124,44 @@ module Runs
         return "the internet" if value == settings.variable("wan_interface")
 
         name = settings.variable("network_interfaces").to_h.key(value) and return "the #{name} network"
-        tenant, = settings.variable("tenants").to_h.find { |_, entry| entry.to_h["interface"] == value }
+        tenant = tenant_on(value, action)
         tenant ? "tenant #{tenant}" : value.to_s
       end
 
-      # The aliases this plan leaves or finds, by name.
-      def aliases(action)
-        (@aliases ||= {})[action.root] ||= plan_of(action).resources_of(ALIAS).to_h { |address, values| [ values["name"], { address:, content: Array(values["content"]).map(&:to_s) } ] }
+      # The tenant an interface is of, by the plan's settings, or the console's for one whose network this plan removes.
+      def tenant_on(value, action)
+        tenant, = plan_of(action).variable("tenants").to_h.find { |_, entry| entry.to_h["interface"] == value }
+        tenant || Tenant.networked.current.find_by(interface_identifier: value)&.key
+      end
+
+      # The aliases as they are before the plan or as it leaves them, by name: what a removed rule named may go with it.
+      def aliases(action, side)
+        (@aliases ||= {})[[ action.root, side ]] ||= plan_of(action).resources_of(ALIAS, side: side.to_s).to_h { |address, values| [ values["name"], { address:, content: Array(values["content"]).map(&:to_s) } ] }
       end
 
       # An alias made or removed with the rules that use it is read through them. Alone, or with other content, it changes
       # what the rules left alone let in, so it has a row.
       def alias?(action)
-        return false if action.replace? || action.import? || action.forget?
-        return false unless action.delete? || covers?(action, "name", "type", "content", "description")
+        return false unless action.create? || action.update? || action.delete?
 
-        name = action.delete? ? action.before("name") : action.after("name")
+        side = action.delete? ? :before : :after
+        name = action.public_send(side, "name")
         if action.update?
-          return false if action.changed.any? { %w[name type].include?(_1.key) }
-          return true if action.changed.none? { _1.key == "content" }
-
-          yield "#{alias_words(action, name)} changes", shown(action.after("content")), nil, shown(action.before("content"))
+          yield "#{alias_words(action, name)} changes", say(action, :after, "content") { shown(_1) }, nil, say(action, :before, "content") { shown(_1) } if action.changed.any? { _1.key == "content" }
           return true
         end
-        return true if @actions.any? { [ FILTER, FORWARD ].include?(_1.type) && uses?(_1, name) }
+        if @actions.any? { [ FILTER, FORWARD ].include?(_1.type) && uses?(_1, name) }
+          read_through(action, side)
+          return part_of(action, "read through the rules that use it")
+        end
 
-        yield "#{alias_words(action, name)} #{action.create? ? 'added' : 'removed'}", shown(action.public_send(action.create? ? :after : :before, "content")), nil, nil
+        yield "#{alias_words(action, name)} #{action.create? ? 'added' : 'removed'}", say(action, side, "content") { shown(_1) }, nil, nil
         true
+      end
+
+      def read_through(action, side)
+        through(action, "content")
+        say(action, side, "content") { Array(_1).join(", ") }
       end
 
       def alias_words(action, name)

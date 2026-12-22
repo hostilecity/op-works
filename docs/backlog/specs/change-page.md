@@ -20,7 +20,7 @@ The screens follow the [Screen principles](../../mockups/README.md) (owner, 2026
 - **Function is unchanged:** approvals bound to the plan's fingerprint, the fresh second factor, plan checks, the power-off confirmation, Plan again, Reject, retries, holds, audit entries, and no live refresh while a change waits for approval.
 - **The summary comes from the checked plan**, never from the request alone.
 - **"Nothing else changes"** shows only when every action of that plan is described in the summary.
-- **What the summary can't describe is shown in full** under "Also changes, from outside this request": address, action and changed values. Nothing is hidden or counted as "and 3 more".
+- **What the summary can't describe is shown in full** under "Also changes, from outside this request", or "Also changes" for a setting of the change's own instance: address, action and changed values. Nothing is hidden or counted as "and 3 more".
 - Mechanics (the plan, pull request, files, commits) are in Technical details only, except inside an undescribed action or a message shown as it came. No paragraphs on how approval works.
 - Elapsed times only, never estimates.
 
@@ -29,9 +29,11 @@ The screens follow the [Screen principles](../../mockups/README.md) (owner, 2026
 Today a run keeps only the plan's counts (`Runs::TerraformPlan#summary`) and its text in the log, so the page has nothing to build a summary from. The worker builds one while it has the plan's JSON, and stores it in the same update as `plan_hash` (`ChangeRequest#waiting_on!`), so the two always describe the same plan.
 
 - **Input:** `managed_changes` of each root's plan, changed outputs included. Values Terraform marks sensitive are never stored; the summary says "a hidden value".
-- **Output:** differences (label, before, after), effects, and undescribed actions. An action is described only by a rule for that kind, resource type and changed attributes. An attribute with no rule makes the action undescribed.
+- **Output:** differences (label, before, after), effects, and undescribed actions. An action is described only when a rule for that kind and resource type takes it and each setting it changes is really on the page: its value before and after, in words that a row or an effect has and that differ (`ChangeSummary#vouched?`). A rule can't claim a setting it doesn't show. The one exception is a short list of harmless settings, each with its reason and its test (`Runs::ChangeSummary::Harmless`); `change_settings_spec.rb` changes every setting of every described type in turn and holds the same exceptions.
+- **The plan as a whole:** one Terraform marks errored or incomplete is never complete. What changed outside Terraform on something the plan acts on is listed. A record that only moves is mentioned.
+- **An empty plan** whose approval still does something says what: a grow whose disk grew already grows its filesystem, and a rebuild whose instance is made already sets up its volumes and services.
 - **Restarts** come from the same facts as `power_off?`, per instance, so an instance named on main's behalf is named too.
-- **Services** have no Terraform plan. Their differences are the services file at the approved commit against main's; the approval binds to that file. Ansible's check only counts tasks, so a services change says "N things to change on db-1" and never "Nothing else changes". A check that didn't finish says to read the log first, with View log.
+- **Services** have no Terraform plan. Their differences are the services file at the approved commit against main's; the approval binds to that file. Ansible's check only counts tasks, so a services change says "N things to change on db-1", over all its checks, a removal's own included, and never "Nothing else changes". A check that didn't finish says to read the log first, with View log.
 - **A request's services** come from the services file in its approved commit; the rest from the plan.
 - **An allow list's addresses** come from the console, as today: the plan hides them.
 - **Technical details opens** when any action of the plan deletes or replaces, a single rule or DNS record included (owner, 2026-12-21).
@@ -55,7 +57,7 @@ Restarts apply only when the plan shows them. Steps are in [CHANGE-STEPS](change
 | `request` | Create web-1 | One row each: size, system and image, address, volumes (new or attached from), services | None |
 | `resize`, vCPU or memory | Resize web-1 | 2 → 4 vCPU; 4 → 8 GB | web-1 restarts |
 | `resize`, disk only | Grow web-1's system disk | 40 → 60 GB | None, unless the plan powers it off |
-| `rebuild` | Rebuild db-1 | Image → image, and any size that changes with it | "db-1 is replaced: everything on its system disk is erased, for good", naming the services whose data is there; its volumes are kept; it's down until it's done; its IP address may change, at its first rebuild. Whether it was backed up first is said beside them |
+| `rebuild` | Rebuild db-1 | Image → image, and any size or network that changes with it | "db-1 is replaced: everything on its system disk is erased, for good", naming the services whose data is there; its volumes are kept; it's down until it's done; its IP address may change, at its first rebuild. Whether it was backed up first is said beside them |
 | `retire` | Retire old-1 | old-1 → Deleted; its address, tunnel and Cloudflare Access when it has them; "Kept: volume data, 50 GB" | old-1 and its system disk are erased, for good |
 | `volume_add` | Add volume data to web-1 | New volume, 50 GB | web-1 restarts, the first time only (`disk.EnableUUID`) |
 | `volume_attach` | Attach volume data to web-1 | Unattached → web-1 | The same |
@@ -109,7 +111,7 @@ A kind or attribute without a rule falls to "shown in full", never to silence.
 | `applied`, a follow-up run running or failed | In progress, or **Needs attention** with that run's retry (CHANGE-STEPS) |
 | `applied`, `filesystem_ungrown_at` | "db-1 is off. The filesystem grows once it's running." |
 | `failed`, merged: Plan again | **Needs attention**: the failed step, what is known to have changed, Try again |
-| `failed`, approved, merge unknown: Plan again | "Nothing was touched. Try again finds out where it stopped" |
+| `failed`, approved, merge unknown: Plan again | "Nothing was touched. Try again finds out where it stopped", when that is recorded (below) |
 | `failed`, `replan?`: Plan again or Reject | "Couldn't check this change", its full reason, Try again, Reject |
 | `failed`, `unfinished_save?` | "Allow list office is half saved", Try again, no Reject |
 | `failed`, the agent already uninstalled | "The fleet agent is gone from db-1. The rest didn't finish", Try again |
@@ -118,7 +120,7 @@ A kind or attribute without a rule falls to "shown in full", never to silence.
 | `volume_powered_off_at`, within the hour | "db-1 is still off" when known, else "db-1 may be off"; Try again starts it first. "db-1's power is how I want it" stays as the second button |
 | `volume_powered_off_at`, later | "db-1 may be off", and that button first. Try again shows once it's pressed: until then today's Plan again is always refused |
 | The worker stopped mid-run | "The console stopped partway", as any failure above |
-| `rejected` | **Rejected**, by whom |
+| `rejected` | **Rejected**, by whom; after a partial apply, "What was done already stays done" |
 | `superseded` by a later change | **Replaced**, with a link to it |
 | `superseded`, a reverted move | **Undone**, with a link to the change that did it |
 | `superseded` by its tenant's deletion | **Replaced** by the tenant's deletion |
@@ -128,8 +130,11 @@ A kind or attribute without a rule falls to "shown in full", never to silence.
 | An open revert, or an abandon running | "Undoing this move is waiting for you", or "Abandoning…"; no Resume meanwhile |
 | Move applied | Done, its new address, what may hold the old one, the tidy change or the button that opens it |
 | fleet-cmdb: retiring, retired | A step, running or done |
-| fleet-cmdb: `absent`, `by_hand`, `unchecked`, `retire_failed` | One sentence each, its link, and Try again where offered today. The name-in-use refusal stays |
+| fleet-cmdb: `absent`, `by_hand` | **Done**, with a note and its link: nothing here can be tried again |
+| fleet-cmdb: `unchecked`, `retire_failed` | **Needs attention**, one sentence, its link and Try again. The name-in-use refusal stays |
 | `agent_version` | **History**, read only |
+
+**"Nothing was touched"** goes only by a record: `change_requests.touched_at`, written just before an apply first does anything (a play that isn't a check, a volume's disconnect, a shutdown, Terraform's apply). A run that ended as refused proves nothing, since a removal may have run before it. A change from before the record, once an apply of it ran, may be partly changed.
 
 "What is known to have changed" says only what a finished step or the failure recorded. If the step that failed may have done part of its work, it says "may be partly changed". The failure's own text always shows: as the reason, or word for word.
 

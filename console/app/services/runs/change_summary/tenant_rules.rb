@@ -4,7 +4,6 @@ module Runs
     module TenantRules
       private
 
-      PORT_GROUP = %w[name host_system_id virtual_switch_name vlan_id].freeze
       POSTURES = { "public" => "Public", "protected" => "Protected", "private" => "Private" }.freeze
 
       def about_tenant
@@ -38,33 +37,38 @@ module Runs
         return false unless action.address.match?(/\Amodule\.tenant\["#{key}"\]\./)
 
         case action.type
-        when "opnsense_interfaces_vlan" then made_or_gone?(action, "description", "parent", "tag", "priority") { row("Network", "VLAN #{action.after('tag')}") }
+        when "opnsense_interfaces_vlan" then made_or_gone?(action) { row("Network", "VLAN #{say(action, :after, 'tag')}", note: "On #{say(action, :after, 'parent')}") }
         when "opnsense_kea_subnet" then address_range?(action)
-        when FirewallRules::ALIAS then made_or_gone?(action, "name", "type", "content", "description")
-        when FirewallRules::FILTER then (action.create? || action.delete?) && firewall?(action) { |_, line, note, _| starting_rule(line, note) }
+        when FirewallRules::ALIAS then made_or_gone?(action) { read_through(action, :after) }
+        when FirewallRules::FILTER then (action.create? || removing?(action)) && firewall?(action) { |_, line, note, _| starting_rule(line, note) }
         end
       end
 
       def port_group?(action)
-        return false unless made_or_gone?(action, *PORT_GROUP)
-
-        action.delete? || row("Port group", action.after("name"), note: "VLAN #{action.after('vlan_id')} on #{action.after('virtual_switch_name')}")
+        made_or_gone?(action) do
+          row("Port group", say(action, :after, "name"), note: "VLAN #{say(action, :after, 'vlan_id')} on #{say(action, :after, 'virtual_switch_name')}")
+        end
       end
 
       def address_range?(action)
-        made_or_gone?(action, "subnet", "pools", "routers", "dns_servers", "description") do
-          row("Address range", action.after("subnet"), note: "Gives out #{shown(action.after('pools'))}")
-        end || (action.delete? && gone("Address range", action.before("subnet")))
+        return removing?(action) && gone("Address range", action.before("subnet")) if action.delete?
+
+        made_or_gone?(action) do
+          gateway, dns = %w[routers dns_servers].map { |key| say(action, :after, key) { shown(_1) } }
+          row("Address range", say(action, :after, "subnet"), note: "Gives out #{say(action, :after, 'pools') { shown(_1) }}, #{gateway == dns ? "gateway and DNS #{gateway}" : "gateway #{gateway}, DNS #{dns}"}")
+        end
       end
 
-      # Created with only these settings, or deleted: false for a deletion whose own row the caller adds.
-      def made_or_gone?(action, *known)
-        return action.type != "opnsense_kea_subnet" if action.delete?
-        return false unless action.create? && covers?(action, *known)
+      # Created, as the block says, or deleted in a step that removes the tenant, whose own rows say so.
+      def made_or_gone?(action)
+        return removing?(action) && part_of(action, "goes with the tenant") if action.delete?
+        return false unless action.create?
 
-        yield if block_given?
-        true
+        yield
+        part_of(action, "the tenant's own, which its rows say")
       end
+
+      def removing?(action) = action.delete? && %w[drop remove].include?(@change.tenant_step)
 
       # A tenant's own rules, one line each in one row.
       def starting_rule(line, note)
@@ -75,6 +79,7 @@ module Runs
           found = @rows.last
         end
         found["lines"] << [ line, note ].compact_blank.join(", ")
+        written(found["lines"].last)
         found["value"] = "#{found['lines'].size} #{'rule'.pluralize(found['lines'].size)}"
       end
     end

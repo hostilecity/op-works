@@ -819,6 +819,22 @@ class ChangeRequest < ApplicationRecord
     plan_summary
   end
 
+  # An apply is about to do something outside the console, for the first time (CHANGE-PAGE): written before it does, so a
+  # worker that dies halfway is never taken for one that did nothing.
+  def touched!
+    now = Time.current
+    self.class.where(id:, touched_at: nil).update_all(touched_at: now)
+    self.touched_at ||= now
+    clear_attribute_change(:touched_at)
+  end
+
+  # Whether it is known that nothing was touched: recorded so, or no apply of it ever ran.
+  def untouched?
+    return touched_at.nil? if touch_recorded
+
+    touched_at.nil? && Run.where("parameters->>'change_request' = ?", id.to_s).where("job_type LIKE '%apply'").none?
+  end
+
   APPROVAL_CLEARED = { approved_plan_hash: nil, approved_head_sha: nil, approved_base_sha: nil, approved_by_label: nil, approved_at: nil, replan_head_sha: nil }.freeze
 
   # Ends the change as failed, unless it already moved on (a run that failed after setting a new plan to wait).
