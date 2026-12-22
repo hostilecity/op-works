@@ -1,0 +1,25 @@
+<%# Activity's other activity (ACTIVITY-CHANGES, FR-1.4; mockup activity-v2-other.html): the runs that belong to no change,
+    or every run. %>
+<% content_for :title, "Activity" %>
+<% turbo_refreshes_with method: :morph, scroll: :preserve %>
+<div hidden><%= turbo_stream_from :runs %></div>
+<%= render "shared/activity_tabs" %>
+<div class="acts-page">
+  <%# Waiting for approval was a run's state once: offered only to an address that asks for it. %>
+  <% states = RunsHelper::STATUSES.filter_map { |value, (_, label)| [ label, value ] if value != "waiting_for_approval" || value == @list.state } %>
+  <%= render "filters", url: other_activity_path, filtered: @list.filtered?, selects: [
+        [ :show, "Show", options_for_select([ [ "Not part of a change", "" ], [ "Every run", RunList::EVERY ] ], (RunList::EVERY if @list.every?)) ],
+        [ :tenant, "Tenant", tenant_filter_options(@list.tenant, any: "Any tenant") ],
+        [ :type, "Type", options_for_select([ [ "Any type", "" ], *RunTitle.types ], @list.type) ],
+        [ :instance, "Instance", options_for_select([ [ "Any instance", "" ], *@list.instance_options ], @list.instance) ],
+        [ :state, "Status", options_for_select([ [ "Any status", "" ], *states ], @list.state) ]
+      ] %>
+  <section class="chg-card">
+    <% if @list.titles.any? %>
+      <%= render "runs", titles: @list.titles %>
+    <% else %>
+      <p class="acts-none"><% if @list.filtered? %>Nothing matches these filters. <%= link_to "Clear", other_activity_path, class: "text-primary" %><% else %>Nothing yet.<% end %></p>
+    <% end %>
+  </section>
+  <div class="acts-foot"><span></span><%= render "pager", url: other_activity_path, list: @list %></div>
+</div>

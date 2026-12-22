@@ -86,7 +86,7 @@ module ApplicationHelper
   # The area's own page, or a page under it (Activity's audit log is /activity/audit).
   def current_nav?(path_helper)
     path = public_send(path_helper)
-    return true if path_helper == :activity_path && controller_name == "change_requests" # a change is under Activity (CHANGE-PAGE)
+    return true if path_helper == :activity_path && controller_name.in?(%w[change_requests change_steps runs]) # a change and a run are under Activity
 
     current_page?(path) || (path != "/" && request.path.start_with?("#{path}/"))
   end
@@ -101,5 +101,5 @@ module ApplicationHelper
 
   # The choices of a list's Tenant select: All tenants, then each tenant, a legacy one as "fleet (Legacy)" beside a new
   # fleet (mockup instances-project.html), since an option can't hold the Legacy tag.
-  def tenant_filter_options(selected) = options_for_select([ [ "All tenants", "" ] ] + tenants.map { [ _1.label, _1.key ] }, selected.to_s)
+  def tenant_filter_options(selected, any: "All tenants") = options_for_select([ [ any, "" ] ] + tenants.map { [ _1.label, _1.key ] }, selected.to_s)
 end
