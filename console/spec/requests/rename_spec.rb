@@ -267,6 +267,7 @@ RSpec.describe "Rename", :signed_in, type: :request do
 
     # Applied, with something left.
     def left!(**what)
+      change # made under its old name
       renamed! unless web.reload.name == "shop-1"
       took = { "final_checks" => "done", "rename_instance" => "done", "rename_rules" => "done", "rename_hostnames" => what[:tunnels] ? "failed" : "done", "rename_hostname" => what[:hostname] ? "failed" : "done" }
       stands!(change, "applied", steps: took, rename_step: "done", failure: "why it didn't", rename_facts: change.rename_facts.merge("left" => what.deep_stringify_keys), **merged)
