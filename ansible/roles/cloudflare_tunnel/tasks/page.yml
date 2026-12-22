@@ -1,0 +1,47 @@
+---
+# The maintenance page on 127.0.0.1:20250 (INSTANCE-MAINTENANCE), for the role and maintenance.yml: one page, a server on
+# Python's standard library, which Ansible needs on the instance anyway, and its unit. Nothing is installed.
+- name: Make the maintenance page's folders
+  become: true
+  ansible.builtin.file:
+    path: "{{ item | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ cloudflare_tunnel_page }}"
+    - "{{ cloudflare_tunnel_page_server }}"
+
+- name: Write the maintenance page and its server
+  become: true
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - { src: maintenance.html, dest: "{{ cloudflare_tunnel_page }}" }
+    - { src: maintenance_page.py, dest: "{{ cloudflare_tunnel_page_server }}" }
+  register: cloudflare_tunnel_page_files
+
+- name: Write the maintenance page's unit
+  become: true
+  ansible.builtin.template:
+    src: op-works-maintenance.service.j2
+    dest: /etc/systemd/system/op-works-maintenance.service
+    owner: root
+    group: root
+    mode: "0644"
+  register: cloudflare_tunnel_page_unit
+
+# At once, not by a handler: it must answer before cloudflared sends anyone to it.
+- name: Run the maintenance page
+  become: true
+  ansible.builtin.systemd_service:
+    name: op-works-maintenance
+    enabled: true
+    state: "{{ 'restarted' if cloudflare_tunnel_page_files is changed or cloudflare_tunnel_page_unit is changed else 'started' }}"
+    daemon_reload: true
+  when: not (ansible_check_mode and cloudflare_tunnel_page_unit is changed)

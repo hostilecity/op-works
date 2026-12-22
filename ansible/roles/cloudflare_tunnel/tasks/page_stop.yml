@@ -1,0 +1,15 @@
+---
+# Stops the maintenance page (INSTANCE-MAINTENANCE), for the role and maintenance.yml, once no instance is in maintenance.
+- name: Look for the maintenance page's unit
+  become: true
+  ansible.builtin.stat:
+    path: /etc/systemd/system/op-works-maintenance.service
+  register: cloudflare_tunnel_page_there
+
+- name: Stop the maintenance page
+  become: true
+  ansible.builtin.systemd_service:
+    name: op-works-maintenance
+    enabled: false
+    state: stopped
+  when: cloudflare_tunnel_page_there.stat.exists

@@ -22,3 +22,14 @@ cloudflare_tunnel_credential: "{{ lookup('ansible.builtin.env', 'OP_WORKS_TUNNEL
 # Where cloudflared reads its files, and where systemd hands it the credential (LoadCredential).
 cloudflare_tunnel_dir: /etc/cloudflared
 cloudflare_tunnel_metrics: 127.0.0.1:20241
+
+# The maintenance page (INSTANCE-MAINTENANCE), its server and its unit, op-works-maintenance.service, which runs only
+# while an instance this tunnel routes to is in maintenance (files/tunnel_state.py keeps the names on the instance).
+cloudflare_tunnel_page: /usr/local/share/op-works/maintenance.html
+cloudflare_tunnel_page_server: /usr/local/lib/op-works/maintenance_page.py
+
+# From the console's worker only: the names it has in maintenance, used for an instance's first route on this tunnel and
+# when the instance has no record of its own; and the names of renamed instances, {old: new}. A run from a laptop has
+# neither, and leaves who is in maintenance as it is.
+cloudflare_tunnel_maintenance: null
+cloudflare_tunnel_renamed: {}
