@@ -17,6 +17,13 @@ module Integrations
     end
     Secret = Data.define(:name, :label, :kind, :hint) do
       def initialize(name:, label:, kind: :password, hint: nil) = super
+
+      # Its form fields, as the page without a script asks for them again (SecondFactorRequired).
+      def inputs
+        return KEY_SECRET.map { |part, (label, _)| { name: "integration[secret][#{part}]", label:, area: false } } if kind == :key_secret
+
+        [ { name: "integration[secret]", label:, area: kind != :password } ]
+      end
     end
     # note: one line under the credential (the GitHub App's permissions). compact: its page shows only its fields and its
     # last test, as its mockup has it (integrations-github-app.html, owner 2026-12-19: help text kept to a minimum).

@@ -160,9 +160,9 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     expect(page.text).to include("backup_agent isn't a service the console installs here.")
     post install_service_instance_path(fleet), params: { services_request: "x" }
     expect(response).to have_http_status(:unprocessable_content)
-    expect(page.at_css("dialog")).to be_nil # no dialog for no service
+    expect(page.at_css("main dialog")).to be_nil # no dialog for no service
     get instance_path(fleet, tab: "services", install: "backup_agent")
-    expect(page.at_css("dialog")).to be_nil # part of PostgreSQL: no card, no dialog
+    expect(page.at_css("main dialog")).to be_nil # part of PostgreSQL: no card, no dialog
   end
 
   it "edits a service's settings from its tab, keeping the others" do
@@ -198,7 +198,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     get instance_path(fleet, tab: "docker", remove: "docker")
     dump("services-remove-refused")
     expect(page.at_css("#service_dialog_title").text).to eq("Docker can't be removed: PostgreSQL needs it") # not the runner (RUNNER-DOCKER-OPTIONAL)
-    expect(page.at_css("dialog form")).to be_nil
+    expect(page.at_css("main dialog form")).to be_nil
     post remove_service_instance_path(fleet), params: { services_request: { service: "docker" } }
     expect(response).to have_http_status(:unprocessable_content)
     expect(ChangeRequest.count).to eq(0)
@@ -219,11 +219,11 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     get instance_path(fleet, tab: "services")
     expect(cards.map { _1.first(2) }).to include([ "PostgreSQL", "Removing" ], [ "GitHub Actions runner", "Installed" ])
     get instance_path(fleet, tab: "github_runner", remove: "github_runner")
-    expect(page.at_css("dialog .svc-callout").text).to include("Change ##{change.id} for fleet's services is still open.")
+    expect(page.at_css("main dialog .svc-callout").text).to include("Change ##{change.id} for fleet's services is still open.")
     change.update!(state: "rejected")
 
     get instance_path(fleet, tab: "github_runner", remove: "github_runner")
-    expect(page.at_css("dialog #confirm_remove")).to be_nil # nothing stops with it
+    expect(page.at_css("main dialog #confirm_remove")).to be_nil # nothing stops with it
     post remove_service_instance_path(fleet), params: { services_request: { service: "github_runner" } }
     expect(ChangeRequest.last.files.sole.dig("services", "services").keys).to eq(%w[docker postgres backup_agent])
   end
@@ -349,7 +349,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
   end
 
   # SERVICES-CHECK-APPROVE: a first install refused because main changed after the request's approval, then Check and
-  # approve: the existing check, shown on the change's page, approved with a fresh second factor, then applied from main.
+  # approve: the existing check, shown on the change's page, approved with a second factor, then applied from main.
   it "checks and approves main's services for a refused first install, a failed check-and-approve, or drift, and says when it can't" do
     totp_secret = enrol_second_factor(operator).first
     record("fleet", "docker" => {})
@@ -384,7 +384,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     expect(flash[:alert]).to eq("Nothing was opened. Check and approve is for a failed install Retry can't run, or an instance whose services drifted: fleet needs neither now.")
     follow_redirect!
 
-    # The check waits on the change's page; approval needs a fresh second factor and the check shown.
+    # The check waits on the change's page; approval needs a second factor and the check shown.
     check = run!("service_propose", "succeeded", { "tenant" => "fleet", "change_request" => change.id }, summary: "Ansible's check: 1 task would change.")
     change.waiting_on!(plan_run: check, plan: Runs::ServicesPlan.for("services", "a" * 40, check.summary), head_sha: "a" * 40, base_sha: nil)
     get change_request_path(change)

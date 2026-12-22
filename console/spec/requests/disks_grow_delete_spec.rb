@@ -138,22 +138,28 @@ RSpec.describe "Disks: grow and delete volumes", :signed_in, type: :request do
   end
 
   describe "Delete" do
-    it "opens over the list with the name to type and a fresh code" do
+    it "opens over the list with the name to type, and asks for a new code even within the 8 hours" do
       secret
       get disks_path(delete_volume: kept_logs.id)
       expect(dialog.at_css("h2").text).to eq("Delete logs?")
-      expect(dialog.text).to include("The apply deletes volumes/web-old/logs.vmdk and everything on it. This can't be undone.", "Type logs to confirm", "Authenticator code")
+      expect(dialog.text).to include("The apply deletes volumes/web-old/logs.vmdk and everything on it. This can't be undone.", "Type logs to confirm")
       expect(dialog.at_css("form")["action"]).to eq(delete_volume_path(kept_logs))
+      SecondFactors.step_up(operator_session: OperatorSession.sole, code: totp_code(secret), purpose: "approve")
+      get disks_path(delete_volume: kept_logs.id, q: "logs")
+      expect_second_factor_form(dialog.at_css("form"), "delete volume logs from web-old", fill: { "confirm_name" => "logs" })
+      expect(page.at_css("main form a")["href"]).to eq(disks_path(delete_volume: kept_logs.id, q: "logs"))
+      get disks_path(grow_volume: kept_logs.id)
+      expect(dialog.at_css("form")["data-second-factor"]).to be_nil # a request like any other
     end
 
-    it "takes the name typed and a fresh code, then writes its volumes file without the volume" do
+    it "takes the name typed and a new code, then writes its volumes file without the volume" do
       secret
       delete(kept_logs, name: "nope")
       expect(response).to have_http_status(:unprocessable_content)
       expect(dialog.text).to include("Nothing was done: type logs exactly to confirm.")
       delete(kept_logs, code: "000000")
       expect(response).to have_http_status(:forbidden)
-      expect(dialog.text).to include("That code didn't match.")
+      expect(page.at_css("main").text).to include("That code didn't match.")
       expect(ChangeRequest.where(kind: "volume_delete")).to be_empty
       delete(kept_logs)
       change = ChangeRequest.order(:id).last

@@ -54,8 +54,8 @@ RSpec.describe "The audit trail of sign-in and the second factor" do
     let(:operator) { create(:operator) }
     let(:operator_session) { OperatorSession.start!(operator, now:).first }
 
-    def step_up(code, at: now, purpose: "approve", fresh: false)
-      SecondFactors.step_up(operator_session: operator_session.reload, code:, purpose:, fresh:, now: at)
+    def step_up(code, at: now, fresh: false, purpose: fresh ? "delete_volume" : "approve")
+      SecondFactors.step_up(operator_session: operator_session.reload, code:, purpose:, now: at)
     end
 
     it "records setting up and moving to a new phone, without the key or the codes" do
@@ -77,19 +77,20 @@ RSpec.describe "The audit trail of sign-in and the second factor" do
     it "records every attempt with a code, with its purpose: passed, refused, a recovery code, and the lock" do
       secret, codes = enrol_second_factor(operator, now:)
       step_up(totp_code(secret, at: now))
-      step_up(codes.first, at: now + 1.minute, purpose: "replace_recovery_codes", fresh: true)
-      step_up(nil, at: now + 2.minutes) # inside the window: no code, nothing to record
+      step_up(codes.first, at: now + 1.minute, purpose: "replace_recovery_codes")
+      step_up(nil, at: now + 2.minutes) # on the code before it
       5.times { |i| step_up("00000#{i}", at: now + 3.minutes, fresh: true) }
       step_up(totp_code(secret, at: now + 4.minutes), at: now + 4.minutes, fresh: true)
 
       expect(AuditEvent.order(:id).map { |e| [ e.action, e.changeset ] }).to eq([
-        [ "second_factor.step_up_passed", { "purpose" => "approve", "method" => "authenticator app", "valid_until" => "2026-12-03T14:05:00Z" } ],
-        [ "second_factor.step_up_passed", { "purpose" => "replace_recovery_codes", "method" => "recovery code", "valid_until" => "2026-12-03T14:06:00Z" } ],
+        [ "second_factor.step_up_passed", { "purpose" => "approve", "method" => "authenticator app", "valid_until" => "2026-12-03T22:00:00Z" } ],
+        [ "second_factor.step_up_passed", { "purpose" => "replace_recovery_codes", "method" => "recovery code", "valid_until" => "2026-12-03T22:01:00Z" } ],
         [ "second_factor.recovery_code_used", { "purpose" => "replace_recovery_codes", "codes_left" => 9 } ],
-        *(4.downto(1).map { |left| [ "second_factor.step_up_failed", { "purpose" => "approve", "reason" => "wrong", "attempts_left" => left } ] }),
-        [ "second_factor.step_up_failed", { "purpose" => "approve", "reason" => "wrong", "attempts_left" => 0 } ],
-        [ "second_factor.locked", { "purpose" => "approve", "locked_until" => "2026-12-03T14:18:00Z" } ],
-        [ "second_factor.step_up_failed", { "purpose" => "approve", "reason" => "locked", "attempts_left" => 0 } ]
+        [ "second_factor.relied_on", { "purpose" => "approve", "accepted_at" => "2026-12-03T14:01:00Z" } ],
+        *(4.downto(1).map { |left| [ "second_factor.step_up_failed", { "purpose" => "delete_volume", "reason" => "wrong", "attempts_left" => left } ] }),
+        [ "second_factor.step_up_failed", { "purpose" => "delete_volume", "reason" => "wrong", "attempts_left" => 0 } ],
+        [ "second_factor.locked", { "purpose" => "delete_volume", "locked_until" => "2026-12-03T14:18:00Z" } ],
+        [ "second_factor.step_up_failed", { "purpose" => "delete_volume", "reason" => "locked", "attempts_left" => 0 } ]
       ])
       expect(AuditEvent.pluck(:actor_id, :target_label).uniq).to eq([ [ operator.id, operator.email ] ])
       expect(AuditEvent.all.map { |e| e.attributes.to_json }.join).not_to include(codes.first, totp_code(secret, at: now))

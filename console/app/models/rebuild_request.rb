@@ -12,7 +12,7 @@
 # - With a PostgreSQL backup on (backup?), Back up and rebuild starts the instance's backup run (back_up!), which holds
 #   the instance from that click (RebuildRequest.backing_up, checked by every change of it); once the backup succeeds the
 #   worker opens the change itself, every refusal checked again (Runs::BackupNowJob#open_rebuild). Skipping it takes a
-#   fresh second factor and is audited. Without one, there is no backup step.
+#   second factor and is audited. Without one, there is no backup step.
 # - A service whose data is on the system disk doesn't refuse it: the card lists each (data_on_system_disk) and the
 #   operator types the instance's name, checked here when the change opens and again at approval
 #   (ChangeRequest#rebuild_unconfirmed).
@@ -178,7 +178,7 @@ class RebuildRequest
 
   # Creates the change and starts its propose run, under the request lock. Returns the change, or nil when it can't be
   # rebuilt. Its id is taken first, so the marker the file writes is that id. backup: what came first, for the audit
-  # log: the gate's run, "skipped" (with a fresh second factor) or "none" (no backup on).
+  # log: the gate's run, "skipped" (with a second factor) or "none" (no backup on).
   def submit!(actor:, skipped: false)
     return nil unless valid?
 

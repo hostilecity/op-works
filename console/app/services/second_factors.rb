@@ -5,7 +5,8 @@
 # Everything here runs on the server. Controllers reach it through SecondFactorRequired (the step-up check) and
 # SecondFactorsController (setting up); the console reset is bin/rails second_factor:reset.
 module SecondFactors
-  STEP_UP_WINDOW = 5.minutes # fixed, from the last accepted code, per session; using it does not extend it
+  SESSION = 8.hours # one accepted code lasts for the working session: fixed, from the last one, per session; using it does not extend it
+  REPLACEMENT_WINDOW = 5.minutes # an approved move to a new phone is finished within this
   FRESH_SIGN_IN_WINDOW = 10.minutes # a new Google round trip this recent before a key is shown
   MAX_FAILURES = 5 # wrong codes per operator ...
   FAILURE_PERIOD = 15.minutes # ... within this time ...
@@ -30,16 +31,29 @@ module SecondFactors
     "skip_rebuild_backup" => "rebuilding an instance without its backup"
   }.freeze
 
+  # Whether an accepted code covers a purpose for the working session, or it needs a new code every time (CODE-DIALOG,
+  # FR-S.2; owner, 2026-12-22). Every purpose is on one of the two: one on neither stops the app here, as it loads.
+  ALWAYS_ASKED = %w[delete_volume replace_database remove_access_protection change_integration replace_second_factor replace_recovery_codes].freeze
+  ONCE_A_SESSION = %w[approve resume_move abandon_move change_service_secret upgrade_postgres promote_image change_host_capacity skip_rebuild_backup].freeze
+
+  # The purposes that aren't on exactly one list.
+  def self.unlisted(purposes) = purposes.reject { ALWAYS_ASKED.include?(_1) ^ ONCE_A_SESSION.include?(_1) }
+
+  # Raises for a purpose that isn't on exactly one list.
+  def self.check_lists!(purposes = PURPOSES.keys)
+    raise ArgumentError, "list each second factor purpose once, in ALWAYS_ASKED or ONCE_A_SESSION: #{unlisted(purposes).to_sentence}" if unlisted(purposes).any?
+  end
+  check_lists!
+
   class NotEnrolled < StandardError; end
 
-  # A session's step-up window, pending key, and replacement approval, as a replacement or reset leaves them.
-  CLEARED_SESSION_STATE = { second_factor_passed_at: nil, pending_second_factor_secret: nil, second_factor_replacement_approved_at: nil }.freeze
+  # A session's accepted code, pending key, and replacement approval, as a replacement or reset leaves them.
+  CLEARED_SESSION_STATE = { second_factor_valid_until: nil, pending_second_factor_secret: nil, second_factor_replacement_approved_at: nil }.freeze
 
   # The outcome of a step-up check. status is one of:
-  #   :passed         the window is open, or the code was accepted (recovery: true if it was a recovery code)
+  #   :passed         an earlier code still counts, or this one was accepted (recovery: true if it was a recovery code)
   #   :not_enrolled   the operator has no second factor
-  #   :code_required  no code was given and there is no open window
-  #   :expired        as :code_required, but this session had a window that ran out
+  #   :code_required  no code was given and one is needed
   #   :wrong          the code matched nothing
   #   :reused         a 6-digit code for a step that was already accepted (a code works once)
   #   :locked         too many wrong codes; nothing is accepted until locked_until
@@ -51,48 +65,31 @@ module SecondFactors
 
   module_function
 
-  def window_open?(operator_session, now: Time.current)
-    passed_at = operator_session&.second_factor_passed_at
-    passed_at.present? && passed_at > now - STEP_UP_WINDOW
-  end
+  # Until when this session needs no code (but for ALWAYS_ASKED), or nil.
+  def valid_until(operator_session, now: Time.current) = operator_session&.second_factor_valid_until&.then { _1 if _1 > now }
 
-  def window_ends_at(operator_session) = operator_session.second_factor_passed_at&.+(STEP_UP_WINDOW)
+  # Ask again now, on Your account: the next action needs a code, in this session.
+  def ask_again!(operator_session) = operator_session.update!(second_factor_valid_until: nil)
 
   def fresh_sign_in?(operator_session, now: Time.current)
     signed_in_at = operator_session&.google_authenticated_at
     signed_in_at.present? && signed_in_at > now - FRESH_SIGN_IN_WINDOW
   end
 
-  # Moving to a new phone needs its own code (purpose replace_second_factor, always asked for), not just any open
-  # window: approve_replacement! records it after that check passes, and starting the replacement needs it within the
-  # step-up window.
+  # Moving to a new phone needs its own code (purpose replace_second_factor, always asked for), not one
+  # accepted earlier: approve_replacement! records it after that check passes, and starting the replacement needs it within
+  # REPLACEMENT_WINDOW.
   def approve_replacement!(operator_session, now: Time.current)
     operator_session.update!(second_factor_replacement_approved_at: now)
   end
 
   def replacement_approved?(operator_session, now: Time.current)
     approved_at = operator_session&.second_factor_replacement_approved_at
-    approved_at.present? && approved_at > now - STEP_UP_WINDOW
+    approved_at.present? && approved_at > now - REPLACEMENT_WINDOW
   end
 
-  # The step-up check (see SecondFactorRequired). Without fresh:, an open window passes without a code. With
-  # fresh: true a code is always needed (making new recovery codes and moving to a new phone ask for one).
-  def step_up(operator_session:, code:, purpose:, fresh: false, now: Time.current)
-    StepUp.new(operator_session:, code:, purpose:, fresh:, now:).call
-  end
-
-  # Where this session stands, without checking a code: for drawing the code box. A plain read with no transaction and
-  # no row lock (R67-9), so a page that shows the box never waits behind a check; it gives the same answer as a check
-  # with no code (spec/services/second_factors_spec.rb), and the check itself still decides under the lock.
-  def status(operator_session, now: Time.current)
-    purpose = "approve"
-    factor = SecondFactor.find_by(operator_id: operator_session.operator_id)
-    return Result.new(status: :not_enrolled, purpose:) unless factor
-    return Result.new(status: :locked, purpose:, locked_until: factor.locked_until) if factor.locked?(now)
-    return Result.new(status: :passed, purpose:, valid_until: window_ends_at(operator_session)) if window_open?(operator_session, now:)
-
-    Result.new(status: operator_session.second_factor_passed_at ? :expired : :code_required, purpose:)
-  end
+  # The step-up check (see SecondFactorRequired). The purpose alone says whether a code accepted earlier will do.
+  def step_up(operator_session:, code:, purpose:, now: Time.current) = StepUp.new(operator_session:, code:, purpose:, now:).call
 
   # Starts setting up (or moving to a new phone): a new key for this session only, shown once by the caller and
   # usable until FRESH_SIGN_IN_WINDOW after the Google sign-in. Showing the page again makes a new key. Returns nil
@@ -137,9 +134,9 @@ module SecondFactors
       codes = RecoveryCodes.issue!(factor, now:)
       Audit.record(actor: operator, action: replacing ? Audit::Actions::SECOND_FACTOR_REPLACED : Audit::Actions::SECOND_FACTOR_ENROLLED,
                    target: operator, changes: { "method" => METHOD, "codes_issued" => codes.size })
-      # Windows opened with the old authenticator end, in every session; this one starts its own with the code just checked.
+      # Codes accepted from the old authenticator stop counting, in every session; the code just checked counts in this one.
       operator.operator_sessions.where.not(id: operator_session.id).update_all(CLEARED_SESSION_STATE)
-      operator_session.update!(**CLEARED_SESSION_STATE, second_factor_passed_at: now)
+      operator_session.update!(**CLEARED_SESSION_STATE, second_factor_valid_until: now + SESSION)
       [ replacing ? :replaced : :enrolled, codes ]
     end
   end
@@ -155,7 +152,7 @@ module SecondFactors
   end
 
   # The lost-authenticator recovery (ADR 0006): from the server console only, never the web. Removes the operator's
-  # authenticator and recovery codes, and ends every step-up window and pending setup, and records it with the system as
+  # authenticator and recovery codes, and ends every accepted code and pending setup, and records it with the system as
   # the actor. Returns the operator.
   #
   # Operators are keyed by Google account, so one email can have two (a Google account deleted and made again). The

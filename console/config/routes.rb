@@ -26,6 +26,7 @@ Rails.application.routes.draw do
     get "second-factor/setup", action: :setup, as: :setup_second_factor
     post "second-factor/setup", action: :enrol
     post "second-factor/verify", action: :verify, as: :verify_second_factor
+    post "second-factor/ask-again", action: :ask_again, as: :ask_again_second_factor
     get "recovery-codes/new", action: :new_recovery_codes, as: :new_recovery_codes
     post "recovery-codes", action: :create_recovery_codes, as: :recovery_codes
   end
@@ -149,7 +150,7 @@ Rails.application.routes.draw do
   get "activity" => "activity#changes"
   get "activity/other" => "activity#other", as: :other_activity
   resources :runs, only: :show
-  # A change's plan and approval (P2-APPROVE-APPLY, mockup run.html): approve needs a fresh second factor.
+  # A change's plan and approval (P2-APPROVE-APPLY, mockup run.html): approve needs a second factor.
   resources :change_requests, only: :show, path: "changes" do
     member do
       post :approve

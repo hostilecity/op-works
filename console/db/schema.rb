@@ -369,6 +369,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_030000) do
     t.datetime "second_factor_passed_at"
     t.text "pending_second_factor_secret"
     t.datetime "second_factor_replacement_approved_at"
+    t.datetime "second_factor_valid_until"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.index ["operator_id"], name: "index_operator_sessions_on_operator_id"

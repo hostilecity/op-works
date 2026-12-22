@@ -98,7 +98,7 @@ RSpec.describe "Images", :signed_in, type: :request do
 
     def promote(image, code: totp_code(totp_secret)) = post promote_image_path(image), params: { second_factor_code: code }
 
-    it "promotes a candidate with a fresh second factor, and new requests use it from then on (AC-3.3)" do
+    it "promotes a candidate with a second factor, and new requests use it from then on (AC-3.3)" do
       old.promote!(actor: operator)
       Instance.create!(tenant: "legacy/fleet", name: "fleet", address: "module.fleet", ovf_path: old.ova_path)
       get images_path
@@ -109,7 +109,7 @@ RSpec.describe "Images", :signed_in, type: :request do
       expect(page.at_css("section[aria-labelledby=family_debian13]").text.squish).to include("Default imagedebian13-2026-w46")
 
       get image_path(candidate)
-      expect(page.at_css("#second_factor_code")).to be_present
+      expect(page.at_css("form[data-second-factor]")["action"]).to eq(promote_image_path(candidate))
       expect(page.text).to include("debian13-2026-w46 stays on the instances made from it")
       promote(candidate, code: "000000")
       expect(response).to have_http_status(:forbidden)
@@ -121,16 +121,18 @@ RSpec.describe "Images", :signed_in, type: :request do
       expect(VmRequest.image).to eq(label: "debian13-2026-w47", ovf_path: candidate.ova_path)
       get image_path(candidate)
       expect(page.text.squish).to include("The default promoted", "by #{operator.email}")
-      expect(page.at_css("#second_factor_code")).to be_nil
+      expect(page.at_css("form[data-second-factor]")).to be_nil
       get images_path
       expect(page.css("tbody tr").map { _1.css("td")[2].text.squish }).to eq([ "Default", "In use" ])
     end
 
-    it "asks for a code even inside the step-up window: a promotion is always fresh (R114-4)" do
+    # The page used to say no code was needed within minutes of one, and the post was then refused.
+    it "asks for a code once a session (owner, 2026-12-22)" do
+      get image_path(old)
+      expect_second_factor_form(page.at_css("form[data-second-factor]"), "promote debian13-2026-w46")
       promote(old)
       post promote_image_path(candidate)
-      expect(response).to have_http_status(:forbidden)
-      expect(Image.default("debian13")).to eq(old)
+      expect(Image.default("debian13")).to eq(candidate)
     end
 
     it "refuses an image that isn't a candidate, and says a retired one is retired" do
@@ -140,7 +142,7 @@ RSpec.describe "Images", :signed_in, type: :request do
       old.update!(retired_at: 1.hour.ago)
       get image_path(old)
       expect(page.text).to include("Retired", "its OVA was deleted")
-      expect(page.at_css("#second_factor_code")).to be_nil
+      expect(page.at_css("form[data-second-factor]")).to be_nil
       get images_path
       expect(page.css("tbody tr").map { _1.css("td")[2].text.squish }).to eq([ "Default", "Retired" ])
     end

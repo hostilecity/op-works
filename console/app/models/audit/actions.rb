@@ -10,6 +10,8 @@ module Audit
     SECOND_FACTOR_RECOVERY_CODES_REPLACED = "second_factor.recovery_codes_replaced"
     SECOND_FACTOR_STEP_UP_PASSED = "second_factor.step_up_passed"
     SECOND_FACTOR_STEP_UP_FAILED = "second_factor.step_up_failed"
+    # An action that needed no new code, since the session had given one in the last 8 hours (CODE-DIALOG).
+    SECOND_FACTOR_RELIED_ON = "second_factor.relied_on"
     SECOND_FACTOR_RECOVERY_CODE_USED = "second_factor.recovery_code_used"
     SECOND_FACTOR_LOCKED = "second_factor.locked"
     SECOND_FACTOR_RESET = "second_factor.reset"
@@ -67,6 +69,7 @@ module Audit
       SECOND_FACTOR_RECOVERY_CODES_REPLACED => "Recovery codes replaced",
       SECOND_FACTOR_STEP_UP_PASSED => "Step-up passed",
       SECOND_FACTOR_STEP_UP_FAILED => "Step-up refused",
+      SECOND_FACTOR_RELIED_ON => "Earlier code relied on",
       SECOND_FACTOR_RECOVERY_CODE_USED => "Recovery code used",
       SECOND_FACTOR_LOCKED => "Approvals locked",
       SECOND_FACTOR_RESET => "Second factor reset",
