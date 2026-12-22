@@ -303,22 +303,37 @@ RSpec.describe Runs::TerraformPlan do
       expect(plan_with(changes: [ moved ]).disk_refusals.sole).to include(%("volume-logs" would move from unit 8 to 9))
     end
 
-    it "refuses a detach, a relabel, a unit change or another setting of an attached volume, unless the change is its Delete" do
+    it "refuses a detach, a relabel, a unit change or another setting of an attached volume, whatever the change" do
       detached = vm_change([ system, volume ], [ system ])
       relabelled = vm_change([ system, volume ], [ system, volume.merge("label" => "Hard disk 2") ])
       moved = vm_change([ system, volume ], [ system, volume(unit: 3) ])
       other = vm_change([ system, volume ], [ system, volume(io_share_count: 0, keep_on_remove: true) ])
       refusals = [ detached, relabelled, moved, other ].map { plan_with(changes: [ _1 ]).disk_refusals }
       expect(refusals).to eq([
-        [ %(The plan would change web's disks beyond growing disk0 ("volume-data" (volumes/web/data.vmdk) would be left out, which doesn't detach it): refused.) ],
+        [ %(The plan would change web's disks beyond growing disk0 ("volume-data" (volumes/web/data.vmdk) would be detached): refused.) ],
         [ %(The plan would change web's disks beyond growing disk0 ("volume-data" relabelled "Hard disk 2"): refused.) ],
         [ %(The plan would change web's disks beyond growing disk0 ("volume-data" would move from unit 1 to 3): refused.) ],
         [ %(The plan would change web's disks beyond growing disk0 ("volume-data"'s io_share_count and keep_on_remove would change): refused.) ]
       ])
-      labelled = vm_change([ system, volume ], [ system, volume.merge("label" => "<remove, keep disk>") ])
-      deleted = plan_with(changes: [ labelled, disk_change("data", %w[delete], file["values"], nil) ])
-      expect(deleted.disk_refusals(deleting: [ "[datastore1] volumes/web/data.vmdk" ])).to eq([])
-      expect(deleted.disk_refusals(deleting: [ "volumes/web/other.vmdk" ]).size).to eq(2)
+      deleting = [ "[datastore1] volumes/web/data.vmdk" ]
+      expect(plan_with(changes: [ detached ]).disk_refusals(deleting:)).to eq(refusals.first)
+    end
+
+    # Terraform destroys the file first and updates the VM second, whatever the VM's plan looks like.
+    it "refuses deleting a volume's file while any VM has it, however the plan takes it off, and takes it once none does" do
+      deleting = [ "[datastore1] volumes/web/data.vmdk" ]
+      gone = disk_change("data", %w[delete], file["values"], nil)
+      words = "The plan would delete volume volumes/web/data.vmdk while it is attached to web: refused."
+      relabelled = vm_change([ system, volume ], [ system, volume.merge("label" => "<remove, keep disk>") ])
+      [ [ gone ], [ gone, vm_change([ system, volume ], [ system ]) ], [ gone, relabelled ], [ gone, vm_change([ system, volume ], [ system, volume ], num_cpus: [ 1, 2 ]) ] ].each do |changes|
+        expect(plan_with(changes:).disk_refusals(deleting:)).to include(words)
+      end
+      orphan = volume.merge("label" => "orphaned_disk_0", "attach" => false)
+      expect(plan_with(disks: [ system, orphan ], changes: [ gone ]).disk_refusals(deleting:)).to eq([ words ])
+      other = vm_change([ system, volume ], [ system ]).merge("module_address" => "module.db", "address" => "module.db.vsphere_virtual_machine.this")
+      expect(plan_with(changes: [ gone, other ]).disk_refusals(deleting:)).to include("The plan would delete volume volumes/web/data.vmdk while it is attached to db and web: refused.")
+      expect(plan_with(disks: [ system ], changes: [ gone ]).disk_refusals(deleting:)).to eq([])
+      expect(plan_with(disks: [ system ], changes: [ gone ]).disk_refusals(deleting: [ "volumes/web/other.vmdk" ])).to eq([ "The plan would delete volume volumes/web/data.vmdk, which this change doesn't ask for: refused." ])
     end
 
     it "refuses a volume's file replaced, deleted unasked, shrunk or changed otherwise" do
@@ -334,9 +349,7 @@ RSpec.describe Runs::TerraformPlan do
       cases.each { |change, words| expect(plan_with(changes: [ change ]).disk_refusals).to eq([ words ]), words }
       computed = disk_change("data", %w[update], values, values.merge("size" => 12, "id" => nil), unknown: { "id" => true })
       expect(plan_with(disks: [ system ], changes: [ computed, disk_change("spare", %w[forget], values, nil) ]).disk_refusals).to eq([])
-      deleted = [ disk_change("data", %w[delete], values, nil) ]
-      expect(plan_with(disks: [ system ], changes: deleted).disk_refusals(deleting: [ "volumes/web/data.vmdk" ])).to eq([])
-      expect(plan_with(changes: deleted).disk_refusals(deleting: [ "volumes/web/data.vmdk" ])).to eq([ "The plan would delete volume volumes/web/data.vmdk while it is attached to web: refused." ])
+      expect(plan_with(disks: [ system ], changes: [ disk_change("data", %w[delete], values, nil) ]).disk_refusals(deleting: [ "volumes/web/data.vmdk" ])).to eq([])
     end
 
     it "refuses a grow of a volume attached to an instance that isn't powered off, until the worker powers it off for one" do
@@ -401,110 +414,6 @@ RSpec.describe Runs::TerraformPlan do
       expect(declared.()).not_to include("volumes")
       call["expressions"].except!("volume_units", "volume_paths", "enable_disk_uuid")
       expect(declared.().keys).not_to include("volumes", "disk_uuid")
-    end
-    # A Delete's detach (VOLUME-DISKS part 3) of the middle of three disks, with another disk's computed fields (key,
-    # device_address, uuid) unknown.
-    it "takes a detach of a middle disk, and nothing that changes another disk's identity or settings" do
-      disk = ->(label, unit, path = nil, size: 10) { { "label" => label, "unit_number" => unit, "size" => size, "attach" => !path.nil?, "path" => path, "key" => 2000 + unit, "device_address" => "scsi:0:#{unit}", "uuid" => "6000c29#{unit}", "io_share_count" => 1000, "thin_provisioned" => true } }
-      before = { "name" => "db-1", "num_cpus" => 2, "memory" => 4096, "disk" => [ disk.("disk0", 0, size: 60), disk.("volume-data", 1, "volumes/db-1/data.vmdk"), disk.("volume-logs", 2, "volumes/db-1/logs.vmdk") ] }
-      computed = { "key" => true, "device_address" => true, "uuid" => true }
-      gone = before["disk"][1].merge("label" => "<remove, keep disk>")
-      change = lambda do |others, unknown = [ {}, computed ], **rest|
-        after_disks = [ others.first, gone, *others.drop(1) ]
-        unknown = [ unknown.first, {}, *unknown.drop(1) ]
-        after = before.merge(rest, "disk" => after_disks.map { |d| d.reject { |k, _| computed.key?(k) && d["label"] == "volume-logs" } })
-        { "address" => "module.db-1.vsphere_virtual_machine.this", "type" => "vsphere_virtual_machine", "mode" => "managed",
-          "change" => { "actions" => %w[update], "before" => before, "after" => after, "after_unknown" => { "disk" => unknown, "vapp_transport" => true } } }
-      end
-      plan = described_class.new({})
-      kept = [ before["disk"][0], before["disk"][2] ]
-      expect(plan.detaches_only?(change.(kept), "volumes/db-1/data.vmdk")).to be(true)
-      expect(plan.detaches_only?(change.(kept, num_cpus: 8), "volumes/db-1/data.vmdk")).to be(false)
-      expect(plan.detaches_only?(change.([ kept[0].merge("size" => 80), kept[1] ]), "volumes/db-1/data.vmdk")).to be(false)
-      # An identity key is never the provider's to compute: a path or unit it says it doesn't know yet is a change.
-      expect(plan.detaches_only?(change.([ kept[0], kept[1].merge("path" => nil) ], [ {}, computed.merge("path" => true) ]), "volumes/db-1/data.vmdk")).to be(false)
-      expect(plan.detaches_only?(change.([ kept[0], kept[1].merge("unit_number" => 1) ], [ {}, computed.merge("unit_number" => true) ]), "volumes/db-1/data.vmdk")).to be(false)
-      expect(plan.detaches_only?(change.(kept), "volumes/db-1/other.vmdk")).to be(false)
-    end
-
-    # As hashicorp/vsphere 2.12.0 plans a detach for a VM without ovf_deploy (an imported or moved one), from its source
-    # (DiskDiffOperation), not from a real plan: the disk stays in its place, only its label changed, and nothing is unknown.
-    describe "a detach the provider plans by relabelling the disk" do
-      let(:system_disk) { system.merge("label" => "Hard disk 1", "attach" => false, "path" => "web/web.vmdk", "keep_on_remove" => false, "key" => 2000, "device_address" => "scsi:0:0") }
-      let(:data) { volume(size: 0, keep_on_remove: false, key: 2001, device_address: "scsi:0:1") }
-      let(:logs) { volume("logs", unit: 2, path: "volumes/web/logs.vmdk", size: 0, keep_on_remove: false, key: 2002, device_address: "scsi:0:2") }
-      let(:data_path) { "volumes/web/data.vmdk" }
-
-      def detached(disk, label = "<remove, keep disk>", **more) = disk.merge("label" => label, **more.transform_keys(&:to_s))
-
-      # What each of the two checks says of a Delete of data (or path) whose plan changes the VM's disks so: [ refusals, detaches_only? ].
-      def checks(before, after, path: data_path, **options)
-        change = vm_change(before, after, **options)
-        [ plan_with(changes: [ change ]).disk_refusals(deleting: [ path ]).size, described_class.new({}).detaches_only?(change, path) ]
-      end
-
-      it "takes it for the volume the change deletes: the only one, the first or the last of two, and one with keep_on_remove" do
-        expect(checks([ system_disk, data ], [ system_disk, detached(data) ])).to eq([ 0, true ])
-        expect(checks([ system_disk, data, logs ], [ system_disk, detached(data), logs ])).to eq([ 0, true ])
-        expect(checks([ system_disk, data, logs ], [ system_disk, data, detached(logs) ], path: "[datastore1] volumes/web/logs.vmdk")).to eq([ 0, true ])
-        kept = data.merge("keep_on_remove" => true)
-        expect(checks([ system_disk, kept ], [ system_disk, detached(kept) ])).to eq([ 0, true ])
-      end
-
-      it "refuses it for any other change, naming the disk" do
-        change = vm_change([ system_disk, data ], [ system_disk, detached(data) ])
-        expect(plan_with(changes: [ change ]).disk_refusals).to eq([
-          %(The plan would change web's disks beyond growing Hard disk 1 ("volume-data" relabelled "<remove, keep disk>"): refused.)
-        ])
-      end
-
-      it "refuses it on another volume, a system disk or a wrong path, alone or beside the volume's own" do
-        wrong = {
-          "another volume" => [ [ system_disk, data, logs ], [ system_disk, data, detached(logs) ] ],
-          "another volume too" => [ [ system_disk, data, logs ], [ system_disk, detached(data), detached(logs) ] ],
-          "the system disk, kept" => [ [ system_disk, data ], [ detached(system_disk), data ] ],
-          "the system disk too" => [ [ system_disk, data ], [ detached(system_disk), detached(data) ] ],
-          "the system disk, destroyed and made again" => [ [ system_disk, data ], [ detached(system_disk, "<deleted>"), detached(data), system.merge("uuid" => nil) ] ],
-          "another path" => [ [ system_disk, data ], [ system_disk, detached(data, path: "volumes/web/other.vmdk") ] ],
-          "a disk no longer attached, of the same path" => [ [ system_disk, data ], [ system_disk, detached(data, attach: false) ] ],
-          "a disk that wasn't attached, of the same path" => [ [ system_disk, data.merge("attach" => false) ], [ system_disk, detached(data, attach: false) ] ]
-        }
-        wrong.each { |what, (before, after)| expect(checks(before, after)).to eq([ 1, false ]), what }
-      end
-
-      it "refuses a disk labelled <deleted>, whose file the provider destroys, and one changed otherwise, not known yet or there twice" do
-        wrong = {
-          "<deleted>" => [ detached(data, "<deleted>") ],
-          "another label" => [ detached(data, "volume-other") ],
-          "another uuid" => [ detached(data, uuid: "6000C29e-other") ],
-          "another unit" => [ detached(data, unit_number: 3) ],
-          "keep_on_remove changed" => [ detached(data, keep_on_remove: true) ],
-          "detached twice" => [ detached(data), detached(data) ],
-          "attached again" => [ detached(data), data ]
-        }
-        wrong.each { |what, disks| expect(checks([ system_disk, data ], [ system_disk, *disks ])).to eq([ 1, false ]), what }
-        unknown = [ {}, { "uuid" => true } ]
-        expect(checks([ system_disk, data ], [ system_disk, detached(data) ], unknown:)).to eq([ 1, false ])
-      end
-
-      # A VM with ovf_deploy, one the console created from an image: the provider skips DiskDiffOperation, so the disk is
-      # only gone from the list, and the apply leaves it on the VM. A volume after it takes its uuid and key by position.
-      it "refuses a disk only gone from the list, which the apply wouldn't detach, and any detach of a VM with ovf_deploy" do
-        ovf = [ { "local_ovf_path" => "/images/a.ova" } ]
-        shifted = logs.merge(data.slice("uuid", "key", "device_address"))
-        [ {}, { ovf_deploy: [ ovf, ovf ] } ].each do |settings|
-          expect(checks([ system_disk, data ], [ system_disk ], **settings)).to eq([ 1, false ])
-          expect(checks([ system_disk, data, logs ], [ system_disk, data ], path: logs["path"], **settings)).to eq([ 1, false ])
-          expect(checks([ system_disk, data, logs ], [ system_disk, shifted ], **settings)).to eq([ 1, false ])
-        end
-        expect(checks([ system_disk, data ], [ system_disk, detached(data) ], ovf_deploy: [ ovf, ovf ])).to eq([ 1, false ])
-        expect(checks([ system_disk, data ], [ system_disk, detached(data) ], ovf_deploy: [ [], [] ])).to eq([ 0, true ])
-      end
-
-      it "refuses a detach that comes with another change of the VM, or with a system disk's grow" do
-        expect(checks([ system_disk, data ], [ system_disk, detached(data) ], num_cpus: [ 2, 4 ]).last).to be(false)
-        expect(checks([ system_disk, data ], [ system_disk.merge("size" => 80), detached(data) ]).last).to be(false)
-      end
     end
   end
 

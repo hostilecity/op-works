@@ -383,7 +383,7 @@ RSpec.describe Runs::PlanJob do
     made = ->(name, **rest) { Volume.create!(tenant: "legacy/fleet", address: "vsphere_virtual_disk.web-old_#{name}", path: "volumes/web-old/#{name}.vmdk", name:, observed_at: Time.current, declared_gb: 50, **rest) }
     data = made.("data")
     logs = made.("logs", real_gb: 3)
-    made.("other", instance_name: "web-1", attached_to: "web-1")
+    made.("other", instance_name: "web-1", removed_at: Time.current)
     guest = instance_double(VsphereGuestinfo)
     allow(VsphereGuestinfo).to receive(:new).and_return(guest)
     denied = VsphereGuestinfo::Error.new("the host's task failed: NoPermission")
@@ -411,12 +411,33 @@ RSpec.describe Runs::PlanJob do
     expect(lines(third).grep(/unattached/)).to be_empty
   end
 
+  # The provider never reads an attached volume's size, so a grow that failed would show nowhere.
+  it "reads each attached volume's real size through its VM, so one state records wrongly shows, and none when there is no answer" do
+    allow_any_instance_of(Runs::VolumeSync).to receive(:call) # rubocop:disable RSpec/AnyInstance
+    made = ->(name, **rest) { Volume.create!(tenant: "legacy/fleet", address: "vsphere_virtual_disk.web-1_#{name}", path: "volumes/web-1/#{name}.vmdk", name:, instance_name: "web-1", observed_at: Time.current, declared_gb: 50, recorded_gb: 50, **rest) }
+    failed, zero, gone, unread = %w[failed zero gone unread].map { made.(_1, attached_to: "web-1") }
+    waiting = made.("waiting") # declared, not applied yet: on no VM
+    guest = instance_double(VsphereGuestinfo)
+    allow(VsphereGuestinfo).to receive(:new).and_return(guest)
+    allow(guest).to receive(:attached_disk_gb) do |vm, path|
+      raise VsphereGuestinfo::Error, "the host answered HTTP 500" if path == unread.path
+
+      vm == "web-1" ? { failed.path => 40, zero.path => 0 }[path] : raise("no such VM")
+    end
+    run = plan
+    described_class.perform_now(run.id)
+    expect([ failed, zero, gone, unread, waiting ].map { _1.reload.real_gb }).to eq([ 40, nil, nil, nil, nil ])
+    expect([ failed, zero, gone, unread, waiting ].map(&:stale?)).to eq([ true, false, false, false, false ])
+    expect(guest).to have_received(:attached_disk_gb).exactly(4).times
+    expect(lines(run)).to include("Couldn't read volumes/web-1/unread.vmdk's size from vSphere (the host answered HTTP 500).", "Read 3 attached volumes' sizes from vSphere.")
+  end
+
   # A Grow left its instance off, so its filesystem waits (owner, 2026-12-21): the first plan that sees the instance
   # running starts the volumes run, once.
   describe "a Grow whose filesystem waited" do
     before do
       allow_any_instance_of(Runs::VolumeSync).to receive(:call) # rubocop:disable RSpec/AnyInstance
-      allow_any_instance_of(described_class).to receive(:read_unattached_sizes) # rubocop:disable RSpec/AnyInstance
+      allow_any_instance_of(described_class).to receive(:read_volume_sizes) # rubocop:disable RSpec/AnyInstance
     end
 
     def ungrown(name, volume, root: "legacy/fleet", attached_to: name, tenant: "legacy/fleet")

@@ -67,7 +67,7 @@ class Volume < ApplicationRecord
   end
 
   # Why the volume name can't be deleted while it is attached to the instance on (VOLUME-DELETE-ATTACHED).
-  def self.undetachable_words(name, on) = "Can't delete yet: volume #{name} is attached to #{on}"
+  def self.attached_words(name, on) = "Can't delete yet: volume #{name} is attached to #{on}"
 
   # Where each of an instance's services' placeable paths is (VOLUME-ROLES), for the Disks screen's Service data column:
   # [[the volume's name, or nil for the system disk, its label]], from its services and the catalog.
@@ -82,8 +82,8 @@ class Volume < ApplicationRecord
   # Where it mounts on the instance it is attached to (ADR 0017).
   def mount = "/srv/#{name}"
 
-  # The size vSphere has, or nil when it isn't known: a plan reads none, or 0, for an attached volume, since the
-  # provider never reads its size (Runs::TerraformPlan#attached_volumes).
+  # The size vSphere has, as the last plan's run read it (Runs::PlanJob#read_volume_sizes), or nil when it isn't known:
+  # the provider never reads an attached volume's, so a plan alone has none, or 0 (Runs::TerraformPlan#attached_volumes).
   def real_gb = super&.nonzero?
 
   # The size shown: vSphere's when known; else, for an attached volume, the one its file declares, and for an unattached

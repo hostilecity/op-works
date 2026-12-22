@@ -53,7 +53,7 @@ RSpec.describe "Disks: volumes", :signed_in, type: :request do
     attached = page.at_css("#volume_#{db_data.id}")
     expect(cells(attached)[2..4]).to eq([ "100 GB", "/srv/data", "71% · 71 Bytes of 100 Bytes" ])
     expect(attached.css(".c-act a").map { [ _1.text, _1["href"] ] }).to eq([ [ "Grow", disks_path(grow_volume: db_data.id) ] ])
-    expect(attached.at_css(".c-act").text).to include("Can't delete yet: attached to db-1") # created from an image
+    expect(attached.at_css(".c-act").text).to include("Can't delete yet: attached to db-1")
     unattached = page.at_css("#volume_#{kept.id}")
     expect(cells(unattached)[2..4]).to eq([ "50 GB", "—", "Not mounted" ])
     expect(unattached.at_css("a#attach_#{kept.id}")["href"]).to eq(disks_path(attach: kept.id))

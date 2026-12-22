@@ -11,9 +11,8 @@
 # Delete takes the volume's name typed and a fresh second factor (the controller checks both), and is refused while a
 # service has a path on it (owner, 2026-12-19). Until VOLUME-ROLES records where a role keeps its data, a service has a
 # path on a volume when an input in main's services file names /srv/<name> or a path under it. The file is written
-# without the volume, so without its prevent_destroy, for that apply only; the worker unmounts it first. It is refused
-# while the volume is attached to an instance created from an image, which Terraform can't detach it from
-# (VOLUME-DELETE-ATTACHED).
+# without the volume, so without its prevent_destroy, for that apply only. It is refused while the volume is attached:
+# Terraform would delete the file before it takes it off the instance (VOLUME-DELETE-ATTACHED).
 class VolumeChangeRequest
   include ActiveModel::Model
   include ActiveModel::Attributes
@@ -27,7 +26,6 @@ class VolumeChangeRequest
   validates :action, inclusion: { in: ACTIONS }
   validate :volume_allowed
   validate :size_allowed, if: -> { errors.none? && grow? }
-  validate :unused, if: -> { errors.none? && !grow? }
 
   def grow? = action == "grow"
 
@@ -64,10 +62,6 @@ class VolumeChangeRequest
     ChangeRequest.hold_refusal([ volume.tenant ])
   end
 
-  # Whether a Delete can't work: the volume is attached to an instance whose file has an image (ovf_path), so the apply
-  # wouldn't detach it (Runs::TerraformPlan#detaches_disks?). Without one, or when it can't be told, the plan check decides.
-  def undetachable? = !grow? && instance.present? && generated_values.to_h["image_ovf"].present?
-
   def conflict_message = "Another change of #{volume&.name || 'this volume'}'s file was opened just now: open it from Activity, or try again."
 
   def submit!(actor:)
@@ -84,7 +78,6 @@ class VolumeChangeRequest
     refusal = ResizeRequest.new(instance:).refusal(verb: "#{action} a volume")
     return refusal if refusal
     return "#{instance.name}'s file on main doesn't declare #{volume.name}: refresh, then #{action} it." unless declared.any? { _1["path"] == volume.path }
-    return "#{Volume.undetachable_words(volume.name, instance.name)}." if undetachable?
     # A services change open for the instance may put a path on the volume once it is applied.
     if !grow? && (open = ChangeRequest.pending.find_by(target_path: Generated::ServicesFile.path_for(instance.tenant, instance.name)))
       return "Change ##{open.id} changes #{instance.name}'s services: finish it first."
@@ -92,7 +85,12 @@ class VolumeChangeRequest
     # The console's own instance: powering it off would stop the worker in the middle of the Grow.
     return "#{instance.name} runs the console: growing its volume would power it off mid-apply." if grow? && MoveRequest.console_vm?(instance)
 
-    nil
+    grow? ? nil : delete_refusal
+  end
+
+  # A service with a path on it, else that it is attached at all.
+  def delete_refusal
+    Volume.use_refusal(Volume.instance_services(instance.tenant, instance.name), volume.mount) || "#{Volume.attached_words(volume.name, instance.name)}."
   end
 
   def generated_values = (@generated_values ||= ChangeRequest.generated_values(instance))
@@ -125,11 +123,6 @@ class VolumeChangeRequest
     return errors.add(:size_gb, "More than #{floor_gb} GB: a disk can grow, never shrink") unless size_gb > floor_gb
 
     errors.add(:size_gb, "Use a whole number of GB up to 65,536") if size_gb > 65_536
-  end
-
-  def unused
-    refusal = instance && Volume.use_refusal(Volume.instance_services(instance.tenant, instance.name), volume.mount)
-    errors.add(:base, refusal) if refusal
   end
 
   def reset_checks

@@ -1,4 +1,4 @@
-# VOLUME-DELETE-ATTACHED: delete a volume attached to an instance created from an image
+# VOLUME-DELETE-ATTACHED: delete a volume attached to an instance
 
 Implementation details for the GitHub issue with this key. Requirements: FR-7.1. Decision: [ADR 0017](../../decisions/0017-persistent-volumes.md). Builds on [VOLUME-DISKS](volume-disks.md) part 3.
 
@@ -6,41 +6,54 @@ Implementation details for the GitHub issue with this key. Requirements: FR-7.1.
 
 ## Today
 
-Delete works for a volume attached to nothing and, by the provider's source, for one attached to an imported or moved instance. For an instance the console created from an image it is refused: Disks says "Can't delete yet: attached to db-1" in place of the button, the server refuses the form, and the plan check refuses the plan before anything is unmounted or merged.
+Only a volume attached to nothing can be deleted. For an attached one, Disks says "Can't delete yet: attached to db-1" in place of the button. The form and the approval refuse it, the plan check refuses it at propose and at apply, and the apply stops before it unmounts anything. The worker's unmount before a Delete stays in the code, behind that refusal, since every option but the last needs it.
+
+To delete one today: retire its instance, which keeps the volume unattached, then delete it.
 
 ## Why
 
-Read from the source of hashicorp/vsphere 2.12.0, the version every root locks. Not yet seen in a real plan.
+Read from the source of Terraform 1.17.3 and hashicorp/vsphere 2.12.0, the versions in use. Not yet seen in a real apply.
 
-- A created instance's file keeps `ovf_path`, so its VM has `ovf_deploy`. The provider then skips `DiskDiffOperation` (`vsphere/resource_vsphere_virtual_machine.go`, line 1025). That is the code that labels a disk to be detached `<remove, keep disk>` (`vsphere/internal/virtualdevice/virtual_machine_disk_subresource.go`, line 707).
-- The apply detaches only disks with that label or `<deleted>` (the same file, `diskApplyOperationDelete`, line 307). Without it the disk is only missing from the plan's list, and the VM keeps it.
-- The same apply then deletes the volume's file. On a running VM, ESXi should refuse, as it did a grow of a file in use (#142). On a VM that is off, the file may go while the VM still lists it, and the VM may not start again.
-- Terraform matches the disks by position, so when another volume comes after the deleted one, the plan gives it the deleted one's uuid and key.
+1. **Terraform deletes the file before it detaches the disk**, on every instance. The VM depends on the volume's `vsphere_virtual_disk`, and an update waits for the destroy of what it depended on (`internal/terraform/transform_destroy_edge.go`, line 213; `docs/destroying.md`, "`A update` on `B destroy`"). On a running VM, ESXi should refuse the delete, as it did a grow of a file in use (#142), after the merge and the unmount. On a VM that is off, the file may go while the VM still lists it, and the VM may not start again.
+2. **On an instance created from an image, the disk is never detached.** Its file keeps `ovf_path`, so its VM has `ovf_deploy`, and the provider skips `DiskDiffOperation` (`vsphere/resource_vsphere_virtual_machine.go`, line 1025). That is what labels a disk to be detached `<remove, keep disk>` (`vsphere/internal/virtualdevice/virtual_machine_disk_subresource.go`, line 707), and the apply detaches only labelled disks (line 307). Terraform also matches that VM's disks by position, so a volume after the deleted one takes its uuid and key.
+
+Imported and moved instances have only the first problem.
 
 ## Options
 
-| Option | How | What it needs |
-|---|---|---|
-| **Drop `ovf_path` from the file first** | A change before the Delete writes the instance's file without `ovf_path`. The provider then sees no `ovf_deploy` and labels the disk itself. | A real plan showing that dropping it changes nothing and that the provider then labels the disk. #239's step 6 planned with the image gone once `ovf_path` was dropped, which suggests so, but Terraform's `ignore_changes` may still pass `ovf_deploy` on from state. Rebuild needs an image in the file today, so it would have to read it from somewhere else. No new permission. By the source, no restart. |
-| **The worker detaches the disk through vSphere** | After the unmount, the worker removes the disk from the VM (`ReconfigVM_Task`, remove, keeping the file). Terraform then only deletes the file. | Virtual machine › Change Configuration › Remove disk, checked by the vSphere integration's Test. A hot remove, so no restart expected. The plan changes once the disk is off, so what the approval binds to has to be worked out, and so does putting the disk back when a later step fails. |
-| **Delete only when the instance is rebuilt or retired without it** | Retire already leaves its volumes unattached, and an unattached one can be deleted today. Rebuild would gain a way to leave a volume off the new VM. | No new permission. A rebuild means downtime and a new system disk. Its plan check, which refuses a volume left off, would have to allow the chosen one. |
+An option has to solve the first problem for every instance, and the second for one created from an image.
+
+| Option | How | Solves | What it needs |
+|---|---|---|---|
+| **Detach in one apply, delete the file in a second** | The first change takes the disk off the instance and keeps the file, unattached, in a volumes file. The second is today's Delete of an unattached volume. | The first | Two applies, under one approval or two. If the second fails, the volume is left unattached, which the console handles already. |
+| **`create_before_destroy` on the volume** | Terraform then updates the VM before it destroys the file (`transform_destroy_cbd.go`, line 99). | The first | The setting in every generated file with a volume, applied before the Delete: a destroy reads it from state, not from the file. One apply. |
+| **Drop `ovf_path` from the instance's file first** | The provider then sees no `ovf_deploy` and labels the disk itself. | The second only: it needs one of the two above as well | A real plan showing that dropping it changes nothing and that the disk is then labelled. #239's step 6 suggests so, but `ignore_changes` may still pass `ovf_deploy` on from state. Rebuild reads the image from the file, so it would need it from somewhere else. |
+| **The worker detaches the disk through vSphere** | After the unmount, the worker removes the disk from the VM (`ReconfigVM_Task`, keeping the file). Terraform then only deletes the file. | Both | Virtual machine › Change Configuration › Remove disk, checked by the vSphere integration's Test. What the approval binds to, since the plan changes once the disk is off. Putting the disk back when a later step fails. |
+| **Delete only when the instance is rebuilt or retired without it** | Retire works today. Rebuild would gain a way to leave a volume off the new VM, and the file is deleted afterwards, as an unattached one. | Both | Downtime and a new system disk for a rebuild. Its plan check, which refuses a volume left off, would have to allow the chosen one. |
+
+By the source, only the rebuild or retire needs a restart, and only the worker's detach may need a new permission.
 
 ## Hand test
 
-About 30 minutes, on the throwaway VM of [the volumes spike](../../runbooks/volumes-spike.md) (`tf-config/test-volumes`, local state). Never on a real instance. Commit none of the edits, and post no `.tfplan`, state or raw plan JSON: they hold the vSphere password.
+About 45 minutes, on the throwaway VM of [the volumes spike](../../runbooks/volumes-spike.md) (`tf-config/test-volumes`, local state). Never on a real instance, and nothing you want to keep on the volume. Commit none of the edits, and post no `.tfplan`, state or raw plan JSON: they hold the vSphere password. **Keep the VM running for every step that deletes the file:** ESXi's lock is what protects it.
 
-1. **Set up.** Follow the runbook's Setup and step 1. In ESXi's host client, the VM lists Hard disk 2. Set `enable_disk_uuid = true` on the VM and apply, so later plans don't carry the runbook's `enable_disk_uuid` change.
-2. **Does the provider skip the detach?** In `main.tf`, delete the VM's second `disk` block. Keep `vsphere_virtual_disk.data`, so its file is never at risk. Run `terraform plan -out=a.tfplan`, then:
-   ```
-   terraform show -json a.tfplan | jq '.resource_changes[] | select(.type=="vsphere_virtual_machine") | {actions: .change.actions, before: [.change.before.disk[].label], after: [.change.after.disk[].label]}'
-   ```
-   Expected: `after` holds only `disk0`. Apply it. Expected: the host client still lists Hard disk 2. Put the block back and plan again. If it doesn't show "No changes", record what it shows, then destroy the VM alone and apply again before step 3.
-3. **Option 1.** In the VM, delete the `ovf_deploy` block and the `datacenter_id` line, and add `ovf_deploy` and `datacenter_id` to `ignore_changes`. Plan. Expected: no changes. **If it plans a replace, stop: option 1 is out as written.** Then delete the second `disk` block again and run step 2's commands with `b.tfplan`. If `after` holds `disk0` and `<remove, keep disk>`, option 1 works: apply, and check that Hard disk 2 is gone from the VM and `volumes/spike/data.vmdk` is still on the datastore. If `after` holds only `disk0`, it doesn't.
-4. **Option 2.** Restore `main.tf` as step 1 left it and apply, so the disk is attached again. With the VM running and the volume unmounted, remove Hard disk 2 in the host client without deleting its file. Delete the second `disk` block and plan. Expected: no change of the VM, and the file still on the datastore.
-5. **Clean up** as in the runbook's step 5, and record each step's labels and results on this issue.
+"The disk block" is the VM's second `disk` block; "the file resource" is `vsphere_virtual_disk.data`. To see a plan's disks:
+
+```
+terraform show -json x.tfplan | jq '.resource_changes[] | select(.type=="vsphere_virtual_machine") | {actions: .change.actions, before: [.change.before.disk[].label], after: [.change.after.disk[].label]}'
+```
+
+1. **Set up.** Follow the runbook's Setup and step 1. Set `enable_disk_uuid = true` on the VM and apply, so later plans don't carry that change. In ESXi's host client, the VM lists Hard disk 2.
+2. **Is the disk detached with `ovf_deploy`?** Delete the disk block, keep the file resource, plan with `-out=x.tfplan` and look at its disks. Expected: `after` holds only `disk0`. Apply. Expected: the host client still lists Hard disk 2. Put the block back and plan. If it doesn't show "No changes", record what it shows, then destroy the VM alone and apply again.
+3. **Without `ovf_path`.** In the VM, delete the `ovf_deploy` block and the `datacenter_id` line, and add `ovf_deploy` and `datacenter_id` to `ignore_changes`. Plan. Expected: no changes. **If it plans a replace, stop here:** dropping `ovf_path` is out as written, and steps 4 to 6 need an imported VM instead. Then delete the disk block and plan. If `after` holds `disk0` and `<remove, keep disk>`, the provider detaches it. Don't apply; put the block back.
+4. **Both together, the VM running.** Remove `prevent_destroy` from the file resource and apply. Then delete the disk block and the file resource together, plan, and apply. Expected: the log starts with `vsphere_virtual_disk.data: Destroying...`, which fails because the file is locked, and Hard disk 2 is still on the VM. Put both back and plan: expected, no changes. If the file was deleted instead, record that, and run the runbook's clean up.
+5. **`create_before_destroy`.** Add `create_before_destroy = true` to the file resource's `lifecycle` and apply, even if the plan shows no changes. Delete both together again, plan, and apply. Expected: `vsphere_virtual_machine.spike: Modifying...` finishes first, then the file is destroyed. Hard disk 2 and `volumes/spike/data.vmdk` are both gone.
+6. **Two applies.** Put both back without `create_before_destroy` and apply. Delete the disk block alone and apply. Expected: Hard disk 2 is gone and the file is still there. Then delete the file resource and apply. Expected: the file is gone.
+7. **By hand, as the worker would.** Put both back and apply. Unmount the volume in the guest, and remove Hard disk 2 in the host client without deleting its file. Delete the disk block and plan. Expected: no change of the VM.
+8. **Clean up** as in the runbook's step 5, and record each step's order, labels and results on this issue.
 
 ## Acceptance criteria
 
 - The hand test's results are on the issue, and the owner has picked an option.
-- Deleting a volume attached to an instance created from an image takes it off the VM, then deletes its file. Every other disk stays as it was, and no step leaves a VM listing a file that is gone.
-- The reason on Disks goes. The plan check still refuses a volume that is only missing from the plan's list.
+- Deleting an attached volume takes it off the VM, then deletes its file, whether the instance was created from an image, imported or moved. Every other disk stays as it was, and no step leaves a VM listing a file that is gone.
+- The reason on Disks goes. The plan check still refuses deleting a file that a VM holds at that moment.

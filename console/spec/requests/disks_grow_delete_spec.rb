@@ -23,7 +23,7 @@ RSpec.describe "Disks: grow and delete volumes", :signed_in, type: :request do
   let!(:kept_logs) { volume!("logs", path: "volumes/web-old/logs.vmdk", file: "web-old", declared_gb: 3, recorded_gb: 3, real_gb: 3) }
 
   before do
-    ChangeRequest.create!(root: "legacy/fleet", title: "Request db-1", kind: values.key?("image_ovf") ? "request" : "resize", state: "applied", files: [ { "write" => values.merge("volumes" => [ data, logs ]) } ], merge_sha: "c" * 40,
+    ChangeRequest.create!(root: "legacy/fleet", title: "Request db-1", state: "applied", files: [ { "write" => values.merge("volumes" => [ data, logs ]) } ], merge_sha: "c" * 40,
                           merged_at: 1.day.ago, **ChangeRequest.requested_by(operator))
   end
 
@@ -102,7 +102,7 @@ RSpec.describe "Disks: grow and delete volumes", :signed_in, type: :request do
       get disks_path(grow_volume: db_data.id)
       expect(dialog.at_css("#volume_change_refused").text).to eq("db-1 runs the console: growing its volume would power it off mid-apply.")
       expect(dialog.at_css("button[type=submit]")).to be_nil
-      # A Delete doesn't power it off: it is refused for its image only.
+      # A Delete doesn't power it off: it is refused for being attached only.
       expect(VolumeChangeRequest.new(action: "delete", volume_id: db_data.id).refusal).to start_with("Can't delete yet")
       allow(Rails.configuration.x).to receive(:console).and_call_original
       open = ChangeRequest.propose!(root: "legacy/fleet", title: "Resize", kind: "resize", actor: operator, files: [ { "write" => values.merge("num_cpus" => 4, "volumes" => [ data, logs ]) } ])
@@ -137,65 +137,59 @@ RSpec.describe "Disks: grow and delete volumes", :signed_in, type: :request do
     end
   end
 
-  describe "Delete of a volume attached to an instance created from an image (VOLUME-DELETE-ATTACHED)" do
-    it "gives the reason in place of the button, and refuses it on the server, whatever the form sends" do
-      secret
-      get disks_path
-      expect(page.at_css("#volume_#{db_logs.id}_cant_delete").text).to eq("Can't delete yet: attached to db-1")
-      expect(page.at_css("#delete_volume_#{db_logs.id}")).to be_nil
-      expect(page.at_css("#grow_volume_#{db_logs.id}")).to be_present
-      expect(page.at_css("#delete_volume_#{kept.id}")).to be_present # attached to nothing
-      delete(db_logs)
-      expect(response).to have_http_status(:unprocessable_content)
-      expect(dialog.at_css("#volume_change_refused").text).to eq("Can't delete yet: volume logs is attached to db-1.")
-      expect(ChangeRequest.where(kind: "volume_delete")).to be_empty
-    end
-
-    it "checks again under the lock" do
-      form = VolumeChangeRequest.new(action: "delete", volume_id: db_logs.id)
-      allow(form).to receive(:valid?).and_wrap_original do |valid|
-        valid.call.tap { allow(form).to receive(:valid?).and_call_original }
-        true
-      end
-      expect(form.submit!(actor: operator)).to be_nil
-      expect(form.errors[:base]).to eq([ "Can't delete yet: volume logs is attached to db-1." ])
-    end
-
-    it "isn't approved when it was opened before" do
-      change = ChangeRequest.new(root: "legacy/fleet", target_path: db.instance_file, kind: "volume_delete", volume_path: logs["path"], files: [ { "write" => values.merge("volumes" => [ data ]) } ])
-      expect(change.volume_in_use).to eq("Can't delete yet: volume logs is attached to db-1. Reject this change.")
-    end
-  end
-
-  # An imported or moved instance's file has no image.
   describe "Delete" do
-    let(:values) { super().except("image_ovf").merge("disk_label" => "Hard disk 1") }
-
     it "opens over the list with the name to type and a fresh code" do
       secret
-      get disks_path(delete_volume: db_logs.id)
-      expect(dialog.at_css("h2").text).to eq("Delete logs from db-1?")
-      expect(dialog.text).to include("The apply deletes volumes/db-1/logs.vmdk and everything on it. This can't be undone. It is unmounted first.", "Type logs to confirm", "Authenticator code")
-      expect(dialog.at_css("form")["action"]).to eq(delete_volume_path(db_logs))
+      get disks_path(delete_volume: kept_logs.id)
+      expect(dialog.at_css("h2").text).to eq("Delete logs?")
+      expect(dialog.text).to include("The apply deletes volumes/web-old/logs.vmdk and everything on it. This can't be undone.", "Type logs to confirm", "Authenticator code")
+      expect(dialog.at_css("form")["action"]).to eq(delete_volume_path(kept_logs))
     end
 
-    it "takes the name typed and a fresh code, then writes the instance's file without the volume" do
+    it "takes the name typed and a fresh code, then writes its volumes file without the volume" do
       secret
-      delete(db_logs, name: "nope")
+      delete(kept_logs, name: "nope")
       expect(response).to have_http_status(:unprocessable_content)
       expect(dialog.text).to include("Nothing was done: type logs exactly to confirm.")
-      delete(db_logs, code: "000000")
+      delete(kept_logs, code: "000000")
       expect(response).to have_http_status(:forbidden)
       expect(dialog.text).to include("That code didn't match.")
       expect(ChangeRequest.where(kind: "volume_delete")).to be_empty
-      delete(db_logs)
+      delete(kept_logs)
       change = ChangeRequest.order(:id).last
       expect(response).to redirect_to(change_request_path(change))
-      expect(change).to have_attributes(kind: "volume_delete", volume_path: logs["path"], title: "Delete volume logs on db-1 in fleet (Legacy)", attached_volume?: true)
-      expect(change.files).to eq([ { "write" => values.merge("volumes" => [ data ]) } ])
-      expect(change.file_operations.sole.last.body).not_to include("db-1_logs")
+      expect(change).to have_attributes(kind: "volume_delete", volume_path: kept_logs.path, attached_volume?: false, volume_in_use: nil)
       get disks_path
-      expect(page.at_css("#volume_#{db_logs.id} .c-disk .pill.bad").text).to eq("Deleting")
+      expect(page.at_css("#volume_#{kept_logs.id} .c-disk .pill.bad").text).to eq("Deleting")
+    end
+
+    # Terraform would delete the file before it takes it off the instance (VOLUME-DELETE-ATTACHED).
+    it "gives the reason in place of the button for any attached volume, created from an image or not, and refuses it on the server" do
+      secret
+      [ values, values.except("image_ovf").merge("disk_label" => "Hard disk 1") ].each_with_index do |file, i|
+        ChangeRequest.where(target_path: db.instance_file).update_all(files: [ { "write" => file.merge("volumes" => [ data, logs ]) } ])
+        get disks_path
+        expect(page.at_css("#volume_#{db_logs.id}_cant_delete").text).to eq("Can't delete yet: attached to db-1")
+        expect(page.at_css("#delete_volume_#{db_logs.id}")).to be_nil
+        expect(page.at_css("#grow_volume_#{db_logs.id}")).to be_present
+        expect(page.at_css("#delete_volume_#{kept.id}")).to be_present # attached to nothing
+        delete(db_logs, code: totp_code(secret, offset: i))
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(dialog.at_css("#volume_change_refused").text).to eq("Can't delete yet: volume logs is attached to db-1.")
+      end
+      expect(ChangeRequest.where(kind: "volume_delete")).to be_empty
+    end
+
+    it "checks again under the lock: a volume attached since is refused" do
+      form = VolumeChangeRequest.new(action: "delete", volume_id: kept.id)
+      expect(form).to be_valid
+      kept.update!(instance_name: "db-1", path: "volumes/db-1/logs.vmdk")
+      allow(form).to receive(:valid?).and_wrap_original do |valid|
+        allow(form).to receive(:valid?).and_call_original
+        valid.call || true
+      end
+      expect(form.submit!(actor: operator)).to be_nil
+      expect(form.errors[:base]).to eq([ "Can't delete yet: volume data is attached to db-1." ])
     end
 
     it "deletes an unattached volume from its volumes file, and the file with its last" do
@@ -209,21 +203,13 @@ RSpec.describe "Disks: grow and delete volumes", :signed_in, type: :request do
       expect(ChangeRequest.order(:id).last.file_operations.sole).to eq([ :delete, "tf-config/projects/fleet/volumes_web-old.tf" ])
     end
 
-    it "is refused, disabled on its row, while a service's input on main names a path on the volume" do
+    it "says a service uses it, when one's input on main names a path on the volume" do
       InstanceService.create!(tenant: "legacy/fleet", name: "db-1", state: "generated", services: { "postgres" => { "data_dir" => "/srv/data/postgresql/17" }, "docker" => {} }, commit_sha: "a" * 40, synced_at: Time.current)
-      get disks_path
-      expect(page.at_css("#volume_#{db_data.id} .c-act button[disabled]").text).to eq("Delete")
-      expect(page.at_css("#volume_#{db_data.id}_in_use").text).to eq("In use")
-      expect(page.at_css("#delete_volume_#{db_logs.id}")).to be_present
-      secret
-      delete(db_data)
-      expect(response).to have_http_status(:unprocessable_content)
+      refusal = -> { VolumeChangeRequest.new(action: "delete", volume_id: db_data.id).refusal }
       # No catalog recorded yet: a placement can't be read, so it fails closed (review of #354).
-      expect(dialog.at_css("#volume_change_refused").text).to eq("The console hasn't recorded main's service catalog, so it can't tell which services use /srv/data: refresh, then try again")
+      expect(refusal.()).to eq("The console hasn't recorded main's service catalog, so it can't tell which services use /srv/data: refresh, then try again")
       StoredCatalog.record!(catalog: ServiceCatalog.new(Rails.root.join("..")), commit_sha: "a" * 40)
-      delete(db_data, code: totp_code(secret, offset: 1))
-      expect(dialog.at_css("#volume_change_refused").text).to eq("postgres's data_dir is on /srv/data: it can't be deleted while a service uses it")
-      expect(ChangeRequest.where(kind: "volume_delete")).to be_empty
+      expect(refusal.()).to eq("postgres's data_dir is on /srv/data: it can't be deleted while a service uses it")
     end
 
     it "is refused while a services change of its instance is open, and again at approval when a service's input came onto it since" do
@@ -234,20 +220,23 @@ RSpec.describe "Disks: grow and delete volumes", :signed_in, type: :request do
       get disks_path(delete_volume: db_data.id)
       expect(dialog.at_css("#volume_change_refused").text).to include("Change ##{services.id} changes db-1's services: finish it first.")
       services.update_columns(state: "rejected")
-      delete(db_data)
-      change = ChangeRequest.order(:id).last
-      change.update!(state: "waiting_for_approval", plan_hash: "p" * 64, head_sha: "b" * 40, base_sha: "a" * 40)
-      InstanceService.create!(tenant: "legacy/fleet", name: "db-1", state: "generated", services: { "docker" => { "data_root" => "/srv/data/docker" } }, commit_sha: "a" * 40, synced_at: Time.current)
-      post approve_change_request_path(change), params: { plan_hash: "p" * 64, power_off: "1", second_factor_code: totp_code(secret, offset: 1) }
+      # One opened before it was refused.
+      change = ChangeRequest.create!(root: "legacy/fleet", title: "Delete volume data on db-1", kind: "volume_delete", volume_path: data["path"], state: "waiting_for_approval", plan_hash: "p" * 64,
+                                     head_sha: "b" * 40, base_sha: "a" * 40, files: [ { "write" => values.merge("volumes" => [ logs ]) } ], **ChangeRequest.requested_by(operator))
+      in_use = InstanceService.create!(tenant: "legacy/fleet", name: "db-1", state: "generated", services: { "docker" => { "data_root" => "/srv/data/docker" } }, commit_sha: "a" * 40, synced_at: Time.current)
+      post approve_change_request_path(change), params: { plan_hash: "p" * 64, power_off: "1", second_factor_code: totp_code(secret) }
       expect(flash[:alert]).to eq("Nothing was approved: docker's data_root is on /srv/data: it can't be deleted while a service uses it. Reject this change.")
       expect(change.reload.state).to eq("waiting_for_approval")
-      expect(change.approve!(actor: operator, plan_hash: "p" * 64)).to be(false)
-      InstanceService.where(name: "db-1").delete_all
+      in_use.destroy!
       # An open services change of db-1 that places Docker's data root on it, opened since: refused too (review of #354).
       services.update_columns(state: "waiting_for_approval", files: [ { "services" => { "name" => "db-1", "services" => { "docker" => { "data_root_volume" => "data" } } } } ])
       expect(change.volume_in_use).to eq("Docker data root is on /srv/data: it can't be deleted while a service uses it. Reject this change.")
       services.update_columns(state: "rejected")
-      expect(change.approve!(actor: operator, plan_hash: "p" * 64)).to be(true)
+      # Nothing on it: still attached.
+      expect(change.volume_in_use).to eq("Can't delete yet: volume data is attached to db-1. Reject this change.")
+      expect(change.approve!(actor: operator, plan_hash: "p" * 64)).to be(false)
+      change.update_columns(merge_sha: "c" * 40, merged_at: Time.current)
+      expect(change.volume_in_use).to eq("Can't delete yet: volume data is attached to db-1. Main no longer declares volume data: put it back in db-1's file on main.")
     end
   end
 end

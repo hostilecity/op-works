@@ -41,11 +41,9 @@ RSpec.describe "Volume Grow and Delete runs" do
       "resource_changes" => [ change, *extra ] }
   end
 
-  # db-1's VM losing the volume's disk, as the provider plans it: relabelled, not gone. system: its system disk after;
-  # disks: all of them; changed: anything else that changes with it.
-  def detach(changed = {}, system: { "label" => "disk0", "size" => 60 }, disks: nil)
+  # db-1's VM losing the volume's disk; changed: anything else that changes with it.
+  def detach(changed = {}, disks: [ { "label" => "disk0", "size" => 60 } ])
     before = { "num_cpus" => 2, "memory" => 4096, "disk" => [ { "label" => "disk0", "size" => 60 }, { "label" => "volume-data", "attach" => true, "path" => path, "unit_number" => 1 } ] }
-    disks ||= [ system, before["disk"].last.merge("label" => "<remove, keep disk>") ]
     { "address" => "module.db-1.vsphere_virtual_machine.this", "module_address" => "module.db-1", "mode" => "managed", "type" => "vsphere_virtual_machine",
       "change" => { "actions" => %w[update], "before" => before, "after" => before.except("disk").merge(changed, "disk" => disks), "after_unknown" => { "disk" => [ {} ] } } }
   end
@@ -345,7 +343,11 @@ RSpec.describe "Volume Grow and Delete runs" do
       allow(Runs::VolumeAnsible).to receive(:new).and_return(ansible)
     end
 
-    def deleting = approved("volume_delete", [ { "write" => values.merge("volumes" => []) } ], plan(%w[delete], extra: [ detach ]))
+    # What an attached volume's Delete does around its apply once it can work (VOLUME-DELETE-ATTACHED): it is refused
+    # before any of it until then (below), so that refusal is off here, and the plan has the volume on no VM.
+    before { allow_any_instance_of(ChangeRequest).to receive(:attached_delete).and_return(nil) } # rubocop:disable RSpec/AnyInstance
+
+    def deleting = approved("volume_delete", [ { "write" => values.merge("volumes" => []) } ], plan(%w[delete], attached: false))
 
     it "unmounts it after CI and before the merge, then applies the one deletion and the detach" do
       allow(ansible).to receive(:unmount) do
@@ -371,8 +373,8 @@ RSpec.describe "Volume Grow and Delete runs" do
       expect(again!(change).failure).to eq("couldn't unmount data on db-1: nothing was merged or applied. Read the log, then Plan again")
       change.update_columns(state: "applying", failure: nil, merge_sha:, merged_at: Time.current, approved_head_sha: merge_sha) # Plan again planned main
       change.apply_run.update_columns(state: "queued")
-      expect(apply!(change).failure).to eq("couldn't unmount data on db-1: nothing was applied, but main already lacks the volume, so its root's plans are refused until " \
-                                           "this Delete is applied. Read the log, fix it on the instance, then Retry with Plan again")
+      expect(apply!(change).failure).to eq("couldn't unmount data on db-1: nothing was applied, but main no longer declares the volume, so its root's plans are refused: " \
+                                           "put it back in the instance's file on main")
       expect(tool_calls("terraform", "apply")).to be_empty
     end
 
@@ -482,7 +484,7 @@ RSpec.describe "Volume Grow and Delete runs" do
 
     def refused(json)
       ChangeRequest.update_all(state: "rejected")
-      apply!(approved("volume_delete", [ { "write" => values.merge("volumes" => []) } ], json)).failure
+      apply!(approved("volume_delete", [ { "volumes" => { "name" => "db-1", "volumes" => [] } } ], json)).failure
     end
 
     it "refuses a Grow whose plan leaves the disk alone, or changes anything else" do
@@ -502,47 +504,35 @@ RSpec.describe "Volume Grow and Delete runs" do
     it "takes a rebuild marker's creation for nothing, beside a Grow or a Delete" do
       marker = { "address" => "module.lb.terraform_data.rebuild", "module_address" => "module.lb", "mode" => "managed", "type" => "terraform_data", "name" => "rebuild",
                  "change" => { "actions" => %w[create], "before" => nil, "after" => { "input" => nil }, "after_unknown" => {} } }
-      vm_access!
-      allow(Runs::VolumeAnsible).to receive(:new).and_return(instance_double(Runs::VolumeAnsible, unmount: Runs::AnsibleWork::Recap.new(ok: 1, changed: 1, unreachable: 0, failed: 0)))
       expect(apply!(grow_attached(plan(%w[update], extra: [ marker ]))).state).to eq("applied")
-      ChangeRequest.update_all(state: "rejected")
-      expect(apply!(approved("volume_delete", [ { "write" => values.merge("volumes" => []) } ], plan(%w[delete], extra: [ detach, marker ]))).state).to eq("applied")
+      expect(refused(plan(%w[delete], attached: false, extra: [ marker ]))).to be_nil
+      expect(ChangeRequest.order(:id).last.state).to eq("applied")
     end
 
-    # The provider's own shape for an imported or moved VM (hashicorp/vsphere 2.12.0's source): the disk relabelled, not gone.
-    it "refuses a Delete whose plan would destroy the disk's file with the VM's change, or only leaves the disk out" do
+    # One planned and approved before its plan was refused (VOLUME-DELETE-ATTACHED).
+    it "refuses a Delete of an attached volume before the unmount, and one merged already says to put the volume back" do
       vm_access!
-      allow(Runs::VolumeAnsible).to receive(:new).and_return(instance_double(Runs::VolumeAnsible, unmount: Runs::AnsibleWork::Recap.new(ok: 1, changed: 1, unreachable: 0, failed: 0)))
-      system, volume = detach["change"]["before"]["disk"]
-      expect(refused(plan(%w[delete], extra: [ detach(disks: [ system, volume.merge("label" => "<deleted>") ]) ]))).to include(%("volume-data" relabelled "<deleted>"))
-      expect(refused(plan(%w[delete], extra: [ detach(disks: [ system ]) ]))).to include("would be left out, which doesn't detach it")
+      allow(Runs::VolumeAnsible).to receive(:new)
+      change = approved("volume_delete", [ { "volumes" => { "name" => "db-1", "volumes" => [] } } ], plan(%w[delete], extra: [ detach ]))
+      change.update_columns(files: [ { "write" => values.merge("volumes" => []) } ], target_path: "tf-config/projects/fleet/instance_db-1.tf")
+      expect(apply!(change).failure).to eq("Can't delete yet: volume data is attached to db-1: nothing was unmounted, merged or applied")
+      expect(merge).not_to have_been_requested
+      change.update_columns(state: "applying", failure: nil, merge_sha:, merged_at: Time.current, approved_head_sha: merge_sha)
+      change.apply_run.update_columns(state: "queued")
+      expect(apply!(change).failure).to end_with("The plan would delete volume #{path} while it is attached to db-1: refused. Nothing was changed. " \
+                                                 "Main no longer declares volume data: put it back in db-1's file on main.")
+      expect(Runs::VolumeAnsible).not_to have_received(:new)
       expect(tool_calls("terraform", "apply")).to be_empty
     end
 
-    # One planned and approved before the plan check refused it.
-    it "refuses it at apply before the unmount, by the image in the instance's file" do
-      vm_access!
-      allow(Runs::VolumeAnsible).to receive(:new)
-      change = approved("volume_delete", [ { "write" => values.merge("volumes" => []) } ], plan(%w[delete], extra: [ detach ]))
-      change.update_columns(files: [ { "write" => values.merge("volumes" => [], "image_ovf" => "/rails/storage/images/a.ova") } ])
-      expect(apply!(change).failure).to eq("Can't delete yet: volume data is attached to db-1; nothing was merged or applied. Read the log, then Plan again")
-      expect(Runs::VolumeAnsible).not_to have_received(:new)
-      expect(merge).not_to have_been_requested
-    end
-
-    it "refuses a Delete that deletes nothing, or changes anything beyond its disk and its detach" do
-      vm_access!
-      allow(Runs::VolumeAnsible).to receive(:new).and_return(instance_double(Runs::VolumeAnsible, unmount: Runs::AnsibleWork::Recap.new(ok: 1, changed: 1, unreachable: 0, failed: 0)))
-      only = "a volume's Delete changes only #{path} and its detach, but the plan would"
+    it "refuses a Delete that deletes nothing, changes anything else, or deletes a file a VM still has" do
       tail = "apply main first, then Plan again; nothing was changed"
-      vm = "update module.db-1.vsphere_virtual_machine.this"
-      expect(refused(plan(%w[delete], extra: [ detach, other ]))).to eq("#{only} update module.lb.cloudflare_record.this[0]: #{tail}")
-      expect(refused(plan(%w[delete], extra: [ detach({ "num_cpus" => 8, "memory" => 65_536 }) ]))).to eq("#{only} #{vm}: #{tail}")
-      expect(refused(plan(%w[delete], extra: [ detach(system: { "label" => "disk0", "size" => 80 }) ]))).to eq("#{only} #{vm}: #{tail}")
+      expect(refused(plan(%w[delete], attached: false, extra: [ other ]))).to eq("a volume's Delete changes only #{path}, but the plan would update module.lb.cloudflare_record.this[0]: #{tail}")
+      expect(refused(plan(%w[delete]))).to eq("The plan would delete volume #{path} while it is attached to db-1: refused. Nothing was changed.")
       other_disk = { "address" => "vsphere_virtual_disk.db-1_logs", "mode" => "managed", "type" => "vsphere_virtual_disk",
                      "change" => { "actions" => %w[delete], "before" => { "vmdk_path" => "volumes/db-1/logs.vmdk", "size" => 5 }, "after" => nil } }
-      expect(refused(plan(%w[delete], extra: [ detach, other_disk ]))).to include("The plan would delete volume volumes/db-1/logs.vmdk, which this change doesn't ask for")
-      nothing = plan(%w[delete], extra: [ detach ])
+      expect(refused(plan(%w[delete], attached: false, extra: [ other_disk ]))).to include("The plan would delete volume volumes/db-1/logs.vmdk, which this change doesn't ask for")
+      nothing = plan(%w[delete], attached: false)
       nothing["resource_changes"].shift
       expect(refused(nothing)).to eq("the plan doesn't delete #{path}: is it in Terraform's state? Nothing was changed")
       expect(refused(plan(%w[update], power: "poweredOff"))).to eq("the plan doesn't delete #{path}: is it in Terraform's state? Nothing was changed")
@@ -574,13 +564,13 @@ RSpec.describe "Volume Grow and Delete runs" do
       change.reload
     end
 
-    it "refuses at propose a Delete whose plan only leaves the disk out, before anything is approved, unmounted or merged" do
+    it "refuses at propose a Delete of an attached volume, before anything is approved, unmounted or merged" do
       file = Generated::InstanceFile.new(tenant: "legacy/fleet", **values.merge("volumes" => [ data ]).symbolize_keys)
       fake.join("files", file.path).write(file.content)
-      plan_json(plan(%w[delete], extra: [ detach({ "ovf_deploy" => [ { "local_ovf_path" => "/images/a.ova" } ] }, disks: [ { "label" => "disk0", "size" => 60 } ]) ]))
+      plan_json(plan(%w[delete], extra: [ detach ]))
       change = propose("volume_delete", [ { "write" => values.merge("volumes" => []) } ], path)
       expect(change.state).to eq("failed")
-      expect(change.failure).to include("would be left out, which doesn't detach it")
+      expect(change.failure).to end_with("The plan would delete volume #{path} while it is attached to db-1: refused. Nothing was changed.")
       expect(merge).not_to have_been_requested
     end
 

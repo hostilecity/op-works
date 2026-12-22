@@ -21,7 +21,9 @@ module Runs
   # size vSphere has is read, never state's alone: a grow to no more than it is refused. A Delete of an attached volume
   # first unmounts it and drops its fstab line (Runs::VolumeAnsible), checking again that no service's input on main is
   # on it; nothing is applied when either fails. That runs before the merge (unmount_before_merge!), so main still
-  # declares the volume if it fails, and again before the apply when the change was merged already.
+  # declares the volume if it fails, and again before the apply when the change was merged already. Until a Delete of an
+  # attached volume can work (VOLUME-DELETE-ATTACHED), it is refused before any of that: at its form, its approval, its
+  # plans and here (ChangeRequest#attached_delete), which one planned before that check may still reach.
   module VolumeSequence
     include VolumeSize
 
@@ -55,6 +57,7 @@ module Runs
     # A Delete of an attached volume, before its merge: from a clone of main, which still declares it.
     def unmount_before_merge!(change, run, log)
       return unless change.kind == "volume_delete" && change.attached_volume?
+      raise Runs::Failure.new("refused", "#{change.attached_delete}: nothing was unmounted, merged or applied") if change.attached_delete
 
       in_workspace(run) do |workspace|
         clone(log, workspace)
@@ -120,9 +123,6 @@ module Runs
     # merged: main no longer declares the volume, so its root's plans are refused until the Delete is applied.
     def unmount_volume!(change, run, log, workspace, merged:)
       name = volume_name(change)
-      # The plan check refused it already when the change was planned; this is for one planned before that check.
-      raise Runs::Failure.new("refused", "#{change.undetachable_volume}; #{unmount_next(merged)}") if change.undetachable_volume
-
       refuse_in_use!(change, workspace.join("repo"), merged:)
       change.touched!
       ansible = Runs::VolumeAnsible.new(run:, credentials: @credentials, ssh_user: @ssh_user)
@@ -136,8 +136,7 @@ module Runs
     def unmount_next(merged)
       return "nothing was merged or applied. Read the log, then Plan again" unless merged
 
-      "nothing was applied, but main already lacks the volume, so its root's plans are refused until this Delete is applied. Read the log, fix it on " \
-        "the instance, then Retry with Plan again"
+      "nothing was applied, but main no longer declares the volume, so its root's plans are refused: put it back in the instance's file on main"
     end
 
     # A service with a path on the volume in main's services file (the clone's): the Delete stops (owner, 2026-12-19). A
