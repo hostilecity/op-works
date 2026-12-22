@@ -349,6 +349,8 @@ RSpec.describe "The fleet agent as a service" do
     change = apply!({}, uninstall: [ "fleet_agent" ])
     expect(change).to have_attributes(state: "applied", fleet_state: "retiring")
     expect(change.apply_run.summary).to eq("Applied: 0 tasks changed.")
+    expect(Run.where(job_type: "plan", root: change.root)).to exist
+    expect(Run.where(job_type: "service_check")).not_to exist # it would have no recap to read
   end
 
   it "says nothing was changed when the instance can't be reached, unless fleet-cmdb was written to first" do

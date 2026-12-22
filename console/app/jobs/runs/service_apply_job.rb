@@ -100,16 +100,19 @@ module Runs
     private
 
     # Every play but a check, a removal's too, recorded before it starts (ApplyJob#terraform_apply). Taken back when it was
-    # the first thing done and never got into the instance: no task ran there (Runs::Reach).
+    # the first thing done and never got into the instance: no task ran there (Runs::Reach). @runner_played likewise, so a
+    # play that raises (stopped at the time limit) is still swept after.
     def playbook(*, check:, **)
       return super if check
 
       change = change_request(@run)
       first = change.touched_at.nil?
       change.touched!
+      played = @runner_played
+      @runner_played = true if @runner_next
       super.tap do |recap|
         never_in = @reach_problem.present? && recap.present? && recap.ok.zero? && recap.changed.zero?
-        @runner_played = true if @runner_next && !never_in
+        @runner_played = played if never_in
         change.never_touched! if first && never_in
       end
     end
@@ -182,10 +185,10 @@ module Runs
     end
 
     # The root's plan records the new services; a check then shows the instance in sync. Neither can undo the apply,
-    # so a failure to start them is only logged.
+    # so a failure to start them is only logged. With no service left there is nothing to check.
     def follow_up(change, log)
       Runs.refresh_plans!(roots: [ change.root ], actor: Audit::SYSTEM)
-      Runs.check_services!(tenant: change.root, name: change.instance_name, actor: Audit::SYSTEM)
+      Runs.check_services!(tenant: change.root, name: change.instance_name, actor: Audit::SYSTEM) unless @nothing_listed
     rescue StandardError => e
       log.console("Couldn't start the plan and check that follow an apply (#{e.class.name.demodulize}); Refresh on Instances, and Check now, start them.")
     end

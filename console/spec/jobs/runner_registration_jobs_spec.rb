@@ -173,6 +173,19 @@ RSpec.describe "The GitHub runner's registration at apply" do
     expect(gone).to have_been_requested
   end
 
+  it "sweeps after a play stopped at the time limit: it may have moved the runners" do
+    repo!
+    org!
+    runners!("/orgs/example-org", %w[stg-shadetree-1])
+    gone = stub_request(:delete, "#{github}/orgs/example-org/actions/runners/1").to_return(status: 204)
+    stub_const("Runs::ServiceApplyJob::ANSIBLE_TIMEOUT", 1.second)
+    fake.join("ansible-playbook").write("#!/bin/sh\nexec sleep 30\n")
+    change = apply!({ "github_runner" => repo }, before: org)
+    expect(change).to have_attributes(state: "failed", untouched?: false)
+    expect(change.apply_run.state).to eq("failed")
+    expect(gone).to have_been_requested.once
+  end
+
   it "sweeps once the role has run, finished or not, leaving a runner GitHub won't delete while it runs a job, and only logs a sweep GitHub refuses" do
     repo!
     org!
