@@ -297,6 +297,13 @@ RSpec.describe "Rebuild runs" do
       expect(change.steps.reload.last).to have_attributes(name: "install_services", state: "follows", apply_run_id: change.apply_run_id, run: Run.find_by!(job_type: "service_install"))
     end
 
+    it "don't name another volumes run, even a queued one: only its own trusts the new key and installs its services" do
+      change = approved(plan)
+      Runs.mount_volumes!(tenant: "legacy/fleet", name: "db-1", actor: operator)
+      apply!(change)
+      expect(change.steps.last).to have_attributes(name: "check_volumes", state: "follows", run: nil, note: "another_going")
+    end
+
     it "say it was off already" do
       esxi.state = "poweredOff"
       expect(steps_of(apply!(approved(plan))).first(3)).to eq([ "final_checks done", "shut_down done was_off", "replace_instance done" ])

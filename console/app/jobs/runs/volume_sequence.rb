@@ -115,8 +115,8 @@ module Runs
       end
       return grown_before(change, log, vm, &apply) unless volume_disk(plan, change.volume_path)
 
+      check_volume_size!(change, log, vm:) # one of the Final checks
       steps.start(vm ? :shut_down : :grow_disk)
-      check_volume_size!(change, log, vm:)
       return grow_attached(change, log, vm, &apply) if vm
 
       apply.call
@@ -186,7 +186,16 @@ module Runs
       raise failure if failure
 
       booted(guest, vm, log)
+      confirm_grown!(change, log, guest, vm)
+    end
+
+    # A disk that didn't grow is that step's failure: the instance is on.
+    def confirm_grown!(change, log, guest, vm)
       confirm_size!(change, log, guest, vm:)
+    rescue Runs::Failure
+      steps.done
+      steps.undone(:grow_disk)
+      raise
     end
 
     # A rebuild (VOLUME-REBUILD; owner, 2026-12-21): Grow's sequence around the replace. The worker records the VM it

@@ -348,11 +348,36 @@ RSpec.describe "Volume Grow and Delete runs" do
       expect(texts).not_to include("Powered db-1 on.")
     end
 
-    it "name the volumes run that was on its way already" do
+    it "name the volumes run that was on its way already, while it was still queued" do
       change = grow_attached
       busy = Runs.mount_volumes!(tenant: "legacy/fleet", name: "db-1", actor: operator)
       apply!(change)
-      expect(change.steps.last).to have_attributes(name: "grow_filesystem", run: busy)
+      expect(change.steps.last).to have_attributes(name: "grow_filesystem", run: busy, note: nil)
+    end
+
+    # It may have read main before the merge, so what it comes to says nothing of this Grow (review of #396).
+    it "don't name one that was running before the apply finished, and start no second" do
+      change = grow_attached
+      Runs.mount_volumes!(tenant: "legacy/fleet", name: "db-1", actor: operator).update!(state: "running", started_at: 1.minute.ago, heartbeat_at: Time.current)
+      expect(apply!(change).state).to eq("applied")
+      expect(change.steps.last).to have_attributes(name: "grow_filesystem", state: "follows", run: nil, note: "another_going")
+      expect(Run.where(job_type: "volumes").count).to eq(1)
+    end
+
+    it "have a size vSphere refuses stop at the Final checks, with nothing shut down" do
+      change = grow_attached
+      esxi.sizes = [ 200 ]
+      expect(apply!(change).state).to eq("failed")
+      expect(steps_of(change)).to eq([ "final_checks running" ])
+    end
+
+    it "have a disk that didn't grow be the disk's failure, not the start's" do
+      change = grow_attached
+      esxi.sizes = [ 100 ]
+      expect(apply!(change).failure).to start_with("the apply finished, but vSphere has #{path} at 100 GB, not 200 GB")
+      expect(steps_of(change)).to eq([ "final_checks done", "shut_down done", "grow_disk failed", "start_instance done" ])
+      grown, started = change.steps.last(2)
+      expect(grown.last_line).to be < started.first_line
     end
 
     it "keep a follow-up that couldn't be started, with no run" do
