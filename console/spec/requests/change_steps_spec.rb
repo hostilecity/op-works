@@ -523,7 +523,7 @@ RSpec.describe "A change's steps", :signed_in, type: :request do
       show(rebuild)
       expect(text("#change_status")).to eq("Needs attention")
       expect(text("#change_notice .now")).to eq("db-1 is rebuilt, but its services may not be installed.")
-      expect(text("#forget_key")).to eq("The console doesn't know db-1's new SSH key. Forget the old one first. See how")
+      expect(text("#forget_key")).to eq("The console may not know db-1's new SSH key. Forget the old one first, if you haven't already. See how")
       expect(page.at_css("#follow_up form")).to be_nil
       expect(text("#follow_up")).to eq("Go to its Services tab It moved, so this can't be tried again. Use Check now there: it shows what its services still need.")
       expect(page.at_css("#follow_up a")["href"]).to eq(instance_path(instance, tab: "services"))
@@ -555,6 +555,20 @@ RSpec.describe "A change's steps", :signed_in, type: :request do
     later!("rebuild")
     show(request)
     expect([ text("#change_status"), text("#change_notice .now") ]).to eq([ "Not finished", "db-1 was rebuilt since, so there's nothing left to do here." ])
+  end
+
+  it "says a move's failed restart of its containers is done with once its instance is rebuilt" do
+    new_tenant!("shop")
+    move = applying!("move", root: "shop", source_root: "legacy/fleet", merge_sha: "c" * 40, move_step: "done", target_path: "tf-config/tenants/shop/instance_db-1.tf")
+    %w[final_checks move_records].each { step!(move, _1) }
+    step!(move, "restart_containers", "follows", run: run!(move, "services_restart", state: "failed", parameters: { "change_request" => nil, "instance" => "db-1" }))
+    ends!(move, "applied")
+    show(move)
+    expect(text("#change_status")).to eq("Needs attention")
+    later!("rebuild", root: "shop", target_path: "tf-config/tenants/shop/instance_db-1.tf")
+    show(move)
+    expect([ text("#change_status"), text("#change_notice .now") ]).to eq([ "Not finished", "db-1 was rebuilt since, so there's nothing left to do here." ])
+    expect(page.at_css("#follow_up")).to be_nil
   end
 
   it "shows fleet-cmdb's part from what the change says of it" do

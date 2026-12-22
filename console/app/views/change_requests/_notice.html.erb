@@ -7,7 +7,7 @@
   <% if page.power_off_at && notice.now != page.power_sentence %><p><%= page.power_sentence %></p><% end %>
   <% if page.confirm_power_first? %><p>Turn it on in ESXi, or leave it off, then confirm.</p><% end %>
   <% if (page.past? || page.stopped) && page.forget_key? %>
-    <p id="forget_key">The console doesn't know <%= page.name %>'s new SSH key. Forget the old one first. <%= link_to "See how", Runs::Reach::GUIDE, target: "_blank", rel: "noopener noreferrer" %></p>
+    <p id="forget_key">The console may not know <%= page.name %>'s new SSH key. Forget the old one first, if you haven't already. <%= link_to "See how", Runs::Reach::GUIDE, target: "_blank", rel: "noopener noreferrer" %></p>
   <% end %>
   <% if page.past? %>
     <%# Nothing to do. %>

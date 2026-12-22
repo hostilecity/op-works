@@ -132,7 +132,7 @@ class ChangePage
   def guide = Runs::Reach.guide(unreached || (change.failure if change.failed?))
 
   # Whether a moved rebuild's instance still has the SSH key that no run has trusted: only its own volumes run could have,
-  # so the old one is to be forgotten by hand before the worker connects again.
+  # so the old one is to be forgotten by hand before the worker connects again. Nothing records that it was.
   def forget_key? = change.kind == "rebuild" && change.host_key_retrust_at.present? && steps.moved? && (past.nil? || (past == :moved && change.services_plan_hash.nil?))
 
   # The instances the approval lets the worker power off.

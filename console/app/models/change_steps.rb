@@ -73,11 +73,14 @@ class ChangeSteps
   def over
     return (:gone unless Tenant.current.exists?(key: @change.tenant_key)) if @change.kind == "tenant"
     return :gone if place.gone_at
-    return unless stopped && (@change.kind == "rebuild" || stopped.name == "install_services")
+    return unless stopped && (@change.kind == "rebuild" || REMADE.include?(stopped.name))
     return :rebuilt if place.rebuilt
 
     :moved if @change.kind == "rebuild" && moved? && (@change.services_plan_hash.nil? || services_changed_since(rows.fetch([ stopped.name, nil ])))
   end
+
+  # What a rebuild does over for any change before it: the services and their containers. A volumes run says for itself.
+  REMADE = %w[install_services restart_containers].freeze
 
   # Whether its filesystem's growth was left for later, and nothing recorded it since.
   def filesystem_left? = to_a.any? { _1.name == "grow_filesystem" && %i[next waiting].include?(_1.state) }
