@@ -67,8 +67,8 @@ RSpec.describe "Rename jobs" do
     end
 
     it "refuses a new file main has already" do
-      main_file("tf-config/tenants/shop/instance_shop-1.tf", Generated::InstanceFile.new(tenant: "shop", **rename_values("shop-1").symbolize_keys).content.sub("num_cpus         = 2", "num_cpus         = 4"))
-      expect(proposed.failure).to start_with("tf-config/tenants/shop/instance_shop-1.tf ")
+      main_file("tf-config/tenants/shop/instance_shop-1.tf", Generated::InstanceFile.new(tenant: "shop", **rename_values("shop-1", "num_cpus" => 4).symbolize_keys).content)
+      expect(proposed.failure).to eq("tf-config/tenants/shop/instance_shop-1.tf isn't as the rename expects on main (updated): nothing was pushed")
       expect(tool_calls("git", "push")).to be_empty
     end
 

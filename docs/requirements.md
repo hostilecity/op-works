@@ -217,8 +217,8 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 
 - The overview shows instance count by state, the newest image, last night's backups, and what is waiting for approval.
 - Activity lists every change first, with one status each, filterable by tenant, type, instance and status. Every run stays reachable under Other activity, with the same filters and its log: runs that belong to no change by default, or every run. (Owner, 2026-12-21; ACTIVITY-CHANGES)
-- Except the system's scheduled reads for a VM's service tabs (the GitHub runner's every 5 minutes, PostgreSQL's hourly): while queued, running or once succeeded they're left out of Activity, Overview and a tenant's Activity tab; a failed or cancelled one is listed, a read someone started (Refresh) is listed like any run, and every read keeps its run page, linked from its VM's tab. (Owner, 2026-12-17)
-- The bell lists what waits on the owner on every page: approvals, failed applies, failed runs not superseded, backup problems and instances needing attention. It's read from the console's own records on each page load, with nothing stored or marked read, and an item goes once it's dealt with. (TOPBAR-BELL, owner, 2026-12-12)
+- Except the system's scheduled reads for a VM's service tabs (the GitHub runner's every 5 minutes, PostgreSQL's hourly): while queued, running or once succeeded they're left out of Activity and a tenant's Activity tab; a failed or cancelled one is listed, a read someone started (Refresh) is listed like any run, and every read keeps its run page, linked from its VM's tab. (Owner, 2026-12-17)
+- The bell lists what waits on the owner on every page: approvals, every change that needs attention, each once (owner, 2026-12-22), failed runs that belong to none of those and weren't run again, backup problems and instances needing attention. It's read from the console's own records on each page load, with nothing stored or marked read, and an item goes once it's dealt with. An empty bell means nothing needs the owner. (TOPBAR-BELL, owner, 2026-12-12)
 
 ### FR-1.5 Fleet agent version
 
@@ -312,6 +312,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 - The first entries come from today's task files: Docker, Postgres container. The fleet agent and the backup agent are services too.
 - The GitHub Actions runner registers to one target per install, an organization or one repository, picked from the GitHub App's installations, with a count of runners for parallel jobs; target and count can be changed at any time, and Remove deregisters every runner (owner, 2026-12-19; RUNNER-REGISTRATION-SCOPE).
 - The fleet agent is added and removed at any time from a VM's Services tab (FLEET-AGENT-SERVICE): installing it gets a one-time token from fleet-cmdb and Ansible installs the pinned release, its signature checked against fleet-cmdb's release key at that release's tag, and enrolls it; a rerun changes nothing. Removing it, after the VM's name is typed, really uninstalls it and retires its host in fleet-cmdb. It isn't offered on an image family no agent release supports.
+- Plausible, web analytics for the owner's sites, runs on an instance with its own databases, and is opened at the hostname given at install (owner, 2026-12-22; PLAUSIBLE-SERVICE).
 
 ### FR-4.2 Install and drift
 

@@ -198,6 +198,7 @@ Where the code left a choice, the smallest safe one. The owner may change any of
 - **Retry on the Name card** after a stop past the merge does what Try again on the change's page does: it asks for a new approval only when something is left to plan.
 - **A step that ran after an earlier change, such as setting up a volume, can't be tried again from that change's page once the instance was renamed.** The page says so. Its own tabs still offer it.
 - **A resize or other change that failed under the old name** is no longer shown on the renamed instance's Settings tab. It stays in Activity.
+- **Activity's Instance filter finds a renamed instance's changes under each name it had,** until the rename that ended it. A rename is under Instances.
 
 ## Out of scope
 

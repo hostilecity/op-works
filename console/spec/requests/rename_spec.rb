@@ -267,10 +267,10 @@ RSpec.describe "Rename", :signed_in, type: :request do
       stands!(change, "failed", steps: { "final_checks" => "done", "rename_instance" => "done", "rename_rules" => "done", "rename_hostnames" => "done", "rename_hostname" => "failed" }, rename_step: "hostnames_moved", failure: "x", **merged)
       get root_path
       expect(response.body).to include("Try again")
-      get run_path(change.apply_run)
-      expect(response.body).to include("Try again on change ##{change.id} →")
-      get tenant_path("shop", tab: "activity")
-      expect(response.body).to include("Failed, merged: try again")
+      [ tenant_path("shop", tab: "activity"), activity_path(type: "instances"), activity_path(instance: "shop/web-1") ].each do |list|
+        get list
+        expect(page.css(".acts > li").map { _1.text.squish }).to include(a_string_including("Rename web-1 to shop-1", "Couldn't change shop-1's hostname"))
+      end
 
       post retry_rename_change_request_path(change)
       expect(response).to redirect_to(change_request_path(change))

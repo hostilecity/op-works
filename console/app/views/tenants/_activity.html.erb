@@ -1,39 +1,18 @@
-<%# A tenant's Activity tab (mockup tenant-activity.html): its five newest changes (its root's, its tenant's and its VMs'
-    access changes) and runs, each linking to its page; the rest of its runs are on Activity, filtered to the tenant. %>
+<%# A tenant's Activity tab (mockup tenant-activity.html, ACTIVITY-CHANGES): its five newest changes (its root's, its
+    tenant's and its VMs' access changes) with the statuses their pages have, and under them its other activity; each
+    links to Activity, filtered to the tenant. %>
 <%# locals: (page:, tenant:, name:) %>
-<% change_states = { "proposing" => [ :warn, "Proposing" ], "waiting_for_approval" => [ :warn, "Waiting for approval" ], "applying" => [ :warn, "Applying" ],
-                     "applied" => [ :ok, "Applied" ], "rejected" => [ :fail, "Rejected" ], "failed" => [ :fail, "Failed" ], "superseded" => [ :warn, "Superseded" ] } %>
-<div class="grid items-start gap-4 lg:grid-cols-2">
-  <section class="card flex min-w-0 flex-col gap-1" aria-labelledby="changes_heading">
-    <%# No link: Activity lists runs, not changes; each change's page has its runs. %>
-    <h2 id="changes_heading" class="text-base font-medium">Changes</h2>
-    <% if page.recent_changes.empty? %>
-      <p class="hint">No changes yet. Requests, resizes, services, grants and the tenant's changes appear here.</p>
-    <% end %>
-    <% page.recent_changes.each do |change| %>
-      <% kind, words = change_states.fetch(change.state) %>
-      <% words = (change.merged? ? "Failed, merged: plan again" : "Failed: plan again") if change.plan_again? %>
-      <% words = "Failed at step #{change.move_step_number}: resume" if change.resume? %>
-      <% words = "Failed, merged: try again" if change.retry_rename? %>
-      <div class="feed-row">
-        <div class="min-w-0 flex-1"><%= link_to "Change ##{change.id}", change_request_path(change), class: "text-primary" %>: <%= change.title %> <span class="block text-xs"><%= status(kind, words) %></span></div>
-        <time class="text-xs whitespace-nowrap text-muted" datetime="<%= change.created_at.utc.iso8601 %>"><%= clock(change.created_at) %></time>
-      </div>
-    <% end %>
-  </section>
-  <section class="card flex min-w-0 flex-col gap-1" aria-labelledby="runs_heading">
-    <div class="flex flex-wrap items-baseline justify-between gap-2">
-      <h2 id="runs_heading" class="text-base font-medium">Runs</h2>
-      <%= link_to "All of #{name}'s runs", activity_query_path(tenant: tenant.key), class: "text-primary text-xs" %>
+<div class="acts-page flat">
+  <section aria-labelledby="changes_heading">
+    <div class="acts-head"><h2 id="changes_heading">Changes</h2><%= link_to "All of #{name}'s changes", filtered_path(activity_path, tenant: tenant.key) %></div>
+    <div class="chg-card">
+      <% if page.recent_changes.any? %><%= render "activity/changes", pages: page.recent_changes %><% else %><p class="acts-none">No changes yet.</p><% end %>
     </div>
-    <% if page.recent_runs.empty? %>
-      <p class="hint">No runs yet. Every plan, apply and check of <%= name %> appears here, with its log.</p>
-    <% end %>
-    <% page.recent_runs.each do |run| %>
-      <div class="feed-row">
-        <div class="min-w-0 flex-1"><%= link_to run.title, run_path(run), class: "text-primary" %> <span class="block text-xs"><%= run_state(run) %></span></div>
-        <time class="text-xs whitespace-nowrap text-muted" datetime="<%= run.created_at.utc.iso8601 %>"><%= clock(run.created_at) %></time>
-      </div>
-    <% end %>
+  </section>
+  <section aria-labelledby="runs_heading">
+    <div class="acts-head"><h2 id="runs_heading">Other activity</h2><%= link_to "All of #{name}'s other activity", filtered_path(other_activity_path, tenant: tenant.key) %></div>
+    <div class="chg-card">
+      <% if page.recent_runs.any? %><%= render "activity/runs", titles: page.recent_runs %><% else %><p class="acts-none">Nothing yet.</p><% end %>
+    </div>
   </section>
 </div>

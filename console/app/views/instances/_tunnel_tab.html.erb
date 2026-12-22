@@ -107,7 +107,7 @@
       <section class="card flex min-w-0 flex-col gap-3" aria-labelledby="tunnel_runs_heading" id="tunnel_runs">
         <div class="flex flex-wrap items-baseline gap-2">
           <h2 id="tunnel_runs_heading" class="text-base font-medium">Recent runs</h2>
-          <%= link_to "All", activity_path, class: "ml-auto text-[13px] text-primary" %>
+          <%= link_to "All", filtered_path(activity_path, instance: "#{instance.tenant}/#{instance.name}"), class: "ml-auto text-[13px] text-primary" %>
         </div>
         <% changes = tunnel_changes(instance) %>
         <% if changes.any? %>
