@@ -11,7 +11,7 @@ The owner's request (2026-12-22): web analytics for their sites on Plausible, se
 - **Inputs:** the public hostname, and the disk its data is on (VOLUME-ROLES). Nothing else is asked.
 - **No new screen.** The marketplace's card, install dialog and tab are drawn from the catalog entry; the `hostname` input type is the one addition (ADR 0009's amendment).
 - **Its databases are its own,** not the postgres role's: Plausible migrates them on each upgrade, and the two never share a container, port or volume folder.
-- **Data** is under one folder, `/opt/plausible` or `/srv/<volume>/plausible`: `postgres`, `clickhouse`, `app` and `secret_key_base`. As with PostgreSQL, it stays where its install put it.
+- **Data** is under one folder, `/opt/plausible` or `/srv/<volume>/plausible`: `postgres`, `clickhouse`, `app` and `secret_key_base`. As with PostgreSQL, it stays where its install put it; to start over somewhere else, stop it, then delete its folder and `docker-compose/plausible.yml` on the instance.
 - **Secret key:** made on the instance at install, readable by the app's user alone, and mounted at `/run/secrets`. It is not a console secret: there is nothing to type, and losing it with the data costs nothing more.
 - **Port 8000** is plain HTTP, for Cloudflare Tunnel or another proxy in front. The databases publish no port. Who reaches 8000 is OPNsense's to decide, as for any port (FR-6.7).
 
