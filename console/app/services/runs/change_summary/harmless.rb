@@ -49,8 +49,8 @@ module Runs
           "ttl" => [ "how long resolvers keep it, as every record of its kind", ->(action, leaf) { leaf.after == (route?(action) ? 1 : 3600) && (action.create? || (route?(action) && action.after("proxied") == true)) } ],
           "proxied" => [ "a tunnel's hostname is, an instance's address isn't", ->(action, leaf) { action.create? && leaf.after == route?(action) } ],
           "allow_overwrite" => [ "off, as when nobody sets it", ->(_, leaf) { leaf.after == false } ],
-          "content" => [ "the new instance's address or the new tunnel's, known once there is one; or on an import, which doesn't read it back, the one the instance has",
-                         ->(action, leaf) { (action.create? && (leaf.unknown || (route?(action) && this_tunnel?(action, leaf.after)))) || same_address_imported?(action, leaf) } ],
+          "content" => [ "the new instance's address or the new tunnel's, known once there is one; or on an import, which doesn't read it back, the one the source's record has",
+                         ->(action, leaf) { (action.create? && (leaf.unknown || (route?(action) && this_tunnel?(action, leaf.after)))) || kept_address?(action, leaf) } ],
           "value" => [ "content's old name, always the same as it", ->(action, leaf) { leaf.unknown || leaf.after == action.after("content") } ]
         },
         "cloudflare_zero_trust_access_application" => {

@@ -25,24 +25,49 @@ module Runs
         new_address(action)
       end
 
-      # Imported, its address isn't read back (null before), and the plan sets the one the instance has now, so nothing
-      # changes until the move updates it. With any other address there is no row, and it is listed.
+      # Null before on an import only means that it isn't read back. What the record really has is in the source's plan,
+      # which forgets it, and what the apply sets is the address the guest has. The same: its name is kept, until the
+      # move's own step gives it the new address. Not the same (a stale record, or one repointed by hand): the apply
+      # repoints it, so both are said. No row when that can't be told, or anything else on the record is listed.
       def dns_record(action)
         content = action.changed.find { _1.key == "content" } or return true
-        return row("DNS name", fqdn(action, :after), note: "Kept") if same_address_imported?(action, content)
-
-        both(action, fqdn(action, :after), "content") unless content.before.nil?
+        unless action.import? && content.before.nil?
+          both(action, fqdn(action, :after), "content")
+          return true
+        end
+        if kept_address?(action, content)
+          row("DNS name", fqdn(action, :after), note: "Kept") if action.changed.all? { PlanSettings.provider_only?(action.type, _1) || harmless?(action, _1) }
+        elsif (old = recorded_addresses(action)&.find { _1 != content.after })
+          row(fqdn(action, :after), say(action, :after, "content"), was: tell(action, :before, "content", old))
+        end
         true
       end
 
-      # Whether an imported record's address is the instance's own in the same plan, as its guest reports it.
-      def same_address_imported?(action, leaf)
+      # Whether an imported record has the address the plan sets: every place that says what it is agrees, and it is the
+      # instance's own.
+      def kept_address?(action, leaf)
         return false unless action.import? && leaf.before.nil? && leaf.after.present?
 
+        recorded_addresses(action)&.all?(leaf.after) && leaf.after == own_address(action)
+      end
+
+      # What says where an imported record points now: the import's value, where it was read, and the source's record, as
+      # it was found if it was changed since the last apply. nil when the source's plan doesn't forget it.
+      def recorded_addresses(action)
+        forgotten = @actions.find { _1.root == @change.source_root && _1.address == action.address && _1.forget? } or return nil
+        drift = plan_of(forgotten).acted_on_drift.find { _1["address"] == action.address }
+        found = drift ? PlanAction.new(drift, root: forgotten.root).after("content") : forgotten.before("content")
+        return nil if found.blank? || found == PlanAction::HIDDEN
+
+        [ action.before("value").presence, found ].compact
+      end
+
+      # The address the instance's guest reports in the same plan as its record.
+      def own_address(action)
         address = "#{action.address[/\Amodule\.[^.]+/]}.vsphere_virtual_machine.this"
         change = @actions.find { _1.root == action.root && _1.address == address }
         vm = change ? { "default_ip_address" => change.before("default_ip_address"), "guest_ip_addresses" => change.before("guest_ip_addresses") } : plan_of(action).resources_of("vsphere_virtual_machine", side: "before")[address].to_h
-        leaf.after == GuestAddress.pick(vm["default_ip_address"], vm["guest_ip_addresses"])
+        GuestAddress.pick(vm["default_ip_address"], vm["guest_ip_addresses"])
       end
 
       # Its address changes, and it restarts to get it, unless it has one in the target's range already (as

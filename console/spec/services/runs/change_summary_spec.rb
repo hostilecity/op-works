@@ -652,33 +652,55 @@ RSpec.describe Runs::ChangeSummary do
       expect(facts).to include("complete" => true, "destroys" => true)
     end
 
-    # The exact shape of a real move's plan (change #53, 2026-12-22): the import reads back neither of the two.
-    describe "its record, imported with content and allow_overwrite null" do
-      let(:nulls) { record("security-vm", content: nil, allow_overwrite: nil) }
+    # The shape of a real move's plan (change #53, 2026-12-22): the import reads back none of the record's address or
+    # allow_overwrite, so null there says nothing of what the record has. The source's plan, which forgets it, does.
+    describe "its record, imported with its address and allow_overwrite null" do
       let(:security) { change("move", name: "security", root: "ci", source_root: "legacy/fleet") }
+      let(:address) { "module.security.cloudflare_record.this[0]" }
 
-      def moved(after, vm: true, ip: "10.28.0.53", **over)
-        before = nulls.merge("value" => "10.28.0.53")
-        instance = planned("module.security.vsphere_virtual_machine.this", "no-op", before: old_vm("security", ip:, **over), after: old_vm("security", ip:, **over), importing: { "id" => "/dc-01/vm/security" })
-        imported = planned("module.security.cloudflare_record.this[0]", "update", before:, after: before.merge(after.transform_keys(&:to_s)), importing: { "id" => MovePlans::RECORD_ID })
-        summary(security, Runs::CombinedPlan.new("ci" => plan_of(*[ (instance if vm), imported ].compact, held: vm ? {} : { "module.security.vsphere_virtual_machine.this" => old_vm("security", ip:, **over) })))
+      # had: the address in the source's record, nil for no forget. drift: what it was found to have since.
+      def moved(content: "10.28.0.53", overwrite: false, had: "10.28.0.53", drift: nil, value: nil, vm: true, ip: "10.28.0.53", more: {}, **over)
+        before = record("security-vm", content: nil, allow_overwrite: nil).merge("value" => value)
+        guest = old_vm("security", ip:, **over)
+        instance = planned("module.security.vsphere_virtual_machine.this", "no-op", before: guest, after: guest, importing: { "id" => "/dc-01/vm/security" })
+        imported = planned(address, "update", before:, after: before.merge("content" => content, "allow_overwrite" => overwrite).merge(more), importing: { "id" => MovePlans::RECORD_ID })
+        source = [ planned("module.security.vsphere_virtual_machine.this", "forget", before: guest), (planned(address, "forget", before: record("security-vm", content: had)) if had) ].compact
+        drifted = drift ? { resource_drift: [ planned(address, "update", before: record("security-vm", content: had), after: record("security-vm", content: drift)) ] } : {}
+        summary(security, Runs::CombinedPlan.new("ci" => plan_of(*[ (instance if vm), imported ].compact, held: vm ? {} : { "module.security.vsphere_virtual_machine.this" => guest }), "legacy/fleet" => plan_of(*source, **drifted)))
       end
 
-      it "keeps its name when it gets the address the instance has, as its guest reports it" do
-        facts = moved({ content: "10.28.0.53", allow_overwrite: false })
-        expect(rows(facts)).to include([ "DNS name", "security-vm.example.net", "Kept" ])
+      def dns(facts) = rows(facts).select { _1.first.match?(/DNS|security-vm/) }
+
+      it "keeps its name when the source's record has the address set, which is the guest's own" do
+        facts = moved
+        expect(dns(facts)).to eq([ [ "DNS name", "security-vm.example.net", "Kept" ] ])
         expect(facts).to include("complete" => true, "also" => [])
-        docker = moved({ content: "10.28.0.53", allow_overwrite: false }, ip: "172.18.0.1", guest_ip_addresses: [ "172.18.0.1", "10.28.0.53" ])
+        docker = moved(ip: "172.18.0.1", guest_ip_addresses: [ "172.18.0.1", "10.28.0.53" ])
         expect(docker["complete"]).to be(true)
-        expect(moved({ content: "10.28.0.53", allow_overwrite: false }, vm: nil)["complete"]).to be(true) # a retry: the instance is imported already
+        expect(moved(vm: nil)["complete"]).to be(true) # a retry: the instance is imported already
+        expect(moved(value: "10.28.0.53")["complete"]).to be(true) # value read back, and the same
+        expect(moved(had: "10.28.0.40", drift: "10.28.0.53")["complete"]).to be(true) # changed since, to the same
       end
 
-      it "is listed with any other address, or with allow_overwrite on" do
-        other = moved({ content: "10.28.0.99", allow_overwrite: false })
-        expect(rows(other).map(&:first)).not_to include("DNS name")
-        expect(other["also"].sole).to include("action" => "imported, updated in place", "own" => true)
-        expect(other["also"].sole["changes"]).to include("name" => "content", "was" => "none", "value" => "10.28.0.99")
-        expect(moved({ content: "10.28.0.53", allow_overwrite: true })["also"].sole["changes"]).to include("name" => "allow_overwrite", "was" => "none", "value" => "true")
+      it "says both addresses when the record has another: stale, repointed by hand, or read so by the import" do
+        { { had: "10.28.0.40" } => "10.28.0.40", { drift: "10.28.0.60" } => "10.28.0.60", { value: "10.28.0.70" } => "10.28.0.70" }.each do |record_has, old|
+          facts = moved(**record_has)
+          expect(dns(facts)).to eq([ [ "security-vm.example.net", old, "10.28.0.53" ] ]), record_has.to_s
+          expect(facts["complete"]).to be(true)
+        end
+      end
+
+      it "is listed, with no row, when nothing says what it had, when it isn't the guest's address, or with another setting that is" do
+        missing = moved(had: nil)
+        expect(dns(missing)).to be_empty
+        expect(missing["also"].sole).to include("address" => address, "action" => "imported, updated in place", "own" => true)
+        expect(missing["also"].sole["changes"]).to include("name" => "content", "was" => "none", "value" => "10.28.0.53")
+        expect(moved(had: "10.28.0.99", content: "10.28.0.99")).to include("complete" => false, "rows" => satisfy { |all| all.none? { _1["label"] == "DNS name" } })
+        { { overwrite: true } => { "name" => "allow_overwrite", "was" => "none", "value" => "true" }, { more: { "ttl" => 60 } } => { "name" => "ttl", "was" => "3600", "value" => "60" } }.each do |other, setting|
+          facts = moved(**other)
+          expect(dns(facts)).to be_empty
+          expect(facts["also"].sole["changes"]).to include(setting)
+        end
       end
     end
 
@@ -687,7 +709,7 @@ RSpec.describe Runs::ChangeSummary do
       stays = move_target_plan(card: false)
       stays["resource_changes"].first["change"]["before"]["default_ip_address"] = address
       stays["resource_changes"].second["change"]["after"]["content"] = address
-      facts = summary(move, Runs::CombinedPlan.new("ci" => of(stays), "legacy/fleet" => of(move_source_plan)))
+      facts = summary(move, Runs::CombinedPlan.new("ci" => of(stays), "legacy/fleet" => of(move_source_plan(address_now: address))))
       expect(rows(facts)).to eq([ [ "Tenant", "fleet (Legacy)", "ci" ], [ "IP address", address, "Stays the same" ], [ "DNS name", "sandbox-vm", "Kept" ] ])
       expect(facts).to include("complete" => true, "effects" => [])
       odd = summary(move, Runs::CombinedPlan.new("ci" => of(move_target_plan(extra: [ planned(vm("web-1"), "create", after: new_vm("web-1")), planned(vm("web-2"), "update", before: old_vm("web-2"), after: old_vm("web-2")) ])),

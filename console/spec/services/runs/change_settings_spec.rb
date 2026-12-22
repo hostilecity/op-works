@@ -114,9 +114,10 @@ RSpec.describe Runs::ChangeSummary, "every setting of what it describes" do
     when "a rebuild's marker" then [ change("rebuild"), [ "module.web-1.terraform_data.rebuild", "update", { "input" => "1", "triggers_replace" => nil }, { "input" => "1", "triggers_replace" => nil } ], {} ]
     when "an instance moved" then [ change("move", root: "ci", source_root: "legacy/fleet"), [ vm, "update", old_vm("web-1"), old_vm("web-1") ], {} ]
     when "an instance's address moved with it" # an import reads back neither content nor allow_overwrite (change #53)
-      unread = record("web-1-vm").merge("content" => nil, "allow_overwrite" => nil)
+      unread = record("web-1-vm").merge("content" => nil, "value" => nil, "allow_overwrite" => nil)
       own = planned(vm, "no-op", before: old_vm("web-1"), after: old_vm("web-1"), importing: { "id" => "/dc-01/vm/web-1" })
-      [ change("move", root: "ci", source_root: "legacy/fleet"), [ "module.web-1.cloudflare_record.this[0]", "update", unread, record("web-1-vm"), {}, {}, { "id" => "zone/record" } ], { with: [ own ] } ]
+      [ change("move", root: "ci", source_root: "legacy/fleet"), [ "module.web-1.cloudflare_record.this[0]", "update", unread, record("web-1-vm"), {}, {}, { "id" => "zone/record" } ],
+        { with: [ own ], on: "ci", beside: { "legacy/fleet" => plan_of(planned("module.web-1.cloudflare_record.this[0]", "forget", before: record("web-1-vm"))) } } ]
     when "an address read again" then [ change("resize"), [ "module.web-1.cloudflare_record.this[0]", "update", record("web-1-vm"), record("web-1-vm") ], {} ]
     when "a volume grown" then [ change("volume_grow", volume_path: volume), [ "vsphere_virtual_disk.web-1_data", "update", volume_file(volume, 20), volume_file(volume, 20) ], {} ]
     when "a volume deleted" then [ change("volume_delete", volume_path: volume), [ "vsphere_virtual_disk.web-1_data", "delete", volume_file(volume, 20), nil ], {} ]
@@ -166,10 +167,10 @@ RSpec.describe Runs::ChangeSummary, "every setting of what it describes" do
                 "a new route", "a route put back", "a new firewall rule", "a firewall rule changed", "a new port forward", "a port forward changed", "a new alias", "an alias changed", "a new alias a rule uses", "a migrated rule",
                 "an outbound rule moved", "a tenant's port group", "a tenant's VLAN", "a tenant's addresses", "a tenant's rule" ].freeze
 
-  def summary(change, action, after, held: {}, with: [], on: nil)
+  def summary(change, action, after, held: {}, with: [], on: nil, beside: {})
     address, actions, before, _, unknown, sensitive, importing = action
     plan = plan_of(planned(address, actions, before:, after:, unknown: unknown || {}, sensitive: sensitive || {}, importing:), *with, held:, variables: network)
-    described_class.for(change, on ? Runs::CombinedPlan.new(on => plan) : plan, services: change.kind == "services" ? Runs::ChangeSummary::ServiceRules::Facts.new(before: {}, after: {}, catalog: nil, recaps: []) : nil)
+    described_class.for(change, on ? Runs::CombinedPlan.new(on => plan, **beside) : plan, services: change.kind == "services" ? Runs::ChangeSummary::ServiceRules::Facts.new(before: {}, after: {}, catalog: nil, recaps: []) : nil)
   end
 
   def words(facts) = [ *facts["rows"].flat_map { [ _1["label"], _1["was"], _1["value"], _1["note"], *_1["lines"] ] }, *facts["effects"].map { _1["text"] } ].compact
