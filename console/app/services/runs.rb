@@ -195,6 +195,12 @@ module Runs
     end
   end
 
+  # What a second factor given once allows (CODE-DIALOG), so pressing it again starts nothing more: the minor upgrade, and a
+  # database replaced with its backup, which waits for any restore on the instance too.
+  def upgrade_postgres!(tenant:, name:, actor:) = start_once!("postgres_upgrade", tenant:, name:, actor:)
+
+  def replace_database!(tenant:, name:, actor:, **parameters) = start_once!("restore", tenant:, name:, actor:, **parameters)
+
   # Starts job_type for one instance unless one is queued or running for it. Returns the run, or nil.
   def start_once!(job_type, tenant:, name:, actor:, **extra)
     Run.transaction do

@@ -107,7 +107,10 @@ docs/
 ### FR-S.2 Approvals
 
 - A run that changes infrastructure (`apply`, image promotion, `service_apply`, `backup_apply`, retiring an instance) waits for an approval.
-- An approval needs a fresh second factor (TOTP) on the server, as in fleet-cmdb. (DEC-06)
+- An approval needs a second factor (TOTP, or a recovery code), checked on the server. One accepted code lasts for the working session: 8 hours from the last code, for that signed-in session only. Signing out, 2 hours idle or 12 hours signed in end it, and a page refreshing itself isn't activity. (DEC-06; owner, 2026-12-22)
+- A fresh second factor is a new code given for that action. It is always needed to request deleting a volume, replace a database, request removing Cloudflare Access protection, change an integration, or change the authenticator (a new phone, new recovery codes). No approval needs one. (Owner, 2026-12-22)
+- The console asks for a code in one dialog, when an action needs it. Pages and forms have no code box (owner, 2026-12-22), but for setting up a new authenticator and without JavaScript.
+- The audit log records which code an action relied on. (Owner, 2026-12-22)
 - An apply runs only from a merged commit on `main`, and only if that commit's plan is the one that was approved. If `main` moved, the plan is re-run and approved again.
 
 ### FR-S.3 Operator access
@@ -323,7 +326,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 - An instance's desired services and their non-secret inputs live in git beside its Terraform file (`tf-config/tenants/<tenant>/instance_<name>.services.yml`, or a legacy tenant's `tf-config/projects/<name>/`), so the pull request shows them. Secrets are referenced by name and injected by the worker.
 - Installing a service writes that file through a pull request; after merge the worker runs the role with `--limit <host> --tags <service>`.
 - A **Check** run uses `--check --diff` and changes nothing. The services page shows each install as in sync, drifted or failed, with the diff.
-- One apply happens outside a change: PostgreSQL's minor upgrade, from its tab with a fresh second factor, applies the postgres and backup_agent roles with variables that pull `postgres:17` again; the services file doesn't change, only the image, and it runs only while the last check is in step (SERVICE-TABS-POSTGRES, ADR 0003's amendment, for the owner's approval).
+- One apply happens outside a change: PostgreSQL's minor upgrade, from its tab with a second factor (FR-S.2), applies the postgres and backup_agent roles with variables that pull `postgres:17` again; the services file doesn't change, only the image, and it runs only while the last check is in step (SERVICE-TABS-POSTGRES, ADR 0003's amendment, for the owner's approval).
 
 ### FR-4.3 Inventory and inputs
 
@@ -398,7 +401,7 @@ The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 
 
 - Access to an exposure is requested for one of three sources: another instance, a whole network (public, protected or private), or the internet. An internet source is a port forward from OPNsense's WAN address to the exposure.
 - With tenants (FR-6.7, ADR 0021), the sources are a tenant, a legacy network or the internet. An instance source stays only for VMs still on a legacy network (proposed). A VM in a tenant takes them as its tenant's posture allows ([ADR 0024](decisions/0024-tenant-postures-explicit-egress.md), owner, 2026-12-15): public all of them; protected no internet; private only protected tenants, never a public or private tenant, a legacy network, a VM on one or the internet. Only public takes the internet (a port forward). A grant from its own tenant is refused as already allowed, and a grant the posture refuses is refused by the console, the generated access file and the network project's plan, never silently dropped.
-- A grant is a change request: a plan of the rules it adds, approval with a fresh second factor, and an apply from main. Revoking a grant is a change request too.
+- A grant is a change request: a plan of the rules it adds, approval with a second factor (FR-S.2), and an apply from main. Revoking a grant is a change request too.
 - An instance's page lists what it exposes and who may reach it; retiring an instance removes its exposures and grants in the same change.
 - Since ACCESS-PORTS (owner, 2026-12-16; approved and merged in pull requests #299 and #302): grants become **rules per tenant**. A rule is a source and the VM ports picked for it (its targets: explicit VM ports, never every VM or a port name), one rule per source; all of a tenant's rules and its outbound rules are one generated file, `tf-config/projects/network/access_tenant_<name>.tf`, changed only through a change request. A VM's page lists its exposed ports and the sources that reach each; retiring a VM takes it out of its tenant's rules in a change opened beside the retire, removing a rule left with no target. Today's per-VM files of a tenant's VMs move into its file in one change whose plan only moves and updates in place.
 
@@ -438,7 +441,7 @@ The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 
 ### FR-6.9 Cloudflare Access
 
 - **Cloudflare Access** is a marketplace service, installed on the VM whose app the hostnames serve; it installs nothing on the VM and needs no other service. It is generated Terraform in the VM's tenant root (`access_control_<vm>.tf`, through `modules/access_control`), on the Cloudflare provider and token every root already uses, the token gaining **Account › Access: Apps and Policies › Edit** and **Access: Identity Providers › Read** ([ADR 0025](decisions/0025-cloudflare-access-allow-lists.md), approved by the owner on 2026-12-17). It is offered on an instance in a new tenant's root, whose generated `variables.tf` declares the variables it reads. Changes go through the usual pull request, plan, approval and apply.
-- A protected hostname has an allow list, the One-time PIN login method (looked up by the worker, never asked) and a session duration; bypass paths are Access applications on more specific paths with a Bypass policy for everyone. A bypass of the whole site (`/`, `/*`, `*`, or any path made only of `/` and `*`) is refused. An allow list's addresses live only in the console's database (ADR 0025, an exception to ADR 0001) and reach Terraform as a sensitive variable at plan and apply, so they are in Terraform state but never in git; saving a list is a plan of main with the new addresses, approved with a fresh second factor.
+- A protected hostname has an allow list, the One-time PIN login method (looked up by the worker, never asked) and a session duration; bypass paths are Access applications on more specific paths with a Bypass policy for everyone. A bypass of the whole site (`/`, `/*`, `*`, or any path made only of `/` and `*`) is refused. An allow list's addresses live only in the console's database (ADR 0025, an exception to ADR 0001) and reach Terraform as a sensitive variable at plan and apply, so they are in Terraform state but never in git; saving a list is a plan of main with the new addresses, approved with a second factor (FR-S.2).
 - Protecting a hostname that already has an Access application made outside op-works is refused until it is removed in Cloudflare. Drift is the hourly plan's, shown like any drift. Removing protection or a list's last address names what opens to the internet and needs the name typed and a fresh second factor (CLOUDFLARE-ACCESS-SERVICE).
 
 ### Access policy acceptance criteria
@@ -463,7 +466,7 @@ The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 
 ### FR-7.2 Rebuild
 
 - An instance can be rebuilt on the current image: its VM and root disk are replaced, and its volumes, name, size, network, DNS record, grants and services are kept. The services are applied again after first boot.
-- A rebuild is a change request whose plan shows the VM replaced and each volume kept. If the instance has a database backup policy, the rebuild takes a backup first and stops if it fails; skipping it takes a fresh second factor and is audited.
+- A rebuild is a change request whose plan shows the VM replaced and each volume kept. If the instance has a database backup policy, the rebuild takes a backup first and stops if it fails; skipping it takes a second factor (FR-S.2) and is audited.
 - The backup is the instance's PostgreSQL backup (pg_dump or pgBackRest); the worker opens the change once it succeeds, holding the instance meanwhile. Data a service keeps on the system disk is listed, and the instance's name typed to confirm losing it. The worker shuts the instance down cleanly before the apply (owner, 2026-12-21, ADR 0017 amendment).
 - Each instance has a static MAC address the console assigns, at its request or, for an existing instance, at its first rebuild (when its address may change, that one time), and every rebuild keeps it. Its fleet agent keeps its fleet-cmdb host, re-enrolled (owner, 2026-12-21, ADR 0017 and ADR 0015 amendments).
 

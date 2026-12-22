@@ -51,10 +51,12 @@
   .signal-warn .signal-value { @apply text-warn-text; }
   .signal-fail .signal-value { @apply text-fail; }
   /* Scrolls sideways on a phone and never up and down. The line under the tabs is an inset shadow, which a tab's
-     underline covers, so no tab hangs below the bar (a -1px margin did, and showed a vertical scrollbar). */
-  .tab-bar { @apply flex gap-x-1 overflow-x-auto overflow-y-hidden shadow-[inset_0_-1px_0_var(--color-line)]; }
+     underline covers, so no tab hangs below the bar (a -1px margin did, and showed a vertical scrollbar). A thin line
+     stands between each two tabs, in the middle of the gap (owner, 2026-12-22). */
+  .tab-bar { @apply flex gap-x-[17px] max-sm:gap-x-[9px] overflow-x-auto overflow-y-hidden shadow-[inset_0_-1px_0_var(--color-line)]; }
   .tab-link { @apply border-b-2 border-transparent px-3 py-2.5 font-medium whitespace-nowrap text-muted no-underline hover:text-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary; }
   .tab-link[aria-current] { @apply border-primary text-primary; }
+  .tab-link + .tab-link { @apply relative before:absolute before:inset-y-2 before:-left-[9px] before:w-px before:bg-line max-sm:before:-left-[5px]; }
   /* The top bar's bell (TOPBAR-BELL; mockups topbar-bell.html, topbar-bell-empty.html with topbar.css): a count badge,
      and a panel listing what needs the owner. On a phone the panel is a full-width sheet under the top bar, over a dimmed
      page, scrolling with it. */
@@ -409,7 +411,6 @@
   /* A VM's Services tab as a marketplace, its install and remove dialogs, and Request VM's Services step
      (SERVICES-MARKETPLACE; mockups services-v3-*.html with services-v3.css). */
   .tab-link .tab-ico { @apply mr-1.5 inline-flex align-[-3px]; }
-  .tab-sep { @apply mx-1 my-2 w-px flex-none bg-line max-sm:hidden; }
   .mk-head { @apply flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1; }
   .mk-head h2 { @apply text-base font-medium; }
   .mk-head .aside { @apply flex flex-wrap items-center gap-x-1.5 text-[12.5px] text-muted; }
@@ -554,6 +555,19 @@
   .svc-dialog:modal { @apply fixed max-h-[calc(100dvh-110px)] overflow-y-auto; }
   .svc-dialog:not([open]) { @apply hidden; }
   .svc-dialog::backdrop { background: rgba(27, 31, 36, .42); }
+  /* The dialog that asks for a code (CODE-DIALOG): narrower, and lower, so a dialog under it still shows. */
+  .code-dialog { @apply w-[400px]; }
+  .code-dialog:modal { @apply top-[132px] max-h-[calc(100dvh-140px)] max-sm:top-[112px]; }
+  .code-dialog h2 { @apply text-balance wrap-anywhere; }
+  .code-field { @apply box-border h-13 w-full rounded-md border border-line bg-white px-2.5 text-2xl tracking-[.22em] text-ink tabular-nums read-only:bg-[#f6f8fa] read-only:text-muted focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary aria-[invalid=true]:border-fail; }
+  .code-field.recovery { @apply text-[19px] tracking-[.08em]; }
+  .code-problem { @apply flex items-start gap-1 text-[13.5px] text-fail; }
+  .code-status { @apply text-[13.5px] text-muted; }
+  .code-status:has(> [hidden]) { @apply -mt-3.5; }
+  .code-checking::before, [data-busy]::before { content: ""; @apply mr-2 inline-block size-3.5 flex-none animate-spin rounded-full border-2 border-current border-r-transparent align-[-2px] motion-reduce:animate-none; }
+  .code-switch { @apply mr-auto cursor-pointer text-[13px] text-muted underline underline-offset-2 hover:text-ink disabled:cursor-not-allowed disabled:opacity-50; }
+  .code-dialog .btn-outline { @apply disabled:cursor-not-allowed disabled:opacity-45; }
+  [data-busy] { @apply cursor-progress opacity-60; }
   .svc-dh { @apply flex items-start gap-3 px-5 pt-[18px] pb-1.5; }
   .svc-dh h2 { @apply text-[17px] leading-[1.35] font-semibold; }
   .svc-dh .x { @apply -mt-1 ml-auto inline-flex size-8 flex-none items-center justify-center rounded-full text-muted hover:bg-hover; }
@@ -706,9 +720,7 @@
   .chg-act .ck input { @apply size-[17px] flex-none accent-primary; }
   .chg-line { @apply flex flex-wrap items-end gap-x-3.5 gap-y-3; }
   .chg-line > a, .chg-line > .chg-small { @apply self-center; }
-  .chg-line label, .chg-abandon label { @apply text-[13.5px] font-medium; }
-  .chg-line label small { @apply text-[12.5px]; }
-  .chg-line .field-input { @apply h-10 w-[260px] text-base tracking-[.06em]; }
+  .chg-abandon label { @apply text-[13.5px] font-medium; }
   .chg-line .btn, .chg-line .btn-danger, .chg-line .btn-outline { @apply h-10 rounded-md; }
   .chg-quiet { @apply h-10 cursor-pointer rounded-md px-3 font-medium text-muted hover:text-[#c62828] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary; }
   .chg-small { @apply text-[13px] text-muted; }
@@ -818,7 +830,6 @@
     .chg-title h1 { @apply text-2xl; }
     .chg-story, .chg-alert, .chg-say { @apply px-[18px] py-5; }
     .chg-act { @apply px-[18px] py-4; }
-    .chg-act .chg-line > div:first-child, .chg-act .field-input { @apply w-full; }
     .chg-act .btn, .chg-act .btn-danger { @apply flex-1; }
     .chg-diff .big { @apply text-3xl; }
     .chg-rows > div { @apply grid-cols-1; }

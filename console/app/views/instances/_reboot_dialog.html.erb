@@ -6,7 +6,7 @@
 <div class="svc-scrim" aria-hidden="true"></div>
 <dialog id="reboot_dialog" class="svc-dialog" open aria-labelledby="reboot_dialog_title" data-controller="drawer" data-drawer-close-url-value="<%= back %>"
         data-drawer-opener-value="reboot_open" data-action="cancel->drawer#cancel">
-  <%= form_with url: reboot_instance_path(instance), method: :post, data: { turbo: false } do %>
+  <%= form_with url: reboot_instance_path(instance), method: :post, data: { turbo: false, second_factor: true } do %>
     <%= hidden_field_tag :tab, instance_tab, id: nil %>
     <div class="svc-dh">
       <h2 id="reboot_dialog_title">Reboot <%= instance.name %>?</h2>

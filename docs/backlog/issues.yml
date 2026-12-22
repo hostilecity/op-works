@@ -1375,6 +1375,22 @@
   - "A route change writes the services file and the generated record file, never access rules, through plan, approval and apply; a hostname with a record outside the root is refused; the ADR 0003 amendment is merged."
   blocked_by: [SERVICES-MARKETPLACE]
 
+- key: INSTANCE-MAINTENANCE
+  title: "FR-6.8, FR-S.6: a maintenance page in place of an instance's app"
+  milestone: 7
+  labels:
+  - "area:console"
+  - "area:worker"
+  - "area:ansible"
+  covers: [FR-4.2, FR-6.8, FR-S.1, FR-S.2, FR-S.4, FR-S.6]
+  spec: specs/instance-maintenance.md
+  goal: "Maintenance on an instance's page makes the tunnel show visitors a static 503 page instead of the app, until it is turned off, with no pull request."
+  done:
+  - "The hand test is recorded, and the built screens match the instance-maintenance* and maintenance-page mockups, which the owner approved on 2026-12-22, at 1400 and 390 px."
+  - "Every hostname a console tunnel routes to the instance shows the page; services runs, checks and new routes keep it; only Turn off brings the app back."
+  - "A failed switch is put back or says what isn't known; ADR 0001, 0003 and 0009 have the text the spec proposes, once the owner approves it."
+  blocked_by: [CLOUDFLARE-TUNNEL-SERVICE, CODE-DIALOG, INSTANCE-REBOOT, TUNNEL-REBUILD]
+
 - key: CLOUDFLARE-ACCESS-SERVICE
   title: "FR-6.9: Cloudflare Access as a marketplace service in generated Terraform, allow lists kept out of git"
   milestone: 8
@@ -1419,6 +1435,21 @@
   - "modules/tenant's Kea subnet turns client-ID matching off (the provider's match_client_id, on by default), in a pull request of its own after VOLUME-REBUILD's; the network project's plan changes only the tenants' Kea subnets, in place."
   - "On the host, rebuilding an instance whose file already sets a static MAC address keeps its address."
   blocked_by: [VOLUME-REBUILD]
+
+- key: TUNNEL-REBUILD
+  title: "FR-7.2, FR-6.8: a rebuilt instance gets its tunnel's credential back"
+  milestone: 7
+  labels:
+  - "area:worker"
+  - "area:ansible"
+  - "security"
+  covers: [FR-4.2, FR-6.8, FR-7.2]
+  spec: specs/tunnel-rebuild.md
+  goal: "Rebuilding an instance with Cloudflare Tunnel brings its tunnel back by itself: the install after the rebuild passes the tunnel's credential, as a tunnel change's apply does."
+  done:
+  - "A rebuild's services install, and Check and approve, give the play the tunnel's credential in its environment alone, masked in the log, when main's services file lists the tunnel."
+  - "A credential that can't be read fails the run before any play; an instance without the tunnel opens no extra credential."
+  blocked_by: [CLOUDFLARE-TUNNEL-SERVICE]
 
 - key: SETTINGS-TAB
   title: "FR-S.6, FR-2.3: the instance's Settings tab as one line and one button per setting"

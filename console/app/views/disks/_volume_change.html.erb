@@ -1,5 +1,5 @@
 <%# Grow or Delete a volume (VOLUME-DISKS, FR-7.1, ADR 0017; mockup disks-dialogs.html#grow and #delete): each through a
-    pull request. Delete takes the volume's name typed and a fresh code. A refusal is said in place of the form. %>
+    pull request. Delete takes the volume's name typed and a new code, which the dialog asks for. A refusal is said in place of the form. %>
 <%# locals: (form:, filters:) %>
 <% back = disks_list_path(filters) %>
 <% volume = form.volume %>
@@ -9,7 +9,7 @@
 <div class="svc-scrim" aria-hidden="true"></div>
 <dialog id="volume_change_dialog" class="svc-dialog" open aria-labelledby="volume_change_dialog_title" data-controller="drawer" data-drawer-close-url-value="<%= back %>"
         data-drawer-opener-value="<%= "#{grow ? 'grow' : 'delete'}_volume_#{volume&.id}" %>" data-action="cancel->drawer#cancel">
-  <%= form_with model: form, scope: :volume_change_request, url: volume ? (grow ? grow_volume_path(volume) : delete_volume_path(volume)) : back, method: :post, data: { turbo: false } do |f| %>
+  <%= form_with model: form, scope: :volume_change_request, url: volume ? (grow ? grow_volume_path(volume) : delete_volume_path(volume)) : back, method: :post, data: { turbo: false, second_factor: (true unless grow) } do |f| %>
     <% filters.compact.each do |name, value| %><%= hidden_field_tag name, value, id: nil %><% end %>
     <div class="svc-dh">
       <h2 id="volume_change_dialog_title"><%= grow ? "Grow #{volume&.name}" : "Delete #{volume&.name}#{" from #{form.instance.name}" if form.instance}?" %></h2>
@@ -34,7 +34,6 @@
         <% end %>
       <% else %>
         <div class="notice-alert" role="note"><p>The apply deletes <span class="font-mono"><%= volume.path %></span> and everything on it. This can't be undone.<%= " It is unmounted first." if form.instance %></p></div>
-        <%= render "second_factors/prompt", result: second_factor_result, ask: true, label: "Authenticator code", id: "volume_second_factor" %>
         <%= render "shared/confirm_name", name: volume.name, button: "Delete #{volume.name}", id: "confirm_volume_name", action: :delete_volume %>
       <% end %>
     </div>

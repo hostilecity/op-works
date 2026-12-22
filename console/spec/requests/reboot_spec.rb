@@ -32,6 +32,8 @@ RSpec.describe "Reboot", :signed_in, type: :request do
     File.write(File.join(ENV["REBOOT_DUMPS"], "#{name}.html"), response.body)
   end
 
+  let(:totp_secret) { enrol_second_factor(operator).first }
+
   # A reboot's run as the worker leaves it.
   def reboot!(state: "failed", instance: "web-1", look_only: nil, reason: nil, at: 1.minute.ago, **facts)
     reason ||= facts[:outcome] || "interrupted" if state == "failed"
@@ -56,6 +58,8 @@ RSpec.describe "Reboot", :signed_in, type: :request do
     Image.create!(family: "debian13", version: "debian13-2026-w51", state: "built", build_run: built, built_at: 1.week.ago, commit_sha: "a" * 40, iso_sha256: "b" * 64, ova_sha256: "c" * 64,
                   ova_path: "/rails/storage/images/debian13-2026-w51/debian13-2026-w51.ova", promoted_at: 1.day.ago)
     Integration.transaction { Integration.for("vsphere").change!(settings: { server: "esxi.lan", user: "svc-console" }, secret: "vsphere-#{'p' * 20}", actor: operator) }
+    totp_secret
+    OperatorSession.update_all(second_factor_valid_until: 8.hours.from_now)
     get root_path # takes the sign-in's notice, for the screenshots
   end
 
@@ -143,6 +147,38 @@ RSpec.describe "Reboot", :signed_in, type: :request do
       expect(Run.where(job_type: "reboot").count).to eq(1)
       get audit_log_path
       expect(response.body).to include("Reboot requested")
+    end
+
+    it "asks for a code under the 8-hour rule, naming the instance, and does nothing without one" do
+      OperatorSession.update_all(second_factor_valid_until: nil)
+      show(tab: "settings", dialog: "reboot")
+      expect_second_factor_form(page.at_css("#reboot_dialog form"), "reboot web-1")
+      expect(Run.where(job_type: "reboot")).to be_empty
+      post reboot_instance_path(web), params: { second_factor_code: totp_code(totp_secret) }
+      expect(Run.where(job_type: "reboot").count).to eq(1)
+      post reboot_instance_path(db) # within the 8 hours
+      expect(Run.where(job_type: "reboot").count).to eq(2)
+      expect(AuditEvent.where(action: "second_factor.step_up_passed").last.changeset).to include("purpose" => "reboot_instance")
+    end
+
+    it "says what stops it before it asks for a code, and spends none" do
+      OperatorSession.update_all(second_factor_valid_until: nil)
+      web.update!(power_state: "off")
+      post reboot_instance_path(web), params: { second_factor_code: totp_code(totp_secret) }
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(text("#reboot_dialog [role=alert]")).to eq("web-1 is powered off.")
+      expect(AuditEvent.where(action: "second_factor.step_up_passed")).to be_empty
+    end
+
+    it "finds under the lock what started after the page looked, too" do
+      looks = 0
+      allow_any_instance_of(RebootRequest).to receive(:stop).and_wrap_original do |original|
+        reboot!(state: "queued") if (looks += 1) == 2
+        original.call
+      end
+      post reboot_instance_path(web)
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(text("#reboot_dialog [role=alert]")).to eq("The reboot is still running. Reboot web-1 when that's done.")
     end
 
     it "takes nothing else from the browser" do

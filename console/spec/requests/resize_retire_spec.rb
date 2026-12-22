@@ -19,7 +19,7 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
 
   def page = Nokogiri::HTML(response.body)
 
-  def dialog = page.at_css("dialog.svc-dialog")
+  def dialog = page.at_css("main dialog.svc-dialog")
 
   def resize(**form) = post(resize_instance_path(instance), params: { resize_request: { size: medium.id.to_s }.merge(form) })
 
@@ -165,7 +165,7 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
     imported = values.except("image_ovf").merge("network" => "public", "disk_label" => "Hard disk 1")
     instance.update!(guest_grows_disk: false, file_values: imported, observed_at: Time.current)
     get disks_path(grow: "sandbox")
-    expect(page.at_css("dialog").text).to include("follow the README's disk-resize runbook")
+    expect(page.at_css("main dialog").text).to include("follow the README's disk-resize runbook")
     post grow_disk_path(instance), params: { resize_request: { disk_gb: "60" } }
     change = ChangeRequest.order(:id).last
     expect(change).to have_attributes(kind: "resize", title: "Grow sandbox's system disk in fleet (Legacy) to 60 GB")

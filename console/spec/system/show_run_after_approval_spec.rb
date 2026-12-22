@@ -30,11 +30,11 @@ RSpec.describe "The run after approving a change", type: :system do
 
   it "stays on the change, and keeps the apply run open when the apply is refused (CI failed), with why and the way back to approve again" do
     visit change_request_path(change)
-    fill_in "Authenticator code", with: totp_code(@secret)
     click_on "Approve"
+    fill_in "Authenticator code", with: totp_code(@secret)
 
-    apply = change.reload.apply_run
     expect(page).to have_text("Approved. The worker merges the pull request and applies the merged commit.")
+    apply = change.reload.apply_run
     expect(page).to have_current_path(change_request_path(change))
     expect(page).to have_css("#change_steps li", text: "Final checks")
     visit run_path(apply)
@@ -51,7 +51,7 @@ RSpec.describe "The run after approving a change", type: :system do
 
     expect(page).to have_current_path(change_request_path(change))
     expect(page).to have_css("#change_notice", text: "approve again once it passes, or reject the change")
-    expect(page).to have_field("Authenticator code")
+    expect(page).to have_button("Approve")
 
     # Reject sits in Approve's row but is a form of its own, so it needs no code; it asks first.
     dismiss_confirm("Reject this change? Nothing will be done.") { click_on "Reject" }

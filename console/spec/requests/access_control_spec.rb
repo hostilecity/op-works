@@ -278,6 +278,7 @@ RSpec.describe "Cloudflare Access", :signed_in, type: :request do
       expect(dialog.text).to include("Anyone on the internet will reach shadetree.example.com with no sign-in. Its 1 bypass path go too.")
       expect(dialog.at_css("form")["data-confirm-name-expected-value"]).to eq("shadetree.example.com")
       secret
+      expect_second_factor_form(dialog.at_css("form"), "remove protection from shadetree.example.com", fill: { "confirm_name" => "shadetree.example.com" })
       post unprotect_access_control_instance_path(vm), params: { access_control: { hostname: "shadetree.example.com" }, confirm_name: "nope", second_factor_code: totp_code(secret) }
       expect(response).to have_http_status(:unprocessable_content)
       expect(page.text).to include("Nothing was done: type shadetree.example.com exactly to confirm.")
@@ -503,12 +504,13 @@ RSpec.describe "Cloudflare Access", :signed_in, type: :request do
       expect(AuditEvent.where(action: "access_list.saved").count).to eq(2)
     end
 
-    it "removes a list's last address by removing protection from the hostnames that use it, with the name and a fresh code" do
+    it "removes a list's last address by removing protection from the hostnames that use it, with the name and a new code" do
       secret
       get tab_path(dialog: "last", list: "owner-only")
       dump("access-last")
       expect(dialog.css("ul li").map(&:text)).to eq(%w[shadetree.example.com app.shadetree.example.com])
       expect(dialog.at_css("button[type=submit]").text).to eq("Remove and unprotect 2")
+      expect_second_factor_form(dialog.at_css("form"), "remove the last address from owner-only", fill: { "confirm_name" => "owner-only" })
       post empty_access_list_instance_path(vm), params: { access_list: { name: "owner-only" }, confirm_name: "owner", second_factor_code: totp_code(secret) }
       expect(response).to have_http_status(:unprocessable_content)
       post empty_access_list_instance_path(vm), params: { access_list: { name: "owner-only" }, confirm_name: "owner-only", second_factor_code: totp_code(secret) }

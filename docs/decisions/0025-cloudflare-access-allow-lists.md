@@ -17,7 +17,7 @@ Email addresses are personal data, and the repository will become public, so the
    - one Access application per bypass path, on the more specific path, with a Bypass policy for everyone;
    - one reusable Allow policy per allow list in use (`op-works: <list>`).
 
-   Every change to the file goes through the normal change flow: pull request, plan, approval with a fresh second factor, apply from main.
+   Every change to the file goes through the normal change flow: pull request, plan, approval with a fresh second factor, apply from main. (Amended by [ADR 0006](0006-operator-authentication.md), 2026-12-22: see FR-S.2 for when a new code is needed.)
 2. **Addresses stay out of git (third exception to ADR 0001).** An allow list's addresses live only in the console's database (`access_allow_lists`, `access_allow_list_members`); the generated file names only the list.
    - **Passed at plan time.** At every plan and apply of a root that uses lists, the worker passes them as one **sensitive** variable (`TF_VAR_access_allow_lists`, a map of list name to addresses). Plan output and run logs show `(sensitive value)`.
    - **No default.** The variable has no default, so a hand run without it fails at plan instead of emptying a list.
