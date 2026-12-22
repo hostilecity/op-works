@@ -155,6 +155,7 @@ No name is typed: nothing is destroyed.
 - **On the Settings tab** a card's own reason stays during a reboot, as in the mockup.
 - **How it ended is the run's failure reason** (`not_rebooted`, `still_running`, `no_sign_in`, `not_known`, `not_back`, `lost`), so the audit log's `run.finished` says it.
 - **A queued reboot whose job the queue lost** (the worker killed as it took it) is ended by the every-minute recovery, so no apply waits for it for good.
+- **What stops a reboot is said before a code is asked for,** so none is spent on it, and checked again under the root's lock.
 
 ## Text the build changes
 
@@ -192,7 +193,7 @@ Power off, power on, forced reset, scheduled reboots, rebooting several at once,
 ## Acceptance criteria
 
 - [x] The owner has approved the mockups and answered the questions (2026-12-22).
-- [ ] The built screens match at 1400 and 390 px.
+- [x] The built screens match at 1400 and 390 px.
 - [x] A reboot is reported as back only when the server's boot id changed or, with none saved, its uptime shows that it restarted.
 - [x] Specs cover every row of "What blocks it"; a change approved, and an Ansible run queued, while a reboot waits, which then goes ahead; an apply of another instance in the root, in both orders; and the race for the lock.
 - [x] Specs cover every row of both tables of endings, with the worker killed at each step. Check again restarts nothing.
