@@ -102,14 +102,14 @@ module Runs
     # amendment: the first volume change on an existing instance turns disk.EnableUUID on); or a grow of a volume attached
     # to a VM, which ESXi refuses while the VM runs (VOLUMES-SPIKE, #142), so the worker powers it off for the grow and
     # back on (owner, 2026-12-20).
-    def power_off?
-      Array(@plan["resource_changes"]).any? do |change|
-        next false unless change["type"] == "vsphere_virtual_machine" && change.dig("change", "actions") == %w[update]
+    def power_off? = power_changes.any? || growing_attached_volumes.any?
 
-        before, after = change.fetch("change").values_at("before", "after").map(&:to_h)
-        %w[num_cpus memory].any? { before[_1] != after[_1] } || before["enable_disk_uuid"].present? != after["enable_disk_uuid"].present?
-      end || growing_attached_volumes.any?
-    end
+    # The names of the VMs power_off? is true for, so a change's summary names each, one changed on main's behalf too
+    # (CHANGE-PAGE).
+    def powering_off = (power_changes.map { vm_name(_1) } + growing_attached_volumes.map(&:instance)).compact.uniq
+
+    # Of those, the VMs whose power goes off only for a grow and which are off already: the worker leaves them off.
+    def off_already = growing_attached_volumes.select { attached_volumes.dig(_1.path, :power_state) == "off" }.map(&:instance).uniq
 
     # The volumes the plan grows while they are attached to a VM: the worker powers each VM off for the apply.
     def growing_attached_volumes = volumes.select { _1.instance && _1.actions == %w[update] && _1.planned_gb.to_i > _1.recorded_gb.to_i }
@@ -246,6 +246,48 @@ module Runs
     # A create of a rebuild marker is left out (marker_create?).
     def managed_changes = changes.select { _1["mode"] == "managed" && !self.class.marker_create?(_1) }
 
+    # Everything the plan would do, for a change's summary to account for (Runs::ChangeSummary): every resource change, of
+    # any mode, but a no-op and a data source's read.
+    def resource_changes = changes
+
+    # Each output the plan changes: { name => its change }.
+    def output_changes = (@plan["output_changes"] || {}).reject { |_, change| change["actions"] == %w[no-op] }
+
+    # What newer Terraform may plan beside resources and outputs, which nothing here reads: its address, by section.
+    UNREAD = %w[deferred_changes action_invocations deferred_action_invocations].freeze
+
+    def unread_changes = UNREAD.flat_map { |section| Array(@plan[section]).map { [ section, _1.is_a?(Hash) ? (_1["address"] || _1.dig("resource_change", "address")) : nil ] } }
+
+    # Every resource of a type the state holds or the plan leaves, by address: its values, the planned ones over state's.
+    # A part Terraform marks as sensitive reads "a hidden value". side: "before", state's alone. data: data sources, not
+    # managed resources.
+    def resources_of(type, data: false, side: "after")
+      walk = ->(mod) { Array(mod.to_h["resources"]) + Array(mod.to_h["child_modules"]).flat_map(&walk) }
+      held = walk.(@plan.dig("prior_state", "values", "root_module"))
+      held += walk.(@plan.dig("planned_values", "root_module")) if side == "after"
+      marks = Array(@plan["resource_changes"]).to_h { [ _1["address"], _1.dig("change", "#{side}_sensitive") ] }
+      held.select { _1["type"] == type && (_1["mode"] == "data") == data }.to_h do |resource|
+        values = PlanAction.masked(resource["values"], resource["sensitive_values"])
+        [ resource["address"], PlanAction.masked(values, marks[resource["address"]]).then { _1.is_a?(Hash) ? _1 : {} } ]
+      end
+    end
+
+    # Why the plan isn't the whole of what an apply would do, or nil: Terraform says it stopped, or left some for later.
+    def unfinished
+      return "Terraform stopped before it planned everything" if @plan["errored"] == true
+
+      "Terraform left some of it for a later plan" if @plan["complete"] == false
+    end
+
+    # What changed outside Terraform since the last apply, for what this plan acts on: resource_drift's entries.
+    def acted_on_drift
+      acted = resource_changes.map { _1["address"] }
+      Array(@plan["resource_drift"]).select { acted.include?(_1["address"]) }
+    end
+
+    # Addresses whose record moves, with nothing done to the thing itself.
+    def only_moved = Array(@plan["resource_changes"]).select { _1["previous_address"].present? && _1.dig("change", "actions") == %w[no-op] && !_1.dig("change", "importing") }.map { _1["address"] }
+
     # Each managed resource the plan changes, by address: its actions.
     def resource_actions = managed_changes.to_h { [ _1["address"], _1.dig("change", "actions") ] }
 
@@ -265,6 +307,16 @@ module Runs
     end
 
     private
+
+    # The VM updates vSphere makes only with the VM off.
+    def power_changes
+      Array(@plan["resource_changes"]).select do |change|
+        next false unless change["type"] == "vsphere_virtual_machine" && change.dig("change", "actions") == %w[update]
+
+        before, after = change.fetch("change").values_at("before", "after").map(&:to_h)
+        %w[num_cpus memory].any? { before[_1] != after[_1] } || before["enable_disk_uuid"].present? != after["enable_disk_uuid"].present?
+      end
+    end
 
     def vm_disk_refusals(deleting, rebuilding, rebuilt_from, rebuild_mac)
       changes.filter_map do |change|

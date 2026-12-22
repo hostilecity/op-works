@@ -20,7 +20,7 @@ class TenantAccessController < ApplicationController
     change = @access_attempt.submit!(actor: Current.operator)
     return refused unless change
 
-    redirect_to change_request_path(change), notice: "Changing #{tenant.name}'s rules. The worker is opening the pull request and planning the network project."
+    redirect_to change_request_path(change), notice: "Changing #{tenant.name}'s rules. It needs your approval once it is ready."
   end
 
   def migrate
@@ -28,7 +28,7 @@ class TenantAccessController < ApplicationController
     change = @access_attempt.submit!(actor: Current.operator)
     return refused unless change
 
-    redirect_to change_request_path(change), notice: "Moving #{@tenant.name}'s rules into its own access file. The worker is opening the pull request and planning the network project."
+    redirect_to change_request_path(change), notice: "Moving #{@tenant.name}'s rules together. It needs your approval once it is ready."
   end
 
   private

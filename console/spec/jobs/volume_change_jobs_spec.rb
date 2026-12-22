@@ -242,6 +242,7 @@ RSpec.describe "Volume Grow and Delete runs" do
       expect(apply!(change).failure).to eq("db-1: it didn't shut down within 0 seconds. Nothing was applied, and db-1 may still power off, as its guest was asked to shut down. " \
                                            "Look at it in ESXi's host client; this change's next run powers it on if it is off")
       expect(change.volume_powered_off_at).to be_present
+      expect(change).not_to be_untouched
       esxi.shutdown_polls = 2 # down just after the wait
       expect(again!(change).failure).to eq("db-1's guest went down, but it didn't shut down within 0 seconds: it was powered on again, and nothing was applied")
       expect([ esxi.state, change.volume_powered_off_at ]).to eq([ "poweredOn", nil ])
@@ -273,6 +274,7 @@ RSpec.describe "Volume Grow and Delete runs" do
       esxi.errors = {}
       allow(MoveRequest).to receive(:console_vm?).and_return(true)
       expect(again!(change).failure).to eq("db-1 runs the console: the grow would power it off mid-apply. Nothing was applied")
+      expect(change).to be_untouched
       expect(esxi.called).not_to include(:shutdown_guest)
       expect(tool_calls("terraform", "apply")).to be_empty
     end
@@ -353,6 +355,7 @@ RSpec.describe "Volume Grow and Delete runs" do
       change = deleting
       expect(apply!(change).failure).to eq("couldn't unmount data on db-1: 0 unreachable, 1 failed: nothing was merged or applied. Read the log, then Plan again")
       expect(merge).not_to have_been_requested
+      expect(change).not_to be_untouched # recorded before the disconnect was tried
       allow(ansible).to receive(:unmount).and_return(nil)
       expect(again!(change).failure).to eq("couldn't unmount data on db-1: nothing was merged or applied. Read the log, then Plan again")
       change.update_columns(state: "applying", failure: nil, merge_sha:, merged_at: Time.current, approved_head_sha: merge_sha) # Plan again planned main
@@ -388,6 +391,7 @@ RSpec.describe "Volume Grow and Delete runs" do
       expect(apply!(change).state).to eq("waiting_for_approval")
       expect(lines(change.apply_run).last).to eq("Failed: main moved after the approved plan: nothing was applied, and the new plan waits for approval. data on db-1 was unmounted " \
                                                  "for the Delete and stays so: main no longer declares it, and approving the new plan deletes it")
+      expect(ChangePage.new(change).notice.now).to eq("Something changed since you approved, so nothing more was done. Check it and approve again. Volume data is disconnected from db-1 until this is approved.")
     end
 
     it "leaves the volume unmounted, mounting nothing, while the merge waits" do

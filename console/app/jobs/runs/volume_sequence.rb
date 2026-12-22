@@ -124,6 +124,7 @@ module Runs
       raise Runs::Failure.new("refused", "#{change.undetachable_volume}; #{unmount_next(merged)}") if change.undetachable_volume
 
       refuse_in_use!(change, workspace.join("repo"), merged:)
+      change.touched!
       ansible = Runs::VolumeAnsible.new(run:, credentials: @credentials, ssh_user: @ssh_user)
       recap = ansible.unmount(log, workspace, change.root, change.instance_name, name)
       return log.console("Unmounted #{name} on #{change.instance_name} and dropped its fstab line.") if recap&.finished?
@@ -302,6 +303,7 @@ module Runs
       # The Disks screen refuses this already; the worker checks too, as a shutdown would stop the worker itself.
       raise Runs::Failure.new("refused", "#{vm} runs the console: the #{power_purpose(change)} would power it off mid-apply. Nothing was applied") if console_vm?(change, vm)
 
+      change.touched!
       change.update_columns(volume_powered_off_at: Time.current)
       log.console("Shutting #{vm}'s guest down for the #{power_purpose(change)}.")
       begin

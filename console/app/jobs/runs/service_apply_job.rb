@@ -55,11 +55,12 @@ module Runs
           services = ServicesPlan.for(content, tree, nil)
           if (terraform ? TunnelPlan.for(services, terraform) : services).fingerprint != change.approved_plan_hash
             # Checked again first, so what waits for approval is a check of main as it is now.
-            recheck = check_summary(playbook(log, workspace, host, env, check: true))
+            recap = playbook(log, workspace, host, env, check: true)
+            recheck = check_summary(recap)
             services = ServicesPlan.for(content, tree, "Main changed since the approved check. #{recheck}")
             plan = terraform ? TunnelPlan.for(services, terraform, summary: "Main changed since the approved check. Terraform: #{terraform.summary} #{recheck}") : services
             run.update_columns(summary: plan.summary)
-            change.waiting_on!(plan_run: run, plan:, head_sha: main, base_sha: nil)
+            waits_for_approval!(change, run, plan, head_sha: main, base_sha: nil, workspace:, terraform:, services: services_facts(change, workspace, nil, [ recap ]))
             raise Runs::Failure.new("needs_approval", "main's services file#{', Terraform plan' if terraform} or Ansible roles aren't the ones approved: nothing was applied, and a new check waits for approval")
           end
 
@@ -73,6 +74,7 @@ module Runs
             remove_runner!(log, workspace, host, env, change) if change.removes_runner?
             apply_tunnel(change, log, workspace) if terraform
             env = env.merge(tunnel_credential(change, log, workspace)) if change.tunnel_values
+            change.touched! # fleet_env may pre-register the host in fleet-cmdb, before the play
             recap = playbook(log, workspace, host, env.merge(fleet_env(log, change.root, change.instance_name, content)), check: false)
             drop_unused_host(run, log, change.root, change.instance_name)
             unless recap&.finished?
@@ -93,6 +95,12 @@ module Runs
     end
 
     private
+
+    # Every play but a check, a removal's too, recorded before it starts (ApplyJob#terraform_apply).
+    def playbook(*, check:, **)
+      change_request(@run).touched! unless check
+      super
+    end
 
     # Remove really uninstalls the fleet agent (FLEET-AGENT-SERVICE): its uninstall play, before the services; once it
     # has finished, the host is retired, whatever the rest of the apply does (the agent is gone either way).

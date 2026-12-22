@@ -24,14 +24,14 @@ class TenantNetworksController < ApplicationController
     change = @request.submit!(actor: Current.operator)
     return render(:new, status: :unprocessable_content) unless change
 
-    redirect_to change_request_path(change), notice: "Creating tenant #{@request.name}. The worker is opening the pull request and planning its three roots."
+    redirect_to change_request_path(change), notice: "Creating tenant #{@request.name}. It needs your approval once it is ready."
   end
 
   # Write its root: the change, or the page again with why it can't open now.
   def root
     request = TenantRootRequest.new(tenant: @tenant)
     change = request.submit!(actor: Current.operator)
-    return redirect_to(change_request_path(change), notice: "Writing tenant #{@tenant.name}'s root. The worker is opening the pull request and planning it.") if change
+    return redirect_to(change_request_path(change), notice: "Preparing #{@tenant.name} for instances. It needs your approval once it is ready.") if change
 
     redirect_to tenant_path(@tenant.name, anchor: "root_heading"), alert: "Nothing was opened: #{request.errors.full_messages.to_sentence.downcase_first}"
   end
@@ -48,7 +48,7 @@ class TenantNetworksController < ApplicationController
 
     case result
     when :cleared then redirect_to tenant_path(@tenant.name), notice: "Tenant #{@tenant.name} is cleared: nothing of it was on main. Its VLAN ID and /28 are free again."
-    when ChangeRequest then redirect_to change_request_path(result), notice: "Deleting tenant #{@tenant.name}. The worker is opening the pull request and planning it."
+    when ChangeRequest then redirect_to change_request_path(result), notice: "Deleting tenant #{@tenant.name}. It needs your approval once it is ready."
     else redirect_to run_path(result), notice: "Deleting tenant #{@tenant.name}: the worker is unassigning its interface in OPNsense."
     end
   end

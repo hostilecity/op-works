@@ -1,0 +1,34 @@
+<%# A move's record: each step the worker takes and what it does, the addresses it imports, and what the target's state
+    holds after a failed first step (TENANT-MOVE, ADR 0023 point 5). %>
+<%# locals: (change:, page:) %>
+<% name = page.name %>
+<% target = change.target_tenant %>
+<% current = change.move_step_number || 6 %>
+<% steps = [
+     [ "Apply tenant #{change.target_label}'s root", [ "Imports #{Generated::MoveFiles.addresses(name).join(' and ')}", "Moves its card to #{target&.interface_name || "the tenant's port group"}, in the same apply" ] ],
+     [ "Forget in #{change.source_label}'s root", [ "Forgets module.#{name}; destroys nothing" ] ],
+     [ "Move its egress rules", [ change.moves_access? ? "Its access file becomes tenant #{change.target_label}'s, before it has its new address" : "It has no access file: nothing to move" ] ],
+     [ "Restart, address, DNS", [ "Restarted, unless already on its /28", "An address in #{target&.cidr || "the tenant's /28"}", "Its DNS record updated" ] ],
+     [ "Move its records", [ "Its services, backup policy and history move to tenant #{change.target_label}" ] ]
+   ] %>
+<section class="part" aria-labelledby="move_heading">
+  <h2 id="move_heading">Move</h2>
+  <ol class="chg-steps">
+    <% steps.each.with_index(1) do |(title, lines), number| %>
+      <% state = change.merged? ? move_step_state(change, number, current) : :waiting %>
+      <li id="move_step_<%= number %>">
+        <h3><%= number %>. <%= title %> <span>· <%= { done: "done", failed: "failed", running: "running", waiting: "not started" }.fetch(state) %></span></h3>
+        <ul>
+          <% lines.each_with_index do |line, i| %><li><%= move_substep_done?(change, number, i, state) ? "✓ " : "· " %><%= line %></li><% end %>
+        </ul>
+      </li>
+    <% end %>
+  </ol>
+  <% if change.moving? %>
+    <p class="chg-small" id="move_held">Held until it's done: <span class="font-mono"><%= change.roots.map { Tenants::Roots.path(_1) }.join(", ") %></span></p>
+  <% end %>
+  <% if change.move_checked_at %>
+    <p class="chg-small" id="move_state"><%= change.target_label %>'s state, read <%= clock(change.move_checked_at) %>, holds
+      <% if change.move_target_state.present? %><span class="font-mono"><%= change.move_target_state.join(", ") %></span>. Abandon removes exactly these.<% else %><%= change.move_target_state.nil? ? "what couldn't be read" : "nothing of #{name}" %>.<% end %></p>
+  <% end %>
+</section>

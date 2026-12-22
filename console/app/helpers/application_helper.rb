@@ -86,6 +86,8 @@ module ApplicationHelper
   # The area's own page, or a page under it (Activity's audit log is /activity/audit).
   def current_nav?(path_helper)
     path = public_send(path_helper)
+    return true if path_helper == :activity_path && controller_name == "change_requests" # a change is under Activity (CHANGE-PAGE)
+
     current_page?(path) || (path != "/" && request.path.start_with?("#{path}/"))
   end
 

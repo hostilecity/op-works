@@ -1,0 +1,69 @@
+<%# What changes, from the checked plan's stored summary, with Approve under it while it waits. No summary (a change from
+    before CHANGE-PAGE): the plan's counts, with Technical details open. %>
+<%# locals: (change:, page:) %>
+<% facts = page.summary %>
+<% waiting = change.waiting_for_approval? %>
+<section class="chg-card" id="change_story" aria-label="What changes">
+  <div class="chg-story<%= " slim" unless waiting %>">
+    <% if facts %>
+      <% rows = facts["rows"] %>
+      <% if rows.any? && rows.size <= 2 && rows.all? { _1["was"] && _1["was"].size + _1["value"].size <= 28 } %>
+        <% rows.each do |row| %>
+          <div class="chg-diff">
+            <span class="what"><%= row["label"] %></span>
+            <div class="big"><span class="was"><%= row["was"] %></span> <span class="to" aria-hidden="true">→</span><span class="sr-only"> becomes </span> <span class="<%= "gone" if row["gone"] %>"><%= row["value"] %></span></div>
+            <% if row["note"] %><span class="what"><%= row["note"] %></span><% end %>
+          </div>
+        <% end %>
+      <% elsif rows.any? %>
+        <dl class="chg-rows">
+          <% rows.each do |row| %>
+            <div>
+              <dt><%= row["label"] %></dt>
+              <dd>
+                <% if row["was"] %><span class="was"><%= row["was"] %> <span aria-hidden="true">→</span><span class="sr-only">becomes</span></span> <% end %><span class="<%= "gone" if row["gone"] %>"><%= row["value"] %></span>
+                <% if row["note"] %><small><%= row["note"] %></small><% end %>
+                <% Array(row["lines"]).each do |line| %><small><%= line %></small><% end %>
+              </dd>
+            </div>
+          <% end %>
+        </dl>
+      <% end %>
+      <% if change.access_list %><%= render "access_list", change: %><% end %>
+      <% if facts["also"].any? %>
+        <%# Its own instance's settings nothing above says, then what isn't this request's at all. %>
+        <% facts["also"].partition { _1["own"] }.zip([ "Also changes", "Also changes, from outside this request" ], %w[also_own also_changes]).each do |list, heading, id| %>
+        <% next if list.empty? %>
+        <div class="chg-also" id="<%= id %>">
+          <h2><%= heading %></h2>
+          <ul>
+            <% list.each do |also| %>
+              <li><span class="font-mono"><%= also["address"] %></span><%= " (#{also['root']})" if change.roots.size > 1 %><br>
+                <%= also["action"] %><% if also["changes"].any? %>: <span class="font-mono"><%= also["changes"].map { also_setting(_1) }.join(", ") %></span><% end %></li>
+            <% end %>
+          </ul>
+        </div>
+        <% end %>
+      <% end %>
+      <%# What approving brings; once it's approved, the page says what happened instead. %>
+      <% bounds = change_bounds(change, facts) if waiting %>
+      <% backup = change.rebuild_backup if waiting %>
+      <% if waiting && (facts["effects"].any? || bounds || backup) %>
+        <ul class="chg-effects">
+          <% facts["effects"].each do |effect| %>
+            <li><%= effect_mark(effect["level"]) %><span class="<%= { "bad" => "d", "note" => "q" }[effect["level"]] %>"><%= effect["text"] %></span></li>
+          <% end %>
+          <% if backup %><li id="rebuild_backup"><%= render "rebuild_backup", backup: %></li><% end %>
+          <% if bounds %><li id="nothing_else"><%= effect_mark("note") %><span class="q"><%= bounds %></span></li><% end %>
+        </ul>
+      <% end %>
+      <% if waiting && facts["log"] && change.plan_run %><p><%= link_to "View log", run_path(change.plan_run) %></p><% end %>
+    <% else %>
+      <p id="no_summary"><%= change.plan_run&.summary.presence || "The plan is in Technical details." %></p>
+      <% if change.access_list %><%= render "access_list", change: %><% end %>
+      <% if (backup = change.rebuild_backup) %><p id="rebuild_backup" class="flex gap-2.5"><%= render "rebuild_backup", backup: %></p><% end %>
+      <% if (lost = Array(change.rebuild_data_lost)).any? %><p id="rebuild_data_lost" class="font-medium text-fail"><%= lost.to_sentence %> will be lost.</p><% end %>
+    <% end %>
+  </div>
+  <% if waiting %><%= render "approve", change:, page:, facts: %><% end %>
+</section>

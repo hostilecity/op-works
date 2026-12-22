@@ -22,7 +22,7 @@ class LegacyTenantsController < ApplicationController
       return render("tenants/show", status: :unprocessable_content)
     end
 
-    redirect_to change_request_path(change), notice: "Deleting #{@tenant.label}. The worker reads its state and plans its root, then opens the pull request that deletes its folder."
+    redirect_to change_request_path(change), notice: "Deleting #{@tenant.label}. It needs your approval once it is ready."
   end
 
   def check

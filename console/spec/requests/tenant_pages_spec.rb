@@ -538,7 +538,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       post write_tenant_root_path("web")
       created = ChangeRequest.find_by!(kind: "tenant", target_path: "tf-config/tenants/web/backend.tf")
       expect(response).to redirect_to(change_request_path(created))
-      expect(flash[:notice]).to eq("Writing tenant web's root. The worker is opening the pull request and planning it.")
+      expect(flash[:notice]).to eq("Preparing web for instances. It needs your approval once it is ready.")
       expect(created).to have_attributes(tenant_step: "root", roots: [ "web" ], title: "Write tenant web's root")
       expect(web.reload.root_change_request).to eq(created)
       expect(AuditEvent.find_by!(action: Audit::Actions::CHANGE_PROPOSED).changeset).to include("tenant" => "web", "root" => "tf-config/tenants/web")
@@ -645,7 +645,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       post tenants_path, params: { tenant_request: { name: "web", posture: "private" } }
       created = ChangeRequest.find_by!(kind: "tenant")
       expect(response).to redirect_to(change_request_path(created))
-      expect(flash[:notice]).to eq("Creating tenant web. The worker is opening the pull request and planning its three roots.")
+      expect(flash[:notice]).to eq("Creating tenant web. It needs your approval once it is ready.")
       expect(Tenant.find_by!(key: "web")).to have_attributes(posture: "private", vlan_id: 2901, state: "creating", root: "tf-config/tenants/web")
       expect(created).to have_attributes(roots: %w[web host network], paths: include("tf-config/tenants/web/providers.tf"))
 

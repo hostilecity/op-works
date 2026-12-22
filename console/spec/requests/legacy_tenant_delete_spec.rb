@@ -107,7 +107,7 @@ RSpec.describe "Deleting a legacy tenant", :signed_in, type: :request do
       post delete_legacy_tenant_path("fleet"), params: confirm
       change = ChangeRequest.find_by!(kind: "tenant_root")
       expect(response).to redirect_to(change_request_path(change))
-      expect(flash[:notice]).to eq("Deleting fleet (Legacy). The worker reads its state and plans its root, then opens the pull request that deletes its folder.")
+      expect(flash[:notice]).to eq("Deleting fleet (Legacy). It needs your approval once it is ready.")
       get legacy_tenant_path("fleet")
       expect(card.at_css("#legacy_delete_pending").text.squish).to eq("Deleting Change ##{change.id} (proposing) deletes it once you approve it.")
     end
@@ -148,16 +148,20 @@ RSpec.describe "Deleting a legacy tenant", :signed_in, type: :request do
       get change_request_path(change)
       dump("legacy-delete-change")
       text = page.text.squish
-      expect(text).to include("Tenant fleet (Legacy)", "No changes.",
-                              "terraform plan, read-only, of tf-config/projects/fleet at commit aaaaaaa on main, the pull request's parent: the folder can't be planned once it's gone.",
+      expect(text).to include("tenant fleet (Legacy)", "Delete tenant fleet (Legacy)", "No changes.",
+                              "Terraform's plan, read only, of tf-config/projects/fleet on main before the deletion: the folder can't be planned once it's gone.",
+                              "aaaaaaa on main, the pull request's parent",
                               "tf-config/projects/fleet/ deleted, the whole folder",
-                              "Hand-written files included, as the worker last read them on main: backend.tf, providers.tf, variables.tf. Nothing in it is edited, only removed.",
-                              "Nothing is applied: the tenant is then marked deleted")
+                              "Hand-written files included: backend.tf, providers.tf, variables.tf")
 
       vm("late")
       post approve_change_request_path(change), params: { second_factor_code: totp_code(totp_secret), plan_hash: change.plan_hash }
       expect(flash[:alert]).to eq("Nothing was approved: fleet (Legacy) still has late: move or retire it first.")
       expect(change.reload.state).to eq("waiting_for_approval")
+      get change_request_path(change) # the reason stays on the page, with Reject alone
+      expect(page.at_css("#change_notice .now").text).to eq("fleet (Legacy) still has late: move or retire it first.")
+      expect(page.at_css("#approve_change")).to be_nil
+      expect(page.at_css("#reject_change")).to be_present
       Instance.delete_all
       post approve_change_request_path(change), params: { second_factor_code: totp_code(totp_secret, offset: 1), plan_hash: change.plan_hash }
       expect(change.reload.state).to eq("applying")
@@ -193,7 +197,7 @@ RSpec.describe "Deleting a legacy tenant", :signed_in, type: :request do
                           "Terraform root" => "tf-config/projects/fleet/ (gone from main)", "State" => "gs://tf-state-example/projects/fleet/default.tfstate")
       change.update_columns(state: "waiting_for_approval")
       get change_request_path(change)
-      expect(page.text.squish).to include("Tenant fleet (Legacy)")
+      expect(page.text.squish).to include("Delete tenant fleet (Legacy)")
       post approve_change_request_path(change), params: { second_factor_code: totp_code(totp_secret), plan_hash: change.plan_hash }
       expect(flash[:alert]).to eq("Nothing was approved: fleet (Legacy) is deleted already.")
 

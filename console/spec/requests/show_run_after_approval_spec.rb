@@ -58,7 +58,8 @@ RSpec.describe "The run after approving a change", :signed_in, type: :request do
     expect(card.at_css("a[href='#{change_request_path(change)}']").text).to eq("Review and approve change ##{change.id} →")
 
     get change_request_path(change) # the change says why it waits again, and takes the same plan's approval
-    expect(page.at_css("section[aria-label=State]").text.squish).to include("Waiting for your approval", why)
+    expect(page.at_css("#change_status").text).to eq("Needs you")
+    expect(page.at_css("#change_notice").text.squish).to eq("Tests failed, so nothing was done. #{why} View log")
     expect(page.at_css("#second_factor_code")).to be_present
 
     get run_path(plan_run) # an older run of the change doesn't speak for the newer one
@@ -98,15 +99,20 @@ RSpec.describe "The run after approving a change", :signed_in, type: :request do
     change.update!(state: "applying", apply_run: apply, approved_plan_hash: "f" * 64, approved_head_sha: "b" * 40, approved_at: Time.current, approved_by_label: operator.email)
     get change_request_path(change)
     dump("change-waiting-for-ci")
-    expect(page.at_css("section[aria-label=State]").text.squish).to include("Approved: waiting for CI on pull request #7")
-    expect(page.at_css("section[aria-labelledby=apply_heading]").text.squish).to include(said)
+    expect(page.at_css("#change_status").text).to eq("Final checks")
+    expect(page.at_css("#change_progress p").text.squish).to eq("Waiting for tests to pass. Nothing has been done yet.")
     expect(page.css("turbo-cable-stream-source").size).to eq(1) # live: it moves on by itself
-    expect(page.at_css("section[aria-labelledby=approve_heading]").text.squish).to include("Nothing is merged while the apply waits, so you can still reject it: the apply stops.")
+    expect(page.at_css("#change_progress form")["action"]).to eq(reject_change_request_path(change))
     get run_path(apply)
     expect(card.text.squish).to include("Approved: waiting for CI on pull request #7")
-    apply.update!(ci_wait: { "state" => "behind", "said" => "x" })
+    first = ChangeRequest.create!(root: "legacy/fleet", title: "Resize web-1", kind: "resize", files: [ { "write" => change.files.first["write"].merge("name" => "web-1") } ], state: "rejected", **ChangeRequest.requested_by(operator))
+    ahead = Run.create!(job_type: "apply", parameters: { "root" => "legacy/fleet", "change_request" => first.id }, root: "legacy/fleet", state: "running", **Run.starter_columns(operator))
+    apply.update!(ci_wait: { "state" => "behind", "said" => "Waiting for #{ahead.title}, started earlier, to end first." })
     get change_request_path(change)
-    expect(page.at_css("section[aria-label=State]").text.squish).to include("Approved: waiting for an earlier apply to end")
+    expect(page.at_css("#change_progress p").text.squish).to eq("Waiting for Resize web-1 to finish.")
+    ahead.update!(parameters: {})
+    get change_request_path(change)
+    expect(page.at_css("#change_progress p").text.squish).to eq("Waiting for an earlier change to finish.")
 
     post reject_change_request_path(change)
     expect(flash[:notice]).to eq("Rejected. A worker run closes its pull request on GitHub.")
@@ -119,7 +125,7 @@ RSpec.describe "The run after approving a change", :signed_in, type: :request do
     other = Run.create!(job_type: "apply", parameters: { "root" => "legacy/fleet", "change_request" => change.id }, root: "legacy/fleet", state: "running", **Run.starter_columns(operator))
     change.update!(state: "applying", apply_run: other) # merging now: not parked, so not offered
     get change_request_path(change)
-    expect(page.at_css("section[aria-label=State]").text.squish).to include("Approved: merging and applying")
+    expect(page.at_css("#change_status").text).to eq("In progress")
     expect(page.css("form[action='#{reject_change_request_path(change)}']")).to be_empty
   end
 
