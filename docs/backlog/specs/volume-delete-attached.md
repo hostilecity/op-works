@@ -47,8 +47,6 @@ By the source, only the rebuild or retire needs a restart, and only the worker's
 
 An imported or moved instance isn't tried: by the source, it behaves as one without `ovf_path`. **The VM stays running for every delete:** ESXi's lock is what protects the file.
 
-**Next:** the owner chose on 2026-12-22 that the worker detaches the disk, as a Detach of its own before the Delete. [Its runbook](../../runbooks/volume-detach-spike.md) tries that on a throwaway VM.
-
 ## Acceptance criteria
 
 - The hand test's results are on the issue, and the owner has picked an option.
