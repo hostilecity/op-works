@@ -214,7 +214,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       expect(page.at_css("#migration").text.squish).to start_with("These rules are still in fleet's own access file.")
     end
 
-    it "shows the legacy tenant's Activity tab: its newest changes and runs, and how many need you" do
+    it "shows the legacy tenant's Activity tab: its newest changes and other activity, and how many need you" do
       run = Run.create!(job_type: "plan", parameters: { "root" => "legacy/fleet" }, root: "legacy/fleet", state: "succeeded", **Run.starter_columns(Audit::SYSTEM))
       waiting = change(root: "legacy/fleet", kind: "resize", state: "waiting_for_approval", merged: false, target_path: "tf-config/projects/fleet/instance_fleet.tf")
       failed = change(root: "legacy/fleet", kind: "resize", state: "failed", target_path: "tf-config/projects/fleet/instance_sandbox.tf")
@@ -222,14 +222,15 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       change(root: "legacy/shadetree", kind: "resize", state: "applied", target_path: "tf-config/projects/shadetree/instance_web.tf")
       get legacy_tenant_path("fleet", tab: "activity")
       expect(page.at_css("nav.tab-bar a[aria-current=page]").text.squish).to eq("Activity2 (2 need you)")
-      changes = page.css("section[aria-labelledby=changes_heading] .feed-row a").map(&:text)
-      expect(changes).to eq([ grant, failed, waiting ].map { "Change ##{_1.id}" })
-      expect(text).to include("Failed, merged: plan again", "Waiting for approval")
-      expect(page.css("section[aria-labelledby=runs_heading] .feed-row a").map(&:text)).to eq([ "Plan ##{run.id} · fleet (Legacy)" ])
-      expect(page.css("a[href='/activity?tenant=legacy%2Ffleet']").map(&:text)).to eq([ "All of fleet's runs" ])
+      changes = page.css("section[aria-labelledby=changes_heading] ol.acts a")
+      expect(changes.pluck("href")).to eq([ grant, failed, waiting ].map { change_request_path(_1) })
+      expect(changes.map { _1.at_css(".st").text }).to eq([ "Done", "Resize sandbox didn't finish", "Needs you" ])
+      expect(page.css("section[aria-labelledby=runs_heading] ol.acts a").map { [ _1["href"], _1.at_css(".ti").text.squish ] }).to eq([ [ run_path(run), "Checked for drift in fleet (Legacy)" ] ])
+      expect(page.css("a[href='/activity?tenant=legacy%2Ffleet']").map(&:text)).to eq([ "All of fleet's changes" ])
+      expect(page.css("a[href='/activity/other?tenant=legacy%2Ffleet']").map(&:text)).to eq([ "All of fleet's other activity" ])
 
       get tenant_path("fleet", tab: "activity") # the new tenant's own: its tenant change
-      expect(page.css("section[aria-labelledby=changes_heading] .feed-row a").map(&:text)).to eq([ "Change ##{made.id}" ])
+      expect(page.css("section[aria-labelledby=changes_heading] ol.acts a").pluck("href")).to eq([ change_request_path(made) ])
     end
   end
 
@@ -287,7 +288,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       failed = change(root: "web", kind: "resize", state: "failed", target_path: "tf-config/tenants/web/instance_db.tf")
       allow_any_instance_of(Tenant).to receive(:vm_count).and_return(Tenants::VM_ADDRESSES)
       get tenant_path("web")
-      expect(rail[2]).to eq([ "Changes", "2 need you (needs attention)", "##{waiting.id} waiting; ##{failed.id} apply failed" ])
+      expect(rail[2]).to eq([ "Changes", "2 need you (needs attention)", "#{ChangeTitle.new(waiting).now} waiting; #{ChangeTitle.new(failed).now} needs attention" ])
       expect(page.at_css("button[aria-disabled=true][aria-describedby=request_refused]").text).to eq("Request instance")
       expect(page.at_css("#request_refused").text.squish).to include("Tenant web is full", "room for 13 instances")
       expect(rail[0]).to eq([ "Instances", "13 of 13 (needs attention)", "All in the tenant" ])
@@ -429,7 +430,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       expect(text).to include("No inbound rules", "Outbound rules None.")
       get legacy_tenant_path("platform", tab: "activity")
       expect(text).to include("No changes yet.")
-      expect(page.css("section[aria-labelledby=runs_heading] .feed-row").size).to eq(1)
+      expect(page.css("section[aria-labelledby=runs_heading] ol.acts li").size).to eq(1)
     end
 
     it "refuses the request form by its address: a legacy tenant takes no new VMs" do

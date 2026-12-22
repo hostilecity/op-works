@@ -36,7 +36,7 @@ class ImagesController < ApplicationController
     return redirect_to(images_path, alert: "Choose an image family that builds.") unless family&.enabled?
 
     if Image.build!(family: family.key, actor: Current.operator)
-      redirect_to images_path, notice: "Queued a #{family.label} build. Builds run one at a time; its log is on Activity, and this page shows it when it ends."
+      redirect_to images_path, notice: "Queued a #{family.label} build. Builds run one at a time; its log is on Activity, under Other activity, and this page shows it when it ends."
     else
       redirect_to images_path, alert: "A #{family.label} build is already queued or running."
     end

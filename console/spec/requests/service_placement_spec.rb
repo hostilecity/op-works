@@ -129,4 +129,18 @@ RSpec.describe "Service placement on volumes", :signed_in, type: :request do
     expect(Volume.recorded_catalog).to be_nil
     expect(Volume.placements({ "postgres" => {} }, nil)).to eq([])
   end
+
+  # PLAUSIBLE-SERVICE: a service with a hostname input, drawn and installed from its catalog entry alone.
+  it "installs Plausible with its hostname and its data on a volume, and says when the hostname isn't one" do
+    record("db-1", {})
+    get instance_path(db, tab: "services", install: "plausible")
+    dump("plausible-install")
+    expect(dialog.at_css("label[for=services_request_inputs_plausible_hostname]").text).to eq("Public hostname (required)")
+    expect(dialog.text.squish).to include("the first person there makes the first account")
+
+    install_plausible = ->(hostname) { post install_service_instance_path(db), params: { services_request: { service: "plausible", inputs: { plausible: { hostname:, data_volume: "data" } } } } }
+    install_plausible.("https://stats.example.com")
+    expect(page.at_css("dialog#service_dialog [role=alert]").text).to include("hostname isn't a valid hostname")
+    expect { install_plausible.("stats.example.com") }.to change(ChangeRequest, :count).by(1)
+  end
 end

@@ -218,7 +218,8 @@ RSpec.describe "Changes", :signed_in, type: :request do
     expect(page.text).to include("Checking", "Not planned yet.", "You can approve once this is checked.")
     run = Runs.start!(job_type: "propose", parameters: { root: "legacy/fleet", change_request: change.id }, actor: operator)
     get run_path(run)
-    expect(page.css("a[href='#{change_request_path(change)}']").map(&:text)).to eq([ "Back to change ##{change.id} →", "Change ##{change.id}" ])
+    expect(page.css("a[href='#{change_request_path(change)}']").map(&:text)).to eq([ "Change ##{change.id}", "Create stg-fleet", "Change ##{change.id}" ])
+    expect(page.at_css("#run_change").text.squish).to eq("Part of Create stg-fleet Checking")
   end
 
   it "doesn't refresh itself while waiting for approval, so no newer plan slips under a code being typed (review R88-4)" do
@@ -254,7 +255,7 @@ RSpec.describe "Changes", :signed_in, type: :request do
     expect(page.at_css("#change_notice .why").text).to eq("the plan also changes module.tenant, outside the access files")
     expect(page.css("form[action='#{reject_change_request_path(change)}']")).to be_present
     get root_path
-    expect(page.text).to include("plan refused")
+    expect(page.at_css("section[aria-labelledby=bell_apply]").text.squish).to include("Needs attention (1)", "the plan also changes module.tenant", "Try again")
     post plan_again_change_request_path(change)
     expect(flash[:notice]).to eq("Planning pull request #7 again. The new plan will wait for your approval.")
 

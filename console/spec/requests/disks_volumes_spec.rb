@@ -316,7 +316,7 @@ RSpec.describe "Disks: volumes", :signed_in, type: :request do
     run = Run.create!(job_type: "volumes", parameters: { "tenant" => "legacy/fleet", "instance" => "db-1" }, root: "legacy/fleet", state: "failed", failure_reason: "exit_status", **Run.starter_columns(operator))
     get run_path(run)
     expect(page.at_css("#retry_volumes")).to be_present
-    expect(page.text).to include("Retry runs the volumes step on db-1 again.")
+    expect(page.at_css("#run_result").text.squish).to eq("Result Try again It never formats a disk that has data.")
     post mount_volumes_path(db)
     started = Run.order(:id).last
     expect(started).to have_attributes(job_type: "volumes", parameters: { "tenant" => "legacy/fleet", "instance" => "db-1" })

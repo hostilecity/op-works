@@ -1,7 +1,12 @@
-<%# The run's state line, replaced live by the worker (Run#broadcast_state). %>
-<section id="run_<%= run.id %>_header" class="card flex flex-wrap items-center gap-x-6 gap-y-2" aria-label="State">
-  <span><%= run_state(run) %></span>
-  <% if run.started_at %><span class="hint">Started <%= clock(run.started_at) %></span><% end %>
-  <% if run.finished_at %><span class="hint">Finished <%= clock(run.finished_at) %> · took <%= run_duration(run) %></span><% end %>
-  <% if run.failed? %><span><%= run.failure_text %><%= " (exit status #{run.exit_status})" if run.exit_status %>.</span><% end %>
-</section>
+<%# What the run did, its state, who or what started it and when, and why it failed; replaced live by the worker
+    (Run#broadcast_state). %>
+<% title = RunTitle.new(run) %>
+<% kind, words = RunsHelper::STATUSES.fetch(run.state) %>
+<header class="chg-head" id="run_<%= run.id %>_header">
+  <div class="chg-title">
+    <h1><%= title %></h1>
+    <span class="chg-pill <%= kind %>"><%= words %></span>
+  </div>
+  <p class="chg-meta"><%= safe_join([ run_started(run, title), ("took #{run_duration(run)}" if run.finished_at && run.started_at), run_place(run) ].compact, " · ") %></p>
+  <% if run.failed? %><p class="run-why"><%= title.failure %></p><% end %>
+</header>

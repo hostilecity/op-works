@@ -35,7 +35,7 @@ RSpec.describe "Services", :signed_in, type: :request do
       expect(page.at_css("a[href='#{run_path(check.run)}']")).to be_present
       expect(page.css("article.svc-card").map { [ _1.at_css("b").text, _1.at_css(".svc-pill").text ] })
         .to eq([ %w[Docker Installed], %w[PostgreSQL Installed], [ "Cloudflare Access", "Not offered" ], [ "GitHub Actions runner", "Not offered" ], [ "Cloudflare Tunnel", "Available" ],
-                 [ "Fleet agent", "Available" ] ])
+                 %w[Plausible Available], [ "Fleet agent", "Available" ] ])
       get instance_path(fleet, tab: "postgres")
       about = page.at_css("section[aria-labelledby=about_heading]").text.squish
       expect(about).to include("postgres, version 1", "cmdb_production, cmdb_cache", "secret CMDB_DB", "Check failed")

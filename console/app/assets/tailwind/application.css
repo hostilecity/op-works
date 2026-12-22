@@ -768,6 +768,47 @@
   .chg-run .chg-step-log { @apply mr-7 mb-4 ml-[66px]; }
   .chg-step-log ol { @apply m-0 list-none rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary; }
   .chg-step-log ol:empty { display: none; }
+  /* Activity's lists (ACTIVITY-CHANGES; mockups activity-v2*.html with changes.css) and a run's page (run-v2.html). */
+  .acts-page { @apply flex flex-col gap-4; }
+  main:has(.acts-page:not(.flat)) { @apply bg-[#f5f7f9]; }
+  .acts-filter { @apply flex flex-wrap items-center gap-2; }
+  .acts-filter label { @apply min-w-0; }
+  .acts-filter .field-input { @apply h-9 w-auto max-w-[220px] py-0; }
+  .acts-filter .btn-outline { @apply h-9; }
+  .acts { @apply m-0 list-none p-0; }
+  .acts li { @apply border-t border-[#eceff2] first:border-t-0; }
+  .acts a { @apply grid grid-cols-[minmax(0,1fr)_230px_190px_110px] items-center gap-x-5 gap-y-1 px-5 py-3.5 text-[#1b1f24] no-underline hover:bg-[#f8fafb] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary; }
+  .acts.quiet a { @apply grid-cols-[minmax(0,1fr)_130px_150px_80px_110px] py-2.5; }
+  .acts .ti { @apply text-[15px] font-semibold [overflow-wrap:anywhere]; }
+  .acts.quiet .ti { @apply text-sm font-medium; }
+  .acts .ti small { @apply mt-0.5 block text-[13px] font-normal text-muted empty:hidden; }
+  .acts .who, .acts .wh { @apply overflow-hidden text-[13.5px] text-ellipsis whitespace-nowrap text-muted; }
+  .acts .wh { @apply text-right; }
+  .acts .chg-pill { @apply flex-initial px-2.5 py-[3px] whitespace-normal; }
+  .acts .chg-pill::before { @apply flex-none; }
+  .acts-end { @apply inline-flex items-center gap-[7px] text-[13.5px] text-muted; }
+  .acts-end::before { content: ""; @apply size-2 flex-none rounded-full bg-[#1a7f37]; }
+  .acts-end.off::before { @apply bg-[#b7c0c9]; }
+  .acts-end.bad { @apply text-[#c62828]; }
+  .acts-end.bad::before { @apply bg-[#c62828]; }
+  .acts-none { @apply m-0 px-5 py-4; }
+  .acts-foot { @apply flex flex-wrap justify-between gap-x-3.5 gap-y-1.5 text-[13.5px] text-muted; }
+  .acts-foot a { @apply text-primary; }
+  .acts-pager { @apply flex gap-3.5; }
+  .acts-pager span { @apply opacity-45; }
+  .acts-head { @apply mb-2 flex flex-wrap items-baseline justify-between gap-2; }
+  .acts-head h2 { @apply text-base font-medium; }
+  .acts-head a { @apply text-xs text-primary; }
+  .card .acts a { @apply grid-cols-[minmax(0,1fr)_auto] px-0; }
+  .card .acts .who { @apply hidden; }
+  .card .acts .ti { @apply font-medium; }
+  .card .acts .wh { @apply col-start-2; }
+  .card .acts .st { @apply text-right; }
+  .run-why { @apply text-[15px] text-[#c62828] [overflow-wrap:anywhere]; }
+  .run-said { @apply text-[15px] whitespace-pre-wrap [overflow-wrap:anywhere]; }
+  .run-part { @apply flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-7 py-4 text-[15px]; }
+  .run-log { @apply overflow-hidden; }
+
   @media (width < 760px) {
     .chg { @apply -mx-3 w-auto; }
     .chg-run .rw { @apply grid-cols-[22px_minmax(0,1fr)_auto] gap-3 px-[18px]; }
@@ -785,5 +826,13 @@
     .chg-tech .kv { @apply grid-cols-1 gap-y-0.5; }
     .chg-tech .kv dd { @apply mb-2; }
     .chg-tech .runs { @apply gap-x-3; }
+    .acts-page:not(.flat) { @apply -mx-3; }
+    .acts-filter label { @apply flex-[1_1_45%]; }
+    .acts-filter .field-input { @apply w-full max-w-none; }
+    .acts-filter .btn-outline { @apply flex-[1_1_45%] justify-center; }
+    .acts a, .acts.quiet a { @apply grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-2 px-4 py-3.5; }
+    .acts .ti { @apply col-span-full; }
+    .acts .who { @apply hidden; }
+    .run-part { @apply px-[18px]; }
   }
 }
