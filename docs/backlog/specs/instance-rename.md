@@ -117,11 +117,11 @@ One change, kind `rename`, one approval of every plan. It takes holds, as a move
 | Change its name and DNS name | Applies the tenant's root, then, in one transaction, renames the console's records; then moves the host key | vSphere, DNS or neither may be renamed; the old DNS name may be gone with no new one yet. The next plan shows what is left |
 | Update access rules | Applies the network root. Skipped when no rule names it | Rules still follow the old DNS name, so they stop matching once OPNsense looks again |
 | Point its hostnames at the new name | The tunnel role alone, on each tunnel that routes to it. Skipped when none does | Those public hostnames are down |
-| Change its hostname | The new play. The holds go | Renamed everywhere else; the prompt still says the old name |
+| Change its hostname | The new play. The holds are gone by then | Renamed everywhere else; the prompt still says the old name |
 
 The server is reached by its address, with its inventory name as the host key alias, as a rebuild's first contact is, so no step waits for DNS.
 
-**Try again** in the first three steps plans again and asks for a new approval. In the last two nothing is left to plan, so it is a Retry without one. There is no undo: finish it, then rename it back.
+**Try again** in the first three steps plans again and asks for a new approval. In the last two nothing is left to plan: the rename is applied, holds nothing, and Try again does only what is left, without an approval. There is no undo: finish it, then rename it back.
 
 The `moved` blocks go with the file's next write. Until then Terraform refuses a new `module.<old>` in that root, so a request for the old name writes the renamed instance's file without them in the same change.
 
@@ -186,9 +186,16 @@ Where the code left a choice, the smallest safe one. The owner may change any of
 - **What a rename would write is worked out again at approval and before the merge.** If a rule or a route that names the instance came or went meanwhile, it is refused, and is made again.
 - **An instance that another one's older access file (`access_<name>.tf`) grants from** is refused like one with such a file of its own.
 - **`modules/cloud-init` takes the DNS name and zone only when the DNS name isn't `<name>-vm`,** so no file on main changes.
-- **The console reaches the server after CI passed, right before the merge,** so what it checks is still true when it merges. It asks Cloudflare about the new DNS name again then, and looks on main for any other file that names the instance.
+- **What could stop it is looked at before the merge,** after CI passed: the console logs in to the server by the SSH host key it has pinned, runs the tunnel role's check on each tunnel, and plans the pull request merged with main as it is then. It asks Cloudflare about the new DNS name again, and looks on main for any other file that names the instance. If anything is wrong, nothing is merged.
+- **A server the console never logged in to is refused,** since no key is pinned. Its daily disk check, or Check now, logs in.
 - **Once merged, the server's SSH key is never trusted afresh:** only the key pinned before counts, and it moves to the new name.
-- **The holds go before the hostname step,** not after it: nothing is left to do on any root by then, so a hostname that can't be changed doesn't hold up other changes.
+- **A rename ends once its plans are applied.** The tunnels and the hostname are tried after that, each whatever became of the other. One that doesn't work is recorded on the change with its own Try again, which plans nothing and needs no approval. The change is applied and holds nothing, so a broken tunnel or SSH login never blocks a rebuild, a retire or any other change.
+- **What is left is settled elsewhere too:** a tunnel by any services change applied to it, or when it no longer routes to the instance; the hostname by a rebuild; both by the next rename.
+- **The tunnel step applies main's whole tunnel role** on each tunnel, not just the one route: a cloudflared version or another route that main has and the tunnel doesn't yet goes with it.
+- **Something changed by hand after the merge** stops the plan. The message names it, says to put it back in ESXi, OPNsense or Cloudflare, and never to apply main, which would apply the rename unchecked.
+- **A pull request merged by hand on GitHub** is taken as merged when the rename is approved, and goes on from there.
+- **A plan of main that started before the rename's records changed** doesn't record either name, or the tunnels' services.
+- **fleet-cmdb keeps the old host name,** so a new instance with that name and the fleet agent is told to rename the old host there, not to retire it.
 - **The tunnels are skipped when the DNS name doesn't change,** and the hostname step when the name doesn't. After a change of the DNS name alone, `/etc/hosts` on the server still has the old one beside its hostname; nothing on it uses that.
 - **A merged rename can't be rejected.** It is finished, then renamed back.
 - **The change that uses the old name again writes the renamed instance's file without its `moved` block,** whatever kind of change it is.

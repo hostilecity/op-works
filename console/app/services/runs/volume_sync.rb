@@ -21,8 +21,9 @@ module Runs
       # A merged rename whose records aren't changed yet: a volume stays with the name its instance's row has (InstanceSync).
       @renaming = ChangeRequest.renaming(@tenant).to_h(&:reverse)
       seen = @plan.volumes.select { _1.declared_gb || _1.recorded_gb }
+      unsettled = ChangeRequest.renames_unsettled(@tenant, seen: seen.flat_map { [ _1.declared_by, _1.instance ] }.compact, since: @run.started_at)
       Volume.transaction do
-        seen.each { record(_1, files) }
+        seen.each { |found| record(found, files) unless ([ found.declared_by, found.instance ] & unsettled).any? }
         Volume.current.where(tenant: @tenant).where.not(address: seen.map(&:address)).update_all(removed_at: @now, updated_at: @now)
       end
       seen.size

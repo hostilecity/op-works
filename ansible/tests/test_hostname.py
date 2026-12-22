@@ -9,6 +9,9 @@ import unittest
 from pathlib import Path
 
 import yaml
+from ansible.parsing.dataloader import DataLoader
+from ansible.plugins.callback import CallbackBase
+from ansible.template import Templar, trust_as_template
 
 ROOT = Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location("opw_hostname", ROOT / "roles/hostname/files/opw-hostname.py")
@@ -165,14 +168,45 @@ class HostnameTest(unittest.TestCase):
         with self.assertRaisesRegex(opw.Failed, "/etc/hosts still has web-1 and web-1-vm.example.net"):
             opw.check(str(server.root), args)
 
-    def test_the_play_passes_the_names_and_says_the_reason(self):
-        tasks = yaml.safe_load((ROOT / "roles/hostname/tasks/main.yml").read_text())
-        script = next(t for t in tasks if "ansible.builtin.script" in t)
-        for option in ARGS[::2]:
-            self.assertIn(option + " ", script["ansible.builtin.script"]["cmd"])
-        self.assertTrue(any("OP_WORKS_HOSTNAME" in str(t.get("ansible.builtin.fail")) for t in tasks))
+    def tasks(self):
+        return yaml.safe_load((ROOT / "roles/hostname/tasks/main.yml").read_text())
+
+    def template(self, text, **variables):
+        return Templar(loader=DataLoader(), variables=variables).template(trust_as_template(text))
+
+    def test_the_play_passes_the_names(self):
+        change = next(t for t in self.tasks() if t["name"] == "Change the hostname")
+        run = next(t for t in change["block"] if "ansible.builtin.command" in t)
+        given = {"hostname_name": "shop-1", "hostname_fqdn": "shop-1-vm.example.net", "hostname_old_name": "web-1", "hostname_old_fqdn": "web-1-vm.example.net"}
+        argv = [self.template(part, **given) for part in run["ansible.builtin.command"]["argv"]]
+        copied = next(t for t in change["block"] if "ansible.builtin.copy" in t)["ansible.builtin.copy"]
+        self.assertEqual(argv, ["python3", copied["dest"], *ARGS])
+        self.assertEqual(change["always"][0]["ansible.builtin.file"], {"path": copied["dest"], "state": "absent"})
+        self.assertNotIn("ansible.builtin.script", str(self.tasks()))  # it runs on a terminal, which mixes stderr into stdout
         play = yaml.safe_load((ROOT / "hostname.yml").read_text())[0]
         self.assertEqual([t["name"] for t in play["tasks"] if t.get("tags") == "reach"], ["Reach the instance, with sudo"])
+
+    def said(self, result):
+        """The lines Ansible prints for the last task's result, as its default callback does, or None when it passes."""
+        say = next(t for t in self.tasks() if t["name"] == "Say why it didn't work")
+        self.assertEqual(say["when"], "not ansible_check_mode")
+        claim = say["ansible.builtin.assert"]
+        self.assertNotIn("quiet", claim)  # a quiet one, and fail, print the result on one line
+        if Templar(loader=DataLoader(), variables={"hostname_changed": result}).evaluate_conditional(trust_as_template(claim["that"])):
+            return None
+        failed = {"_ansible_verbose_always": True, "failed": True, "assertion": claim["that"], "msg": self.template(claim["fail_msg"], hostname_changed=result)}
+        return CallbackBase()._dump_results(failed).splitlines()
+
+    def test_the_reason_is_the_scripts_own_on_a_line_the_console_reads(self):
+        server = self.server()
+        server.refuses = True
+        code, out, err = server.play()  # what the command module gives: each stream by itself
+        lines = self.said({"rc": code, "stdout": out, "stderr": "a warning\n" + err, "changed": True})
+        self.assertIn('"msg": "OP_WORKS_HOSTNAME hostnamectl couldn\'t set the hostname: Access denied"', [line.strip().rstrip(",") for line in lines])
+        self.assertIn('"msg": "OP_WORKS_HOSTNAME the script gave no reason"', [line.strip().rstrip(",") for line in self.said({"rc": 1, "stdout": "", "stderr": ""})])
+        server.refuses = False
+        code, out, err = server.play()
+        self.assertIsNone(self.said({"rc": code, "stdout": out, "stderr": err}))
 
 
 if __name__ == "__main__":

@@ -83,6 +83,14 @@ class Instance < ApplicationRecord
     end
     # Its services file, and those of the tunnels that route to it, as the merge left them.
     change.files.filter_map { _1["services"] }.each { |file| InstanceService.where(tenant: file["tenant"] || tenant, name: file["name"]).update_all(services: YAML.safe_load(file["content"]) || {}) }
+    # Its own earlier rename's leftovers are this one's now, and those of others whose tunnel it is are under its new name.
+    ChangeRequest.where(kind: "rename", root: tenant, state: "applied").where("rename_facts->'left' <> '{}'").find_each do |earlier|
+      earlier.rename_done!(tunnels: change.dns_changes? ? earlier.left_tunnels : [], hostname: change.name_changes?) if earlier.instance_name == from
+    end
+    ChangeRequest.where(kind: "rename", state: "applied").where("rename_facts @> ?", { left: { tunnels: [ [ tenant, from ] ] } }.to_json).find_each do |other|
+      other.update!(rename_facts: other.rename_facts.deep_merge("left" => { "tunnels" => other.left_tunnels.map { _1 == [ tenant, from ] ? [ tenant, to ] : _1 } }))
+    end
+    change.update!(rename_facts: change.rename_facts.merge("renamed_at" => Time.current.iso8601(6)))
     instance.update!(name: to, address: "module.#{to}", dns_name: change.dns_to, file_values: values)
     Audit.record(actor: Audit::SYSTEM, action: Audit::Actions::INSTANCE_RENAMED, target: instance, changes: { "name" => [ from, to ], "dns_name" => [ change.dns_from, change.dns_to ], "change_request" => change.id })
   end

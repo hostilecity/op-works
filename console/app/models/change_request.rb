@@ -735,7 +735,7 @@ class ChangeRequest < ApplicationRecord
   # again (CHANGE-PR-CLEANUP).
   # Not a merged move: Resume continues it from its first step not done (MoveChange#resume?).
   # An allow list's save whose apply ran (ADR 0025) is planned again too, to finish it: some of its roots may have applied.
-  def plan_again? = !legacy? && failed? && (merged? || (pr_number.present? && (approved_at.present? || replan_head_sha.present?)) || unfinished_save?) && !(kind == "move" && merged?) && !retry_rename?
+  def plan_again? = !legacy? && failed? && (merged? || (pr_number.present? && (approved_at.present? || replan_head_sha.present?)) || unfinished_save?) && !(kind == "move" && merged?)
 
   # An allow list's save whose apply ran but didn't finish (ADR 0025): a root may have applied the new addresses while
   # the console still has the old ones.
@@ -903,7 +903,10 @@ class ChangeRequest < ApplicationRecord
   # final: it can never go on (Runs::Final), so
   # its approval is cleared and Plan again isn't offered. Failed for good, unmerged, its pull request is closed by a
   # worker run, whatever its kind (CHANGE-PR-CLEANUP).
+  # A rename whose Terraform is all done isn't failed by what is left of it (RenameChange#end_rename!).
   def failed!(from:, message:, final: false)
+    return end_rename!(message) if from == "applying" && rename_applied?
+
     values = { state: "failed", failure: message.to_s.first(1000), updated_at: Time.current }
     values.merge!(APPROVAL_CLEARED) if final && !merged?
     failed = self.class.where(id:, state: from).update_all(values).positive?

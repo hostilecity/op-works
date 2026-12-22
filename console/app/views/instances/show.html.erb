@@ -51,7 +51,6 @@
   <% InstancesHelper::INSTANCE_TABS.each do |key, label| %>
     <%= link_to label, instance_path(@instance, tab: key), class: "tab-link", "aria-current": ("page" if key == tab) %>
     <% if key == "services" && service_tabs.any? %>
-      <span class="tab-sep" aria-hidden="true"></span>
       <% service_tabs.each do |entry| %>
         <%= link_to instance_path(@instance, tab: entry.name), class: "tab-link", "aria-current": ("page" if entry.name == tab) do %>
           <span class="tab-ico"><%= service_icon(entry, size: 15, tile: false) %></span><%= entry.tab_title %>

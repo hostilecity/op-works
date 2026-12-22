@@ -20,19 +20,47 @@
   changed_when: false
   failed_when: hostname_cloud_init.rc == 124
 
+# Copied and run, not with the script module: that one runs it on a terminal, where what it says on stderr ends up mixed
+# into its output.
 - name: Change the hostname
   become: true
-  ansible.builtin.script:
-    cmd: >-
-      opw-hostname.py --name {{ hostname_name | quote }} --fqdn {{ hostname_fqdn | quote }}
-      --old-name {{ hostname_old_name | quote }} --old-fqdn {{ hostname_old_fqdn | quote }}
-    executable: python3
-  register: hostname_changed
-  changed_when: "'unchanged' not in hostname_changed.stdout"
-  failed_when: false
+  block:
+    - name: Copy the script
+      ansible.builtin.copy:
+        src: opw-hostname.py
+        dest: /run/opw-hostname.py
+        owner: root
+        group: root
+        mode: "0600"
+      changed_when: false
 
-# In words of its own, which the console shows: a failed script's result would bury them.
+    - name: Run it
+      ansible.builtin.command:
+        argv:
+          - python3
+          - /run/opw-hostname.py
+          - --name
+          - "{{ hostname_name }}"
+          - --fqdn
+          - "{{ hostname_fqdn }}"
+          - --old-name
+          - "{{ hostname_old_name }}"
+          - --old-fqdn
+          - "{{ hostname_old_fqdn }}"
+      register: hostname_changed
+      changed_when: hostname_changed.stdout | default('') | trim != 'unchanged'
+      failed_when: false
+  always:
+    - name: Remove the script
+      ansible.builtin.file:
+        path: /run/opw-hostname.py
+        state: absent
+      changed_when: false
+
+# In words of its own, which the console shows. An assertion, since only its result is printed a line for each value,
+# as the console reads it (Runs::AnsibleWork#play_messages). A check runs no script, so has nothing to say.
 - name: Say why it didn't work
-  ansible.builtin.fail:
-    msg: "OP_WORKS_HOSTNAME {{ (hostname_changed.stderr | default('') | trim).splitlines() | last | default('the script gave no reason') }}"
-  when: hostname_changed.rc | default(1) != 0
+  ansible.builtin.assert:
+    that: hostname_changed.rc | default(1) == 0
+    fail_msg: "OP_WORKS_HOSTNAME {{ (hostname_changed.stderr | default('', true) | trim).splitlines() | last | default('the script gave no reason', true) }}"
+  when: not ansible_check_mode
