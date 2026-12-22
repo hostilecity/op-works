@@ -35,14 +35,7 @@
       </section>
     <% end %>
     <section class="card flex flex-col gap-2 p-0" aria-labelledby="log_heading">
-      <h2 id="log_heading" class="px-6 pt-5 text-base font-medium">Log</h2>
-      <% if @hidden_lines.positive? %>
-        <p class="hint px-6"><%= pluralize(number_with_delimiter(@hidden_lines), "earlier line") %> not shown; the newest <%= number_with_delimiter(RunsController::LOG_TAIL) %> are below.</p>
-      <% end %>
-      <%# Not a live region: a busy log would flood a screen reader. The header announces state changes instead. %>
-      <ol id="run_<%= @run.id %>_log" role="log" tabindex="0" class="max-h-[70vh] overflow-auto bg-[#202124] px-4 py-3 font-mono text-xs leading-5 text-[#e8eaed]" aria-label="Log lines">
-        <%= render partial: "runs/log_line", collection: @lines, as: :line %>
-      </ol>
+      <%= render "runs/log", id: "run_#{@run.id}_log", lines: @lines, hidden: @hidden_lines %>
       <% if @lines.empty? %><p class="hint px-6 pb-4"><%= @run.queued? ? "The log starts when the worker picks this run up." : "Nothing was logged." %></p><% end %>
     </section>
   </div>
