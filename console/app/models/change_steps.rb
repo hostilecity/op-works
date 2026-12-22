@@ -213,11 +213,12 @@ class ChangeSteps
 
   def build
     return [] unless SHOWN.include?(@change.state) && apply_run
-    return [] if (rows.empty? && !apply_run.queued?) || (@change.failed? && checked_since?)
+    left = @change.rename_left? # shown even when its last try ended before its first step
+    return [] if (rows.empty? && !apply_run.queued? && !left) || (@change.failed? && checked_since?)
 
     taken = rows.values.map { own(_1) }
     taken.insert(1, *before_resume) if taken.any?
-    taken = renamed(taken) if @change.kind == "rename" && taken.any?
+    taken = renamed(taken) if @change.kind == "rename" && (taken.any? || left)
     with_fleet(taken) + ahead(taken)
   end
 

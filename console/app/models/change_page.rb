@@ -374,10 +374,10 @@ class ChangePage
 
   # What is true of an applied rename that has something left.
   def rename_left_now
-    still = "still calls itself #{change.rename_left['hostname']}"
-    return "The rename is done everywhere but on the instance itself, which #{still}." if change.left_tunnels.empty?
+    still = "still calls itself #{change.other_hostname}" if change.other_hostname
+    return "The rename is done everywhere but on the instance itself#{", which #{still}" if still}." if change.left_tunnels.empty?
 
-    "#{RENAME_DONE.call(change)}, but #{change.left_hostnames.to_sentence} may not work until this is finished#{", and it #{still}" if change.hostname_left?}."
+    "#{RENAME_DONE.call(change)}, but #{change.left_hostnames.to_sentence} may not work until this is finished#{", and #{change.instance_name} #{still}" if still}."
   end
 
   # A run that follows the apply failed, or couldn't be started: what is done stays done.

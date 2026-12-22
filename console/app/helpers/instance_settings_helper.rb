@@ -164,7 +164,8 @@ module InstanceSettingsHelper
     return "The rename stopped partway, and #{change.renamed_from} may be renamed only in part." unless change.rename_step
     return "#{done}, but its access rules may not work." unless change.rename_left?
 
-    left = [ ("#{and_list(change.left_hostnames)} may not work" if change.left_tunnels.any?), ("its hostname is still #{change.rename_left['hostname']}" if change.hostname_left?) ].compact
+    left = [ ("#{and_list(change.left_hostnames)} may not work" if change.left_tunnels.any?), ("its hostname is still #{change.other_hostname}" if change.other_hostname) ].compact
+    left << "its hostname isn't finished" if left.empty?
     "#{done}, but #{left.join(' and ')}."
   end
 

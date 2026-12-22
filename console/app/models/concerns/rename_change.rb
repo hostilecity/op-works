@@ -150,6 +150,9 @@ module RenameChange
 
   def hostname_left? = rename_left.key?("hostname")
 
+  # The name it still calls itself, when that isn't the one it has: renamed back, it is.
+  def other_hostname = (rename_left["hostname"] unless rename_left["hostname"] == instance_name)
+
   # What is left once its plans are applied: its own, and what earlier renames of the instance had left, which only this one
   # can finish now.
   def left_of_rename(inherited = {})

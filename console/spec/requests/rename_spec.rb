@@ -279,7 +279,7 @@ RSpec.describe "Rename", :signed_in, type: :request do
     it "says what is left of one that is applied, and tries only that again, without a code" do
       tunnels = { tunnels: [ %w[shop edge-1] ] }
       [ [ tunnels, "Couldn't point app.example.net at its new name", "web-1 is shop-1 now, but app.example.net may not work until this is finished.", "Only updates the tunnel." ],
-        [ { **tunnels, hostname: "web-1" }, "Couldn't point app.example.net at its new name", "web-1 is shop-1 now, but app.example.net may not work until this is finished, and it still calls itself web-1.", "Does what is left." ],
+        [ { **tunnels, hostname: "web-1" }, "Couldn't point app.example.net at its new name", "web-1 is shop-1 now, but app.example.net may not work until this is finished, and shop-1 still calls itself web-1.", "Does what is left." ],
         [ { hostname: "web-1" }, "Couldn't change shop-1's hostname", "The rename is done everywhere but on the instance itself, which still calls itself web-1.", "Only changes the hostname." ] ].each do |what, headline, now, small|
         left!(**what)
         show(change)
@@ -304,6 +304,47 @@ RSpec.describe "Rename", :signed_in, type: :request do
       expect(steps).to eq([ "In progress: Final checks", "Done: Change its name and DNS name", "Done: Update access rules", "Done: Point app.example.net at its new name", "Not started: Change its hostname" ])
       post retry_rename_change_request_path(change)
       expect(flash[:alert]).to eq("Nothing was started. This page says where the rename stands.")
+    end
+
+    it "doesn't mention a hostname that is the name it has, renamed back" do
+      tunnels = { tunnels: [ %w[shop edge-1] ] }
+      { { hostname: "shop-1" } => [ "The rename is done everywhere but on the instance itself.", "Renamed, but its hostname isn't finished. Details" ],
+        { **tunnels, hostname: "shop-1" } => [ "web-1 is shop-1 now, but app.example.net may not work until this is finished.", "Renamed, but app.example.net may not work. Details" ] }.each do |what, (now, card)|
+        left!(**what)
+        show(change)
+        expect(text("#change_notice .now")).to eq(now)
+        settings
+        expect(text("#rename_state .msg")).to eq(card)
+      end
+    end
+
+    it "is still one that needs attention when a Try again ended before its first step" do
+      left!(tunnels: [ %w[shop edge-1] ], hostname: "web-1")
+      ended = { "the integration's gone" => -> { Runs::ApplyJob.perform_now(change.apply_run_id) },
+                "the worker is lost" => -> { change.apply_run.update_columns(state: "running", started_at: 1.hour.ago, heartbeat_at: 1.hour.ago) && Runs.recover_interrupted! } }
+      Integration.where(provider: "vm_access").destroy_all
+      ended.each_value do |ends|
+        expect(change.reload.retry_rename!(actor: operator)).to be(true)
+        ends.call
+        expect(change.reload).to have_attributes(state: "applied", rename_left?: true)
+        expect(change.steps.where(apply_run_id: change.apply_run_id)).to be_empty
+        expect(ChangePage.needing_attention.map(&:change)).to include(change)
+        show(change)
+        expect([ text("#change_status"), text("#change_notice .now") ]).to eq([ "Needs attention", "web-1 is shop-1 now, but app.example.net may not work until this is finished, and shop-1 still calls itself web-1." ])
+        expect(steps).to include("Not started: Point app.example.net at its new name", "Not started: Change its hostname", "Done: Change its name and DNS name")
+        expect(page.css("#change_notice form").map { _1["action"] }).to eq([ retry_rename_change_request_path(change) ])
+        get root_path
+        expect(response.body).to include("Rename web-1 to shop-1")
+      end
+    end
+
+    it "shows that it is being rejected, with nothing to press, until GitHub has answered" do
+      change.update_columns(state: "waiting_for_approval", pr_number: 42, plan_hash: "x", head_sha: "b" * 40, base_sha: "a" * 40)
+      post reject_change_request_path(change)
+      expect(flash[:notice]).to eq("Rejecting: a worker run closes its pull request on GitHub first.")
+      show(change)
+      expect(page.text).to include("Rejecting…")
+      expect(page.css("#approve_change, #reject_change")).to be_empty
     end
 
     # The run of a retry, at its first step.
