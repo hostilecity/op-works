@@ -8,12 +8,13 @@ class ChangePage
   # How long the worker starts an instance it shut down again by itself (Runs::VolumeSize).
   RESTORES = Runs::VolumeSize::POWER_RESTORE_WITHIN
 
-  attr_reader :change, :title
+  attr_reader :change, :title, :steps
 
   def initialize(change)
     @change = change
     @title = ChangeTitle.new(change)
     @name = change.instance_name
+    @steps = ChangeSteps.new(change)
   end
 
   # The summary of the plan this change has, or nil. Not while another is being made, and not of a change that stopped:
@@ -56,14 +57,32 @@ class ChangePage
   # done with a note (owner, 2026-12-21).
   FLEET_ATTENTION = %w[unchecked retire_failed].freeze
 
-  def fleet_attention? = change.applied? && FLEET_ATTENTION.include?(change.fleet_state)
+  def fleet_attention? = change.applied? && (FLEET_ATTENTION.include?(change.fleet_state) || change.fleet_lost?)
 
-  def ungrown? = change.applied? && change.filesystem_ungrown_at.present?
+  # A Grow whose instance was off. The plans forget it once the instance is gone, which doesn't mean that it grew.
+  def ungrown? = change.applied? && (change.filesystem_ungrown_at.present? || (change.kind == "volume_grow" && steps.filesystem_left? && steps.over.present?))
+
+  # Applied, and the runs that follow it (CHANGE-STEPS): still going, so it isn't done yet (owner, 2026-12-21), or the
+  # step that stopped. The change's own state is applied all along.
+  def following? = change.applied? && stopped.nil? && steps.unfinished?
+
+  def stopped = (steps.stopped if change.applied?)
+
+  # It didn't finish, and nothing is left to do about it: why (ChangeSteps#over), or nil.
+  def past
+    return @past if defined?(@past)
+
+    @past = (steps.over if stopped || (ungrown? && !following?))
+  end
+
+  def past? = past.present?
 
   def headline
     return title.now if change.legacy?
     return failed_headline if change.failed?
-    return "Volume #{volume} grew, its filesystem didn't yet" if ungrown?
+    return "Couldn't #{stopped.failing}" if stopped
+    return title.doing if following?
+    return past? ? "Volume #{volume} grew, its filesystem may not have" : "Volume #{volume} grew, its filesystem didn't yet" if ungrown?
 
     case change.state
     when "applying" then title.doing
@@ -81,6 +100,8 @@ class ChangePage
 
     if change.waiting_for_approval? then waiting_notice
     elsif change.failed? then failed_notice
+    elsif past? then past_notice
+    elsif stopped then stopped_notice
     elsif power_off_at && !change.applying? then power_notice
     end
   end
@@ -89,7 +110,7 @@ class ChangePage
   def blocked
     return nil unless change.waiting_for_approval?
 
-    @blocked ||= change.volume_in_use || change.rebuild_unconfirmed || change.move_refusal || change.root_deletion_refusal
+    @blocked ||= change.volume_in_use || change.rebuild_unconfirmed || unreached || change.move_refusal || change.root_deletion_refusal
   end
 
   def power_off_at = change.volume_powered_off_at
@@ -98,7 +119,21 @@ class ChangePage
   # be refused until then).
   def confirm_power_first? = power_off_at.present? && power_off_at <= RESTORES.ago
 
-  def try_again? = change.plan_again? && !confirm_power_first? && !change.put_back?
+  def try_again? = (change.plan_again? || unreached.present?) && !confirm_power_first? && !change.put_back?
+
+  # Its check never got into the instance: it is checked again, not approved.
+  def unreached
+    return @unreached if defined?(@unreached)
+
+    @unreached = change.unreached_check
+  end
+
+  # Where to read how to let the console in, when that is what stopped it.
+  def guide = Runs::Reach.guide(unreached || (change.failure if change.failed?))
+
+  # Whether a moved rebuild's instance still has the SSH key that no run has trusted: only its own volumes run could have,
+  # so the old one is to be forgotten by hand before the worker connects again. Nothing records that it was.
+  def forget_key? = change.kind == "rebuild" && change.host_key_retrust_at.present? && steps.moved? && (past.nil? || (past == :moved && change.services_plan_hash.nil?))
 
   # The instances the approval lets the worker power off.
   def power_off_names = change.plan_facts&.fetch("power_off", nil).presence
@@ -161,6 +196,8 @@ class ChangePage
     "#{@name} was shut down at #{power_off_at.utc.strftime('%-d %b %H:%M UTC')} for this change, and isn't known to be on again."
   end
 
+  def made = "#{@name} is #{change.kind == 'rebuild' ? 'rebuilt' : 'created'}"
+
   def volume = File.basename(change.volume_path.to_s, ".vmdk")
 
   def name = @name
@@ -190,6 +227,9 @@ class ChangePage
   private
 
   def applied_status
+    return [ "off", "Not finished" ] if past?
+    return [ "bad", "Needs attention" ] if stopped
+    return [ "run", "In progress" ] if following?
     return [ "", "Waiting for #{@name}" ] if ungrown?
 
     fleet_attention? ? [ "bad", "Needs attention" ] : [ "ok", "Done" ]
@@ -214,9 +254,14 @@ class ChangePage
     return "#{title.now} can't go ahead" unless attention?
     return "Couldn't check this change" if change.replan?
     return "Allow list #{change.access_list['name']} is half saved" if change.unfinished_save?
+    return "Couldn't #{steps.stopped.failing}" if steps.stopped && !UNNAMED.include?(steps.stopped.name)
 
     change.merged? ? "#{title.now} didn't finish" : "#{title.now} stopped"
   end
+
+  # Steps whose failure isn't the headline: the checks, and a start that didn't finish while the instance is on (its power
+  # record says when it may be off, above).
+  UNNAMED = %w[final_checks start_instance].freeze
 
   def failed_notice
     why = change.failure
@@ -230,6 +275,7 @@ class ChangePage
     return "Volume #{volume} is on #{@name} on main again. Reject this change." if change.put_back?
     return "The rebuild stopped after the old instance was removed. Its volumes are kept. Try again creates the new one." if instance_gone?
     return "The rest didn't finish." if agent_gone?
+    return "Nothing was changed on #{@name}." if untouched? && Runs::Reach.said(change.failure)
     return nothing_done if change.replan?
     return "#{nothing_done}#{' Check and approve again from its Services tab.' unless untouched?}" if change.checks_main?
     return "#{'Something else changed it first. ' if change.failure.to_s.include?('conflicts with main')}#{nothing_done} Make the change again." unless attention?
@@ -240,6 +286,34 @@ class ChangePage
 
     [ partly_changed, ("Volume #{volume} #{change.failure.to_s.start_with?("couldn't unmount") ? 'may be' : 'is'} disconnected from #{@name}." if disconnects?) ].compact.join(" ")
   end
+
+  def past_notice
+    now = case past
+    when :gone then "#{change.kind == 'tenant' ? Tenants::Roots.label(change.tenant_key) : @name} is gone, so there's nothing left to do here."
+    when :rebuilt then "#{@name} was rebuilt #{'again ' if change.kind == 'rebuild'}since, so there's nothing left to do here."
+    else change.services_plan_hash ? "#{@name} moved since, and its services were applied there, so there's nothing left to do here." : "#{@name} moved since, so this can't be tried again."
+    end
+    Notice.new(tone: "info", now:, why: (stopped_why if stopped))
+  end
+
+  # A run that follows the apply failed, or couldn't be started: what is done stays done.
+  def stopped_notice
+    Notice.new(tone: "bad", now: STOPPED.fetch(stopped.name, ->(_) { "This step didn't finish." }).call(self), why: stopped_why)
+  end
+
+  def stopped_why
+    run = stopped.run
+    return run.failure_said || run.failure_text if run
+
+    stopped.note ? "Another run was already going, and it may have started without this change." : "The worker couldn't start it."
+  end
+
+  STOPPED = {
+    "install_services" => ->(page) { "#{page.made}, but its services aren't all installed." }, "check_volumes" => ->(page) { "#{page.made}, but its #{page.steps.moved? ? 'services may not be installed' : 'volumes may not be mounted'}." }, # one with volumes doesn't move
+    "set_up_volume" => ->(page) { "It's attached to #{page.name}, but may not be mounted." }, "grow_filesystem" => ->(page) { "The disk grew to #{page.change.grown_to} GB, but its filesystem #{page.stopped.note ? 'may not have' : "didn't"}." },
+    "restart_containers" => ->(page) { "#{page.name} is in #{Tenants::Roots.label(page.steps.tenant)}. Its containers may still use the old network settings." },
+    "assign_interface" => ->(page) { "Its network is there, but has no interface yet." }, "unassign_interface" => ->(page) { "Its rules are gone, but its interface may still be assigned." }
+  }.freeze
 
   def nothing_done = untouched? ? "Nothing was done." : partly_changed
 
@@ -255,6 +329,7 @@ class ChangePage
 
   # Step 1 says what is where from what the worker read of the target's state after it failed.
   def move_now
+    return "#{@name} is on #{change.target_label}'s network, but vSphere wouldn't restart it. Restart it yourself if you haven't already, then resume." if steps.restart_by_hand?
     return MOVE_NOW.fetch(change.move_step).call(self) if change.move_step
     return "#{@name} is still in #{change.source_label}. Nothing moved." if change.move_target_state == []
 

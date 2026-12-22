@@ -57,6 +57,7 @@ class ChangeRequest < ApplicationRecord
 
   belongs_to :plan_run, class_name: "Run", optional: true
   belongs_to :apply_run, class_name: "Run", optional: true
+  has_many :steps, -> { order(:id) }, class_name: "ChangeStep", inverse_of: :change_request, dependent: nil # CHANGE-STEPS: Runs::StepRecorder writes them
   # The latest fleet-cmdb run for this change (ADR 0015): a retire's host retirement, or the fleet agent's Remove's
   # (FLEET-AGENT-SERVICE); a request's pre-registration before then.
   belongs_to :fleet_run, class_name: "Run", optional: true
@@ -417,11 +418,14 @@ class ChangeRequest < ApplicationRecord
 
   # A Remove's again even when the rest of its apply failed: the agent was uninstalled first.
   def fleet_retire_again?
-    return false unless fleet_kind? && [ nil, "retire_failed", "unchecked" ].include?(fleet_state)
+    return false unless fleet_kind? && ([ nil, "retire_failed", "unchecked" ].include?(fleet_state) || fleet_lost?)
     return applied? && !name_in_use? if kind == "retire"
 
     (applied? || (failed? && fleet_state.present?)) && fleet_host_id.present? && Instance.current.exists?(tenant: root, name: instance_name, fleet_host_id:)
   end
+
+  # Its fleet-cmdb run ended without saying what became of the host.
+  def fleet_lost? = fleet_state == "retiring" && fleet_run.present? && fleet_run.finished?
 
   def fleet_kind? = kind == "retire" || removes_agent?
 
@@ -499,7 +503,7 @@ class ChangeRequest < ApplicationRecord
       next false unless waiting_for_approval? && plan_hash.present? && ActiveSupport::SecurityUtils.secure_compare(plan_hash.to_s, self.plan_hash.to_s)
       next false if needs_power_off && !power_off
       next false if kind == "tidy" && !tidy_plans_empty?
-      next false if volume_in_use || rebuild_unconfirmed
+      next false if volume_in_use || rebuild_unconfirmed || unreached_check
       if kind == "tenant_root" # its refusals again, under the request lock (LEGACY-TENANT-DELETE)
         RequestLock.take
         next false if root_deletion_refusal
@@ -733,6 +737,18 @@ class ChangeRequest < ApplicationRecord
   # outside it (Runs::Failure#plan_again?). It may be rejected instead, which closes its pull request.
   def replan? = failed? && !merged? && approved_at.nil? && pr_number.present? && replan_head_sha.present?
 
+  # Why a services change that waits can't be approved, or nil: its check never got into the instance, so it says nothing
+  # of what the apply would do. The worker no longer puts one up for approval (Runs::ServiceProposeJob); one it did
+  # before may still wait.
+  def unreached_check
+    return nil unless kind == "services" && waiting_for_approval? && plan_run
+
+    Runs::Reach.problem(plan_run)&.then { Runs::Reach.words(_1, instance_name) }
+  end
+
+  # Such a change is checked again as it is, rather than made again (plan_again!).
+  def recheck? = unreached_check.present?
+
   # Whether the change can still go on with its pull request (CHANGE-PR-CLEANUP): open, merged and pending, or offering
   # Plan again or Resume. Its pull request is never closed while it can.
   def pull_live? = OPEN.include?(state) || pending? || plan_again? || resume?
@@ -815,12 +831,13 @@ class ChangeRequest < ApplicationRecord
   def plan_again!(actor:)
     self.class.transaction do
       lock!
-      next false if put_back? || !plan_again?
+      again = recheck?
+      next false if put_back? || !(plan_again? || again)
       # Unmerged, a later change of its file may be pending meanwhile (an approved change whose merge is unknown isn't
       # superseded by it): that one goes first.
       next false if !merged? && self.class.pending.where(target_path:).where.not(id:).exists?
 
-      update!(state: "proposing", failure: nil)
+      update!(state: "proposing", failure: nil, **(again && !merged? && !checks_main? ? { replan_head_sha: head_sha } : {}))
       Runs.start!(job_type: PROPOSE_JOB[kind], parameters: { self.class.root_parameter(kind) => root, change_request: id }, actor:)
       true
     end
@@ -848,6 +865,13 @@ class ChangeRequest < ApplicationRecord
     now = Time.current
     self.class.where(id:, touched_at: nil).update_all(touched_at: now)
     self.touched_at ||= now
+    clear_attribute_change(:touched_at)
+  end
+
+  # The first play, recorded before it started, never got into the instance: nothing was touched after all.
+  def never_touched!
+    self.class.where(id:).update_all(touched_at: nil)
+    self.touched_at = nil
     clear_attribute_change(:touched_at)
   end
 
@@ -961,9 +985,10 @@ class ChangeRequest < ApplicationRecord
     tenant_file_matches if kind == "tenant"
   end
 
-  # A retire of an instance with Cloudflare Tunnel or Cloudflare Access (owner, 2026-12-17): its instance file, then its
-  # tunnel file, then its access-control file and, when that was the root's last, its root's variables.tf without
-  # Cloudflare Access's variables; each only when the instance has it.
+  # A retire of an instance with services, Cloudflare Tunnel or Cloudflare Access (owner, 2026-12-17): its instance
+  # file, then its services file (the worker adds it from main, Runs::ProposeJob#retire_services_file!), then its tunnel
+  # file, then its access-control file and, when that was the root's last, its root's variables.tf without Cloudflare
+  # Access's variables; each only when the instance has it.
   def retire_files_match
     access = Generated::AccessControlFile.path_for(root, instance_name)
     rest = files.drop(1)
@@ -973,6 +998,7 @@ class ChangeRequest < ApplicationRecord
 
       rest = rest[0...-1]
     end
+    rest = rest.drop(1) if rest.first.to_h["delete"] == Generated::ServicesFile.path_for(root, instance_name)
     rest = rest.drop(1) if rest.first.to_h["delete"] == Generated::TunnelFile.path_for(root, instance_name)
     had_access = rest.first.to_h["delete"] == access
     rest = rest.drop(1) if had_access
@@ -1180,6 +1206,7 @@ class ChangeRequest < ApplicationRecord
       next move_delete_allowed(target.to_s) if MOVE_KINDS.include?(kind)
 
       match = Generated::Writer::PATH.match(target.to_s) || (Generated::TunnelFile::PATH.match(target.to_s) if %w[services retire].include?(kind)) ||
+              (Generated::ServicesFile::PATH.match(target.to_s) if kind == "retire") ||
               (Generated::VolumesFile::PATH.match(target.to_s) if %w[volume_attach volume_delete request].include?(kind))
       errors.add(:files, "can delete only #{Tenants::Roots.label(root)}'s instance files") unless match && Tenants::Roots.key_at(match[:root]) == root
     end

@@ -110,9 +110,9 @@ RSpec.describe "Changes", :signed_in, type: :request do
     expect(apply).to have_attributes(job_type: "apply", parameters: { "root" => "legacy/fleet", "change_request" => change.id })
     expect(AuditEvent.find_by!(action: "change_request.approved").changeset).to eq("plan_hash" => "f" * 64, "commit" => "b" * 40, "pull_request" => 7)
     get change_request_path(change)
-    expect(page.text).to include("In progress", "Checking once more before anything is touched.", "Approved by #{operator.email}")
+    expect(page.text).to include("In progress", "Not started: Final checks", "Approved by #{operator.email}")
     expect(page.at_css("#second_factor_code")).to be_nil
-    expect(page.css("a[href='#{run_path(apply)}']").map(&:text)).to eq([ "View log", "Apply ##{apply.id}" ])
+    expect(page.css("a[href='#{run_path(apply)}']").map(&:text)).to eq([ "Apply ##{apply.id}" ])
   end
 
   it "links the newest run first: a second apply, not the first plan (the change page kept pointing at the plan)" do
@@ -196,7 +196,7 @@ RSpec.describe "Changes", :signed_in, type: :request do
     expect(page.css("turbo-cable-stream-source")).to be_empty
     change.update!(state: "applying", approved_plan_hash: change.plan_hash)
     get change_request_path(change)
-    expect(page.css("turbo-cable-stream-source").size).to eq(1)
+    expect(page.css("turbo-cable-stream-source").size).to eq(2)
   end
 
   it "says what a failure leaves: an open pull request and a new request, or Plan again when the merge may have happened (review R88-9)" do

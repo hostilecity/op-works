@@ -129,6 +129,13 @@ class RebuildRequest
     change.host_key_retrust_at || last&.state == "failed" ? change : nil
   end
 
+  # Whether another rebuild of the instance was started after change, whatever became of it: a change, or its backup.
+  def self.started_since?(instance, change)
+    return true if instance.instance_file && ChangeRequest.exists?(kind: "rebuild", target_path: instance.instance_file, id: (change.id + 1)..)
+
+    new(instance:).status&.then { _1.change.nil? } || false
+  end
+
   # The image it is rebuilt on: its family's promoted one ({ label:, ovf_path: }); before any is, Request instance's
   # configured default for the family it requests; else nil.
   def image

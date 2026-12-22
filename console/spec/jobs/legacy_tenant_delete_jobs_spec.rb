@@ -234,6 +234,10 @@ RSpec.describe "Legacy tenant deletion jobs" do
       expect(change.reload.update!(failure: nil)).to be(true) # the change still saves with its root gone
     end
 
+    it "records its one step after its checks and merge (CHANGE-STEPS)", :records_steps do
+      expect(steps_of(apply(proposed))).to eq([ "final_checks done", "delete_tenant done" ])
+    end
+
     it "waits for CI before taking the root's lock for the merge (review of #253)" do
       change = proposed
       check_runs(change, [ { status: "in_progress" } ], [ { status: "in_progress" } ], ci_passed)

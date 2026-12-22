@@ -11,10 +11,13 @@
 # Require the "Console CI" job in branch protection. It always runs, and passes when nothing it watches changed, so
 # path filtering never leaves a required check pending.
 #
-# A pull request whose only watched changes are instance files (instance_<name>.tf and .services.yml, which the console
-# opens pull requests for: moves, services changes and requests, whose apply waits for this check) runs just the specs
-# that check the committed files, in about a minute rather than bin/ci's eight (owner, 2026-12-15). A push to main
-# always runs the full suite.
+# What a run needs is decided by console/bin/ci-scope, which lists the watched files. Terraform and Ansible changes don't
+# wait for the console's suite, on a pull request or on main (owner, 2026-12-22; before, every push to main ran it all):
+# - The full suite (bin/ci and the image) runs when something it watches changed: in the pull request, or, on main, since
+#   the last commit on main whose full suite passed. Not since the push before: that push's run may have failed or been
+#   superseded, and Deploy deploys main's newest commit once this workflow is green on it. When unclear, it runs.
+# - Otherwise, when files outside console/ that a few specs read changed (instance files, which the console opens pull
+#   requests for, Terraform fixtures, SQL), only those specs run, in about a minute (owner, 2026-12-15).
 name: Console CI
 
 on:
@@ -34,36 +37,27 @@ jobs:
   changes:
     name: Detect console changes
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     permissions:
       contents: read
-      pull-requests: read # paths-filter lists PR files through the API
+      actions: read # which of main's runs passed the full suite
     outputs:
-      console: ${{ github.event_name == 'push' && 'true' || steps.filter.outputs.console }}
-      # Instance files changed, and nothing else bin/ci watches: the services job alone runs.
-      services_only: ${{ github.event_name == 'pull_request' && steps.filter.outputs.console != 'true' && steps.filter.outputs.services == 'true' }}
+      console: ${{ steps.scope.outputs.console }}
+      # The specs to run when bin/ci isn't needed, or nothing.
+      specs: ${{ steps.scope.outputs.specs }}
     steps:
-      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
-        id: filter
-        if: github.event_name == 'pull_request'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          filters: |
-            console:
-              - 'console/**'
-              # The catalog the console's specs check (P4-ROLES).
-              - 'ansible/roles/*/meta/console.yml'
-              # The collections the worker image must install at the same versions (spec/config/worker_ansible_collections_spec.rb).
-              - 'ansible/requirements.yml'
-              # Every workflow: spec/config/workflows_spec.rb checks which runner each job uses and that none has a secret.
-              - '.github/workflows/**'
-            # Instance files, in legacy and new tenants' roots. spec/services/generated/services_file_spec.rb checks
-            # each committed services file against the catalog, beside its instance file (P4-ROLES), so an instance
-            # file removed without its services file is caught too; instance_file_spec.rb checks each instance file is
-            # one the console wrote, intact (#254).
-            services:
-              - 'tf-config/projects/*/instance_*.services.yml'
-              - 'tf-config/tenants/*/instance_*.services.yml'
-              - 'tf-config/projects/*/instance_*.tf'
-              - 'tf-config/tenants/*/instance_*.tf'
+          persist-credentials: false
+          # A pull request's merge and its parents; on main, enough history to reach the last commit that passed, without
+          # the files' contents (a commit further back runs everything).
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1000 }}
+          filter: blob:none
+      - name: Decide what this run needs
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ruby console/bin/ci-scope console-ci.yml
 
   test:
     name: bin/ci
@@ -125,12 +119,12 @@ jobs:
           bin/fetch-kamal-gems Gemfile.lock tmp/kamal-gems
           rm -rf tmp/kamal-gems
 
-  # The committed instance and services files, for a pull request that changes only them. The suite's own setup,
-  # without bin/ci's other steps: the specs boot the app, which needs the database, and read tenants' rows.
+  # The specs that read the changed files outside console/, when bin/ci isn't needed. The suite's own setup, without
+  # bin/ci's other steps: the specs boot the app, which needs the database, and read tenants' rows.
   services:
     name: Services files
     needs: changes
-    if: needs.changes.outputs.services_only == 'true'
+    if: needs.changes.outputs.console == 'false' && needs.changes.outputs.specs != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     container:
@@ -162,6 +156,11 @@ jobs:
       - name: Check the image's Ruby is .ruby-version's
         run: test "ruby-$(ruby -e 'print RUBY_VERSION')" = "$(cat .ruby-version)"
 
+      # age-keygen, as in bin/ci: spec/requests/vm_requests_spec.rb needs it (main's first short run failed without it,
+      # 2026-12-22). No system spec runs here, so no Chromium.
+      - name: Install age
+        run: apt-get update -qq && apt-get install --no-install-recommends -y age
+
       - name: Install the gems
         run: bundle install --jobs 4
 
@@ -169,8 +168,10 @@ jobs:
       - name: Prepare the database
         run: bin/rails db:prepare
 
-      - name: Check the committed instance and services files
-        run: bundle exec rspec spec/services/generated/services_file_spec.rb spec/services/generated/instance_file_spec.rb
+      - name: Check the committed files
+        env:
+          SPECS: ${{ needs.changes.outputs.specs }} # names from console/bin/ci-scope's own list
+        run: bundle exec rspec $SPECS
 
   image:
     name: Image and Kamal config
@@ -283,11 +284,12 @@ jobs:
     if: always()
     runs-on: ubuntu-24.04
     steps:
-      - name: Fail if the console check failed
+      # The full suite unless it was found not needed, and the short job when it was: skipped isn't passed.
+      - name: Fail if a check this run needed didn't pass
         if: >-
           needs.changes.result != 'success' ||
-          (needs.test.result != 'success' && needs.test.result != 'skipped') ||
-          (needs.image.result != 'success' && needs.image.result != 'skipped') ||
-          (needs.services.result != 'success' && needs.services.result != 'skipped')
+          (needs.changes.outputs.console != 'false' && (needs.test.result != 'success' || needs.image.result != 'success')) ||
+          (needs.changes.outputs.specs != '' && needs.services.result != 'success') ||
+          contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
         run: exit 1
       - run: echo "Console CI passed (or nothing it watches was changed)."

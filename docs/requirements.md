@@ -146,6 +146,7 @@ Renamed from Projects (owner, 2026-12-13, DEC-23): "project" becomes "tenant" in
 - The console looks like a light cloud console: a top bar with the bell, which lists what needs you live, and the account menu (no search box or Help button: TOPBAR-BELL; no tenant picker, since each tenant has its own page and each list its own Tenant filter: PROJECT-PAGES; owner, 2026-12-12), a left navigation (Overview, Instances, Tenants, Images, Activity; Projects became Tenants, DEC-23; no Backups or Services area, since backups are part of each VM's PostgreSQL tab and services are managed on each instance's page: owner, 2026-12-17), tables with status icons, and blue text actions in each page header. The approved screens are in [`mockups/console/`](mockups/console/index.html).
 - Every page works at phone width: the navigation stacks and wide tables scroll inside their box.
 - **The change is the story, runs are its steps** (owner, 2026-12-21): one change page is followed from start to finish, and its runs are steps inside it. (CHANGE-PAGE, CHANGE-STEPS, ACTIVITY-CHANGES)
+- **A change's page lists its steps live** (owner, 2026-12-21): each with its state, its time and its own log lines, opened in place. The change shows as done only once the runs that follow its apply are done too, on the page only: its own state, holds and retries don't wait for them. A step whose worker stopped shows as failed, never in progress. (CHANGE-STEPS)
 - **A change's Technical details start closed** (owner, 2026-12-21), and open by themselves when the plan deletes or replaces anything, a single rule or DNS record included. (CHANGE-PAGE)
 - Agent status is a column on Instances, not its own area (owner, 2026-11-25). The mockups were approved as drawn on 2026-11-25.
 
@@ -255,7 +256,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 - Resize changes vCPU, memory or disk through the same pull-request path. A smaller disk is refused. A change that needs the VM off is shown in the plan and needs a confirmation.
 - Every VM, whether the console created it, it was imported or it moved between tenants, is written in one VM module shape, so Resize changes CPU, memory and disk the same way for each (owner, 2026-12-13, DEC-23).
 - The system disk grows from the Disks screen (FR-7.1), not Resize, with the same rules: it grows, never shrinks, and the guest grows its filesystem (owner, 2026-12-19, ADR 0017 amendment).
-- Retire removes the generated file through the same path, requires typing the instance's name, and is refused for a protected instance. Backups of a retired instance are kept until their policy expires them.
+- Retire removes the generated file, and its services file if it has one, through the same path, requires typing the instance's name, and is refused for a protected instance. Backups of a retired instance are kept until their policy expires them.
 - Once a retire is applied, the console retires the VM's host in fleet-cmdb, passing its hostname, if the console pre-registered it: that host, by the id fleet-cmdb gave it, and no other. A host enrolled by hand is left to the operator, with a link to it in fleet-cmdb. fleet-cmdb being down or refusing never blocks or undoes the retire: the change shows where the host stands and can try again. (ADR 0015)
 
 ### FR-2.4 Generated files

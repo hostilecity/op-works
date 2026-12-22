@@ -14,7 +14,7 @@
       <button type="submit" class="btn">Resume</button>
     <% end %>
     <% if change.revert? %><%= button_to "Undo the move", revert_change_request_path(change), class: "btn-outline" %><% end %>
-    <% if (run = change.latest_run) %><%= link_to "View log", run_path(run) %><% end %>
+    <% if page.steps.none? && (run = change.latest_run) %><%= link_to "View log", run_path(run) %><% end %>
   </div>
 <% end %>
 <% if change.abandon? && !undo&.pending? %>

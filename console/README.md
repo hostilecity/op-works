@@ -68,7 +68,7 @@ The worker pre-registers a host when it installs the fleet agent, and retires it
 
 ## Deploy (P1-DEPLOY)
 
-`.github/workflows/deploy.yml` deploys with Kamal once Console CI has passed on main for a commit that changes `console/`. A re-run of an earlier run is the rollback. `/health` reports the database, the worker's heartbeat and a deploy's pause. `bin/deploy-pause`, run by the Kamal hooks, pauses runs during a deploy, and the deploy is refused while an apply, image build or restore runs.
+`.github/workflows/deploy.yml` deploys with Kamal once Console CI has passed on main's newest commit, if `console/` changed since the last deployment. A re-run of an earlier run is the rollback. `/health` reports the database, the worker's heartbeat and a deploy's pause. `bin/deploy-pause` pauses runs during a deploy: a step of the workflow waits up to 30 minutes for a running apply, image build or restore, then the deploy is refused.
 
 One-time setup, in this order:
 
@@ -81,6 +81,12 @@ One-time setup, in this order:
 
 The first deploy warns that no console answered the pause: there is none yet. To deploy without pausing runs, choose Run workflow with "skip pause"; a run that is applying may be cut off. Run `bin/rails operators:allow EMAIL=…` in the web container once to let the first operator in.
 
+**A run that never ends.** If the worker is down while web is up, a run it was doing can stay "running", and every deploy waits and is refused. Cancel any deploy that is waiting, then choose Run workflow with "skip pause".
+
+**A deploy lock left behind.** Kamal holds a lock on the VM while it deploys. If a deploy is cancelled, the workflow releases the lock that run took. If that fails (its clean-up is cut off, or the runner stops), the next deploy says "Deploy lock found". Check that no Deploy run is going, then remove it on the VM: `ssh DEPLOY_USER@DEPLOY_HOST 'rm -r ~/.kamal/lock-console'`. From a computer with Kamal and the deploy settings, `kamal lock status` shows whose it is and `kamal lock release` does the same.
+
 ## CI
 
-`.github/workflows/console-ci.yml` runs `bin/ci` against PostgreSQL on GitHub-hosted runners for every PR that touches `console/`, renders `config/deploy.yml` with dummy settings (`kamal config`), builds the image, and runs the web and worker containers with the options Kamal renders for each role (`bin/kamal-docker-flags`) to check `/up`, host checks, HSTS and that the worker stays up. `spec/config/deploy_spec.rb` checks the roles themselves: hardening, the proxy, volumes, the origin and secrets. Actions are pinned to commit SHAs and updated by Dependabot. Require its "Console CI" job in branch protection: it always reports, and passes when `console/` did not change.
+`.github/workflows/console-ci.yml` runs `bin/ci` against PostgreSQL on GitHub-hosted runners for every change that touches `console/`, renders `config/deploy.yml` with dummy settings (`kamal config`), builds the image, and runs the web and worker containers with the options Kamal renders for each role (`bin/kamal-docker-flags`) to check `/up`, host checks, HSTS and that the worker stays up. `spec/config/deploy_spec.rb` checks the roles themselves: hardening, the proxy, volumes, the origin and secrets. Actions are pinned to commit SHAs and updated by Dependabot. Require its "Console CI" job in branch protection: it always reports, and passes when `console/` did not change.
+
+`bin/ci-scope` decides what each run needs. A Terraform or Ansible change doesn't run the full suite, on a pull request or on main (owner, 2026-12-22). On main it compares with the last commit whose full suite passed, so a console change whose run failed or was superseded is still tested before anything deploys. A change to a file outside `console/` that a few specs read (instance files, Terraform fixtures, SQL) runs just those specs: `SPECS` there lists them, and `spec/bin/ci_scope_spec.rb` fails when a spec's source reads a file there that nothing watches, or reads one in a way it can't follow until its `READS` says what. It checks the specs' source, not what `app/` or `lib/` reads outside `console/` while they run.

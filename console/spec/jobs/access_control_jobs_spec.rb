@@ -148,6 +148,15 @@ RSpec.describe "Cloudflare Access runs" do
       expect(a_request(:put, %r{/merge})).not_to have_been_made
     end
 
+    it "records a step for each tenant, then the list's (CHANGE-STEPS)", :records_steps do
+      change
+      Runs::ProposeJob.perform_now(Run.where(job_type: "propose").last.id)
+      change.reload.approve!(actor: operator, plan_hash: change.plan_hash)
+      Runs::ApplyJob.perform_now(change.reload.apply_run_id)
+      expect(steps_of(change)).to eq([ "final_checks done", "update_access done", "save_list done" ])
+      expect(change.steps.second.subject).to eq("shadetree")
+    end
+
     it "refuses a save's plan that would do anything but update its lists' Allow policies" do
       change
       json = policy_plan

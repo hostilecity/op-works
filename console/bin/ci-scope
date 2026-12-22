@@ -1,0 +1,159 @@
+#!/usr/bin/env ruby
+# Which of a CI workflow's jobs a run needs (owner, 2026-12-22: "TF changes keep getting delayed by console CI runs,
+# which it shouldn't be doing for a TF or ansible change"). Run by the "changes" job of Console CI and Infra CI, from the
+# repository's top directory, with Ruby's standard library, git and gh alone.
+#
+#   console/bin/ci-scope console-ci.yml|infra-ci.yml
+#
+# A pull request needs an area's jobs when it changes a file the area watches. A push to main needs them when such a file
+# changed since the last commit on main that passed them, not since the push before: that push's run may have failed or
+# been superseded, and a green run here lets Deploy deploy main's newest commit. A commit passed an area when its run for
+# a push to main succeeded and each of the area's jobs in it succeeded; a skipped job doesn't count. Anything unclear
+# (GitHub's API, no such run, a commit that isn't an ancestor or isn't in the clone) needs every area.
+#
+# Writes "<area>=true|false" to GITHUB_OUTPUT, and for Console CI "specs=<files>": the specs the short job runs when
+# bin/ci isn't needed but files outside console/ that those specs read changed.
+require "json"
+require "open3"
+
+module CiScope
+  # jobs: the names of the jobs that check the area. paths: the files they read.
+  Area = Struct.new(:jobs, :paths)
+
+  AREAS = {
+    "console-ci.yml" => {
+      "console" => Area.new([ "bin/ci", "Image and Kamal config" ], [
+        "console/**/*",
+        # The catalog, which specs all over the suite read (P4-ROLES).
+        "ansible/roles/*/meta/console.yml",
+        # The collections the worker image must install at the same versions.
+        "ansible/requirements.yml",
+        # Every workflow: spec/config/workflows_spec.rb checks each one's runners, permissions and secrets.
+        ".github/workflows/**/*"
+      ])
+    },
+    "infra-ci.yml" => {
+      # cloud-init's module puts the volumes role's script in user data, so terraform test reads it.
+      "terraform" => Area.new([ "Terraform fmt and validate" ], [ "tf-config/**/*", "ansible/roles/volumes/files/opw-volume.sh" ]),
+      "packer" => Area.new([ "Packer validate" ], [ "images/**/*", "console/config/ansible-requirements.txt" ]),
+      # The inventory reads the instance files, and tests/test_services_restart.py the image's base.sh.
+      "ansible" => Area.new([ "ansible-lint" ], [ "ansible/**/*", "tf-config/{projects,tenants}/*/instance_*", "images/ansible.cfg", "images/harden.yml", "images/roles/**/*", "images/scripts/base.sh" ])
+    }
+  }.freeze
+  # A change to how a workflow decides or runs needs all of it.
+  AREAS.each { |workflow, areas| areas.each_value { |area| area.paths.push(".github/workflows/#{workflow}", "console/bin/ci-scope").uniq! } }
+
+  # The specs that read files outside console/ which bin/ci doesn't run for, and those files (paths in console/ and the
+  # catalog are the area's). spec/bin/ci_scope_spec.rb fails when a spec reads a file neither list has. The specs that copy
+  # ansible/ whole read only the catalog from the copy.
+  INSTANCES = "tf-config/{projects,tenants}/*/instance_*".freeze
+  SPECS = {
+    # Main's instance and services files, which the console opens pull requests for (P4-ROLES, #254). An instance file
+    # removed without its services file is caught too.
+    "spec/services/generated/services_file_spec.rb" => [ "#{INSTANCES}.services.yml", "#{INSTANCES}.tf" ],
+    "spec/services/generated/instance_file_spec.rb" => [ "#{INSTANCES}.tf", "tf-config/modules/placement/main.tf", "tf-config/test-instance-file/**/*", ".gitignore" ],
+    "spec/tasks/console_move_tasks_spec.rb" => [ "tf-config/projects/platform/instance_console.*" ],
+    "spec/requests/vm_requests_spec.rb" => [ "tf-config/modules/placement/main.tf", "tf-config/projects/{homealert,fleet,shadetree,platform}/*.tf" ],
+    "spec/services/vsphere_guestinfo_spec.rb" => [ "tf-config/modules/placement/*.tf" ],
+    "spec/services/generated/tenant_root_spec.rb" => [ "tf-config/{projects,tenants}/*/.terraform.lock.hcl", "tf-config/projects/*/variables.tf", "tf-config/test-tenant-root/**/*", ".gitignore" ],
+    "spec/services/generated/tenant_access_file_spec.rb" => [ "tf-config/modules/tenant_access/variables.tf", "tf-config/test-tenant-access/**/*" ],
+    "spec/services/generated/tunnel_file_spec.rb" => [ "tf-config/modules/cloudflare_tunnel/variables.tf", "tf-config/test-tunnel/**/*" ],
+    "spec/services/generated/access_control_file_spec.rb" => [ "tf-config/test-access-control/**/*" ],
+    "spec/services/runs/plan_settings_spec.rb" => [ "tf-config/**/.terraform.lock.hcl" ],
+    "spec/models/tenants/roots_spec.rb" => [ "tf-config/projects/network/variables.tf" ],
+    "spec/bin/tf_spec.rb" => [ "tf-config/bin/*" ],
+    "spec/models/image_families_spec.rb" => [ "images/*.pkr.hcl" ],
+    "spec/models/postgres_read_spec.rb" => [ "ansible/sql/*" ],
+    "spec/models/restore_copy_database_settings_spec.rb" => [ "ansible/sql/*" ]
+  }.freeze
+
+  # The passing runs looked through for each area's last passed commit, one API call each. Past them, the area runs
+  # again, which makes a newer one.
+  RUNS = 50
+  SHA = /\A\h{40}\z/
+
+  class Unclear < StandardError; end
+
+  module_function
+
+  def matches?(patterns, file) = patterns.any? { |pattern| File.fnmatch?(pattern, file, File::FNM_PATHNAME | File::FNM_DOTMATCH | File::FNM_EXTGLOB) }
+
+  # { output => value } for a workflow's run of an event ("pull_request" or "push"), and why, in words, to log.
+  def decide(workflow, event:, repository:, log: ->(_) { })
+    areas = AREAS.fetch(workflow)
+    changed = changes(workflow, areas, event, repository, log)
+    outputs = areas.to_h { |name, area| [ name, changed[name].nil? || changed[name].any? { |file| matches?(area.paths, file) } ] }
+    outputs["specs"] = outputs["console"] ? "" : specs(changed["console"]).join(" ") if areas.key?("console")
+    outputs
+  end
+
+  def specs(files) = SPECS.select { |_, patterns| files.any? { |file| matches?(patterns, file) } }.keys
+
+  # { area => the files changed since it last passed, or nil when that's unclear }.
+  def changes(workflow, areas, event, repository, log)
+    case event
+    when "pull_request"
+      # GitHub's merge of the pull request into main: what it changes is what its first parent, main, doesn't have.
+      raise Unclear, "the checkout isn't the pull request's merge" unless system("git", "rev-parse", "--quiet", "--verify", "HEAD^2", out: File::NULL, err: File::NULL)
+
+      files = changed_since("HEAD^1")
+      areas.transform_values { files }
+    when "push"
+      bases = last_passed(workflow, areas, repository)
+      areas.to_h do |name, _|
+        base = bases[name]
+        log.("#{name}: #{base ? "last passed on #{base}" : "no passing run among main's last #{RUNS}"}")
+        [ name, base && since_ancestor(name, base, log) ]
+      end
+    else
+      raise Unclear, "no rule for the event #{event.inspect}"
+    end
+  rescue StandardError => e
+    log.("everything runs: #{e.message}")
+    {}
+  end
+
+  def since_ancestor(name, base, log)
+    return changed_since(base) if system("git", "merge-base", "--is-ancestor", base, "HEAD", out: File::NULL, err: File::NULL)
+
+    log.("#{name}: #{base} isn't an ancestor in this clone")
+    nil
+  end
+
+  # Both names of a renamed file, so one moved out of a watched folder counts.
+  def changed_since(base) = run("git", "diff", "--name-only", "--no-renames", "-z", base, "HEAD").split("\0")
+
+  # { area => the newest commit whose push run on main passed the area's jobs }, as GitHub lists the runs, newest first.
+  # A run being run again isn't listed as a success until it is one again.
+  def last_passed(workflow, areas, repository)
+    found = {}
+    runs = api("repos/#{repository}/actions/workflows/#{workflow}/runs?branch=main&event=push&status=success&per_page=#{RUNS}").fetch("workflow_runs")
+    runs.each do |run|
+      next unless run.values_at("event", "head_branch", "conclusion") == %w[push main success] && SHA.match?(run["head_sha"].to_s)
+
+      passed = api("repos/#{repository}/actions/runs/#{Integer(run.fetch("id"))}/jobs?per_page=100").fetch("jobs").select { |job| job["conclusion"] == "success" }.map { |job| job["name"] }
+      areas.each { |name, area| found[name] ||= run["head_sha"] if (area.jobs - passed).empty? }
+      break if found.size == areas.size
+    end
+    found
+  end
+
+  def api(path) = JSON.parse(run("timeout", "30", "gh", "api", path))
+
+  def run(*command)
+    out, error, status = Open3.capture3(*command)
+    raise Unclear, "#{command.first(4).join(' ')} failed: #{error.strip[0, 300]}" unless status.success?
+
+    out
+  end
+end
+
+if $PROGRAM_NAME == __FILE__
+  workflow = ARGV.first
+  abort "usage: console/bin/ci-scope #{CiScope::AREAS.keys.join('|')}" unless CiScope::AREAS.key?(workflow)
+
+  outputs = CiScope.decide(workflow, event: ENV["GITHUB_EVENT_NAME"], repository: ENV["GITHUB_REPOSITORY"], log: ->(line) { puts line })
+  lines = outputs.map { |name, value| "#{name}=#{value}" }
+  puts lines
+  File.write(ENV.fetch("GITHUB_OUTPUT"), "#{lines.join("\n")}\n", mode: "a")
+end

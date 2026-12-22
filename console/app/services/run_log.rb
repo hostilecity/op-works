@@ -103,7 +103,7 @@ class RunLog
     # In a savepoint, so a collision inside a caller's transaction (recovery's) can be retried.
     RunLogLine.transaction(requires_new: true) { RunLogLine.insert_all!(rows) }
     created = RunLogLine.where(run_id: @run.id, position: rows.first[:position]..rows.last[:position]).order(:position).to_a
-    Turbo::StreamsChannel.broadcast_append_to(@run, :log, target: "run_#{@run.id}_log", partial: "runs/log_lines", locals: { lines: created })
+    Turbo::StreamsChannel.broadcast_append_to(@run, :log, targets: "#run_#{@run.id}_log, .run_#{@run.id}_log", partial: "runs/log_lines", locals: { lines: created })
   rescue ActiveRecord::RecordNotUnique
     raise if retried
 

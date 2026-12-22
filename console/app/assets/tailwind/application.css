@@ -736,8 +736,32 @@
   .chg-log .del { @apply text-[#f28b82]; }
   .chg-log .mod { @apply text-[#fdd663]; }
   .chg-log .add { @apply text-[#81c995]; }
+  .chg-run { @apply m-0 list-none p-0 py-1.5; }
+  .chg-run > li { @apply border-t border-[#eceff2] first:border-t-0; }
+  .chg-run .rw { @apply grid grid-cols-[24px_minmax(0,1fr)_auto_72px] items-center gap-3.5 px-7 py-[13px] text-[15px]; }
+  .chg-run summary { @apply cursor-pointer list-none hover:bg-[#fafbfc] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary; }
+  .chg-run summary::-webkit-details-marker { display: none; }
+  .chg-run .nm { @apply [overflow-wrap:anywhere]; }
+  .chg-run .nm small { @apply mt-0.5 block text-[13px] font-normal text-muted; }
+  .chg-run .tm { @apply text-[13.5px] whitespace-nowrap text-muted tabular-nums; }
+  .chg-run .vl { @apply text-right text-[13.5px] whitespace-nowrap text-primary; }
+  .chg-run .vl::after { content: "View log"; }
+  .chg-run details[open] .vl::after { content: "Hide log"; }
+  .chg-run .ic { @apply box-border inline-flex size-[22px] items-center justify-center rounded-full border-2 border-[#cdd5dc]; }
+  .chg-run .done .ic { @apply border-[#1a7f37] bg-[#1a7f37]; }
+  .chg-run .fail .ic { @apply border-[#c62828] bg-[#c62828]; }
+  .chg-run .run .ic { @apply animate-spin border-[3px] border-[#cfdffa] border-t-primary motion-reduce:animate-none; }
+  .chg-run .run .nm, .chg-run .fail .nm { @apply font-semibold; }
+  .chg-run .wait .nm { @apply text-muted; }
+  .chg-run .wait-log { @apply mr-7 mb-4 ml-[66px] text-[13.5px]; }
+  .chg-run .chg-step-log { @apply mr-7 mb-4 ml-[66px]; }
+  .chg-step-log ol { @apply m-0 list-none rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary; }
+  .chg-step-log ol:empty { display: none; }
   @media (width < 760px) {
     .chg { @apply -mx-3 w-auto; }
+    .chg-run .rw { @apply grid-cols-[22px_minmax(0,1fr)_auto] gap-3 px-[18px]; }
+    .chg-run .vl { @apply col-[2/-1] -mt-2 text-left; }
+    .chg-run .wait-log, .chg-run .chg-step-log { @apply mx-[18px]; }
     .chg-title { @apply flex-col-reverse gap-2.5; }
     .chg-title h1 { @apply text-2xl; }
     .chg-story, .chg-alert, .chg-say { @apply px-[18px] py-5; }

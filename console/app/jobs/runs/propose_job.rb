@@ -40,6 +40,7 @@ module Runs
           check_tenant_removable!(change, workspace, log)
           read_source!(change, workspace, log) if change.kind == "move"
           refuse_imported!(change, workspace, log) if change.kind == "revert"
+          retire_services_file!(change, repo)
           rebuild_volumes_file!(change, repo, log)
           check_volume_size!(change, log)
           git(log).run([ "git", "checkout", "-b", change.branch ], env: base_env(workspace), chdir: repo.to_s)
@@ -98,6 +99,7 @@ module Runs
       in_workspace(run) do |workspace|
         clone(log, workspace)
         repo = workspace.join("repo")
+        before = main_file(change, repo)
         remote_git(log, workspace, [ "git", "fetch", "--depth", "2", "origin", "refs/heads/#{change.branch}" ], chdir: repo.to_s)
         git(log).run([ "git", "checkout", "--detach", "FETCH_HEAD" ], env: base_env(workspace), chdir: repo.to_s)
         head = rev_parse(log, workspace, "HEAD")
@@ -109,12 +111,19 @@ module Runs
         # commit under it, never main, so HEAD^1 is only the base of a single-commit branch.
         base = change.base_sha.presence || rev_parse(log, workspace, "HEAD^1")
         run.update_columns(commit_sha: head)
-        plan = replannable(change, head) { plan_change(log, workspace, change) }
+        plan = replannable(change, head) { plan_head(change, run, log, workspace) }
         run.update_columns(summary: plan.summary)
-        waits_for_approval!(change, run, plan, head_sha: head, base_sha: base, workspace:)
+        waits_for_approval!(change, run, plan, head_sha: head, base_sha: base, workspace:, **head_facts(change, workspace, before))
         log.console("#{plan.summary} Pull request ##{change.pr_number}'s head, planned again, waits for approval.")
       end
     end
+
+    # What replan_head plans, and what its summary needs besides: a services change's differ (Runs::ServiceProposeJob).
+    def main_file(_change, _repo) = nil
+
+    def plan_head(change, _run, log, workspace) = plan_change(log, workspace, change)
+
+    def head_facts(_change, _workspace, _before) = {}
 
     # An access change that took another operation while it waited for approval (ACCESS-V3, TenantAccessRequest#join!; marked
     # by joined_from, what it was before): the new file as a commit on its branch, its pull request's title and body
@@ -363,6 +372,19 @@ module Runs
 
       change.update!(files:)
       log.console("#{path} is written from main's files: #{kept.map { _1['path'] }.to_sentence.presence || 'no volume'}.")
+    end
+
+    # A retired instance's services file goes with its instance file, right after it: left behind, it would configure an
+    # instance that doesn't exist, and Console CI refuses it. Main decides, whatever the console last recorded: one that
+    # is there is deleted (Generated::Writer refuses one edited by hand), and one that isn't has nothing to delete.
+    def retire_services_file!(change, repo)
+      return unless change.kind == "retire"
+
+      delete = { "delete" => Generated::ServicesFile.path_for(change.root, change.instance_name) }
+      file = repo.join(delete["delete"])
+      others = change.files.drop(1) - [ delete ]
+      files = [ change.files.first, *([ delete ] if file.exist? || file.symlink?), *others ]
+      change.update!(files:) unless files == change.files
     end
 
     # A request's attached volumes (VOLUME-DISKS part 4): each volumes file they leave, written again from main's, without

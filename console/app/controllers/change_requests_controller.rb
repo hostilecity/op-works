@@ -6,9 +6,8 @@
 # second factor), Revert (a change of its own, approved like any), Abandon (a second factor and the VM's name typed) and,
 # once done, its tidy change, which the owner approves without a second factor (owner, 2026-12-13).
 #
-# Every action here that starts a run lands on that run's page (show_run), so its log is watched live and, when it fails,
-# read in place, with a way back to the change on it (runs/_header). The run exists when the action returns: each model
-# method starts it with Runs.start! in its own transaction, before the redirect.
+# Every action here that starts a run lands on its change's page, which follows the run's steps live, each with its log
+# (CHANGE-STEPS; until then, on the run's page). Abandon has no steps, so it lands on its run's.
 class ChangeRequestsController < ApplicationController
   include ConfirmsName
 
@@ -32,7 +31,7 @@ class ChangeRequestsController < ApplicationController
     return redirect_to(change_request_path(@change), alert: "Nothing was approved: #{@change.rebuild_unconfirmed}") if @change.rebuild_unconfirmed
 
     if @change.approve!(actor: Current.operator, plan_hash:, power_off: params[:power_off] == "1")
-      show_run @change.apply_run, notice: @change.checks_main? ? "Approved. The worker applies main with Ansible." : "Approved. The worker merges the pull request and applies the merged commit."
+      redirect_to change_request_path(@change), notice: @change.checks_main? ? "Approved. The worker applies main with Ansible." : "Approved. The worker merges the pull request and applies the merged commit."
     else
       redirect_to change_request_path(@change), alert: "Something changed since you opened this page. Check it and approve again."
     end
@@ -59,14 +58,14 @@ class ChangeRequestsController < ApplicationController
   def resume
     return redirect_to(change_request_path(@change), notice: "Only a merged move that stopped can be resumed.") unless @change.resume!(actor: Current.operator)
 
-    show_run @change.apply_run, notice: "Resuming from step #{@change.move_step_number}. The worker re-plans what's left and applies it."
+    redirect_to change_request_path(@change), notice: "Resuming from step #{@change.move_step_number}. The worker re-plans what's left and applies it."
   end
 
   def revert
     revert = @change.revert!(actor: Current.operator)
     return redirect_to(change_request_path(@change), alert: "Revert is offered only after a failed step 1 whose target state holds nothing of the instance.") unless revert
 
-    show_run revert.latest_run, change: revert, notice: "Reverting move ##{@change.id}. The worker opens the pull request and plans its three roots, which must show no changes."
+    redirect_to change_request_path(revert), notice: "Reverting move ##{@change.id}. The worker opens the pull request and plans its three roots, which must show no changes."
   rescue ChangeRequest::Held, ActiveRecord::RecordInvalid => e
     redirect_to change_request_path(@change), alert: "Nothing was proposed: #{e.message}"
   end
@@ -75,7 +74,7 @@ class ChangeRequestsController < ApplicationController
     run = @change.abandon!(actor: Current.operator)
     return redirect_to(change_request_path(@change), alert: "Abandon is offered only after a failed step 1, before a revert.") unless run
 
-    show_run run, notice: "Abandoning move ##{@change.id}'s import: the worker removes exactly its addresses from #{@change.target_label}'s state."
+    redirect_to run_path(run), notice: "Abandoning move ##{@change.id}'s import: the worker removes exactly its addresses from #{@change.target_label}'s state."
   end
 
   # The tidy change again, after proposing it failed when the move finished.
@@ -83,7 +82,7 @@ class ChangeRequestsController < ApplicationController
     return redirect_to(change_request_path(@change), alert: "Only a move that's done and has no tidy change takes one.") unless @change.tidy_due?
 
     tidy = @change.propose_tidy!(actor: Current.operator)
-    show_run tidy.latest_run, change: tidy, notice: "Tidying move ##{@change.id}. Approve it once both plans show no changes."
+    redirect_to change_request_path(tidy), notice: "Tidying move ##{@change.id}. Approve it once both plans show no changes."
   rescue ChangeRequest::Held, ActiveRecord::RecordInvalid => e
     redirect_to change_request_path(@change), alert: "Nothing was proposed: #{e.message}"
   end
@@ -98,24 +97,18 @@ class ChangeRequestsController < ApplicationController
   end
 
   def plan_again
-    replan = @change.replan?
+    replan = @change.replan? || (@change.recheck? && !@change.merged? && !@change.checks_main?)
     return redirect_to(change_request_path(@change), notice: "Only a failed change that offers Plan again can be planned again, once no later change of its file is open.") unless @change.plan_again!(actor: Current.operator)
 
-    show_run @change.latest_run, notice: "#{replan ? "Planning pull request ##{@change.pr_number} again" : 'Planning main again'}. The new plan will wait for your approval."
+    redirect_to change_request_path(@change), notice: "#{replan ? "Planning pull request ##{@change.pr_number} again" : 'Planning main again'}. The new plan will wait for your approval."
   end
 
   private
 
-  # The run an action started, whose page follows it live and links back to its change. Its change's page instead if
-  # there is no run, which a model method that started one never leaves: a safe landing, not a path taken.
-  def show_run(run, notice:, change: @change)
-    redirect_to run ? run_path(run) : change_request_path(change), notice:
-  end
-
   # A move and a legacy tenant's deletion are checked again at approval (ADR 0023 points 3 and 5): the reason, and
   # nothing approved. approve! checks a deletion once more under the request lock.
   def refuse_rechecked
-    reason = @change.move_refusal || (@change.root_deletion_refusal if @change.waiting_for_approval?) or return
+    reason = @change.move_refusal || (@change.root_deletion_refusal if @change.waiting_for_approval?) || @change.unreached_check or return
     redirect_to change_request_path(@change), alert: "Nothing was approved: #{reason}"
   end
 

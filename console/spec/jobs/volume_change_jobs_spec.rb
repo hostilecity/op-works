@@ -334,6 +334,108 @@ RSpec.describe "Volume Grow and Delete runs" do
     expect(Run.where(job_type: "volumes")).to be_empty
   end
 
+  describe "the steps recorded (CHANGE-STEPS)", :records_steps do
+    it "are the shutdown, the grow and the start, then the volumes run, each with its lines of the log" do
+      change = grow_attached
+      apply!(change)
+      expect(steps_of(change)).to eq([ "final_checks done", "shut_down done", "grow_disk done", "start_instance done", "grow_filesystem follows" ])
+      *own, follow = change.steps.to_a
+      expect(follow.run).to eq(Run.find_by!(job_type: "volumes"))
+      expect(own.map(&:run_id).uniq).to eq([ change.apply_run_id ])
+      expect(own.each_cons(2).map { |a, b| b.first_line - a.last_line }.uniq).to eq([ 1 ])
+      texts = change.apply_run.log_lines.where(position: own[1].first_line..own[1].last_line).pluck(:text)
+      expect(texts).to include("Shutting db-1's guest down for the grow.", "db-1 is powered off.")
+      expect(texts).not_to include("Powered db-1 on.")
+    end
+
+    it "name the volumes run that was on its way already, while it was still queued" do
+      change = grow_attached
+      busy = Runs.mount_volumes!(tenant: "legacy/fleet", name: "db-1", actor: operator)
+      apply!(change)
+      expect(change.steps.last).to have_attributes(name: "grow_filesystem", run: busy, note: nil)
+    end
+
+    # It may have read main before the merge, so what it comes to says nothing of this Grow (review of #396).
+    it "don't name one that was running before the apply finished, and start no second" do
+      change = grow_attached
+      Runs.mount_volumes!(tenant: "legacy/fleet", name: "db-1", actor: operator).update!(state: "running", started_at: 1.minute.ago, heartbeat_at: Time.current)
+      expect(apply!(change).state).to eq("applied")
+      expect(change.steps.last).to have_attributes(name: "grow_filesystem", state: "follows", run: nil, note: "another_going")
+      expect(Run.where(job_type: "volumes").count).to eq(1)
+    end
+
+    it "have a size vSphere refuses stop at the Final checks, with nothing shut down" do
+      change = grow_attached
+      esxi.sizes = [ 200 ]
+      expect(apply!(change).state).to eq("failed")
+      expect(steps_of(change)).to eq([ "final_checks running" ])
+    end
+
+    it "have a disk that didn't grow be the disk's failure, not the start's" do
+      change = grow_attached
+      esxi.sizes = [ 100 ]
+      expect(apply!(change).failure).to start_with("the apply finished, but vSphere has #{path} at 100 GB, not 200 GB")
+      expect(steps_of(change)).to eq([ "final_checks done", "shut_down done", "grow_disk failed", "start_instance done" ])
+      grown, started = change.steps.last(2)
+      expect(grown.last_line).to be < started.first_line
+    end
+
+    it "keep a follow-up that couldn't be started, with no run" do
+      change = grow_attached
+      allow(Runs).to receive(:mount_volumes!).and_raise(ActiveRecord::ConnectionTimeoutError)
+      expect(apply!(change).state).to eq("applied")
+      expect(change.steps.last).to have_attributes(name: "grow_filesystem", state: "follows", run: nil)
+    end
+
+    it "say the instance was off, and start nothing" do
+      change = grow_attached(plan(%w[update], power: "poweredOff"))
+      esxi.state = "poweredOff"
+      apply!(change)
+      expect(steps_of(change)).to eq([ "final_checks done", "shut_down done was_off", "grow_disk done" ])
+    end
+
+    it "are the failed grow and the start that still followed" do
+      change = grow_attached
+      answer("apply_fails", "")
+      expect(apply!(change).state).to eq("failed")
+      expect(steps_of(change)).to eq([ "final_checks done", "shut_down done", "grow_disk failed", "start_instance done" ])
+    end
+
+    it "leave the step a run stopped on running, and a new attempt has its own" do
+      change = grow_attached
+      esxi.errors[:power_on] = VsphereGuestinfo::Error.new("the host's task failed: no")
+      apply!(change)
+      expect(steps_of(change)).to eq([ "final_checks done", "shut_down done", "grow_disk done", "start_instance running" ])
+      first = change.apply_run
+      esxi.errors = {}
+      esxi.sizes = [ 200 ]
+      change.update_columns(state: "applying", failure: nil, merge_sha: nil)
+      change.update_columns(apply_run_id: Runs.start!(job_type: "apply", parameters: { root: "legacy/fleet", change_request: change.id }, actor: operator).id)
+      apply!(change)
+      expect(steps_of(change, run: first).last).to eq("start_instance running")
+      expect(steps_of(change).first).to start_with("final_checks")
+    end
+
+    it "say a disk was grown already" do
+      change = grow_attached(plan(%w[no-op], before: 200, real: 200))
+      esxi.sizes = [ 200 ]
+      expect(apply!(change).state).to eq("applied")
+      expect(steps_of(change)).to eq([ "final_checks done", "grow_disk done grown_already", "grow_filesystem follows" ])
+    end
+
+    it "are the one step of an unattached volume's grow or delete" do
+      unattached = "volumes/web-old/data.vmdk"
+      files = [ { "volumes" => { "name" => "web-old", "volumes" => [ { "name" => "data", "size_gb" => 80, "path" => unattached } ] } } ]
+      change = approved("volume_grow", files, plan(%w[update], before: 50, after: 80, attached: false, file_path: unattached), volume: unattached)
+      esxi.sizes = [ 50, 80 ]
+      apply!(change)
+      expect(steps_of(change)).to eq([ "final_checks done", "grow_disk done" ])
+      change = approved("volume_delete", [ { "volumes" => { "name" => "web-old", "volumes" => [] } } ], plan(%w[delete], attached: false, file_path: unattached), volume: unattached)
+      apply!(change)
+      expect(steps_of(change)).to eq([ "final_checks done", "delete_disk done" ])
+    end
+  end
+
   describe "an attached volume's Delete" do
     let(:ansible) { instance_double(Runs::VolumeAnsible) }
     let(:finished) { Runs::AnsibleWork::Recap.new(ok: 3, changed: 2, unreachable: 0, failed: 0) }
@@ -363,14 +465,21 @@ RSpec.describe "Volume Grow and Delete runs" do
       expect(Run.where(job_type: "volumes")).to be_empty
     end
 
+    it "records the unmount, then the deletion with its merge", :records_steps do
+      allow(ansible).to receive(:unmount).and_return(finished)
+      change = deleting
+      apply!(change)
+      expect(steps_of(change)).to eq([ "final_checks done", "unmount_volume done", "delete_disk done" ])
+    end
+
     it "merges nothing when the unmount fails or prints no recap, and says main lacks the volume when it was merged already" do
       allow(ansible).to receive(:unmount).and_return(Runs::AnsibleWork::Recap.new(ok: 1, changed: 0, unreachable: 0, failed: 1, status: 2))
       change = deleting
-      expect(apply!(change).failure).to eq("couldn't unmount data on db-1: 0 unreachable, 1 failed: nothing was merged or applied. Read the log, then Plan again")
+      expect(apply!(change).failure).to eq("couldn't unmount data on db-1: 0 unreachable, 1 failed: nothing was merged or applied. Read the log, then try again")
       expect(merge).not_to have_been_requested
       expect(change).not_to be_untouched # recorded before the disconnect was tried
       allow(ansible).to receive(:unmount).and_return(nil)
-      expect(again!(change).failure).to eq("couldn't unmount data on db-1: nothing was merged or applied. Read the log, then Plan again")
+      expect(again!(change).failure).to eq("couldn't unmount data on db-1: nothing was merged or applied. Read the log, then try again")
       change.update_columns(state: "applying", failure: nil, merge_sha:, merged_at: Time.current, approved_head_sha: merge_sha) # Plan again planned main
       change.apply_run.update_columns(state: "queued")
       expect(apply!(change).failure).to eq("couldn't unmount data on db-1: nothing was applied, but main no longer declares the volume, so its root's plans are refused: " \
@@ -432,7 +541,7 @@ RSpec.describe "Volume Grow and Delete runs" do
       allow(Generated::ServicesFile).to receive(:read).and_return("postgres" => { "data_dir" => "/srv/data/postgresql/17" }, "docker" => {})
       change = deleting
       expect(apply!(change).failure).to eq("postgres's data_dir on main is on /srv/data: it can't be deleted while a service uses it; nothing was merged or applied. " \
-                                           "Read the log, then Plan again")
+                                           "Read the log, then try again")
       allow(Generated::ServicesFile).to receive(:read).and_raise(ServiceCatalog::Invalid, "edited")
       expect(again!(change).failure).to start_with("db-1's services file on main doesn't check (edited), so whether a service uses /srv/data isn't known")
       allow(Generated::ServicesFile).to receive(:read).and_return("docker" => { "data_root" => "/srv/database" })
@@ -455,7 +564,7 @@ RSpec.describe "Volume Grow and Delete runs" do
       fake.join("files", file.path).write(file.content)
       change = deleting
       expect(apply!(change).failure).to eq("PostgreSQL data directory on main is on /srv/data: it can't be deleted while a service uses it; nothing was merged or applied. " \
-                                           "Read the log, then Plan again")
+                                           "Read the log, then try again")
       expect(ansible).not_to have_received(:unmount)
     end
 

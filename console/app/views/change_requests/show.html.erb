@@ -6,7 +6,7 @@
 <%# Never while a code may be being typed: a refresh could put a newer plan under it (review R88-4), so a stale page's
     approval is refused instead and says so. %>
 <% if page.live? %>
-  <div hidden><%= turbo_stream_from :runs %></div>
+  <div hidden><%= turbo_stream_from :runs %><%= turbo_stream_from "change", @change.id, :steps %></div>
   <% turbo_refreshes_with method: :morph, scroll: :preserve %>
 <% end %>
 <div class="chg">
@@ -21,5 +21,9 @@
   <% if (notice = page.notice) %><%= render "notice", change: @change, page:, notice: %><% end %>
   <% if page.summary || @change.waiting_for_approval? %><%= render "story", change: @change, page: %><% end %>
   <%= render "outcome", change: @change, page: %>
+  <% if page.steps.any? %><%= render "steps", change: @change, steps: page.steps %><% end %>
+  <% if @change.moving? && @change.applying? %>
+    <p class="chg-small" id="move_holds">Other changes to <%= @change.source_label %>, <%= @change.target_label %> and the network rules wait until this is done.</p>
+  <% end %>
   <%= render "technical", change: @change, page: %>
 </div>

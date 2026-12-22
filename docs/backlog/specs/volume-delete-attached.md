@@ -6,7 +6,7 @@ Implementation details for the GitHub issue with this key. Requirements: FR-7.1.
 
 ## Today
 
-Only a volume attached to nothing can be deleted. For an attached one, Disks says "Can't delete yet: attached to db-1" in place of the button. The form and the approval refuse it, the plan check refuses it at propose and at apply, and the apply of one approved before that stops before it unmounts or merges anything. The one exception is a Delete merged already whose plan shows the volume on no instance: it still unmounts and applies, which is safe, since nothing has the file. One merged while an instance has the volume is refused: revert its pull request, refresh, then reject the change. Every option but the last needs the worker's unmount, so it stays in the code.
+Only a volume attached to nothing can be deleted. For an attached one, Disks says "Can't delete yet: attached to db-1" in place of the button. The form and the approval refuse it, the plan check refuses it at propose and at apply, and the apply of one approved before that stops before it unmounts or merges anything. The one exception is a Delete merged already whose plan shows the volume on no instance: it still unmounts and applies, which is safe, since nothing has the file. One merged while an instance has the volume is refused: revert its pull request, refresh, then reject the change. That works only when nothing was touched: one that touched something can't be rejected, and is settled by hand. Every option but the last needs the worker's unmount, so it stays in the code.
 
 To delete one today: retire its instance, which keeps the volume unattached, then delete it.
 
@@ -35,22 +35,17 @@ By the source, only the rebuild or retire needs a restart, and only the worker's
 
 ## Hand test
 
-About 45 minutes, on the throwaway VM of [the volumes spike](../../runbooks/volumes-spike.md) (`tf-config/test-volumes`, local state). Never on a real instance, and nothing you want to keep on the volume. Commit none of the edits, and post no `.tfplan`, state or raw plan JSON: they hold the vSphere password. **Keep the VM running for every step that deletes the file:** ESXi's lock is what protects it.
+[The runbook](../../runbooks/rename-and-volume-delete-spike.md) runs it on a throwaway VM made by the real `modules/vm`, with local state, in one session with [INSTANCE-RENAME](instance-rename.md)'s spikes. Its steps, and what each settles:
 
-"The disk block" is the VM's second `disk` block; "the file resource" is `vsphere_virtual_disk.data`. To see a plan's disks:
+| Step | What it does | What it settles |
+|---|---|---|
+| `plans` | Plans taking the volume off the VM with the image in its file, then without. Nothing is applied | Whether the second problem is real, and whether dropping `ovf_path` changes nothing and solves it |
+| `together` | Deletes the disk and its file in one apply, the VM running | The first problem: expected, the file goes first and ESXi's lock refuses it, with nothing changed |
+| `two` | Takes the disk off in one apply, deletes the file in a second | Two applies |
+| `cbd` | Sets `create_before_destroy` in an apply of its own, then deletes both in one | Whether that setting reaches the state by itself, and one apply |
+| `by-hand` | Only when `plans` says Terraform can't detach the disk: the owner takes it off in ESXi, then Terraform deletes the file | The worker detaching it through vSphere |
 
-```
-terraform show -json x.tfplan | jq '.resource_changes[] | select(.type=="vsphere_virtual_machine") | {actions: .change.actions, before: [.change.before.disk[].label], after: [.change.after.disk[].label]}'
-```
-
-1. **Set up.** Follow the runbook's Setup and step 1. Set `enable_disk_uuid = true` on the VM and apply, so later plans don't carry that change. In ESXi's host client, the VM lists Hard disk 2.
-2. **Is the disk detached with `ovf_deploy`?** Delete the disk block, keep the file resource, plan with `-out=x.tfplan` and look at its disks. Expected: `after` holds only `disk0`. Apply. Expected: the host client still lists Hard disk 2. Put the block back and plan. If it doesn't show "No changes", record what it shows, then destroy the VM alone and apply again.
-3. **Without `ovf_path`.** In the VM, delete the `ovf_deploy` block and the `datacenter_id` line, and add `ovf_deploy` and `datacenter_id` to `ignore_changes`. Plan. Expected: no changes. **If it plans a replace, stop here:** dropping `ovf_path` is out as written, and steps 4 to 6 need an imported VM instead. Then delete the disk block and plan. If `after` holds `disk0` and `<remove, keep disk>`, the provider detaches it. Don't apply; put the block back.
-4. **Both together, the VM running.** Remove `prevent_destroy` from the file resource and apply. Then delete the disk block and the file resource together, plan, and apply. Expected: the log starts with `vsphere_virtual_disk.data: Destroying...`, which fails because the file is locked, and Hard disk 2 is still on the VM. Put both back and plan: expected, no changes. If the file was deleted instead, record that, and run the runbook's clean up.
-5. **`create_before_destroy`.** Add `create_before_destroy = true` to the file resource's `lifecycle` and apply, even if the plan shows no changes. Delete both together again, plan, and apply. Expected: `vsphere_virtual_machine.spike: Modifying...` finishes first, then the file is destroyed. Hard disk 2 and `volumes/spike/data.vmdk` are both gone.
-6. **Two applies.** Put both back without `create_before_destroy` and apply. Delete the disk block alone and apply. Expected: Hard disk 2 is gone and the file is still there. Then delete the file resource and apply. Expected: the file is gone.
-7. **By hand, as the worker would.** Put both back and apply. Unmount the volume in the guest, and remove Hard disk 2 in the host client without deleting its file. Delete the disk block and plan. Expected: no change of the VM.
-8. **Clean up** as in the runbook's step 5, and record each step's order, labels and results on this issue.
+An imported or moved instance isn't tried: by the source, it behaves as one without `ovf_path`. **The VM stays running for every delete:** ESXi's lock is what protects the file.
 
 ## Acceptance criteria
 

@@ -36,7 +36,7 @@ module Runs
         rebuild = run.parameters["change_request"]&.then { ChangeRequest.find(_1) }
         recap = with_rebuilt_host_key(rebuild, log, workspace, host, tenant:, name:) { playbook(log, workspace, host, {}, check: false, file: "volumes.yml") }
         unless recap&.finished?
-          summary = "#{name}'s volumes aren't all mounted#{": #{recap.unreachable} unreachable, #{recap.failed} failed" if recap}. Read the log, then Retry."
+          summary = "#{name}'s volumes aren't all mounted#{": #{recap.unreachable} unreachable, #{recap.failed} failed" if recap}. Read the log, then try again."
           run.update_columns(summary:)
           raise Runs::Failure.new("exit_status", summary)
         end
@@ -57,7 +57,11 @@ module Runs
       change = run.parameters["change_request"]&.then { ChangeRequest.find(_1) }
       return unless change&.services_plan_hash
 
-      Runs.install_services!(change:, actor: Audit::SYSTEM)
+      # A step of the rebuild's change, beside this one (CHANGE-STEPS).
+      steps = Runs::StepRecorder.new(run, apply_run_id: change.apply_run_id)
+      steps.follows(:install_services)
+      started = Runs.install_services!(change:, actor: Audit::SYSTEM)
+      steps.following(:install_services, started, root: change.root)
       log.console("Installing #{change.instance_name}'s services again with Ansible, in a run of its own.")
     rescue StandardError => e
       log.console("Couldn't start the install of #{change.instance_name}'s services (#{e.class.name.demodulize}); Retry on its Services tab starts it.")

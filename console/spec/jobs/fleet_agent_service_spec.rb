@@ -57,7 +57,7 @@ RSpec.describe "The fleet agent as a service" do
   # The job's fleet_env alone, as an apply would call it, for the cases an apply reaches the same way.
   def env_for(content = file.content, rebuilt: nil)
     run = Runs.start!(job_type: "service_check", parameters: { tenant: "legacy/shadetree", instance: "stg-shadetree" }, actor: operator)
-    job = Runs::ServiceApplyJob.new
+    job = Runs::ServiceInstallJob.new # a services apply writes to its change around it, which this has none of
     job.instance_variable_set(:@run, run)
     job.send(:fleet_secrets)
     @run = run
@@ -298,6 +298,12 @@ RSpec.describe "The fleet agent as a service" do
     expect(change.reload).to have_attributes(fleet_state: "retiring", fleet_run: have_attributes(job_type: "fleet_retire"))
   end
 
+  it "records a services change's steps (CHANGE-STEPS), the agent's uninstall first", :records_steps do
+    expect(steps_of(apply!({ "docker" => {} }))).to eq([ "final_checks done", "update_services done" ])
+    ChangeRequest.last.update_columns(state: "rejected")
+    expect(steps_of(apply!({ "docker" => {} }, uninstall: [ "fleet_agent" ]))).to eq([ "final_checks done", "uninstall_agent done", "update_services done" ])
+  end
+
   # Review of #313: a VM whose agent was enrolled before the console stored ids, maybe under another hostname. The worker
   # pre-registers a host by the VM's name and gives a token; the role finds the agent and says so; the worker retires the
   # host it made and keeps nothing.
@@ -341,6 +347,32 @@ RSpec.describe "The fleet agent as a service" do
     expect(change.reload.fleet_retire_again?).to be(true) # the agent is gone either way
     change.update_columns(fleet_state: nil)
     expect(change.reload.fleet_retire_again?).to be(false) # nothing says the uninstall ran
+  end
+
+  it "finishes when the agent was the instance's only service: playbook.yml has nothing left to do there" do
+    instance.update!(fleet_host_id: 245)
+    answer("recap_main", "PLAY [Docker] ***\nskipping: no hosts matched\nPLAY RECAP ***")
+    change = apply!({}, uninstall: [ "fleet_agent" ])
+    expect(change).to have_attributes(state: "applied", fleet_state: "retiring")
+    expect(change.apply_run.summary).to eq("Applied: 0 tasks changed.")
+    expect(Run.where(job_type: "plan", root: change.root)).to exist
+    expect(Run.where(job_type: "service_check")).not_to exist # it would have no recap to read
+  end
+
+  it "says nothing was changed when the instance can't be reached, unless fleet-cmdb was written to first" do
+    answer("recap", "#{host_name} : ok=0 changed=0 unreachable=1 failed=0 skipped=0")
+    reads(246, state: "active", liveness: "online")
+    instance.update!(fleet_host_id: 246)
+    change = apply!({ "fleet_agent" => { "version" => "0.2.0" } })
+    expect(change).to have_attributes(state: "failed", failure: start_with("Can't reach stg-shadetree"), untouched?: true) # enrolled: only read
+    change.update_columns(state: "rejected")
+    instance.update!(fleet_host_id: nil)
+    preregisters.to_return(json({ error: { code: "host_exists", message: "exists", host_id: 246 } }, status: 409))
+    change = apply!({ "fleet_agent" => { "version" => "0.2.0" } })
+    expect(change).to have_attributes(state: "failed", failure: start_with("Can't reach"), untouched?: true) # it has the host already: nothing written
+    change.update_columns(state: "rejected")
+    preregisters.to_return(issued(247))
+    expect(apply!({ "fleet_agent" => { "version" => "0.2.0" } })).to have_attributes(state: "failed", untouched?: false)
   end
 
   it "applies nothing else when the uninstall doesn't finish" do
