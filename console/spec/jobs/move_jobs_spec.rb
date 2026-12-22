@@ -440,6 +440,61 @@ RSpec.describe "Move jobs" do
     end
   end
 
+  describe "the steps recorded (CHANGE-STEPS)", :records_steps do
+    let(:all_steps) { %w[final_checks connect release outbound_rules restart_instance new_address dns_name move_records] }
+
+    before { show("ci", 3, move_dns_plan) }
+
+    it "are the move's, then the restart of its containers" do
+      InstanceService.where(name: "sandbox").update_all(services: { "docker" => {} })
+      change = approved
+      expect(steps_of(change)).to eq(all_steps.map { "#{_1} done" } + [ "restart_containers follows" ])
+      expect(change.steps.last.run).to eq(Run.find_by!(job_type: "services_restart"))
+    end
+
+    it "say there was nothing to restart" do
+      allow(guest).to receive(:ipv4).and_return("10.27.192.4")
+      expect(steps_of(approved)).to include("restart_instance done there_already", "new_address done")
+    end
+
+    it "say vSphere wouldn't restart it, so it's to be restarted by hand, and wait for its address all the same" do
+      allow(guest).to receive(:reboot).and_raise(VsphereGuestinfo::Error, "no privilege")
+      change = approved
+      expect(change.state).to eq("applied")
+      expect(steps_of(change)).to include("restart_instance done restart_by_hand", "new_address done")
+    end
+
+    it "start where a resumed move goes on, the attempt that stopped keeping its own" do
+      change = proposed
+      fake.join("apply_fails_network").write("")
+      change = approved(change)
+      stopped = change.apply_run
+      expect(steps_of(change)).to eq([ "final_checks done", "connect done", "release done", "outbound_rules running" ])
+      FileUtils.rm_f(fake.join("apply_fails_network"))
+      show("ci", 1, move_dns_plan)
+      change = resume(change)
+      expect(steps_of(change)).to eq(%w[final_checks outbound_rules restart_instance new_address dns_name move_records].map { "#{_1} done" })
+      expect(steps_of(change, run: stopped).size).to eq(4)
+    end
+
+    it "are its tidy change's one" do
+      tidy = approved.tidy_change
+      plans(target: empty_plan, source: empty_plan)
+      expect(steps_of(apply_follow_up(propose(tidy)))).to eq([ "final_checks done", "tidy_up done" ])
+    end
+
+    it "are a revert's: its files, then the hold" do
+      FileUtils.rm(fake.join("show_ci_3.json"))
+      change = proposed
+      fake.join("apply_fails_ci").write("")
+      revert = approved(change).revert!(actor: operator)
+      plans(target: empty_plan, source: empty_plan, network: empty_plan)
+      revert = propose(revert)
+      FileUtils.rm_f(fake.join("apply_fails_ci"))
+      expect(steps_of(apply_follow_up(revert))).to eq([ "final_checks done", "put_files_back done", "release_hold done" ])
+    end
+  end
+
   describe "while a move holds its roots" do
     it "refuses other changes on them, at proposal and at apply, but lets refresh plans run" do
       change = proposed

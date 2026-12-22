@@ -298,6 +298,12 @@ RSpec.describe "The fleet agent as a service" do
     expect(change.reload).to have_attributes(fleet_state: "retiring", fleet_run: have_attributes(job_type: "fleet_retire"))
   end
 
+  it "records a services change's steps (CHANGE-STEPS), the agent's uninstall first", :records_steps do
+    expect(steps_of(apply!({ "docker" => {} }))).to eq([ "final_checks done", "update_services done" ])
+    ChangeRequest.last.update_columns(state: "rejected")
+    expect(steps_of(apply!({ "docker" => {} }, uninstall: [ "fleet_agent" ]))).to eq([ "final_checks done", "uninstall_agent done", "update_services done" ])
+  end
+
   # Review of #313: a VM whose agent was enrolled before the console stored ids, maybe under another hostname. The worker
   # pre-registers a host by the VM's name and gives a token; the role finds the agent and says so; the worker retires the
   # host it made and keeps nothing.

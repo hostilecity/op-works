@@ -37,6 +37,7 @@ module Runs
       failing_change(change, from: "applying") do
         raise Runs::Failure.new("refused", "the change has no approval") unless change.approved_plan_hash && change.approved_head_sha
 
+        steps.start(:final_checks)
         move_blocked!(change) unless change.merged? # at once: no use waiting for CI to be refused after it
         await_checks!(change, run, log) # before merge_move! holds the three roots
         merged_now = merge_move!(change, log) unless change.merged?
@@ -45,6 +46,7 @@ module Runs
           run.update_columns(commit_sha: main)
           resume ? resumed(change, workspace, log) : approved_plans(change, run, log, workspace, main, merged_now)
           run_steps(change, log, resume)
+          steps.done
         end
       end
     end
@@ -131,6 +133,7 @@ module Runs
 
     # Step 1. A failure records what the target's state holds of the VM, for Revert or Abandon.
     def apply_target(change, log, resume)
+      steps.start(:connect)
       step_apply(change, change.root, log, resume, "target_applied")
       log.console("Step 1 done: #{change.instance_name} and its DNS record are in #{change.target_label}'s state, and its card is on #{change.target_tenant&.interface_name}.")
     rescue StandardError
@@ -140,6 +143,7 @@ module Runs
 
     # Step 2, and a backstop: the source's state (read with the state key alone, never logged) must hold neither address.
     def apply_source(change, log, resume)
+      steps.start(:release)
       step_apply(change, change.source_root, log, resume, "forgotten") do |dir, root|
         left = state_list(log, dir, root) & Generated::MoveFiles.addresses(change.instance_name)
         raise Runs::Failure.new("error", "#{change.source_label}'s state still holds #{left.to_sentence} after the forget: resume to forget it again") if left.any?
@@ -148,7 +152,9 @@ module Runs
     end
 
     def apply_network(change, log, resume)
+      steps.start(:outbound_rules)
       step_apply(change, Tenants::Roots::NETWORK, log, resume, "network_applied")
+      steps.done(note: (:no_rules unless change.files.any? { _1.key?("access") }))
       log.console("Step 3 done: #{change.instance_name}'s egress rules are tenant #{change.target_label}'s.")
     end
 
@@ -196,16 +202,21 @@ module Runs
       raise Runs::Failure.new("error", "tenant #{change.target_label} isn't ready any more: #{name}'s card moved, but nothing else was done") unless tenant&.ready?
 
       unless %w[addressed dns].include?(change.move_step)
+        steps.start(change.move_step == "restarted" ? :new_address : :restart_instance)
         guest = VsphereGuestinfo.new(settings: @integrations["vsphere"].settings, password: @credentials["vsphere"], beat: -> { @run.beat! || raise(Runs::Ended) })
         address = moved_address(guest, name, tenant)
         if address.nil? && change.move_step == "network_applied"
           restart(guest, name, log)
           change.move_step!("restarted")
+        elsif change.move_step == "network_applied"
+          steps.done(note: :there_already)
         end
+        steps.start(:new_address)
         address ||= wait_for_address(guest, name, tenant, log)
         log.console("#{name} has #{address} on tenant #{tenant.name}'s #{tenant.cidr}.")
         change.move_step!("addressed")
       end
+      steps.start(:dns_name) unless change.move_step == "dns"
       dns(change, log, name) unless change.move_step == "dns"
       change.move_step!("dns")
     rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
@@ -225,6 +236,7 @@ module Runs
 
       log.console("Restarting #{name} so it asks the tenant's DHCP for an address.")
     rescue VsphereGuestinfo::Error => e
+      steps.noted(:restart_by_hand)
       log.console("vSphere wouldn't restart #{name} (#{log.mask(e.message)}): restart it by hand now; the worker waits for its new address.")
     end
 
@@ -266,6 +278,7 @@ module Runs
     # none (Instance.move_records!). Runs and changes keep the tenant they ran in; backups in the bucket are keyed by the
     # VM's name.
     def records(change, log, _resume)
+      steps.start(:move_records)
       name, from, to = change.instance_name, change.source_root, change.root
       ChangeRequest.transaction do
         Instance.move_records!(name:, from:, to:)
@@ -302,7 +315,9 @@ module Runs
       name = change.instance_name
       return unless InstanceService.find_by(tenant: change.root, name:)&.services.to_h.key?("docker")
 
+      steps.follows(:restart_containers)
       restart = Runs.restart_services!(tenant: change.root, name:, actor: run.starter)
+      steps.following(:restart_containers, restart, root: change.root, instance: name)
       log.console(restart ? "Restarting #{name}'s Docker and its long-lived containers so they take tenant #{change.target_label}'s network settings: run ##{restart.id}." :
                             "A restart of #{name}'s services is already on its way.")
     end
