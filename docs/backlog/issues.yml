@@ -1516,9 +1516,9 @@
   - "security"
   covers: [FR-S.2, FR-S.3, FR-S.6]
   spec: specs/code-dialog.md
-  goal: "Pages and forms lose their code boxes; an action that needs a code opens one shared dialog that names it, one accepted code lasts 8 hours, and what can lose data or open access always asks for a new one."
+  goal: "Pages and forms lose their code boxes; an action that needs a code opens one shared dialog that names it, one accepted code lasts 8 hours, and five kinds of action always ask for a new one."
   done:
-  - "The owner has approved the code-* mockups and answered the spec's questions; the built dialog matches them at 1400 and 390 px, over pages, forms and other dialogs."
+  - "The owner has approved the code-* mockups; the built dialog matches them at 1400 and 390 px, over pages, forms and other dialogs."
   - "The server refuses every action in the spec's table without a valid code and does nothing, with JavaScript or without; an approval still binds to the exact plan shown, and a wrong code keeps what was typed."
-  - "FR-S.2 and ADR 0006 say what the spec gives, once the owner has answered, the longer time's weaker side included."
+  - "FR-S.2 and ADR 0006 say what the spec gives, the longer time's weaker side included."
   blocked_by: [CHANGE-PAGE]

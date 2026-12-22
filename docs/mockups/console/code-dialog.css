@@ -49,3 +49,4 @@
   .secrets .t{min-width:640px}
   .secrets .add .cbox{max-width:none;flex:1 1 100%}
 }
+.ip .acct{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;justify-content:space-between;padding:14px 20px;max-width:560px;box-sizing:border-box}

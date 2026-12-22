@@ -13,7 +13,9 @@ Implementation details for the GitHub issue with this key. Requirements: FR-S.2,
 3. **A new code is always asked for:** deleting a volume, replacing a database, removing Cloudflare Access protection, changing an integration, and changing the authenticator (new phone, new recovery codes).
 4. **Typed names stay** where they are today.
 
-**Not approved yet:** the mockups, and every answer under [Questions for the owner](#questions-for-the-owner). Where this spec needs an answer it uses the suggested one and says "suggested". The build starts once he has approved the mockups and answered.
+**His answers to the questions**, the same day: "1. no / 2. no / 3. just one approval, new code not needed / i understand the tradeoffs and smaller details sound good". They are under [Answered](#answered).
+
+The mockups still wait for his approval. The build starts after it.
 
 ## Mockups
 
@@ -31,16 +33,16 @@ In `docs/mockups/console/`: `code-waiting.html` (a waiting change without the bo
 
 ### Every action that asks
 
-| Purpose | Declared in | Asks today | The box is in | From now on (suggested where not agreed) |
+| Purpose | Declared in | Asks today | The box is in | From now on |
 |---|---|---|---|---|
-| `approve` | `change_requests_controller.rb:20` (not a move's tidy change) | Always | `change_requests/_approve.html.erb:15` | By [what the change does](#when-an-approval-needs-a-new-code) |
-| `delete_volume` | `disks_controller.rb:14` | Always | `disks/_volume_change.html.erb:37`, a dialog | 8 hours to request; **always** to approve |
+| `approve` | `change_requests_controller.rb:20` (not a move's tidy change) | Always | `change_requests/_approve.html.erb:15` | 8 hours, whatever the change does |
+| `delete_volume` | `disks_controller.rb:14` | Always | `disks/_volume_change.html.erb:37`, a dialog | **Always**, to request it; its approval uses the 8 hours |
 | `replace_database` | `instances_controller.rb:15` | Always | `instances/_postgres_dialogs.html.erb:122`, a dialog | **Always** |
-| `remove_access_protection` | `access_control_controller.rb:14` (a hostname, or a list's last address) | Always | `instances/_access_control_dialogs.html.erb:67` and `:134`, dialogs | 8 hours to request; **always** to approve |
+| `remove_access_protection` | `access_control_controller.rb:14` (a hostname, or a list's last address) | Always | `instances/_access_control_dialogs.html.erb:67` and `:134`, dialogs | **Always**, to request it; its approval uses the 8 hours |
 | `change_integration` | `integrations_controller.rb:6` and `:8` | GitHub App always, the others by the window | `integrations/edit.html.erb:70` | **Always**, every integration |
 | `replace_second_factor` | `second_factors_controller.rb:34` | Always | `second_factors/setup.html.erb:12` | **Always** |
 | `replace_recovery_codes` | `second_factors_controller.rb:72` | Always | `second_factors/new_recovery_codes.html.erb:7` | **Always** |
-| `skip_rebuild_backup` | `instances_controller.rb:17` | Always | `instances/_rebuild_dialog.html.erb:44`, a dialog | 8 hours to request; **always** to approve |
+| `skip_rebuild_backup` | `instances_controller.rb:17` | Always | `instances/_rebuild_dialog.html.erb:44`, a dialog | 8 hours |
 | `resume_move` | `change_requests_controller.rb:21` | Always | `change_requests/_move_ways.html.erb:13` | 8 hours |
 | `abandon_move` | `change_requests_controller.rb:23` | Always | `change_requests/_move_ways.html.erb:23` | 8 hours |
 | `upgrade_postgres` | `postgres_controller.rb:8` | Always | `instances/_postgres_dialogs.html.erb:201`, a dialog | 8 hours |
@@ -48,7 +50,7 @@ In `docs/mockups/console/`: `code-waiting.html` (a waiting change without the bo
 | `change_service_secret` | `service_secrets_controller.rb:5` | By the window | `service_secrets/index.html.erb:30` (every row) and `:53` | 8 hours |
 | `change_host_capacity` | `sizes_controller.rb:5` | By the window | `sizes/show.html.erb:26` | 8 hours |
 
-Two boxes would stay, as exceptions to point 1 (question 6): the scan step of `second_factors/setup.html.erb`, which proves the new phone was set up and approves nothing, and the page shown without JavaScript.
+Two boxes stay, chosen while designing; the owner was told: the scan step of `second_factors/setup.html.erb`, which proves the new phone was set up and approves nothing, and the page shown without JavaScript.
 
 **A fault this removes:** `images/show.html.erb:53` draws the box without `ask: true` though the controller always asks. Within 5 minutes of a code the page says none is needed, shows no box, and the post is refused.
 
@@ -72,7 +74,7 @@ Two boxes would stay, as exceptions to point 1 (question 6): the scan step of `s
 
 One post still checks the code and does the action. There is no "is a code needed?" address and no separate "check this code" one.
 
-1. Whether a new code is needed is decided on the server. For an action done at once, its purpose says: one list beside `PURPOSES`, in place of each controller's `fresh:`; a purpose on neither list stops the app at boot. For an approval, [the change says](#when-an-approval-needs-a-new-code).
+1. The purpose alone says whether a new code is always needed: one list beside `PURPOSES`, in place of each controller's `fresh:`. It holds `delete_volume`, `replace_database`, `remove_access_protection`, `change_integration`, `replace_second_factor` and `replace_recovery_codes`. A purpose on neither list stops the app at boot.
 2. The form's script posts the form as it is, **without a code**, to the form's own action, with a header saying a script is asking.
 3. The checks that run before the code today still run first. The plan fingerprint, a volume in use and a rebuild's unconfirmed losses join them, so none of these spends a code. `approve!` checks them again under its lock.
 4. If a code is needed, the server answers 403 (429 when locked) with the status, tries left or lock time, and **the action's words from its own records**. Nothing was done.
@@ -83,39 +85,14 @@ So there is no race: a page never decides that a code isn't needed, and 8 hours 
 
 The header changes only the form of the answer, never the check. A forged post without it gets the refused page.
 
-### When an approval needs a new code
+### The 8 hours
 
-Suggested (question 1). The damage happens at the approval, so that is where the new code is asked for. Requesting uses the 8 hours. The change decides, from its own records and its plan, never from the page or the request.
-
-**It can lose data:**
-
-| What | How the server knows |
-|---|---|
-| Deletes a volume | Kind `volume_delete`, or the plan deletes a volume's disk |
-| Retires an instance | Kind `retire`, or the plan deletes an instance |
-| Rebuilds without a backup | Kind `rebuild`, unless the change is tied to a backup run that succeeded (`ChangeRequest#rebuild_backup`). An instance with no backup policy counts as without. So does one that also loses something PostgreSQL's backup doesn't hold (`rebuild_data_lost`) |
-| Turns backups off, or cuts them back | The services file it writes, against main's: `backup_agent` gone (method None, or PostgreSQL removed), a database no longer in it, or fewer full backups kept |
-
-**It opens access:**
-
-| What | How the server knows |
-|---|---|
-| Removes protection | An access-control file it writes or deletes loses a hostname main has. This covers a list's last address, and a retire |
-| Adds a bypass path, any path | The same file has a path main's doesn't |
-| Lets more people in | A list gains an address, or a hostname's new list has an address its old one hasn't, comparing the addresses as they are at approval. An unfinished save of a list always counts |
-| Adds a way round | A tunnel route is added or changed so that a hostname without protection reaches an instance and port that a protected hostname's route reaches. If a protected hostname has no route the console knows, every port of its instance counts |
-| Opens a port to the internet | The tenant's rules it writes have an internet target main's don't |
-
-- **Anything else uses the 8 hours:** create, resize, grow, add or attach a volume, move, other access rules, other services, a tenant's own changes.
-- **It goes by the files written, not only the kind**, so a new way to write the same file is covered.
-- **It fails closed.** The worker stores the answer in the same update as the plan's fingerprint (`waiting_on!`), for that plan only. No stored answer, a kind or a file it doesn't know, a plan with a delete or replace no rule names, or main's state that can't be read: the approval asks. A new kind without a rule fails a spec.
-- **Checked again at approval**, before the code and under `approve!`'s lock, since main or a list may have changed. Either answer asking is enough. Once a change asks, it asks for good, a change already merged included. If it starts to need a code between the two checks, nothing is approved and the dialog opens.
-- **A list no hostname uses** is saved at once and asks for nothing, as today: it opens nothing. The change that later gives it to a hostname compares the addresses then.
-- **Resume** of a stopped move goes on with a change already approved, and uses the 8 hours.
-
-**Done at once, with no change to approve.** Always a new code, on the action itself: replacing a database, changing an integration, and changing the authenticator. The 8 hours: resuming or abandoning a move, changing a service secret, upgrading PostgreSQL, promoting an image, and the host's capacity.
-
-**What it can't see:** the same app answering on another port, or through another program on the instance.
+- They count from the last accepted code, whatever it was for, and using them doesn't extend them.
+- They end with the session: on sign-out, after 2 hours idle or 12 hours signed in. Each session needs its own code.
+- **A page's own refreshes stop counting as activity.** The request a live refresh makes says so in a header, and `ApplicationController` then doesn't call `record_activity!`. It is still refused once the session has ended. Leaving the header off only keeps a session going as any click does.
+- **Your account** shows until when no code is needed, with "Ask again now", which ends the 8 hours for this session (`code-dialog-states.html#account`).
+- **The audit log** gets one entry for each action done without a new code: its purpose, and when the code it relied on was accepted.
+- **Remove on a service secret** asks "Remove DB_PASSWORD?" first (`code-secrets.html`).
 
 ### Answers to the script
 
@@ -167,29 +144,24 @@ Buttons post as plain forms. If a code is needed, the refused page answers, now 
 
 ### The words
 
-Each action supplies its own, after "Enter your code to": "approve Grow volume data on db-1", "request deleting volume data from web-old", "delete volume logs on db-1" (its approval), "replace database app on db-1", "save the secret DB_PASSWORD", "change vSphere", "make new recovery codes", "move to a new phone". Lines that explain the code on pages go (`integrations/edit.html.erb:67`, `sizes/show.html.erb:28`, the "fresh code" in `_access_control_dialogs.html.erb:99`).
+Each action supplies its own, after "Enter your code to": "approve Grow volume data on db-1", "delete volume data from web-old", "replace database app on db-1", "save the secret DB_PASSWORD", "change vSphere", "make new recovery codes", "move to a new phone". Lines that explain the code on pages go (`integrations/edit.html.erb:67`, `sizes/show.html.erb:28`, the "fresh code" in `_access_control_dialogs.html.erb:99`).
 
 ## What gets weaker, and what still holds
 
-**Weaker.** Today a stolen cookie or an unlocked computer can approve nothing. From now on, for up to 8 hours after a code, whoever has that session can approve changes, and open one and approve it. Typed names don't stop them, since the name is on the page. ADR 0006 says a stolen cookie can't approve; that stops being true.
+**Weaker.** Today a stolen cookie or an unlocked computer can approve nothing. From now on, for up to 8 hours after a code, whoever has that session can approve changes, and open one and approve it: create, resize, move, rebuild or retire an instance, change access rules and services. Typed names don't stop them, since the name is on the page. The owner was told that someone at his unlocked computer, or with a stolen session, could approve ordinary changes for up to 8 hours, and answered "i understand the tradeoffs" (2026-12-22).
 
-**The agreed list alone can be got round.** If only an action named "delete a volume" or "remove protection" asked for a new code, the same harm could be done inside the 8 hours another way:
+**Ways round the always list, within the 8 hours.** These are facts about the design. The owner had not been told of them when he answered, so nothing here says he accepted them:
 
 - **Protection:** a bypass path such as `/admin*` or `/api*` (`services/generated/access_control_file.rb:20` refuses only the whole site).
 - An address added to a list in use, or a hostname given another list (`access_control#list`, `#policy`).
 - A second hostname, without protection, routed to the same port (`TunnelRoute`, add or edit).
 - Retiring the instance, which deletes its protection file too (`AccessControl#retire_files`).
-- **Data:** retiring or rebuilding an instance whose database is on its system disk.
-- Setting backups to None, then rebuilding: `skip_rebuild_backup` applies only while a policy is on. An instance with no policy is never asked.
-- **A deletion already requested:** approving it is what erases the volume.
-
-Question 1's rule closes each of these. If the owner prefers the list alone, this section and the texts below must say that they stay open.
-
-**Still weaker with the rule.** That session can create, resize, move and rebuild with a backup, change access between tenants, install and change services, which run on your instances, upgrade PostgreSQL, promote an image, and change or remove a service secret. It can cause downtime. It can request a deletion that waits for you to approve. Two hours idle doesn't end it while Overview or Activity is open, unless question 2's suggestion is taken.
+- **Data:** retiring or rebuilding an instance whose database is on its system disk. Setting backups to None first leaves nothing to skip.
+- Approving a deletion, or a removal of protection, that was already requested.
 
 **Still holds.**
 
-- With the rule, whatever it names needs the phone at the approval, and so do replacing a database, changing an integration's credential and changing the authenticator.
+- Requesting to delete a volume or remove protection, replacing a database, changing an integration's credential and changing the authenticator need the phone every time.
 - A volume survives its instance being retired or rebuilt (ADR 0017).
 - A saved credential is never shown.
 - Another device or browser needs its own code. Sign-out ends the session at once, in the server's records.
@@ -198,47 +170,46 @@ Question 1's rule closes each of these. If the owner prefers the list alone, thi
 
 ## Text the build changes
 
-**Proposed, not accepted.** It assumes the suggested answers. The build fills in each `<date>` with the day the owner answers, and changes the words if he answers otherwise. Nothing here is changed in the mockup pull request.
+Not changed in the mockup pull request.
 
 **`docs/requirements.md`, FR-S.2.** "An approval needs a fresh second factor (TOTP) on the server, as in fleet-cmdb. (DEC-06)" becomes:
 
-> - An approval needs a second factor (TOTP, or a recovery code), checked on the server. One accepted code lasts for the working session: 8 hours. (DEC-06; owner, 2026-12-22) It counts for that signed-in session only, and ends with it. (Owner, `<date>`)
-> - A fresh second factor is a new code given for that action. It is always needed to replace a database, change an integration, or change the authenticator (a new phone, new recovery codes). (Owner, 2026-12-22)
-> - Approving a change always needs a fresh one if the change can lose data (deletes a volume, retires an instance, rebuilds one without a backup, turns backups off or cuts them back) or opens access (removes Cloudflare Access protection, adds a bypass path, lets more people in, adds a hostname without protection to a port a protected one serves, opens a port to the internet). The server decides from the change and its plan; one it can't classify needs it too. (Owner, `<date>`)
-> - The console asks for a code in one dialog, when an action needs it. Pages and forms have no code box (owner, 2026-12-22), but for setting up a new authenticator and without JavaScript (owner, `<date>`).
+> - An approval needs a second factor (TOTP, or a recovery code), checked on the server. One accepted code lasts for the working session: 8 hours from the last code, for that signed-in session only. Signing out, 2 hours idle or 12 hours signed in end it, and a page refreshing itself isn't activity. (DEC-06; owner, 2026-12-22)
+> - A fresh second factor is a new code given for that action. It is always needed to request deleting a volume, replace a database, request removing Cloudflare Access protection, change an integration, or change the authenticator (a new phone, new recovery codes). No approval needs one. (Owner, 2026-12-22)
+> - The console asks for a code in one dialog, when an action needs it. Pages and forms have no code box (owner, 2026-12-22), but for setting up a new authenticator and without JavaScript.
+> - The audit log records which code an action relied on. (Owner, 2026-12-22)
 
 **The same file, other lines:**
 
 | Line | Today | Becomes |
 |---|---|---|
 | FR-6.3, a grant | "approval with a fresh second factor" | "approval with a second factor (FR-S.2)" |
-| FR-6.9, saving a list | "approved with a fresh second factor" | "approved with a second factor, a fresh one if it lets more people in (FR-S.2)" |
-| FR-6.9, removing protection or a list's last address | "needs the name typed and a fresh second factor" | "needs the name typed, and a fresh second factor at its approval" |
+| FR-6.9, saving a list | "approved with a fresh second factor" | "approved with a second factor (FR-S.2)" |
 | The PostgreSQL minor upgrade | "with a fresh second factor" | "with a second factor (FR-S.2)" |
-| Deleting a volume | "with its name typed and a fresh second factor" | "with its name typed, and a fresh second factor at its approval" |
-| A rebuild without its backup | "skipping it takes a fresh second factor and is audited" | "a rebuild without one takes a fresh second factor at its approval, and skipping it is audited" |
+| A rebuild without its backup | "skipping it takes a fresh second factor and is audited" | "skipping it takes a second factor (FR-S.2) and is audited" |
 
-Replacing a database keeps its words.
+Deleting a volume, replacing a database and removing protection keep their words: they are about the request.
 
 **`docs/decisions/0006-operator-authentication.md`.** In the Decision, "Every approval (FR-S.2) needs a TOTP code checked on the server, with recovery codes and a documented console reset for a lost authenticator." becomes:
 
-> - Every approval (FR-S.2) needs a second factor checked on the server: a TOTP code or a recovery code, with a documented console reset for a lost authenticator. One accepted code lasts for the working session, 8 hours. What FR-S.2 lists as needing a fresh second factor always needs a new code. (Amended `<date>`; before, every approval needed its own code.)
+> - Every approval (FR-S.2) needs a second factor checked on the server: a TOTP code or a recovery code, with a documented console reset for a lost authenticator. One accepted code lasts for the working session, 8 hours. The actions FR-S.2 lists always need a new code. (Amended by the owner, 2026-12-22; before, every approval needed its own code.)
 
 In the Consequences, "An approval cannot be scripted from a stolen session cookie without the authenticator." becomes:
 
-> - For up to 8 hours after a code, a stolen or unlocked session can approve changes without the authenticator, except those FR-S.2 lists as needing a fresh second factor. It ends with the session.
+> - For up to 8 hours after a code, a stolen or unlocked session can approve changes without the authenticator. The owner was told this and accepted it on 2026-12-22. The actions FR-S.2 lists still need a new code, but some have ways round them within the 8 hours (CODE-DIALOG's spec, "What gets weaker").
 
 **Other files:**
 
-- ADRs 0001, 0003, 0016, 0017 and 0025, where they say "fresh second factor" of an approval, a request to delete or to skip a backup, or the minor upgrade, and ADR 0023's Resume (its line 166, "a second factor like any apply"): one line each, "Amended by ADR 0006 (`<date>`): see FR-S.2 for when a new code is needed."
-- `docs/backlog/specs/cloudflare-access-service.md:47`, which says removing protection asks twice.
+- ADRs 0001, 0003, 0016, 0017 and 0025, where they say "fresh second factor" of an approval, a skipped backup or the minor upgrade, and ADR 0023's Resume (its line 166, "a second factor like any apply"): one line each, "Amended by ADR 0006 (2026-12-22): see FR-S.2 for when a new code is needed."
+- `docs/backlog/specs/cloudflare-access-service.md:47`, which says the approval asks again.
 - `docs/runbooks/console-setup.md:187`, the upgrade's "fresh authenticator code".
 - `console/README.md`'s section on the second factor, comments that say "5-minute" or "fresh", and Q6 in the mockups index.
 
 ## Tests
 
 - Each purpose in the table: refused without a code and nothing done, with the header and without; inside and outside the 8 hours; a purpose on neither list fails.
-- Each row of the two approval tables asks inside the 8 hours, by each way to it, and its harmless neighbour doesn't. Every change kind has a rule. An unknown file, a missing answer, an answer for another plan, a plan with an unexpected delete, and a merged change that waits again: each asks. A list that gains an address between plan and approval asks.
+- No approval asks inside the 8 hours: a retire, a rebuild without a backup and a volume's deletion among them. Requesting the last does.
+- The 8 hours aren't extended by use; "Ask again now" ends them; a page left open goes idle after 2 hours; each action without a new code leaves its audit entry; Remove on a secret asks first.
 - 8 hours ending between page and post; another session of the same operator; a replacement or reset; a lock inside the 8 hours; the 5 minutes to finish moving phones; a code accepted by the old release doesn't count.
 - **Both endings of a session**, idle or 12 hours, and signed out in another tab: the same answer, nothing done, the form kept.
 - A plan that changes before the first post (no code asked for), and between the first and second (refused, nothing approved). The same for a volume in use and a rebuild's losses.
@@ -247,14 +218,13 @@ In the Consequences, "An approval cannot be scripted from a stolen session cooki
 - Without JavaScript: each form carries only its listed fields; a posted credential must be typed again, and a blank one is refused, not taken as "keep the saved one".
 - In a browser: a wrong code keeps the form, a secret included; over a dialog, Escape closes one; focus in and back; a filled-in code sends once; a double press does it once; nothing closes while checking; a live refresh while the dialog is open; an address that differs only after `#`; new recovery codes shown once and not kept by Back.
 
-## Questions for the owner
+## Answered
 
-1. **When should approving a change always need a new code, even within the 8 hours?** Suggested: when it can lose data or opens access.
-   - **Loses data:** deletes a volume, retires an instance, rebuilds without a backup, or turns backups off or cuts them back.
-   - **Opens access:** removes protection, adds a path that skips it, lets more people in, adds an unprotected hostname to a protected app's port, or opens a port to the internet.
-   - Everything else uses the 8 hours. Asking to delete does too, so the new code comes once, at the approval. A change the console can't judge asks.
-2. **What ends the 8 hours?** Suggested: 8 hours after your last code, signing out, 12 hours signed in, or 2 hours without you doing anything. A page left open refreshes itself and counts as you today; it would stop counting. Each device needs its own code.
-3. **Show how long is left?** Suggested: only on Your account, with an "Ask again now" button.
-4. **Within the 8 hours some buttons act on one press: Remove on a service secret, Promote, Resume, Save totals. Is that fine?** Suggested: yes, except Remove, which asks "Remove DB_PASSWORD?" first.
-5. **Should the audit log show which code an action rested on?** Suggested: yes. Today it says nothing when no new code was typed.
-6. **May two places keep a code box?** Suggested: yes. Setting up a new phone, to check that it works, and the page shown when JavaScript is off.
+By the owner on 2026-12-22, to the questions as the coordinator put them to him.
+
+1. **Does retiring an instance need a new code?** No. Its name typed, and the 8 hours.
+2. **Does rebuilding without a backup?** No.
+3. **Deleting a volume and removing protection ask twice today. Still both?** "just one approval, new code not needed". The coordinator reads this as: the new code is for the request, as agreed earlier, and the approval uses the 8 hours. He is being told it was read that way.
+4. **"smaller details sound good":** the 8 hours count from the last code and don't restart with use. Sign-out, 2 hours idle or 12 hours signed in end them, and each device needs its own code. A page left open isn't activity. Your account shows the time left, with "Ask again now". Removing a service secret asks first. The audit log records which code an action relied on.
+
+**Chosen while designing; the owner was told:** the new-phone scan step and the page without JavaScript keep a box.
