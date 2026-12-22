@@ -10,11 +10,12 @@ module Runs
   # - Its check is the root's Terraform plan, which may change only the tunnel's module, and Ansible's check; one
   #   approval binds both (TunnelPlan).
   # - Its apply runs Terraform, then Ansible: for a Remove, Ansible stops cloudflared first, then Terraform destroys the
-  #   tunnel. For the Ansible run that writes the credential, the worker reads the root's sensitive output with the state
-  #   bucket's key alone, masks it before anything else is logged, and passes it in the environment only.
+  #   tunnel. The Ansible run gets the tunnel's credential as every services apply on the instance does
+  #   (Runs::TunnelCredential), once Terraform has created it.
   #
-  # The root's credentials (vSphere, Cloudflare, the state bucket) are opened only for such a change: a services change of
-  # anything else holds none of them.
+  # The root's credentials (vSphere, Cloudflare, the state bucket) are opened only for such a change. A services change
+  # of anything else on an instance with the tunnel opens the state bucket's key alone, to read its credential; on any
+  # other instance, none of them.
   module TunnelWork
     include CloudflareRecords
 
@@ -126,32 +127,6 @@ module Runs
     def apply_tunnel(change, log, workspace)
       Runs::TerraformLock.hold(change.root) { terraform_apply(log, workspace, root_dir(workspace, change.root)) }
       log.console("Applied #{change.instance_name}'s tunnel in #{Tenants::Roots.path(change.root)}.")
-    end
-
-    # The tunnel's credential from the root's state, read once its apply has created the tunnel: masked at once, before
-    # anything else is logged, and returned for the play's environment only. Never stored or logged.
-    def tunnel_credential(change, log, workspace)
-      root = root_dir(workspace, change.root)
-      out = workspace.join("tunnel-credential")
-      terraform_tool(log).run([ "terraform", "output", "-raw", "tunnel_#{change.instance_name}_credential" ], env: state_env(workspace), chdir: root.to_s, stdout_to: out.to_s)
-      value = out.read
-      out.delete
-      wrong = "the root's tunnel_#{change.instance_name}_credential output isn't a tunnel's credentials"
-      raise Runs::Failure.new("error", wrong) if value.length < RunLog::Masker::MIN_LENGTH
-
-      log.add_secret("tunnel_credential", value)
-      parsed = begin
-        JSON.parse(value)
-      rescue JSON::ParserError
-        nil
-      end
-      secret = parsed["TunnelSecret"] if parsed.is_a?(Hash)
-      raise Runs::Failure.new("error", wrong) unless secret.is_a?(String) && secret.length >= RunLog::Masker::MIN_LENGTH
-
-      log.add_secret("tunnel_secret", secret)
-      { "OP_WORKS_TUNNEL_CREDENTIAL" => value }
-    ensure
-      FileUtils.rm_f(out) if out
     end
   end
 end

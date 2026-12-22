@@ -12,7 +12,8 @@ module Runs
   #
   # Cloudflare Tunnel (CLOUDFLARE-TUNNEL-SERVICE, Runs::TunnelWork): a change that writes or deletes its tunnel file binds
   # its approval to the root's plan too, and applies Terraform, then Ansible, with the tunnel's credential in the
-  # play's environment; its Remove stops cloudflared first, then Terraform destroys the tunnel.
+  # play's environment; its Remove stops cloudflared first, then Terraform destroys the tunnel. Any other change's apply on
+  # an instance with the tunnel passes the credential too (Runs::TunnelCredential), so one that lost it gets it back.
   #
   # The GitHub runner (RUNNER-REGISTRATION-SCOPE, Runs::RunnerRegistration): a change of the runner (or Check and
   # approve's apply) gets a registration token for each of its runners and, best effort, removal tokens for the target
@@ -23,6 +24,7 @@ module Runs
     include AnsibleWork
     include FleetEnrollment
     include TunnelWork
+    include TunnelCredential
     include RunnerRegistration
 
     job_type "service_apply"
@@ -34,7 +36,7 @@ module Runs
     validate_parameters { |values| { "change_request" => "is for another tenant" } unless ChangeRequest.find(values["change_request"]).root == values["tenant"] }
     limits_concurrency to: 1, key: ->(run_id) { Runs::ServiceProposeJob.ansible_key(run_id) }, duration: 8.hours # longer than its commands' timeouts together
 
-    def secrets_for(run) = failing_change(change_request(run), from: CHANGE_STATE) { super.merge(fleet_secrets) }
+    def secrets_for(run) = failing_change(change_request(run), from: CHANGE_STATE) { super.merge(fleet_secrets, tunnel_secrets(change_request(run).root, change_request(run).instance_name)) }
 
     def execute(run, log)
       change = change_request(run)
@@ -67,6 +69,8 @@ module Runs
             raise Runs::Failure.new("needs_approval", "main's services file#{', Terraform plan' if terraform} or Ansible roles aren't the ones approved: nothing was applied, and a new check waits for approval")
           end
 
+          # Before any play too: a tunnel change's own is read once its Terraform is applied, below.
+          env = env.merge(tunnel_env(log, workspace, change.root, change.instance_name, content)) unless terraform
           # The runner's tokens first, before any play that removes something: a Remove's deregistration needs them.
           runner = runner_inputs(content)
           env = env.merge(runner_env(log, change, runner))
@@ -78,7 +82,7 @@ module Runs
             steps.start(change.removes_tunnel? ? :delete_tunnel : :update_tunnel) if terraform
             apply_tunnel(change, log, workspace) if terraform
             steps.start(:update_services)
-            env = env.merge(tunnel_credential(change, log, workspace)) if change.tunnel_values
+            env = env.merge(tunnel_credential(log, workspace, change.root, change.instance_name)) if change.tunnel_values
             recap = playbook(log, workspace, host, env.merge(fleet_env(log, change.root, change.instance_name, content)), check: false)
             drop_unused_host(run, log, change.root, change.instance_name)
             unless recap&.finished?

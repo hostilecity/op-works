@@ -127,7 +127,7 @@
           - cloudflare_tunnel_id is match('^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
         fail_msg: >-
           The tunnel's credential isn't on the instance and the run has none. The console's worker passes it when it
-          applies a change of the tunnel; a run from a laptop can't.
+          applies the instance's services; a run from a laptop can't.
         quiet: true
       when: not ansible_check_mode
 
