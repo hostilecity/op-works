@@ -58,11 +58,15 @@ module Runs
         end
       end
 
-      # What the network tells its instances to use, with one address said once: "gateway, DNS and time server 198.51.100.1".
+      # What the network tells its instances to use, with one address said once: "gateway, DNS and
+      # time server 198.51.100.1", and "no time server" for one it doesn't give.
       def told_clients(action)
         named = { "routers" => "gateway", "dns_servers" => "DNS", "ntp_servers" => "time server" }
         by_address = named.keys.group_by { |key| say(action, :after, key) { shown(_1) } }
-        by_address.except("", "none").map { |address, keys| "#{named.values_at(*keys).to_sentence(last_word_connector: " and ")} #{address}" }.join(", ")
+        by_address.flat_map do |address, keys|
+          words = named.values_at(*keys)
+          address.empty? || address == "none" ? words.map { "no #{_1}" } : "#{words.to_sentence(last_word_connector: " and ")} #{address}"
+        end.join(", ")
       end
 
       # Created, as the block says, or deleted in a step that removes the tenant, whose own rows say so.

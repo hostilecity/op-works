@@ -14,9 +14,9 @@ A rebuild keeps the instance's static MAC address, but the new machine has a new
 
 Found on 2026-12-22, on the first tenants created after CHANGE-PAGE: every new tenant's second change also listed `domain_name <the firewall's domain> → none` and `ntp_servers <gateway> → none` for each existing tenant, and an apply didn't end it.
 
-The provider's `auto_collect` is on by default. With it on, OPNsense's `KeaDhcpv4::setNodes` fills in a subnet's gateway, DNS and time server, and from 26.7.11 its domain name, whenever Kea's settings are saved. The worker saves them for each new tenant, to add its interface to Kea's list. Terraform wants the values the module leaves out to be empty, so the next plan removes them, until the next tenant.
+The provider's `auto_collect` is on by default. With it on, OPNsense's `KeaDhcpv4::setNodes` fills in a subnet's gateway, DNS, time server and domain name, whenever Kea's settings are saved. The worker saves them for each new tenant, to add its interface to Kea's list. Terraform wants the values the module leaves out to be empty, so the next plan removes them, until the next tenant.
 
-It is the same resource, so it is fixed here, with one apply for both: `auto_collect = false`, and `ntp_servers` written out beside `routers` and `dns_servers`, since OPNsense no longer fills it in. `domain_name` stays unset. Up to 26.7.10 Kea then gives out the firewall's domain name anyway; from 26.7.11 it gives out none, so a tenant's instances have no search domain from DHCP.
+It is the same resource, so it is fixed here, with one apply for both: `auto_collect = false`, and `ntp_servers` written out beside `routers` and `dns_servers`, since OPNsense no longer fills it in. `domain_name` stays unset. A tenant's instances then get no search domain from DHCP, so a short name in the firewall's own domain, such as the ESXi host's, no longer resolves on them.
 
 None of the modules' other OPNsense resources has this: 26.7.11's models for filter rules, port forwards, aliases and VLAN devices fill nothing in when they are saved, and the provider itself ignores the name OPNsense gives a VLAN device.
 

@@ -620,7 +620,8 @@ RSpec.describe Runs::ChangeSummary do
 
     it "says each address a network tells its instances to use, and lists a switch the console has the other way" do
       subnet = ->(**over) { summary(tenant_change("assign"), plan_of(planned('module.tenant["shop"].opnsense_kea_subnet.this[0]', "create", after: kea.merge(over.transform_keys(&:to_s))))) }
-      expect(rows(subnet.(dns_servers: [ "198.51.100.9" ], ntp_servers: []))).to eq([ [ "Address range", "198.51.100.0/28", "Gives out 198.51.100.2-198.51.100.14, gateway 198.51.100.1, DNS 198.51.100.9" ] ])
+      expect(rows(subnet.(dns_servers: [ "198.51.100.9" ], ntp_servers: []))).to eq([ [ "Address range", "198.51.100.0/28", "Gives out 198.51.100.2-198.51.100.14, gateway 198.51.100.1, DNS 198.51.100.9, no time server" ] ])
+      expect(rows(subnet.(routers: [], dns_servers: nil)).sole.last).to end_with(".14, no gateway, no DNS, time server 198.51.100.1")
       %w[auto_collect match_client_id].each do |switch|
         facts = subnet.(switch => true)
         expect(facts["complete"]).to be(false)
