@@ -1,6 +1,6 @@
 # ADR 0001: Git is the source of truth
 
-- Status: Proposed; one exception made by [ADR 0023](0023-tenants-own-roots-cross-state-moves.md), approved by the owner on 2026-12-13: abandoning a half-imported move between tenants runs `terraform state rm` of exactly its import addresses, under the target root's lock, as a console run the owner starts with a second factor, followed by a reviewed Revert; **a second exception made by ACCESS-PORTS (owner's decision of 2026-12-16, option A), approved by the owner on 2026-12-16 (merged in pull requests #299 and #302; mockups #284): the ports a VM exposes live only in the console's database** (below, "Exception: exposed ports"); **a third exception made by CLOUDFLARE-ACCESS-SERVICE ([ADR 0025](0025-cloudflare-access-allow-lists.md)), approved by the owner on 2026-12-17 (mockup pull request #317): the email addresses on Cloudflare Access allow lists live only in the console's database** (below, "Exception: Cloudflare Access allow lists")
+- Status: Proposed; one exception made by [ADR 0023](0023-tenants-own-roots-cross-state-moves.md), approved by the owner on 2026-12-13: abandoning a half-imported move between tenants runs `terraform state rm` of exactly its import addresses, under the target root's lock, as a console run the owner starts with a second factor, followed by a reviewed Revert; **a second exception made by ACCESS-PORTS (owner's decision of 2026-12-16, option A), approved by the owner on 2026-12-16 (merged in pull requests #299 and #302; mockups #284): the ports a VM exposes live only in the console's database** (below, "Exception: exposed ports"); **a third exception made by CLOUDFLARE-ACCESS-SERVICE ([ADR 0025](0025-cloudflare-access-allow-lists.md)), approved by the owner on 2026-12-17 (mockup pull request #317): the email addresses on Cloudflare Access allow lists live only in the console's database** (below, "Exception: Cloudflare Access allow lists"); **a fourth exception, decided by the owner on 2026-12-22 and not built yet: the worker takes a volume's disk off its VM through the vSphere API** (below, "Exception: detaching a volume")
 - Decision issue: DEC-01
 - Requirements: `FR-S.1`, `FR-S.2`, `FR-2.2`, `FR-2.3`, `FR-4.2`, `NFR-1`
 
@@ -38,3 +38,12 @@ Proposed on 2026-12-17 in [ADR 0025](0025-cloudflare-access-allow-lists.md) and 
 
 - Cloudflare Access is generated Terraform changed through pull requests as above, but the email addresses on an allow list are kept only in the console's database; the generated file names the list. The worker passes the addresses to Terraform as a sensitive variable at plan and apply, so they are in Terraform state, never in git. The repository is to be published, and an address in git would stay in its history.
 - Saving a list has no file to change: it is a change with no pull request whose plans are of main as it is with the new addresses, approved with a fresh second factor and applied like any other.
+
+## Exception: detaching a volume (VOLUME-DELETE-ATTACHED; owner, 2026-12-22; not built yet)
+
+The owner chose "the console detaches for you" on 2026-12-22, after a hand test showed that Terraform can't take a volume's disk off a VM created from an image ([ADR 0017](0017-persistent-volumes.md), #386). So one change to vSphere is made by the worker itself, not by applying a commit:
+
+- **Only this:** removing one volume's disk from one VM, keeping its file. Never a file's deletion, and never another device.
+- **Git still comes first.** The change is a pull request with an approval, as any other. The worker takes the disk off only once it is merged and main says the volume is unattached. Terraform must then find nothing to change for that volume and that VM's disks.
+- **Terraform state is still never written by the console,** other than by Terraform's own apply.
+- The worker's shutdown and power-on around a Grow or a rebuild (ADR 0017) change a VM's power, not its configuration, and are as they were.

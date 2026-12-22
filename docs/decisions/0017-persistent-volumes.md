@@ -77,9 +77,9 @@ The rebuild in the decision above, as built. Each point is the owner's, 2026-12-
 
 ## Amendment: detaching a volume (VOLUME-DELETE-ATTACHED; owner, 2026-12-22)
 
-Not built yet: the mockups wait for the owner's approval, and the detach for its hand test.
+Not built yet. The owner decided the first three points; the mockups, the open questions and the details in [the spec](../backlog/specs/volume-delete-attached.md) wait for him, and the detach for its hand test.
 
-- **Detach, then Delete** (owner, 2026-12-22: "Two-step: Detach, then Delete"). Detach is a change of its own on an attached volume. The console unmounts it, and the worker takes its disk off the instance through the vSphere API and keeps the file ("the console detaches for you"). It is then unattached, in the instance's volumes file, as a retired instance's volume is. It can be attached again or deleted. Until now, only a retire detached a volume.
-- **Terraform can't do it.** On an instance created from an image it never takes the disk off (hand test, 2026-12-22, #386), and on any instance it deletes the file first.
-- **A failed unmount stops it before anything else** (owner, 2026-12-22), with nothing changed.
-- **Delete is for an unattached volume only, and is idempotent** (owner, 2026-12-22): tried again after a partial or finished delete, it ends well, a file already gone included.
+- **Detach, then Delete** (owner: "Two-step: Detach, then Delete"). Detach is a change of its own on an attached volume. It leaves the volume unattached, in the instance's volumes file, as a retired instance's is. It can then be attached again or deleted. Until now, only a retire detached a volume.
+- **The worker takes the disk off** (owner: "the console detaches for you"), through the vSphere API, keeping the file. That is an exception to [ADR 0001](0001-git-is-the-source-of-truth.md), written there.
+- **Safe and repeatable** (owner: "`umount` errors block cleanly before any destructive action; Delete is idempotent"). A volume that can't be unmounted, or that anything still holds, isn't detached. A Delete tried again ends well, a file already gone included.
+- **Why not Terraform.** On an instance created from an image it never takes the disk off (hand test, 2026-12-22, #386). On any instance, by Terraform's source, it deletes the file before it detaches the disk; that hasn't been seen in a real apply.

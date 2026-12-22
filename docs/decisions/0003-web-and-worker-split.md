@@ -76,3 +76,11 @@ A GitHub runner install registers a count of runners to one organization or one 
 ## Amendment: the volumes step (VOLUME-DISKS, 2026-12-20; approved by the owner, 2026-12-20)
 
 One job type, `volumes` (tenant, instance), Ansible limited to that host, as `runner_restart`. ADR 0017's amendment (owner, 2026-12-19) has an Ansible step format a blank volume and mount it after the apply; this is that step. The worker starts it once an Add or an Attach of a volume is applied, once a request of an instance with volumes is applied (owner, 2026-12-21: first boot's cloud-init mounts them, and this run shows in the console whether it did, waiting for the instance and for cloud-init first), from a failed run's Retry, and after a Grow that left its instance off (owner, 2026-12-21: once by the first plan that sees the instance running again, and from Disks' Grow filesystem). `ansible/volumes.yml` runs the `volumes` role for the instance's volumes, which the inventory reads from its instance file (name and SCSI unit only): it formats a disk only when it has no filesystem or partition-table signature and no partitions, mounts it by label at `/srv/<name>` with `nofail`, and grows its filesystem to its disk. It takes no command, name or path from the browser.
+
+## Amendment proposed: detaching a volume (VOLUME-DELETE-ATTACHED, 2026-12-22; for the owner's approval)
+
+Not built yet. The owner decided that the console detaches a volume ("the console detaches for you", 2026-12-22); the permission below is a question for him in [the spec](../backlog/specs/volume-delete-attached.md).
+
+- **No new job type.** A Detach runs in `propose` and `apply`, as a volume's Grow and Delete do.
+- **One more privilege on the VM account:** `VirtualMachine.Config.RemoveDisk` (Virtual machine › Change Configuration › Remove disk). A standalone ESXi host has no folders to limit it to, so it covers every VM on the host. The worker sends one kind of request with it: the removal of a volume's own disk, found by its exact file on the approved VM, with no file operation. The integration's Test checks for it and names it.
+- The web app still holds no credential, and only shows what the last Test found.
