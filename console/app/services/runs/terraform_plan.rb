@@ -219,14 +219,14 @@ module Runs
     def attached_instance(path) = attached_volumes.dig(self.class.volume_path(path), :instance)
 
     # Whether a VM's in-place update (a resource change) only detaches the volume at path, for its Delete (ADR 0017):
-    # every other setting and every other disk as before, the volume's disk gone, or kept in its place under the
-    # provider's detached label (detached?). A setting only known after the apply (after_unknown) is the provider's, not
-    # the change's.
+    # every other setting and every other disk as before, the volume's disk kept in its place under the provider's
+    # detached label (detached?). A disk only gone from the list isn't detached by the apply (detaches_disks?). A setting
+    # only known after the apply (after_unknown) is the provider's, not the change's.
     def detaches_only?(change, path)
       path = self.class.volume_path(path)
       before, after = change.fetch("change").values_at("before", "after").map(&:to_h)
       unknown = change.dig("change", "after_unknown").to_h
-      return false if differing(before.except("disk"), after.except("disk"), unknown).any?
+      return false if differing(before.except("disk"), after.except("disk"), unknown).any? || !detaches_disks?(change)
 
       old = Array(before["disk"]).map(&:to_h)
       kept = old.reject { attached?(_1) && self.class.volume_path(_1["path"]) == path }
@@ -234,9 +234,9 @@ module Runs
 
       now = Array(after["disk"]).map(&:to_h).zip(Array(unknown["disk"]))
       at = old.index { attached?(_1) && self.class.volume_path(_1["path"]) == path }
-      now.delete_at(at) if now.size == old.size && detached?(old[at], *now[at])
-      return false unless kept.size == now.size
+      return false unless now.size == old.size && detached?(old[at], *now[at])
 
+      now.delete_at(at)
       kept.zip(now).all? { |was, (is, computed)| differing(was, is, computed).empty? }
     end
 
@@ -283,7 +283,7 @@ module Runs
         unknown = Array(change.dig("change", "after_unknown", "disk"))
         next if before == after
 
-        why = disk_difference(before, after.zip(unknown), deleting) or next
+        why = disk_difference(before, after.zip(unknown), detaches_disks?(change) ? deleting : []) or next
         labels = before.reject { attached?(_1) }.map { _1["label"] }.compact.uniq
         "The plan would change #{vm_name(change)}'s disks beyond growing #{labels.any? ? labels.to_sentence : 'its disk'} (#{why}): refused."
       end
@@ -363,10 +363,14 @@ module Runs
 
     # What the provider labels a disk its plan takes off the VM (hashicorp/vsphere 2.12.0, DiskDiffOperation): it stays in
     # the plan's list, in its place, a copy of the old one with only the label changed. The second is a disk whose file
-    # is destroyed, never an attached one's. It skips this for a VM whose configuration has ovf_deploy, whose list then
-    # only gets shorter.
+    # is destroyed, never an attached one's.
     DETACHED_LABEL = "<remove, keep disk>".freeze
     REMOVED_LABELS = [ DETACHED_LABEL, "<deleted>" ].freeze
+
+    # Whether the provider detaches a disk its plan takes off this VM (a resource change): not while the VM has ovf_deploy
+    # (one the console created from an image). It then skips DiskDiffOperation, so the disk is only gone from the list,
+    # and its apply, which detaches only the disks labelled so (diskApplyOperationDelete), leaves it on the VM.
+    def detaches_disks?(change) = Array(change.dig("change", "after").to_h["ovf_deploy"]).none?
 
     # Whether new is the attached disk old as the provider plans its detach, its file kept: the label and nothing else.
     def detached?(old, new, unknown)
@@ -399,18 +403,19 @@ module Runs
 
     # The attached volumes': each keeps its label, its unit and its other settings, or is detached by its own Delete. Its
     # size is its vsphere_virtual_disk's, which grows on its own. A volume only in after is one added or attached. Its own
-    # Delete's disk is gone from after, or there once, as the provider labels one it detaches (detached?); a disk under
-    # one of those labels anywhere else is refused.
+    # Delete's disk is there once, as the provider labels one it detaches (detached?); one only gone from after, which
+    # the apply would leave on the VM, and a disk under one of those labels anywhere else are refused.
     def volume_difference(before, after, deleting)
       detaching = before.select { deleting.include?(self.class.volume_path(_1["path"])) }
       paths = after.map { |disk, _| self.class.volume_path(disk["path"]) }.tally
-      after = after.reject { |disk, unknown| paths[self.class.volume_path(disk["path"])] == 1 && detaching.any? { detached?(_1, disk, unknown) } }
+      gone, after = after.partition { |disk, unknown| paths[self.class.volume_path(disk["path"])] == 1 && detaching.any? { detached?(_1, disk, unknown) } }
+      gone = gone.map { |disk, _| self.class.volume_path(disk["path"]) }
       found = after.to_h { |disk, unknown| [ self.class.volume_path(disk["path"]), [ disk, unknown ] ] }
       before.each do |old|
         path = self.class.volume_path(old["path"])
         new, unknown = found[path]
-        next if new.nil? && deleting.include?(path)
-        return "#{old['label'].inspect} (#{path}) would be detached" if new.nil?
+        next if gone.include?(path)
+        return "#{old['label'].inspect} (#{path}) would be left out, which doesn't detach it" if new.nil?
         return "#{old['label'].inspect} relabelled #{new['label'].inspect}" if old["label"] != new["label"]
         if old["unit_number"] != new["unit_number"]
           return "#{old['label'].inspect} would move from unit #{self.class.scsi_target(old['unit_number'])} to #{self.class.scsi_target(new['unit_number'])}"
@@ -446,12 +451,22 @@ module Runs
         before, after = change.fetch("change").values_at("before", "after").map(&:to_h)
         path = self.class.volume_path(before["vmdk_path"] || after["vmdk_path"])
         next "The plan would replace volume #{path}, deleting its data: refused." if actions.include?("create") && actions.include?("delete")
-        next (deleting.include?(path) ? nil : "The plan would delete volume #{path}, which this change doesn't ask for: refused.") if actions == %w[delete]
+        next delete_refusal(path, deleting) if actions == %w[delete]
         next recreate_refusal(change["address"], path) if actions == %w[create]
         next unless actions == %w[update]
 
         volume_update_refusal(path, before, after, change.dig("change", "after_unknown"), powers_off: growing.include?(path))
       end
+    end
+
+    # A volume's own Delete only, and never while a VM has it and the plan leaves that VM alone: its file would go from
+    # under the VM. A VM the plan changes is checked with its disks (volume_difference).
+    def delete_refusal(path, deleting)
+      return "The plan would delete volume #{path}, which this change doesn't ask for: refused." unless deleting.include?(path)
+
+      on = attached_volumes.dig(path, :instance) or return nil
+      changed = changes.any? { |change| change["type"] == "vsphere_virtual_machine" && Array(change.dig("change", "before").to_h["disk"]).any? { self.class.volume_path(_1.to_h["path"]) == path } }
+      "The plan would delete volume #{path} while it is attached to #{on}: refused." unless changed
     end
 
     # A volume's file created at an address that refresh found gone (resource_drift: deleted outside Terraform) or that the

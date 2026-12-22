@@ -84,7 +84,9 @@
                 <% end %>
                 <% if instance.nil? %><%= link_to "Attach", disks_list_path(@filters, attach: volume.id), id: "attach_#{volume.id}", class: "btn-outline btn-sm2", "aria-label": "Attach #{row.name}" %><% end %>
                 <%= link_to "Grow", disks_list_path(@filters, grow_volume: volume.id), id: "grow_volume_#{volume.id}", class: "btn-outline btn-sm2", "aria-label": "Grow #{row.name}#{" on #{instance.name}" if instance}" %>
-                <% if (users = @volume_users.fetch(volume.id, [])).any? %>
+                <% if @undetachable.include?(volume.id) %>
+                  <span class="text-xs text-muted" id="<%= key %>_cant_delete">Can't delete yet: attached to <%= instance.name %></span>
+                <% elsif @volume_users.fetch(volume.id, []).any? %>
                   <button type="button" class="btn-outline btn-sm2 text-fail! cursor-not-allowed opacity-45" disabled aria-describedby="<%= key %>_in_use">Delete</button>
                   <span class="text-xs text-muted" id="<%= key %>_in_use" title="<%= @volume_data.fetch(volume.id, []).to_sentence %>">In use</span>
                 <% else %>

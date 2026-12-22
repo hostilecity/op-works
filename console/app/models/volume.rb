@@ -66,6 +66,9 @@ class Volume < ApplicationRecord
     users.map { |role, input| catalog&.entries&.dig(role)&.placements.to_h.key?(input) ? catalog.fetch(role).placement_label(input) : "#{role}'s #{input}" }
   end
 
+  # Why the volume name can't be deleted while it is attached to the instance on (VOLUME-DELETE-ATTACHED).
+  def self.undetachable_words(name, on) = "Can't delete yet: volume #{name} is attached to #{on}"
+
   # Where each of an instance's services' placeable paths is (VOLUME-ROLES), for the Disks screen's Service data column:
   # [[the volume's name, or nil for the system disk, its label]], from its services and the catalog.
   def self.placements(services, catalog = recorded_catalog)

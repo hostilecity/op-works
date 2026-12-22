@@ -253,13 +253,23 @@ class ChangeRequest < ApplicationRecord
 
   # Why a volume's Delete can't be approved, or nil: a service whose input on main, as the worker last recorded it, or in
   # an open services change of the instance, is on the volume (Volume.use_refusal; owner, 2026-12-19). Checked when it
-  # is opened and here; the apply checks main's file again just before the unmount (Runs::VolumeSequence).
+  # is opened and here; the apply checks main's file again just before the unmount (Runs::VolumeSequence). Or, first, an
+  # instance Terraform can't detach the volume from (undetachable_volume).
   def volume_in_use
     return nil unless kind == "volume_delete" && attached_volume?
+    return "#{undetachable_volume}. Reject this change." if undetachable_volume
 
     mount = "/srv/#{File.basename(volume_path, '.vmdk')}"
     refusal = Volume.use_refusal(Volume.instance_services(root, instance_name), mount)
     "#{refusal}. Reject this change." if refusal
+  end
+
+  # Why a Delete's apply couldn't detach its volume, by the instance's file it writes, or nil: the file has an image
+  # (VolumeChangeRequest#undetachable?), as a change opened before that was refused may.
+  def undetachable_volume
+    return nil unless kind == "volume_delete" && files.first.to_h.dig("write", "image_ovf").present?
+
+    Volume.undetachable_words(File.basename(volume_path, ".vmdk"), instance_name)
   end
 
   # Why a rebuild can't be approved, or nil (VOLUME-REBUILD; owner, 2026-12-21): a service whose data is on the system

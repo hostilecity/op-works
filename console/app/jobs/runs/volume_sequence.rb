@@ -120,6 +120,9 @@ module Runs
     # merged: main no longer declares the volume, so its root's plans are refused until the Delete is applied.
     def unmount_volume!(change, run, log, workspace, merged:)
       name = volume_name(change)
+      # The plan check refused it already when the change was planned; this is for one planned before that check.
+      raise Runs::Failure.new("refused", "#{change.undetachable_volume}; #{unmount_next(merged)}") if change.undetachable_volume
+
       refuse_in_use!(change, workspace.join("repo"), merged:)
       ansible = Runs::VolumeAnsible.new(run:, credentials: @credentials, ssh_user: @ssh_user)
       recap = ansible.unmount(log, workspace, change.root, change.instance_name, name)

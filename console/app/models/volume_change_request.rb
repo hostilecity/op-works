@@ -11,7 +11,9 @@
 # Delete takes the volume's name typed and a fresh second factor (the controller checks both), and is refused while a
 # service has a path on it (owner, 2026-12-19). Until VOLUME-ROLES records where a role keeps its data, a service has a
 # path on a volume when an input in main's services file names /srv/<name> or a path under it. The file is written
-# without the volume, so without its prevent_destroy, for that apply only; the worker unmounts it first.
+# without the volume, so without its prevent_destroy, for that apply only; the worker unmounts it first. It is refused
+# while the volume is attached to an instance created from an image, which Terraform can't detach it from
+# (VOLUME-DELETE-ATTACHED).
 class VolumeChangeRequest
   include ActiveModel::Model
   include ActiveModel::Attributes
@@ -60,6 +62,10 @@ class VolumeChangeRequest
     ChangeRequest.hold_refusal([ volume.tenant ])
   end
 
+  # Whether a Delete can't work: the volume is attached to an instance whose file has an image (ovf_path), so the apply
+  # wouldn't detach it (Runs::TerraformPlan#detaches_disks?). Without one, or when it can't be told, the plan check decides.
+  def undetachable? = !grow? && instance.present? && generated_values.to_h["image_ovf"].present?
+
   def conflict_message = "Another change of #{volume&.name || 'this volume'}'s file was opened just now: open it from Activity, or try again."
 
   def submit!(actor:)
@@ -76,6 +82,7 @@ class VolumeChangeRequest
     refusal = ResizeRequest.new(instance:).refusal(verb: "#{action} a volume")
     return refusal if refusal
     return "#{instance.name}'s file on main doesn't declare #{volume.name}: refresh, then #{action} it." unless declared.any? { _1["path"] == volume.path }
+    return "#{Volume.undetachable_words(volume.name, instance.name)}." if undetachable?
     # A services change open for the instance may put a path on the volume once it is applied.
     if !grow? && (open = ChangeRequest.pending.find_by(target_path: Generated::ServicesFile.path_for(instance.tenant, instance.name)))
       return "Change ##{open.id} changes #{instance.name}'s services: finish it first."

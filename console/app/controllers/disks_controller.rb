@@ -128,6 +128,8 @@ class DisksController < ApplicationController
     # The services using each attached volume, which disable its Delete: every instance's recorded services, read once.
     services = InstanceService.where(tenant: instances.map(&:tenant).uniq, name: instances.map(&:name).uniq).index_by { [ _1.tenant, _1.name ] }
     catalog = Volume.recorded_catalog
+    # Those whose Delete can't work while they are attached (VOLUME-DELETE-ATTACHED): a reason takes its place.
+    @undetachable = current_volumes.select { _1.instance_name && VolumeChangeRequest.new(action: "delete", volume_id: _1.id).undetachable? }.to_set(&:id)
     @volume_users = current_volumes.select(&:instance_name).to_h { [ _1.id, Volume.users(services[[ _1.tenant, _1.instance_name ]]&.services, _1.mount, catalog) ] }
     # The Service data column (VOLUME-ROLES): what each disk holds of its instance's services, by the catalog's names.
     @volume_data = @volume_users.transform_values { Volume.user_labels(_1, catalog) }
