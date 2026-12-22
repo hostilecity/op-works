@@ -35,6 +35,14 @@ RSpec.describe "Cloudflare Tunnel jobs" do
                                             "change" => { "actions" => [ "create" ], "after" => {} } } } }
   end
 
+  # The secrets the stand-ins printed, masked by name in the run's log, and none of their values.
+  def expect_masked(run)
+    text = lines(run).join("\n")
+    expect(lines(run)).to include("credential: [tunnel_credential+tunnel_secret]", "secret alone: [tunnel_secret]", "bucket key: [state_bucket_key]")
+    expect(text).not_to include(secret)
+    expect(text).not_to include(JSON.parse(Integration.for("state_bucket").credential).fetch("private_key").lines[1].strip)
+  end
+
   def main_has(path, content)
     FileUtils.mkdir_p(fake.join("files", File.dirname(path)))
     fake.join("files", path).write(content)
@@ -59,8 +67,16 @@ RSpec.describe "Cloudflare Tunnel jobs" do
     recap
     record = %(ruby -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..], dir: Dir.pwd, env: ENV.to_h }.to_json) }' -- "$(basename "$0")" "$@")
     { "ansible-inventory" => %(cat "#{fake}/inventory.json"),
-      "ansible-playbook" => %(echo "PLAY RECAP ****"; cat "#{fake}/recap"; echo),
+      # Each prints the secrets it was given, as a tool's own error could, so a spec sees that the log masks them.
+      "ansible-playbook" => <<~SH,
+        if [ -n "$OP_WORKS_TUNNEL_CREDENTIAL" ]; then
+          echo "credential: $OP_WORKS_TUNNEL_CREDENTIAL"
+          ruby -rjson -e 'puts "secret alone: " + JSON.parse(ENV.fetch("OP_WORKS_TUNNEL_CREDENTIAL")).fetch("TunnelSecret")'
+        fi
+        echo "PLAY RECAP ****"; cat "#{fake}/recap"; echo
+      SH
       "terraform" => <<~SH }.each do |tool, body|
+        if [ -n "$GOOGLE_CREDENTIALS" ]; then ruby -rjson -e 'warn "bucket key: " + JSON.parse(ENV.fetch("GOOGLE_CREDENTIALS")).fetch("private_key").lines[1]'; fi
         case "$1" in
           init) echo "Terraform has been successfully initialized!"; [ "$2" = "-backend=false" ] || touch .initialised; if [ "$2" = "-backend=false" ]; then cp "#{fake}/lock_after" .terraform.lock.hcl; fi ;;
           plan) echo "Plan: 2 to add, 0 to change, 0 to destroy."; exit "$(cat "#{fake}/plan_exit")" ;;
@@ -335,7 +351,7 @@ RSpec.describe "Cloudflare Tunnel jobs" do
       playbook = tool_calls("ansible-playbook").sole
       expect(playbook["env"]["OP_WORKS_TUNNEL_CREDENTIAL"]).to eq(credential)
       expect(playbook["args"]).not_to include(credential)
-      expect(lines(run).join("\n")).not_to include(secret)
+      expect_masked(run)
       expect(lines(run)).to include("Applied cloudflared's tunnel in #{root}.")
       expect(tool_calls("terraform", "plan").sole["args"]).to include("-lock-timeout=5m")
     end
@@ -405,7 +421,7 @@ RSpec.describe "Cloudflare Tunnel jobs" do
         answer("credential", output)
         change = approved([ services, { "tunnel" => tunnel.merge("routes" => [], "install" => true) } ], content: services_file.content, plan: tunnel_plan)
         _run, change = applied(change)
-        expect(change.failure).to eq("the root's tunnel_cloudflared_credential output isn't a tunnel's credentials"), output
+        expect(change.failure).to eq("the root's tunnel_cloudflared_credential output isn't a tunnel's credentials: nothing was changed on cloudflared"), output
         expect(tool_calls("ansible-playbook").map { _1["args"].first }).not_to include("playbook.yml")
         change.update_columns(state: "superseded") # merged and failed, it would hold the file
       end
@@ -434,7 +450,7 @@ RSpec.describe "Cloudflare Tunnel jobs" do
         expect(play["env"]["OP_WORKS_TUNNEL_CREDENTIAL"]).to eq(credential)
         expect(play["env"]).not_to include("GOOGLE_CREDENTIALS")
         expect(play["args"].join(" ")).not_to include(secret)
-        expect(lines(run).join("\n")).not_to include(secret)
+        expect_masked(run)
       end
 
       it "gives an edited route's play the credential, reading it with the state bucket's key alone" do
@@ -453,6 +469,22 @@ RSpec.describe "Cloudflare Tunnel jobs" do
         run, change = applied(plain({ "services" => services([ route ]), "main" => true }, content))
         expect([ change.state, change.failure ]).to eq([ "applied", nil ])
         expect_credential_given(run)
+      end
+
+      it "fails the change before any play when the credential can't be read, or main has a tunnel the console hasn't recorded" do
+        content = services_file([ route ]).content
+        main_has("#{root}/instance_cloudflared.services.yml", content)
+        _run, change = applied(plain({ "services" => services([ route ]) }, content))
+        expect(change).to have_attributes(state: "failed", failure: start_with("main has Cloudflare Tunnel on cloudflared, which the console hasn't read yet: nothing was changed on it."))
+        expect(tool_calls("terraform")).to be_empty
+
+        change.update_columns(state: "superseded") # merged and failed, it would hold the file
+        recorded!
+        fake.join("credential").delete # terraform output fails
+        _run, change = applied(plain({ "services" => services([ route ]) }, content))
+        expect(change).to have_attributes(state: "failed", failure: start_with("cloudflared's Cloudflare Tunnel credential couldn't be read from Terraform's state"))
+        expect(change).to be_untouched
+        expect(tool_calls("ansible-playbook")).to be_empty
       end
 
       it "opens no state bucket key for an instance without the tunnel, and reads nothing when main has it no more" do
@@ -507,17 +539,18 @@ RSpec.describe "Cloudflare Tunnel jobs" do
       expect(play["env"]["OP_WORKS_TUNNEL_CREDENTIAL"]).to eq(credential)
       expect(play["env"]).not_to include("GOOGLE_CREDENTIALS")
       expect(play["args"].join(" ")).not_to include(secret)
-      expect(lines(run).join("\n")).not_to include(secret)
+      expect_masked(run)
     end
 
     it "fails before any play when the credential can't be read" do
       recorded!
       [ "", { TunnelSecret: 7 }.to_json ].each do |output|
         answer("credential", output)
-        expect(installed).to have_attributes(state: "failed", failure_said: "the root's tunnel_cloudflared_credential output isn't a tunnel's credentials")
+        expect(installed).to have_attributes(state: "failed", failure_said: "the root's tunnel_cloudflared_credential output isn't a tunnel's credentials: nothing was changed on cloudflared")
       end
       fake.join("credential").delete # terraform output fails
-      expect(installed).to have_attributes(state: "failed", failure_reason: "exit_status")
+      expect(installed).to have_attributes(state: "failed", failure_reason: "exit_status",
+                                           failure_said: match(/\Acloudflared's Cloudflare Tunnel credential couldn't be read from Terraform's state \(.*status 1.*\): nothing was changed on cloudflared\z/))
       expect(tool_calls("ansible-playbook")).to be_empty
     end
 
@@ -526,6 +559,10 @@ RSpec.describe "Cloudflare Tunnel jobs" do
       run = installed
       expect(run).to have_attributes(state: "failed", failure_reason: "refused", failure_said: "main has Cloudflare Tunnel on cloudflared, which the console hasn't read yet: nothing was changed on it. " \
                                                                                               "Press Refresh on its page, then try again")
+      # A file edited by hand is never recorded with its services: Refresh alone would go round in circles.
+      InstanceService.update_all(state: "edited", services: {})
+      expect(installed.failure_said).to eq("cloudflared's services file on main was edited by hand, so the console can't use it: nothing was changed on cloudflared. " \
+                                           "Put the file right first, then press Refresh on its page and try again")
       expect(tool_calls("terraform")).to be_empty
       expect(tool_calls("ansible-playbook")).to be_empty
     end

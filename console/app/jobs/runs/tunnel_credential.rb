@@ -30,10 +30,20 @@ module Runs
     def tunnel_env(log, workspace, tenant, name, content)
       return {} unless tunnel_listed?(content)
       unless @credentials.key?("state_bucket")
-        raise Runs::Failure.new("refused", "main has Cloudflare Tunnel on #{name}, which the console hasn't read yet: nothing was changed on it. Press Refresh on its page, then try again")
+        raise Runs::Failure.new("refused", tunnel_unrecorded(tenant, name))
       end
 
       tunnel_credential(log, workspace, tenant, name)
+    end
+
+    # Why the console has no record of a tunnel main lists. A file edited by hand is recorded as edited, with no services,
+    # however often it is read again: it must be put right first.
+    def tunnel_unrecorded(tenant, name)
+      if InstanceService.exists?(tenant:, name:, state: "edited")
+        return "#{name}'s services file on main was edited by hand, so the console can't use it: nothing was changed on #{name}. Put the file right first, then press Refresh on its page and try again"
+      end
+
+      "main has Cloudflare Tunnel on #{name}, which the console hasn't read yet: nothing was changed on it. Press Refresh on its page, then try again"
     end
 
     def tunnel_listed?(content)
@@ -47,15 +57,11 @@ module Runs
     # play's environment only. Never stored or logged. The root is initialised first, as a run that planned nothing has
     # a clone no Terraform has run in (TerraformWork#state_list does the same).
     def tunnel_credential(log, workspace, tenant, name)
-      root = root_dir(workspace, tenant)
-      env = state_env(workspace)
-      tool = terraform_tool(log)
       out = workspace.join("tunnel-credential")
-      with_plugin_cache { tool.run(%w[terraform init -input=false -no-color], env:, chdir: root.to_s) }
-      tool.run([ "terraform", "output", "-raw", "tunnel_#{name}_credential" ], env:, chdir: root.to_s, stdout_to: out.to_s)
+      read_credential(log, workspace, root_dir(workspace, tenant), name, out)
       value = out.read
       out.delete
-      wrong = "the root's tunnel_#{name}_credential output isn't a tunnel's credentials"
+      wrong = "the root's tunnel_#{name}_credential output isn't a tunnel's credentials: nothing was changed on #{name}"
       raise Runs::Failure.new("error", wrong) if value.length < RunLog::Masker::MIN_LENGTH
 
       log.add_secret("tunnel_credential", value)
@@ -71,6 +77,15 @@ module Runs
       { "OP_WORKS_TUNNEL_CREDENTIAL" => value }
     ensure
       FileUtils.rm_f(out) if out
+    end
+
+    def read_credential(log, workspace, root, name, out)
+      env = state_env(workspace)
+      tool = terraform_tool(log)
+      with_plugin_cache { tool.run(%w[terraform init -input=false -no-color], env:, chdir: root.to_s) }
+      tool.run([ "terraform", "output", "-raw", "tunnel_#{name}_credential" ], env:, chdir: root.to_s, stdout_to: out.to_s)
+    rescue Runs::Failure => e
+      raise Runs::Failure.new(e.reason, "#{name}'s Cloudflare Tunnel credential couldn't be read from Terraform's state (#{e.message}): nothing was changed on #{name}", exit_status: e.exit_status)
     end
   end
 end
