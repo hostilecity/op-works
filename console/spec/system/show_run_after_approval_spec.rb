@@ -1,7 +1,7 @@
 require "rails_helper"
 
-# Approving a change in the browser (owner, 2026-12-14): the apply run's page opens and stays open when the run fails,
-# its header replaced live (Run#broadcast_state) with why and the way back to the change, named for what it waits for.
+# Approving a change in the browser: its page stays, with its steps (CHANGE-STEPS). The apply run's page, opened from it,
+# stays open when the run fails (owner, 2026-12-14), its header replaced live (Run#broadcast_state) with why and the way back to the change, named for what it waits for.
 RSpec.describe "The run after approving a change", type: :system do
   include_context "terraform stand-ins" # the integrations an apply opens, set up
   let(:change) do
@@ -28,14 +28,16 @@ RSpec.describe "The run after approving a change", type: :system do
     end
   end
 
-  it "opens the apply run, and keeps it open when the apply is refused (CI failed), with why and the way back to approve again" do
+  it "stays on the change, and keeps the apply run open when the apply is refused (CI failed), with why and the way back to approve again" do
     visit change_request_path(change)
     fill_in "Authenticator code", with: totp_code(@secret)
     click_on "Approve"
 
     apply = change.reload.apply_run
-    expect(page).to have_current_path(run_path(apply))
     expect(page).to have_text("Approved. The worker merges the pull request and applies the merged commit.")
+    expect(page).to have_current_path(change_request_path(change))
+    expect(page).to have_css("#change_steps li", text: "Final checks")
+    visit run_path(apply)
     within("#run_change") { expect(page).to have_text("Approved: merging and applying").and have_link("Back to change ##{change.id} →") }
 
     Runs::ApplyJob.perform_now(apply.id)
