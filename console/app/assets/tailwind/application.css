@@ -51,10 +51,12 @@
   .signal-warn .signal-value { @apply text-warn-text; }
   .signal-fail .signal-value { @apply text-fail; }
   /* Scrolls sideways on a phone and never up and down. The line under the tabs is an inset shadow, which a tab's
-     underline covers, so no tab hangs below the bar (a -1px margin did, and showed a vertical scrollbar). */
-  .tab-bar { @apply flex gap-x-1 overflow-x-auto overflow-y-hidden shadow-[inset_0_-1px_0_var(--color-line)]; }
+     underline covers, so no tab hangs below the bar (a -1px margin did, and showed a vertical scrollbar). A thin line
+     stands between each two tabs, in the middle of the gap (owner, 2026-12-22). */
+  .tab-bar { @apply flex gap-x-[17px] max-sm:gap-x-[9px] overflow-x-auto overflow-y-hidden shadow-[inset_0_-1px_0_var(--color-line)]; }
   .tab-link { @apply border-b-2 border-transparent px-3 py-2.5 font-medium whitespace-nowrap text-muted no-underline hover:text-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary; }
   .tab-link[aria-current] { @apply border-primary text-primary; }
+  .tab-link + .tab-link { @apply relative before:absolute before:inset-y-2 before:-left-[9px] before:w-px before:bg-line max-sm:before:-left-[5px]; }
   /* The top bar's bell (TOPBAR-BELL; mockups topbar-bell.html, topbar-bell-empty.html with topbar.css): a count badge,
      and a panel listing what needs the owner. On a phone the panel is a full-width sheet under the top bar, over a dimmed
      page, scrolling with it. */
@@ -409,7 +411,6 @@
   /* A VM's Services tab as a marketplace, its install and remove dialogs, and Request VM's Services step
      (SERVICES-MARKETPLACE; mockups services-v3-*.html with services-v3.css). */
   .tab-link .tab-ico { @apply mr-1.5 inline-flex align-[-3px]; }
-  .tab-sep { @apply mx-1 my-2 w-px flex-none bg-line max-sm:hidden; }
   .mk-head { @apply flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1; }
   .mk-head h2 { @apply text-base font-medium; }
   .mk-head .aside { @apply flex flex-wrap items-center gap-x-1.5 text-[12.5px] text-muted; }
