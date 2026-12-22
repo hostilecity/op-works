@@ -142,7 +142,7 @@ module Runs
       if left
         ChangeRequest.transaction do
           Instance.rename_records!(change)
-          change.update!(rename_step: "renamed")
+          change.update!(rename_step: change.renames_rules? ? "renamed" : "rules_updated") # with no rule there is no more to plan
         end
         log.console("#{change.renamed_from} is #{change.instance_name} in the console, with its history.") if change.name_changes?
       end
@@ -156,15 +156,13 @@ module Runs
       log.console("Applied #{Tenants::Roots.path(key)}.")
     end
 
-    # Step 2. With it, what is left once there is nothing more to plan.
+    # Step 2.
     def update_rules(change, log)
-      if change.renames_rules?
-        steps.start(:rename_rules)
-        apply_root(Tenants::Roots::NETWORK, log)
-      end
-      tunnels = change.dns_changes? ? change.rename_tunnels.map { |tenant, name| [ tenant, tenant == change.root && name == change.renamed_from ? change.instance_name : name ] } : []
-      left = { "tunnels" => tunnels.presence, "hostname" => change.name_changes? || nil }.compact
-      change.update!(rename_step: "rules_updated", rename_facts: change.rename_facts.merge("left" => left))
+      return if change.rename_applied?
+
+      steps.start(:rename_rules)
+      apply_root(Tenants::Roots::NETWORK, log)
+      change.update!(rename_step: "rules_updated")
     end
 
     # Its pinned SSH host key, for its new name. One that can't be moved stops nothing here: no other key is ever taken, so

@@ -35,7 +35,7 @@ module Runs
     def change_hostname(change, log, workspace)
       name = change.instance_name
       host = connect!(change, log, workspace, name, vsphere_names: [ name, change.renamed_from ], pinned: true)
-      names = { "hostname_name" => name, "hostname_old_name" => change.renamed_from, "hostname_fqdn" => change.dns_to, "hostname_old_fqdn" => change.dns_from }
+      names = { "hostname_name" => name, "hostname_old_name" => change.rename_left.fetch("hostname"), "hostname_fqdn" => change.dns_to, "hostname_old_fqdn" => change.dns_from }
       recap = playbook(log, workspace, host, {}, check: false, file: "hostname.yml", extra_vars: names)
       return if recap&.finished?
 
