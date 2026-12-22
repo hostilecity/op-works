@@ -645,19 +645,72 @@ RSpec.describe Runs::ChangeSummary do
         planned('module.access_sandbox.opnsense_firewall_filter.egress["e1"]', "update", before: firewall_rule(to: "Stripe", port: "443", on: "opt2"), after: firewall_rule(to: "Stripe", port: "443", on: "opt9")),
         planned('module.access_sandbox.opnsense_firewall_filter.egress["e2"]', "delete", before: firewall_rule(source: "10.28.0.22", to: "Debian", port: "80", on: "opt2")) ]))
       facts = summary(move, Runs::CombinedPlan.new("ci" => target, "legacy/fleet" => of(move_source_plan), "network" => network))
-      expect(rows(facts)).to eq([ [ "Tenant", "fleet (Legacy)", "ci" ], [ "sandbox's network", "the public network", "tenant ci's network" ], [ "IP address", "10.28.0.22", "a new one in #{range}" ],
+      expect(rows(facts)).to eq([ [ "Tenant", "fleet (Legacy)", "ci" ], [ "sandbox's network", "the public network", "tenant ci's network" ], [ "IP address", "10.28.0.22", "a new one in #{range}" ], [ "DNS name", "sandbox-vm", "Points to its new address once it has moved" ],
                                   [ "Outbound rule moves", "anything from opt2 → Stripe, TCP 443", "anything from tenant ci → Stripe, TCP 443" ],
                                   [ "Outbound rule goes", "10.28.0.22 → Debian, arriving from opt2", "TCP 80, ci has it already" ] ])
       expect(effects(facts)).to eq([ "sandbox restarts" ])
       expect(facts).to include("complete" => true, "destroys" => true)
     end
 
+    # The shape of a real move's plan (change #53, 2026-12-22): the import reads back none of content, value and
+    # allow_overwrite, so nothing in the plan says what the record had.
+    describe "its record" do
+      let(:security) { change("move", name: "security", root: "ci", source_root: "legacy/fleet") }
+      let(:address) { "module.security.cloudflare_record.this[0]" }
+
+      # had: the address in the target's state, for a record imported already. vm: whether the plan imports the instance.
+      def moved(content: "10.28.0.53", overwrite: false, had: nil, import: true, vm: true, ip: "10.28.0.53", more: {}, **over)
+        before = record("security-vm", content: had, allow_overwrite: nil)
+        guest = old_vm("security", ip:, **over)
+        instance = planned("module.security.vsphere_virtual_machine.this", "no-op", before: guest, after: guest, importing: { "id" => "/dc-01/vm/security" })
+        set = planned(address, "update", before:, after: before.merge("content" => content, "allow_overwrite" => overwrite).merge(more), importing: ({ "id" => MovePlans::RECORD_ID } if import))
+        summary(security, Runs::CombinedPlan.new("ci" => plan_of(*[ (instance if vm), set ].compact, held: vm ? {} : { "module.security.vsphere_virtual_machine.this" => guest })))
+      end
+
+      def dns(facts) = rows(facts).select { _1.first.match?(/DNS|security-vm/) }
+
+      it "says where it ends: at the new address, whatever it had before" do
+        facts = moved
+        expect(dns(facts)).to eq([ [ "DNS name", "security-vm.example.net", "Points to its new address once it has moved" ] ])
+        expect(facts).to include("complete" => true, "also" => [])
+        docker = moved(ip: "172.18.0.1", guest_ip_addresses: [ "172.18.0.1", "10.28.0.53" ])
+        expect(docker).to include("complete" => true, "rows" => facts["rows"].map { _1["label"] == "IP address" ? anything : _1 })
+      end
+
+      it "says the same for a resumed move, whose record is imported already, with its address read back or not" do
+        [ nil, "10.28.0.40" ].each do |had|
+          facts = moved(import: false, vm: false, had:)
+          expect(dns(facts)).to eq([ [ "DNS name", "security-vm.example.net", "Points to its new address once it has moved" ] ])
+          expect(facts).to include("complete" => true, "also" => [])
+        end
+      end
+
+      it "gives the address of an instance that keeps it" do
+        address = Tenant.find_by!(key: "ci").pool_range.first.to_s
+        expect(dns(moved(content: address, ip: address))).to eq([ [ "DNS name", "security-vm.example.net", "Points to #{address}" ] ])
+      end
+
+      it "is listed, with no row, when it isn't set to the instance's own address, or another setting changes" do
+        other = moved(content: "10.28.0.99")
+        expect(dns(other)).to be_empty
+        expect(other["also"].sole).to include("address" => address, "action" => "imported, updated in place", "own" => true)
+        expect(other["also"].sole["changes"]).to include("name" => "content", "was" => "none", "value" => "10.28.0.99")
+        expect(moved(content: "10.28.0.99", import: false, had: "10.28.0.53")["also"].sole["changes"]).to include("name" => "content", "was" => "10.28.0.53", "value" => "10.28.0.99")
+        { { overwrite: true } => { "name" => "allow_overwrite", "was" => "none", "value" => "true" }, { more: { "ttl" => 60 } } => { "name" => "ttl", "was" => "3600", "value" => "60" } }.each do |setting, listed|
+          facts = moved(**setting)
+          expect(dns(facts)).to be_empty
+          expect(facts["also"].sole["changes"]).to include(listed)
+        end
+      end
+    end
+
     it "says the address stays when it is in the target's range, and lists what a move never does" do
       address = Tenant.find_by!(key: "ci").pool_range.first.to_s
       stays = move_target_plan(card: false)
       stays["resource_changes"].first["change"]["before"]["default_ip_address"] = address
+      stays["resource_changes"].second["change"]["after"]["content"] = address
       facts = summary(move, Runs::CombinedPlan.new("ci" => of(stays), "legacy/fleet" => of(move_source_plan)))
-      expect(rows(facts)).to eq([ [ "Tenant", "fleet (Legacy)", "ci" ], [ "IP address", address, "Stays the same" ] ])
+      expect(rows(facts)).to eq([ [ "Tenant", "fleet (Legacy)", "ci" ], [ "IP address", address, "Stays the same" ], [ "DNS name", "sandbox-vm", "Points to #{address}" ] ])
       expect(facts).to include("complete" => true, "effects" => [])
       odd = summary(move, Runs::CombinedPlan.new("ci" => of(move_target_plan(extra: [ planned(vm("web-1"), "create", after: new_vm("web-1")), planned(vm("web-2"), "update", before: old_vm("web-2"), after: old_vm("web-2")) ])),
                                                  "legacy/fleet" => of(move_source_plan(extra: [ planned(vm("web-1"), "delete", before: old_vm("web-1")) ])),
