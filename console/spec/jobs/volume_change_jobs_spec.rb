@@ -374,7 +374,7 @@ RSpec.describe "Volume Grow and Delete runs" do
       change.update_columns(state: "applying", failure: nil, merge_sha:, merged_at: Time.current, approved_head_sha: merge_sha) # Plan again planned main
       change.apply_run.update_columns(state: "queued")
       expect(apply!(change).failure).to eq("couldn't unmount data on db-1: nothing was applied, but main no longer declares the volume, so its root's plans are refused: " \
-                                           "revert its pull request on GitHub, then refresh and reject this change")
+                                           "revert its pull request on GitHub")
       expect(tool_calls("terraform", "apply")).to be_empty
     end
 
@@ -484,6 +484,10 @@ RSpec.describe "Volume Grow and Delete runs" do
     expect(refresh.(unchanged.())).to have_attributes(real_gb: 90, attached_to: "db-1", stale?: true)
     esxi.errors[:attached_disk_gb] = VsphereGuestinfo::Error.new("the host answered HTTP 500")
     expect(refresh.(unchanged.())).to have_attributes(real_gb: 90, stale?: true)
+    grown = plan(%w[no-op], before: 200, real: 0) # a Grow applied since: 90 GB isn't its size, and no failure either
+    expect(refresh.(grown)).to have_attributes(real_gb: nil, recorded_gb: 200, stale?: false)
+    refresh.(unchanged.())
+    Volume.find_by!(path:).update!(real_gb: 90)
     moved = unchanged.()
     moved["prior_state"]["values"]["root_module"]["child_modules"].sole["address"] = "module.web-1"
     expect(refresh.(moved)).to have_attributes(real_gb: nil, attached_to: "web-1", stale?: false)

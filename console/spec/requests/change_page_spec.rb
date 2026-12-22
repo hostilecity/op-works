@@ -353,7 +353,7 @@ RSpec.describe "A change's page", :signed_in, type: :request do
       delete.update!(merge_sha: "c" * 40, failure: nil) # as Approve leaves it
       waits!(delete, plan_of(planned("vsphere_virtual_disk.db-1_data", "delete", before: volume_file(volume, 10))), run: run!(delete, "apply", state: "failed", failure_reason: "needs_approval"))
       show(delete) # an attached volume can't be deleted yet (VOLUME-DELETE-ATTACHED), so approving again isn't offered
-      expect(text("#change_notice .now")).to eq("Can't delete yet: volume data is attached to db-1. Main no longer declares volume data: revert pull request #7 on GitHub, then refresh and reject this change.")
+      expect(text("#change_notice .now")).to eq("Can't delete yet: volume data is attached to db-1. Main no longer declares volume data: revert pull request #7 on GitHub.")
       allow_any_instance_of(ChangeRequest).to receive(:attached_delete).and_return(nil) # rubocop:disable RSpec/AnyInstance
       show(delete)
       expect(text("#change_notice .now")).to end_with("Check it and approve again. Volume data is disconnected from db-1 until this is approved.")
@@ -376,11 +376,27 @@ RSpec.describe "A change's page", :signed_in, type: :request do
       post reject_change_request_path(delete)
       expect(delete.reload.state).to eq("failed")
       found.update!(instance_name: "db-1")
+      expect(rejects.()).to eq(0) # its file isn't in state: a Delete that got that far isn't undone
+      found.update!(recorded_gb: 10)
+      delete.update!(touched_at: Time.current)
+      expect(rejects.()).to eq(0)
+      expect(text("#change_notice .now")).to eq("It failed partway, so db-1 may be partly changed. Volume data is disconnected from db-1.")
+      expect(text("#change_notice")).to include("Try again")
+      expect(delete.put_back_words).to eq("Main no longer declares volume data: revert pull request #7 on GitHub.")
+      post reject_change_request_path(delete)
+      expect(delete.reload.state).to eq("failed")
+      delete.update!(touched_at: nil)
       expect(rejects.()).to eq(1)
+      expect(page.at_css("#change_notice form[action='#{reject_change_request_path(delete)}']")["data-turbo-confirm"]).to include("Volume data stays as it is.")
       expect(text("#change_notice .now")).to eq("Volume data is on db-1 on main again. Reject this change.")
       expect(text("#change_notice")).not_to include("Try again")
+      post plan_again_change_request_path(delete)
+      expect(delete.reload.state).to eq("failed")
+      expect(flash[:notice]).to start_with("Only a failed change")
       post reject_change_request_path(delete)
       expect(flash[:notice]).to eq("Rejected.")
+      show(delete)
+      expect(page.text.squish).to include("It wasn't carried out.")
       expect(delete.reload).to have_attributes(state: "rejected", pending?: false)
       expect(Run.where(job_type: "pull_close")).to be_empty
     end

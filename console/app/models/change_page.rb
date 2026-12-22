@@ -136,6 +136,7 @@ class ChangePage
   # What rejecting it means for what was done already.
   def reject_words
     return "Nothing will be done." if untouched? && !change.merged?
+    return "Volume #{volume} stays as it is." if change.put_back?
     return "The change stays saved but isn't carried out." if untouched?
 
     "The rest isn't carried out. #{already_done}"
@@ -143,6 +144,7 @@ class ChangePage
 
   def rejected_words
     return "Nothing was done." if untouched? && !change.merged?
+    return "It wasn't carried out." if untouched? && change.attached_delete # its merge may have been reverted since
     return "The change stays saved but isn't carried out." if untouched?
 
     "It isn't carried out any further. #{already_done}"

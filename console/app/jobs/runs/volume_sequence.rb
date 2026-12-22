@@ -137,7 +137,7 @@ module Runs
     def unmount_next(merged)
       return "nothing was merged or applied. Read the log, then Plan again" unless merged
 
-      "nothing was applied, but main no longer declares the volume, so its root's plans are refused: revert its pull request on GitHub, then refresh and reject this change"
+      "nothing was applied, but main no longer declares the volume, so its root's plans are refused: revert its pull request on GitHub"
     end
 
     # A service with a path on the volume in main's services file (the clone's): the Delete stops (owner, 2026-12-19). A

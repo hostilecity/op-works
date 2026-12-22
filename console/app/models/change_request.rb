@@ -274,15 +274,15 @@ class ChangeRequest < ApplicationRecord
   def put_back_words
     return nil unless merged? && attached_delete
 
-    "Main no longer declares volume #{File.basename(volume_path, '.vmdk')}: revert pull request ##{pr_number} on GitHub, then refresh and reject this change."
+    "Main no longer declares volume #{File.basename(volume_path, '.vmdk')}: revert pull request ##{pr_number} on GitHub#{', then refresh and reject this change' if untouched?}."
   end
 
-  # Whether main declares such a Delete's volume on its instance again, as a plan started since the merge saw: the change
-  # may then be rejected, though it was merged.
+  # Whether such a Delete was undone whole, so that the change may be rejected though it was merged: nothing was touched
+  # by it, and a plan started since the merge saw the volume on its instance on main again and its file in state.
   def put_back?
-    return false unless failed? && merged_at && put_back_words
+    return false unless failed? && merged_at && put_back_words && untouched?
 
-    Volume.current.joins(:last_plan_run).where(tenant: root, path: volume_path, instance_name:).exists?([ "runs.started_at > ?", merged_at ])
+    Volume.current.joins(:last_plan_run).where(tenant: root, path: volume_path, instance_name:).where.not(recorded_gb: nil).exists?([ "runs.started_at > ?", merged_at ])
   end
 
   # Why a rebuild can't be approved, or nil (VOLUME-REBUILD; owner, 2026-12-21): a service whose data is on the system
@@ -815,7 +815,7 @@ class ChangeRequest < ApplicationRecord
   def plan_again!(actor:)
     self.class.transaction do
       lock!
-      next false unless plan_again?
+      next false if put_back? || !plan_again?
       # Unmerged, a later change of its file may be pending meanwhile (an approved change whose merge is unknown isn't
       # superseded by it): that one goes first.
       next false if !merged? && self.class.pending.where(target_path:).where.not(id:).exists?

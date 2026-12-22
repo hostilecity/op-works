@@ -37,9 +37,9 @@ module Runs
     end
 
     # The last size read, while it is still of this file where it was: not once it is on another instance, nor for a
-    # volume that was gone.
+    # volume that was gone. Nor once state records another size: a Grow since then would look like one that failed.
     def known_gb(volume, found)
-      volume.real_gb if volume.removed_at.nil? && volume.path == found.path && [ nil, volume.attached_to ].include?(found.instance)
+      volume.real_gb if volume.removed_at.nil? && volume.path == found.path && volume.recorded_gb == found.recorded_gb && [ nil, volume.attached_to ].include?(found.instance)
     end
 
     # disk path => the instance a volumes_<instance>.tf on main is named for, from files in the console's form.
