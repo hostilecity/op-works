@@ -2,7 +2,8 @@
 # operator enters, and the size catalog (InstanceTypesController). Changing a total needs a second factor, since it
 # decides what requests may reserve; both are audited.
 class SizesController < ApplicationController
-  require_second_factor "change_host_capacity", only: :update
+  require_second_factor "change_host_capacity", only: :update, words: "change the host's totals", button: "Save totals", back: -> { sizes_path },
+                        carry: [ host_capacity: HostCapacity::RESOURCES ]
 
   def show
     load_page

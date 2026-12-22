@@ -31,14 +31,20 @@ class SecondFactorsController < ApplicationController
     return redirect_to(setup_second_factor_path) unless @factor
 
     result = with_factor_locked do
-      check_second_factor(purpose: "replace_second_factor").tap do |checked|
+      check_second_factor("replace_second_factor", words: "move to a new phone", button: "Continue", back: account_path).tap do |checked|
         SecondFactors.approve_replacement!(Current.operator_session) if checked.passed?
       end
     end
-    return second_factor_refused(result) unless result.passed?
+    return second_factor_refused unless result.passed?
 
     flash[:notice] = "Recovery code used. You have #{result.codes_left} left." if result.recovery
     redirect_to setup_second_factor_path
+  end
+
+  # Ask again now (owner, 2026-12-22): the code this session gave stops counting.
+  def ask_again
+    SecondFactors.ask_again!(Current.operator_session)
+    redirect_to account_path, notice: "The next action that needs a code asks for one."
   end
 
   def enrol
@@ -69,10 +75,10 @@ class SecondFactorsController < ApplicationController
 
     result = nil
     @codes = with_factor_locked do
-      result = check_second_factor(purpose: "replace_recovery_codes")
+      result = check_second_factor("replace_recovery_codes", words: "make new recovery codes", button: "Make new codes", back: account_path)
       SecondFactors.replace_recovery_codes!(current_operator) if result.passed?
     end
-    return second_factor_refused(result) unless @codes
+    return second_factor_refused unless @codes
 
     @new_codes = true
     render :recovery_codes
@@ -80,10 +86,11 @@ class SecondFactorsController < ApplicationController
 
   private
 
-  # The code check alone, always asking for a code; a refusal is rendered by the caller after the transaction, so no
+  # The code check alone; a refusal is rendered by the caller after the transaction, so no
   # page is drawn while the locks are held (R67-9).
-  def check_second_factor(purpose:)
-    @second_factor_result = SecondFactors.step_up(operator_session: Current.operator_session, code: params[SecondFactorRequired::PARAM], purpose:, fresh: true)
+  def check_second_factor(purpose, **asked)
+    asks_second_factor(**asked)
+    @second_factor_result = SecondFactors.step_up(operator_session: Current.operator_session, code: params[SecondFactorRequired::PARAM], purpose:)
   end
 
   # The code check and what it allows happen in one transaction that holds the operator and factor locks, taken in
@@ -99,12 +106,5 @@ class SecondFactorsController < ApplicationController
 
   def load_factor
     @factor = SecondFactor.find_by(operator: current_operator)
-  end
-
-  # A refused code shows the same page again with the box in its new state, and nothing done.
-  def second_factor_refused(result)
-    @step = :replace
-    status = result.status == :locked ? :too_many_requests : :unprocessable_content
-    action_name == "verify" ? render(:setup, status:) : render(:new_recovery_codes, status:)
   end
 end

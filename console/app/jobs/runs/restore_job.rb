@@ -4,7 +4,7 @@ module Runs
   # pg_dump the worker downloads and decrypts the database's newest dump first.
   #
   # mode new (the default): into a new database beside the original, never over one that exists, owned by the app's
-  # user. mode replace (SERVICE-TABS-POSTGRES, after a typed name and a fresh second factor): the copy is made beside it
+  # user. mode replace (SERVICE-TABS-POSTGRES, after a typed name and a new code): the copy is made beside it
   # as <database>_restoring while the app runs; then the original's connection limit goes to 0, which refuses every role
   # but superusers without touching its grants (the app is down), a full backup of the method in use is taken, and the
   # original is renamed <database>_before_<time>, kept refusing connections, as the copy takes its name.

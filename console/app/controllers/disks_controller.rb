@@ -9,9 +9,11 @@ class DisksController < ApplicationController
 
   before_action -> { response.headers["Cache-Control"] = "no-store" }
   before_action :load_volume_change, only: :delete_volume
-  # Deleting a volume takes its name typed and a fresh second factor (ADR 0017), checked before anything else.
+  # Deleting a volume takes its name typed and a new code (ADR 0017), checked before anything else.
   before_action -> { refuse_unconfirmed_name(@volume_change.volume&.name.to_s, action: :index) unless name_confirmed?(@volume_change.volume&.name) }, only: :delete_volume
-  require_second_factor "delete_volume", fresh: true, only: :delete_volume
+  require_second_factor "delete_volume", only: :delete_volume, button: -> { "Delete #{@volume_change.volume.name}" }, back: -> { helpers.disks_list_path(@filters, delete_volume: params[:id]) },
+                        words: -> { [ "delete volume #{@volume_change.volume.name}", @volume_change.volume.volumes_file ].compact.join(" from ") },
+                        carry: [ ConfirmsName::PARAM, :q, :instance, :show ]
 
   SHOW = %w[all attached unattached].freeze
 
@@ -60,7 +62,7 @@ class DisksController < ApplicationController
     submit_volume_change("Growing")
   end
 
-  # Delete a volume, its name typed and a fresh second factor given (both checked before this runs).
+  # Delete a volume, its name typed and a new code given (both checked before this runs).
   def delete_volume = submit_volume_change("Deleting")
 
   # Runs the volumes step on an instance again (VOLUME-DISKS): from a failed run's page, and Grow filesystem on Disks (owner, 2026-12-21).
@@ -95,13 +97,6 @@ class DisksController < ApplicationController
 
     load_rows
     render :index, status: :unprocessable_content
-  end
-
-  # A refused code shows the Delete dialog again, with the reason.
-  def second_factor_refused(result)
-    return super unless action_name == "delete_volume"
-
-    render :index, status: (result.status == :locked ? :too_many_requests : :forbidden)
   end
 
   # Grow (?grow_volume=<id>) or Delete (?delete_volume=<id>) of a volume listed.

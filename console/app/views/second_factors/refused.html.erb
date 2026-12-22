@@ -1,19 +1,38 @@
-<%# An action that needs a second factor was asked for without a good one (SecondFactorRequired). %>
-<% content_for :title, "Nothing was done" %>
-<% turbo_exempts_page_from_cache %>
+<%# An action needed a code and got none, or not a good one (SecondFactorRequired), without the dialog's script: nothing was
+    done. It posts to the same action again, with the fields its action lists and the code (CODE-DIALOG; mockup
+    code-dialog-states.html#no-script). A secret is never sent back: one that was typed is typed again. %>
+<% asked = second_factor_asked %>
 <% result = second_factor_result %>
+<% enrolled = result&.status != :not_enrolled %>
+<% content_for :title, enrolled ? "Enter your code to #{asked.words}" : "Set up an authenticator first" %>
+<% turbo_exempts_page_from_cache %>
 <section class="card flex max-w-2xl flex-col gap-3">
-  <p>This needs a recent second factor, and the server checks it on every request.</p>
-  <% case result.status %>
-  <% when :not_enrolled %>
-    <p>You have no second factor. <%= link_to "Set up an authenticator app", account_path, class: "text-primary" %>; it takes about two minutes.</p>
-  <% when :locked %>
-    <%= status(:fail, "Too many wrong codes. Try again at #{clock(result.locked_until)}.") %>
-  <% when :wrong %>
-    <%= status(:fail, "That code didn't match. #{pluralize(result.attempts_left, 'try', plural: 'tries')} left.") %>
-  <% when :reused %>
-    <%= status(:fail, "That code was already used. Wait for the next one.") %>
+  <% if !enrolled %>
+    <p>Nothing was done. You need an authenticator app to <%= asked.words %>.</p>
+    <div class="flex flex-wrap gap-2"><%= link_to "Set one up", account_path, class: "btn" %><%= link_to "Cancel", asked.back, class: "btn-outline" %></div>
+  <% elsif result&.status == :locked %>
+    <div role="alert"><%= status(:fail, second_factor_problem) %></div>
+    <p>Nothing was done.</p>
+    <div><%= link_to "Back", asked.back, class: "btn-outline" %></div>
   <% else %>
-    <p>Go back to the page and type a code from your authenticator app with the request.</p>
+    <%= form_with url: request.path, method: request.request_method_symbol, class: "flex flex-col items-start gap-2", data: { turbo: false } do %>
+      <%= second_factor_carried(asked.carried) %>
+      <% asked.secrets.each_with_index do |field, index| %>
+        <% id = "second_factor_secret_#{index}" %>
+        <%= hidden_field_tag "#{SecondFactorRequired::RETYPED}[]", field[:name], id: nil %>
+        <label for="<%= id %>"><%= field[:label] %></label>
+        <% if field[:area] %>
+          <%= text_area_tag field[:name], nil, id:, rows: 5, required: true, autofocus: index.zero?, spellcheck: false, autocomplete: "off", class: "field-input w-full max-w-[480px] font-mono text-xs", "aria-describedby": "#{id}_hint" %>
+        <% else %>
+          <%= password_field_tag field[:name], nil, id:, required: true, autofocus: index.zero?, autocomplete: "new-password", class: "field-input w-full max-w-[320px]", "aria-describedby": "#{id}_hint" %>
+        <% end %>
+        <span class="hint" id="<%= id %>_hint">Type the credential again</span>
+      <% end %>
+      <label for="second_factor_code">Authenticator code, or a recovery code</label>
+      <%= text_field_tag SecondFactorRequired::PARAM, nil, id: "second_factor_code", class: "field-input h-12 w-[260px] max-w-full text-[19px] tracking-[.08em]", autocomplete: "one-time-code", maxlength: 16,
+            required: true, spellcheck: false, autocapitalize: "characters", autofocus: asked.secrets.none?, "aria-invalid": ("true" if second_factor_problem), "aria-describedby": ("second_factor_problem" if second_factor_problem) %>
+      <% if second_factor_problem %><div role="alert" id="second_factor_problem"><%= status(:fail, second_factor_problem) %></div><% end %>
+      <div class="mt-2 flex flex-wrap gap-2"><button type="submit" class="btn"><%= asked.button %></button><%= link_to "Cancel", asked.back, class: "btn-outline" %></div>
+    <% end %>
   <% end %>
 </section>
