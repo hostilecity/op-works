@@ -30,7 +30,7 @@ In `docs/mockups/console/`: `instance-maintenance.html` (the button), `instance-
 1. **Can the page be edited?** Suggested: one plain page for every app, kept as a file in this repository. Changing it is a pull request. No editor in the console.
 2. **All of an instance's hostnames together, or one at a time?** Suggested: together. It is the instance that is in maintenance.
 3. **Turning it on or off restarts the tunnel, so every other site on that tunnel drops briefly. Is that fine?** Suggested: yes. A route change does the same today, and the dialog says so. Avoiding it means running a second copy of the tunnel's program during the switch.
-4. **Does it ask for an authenticator code?** Suggested: as Reboot: the 8-hour rule, no approval step.
+4. **Does it ask for an authenticator code?** Suggested: as he chose for Reboot (2026-12-22): the 8-hour rule, no approval step.
 
 ## How it works today
 
