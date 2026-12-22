@@ -219,8 +219,9 @@ module Runs
     def attached_instance(path) = attached_volumes.dig(self.class.volume_path(path), :instance)
 
     # Whether a VM's in-place update (a resource change) only detaches the volume at path, for its Delete (ADR 0017):
-    # every other setting and every other disk as before, the volume's disk gone. A setting only known after the apply
-    # (after_unknown) is the provider's, not the change's.
+    # every other setting and every other disk as before, the volume's disk gone, or kept in its place under the
+    # provider's detached label (detached?). A setting only known after the apply (after_unknown) is the provider's, not
+    # the change's.
     def detaches_only?(change, path)
       path = self.class.volume_path(path)
       before, after = change.fetch("change").values_at("before", "after").map(&:to_h)
@@ -229,10 +230,14 @@ module Runs
 
       old = Array(before["disk"]).map(&:to_h)
       kept = old.reject { attached?(_1) && self.class.volume_path(_1["path"]) == path }
-      now = Array(after["disk"]).map(&:to_h)
-      return false unless kept.size == old.size - 1 && kept.size == now.size
+      return false unless kept.size == old.size - 1
 
-      kept.zip(now, Array(unknown["disk"])).all? { |was, is, computed| differing(was, is, computed).empty? }
+      now = Array(after["disk"]).map(&:to_h).zip(Array(unknown["disk"]))
+      at = old.index { attached?(_1) && self.class.volume_path(_1["path"]) == path }
+      now.delete_at(at) if now.size == old.size && detached?(old[at], *now[at])
+      return false unless kept.size == now.size
+
+      kept.zip(now).all? { |was, (is, computed)| differing(was, is, computed).empty? }
     end
 
     def destroying = instances.select { %w[delete replace].include?(_1.planned_action) }.map(&:address)
@@ -356,6 +361,18 @@ module Runs
 
     def attached?(disk) = disk["attach"] == true
 
+    # What the provider labels a disk its plan takes off the VM (hashicorp/vsphere 2.12.0, DiskDiffOperation): it stays in
+    # the plan's list, in its place, a copy of the old one with only the label changed. The second is a disk whose file
+    # is destroyed, never an attached one's. It skips this for a VM whose configuration has ovf_deploy, whose list then
+    # only gets shorter.
+    DETACHED_LABEL = "<remove, keep disk>".freeze
+    REMOVED_LABELS = [ DETACHED_LABEL, "<deleted>" ].freeze
+
+    # Whether new is the attached disk old as the provider plans its detach, its file kept: the label and nothing else.
+    def detached?(old, new, unknown)
+      attached?(old) && new == old.merge("label" => DETACHED_LABEL) && unknown.to_h.values.none?(true)
+    end
+
     # Why two disk lists differ beyond a grow of the system disk or an added volume, or nil. after: [disk, its
     # after_unknown] pairs.
     def disk_difference(before, after, deleting)
@@ -381,8 +398,13 @@ module Runs
     end
 
     # The attached volumes': each keeps its label, its unit and its other settings, or is detached by its own Delete. Its
-    # size is its vsphere_virtual_disk's, which grows on its own. A volume only in after is one added or attached.
+    # size is its vsphere_virtual_disk's, which grows on its own. A volume only in after is one added or attached. Its own
+    # Delete's disk is gone from after, or there once, as the provider labels one it detaches (detached?); a disk under
+    # one of those labels anywhere else is refused.
     def volume_difference(before, after, deleting)
+      detaching = before.select { deleting.include?(self.class.volume_path(_1["path"])) }
+      paths = after.map { |disk, _| self.class.volume_path(disk["path"]) }.tally
+      after = after.reject { |disk, unknown| paths[self.class.volume_path(disk["path"])] == 1 && detaching.any? { detached?(_1, disk, unknown) } }
       found = after.to_h { |disk, unknown| [ self.class.volume_path(disk["path"]), [ disk, unknown ] ] }
       before.each do |old|
         path = self.class.volume_path(old["path"])
@@ -397,7 +419,8 @@ module Runs
         others = changed_settings(old, new, unknown) - [ "size" ]
         return "#{old['label'].inspect}'s #{others.first(3).to_sentence} would change" if others.any?
       end
-      nil
+      left = after.map(&:first).find { REMOVED_LABELS.include?(_1["label"]) }
+      left && "#{self.class.volume_path(left['path'])} labelled #{left['label'].inspect}"
     end
 
     # What tells a disk which one it is: never taken as computed, even when after_unknown says it is.

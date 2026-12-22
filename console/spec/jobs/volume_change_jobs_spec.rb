@@ -492,6 +492,17 @@ RSpec.describe "Volume Grow and Delete runs" do
       expect(apply!(approved("volume_delete", [ { "write" => values.merge("volumes" => []) } ], plan(%w[delete], extra: [ detach, marker ]))).state).to eq("applied")
     end
 
+    # The provider's own shape for an imported or moved VM (hashicorp/vsphere 2.12.0's source): the disk relabelled, not gone.
+    it "applies a Delete whose plan keeps the detached disk under the provider's label, and refuses one that would destroy its file" do
+      vm_access!
+      allow(Runs::VolumeAnsible).to receive(:new).and_return(instance_double(Runs::VolumeAnsible, unmount: Runs::AnsibleWork::Recap.new(ok: 1, changed: 1, unreachable: 0, failed: 0)))
+      system, volume = detach["change"]["before"]["disk"]
+      labelled = ->(label) { plan(%w[delete], extra: [ detach(disks: [ system, volume.merge("label" => label) ]) ]) }
+      expect(refused(labelled.("<deleted>"))).to include(%("volume-data" relabelled "<deleted>"))
+      expect(refused(labelled.("<remove, keep disk>"))).to be_nil
+      expect(ChangeRequest.order(:id).last.state).to eq("applied")
+    end
+
     it "refuses a Delete that deletes nothing, or changes anything beyond its disk and its detach" do
       vm_access!
       allow(Runs::VolumeAnsible).to receive(:new).and_return(instance_double(Runs::VolumeAnsible, unmount: Runs::AnsibleWork::Recap.new(ok: 1, changed: 1, unreachable: 0, failed: 0)))
