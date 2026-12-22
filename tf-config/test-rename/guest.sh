@@ -48,5 +48,22 @@ PY
     sed -i '/[[:space:]]\/srv\/data[[:space:]]/d' /etc/fstab
     systemctl daemon-reload
     ;;
+  # The detach steps' two volumes: something different on each, then what each has now, as <name>=<label> <what is on it>.
+  proofs)
+    for name in data keep; do
+      findmnt -rn "/srv/$name" > /dev/null
+      echo "kept-$name" > "/srv/$name/proof"
+    done
+    sync
+    ;;
+  volumes)
+    for name in data keep; do
+      echo "$name=$(findmnt -rno LABEL "/srv/$name" || echo 'not mounted') $(cat "/srv/$name/proof" 2> /dev/null || echo 'no proof')"
+    done
+    echo "fstab=$(grep -c '^LABEL=opw-data ' /etc/fstab || true)"
+    ;;
+  # Something that uses the volume, so an unmount fails; and its end.
+  busy) systemd-run --quiet --unit=spike-busy --working-directory=/srv/data sleep 900; sleep 1 ;;
+  idle) systemctl stop spike-busy ;;
   *) echo "guest.sh: $1?" >&2; exit 2 ;;
 esac
