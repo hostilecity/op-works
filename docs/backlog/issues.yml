@@ -1510,7 +1510,7 @@
 
 - key: PLAUSIBLE-SERVICE
   title: "FR-4.1: Plausible analytics as a marketplace service"
-  milestone: 8
+  milestone: 7
   labels:
   - "area:ansible"
   - "area:console"
@@ -1521,4 +1521,4 @@
   - "Installing it asks for its public hostname and where its data goes, adds Docker, and starts Plausible and its two databases, pinned to one release; a second run changes nothing."
   - "Only Plausible's own port is published, its secret key is made on the instance and is in no file of the repository, and registration is by invitation after the first account."
   - "The role is checked end to end on a Linux host: install, health, the tracking script, an event, and a second run with no changes."
-  blocked_by: [SERVICES-MARKETPLACE, VOLUME-ROLES]
+  blocked_by: [SERVICES-MARKETPLACE]
