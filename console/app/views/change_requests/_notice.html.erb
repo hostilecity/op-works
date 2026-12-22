@@ -6,7 +6,9 @@
   <% if page.guide %><p><%= link_to "Instance access", edit_integration_path("vm_access") %> · <%= link_to "How to set it up", page.guide %></p><% end %>
   <% if page.power_off_at && notice.now != page.power_sentence %><p><%= page.power_sentence %></p><% end %>
   <% if page.confirm_power_first? %><p>Turn it on in ESXi, or leave it off, then confirm.</p><% end %>
-  <% if change.resume? %>
+  <% if page.stopped %>
+    <%= render "follow_up", change:, step: page.stopped %>
+  <% elsif change.resume? %>
     <%= render "move_ways", change:, page: %>
   <% else %>
     <div class="chg-line">
@@ -20,7 +22,8 @@
       <% if change.failed? && change.checks_main? && (instance = Instance.current.find_by(tenant: change.root, name: change.instance_name)) %>
         <%= link_to "#{instance.name}'s Services tab", instance_path(instance, tab: "services") %>
       <% end %>
-      <% if (log = change.latest_run) %><%= link_to "View log", run_path(log) %><% end %>
+      <%# A step has its own log, below. %>
+      <% if page.steps.none? && (log = change.latest_run) %><%= link_to "View log", run_path(log) %><% end %>
       <% if page.try_again? %><span class="chg-small"><%= page.power_off_at ? "Starts #{page.name} first, then asks you to approve the rest." : "Checks it again, then asks you to approve." %></span><% end %>
     </div>
   <% end %>

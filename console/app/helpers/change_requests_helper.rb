@@ -95,8 +95,50 @@ module ChangeRequestsHelper
 
   def plan_line(text) = tag.span("#{text}\n", class: PLAN_SIGNS[text[/\A\s*(-\/\+|\+\/-|[-+~]) /, 1].to_s.first])
 
-  # Every run started for the change, oldest first.
-  def change_runs(change) = Run.where("parameters->>'change_request' = ?", change.id.to_s).order(:id)
+  # Every run started for the change, those its steps name included, oldest first; and the housekeeping its apply and its
+  # services' install started, which name no change: the refresh plans, and the check after an install.
+  def change_runs(change, steps)
+    runs = Run.where("parameters->>'change_request' = ?", change.id.to_s).or(Run.where(id: steps.run_ids))
+    return runs.order(:id) if steps.none?
+
+    system = Run.where(started_by_type: "system")
+    during = ->(run) { run.started_at..(run.finished_at || Time.current) }
+    applied = change.apply_run
+    runs = runs.or(system.where(job_type: "plan", root: change.roots, created_at: during.(applied))) if change.applied? && applied&.started_at
+    install = steps.to_a.find { _1.name == "install_services" }&.run
+    runs = runs.or(system.where(job_type: "service_check", root: change.root, created_at: during.(install)).where("parameters->>'instance' = ?", change.instance_name)) if install&.started_at
+    runs.order(:id)
+  end
+
+  STEP_CLASSES = { done: "done", running: "run", failed: "fail", unstarted: "fail" }.freeze
+  STEP_WORDS = { done: "Done", running: "In progress", queued: "Waiting", waiting: "Waiting", failed: "Failed", unstarted: "Not started", next: "Not started" }.freeze
+
+  def step_class(step) = STEP_CLASSES.fetch(step.state, "wait")
+
+  def step_words(step) = STEP_WORDS.fetch(step.state)
+
+  STEP_MARKS = { "done" => [ "M5 13l5 5 9-11", 4 ], "fail" => [ "M12 4v10M12 20v.2", 4 ] }.freeze
+
+  # A tick, an exclamation mark, or nothing in the ring.
+  def step_mark(step)
+    path, width = STEP_MARKS[step_class(step)]
+    tag.span((tag.svg(tag.path(d: path), width: 12, height: 12, viewBox: "0 0 24 24", fill: "none", stroke: "#fff", "stroke-width": width, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true") if path), class: "ic")
+  end
+
+  # How long a step took, or has taken so far, which the page counts on by itself (elapsed_controller).
+  def step_time(step)
+    return tag.span(class: "tm") unless step.started_at && step.state != :queued
+
+    seconds = [ ((step.finished_at || Time.current) - step.started_at).round, 0 ].max
+    counting = { controller: "elapsed", elapsed_seconds_value: seconds } if step.state == :running
+    tag.span(duration_words(seconds), class: "tm", data: counting)
+  end
+
+  # What changed last, for a screen reader: the lines of a log aren't read out, a step's state is.
+  def step_announcement(steps)
+    step = steps.to_a.reverse_each.find { %i[running failed unstarted].include?(_1.state) } || steps.to_a.reverse_each.find { _1.state == :done }
+    "#{step.label}: #{step_words(step).downcase}" if step
+  end
 
   # A change's pull request on GitHub (P2-APPROVE-APPLY): built from the configured repository and the number, never from
   # a URL an API answered with. The repository is validated as owner/name when the integration is saved.

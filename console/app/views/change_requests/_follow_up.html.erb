@@ -1,0 +1,24 @@
+<%# The way on when a run that follows the apply failed or couldn't be started: today's retry of it, where it is offered. %>
+<%# locals: (change:, step:) %>
+<% instance = Instance.current.find_by(tenant: change.root, name: change.instance_name) unless change.kind == "tenant" %>
+<div class="chg-line" id="follow_up">
+  <% case ChangeStep::FOLLOWS.fetch(step.name) %>
+  <% when "volumes" %>
+    <% if instance && change.kind == "rebuild" %>
+      <%= button_to "Try again", rebuild_volumes_instance_path(instance), params: { change_request: change.id }, class: "btn" %>
+    <% elsif instance %>
+      <%= button_to "Try again", mount_volumes_path(instance), class: "btn" %>
+    <% end %>
+    <span class="chg-small">It never formats a disk that has data.</span>
+  <% when "services_restart" %>
+    <% if instance && restarts_services?(instance) %>
+      <%= button_to "Try again", restart_services_instance_path(instance), class: "btn",
+                    form: { data: { turbo_confirm: "Restart Docker and the long-lived containers on #{instance.name}? Each container is down briefly, and so is every connection through kamal-proxy." } } %>
+    <% end %>
+    <span class="chg-small">The move stays done.</span>
+  <% when "service_install" %>
+    <% if instance %><%= link_to "Go to its Services tab", instance_path(instance, tab: "services"), class: "btn" %><% end %>
+  <% else %>
+    <% if (tenant = Tenant.current.find_by(key: change.tenant_key)) %><%= link_to "Go to #{tenant.name}", tenant_page_path(tenant), class: "btn" %><% end %>
+  <% end %>
+</div>

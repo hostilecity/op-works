@@ -59,8 +59,10 @@ module Runs
     # The last line of the run's log so far.
     def line = RunLogLine.where(run_id: @run.id).maximum(:position) || 0
 
+    # Open pages of the change refresh with it.
     def record
       ChangeStep.transaction(requires_new: true) { yield }
+      Turbo::StreamsChannel.broadcast_refresh_later_to("change", change_request_id, :steps)
       nil
     rescue StandardError => e
       Rails.logger.error("[runs] a step of run #{@run&.id} wasn't recorded: #{e.class}")

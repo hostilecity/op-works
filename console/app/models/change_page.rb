@@ -8,12 +8,13 @@ class ChangePage
   # How long the worker starts an instance it shut down again by itself (Runs::VolumeSize).
   RESTORES = Runs::VolumeSize::POWER_RESTORE_WITHIN
 
-  attr_reader :change, :title
+  attr_reader :change, :title, :steps
 
   def initialize(change)
     @change = change
     @title = ChangeTitle.new(change)
     @name = change.instance_name
+    @steps = ChangeSteps.new(change)
   end
 
   # The summary of the plan this change has, or nil. Not while another is being made, and not of a change that stopped:
@@ -60,9 +61,17 @@ class ChangePage
 
   def ungrown? = change.applied? && change.filesystem_ungrown_at.present?
 
+  # Applied, and the runs that follow it (CHANGE-STEPS): still going, so it isn't done yet (owner, 2026-12-21), or the
+  # step that stopped. The change's own state is applied all along.
+  def following? = change.applied? && stopped.nil? && steps.unfinished?
+
+  def stopped = (steps.stopped if change.applied?)
+
   def headline
     return title.now if change.legacy?
     return failed_headline if change.failed?
+    return "Couldn't #{stopped.failing}" if stopped
+    return title.doing if following?
     return "Volume #{volume} grew, its filesystem didn't yet" if ungrown?
 
     case change.state
@@ -81,6 +90,7 @@ class ChangePage
 
     if change.waiting_for_approval? then waiting_notice
     elsif change.failed? then failed_notice
+    elsif stopped then stopped_notice
     elsif power_off_at && !change.applying? then power_notice
     end
   end
@@ -171,6 +181,8 @@ class ChangePage
     "#{@name} was shut down at #{power_off_at.utc.strftime('%-d %b %H:%M UTC')} for this change, and isn't known to be on again."
   end
 
+  def made = "#{@name} is #{change.kind == 'rebuild' ? 'rebuilt' : 'created'}"
+
   def volume = File.basename(change.volume_path.to_s, ".vmdk")
 
   def name = @name
@@ -200,6 +212,8 @@ class ChangePage
   private
 
   def applied_status
+    return [ "bad", "Needs attention" ] if stopped
+    return [ "run", "In progress" ] if following?
     return [ "", "Waiting for #{@name}" ] if ungrown?
 
     fleet_attention? ? [ "bad", "Needs attention" ] : [ "ok", "Done" ]
@@ -224,6 +238,7 @@ class ChangePage
     return "#{title.now} can't go ahead" unless attention?
     return "Couldn't check this change" if change.replan?
     return "Allow list #{change.access_list['name']} is half saved" if change.unfinished_save?
+    return "Couldn't #{steps.stopped.failing}" if steps.stopped && steps.stopped.name != "final_checks"
 
     change.merged? ? "#{title.now} didn't finish" : "#{title.now} stopped"
   end
@@ -251,6 +266,20 @@ class ChangePage
 
     [ partly_changed, ("Volume #{volume} #{change.failure.to_s.start_with?("couldn't unmount") ? 'may be' : 'is'} disconnected from #{@name}." if disconnects?) ].compact.join(" ")
   end
+
+  # A run that follows the apply failed, or couldn't be started: what is done stays done.
+  def stopped_notice
+    run = stopped.run
+    why = run ? run.failure_said || run.failure_text : "The worker couldn't start it."
+    Notice.new(tone: "bad", now: STOPPED.fetch(stopped.name).call(self), why:)
+  end
+
+  STOPPED = {
+    "install_services" => ->(page) { "#{page.made}, but its services aren't all installed." }, "check_volumes" => ->(page) { "#{page.made}, but its volumes may not be mounted." },
+    "set_up_volume" => ->(page) { "It's attached to #{page.name}, but may not be mounted." }, "grow_filesystem" => ->(page) { "The disk grew to #{page.change.grown_to} GB, but its filesystem didn't." },
+    "restart_containers" => ->(page) { "#{page.name} is in #{page.change.target_label}. Its containers may still use the old network settings." },
+    "assign_interface" => ->(page) { "Its network is there, but has no interface yet." }, "unassign_interface" => ->(page) { "Its rules are gone, but its interface may still be assigned." }
+  }.freeze
 
   def nothing_done = untouched? ? "Nothing was done." : partly_changed
 

@@ -13,6 +13,18 @@ Implementation details for the GitHub issue with this key. Requirements: FR-S.1,
 - **Not steps:** closing the pull request, the refresh after an apply and the services check after an install. They're housekeeping, listed in Technical details. A closing that fails still shows in the bell, or on the change, as it does today.
 - **Changes from before this ships** show their runs in Technical details and no steps.
 
+## Reading what was recorded
+
+`ChangeSteps` reads each step with its run, so nothing depends on a worker saying that it stopped:
+
+- A step left running by a run that ended is failed, or done when that run succeeded.
+- A step that is a run of its own has that run's state. If it failed or couldn't start, a later run of the same work for the same target counts, wherever it was started: one that succeeded, else the latest. For services, so does a services change applied since.
+- A resumed move also lists what its earlier attempts did.
+- Steps to come are worked out from the change's kind, and go once it's applied, except a filesystem that waits for its instance and a rebuild's services that wait for its volumes.
+- fleet-cmdb's step is what the change says of its host (`fleet_state`), with its card as today.
+
+**Approve, Try again, Resume, Undo the move and Tidy up** land on the change's page. A follow-up's retry lands where it does today.
+
 ## Final checks
 
 The first step of every kind, from the approval to the first thing touched:

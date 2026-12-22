@@ -1,0 +1,299 @@
+# A change's steps as its page lists them (CHANGE-STEPS, FR-S.6; mockups change-running.html to change-move.html): those
+# its latest apply took, each with its state, its time and the log it is in, then those still to come.
+#
+# A ChangeStep says only what the worker wrote as it went. What it came to is read with its run: one left running by a
+# run that ended stopped with it, and a step that is a run of its own is whatever that run is. So nothing here stays in
+# progress, or reads as done, on a worker's silence.
+class ChangeSteps
+  # name and subject: ChangeStep's. state: :done, :running, :queued (a run of its own that waits for a worker), :waiting
+  # (for something outside the console), :failed, :unstarted (a run of its own that couldn't be started) or :next.
+  # lines: its own in run's log, nil for none to show.
+  Step = Data.define(:name, :subject, :label, :failing, :state, :note, :started_at, :finished_at, :run, :lines) do
+    # What the page and its address call it: "update_access-shadetree".
+    def key = [ name, subject&.parameterize ].compact.join("-")
+
+    def unfinished? = %i[running queued].include?(state)
+
+    # Nobody goes on with it by itself.
+    def stopped? = %i[failed unstarted].include?(state)
+
+    def follows? = ChangeStep::FOLLOWS.key?(name)
+
+    def live? = state == :running && run.present?
+  end
+
+  # fleet-cmdb's part, which the change itself records (ChangeRequest#fleet_state) rather than a ChangeStep.
+  FLEET = "retire_host".freeze
+  FLEET_STATES = { "retired" => :done, "absent" => :done, "by_hand" => :done, "retire_failed" => :failed, "unchecked" => :failed }.freeze
+  SHOWN = %w[applying applied failed].freeze
+
+  def initialize(change)
+    @change = change
+    @name = change.instance_name
+  end
+
+  def to_a = (@to_a ||= build)
+
+  # None for a change from before steps were recorded, and before its first apply.
+  def any? = to_a.any?
+
+  def none? = to_a.none?
+
+  def find(key) = to_a.find { _1.key == key }
+
+  # The step to say the change stopped at. fleet-cmdb's has a card of its own.
+  def stopped = to_a.find { _1.stopped? && _1.name != FLEET }
+
+  # Whether the worker still has some of an applied change to do.
+  def unfinished? = any? && (applying_still? || to_a.any?(&:unfinished?))
+
+  def finished_at = to_a.filter_map(&:finished_at).max
+
+  # Its other attempts, oldest first: [the apply run, its steps].
+  def earlier
+    records.reject { |id, _| id == @change.apply_run_id && any? }.sort.map { |_, rows| [ rows.first.apply_run, rows.map { own(_1) } ] }
+  end
+
+  # The runs of its own the steps name.
+  def run_ids = (records.values.flatten.filter_map(&:run_id) + to_a.filter_map { _1.run&.id }).uniq
+
+  private
+
+  def records = (@records ||= @change.steps.includes(:run, :apply_run).group_by(&:apply_run_id))
+
+  # The latest of each, where the first was: a rebuild's volumes run, tried again, starts its services' install again.
+  def rows = (@rows ||= records.fetch(@change.apply_run_id, []).index_by { [ _1.name, _1.subject ] })
+
+  def apply_run = @change.apply_run
+
+  # Applied, and its run still has what follows it to start.
+  def applying_still? = @change.applied? && !apply_run.finished?
+
+  def build
+    return [] unless SHOWN.include?(@change.state) && apply_run
+    return [] if (rows.empty? && !apply_run.queued?) || (@change.failed? && checked_since?)
+
+    taken = rows.values.map { own(_1) }
+    taken.insert(1, *before_resume) if taken.any?
+    with_fleet(taken) + ahead(taken)
+  end
+
+  # Tried again since: what failed is its new check, not this apply.
+  def checked_since? = Run.where(job_type: %w[propose service_propose], id: (@change.apply_run_id..)).where("parameters->>'change_request' = ?", @change.id.to_s).exists?
+
+  def own(row)
+    return following(row) if row.follows?
+
+    run = row.run
+    state = row.state.to_sym
+    ended = row.running? && run.finished?
+    state = run.succeeded? ? :done : :failed if ended
+    step(row.name, row.subject, state:, note: note(row.note), run:, started_at: row.started_at, finished_at: ended ? run.finished_at : row.finished_at, lines: row.first_line..row.last_line)
+  end
+
+  # A run of its own: its state is the step's. One that failed or was never started may have been tried again since, from
+  # wherever that is offered.
+  def following(row)
+    run = row.run
+    run = tried_again(row) || run if run.nil? || (run.finished? && !run.succeeded?)
+    return step(row.name, row.subject, state: :unstarted) unless run
+
+    step(row.name, row.subject, state: { "queued" => :queued, "running" => :running, "succeeded" => :done }.fetch(run.state, :failed), run:,
+                                started_at: run.started_at, finished_at: run.finished_at, lines: run.started_at ? (1..) : nil)
+  end
+
+  # The later run of the same work for the same target: one that succeeded, else the last.
+  def tried_again(row)
+    type = ChangeStep::FOLLOWS.fetch(row.name)
+    runs = Run.where(job_type: type).where("created_at >= ?", row.created_at)
+    runs = runs.where("id > ?", row.run_id) if row.run_id
+    runs = case type
+    when "service_install" then runs.where("parameters->>'change_request' = ?", @change.id.to_s)
+    when "volumes", "services_restart" then runs.where(root: @change.root).where("parameters->>'instance' = ?", @name)
+    else runs.where(root: @change.tenant_key).where.not(id: ChangeStep.where.not(change_request_id: @change.id).where.not(run_id: nil).select(:run_id))
+    end
+    done = runs.where(state: "succeeded").order(:id).last
+    done || (services_changed_since(row) if type == "service_install") || runs.order(:id).last
+  end
+
+  # A services change of the instance applied since: it installed them, as Check and approve does.
+  def services_changed_since(row)
+    ChangeRequest.where(kind: "services", state: "applied", root: @change.root).where("created_at >= ?", row.created_at).order(:id).reverse_each.find { _1.instance_name == @name }&.apply_run
+  end
+
+  # A resumed move goes on where it stopped: what it did before that is done, in the attempt that did it.
+  def before_resume
+    return [] unless @change.kind == "move" && @change.merged?
+
+    order = plan.map(&:first)
+    first = rows.keys.map(&:first).drop(1).filter_map { order.index(_1) }.min || moved_to(order)
+    order[1...first].to_a.reject { |name| rows.key?([ name, nil ]) }.map do |name|
+      row = @change.steps.where(name:, state: "done").last
+      row ? own(row) : step(name, nil, state: :done, note: "Done earlier")
+    end
+  end
+
+  # A move's steps done, by what it records of itself (MoveChange), while this attempt is still at its checks.
+  MOVED = { "target_applied" => "release", "forgotten" => "outbound_rules", "network_applied" => "restart_instance", "restarted" => "new_address", "addressed" => "dns_name", "dns" => "move_records" }.freeze
+
+  def moved_to(order) = order.index(MOVED[@change.move_step]) || 1
+
+  # fleet-cmdb's step comes right after what removed the agent.
+  def with_fleet(taken)
+    return taken unless fleet_kind? && @change.fleet_state
+
+    after = taken.index { %w[delete_instance uninstall_agent].include?(_1.name) } or return taken
+    taken.dup.insert(after + 1, fleet_step)
+  end
+
+  def fleet_kind? = @change.kind == "retire" || @change.removes_agent?
+
+  def fleet_step
+    run = @change.fleet_run
+    state = FLEET_STATES[@change.fleet_state] || (run&.queued? ? :queued : :running)
+    state = :failed if state == :running && run&.finished?
+    step(FLEET, nil, state:, run:, started_at: run&.started_at, finished_at: run&.finished_at, lines: run&.started_at ? (1..) : nil,
+                     note: { "absent" => "fleet-cmdb has no matching host", "by_hand" => "Retire it there yourself" }[@change.fleet_state])
+  end
+
+  # What is still to come. Of an applied change only what waits for something: nothing else follows it any more, and a
+  # step nobody recorded isn't claimed.
+  def ahead(taken)
+    left = plan.map { |name, subject| [ name.to_s, subject ] }.reject { |name, subject| taken.any? { _1.name == name && _1.subject == subject } }
+    left.reject! { |name, _| name == FLEET && @change.fleet_state }
+    left.select! { |name, _| left_of_applied?(name, taken) } if @change.applied? && !applying_still?
+    left.map { |name, subject| name == "grow_filesystem" && @change.filesystem_ungrown_at ? step(name, subject, state: :waiting, note: "Once #{@name} is running") : ahead_step(name, subject) }
+  end
+
+  def ahead_step(name, subject)
+    run = grown_since if name == "grow_filesystem" && @change.applied?
+    return step(name, subject, state: :next) unless run
+
+    step(name, subject, state: :done, run:, started_at: run.started_at, finished_at: run.finished_at, lines: 1..)
+  end
+
+  def left_of_applied?(name, taken)
+    case name
+    when "grow_filesystem" then @change.filesystem_ungrown_at.present? || grown_since.present?
+    when "install_services" then @change.kind == "rebuild" && @change.services_plan_hash.present? && taken.any? { _1.name == "check_volumes" && _1.state != :done }
+    end
+  end
+
+  # The volumes run that grew the filesystem of a Grow made while its instance was off.
+  def grown_since
+    return @grown_since if defined?(@grown_since)
+
+    @grown_since = Run.where(job_type: "volumes", root: @change.root, state: "succeeded", id: (@change.apply_run_id..)).where("parameters->>'instance' = ?", @name).order(:id).first
+  end
+
+  # Every step of the change's kind, in the order its job takes them (the spec's table).
+  def plan
+    @plan ||= [ [ "final_checks" ], *kind_plan.map { Array(_1) } ].map { |name, subject| [ name, subject ] }
+  end
+
+  PLANS = {
+    "resize" => %w[resize_instance], "retire" => [ "delete_instance", FLEET ], "volume_add" => %w[attach_volume set_up_volume], "volume_attach" => %w[attach_volume set_up_volume],
+    "access" => %w[update_firewall], "access_migrate" => %w[update_firewall], "tenant_root" => %w[delete_tenant], "tidy" => %w[tidy_up], "revert" => %w[put_files_back release_hold]
+  }.freeze
+  TENANT_PLANS = { "create" => %w[prepare_tenant host_network firewall_network assign_interface], "assign" => %w[tenant_rules], "root" => %w[prepare_tenant], "drop" => %w[remove_tenant_rules unassign_interface],
+                   "remove" => %w[delete_firewall_network delete_host_network] }.freeze
+  MOVE_PLAN = %w[connect release outbound_rules restart_instance new_address dns_name move_records].freeze
+
+  def kind_plan
+    case @change.kind
+    when "request" then [ "create_instance", ("install_services" if @change.services_file), ("check_volumes" if Array(@change.files.first.dig("write", "volumes")).any?) ].compact
+    when "rebuild" then [ "shut_down", "replace_instance", "check_volumes", ("install_services" if services?) ].compact
+    when "volume_grow" then grow_plan
+    when "volume_delete" then [ ("unmount_volume" if @change.attached_volume?), "delete_disk" ].compact
+    when "services" then services_plan
+    when "access_control" then @change.roots.map { [ "update_access", _1 ] }
+    when "access_list" then [ *@change.roots.map { [ "update_access", _1 ] }, "save_list" ]
+    when "tenant" then TENANT_PLANS.fetch(@change.tenant_step)
+    when "move" then [ *MOVE_PLAN, ("restart_containers" if services&.services.to_h.key?("docker")) ].compact
+    else PLANS.fetch(@change.kind, [])
+    end
+  end
+
+  # An instance that is off isn't shut down or started, and one grown by an earlier run isn't either.
+  def grow_plan
+    return %w[grow_disk] unless @change.attached_volume?
+
+    shut = rows[[ "shut_down", nil ]]
+    restarts = shut ? shut.note != "was_off" : @change.needs_power_off && !rows.key?([ "grow_disk", nil ])
+    [ ("shut_down" if restarts), "grow_disk", ("start_instance" if restarts), "grow_filesystem" ].compact
+  end
+
+  def services_plan
+    [ *([ "uninstall_agent", FLEET ] if @change.removes_agent?), ("stop_tunnel" if @change.removes_tunnel?), ("remove_runner" if @change.removes_runner?),
+      ((@change.removes_tunnel? ? "delete_tunnel" : "update_tunnel") if @change.tunnel?), "update_services" ].compact
+  end
+
+  # The instance's services as main has them: in the source until a move's records have moved.
+  def services = (@services ||= InstanceService.where(tenant: [ @change.root, @change.source_root ].compact, name: @name).first)
+
+  # Whether a rebuild installs services: known once applied (Runs::ApplyJob#request_services_plan), else by main's.
+  def services? = @change.applied? ? @change.services_plan_hash.present? : services.present?
+
+  def step(name, subject, state:, note: nil, run: nil, started_at: nil, finished_at: nil, lines: nil)
+    label, failing = words(name, subject)
+    Step.new(name:, subject:, label:, failing: failing || label.downcase_first, state:, note:, started_at:, finished_at:, run:, lines:)
+  end
+
+  def note(name)
+    { "was_off" => "#{@name} was off already", "grown_already" => "It was grown already", "there_already" => "It was on the new network already", "no_rules" => "No outbound rules to move" }[name]
+  end
+
+  # [the step's name on the page, and after "Couldn't" where that needs more than it].
+  def words(name, subject)
+    fixed = WORDS[name] and return fixed
+
+    case name
+    when "create_instance" then [ "Create #{@name}" ]
+    when "resize_instance" then @change.title.to_s.start_with?("Grow ") ? [ "Grow the system disk", "grow #{@name}'s system disk" ] : [ "Resize #{@name}" ]
+    when "delete_instance" then [ "Delete #{@name}" ]
+    when "attach_volume" then [ "Attach #{volume}" ]
+    when "set_up_volume" then [ "Set it up", "set up #{volume}" ]
+    when "unmount_volume" then [ "Unmount #{volume}" ]
+    when "shut_down" then [ "Shut down #{@name}" ]
+    when "start_instance" then [ "Start #{@name}" ]
+    when "restart_instance" then [ "Restart #{@name}" ]
+    when "replace_instance" then [ "Replace #{@name}" ]
+    when "check_volumes" then [ "Check its volumes", "check #{@name}'s volumes" ]
+    when "install_services" then [ "Install its services", "install #{@name}'s services" ]
+    when "update_services" then [ "Update #{@name}'s services" ]
+    when "restart_containers" then [ "Restart its containers", "restart #{@name}'s containers" ]
+    when "new_address" then [ "Get its new address", "get #{@name}'s new address" ]
+    when "dns_name" then [ "Update its DNS name", "update #{@name}'s DNS name" ]
+    when "outbound_rules" then [ "Move its outbound rules", "move #{@name}'s outbound rules" ]
+    when "move_records" then [ "Move its services, backups and history", "move #{@name}'s services, backups and history" ]
+    when "connect" then [ "Connect #{@name} to #{@change.target_label}'s network" ]
+    when "release" then [ "Release it from #{@change.source_label}", "release #{@name} from #{@change.source_label}" ]
+    when "put_files_back" then [ "Put its files back", "put #{@name}'s files back" ]
+    when "update_access" then [ @change.roots.size > 1 ? "Update Cloudflare Access for #{Tenants::Roots.label(subject)}" : "Update Cloudflare Access", "update Cloudflare Access" ]
+    else tenant_words(name)
+    end
+  end
+
+  WORDS = {
+    "final_checks" => [ "Final checks", "finish the final checks" ], "grow_disk" => [ "Grow the disk" ], "grow_filesystem" => [ "Grow the filesystem" ], "delete_disk" => [ "Delete the disk" ],
+    "uninstall_agent" => [ "Uninstall the agent" ], "stop_tunnel" => [ "Stop the tunnel" ], "remove_runner" => [ "Remove the runner" ], "update_tunnel" => [ "Update the tunnel in Cloudflare" ],
+    "delete_tunnel" => [ "Delete it in Cloudflare", "delete the tunnel in Cloudflare" ], "update_firewall" => [ "Update the firewall" ], "save_list" => [ "Save the list" ],
+    FLEET => [ "Retire its host in fleet-cmdb" ], "delete_tenant" => [ "Delete the tenant" ], "tidy_up" => [ "Finish tidying up" ], "release_hold" => [ "Release the hold" ]
+  }.freeze
+
+  def tenant_words(name)
+    tenant = Tenants::Roots.label(@change.tenant_key)
+    { "prepare_tenant" => [ "Prepare #{tenant}" ], "host_network" => [ "Create its network on the host", "create #{tenant}'s network on the host" ],
+      "firewall_network" => [ "Create it on the firewall", "create #{tenant}'s network on the firewall" ], "assign_interface" => [ "Assign its interface", "assign #{tenant}'s interface" ],
+      "tenant_rules" => [ "Set up its addresses and rules", "set up #{tenant}'s addresses and rules" ], "remove_tenant_rules" => [ "Remove its rules and addresses", "remove #{tenant}'s rules and addresses" ],
+      "unassign_interface" => [ "Unassign its interface", "unassign #{tenant}'s interface" ], "delete_firewall_network" => [ "Delete its network on the firewall", "delete #{tenant}'s network on the firewall" ],
+      "delete_host_network" => [ "Delete it on the host", "delete #{tenant}'s network on the host" ] }.fetch(name)
+  end
+
+  # "volume data", from what the change says of it.
+  def volume
+    return "volume #{File.basename(@change.volume_path, '.vmdk')}" if @change.volume_path
+
+    @volume ||= ChangeTitle.new(@change).now[/(?<!a )\bvolume \S+/] || "the volume"
+  end
+end

@@ -1,0 +1,14 @@
+<%# One step's lines of its run's log (CHANGE-STEPS), which the change's page opens in place. By itself, without
+    JavaScript, it is a page with the way back. %>
+<% content_for :title, "#{@step.label}, change ##{@change.id}" %>
+<% unless turbo_frame_request? %>
+  <p><%= link_to "← Change ##{@change.id}", change_request_path(@change), class: "text-primary" %></p>
+<% end %>
+<%= turbo_frame_tag "step_#{@step.key}_frame" do %>
+  <% if @step.live? %><%= turbo_stream_from @step.run, :log %><% end %>
+  <div class="chg-step-log">
+    <%# The worker appends to the run's own log while the step is live; one that ended keeps to its lines. %>
+    <%= render "runs/log", id: @step.live? ? "run_#{@step.run.id}_log" : "step_#{@step.key}_log", lines: @lines, hidden: @hidden_lines, label: "Log of #{@step.label}" %>
+    <% if @lines.empty? && !@step.live? %><p class="chg-small">Nothing was logged.</p><% end %>
+  </div>
+<% end %>

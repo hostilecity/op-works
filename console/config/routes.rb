@@ -163,6 +163,8 @@ Rails.application.routes.draw do
       post :abandon
       post :tidy
     end
+    # One step's own log lines, opened in place on the change's page (CHANGE-STEPS).
+    resources :steps, only: :show, controller: "change_steps", constraints: { id: /[a-z_]+(?:-[a-z0-9_-]+)?/ }
   end
   # The append-only audit log (P1-AUDIT): read-only, so there is no other route for it.
   get "activity/audit" => "audit_events#index", as: :audit_log

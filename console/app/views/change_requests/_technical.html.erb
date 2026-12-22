@@ -53,12 +53,22 @@
       </dl>
     </section>
     <% if change.kind == "move" %><%= render "move_record", change:, page: %><% end %>
-    <% if (runs = change_runs(change)).any? %>
+    <% if (runs = change_runs(change, page.steps)).any? %>
       <section class="part" aria-labelledby="runs_heading">
         <h2 id="runs_heading">Runs</h2>
         <ul class="runs">
           <% runs.each do |run| %>
-            <li><%= link_to "#{run.job_type.humanize} ##{run.id}", run_path(run) %><span><%= run_state_words(run) %></span><span><%= run_duration(run) %></span></li>
+            <li><%= link_to "#{run.job_type.humanize} ##{run.id}#{', refresh' if run.job_type == 'plan'}", run_path(run) %><span><%= run_state_words(run) %></span><span><%= run_duration(run) %></span></li>
+          <% end %>
+        </ul>
+      </section>
+    <% end %>
+    <% if (earlier = page.steps.earlier).any? %>
+      <section class="part" aria-labelledby="attempts_heading" id="earlier_attempts">
+        <h2 id="attempts_heading">Earlier attempts</h2>
+        <ul class="fl">
+          <% earlier.each do |run, steps| %>
+            <li><%= link_to run.title.split(" · ").first, run_path(run) %> <span><%= steps.map { "#{_1.label}: #{step_words(_1).downcase}" }.join(" · ") %></span></li>
           <% end %>
         </ul>
       </section>
