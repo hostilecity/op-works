@@ -269,9 +269,20 @@ class ChangeRequest < ApplicationRecord
     Volume.attached_words(File.basename(volume_path, ".vmdk"), instance_name) if kind == "volume_delete" && attached_volume?
   end
 
-  # What to do once such a Delete is merged: main no longer declares the volume, and nothing can be applied.
+  # What to do once such a Delete is merged: main no longer declares the volume, and nothing can be applied. Reverting its
+  # pull request puts the file back as the console wrote it; an edit by hand would break its checksum (Generated::Header).
   def put_back_words
-    "Main no longer declares volume #{File.basename(volume_path, '.vmdk')}: put it back in #{instance_name}'s file on main." if merged? && attached_delete
+    return nil unless merged? && attached_delete
+
+    "Main no longer declares volume #{File.basename(volume_path, '.vmdk')}: revert pull request ##{pr_number} on GitHub#{', then refresh and reject this change' if untouched?}."
+  end
+
+  # Whether such a Delete was undone whole, so that the change may be rejected though it was merged: nothing was touched
+  # by it, and a plan started since the merge saw the volume on its instance on main again and its file in state.
+  def put_back?
+    return false unless failed? && merged_at && put_back_words && untouched?
+
+    Volume.current.joins(:last_plan_run).where(tenant: root, path: volume_path, instance_name:).where.not(recorded_gb: nil).exists?([ "runs.started_at > ?", merged_at ])
   end
 
   # Why a rebuild can't be approved, or nil (VOLUME-REBUILD; owner, 2026-12-21): a service whose data is on the system
@@ -519,7 +530,7 @@ class ChangeRequest < ApplicationRecord
       lock!
       next false if kind == "move" && merged? # main holds it: only its own ways out (Resume, Revert, Abandon)
       next false if unfinished_save? # some root may have its addresses: approve it, or save the list again (ADR 0025)
-      next false unless waiting_for_approval? || replan? || stop_waiting_apply!(actor)
+      next false unless waiting_for_approval? || replan? || put_back? || stop_waiting_apply!(actor)
 
       update!(state: "rejected", ended_by_label: actor.email, failure: nil, replan_head_sha: nil)
       Tenant.release!(self)
@@ -804,7 +815,7 @@ class ChangeRequest < ApplicationRecord
   def plan_again!(actor:)
     self.class.transaction do
       lock!
-      next false unless plan_again?
+      next false if put_back? || !plan_again?
       # Unmerged, a later change of its file may be pending meanwhile (an approved change whose merge is unknown isn't
       # superseded by it): that one goes first.
       next false if !merged? && self.class.pending.where(target_path:).where.not(id:).exists?
