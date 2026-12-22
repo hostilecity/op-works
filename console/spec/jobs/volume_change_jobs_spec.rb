@@ -374,7 +374,7 @@ RSpec.describe "Volume Grow and Delete runs" do
       change.update_columns(state: "applying", failure: nil, merge_sha:, merged_at: Time.current, approved_head_sha: merge_sha) # Plan again planned main
       change.apply_run.update_columns(state: "queued")
       expect(apply!(change).failure).to eq("couldn't unmount data on db-1: nothing was applied, but main no longer declares the volume, so its root's plans are refused: " \
-                                           "put it back in the instance's file on main")
+                                           "revert its pull request on GitHub")
       expect(tool_calls("terraform", "apply")).to be_empty
     end
 
@@ -472,6 +472,31 @@ RSpec.describe "Volume Grow and Delete runs" do
     end
   end
 
+  # A plan has no size for an attached volume, so the run reads it from vSphere next; both parts for real.
+  it "keeps the last size read when a plan's own reading fails, and drops it once the volume is on another instance" do
+    refresh = lambda do |json|
+      plan_json(json)
+      Runs::PlanJob.perform_now(Run.create!(job_type: "plan", parameters: { "root" => "legacy/fleet" }, root: "legacy/fleet", **Run.starter_columns(operator)).id)
+      Volume.find_by!(path:)
+    end
+    unchanged = -> { plan(%w[no-op], after: 100, real: 0) }
+    esxi.sizes = [ 90 ]
+    expect(refresh.(unchanged.())).to have_attributes(real_gb: 90, attached_to: "db-1", stale?: true)
+    esxi.errors[:attached_disk_gb] = VsphereGuestinfo::Error.new("the host answered HTTP 500")
+    expect(refresh.(unchanged.())).to have_attributes(real_gb: 90, stale?: true)
+    grown = plan(%w[no-op], before: 200, real: 0) # a Grow applied since: 90 GB isn't its size, and no failure either
+    expect(refresh.(grown)).to have_attributes(real_gb: nil, recorded_gb: 200, stale?: false)
+    refresh.(unchanged.())
+    Volume.find_by!(path:).update!(real_gb: 90)
+    moved = unchanged.()
+    moved["prior_state"]["values"]["root_module"]["child_modules"].sole["address"] = "module.web-1"
+    expect(refresh.(moved)).to have_attributes(real_gb: nil, attached_to: "web-1", stale?: false)
+    esxi.errors = {}
+    esxi.sizes = [ 0 ]
+    Volume.find_by!(path:).update!(real_gb: 90)
+    expect(refresh.(moved)).to have_attributes(real_gb: nil) # vSphere answered, with nothing
+  end
+
   it "deletes an unattached volume with no unmount" do
     unattached = "volumes/web-old/data.vmdk"
     change = approved("volume_delete", [ { "volumes" => { "name" => "web-old", "volumes" => [] } } ], plan(%w[delete], attached: false, file_path: unattached), volume: unattached)
@@ -520,7 +545,7 @@ RSpec.describe "Volume Grow and Delete runs" do
       change.update_columns(state: "applying", failure: nil, merge_sha:, merged_at: Time.current, approved_head_sha: merge_sha)
       change.apply_run.update_columns(state: "queued")
       expect(apply!(change).failure).to end_with("The plan would delete volume #{path} while it is attached to db-1: refused. Nothing was changed. " \
-                                                 "Main no longer declares volume data: put it back in db-1's file on main.")
+                                                 "Main no longer declares volume data: revert pull request #42 on GitHub, then refresh and reject this change.")
       expect(Runs::VolumeAnsible).not_to have_received(:new)
       expect(tool_calls("terraform", "apply")).to be_empty
     end
