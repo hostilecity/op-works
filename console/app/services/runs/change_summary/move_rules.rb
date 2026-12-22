@@ -25,9 +25,24 @@ module Runs
         new_address(action)
       end
 
+      # Imported, its address isn't read back (null before), and the plan sets the one the instance has now, so nothing
+      # changes until the move updates it. With any other address there is no row, and it is listed.
       def dns_record(action)
-        both(action, fqdn(action, :after), "content") if action.changed.any? { _1.key == "content" }
+        content = action.changed.find { _1.key == "content" } or return true
+        return row("DNS name", fqdn(action, :after), note: "Kept") if same_address_imported?(action, content)
+
+        both(action, fqdn(action, :after), "content") unless content.before.nil?
         true
+      end
+
+      # Whether an imported record's address is the instance's own in the same plan, as its guest reports it.
+      def same_address_imported?(action, leaf)
+        return false unless action.import? && leaf.before.nil? && leaf.after.present?
+
+        address = "#{action.address[/\Amodule\.[^.]+/]}.vsphere_virtual_machine.this"
+        change = @actions.find { _1.root == action.root && _1.address == address }
+        vm = change ? { "default_ip_address" => change.before("default_ip_address"), "guest_ip_addresses" => change.before("guest_ip_addresses") } : plan_of(action).resources_of("vsphere_virtual_machine", side: "before")[address].to_h
+        leaf.after == GuestAddress.pick(vm["default_ip_address"], vm["guest_ip_addresses"])
       end
 
       # Its address changes, and it restarts to get it, unless it has one in the target's range already (as

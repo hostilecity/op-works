@@ -33,9 +33,9 @@ module MovePlans
     vm = resource_change("module.#{name}.vsphere_virtual_machine.this", "vsphere_virtual_machine", card || vm_after ? %w[update] : %w[no-op],
                          before:, after:, unknown: { "default_ip_address" => true, "network_interface" => [ { "mac_address" => false } ] },
                          importing: (imports.include?(:vm) ? { "id" => "/ha-datacenter/vm/#{name}" } : nil))
-    record_before = { "name" => "#{name}-vm", "type" => "A", "ttl" => 3600, "zone_id" => record_id.split("/").first, "content" => "10.28.0.22", "allow_overwrite" => nil }
+    record_before = { "name" => "#{name}-vm", "type" => "A", "ttl" => 3600, "zone_id" => record_id.split("/").first, "content" => nil, "allow_overwrite" => nil }
     record = resource_change("module.#{name}.cloudflare_record.this[0]", "cloudflare_record", %w[update],
-                             before: record_before, after: record_after || record_before.merge("allow_overwrite" => false), unknown: { "modified_on" => true },
+                             before: record_before, after: record_after || record_before.merge("content" => "10.28.0.22", "allow_overwrite" => false), unknown: { "modified_on" => true },
                              importing: (imports.include?(:record) ? { "id" => record_id } : nil))
     plan_document([ vm, record, *extra ], calls: { name => { "source" => "../../modules/vm" } })
   end
