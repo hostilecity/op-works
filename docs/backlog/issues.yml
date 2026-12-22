@@ -1420,6 +1420,21 @@
   - "On the host, rebuilding an instance whose file already sets a static MAC address keeps its address."
   blocked_by: [VOLUME-REBUILD]
 
+- key: TUNNEL-REBUILD
+  title: "FR-7.2, FR-6.8: a rebuilt instance gets its tunnel's credential back"
+  milestone: 7
+  labels:
+  - "area:worker"
+  - "area:ansible"
+  - "security"
+  covers: [FR-4.2, FR-6.8, FR-7.2]
+  spec: specs/tunnel-rebuild.md
+  goal: "Rebuilding an instance with Cloudflare Tunnel brings its tunnel back by itself: the install after the rebuild passes the tunnel's credential, as a tunnel change's apply does."
+  done:
+  - "A rebuild's services install, and Check and approve, give the play the tunnel's credential in its environment alone, masked in the log, when main's services file lists the tunnel."
+  - "A credential that can't be read fails the run before any play; an instance without the tunnel opens no extra credential."
+  blocked_by: [CLOUDFLARE-TUNNEL-SERVICE]
+
 - key: SETTINGS-TAB
   title: "FR-S.6, FR-2.3: the instance's Settings tab as one line and one button per setting"
   milestone: 7
