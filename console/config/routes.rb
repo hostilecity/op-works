@@ -144,8 +144,10 @@ Rails.application.routes.draw do
   end
   # Sync now (ACCESS-EGRESS): a read of OPNsense's aliases on the worker.
   post "access/aliases/sync" => "instances#sync_aliases", as: :sync_aliases
-  # Activity: runs, newest first (P1-RUNS; filters arrive with P1-OVERVIEW), and each run's page with its live log.
-  get "activity" => "runs#index"
+  # Activity (ACTIVITY-CHANGES): changes, newest first; the runs that belong to none, or every run; and each run's page
+  # with its live log.
+  get "activity" => "activity#changes"
+  get "activity/other" => "activity#other", as: :other_activity
   resources :runs, only: :show
   # A change's plan and approval (P2-APPROVE-APPLY, mockup run.html): approve needs a fresh second factor.
   resources :change_requests, only: :show, path: "changes" do

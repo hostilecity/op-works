@@ -61,12 +61,13 @@ def name_of(container):
 
 
 def tier(container):
-    """0: dependencies (accessories and other services), 1: Kamal app containers, 2: kamal-proxy."""
+    """0: dependencies (accessories and other services), 1: Kamal app containers, and a Compose service that depends on
+    others (Plausible on its databases), 2: kamal-proxy."""
     image = ((container.get("Config") or {}).get("Image") or "").split("@")[0].rsplit(":", 1)[0]
     if name_of(container) == "kamal-proxy" or image.endswith("/kamal-proxy") or image == "kamal-proxy":
         return 2
     labels = (container.get("Config") or {}).get("Labels") or {}
-    if "service" in labels and "role" in labels:
+    if ("service" in labels and "role" in labels) or labels.get("com.docker.compose.depends_on"):
         return 1
     return 0
 

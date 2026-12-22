@@ -1,0 +1,25 @@
+<%# Activity (ACTIVITY-CHANGES, FR-1.4; mockup activity-v2.html): every change, newest first, one status each. %>
+<% content_for :title, "Activity" %>
+<%# A live refresh morphs the page in place, keeping the scroll and any filter not yet applied (review R83-1). %>
+<% turbo_refreshes_with method: :morph, scroll: :preserve %>
+<div hidden><%= turbo_stream_from :runs %><%= turbo_stream_from :change_steps %></div>
+<%= render "shared/activity_tabs" %>
+<div class="acts-page">
+  <%= render "filters", url: activity_path, filtered: @list.filtered?, selects: [
+        [ :tenant, "Tenant", tenant_filter_options(@list.tenant, any: "Any tenant") ],
+        [ :type, "Type", options_for_select([ [ "Any type", "" ], *ChangeList::TYPES.map { |value, label| [ label, value ] } ], @list.type) ],
+        [ :instance, "Instance", options_for_select([ [ "Any instance", "" ], *@list.instance_options ], @list.instance) ],
+        [ :status, "Status", options_for_select([ [ "Any status", "" ], *ChangePage::GROUPS.map { |value, label| [ label, value ] } ], @list.status) ]
+      ] %>
+  <section class="chg-card">
+    <% if @list.pages.any? %>
+      <%= render "changes", pages: @list.pages %>
+    <% else %>
+      <p class="acts-none"><% if @list.filtered? %>Nothing matches these filters. <%= link_to "Clear", activity_path, class: "text-primary" %><% else %>No changes yet.<% end %></p>
+    <% end %>
+  </section>
+  <div class="acts-foot">
+    <%= link_to "Other activity: #{@other_today} today#{", #{@other_failed} failed" if @other_failed.positive?}", filtered_path(other_activity_path, tenant: @list.tenant), id: "other_activity_today" %>
+    <%= render "pager", url: activity_path, list: @list %>
+  </div>
+</div>

@@ -61,7 +61,7 @@
           <% end %>
         </section>
         <section class="card flex min-w-0 flex-col gap-2" aria-labelledby="access_runs_heading" id="access_runs">
-          <div class="flex flex-wrap items-center justify-between gap-2"><h2 id="access_runs_heading" class="text-base font-medium">Recent runs</h2><%= link_to "All", activity_path, class: "text-primary text-[13px]" %></div>
+          <div class="flex flex-wrap items-center justify-between gap-2"><h2 id="access_runs_heading" class="text-base font-medium">Recent runs</h2><%= link_to "All", instance_runs_path(instance), class: "text-primary text-[13px]" %></div>
           <% lists_changes = ChangeRequest.where(kind: "access_list").where("files @> ?::jsonb", [ { "access_list" => { "roots" => [ instance.tenant ] } } ].to_json).order(id: :desc).limit(5).to_a %>
           <% recent = (control.changes.order(id: :desc).limit(5).to_a + lists_changes).sort_by { -_1.id }.first(5).filter_map { |change| change.latest_run&.then { [ change, _1 ] } } %>
           <% if plan && control.drift.any? %>

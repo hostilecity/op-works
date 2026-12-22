@@ -18,7 +18,8 @@ class ServiceCatalog
   # volume (VOLUME-ROLES, ADR 0017's amendment): a placeable path, the name of one of the instance's volumes it is on, left
   # out when it stays on the system disk at its default_path; on a volume it is /srv/<volume>/<folder>, a folder no other
   # input in the catalog has, so services share a volume. Always fixed (set at install only) and never required.
-  TYPES = %w[identifier identifiers labels label repository subnet24 secret choice time count routes release runner_target unix_user volume].freeze
+  # hostname (PLAUSIBLE-SERVICE): one public hostname a service is opened at, as a route's (HOSTNAME).
+  TYPES = %w[identifier identifiers labels label repository subnet24 secret choice time count routes release runner_target unix_user volume hostname].freeze
   TIME = /\A(?:[01]\d|2[0-3]):[0-5]\d\z/
   IDENTIFIER = /\A[a-z_][a-z0-9_]{0,62}\z/
   LABEL = /\A[a-z][a-z0-9-]{0,62}\z/
@@ -28,7 +29,7 @@ class ServiceCatalog
   RUNNER_TARGET = %r{\A(?:org:[A-Za-z0-9][A-Za-z0-9-]{0,38}|repo:[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100})\z}
   UNIX_USER = /\A[a-z_][a-z0-9_-]{0,31}\z/
   MAX_COUNT = 3650
-  # A route's hostname: lowercase labels under a top-level domain, no wildcard (ansible/inventory.py has the same).
+  # A hostname input, and a route's hostname: lowercase labels under a top-level domain, no wildcard (ansible/inventory.py has the same).
   HOSTNAME = /\A(?=.{1,253}\z)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\z/
   SCHEMES = %w[https http].freeze
   ROUTE_KEYS = %w[hostname vm port scheme].freeze
@@ -265,6 +266,7 @@ class ServiceCatalog
     when "labels" then list_of?(value, LABEL)
     when "label" then value.is_a?(String) && LABEL.match?(value)
     when "routes" then routes?(value)
+    when "hostname" then value.is_a?(String) && HOSTNAME.match?(value)
     when "repository" then value.is_a?(String) && REPOSITORY.match?(value)
     when "subnet24" then subnet24?(value)
     when "secret" then value.is_a?(Hash) && value.keys == [ "secret" ] && value["secret"].is_a?(String) && ENV_NAME.match?(value["secret"])

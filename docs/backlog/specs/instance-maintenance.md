@@ -19,7 +19,7 @@ The mockups and the questions below wait for his answer.
 
 ## Before anything else: no app can use it yet
 
-**On main, no instance's services file lists `cloudflare_tunnel`** (`tf-config/**/*.services.yml`). The tunnel in use runs on `lb`, whose services file lists only Docker. The console can't see a tunnel it didn't install, or its hostnames. Until an app's hostname is a route on a tunnel installed through the console, its instance says "Maintenance needs a tunnel route". Moving the hostnames is separate work, not part of this issue.
+**On main, no instance's services file lists `cloudflare_tunnel`** (`tf-config/**/*.services.yml`). The tunnel in use runs on `lb`, whose services file lists only Docker. The console can't see a tunnel it didn't install, or its hostnames. Until an app's hostname is a route on a tunnel installed through the console, its instance shows nothing about maintenance. Moving the hostnames is separate work, not part of this issue. No console tunnel can be installed yet either: the role refuses without Cloudflare's signing key, `files/cloudflare-main.gpg`, which isn't in the repository.
 
 ## Mockups
 
@@ -43,27 +43,34 @@ In `docs/mockups/console/`: `instance-maintenance.html` (the button), `instance-
 
 ## Where the state lives
 
-In the console's database: a `maintenances` row per instance, by its id, with its state, who turned it on and when, and the result on each tunnel. Git keeps the routes as they are. The state is the instance's, never a list of hostnames.
+**On the tunnel's instance, in one root-owned file: `/etc/cloudflared/op-works.json`.** It holds the routes the role last applied, each with its instance's name, and the names of the instances in maintenance. cloudflared's configuration is always rendered from it. This file is the truth about what visitors get.
 
-**The worker passes the names of the instances in maintenance to every run of the tunnel's role**, a check included. The role also keeps them in a root-owned file on the tunnel's instance, `/etc/cloudflared/maintenance.json`. When a run is given no names (one from a laptop), the role uses that file. So a run without the console doesn't turn the app back on either.
+- **Only a maintenance run adds or removes a name.** A services run or a rename keeps the names as they are; a rename writes the new name for the old one.
+- **A services run writes the routes,** from main, and keeps the names.
+- **The console keeps a copy** in a `maintenances` row per instance: on or off, who, when, and on which tunnels. The worker gives that copy to the role only for when the file doesn't exist, as after a rebuild of the tunnel's instance.
+- **A run from a laptop** keeps the names too, since they are on the instance.
 
-**On counts from the moment Turn on is confirmed; off counts only once a run has finished turning it off.** If turning on failed and was put back, it is off.
+So neither a restored console database nor a run without the console turns an app back on.
+
+**When the two differ, the page says so and asks which is right,** with Turn on and Turn off. `tunnel_read` finds it within five minutes. Nothing is corrected by itself.
 
 | What happens meanwhile | Result |
 |---|---|
-| A services change, install or Check on the tunnel's instance | Given the names. The page stays, and a Check doesn't report it as drift |
+| A services change, install or Check on the tunnel's instance | Keeps the names. The page stays, and a Check doesn't report it |
 | A services change on the app's instance | Doesn't touch the tunnel |
 | The hourly plan | Nothing to see: DNS records don't change |
-| The configuration on the tunnel's instance is changed by hand | The five-minute `tunnel_read` also reports which hostnames go to the page. If they differ from the state, the instance says so, with Retry |
-| A route to the instance is added | It shows the page as soon as it is applied |
+| Someone edits cloudflared's configuration by hand | The next run writes it again from the file, a maintenance run included |
+| A route to the instance is added | It shows the page as soon as it is applied, and Add route says so |
 | A route is edited to another instance | It follows the new instance |
-| The last route, or the tunnel, is removed | Maintenance stays on with no hostnames until someone turns it off. A route added later shows the page |
-| The app's instance is rebuilt or moved | Stays on: same row, same name in the route |
-| The app's instance is renamed | Stays on: INSTANCE-RENAME's tunnel step passes the new name |
-| The app's instance is retired | The page stays while a route still names it, instead of an error |
-| The tunnel's instance is rebuilt | The page returns with its services. See [Found on the way](#found-on-the-way) |
+| The last route goes | Maintenance stays on with no hostnames, and can still be turned off |
+| The tunnel is removed | `cloudflare_tunnel_remove.yml` stops the page's unit and deletes it, its page and the file. The console's copy for that tunnel ends, with an audit line |
+| The app's instance is rebuilt or moved | Stays on: the route has the same name |
+| The app's instance is renamed | Stays on: INSTANCE-RENAME's tunnel step writes the new name |
+| The app's instance is retired | The page stays while a route names it. Retire's dialog says so, and the tunnel's Routes have Turn off |
+| A new instance takes a retired one's name | `Runs::InstanceSync` uses the same row again, so the request, once applied, starts a turn off for the name, with an audit line. The new instance never starts in maintenance unseen |
+| The tunnel's instance is rebuilt | No file: the role takes the console's copy. The tunnel itself needs TUNNEL-REBUILD |
 | The tunnel's instance is moved | Refused while it has the tunnel, as today (`models/move_request.rb:265`) |
-| The tunnel's instance reboots | Its hostnames are down meanwhile. Then the page is back: its unit starts at boot |
+| The tunnel's instance reboots | Its hostnames and the page are down meanwhile, then as before: both units start at boot |
 
 ## What serves the page
 
@@ -75,48 +82,66 @@ In the console's database: a `maintenances` row per instance, by its id, with it
 - **Headers:** `Content-Type: text/html; charset=utf-8`, `Cache-Control: no-store`, `Retry-After: 300`, and a `Content-Security-Policy` that allows only the page's own style.
 - **The page is one file** with no script, image, font or outside request. It names no instance, console or person.
 - **The unit** has the limits of `cloudflared.service.j2`, plus `DynamicUser=yes`, `IPAddressDeny=any`, `IPAddressAllow=localhost`, and low `TasksMax` and `MemoryMax`. The instance's CIS-aligned hardening doesn't change.
-- **It runs only while something needs it,** and starts at boot then.
+- **It runs only while a name is in the file,** and starts at boot then.
 
-For a hostname in maintenance the configuration's `service` becomes `http://127.0.0.1:20250`, without `originServerName`. The other hostnames keep their lines.
+For the routes of an instance in maintenance the configuration's `service` becomes `http://127.0.0.1:20250`, without `originServerName`. The other hostnames keep their lines.
 
 ## The build
 
 ### One new job type, `maintenance`
 
-Parameters: `tenant`, `instance` (the tunnel's), and `turn_off` (the app instance being turned off, or none). It makes one tunnel match the state, so running it again is safe. Routes on two tunnels mean two runs. It uses the `ansible:<instance>` key of the tunnel's instance, so it never overlaps another Ansible run there.
+Parameters: `tenant`, `instance` (the tunnel's), `app` (the instance to switch) and `turn` (`on` or `off`). **Each press is its own run, for one instance and one direction.** Routes on two tunnels make two runs. Runs on one tunnel queue on the `ansible:<instance>` key of the tunnel's instance, and each reads the file when it starts, never at the press. So two apps switched together both end up as asked, and a services change or a reboot of the tunnel's instance is simply waited for.
 
-It plays `ansible/maintenance.yml`, which uses the role's configuration tasks alone, never its package, repository or credential tasks:
+`ansible/maintenance.yml` never compares with main, and applies nothing from it but the page and its unit. It changes only the name it is about; the routes come from the file.
 
-1. **Compare.** Render main's configuration with the names as they are now. If it differs from the file on the instance, stop: something on main isn't applied yet, and this run mustn't apply it.
-2. **Start the page** and check that it answers 503.
-3. **Write** the names and the configuration, keeping the old ones, and validate it (`cloudflared tunnel ingress validate`).
-4. **Restart cloudflared** and wait until its `/ready` answers 200, up to a minute.
-5. **If 3 or 4 fails,** put the old files back and restart again. After turning off, stop the page once nothing uses it.
+1. **Read the file.** No route of `app` in it: turning on stops, as there is nothing to switch.
+2. **Turning on: start the page,** and check that `127.0.0.1:20250` answers 503 with exactly the page's own content.
+3. **Write the file** with the name added or removed, then the configuration rendered from it. Each is replaced whole. Validate it (`cloudflared tunnel ingress validate`).
+4. **Restart cloudflared** if it started before the configuration was last written, whether or not this run wrote it.
+5. **Wait until `/ready` answers 200,** up to a minute.
+6. **If 3, 4 or 5 fails,** put the old file and configuration back, restart, and wait for `/ready` again.
+7. **Turning off: stop the page** once no name is left.
 
-"On" therefore means that the tunnel is connected with the new configuration and the page answers on its instance. The console doesn't fetch the public address.
+### What counts as switched
 
-### What blocks it
+All of these, read from the instance:
 
-| When | Words |
-|---|---|
-| No route on main, in any tenant, names the instance | Maintenance needs a tunnel route |
-| A services change or install is running on the tunnel's instance, or it is rebooting | Maintenance after tunnel-1's change (linked) |
-| It runs the console | Runs this console: no maintenance. It would hide the button that turns it off |
-| Instance access isn't set up | Set up Instance access first |
+- the name is in the file (or isn't), and the configuration matches;
+- **cloudflared started after the configuration was written.** `tunnel_read` already reads `ActiveEnterTimestamp`; it gains the configuration's time. The same second counts as before, so it is restarted once more;
+- `/ready` answers 200 and, when on, the page answers with its own content.
 
-- **A change waiting for approval** doesn't block it.
-- **The app's instance being off, or changing,** doesn't block it: that is what the page is for.
-- **Turn off** has no "needs a route" check.
+`tunnel_read` reports the names, whether each of these holds, and whether the page answers. It never prints the file's other content. A services run follows the same rule in step 4, so one that died before its restart is put right by the next.
+
+| The worker dies after | What is true | The page says |
+|---|---|---|
+| 1 or 2 | Nothing switched. The page may be running, unused | As before, once `tunnel_read` has looked |
+| 3, the file only | The configuration is the old one. The next run of the role finishes the switch | Not known; Turn on, Turn off |
+| 3, both | cloudflared still runs the old one. A restart for any reason would switch it | Not known; Turn on, Turn off |
+| 4 | The new one is loaded; the tunnel may not be connected yet | Not known, until `tunnel_read` finds it switched |
+| 5 | Switched | On or off, once `tunnel_read` has looked |
+
+### When it is offered
+
+- **No route on main, in any tenant, names the instance: nothing shows.** No button and no reason. The server refuses a posted form. Where a route is added, the dialog mentions maintenance, so that is where the owner learns of it.
+- **The console's own instance:** "Runs this console: no maintenance". The page would hide the button that turns it off.
+- **Instance access isn't set up:** "Set up Instance access first".
+- **Nothing else blocks it.** The app's instance may be off or changing: that is what the page is for.
+- **Turn off is always offered while maintenance is on,** with or without a route: on the instance, and on the tunnel's Routes, where a retired instance's hostname can be turned off.
 
 ### When it fails
 
-| What happened | The page says |
-|---|---|
-| The tunnel's instance can't be reached | Didn't turn on: tunnel-1 can't be reached. Nothing changed |
-| A step failed and the old configuration is back | Didn't turn on; visitors still get the app. Or didn't turn off; visitors still see the page |
-| Main has something not applied there | Didn't turn on: tunnel-1's services have changes to approve first |
-| One of two tunnels failed | Which hostname still shows the app. The other keeps the page |
-| The connection broke off midway, or putting it back failed | The console can't tell what visitors see now. `tunnel_read` settles it, or Retry |
+| What happened | The page says | Buttons |
+|---|---|---|
+| The tunnel's instance can't be reached | Didn't turn on: tunnel-1 can't be reached | Retry |
+| The route isn't live there yet | Didn't turn on: its route isn't live yet | Retry |
+| A step failed, the old configuration is back **and `/ready` answers again** | Didn't turn on; visitors still get the app. Or didn't turn off; visitors still see the page | Retry |
+| A step failed and the tunnel didn't come back | tunnel-1's tunnel is down, and every site on it | Turn on, Turn off |
+| One of two tunnels failed | Which hostname still shows the app | Retry |
+| It stopped midway | The console can't tell what visitors see | Turn on, Turn off |
+| The file and the console differ | Which says what, and asks which is right | Turn on, Turn off |
+| It is on, but the page doesn't answer | The maintenance page isn't answering; visitors get an error | Turn on, Turn off |
+
+Turn on and Turn off are named, never "Retry", wherever it isn't known what visitors see: Retry wouldn't say which way it goes. Choosing what is true already restarts nothing that needn't be, and settles the console's copy.
 
 ### Visitors
 
@@ -126,19 +151,20 @@ It plays `ansible/maintenance.yml`, which uses the role's configuration tasks al
 
 ### Audit log and Activity
 
-`maintenance.turned_on` and `maintenance.turned_off`, with who, the instance and its hostnames, beside the run's own entries. The runs are under Other activity.
+`maintenance.turned_on`, `maintenance.turned_off` and `maintenance.ended` (the tunnel was removed, or a new instance took the name), with who, the instance and its hostnames, beside the run's own entries. The runs are under Other activity.
 
 ## Chosen while designing
 
 - Maintenance is in the header beside Reboot, and becomes "Turn off maintenance". Both ask first.
-- Without a route, the reason takes the button's place, as the screen principles say. A database instance therefore always shows it. If that is noise, it can be left out there.
+- Without a route nothing shows, rather than a reason in the button's place: the owner said it can only be set with a tunnel, and most instances never have one.
 - The badge doesn't count as "Needs attention" on Instances, and nothing reminds the owner that it is on.
 - The console's own instance is refused.
-- Reboot's dialog says that visitors keep seeing the page.
+- Reboot's dialog, with maintenance on, says what visitors get: the page, when the tunnel is on another instance; Cloudflare's error until it's back, when it is on the same one. For the tunnel's own instance it says that the page goes down too.
+- A maintenance run waits for a change running on the tunnel's instance instead of being refused.
 
 ## With Reboot
 
-The mockups don't need each other: both pull requests carry the same `instance-actions.css`. Whichever merges second takes main first, as both add a row to the mockups index's one-line table, and adds INSTANCE-REBOOT to this issue's blockers. The build comes after INSTANCE-REBOOT, which makes the header's button, reason and status line.
+The build comes after INSTANCE-REBOOT, whose mockups are on main. It makes the header's button, reason and status line.
 
 ## Text the build changes
 
@@ -146,19 +172,20 @@ Proposed, not approved, and not changed in the mockup pull request.
 
 **ADR 0001, a new exception:**
 
-> **Exception: maintenance mode (INSTANCE-MAINTENANCE).** Which instances are in maintenance is kept only in the console's database, and turning it on or off changes cloudflared's configuration on the tunnel's instance with no commit and no approval. It can only send a hostname that main already routes to one fixed page on that instance, and back to what main says. DNS, access rules and Cloudflare are not touched. Lost without the console: who turned it on. The tunnel's instance keeps the names.
+> **Exception: maintenance mode (INSTANCE-MAINTENANCE).** Which instances are in maintenance is kept in a file on the tunnel's instance, with a copy in the console's database, and never in git. Turning it on or off changes cloudflared's configuration there with no commit and no approval. It can only send a hostname that an approved change already routes to one fixed page on that instance, and back. DNS, access rules and Cloudflare are not touched. Lost without the console: who turned it on.
 
 **ADR 0009, a sentence on what runs:**
 
-> What Ansible applies is main's services file and roles, with one addition from the worker: the instances in maintenance, whose hostnames go to the maintenance page. It isn't part of what an approval binds to, since a services change neither turns it on nor off.
+> What Ansible applies is main's services file and roles, with one thing kept from the instance itself: the names in maintenance, whose hostnames go to the maintenance page. They aren't part of what an approval binds to, since a services change neither adds nor removes one.
 
-**ADR 0003, one job type:** `maintenance` (tenant, instance, turn_off), Ansible limited to the tunnel's instance.
+**ADR 0003, one job type:** `maintenance` (tenant, instance, app, turn), Ansible limited to the tunnel's instance.
 
 **ADR 0004** doesn't change: no generated file does.
 
 **`docs/requirements.md`, FR-6.8:**
 
-> - An instance that a console tunnel routes to can be put in maintenance from its page: its hostnames show a static page with a 503, served on the tunnel's instance, until it is turned off. It needs a second factor (FR-S.2), no pull request and no approval. Services runs keep it as it is. (Owner, 2026-12-22)
+> - An instance can be put in maintenance only while a console tunnel routes to it: its hostnames show a static page with a 503, served on the tunnel's instance. It is a button, with no pull request, and is audited. Services runs never turn the app back on. (Owner, 2026-12-22)
+> - It needs a second factor (FR-S.2) and no approval. It stays on until it is turned off.
 
 CODE-DIALOG's table gains the purpose `change_maintenance`, on the 8 hours.
 
@@ -173,13 +200,13 @@ On a throwaway tunnel with two hostnames, one behind Cloudflare Access:
 
 ## Found on the way
 
-**A rebuild of an instance with a tunnel looks broken today.** From the code, not run: `RebuildRequest` doesn't refuse one, the new system disk has no tunnel credential, and only `service_apply` passes it (`jobs/runs/service_apply_job.rb:81`), not the `service_install` that follows a rebuild. The role would stop at "The tunnel's credential isn't on the instance". It needs an issue of its own.
+**A rebuild of an instance with a tunnel leaves the tunnel down today:** it isn't refused, and the services install after it doesn't pass the tunnel's credential. Its own issue is TUNNEL-REBUILD.
 
 ## Risks
 
-- It can't be used by any app until tunnels are installed through the console.
-- Each switch interrupts every hostname on the tunnel.
-- Turning it on is refused while the tunnel's instance has something from main not applied, which could be in the middle of an incident.
+- No app can use it until tunnels are installed through the console.
+- Each switch interrupts every hostname on the tunnel. If the tunnel doesn't come back, they all stay down.
+- The state can be up to five minutes old when something changed outside a maintenance run.
 - Someone can forget that it is on.
 
 ## Out of scope
@@ -190,7 +217,10 @@ A page per app, a schedule or an end time, letting some visitors through, stoppi
 
 - [ ] The owner has approved the mockups and answered the questions, and the hand test is recorded on the issue. The built screens match at 1400 and 390 px.
 - [ ] Every hostname routed to the instance, from any tenant's tunnel, answers 503 with the page, and gets the app again after Turn off.
-- [ ] Specs cover each row of the "meanwhile" table that a run can change, and a run given no names.
-- [ ] A maintenance run changes nothing on the tunnel's instance but the page, the names and the configuration.
-- [ ] A failure says what visitors see, or that it isn't known.
+- [ ] Specs cover each row of the "meanwhile" table that a run can change, with a restored console database and a run from a laptop among them.
+- [ ] Specs cover the worker killed after each step, two apps turned on together, and one turned on while another is turned off on the same tunnel.
+- [ ] A maintenance run changes one name, and nothing of main that isn't applied yet.
+- [ ] On and off are shown only when "What counts as switched" holds; a failure says what visitors see, or that it isn't known.
+- [ ] An instance with no route shows nothing about maintenance.
+- [ ] Removing the tunnel leaves no page, unit or file behind.
 - [ ] The page listens on loopback only. ADR 0001, 0003, 0009 and FR-6.8 say what is above.
