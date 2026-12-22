@@ -102,6 +102,9 @@ RSpec.describe "Activity", :signed_in, type: :request do
       get activity_path(type: "disks")
       expect(links).to eq([ disk, add ].map { change_request_path(_1) })
       expect(page.at_css("select#type option[selected]").text).to eq("Disks")
+      docker = change!("services", "web-1", path: "tf-config/projects/fleet/instance_web-1.services.yml")
+      get activity_path(type: "services")
+      expect(links).to eq([ change_request_path(docker) ])
     end
 
     it "filters by status as each change's page says it, whatever settles it" do
