@@ -45,9 +45,10 @@ In `docs/mockups/console/`: `instance-maintenance.html` (the button), `instance-
 
 **On the tunnel's instance, in one root-owned file: `/etc/cloudflared/op-works.json`.** It holds the routes the role last applied, each with its instance's name, and the names of the instances in maintenance. cloudflared's configuration is always rendered from it. This file is the truth about what visitors get.
 
-- **Only a maintenance run adds or removes a name.** A services run or a rename keeps the names as they are; a rename writes the new name for the old one.
+- **Only a maintenance run adds or removes a name,** with one exception, the next point. A services run or a rename keeps the names as they are; a rename writes the new name for the old one.
+- **The first route to an instance on a tunnel brings its name along.** When a services run applies a route to an instance that had none in this tunnel's file, and the console has that instance in maintenance, the role adds the name in the same write as the route. Otherwise a second tunnel would show the app of an instance in maintenance. For an instance the file already had a route to, the names stay as they are, so a restored console database still switches nothing.
 - **A services run writes the routes,** from main, and keeps the names.
-- **The console keeps a copy** in a `maintenances` row per instance: on or off, who, when, and on which tunnels. The worker gives that copy to the role only for when the file doesn't exist, as after a rebuild of the tunnel's instance.
+- **The console keeps a copy** in a `maintenances` row per instance: on or off, who, when, and on which tunnels. The worker gives that copy to the role, which uses it only for a first route, or when the file doesn't exist, as after a rebuild of the tunnel's instance.
 - **A run from a laptop** keeps the names too, since they are on the instance.
 
 So neither a restored console database nor a run without the console turns an app back on.
@@ -60,7 +61,8 @@ So neither a restored console database nor a run without the console turns an ap
 | A services change on the app's instance | Doesn't touch the tunnel |
 | The hourly plan | Nothing to see: DNS records don't change |
 | Someone edits cloudflared's configuration by hand | The next run writes it again from the file, a maintenance run included |
-| A route to the instance is added | It shows the page as soon as it is applied, and Add route says so |
+| A route to the instance is added, on a tunnel that routes to it already | It shows the page as soon as it is applied, and Add route says so |
+| A route on another tunnel is added, the first there to the instance | The same: the role adds the name with the route, and the page's unit starts before cloudflared restarts. The console's copy gains that tunnel |
 | A route is edited to another instance | It follows the new instance |
 | The last route goes | Maintenance stays on with no hostnames, and can still be turned off |
 | The tunnel is removed | `cloudflare_tunnel_remove.yml` stops the page's unit and deletes it, its page and the file. The console's copy for that tunnel ends, with an audit line |
@@ -166,6 +168,10 @@ Turn on and Turn off are named, never "Retry", wherever it isn't known what visi
 
 The build comes after INSTANCE-REBOOT, whose mockups are on main. It makes the header's button, reason and status line.
 
+## With TUNNEL-REBUILD
+
+TUNNEL-REBUILD is built first. Without it, a rebuild of the tunnel's instance leaves the tunnel down, so the page can't come back with it. It is added to this issue's blockers once it is on main.
+
 ## Text the build changes
 
 Proposed, not approved, and not changed in the mockup pull request.
@@ -176,7 +182,7 @@ Proposed, not approved, and not changed in the mockup pull request.
 
 **ADR 0009, a sentence on what runs:**
 
-> What Ansible applies is main's services file and roles, with one thing kept from the instance itself: the names in maintenance, whose hostnames go to the maintenance page. They aren't part of what an approval binds to, since a services change neither adds nor removes one.
+> What Ansible applies is main's services file and roles, with one thing kept from the instance itself: the names in maintenance, whose hostnames go to the maintenance page. They aren't part of what an approval binds to, since a services change neither adds nor removes one, but for an instance in maintenance that it gives its first route on that tunnel: its name goes in with the route.
 
 **ADR 0003, one job type:** `maintenance` (tenant, instance, app, turn), Ansible limited to the tunnel's instance.
 
@@ -218,6 +224,7 @@ A page per app, a schedule or an end time, letting some visitors through, stoppi
 - [ ] The owner has approved the mockups and answered the questions, and the hand test is recorded on the issue. The built screens match at 1400 and 390 px.
 - [ ] Every hostname routed to the instance, from any tenant's tunnel, answers 503 with the page, and gets the app again after Turn off.
 - [ ] Specs cover each row of the "meanwhile" table that a run can change, with a restored console database and a run from a laptop among them.
+- [ ] A spec covers a route on another tunnel: the first one there to an instance in maintenance never shows the app. Another shows that a route added where the file already had one leaves the names alone, whatever the console says.
 - [ ] Specs cover the worker killed after each step, two apps turned on together, and one turned on while another is turned off on the same tunnel.
 - [ ] A maintenance run changes one name, and nothing of main that isn't applied yet.
 - [ ] On and off are shown only when "What counts as switched" holds; a failure says what visitors see, or that it isn't known.
