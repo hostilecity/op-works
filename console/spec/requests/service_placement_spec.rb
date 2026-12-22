@@ -92,7 +92,7 @@ RSpec.describe "Service placement on volumes", :signed_in, type: :request do
   it "refuses removing a service whose data is on a volume, and removes one whose data is on the system disk" do
     record("db-1", "docker" => { "data_root_volume" => "data" }, "postgres" => postgres.merge("data_volume" => "logs"))
     post remove_service_instance_path(db), params: { services_request: { service: "postgres" }, confirm_name: "db-1" }
-    expect(page.at_css("dialog [role=alert]").text).to include("PostgreSQL can't be removed: its data directory is on logs, and nothing ever moves.")
+    expect(page.at_css("main dialog [role=alert]").text).to include("PostgreSQL can't be removed: its data directory is on logs, and nothing ever moves.")
     request = ServicesRequest.new(instance: db, services: {})
     expect(request).not_to be_valid
     expect(request.errors[:base]).to include("Docker can't be removed: its data root is on data, and nothing ever moves.",

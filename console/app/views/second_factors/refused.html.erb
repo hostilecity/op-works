@@ -22,15 +22,15 @@
         <%= hidden_field_tag "#{SecondFactorRequired::RETYPED}[]", field[:name], id: nil %>
         <label for="<%= id %>"><%= field[:label] %></label>
         <% if field[:area] %>
-          <%= text_area_tag field[:name], nil, id:, rows: 5, required: true, spellcheck: false, autocomplete: "off", class: "field-input w-full max-w-[480px] font-mono text-xs", "aria-describedby": "#{id}_hint" %>
+          <%= text_area_tag field[:name], nil, id:, rows: 5, required: true, autofocus: index.zero?, spellcheck: false, autocomplete: "off", class: "field-input w-full max-w-[480px] font-mono text-xs", "aria-describedby": "#{id}_hint" %>
         <% else %>
-          <%= password_field_tag field[:name], nil, id:, required: true, autocomplete: "new-password", class: "field-input w-full max-w-[320px]", "aria-describedby": "#{id}_hint" %>
+          <%= password_field_tag field[:name], nil, id:, required: true, autofocus: index.zero?, autocomplete: "new-password", class: "field-input w-full max-w-[320px]", "aria-describedby": "#{id}_hint" %>
         <% end %>
         <span class="hint" id="<%= id %>_hint">Type the credential again</span>
       <% end %>
       <label for="second_factor_code">Authenticator code, or a recovery code</label>
       <%= text_field_tag SecondFactorRequired::PARAM, nil, id: "second_factor_code", class: "field-input h-12 w-[260px] max-w-full text-[19px] tracking-[.08em]", autocomplete: "one-time-code", maxlength: 16,
-            required: true, spellcheck: false, autocapitalize: "characters", autofocus: true, "aria-invalid": ("true" if second_factor_problem), "aria-describedby": ("second_factor_problem" if second_factor_problem) %>
+            required: true, spellcheck: false, autocapitalize: "characters", autofocus: asked.secrets.none?, "aria-invalid": ("true" if second_factor_problem), "aria-describedby": ("second_factor_problem" if second_factor_problem) %>
       <% if second_factor_problem %><div role="alert" id="second_factor_problem"><%= status(:fail, second_factor_problem) %></div><% end %>
       <div class="mt-2 flex flex-wrap gap-2"><button type="submit" class="btn"><%= asked.button %></button><%= link_to "Cancel", asked.back, class: "btn-outline" %></div>
     <% end %>

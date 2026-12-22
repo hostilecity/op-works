@@ -195,7 +195,7 @@ RSpec.describe "Services", :signed_in, type: :request do
       card = page.at_css("section[aria-labelledby=backups_heading]")
       expect(card.text.squish).to include("Not checked yet", "Restore test None yet: one runs weekly")
       get instance_path(fleet, tab: "postgres", dialog: "backup_settings")
-      expect(page.at_css("dialog #backup_policy_restore_tables")["value"]).to eq("jobs")
+      expect(page.at_css("main dialog #backup_policy_restore_tables")["value"]).to eq("jobs")
 
       post check_backups_instance_path(fleet)
       expect(flash[:alert]).to eq("Set up Instance access and the Backup bucket in Settings, Integrations first.")

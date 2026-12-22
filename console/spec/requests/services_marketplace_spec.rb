@@ -218,11 +218,11 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     get instance_path(fleet, tab: "services")
     expect(cards.map { _1.first(2) }).to include([ "PostgreSQL", "Removing" ], [ "GitHub Actions runner", "Installed" ])
     get instance_path(fleet, tab: "github_runner", remove: "github_runner")
-    expect(page.at_css("dialog .svc-callout").text).to include("Change ##{change.id} for fleet's services is still open.")
+    expect(page.at_css("main dialog .svc-callout").text).to include("Change ##{change.id} for fleet's services is still open.")
     change.update!(state: "rejected")
 
     get instance_path(fleet, tab: "github_runner", remove: "github_runner")
-    expect(page.at_css("dialog #confirm_remove")).to be_nil # nothing stops with it
+    expect(page.at_css("main dialog #confirm_remove")).to be_nil # nothing stops with it
     post remove_service_instance_path(fleet), params: { services_request: { service: "github_runner" } }
     expect(ChangeRequest.last.files.sole.dig("services", "services").keys).to eq(%w[docker postgres backup_agent])
   end

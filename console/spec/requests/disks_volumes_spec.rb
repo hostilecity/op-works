@@ -217,7 +217,7 @@ RSpec.describe "Disks: volumes", :signed_in, type: :request do
       expect(dialog.css("select#volume_request_instance_id option").map(&:text)).to eq([ "Choose an instance", "db-1", "web-1" ])
       expect(dialog["data-drawer-opener-value"]).to eq("attach_#{kept.id}")
       get disks_path(attach: db_data.id)
-      expect(page.at_css("dialog")).to be_nil # attached already
+      expect(page.at_css("main dialog")).to be_nil # attached already
     end
 
     it "writes the instance's file with the volume, and its volumes file without it, deleted with its last" do

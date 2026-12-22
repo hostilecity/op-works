@@ -9,7 +9,7 @@ const HEADER = "X-Second-Factor" // AnswersScript
 //
 // Without this script the form posts as a plain form, and the refused page has a box of its own.
 export default class extends Controller {
-  static targets = ["title", "codePart", "code", "recoveryPart", "recovery", "problem", "checking", "message", "switch", "closer", "continue", "enrol", "reload"]
+  static targets = ["title", "codePart", "code", "recoveryPart", "recovery", "problem", "problemWords", "checking", "message", "switch", "closer", "continue", "enrol", "reload"]
 
   // A marked form is submitted (after the browser's own checks of its fields).
   asked(event) {
@@ -56,7 +56,7 @@ export default class extends Controller {
     this.titleTarget.textContent = `Enter your code to ${words}`
     this.rejected = code
     this.#show(this.recoveryPartTarget.hidden ? "code" : "recovery")
-    this.problemTarget.textContent = problem || ""
+    this.problemWordsTarget.textContent = problem || ""
     this.problemTarget.hidden = !problem
     this.field.value = ""
     this.field.setAttribute("aria-invalid", Boolean(problem))

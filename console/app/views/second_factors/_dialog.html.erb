@@ -21,8 +21,8 @@
         <input type="text" id="second_factor_dialog_recovery" class="code-field recovery" autocomplete="off" autocapitalize="characters" maxlength="16" spellcheck="false"
                aria-describedby="second_factor_dialog_problem" data-second-factor-target="recovery">
       </div>
-      <p class="code-problem" id="second_factor_dialog_problem" role="alert" data-second-factor-target="problem" hidden></p>
-      <p class="flex items-center gap-2 text-[13.5px] text-muted" role="status"><span class="code-checking" data-second-factor-target="checking" hidden>Checking</span></p>
+      <p class="code-problem" id="second_factor_dialog_problem" role="alert" data-second-factor-target="problem" hidden><%= status(:fail, "") %><span data-second-factor-target="problemWords"></span></p>
+      <p class="code-status" role="status"><span class="code-checking" data-second-factor-target="checking" hidden>Checking</span></p>
       <p data-second-factor-target="message" role="alert" hidden></p>
     </div>
     <div class="svc-df">
