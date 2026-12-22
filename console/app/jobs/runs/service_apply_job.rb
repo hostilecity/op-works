@@ -56,6 +56,7 @@ module Runs
           if (terraform ? TunnelPlan.for(services, terraform) : services).fingerprint != change.approved_plan_hash
             # Checked again first, so what waits for approval is a check of main as it is now.
             recap = playbook(log, workspace, host, env, check: true)
+            refuse_unreached!(change.instance_name)
             recheck = check_summary(recap)
             services = ServicesPlan.for(content, tree, "Main changed since the approved check. #{recheck}")
             plan = terraform ? TunnelPlan.for(services, terraform, summary: "Main changed since the approved check. Terraform: #{terraform.summary} #{recheck}") : services
@@ -74,15 +75,17 @@ module Runs
             remove_runner!(log, workspace, host, env, change) if change.removes_runner?
             apply_tunnel(change, log, workspace) if terraform
             env = env.merge(tunnel_credential(change, log, workspace)) if change.tunnel_values
-            change.touched! # fleet_env may pre-register the host in fleet-cmdb, before the play
+            change.touched! if listed?(content) # fleet_env may pre-register the host in fleet-cmdb, before the play
             recap = playbook(log, workspace, host, env.merge(fleet_env(log, change.root, change.instance_name, content)), check: false)
             drop_unused_host(run, log, change.root, change.instance_name)
             unless recap&.finished?
+              refuse_unreached!(change.instance_name)
               raise Runs::Failure.new("exit_status", "Ansible didn't finish on #{change.instance_name} (#{recap ? "#{recap.unreachable} unreachable, #{recap.failed} failed" : 'no recap'})")
             end
           ensure
             # Once the role has run, whether or not it finished: no runner is left registered where it no longer belongs.
-            sweep_runners(log, change.instance_name, runner, change.runner_before) if @runner_played
+            # Not after a play that never got into the instance, whose runners are as they were.
+            sweep_runners(log, change.instance_name, runner, change.runner_before) if @runner_played && !@never_in
           end
 
           change.update!(state: "applied")
@@ -96,10 +99,18 @@ module Runs
 
     private
 
-    # Every play but a check, a removal's too, recorded before it starts (ApplyJob#terraform_apply).
+    # Every play but a check, a removal's too, recorded before it starts (ApplyJob#terraform_apply). Taken back when it was
+    # the first thing done and never got into the instance: no task ran there (Runs::Reach).
     def playbook(*, check:, **)
-      change_request(@run).touched! unless check
-      super
+      return super if check
+
+      change = change_request(@run)
+      first = change.touched_at.nil?
+      change.touched!
+      super.tap do |recap|
+        @never_in = @reach_problem.present? && recap.present? && recap.ok.zero? && recap.changed.zero?
+        change.never_touched! if first && @never_in
+      end
     end
 
     # Remove really uninstalls the fleet agent (FLEET-AGENT-SERVICE): its uninstall play, before the services; once it
@@ -108,6 +119,7 @@ module Runs
       recap = playbook(log, workspace, host, env, check: false, file: "fleet_agent_remove.yml")
       return retire_removed_agent(change, run, log) if recap&.finished?
 
+      refuse_unreached!(change.instance_name)
       raise Runs::Failure.new("exit_status", "Ansible didn't uninstall the fleet agent from #{change.instance_name} " \
                                              "(#{recap ? "#{recap.unreachable} unreachable, #{recap.failed} failed" : 'no recap'}): nothing else was applied")
     end
@@ -118,6 +130,7 @@ module Runs
       recap = playbook(log, workspace, host, env, check: false, file: "github_runner_remove.yml")
       return if recap&.finished?
 
+      refuse_unreached!(change.instance_name)
       raise Runs::Failure.new("exit_status", "Ansible didn't remove the GitHub runner from #{change.instance_name} " \
                                              "(#{recap ? "#{recap.unreachable} unreachable, #{recap.failed} failed" : 'no recap'}): nothing else was applied")
     end
@@ -128,6 +141,7 @@ module Runs
       recap = playbook(log, workspace, host, env, check: false, file: "cloudflare_tunnel_remove.yml")
       return if recap&.finished?
 
+      refuse_unreached!(change.instance_name)
       raise Runs::Failure.new("exit_status", "Ansible didn't stop cloudflared on #{change.instance_name} " \
                                              "(#{recap ? "#{recap.unreachable} unreachable, #{recap.failed} failed" : 'no recap'}): nothing else was applied, and the tunnel is still there")
     end

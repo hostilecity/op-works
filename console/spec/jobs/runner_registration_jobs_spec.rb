@@ -154,6 +154,16 @@ RSpec.describe "The GitHub runner's registration at apply" do
     expect(apply!({ "docker" => {} }, before: org, uninstall: [ "github_runner" ]).failure).to end_with("(0 unreachable, 1 failed): nothing else was applied")
   end
 
+  it "doesn't sweep after a play that never got into the instance: its runners are as they were" do
+    org!
+    runners!("/orgs/example-org", %w[stg-shadetree-1])
+    delete = stub_request(:delete, %r{/orgs/example-org/actions/runners/})
+    answer("recap", "#{host_name} : ok=0 changed=0 unreachable=1 failed=0 skipped=0")
+    change = apply!({ "docker" => {} }, before: org, uninstall: [ "github_runner" ])
+    expect(change).to have_attributes(state: "failed", failure: start_with("Can't reach stg-shadetree"), untouched?: true)
+    expect(delete).not_to have_been_requested
+  end
+
   it "sweeps once the role has run, finished or not, leaving a runner GitHub won't delete while it runs a job, and only logs a sweep GitHub refuses" do
     repo!
     org!

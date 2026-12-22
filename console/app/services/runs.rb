@@ -248,7 +248,7 @@ module Runs
   # left to move it on (review R88-1). One merged before the stop offers Plan again. A fleet-cmdb run's change offers
   # to try that again (ADR 0015).
   def fail_change(run, message)
-    from = { "propose" => "proposing", "apply" => "applying", "fleet_retire" => :fleet }[run.job_type] or return
+    from = { "propose" => "proposing", "apply" => "applying", "service_propose" => "proposing", "service_apply" => "applying", "fleet_retire" => :fleet }[run.job_type] or return
     change = ChangeRequest.find_by(id: run.parameters["change_request"]) or return
     message = change.with_power_note(message) # a Grow's sequence stopped with its instance off (Runs::VolumeSequence)
     from == :fleet ? change.fleet_failed!(message) : change.failed!(from:, message:)

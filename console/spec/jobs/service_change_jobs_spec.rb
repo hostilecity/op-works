@@ -16,6 +16,15 @@ RSpec.describe "Services change jobs" do
 
   def recap(changed: 0, unreachable: 0, failed: 0) = answer("recap", "stg-shadetree-vm.hostilecity.net : ok=9 changed=#{changed} unreachable=#{unreachable} failed=#{failed} skipped=0")
 
+  # A play that never got into the instance, as Ansible 2.22 prints it; ok: tasks that ran before.
+  def never_in(said, ok: 0, kind: "UNREACHABLE!", host: "stg-shadetree-vm.hostilecity.net")
+    unreachable = kind == "UNREACHABLE!" ? 1 : 0
+    answer("recap", "TASK [Gathering Facts] ***\nfatal: [#{host}]: #{kind} => {\"changed\": false, \"msg\": \"Task failed: #{said}\"}\nPLAY RECAP ****\n" \
+                    "#{host} : ok=#{ok} changed=0 unreachable=#{unreachable} failed=#{1 - unreachable} skipped=0")
+  end
+
+  def refused_key = never_in("Failed to connect to the host via ssh: engineer@web: Permission denied (publickey).")
+
   def propose = ChangeRequest.propose!(root: "legacy/shadetree", title: "Services on stg-shadetree", kind: "services", actor: operator,
                                        files: [ { "services" => { "name" => "stg-shadetree", "services" => services } } ])
 
@@ -80,6 +89,99 @@ RSpec.describe "Services change jobs" do
       described_class.perform_now(Run.where(job_type: "service_propose").last.id)
       expect(Run.where(job_type: "service_propose").last.summary).to eq("Ansible's check: 4 tasks would change.")
       expect(change.reload.plan_hash).to eq(fingerprint(""))
+    end
+
+    # A check that never got in says nothing about what the apply would do.
+    it "fails a change whose check never got into the instance, saying what to do, and checks the same pull request again once it can" do
+      change = propose
+      refused_key
+      described_class.perform_now(Run.find_by!(job_type: "service_propose").id)
+      expect(change.reload).to have_attributes(state: "failed", pr_number: 42, merge_sha: nil, replan_head_sha: "b" * 40, plan_again?: true, replan?: true, plan_hash: nil,
+                                               failure: "Can't sign in to stg-shadetree: it doesn't have the console's SSH key. Add the public key that Settings › Integrations › Instance access shows.")
+      expect(change).to be_untouched
+      expect(Run.where(job_type: "pull_close")).to be_empty
+
+      stub_request(:get, "https://api.github.com/repos/hostilecity/op-works/pulls/42")
+        .to_return(status: 200, body: { state: "open", merged: false, mergeable: true, base: { ref: "main" }, head: { sha: "b" * 40, ref: change.branch, repo: { full_name: "hostilecity/op-works" } } }.to_json, headers: { "Content-Type" => "application/json" })
+      again = lambda do
+        expect(change.reload.plan_again!(actor: operator)).to be(true)
+        described_class.perform_now(Run.where(job_type: "service_propose").last.id)
+        change.reload
+      end
+      { "Failed to connect to the host via ssh: ssh: connect to host web port 22: Connection timed out" => "Can't reach stg-shadetree: check that it's on and that its address is right.",
+        "Failed to connect to the host via ssh: @@@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @@@ Permission denied" => "stg-shadetree's SSH host key changed. If you made it again, forget its old key first." }.each do |said, words|
+        never_in(said)
+        expect(again.call).to have_attributes(state: "failed", failure: words, replan?: true)
+      end
+      never_in("Missing sudo password", kind: "FAILED!")
+      expect(again.call.failure).to eq("stg-shadetree asks for a password for sudo: let the console's user run sudo without one.")
+      never_in("Timeout (12s) waiting for privilege escalation prompt: ", ok: 4) # a later play's
+      expect(again.call.failure).to start_with("stg-shadetree asks for a password for sudo")
+
+      recap(changed: 3)
+      expect(again.call).to have_attributes(state: "waiting_for_approval", head_sha: "b" * 40, replan_head_sha: nil, merge_sha: nil, plan_hash: be_present)
+      expect(tool_calls("git", "push").size).to eq(1) # the same head, not another
+      expect(change.approve!(actor: operator, plan_hash: change.plan_hash)).to be(true)
+    end
+
+    it "fails a merged change's check the same way, a removal's included, and checks main again once it can" do
+      change = propose
+      change.update!(state: "failed", merge_sha: "c" * 40, pr_number: 42, approved_at: Time.current, files: [ { "services" => { "name" => "stg-shadetree", "services" => {}, "uninstall" => [ "fleet_agent" ] } } ])
+      again = lambda do
+        FileUtils.rm_f(fake.join("calls"))
+        change.plan_again!(actor: operator)
+        described_class.perform_now(Run.where(job_type: "service_propose").last.id)
+        change.reload
+      end
+      refused_key
+      expect(again.call).to have_attributes(state: "failed", failure: start_with("Can't sign in to stg-shadetree"), plan_again?: true)
+      expect(tool_calls("ansible-playbook").map { _1["args"].first }).to eq([ "fleet_agent_remove.yml" ]) # no second try to get in
+      recap(changed: 1)
+      expect(again.call).to have_attributes(state: "waiting_for_approval", merge_sha: "c" * 40)
+      expect(change.approve!(actor: operator, plan_hash: change.plan_hash)).to be(true)
+    end
+
+    # One put up for approval before a check like that failed its change.
+    it "doesn't approve a change that waits on a check that never got in, and checks it again" do
+      change = propose
+      described_class.perform_now(Run.find_by!(job_type: "service_propose").id)
+      expect(change.reload).to have_attributes(state: "waiting_for_approval", unreached_check: nil, recheck?: false)
+      expect(change.plan_again!(actor: operator)).to be(false)
+      RunLog.new(change.plan_run).out("fatal: [web]: UNREACHABLE! => {\"msg\": \"Permission denied (publickey).\"}")
+      expect(change.unreached_check).to start_with("Can't sign in to stg-shadetree")
+      expect(change.approve!(actor: operator, plan_hash: change.plan_hash)).to be(false)
+      expect(change.plan_again!(actor: operator)).to be(true)
+      expect(change.reload).to have_attributes(state: "proposing", replan_head_sha: "b" * 40)
+      change.update_columns(state: "waiting_for_approval", merge_sha: "c" * 40, replan_head_sha: nil)
+      expect(change.plan_again!(actor: operator)).to be(true)
+      expect(change.reload).to have_attributes(state: "proposing", replan_head_sha: nil) # main has it
+    end
+
+    # A run whose worker stopped, or that was never queued, ends its change too (CHANGE-PR-CLEANUP).
+    it "fails the change when its run is interrupted or never queued: a merged one can be checked again, another's pull request is closed" do
+      change = propose
+      change.update_columns(pr_number: 42)
+      Run.find_by!(job_type: "service_propose").update_columns(state: "running", heartbeat_at: 1.hour.ago)
+      expect(Runs.recover_interrupted!).to eq(1)
+      expect(change.reload).to have_attributes(state: "failed", failure: start_with("Interrupted:"), plan_again?: false)
+      expect(Run.where(job_type: "pull_close").count).to eq(1)
+      change = propose
+      Run.where(job_type: "service_propose").last.update_columns(state: "queued", queued_job_id: nil, created_at: 1.hour.ago)
+      Run.where(job_type: "pull_close").delete_all
+      Runs.recover_interrupted!
+      expect(change.reload).to have_attributes(state: "failed", failure: start_with("Not queued:"))
+      { "service_propose" => "proposing", "service_apply" => "applying" }.each do |type, state|
+        change.update_columns(state:, merge_sha: "c" * 40, pr_number: 42, failure: nil, approved_plan_hash: "p" * 64, approved_head_sha: "b" * 40, plan_hash: "p" * 64)
+        Run.create!(job_type: type, state: "running", heartbeat_at: 1.hour.ago, root: change.root, parameters: { "tenant" => change.root, "change_request" => change.id }, **Run.starter_columns(operator))
+        Runs.recover_interrupted!
+        expect(change.reload).to have_attributes(state: "failed", plan_again?: true)
+      end
+    end
+
+    it "ignores only ansible-core's own warning about DSA in the worker's Ansible commands" do
+      propose
+      described_class.perform_now(Run.find_by!(job_type: "service_propose").id)
+      expect((tool_calls("ansible-inventory") + tool_calls("ansible-playbook")).map { _1["env"]["PYTHONWARNINGS"] }).to eq([ "ignore:DSA is deprecated" ] * 2)
     end
 
     # CHANGE-PAGE: main's services file against the commit's, and what the check found, kept for the next check too.
@@ -231,7 +333,7 @@ RSpec.describe "Services change jobs" do
       change.approve!(actor: operator, plan_hash: change.plan_hash)
       run = change.reload.apply_run
       described_class.perform_now(run.id)
-      expect(change.reload).to have_attributes(state: "failed", failure: "Ansible didn't finish on stg-shadetree (1 unreachable, 0 failed)", merge_sha: "c" * 40, touched_at: be_present)
+      expect(change.reload).to have_attributes(state: "failed", failure: "Can't reach stg-shadetree: check that it's on and that its address is right.", merge_sha: "c" * 40, touched_at: be_present)
       expect(change.plan_again?).to be(true)
 
       answer("recap", "")
@@ -239,6 +341,41 @@ RSpec.describe "Services change jobs" do
       again = Runs.start!(job_type: "service_apply", parameters: { tenant: "legacy/shadetree", change_request: change.id }, actor: operator)
       described_class.perform_now(again.id)
       expect(change.reload.failure).to eq("Ansible didn't finish on stg-shadetree (no recap)")
+    end
+
+    it "says nothing was changed when the apply never got into the instance, whichever play tried, and applies once it can" do
+      [ nil, [ "fleet_agent" ] ].each do |uninstall|
+        change = waiting_change
+        change.update!(files: [ { "services" => { "name" => "stg-shadetree", "services" => services, "uninstall" => uninstall }.compact } ])
+        main_has(file.content)
+        refused_key
+        change.approve!(actor: operator, plan_hash: change.plan_hash)
+        described_class.perform_now(change.reload.apply_run_id)
+        expect(change.reload).to have_attributes(state: "failed", merge_sha: "c" * 40, touched_at: nil, untouched?: true, plan_again?: true, failure: start_with("Can't sign in to stg-shadetree"))
+        change.update_columns(state: "rejected")
+      end
+      # Something ran there before the connection was lost: that isn't nothing.
+      change = waiting_change
+      never_in("Failed to connect to the host via ssh: Connection reset by peer", ok: 7)
+      change.approve!(actor: operator, plan_hash: change.plan_hash)
+      described_class.perform_now(change.reload.apply_run_id)
+      expect(change.reload).to have_attributes(state: "failed", failure: start_with("Can't reach stg-shadetree"), untouched?: false)
+
+      recap
+      change.plan_again!(actor: operator)
+      Runs::ServiceProposeJob.perform_now(Run.where(job_type: "service_propose").last.id)
+      expect(change.reload.approve!(actor: operator, plan_hash: change.plan_hash)).to be(true)
+      described_class.perform_now(change.reload.apply_run_id)
+      expect(change.reload.state).to eq("applied")
+    end
+
+    it "fails, not asking for approval, when main changed and the new check never got in" do
+      change = waiting_change
+      main_has("# something else\n")
+      refused_key
+      change.approve!(actor: operator, plan_hash: change.plan_hash)
+      described_class.perform_now(change.reload.apply_run_id)
+      expect(change.reload).to have_attributes(state: "failed", failure: start_with("Can't sign in to stg-shadetree"), untouched?: true, plan_again?: true)
     end
 
     it "refuses a change with no approval, and logs when the follow-up plan can't start" do

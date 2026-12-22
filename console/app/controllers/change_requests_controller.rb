@@ -98,7 +98,7 @@ class ChangeRequestsController < ApplicationController
   end
 
   def plan_again
-    replan = @change.replan?
+    replan = @change.replan? || (@change.recheck? && !@change.merged? && !@change.checks_main?)
     return redirect_to(change_request_path(@change), notice: "Only a failed change that offers Plan again can be planned again, once no later change of its file is open.") unless @change.plan_again!(actor: Current.operator)
 
     show_run @change.latest_run, notice: "#{replan ? "Planning pull request ##{@change.pr_number} again" : 'Planning main again'}. The new plan will wait for your approval."
@@ -115,7 +115,7 @@ class ChangeRequestsController < ApplicationController
   # A move and a legacy tenant's deletion are checked again at approval (ADR 0023 points 3 and 5): the reason, and
   # nothing approved. approve! checks a deletion once more under the request lock.
   def refuse_rechecked
-    reason = @change.move_refusal || (@change.root_deletion_refusal if @change.waiting_for_approval?) or return
+    reason = @change.move_refusal || (@change.root_deletion_refusal if @change.waiting_for_approval?) || @change.unreached_check or return
     redirect_to change_request_path(@change), alert: "Nothing was approved: #{reason}"
   end
 

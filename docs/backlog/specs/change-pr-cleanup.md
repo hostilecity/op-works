@@ -21,6 +21,7 @@ Only a tenant change's pull request was closed by the console (`pull_close`, ACC
   - An approved change whose apply stopped around the merge may have merged. It's never superseded at propose time: Plan again asks GitHub, and waits while a later change of its file is pending. The sweep supersedes it only once GitHub lists its pull request open (review of #273).
   - The change's page says "Superseded by change #N", and "Nothing was merged: change #N, a later change of its file, took its place."
   - Tenant changes stay their tenant's to end (`Tenant.release!`, `TenantDeletion`). A move and its tidy or revert change end in their own ways (Resume, Revert, Abandon). A `tenant_root` change holds a whole folder. None of these kinds is superseded by file, but each is closed when it is rejected or fails for good.
+- **A services check that never got into the instance** fails the change with its pushed head kept, like the refused plan below, so Try again checks the same pull request once the instance lets the console in. Nothing is merged. That is an unreachable host, a refused key, a changed host key, or sudo asking for a password (`Runs::Reach`). A check that got in but didn't finish still waits for approval, since a role that isn't installed yet often can't be checked past its first tasks. A change that already waits on a check that never got in can't be approved, and offers Try again.
 - **Unmergeable is final** (`Runs::Final`). Each of these fails the change for good, with its approval cleared so Plan again isn't offered, and a worker run closes its pull request:
   - The apply finds the pull request conflicting with main (GitHub's `mergeable: false`, `mergeable_state: "dirty"`). It checks while CI hasn't started, since GitHub runs no workflow on a conflicting pull request, and when GitHub refuses the merge.
   - Plan again finds an approved change's pull request wasn't merged (`recover_merge`). Before, the change failed with Plan again still offered, so the same refusal came back each time.
@@ -67,13 +68,11 @@ Only a tenant change's pull request was closed by the console (`pull_close`, ACC
 - **A database restored from an older backup, or a second console on the repository**: a pull request whose change id is above the newest change is left open. One whose change id was reused (its `pr_number` differs) is closed only if that change can't go on.
 - **A comment refused** (the token lacks Pull requests: write on issues' comments): the pull request is still closed. Closing needs Pull requests: write, which the integration already has.
 
-## Still to do: a services change whose worker stops
+## As built: a services change whose worker stops
 
-`Runs.fail_change` (`app/services/runs.rb`), called when `recover_interrupted!` ends a run whose worker stopped or whose job was never queued, maps `propose`, `apply` and `fleet_retire` only. A `service_propose` or `service_apply` run ends, but its change stays proposing or applying, with no run left to move it on and no way on from its page. It also holds its instance's services file, so no other services change can be made. Found while mapping states for [CHANGE-STEPS](change-steps.md) (2026-12-21).
+`Runs.fail_change`, called when `recover_interrupted!` ends a run whose worker stopped or whose job was never queued, also maps `service_propose` to `proposing` and `service_apply` to `applying`. Before, the change stayed proposing or applying with no run left, and held its instance's services file. The change now fails, and `failed!` does the rest: Try again when it's merged or approved, otherwise its pull request is closed. Found while mapping states for [CHANGE-STEPS](change-steps.md) (2026-12-21).
 
-- Map `service_propose` to `proposing` and `service_apply` to `applying`, as for `propose` and `apply`. The change fails, and `failed!` does the rest: Plan again when it's merged or approved, otherwise its pull request is closed.
-- Specs: each of the two, interrupted and never queued; a merged one offers Plan again; an unmerged, unapproved one closes its pull request.
-- A change already stuck when this ships has an ended run, which `recover_interrupted!` won't see again. The pull request says how such a change is settled, if there is one.
+A change that was already stuck when this shipped has an ended run, which `recover_interrupted!` doesn't see again: it has to be settled by hand.
 
 ## Decisions for the owner
 

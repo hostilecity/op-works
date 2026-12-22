@@ -168,6 +168,38 @@ RSpec.describe "A change's page", :signed_in, type: :request do
       expect(page.at_css("#nothing_else")).to be_nil
     end
 
+    it "says what stopped the console getting into an instance, where to fix it, and that nothing was changed" do
+      StoredCatalog.record!(catalog: ServiceCatalog.new(Rails.root.join("..")), commit_sha: "a" * 40)
+      files = [ { "services" => { "name" => "db-1", "services" => { "docker" => {} } } } ]
+      key = Runs::Reach.words(:sign_in, "db-1")
+      stopped = change!("services", files:, target_path: "tf-config/projects/fleet/instance_db-1.services.yml", state: "failed", merge_sha: "c" * 40, pr_number: 7, failure: key)
+      show(stopped)
+      expect([ text("#change_notice .now"), text("#change_notice .why") ]).to eq([ "Nothing was changed on db-1.", key ])
+      expect(page.css("#change_notice a").to_h { [ _1.text, _1["href"] ] }).to include("Instance access" => edit_integration_path("vm_access"), "How to set it up" => Runs::Reach::GUIDE)
+      expect(text("#change_notice")).to include("Try again")
+      stopped.update!(failure: Runs::Reach.words(:reach, "db-1"), touched_at: Time.current)
+      show(stopped)
+      expect(text("#change_notice .now")).to eq("It failed partway, so db-1 may be partly changed.")
+      expect(text("#change_notice")).not_to include("How to set it up")
+
+      # One that waits on such a check from before it was refused.
+      stopped.update!(state: "rejected")
+      waiting = change!("services", files:, target_path: stopped.target_path, pr_number: 8)
+      checked = run!(waiting, "service_propose")
+      RunLog.new(checked).out("fatal: [db-1.example.net]: UNREACHABLE! => {\"msg\": \"Permission denied (publickey).\"}")
+      waits!(waiting, Runs::ServicesPlan.for("x", "y", "Ansible's check didn't finish"), run: checked, summary: nil)
+      show(waiting)
+      expect(text("#change_notice .now")).to eq(key)
+      expect(text("#change_notice")).to include("Try again", "How to set it up")
+      expect(page.at_css("#approve_change")).to be_nil
+      post approve_change_request_path(waiting), params: { plan_hash: waiting.plan_hash }
+      expect(flash[:alert]).to eq("Nothing was approved: #{key}")
+      expect(waiting.reload.state).to eq("waiting_for_approval")
+      post plan_again_change_request_path(waiting)
+      expect(waiting.reload).to have_attributes(state: "proposing", replan_head_sha: "b" * 40)
+      expect(flash[:notice]).to start_with("Planning pull request #8 again")
+    end
+
     it "says what an empty plan means for each kind that has one, and lists many rows" do
       new_tenant!("ci", posture: "protected", interface_identifier: "opt9", root_written: true)
       empty = Runs::CombinedPlan.new("ci" => plan_of, "legacy/fleet" => plan_of)
