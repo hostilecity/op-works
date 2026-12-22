@@ -1,11 +1,12 @@
 # The PostgreSQL tab's runs (SERVICE-TABS-POSTGRES; mockups services-v3-postgres*.html). Each is a worker run with typed
 # parameters, in Activity with who started it (ADR 0003): Refresh reads the server again (read-only, no confirmation);
 # Back up now starts the method's backup unit once (no confirmation: it only adds a backup); VACUUM ANALYZE, reindex and
-# end session are confirmed in their dialogs and name only what the last read listed; the minor upgrade asks for a
-# fresh authenticator code. Each lands back on the tab, with a dialog saying which run it started.
+# end session are confirmed in their dialogs and name only what the last read listed; the minor upgrade needs a
+# second factor (FR-S.2). Each lands back on the tab, with a dialog saying which run it started.
 class PostgresController < ApplicationController
   before_action :load_instance
-  require_second_factor "upgrade_postgres", fresh: true, only: :upgrade
+  require_second_factor "upgrade_postgres", only: :upgrade, words: -> { "upgrade PostgreSQL on #{@instance.name}" }, button: "Upgrade",
+                        back: -> { instance_path(@instance, tab: "postgres", dialog: "upgrade") }
 
   def refresh
     return back(alert: "Set up Instance access in Settings, Integrations first.") unless Integration.for("vm_access").set_up?

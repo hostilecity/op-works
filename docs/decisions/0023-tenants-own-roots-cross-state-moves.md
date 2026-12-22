@@ -163,7 +163,7 @@ The change is then applied, and the holds lift. The run logs what may still hold
 - **Advisory locks** (`TerraformLock`) are taken in a fixed order, source, target, network, for each step's apply. Terraform's state lock stays the backstop.
 - **Lock keys** become root paths (`terraform:tf-config/tenants/web`), not bare names, so a new tenant and a legacy tenant of the same name never share a lock.
 
-**Failure and resume.** The change records each finished step in `move_step`. A run that stops leaves the change failed and merged, with the step that stopped and why. **Resume** (in place of "Plan again" for a move) starts a new `apply` run. The run takes the locks, re-plans what's left, checks those plans against the refusals above, and goes on from the first step not done. It needs a second factor like any apply. Main can't have changed under the held roots, so no fresh approval is needed. If main changed a held root anyway (a pull request merged by hand), resume refuses and says so.
+**Failure and resume.** The change records each finished step in `move_step`. A run that stops leaves the change failed and merged, with the step that stopped and why. **Resume** (in place of "Plan again" for a move) starts a new `apply` run. The run takes the locks, re-plans what's left, checks those plans against the refusals above, and goes on from the first step not done. It needs a second factor like any apply. Main can't have changed under the held roots, so no fresh approval is needed. If main changed a held root anyway (a pull request merged by hand), resume refuses and says so. (Amended by [ADR 0006](0006-operator-authentication.md), 2026-12-22: see FR-S.2 for when a new code is needed.)
 
 | Step | If it fails | Resume |
 |---|---|---|

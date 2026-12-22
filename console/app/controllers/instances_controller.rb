@@ -10,11 +10,14 @@ class InstancesController < ApplicationController
   before_action :load_instance, only: %i[show resize retire rebuild rebuild_volumes move check_services install_service edit_service remove_service install_services check_approve_services expose unexpose change_backups sizes check_backups refresh_tunnel tunnel_route test_restore restore refresh_runner restart_runner restart_services]
   before_action -> { response.headers["Cache-Control"] = "no-store" }, only: %i[show resize retire rebuild move restore]
   # Replacing a database (SERVICE-TABS-POSTGRES, FR-5.4): its name typed, checked before the code so a wrong name doesn't
-  # spend one, then a fresh second factor.
+  # spend one, then a new code.
   before_action :confirm_replaced_name, only: :restore, if: :replace_confirmed?
-  require_second_factor "replace_database", fresh: true, only: :restore, if: :replace_confirmed?
-  # Rebuild (VOLUME-REBUILD): skipping the instance's backup takes a fresh second factor and is audited (ADR 0017).
-  require_second_factor "skip_rebuild_backup", fresh: true, only: :rebuild, if: :skip_rebuild_backup?
+  require_second_factor "replace_database", only: :restore, if: :replace_confirmed?, words: -> { "replace database #{restore_form['database'].to_s.strip} on #{@instance.name}" },
+                        button: -> { "Replace #{restore_form['database'].to_s.strip}" }, back: -> { instance_path(@instance, tab: "postgres", anchor: "backups") },
+                        carry: [ ConfirmsName::PARAM, restore: %i[database time mode step] ]
+  # Rebuild (VOLUME-REBUILD): skipping the instance's backup takes a second factor and is audited (ADR 0017).
+  require_second_factor "skip_rebuild_backup", only: :rebuild, if: :skip_rebuild_backup?, words: -> { "rebuild #{@instance.name} without a backup" }, button: "Rebuild",
+                        back: -> { instance_path(@instance, tab: "settings", anchor: "rebuild_heading") }, carry: [ ConfirmsName::PARAM, :skip_backup, confirmed_data: [] ]
 
   # The list (INSTANCES-TABLE, mockup instances-v2.html): attention first, then name, unless a header sorts it. The
   # filters are query parameters, so a filtered list can be linked; the Tenant select in the filter row scopes it.
@@ -95,7 +98,7 @@ class InstancesController < ApplicationController
   end
 
   # Check and approve (SERVICES-CHECK-APPROVE): only where the Services tab offers it (ServiceMarketplace#check_and_approve?),
-  # opens a services change that checks main's services file and Ansible roles as they are now; its page shows the check, approved with a fresh second factor, and its apply runs Ansible from main.
+  # opens a services change that checks main's services file and Ansible roles as they are now; its page shows the check, approved with a second factor, and its apply runs Ansible from main.
   def check_approve_services
     unless ServiceMarketplace.new(@instance).check_and_approve?
       return redirect_to(instance_path(@instance, tab: "services"), alert: "Nothing was opened. Check and approve is for a failed install Retry can't run, or an instance whose services drifted: " \
@@ -126,7 +129,7 @@ class InstancesController < ApplicationController
 
   # Restore (P5-RUNS, FR-5.4; SERVICE-TABS-POSTGRES, mockup services-v3-postgres-restore.html): a database into a new
   # one beside it, never over one that exists, in one step. Replace is two: step 1 posts here and gets step 2, which asks
-  # for the database's name and a fresh authenticator code, then starts the run.
+  # for the database's name and a new authenticator code, then starts the run.
   def restore
     form = restore_form
     parameters = { tenant: @instance.tenant, instance: @instance.name, database: form["database"].to_s.strip, into: form["into"].to_s.strip.presence,
@@ -269,7 +272,7 @@ class InstancesController < ApplicationController
 
   # Rebuild on the current image, volumes kept (VOLUME-REBUILD, FR-7.2; the Settings tab's Image card and its dialog, mockups settings-tab*.html; owner,
   # 2026-12-21). With a PostgreSQL backup on, Back up and rebuild starts the backup, which holds the instance, and the
-  # worker opens the change once it succeeds; skipping it (a fresh second factor) opens the change at once, as does Rebuild
+  # worker opens the change once it succeeds; skipping it (a second factor) opens the change at once, as does Rebuild
   # without a backup. The instance's name, typed, confirms losing what is on its system disk, when anything is.
   def rebuild
     # The services the card listed as on the system disk: the change opens only if they are all there is (review of #359).

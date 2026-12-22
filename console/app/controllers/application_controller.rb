@@ -2,8 +2,14 @@
 # must be public opts out with allow_unauthenticated_access. The allowlist is re-checked on every request, and sessions
 # end after an idle timeout and an absolute timeout. Ported from fleet-cmdb.
 class ApplicationController < ActionController::Base
-  # require_second_factor, for approvals and other actions that need a recent second factor (FR-S.2).
+  # The code dialog's script (CODE-DIALOG): before SecondFactorRequired, which answers through it.
+  include AnswersScript
+  # require_second_factor, for approvals and other actions that need a second factor (FR-S.2).
   include SecondFactorRequired
+
+  # Sent with what a page asks for by itself (app/javascript/application.js), which isn't the operator's activity: a page
+  # left open goes idle (owner, 2026-12-22). Leaving it off only keeps the session going, as any click does.
+  PAGE_REFRESH = "X-Page-Refresh".freeze
 
   # Only allow modern browsers supporting webp images, web push, badges, import maps, CSS nesting, and CSS :has.
   allow_browser versions: :modern
@@ -28,6 +34,7 @@ class ApplicationController < ActionController::Base
   def require_operator!
     Current.operator = operator_from_session
     return if Current.operator
+    return answer_session_ended if script_asking?
 
     # A page asked for while signed out (a link to a run waiting for approval) is shown after sign-in.
     session[:return_to] = request.fullpath if request.get? && safe_return_path?(request.fullpath)
@@ -51,7 +58,7 @@ class ApplicationController < ActionController::Base
       return nil
     end
 
-    operator_session.record_activity!
+    operator_session.record_activity! unless request.headers[PAGE_REFRESH]
     Current.operator_session = operator_session
     operator_session.operator
   end

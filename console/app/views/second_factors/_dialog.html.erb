@@ -1,0 +1,36 @@
+<%# The one dialog that asks for a code (CODE-DIALOG, FR-S.2; mockups code-dialog*.html), closed until the server says that
+    an action needs one. It is outside every form and page dialog, so it opens above them; data-turbo-permanent keeps it
+    as it is through a page's refresh. Its script posts the form that asked (second_factor_controller.js). %>
+<dialog id="second_factor_dialog" class="svc-dialog code-dialog" aria-labelledby="second_factor_dialog_title" data-turbo-permanent data-controller="second-factor"
+        data-action="submit@document->second-factor#asked cancel->second-factor#cancel close->second-factor#closed keydown.esc->second-factor#escape click->second-factor#backdrop
+                     turbo:before-stream-render@document->second-factor#hold turbo:before-render@document->second-factor#holdRender pagehide@window->second-factor#reset">
+  <form data-action="second-factor#send" autocomplete="off">
+    <div class="svc-dh">
+      <h2 id="second_factor_dialog_title" data-second-factor-target="title"></h2>
+      <button type="button" class="x cursor-pointer disabled:cursor-not-allowed disabled:opacity-40" aria-label="Close" data-second-factor-target="closer" data-action="second-factor#dismiss"><%= icon(:close, size: 20) %></button>
+    </div>
+    <div class="svc-db">
+      <div class="svc-f" data-second-factor-target="codePart">
+        <label for="second_factor_dialog_code">Authenticator code</label>
+        <input type="text" id="second_factor_dialog_code" class="code-field" inputmode="numeric" autocomplete="one-time-code" maxlength="16" spellcheck="false"
+               aria-describedby="second_factor_dialog_hint second_factor_dialog_problem" data-second-factor-target="code" data-action="second-factor#typed">
+        <span class="sr-only" id="second_factor_dialog_hint">Six digits. Sent as soon as the sixth is typed.</span>
+      </div>
+      <div class="svc-f" data-second-factor-target="recoveryPart" hidden>
+        <label for="second_factor_dialog_recovery">Recovery code</label>
+        <input type="text" id="second_factor_dialog_recovery" class="code-field recovery" autocomplete="off" autocapitalize="characters" maxlength="16" spellcheck="false"
+               aria-describedby="second_factor_dialog_problem" data-second-factor-target="recovery">
+      </div>
+      <p class="code-problem" id="second_factor_dialog_problem" role="alert" data-second-factor-target="problem" hidden></p>
+      <p class="flex items-center gap-2 text-[13.5px] text-muted" role="status"><span class="code-checking" data-second-factor-target="checking" hidden>Checking</span></p>
+      <p data-second-factor-target="message" role="alert" hidden></p>
+    </div>
+    <div class="svc-df">
+      <button type="button" class="code-switch" data-second-factor-target="switch" data-action="second-factor#switch">Use a recovery code</button>
+      <button type="button" class="btn-outline" data-second-factor-target="closer" data-action="second-factor#dismiss">Cancel</button>
+      <button type="submit" class="btn" data-second-factor-target="continue" hidden>Continue</button>
+      <%= link_to "Set one up", account_path, class: "btn", target: "_blank", rel: "noopener", hidden: true, data: { second_factor_target: "enrol" } %>
+      <button type="button" class="btn" data-second-factor-target="reload" data-action="second-factor#reload" hidden>Reload</button>
+    </div>
+  </form>
+</dialog>

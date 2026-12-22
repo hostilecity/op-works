@@ -543,6 +543,17 @@
   .svc-dialog:modal { @apply fixed max-h-[calc(100dvh-110px)] overflow-y-auto; }
   .svc-dialog:not([open]) { @apply hidden; }
   .svc-dialog::backdrop { background: rgba(27, 31, 36, .42); }
+  /* The dialog that asks for a code (CODE-DIALOG): narrower, and lower, so a dialog under it still shows. */
+  .code-dialog { @apply w-[400px]; }
+  .code-dialog:modal { @apply top-[132px] max-h-[calc(100dvh-140px)] max-sm:top-[112px]; }
+  .code-dialog h2 { @apply text-balance wrap-anywhere; }
+  .code-field { @apply box-border h-13 w-full rounded-md border border-line bg-white px-2.5 text-2xl tracking-[.22em] text-ink tabular-nums read-only:bg-[#f6f8fa] read-only:text-muted focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary aria-[invalid=true]:border-fail; }
+  .code-field.recovery { @apply text-[19px] tracking-[.08em]; }
+  .code-problem { @apply text-[13.5px] text-fail; }
+  .code-checking::before, [data-busy]::before { content: ""; @apply mr-2 inline-block size-3.5 flex-none animate-spin rounded-full border-2 border-current border-r-transparent align-[-2px] motion-reduce:animate-none; }
+  .code-switch { @apply mr-auto cursor-pointer text-[13px] text-muted underline underline-offset-2 hover:text-ink disabled:cursor-not-allowed disabled:opacity-50; }
+  .code-dialog .btn-outline { @apply disabled:cursor-not-allowed disabled:opacity-45; }
+  [data-busy] { @apply cursor-progress opacity-60; }
   .svc-dh { @apply flex items-start gap-3 px-5 pt-[18px] pb-1.5; }
   .svc-dh h2 { @apply text-[17px] leading-[1.35] font-semibold; }
   .svc-dh .x { @apply -mt-1 ml-auto inline-flex size-8 flex-none items-center justify-center rounded-full text-muted hover:bg-hover; }
@@ -695,9 +706,7 @@
   .chg-act .ck input { @apply size-[17px] flex-none accent-primary; }
   .chg-line { @apply flex flex-wrap items-end gap-x-3.5 gap-y-3; }
   .chg-line > a, .chg-line > .chg-small { @apply self-center; }
-  .chg-line label, .chg-abandon label { @apply text-[13.5px] font-medium; }
-  .chg-line label small { @apply text-[12.5px]; }
-  .chg-line .field-input { @apply h-10 w-[260px] text-base tracking-[.06em]; }
+  .chg-abandon label { @apply text-[13.5px] font-medium; }
   .chg-line .btn, .chg-line .btn-danger, .chg-line .btn-outline { @apply h-10 rounded-md; }
   .chg-quiet { @apply h-10 cursor-pointer rounded-md px-3 font-medium text-muted hover:text-[#c62828] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary; }
   .chg-small { @apply text-[13px] text-muted; }
@@ -766,7 +775,6 @@
     .chg-title h1 { @apply text-2xl; }
     .chg-story, .chg-alert, .chg-say { @apply px-[18px] py-5; }
     .chg-act { @apply px-[18px] py-4; }
-    .chg-act .chg-line > div:first-child, .chg-act .field-input { @apply w-full; }
     .chg-act .btn, .chg-act .btn-danger { @apply flex-1; }
     .chg-diff .big { @apply text-3xl; }
     .chg-rows > div { @apply grid-cols-1; }

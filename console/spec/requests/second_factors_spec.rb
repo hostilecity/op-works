@@ -126,11 +126,11 @@ RSpec.describe "Your second factor", :signed_in, type: :request do
 
     it "moves to a new phone: a current code, the fresh sign-in, the new key, and new recovery codes" do
       get setup_second_factor_path
-      expect(page.at_css("label[for=second_factor_code]").text).to eq("Code from your current app, or a recovery code")
+      expect_second_factor_form(page.at_css("form[data-second-factor]"), "move to a new phone")
       expect(page.at_css("#totp_key")).to be_nil
 
       post verify_second_factor_path, params: { second_factor_code: "000000" }
-      expect(response).to have_http_status(:unprocessable_content)
+      expect(response).to have_http_status(:forbidden)
       expect(page.text).to include("4 tries left")
 
       post verify_second_factor_path, params: { second_factor_code: recovery_codes.first }
@@ -145,11 +145,11 @@ RSpec.describe "Your second factor", :signed_in, type: :request do
       expect(operator.reload.second_factor.secret).to eq(key)
     end
 
-    it "asks for its own code to move to a new phone, even inside an ordinary window" do
+    it "asks for its own code to move to a new phone, even within the 8 hours" do
       SecondFactors.step_up(operator_session: OperatorSession.sole, code: totp_code(secret), purpose: "approve")
       get setup_second_factor_path
       expect(page.at_css("#totp_key")).to be_nil
-      expect(page.at_css("label[for=second_factor_code]").text).to eq("Code from your current app, or a recovery code")
+      expect_second_factor_form(page.at_css("form[data-second-factor]"), "move to a new phone")
     end
 
     it "refuses to finish moving to a new phone if the step-up locked after the key was shown" do
@@ -163,7 +163,7 @@ RSpec.describe "Your second factor", :signed_in, type: :request do
       expect(operator.second_factor.reload.secret).to eq(secret)
     end
 
-    it "asks for a code to move to a new phone even inside the window, and refuses while locked" do
+    it "refuses to move to a new phone while locked" do
       5.times { |i| post verify_second_factor_path, params: { second_factor_code: "00000#{i}" } }
       expect(response).to have_http_status(:too_many_requests)
       expect(page.text).to include("Too many wrong codes")
@@ -198,15 +198,15 @@ RSpec.describe "Your second factor", :signed_in, type: :request do
       end
       post verify_second_factor_path, params: { second_factor_code: "000000" }
       post recovery_codes_path, params: { second_factor_code: "000000" }
-      expect(response).to have_http_status(:unprocessable_content)
+      expect(response).to have_http_status(:forbidden)
       expect(open_at_render).to eq([ 1, 1 ]) # only the test's own transaction
     end
 
     it "makes new recovery codes after a code, and shows them once" do
       get new_recovery_codes_path
       expect(page.text).to include("You get 10 new codes, shown once. The old ones stop working.")
-      post recovery_codes_path, params: { second_factor_code: "" }
-      expect(response).to have_http_status(:unprocessable_content)
+      SecondFactors.step_up(operator_session: OperatorSession.sole, code: totp_code(secret, offset: -1), purpose: "approve") # which doesn't count for this
+      expect_second_factor_form(page.at_css("form[data-second-factor]"), "make new recovery codes")
       expect(SecondFactorRecoveryCode.pluck(:code_digest)).to match_array(recovery_codes.map { |code| SecondFactors::RecoveryCodes.digest(code) })
 
       post recovery_codes_path, params: { second_factor_code: totp_code(secret) }
@@ -217,6 +217,29 @@ RSpec.describe "Your second factor", :signed_in, type: :request do
 
       get account_path
       expect(page.text).to include("10 of 10 recovery codes left")
+    end
+
+    # The one place that shows the time left (owner, 2026-12-22).
+    it "shows until when no code is needed, and asks again from now on when told to" do
+      get account_path
+      expect(page.at_css("#second_factor_session")).to be_nil
+      SecondFactors.step_up(operator_session: OperatorSession.sole, code: totp_code(secret), purpose: "approve")
+      get account_path
+      expect(page.at_css("#second_factor_session").text.squish).to eq("No code needed until #{8.hours.from_now.utc.strftime('%-d %b %H:%M')} UTC Ask again now")
+      post page.at_css("#second_factor_session form")["action"]
+      expect(response).to redirect_to(account_path)
+      expect(OperatorSession.sole.second_factor_valid_until).to be_nil
+      get account_path
+      expect(page.at_css("#second_factor_session")).to be_nil
+    end
+
+    # Setting up shares nothing with the 8 hours: an approved move is finished within 5 minutes.
+    it "ends an approved move to a new phone after 5 minutes" do
+      post verify_second_factor_path, params: { second_factor_code: totp_code(secret) }
+      travel 6.minutes
+      get setup_second_factor_path
+      expect(page.at_css("#totp_key")).to be_nil
+      expect(page.at_css("form[data-second-factor]")["action"]).to eq(verify_second_factor_path)
     end
 
     it "shows when recovery codes were used and when the factor is locked" do

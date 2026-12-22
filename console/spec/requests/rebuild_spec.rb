@@ -115,8 +115,10 @@ RSpec.describe "Rebuild", :signed_in, type: :request do
       expect(kept).to eq([ "Volumes: data", "Name and DNS", "Services and their settings" ])
       expect(text("#rebuild_skipped")).to eq("No backup is taken first.")
       expect(dialog.at_css("input[name=skip_backup]")["value"]).to eq("1")
-      expect(dialog.at_css("input[name=second_factor_code]")).to be_present
       expect(dialog.at_css("a.quiet-link")["href"]).to eq(instance_path(instance, tab: "settings", dialog: "rebuild"))
+      expect_second_factor_form(dialog.at_css("form"), "rebuild db-1 without a backup")
+      open_dialog
+      expect(dialog.at_css("form")["data-second-factor"]).to be_nil # with the backup, none is needed
     end
 
     it "starts the backup, which holds the instance, and shows it backing up" do
@@ -158,7 +160,7 @@ RSpec.describe "Rebuild", :signed_in, type: :request do
       expect(dialog.at_css("[role=alert]").text).to include("A backup of db-1 is running already: rebuild once it ends.")
     end
 
-    it "skips the backup only with a fresh second factor, audited, opening the change at once" do
+    it "skips the backup only with a second factor, audited, opening the change at once" do
       rebuild(skip_backup: "1")
       expect(response).to have_http_status(:forbidden)
       expect(ChangeRequest.where(kind: "rebuild")).to be_empty

@@ -3,8 +3,8 @@
 # Sunday schedule does, unless that family's is already queued or running. Images serve every
 # project, so no Project select filters them (PROJECT-PAGES).
 class ImagesController < ApplicationController
-  # Promoting is an approval (FR-S.2, FR-3.3): a fresh code every time, even inside the step-up window (R114-4).
-  require_second_factor "promote_image", fresh: true, only: :promote
+  # Promoting is an approval (FR-S.2, FR-3.3).
+  require_second_factor "promote_image", only: :promote, words: -> { "promote #{Image.find(params[:id]).version}" }, button: "Approve and promote", back: -> { image_path(params[:id]) }
 
   def index
     @images = Image.newest_first.select(Image.column_names - %w[packages]).limit(50) # not each build's package list

@@ -62,7 +62,7 @@ RSpec.describe "The run after approving a change", :signed_in, type: :request do
     get change_request_path(change) # the change says why it waits again, and takes the same plan's approval
     expect(page.at_css("#change_status").text).to eq("Needs you")
     expect(page.at_css("#change_notice").text.squish).to eq("Tests failed, so nothing was done. #{why} View log")
-    expect(page.at_css("#second_factor_code")).to be_present
+    expect(page.at_css("#approve_change[data-second-factor]")).to be_present
 
     get run_path(plan_run) # an older run of the change doesn't speak for the newer one
     expect(card.text.squish).to include("Waiting for your approval", "Review and approve change ##{change.id} →")

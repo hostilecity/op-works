@@ -323,8 +323,8 @@ RSpec.describe "Move to another tenant", :signed_in, type: :request do
       expect(page.text.squish).to include("sandbox has no new address", "Needs attention", "terraform exited with status 1", "4. Restart, address, DNS · failed", "✓ Restarted, unless already on its /28",
                                           "· An address in 10.27.192.0/28", "fleet (Legacy) takes no instances back.")
       expect(page.css("form[action='#{revert_change_request_path(change)}'], #abandon_move")).to be_empty
-      expect(page.at_css("label[for=resume_code]").text).to eq("Authenticator code or a recovery code")
-      expect(page.css("turbo-cable-stream-source")).to be_empty # never refreshes while a code may be being typed
+      expect(page.css("turbo-cable-stream-source")).to be_empty # never refreshes while it waits for the operator
+      expect_second_factor_form(page.at_css("#resume_move"), "resume the move of sandbox")
       get run_path(change.apply_run) # the failed step's run names the move's ways on, and links back to them
       expect(page.at_css("#run_change").text.squish).to include("Failed at step 4", "terraform exited with status 1", "Resume, revert or abandon on change ##{change.id} →")
 
@@ -387,8 +387,8 @@ RSpec.describe "Move to another tenant", :signed_in, type: :request do
       change = move!(state: "failed", merged: true, target_state: [ "module.sandbox.vsphere_virtual_machine.this" ])
       get change_request_path(change)
       dump("move-run-failed-abandon")
-      expect(page.at_css("label[for=abandon_code]").text).to eq("Authenticator code or a recovery code")
       expect(page.text.squish).to include("sandbox is recorded in both fleet (Legacy) and ci.", "Or abandon the move", "module.sandbox.vsphere_virtual_machine.this. Abandon removes exactly these.")
+      expect_second_factor_form(page.at_css("#abandon_move"), "abandon the move of sandbox", fill: { "confirm_name" => "sandbox" })
       post abandon_change_request_path(change), params: { confirm_name: "nope", second_factor_code: totp_code(totp_secret) }
       expect(response).to have_http_status(:unprocessable_content)
       expect(page.at_css("#confirm_abandon_name_error").text).to include("Nothing was done: type sandbox exactly to confirm.")

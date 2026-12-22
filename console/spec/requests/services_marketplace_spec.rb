@@ -159,9 +159,9 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     expect(page.text).to include("backup_agent isn't a service the console installs here.")
     post install_service_instance_path(fleet), params: { services_request: "x" }
     expect(response).to have_http_status(:unprocessable_content)
-    expect(page.at_css("dialog")).to be_nil # no dialog for no service
+    expect(page.at_css("main dialog")).to be_nil # no dialog for no service
     get instance_path(fleet, tab: "services", install: "backup_agent")
-    expect(page.at_css("dialog")).to be_nil # part of PostgreSQL: no card, no dialog
+    expect(page.at_css("main dialog")).to be_nil # part of PostgreSQL: no card, no dialog
   end
 
   it "edits a service's settings from its tab, keeping the others" do
@@ -197,7 +197,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     get instance_path(fleet, tab: "docker", remove: "docker")
     dump("services-remove-refused")
     expect(page.at_css("#service_dialog_title").text).to eq("Docker can't be removed: PostgreSQL needs it") # not the runner (RUNNER-DOCKER-OPTIONAL)
-    expect(page.at_css("dialog form")).to be_nil
+    expect(page.at_css("main dialog form")).to be_nil
     post remove_service_instance_path(fleet), params: { services_request: { service: "docker" } }
     expect(response).to have_http_status(:unprocessable_content)
     expect(ChangeRequest.count).to eq(0)

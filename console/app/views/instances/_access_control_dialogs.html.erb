@@ -1,6 +1,6 @@
 <%# The Access Control tab's dialogs (CLOUDFLARE-ACCESS-SERVICE; mockups services-v3-cf-access-policy.html, -bypass.html
     and -remove.html), by ?dialog=. Each change opens through AccessControlController; a refused one shows its dialog again
-    with the reason. Removing protection, and a list's last address, need the name typed and a fresh authenticator code. %>
+    with the reason. Removing protection, and a list's last address, need the name typed and a new authenticator code. %>
 <%# locals: (instance:, control:) %>
 <% form = @access_form %>
 <% hostname = params[:hostname].to_s %>
@@ -60,11 +60,10 @@
 <% when "unprotect" %>
   <% if host %>
     <% shown = true %><%= render layout: "access_dialog", locals: { title: "Remove protection from #{host.hostname}?", back: access_tab_path(instance, hostname: host.hostname), url: unprotect_access_control_instance_path(instance),
-                                                  button: "Remove protection", danger: true, confirm: host.hostname } do %>
+                                                  button: "Remove protection", danger: true, confirm: host.hostname, second_factor: true } do %>
       <%= hidden_field_tag "access_control[hostname]", host.hostname, id: nil %>
       <p>Anyone on the internet will reach <%= host.hostname %> with no sign-in.<%= " Its #{pluralize(host.bypass.size, 'bypass path')} go too." if host.bypass.any? %></p>
       <%= render "access_confirm", name: host.hostname %>
-      <%= render "second_factors/prompt", result: second_factor_result, ask: true, label: "Authenticator code" %>
     <% end %>
   <% end %>
 <% when "remove" %>
@@ -96,7 +95,7 @@
       <%= hidden_field_tag "access_list[name]", list.name, id: nil %>
       <% emails.each do |email| %><%= hidden_field_tag "access_list[emails][]", email, id: nil %><% end %>
       <p class="text-[12.5px] text-muted">Used by <%= pluralize(uses.size, "hostname") %>. Kept in the console, not in git.
-        <%= uses.any? ? "Saving opens a change with no pull request: a plan of main as it is with the new addresses, which you approve with a fresh code." : "No hostname uses it, so saving changes nothing in Cloudflare." %></p>
+        <%= uses.any? ? "Saving opens a change with no pull request: a plan of main as it is with the new addresses, which you approve." : "No hostname uses it, so saving changes nothing in Cloudflare." %></p>
       <% if @list_error %><div class="notice-alert" role="alert"><div><%= @list_error %></div></div><% end %>
       <table class="data-table">
         <thead><tr><th scope="col">Email address</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
@@ -123,7 +122,7 @@
   <% if list %>
     <% uses = AccessControl.uses(list.name) %>
     <% shown = true %><%= render layout: "access_dialog", locals: { title: "Remove the last address from #{list.name}?", back: access_tab_path(instance, dialog: "list", list: list.name), url: empty_access_list_instance_path(instance),
-                                                  button: uses.any? ? "Remove and unprotect #{uses.size}" : "Remove", danger: true, confirm: list.name, opens_change: uses.any? } do %>
+                                                  button: uses.any? ? "Remove and unprotect #{uses.size}" : "Remove", danger: true, confirm: list.name, opens_change: uses.any?, second_factor: true } do %>
       <%= hidden_field_tag "access_list[name]", list.name, id: nil %>
       <p><span class="font-mono"><%= list.addresses.first %></span> is <%= list.name %>'s last address. An empty list lets no one in, so this removes protection from the hostnames that use it, and anyone on the internet will reach them:</p>
       <ul class="list-disc pl-5 text-[13.5px]">
@@ -131,7 +130,6 @@
         <% if uses.empty? %><li>None: no hostname uses it.</li><% end %>
       </ul>
       <%= render "access_confirm", name: list.name %>
-      <%= render "second_factors/prompt", result: second_factor_result, ask: true, label: "Authenticator code" %>
     <% end %>
   <% end %>
 <% end %>

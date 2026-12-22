@@ -325,13 +325,13 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
       ServiceCheck.create!(tenant: "shadetree", name: "shadetree", run: run!("service_check", "succeeded"), state: "in_sync", checked_at: now)
     end
 
-    it "asks for a fresh authenticator code, refuses what can't be upgraded, and starts the run" do
+    it "asks for a second factor, refuses what can't be upgraded, and starts the run" do
       get instance_path(vm, tab: "postgres", dialog: "upgrade")
       dump("postgres-upgrade")
       expect(dialog.at_css("h2").text).to eq("Upgrade PostgreSQL to 17.7?")
       expect(dialog.text.squish).to include("Pulls postgres:17, rebuilds op-works/postgres-pgbackrest:17, and recreates the container.", "about 30 s",
-                                            "An Ansible apply outside a change", "Authenticator code")
-      expect(dialog.at_css("form")["action"]).to eq(upgrade_postgres_instance_path(vm))
+                                            "An Ansible apply outside a change")
+      expect_second_factor_form(dialog.at_css("form"), "upgrade PostgreSQL on shadetree")
 
       post upgrade_postgres_instance_path(vm), params: { second_factor_code: "000000" }
       expect(response).to have_http_status(:forbidden)
@@ -362,7 +362,7 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
       backup_checks!
     end
 
-    it "offers a new database by default, and for Replace what it overwrites, the backup first, the downtime, then the typed name and a fresh code" do
+    it "offers a new database by default, and for Replace what it overwrites, the backup first, the downtime, then the typed name and a new code" do
       get instance_path(vm, tab: "postgres", dialog: "restore")
       dump("postgres-restore-step1")
       form = dialog.at_css("form")
@@ -382,11 +382,13 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
       dump("postgres-restore-step2")
       expect(Run.where(job_type: "restore")).to be_empty
       expect(dialog.at_css("h2").text).to eq("Replace shadetree_production?")
-      expect(words(dialog)).to include("Restored to 2026-12-16 13:50:00 UTC", "Downtime About 43 min", "Type shadetree_production to confirm", "Authenticator code")
+      expect(words(dialog)).to include("Restored to 2026-12-16 13:50:00 UTC", "Downtime About 43 min", "Type shadetree_production to confirm")
       expect(dialog.at_css("form")["data-confirm-name-expected-value"]).to eq("shadetree_production")
       expect(dialog.at_css(".svc-df a")["href"]).to eq(instance_path(vm, tab: "postgres", dialog: "restore", database: "shadetree_production", restore_mode: "replace", restore_time: "2026-12-16 13:50:00"))
 
       confirm = { restore: { database: "shadetree_production", time: "2026-12-16 13:50:00", mode: "replace", step: "confirm" } }
+      SecondFactors.step_up(operator_session: OperatorSession.sole, code: totp_code(totp_secret, offset: -1), purpose: "approve") # which doesn't count for this
+      expect_second_factor_form(dialog.at_css("form"), "replace database shadetree_production on shadetree", fill: { "confirm_name" => "shadetree_production" })
       post restore_instance_path(vm), params: confirm.merge(confirm_name: "shadetree", second_factor_code: totp_code(totp_secret))
       expect(response).to have_http_status(:unprocessable_content)
       expect(dialog.at_css("[role=alert]").text).to include("Nothing was done: type shadetree_production exactly to confirm.")

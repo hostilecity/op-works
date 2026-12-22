@@ -29,7 +29,7 @@ bin/ci             # rubocop, bundler-audit, importmap audit, brakeman, RSpec at
 
 ## Sign-in and the second factor (P1-ACCESS)
 
-Operators sign in with Google against an allowlist; there are no passwords or sign-up. Every route needs a signed-in operator except sign-in, the OAuth callback and `/up` (`spec/requests/access_spec.rb`). Approvals will need a fresh code from an authenticator app, checked on the server (`require_second_factor`). It works as in fleet-cmdb: sessions end after 2 hours idle or 12 hours, a code opens a 5-minute window, and 5 wrong codes lock approvals for 15 minutes.
+Operators sign in with Google against an allowlist; there are no passwords or sign-up. Every route needs a signed-in operator except sign-in, the OAuth callback and `/up` (`spec/requests/access_spec.rb`). Approvals and a few other actions need a code from an authenticator app, checked on the server in the action's own request (`require_second_factor`). One accepted code lasts 8 hours in that session; the actions in `SecondFactors::ALWAYS_ASKED` need a new one every time. A form that needs one is marked `second_factor: true` and has no code box: the dialog in the layout asks (`second_factor_controller.js`), and without JavaScript the refused page does. Sessions end after 2 hours idle, which a page refreshing itself doesn't prevent, or 12 hours. 5 wrong codes lock approvals for 15 minutes.
 
 On the console VM:
 

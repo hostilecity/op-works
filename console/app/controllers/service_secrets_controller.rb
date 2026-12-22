@@ -2,12 +2,16 @@
 # database password. Typed once, sealed to the worker at once (ServiceSecret), and never shown again: the page lists
 # names, who set each and when, and which instances' services name it. Setting or removing one needs a second factor.
 class ServiceSecretsController < ApplicationController
-  require_second_factor "change_service_secret", only: %i[create destroy]
+  require_second_factor "change_service_secret", only: :create, words: -> { "save the secret #{params.dig(:service_secret, :name).to_s.first(63)}" }, button: "Save",
+                        back: -> { service_secrets_path }, carry: [ service_secret: %i[name] ], secrets: [ { name: "service_secret[value]", label: "Value", area: false } ]
+  require_second_factor "change_service_secret", only: :destroy, words: -> { "remove the secret #{params[:name]}" }, button: "Remove", back: -> { service_secrets_path }
 
   before_action -> { response.headers["Cache-Control"] = "no-store" }
 
+  # ?remove=<name> asks before removing one (owner, 2026-12-22): the page with its dialog.
   def index
     load_page
+    @removing = @secrets.find { _1.name == params[:remove] }
   end
 
   def create
