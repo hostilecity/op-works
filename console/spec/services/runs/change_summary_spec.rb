@@ -690,6 +690,13 @@ RSpec.describe Runs::ChangeSummary do
         end
       end
 
+      it "says both addresses of a record imported already, as a resumed move's plan has it" do
+        update = planned(address, "update", before: record("security-vm", content: "10.28.0.40"), after: record("security-vm", content: "10.28.0.53"))
+        facts = summary(security, Runs::CombinedPlan.new("ci" => plan_of(update)))
+        expect(dns(facts)).to eq([ [ "security-vm.example.net", "10.28.0.40", "10.28.0.53" ] ])
+        expect(facts["complete"]).to be(true)
+      end
+
       it "is listed, with no row, when nothing says what it had, when it isn't the guest's address, or with another setting that is" do
         missing = moved(had: nil)
         expect(dns(missing)).to be_empty
