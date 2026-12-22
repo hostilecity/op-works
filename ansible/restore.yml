@@ -162,11 +162,14 @@
           when: backup_agent_method == 'pgbackrest'
 
         # Its restore_command reads WAL from the bucket, so it has the network, but no published port, and archiving off.
+        # hot_standby=off: with it on, PostgreSQL refuses to recover with fewer max_connections than the original had. It then
+        # takes connections only once recovery is over, which is what the wait asks for.
         - name: Start the restored server, without archiving and with little memory
           ansible.builtin.command:
             argv: [docker, run, --detach, --name, "{{ restore_container }}", --memory, 1g, --env, PGDATA=/var/lib/postgresql/data/pgdata,
                    --volume, "{{ restore_dir }}/data:/var/lib/postgresql/data", --volume, /etc/op-works-backup/pgbackrest:/etc/pgbackrest:ro,
-                   op-works/postgres-pgbackrest:17, postgres, -c, archive_mode=off, -c, shared_buffers=128MB, -c, max_connections=20]
+                   op-works/postgres-pgbackrest:17, postgres, -c, archive_mode=off, -c, hot_standby=off, -c, shared_buffers=128MB,
+                   -c, max_connections=20]
           changed_when: true
           when: backup_agent_method == 'pgbackrest'
 
@@ -189,16 +192,24 @@
 
         - name: Read why the restored server stopped
           ansible.builtin.command:
-            argv: [docker, logs, --tail, '15', "{{ restore_container }}"]
+            argv: [docker, logs, --tail, '60', "{{ restore_container }}"]
           register: restore_logs
           changed_when: false
+          failed_when: false
           when: backup_agent_method == 'pgbackrest' and not (restore_recovery.rc == 0 and restore_recovery.stdout == 'f')
 
         - name: Stop when the restored server didn't recover
           ansible.builtin.fail:
             msg: >-
               The restored server stopped during recovery{{ ' (a target past the newest archived WAL stops it)' if restore_time else '' }}:
-              {{ ((restore_logs.stdout_lines | default([])) + (restore_logs.stderr_lines | default([])))[-3:] | join(' / ') }}
+              {{ (restore_why or restore_lines[-8:]) | join(' / ') }}
+          # The reason, not the shutdown lines PostgreSQL logs after it, nor its answers to the wait's own questions.
+          vars:
+            restore_noise: accepting connections|is starting up|Hot standby mode is disabled|onsistent recovery state has not
+            restore_lines: >-
+              {{ ((restore_logs.stdout_lines | default([])) + (restore_logs.stderr_lines | default([])))
+                 | reject('search', restore_noise) | list }}
+            restore_why: "{{ (restore_lines | select('search', '(ERROR|FATAL|PANIC|DETAIL|HINT):') | list)[-4:] }}"
           when: backup_agent_method == 'pgbackrest' and not (restore_recovery.rc == 0 and restore_recovery.stdout == 'f')
 
         - name: Copy the decrypted dump from the worker

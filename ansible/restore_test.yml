@@ -78,12 +78,14 @@
           when: backup_agent_method == 'pgbackrest'
 
         # Its restore_command (pgbackrest archive-get) reads WAL from the bucket, so it has the network, but no port.
+        # hot_standby=off: with it on, PostgreSQL refuses to recover with fewer max_connections than production has
+        # (shadetree, 2026-12-22). It then takes connections only once recovery is over, which is what the wait asks for.
         - name: Start the restored server, with no archiving and little memory
           ansible.builtin.command:
             argv: [docker, run, --detach, --name, "{{ restore_container }}", --memory, 1g,
                    --env, PGDATA=/var/lib/postgresql/data/pgdata, --volume, "{{ restore_dir }}/data:/var/lib/postgresql/data",
                    --volume, /etc/op-works-backup/pgbackrest:/etc/pgbackrest:ro, op-works/postgres-pgbackrest:17,
-                   postgres, -c, archive_mode=off, -c, shared_buffers=128MB, -c, max_connections=20]
+                   postgres, -c, archive_mode=off, -c, hot_standby=off, -c, shared_buffers=128MB, -c, max_connections=20]
           changed_when: true
           when: backup_agent_method == 'pgbackrest'
 
@@ -104,16 +106,43 @@
           changed_when: true
           when: backup_agent_method == 'pg_dump'
 
+        # Exit 3 when the server stopped: the wait ends there, with its last lines, instead of running out its retries.
         - name: Wait for the scratch server
-          ansible.builtin.command:
-            argv: [docker, exec, --user, postgres, "{{ restore_container }}", psql, --host=127.0.0.1, --no-align, --tuples-only,
-                   --command, "SELECT pg_is_in_recovery()"]
+          ansible.builtin.shell:
+            cmd: >-
+              [ "$(docker inspect --format '{{ '{{' }}.State.Running{{ '}}' }}' {{ restore_container }})" = true ] || exit 3;
+              docker exec --user postgres {{ restore_container }} psql --host=127.0.0.1 --no-align --tuples-only
+              --command "SELECT pg_is_in_recovery()"
+            executable: /bin/bash
           register: restore_ready
           # Over TCP, which the image's first-start server doesn't listen on, and out of recovery (WAL replayed).
-          until: restore_ready.rc == 0 and restore_ready.stdout == 'f'
+          until: restore_ready.rc == 3 or (restore_ready.rc == 0 and restore_ready.stdout == 'f')
           retries: 360
           delay: 5
           changed_when: false
+          failed_when: false
+
+        - name: Read why the scratch server isn't ready
+          ansible.builtin.command:
+            argv: [docker, logs, --tail, '60', "{{ restore_container }}"]
+          register: restore_logs
+          changed_when: false
+          failed_when: false
+          when: not (restore_ready.rc == 0 and restore_ready.stdout == 'f')
+
+        - name: Stop when the scratch server isn't ready
+          ansible.builtin.fail:
+            msg: >-
+              The scratch server {{ 'stopped' if restore_ready.rc == 3 else "wasn't ready in 30 minutes" }}:
+              {{ (restore_why or restore_lines[-8:]) | join(' / ') }}
+          # The reason, not the shutdown lines PostgreSQL logs after it, nor its answers to the wait's own questions.
+          vars:
+            restore_noise: accepting connections|is starting up|Hot standby mode is disabled|onsistent recovery state has not
+            restore_lines: >-
+              {{ ((restore_logs.stdout_lines | default([])) + (restore_logs.stderr_lines | default([])))
+                 | reject('search', restore_noise) | list }}
+            restore_why: "{{ (restore_lines | select('search', '(ERROR|FATAL|PANIC|DETAIL|HINT):') | list)[-4:] }}"
+          when: not (restore_ready.rc == 0 and restore_ready.stdout == 'f')
 
         - name: Restore each dump into its own database
           ansible.builtin.shell:
