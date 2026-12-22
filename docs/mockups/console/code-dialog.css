@@ -1,0 +1,52 @@
+/* The authenticator code dialog (CODE-DIALOG mockups). Builds on services-v3.css's .dlg, .scrim and .mwrap. */
+.dlg.code{width:400px}
+.dlg.code .dh h2{overflow-wrap:anywhere;text-wrap:balance}
+.dlg.code input.fld.digits{height:52px;font-size:24px;letter-spacing:.22em;font-variant-numeric:tabular-nums}
+.dlg.code input.fld.digits.rec{font-size:19px;letter-spacing:.08em}
+.dlg .digits.focus,.dlg .digits:focus-visible,.nojs .digits:focus-visible{outline:2px solid #1967d2;outline-offset:1px}
+.dlg .digits[aria-invalid]{border-color:var(--bad)}
+.dlg .digits[readonly]{background:#f6f8fa;color:var(--muted)}
+.dlg .err{display:flex;gap:8px;align-items:flex-start;color:var(--bad);font-size:13.5px}
+.dlg .err svg{flex:none;margin-top:2px}
+.dlg .busy{display:flex;gap:8px;align-items:center;color:var(--muted);font-size:13.5px}
+.dlg .spin{width:14px;height:14px;box-sizing:border-box;border-radius:50%;border:2px solid #d2e3fc;border-top-color:var(--accent)}
+.dlg.code .df .quiet.l{align-self:center;flex:0 0 auto}
+.dlg .sr,.secrets .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.pg:has(> .scrim){overflow:clip}
+.dlg .quiet.l.off{opacity:.5;text-decoration:none}
+.dlg .dh .x[disabled]{opacity:.4;cursor:not-allowed}
+.ip .press{display:flex;gap:12px;padding:20px}
+.ip .press .spin{border-color:rgba(255,255,255,.45);border-top-color:#fff}
+.ip .press .btn2.quiet{border-color:transparent;background:none;color:var(--muted)}
+.ask{padding:20px;background:#eceef0;border-radius:8px;display:flex;justify-content:center}
+.scrim.two{z-index:12}
+.mwrap.two{z-index:13;padding-top:132px}
+.ip .sheet.codes{grid-template-columns:repeat(auto-fill,minmax(340px,1fr))}
+.ip .sheet.codes figure.wide{grid-column:1/-1}
+.nojs{padding:20px 24px;max-width:560px}
+.nojs h1{font-size:20px;line-height:1.35}
+.nojs form{display:flex;flex-direction:column;align-items:flex-start;gap:8px;margin-top:14px}
+.ip .nojs input.fld:not(.digits){width:260px;max-width:100%}
+.ip .nojs .digits{height:48px;width:260px;max-width:100%;font-size:19px}
+/* Service secrets, before and after. */
+.s-head{display:flex;flex-wrap:wrap;gap:8px;align-items:center;min-height:48px;border-bottom:1px solid #dadce0;margin:0 -24px;padding:0 24px 8px}
+.ba{font-size:16px;font-weight:500;margin:20px 0 10px}
+.secrets{display:flex;flex-direction:column;gap:12px}
+.secrets p{margin:0;font-size:12.5px;line-height:1.5}
+.secrets .t tr:hover td{background:none}
+.secrets .rm{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;justify-content:flex-start}
+.secrets .cbox{display:flex;flex-direction:column;gap:4px;font-size:12px;max-width:260px}
+.secrets .cbox label{color:#5f6368}
+.secrets .add{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start;border-top:1px solid #e8eaed;padding-top:12px}
+.secrets .add .btn,.secrets .rm .btn{border:0;font:inherit;font-weight:500;cursor:pointer}
+.secrets .rm .btn{border:1px solid #dadce0}
+.secrets .add .btn{margin-top:19px}
+@media (max-width:760px){
+  .mwrap.two{padding-top:112px}
+  .dlg.code .df .quiet.l{flex:0 0 auto}
+  .ip .sheet.codes{grid-template-columns:minmax(0,1fr)}
+  .s-head{margin:0 -12px;padding:0 12px 8px}
+  .secrets .t{min-width:640px}
+  .secrets .add .cbox{max-width:none;flex:1 1 100%}
+}
+.ip .acct{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;justify-content:space-between;padding:14px 20px;max-width:560px;box-sizing:border-box}
