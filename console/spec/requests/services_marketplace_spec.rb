@@ -113,7 +113,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     post install_service_instance_path(sandbox), params: { services_request: { service: "postgres", inputs: { postgres: typed } } }
     change = ChangeRequest.last
     expect(response).to redirect_to(change_request_path(change))
-    expect(flash[:notice]).to eq("Install PostgreSQL on sandbox in fleet. The worker is opening the pull request and checking it with Ansible.")
+    expect(flash[:notice]).to eq("Install PostgreSQL on sandbox in fleet. It needs your approval once it is ready.")
     expect(change).to have_attributes(kind: "services", title: "Install PostgreSQL on sandbox in fleet", target_path: "tf-config/tenants/fleet/instance_sandbox.services.yml")
     expect(change.checks_main?).to be(false) # a ServicesRequest change writes its file: never Check and approve's
     expect(ChangeRequest.checking_main).to be_empty
@@ -370,7 +370,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     expect { post check_approve_services_instance_path(fleet) }.to change(ChangeRequest, :count).by(1)
     change = ChangeRequest.last
     expect(response).to redirect_to(change_request_path(change))
-    expect(flash[:notice]).to eq("Checking main's services for fleet. Review the check here, then approve it to apply them.")
+    expect(flash[:notice]).to eq("Checking fleet's services. It needs your approval once it is ready.")
     expect(change).to have_attributes(kind: "services", state: "proposing", checks_main?: true, pr_number: nil, title: "Check and approve fleet's services in fleet")
     expect(Run.last).to have_attributes(job_type: "service_propose", parameters: { "tenant" => "fleet", "change_request" => change.id })
     expect(AuditEvent.where(action: Audit::Actions::CHANGE_PROPOSED).last).to have_attributes(actor_label: operator.email, target_label: change.audit_label)

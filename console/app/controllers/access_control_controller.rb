@@ -91,7 +91,7 @@ class AccessControlController < ApplicationController
     change = form.submit!(actor: Current.operator)
     return refused(form, tab:, **dialog) unless change
 
-    redirect_to change_request_path(change), notice: "#{form.title}: the worker is opening the pull request and planning it."
+    redirect_to change_request_path(change), notice: "#{form.title}. It needs your approval once it is ready."
   end
 
   def save_list(form, **dialog)
@@ -99,7 +99,7 @@ class AccessControlController < ApplicationController
     return refused(form, **dialog) unless result
     return redirect_to(instance_path(@instance, tab: AccessControl::SERVICE), notice: "Allow list #{form.name} is saved.") if result == :saved
 
-    redirect_to change_request_path(result), notice: "#{form.title}: the worker is planning it."
+    redirect_to change_request_path(result), notice: "#{form.title}. It needs your approval once it is ready."
   end
 
   def add_address(form, emails)

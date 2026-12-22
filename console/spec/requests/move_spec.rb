@@ -113,7 +113,7 @@ RSpec.describe "Move to another tenant", :signed_in, type: :request do
       post move_instance_path(sandbox, move_target: "ci", confirm_name: "sandbox")
       change = ChangeRequest.find_by!(kind: "move")
       expect(response).to redirect_to(change_request_path(change))
-      expect(flash[:notice]).to eq("Moving sandbox into tenant ci. The worker is opening the pull request and planning its three roots.")
+      expect(flash[:notice]).to eq("Moving sandbox to ci. It needs your approval once it is ready.")
       expect(change).to have_attributes(root: "ci", source_root: "legacy/fleet", state: "proposing")
       expect(Run.where(job_type: "propose").sole.parameters).to eq("root" => "ci", "change_request" => change.id)
       expect(AuditEvent.where(action: Audit::Actions::CHANGE_PROPOSED).last.changeset).to include("from" => "legacy/fleet", "to" => "ci", "address" => "10.28.0.22")

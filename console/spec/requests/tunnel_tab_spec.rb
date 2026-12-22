@@ -239,7 +239,7 @@ RSpec.describe "Tunnel tab", :signed_in, type: :request do
     post tunnel_route_instance_path(vm), params: { tunnel_route: { operation: "add", hostname: "console", zone: "hostilecity.net", vm: "console", port: "443", scheme: "https" } }
     change = ChangeRequest.order(:id).last
     expect(response).to redirect_to(change_request_path(change))
-    expect(flash[:notice]).to eq("Route console.hostilecity.net to console:443 on cloudflared's tunnel. The worker is opening the pull request and planning it.")
+    expect(flash[:notice]).to eq("Route console.hostilecity.net to console:443 on cloudflared's tunnel. It needs your approval once it is ready.")
     expect(change.files.last.dig("tunnel", "routes")).to include("console.hostilecity.net")
 
     get instance_path(vm, tab:, route: "edit", hostname: "stg-shadetree.hostilecity.net")

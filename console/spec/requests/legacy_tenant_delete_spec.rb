@@ -107,7 +107,7 @@ RSpec.describe "Deleting a legacy tenant", :signed_in, type: :request do
       post delete_legacy_tenant_path("fleet"), params: confirm
       change = ChangeRequest.find_by!(kind: "tenant_root")
       expect(response).to redirect_to(change_request_path(change))
-      expect(flash[:notice]).to eq("Deleting fleet (Legacy). The worker reads its state and plans its root, then opens the pull request that deletes its folder.")
+      expect(flash[:notice]).to eq("Deleting fleet (Legacy). It needs your approval once it is ready.")
       get legacy_tenant_path("fleet")
       expect(card.at_css("#legacy_delete_pending").text.squish).to eq("Deleting Change ##{change.id} (proposing) deletes it once you approve it.")
     end

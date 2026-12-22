@@ -371,7 +371,7 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
       stub_fleet_releases(tags: %w[0.1.1 0.2.0 0.3.0])
       ask(services: services(%w[fleet_agent]), fleet_token: "fleet_prereg_#{'t' * 40}") # a pasted token isn't a field: ignored, never kept
       change = ChangeRequest.sole
-      expect(flash[:notice]).to eq("Requested stg-fleet. The worker is opening the pull request and planning it. Its services are installed once it is created.")
+      expect(flash[:notice]).to eq("Creating stg-fleet. It needs your approval once it is ready. Its services are installed once it is created.")
       expect(change).to have_attributes(title: "Request stg-fleet in fleet with fleet_agent", fleet_state: nil, fleet_host_id: nil)
       expect(change.services_file["services"]).to eq("fleet_agent" => { "version" => "0.3.0" }) # the latest, by default (owner, 2026-12-17)
       expect(change.file_operations.first.last.content).not_to include("fleet_agent", "fleet_token")

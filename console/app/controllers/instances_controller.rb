@@ -106,7 +106,7 @@ class InstancesController < ApplicationController
     change = form.submit!(actor: Current.operator)
     return redirect_to(instance_path(@instance, tab: "services"), alert: "Nothing was opened. #{form.errors.full_messages.to_sentence}") unless change
 
-    redirect_to change_request_path(change), notice: "Checking main's services for #{@instance.name}. Review the check here, then approve it to apply them."
+    redirect_to change_request_path(change), notice: "Checking #{@instance.name}'s services. It needs your approval once it is ready."
   end
 
   # Backup policy (P5-POLICIES, FR-5.1): the backup_agent service's inputs, opened as a services change.
@@ -116,7 +116,7 @@ class InstancesController < ApplicationController
     change = @backup_policy.submit!(actor: Current.operator)
     return render(:show, status: :unprocessable_content) unless change
 
-    redirect_to change_request_path(change), notice: "Changing #{@instance.name}'s backups. The worker is opening the pull request and checking it with Ansible."
+    redirect_to change_request_path(change), notice: "Changing #{@instance.name}'s backups. It needs your approval once it is ready."
   end
 
   # Check backups now and Test a restore now (P5-RUNS, FR-5.4): read-only, and a scratch restore on the VM.
@@ -233,7 +233,7 @@ class InstancesController < ApplicationController
     form = params[:tunnel_route].is_a?(ActionController::Parameters) ? params[:tunnel_route].permit(:operation, :hostname, :zone, :route, :vm, :port, :scheme).to_h : {}
     @tunnel_route = TunnelRoute.new(instance: @instance, operation: form["operation"], params: form.except("operation"))
     change = @tunnel_route.submit!(actor: Current.operator)
-    return redirect_to(change_request_path(change), notice: "#{@tunnel_route.title}. The worker is opening the pull request and planning it.") if change
+    return redirect_to(change_request_path(change), notice: "#{@tunnel_route.title}. It needs your approval once it is ready.") if change
     if @tunnel_route.duplicate?
       return redirect_to(instance_path(@instance, tab: ServiceCatalog::TUNNEL, route: "edit", hostname: @tunnel_route.hostname), alert: @tunnel_route.errors.full_messages.to_sentence)
     end
@@ -256,7 +256,7 @@ class InstancesController < ApplicationController
     change = @resize.submit!(actor: Current.operator)
     return render(:show, status: :unprocessable_content) unless change
 
-    redirect_to change_request_path(change), notice: "Resizing #{@instance.name}. The worker is opening the pull request and planning it."
+    redirect_to change_request_path(change), notice: "Resizing #{@instance.name}. It needs your approval once it is ready."
   end
 
   # Retire (P2-RESIZE-RETIRE, FR-2.3; mockup instance.html card F), once the name is typed.
@@ -267,7 +267,7 @@ class InstancesController < ApplicationController
     change = @retire.submit!(actor: Current.operator)
     return render(:show, status: :unprocessable_content) unless change
 
-    redirect_to change_request_path(change), notice: "Retiring #{@instance.name}. The worker is opening the pull request and planning it."
+    redirect_to change_request_path(change), notice: "Retiring #{@instance.name}. It needs your approval once it is ready."
   end
 
   # Rebuild on the current image, volumes kept (VOLUME-REBUILD, FR-7.2; the Settings tab's Image card and its dialog, mockups settings-tab*.html; owner,
@@ -320,7 +320,7 @@ class InstancesController < ApplicationController
     change = @move.submit!(actor: Current.operator)
     return render(:show, status: :unprocessable_content) unless change
 
-    redirect_to change_request_path(change), notice: "Moving #{@instance.name} into tenant #{@move.target.name}. The worker is opening the pull request and planning its three roots."
+    redirect_to change_request_path(change), notice: "Moving #{@instance.name} to #{@move.target.name}. It needs your approval once it is ready."
   end
 
   def refresh
@@ -411,7 +411,7 @@ class InstancesController < ApplicationController
 
   def submit_service(request, tab:, dialog:)
     change = request.submit!(actor: Current.operator)
-    return redirect_to(change_request_path(change), notice: "#{request.operation_title}. The worker is opening the pull request and checking it with Ansible.") if change
+    return redirect_to(change_request_path(change), notice: "#{request.operation_title}. It needs your approval once it is ready.") if change
 
     show_service_dialog(request, tab:, dialog:)
     render(:show, status: :unprocessable_content)

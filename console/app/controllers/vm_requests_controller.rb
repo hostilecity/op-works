@@ -33,7 +33,7 @@ class VmRequestsController < ApplicationController
     change = @request.submit!(actor: Current.operator)
     return render(:new, status: :unprocessable_content) unless change
 
-    redirect_to change_request_path(change), notice: "Requested #{@request.name}. The worker is opening the pull request and planning it.#{' Its services are installed once it is created.' if @request.services.any?}"
+    redirect_to change_request_path(change), notice: "Creating #{@request.name}. It needs your approval once it is ready.#{' Its services are installed once it is created.' if @request.services.any?}"
   end
 
   private
