@@ -279,7 +279,7 @@ module Runs
         after = read.(file.file? ? file.read : "")
         was = if before then read.(before)
         elsif change.checks_main? then after
-        else change.plan_summary.to_h.fetch("services_before")
+        else change.plan_summary.to_h.fetch("services_before") { raise Runs::ChangeSummary::Unknown, "what main had before this change isn't known" }
         end
         Runs::ChangeSummary::ServiceRules::Facts.new(before: was, after:, catalog:, recaps:)
       end

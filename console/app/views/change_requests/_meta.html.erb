@@ -1,0 +1,20 @@
+<%# Who and when, the tenant, and the change this one follows. %>
+<%# locals: (change:, page:) %>
+<% parts = [] %>
+<% parts << page.title.now if page.retitled? %>
+<% if change.approved_by_label %>
+  <% parts << "#{parts.any? ? "approved" : "Approved"} by #{change.approved_by_label}, #{clock(change.approved_at)}" %>
+  <% parts << "requested by #{change.requested_by_label}" unless change.requested_by_label == change.approved_by_label %>
+<% else %>
+  <% parts << "#{parts.any? ? "requested" : "Requested"} by #{change.requested_by_label}, #{clock(change.created_at)}" %>
+<% end %>
+<% parts << "finished #{clock(change.apply_run.finished_at)}" if change.applied? && change.apply_run&.finished_at %>
+<% if change.kind == "move" %>
+  <% parts << safe_join([ "from tenant ", tenant_label(change.source_root, link: true), " to ", tenant_label(change.root, link: true) ]) %>
+<% elsif (tenant = page.tenant) && !change.legacy? %>
+  <% parts << safe_join([ "tenant ", tenant_label(tenant, link: Tenant.current.exists?(key: tenant)) ]) %>
+<% end %>
+<p class="chg-meta"><%= safe_join(parts, " · ") %></p>
+<% if (move = change.move_change_request) %>
+  <p class="chg-meta" id="follows_move">Follows <%= link_to "#{ChangeTitle.new(move).now}, change ##{move.id}", change_request_path(move) %></p>
+<% end %>

@@ -94,14 +94,14 @@ module Runs
         disks = action.blocks("before", "disk") or return false
         gone("Instance", @name)
         effect("bad", "#{@name} and its system disk are erased, for good")
-        kept_volumes(disks)
+        kept_volumes(action, disks)
       end
 
       # The volumes an instance leaves behind, which no action touches.
-      def kept_volumes(disks)
+      def kept_volumes(action, disks)
         touched = @actions.select { _1.type == "vsphere_virtual_disk" }.map { TerraformPlan.volume_path(_1.before("vmdk_path")) }
         disks.select { _1["attach"] }.map { [ TerraformPlan.volume_path(_1["path"]), _1["size"] ] }.reject { touched.include?(_1.first) }
-             .each { |path, size| effect("note", "Kept: volume #{volume_name(path)}, #{gb(size)}") }
+             .each { |path, size| effect("note", "Kept: volume #{volume_name(path)}, #{gb(volume_sizes(action)[path] || size)}") }
         true
       end
 
@@ -118,7 +118,7 @@ module Runs
 
       def marked
         others = @marked.to_a - (%w[request move].include?(@change.kind) ? [ @name ] : [])
-        effect("note", "#{others.to_sentence} #{others.one? ? 'gets' : 'get'} an empty rebuild record, which changes nothing on #{others.one? ? 'it' : 'them'}") if others.any?
+        effect("note", "#{others.to_sentence} #{others.one? ? 'gets' : 'get'} a record for later rebuilds, which changes nothing on #{others.one? ? 'it' : 'them'}") if others.any?
       end
 
       # A rebuild: the instance made again from an image with its volumes, through its marker, and its record after it. A
@@ -132,7 +132,7 @@ module Runs
         image = image_of(action.after("ovf_deploy", 0, "local_ovf_path"))
         action.create? ? row(@name, "Created again", note: "From #{image}") : replaced(action, disks, image)
         effect("warn", "#{@name} is down until it's done")
-        kept_volumes(disks)
+        kept_volumes(action, disks)
         covers?(action, *NEW_VM) && (action.create? || same_volumes?(action, disks))
       end
 

@@ -251,9 +251,10 @@ RSpec.describe "Move to another tenant", :signed_in, type: :request do
       change = move!
       get change_request_path(change)
       dump("move-run-waiting")
-      expect(page.text).to include("Waiting for your approval", "ci: 2 to import, 0 to add, 2 to change, 0 to destroy. fleet (Legacy): 0 to add, 0 to change, 0 to destroy, 2 to forget.",
-                                   "One approval of the three plans.", "tf-config/tenants/ci/import_sandbox.tf", "tf-config/projects/fleet/removed_sandbox.tf")
-      expect(page.at_css("#move_steps_heading")).to be_nil
+      expect(page.text).to include("Needs you", "Move sandbox to ci", "ci: 2 to import, 0 to add, 2 to change, 0 to destroy. fleet (Legacy): 0 to add, 0 to change, 0 to destroy, 2 to forget.",
+                                   "tf-config/tenants/ci/import_sandbox.tf", "tf-config/projects/fleet/removed_sandbox.tf")
+      expect(page.at_css("#move_step_1").text.squish).to start_with("1. Apply tenant ci's root · not started")
+      expect(page.at_css("#move_held")).to be_nil
 
       sandbox.update!(power_state: "off")
       post approve_change_request_path(change), params: { second_factor_code: totp_code(totp_secret), plan_hash: change.plan_hash }
@@ -271,10 +272,12 @@ RSpec.describe "Move to another tenant", :signed_in, type: :request do
       change = move!(state: "applying", step: "target_applied", merged: true)
       get change_request_path(change)
       dump("move-run-applying")
-      expect(page.text.squish).to include("Applying, step 2 of 5", "From fleet (Legacy) Legacy, tf-config/projects/fleet, to ci, tf-config/tenants/ci.",
+      expect(page.text.squish).to include("Moving sandbox to ci", "In progress", "Releasing it from fleet (Legacy).", "from tenant fleet (Legacy) Legacy to ci",
                                           "1. Apply tenant ci's root · done", "2. Forget in fleet (Legacy)'s root · running", "3. Move its egress rules · not started",
-                                          "This move holds three roots: tf-config/tenants/ci, tf-config/projects/fleet, tf-config/projects/network.")
-      expect(page.at_css("#move_resume_heading")).to be_nil
+                                          "Held until it's done: tf-config/tenants/ci, tf-config/projects/fleet, tf-config/projects/network",
+                                          "Other changes to fleet (Legacy), ci and the network rules wait until this is done.")
+      expect(page.at_css("#resume_move")).to be_nil
+      expect(page.css("turbo-cable-stream-source")).to be_present
       expect(page.text).not_to include("Reject")
     end
 
@@ -282,10 +285,11 @@ RSpec.describe "Move to another tenant", :signed_in, type: :request do
       change = move!(state: "failed", step: "restarted", merged: true)
       get change_request_path(change)
       dump("move-run-failed-step-4")
-      expect(page.text.squish).to include("Failed at step 4", "terraform exited with status 1", "4. Restart, address, DNS · failed", "✓ Restarted, unless already on its /28",
-                                          "· An address in 10.27.192.0/28", "Resume from step 4", "Waits up to 15 minutes for sandbox's address, applies its DNS record, then goes on to the last step.",
-                                          "Revert and Abandon aren't offered", "A legacy tenant takes no instances back, so to take sandbox out of tenant ci afterwards, move it on")
-      expect(page.at_css("label[for=resume_code]").text).to eq("Code to resume")
+      expect(page.text.squish).to include("sandbox has no new address", "Needs attention", "terraform exited with status 1", "4. Restart, address, DNS · failed", "✓ Restarted, unless already on its /28",
+                                          "· An address in 10.27.192.0/28", "fleet (Legacy) takes no instances back.")
+      expect(page.css("form[action='#{revert_change_request_path(change)}'], #abandon_move")).to be_empty
+      expect(page.at_css("label[for=resume_code]").text).to eq("Authenticator code or a recovery code")
+      expect(page.css("turbo-cable-stream-source")).to be_empty # never refreshes while a code may be being typed
       get run_path(change.apply_run) # the failed step's run names the move's ways on, and links back to them
       expect(page.at_css("#run_change").text.squish).to include("Failed at step 4", "terraform exited with status 1", "Resume, revert or abandon on change ##{change.id} →")
 
@@ -299,19 +303,23 @@ RSpec.describe "Move to another tenant", :signed_in, type: :request do
       post resume_change_request_path(change), params: { second_factor_code: totp_code(totp_secret, offset: 1) }
       expect(flash[:notice]).to eq("Only a merged move that stopped can be resumed.")
 
-      %w[target_applied forgotten network_applied dns].zip([ 2, 3, 4, 5 ]).each do |step, number|
+      { "target_applied" => "Couldn't release sandbox from fleet (Legacy)", "forgotten" => "Couldn't move sandbox's outbound rules", "network_applied" => "Couldn't restart sandbox",
+        "addressed" => "Couldn't update sandbox's DNS name", "dns" => "Couldn't move sandbox's services, backups and history" }.each do |step, headline|
         change.update_columns(state: "failed", move_step: step)
         get change_request_path(change)
-        expect(page.at_css("#move_resume_heading").text).to eq("Resume from step #{number}")
+        expect(page.at_css("h1").text).to eq(headline)
+        expect(page.at_css("#resume_move")).to be_present
       end
-      expect(page.text).to include("Moves its records.")
+      allow(Tenants::Roots).to receive(:legacy?).and_return(false)
+      get change_request_path(change)
+      expect(page.at_css("#move_no_way_back").text).to eq("To put sandbox back, finish this, then move it again.")
     end
 
     it "reverts a failed step 1 that imported nothing" do
       change = move!(state: "failed", merged: true, target_state: [])
       get change_request_path(change)
       dump("move-run-failed-revert")
-      expect(page.text.squish).to include("Failed at step 1", "1. Apply tenant ci's root · failed", "Tenant ci's state holds nothing of sandbox", "Revert")
+      expect(page.text.squish).to include("Couldn't connect sandbox to ci", "sandbox is still in fleet (Legacy). Nothing moved.", "1. Apply tenant ci's root · failed", "Undo the move")
       expect(page.at_css("form[action='#{revert_change_request_path(change)}']")).to be_present
 
       post revert_change_request_path(change)
@@ -321,17 +329,17 @@ RSpec.describe "Move to another tenant", :signed_in, type: :request do
       post revert_change_request_path(change)
       expect(flash[:alert]).to eq("Revert is offered only after a failed step 1 whose target state holds nothing of the instance.")
       get change_request_path(change)
-      expect(page.at_css("#move_open_revert").text.squish).to eq("Change ##{revert.id} reverts this move and is still open: apply it, or close it to resume.")
+      expect(page.at_css("#move_open_revert").text.squish).to eq("Undoing this move is under way.")
       expect(page.at_css("#resume_code")).to be_nil
 
       get change_request_path(revert)
-      expect(page.text).to include("The revert of move ##{change.id}: Move sandbox into tenant ci.")
+      expect(page.text).to include("Undo moving sandbox", "Follows Move sandbox to ci, change ##{change.id}")
       revert.update_columns(state: "applied")
       change.update_columns(state: "superseded")
       RootHold.release!(change)
       get change_request_path(change)
       dump("move-run-reverted")
-      expect(page.text.squish).to include("Reverted", "Change ##{revert.id} put its files back: sandbox stays in fleet (Legacy), and the holds are lifted.")
+      expect(page.text.squish).to include("Undone", "sandbox stays in fleet (Legacy).", "Undo moving sandbox, change ##{revert.id}, put everything back.")
 
       other = move!(state: "failed", merged: false)
       other.update_columns(merge_sha: "c" * 40, move_target_state: [])
@@ -344,9 +352,8 @@ RSpec.describe "Move to another tenant", :signed_in, type: :request do
       change = move!(state: "failed", merged: true, target_state: [ "module.sandbox.vsphere_virtual_machine.this" ])
       get change_request_path(change)
       dump("move-run-failed-abandon")
-      expect(page.at_css("label[for=abandon_code]").text).to eq("Code to abandon")
-      expect(page.text.squish).to include("sandbox is in both states: tenant ci's holds module.sandbox.vsphere_virtual_machine.this.", "Abandon removes exactly the import's addresses",
-                                          "Abandon the import")
+      expect(page.at_css("label[for=abandon_code]").text).to eq("Authenticator code or a recovery code")
+      expect(page.text.squish).to include("sandbox is recorded in both fleet (Legacy) and ci.", "Or abandon the move", "module.sandbox.vsphere_virtual_machine.this. Abandon removes exactly these.")
       post abandon_change_request_path(change), params: { confirm_name: "nope", second_factor_code: totp_code(totp_secret) }
       expect(response).to have_http_status(:unprocessable_content)
       expect(page.at_css("#confirm_abandon_name_error").text).to include("Nothing was done: type sandbox exactly to confirm.")
@@ -357,21 +364,21 @@ RSpec.describe "Move to another tenant", :signed_in, type: :request do
       expect(response).to redirect_to(run_path(run))
       expect(run.parameters).to eq("root" => "ci", "change_request" => change.id)
       get change_request_path(change)
-      expect(page.text).to include("An abandon run is on its way: resume once it ends.")
+      expect(page.text).to include("Abandoning…")
       post abandon_change_request_path(change), params: { confirm_name: "sandbox", second_factor_code: totp_code(totp_secret, offset: 1) }
       expect(flash[:alert]).to eq("Abandon is offered only after a failed step 1, before a revert.")
 
       change.update_columns(move_target_state: nil)
       run.update_columns(state: "succeeded")
       get change_request_path(change)
-      expect(page.text).to include("Tenant ci's state wasn't read after the failure.")
+      expect(page.text).to include("sandbox may be recorded in both fleet (Legacy) and ci: that couldn't be read.")
     end
 
     it "is done: shows where the VM is and its tidy change, approved without a code" do
       change = move!(state: "applied", step: "done", merged: true)
       Instance.where(id: sandbox.id).update_all(tenant: "ci", ipv4: "10.27.192.3")
       get change_request_path(change)
-      expect(page.text.squish).to include("sandbox is in tenant ci at 10.27.192.3.", "Its import and removed files are still on main, and no tidy change is open to delete them.")
+      expect(page.text.squish).to include("Moved sandbox to ci", "Its new address is 10.27.192.3.", "sandbox can't be resized or retired until the move is tidied up.")
       moved = Instance.find(sandbox.id)
       expect(RetireRequest.new(instance: moved).refusal).to eq("sandbox's move (##{change.id}) still has its import and removed files on main: open its tidy change from the move's page and apply it first.")
       expect(ResizeRequest.new(instance: moved).refusal).to eq("sandbox's move (##{change.id}) still has its import and removed files on main: open its tidy change from the move's page and apply it first.")
@@ -386,17 +393,17 @@ RSpec.describe "Move to another tenant", :signed_in, type: :request do
       tidy.update_columns(state: "waiting_for_approval", plan_run_id: plan.id, plan_hash: "e" * 64, head_sha: "b" * 40, pr_number: 242)
       get change_request_path(change)
       dump("move-run-applied")
-      expect(page.text.squish).to include("The tidy change, ##{tidy.id}, deletes the import and removed files. Both plans show no changes, so you approve it without a code.")
+      expect(page.text.squish).to include("Tidy up after the move needs you. sandbox can't be resized or retired until then.")
       get change_request_path(tidy)
       dump("move-tidy")
-      expect(page.text).to include("The tidy change of move ##{change.id}", "Both plans show no changes, so this needs no code", "ci: No changes. legacy/fleet: No changes.")
+      expect(page.text).to include("Tidy up after moving sandbox", "Follows Move sandbox to ci, change ##{change.id}", "ci: No changes. legacy/fleet: No changes.")
       expect(page.at_css("#second_factor_code")).to be_nil
       post approve_change_request_path(tidy), params: { plan_hash: "e" * 64 }
       expect(tidy.reload.state).to eq("applying")
 
       tidy.update_columns(state: "applied")
       get change_request_path(change)
-      expect(page.text).to include("deletes the import and removed files: applied.")
+      expect(page.text.squish).to include("Tidy up after the move is done.")
 
       allow_any_instance_of(ChangeRequest).to receive(:tidy_due?).and_return(true)
       allow_any_instance_of(ChangeRequest).to receive(:propose_tidy!).and_raise(ChangeRequest::Held, "held")

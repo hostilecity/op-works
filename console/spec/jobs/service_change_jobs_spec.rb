@@ -82,6 +82,37 @@ RSpec.describe "Services change jobs" do
       expect(change.reload.plan_hash).to eq(fingerprint(""))
     end
 
+    # CHANGE-PAGE: main's services file against the commit's, and what the check found, kept for the next check too.
+    it "stores what changes against main's file, still against what main had once it's merged, and nothing when that isn't known" do
+      FileUtils.cp_r(Rails.root.join("../ansible/roles"), fake.join("files/ansible"))
+      FileUtils.mkdir_p(fake.join("files/tf-config/projects/shadetree"))
+      fake.join("files", file.path).write(Generated::ServicesFile.new(tenant: "legacy/shadetree", name: "stg-shadetree", services: { "docker" => {} }, catalog:).content)
+      recap(changed: 2)
+      change = propose
+      described_class.perform_now(Run.find_by!(job_type: "service_propose").id)
+      facts = change.reload.plan_facts
+      expect(facts).to include("complete" => false, "services_before" => { "docker" => {} }, "effects" => [ { "level" => "note", "text" => "2 things to change on stg-shadetree" } ])
+      expect(facts["rows"].sole).to include("label" => "Installs", "value" => "PostgreSQL")
+      expect(facts.to_json).not_to include("staging-database-password")
+
+      check_again = lambda do
+        change.update!(state: "failed", merge_sha: "c" * 40)
+        change.plan_again!(actor: operator)
+        described_class.perform_now(Run.where(job_type: "service_propose").last.id)
+        change.reload
+      end
+      fake.join("files", file.path).write(file.content) # main has it now
+      expect(check_again.call.plan_facts["rows"].sole).to include("value" => "PostgreSQL")
+      expect(change.plan_facts["services_before"]).to eq("docker" => {})
+      change.update_columns(plan_summary: nil)
+      expect(check_again.call).to have_attributes(state: "waiting_for_approval", plan_summary: nil)
+
+      change.update!(state: "rejected", merge_sha: nil)
+      main = ChangeRequest.propose!(root: "legacy/shadetree", title: "Check and approve", kind: "services", actor: operator, files: [ { "services" => { "name" => "stg-shadetree", "services" => services, "main" => true } } ])
+      described_class.perform_now(Run.where(job_type: "service_propose").last.id)
+      expect(main.reload.plan_facts).to include("rows" => [], "effects" => [ { "level" => "note", "text" => "2 things to change on stg-shadetree" } ])
+    end
+
     it "runs one Ansible run per instance at a time, whichever job runs it" do
       propose
       expect(described_class.ansible_key(Run.find_by!(job_type: "service_propose").id)).to eq("ansible:stg-shadetree")

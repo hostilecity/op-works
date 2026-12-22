@@ -35,6 +35,62 @@ module ChangeRequestsHelper
     else "Back to change ##{change.id} →"
     end
   end
+
+  # The change's status on its own page (CHANGE-PAGE): a pill, its words beside a dot or a turning ring.
+  def change_pill(page)
+    kind, words = page.status
+    tag.span(words, class: [ "chg-pill", kind.presence ])
+  end
+
+  EFFECT_MARKS = { "warn" => :warn, "bad" => :fail }.freeze
+
+  # An effect's icon: a warning, a loss, or a plain tick.
+  def effect_mark(level)
+    return tag.svg(status_mark(EFFECT_MARKS.fetch(level)), width: 18, height: 18, viewBox: "0 0 24 24", "aria-hidden": "true") if EFFECT_MARKS.key?(level)
+
+    tag.svg(tag.circle(cx: 12, cy: 12, r: 9.5, fill: "none", stroke: "#5b6470", "stroke-width": "1.8") +
+            tag.path(d: "M7.5 12.5l3 3 6-6.5", fill: "none", stroke: "#5b6470", "stroke-width": "2", "stroke-linecap": "round", "stroke-linejoin": "round"),
+            width: 18, height: 18, viewBox: "0 0 24 24", "aria-hidden": "true")
+  end
+
+  # The last line of a summary, or nil when it can't be said: something else changes, or a services check can't prove it.
+  def change_bounds(change, facts)
+    if facts["nothing"]
+      return "Nothing changes. #{change.instance_name} can't be resized or retired until this is done." if change.kind == "tidy"
+      return "Nothing changes: #{change.instance_name} stays in #{change.source_label}" if change.kind == "revert"
+
+      # Its rows, its own effect or its list's addresses say what a change with an empty plan is for.
+      return change.access_list || %w[access_migrate tenant tenant_root].include?(change.kind) ? "Nothing else changes" : "Nothing changes"
+    end
+    "Nothing else changes" if facts["complete"]
+  end
+
+  # One of a summary's undescribed settings: "memory 4096 → 8192", or its name and why its value isn't here.
+  def also_setting(setting)
+    return "#{setting['name']}: #{setting['note']}" if setting["note"]
+
+    setting.key?("was") ? "#{setting['name']} #{setting['was']} → #{setting['value']}" : "#{setting['name']} #{setting['value']}"
+  end
+
+  # Terraform's own words for the plan, from its run's log: from the first resource to the last count. Empty for a run
+  # that has none (a services check), or whose log doesn't read so.
+  PLAN_FIRST = /\A\s*# \S.* (?:will|must) be |\ATerraform will perform /
+  PLAN_LAST = /\A(?:Plan: \d|No changes\.)/
+
+  def plan_text(run)
+    lines = run.log_lines.where(stream: "out").reorder(position: :desc).limit(RunsController::LOG_TAIL).pluck(:text).reverse
+    first = lines.index { _1.match?(PLAN_FIRST) }
+    last = lines.rindex { _1.match?(PLAN_LAST) }
+    first && last && last > first ? lines[first..last] : []
+  end
+
+  PLAN_SIGNS = { "-" => "del", "+" => "add", "~" => "mod" }.freeze
+
+  def plan_line(text) = tag.span("#{text}\n", class: PLAN_SIGNS[text[/\A\s*(-\/\+|\+\/-|[-+~]) /, 1].to_s.first])
+
+  # Every run started for the change, oldest first.
+  def change_runs(change) = Run.where("parameters->>'change_request' = ?", change.id.to_s).order(:id)
+
   # A change's pull request on GitHub (P2-APPROVE-APPLY): built from the configured repository and the number, never from
   # a URL an API answered with. The repository is validated as owner/name when the integration is saved.
   def pull_request_url(change)

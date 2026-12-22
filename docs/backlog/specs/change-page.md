@@ -37,6 +37,11 @@ Today a run keeps only the plan's counts (`Runs::TerraformPlan#summary`) and its
 - **Technical details opens** when any action of the plan deletes or replaces, a single rule or DNS record included (owner, 2026-12-21).
 - **Changes from before this ships** have no stored summary: the page shows the stored title and the plan's counts, with Technical details open.
 
+- **Stored** in `change_requests.plan_summary`, marked with the plan's fingerprint: the page shows it only while that is the change's `plan_hash`. One that can't be made is none at all, and the page then reads as for a change from before.
+- **What a new thing sets without being asked** (a provider's defaults, and what only the provider sets) is known from the providers' schemas at the versions the roots lock (`Runs::PlanSettings`). A setting that isn't there, or differs from its default, has no rule.
+- **An undescribed setting's value** is shown only when it is known to hold no secret (the same list). Any other is named, with "a value not shown here"; the plan's own text is in Technical details.
+- **A rebuild record** (`terraform_data.rebuild`, VOLUME-REBUILD) the first plan adds to every instance changes nothing on them: one line says so, whatever the change.
+
 `title` stays as it is, since commits and pull requests use it. The page's title is worked out from the kind and the files, in three forms: Grow, Growing, Grew.
 
 ## Every kind
@@ -50,6 +55,7 @@ Restarts apply only when the plan shows them. Steps are in [CHANGE-STEPS](change
 | `request` | Create web-1 | One row each: size, system and image, address, volumes (new or attached from), services | None |
 | `resize`, vCPU or memory | Resize web-1 | 2 → 4 vCPU; 4 → 8 GB | web-1 restarts |
 | `resize`, disk only | Grow web-1's system disk | 40 → 60 GB | None, unless the plan powers it off |
+| `rebuild` | Rebuild db-1 | Image → image, and any size that changes with it | "db-1 is replaced: everything on its system disk is erased, for good", naming the services whose data is there; its volumes are kept; it's down until it's done; its IP address may change, at its first rebuild. Whether it was backed up first is said beside them |
 | `retire` | Retire old-1 | old-1 → Deleted; its address, tunnel and Cloudflare Access when it has them; "Kept: volume data, 50 GB" | old-1 and its system disk are erased, for good |
 | `volume_add` | Add volume data to web-1 | New volume, 50 GB | web-1 restarts, the first time only (`disk.EnableUUID`) |
 | `volume_attach` | Attach volume data to web-1 | Unattached → web-1 | The same |
@@ -75,8 +81,6 @@ Restarts apply only when the plan shows them. Steps are in [CHANGE-STEPS](change
 | `tidy` | Tidy up after moving app-1 | "Nothing changes" (checked) | None |
 | `revert` | Undo moving app-1 | "Nothing changes": app-1 stays in lab (checked) | None |
 | `agent_version` | Fleet agent 0.2.0 for new instances | The release | History, read only |
-
-VOLUME-REBUILD (#359, open) adds a `rebuild` kind: Rebuild db-1, image → image, "db-1 is replaced; its volumes are kept". It replaces the instance, so Technical details opens. Whichever lands second adds its row.
 
 A kind or attribute without a rule falls to "shown in full", never to silence.
 

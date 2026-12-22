@@ -7,6 +7,7 @@ class ChangeTitle
     "Add" => %w[Adding Added], "Allow" => %w[Allowing Allowed], "Attach" => %w[Attaching Attached], "Bring" => %w[Bringing Brought], "Bypass" => %w[Bypassing Bypassed],
     "Change" => %w[Changing Changed], "Create" => %w[Creating Created], "Delete" => %w[Deleting Deleted], "Edit" => %w[Editing Edited], "Finish" => %w[Finishing Finished],
     "Grow" => %w[Growing Grew], "Install" => %w[Installing Installed], "Move" => %w[Moving Moved], "Prepare" => %w[Preparing Prepared], "Protect" => %w[Protecting Protected],
+    "Rebuild" => %w[Rebuilding Rebuilt],
     "Remove" => %w[Removing Removed], "Resize" => %w[Resizing Resized], "Retire" => %w[Retiring Retired], "Route" => %w[Routing Routed], "Save" => %w[Saving Saved],
     "Stop" => %w[Stopping Stopped], "Tidy" => %w[Tidying Tidied], "Undo" => %w[Undoing Undid]
   }.freeze
@@ -37,6 +38,7 @@ class ChangeTitle
     case @change.kind
     when "request" then "Create #{@name}"
     when "resize" then stored.start_with?("Grow ") ? "Grow #{@name}'s system disk" : "Resize #{@name}"
+    when "rebuild" then "Rebuild #{@name}"
     when "retire" then "Retire #{@name}"
     when "volume_add" then "Add #{(name = stored[/\AAdd volume (\S+)/, 1]) ? "volume #{name}" : 'a volume'} to #{@name}"
     when "volume_attach" then "Attach #{(name = stored[/\AAttach (\S+) to /, 1]) ? "volume #{name}" : 'a volume'} to #{@name}"

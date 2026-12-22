@@ -28,12 +28,14 @@ RSpec.describe "Changes", :signed_in, type: :request do
                                                      "disk_label" => "disk0", "disk_uuid" => true, "volumes" => [ { "name" => "data", "size_gb" => 200, "unit" => 1, "path" => "volumes/db-1/data.vmdk" } ] } } ])
     grow.save!(validate: false)
     get change_request_path(grow)
-    expect(page.at_css("#powered_off p").text).to start_with("The worker powered db-1 off for this grow at 18 Dec 09:30 UTC and didn't power it on again")
+    expect(page.at_css("h1").text).to eq("db-1 may be off")
+    expect(page.at_css("#change_notice .now").text).to eq("db-1 was shut down at 18 Dec 09:30 UTC for this change, and isn't known to be on again.")
+    expect(page.css("#change_notice button").map(&:text)).to eq([ "db-1's power is how I want it" ]) # Try again would be refused until then
     post power_checked_change_request_path(grow)
     expect(flash[:notice]).to eq("Noted: the console no longer powers db-1 on for this change.")
     expect(grow.reload.volume_powered_off_at).to be_nil
     get change_request_path(grow)
-    expect(page.at_css("#powered_off")).to be_nil
+    expect(page.css("#change_notice button").map(&:text)).to eq([ "Try again" ])
     post power_checked_change_request_path(grow)
     expect(flash[:notice]).to eq("There was nothing to confirm.")
   end
@@ -48,9 +50,10 @@ RSpec.describe "Changes", :signed_in, type: :request do
     old.update!(failure: "kept") # still saves: a legacy row is never checked against today's kinds' files
     get change_request_path(old)
     expect(response).to have_http_status(:ok)
-    expect(page.at_css("#legacy_kind").text.squish).to eq("Fleet agent 0.2.0 for new instances, from Settings, Fleet agent: kept for history")
-    expect(page.at_css("#legacy_change").text).to start_with("Read-only: a fleet agent version change from before 2026-12-17")
-    expect(page.text).to include("tf-config/generated/fleet_agent.tfvars", "View pull request #9 on GitHub")
+    expect(page.at_css("h1").text).to eq("Fleet agent 0.2.0 for new instances")
+    expect(page.at_css("#change_status").text).to eq("History")
+    expect(page.at_css("#legacy_change").text.squish).to eq("An old kind of change, kept to read.")
+    expect(page.text).to include("tf-config/generated/fleet_agent.tfvars", "#9 on GitHub")
     expect(page.css("form[action='#{plan_again_change_request_path(old)}']")).to be_empty
     [ plan_again_change_request_path(old), reject_change_request_path(old), approve_change_request_path(old) ].each do |path|
       post path, params: { second_factor_code: totp_code(totp_secret) }
@@ -67,12 +70,12 @@ RSpec.describe "Changes", :signed_in, type: :request do
     plan_run.update!(parameters: { "tenant" => "legacy/fleet", "change_request" => change.id }) # as propose! starts it
     get change_request_path(change)
     expect(response).to have_http_status(:ok)
-    expect(page.text).to include("Waiting for your approval", "2 to add, 0 to change, 0 to destroy.", "tf-config/projects/fleet/instance_stg-fleet.tf", "generated",
-                                 "View pull request #7 on GitHub", "of commit bbbbbbb, the pull request's head", "Requested by #{operator.email}")
+    expect(page.text).to include("Needs you", "2 to add, 0 to change, 0 to destroy.", "tf-config/projects/fleet/instance_stg-fleet.tf", "generated",
+                                 "#7 on GitHub", "bbbbbbb, the pull request's head", "aaaaaaa on main", "Requested by #{operator.email}")
+    expect(page.at_css("a[href='https://github.com/hostilecity/op-works/pull/7']")).to be_present
     expect(page.at_css("input[name=plan_hash]")["value"]).to eq("f" * 64)
     expect(page.at_css("#second_factor_code")).to be_present
-    expect(page.css("a[href='#{run_path(plan_run)}']").map(&:text)).to eq([ "Latest run: #{plan_run.title} →", "Its full log →" ])
-    expect(page.at_css("#apply_heading")).to be_nil
+    expect(page.css("a[href='#{run_path(plan_run)}']").map(&:text)).to eq([ "Full log", "Propose ##{plan_run.id}" ])
   end
 
   # Review of #243: rows recorded before VM-DNS-ZONE have no dns_zone in their values. They still render and save; only
@@ -97,7 +100,7 @@ RSpec.describe "Changes", :signed_in, type: :request do
     expect(Run.where(job_type: "apply")).to be_empty
 
     approve(plan_hash: "e" * 64) # a plan replaced since the page loaded
-    expect(flash[:alert]).to include("no longer the one waiting")
+    expect(flash[:alert]).to eq("Something changed since you opened this page. Check it and approve again.")
     expect(change.reload.state).to eq("waiting_for_approval")
 
     approve(code: totp_code(totp_secret, offset: 1))
@@ -107,10 +110,9 @@ RSpec.describe "Changes", :signed_in, type: :request do
     expect(apply).to have_attributes(job_type: "apply", parameters: { "root" => "legacy/fleet", "change_request" => change.id })
     expect(AuditEvent.find_by!(action: "change_request.approved").changeset).to eq("plan_hash" => "f" * 64, "commit" => "b" * 40, "pull_request" => 7)
     get change_request_path(change)
-    expect(page.text).to include("Approved: merging and applying", "Approved by #{operator.email}")
+    expect(page.text).to include("In progress", "Checking once more before anything is touched.", "Approved by #{operator.email}")
     expect(page.at_css("#second_factor_code")).to be_nil
-    expect(page.at_css("#apply_heading").text).to eq("Apply")
-    expect(page.css("a[href='#{run_path(apply)}']").map(&:text)).to eq([ "Latest run: #{apply.title} →", "Its full log →" ])
+    expect(page.css("a[href='#{run_path(apply)}']").map(&:text)).to eq([ "View log", "Apply ##{apply.id}" ])
   end
 
   it "links the newest run first: a second apply, not the first plan (the change page kept pointing at the plan)" do
@@ -119,33 +121,33 @@ RSpec.describe "Changes", :signed_in, type: :request do
     change.update!(state: "applying", apply_run: first_apply, approved_plan_hash: "f" * 64, approved_head_sha: "b" * 40, approved_base_sha: "a" * 40,
                    approved_by_label: operator.email, approved_at: Time.current)
     get change_request_path(change)
-    expect(page.text).to include("Apply failed.")
-    expect(page.at_css("a[href='#{run_path(first_apply)}']").text).to start_with("Latest run:")
+    expect(page.at_css("a[href='#{run_path(first_apply)}']").text).to eq("View log")
 
     second_apply = Run.create!(job_type: "apply", parameters: { "root" => "legacy/fleet", "change_request" => change.id }, root: "legacy/fleet", state: "running",
                                **Run.starter_columns(operator))
     change.update!(apply_run: second_apply)
     get change_request_path(change)
-    expect(page.at_css("a[href='#{run_path(second_apply)}']").text).to eq("Latest run: #{second_apply.title} →")
-    expect(page.css("a[href='#{run_path(plan_run)}']").map(&:text)).to eq([ "Its full log →" ])
+    expect(page.at_css("a[href='#{run_path(second_apply)}']").text).to eq("View log")
+    expect(page.css("a[href='#{run_path(plan_run)}']").map(&:text)).to eq([ "Full log" ])
     expect(change.latest_run).to eq(second_apply)
 
     replan = Run.create!(job_type: "propose", parameters: { "root" => "legacy/fleet", "change_request" => change.id }, root: "legacy/fleet", state: "running",
                          **Run.starter_columns(operator)) # Plan again: attached to the change only when it finishes
     get change_request_path(change)
-    expect(page.at_css("a[href='#{run_path(replan)}']").text).to eq("Latest run: #{replan.title} →")
+    expect(page.at_css("a[href='#{run_path(replan)}']").text).to eq("View log")
     Run.create!(job_type: "propose", parameters: { "root" => "legacy/fleet", "change_request" => change.id + 1 }, root: "legacy/fleet", state: "running",
                 **Run.starter_columns(operator)) # another change's
     expect(change.latest_run).to eq(replan)
   end
 
-  it "shows no Apply card when the apply's own plan waits for approval again (main moved)" do
+  it "says something changed since the approval when the apply's own plan waits for approval again (main moved)" do
     apply = Run.create!(job_type: "apply", parameters: { "root" => "legacy/fleet", "change_request" => change.id }, root: "legacy/fleet", state: "waiting_for_approval",
                         summary: "1 to change.", **Run.starter_columns(operator))
     change.update!(apply_run: apply, plan_run: apply)
     get change_request_path(change)
-    expect(page.at_css("#apply_heading")).to be_nil
-    expect(page.css("a[href='#{run_path(apply)}']").map(&:text)).to eq([ "Latest run: #{apply.title} →", "Its full log →" ])
+    expect(page.at_css("#change_notice .now").text).to eq("Something changed since you approved, so nothing was done. Check it and approve again.")
+    expect(page.at_css("#no_summary").text).to eq("1 to change.")
+    expect(page.css("a[href='#{run_path(apply)}']").map(&:text)).to eq([ "View log", "Full log", "Apply ##{apply.id}" ])
   end
 
   it "asks for a code even inside the step-up window: an approval is always fresh" do
@@ -172,7 +174,9 @@ RSpec.describe "Changes", :signed_in, type: :request do
     expect(flash[:notice]).to eq("Only a failed change that offers Plan again can be planned again, once no later change of its file is open.")
     change.update!(state: "failed", merge_sha: "c" * 40, failure: "terraform apply exited with status 1")
     get change_request_path(change)
-    expect(page.text).to include("merged but not applied", "terraform apply exited with status 1")
+    expect(page.at_css("h1").text).to eq("Create stg-fleet didn't finish")
+    expect(page.at_css("#change_notice").text.squish).to include("It failed partway, so stg-fleet may be partly changed.", "terraform apply exited with status 1", "Try again")
+    expect(page.css("form[action='#{reject_change_request_path(change)}']")).to be_empty
     post plan_again_change_request_path(change)
     expect(change.reload.state).to eq("proposing")
     expect(Run.last).to have_attributes(job_type: "propose", parameters: { "root" => "legacy/fleet", "change_request" => change.id })
@@ -181,7 +185,7 @@ RSpec.describe "Changes", :signed_in, type: :request do
   it "links a run to its change, and says what a proposing change is doing" do
     change.update!(state: "proposing", plan_run: nil)
     get change_request_path(change)
-    expect(page.text).to include("Opening the pull request and planning it", "The plan appears here", "Approval opens once the plan is made.")
+    expect(page.text).to include("Checking", "Not planned yet.", "You can approve once this is checked.")
     run = Runs.start!(job_type: "propose", parameters: { root: "legacy/fleet", change_request: change.id }, actor: operator)
     get run_path(run)
     expect(page.css("a[href='#{change_request_path(change)}']").map(&:text)).to eq([ "Back to change ##{change.id} →", "Change ##{change.id}" ])
@@ -198,11 +202,15 @@ RSpec.describe "Changes", :signed_in, type: :request do
   it "says what a failure leaves: an open pull request and a new request, or Plan again when the merge may have happened (review R88-9)" do
     change.update!(state: "failed", failure: "GitHub wouldn't open the pull request (HTTP 422)")
     get change_request_path(change)
-    expect(page.text).to include("Nothing was merged or applied. A worker run closes its pull request on GitHub. Make a new request to try again.")
+    expect(page.at_css("h1").text).to eq("Create stg-fleet can't go ahead")
+    expect(page.at_css("title").text.strip).to eq("Create stg-fleet can't go ahead · Homelab Cloud")
+    expect(page.at_css("#change_status").text).to eq("Not done")
+    expect(page.at_css("#change_notice").text.squish).to eq("Nothing was done. Make the change again. GitHub wouldn't open the pull request (HTTP 422)")
     expect(page.css("form[action='#{plan_again_change_request_path(change)}']")).to be_empty
     change.update!(approved_at: Time.current)
     get change_request_path(change)
-    expect(page.text).to include("The apply stopped around the merge: Plan again asks GitHub whether it was merged")
+    expect(page.at_css("h1").text).to eq("Create stg-fleet stopped")
+    expect(page.text).to include("Nothing was touched. Try again finds out where it stopped.")
     post plan_again_change_request_path(change)
     expect(change.reload.state).to eq("proposing")
   end
@@ -212,7 +220,8 @@ RSpec.describe "Changes", :signed_in, type: :request do
   it "offers Plan again and Reject on a refused plan, and says which change superseded a failed one" do
     change.update!(state: "failed", replan_head_sha: "b" * 40, failure: "the plan also changes module.tenant, outside the access files")
     get change_request_path(change)
-    expect(page.text).to include("Once what refused its plan is dealt with, Plan again plans pull request #7's head again.")
+    expect(page.at_css("h1").text).to eq("Couldn't check this change")
+    expect(page.at_css("#change_notice .why").text).to eq("the plan also changes module.tenant, outside the access files")
     expect(page.css("form[action='#{reject_change_request_path(change)}']")).to be_present
     get root_path
     expect(page.text).to include("plan refused")
@@ -225,7 +234,9 @@ RSpec.describe "Changes", :signed_in, type: :request do
     expect(Run.where(job_type: "pull_close").last.parameters).to eq("change_request" => change.id)
     expect(AuditEvent.where(action: Audit::Actions::CHANGE_SUPERSEDED).last.changeset).to include("superseded_by" => later.id)
     get change_request_path(change)
-    expect(page.text).to include("Superseded by change ##{later.id}", "Nothing was merged: change ##{later.id}, a later change of its file, took its place.")
+    expect(page.at_css("#change_status").text).to eq("Replaced")
+    expect(page.at_css("#change_replaced p").text.squish).to eq("Nothing was done. Create stg-fleet, change ##{later.id}, took its place.")
+    expect(page.at_css("#change_replaced a")["href"]).to eq(change_request_path(later))
     post reject_change_request_path(later.tap { _1.update_columns(state: "waiting_for_approval", pr_number: nil) })
     expect(flash[:notice]).to eq("Rejected.")
   end
@@ -254,11 +265,11 @@ RSpec.describe "Changes", :signed_in, type: :request do
   it "shows a request's pre-registration from before FLEET-AGENT-SERVICE as history, with nothing to do" do
     change.update_columns(state: "applied", fleet_state: "registered", fleet_host_id: 412)
     get change_request_path(change)
-    expect(page.text).to include("Pre-registered as host #412")
+    expect(page.text).to include("Pre-registered in fleet-cmdb as host #412.")
     expect(page.text).not_to include("token", "Pre-register again")
     change.update_columns(fleet_state: "register_failed", fleet_note: "fleet-cmdb couldn't be reached")
     get change_request_path(change)
-    expect(page.text).to include("Couldn't pre-register", "fleet-cmdb couldn't be reached")
+    expect(page.text).to include("Couldn't pre-register in fleet-cmdb.", "fleet-cmdb couldn't be reached")
     expect(page.css("form[action*='retire_fleet_host']")).to be_empty
   end
 
@@ -273,43 +284,43 @@ RSpec.describe "Changes", :signed_in, type: :request do
     it "shows each outcome, links the host, and retires it again only after a failure, and only while the name is free (review R107-B1)" do
       retire.update_columns(fleet_state: "retired", fleet_host_id: 245, fleet_note: "Retired sandbox in fleet-cmdb (#245); its agent credential is revoked.")
       get change_request_path(retire)
-      expect(page.text).to include("Retired in fleet-cmdb", "its agent credential is revoked")
-      expect(page.at_css("a[href='https://fleet.example.com/hosts/245']").text).to include("host #245 in fleet-cmdb")
+      expect(page.text).to include("Its host is retired in fleet-cmdb.", "its agent credential is revoked")
+      expect(page.at_css("a[href='https://fleet.example.com/hosts/245']").text).to include("Open in fleet-cmdb")
       expect(page.css("form[action='#{retire_fleet_host_change_request_path(retire)}']")).to be_empty
 
       retire.update_columns(fleet_state: "by_hand", fleet_host_id: nil, fleet_note: "The console didn't pre-register sandbox's host, so it doesn't retire it.")
       get change_request_path(retire)
-      expect(page.text).to include("Retire it in fleet-cmdb yourself")
-      expect(page.at_css("a[href='https://fleet.example.com/?q=sandbox']").text).to include("find sandbox in fleet-cmdb")
+      expect(page.text).to include("Retire its host in fleet-cmdb yourself.", "Needs attention", "sandbox is gone.")
+      expect(page.at_css("a[href='https://fleet.example.com/?q=sandbox']").text).to include("Find sandbox in fleet-cmdb")
       expect(page.css("form[action='#{retire_fleet_host_change_request_path(retire)}']")).to be_empty # never retried: no host is the console's
       post retire_fleet_host_change_request_path(retire)
       expect(flash[:notice]).to eq("Nothing was started: this page says where its fleet-cmdb host stands.")
 
       retire.update_columns(fleet_state: "absent", fleet_note: "fleet-cmdb has no host with the hostname sandbox.")
       get change_request_path(retire)
-      expect(page.text).to include("No matching host in fleet-cmdb", "find sandbox in fleet-cmdb")
+      expect(page.text).to include("fleet-cmdb has no matching host.", "Find sandbox in fleet-cmdb")
 
       retire.update_columns(fleet_state: nil, fleet_host_id: 245)
       post retire_fleet_host_change_request_path(retire)
       expect(retire.reload).to have_attributes(fleet_state: "unchecked", fleet_note: include("fleet-cmdb isn't set up")) # still not set up
       get change_request_path(retire)
-      expect(page.text).to include("Not checked in fleet-cmdb", "Retire in fleet-cmdb again")
+      expect(page.text).to include("Its host wasn't checked in fleet-cmdb.", "Try again")
 
       Instance.create!(tenant: "legacy/shadetree", name: "sandbox", address: "module.sandbox", in_git: true, in_state: true)
       get change_request_path(retire)
-      expect(page.text).to include("sandbox is an instance or a change again, so the console won't retire this host from here")
+      expect(page.text).to include("sandbox is in use again, so the console won't retire this host.")
       expect(page.css("form[action='#{retire_fleet_host_change_request_path(retire)}']")).to be_empty
       Instance.update_all(removed_at: Time.current)
 
       Integration.transaction { Integration.for("fleet_cmdb").change!(settings: { url: "https://fleet.example.lan", dashboard_url: "https://fleet.example.com" }, secret: "svc_#{'a' * 20}.#{'s' * 43}", actor: operator) }
       retire.update_columns(fleet_state: "retire_failed", fleet_note: "fleet-cmdb is busy: try again")
       get change_request_path(retire)
-      expect(page.text).to include("Couldn't retire in fleet-cmdb", "The instance is retired either way.", "Retire in fleet-cmdb again")
+      expect(page.text).to include("sandbox is gone. Its host couldn't be retired in fleet-cmdb.", "Try again")
       post retire_fleet_host_change_request_path(retire)
       expect(flash[:notice]).to eq("Retiring the host in fleet-cmdb.")
       expect(retire.reload).to have_attributes(fleet_state: "retiring", fleet_run: Run.find_by!(job_type: "fleet_retire"))
       get change_request_path(retire)
-      expect(page.text).to include("Retiring in fleet-cmdb")
+      expect(page.text).to include("Retiring its host in fleet-cmdb.")
     end
 
     # FLEET-AGENT-SERVICE: the agent's Remove retires the host by the id the VM stores, and again only while it still does.
@@ -321,11 +332,11 @@ RSpec.describe "Changes", :signed_in, type: :request do
                                       files: [ { "services" => { "name" => "web", "services" => {}, "content" => "{}\n", "uninstall" => [ "fleet_agent" ] } } ],
                                       **ChangeRequest.requested_by(operator))
       get change_request_path(removal)
-      expect(page.text).to include("Couldn't retire in fleet-cmdb", "The agent is uninstalled either way.")
-      expect(page.text).not_to include("Retire in fleet-cmdb again") # no VM stores the host
+      expect(page.text).to include("The agent is gone from web. Its host couldn't be retired in fleet-cmdb.")
+      expect(page.text).not_to include("Try again") # no VM stores the host
       web = Instance.create!(tenant: "legacy/fleet", name: "web", address: "module.web", in_git: true, in_state: true, fleet_host_id: 245)
       get change_request_path(removal)
-      expect(page.text).to include("Retire in fleet-cmdb again")
+      expect(page.text).to include("Try again")
       web.update!(fleet_host_id: 246) # installed again since, with a new host
       expect(removal.reload.fleet_retire_again?).to be(false)
       web.update!(fleet_host_id: 245)
@@ -338,18 +349,20 @@ RSpec.describe "Changes", :signed_in, type: :request do
       # Failed after its uninstall: that part is done, and the page says so rather than "nothing was applied".
       removal.update_columns(state: "failed", merge_sha: "c" * 40, fleet_state: "retire_failed")
       get change_request_path(removal)
-      expect(page.text).to include("The pull request was merged and Ansible uninstalled the fleet agent", "Retire in fleet-cmdb again")
+      expect(page.text).to include("The fleet agent is gone from web", "The rest didn't finish.")
+      expect(page.css("button").map(&:text)).to include("Try again")
+      expect(page.at_css("#retire_fleet_host")).to be_present
       removal.update_columns(merge_sha: nil)
       get change_request_path(removal)
-      expect(page.text).to include("Ansible uninstalled the fleet agent before the rest failed")
-      expect(page.text).not_to include("Nothing was merged or applied")
+      expect(page.text).to include("The fleet agent is gone from web", "The rest didn't finish.")
+      expect(page.text).not_to include("Nothing was done")
     end
   end
 
   it "needs the VM-off confirmation to approve a plan that changes vCPU or memory (FR-2.3)" do
     change.update!(needs_power_off: true, kind: "resize")
     get change_request_path(change)
-    expect(page.text).to include("Needs the instance off", "I understand the instance is powered off")
+    expect(page.text).to include("The instance can be powered off for this")
     expect(page.at_css("input#power_off")["required"]).to be_present
     approve
     expect(response).to redirect_to(change_request_path(change))

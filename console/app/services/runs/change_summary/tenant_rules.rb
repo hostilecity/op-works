@@ -40,8 +40,8 @@ module Runs
         case action.type
         when "opnsense_interfaces_vlan" then made_or_gone?(action, "description", "parent", "tag", "priority") { row("Network", "VLAN #{action.after('tag')}") }
         when "opnsense_kea_subnet" then address_range?(action)
-        when ALIAS then made_or_gone?(action, "name", "type", "content", "description")
-        when FILTER then (action.create? || action.delete?) && firewall?(action) { |_, line, note, _| starting_rule(line, note) }
+        when FirewallRules::ALIAS then made_or_gone?(action, "name", "type", "content", "description")
+        when FirewallRules::FILTER then (action.create? || action.delete?) && firewall?(action) { |_, line, note, _| starting_rule(line, note) }
         end
       end
 

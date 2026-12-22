@@ -43,7 +43,7 @@ module Runs
         was = send(words, action, "before") unless action.create?
         now = send(words, action, "after") unless action.delete?
         if action.delete?
-          effect("warn", "What #{was.first} allowed stops working") if was.last == "pass"
+          effect("warn", "What a removed rule allowed stops working") if was.last == "pass"
           yield "Rule removed", was[0], was[1], nil
         elsif action.create? then yield now.last == "pass" ? "New rule" : "New block", now[0], now[1], nil
         else

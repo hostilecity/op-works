@@ -29,12 +29,15 @@ module Runs
       change.waiting_on!(plan_run: run, plan:, head_sha:, base_sha:, summary: change_summary(change, terraform, services || requested_services(change, workspace)))
     end
 
-    # The error's class and place alone are reported: its message could quote the plan.
+    # What a file the console can't read says is nobody's bug. Anything else is, and is reported by its class and place
+    # alone, since its message could quote the plan (and raised in development and tests).
     def change_summary(change, terraform, services)
       Runs::ChangeSummary.for(change, terraform, services: services.respond_to?(:call) ? services.call : services)
+    rescue ServiceCatalog::Invalid, Runs::ChangeSummary::Unknown
+      nil
     rescue StandardError => e
-      place = e.backtrace_locations.to_a.find { _1.path.include?("/app/") }
-      Rails.error.report(RuntimeError.new("change ##{change.id}'s summary couldn't be made: #{e.class.name} at #{"#{File.basename(place.path)}:#{place.lineno}" if place}"), handled: true, source: "runs")
+      place = e.backtrace.to_a.find { _1.include?("/app/") }.to_s[%r{/app/\S+:\d+}]
+      Rails.error.unexpected("change ##{change.id}'s summary couldn't be made: #{e.class.name} at #{place}", source: "runs")
       nil
     end
 

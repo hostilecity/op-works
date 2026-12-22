@@ -18,6 +18,9 @@ module Runs
   # "also" => [{ "address", "root", "action", "changes" => [{ "name", "was", "value", "note" }] }], "complete", "nothing",
   # "destroys", "power_off" => [names], "log" }.
   class ChangeSummary
+    # What the change does can't be told from what the worker has: it has no summary.
+    class Unknown < StandardError; end
+
     include InstanceRules
     include CloudflareRules
     include FirewallRules
@@ -50,6 +53,7 @@ module Runs
       @actions = actions
       about
       actions.each { |action| list(action) unless action.managed? && !action.deposed? && described?(action) }
+      about_services if @change.kind == "request" # after the instance they go on
       outputs.each { |root, name, change| list_output(root, name, change) unless output_described?(root, name, change) }
       @plans.each { |root, plan| plan.unread_changes.each { |section, address| @also << { "address" => address.to_s, "root" => Tenants::Roots.label(root), "action" => section.humanize(capitalize: false), "changes" => [] } } }
       marked
@@ -62,7 +66,7 @@ module Runs
     private
 
     # Each kind's rules, by the module that has them. A kind that isn't here describes nothing.
-    ABOUT = { "request" => :about_services, "services" => :about_services, "move" => :about_move, "tenant" => :about_tenant, "tenant_root" => :about_tenant_root,
+    ABOUT = { "services" => :about_services, "move" => :about_move, "tenant" => :about_tenant, "tenant_root" => :about_tenant_root,
               "access_migrate" => :about_migration }.freeze
     RULES = { "request" => :request?, "resize" => :resize?, "retire" => :retire?, "volume_add" => :volume_added?, "volume_attach" => :volume_added?, "volume_grow" => :volume_grown?,
               "volume_delete" => :volume_deleted?, "services" => :tunnel?, "access" => :access?, "access_migrate" => :migrated?, "access_control" => :access_control?,
@@ -75,7 +79,10 @@ module Runs
 
     def by_kind?(action) = RULES.key?(@change.kind) && send(RULES.fetch(@change.kind), action) == true
 
+    # Adds a row, unless the plan doesn't say what it is about: then nothing is described, and the action is listed.
     def row(label, value, was: nil, note: nil, lines: nil, gone: false)
+      return false if label.blank? || (value.blank? && lines.nil?)
+
       @rows << { "label" => label, "was" => was&.to_s, "value" => value.to_s, "note" => note.presence, "lines" => lines, "gone" => gone || nil }.compact
       true
     end
@@ -163,7 +170,5 @@ module Runs
     end
 
     def plan_of(action) = @plans.fetch(action.root)
-
-    def services_baseline = {}
   end
 end

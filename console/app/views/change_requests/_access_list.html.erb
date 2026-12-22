@@ -1,0 +1,17 @@
+<%# An allow list's addresses (CLOUDFLARE-ACCESS-SERVICE), from the console: the plan hides them. %>
+<%# locals: (change:) %>
+<% saved = change.access_list %>
+<div id="access_list_change" class="chg-list">
+  <% if change.applied? %>
+    <p>Allow list <%= saved["name"] %> has <%= pluralize(saved["addresses"].size, "address") %>.</p>
+  <% else %>
+    <% current = AccessAllowList.find_by(name: saved["name"])&.addresses.to_a %>
+    <% added, removed = saved["addresses"] - current, current - saved["addresses"] %>
+    <p><%= [ (pluralize(added.size, "address") + " added" if added.any?), (pluralize(removed.size, "address") + " removed" if removed.any?) ].compact.join(", ").presence || "The same addresses" %></p>
+    <ul>
+      <% added.each do |address| %><li><span aria-hidden="true">+</span><span class="sr-only">Added</span> <%= address %></li><% end %>
+      <% removed.each do |address| %><li><span aria-hidden="true">−</span><span class="sr-only">Removed</span> <%= address %></li><% end %>
+    </ul>
+    <% if removed.any? %><p class="chg-warn"><%= effect_mark("warn") %><span>Removed people lose access</span></p><% end %>
+  <% end %>
+</div>

@@ -59,6 +59,7 @@ class ChangePage
   def ungrown? = change.applied? && change.filesystem_ungrown_at.present?
 
   def headline
+    return title.now if change.legacy?
     return failed_headline if change.failed?
     return "Volume #{volume} grew, its filesystem didn't yet" if ungrown?
 
@@ -74,6 +75,8 @@ class ChangePage
 
   # What to say before anything else on the page, or nil.
   def notice
+    return if change.legacy?
+
     if change.waiting_for_approval? then waiting_notice
     elsif change.failed? then failed_notice
     elsif power_off_at && !change.applying? then power_notice
@@ -84,7 +87,7 @@ class ChangePage
   def blocked
     return nil unless change.waiting_for_approval?
 
-    @blocked ||= change.volume_in_use || change.move_refusal || change.root_deletion_refusal
+    @blocked ||= change.volume_in_use || change.rebuild_unconfirmed || change.move_refusal || change.root_deletion_refusal
   end
 
   def power_off_at = change.volume_powered_off_at
@@ -116,7 +119,8 @@ class ChangePage
 
   # What the worker is doing, in one line.
   def progress
-    return "Waiting for tests to pass. Nothing has been done yet." if change.apply_wait && change.apply_wait != "behind"
+    return "Waiting for an earlier change to finish." if change.apply_wait == "behind"
+    return "Waiting for tests to pass. Nothing has been done yet." if change.apply_wait
     return "Checking once more before anything is touched." if !change.merged? && !change.of_main?
     return MOVE_DOING.fetch(change.move_step.to_s).call(self) if change.kind == "move"
     return "#{@name} was shut down for this, and is started again after it." if power_off_at
@@ -164,7 +168,11 @@ class ChangePage
   # The worker said the instance is off, rather than that it may be.
   def known_off? = change.failure.to_s.match?(/\A#{Regexp.escape(@name)} is powered off:/)
 
+  # A rebuild's apply that destroyed the instance and didn't create the new one (Runs::VolumeSequence#rebuild_failed!).
+  def instance_gone? = change.kind == "rebuild" && change.failure.to_s.start_with?("#{@name} is gone:")
+
   def failed_headline
+    return "#{@name} is gone" if instance_gone?
     return "Couldn't start #{@name}" if power_off_at && known_off? && !confirm_power_first?
     return "#{@name} may be off" if power_off_at
     return "The fleet agent is gone from #{@name}" if agent_gone?
@@ -179,23 +187,29 @@ class ChangePage
 
   def failed_notice
     why = change.failure
-    return Notice.new(tone: "warn", now: power_sentence, why:) if power_off_at
+    return Notice.new(tone: known_off? && !confirm_power_first? ? "bad" : "warn", now: power_sentence, why:) if power_off_at
     return Notice.new(tone: attention? ? "bad" : "info", now: failed_now, why:) unless change.resume?
 
     Notice.new(tone: "bad", now: move_now, why:)
   end
 
   def failed_now
+    return "The rebuild stopped after the old instance was removed. Its volumes are kept. Try again creates the new one." if instance_gone?
     return "The rest didn't finish." if agent_gone?
     return "Nothing was done." if change.replan?
+    return "#{partly_changed} Check and approve again from its Services tab." if change.checks_main? && change.apply_run && change.apply_run.failure_reason != "refused"
     return "Nothing was done." if change.checks_main?
     return "#{'Something else changed it first. ' if change.failure.to_s.include?('conflicts with main')}Nothing was done. Make the change again." unless attention?
     return "Some hostnames may already use the new addresses. Other changes to them wait until this is finished." if change.unfinished_save?
+    # A Delete unmounts its volume before the merge, so it may have got that far.
+    return "Volume #{volume} may be disconnected from #{@name}, and nothing else was touched. Try again finds out where it stopped." if !change.merged? && change.kind == "volume_delete" && change.attached_volume?
     return "Nothing was touched. Try again finds out where it stopped." unless change.merged?
     return "Nothing was touched." if untouched?
 
-    [ "It failed partway, so #{subject} may be partly changed.", ("Volume #{volume} is disconnected from #{@name}." if change.kind == "volume_delete" && change.attached_volume?) ].compact.join(" ")
+    [ partly_changed, ("Volume #{volume} is disconnected from #{@name}." if change.kind == "volume_delete" && change.attached_volume?) ].compact.join(" ")
   end
+
+  def partly_changed = "It failed partway, so #{subject} may be partly changed."
 
   # Whether its one apply said it stopped before anything changed, and nothing has run since.
   def untouched?
@@ -222,6 +236,8 @@ class ChangePage
 
   def power_sentence
     return "The disk grew to #{change.grown_to} GB. #{@name} is still off." if known_off? && change.failure.to_s.include?("the volume was grown")
+
+    return "#{@name} is still off." if known_off?
 
     "#{@name} was shut down at #{power_off_at.utc.strftime('%-d %b %H:%M UTC')} for this change, and isn't known to be on again."
   end

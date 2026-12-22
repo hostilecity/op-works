@@ -1,178 +1,25 @@
-<%# A change's plan and approval (P2-APPROVE-APPLY, FR-S.2; mockup run.html, "Plan and approval"). %>
-<% content_for :title, @change.audit_label %>
-<%# Live while the worker moves the change on. Never while it waits for approval: a refresh could put a newer plan under
-    a code being typed (review R88-4), so a stale page's approval is refused instead and says so. %>
-<% unless @change.waiting_for_approval? %>
-  <%= turbo_stream_from :runs %>
+<%# A change's page (CHANGE-PAGE, FR-S.2, FR-S.6; mockups change-*.html): what changes, where it stands, and the one thing
+    to do next; the plan, files, pull request, commits and runs are in Technical details. ChangePage says each state. %>
+<% page = ChangePage.new(@change) %>
+<% content_for :title, page.headline %>
+<% content_for :own_header, "1" %>
+<%# Never while a code may be being typed: a refresh could put a newer plan under it (review R88-4), so a stale page's
+    approval is refused instead and says so. %>
+<% if page.live? %>
+  <div hidden><%= turbo_stream_from :runs %></div>
   <% turbo_refreshes_with method: :morph, scroll: :preserve %>
 <% end %>
-<p><%= link_to "← Activity", activity_path, class: "text-primary" %></p>
-<section class="card flex flex-wrap items-center gap-x-6 gap-y-2" aria-label="State" aria-live="polite">
-  <span><%= change_status(@change) %></span>
-  <% if @change.legacy? %>
-    <span class="hint" id="legacy_kind">Fleet agent <span class="chip"><%= @change.legacy_agent_version || "—" %></span> for new instances, from Settings, Fleet agent: kept for history</span>
-  <% else %>
-    <span class="hint"><%= Tenants::Roots.system?(@change.root) ? "Root" : "Tenant" %> <span class="chip"><%= tenant_label(@change.root) %></span></span>
-  <% end %>
-  <% if @change.failure %><span><%= @change.failure %></span><% end %>
-  <% if (latest = @change.latest_run) %><%= link_to "Latest run: #{latest.title} →", run_path(latest), class: "text-primary sm:ml-auto" %><% end %>
-</section>
-<% if (off_at = @change.volume_powered_off_at) %>
-  <%# VOLUME-DISKS part 3, VOLUME-REBUILD: a Grow's or a rebuild's worker powered the instance off and didn't power it on again (Runs::VolumeSequence). %>
-  <section class="notice-alert flex flex-col gap-2 text-sm" id="powered_off" role="note">
-    <p>The worker powered <%= @change.instance_name %> off for this <%= @change.power_purpose %> at <%= clock(off_at) %> and didn't power it on again, so it may still be off. Within the hour, Plan again or the apply powers it on first. After that, power it on (or leave it off) in ESXi's host client, then confirm here.</p>
-    <%= button_to "#{@change.instance_name}'s power is as I want it", power_checked_change_request_path(@change), class: "btn-outline btn-sm2 self-start" %>
-  </section>
-<% end %>
-<% if (move = @change.move_change_request) %>
-  <div class="notice-info text-sm" role="note"><p><%= @change.kind == "tidy" ? "The tidy change of" : "The revert of" %> <%= link_to "move ##{move.id}", change_request_path(move), class: "text-primary" %>: <%= move.title %>.</p></div>
-<% end %>
-<div class="flex flex-wrap gap-4">
-  <div class="flex min-w-0 flex-[1_1_560px] flex-col gap-4">
-    <% if @change.kind == "move" && (@change.merged? || @change.applying?) %>
-      <%= render "move", change: @change %>
-    <% end %>
-    <section class="card flex flex-col gap-2" aria-labelledby="plan_heading">
-      <div class="flex flex-wrap justify-between gap-2">
-        <h2 id="plan_heading" class="text-base font-medium">Plan</h2>
-        <% if @change.plan_run %><%= link_to "Its full log →", run_path(@change.plan_run), class: "text-primary" %><% end %>
-      </div>
-      <% if @change.plan_run&.summary.present? %>
-        <pre class="whitespace-pre-wrap font-mono text-xs"><%= @change.plan_run.summary %></pre>
-        <% if @change.kind == "tenant_root" %>
-          <%# LEGACY-TENANT-DELETE: the folder can't be planned once it's gone, so the plan is of main before the deletion. %>
-          <p class="hint" id="root_deletion_plan">terraform plan, read-only, of <span class="font-mono"><%= Tenants::Roots.path(@change.root) %></span> at commit <span class="font-mono"><%= @change.base_sha&.first(7) %></span> on main, the pull request's parent: the folder can't be planned once it's gone. Its state, read under the root's lock, holds no managed resource.</p>
-        <% else %>
-          <p class="hint"><%= @change.kind == "services" ? "Ansible's check, which changes nothing," : "terraform plan, read-only," %> of commit <span class="font-mono"><%= @change.head_sha&.first(7) %></span><%= @change.merged? || @change.of_main? ? " on main" : ", the pull request's head" %>.</p>
-        <% end %>
-      <% else %>
-        <p class="hint">The plan appears here when the worker has made it.</p>
-      <% end %>
-    </section>
-    <%# An allow list's addresses (CLOUDFLARE-ACCESS-SERVICE): the plan shows them only as (sensitive value), so the
-        console says which it adds and removes. %>
-    <% if (saved = @change.access_list) %>
-      <section class="card flex flex-col gap-2" aria-labelledby="list_heading" id="access_list_change">
-        <h2 id="list_heading" class="text-base font-medium">Allow list <span class="font-mono"><%= saved["name"] %></span></h2>
-        <% if @change.applied? %>
-          <p>Saved: <%= pluralize(saved["addresses"].size, "address") %>.</p>
-        <% else %>
-          <% current = AccessAllowList.find_by(name: saved["name"])&.addresses.to_a %>
-          <% [ [ "Added", saved["addresses"] - current ], [ "Removed", current - saved["addresses"] ] ].each do |label, addresses| %>
-            <p><%= label %>: <% if addresses.any? %><%= safe_join(addresses.map { tag.span(_1, class: "font-mono text-xs") }, ", ") %><% else %><span class="hint">none</span><% end %></p>
-          <% end %>
-          <p class="hint">Kept in the console, not in git. The list takes these addresses only once every apply succeeds.</p>
-        <% end %>
-      </section>
-    <% end %>
-    <%# Not when the apply's own plan is the one now waiting (main moved): the Plan card shows that run. %>
-    <% if (apply = @change.apply_run) && apply != @change.plan_run && !@change.waiting_for_approval? %>
-      <section class="card flex flex-col gap-2" aria-labelledby="apply_heading">
-        <div class="flex flex-wrap justify-between gap-2">
-          <h2 id="apply_heading" class="text-base font-medium">Apply</h2>
-          <%= link_to "Its full log →", run_path(apply), class: "text-primary" %>
-        </div>
-        <p class="flex flex-wrap items-center gap-x-3 gap-y-1"><%= run_state(apply) %><span class="hint"><%= apply.title %></span></p>
-        <% if apply.summary.present? && apply.summary != @change.plan_run&.summary %><pre class="whitespace-pre-wrap font-mono text-xs"><%= apply.summary %></pre><% end %>
-      </section>
-    <% end %>
-    <section class="card flex flex-col gap-2" aria-labelledby="files_heading">
-      <h2 id="files_heading" class="text-base font-medium">Changed files</h2>
-      <% if @change.kind == "access_list" %>
-        <p class="hint" id="no_files">None: an allow list's addresses are kept in the console, never in git (ADR 0025). Its plans are of main as it is, with the new addresses passed in.</p>
-      <% end %>
-      <ul class="flex flex-col gap-1">
-        <% @change.files.reject { _1.key?("access_list") }.zip(@change.paths).each do |file, path| %>
-          <li class="flex flex-wrap items-center gap-2"><span class="font-mono text-xs"><%= path %><%= "/" if @change.kind == "tenant_root" %></span>
-            <span class="chip"><%= if @change.kind == "tenant_root" then "deleted, the whole folder" elsif file.key?("delete") then "deleted" elsif @change.checks_main? then "not written: main's file is checked" else "generated" end %></span></li>
-        <% end %>
-      </ul>
-      <% if @change.kind == "tenant_root" && (names = Tenant.find_by(key: @change.root)&.root_files).present? %>
-        <p class="hint" id="root_deletion_files">Hand-written files included, as the worker last read them on main: <%= safe_join(names.map { tag.span(_1, class: "font-mono text-xs") }, ", ") %>. Nothing in it is edited, only removed.</p>
-      <% end %>
-      <% if (url = pull_request_url(@change)) %><p><%= link_to "View pull request ##{@change.pr_number} on GitHub ↗", url, class: "text-primary", target: "_blank", rel: "noopener noreferrer" %></p><% end %>
-    </section>
-  </div>
-  <div class="flex min-w-0 flex-[1_1_320px] flex-col gap-4 self-start">
-  <section class="card flex flex-col gap-3" aria-labelledby="approve_heading">
-    <h2 id="approve_heading" class="text-base font-medium">Approve</h2>
-    <% if @change.legacy? %>
-      <p class="hint" id="legacy_change">Read-only: a fleet agent version change from before 2026-12-17, when the version file it wrote went (owner). The release is now chosen when the agent is installed, and fleet-cmdb upgrades and rolls agents back. Nothing here can be approved, planned or applied.</p>
-    <% elsif @change.waiting_for_approval? %>
-      <% if @change.kind == "access_list" %>
-        <p class="hint" id="access_list_approve">Nothing to merge: these plans are of main as it is, with the list's new addresses. Applies them only if main and the plans are still these; if either changed, the new plans wait for you again.</p>
-      <% elsif @change.checks_main? %>
-        <p class="hint" id="check_main_approve">Nothing to merge: this checks main as it is. Applies main with Ansible, and only if main's services file and Ansible roles are the ones checked here. If either changed, the new check waits for you again.</p>
-      <% elsif @change.kind == "services" %>
-        <p class="hint">Merges the pull request once Infra CI has passed, then applies main with Ansible, and only if main's services file and Ansible roles are the ones checked here. If either changed, the new check waits for you again.</p>
-      <% elsif @change.kind == "tidy" %>
-        <p class="hint">Both plans show no changes, so this needs no code (owner, 2026-12-13): it merges once Infra CI has passed, and its applies change nothing.</p>
-      <% elsif @change.kind == "tenant_root" %>
-        <p class="hint">Merges the pull request once Infra CI has passed, and only after the worker has read the root again on main, holding its lock: its folder unchanged, its state still holding nothing, its plan still showing no changes. Nothing is applied: the tenant is then marked deleted, and its empty state object stays in the bucket.</p>
-      <% elsif @change.kind == "rebuild" %>
-        <p class="hint" id="rebuild_approve">Merges the pull request once Infra CI has passed, then shuts <%= @change.instance_name %> down cleanly and applies the merged commit, which replaces it, and only if its plan is this one. Then its volumes are checked and its services applied again.</p>
-        <% case (backup = @change.rebuild_backup) %>
-        <% when :skipped %>
-          <p id="rebuild_backup"><%= status(:warn, "Backup skipped") %></p>
-        <% when Run %>
-          <p id="rebuild_backup"><%= status(:ok, "Backed up") %> <span class="hint"><%= clock(backup.finished_at || backup.created_at) %> · <%= link_to "Run ##{backup.id} →", run_path(backup), class: "text-primary" %></span></p>
-        <% end %>
-        <% if (lost = Array(@change.rebuild_data_lost)).any? %>
-          <div class="notice-alert" role="note" id="rebuild_data_lost"><p><%= lost.to_sentence %> <%= lost.one? ? "is" : "are" %> on the system disk: rebuilding loses <%= lost.one? ? "it" : "them" %>, as confirmed when the change opened.</p></div>
-        <% end %>
-        <% if (unconfirmed = @change.rebuild_unconfirmed) %>
-          <div class="notice-alert" role="alert" id="rebuild_unconfirmed"><p><%= unconfirmed %></p></div>
-        <% end %>
-      <% elsif @change.kind == "move" %>
-        <p class="hint">One approval of the three plans. Merges the pull request once Infra CI has passed and the three roots are free, holds them, then runs the move's five steps from main, and only if the merged commit's plans are these.</p>
-      <% else %>
-        <p class="hint">Merges the pull request once Infra CI has passed, then applies the merged commit on main, and only if its plan is this one. If main moved, the new plan waits for you again.</p>
-      <% end %>
-      <%= form_with url: approve_change_request_path(@change), method: :post, class: "flex flex-col gap-3", data: { turbo: false } do %>
-        <%= hidden_field_tag :plan_hash, @change.plan_hash %>
-        <% if @change.needs_power_off %>
-          <p><%= status(:warn, "Needs the instance off") %></p>
-          <label class="flex items-start gap-2"><%= check_box_tag :power_off, "1", false, required: true, class: "mt-1" %> I understand the instance is powered off and started again for this change.</label>
-        <% end %>
-        <%= render "second_factors/prompt", result: second_factor_result, ask: true, label: "Second factor code" unless @change.kind == "tidy" %>
-        <button type="submit" class="btn self-start">Approve and apply</button>
-      <% end %>
-      <% unless @change.kind == "move" && @change.merged? %>
-        <% if @change.unfinished_save? %>
-          <p class="hint" id="unfinished_save">Its apply ran before and didn't finish, so some root may already have these addresses: it can't be rejected. Approve it, or save the list again (its old addresses too) from the Access Control tab.</p>
-        <% else %>
-          <%= button_to "Reject", reject_change_request_path(@change), class: "text-action", form_class: "self-start", form: { data: { turbo_confirm: "Reject this change? Nothing is merged or applied." } } %>
-        <% end %>
-      <% end %>
-    <% elsif @change.plan_again? %>
-      <%# A Remove of the fleet agent whose uninstall ran before the rest failed (FLEET-AGENT-SERVICE): that part is done. %>
-      <% uninstalled = @change.removes_agent? && @change.fleet_state.present? %>
-      <p><%= if @change.unfinished_save? then "The apply didn't finish: a root may have the new addresses while the console still has the old ones, so plans of the roots that use the list are refused until this save finishes. Plan again plans main with the new addresses, then approve the new plans."
-             elsif uninstalled then "The pull request was merged and Ansible uninstalled the fleet agent (its host in fleet-cmdb is below), but the rest wasn't applied: plan it again, then approve the new plan."
-             elsif @change.merged? then "The pull request was merged but not applied. Main now holds the change; plan it again, then approve the new plan."
-             elsif @change.replan? then "Nothing was merged or applied. Once what refused its plan is dealt with, Plan again plans pull request ##{@change.pr_number}'s head again. Reject it instead, and the console closes the pull request."
-             else "Nothing was applied. The apply stopped around the merge: Plan again asks GitHub whether it was merged, and plans main if so."
-             end %></p>
-      <%= button_to "Plan again", plan_again_change_request_path(@change), class: "btn self-start" %>
-      <% if @change.replan? %>
-        <%= button_to "Reject", reject_change_request_path(@change), class: "text-action", form_class: "self-start", form: { data: { turbo_confirm: "Reject this change? Nothing is merged or applied, and its pull request is closed." } } %>
-      <% end %>
-    <% elsif @change.failed? && @change.checks_main? %>
-      <% if @change.approved_by_label %><p>Approved by <%= @change.approved_by_label %> at <%= clock(@change.approved_at) %>.</p><% end %>
-      <p class="hint">Nothing was applied, and there was nothing to merge. Check and approve again from <%= @change.instance_name %>'s Services tab.</p>
-    <% elsif @change.approved_by_label %>
-      <p>Approved by <%= @change.approved_by_label %> at <%= clock(@change.approved_at) %>.</p>
-      <% if @change.rejectable_while_waiting? %>
-        <p class="hint">Nothing is merged while the apply waits, so you can still reject it: the apply stops.</p>
-        <%= button_to "Reject", reject_change_request_path(@change), class: "text-action", form_class: "self-start", form: { data: { turbo_confirm: "Reject this change? Its apply stops, and nothing is merged or applied." } } %>
-      <% end %>
-    <% else %>
-      <p class="hint"><%= { "proposing" => "Approval opens once the plan is made.", "rejected" => "Rejected by #{@change.ended_by_label}.", "superseded" => (if @change.superseded_by_id then "Nothing was merged: change ##{@change.superseded_by_id}, a later change of its file, took its place. A worker run closes its pull request on GitHub." elsif @change.kind == "move" then "Merged, then reverted: its files are back as they were." else "Merged, then replaced by its tenant's deletion, which wrote the tenants file again." end), "failed" => "#{@change.removes_agent? && @change.fleet_state.present? ? 'Ansible uninstalled the fleet agent before the rest failed: its host in fleet-cmdb is below.' : 'Nothing was merged or applied.'} #{'A worker run closes its pull request on GitHub. ' if @change.pr_number}Make a new request to try again." }.fetch(@change.state, "") %></p>
-    <% end %>
-    <p class="hint">Requested by <%= @change.requested_by_label %>.</p>
-  </section>
-  <% if @change.fleet_state %>
-    <%= render "fleet_cmdb", change: @change %>
-  <% end %>
-  </div>
+<div class="chg">
+  <nav class="chg-crumb" aria-label="Breadcrumb"><%= link_to "Activity", activity_path %> <span aria-hidden="true">/</span> <span>Change #<%= @change.id %></span></nav>
+  <header class="chg-head">
+    <div class="chg-title">
+      <h1><%= page.headline %></h1>
+      <span role="status" id="change_status"><%= change_pill(page) %></span>
+    </div>
+    <%= render "meta", change: @change, page: %>
+  </header>
+  <% if (notice = page.notice) %><%= render "notice", change: @change, page:, notice: %><% end %>
+  <% if page.summary || @change.waiting_for_approval? %><%= render "story", change: @change, page: %><% end %>
+  <%= render "outcome", change: @change, page: %>
+  <%= render "technical", change: @change, page: %>
 </div>

@@ -37,11 +37,11 @@ module Runs
 
       # Its outbound rules, by its own access file: each moves onto the target's interface, or goes when the target has it.
       def outbound?(action)
-        return false unless action.type == FILTER && action.address.start_with?("module.access_#{@name}.#{FILTER}.egress[")
+        return false unless action.type == FirewallRules::FILTER && action.address.start_with?("module.access_#{@name}.#{FirewallRules::FILTER}.egress[")
 
         moved = action.replace? || action.create? || action.update?
         return false unless moved || action.delete?
-        return false if moved && !(covers?(action, *FILTER_KNOWN) && ordinary?(action))
+        return false if moved && !(covers?(action, *FirewallRules::FILTER_KNOWN) && ordinary?(action))
 
         line = filter_words(action, moved ? "after" : "before")
         row(moved ? "Outbound rule moves" : "Outbound rule goes", line[0], note: [ line[1], ("#{@change.target_label} has it already" unless moved) ].compact_blank.join(", "))

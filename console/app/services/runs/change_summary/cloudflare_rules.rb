@@ -129,7 +129,7 @@ module Runs
           gone("Tunnel", action.before("name"))
           effect("bad", "The tunnel is deleted in Cloudflare")
         when "cloudflare_record"
-          host = action.before("name")
+          host = action.before("name").presence or return false
           gone("Hostname", host) unless routed?(host)
           effect("warn", "#{host} stops working")
         end

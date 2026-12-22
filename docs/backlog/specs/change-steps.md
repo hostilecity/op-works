@@ -55,7 +55,7 @@ For a kind with nothing to merge it's 1 and 4. For a delete of an attached volum
 | `move` | Connect app-1 to shop's network; Release it from lab; Move its outbound rules; Restart app-1; Get its new address; Update its DNS name; Move its services, backups and history → Restart its containers (with Docker) |
 | `tidy` | Finish tidying up |
 | `revert` | Put its files back; Release the hold |
-| `rebuild` (#359, open) | Added by whichever lands second |
+| `rebuild` | Shut down db-1; Replace db-1 (its volumes detached and attached again, its address updated in the same apply) → Check its volumes → Install its services |
 
 A move without outbound rules still runs that step: it reads "No outbound rules to move". A step skipped because it was done already ("db-1 was off already", "already on shop's network") says so and counts as done.
 

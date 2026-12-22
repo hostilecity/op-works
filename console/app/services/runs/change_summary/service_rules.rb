@@ -41,7 +41,7 @@ module Runs
       def installs(role, inputs)
         entry = @services.catalog.fetch(role)
         shown = inputs.except("routes")
-        row("Installs", entry.title, lines: shown.map { |key, value| "#{input_label(entry, key)}: #{input_words(value)}" }.presence)
+        row("Installs", entry.title, lines: shown.map { |key, value| input_line(entry, key, value) }.presence)
         Array(inputs["routes"]).each { row(_1["hostname"], route_words(_1)) }
       end
 
@@ -80,6 +80,11 @@ module Runs
       end
 
       def route_words(route) = "#{route['vm']}, port #{route['port']}#{" (#{route['scheme'].upcase})" if route['scheme'] == 'https'}"
+
+      # A folder placed on a volume says so: "Data directory on volume data".
+      def input_line(entry, key, value)
+        entry.inputs.dig(key, "type") == "volume" ? "#{input_label(entry, key)} on volume #{value}" : "#{input_label(entry, key)}: #{input_words(value)}"
+      end
 
       def input_label(entry, key) = entry.inputs.dig(key, "label") || key.humanize
 

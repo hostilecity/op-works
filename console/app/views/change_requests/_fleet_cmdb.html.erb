@@ -1,33 +1,29 @@
-<%# The change's fleet-cmdb host (ADR 0015; mockup run.html, "fleet-cmdb"): an applied retire's host retirement, or an
-    applied Remove of the fleet agent's (FLEET-AGENT-SERVICE), and what to do when it failed or is the operator's to do. A
-    request's pre-registration, from before FLEET-AGENT-SERVICE, stays readable as history. %>
+<%# The change's host in fleet-cmdb (ADR 0015): a retire's, or a Remove of the fleet agent's (FLEET-AGENT-SERVICE), and
+    what to do when it didn't go or is the operator's to do. A request's pre-registration, from before
+    FLEET-AGENT-SERVICE, stays readable. %>
 <%# locals: (change:) %>
-<% states = {
-     "registering" => [ :warn, "Pre-registering in fleet-cmdb" ], "registered" => [ :ok, "Pre-registered#{" as host ##{change.fleet_host_id}" if change.fleet_host_id}" ],
-     "register_failed" => [ :fail, "Couldn't pre-register" ], "retiring" => [ :warn, "Retiring in fleet-cmdb" ],
-     "retired" => [ :ok, "Retired in fleet-cmdb" ], "absent" => [ :warn, "No matching host in fleet-cmdb" ],
-     "by_hand" => [ :warn, "Retire it in fleet-cmdb yourself" ], "unchecked" => [ :warn, "Not checked in fleet-cmdb" ],
-     "retire_failed" => [ :fail, "Couldn't retire in fleet-cmdb" ]
-   } %>
-<section class="card flex flex-col gap-3" aria-labelledby="fleet_heading" aria-live="polite">
-  <h2 id="fleet_heading" class="text-base font-medium">fleet-cmdb</h2>
-  <p><%= status(*states.fetch(change.fleet_state)) %></p>
-  <% if change.fleet_note.present? %><p class="hint"><%= change.fleet_note %></p><% end %>
-  <% if change.fleet_state == "retire_failed" %>
-    <p class="hint"><%= change.kind == "retire" ? "The instance is retired either way." : "The agent is uninstalled either way." %></p>
-  <% end %>
+<% name = change.instance_name %>
+<% said = {
+     "registering" => "Pre-registering in fleet-cmdb.", "registered" => "Pre-registered in fleet-cmdb#{" as host ##{change.fleet_host_id}" if change.fleet_host_id}.",
+     "register_failed" => "Couldn't pre-register in fleet-cmdb.", "retiring" => "Retiring its host in fleet-cmdb.", "retired" => "Its host is retired in fleet-cmdb.",
+     "absent" => "fleet-cmdb has no matching host.", "by_hand" => "Retire its host in fleet-cmdb yourself.", "unchecked" => "Its host wasn't checked in fleet-cmdb.",
+     "retire_failed" => "Its host couldn't be retired in fleet-cmdb."
+   }.fetch(change.fleet_state) %>
+<% attention = ChangePage::FLEET_ATTENTION.include?(change.fleet_state) %>
+<% gone = change.kind == "retire" ? "#{name} is gone. " : "The agent is gone from #{name}. " if attention %>
+<section class="chg-card <%= attention ? "chg-alert warn" : "chg-say" %>" id="fleet_cmdb" aria-label="fleet-cmdb">
+  <p class="<%= attention ? "now" : "say" %>" role="status"><%= gone %><%= said %></p>
+  <% if change.fleet_note.present? %><p class="why"><%= change.fleet_note %></p><% end %>
   <% if change.kind == "retire" && %w[retire_failed unchecked].include?(change.fleet_state) && change.name_in_use? %>
-    <p class="hint"><%= change.instance_name %> is an instance or a change again, so the console won't retire this host from here: its new host isn't this one. Retire the old host in fleet-cmdb.</p>
+    <p><%= name %> is in use again, so the console won't retire this host. Retire the old one in fleet-cmdb.</p>
   <% end %>
-  <p class="hint">
-    <% if change.fleet_run %><%= link_to "#{change.fleet_run.job_type.humanize} run ##{change.fleet_run_id}", run_path(change.fleet_run), class: "text-primary" %><% end %>
+  <div class="chg-line">
+    <% if change.fleet_retire_again? && change.fleet_state %><%= button_to "Try again", retire_fleet_host_change_request_path(change), class: "btn", form: { id: "retire_fleet_host" } %><% end %>
     <% if change.fleet_host_id && (url = fleet_cmdb_url("/hosts/#{change.fleet_host_id}")) %>
-      · <%= fleet_cmdb_link("host ##{change.fleet_host_id} in fleet-cmdb", url) %>
-    <% elsif %w[by_hand absent unchecked].include?(change.fleet_state) && (url = fleet_cmdb_url("/?#{{ q: change.instance_name }.to_query}")) %>
-      · <%= fleet_cmdb_link("find #{change.instance_name} in fleet-cmdb", url) %>
+      <%= fleet_cmdb_link("Open in fleet-cmdb", url) %>
+    <% elsif %w[by_hand absent unchecked].include?(change.fleet_state) && (url = fleet_cmdb_url("/?#{{ q: name }.to_query}")) %>
+      <%= fleet_cmdb_link("Find #{name} in fleet-cmdb", url) %>
     <% end %>
-  </p>
-  <% if change.fleet_retire_again? && change.fleet_state %>
-    <%= button_to "Retire in fleet-cmdb again", retire_fleet_host_change_request_path(change), class: "btn self-start" %>
-  <% end %>
+    <% if change.fleet_run %><%= link_to "View log", run_path(change.fleet_run) %><% end %>
+  </div>
 </section>
