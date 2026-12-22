@@ -85,7 +85,8 @@
           - plausible_elsewhere.stdout_lines | length == 0
           - plausible_deployed_compose.content is not defined or plausible_deployed_dirs == [plausible_data_dir]
         fail_msg: >-
-          Plausible's data is already at {{ plausible_places or plausible_unread }}, not {{ plausible_data_dir }}: it stays where its install put it, and nothing moves it. Install it as it was.
+          Plausible's data is already at {{ plausible_places or plausible_unread }}, not {{ plausible_data_dir }}: it
+          stays where its install put it, and nothing moves it. Install it as it was.
         quiet: true
       vars:
         plausible_unread: a place its compose file (docker-compose/plausible.yml) no longer says

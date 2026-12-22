@@ -300,8 +300,8 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
       StoredCatalog.record!(catalog:, commit_sha: "c" * 40)
       get new_vm_request_path(tenant: "fleet")
       # Not the GitHub runner (RUNNER-REGISTRATION-SCOPE): its target is chosen on the instance's Services tab.
-      expect(page.css(".pk b").map(&:text)).to eq([ "Docker", "PostgreSQL", "Fleet agent" ])
-      expect(page.css(".mk-cat").map { _1.text.squish }).to eq([ "All 3", "Runtime 1", "Databases 1", "Agents 1" ])
+      expect(page.css(".pk b").map(&:text)).to eq([ "Docker", "PostgreSQL", "Plausible", "Fleet agent" ])
+      expect(page.css(".mk-cat").map { _1.text.squish }).to eq([ "All 4", "Runtime 1", "Databases 1", "Monitoring 1", "Agents 1" ])
       expect(page.at_css("#vm_request_inputs_postgres_app_user")["name"]).to eq("vm_request[services][inputs][postgres][app_user]")
       expect(page.at_css("#vm_request_backups_choice option[selected]")["value"]).to eq("pg_dump:weekly")
       expect(page.at_css("#vm_request_backups_at")["value"]).to eq("03:00")
