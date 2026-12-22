@@ -42,9 +42,10 @@ class TunnelRead < ApplicationRecord
 
   # Each tunnel's records as a plan of tenant's root found them ({ instance => { hostname => state } }): every row of the
   # tenant gets its own, none for an instance whose tunnel file the plan didn't have.
-  def self.record_dns!(tenant:, records:, run:, now: Time.current)
+  # except: the names it must leave alone (ChangeRequest.renames_unsettled).
+  def self.record_dns!(tenant:, records:, run:, now: Time.current, except: [])
     transaction do
-      (records.keys | where(tenant:).pluck(:name)).each do |name|
+      ((records.keys | where(tenant:).pluck(:name)) - except).each do |name|
         row = lock.find_or_initialize_by(tenant:, name:)
         row.update!(dns: records.fetch(name, {}).select { |_, state| DNS_STATES.include?(state) }, dns_run: run, dns_read_at: now)
       end

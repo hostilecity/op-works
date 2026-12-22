@@ -433,13 +433,26 @@ class ChangeSteps
     when "move_records" then [ "Move its services, backups and history", "move #{@name}'s services, backups and history" ]
     when "connect" then [ "Connect #{@name} to #{@change.target_label}'s network" ]
     when "release" then [ "Release it from #{@change.source_label}", "release #{@name} from #{@change.source_label}" ]
+    when "rename_instance", "rename_hostnames" then rename_words(name)
+    when "rename_hostname" then [ "Change its hostname", "change #{@name}'s hostname" ]
     when "put_files_back" then [ "Put its files back", "put #{@name}'s files back" ]
     when "update_access" then [ @change.roots.size > 1 ? "Update Cloudflare Access for #{Tenants::Roots.label(subject)}" : "Update Cloudflare Access", "update Cloudflare Access" ]
     else tenant_words(name)
     end
   end
 
+  def rename_words(step)
+    if step == "rename_hostnames"
+      hosts = @change.rename_hostnames
+      return [ "Point #{hosts.one? ? hosts.first : 'its hostnames'} at its new name", "point #{hosts.one? ? hosts.first : "#{@name}'s hostnames"} at its new name" ]
+    end
+
+    what = [ ("name" if @change.name_changes?), ("DNS name" if @change.dns_changes?) ].compact.to_sentence
+    [ "Change its #{what}", "change #{@change.renamed_from}'s #{what}" ]
+  end
+
   WORDS = {
+    "rename_rules" => [ "Update access rules" ],
     "final_checks" => [ "Final checks", "finish the final checks" ], "grow_disk" => [ "Grow the disk" ], "grow_filesystem" => [ "Grow the filesystem" ], "delete_disk" => [ "Delete the disk" ],
     "uninstall_agent" => [ "Uninstall the agent" ], "stop_tunnel" => [ "Stop the tunnel" ], "remove_runner" => [ "Remove the runner" ], "update_tunnel" => [ "Update the tunnel in Cloudflare" ],
     "delete_tunnel" => [ "Delete it in Cloudflare", "delete the tunnel in Cloudflare" ], "update_firewall" => [ "Update the firewall" ], "save_list" => [ "Save the list" ],

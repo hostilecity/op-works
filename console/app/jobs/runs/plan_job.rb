@@ -28,9 +28,9 @@ module Runs
           read_volume_sizes(run, log)
           grow_filesystems(run, log)
           # What main says about the tenant's services, for the web app, which has no checkout (P4-INSTALL).
-          Runs::ServicesSync.new(repo: workspace.join("repo"), tenant: run.root, names: plan.instances.map(&:name), commit_sha: commit, log:).call
+          Runs::ServicesSync.new(repo: workspace.join("repo"), tenant: run.root, names: plan.instances.map(&:name), commit_sha: commit, log:, since: run.started_at).call
           # Each tunnel's route records as main's plan finds them, for the Tunnel tab (CLOUDFLARE-TUNNEL-SERVICE).
-          TunnelRead.record_dns!(tenant: run.root, records: plan.tunnel_records, run:)
+          TunnelRead.record_dns!(tenant: run.root, records: plan.tunnel_records, run:, except: ChangeRequest.renames_unsettled(run.root, seen: plan.instances.map(&:name), since: run.started_at))
         end
         run.update_columns(summary: plan.summary)
         log.console(plan.summary)

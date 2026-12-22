@@ -18,9 +18,10 @@ module Runs
 
     # A VM a move holds (TENANT-MOVE) is neither recorded in the target nor marked removed from the source until the
     # move's step 5 moves its row.
+    # Nor is one that a rename renamed since this plan's run started, or that was merged by hand (ChangeRequest.renames_unsettled).
     def call
-      moving = ChangeRequest.moving_names(@tenant)
       seen = @plan.instances
+      moving = ChangeRequest.moving_names(@tenant) | ChangeRequest.renames_unsettled(@tenant, seen: seen.map(&:name), since: @run.started_at)
       @image_families = Image.where(ova_path: seen.filter_map(&:ovf_path)).pluck(:ova_path, :family).to_h
       Instance.transaction do
         seen.reject { moving.include?(_1.name) }.each { record(_1) }

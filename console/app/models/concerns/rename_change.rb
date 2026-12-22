@@ -16,7 +16,8 @@
 # the instance file and the rules, with nothing moved or deleted.
 #
 # rename_facts: { "dns" => [old, new], full names; "tunnels" => [[tenant, instance]], those that route to it; "hostnames" =>
-# the public hostnames they route }, and what the worker adds before the merge ("host" => its old name in the inventory).
+# the public hostnames they route }, and what the worker adds: "renamed_at", when its records changed, and "left"
+# (#rename_left).
 module RenameChange
   extend ActiveSupport::Concern
 
@@ -41,6 +42,33 @@ module RenameChange
       pending.where(kind: "rename").where("files @> ? OR (root = ? AND renamed_from = ?)", written, tenant, name).order(:id).first
     end
 
+    # The names a plan of this root must not record (Runs::InstanceSync and the others), as the console and main don't agree
+    # on them: both of a rename merged by hand on GitHub, which the console doesn't know of yet, seen by its new name in the
+    # plan; and both of one whose records changed after the plan's run started, which may have read main from before it.
+    def renames_unsettled(key, seen: [], since: nil)
+      renames = where(kind: "rename", root: key)
+      by_hand = renames.where(rename_step: nil, merge_sha: nil, state: ChangeRequest::OPEN).select { |change| change.name_changes? && seen.include?(change.instance_name) }
+      (by_hand + (since ? renamed_after(since).where(root: key).to_a : [])).flat_map { [ _1.renamed_from, _1.instance_name ] }.uniq
+    end
+
+    def renamed_after(time) = where(kind: "rename").where("(rename_facts->>'renamed_at')::timestamptz >= ?", time)
+
+    # The instances of a tenant whose services files a rename changed after this time: its own names, and the tunnels'.
+    def services_unsettled(key, seen: [], since: nil)
+      tunnels = since ? renamed_after(since).flat_map(&:rename_tunnels).filter_map { |tenant, name| name if tenant == key } : []
+      renames_unsettled(key, seen:, since:) | tunnels
+    end
+
+    # What a later change did, of the applied renames that have it left. A tunnel's services were applied from main, its
+    # tunnel's routes with them (tunnel: [tenant, instance]); or the instance has its hostname from a rebuild (rebuilt).
+    def settle_renames!(tunnel: nil, rebuilt: nil)
+      applied = where(kind: "rename", state: "applied")
+      applied.where("rename_facts @> ?", { left: { tunnels: [ tunnel ] } }.to_json).find_each { _1.rename_done!(tunnels: [ tunnel ]) } if tunnel
+      return unless rebuilt
+
+      applied.where(root: rebuilt.first).where("rename_facts @> ?", { left: { hostname: true } }.to_json).find_each { |change| change.rename_done!(hostname: true) if change.instance_name == rebuilt.last }
+    end
+
     # An instance's changes of one of its files (the block gives a name's path), the renames it had since included: those
     # of the path it has now, then of each earlier name's until it was renamed from it.
     def through_renames(instance)
@@ -54,6 +82,11 @@ module RenameChange
         names << [ rename.renamed_from, rename.id ]
       end
       names
+    end
+
+    # An instance that is there now and had this name before a rename, or nil: its new name.
+    def renamed_away(name)
+      where(kind: "rename", renamed_from: name).where.not(rename_step: nil).order(id: :desc).find { |change| change.name_changes? && Instance.current.exists?(tenant: change.root, name: change.instance_name) }&.instance_name
     end
 
     # The rename that gave an instance of the tenant this name, once its records had it; before: only one older than that.
@@ -86,20 +119,68 @@ module RenameChange
   # The roots it holds from its merge until nothing of them is left to do: those, and each tunnel's that routes to it.
   def held_roots = kind == "rename" ? [ *rename_roots, *rename_tunnels.map(&:first) ].uniq : roots
 
-  # Try again without a new approval: it stopped after the last of its plans was applied, so nothing is left to plan. Before
-  # that, Plan again (ChangeRequest#plan_again?) asks for one of what is left.
-  def retry_rename? = kind == "rename" && failed? && merged? && %w[rules_updated hostnames_moved].include?(rename_step)
+  # What is left of it once every plan of it is applied: { "tunnels" => [[tenant, instance]], those not pointed at its new
+  # DNS name yet; "hostname" => true }, each only while it is. The rename is over then, whatever is left: applied, holding
+  # nothing, so that a tunnel or an SSH login that stays broken never keeps another change waiting. What is left is tried
+  # again by itself, with nothing to plan or approve; before that, Plan again asks for an approval of the rest.
+  def rename_left = rename_facts.to_h["left"].to_h
 
+  def left_tunnels = rename_left["tunnels"].to_a
+
+  def hostname_left? = rename_left.key?("hostname")
+
+  def rename_left? = kind == "rename" && applied? && rename_left.any?
+
+  # Whether its Terraform is all done, so there is nothing to plan again.
+  def rename_applied? = kind == "rename" && RENAME_STEPS.drop(1).include?(rename_step)
+
+  # A tunnel, or its hostname, is done. Under the row's lock: a services change of a tunnel says so too.
+  def rename_done!(tunnels: [], hostname: false)
+    with_lock do
+      left = { "tunnels" => (left_tunnels - tunnels).presence, "hostname" => (hostname_left? && !hostname) || nil }.compact
+      next if left == rename_left
+
+      update!(rename_facts: rename_facts.merge("left" => left), failure: (failure if left.any?))
+    end
+  end
+
+  # Its run ended after its Terraform: with nothing left, or with why the rest didn't work.
+  def end_rename!(why = nil)
+    self.class.transaction do
+      lock!
+      next false unless applying?
+
+      RootHold.release!(self)
+      update!(state: "applied", rename_step: "done", failure: (why.to_s.first(1000).presence if rename_left.any?))
+      true
+    end
+  end
+
+  # Why what is left can't be tried again now, or nil.
+  def rename_retry_refusal
+    instance = Instance.current.find_by(tenant: root, name: instance_name) or return "#{instance_name} is no longer in #{Tenants::Roots.label(root)}."
+    held = self.class.hold_refusal(left_tunnels.map(&:first), except: id) and return held
+    services = left_tunnels.map { |tenant, name| Generated::ServicesFile.path_for(tenant, name) }
+    open = self.class.pending_for(instance) || self.class.pending.where(target_path: services).order(:id).first
+    return "Change ##{open.id} is open: finish it first." if open
+
+    RebuildRequest.busy_refusal(instance)
+  end
+
+  # Tries again what is left. The tunnels' roots are held meanwhile, so no change of theirs lands under it.
   def retry_rename!(actor:)
     self.class.transaction do
       lock!
-      next false unless retry_rename?
+      next false if !rename_left? || rename_retry_refusal
 
-      update!(state: "applying", failure: nil)
+      RootHold.take!(self, left_tunnels.map(&:first).uniq)
+      update!(state: "applying", failure: nil, rename_step: left_tunnels.any? ? "rules_updated" : "hostnames_moved")
       update!(apply_run: Runs.start!(job_type: "apply", parameters: { root:, change_request: id, resume: "rename" }, actor:))
-      Audit.record(actor:, action: Audit::Actions::RENAME_RETRIED, target: self, changes: { "after" => rename_step })
+      Audit.record(actor:, action: Audit::Actions::RENAME_RETRIED, target: self, changes: { "left" => rename_left })
       true
     end
+  rescue ActiveRecord::RecordNotUnique # another change took a root or the instance just now
+    false
   end
 
   # Why an unmerged rename can't be approved or merged now, or nil: RenameRequest's refusals again, and that what it writes

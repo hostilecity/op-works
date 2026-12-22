@@ -92,6 +92,7 @@ module Runs
           end
 
           change.update!(state: "applied")
+          ChangeRequest.settle_renames!(tunnel: [ change.root, change.instance_name ]) # its routes were applied with it
           steps.done
           read_liveness(log, change.root, change.instance_name) if listed?(content)
           run.update_columns(summary: "Applied: #{recap.changed} tasks changed.")

@@ -40,9 +40,20 @@ module Runs
         wrong = refusals(key, root)
         next if wrong.empty?
 
-        raise Runs::Failure.new("refused", "#{Tenants::Roots.label(key)}'s plan would #{wrong.first(3).to_sentence}, which this rename never does. If main holds a change that wasn't applied, " \
-                                           "apply it first, then try again. Nothing was changed", plan_again: true)
+        raise Runs::Failure.new("refused", "#{Tenants::Roots.label(key)}'s plan would #{wrong.first(3).to_sentence}, which this rename never does. #{way_on(root)}", plan_again: true)
       end
+    end
+
+    # What to do about it. Once the rename is merged, applying main would apply it unchecked: what differs is then something
+    # changed by hand, to be put back where it was.
+    PLACES = { "vsphere_" => "ESXi", "opnsense_" => "OPNsense", "cloudflare_" => "Cloudflare" }.freeze
+
+    def way_on(plan)
+      return "If main holds a change that wasn't applied, apply it first, then try again. Nothing was changed" unless @change.merged?
+
+      types = plan.managed_changes.map { _1["type"].to_s }
+      places = PLACES.select { |prefix, _| types.any? { |type| type.start_with?(prefix) } }.values
+      "Something was changed by hand: put it back#{" in #{places.to_sentence(two_words_connector: ' or ', last_word_connector: ' or ')}" if places.any?}, then try again. Don't apply main. Nothing more was changed"
     end
 
     # What the root's plan would do that the rename may not, in words; empty when it may.
@@ -64,8 +75,20 @@ module Runs
 
     def does(action, more = nil)
       verbs = [ ("import" if action.import?), *(action.actions - %w[no-op]) ].compact
-      "#{verbs.join(' and ')} #{action.address}#{' (a leftover copy)' if action.deposed?}#{more}"
+      "#{verbs.join(' and ')} #{action.address}#{' (a leftover copy)' if action.deposed?}#{more}#{differs(action) if more.nil?}"
     end
+
+    # After the merge, what is different now, for whoever puts it back: " (memory is 8192, not 4096)". Only a setting that
+    # may be shown.
+    def differs(action)
+      return unless @change.merged? && action.update? && !action.deposed?
+
+      leaves = action.changed.reject { _1.unknown || PlanSettings.provider_only?(action.type, _1) }
+      said = leaves.first(3).map { |leaf| !leaf.hidden && PlanSettings.readable?(action, leaf) ? "#{leaf.name} is #{shown(leaf.before)}, not #{shown(leaf.after)}" : leaf.name }
+      " (#{said.to_sentence})" if said.any?
+    end
+
+    def shown(value) = value.nil? || value == "" || value == [] ? "unset" : Array(value).join(", ")
 
     # Where a thing that a rename moves goes, or nil for any other. Exactly the VM's own module, its tunnel's and its
     # Cloudflare Access's, and its aliases in its tenant's rules.

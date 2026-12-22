@@ -4,8 +4,8 @@ module Runs
   # its SSH host key, which moves to its new name in the worker's known_hosts.
   #
   # The instance is reached at the address its guest tools report, checked to be on its tenant's network, with its name in
-  # the inventory as the host key alias, so no step waits for DNS. Its key is never trusted afresh: once the change is
-  # merged, only the one pinned already is taken.
+  # the inventory as the host key alias, so no step waits for DNS. Its key is never trusted afresh: only
+  # the one pinned already is taken, before the merge and after it.
   class RenameAnsible
     include AnsibleWork
 
@@ -18,18 +18,20 @@ module Runs
       @ssh_user = ssh_user
     end
 
-    # Its name in the inventory, from the workspace's clone.
-    def host(log, workspace, tenant, name) = ansible_host(log, workspace, tenant, name)
-
-    # Whether the console gets into the instance, with sudo, under the name it still has: [its name in the inventory, why not or nil].
+    # Why the console can't get into the instance, with sudo, under the name it still has, or nil. Only by a key it has
+    # pinned: after the merge no other is taken, so one it never had would leave its hostname as it was.
     def reach(change, log, workspace)
       name = change.renamed_from
-      host = connect!(change, log, workspace, name, vsphere_names: [ name ])
+      host = connect!(change, log, workspace, name, vsphere_names: [ name ], pinned: true)
+      if pinned(log, workspace, host).empty?
+        return "The console hasn't logged in to #{name} before, so it can't tell that it is #{name}. Its daily disk check does that, or Check now on its Services tab"
+      end
+
       recap = playbook(log, workspace, host, {}, check: false, file: "hostname.yml", tags: %w[reach])
-      [ host, (reason(recap, name) unless recap&.finished?) ]
+      reason(recap, name) unless recap&.finished?
     end
 
-    # Its new hostname. Raises Runs::Failure, with the play's own reason when it gave one.
+    # Its new hostname. Returns why it couldn't be changed, in the play's own words when it gave some, or nil.
     def change_hostname(change, log, workspace)
       name = change.instance_name
       host = connect!(change, log, workspace, name, vsphere_names: [ name, change.renamed_from ], pinned: true)
@@ -38,18 +40,19 @@ module Runs
       return if recap&.finished?
 
       said = play_messages(@run, SAID).last&.delete_prefix(SAID) unless @reach_problem
-      raise Runs::Failure.new("check_failed", said ? "Its hostname couldn't be changed: #{said.squish}" : reason(recap, name))
+      said ? "Its hostname couldn't be changed: #{said.squish}" : reason(recap, name)
     end
 
-    # Its new DNS name as the origin of the routes to it, on one tunnel: the tunnel role alone. The tunnel is reached as in
-    # any run, unless it is on the renamed instance itself: never at the address of the instance an earlier playbook was for.
-    def update_tunnel(change, log, workspace, tenant, name)
+    # Its new DNS name as the origin of the routes to it, on one tunnel: the tunnel role alone, as main has all of it.
+    # check: whether it would work, changing nothing, before the merge. The tunnel is reached as in any run, unless it is on
+    # the renamed instance itself: never at the address of the instance an earlier playbook was for. Returns why not, or nil.
+    def update_tunnel(change, log, workspace, tenant, name, check: false)
       disconnect
-      if tenant == change.root && name == change.instance_name then host = connect!(change, log, workspace, name, vsphere_names: [ name, change.renamed_from ], pinned: true)
+      if tenant == change.root && [ change.renamed_from, change.instance_name ].include?(name) then host = connect!(change, log, workspace, name, vsphere_names: [ change.instance_name, change.renamed_from ], pinned: true)
       else host = ansible_host(log, workspace, tenant, name)
       end
-      recap = playbook(log, workspace, host, {}, check: false, tags: [ ServiceCatalog::TUNNEL ])
-      raise Runs::Failure.new("check_failed", reason(recap, name)) unless recap&.finished?
+      recap = playbook(log, workspace, host, {}, check:, tags: [ ServiceCatalog::TUNNEL ])
+      reason(recap, name) unless recap&.finished?
     end
 
     # The key pinned for one name in the worker's known_hosts, now for another, under the file's lock. Written before the

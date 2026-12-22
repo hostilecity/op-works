@@ -39,7 +39,8 @@ RSpec.shared_context "a rename's runs" do
 
   # A playbook's answer on one host, by its file and what it is limited to. message: what a task of its own says.
   def ansible_answers(file, host, recap: "ok=2 changed=1 unreachable=0 failed=0", message: nil)
-    said = message ? %(fatal: [#{host}]: FAILED! => {\n    "msg": #{message.to_json}\n}\n) : ""
+    # As an assertion's result is printed; ansible/tests/test_hostname.py has the role's own.
+    said = message ? %(fatal: [#{host}]: FAILED! => {\n    "assertion": "x",\n    "evaluated_to": false,\n    "msg": #{message.to_json}\n}\n) : ""
     fake.join("play_#{file}_#{host}").write("#{said}PLAY RECAP ****\n#{host} : #{recap}\n")
   end
 
@@ -86,6 +87,22 @@ RSpec.shared_context "a rename's runs" do
 
   def playbooks = tool_calls("ansible-playbook").map { |call| [ call["args"].first, call["args"][call["args"].index("--limit") + 1], call["args"].index("--tags")&.then { call["args"][_1 + 1] } ].compact }
 
+  # Those that only check, by file.
+  def checks = tool_calls("ansible-playbook").select { _1["args"].include?("--check") }.map { _1["args"].first }
+
+  # Whether GitHub has the pull request as merged, at which head.
+  def on_github!(merged:, head: "b" * 40)
+    stub_request(:get, "https://api.github.com/repos/hostilecity/op-works/pulls/42")
+      .to_return(status: 200, body: { merged:, merge_commit_sha: (merge_sha if merged), head: { sha: head } }.to_json, headers: { "Content-Type" => "application/json" })
+  end
+
+  # What the merge does to main and vSphere.
+  def merge!(change)
+    merged_main(change)
+    answer("head", merge_sha)
+    addresses["shop-1"] = addresses.delete("web-1") if addresses["web-1"] && !fake.join("apply_fails_shop").exist?
+  end
+
   # The connection each playbook was given.
   def connections = fake.glob("connection_*.json").sort_by { _1.basename.to_s[/\d+/].to_i }.map { JSON.parse(_1.read) }
 
@@ -100,7 +117,9 @@ RSpec.shared_context "a rename's runs" do
     fake.join("terraform").write(fake.join("terraform").read
       .sub(%{show) cat "#{fake}/plan.json" ;;}, %{show) cat "#{fake}/plan_$(basename "$PWD").json" ;;})
       .sub(%{apply) [ -f "#{fake}/apply_fails" ] && exit 1;}, %{apply) [ -f "#{fake}/apply_fails_$(basename "$PWD")" ] && exit 1;}))
-    fake.join("git").write(fake.join("git").read.sub("  push)", "  log) [ ! -f \"#{fake}/log_out\" ] || cat \"#{fake}/log_out\" ;;\n  push)"))
+    fake.join("git").write(fake.join("git").read.sub("  push)", "  log) [ ! -f \"#{fake}/log_out\" ] || cat \"#{fake}/log_out\" ;;\n  merge) [ ! -f \"#{fake}/merge_fails\" ] || exit 1 ;;\n  push)"))
+    answer("fetch_head", "b" * 40)
+    on_github!(merged: false)
     record = %(ruby -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..], dir: Dir.pwd, env: ENV.to_h }.to_json) }' -- "$(basename "$0")" "$@")
     host = ->(tenant, name, dns = "#{name}-vm.example.net") { { dns => { "instance_tenant" => tenant, "instance_name" => name } } }
     fake.join("inventory_old.json").write({ "_meta" => { "hostvars" => { **host.("shop", "web-1"), **host.("ci", "edge-1") } } }.to_json)
@@ -139,9 +158,7 @@ RSpec.shared_context "a rename's runs" do
     stub_request(:post, "https://api.github.com/repos/hostilecity/op-works/pulls")
       .to_return(status: 201, body: { number: 42, html_url: "https://github.com/hostilecity/op-works/pull/42" }.to_json, headers: { "Content-Type" => "application/json" })
     stub_request(:put, "https://api.github.com/repos/hostilecity/op-works/pulls/42/merge").to_return do
-      merged_main(ChangeRequest.where(kind: "rename").last)
-      answer("head", merge_sha)
-      addresses["shop-1"] = addresses.delete("web-1") if addresses["web-1"] && !fake.join("apply_fails_shop").exist?
+      merge!(ChangeRequest.where(kind: "rename").last)
       { status: 200, body: { merged: true, sha: merge_sha }.to_json, headers: { "Content-Type" => "application/json" } }
     end
   end
