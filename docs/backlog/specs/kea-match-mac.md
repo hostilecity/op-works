@@ -12,7 +12,7 @@ A rebuild keeps the instance's static MAC address, but the new machine has a new
 
 ## Options OPNsense filled in by itself
 
-Found on 2026-12-22, on the first tenants created after CHANGE-PAGE: every new tenant's change also listed `domain_name <the firewall's domain> → none` and `ntp_servers <gateway> → none` for each existing tenant, and an apply didn't end it.
+Found on 2026-12-22, on the first tenants created after CHANGE-PAGE: every new tenant's second change also listed `domain_name <the firewall's domain> → none` and `ntp_servers <gateway> → none` for each existing tenant, and an apply didn't end it.
 
 The provider's `auto_collect` is on by default. With it on, OPNsense's `KeaDhcpv4::setNodes` fills in a subnet's gateway, DNS and time server, and from 26.7.11 its domain name, whenever Kea's settings are saved. The worker saves them for each new tenant, to add its interface to Kea's list. Terraform wants the values the module leaves out to be empty, so the next plan removes them, until the next tenant.
 
