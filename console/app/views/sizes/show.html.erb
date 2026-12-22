@@ -55,7 +55,7 @@
   </div>
   <p class="hint">What Request an instance offers, beside a custom size. A size is a starting point: an instance keeps its own vCPU, memory and disk, so editing or removing a size changes no instance. Each change is recorded in the audit log.</p>
   <% if @types.empty? %><p>No sizes yet. Add the sizes requests offer; a request can always use a custom size.</p><% end %>
-  <div class="overflow-x-auto">
+  <div class="relative overflow-x-auto">
     <table class="data-table min-w-[640px]">
       <thead><tr><th scope="col">Size</th><th scope="col">vCPU</th><th scope="col">Memory</th><th scope="col">Default disk</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
       <tbody>

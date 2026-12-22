@@ -349,7 +349,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
   end
 
   # SERVICES-CHECK-APPROVE: a first install refused because main changed after the request's approval, then Check and
-  # approve: the existing check, shown on the change's page, approved with a fresh second factor, then applied from main.
+  # approve: the existing check, shown on the change's page, approved with a second factor, then applied from main.
   it "checks and approves main's services for a refused first install, a failed check-and-approve, or drift, and says when it can't" do
     totp_secret = enrol_second_factor(operator).first
     record("fleet", "docker" => {})
@@ -384,7 +384,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     expect(flash[:alert]).to eq("Nothing was opened. Check and approve is for a failed install Retry can't run, or an instance whose services drifted: fleet needs neither now.")
     follow_redirect!
 
-    # The check waits on the change's page; approval needs a fresh second factor and the check shown.
+    # The check waits on the change's page; approval needs a second factor and the check shown.
     check = run!("service_propose", "succeeded", { "tenant" => "fleet", "change_request" => change.id }, summary: "Ansible's check: 1 task would change.")
     change.waiting_on!(plan_run: check, plan: Runs::ServicesPlan.for("services", "a" * 40, check.summary), head_sha: "a" * 40, base_sha: nil)
     get change_request_path(change)

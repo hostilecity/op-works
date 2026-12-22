@@ -1,7 +1,7 @@
 require "rails_helper"
 
 # The Settings tab's Image card and its Rebuild dialog (VOLUME-REBUILD, FR-7.2, ADR 0017; mockups settings-tab*.html;
-# owner, 2026-12-21): the backup first when PostgreSQL's backup is on, skipped only with a fresh second factor; data on
+# owner, 2026-12-21): the backup first when PostgreSQL's backup is on, skipped only with a second factor; data on
 # the system disk said and confirmed by typing the name; and the card's states, each one line. The change page re-checks
 # that confirmation at approval.
 #

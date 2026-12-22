@@ -7,7 +7,7 @@
 <section class="card flex flex-col gap-3" aria-labelledby="secrets_heading">
   <h2 id="secrets_heading" class="text-base font-medium">Service secrets</h2>
   <p class="hint">A service's secret input, such as postgres's app_password, names an environment variable. The value is set here, sealed to the worker as soon as you save it, and set for Ansible only on the runs of instances whose services name it. It never goes into git, the run log or this page.</p>
-  <div class="overflow-x-auto">
+  <div class="relative overflow-x-auto">
     <table class="data-table">
       <thead><tr><th scope="col">Name</th><th scope="col">Named by</th><th scope="col">Set</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
       <tbody>
