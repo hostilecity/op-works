@@ -142,7 +142,7 @@ module Runs
 
     # A plan that changes any VM's disks beyond growing one, whatever the change's kind (VM-ONE-SHAPE): a wrong disk label
     # would delete a disk, and the provider doesn't stop it (TerraformPlan#disk_refusals).
-    # A volume's Delete may delete that one volume; an attached volume's Grow may grow it while its instance runs, as the
+    # A volume's Delete may delete that one volume while no VM has it; an attached volume's Grow may grow it while its instance runs, as the
     # worker powers the instance off for the apply (Runs::VolumeSequence).
     def refuse_disk_changes!(plan, change = nil)
       path = change&.volume_path
@@ -157,7 +157,7 @@ module Runs
       refusals = plan.disk_refusals(deleting: change&.kind == "volume_delete" ? [ path ] : [], growing:, rebuilding:, rebuilt_from:, rebuild_mac:)
       return if refusals.empty?
 
-      raise Runs::Failure.new("refused", "#{refusals.first(3).join(' ')} Nothing was changed.")
+      raise Runs::Failure.new("refused", [ *refusals.first(3), "Nothing was changed.", change&.put_back_words ].compact.join(" "))
     end
 
     # What a change of each kind must do to its own instance, as the plan shows it (review R91-2): a request creates it,
@@ -186,8 +186,7 @@ module Runs
     end
 
     # A volume's Grow changes its vsphere_virtual_disk's size in place to the size asked, and nothing else; its Delete
-    # deletes it and, when attached, updates its instance's VM only to detach it (TerraformPlan#detaches_only?), and
-    # nothing else (ADR 0017). Anything else on main is the owner's to apply first. A plan that leaves the disk alone is
+    # deletes it, and nothing else (ADR 0017); one a VM has is refused before this (TerraformPlan#disk_refusals). Anything else on main is the owner's to apply first. A plan that leaves the disk alone is
     # refused: for a Grow, state already records that size, though vSphere may not have it (a grow that failed on ESXi's
     # lock, VOLUMES-SPIKE quirk 1), unless vSphere has the size asked already, as an earlier run grew it; for a Delete,
     # nothing would delete it.
@@ -199,17 +198,15 @@ module Runs
         refuse_untouched_volume!(change, path) unless grow && disk.nil? && grown_already?(change, plan)
       end
 
-      vm = "module.#{change.instance_name}.vsphere_virtual_machine.this"
       wrong = plan.managed_changes.filter_map do |resource|
         actions, address = resource.dig("change", "actions"), resource["address"].to_s
         next if resource.equal?(disk) && (!grow || (actions == %w[update] && resource.dig("change", "after", "size") == change.grown_to))
-        next if !grow && change.attached_volume? && address == vm && actions == %w[update] && plan.detaches_only?(resource, path)
 
         "#{actions.join(' and ')} #{address}"
       end
       return if wrong.empty?
 
-      raise Runs::Failure.new("refused", "a volume's #{grow ? 'Grow' : 'Delete'} changes only #{path}#{' and its detach' unless grow}, but the plan would " \
+      raise Runs::Failure.new("refused", "a volume's #{grow ? 'Grow' : 'Delete'} changes only #{path}, but the plan would " \
                                          "#{wrong.first(3).to_sentence}: apply main first, then Plan again; nothing was changed", plan_again: true)
     end
 

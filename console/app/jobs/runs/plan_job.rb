@@ -25,7 +25,7 @@ module Runs
           Runs::InstanceSync.new(run:, tenant: run.root, plan:, now: Time.current, repo: workspace.join("repo")).call
           # Its volumes, attached or not, for the Disks screen (VOLUME-DISKS).
           Runs::VolumeSync.new(run:, tenant: run.root, plan:, now: Time.current, repo: workspace.join("repo")).call
-          read_unattached_sizes(run, log)
+          read_volume_sizes(run, log)
           grow_filesystems(run, log)
           # What main says about the tenant's services, for the web app, which has no checkout (P4-INSTALL).
           Runs::ServicesSync.new(repo: workspace.join("repo"), tenant: run.root, names: plan.instances.map(&:name), commit_sha: commit, log:).call
@@ -88,14 +88,32 @@ module Runs
       Rails.error.report(e, handled: true, source: "runs")
     end
 
-    # An unattached volume's size as vSphere has it (VOLUME-DISKS part 3): no VM reports it, and Terraform's state isn't
-    # trusted for it, so the datastore's browser reads each file (Datastore.Browse), signed in once. Best effort: a
-    # reading that fails is logged, and that volume keeps its last, or none, which a Grow waits for.
-    def read_unattached_sizes(run, log)
-      volumes = Volume.unattached.where(tenant: run.root).order(:path).to_a
-      return if volumes.empty?
+    # Each volume's size as vSphere has it (VOLUME-DISKS part 3): the provider never reads an attached one's, no VM
+    # reports an unattached one's, and Terraform's state isn't trusted for either. Best effort: a reading that fails is
+    # logged, and that volume keeps what it had, if anything.
+    def read_volume_sizes(run, log)
+      volumes = Volume.current.where(tenant: run.root).order(:path)
+      attached, unattached = volumes.where.not(attached_to: nil).to_a, volumes.where(instance_name: nil, attached_to: nil).to_a
+      return if attached.empty? && unattached.empty?
 
       guest = VsphereGuestinfo.new(settings: @integrations["vsphere"].settings, password: @credentials["vsphere"], beat: -> { @run.beat! })
+      read_attached_sizes(guest, attached, log) if attached.any?
+      read_unattached_sizes(guest, unattached, log) if unattached.any?
+    end
+
+    # Through the VM each is attached to, as the plan saw it.
+    def read_attached_sizes(guest, volumes, log)
+      read = volumes.count do |volume|
+        volume.update!(real_gb: guest.attached_disk_gb(volume.attached_to, volume.path))
+      rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
+        log.console("Couldn't read #{volume.path}'s size from vSphere (#{e.message.first(200)}).")
+        false
+      end
+      log.console("Read #{read} attached #{read == 1 ? "volume's size" : "volumes' sizes"} from vSphere.")
+    end
+
+    # With the datastore's browser, which reads each file (Datastore.Browse), signed in once.
+    def read_unattached_sizes(guest, volumes, log)
       found = guest.file_disk_gbs(volumes.map(&:path))
       read = volumes.reject { found[_1.path].is_a?(VsphereGuestinfo::Error) }
       read.each { _1.update!(real_gb: found[_1.path]) }

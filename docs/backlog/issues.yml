@@ -758,6 +758,22 @@
   - "The answers are recorded in ADR 0017 or a new ADR, and the issues that build it are in the backlog."
   blocked_by: []
 
+- key: VOLUME-DELETE-ATTACHED
+  title: "FR-7.1: delete a volume attached to an instance"
+  milestone: 9
+  labels:
+  - "area:console"
+  - "area:worker"
+  - "area:terraform"
+  - "risk:high"
+  covers: [FR-7.1]
+  spec: specs/volume-delete-attached.md
+  goal: "Deleting an attached volume takes it off its instance before its file is deleted, which Terraform does in the other order today; it is refused until then."
+  done:
+  - "The spec's hand test is recorded on the issue, and the owner has picked one of its options."
+  - "Deleting such a volume takes it off the VM, then deletes its file; every other disk stays as it was, and no step leaves a VM listing a file that is gone."
+  blocked_by: [VOLUME-DISKS]
+
 - key: MOUNT-MOVE
   title: "FR-7.3: move one mount point from one disk to another"
   milestone: 9

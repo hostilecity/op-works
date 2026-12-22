@@ -66,6 +66,9 @@ class Volume < ApplicationRecord
     users.map { |role, input| catalog&.entries&.dig(role)&.placements.to_h.key?(input) ? catalog.fetch(role).placement_label(input) : "#{role}'s #{input}" }
   end
 
+  # Why the volume name can't be deleted while it is attached to the instance on (VOLUME-DELETE-ATTACHED).
+  def self.attached_words(name, on) = "Can't delete yet: volume #{name} is attached to #{on}"
+
   # Where each of an instance's services' placeable paths is (VOLUME-ROLES), for the Disks screen's Service data column:
   # [[the volume's name, or nil for the system disk, its label]], from its services and the catalog.
   def self.placements(services, catalog = recorded_catalog)
@@ -79,8 +82,13 @@ class Volume < ApplicationRecord
   # Where it mounts on the instance it is attached to (ADR 0017).
   def mount = "/srv/#{name}"
 
-  # The size shown: vSphere's when its VM reported it, else what state records.
-  def size_gb = real_gb || recorded_gb || declared_gb
+  # The size vSphere has, as the last plan's run read it (Runs::PlanJob#read_volume_sizes), or nil when it isn't known:
+  # the provider never reads an attached volume's, so a plan alone has none, or 0 (Runs::TerraformPlan#attached_volumes).
+  def real_gb = super&.nonzero?
+
+  # The size shown: vSphere's when known; else, for an attached volume, the one its file declares, and for an unattached
+  # one what state records.
+  def size_gb = real_gb || (declared_gb if instance_name) || recorded_gb || declared_gb
 
   # Terraform's state records a size vSphere doesn't have: a grow that failed on ESXi's lock (VOLUMES-SPIKE quirk 1).
   def stale? = real_gb.present? && recorded_gb.present? && real_gb != recorded_gb
