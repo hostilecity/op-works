@@ -124,7 +124,7 @@
     </div>
     <div class="flex min-w-0 flex-col gap-4">
       <section class="card flex flex-col gap-2" aria-labelledby="pg_runs_heading">
-        <div class="flex items-baseline justify-between gap-2"><h2 id="pg_runs_heading" class="text-base font-medium">Recent runs</h2><%= link_to "All", activity_path, class: "text-[12.5px] text-primary" %></div>
+        <div class="flex items-baseline justify-between gap-2"><h2 id="pg_runs_heading" class="text-base font-medium">Recent runs</h2><%= link_to "All", instance_runs_path(instance), class: "text-[12.5px] text-primary" %></div>
         <% runs = pg_recent_runs(instance) %>
         <% if runs.empty? %>
           <p class="pg-small">None yet.</p>

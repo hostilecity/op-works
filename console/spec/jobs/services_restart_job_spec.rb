@@ -92,7 +92,7 @@ RSpec.describe Runs::ServicesRestartJob do
       run = restart
       expect(run).to have_attributes(state: "failed", failure_reason: "refused")
       expect(lines(run).last).to eq("Failed: web's guest tools report #{address || 'no address'}, not one in tenant web's 10.27.192.0/28: nothing was restarted. " \
-                                    "Retry once it has its address there")
+                                    "Try again once it has its address there")
     end
     allow(guest).to receive(:ipv4).and_raise(VsphereGuestinfo::Error, "refused with #{vsphere_password}")
     run = restart
@@ -118,13 +118,13 @@ RSpec.describe Runs::ServicesRestartJob do
 
   it "fails with Retry when a runner job runs, Docker doesn't come back, a container's check fails, or the play doesn't finish or report" do
     answer({ "busy" => true })
-    expect(restart).to have_attributes(state: "failed", failure_reason: "refused", summary: "A runner job was still running after 30 minutes, so nothing was restarted. Retry once it ends.")
+    expect(restart).to have_attributes(state: "failed", failure_reason: "refused", summary: "A runner job was still running after 30 minutes, so nothing was restarted. Try again once it ends.")
 
     answer({ "docker" => { "active" => false, "state" => "failed", "journal" => [ "dockerd: failed to start daemon" ] }, "containers" => containers.map { _1.slice("name", "tier").merge("action" => "not started") } })
     run = restart
     expect(run).to have_attributes(failure_reason: "check_failed",
                                    summary: "Docker on web isn't active after its restart (docker.service is failed): 3 containers stopped and none started. " \
-                                            "Its last journal lines are in the log. Retry once Docker runs.")
+                                            "Its last journal lines are in the log. Try again once Docker runs.")
     expect(lines(run)).to include("  journal: dockerd: failed to start daemon")
     answer({ "docker" => "nonsense" })
     expect(restart.summary).to start_with("Docker on web isn't active after its restart (docker.service is in an unknown state): 0 containers")
@@ -134,7 +134,7 @@ RSpec.describe Runs::ServicesRestartJob do
     answer({ "docker" => { "active" => true, "state" => "active" }, "containers" => bad })
     run = restart
     expect(run).to have_attributes(failure_reason: "check_failed",
-                                   summary: "Docker on web restarted, but web-web-1a2b: its upstream resolvers are loopback (127.0.0.1, ::1), which answer nothing. Retry.")
+                                   summary: "Docker on web restarted, but web-web-1a2b: its upstream resolvers are loopback (127.0.0.1, ::1), which answer nothing. Try again.")
     expect(lines(run)).to include("web-web-1a2b: started, down 9.8 s; its upstream resolvers are loopback (127.0.0.1, ::1), which answer nothing")
     answer({ "docker" => { "active" => true }, "containers" => [ { "name" => "x", "action" => "gone", "problem" => "it was removed during the restart" } ] })
     expect(lines(restart)).to include("x: gone; it was removed during the restart")
@@ -142,9 +142,9 @@ RSpec.describe Runs::ServicesRestartJob do
     answer({ "error" => "The restart script stopped (exit 1): Traceback" })
     expect(restart).to have_attributes(failure_reason: "error", summary: "The restart script stopped (exit 1): Traceback")
     answer(nil, recap: "ok=1 changed=0 unreachable=1 failed=0")
-    expect(restart).to have_attributes(failure_reason: "check_failed", summary: "The restart didn't finish: 1 unreachable, 0 failed: Retry.")
+    expect(restart).to have_attributes(failure_reason: "check_failed", summary: "The restart didn't finish: 1 unreachable, 0 failed: try again.")
     fake.join("out").write("PLAY RECAP ****\n")
-    expect(restart.summary).to eq("The restart didn't finish: Retry.")
+    expect(restart.summary).to eq("The restart didn't finish: try again.")
     answer(nil)
     expect(lines(restart).last).to eq("Failed: The play reported nothing.")
     [ "OP_WORKS_SERVICES_RESTART {", "OP_WORKS_SERVICES_RESTART []" ].each do |message|

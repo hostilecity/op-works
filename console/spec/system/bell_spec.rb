@@ -18,7 +18,7 @@ RSpec.describe "The top bar's menus", type: :system do
   before do
     failed_plan("fleet")
     sign_in_in_browser
-    visit activity_path
+    visit other_activity_path
   end
 
   it "keeps the bell open on Activity while a live refresh updates its list, and the account menu too" do
@@ -28,8 +28,9 @@ RSpec.describe "The top bar's menus", type: :system do
     shadetree = failed_plan("shadetree")
     refresh
     expect(page).to have_css("details.bell[open] .bell-badge", text: "2")
-    expect(page).to have_css("details.bell[open] a.bell-item", text: "Plan ##{shadetree.id}")
-    expect(page).to have_css("tbody tr", count: 2) # the page itself refreshed too
+    expect(page).to have_css("details.bell[open] a.bell-item", text: "Couldn't check for drift in shadetree")
+    expect(page).to have_css("details.bell a[href='#{run_path(shadetree)}']")
+    expect(page).to have_css("ol.acts li", count: 2) # the page itself refreshed too
 
     account_summary.click
     expect(page).to have_css("details:not(.bell)[open]", text: "Your account")

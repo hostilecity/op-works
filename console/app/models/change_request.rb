@@ -400,12 +400,8 @@ class ChangeRequest < ApplicationRecord
     self.class.where(id:, fleet_state: "retiring").update_all(fleet_state: "retire_failed", fleet_note: message.to_s.first(1000), updated_at: Time.current).positive?
   end
 
-  # Whether an instance or another change holding its name (ChangeRequest.holding), in any tenant, has it now.
-  def name_in_use?
-    held = self.class.holding.where.not(id:)
-    Instance.current.exists?(name: instance_name) || held.exists?(renamed_from: instance_name) ||
-      held.where("target_path LIKE ?", "%/#{self.class.sanitize_sql_like("instance_#{instance_name}.tf")}").exists?
-  end
+  # Whether something has its name now (ChangeHistory).
+  def name_in_use? = ChangeHistory.new([ self ]).name_in_use?(self)
 
   # A retire's fleet-cmdb run ended: retired, absent (no host with the hostname) or by_hand, with its note. False if
   # the change moved on meanwhile.
@@ -425,11 +421,12 @@ class ChangeRequest < ApplicationRecord
   def fleet_retire? = fleet_kind? && fleet_state.nil? && (applied? || (removes_agent? && applying?))
 
   # A Remove's again even when the rest of its apply failed: the agent was uninstalled first.
-  def fleet_retire_again?
+  # history: a list's, which has read it for all its changes.
+  def fleet_retire_again?(history = ChangeHistory.new([ self ]))
     return false unless fleet_kind? && ([ nil, "retire_failed", "unchecked" ].include?(fleet_state) || fleet_lost?)
-    return applied? && !name_in_use? if kind == "retire"
+    return applied? && !history.name_in_use?(self) if kind == "retire"
 
-    (applied? || (failed? && fleet_state.present?)) && fleet_host_id.present? && Instance.current.exists?(tenant: root, name: instance_name, fleet_host_id:)
+    (applied? || (failed? && fleet_state.present?)) && history.same_host?(self)
   end
 
   # Its fleet-cmdb run ended without saying what became of the host.

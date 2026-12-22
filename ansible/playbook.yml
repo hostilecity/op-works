@@ -55,3 +55,12 @@
   roles:
     - role: cloudflare_tunnel
       tags: cloudflare_tunnel
+
+- name: Plausible
+  hosts: plausible
+  remote_user: engineer
+  gather_subset:
+    - min
+  roles:
+    - role: plausible
+      tags: plausible

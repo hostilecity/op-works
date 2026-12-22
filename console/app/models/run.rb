@@ -32,6 +32,42 @@ class Run < ApplicationRecord
   # The runs Activity, Overview and a tenant's page list.
   scope :listed, -> { where.not(job_type: SCHEDULED_READS, started_by_type: "system", state: QUIET_STATES) }
 
+  # A tenant's interface runs belong to its change once that recorded the step (CHANGE-STEPS), one started again from the
+  # tenant's page too.
+  TENANT_STEPS = { "tenant_assign" => "assign_interface", "tenant_unassign" => "unassign_interface" }.freeze
+  # Until the step has succeeded: an assignment after that is a run of its own.
+  TENANT_STEP = <<~SQL.squish.freeze
+    FROM change_steps JOIN change_requests ON change_requests.id = change_steps.change_request_id
+    WHERE change_steps.name = CASE runs.job_type WHEN 'tenant_assign' THEN 'assign_interface' WHEN 'tenant_unassign' THEN 'unassign_interface' END
+    AND change_requests.files -> 0 -> 'tenants' ->> 'tenant' = runs.root AND change_steps.created_at <= runs.created_at
+    AND NOT EXISTS (SELECT 1 FROM runs done WHERE done.job_type = runs.job_type AND done.root = runs.root AND done.state = 'succeeded' AND done.id < runs.id
+                    AND (done.id = change_steps.run_id OR done.created_at >= change_steps.created_at))
+  SQL
+  OF_TENANT = "EXISTS (SELECT 1 #{TENANT_STEP})".freeze
+  OF_STEP = "EXISTS (SELECT 1 FROM change_steps WHERE change_steps.run_id = runs.id)".freeze
+
+  # Runs that belong to no change (ACTIVITY-CHANGES): none names one, is a step of one, or is its tenant's.
+  scope :apart, -> { where.not("runs.parameters ? 'change_request'").where.not(OF_STEP).where.not(OF_TENANT) }
+
+  # The change each of these runs is part of, by run id; the same as apart's opposite, but for a change since deleted.
+  def self.parts(runs)
+    found = ChangeStep.where(run_id: runs.map(&:id)).order(:id).pluck(:run_id, :change_request_id).to_h
+    runs.each { |run| run.parameters["change_request"]&.then { found[run.id] = _1.to_i } }
+    tenants = runs.select { TENANT_STEPS.key?(_1.job_type) && !found.key?(_1.id) }
+    found.merge!(of_tenants(tenants)) if tenants.any?
+    changes = ChangeRequest.where(id: found.values.compact.uniq).index_by(&:id)
+    found.filter_map { |id, change| [ id, changes[change] ] if changes[change] }.to_h
+  end
+
+  # The change this run is part of, or nil.
+  def part_of = self.class.parts([ self ])[id]
+
+  # The tenant's change each tenant's interface run is for (TENANT_STEP), the latest before it, by run id.
+  def self.of_tenants(runs)
+    latest = Arel.sql("(SELECT change_steps.change_request_id #{TENANT_STEP} ORDER BY change_steps.id DESC LIMIT 1)")
+    where(id: runs.map(&:id)).where(OF_TENANT).pluck(:id, latest).to_h
+  end
+
   # Activity and Overview refresh when a run appears or changes state (P1-OVERVIEW). Later, so a burst of changes
   # (the hourly plans: create, claim, finish) reaches open pages as one refresh (review R83-3).
   after_create_commit { Turbo::StreamsChannel.broadcast_refresh_later_to(:runs) }
@@ -127,7 +163,7 @@ class Run < ApplicationRecord
   def failure_text = FAILURE_REASONS.fetch(failure_reason, failure_reason.to_s.humanize)
 
   # What a failed run said about its failure (RunJob's "Failed: " line), or nil.
-  def failure_said = log_lines.where(stream: "console").where("text LIKE 'Failed: %'").reorder(position: :desc).first&.text&.delete_prefix("Failed: ")
+  def failure_said = RunLogLine.failures([ id ])[id]
 
   # The run's header and its change's card on open pages (runs/_header, runs/_change), replaced live by the worker.
   def broadcast_state

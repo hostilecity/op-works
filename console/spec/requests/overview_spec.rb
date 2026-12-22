@@ -1,6 +1,6 @@
 require "rails_helper"
 
-# Overview (P1-OVERVIEW, FR-1.4; mockup overview.html): instances by state, what waits for approval, the newest runs.
+# Overview (P1-OVERVIEW, FR-1.4; mockup overview.html): instances by state, what waits for approval, the newest changes.
 RSpec.describe "Overview", :signed_in, type: :request do
   def page = Nokogiri::HTML(response.body)
 
@@ -41,20 +41,28 @@ RSpec.describe "Overview", :signed_in, type: :request do
                             **ChangeRequest.requested_by(operator))
     end
     get root_path
-    expect(tile("Waiting for you")).to eq("Waiting for you4 Change ##{changes[0].id}: Change 0 Change ##{changes[1].id}: Change 1 Change ##{changes[2].id}: Change 2 and 1 more")
+    expect(tile("Waiting for you")).to eq("Waiting for you4 Retire vm0 Retire vm1 Retire vm2 and 1 more")
     expect(page.css("section[aria-label='Waiting for you'] a").pluck("href")).to eq(changes.first(3).map { change_request_path(_1) })
     get root_path(tenant: "legacy/shadetree")
     expect(tile("Waiting for you")).to start_with("Waiting for you0")
   end
 
-  it "shows the five newest runs, each opening its log, and refreshes when runs or instances change" do
+  def retired(name, root: "legacy/fleet", **attributes)
+    ChangeRequest.create!(root:, title: "Retire #{name}", state: "rejected", files: [ { "delete" => "#{Tenants::Roots.path(root)}/instance_#{name}.tf" } ], kind: "retire", **ChangeRequest.requested_by(operator), **attributes)
+  end
+
+  def recent = page.css("section[aria-labelledby=recent_heading] ol.acts > li")
+
+  it "shows the five newest changes with their statuses, each opening its page, and refreshes when runs, steps or instances change" do
+    run # belongs to no change: on Other activity
     get root_path
-    expect(page.text).to include("No runs yet.")
-    runs = Array.new(6) { |i| run(created_at: i.minutes.ago) }
+    expect(page.at_css("section[aria-labelledby=recent_heading]").text).to include("No changes yet.")
+    changes = Array.new(6) { |i| retired("vm#{i}", created_at: i.minutes.ago) }
     get root_path
-    expect(page.css("tbody tr td:first-child a").pluck("href")).to eq(runs.first(5).map { run_path(_1) })
+    expect(recent.css("a").pluck("href")).to eq(changes.first(5).map { change_request_path(_1) })
+    expect(recent.first.text.squish).to start_with("Retire vm0 fleet (Legacy) Rejected")
     expect(page.css("main a[href='/activity']").map(&:text)).to eq([ "All activity →" ])
-    expect(page.css("turbo-cable-stream-source").size).to eq(2)
+    expect(page.css("turbo-cable-stream-source").size).to eq(3)
     expect(page.at_css("meta[name='turbo-refresh-method']")["content"]).to eq("morph")
     expect(page.at_css("meta[name='turbo-refresh-scroll']")["content"]).to eq("preserve")
   end
@@ -63,11 +71,12 @@ RSpec.describe "Overview", :signed_in, type: :request do
     instance("a")
     instance("b", tenant: "legacy/shadetree")
     run(state: "waiting_for_approval")
-    shadetree = run(root: "legacy/shadetree")
+    retired("web-x")
+    shadetree = retired("web-y", root: "legacy/shadetree")
     get root_path(tenant: "legacy/shadetree")
     expect(tile("Instances")).to start_with("Instances1 1 running")
     expect(tile("Waiting for you")).to include("0 Nothing waits")
-    expect(page.css("tbody tr td:first-child a").map(&:text)).to eq([ shadetree.title ])
+    expect(recent.css("a").pluck("href")).to eq([ change_request_path(shadetree) ])
     expect(page.css("main a[href='/activity?tenant=legacy%2Fshadetree']").map(&:text)).to eq([ "All activity →" ])
     expect(page.at_css("select#overview_tenant option[selected]")["value"]).to eq("legacy/shadetree")
     get root_path(tenant: "nope")

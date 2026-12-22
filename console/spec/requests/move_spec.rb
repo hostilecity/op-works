@@ -326,7 +326,8 @@ RSpec.describe "Move to another tenant", :signed_in, type: :request do
       expect(page.at_css("label[for=resume_code]").text).to eq("Authenticator code or a recovery code")
       expect(page.css("turbo-cable-stream-source")).to be_empty # never refreshes while a code may be being typed
       get run_path(change.apply_run) # the failed step's run names the move's ways on, and links back to them
-      expect(page.at_css("#run_change").text.squish).to include("Failed at step 4", "terraform exited with status 1", "Resume, revert or abandon on change ##{change.id} →")
+      expect(page.at_css("#run_change").text.squish).to eq("Part of Move sandbox to ci sandbox has no new address")
+      expect(page.at_css("#run_change a")["href"]).to eq(change_request_path(change))
 
       post resume_change_request_path(change), params: { second_factor_code: "000000" }
       expect(response).to have_http_status(:forbidden)
@@ -451,7 +452,7 @@ RSpec.describe "Move to another tenant", :signed_in, type: :request do
       get root_path
       expect(page.css(".bell-item").map(&:text).join).to include("Resume")
       get legacy_tenant_path("fleet", tab: "activity")
-      expect(page.text).to include("Failed at step 3: resume")
+      expect(page.at_css("ol.acts li").text.squish).to include("Move sandbox to ci fleet (Legacy) → ci Couldn't move sandbox's outbound rules")
       expect(change.reject!(actor: operator)).to be(false)
     end
   end
