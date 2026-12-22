@@ -115,6 +115,8 @@ RSpec.describe "Services change jobs" do
       end
       never_in("Missing sudo password", kind: "FAILED!")
       expect(again.call.failure).to eq("stg-shadetree asks for a password for sudo: let the console's user run sudo without one.")
+      never_in("Failed to create temporary directory. stderr: mkdir: cannot create directory: No space left on device")
+      expect(again.call.failure).to eq("stg-shadetree's disk is full: free some space on it.")
       never_in("Timeout (12s) waiting for privilege escalation prompt: ", ok: 4) # a later play's
       expect(again.call.failure).to start_with("stg-shadetree asks for a password for sudo")
 
@@ -147,7 +149,8 @@ RSpec.describe "Services change jobs" do
       described_class.perform_now(Run.find_by!(job_type: "service_propose").id)
       expect(change.reload).to have_attributes(state: "waiting_for_approval", unreached_check: nil, recheck?: false)
       expect(change.plan_again!(actor: operator)).to be(false)
-      RunLog.new(change.plan_run).out("fatal: [web]: UNREACHABLE! => {\"msg\": \"Permission denied (publickey).\"}")
+      change.plan_run.log_lines.where("text LIKE '% unreachable=%'").update_all(text: "stg-shadetree-vm.hostilecity.net : ok=0 changed=0 unreachable=1 failed=0")
+      change.plan_run.log_lines.where(text: "PLAY RECAP ****").update_all(text: "fatal: [stg-shadetree-vm.hostilecity.net]: UNREACHABLE! => {\"msg\": \"Permission denied (publickey).\"}")
       expect(change.unreached_check).to start_with("Can't sign in to stg-shadetree")
       expect(change.approve!(actor: operator, plan_hash: change.plan_hash)).to be(false)
       expect(change.plan_again!(actor: operator)).to be(true)
@@ -176,6 +179,25 @@ RSpec.describe "Services change jobs" do
         Runs.recover_interrupted!
         expect(change.reload).to have_attributes(state: "failed", plan_again?: true)
       end
+      # An apply that put a new check up for approval, whose worker then died, after that was approved.
+      change.update_columns(state: "applying", failure: nil)
+      stale, newer = [ 1.hour.ago, Time.current ].map do |beat|
+        Run.create!(job_type: "service_apply", state: "running", heartbeat_at: beat, root: change.root, parameters: { "tenant" => change.root, "change_request" => change.id }, **Run.starter_columns(operator))
+      end
+      expect(Runs.recover_interrupted!).to eq(1)
+      expect([ stale.reload.state, newer.reload.state, change.reload.state ]).to eq(%w[failed running applying])
+    end
+
+    # The last service removed: playbook.yml has no play for the instance, so Ansible skips them all.
+    it "takes a playbook with no play for the instance as finished only when its services file lists nothing" do
+      answer("recap", "\nPLAY [Docker] ***\nskipping: no hosts matched\n\nPLAY RECAP ***")
+      change = propose
+      described_class.perform_now(Run.find_by!(job_type: "service_propose").id)
+      expect(change.reload.plan_run.summary).to start_with("Ansible's check didn't finish (no recap)") # it lists services
+      change.update!(state: "failed", merge_sha: "c" * 40)
+      change.plan_again!(actor: operator) # main has no such file
+      described_class.perform_now(Run.where(job_type: "service_propose").last.id)
+      expect(change.reload.plan_run.summary).to eq("Ansible's check: nothing would change.")
     end
 
     it "ignores only ansible-core's own warning about DSA in the worker's Ansible commands" do

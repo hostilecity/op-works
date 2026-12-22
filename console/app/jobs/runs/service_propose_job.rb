@@ -103,6 +103,7 @@ module Runs
       content = path.file? ? path.read : "" # main without the file, after a merge someone reverted
       terraform = @terraform = change.tunnel? ? tunnel_terraform(change, log, workspace) : nil
       host = ansible_host(log, workspace, change.root, change.instance_name)
+      @nothing_listed = nothing_listed?(content)
       env = secret_env(log)
       removal = change.removes_agent? ? checked(change, log, workspace, host, env, file: "fleet_agent_remove.yml") : nil
       tunnel_removal = change.removes_tunnel? ? checked(change, log, workspace, host, env, file: "cloudflare_tunnel_remove.yml") : nil

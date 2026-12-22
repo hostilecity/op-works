@@ -103,6 +103,7 @@ A kind or attribute without a rule falls to "shown in full", never to silence.
 | Approve from a stale page | "Something changed since you opened this page. Check it and approve again" |
 | Approve refused: volume in use, move or deletion no longer fits, box not ticked | The reason, on the page |
 | Second factor not set up, locked, wrong, reused, expired | Unchanged: the shared code box's own messages |
+| The same, a services change whose check never got into the instance (from before such a check failed the change) | **Needs you**, what to do in one line ("Can't sign in to db-1: …"), Try again and Reject, no Approve |
 | `applying`, waiting for CI | **In progress** at Final checks, "Waiting for tests to pass", Reject while it's parked |
 | `applying`, waiting for an earlier apply | "Waiting for Resize web-1 to finish", Reject while it's parked |
 | `applying` | **In progress**, with steps |
@@ -113,6 +114,8 @@ A kind or attribute without a rule falls to "shown in full", never to silence.
 | `failed`, merged: Plan again | **Needs attention**: the failed step, what is known to have changed, Try again |
 | `failed`, approved, merge unknown: Plan again | "Nothing was touched. Try again finds out where it stopped", when that is recorded (below) |
 | `failed`, `replan?`: Plan again or Reject | "Couldn't check this change", its full reason, Try again, Reject |
+| `failed`, a services check or apply that never got into the instance (`Runs::Reach`) | "Nothing was changed on db-1", what to do in one line, with links to Instance access and its runbook when they help, Try again; Reject too while unmerged. If anything ran before, there or elsewhere, "may be partly changed" as below |
+| `failed`, a merged Delete of an attached volume | Its reason: revert its pull request. Once a plan since the merge finds the volume on main and in state again, and nothing was touched: "Volume logs is on db-1 on main again. Reject this change", Reject, no Try again |
 | `failed`, `unfinished_save?` | "Allow list office is half saved", Try again, no Reject |
 | `failed`, the agent already uninstalled | "The fleet agent is gone from db-1. The rest didn't finish", Try again |
 | `failed`, Check and approve | **Not done**: "Nothing was done", with a link to the instance's Services tab |

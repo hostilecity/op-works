@@ -1,39 +1,56 @@
 module Runs
-  # Whether Ansible got into the instance at all, from what a playbook left in the run's log: its one problem, or nil.
+  # Whether Ansible got into the instance at all, from what its playbooks left in the run's log: the one problem, or nil.
   # A check that never got in says nothing about what it would change, so it is never put up for approval
   # (Runs::ServiceProposeJob), and an apply that never got in changed nothing (Runs::ServiceApplyJob).
+  #
+  # Only Ansible's own lines about the host the playbook was limited to count: its recap, then its last fatal line. What a
+  # task printed is JSON inside such a line, its quotes escaped, so it never reads as one of them.
   module Reach
-    # What is wrong, by what Ansible and ssh say of it, the first that fits. "Missing sudo password" is a failed task, the
-    # rest an unreachable host.
-    UNREACHABLE = /\Afatal: \[[^\]]+\]: UNREACHABLE!/
-    COUNTED = /\sunreachable=[1-9]/
-    SUDO = /\A\s*(?:\[ERROR\]:|fatal:|failed:|"msg":).*Missing sudo password/
+    COMMAND = /\A\$ (?:ansible-playbook .*--limit (?<host>\S+))?/
+    RECAP = /\A(?<host>\S+)\s+:\s+ok=\d+\s+changed=\d+\s+unreachable=(?<unreachable>\d+)\s+failed=(?<failed>\d+)/
+    # The lines those are found among, since a log can be long.
+    LINES = "(stream = 'console' AND text LIKE '$ %') OR (stream IN ('out', 'err') AND (text LIKE 'fatal: %' OR text LIKE '%\"msg\": \"%' OR text LIKE '% unreachable=%'))".freeze
+    # "Missing sudo password" is a failed task's own message, the rest an unreachable host's: ssh's words, or the first
+    # thing Ansible does there, making its folder.
+    SUDO = /"msg": "(?:Task failed: )?Missing sudo password/
     SAYS = {
       sudo: /waiting for privilege escalation prompt/,
+      disk: /No space left on device/,
       host_key: /HOST IDENTIFICATION HAS CHANGED|Host key verification failed/i,
-      sign_in: /Permission denied|Too many authentication failures/i
+      sign_in: /Permission denied \(|Permission denied, please try again|Too many authentication failures/i
     }.freeze
     WORDS = {
       sign_in: "Can't sign in to %s: it doesn't have the console's SSH key. Add the public key that Settings › Integrations › Instance access shows.",
       reach: "Can't reach %s: check that it's on and that its address is right.",
       host_key: "%s's SSH host key changed. If you made it again, forget its old key first.",
-      sudo: "%s asks for a password for sudo: let the console's user run sudo without one."
+      sudo: "%s asks for a password for sudo: let the console's user run sudo without one.",
+      disk: "%s's disk is full: free some space on it."
     }.freeze
+    # The problems the runbook's section is about.
+    GUIDED = %i[sign_in host_key sudo].freeze
     GUIDE = "https://github.com/hostilecity/op-works/blob/main/docs/runbooks/console-setup.md#services-phase-4".freeze
 
     module_function
 
-    # From a run's lines after a position: those that can say so, in order, since a log can be long.
+    # The first problem of the playbooks in a run's log after a position.
     def problem(run, after: 0)
-      lines = run.log_lines.where(stream: %w[out err]).where("position > ?", after)
-      texts = lines.where("text LIKE '%UNREACHABLE!%' OR text LIKE '%\"msg\":%' OR text LIKE '%unreachable=%' OR text LIKE '%sudo password%'").reorder(:position).pluck(:text)
-      if (at = texts.index { UNREACHABLE.match?(_1) })
-        said = texts[at, 2].join("\n") # its message is on the same line, or the next with "msg"
-        return SAYS.find { |_, pattern| pattern.match?(said) }&.first || :reach
-      end
-      return :sudo if texts.any? { SUDO.match?(_1) }
+      texts = run.log_lines.where("position > ?", after).where(LINES).reorder(:position).pluck(:text)
+      texts.slice_before { COMMAND.match?(_1) }.lazy.filter_map { |command, *lines| of_playbook(COMMAND.match(command)&.[](:host), lines) }.first
+    end
 
-      :reach if texts.any? { COUNTED.match?(_1) }
+    # One playbook's, limited to host.
+    def of_playbook(host, lines)
+      return nil unless host
+
+      recap = lines.filter_map { RECAP.match(_1) }.reverse.find { _1[:host] == host }
+      return nil if recap && recap[:unreachable] == "0" && recap[:failed] == "0"
+
+      last = lines.rindex { _1.start_with?("fatal: [#{host}]: ") }
+      said = last ? lines[last, lines[last].include?('"msg": "') ? 1 : 2].join("\n") : "" # its message, or the next line's
+      if said.start_with?("fatal: [#{host}]: UNREACHABLE!") then SAYS.find { |_, pattern| pattern.match?(said) }&.first || :reach
+      elsif SUDO.match?(said) then :sudo
+      elsif recap && recap[:unreachable] != "0" then :reach
+      end
     end
 
     def words(problem, name) = format(WORDS.fetch(problem), name)
@@ -41,7 +58,7 @@ module Runs
     # The problem words says, or nil when they are about something else.
     def said(words) = WORDS.find { |_, form| /\A#{Regexp.escape(form).sub('%s', '\S+')}/.match?(words.to_s) }&.first
 
-    # Where to read what to do about it, or nil: an instance that is off has no guide.
-    def guide(words) = (GUIDE unless [ nil, :reach ].include?(said(words)))
+    # Where to read what to do about it, or nil.
+    def guide(words) = (GUIDE if GUIDED.include?(said(words)))
   end
 end

@@ -50,6 +50,7 @@ module Runs
           content = file.file? ? file.read : ""
           tree = ansible_tree(log, workspace)
           host = ansible_host(log, workspace, change.root, change.instance_name)
+          @nothing_listed = nothing_listed?(content)
           env = secret_env(log)
           terraform = on_main { tunnel_terraform(change, log, workspace, lock: true) } if change.tunnel?
           services = ServicesPlan.for(content, tree, nil)
@@ -71,11 +72,10 @@ module Runs
           begin
             remove_agent!(log, workspace, host, env, change, run) if change.removes_agent?
             remove_tunnel!(log, workspace, host, env, change) if change.removes_tunnel?
-            @runner_played = true
+            @runner_next = true
             remove_runner!(log, workspace, host, env, change) if change.removes_runner?
             apply_tunnel(change, log, workspace) if terraform
             env = env.merge(tunnel_credential(change, log, workspace)) if change.tunnel_values
-            change.touched! if listed?(content) # fleet_env may pre-register the host in fleet-cmdb, before the play
             recap = playbook(log, workspace, host, env.merge(fleet_env(log, change.root, change.instance_name, content)), check: false)
             drop_unused_host(run, log, change.root, change.instance_name)
             unless recap&.finished?
@@ -84,8 +84,8 @@ module Runs
             end
           ensure
             # Once the role has run, whether or not it finished: no runner is left registered where it no longer belongs.
-            # Not after a play that never got into the instance, whose runners are as they were.
-            sweep_runners(log, change.instance_name, runner, change.runner_before) if @runner_played && !@never_in
+            # Not when no play of it got into the instance, whose runners are as they were.
+            sweep_runners(log, change.instance_name, runner, change.runner_before) if @runner_played
           end
 
           change.update!(state: "applied")
@@ -108,9 +108,22 @@ module Runs
       first = change.touched_at.nil?
       change.touched!
       super.tap do |recap|
-        @never_in = @reach_problem.present? && recap.present? && recap.ok.zero? && recap.changed.zero?
-        change.never_touched! if first && @never_in
+        never_in = @reach_problem.present? && recap.present? && recap.ok.zero? && recap.changed.zero?
+        @runner_played = true if @runner_next && !never_in
+        change.never_touched! if first && never_in
       end
+    end
+
+    # A write to fleet-cmdb (Runs::FleetEnrollment), recorded before it is made, and taken back when fleet-cmdb
+    # refused it. An error of its own, or no answer, leaves it: the write may have been made.
+    def writing_to_fleet
+      change = change_request(@run)
+      first = change.touched_at.nil?
+      change.touched!
+      yield
+    rescue Integrations::FleetCmdb::Refused => e
+      change.never_touched! if first && e.status < 500
+      raise
     end
 
     # Remove really uninstalls the fleet agent (FLEET-AGENT-SERVICE): its uninstall play, before the services; once it

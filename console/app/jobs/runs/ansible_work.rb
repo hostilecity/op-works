@@ -127,7 +127,19 @@ module Runs
       after = @run.log_lines.maximum(:position) || 0
       status = ansible(log).run(argv, env: env.merge(ansible_env(workspace)), chdir: workspace.join("repo/ansible").to_s, allow_failure: true)
       @reach_problem = Runs::Reach.problem(@run, after:)
-      recap(host, after:, status:)
+      recap(host, after:, status:) || (NOTHING_LEFT if file == "playbook.yml" && @nothing_listed && status.to_i.zero? && no_hosts_left?(after))
+    end
+
+    # playbook.yml on an instance whose services file lists no service, as after the last one is removed: its inventory
+    # groups have no such host, so Ansible skips every play and leaves no recap line, having done all there is to do.
+    NOTHING_LEFT = Recap.new(ok: 0, changed: 0, unreachable: 0, failed: 0)
+
+    # content: main's services file, or the change's.
+    def nothing_listed?(content) = YAML.safe_load(content.to_s).blank?
+
+    def no_hosts_left?(after)
+      lines = @run.log_lines.where(stream: "out").where("position > ?", after)
+      lines.where(text: "skipping: no hosts matched").exists? && lines.where("text LIKE 'TASK [%'").none?
     end
 
     # Fails the run when the last playbook couldn't get into the instance, or use sudo there, saying what to do.
