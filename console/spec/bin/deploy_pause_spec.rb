@@ -66,7 +66,8 @@ RSpec.describe "bin/deploy-pause" do
     let(:busy) { '{"busy_runs":[{"id":7,"job_type":"apply"}]}' }
 
     # Answers each ask with the next of answers (a code, or "exit N"), the last one from then on, and records its URL.
-    # sleep takes no time but moves the script's clock, bash's SECONDS, on by what it was asked for.
+    # sleep takes no time but moves the script's clock, bash's SECONDS, on by what it was asked for (when waited for, as
+    # the script runs it beside itself).
     def wait_through(*answers, action: "pause", seconds: "1800")
       File.write("#{dir}/answers", answers.join("\n") + "\n")
       File.write("#{dir}/curl", <<~SH)
@@ -78,8 +79,10 @@ RSpec.describe "bin/deploy-pause" do
         [ "$answer" != 409 ] || printf '%s' '#{busy}' > "$out"
         printf '%s' "$answer"
       SH
-      clock = %(sleep() { echo "$1" >> "#{dir}/slept"; SECONDS=$((SECONDS + $1)); }; export -f sleep\n)
-      File.write("#{dir}/env", clock)
+      File.write("#{dir}/env", <<~SH)
+        sleep() { echo "$1" >> "#{dir}/slept"; echo "$1" > "#{dir}/tick"; }
+        wait() { local ended=0; builtin wait "$@" || ended=$?; [ ! -f "#{dir}/tick" ] || { SECONDS=$((SECONDS + $(cat "#{dir}/tick"))); rm "#{dir}/tick"; }; return "$ended"; }
+      SH
       %w[n urls slept].each { FileUtils.rm_f("#{dir}/#{_1}") }
       call(action, DEPLOY_PAUSE_WAIT: seconds, BASH_ENV: "#{dir}/env")
     end
@@ -109,6 +112,7 @@ RSpec.describe "bin/deploy-pause" do
         output, status = wait_through("409", last)
         expect([ status, output ]).to match([ 1, /::error::the console refused the deploy: .* after 30 minutes of waiting/ ]), last
         expect(output).not_to include("deploying without"), last
+        expect(output).to include('use Run workflow on main with "skip pause", after cancelling any deploy that is waiting'), last
         expect(slept.sum).to be_between(1790, 1800), last
         expect(urls.values_at(0, -1).join).not_to include("again=1")
         expect(urls[1..-2]).to all(include("again=1"))
@@ -121,6 +125,26 @@ RSpec.describe "bin/deploy-pause" do
       expect(wait_through("exit 7")).to match([ /no console answered/, 0 ])
       expect(wait_through("exit 28")).to match([ /couldn't reach/, 1 ])
       expect(slept).to eq([])
+    end
+
+    # GitHub signals only the step's shell on a cancel: what survived it paused runs again after the clean-up.
+    it "ends at once when the workflow's step is cancelled, while it waits or asks, leaving nothing behind" do
+      step = YAML.safe_load_file(Rails.root.join("../.github/workflows/deploy.yml"), aliases: true).dig("jobs", "deploy", "steps").find { _1["run"].to_s.include?("bin/deploy-pause pause") }
+      File.write("#{dir}/step", step["run"])
+      answering = File.read("#{dir}/curl")
+      %w[INT TERM].product([ answering, "#!/bin/sh\necho $$ > #{dir}/pid\nexec sleep 300\n" ]).each do |signal, curl|
+        File.write("#{dir}/curl", curl)
+        File.write("#{dir}/sleep", "#!/bin/sh\necho $$ > #{dir}/pid\nexec /bin/sleep 300\n")
+        File.chmod(0o755, "#{dir}/sleep")
+        FileUtils.rm_f("#{dir}/pid")
+        shell = Process.spawn(base_env.merge("FAKE_CODE" => "409", "DEPLOY_PAUSE_WAIT" => "1800"), "bash", "--noprofile", "--norc", "-eo", "pipefail", "#{dir}/step", chdir: Rails.root.to_s, %i[out err] => "#{dir}/out")
+        Timeout.timeout(10) { sleep 0.05 until File.size?("#{dir}/pid") }
+        Process.kill(signal, shell)
+        Timeout.timeout(5) { Process.wait(shell) }
+        expect($?.exitstatus).to eq(130), File.read("#{dir}/out")
+        sleep 0.1
+        expect { Process.kill(0, Integer(File.read("#{dir}/pid"))) }.to raise_error(Errno::ESRCH)
+      end
     end
 
     it "asks once without a wait, as Kamal's hook does, or to resume" do

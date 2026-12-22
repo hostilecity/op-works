@@ -136,8 +136,34 @@ RSpec.describe "GitHub workflows" do
     expect(kamal["env"]).to include("GIT_CONFIG_COUNT" => "1", "GIT_CONFIG_KEY_0" => "user.name", "GIT_CONFIG_VALUE_0" => "Deploy run ${{ github.run_id }}-${{ github.run_attempt }}")
     expect(steps[at.("bin/deploy-unlock")]["run"]).to include('bin/deploy-unlock "Deploy run $GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"')
 
+    expect(pause["run"]).to eq("exec bin/deploy-pause pause") # so a cancel reaches it, not only the step's shell
+    expect(kamal["run"].scan(/^ *([^#\n]*)\bkamal (?:deploy|accessory reboot)\b/).flatten).to eq([ "stoppable ", "stoppable " ])
+
     longest_stop = Integer(steps.find { _1["name"] == "Check the deploy settings" }["run"][/"\$WORKER_STOP_TIMEOUT" -le (\d+)/, 1])
     expect(job["timeout-minutes"] * 60).to be >= longest_stop + Integer(pause["env"]["DEPLOY_PAUSE_WAIT"]) + 15 * 60
+  end
+
+  # GitHub signals only the step's shell on a cancel, then goes on to the clean-up once it ends.
+  it "stops Kamal when its step is cancelled, and ends only once Kamal has" do
+    script = WORKFLOWS.fetch("deploy.yml").dig("jobs", "deploy", "steps").find { _1["name"] == "Deploy with Kamal" }["run"]
+    env = %w[SECRET_KEY_BASE DATABASE_PASSWORD CREDENTIALS_PRIVATE_KEY DEPLOY_SHA].index_with("x").merge("IMAGE" => "o/i", "DEPLOY_TOKEN" => "x" * 40, "IMAGE_BUILD_HTTP" => "")
+    Dir.mktmpdir do |dir|
+      File.write("#{dir}/step", script)
+      # Takes a moment to stop, as Kamal does.
+      File.write("#{dir}/kamal", %(#!/usr/bin/env ruby\nbegin\n  File.write("#{dir}/started", "")\n  sleep 60\nensure\n  sleep 0.5\n  File.write("#{dir}/stopped", "")\nend\n))
+      File.chmod(0o755, "#{dir}/kamal")
+      %w[INT TERM].each do |signal|
+        FileUtils.rm_f([ "#{dir}/started", "#{dir}/stopped" ])
+        shell = Process.spawn(env.merge("PATH" => "#{dir}:#{ENV.fetch('PATH')}"), "bash", "--noprofile", "--norc", "-eo", "pipefail", "#{dir}/step", %i[out err] => "#{dir}/out")
+        Timeout.timeout(10) { sleep 0.05 until File.exist?("#{dir}/started") }
+        Process.kill(signal, shell)
+        Timeout.timeout(10) { Process.wait(shell) }
+        expect($?.exitstatus).to eq(130), File.read("#{dir}/out")
+        expect(File).to exist("#{dir}/stopped")
+      end
+      File.write("#{dir}/kamal", "#!/bin/sh\nexit 3\n")
+      expect(system(env.merge("PATH" => "#{dir}:#{ENV.fetch('PATH')}"), "bash", "-eo", "pipefail", "#{dir}/step")).to be(false) # a failed deploy still fails
+    end
   end
 
   # Console CI's container jobs run as root and share RUNNER_TEMP with Deploy's host jobs (a root-owned kamal-gems

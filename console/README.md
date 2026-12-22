@@ -81,6 +81,8 @@ One-time setup, in this order:
 
 The first deploy warns that no console answered the pause: there is none yet. To deploy without pausing runs, choose Run workflow with "skip pause"; a run that is applying may be cut off. Run `bin/rails operators:allow EMAIL=…` in the web container once to let the first operator in.
 
+**A run that never ends.** If the worker is down while web is up, a run it was doing can stay "running", and every deploy waits and is refused. Cancel any deploy that is waiting, then choose Run workflow with "skip pause".
+
 **A deploy lock left behind.** Kamal holds a lock on the VM while it deploys. If a deploy is cancelled, the workflow releases the lock that run took. If that fails (its clean-up is cut off, or the runner stops), the next deploy says "Deploy lock found". Check that no Deploy run is going, then remove it on the VM: `ssh DEPLOY_USER@DEPLOY_HOST 'rm -r ~/.kamal/lock-console'`. From a computer with Kamal and the deploy settings, `kamal lock status` shows whose it is and `kamal lock release` does the same.
 
 ## CI

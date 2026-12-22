@@ -249,7 +249,7 @@ RSpec.describe "bin/ci-scope" do
   def outside(text)
     text = text.gsub(/ServiceCatalog\.new\(Rails\.root\.join\("\.\."\)\)/, "CATALOG")
     named = []
-    unnamed = text.scan(/\b__dir__\b|\b__FILE__\b|File\.expand_path|Rails\.root\.(?:parent|dirname)|Rails\.root\}\/\.\.|Rails\.root *[+\/]/)
+    unnamed = text.scan(/\b__dir__\b|\b__FILE__\b|File\.expand_path|Rails\.root\.(?:parent|dirname)|Rails\.root\}\/\.\.|Rails\.root *[+\/]|\b(?:File|Dir|IO|Pathname|FileUtils)(?:\.\w+[!?]?)?[( \[]+(?:"\.\.\/[^"]*"|'\.\.\/[^']*')/)
     text.scan(/Rails\.root\.join\((?=[^)]*\.\.)(?:"[^"]*"|'[^']*'|[^()"']|\([^()]*\))*\)(?:\.glob\("[^"#]+"\))?/) do |read|
       before = $~.pre_match
       path, glob = read.match(/\ARails\.root\.join\("\.\.\/([^"#]+)"\)(?:\.glob\("([^"]+)"\))?\z/)&.captures
@@ -299,7 +299,7 @@ RSpec.describe "bin/ci-scope" do
     expect(outside('Rails.root.join("../ansible/requirements.yml").read; Rails.root.join("../tf-config").glob("**/*.tf")')).to eq([ %w[ansible/requirements.yml tf-config/**/*.tf], [] ])
     expect(outside(%(let(:top) { Rails.root.join("..") }\ntop.glob("a/*"); top.join(_1); top.join("a/\#{x}"); y.relative_path_from(top); f(top)))).to eq([ %w[a/*], [ "top.join(_1)", 'top.join("a/#{x}")', "top" ] ])
     [ 'Rails.root.join("..", "docs")', 'Rails.root.join("../docs")', 'Rails.root.join("../a/#{b}")', "Rails.root.join('../docs/a.md')", 'Rails.root.join("..")', "Rails.root.parent",
-      "File.expand_path", "__dir__", "Rails.root}/.." ].each { expect(outside("x(#{_1})")).to eq([ [], [ _1 ] ]), _1 }
+      "File.expand_path", "__dir__", "Rails.root}/..", 'File.read("../docs/a.md"', "Pathname('../docs'", 'Dir["../docs/*"' ].each { expect(outside("x(#{_1})")).to eq([ [], [ _1 ] ]), _1 }
     expect(outside('Rails.root.join("app/a.rb"); "Rails.root.join"')).to eq([ [], [] ])
   end
 end

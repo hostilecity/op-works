@@ -348,7 +348,8 @@ jobs:
           KAMAL_VERSION: ${{ needs.gate.outputs.sha }}
           DEPLOY_PAUSE_WAIT: "1800" # seconds
           DEPLOY_SKIP_PAUSE: ${{ github.event_name == 'workflow_dispatch' && inputs.skip_pause && 'true' || 'false' }}
-        run: bin/deploy-pause pause
+        # exec: a cancel signals only the step's shell, and one left waiting would pause runs after the clean-up.
+        run: exec bin/deploy-pause pause
 
       - name: Deploy with Kamal
         working-directory: console
@@ -372,8 +373,13 @@ jobs:
             [ -n "${!name}" ] || { echo "::error::set the secret $name in the console environment (console/README.md, Deploy)"; exit 1; }
           done
           [ "${#DEPLOY_TOKEN}" -ge 32 ] || { echo "::error::DEPLOY_TOKEN must be at least 32 characters (openssl rand -hex 32)"; exit 1; }
+          # A cancel signals only this shell: stop Kamal with it, and wait for it, so the clean-up never releases the
+          # lock of a Kamal that is still deploying.
+          child=""
+          trap 'trap "" INT TERM; if [ -n "$child" ]; then kill "$child" || true; wait "$child" || true; fi; exit 130' INT TERM
+          stoppable() { local ended=0; "$@" & child=$!; wait "$child" || ended=$?; child=""; return "$ended"; }
           # The pre-deploy hook pauses runs again, or stops here if one that changes infrastructure is going (bin/deploy-pause).
-          kamal deploy --skip-push --version "$DEPLOY_SHA"
+          stoppable kamal deploy --skip-push --version "$DEPLOY_SHA"
           # The image build's preseed server (P3-BUILD): kamal deploy never starts accessories. `accessory details` lists
           # running containers only, so it says whether one is up on IMAGE_BUILD_HTTP; that one is left alone, so a build
           # fetching from it isn't cut off. Otherwise reboot: it stops and removes any old one (stopped, or on an old
@@ -381,7 +387,7 @@ jobs:
           if [ -n "$IMAGE_BUILD_HTTP" ]; then
             details="$(kamal accessory details preseed || true)"
             if ! grep -qF "$IMAGE_BUILD_HTTP->8080/tcp" <<< "$details"; then
-              kamal accessory reboot preseed || { echo "::error::the console deployed, but the image build's preseed server didn't start: re-run Deploy"; exit 1; }
+              stoppable kamal accessory reboot preseed || { echo "::error::the console deployed, but the image build's preseed server didn't start: re-run Deploy"; exit 1; }
             fi
           fi
 
