@@ -102,16 +102,18 @@ A volumes run could mount the volume again, and a services or restart run could 
 
 ### The disk and the request
 
-- Found by its exact file, `[datastore1] volumes/<instance>/<name>.vmdk`, never by position, label or unit alone. Read right before the request, on the approved VM.
-- Refused when more than one disk has the file, when it is the system disk, when the disk has a parent, or when the VM has a snapshot.
+**A VM "has the file"** when `[datastore1] volumes/<instance>/<name>.vmdk` is a disk's own file, or any parent in its backing chain, in the VM's current disks or in any of its snapshots. After a snapshot, the disk's own file is a new one (`<name>-000001.vmdk`), and the volume's file is only its parent. Compared by the disk's own file alone, the volume would look taken off while it is attached. Everything below uses this one meaning: finding the disk, "off already", the end, and other VMs.
+
+- Found by its exact file, as above, never by position, label or unit alone. Read right before the request, on the approved VM.
+- Refused when more than one disk has the file, when it is the system disk, when the disk has a parent, or when the VM has a snapshot. A snapshot is never "off already".
 - `ReconfigVM_Task`, one device, operation `remove`, and **no file operation**. It carries the VM's `changeVersion`, for vSphere to refuse it if the VM changed since the read. A spec holds it equal to the hand test's `tf-config/test-rename/detach.xml`.
 - Afterwards the VM is read again: that disk is gone, and every other disk is as it was.
 - **An instance that is off** needs no proof in the guest: nothing runs there, and its fstab line is gone, so it starts without the volume. This is only for one that went off after its unmount. A Detach still isn't started on one that is off (question 2).
-- **"Off already"** means that no VM on the host has the file. The worker reads every VM's disks for it.
+- **"Off already"** means that no VM on the host has the file. The worker reads every VM's disks and snapshots for it. A VM it can't read counts as one that may have it.
 
 ### When it is done
 
-**The Detach ends once no VM on the host has the file.** Nothing else keeps it open, and the hold goes with it.
+**The Detach ends once no VM on the host has the file.** "Has the file" is as defined above, parents and snapshots included. Nothing else keeps it open, and the hold goes with it.
 
 The worker then makes one more plan. When it changes nothing, it is applied, which only saves what Terraform read. When it holds anything, or can't be made, that is ordinary drift: Instances shows it, as after any change, and it isn't applied.
 
@@ -119,19 +121,21 @@ If the file is on no VM and not on the datastore either, the Detach ends too, an
 
 ### What the change records
 
-`detach_step`, set before each act: `unmounting`, `unmounted`, `merging`, `detaching`, `detached`. `merging` is set with the hold, before GitHub is asked. The merge itself is recorded as today. The page, Try again and Reject go by these, never by a guess.
+`detach_step`, set before each act: `unmounting`, `unmounted`, `merging`, `detaching`, `detached`. `merging` is set with the hold, before GitHub is asked to merge. The merge itself is recorded as today. The page goes by these, never by a guess; Try again and Reject by these and by what GitHub says.
 
 ### Try again and Reject
 
 Detach has its own. Today's Try again (`plan_again!`, then `recover_merge`) ends an approved, unmerged change for good, and today's Reject doesn't know of the unmount.
 
-**Both first ask GitHub whether the pull request is merged,** when the change got as far as `merging`: the answer may have been lost.
+**Both always ask GitHub first whether the pull request is merged,** whatever the step, a Reject while the change waits for approval included. The console's own merge may have lost its answer, or someone may have merged it by hand on GitHub. **If GitHub can't be reached, nothing is done yet,** and the page says so: "GitHub can't be reached. Nothing was done. Try again later."
 
 | | Not merged | Merged |
 |---|---|---|
 | **Try again** | Mounts the volume again if this change unmounted it, checks everything again, and **waits for a new approval** | Goes on from step 5. **The approval still stands** |
-| **Reject** | Mounts the volume again if this change unmounted it, clears the folder's flag, then closes the pull request | Isn't done: "It has started, so it can only be finished." |
+| **Reject** | **Closes the pull request first, and confirms with GitHub that it is closed and not merged.** Only then does it mount the volume again, if this change unmounted it, clear the folder's flag, and end the change | Isn't done: "It has started, so it can only be finished." |
 
+- **Found merged,** at any step: the worker records the merge and takes the hold, and from then on only Try again is offered. Try again unmounts the volume first, with the same proof, if this change never did, or mounted it again. If another change holds the root, it waits for that one. If no approval stands, as when it was merged by hand while it waited, it is asked for before anything is touched.
+- **Why Reject closes the pull request first:** closed, it can't be merged by hand while the volume is being mounted again. If it can't be closed, or its state can't be confirmed, nothing else is done, and Reject can be pressed again.
 - **An old approval doesn't count again before the merge.** That is how every other change works today: tried again, it is planned again and approved again. After the merge it does count. It covers that disk and that VM, and there is no other way on.
 - **Reject is offered at every stop before the merge,** and runs on the worker, as it may have to reach the instance.
 - **If db-1 can't be reached to mount it again,** Reject still ends the change. The page says that logs is still attached, but not mounted, and starts the volumes run, which has Retry. So a broken instance never keeps an unmerged Detach open.
@@ -159,7 +163,7 @@ Detach has its own. Today's Try again (`plan_again!`, then `recover_merge`) ends
 | db-1 runs, but can't be reached: SSH broken, or it hangs or won't finish starting | Still on the VM | "logs is unmounted, but still on db-1. Fix or turn off db-1, then try again." | Either one. Off, it needs no proof |
 | db-1 won't start, and is off | Still on the VM | Nothing: it doesn't stop here | The disk is taken off |
 | vSphere refuses, or can't be reached | Still on the VM | "logs is unmounted, but still on db-1", and its reason | Try again |
-| db-1 has a snapshot | Still on the VM | "Remove db-1's snapshot in ESXi, then try again." | Try again |
+| db-1 has a snapshot, taken before or after the merge | Still on the VM, its file now a parent in the chain | "Remove db-1's snapshot in ESXi, then try again." | Try again |
 | The worker dies during or after the detach | On or off | "logs may still be on db-1." | Try again reads it |
 | The VM is gone | No VM has the file | Nothing: it ends as done | It ends |
 | Another VM has the instance's name now, with this disk | On that VM | "db-1 was made again outside the console." It waits for approval, for that VM | Approve it |
@@ -265,10 +269,11 @@ Beside the new steps, places that know only moves or only today's volume changes
 - **After the unmount, nothing holds the device in any mount namespace,** proven before the merge and again right before the detach. Otherwise the volume is mounted again and nothing is merged or taken off. The CI test above passes.
 - A failed unmount leaves main, the VM and Terraform's state unchanged, and the volume mounted.
 - From the moment the volume is unmounted, nothing can write to `/srv/<name>` on the system disk. A folder that isn't empty stops it before the unmount. An Attach mounts there again.
+- Try again and Reject ask GitHub at every step. Specs: merged by hand while it waits for approval, and after a stop; merged between Reject's question and its close; GitHub not reachable, where nothing is done.
 - Every stop before the merge can be rejected, which leaves the volume mounted and the folder as it was, or says that it couldn't.
 - Other work waiting in the tenant is found before the unmount.
 - After the merge, the change can't be rejected, and no other change of the tenant starts. No volumes, services or restart run starts on the instance; its backups go on.
-- No state after the merge is without an end. Among its specs: an instance that won't start, one with SSH broken, the file gone, the VM gone, a VM with another id, and a system disk changed in ESXi.
+- No state after the merge is without an end. Among its specs: a snapshot taken after the merge, where the disk's own file is `<name>-000001.vmdk` and the Detach must neither end nor send its request; the volume's file only in a snapshot of another VM; an instance that won't start, one with SSH broken, the file gone, the VM gone, a VM with another id, and a system disk changed in ESXi.
 - Every row of "Where it can stop" has a spec, with the worker killed after each `detach_step`, and Try again finishes each.
 - The request never names a file operation. It is refused for two disks with the file, the system disk, a snapshot, another VM than the approved one, or a missing permission.
 - The approved plan is refused when any other disk's file, label, unit or size differs, or anything else changes.
