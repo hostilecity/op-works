@@ -44,6 +44,17 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
     expect(dialog.text.squish).to include("Removes sandbox and its system disk. This can't be undone.", "Type sandbox to confirm")
   end
 
+  # The retire deletes its services file too, which an unmerged change of it would conflict with.
+  it "waits for a services change that isn't merged, not for one that failed after its merge" do
+    StoredCatalog.record!(catalog: ServiceCatalog.new(Rails.root.join("..")), commit_sha: "a" * 40)
+    open = ChangeRequest.propose!(root: "legacy/fleet", title: "Install Docker on sandbox", files: [ { "services" => { "name" => "sandbox", "services" => { "docker" => {} } } } ], actor: operator, kind: "services")
+    expect(retire_refusal).to eq("Change ##{open.id} changes sandbox's services: finish it first.")
+    get instance_path(instance, tab: "settings")
+    expect(page.at_css("#retire_blocked a")["href"]).to eq(change_request_path(open))
+    open.update!(state: "failed", merge_sha: "d" * 40, merged_at: Time.current, failure: "sandbox didn't answer")
+    expect(retire_refusal).to be_nil
+  end
+
   it "refuses a resize that still sends a disk, pointing to Disks (VOLUME-DISKS)" do
     resize(disk_gb: "60")
     expect(response).to have_http_status(:unprocessable_content)
