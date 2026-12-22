@@ -113,7 +113,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     post install_service_instance_path(sandbox), params: { services_request: { service: "postgres", inputs: { postgres: typed } } }
     change = ChangeRequest.last
     expect(response).to redirect_to(change_request_path(change))
-    expect(flash[:notice]).to eq("Install PostgreSQL on sandbox in fleet. The worker is opening the pull request and checking it with Ansible.")
+    expect(flash[:notice]).to eq("Install PostgreSQL on sandbox in fleet. It needs your approval once it is ready.")
     expect(change).to have_attributes(kind: "services", title: "Install PostgreSQL on sandbox in fleet", target_path: "tf-config/tenants/fleet/instance_sandbox.services.yml")
     expect(change.checks_main?).to be(false) # a ServicesRequest change writes its file: never Check and approve's
     expect(ChangeRequest.checking_main).to be_empty
@@ -370,7 +370,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     expect { post check_approve_services_instance_path(fleet) }.to change(ChangeRequest, :count).by(1)
     change = ChangeRequest.last
     expect(response).to redirect_to(change_request_path(change))
-    expect(flash[:notice]).to eq("Checking main's services for fleet. Review the check here, then approve it to apply them.")
+    expect(flash[:notice]).to eq("Checking fleet's services. It needs your approval once it is ready.")
     expect(change).to have_attributes(kind: "services", state: "proposing", checks_main?: true, pr_number: nil, title: "Check and approve fleet's services in fleet")
     expect(Run.last).to have_attributes(job_type: "service_propose", parameters: { "tenant" => "fleet", "change_request" => change.id })
     expect(AuditEvent.where(action: Audit::Actions::CHANGE_PROPOSED).last).to have_attributes(actor_label: operator.email, target_label: change.audit_label)
@@ -389,10 +389,10 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     get change_request_path(change)
     dump("services-check-approve-change")
     text = page.text.squish
-    expect(text).to include("Ansible's check: 1 task would change.", "Ansible's check, which changes nothing, of commit aaaaaaa on main.",
-                            "#{Generated::ServicesFile.path_for('fleet', 'fleet')} not written: main's file is checked")
-    expect(page.at_css("#check_main_approve").text).to start_with("Nothing to merge: this checks main as it is.")
-    expect(page.text).not_to include("View pull request")
+    expect(text).to include("Ansible's check: 1 task would change.", "Bring fleet's services up to date", "Ansible's check, which changes nothing.", "aaaaaaa on main",
+                            "#{Generated::ServicesFile.path_for('fleet', 'fleet')} not written")
+    expect(page.at_css("#no_files").text).to eq("None: main's own file is checked. There's nothing to merge.")
+    expect(page.text).not_to include("on GitHub")
     post approve_change_request_path(change), params: { plan_hash: change.plan_hash }
     expect(change.reload.state).to eq("waiting_for_approval")
     post approve_change_request_path(change), params: { second_factor_code: totp_code(totp_secret), plan_hash: change.plan_hash }
@@ -409,7 +409,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     expect(card("Docker").last).to eq("Ansible stopped at \"Install Docker\": Ansible didn't finish. Check and approve checks main as it is now and applies it once you approve.")
     expect(page.at_css("article[aria-labelledby=service_docker_title] form")["action"]).to eq(check_approve_services_instance_path(fleet))
     get change_request_path(change)
-    expect(page.text.squish).to include("Approved by #{operator.email} at", "Nothing was applied, and there was nothing to merge. Check and approve again from fleet's Services tab.")
+    expect(page.text.squish).to include("Approved by #{operator.email},", "Not done", "Ansible didn't finish on fleet (1 unreachable, 0 failed)", "fleet's Services tab")
 
     # Applied, and a later check found drift: offered beside Check now, as nothing failed.
     change.update!(state: "applied")

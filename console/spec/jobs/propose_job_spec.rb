@@ -103,6 +103,58 @@ RSpec.describe Runs::ProposeJob do
     expect(fake.join("calls").read).not_to include('"tool":"terraform"')
   end
 
+  # CHANGE-PAGE: made on the worker from the plan the approval binds to, and stored with it.
+  it "stores what the plan does in the update that sets its fingerprint, and replaces it whole with the next plan's" do
+    described_class.perform_now(run.id)
+    first = change.reload.plan_summary
+    expect(first).to include("plan_hash" => change.plan_hash, "complete" => false)
+    expect(first["also"].map { _1["address"] }).to include("module.sandbox.vsphere_virtual_machine.this")
+
+    change.update!(state: "failed", merge_sha: "c" * 40)
+    change.plan_again!(actor: operator)
+    json = fleet_plan_with("stg-fleet", "create")
+    json["resource_changes"].reject! { _1["module_address"] == "module.sandbox" }
+    json["resource_changes"] << { "address" => "module.x.odd_thing.this", "module_address" => "module.x", "mode" => "managed", "type" => "odd_thing",
+                                  "change" => { "actions" => %w[update], "before" => { "token" => "old-secret-value" }, "after" => { "token" => "new-secret-value" }, "after_sensitive" => { "token" => true } } }
+    plan_json(json)
+    described_class.perform_now(Run.where(job_type: "propose").last.id)
+    second = change.reload.plan_summary
+    expect(change.plan_hash).not_to eq(first["plan_hash"])
+    expect(second["plan_hash"]).to eq(change.plan_hash)
+    expect(second["also"].map { _1["address"] }).to include("module.x.odd_thing.this")
+    expect(second["also"].map { _1["address"] }).not_to include("module.sandbox.vsphere_virtual_machine.this")
+    expect([ second.to_json, *RunLogLine.pluck(:text) ].join).not_to include("secret-value")
+  end
+
+  it "says which services a request installs, from the services file in the commit it planned" do
+    change.update!(state: "rejected")
+    catalog = StoredCatalog.record!(catalog: ServiceCatalog.new(Rails.root.join("..")), commit_sha: main_sha) && StoredCatalog.catalog
+    FileUtils.mkdir_p(fake.join("files/ansible"))
+    FileUtils.cp_r(Rails.root.join("../ansible/roles"), fake.join("files/ansible"))
+    other = ChangeRequest.propose!(root: "legacy/fleet", title: "Request stg-fleet", files: [ write, { "services" => { "name" => "stg-fleet", "services" => { "docker" => {} } } } ], actor: operator)
+    described_class.perform_now(Run.where(job_type: "propose").last.id)
+    expect(other.reload.state).to eq("waiting_for_approval")
+    expect(other.plan_facts["rows"]).to include("label" => "Installs", "value" => catalog.fetch("docker").title)
+  end
+
+  it "waits for approval with no summary, and logs nothing of the plan, when one can't be made" do
+    allow(Runs::ChangeSummary).to receive(:for).and_raise(KeyError, "key not found in {token: s3cret}")
+    allow(Rails.error).to receive(:unexpected)
+    described_class.perform_now(run.id)
+    expect(change.reload).to have_attributes(state: "waiting_for_approval", plan_hash: be_present, plan_summary: nil)
+    expect(Rails.error).to have_received(:unexpected).with(start_with("change ##{change.id}'s summary couldn't be made: KeyError at "), source: "runs")
+    expect(lines(run).join).not_to include("s3cret")
+  end
+
+  it "reports what went wrong with a summary without the error itself, whose message may quote the plan" do
+    allow(Runs::ChangeSummary).to receive(:for).and_raise(KeyError, "key not found in {token: s3cret}")
+    reported = nil
+    allow(Rails.error).to receive(:unexpected) { |message, **| reported = [ message, $! ] }
+    described_class.perform_now(run.id)
+    expect(reported.first).to include("KeyError at ")
+    expect(reported.last).to be_nil # nothing is being rescued, so nothing becomes its cause
+  end
+
   it "plans main again for a change merged but not applied" do
     described_class.perform_now(run.id)
     change.update!(state: "failed", merge_sha: "c" * 40)

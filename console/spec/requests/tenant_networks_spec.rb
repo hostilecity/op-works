@@ -42,7 +42,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
     post delete_tenant_path("fleet"), params: { confirm_name: "fleet" }
     change = ChangeRequest.find_by!(kind: "tenant", state: "proposing")
     expect(response).to redirect_to(change_request_path(change))
-    expect(flash[:notice]).to eq("Deleting tenant fleet. The worker is opening the pull request and planning it.")
+    expect(flash[:notice]).to eq("Deleting tenant fleet. It needs your approval once it is ready.")
 
     get tenant_path("fleet")
     expect(card.at_css("h2").text).to eq("Continue deleting tenant fleet")

@@ -5,10 +5,11 @@ module RunsHelper
     "succeeded" => [ :ok, "Succeeded" ], "failed" => [ :fail, "Failed" ], "cancelled" => [ :fail, "Cancelled" ]
   }.freeze
 
-  def run_state(run)
-    kind, text = STATES.fetch(run.state)
-    text = "#{text}: #{run.failure_reason.humanize(capitalize: false)}" if run.failed? && run.failure_reason
-    status(kind, text)
+  def run_state(run) = status(STATES.fetch(run.state).first, run_state_words(run))
+
+  def run_state_words(run)
+    text = STATES.fetch(run.state).last
+    run.failed? && run.failure_reason ? "#{text}: #{run.failure_reason.humanize(capitalize: false)}" : text
   end
 
   # Activity's address with only the parameters in use, so a view bookmarks short (P1-OVERVIEW).

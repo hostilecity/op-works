@@ -178,7 +178,8 @@ RSpec.describe "Rebuild", :signed_in, type: :request do
       change = RebuildRequest.new(instance:, gate: run).submit!(actor: operator)
       change.update_columns(state: "waiting_for_approval", plan_hash: "p" * 64, head_sha: "b" * 40)
       get change_request_path(change)
-      expect(page.at_css("#rebuild_backup").text.squish).to eq("Backed up 21 Dec 03:04 UTC · Run ##{run.id} →")
+      expect(page.at_css("#rebuild_backup").text.squish).to eq("Backed up 21 Dec 03:04 UTC · View log")
+      expect(page.at_css("#rebuild_backup a")["href"]).to eq(run_path(run))
     end
   end
 
@@ -377,13 +378,14 @@ RSpec.describe "Rebuild", :signed_in, type: :request do
 
       change.update_columns(state: "waiting_for_approval", plan_hash: "p" * 64, head_sha: "b" * 40)
       get change_request_path(change)
-      expect(page.at_css("#rebuild_approve").text).to include("shuts db-1 down cleanly and applies the merged commit, which replaces it")
-      expect(page.at_css("#rebuild_data_lost").text).to eq("Docker data root is on the system disk: rebuilding loses it, as confirmed when the change opened.")
-      expect(page.at_css("#rebuild_unconfirmed")).to be_nil
+      expect(page.at_css("h1").text).to eq("Rebuild db-1")
+      expect(page.at_css("#rebuild_data_lost").text).to eq("Docker data root will be lost.")
+      expect(page.at_css("#change_notice")).to be_nil
 
       InstanceService.update_all(services: { "docker" => {}, "postgres" => {} })
       get change_request_path(change)
-      expect(page.at_css("#rebuild_unconfirmed").text).to start_with("PostgreSQL data directory is on the system disk now")
+      expect(page.at_css("#approve_change")).to be_nil
+      expect(page.at_css("#change_notice .now").text).to start_with("PostgreSQL data directory is on the system disk now")
       post approve_change_request_path(change), params: { plan_hash: "p" * 64, second_factor_code: totp_code(secret) }
       expect(response).to redirect_to(change_request_path(change))
       expect(flash[:alert]).to start_with("Nothing was approved: PostgreSQL data directory is on the system disk now")

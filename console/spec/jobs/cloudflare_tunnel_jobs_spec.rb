@@ -357,6 +357,7 @@ RSpec.describe "Cloudflare Tunnel jobs" do
       change = approved([ {}, { "delete" => "#{root}/instance_cloudflared.tunnel.tf" } ], content:, plan:, uninstall: [ ServiceCatalog::TUNNEL ])
       _run, change = applied(change)
       expect(change.failure).to eq("Ansible didn't stop cloudflared on cloudflared (1 unreachable, 0 failed): nothing else was applied, and the tunnel is still there")
+      expect(change).not_to be_untouched # its removal started, though Terraform's apply didn't
       expect(tool_calls("terraform", "apply")).to be_empty
       answer("recap", "")
       change.update!(state: "applying", approved_plan_hash: change.plan_hash, approved_head_sha: "c" * 40)
@@ -373,6 +374,7 @@ RSpec.describe "Cloudflare Tunnel jobs" do
       expect(run).to have_attributes(state: "failed", failure_reason: "needs_approval",
                                      summary: "Main changed since the approved check. Terraform: 3 to add, 0 to change, 0 to destroy. Ansible's check: nothing would change.")
       expect(change).to have_attributes(state: "waiting_for_approval", plan_hash: fingerprint(services_file.content, tunnel_plan(records: [ "x.hostilecity.net" ])))
+      expect(change).to be_untouched
       expect(tool_calls("terraform", "apply")).to be_empty
     end
 

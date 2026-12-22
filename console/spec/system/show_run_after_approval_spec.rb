@@ -30,8 +30,8 @@ RSpec.describe "The run after approving a change", type: :system do
 
   it "opens the apply run, and keeps it open when the apply is refused (CI failed), with why and the way back to approve again" do
     visit change_request_path(change)
-    fill_in "Second factor code", with: totp_code(@secret)
-    click_on "Approve and apply"
+    fill_in "Authenticator code", with: totp_code(@secret)
+    click_on "Approve"
 
     apply = change.reload.apply_run
     expect(page).to have_current_path(run_path(apply))
@@ -48,7 +48,19 @@ RSpec.describe "The run after approving a change", type: :system do
     end
 
     expect(page).to have_current_path(change_request_path(change))
-    expect(page).to have_css("section[aria-label=State]", text: "approve again once it passes, or reject the change")
-    expect(page).to have_field("Second factor code")
+    expect(page).to have_css("#change_notice", text: "approve again once it passes, or reject the change")
+    expect(page).to have_field("Authenticator code")
+
+    # Reject sits in Approve's row but is a form of its own, so it needs no code; it asks first.
+    dismiss_confirm("Reject this change? Nothing will be done.") { click_on "Reject" }
+    expect(change.reload.state).to eq("waiting_for_approval")
+    accept_confirm { click_on "Reject" }
+    expect(page).to have_css("#change_status", text: "Rejected")
+
+    # Opened while the page is live, Technical details stays open through a refresh.
+    find("#technical_details summary").click
+    page.execute_script("Turbo.session.refresh(document.baseURI)")
+    page.execute_script("document.querySelector('#technical_details').dataset.seen = '1'")
+    expect(page).to have_css("#technical_details:not([data-seen])[open]")
   end
 end

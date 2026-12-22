@@ -108,6 +108,19 @@ RSpec.describe "The fleet agent as a service" do
     expect(change.attributes.to_json + instance.attributes.to_json + AuditEvent.all.to_json).not_to include(fleet_token) # nothing keeps it
   end
 
+  it "records that it touched something before the host is pre-registered" do
+    recorded = nil
+    preregisters.to_return do
+      recorded = ChangeRequest.last.touched_at
+      { status: 500, body: "{}" }
+    end
+    change = apply!({ "fleet_agent" => { "version" => "0.2.0" } })
+    expect(change.state).to eq("failed")
+    expect(tool_calls("ansible-playbook")).to be_empty
+    expect(recorded).to be_present
+    expect(change).not_to be_untouched
+  end
+
   it "asks for no token when fleet-cmdb has the stored host enrolled, a new one when it is pending, and a new host when it is gone" do
     instance.update!(fleet_host_id: 245)
     reads(245, state: "active", liveness: "online")
@@ -335,6 +348,10 @@ RSpec.describe "The fleet agent as a service" do
     change = apply!({ "docker" => {} }, uninstall: [ "fleet_agent" ])
     expect(change).to have_attributes(state: "failed", failure: "Ansible didn't uninstall the fleet agent from stg-shadetree (0 unreachable, 1 failed): nothing else was applied")
     expect(playbooks).to eq(%w[fleet_agent_remove.yml])
+    expect(change).not_to be_untouched
+    # What is refused after it, by a later run, doesn't make it untouched again.
+    change.apply_run.update_columns(failure_reason: "refused")
+    expect(ChangePage.new(change).notice.now).to start_with("It failed partway")
     answer("recap", "")
     change.update!(state: "applying", approved_plan_hash: change.plan_hash, approved_head_sha: "c" * 40)
     Runs::ServiceApplyJob.perform_now(Runs.start!(job_type: "service_apply", parameters: { tenant: "legacy/shadetree", change_request: change.id }, actor: operator).id)

@@ -17,6 +17,10 @@ module Runs
 
     def power_off? = plans.values.any?(&:power_off?)
 
+    def powering_off = plans.values.flat_map(&:powering_off).uniq
+
+    def off_already = plans.values.flat_map(&:off_already).uniq
+
     def instances = plans.values.flat_map(&:instances)
 
     def destroying = plans.values.flat_map(&:destroying)

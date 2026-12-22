@@ -1,0 +1,7 @@
+<%# Whether a rebuild's instance was backed up first (VOLUME-REBUILD). %>
+<%# locals: (backup:) %>
+<% if backup == :skipped %>
+  <%= effect_mark("warn") %><span>Backup skipped</span>
+<% else %>
+  <%= effect_mark("note") %><span class="q">Backed up <%= clock(backup.finished_at || backup.created_at) %> · <%= link_to "View log", run_path(backup) %></span>
+<% end %>

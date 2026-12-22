@@ -14,7 +14,7 @@ module MovePlans
 
   def plan_document(changes, calls: {}, prior: [])
     { "format_version" => "1.2", "resource_changes" => changes, "configuration" => { "root_module" => { "module_calls" => calls } },
-      "prior_state" => { "values" => { "root_module" => { "child_modules" => prior } } } }
+      "prior_state" => { "values" => { "root_module" => { "resources" => [ { "address" => "data.vsphere_network.a", "mode" => "data", "type" => "vsphere_network", "values" => { "id" => "net-legacy", "name" => "Public Network" } }, { "address" => "data.vsphere_network.b", "mode" => "data", "type" => "vsphere_network", "values" => { "id" => "net-ci", "name" => "t_ci" } } ], "child_modules" => prior } } } }
   end
 
   def empty_plan = plan_document([])

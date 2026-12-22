@@ -332,6 +332,7 @@ RSpec.describe Runs::ApplyJob do
     described_class.perform_now(run.id)
     expect(change.reload).to have_attributes(state: "waiting_for_approval", plan_hash: Runs::TerraformPlan.new(json).fingerprint)
     expect(lines(run).last).to include("the merged commit's plan isn't the approved one")
+    expect(change).to be_untouched
     expect(tool_calls("terraform", "apply")).to be_empty
   end
 
@@ -340,6 +341,7 @@ RSpec.describe Runs::ApplyJob do
     approve
     described_class.perform_now(run.id)
     expect(change.reload).to have_attributes(state: "failed", merge_sha: nil, failure: "the pull request's head moved after the approval: nothing was merged")
+    expect(change).to be_untouched
 
     other = ChangeRequest.create!(change.attributes.slice("root", "title", "kind", "files", "plan_hash", "head_sha", "base_sha", "branch", "requested_by_type", "requested_by_id", "requested_by_label").merge("pr_number" => 42, "state" => "waiting_for_approval"))
     merge.to_return(status: 200, body: { merged: true, sha: merge_sha }.to_json)
@@ -349,6 +351,7 @@ RSpec.describe Runs::ApplyJob do
     described_class.perform_now(other.apply_run_id)
     expect(other.reload).to have_attributes(state: "failed", merge_sha:, failure: include("exited with status 1"))
     expect(other.apply_run.failure_reason).to eq("exit_status")
+    expect(other.touched_at).to be_present # recorded before terraform apply started, so also when it fails
   end
 
   it "refuses a plan that destroys a protected instance, applying nothing" do

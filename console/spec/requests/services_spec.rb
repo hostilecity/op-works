@@ -284,8 +284,8 @@ RSpec.describe "Services", :signed_in, type: :request do
       change.update!(state: "waiting_for_approval", plan_run: run, plan_hash: "f" * 64, head_sha: "b" * 40, base_sha: "a" * 40, pr_number: 7)
       get change_request_path(change)
       expect(response).to have_http_status(:ok)
-      expect(page.text).to include("Ansible's check: 2 tasks would change.", "Ansible's check, which changes nothing, of commit bbbbbbb",
-                                   "only if main's services file and Ansible roles are the ones checked here", "instance_fleet.services.yml")
+      expect(page.text).to include("Ansible's check: 2 tasks would change.", "Ansible's check, which changes nothing.", "bbbbbbb, the pull request's head",
+                                   "Change services on fleet", "instance_fleet.services.yml")
       expect(page.at_css("input[name=power_off]")).to be_nil
     end
   end
