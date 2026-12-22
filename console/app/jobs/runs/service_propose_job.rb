@@ -3,7 +3,8 @@ module Runs
   # services file on a new branch from main, pushes it, opens the pull request, then runs Ansible in check mode from that
   # branch against the instance, which changes nothing. The approval binds to the file's bytes (ServicesPlan). A role
   # that isn't installed yet often can't be checked past its first tasks, so a check that doesn't finish is shown, not
-  # refused. For a change merged but not applied, it checks main instead ("Plan again"), as it does for Check and approve,
+  # refused. One that never got into the instance, or can't use sudo there, says nothing: it fails the change, with nothing
+  # merged, and Plan again checks its pull request's head again (Runs::Reach). For a change merged but not applied, it checks main instead ("Plan again"), as it does for Check and approve,
   # whose file is main's already (SERVICES-CHECK-APPROVE).
   #
   # Cloudflare Tunnel's changes also write its tunnel file, and are planned with Terraform beside Ansible's check
@@ -30,6 +31,8 @@ module Runs
     def execute(run, log)
       change = change_request(run)
       failing_change(change, from: "proposing") do
+        next replan_head(change, run, log) if change.replan_head_sha && !change.merged?
+
         recover_merge(change) if !change.merged? && change.pr_number
         next check_main(change, run, log) if change.merged? || change.checks_main?
 
@@ -38,8 +41,7 @@ module Runs
           repo = workspace.join("repo")
           refuse_existing_records!(change, workspace, log) if change.tunnel?
           git(log).run([ "git", "checkout", "-b", change.branch ], env: base_env(workspace), chdir: repo.to_s)
-          file = repo.join(change.target_path)
-          before = file.file? ? file.read : "" # main's, before the change writes over it
+          before = main_file(change, repo) # before the change writes over it
           write_files(change, repo, log)
           locked = change.tunnel_values ? lock_providers!(change, workspace, log) : []
           git(log).run([ "git", "add", "--", *change.paths, *locked ], env: base_env(workspace), chdir: repo.to_s)
@@ -50,14 +52,28 @@ module Runs
           change.update!(pr_number: pull[:number])
           run.update_columns(commit_sha: head)
 
-          plan = check(change, run, log, workspace)
-          waits_for_approval!(change, run, plan, head_sha: head, base_sha: base, workspace:, terraform: @terraform, services: services_facts(change, workspace, before, @recaps))
+          plan = replannable(change, head) { check(change, run, log, workspace) }
+          waits_for_approval!(change, run, plan, head_sha: head, base_sha: base, workspace:, **head_facts(change, workspace, before))
           log.console("#{plan.summary} Waiting for approval: #{pull[:url]}")
         end
       end
     end
 
     private
+
+    def main_file(change, repo)
+      file = repo.join(change.target_path)
+      file.file? ? file.read : ""
+    end
+
+    def plan_head(change, run, log, workspace) = check(change, run, log, workspace)
+
+    def head_facts(change, workspace, before) = { terraform: @terraform, services: services_facts(change, workspace, before, @recaps) }
+
+    # One of the change's checks, refused when it never got into the instance.
+    def checked(change, log, workspace, host, env, **options)
+      playbook(log, workspace, host, env, check: true, **options).tap { refuse_unreached!(change.instance_name, plan_again: true) }
+    end
 
     def check_main(change, run, log)
       in_workspace(run) do |workspace|
@@ -87,11 +103,12 @@ module Runs
       content = path.file? ? path.read : "" # main without the file, after a merge someone reverted
       terraform = @terraform = change.tunnel? ? tunnel_terraform(change, log, workspace) : nil
       host = ansible_host(log, workspace, change.root, change.instance_name)
+      @nothing_listed = nothing_listed?(content)
       env = secret_env(log)
-      removal = change.removes_agent? ? playbook(log, workspace, host, env, check: true, file: "fleet_agent_remove.yml") : nil
-      tunnel_removal = change.removes_tunnel? ? playbook(log, workspace, host, env, check: true, file: "cloudflare_tunnel_remove.yml") : nil
-      runner_removal = change.removes_runner? ? playbook(log, workspace, host, env, check: true, file: "github_runner_remove.yml") : nil
-      recap = playbook(log, workspace, host, env, check: true)
+      removal = change.removes_agent? ? checked(change, log, workspace, host, env, file: "fleet_agent_remove.yml") : nil
+      tunnel_removal = change.removes_tunnel? ? checked(change, log, workspace, host, env, file: "cloudflare_tunnel_remove.yml") : nil
+      runner_removal = change.removes_runner? ? checked(change, log, workspace, host, env, file: "github_runner_remove.yml") : nil
+      recap = checked(change, log, workspace, host, env)
       # Every check that ran, nil for one with no result.
       @recaps = []
       @recaps << removal if change.removes_agent?

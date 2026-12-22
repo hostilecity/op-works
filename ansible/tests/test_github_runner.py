@@ -564,6 +564,11 @@ class RemoveTest(unittest.TestCase):
                          "{{ (github_runner_created.content | default('') | b64decode).strip() }}") # the name the role recorded
         play = yaml.safe_load((ROOT / "github_runner_remove.yml").read_text())[0]
         self.assertEqual(play["hosts"], "all")
+        # The instance is reached before any task runs, in every removal: the console reads "nothing ran" from the recap.
+        for name in ("github_runner_remove.yml", "cloudflare_tunnel_remove.yml", "fleet_agent_remove.yml"):
+            removal = yaml.safe_load((ROOT / name).read_text())[0]
+            self.assertIs(removal.get("gather_facts", True), True, name)
+            self.assertEqual(removal["gather_subset"], ["min"], name)
         self.assertEqual(play["tasks"][0]["ansible.builtin.assert"]["that"], ["ansible_limit is defined", "ansible_play_hosts_all | length == 1"])
         self.assertEqual(play["tasks"][1]["ansible.builtin.include_role"], {"name": "github_runner", "tasks_from": "uninstall"})
 

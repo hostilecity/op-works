@@ -92,7 +92,7 @@ RSpec.describe "Check and approve" do
     change.reload.approve!(actor: operator, plan_hash: change.plan_hash)
     recap(unreachable: 1)
     Runs::ServiceApplyJob.perform_now(change.reload.apply_run_id)
-    expect(change.reload).to have_attributes(state: "failed", failure: "Ansible didn't finish on web (1 unreachable, 0 failed)", merge_sha: nil)
+    expect(change.reload).to have_attributes(state: "failed", failure: "Can't reach web: check that it's on and that its address is right.", merge_sha: nil)
     expect(change.plan_again?).to be(false)
     expect(change.pending?).to be(false)
     expect(ServiceMarketplace.new(instance).check_and_approve?).to be(true)

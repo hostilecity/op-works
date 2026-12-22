@@ -3,6 +3,7 @@
 <section class="chg-card chg-alert <%= notice.tone %>" id="change_notice" aria-label="What happened">
   <p class="now"><%= notice.now %></p>
   <% if notice.why.present? && notice.why != notice.now %><p class="why"><%= notice.why %></p><% end %>
+  <% if page.guide %><p><%= link_to "Instance access", edit_integration_path("vm_access") %> · <%= link_to "How to set it up", page.guide %></p><% end %>
   <% if page.power_off_at && notice.now != page.power_sentence %><p><%= page.power_sentence %></p><% end %>
   <% if page.confirm_power_first? %><p>Turn it on in ESXi, or leave it off, then confirm.</p><% end %>
   <% if change.resume? %>
