@@ -32,7 +32,7 @@ module Runs
 
       def new_host(action, match)
         list = allow_list(action, match, "after") or return false
-        say(action, :after, "name")
+        named_as_its_domain(action)
         tell(action, :after, "policies", "Allow list #{list}")
         row("Protected", say(action, :after, "domain"), note: "Allow list #{list}, signs in again after #{say(action, :after, 'session_duration') { session(_1) }}")
       end
@@ -48,6 +48,9 @@ module Runs
 
         row("Who gets into #{host}", tell(action, :after, "policies", "Allow list #{now}"), was: tell(action, :before, "policies", "Allow list #{was}"))
       end
+
+      # The console names each application as its domain, which the row says. Any other name is left unsaid, so listed.
+      def named_as_its_domain(action) = action.after("name") == action.after("domain") && say(action, :after, "name")
 
       def session(value) = Generated::AccessControlFile::SESSIONS.fetch(value, value.to_s)
 
@@ -82,7 +85,7 @@ module Runs
         end
         return false unless action.create? && skips?(action)
 
-        say(action, :after, "name")
+        named_as_its_domain(action)
         tell(action, :after, "policies", "without signing in")
         row("Skips sign-in", say(action, :after, "domain"))
         effect("warn", "Anyone who can reach #{domain} gets in without signing in")

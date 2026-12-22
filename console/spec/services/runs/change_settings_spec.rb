@@ -55,6 +55,7 @@ RSpec.describe Runs::ChangeSummary, "every setting of what it describes" do
     "an allow list's save: include[].email" => "the same; the page shows the console's addresses beside this summary",
     "an allow policy changed: include[].email" => "the same; its row says that they change",
     "a new tunnel: secret" => "a secret is never shown, nor that it differs",
+    **%w[datastore datacenter type adapter_type create_directories].to_h { [ "a volume deleted: #{_1}", "goes with the volume, whose row says that it is deleted" ] },
     "a rebuild's marker: input" => "a number that only tells Terraform to rebuild, which the instance's own rows say"
   }.freeze
 
@@ -114,6 +115,10 @@ RSpec.describe Runs::ChangeSummary, "every setting of what it describes" do
     when "an instance moved" then [ change("move", root: "ci", source_root: "legacy/fleet"), [ vm, "update", old_vm("web-1"), old_vm("web-1") ], {} ]
     when "an address read again" then [ change("resize"), [ "module.web-1.cloudflare_record.this[0]", "update", record("web-1-vm"), record("web-1-vm") ], {} ]
     when "a volume grown" then [ change("volume_grow", volume_path: volume), [ "vsphere_virtual_disk.web-1_data", "update", volume_file(volume, 20), volume_file(volume, 20) ], {} ]
+    when "a volume deleted" then [ change("volume_delete", volume_path: volume), [ "vsphere_virtual_disk.web-1_data", "delete", volume_file(volume, 20), nil ], {} ]
+    when "a volume detached for its deletion"
+      [ change("volume_delete", volume_path: volume), [ vm, "update", old_vm("web-1", volumes: [ volume ]), old_vm("web-1", volumes: [ volume ]).merge("disk" => [ vm_disk("disk0", 40) ]) ],
+        { with: [ planned("vsphere_virtual_disk.web-1_data", "delete", before: volume_file(volume, 20)) ] } ]
     when "a new hostname" then [ control, [ in_access("application", "host", "app.example.net"), "create", nil, app("app.example.net") ], { held: policies } ]
     when "a hostname changed" then [ control, [ in_access("application", "host", "app.example.net"), "update", app("app.example.net"), app("app.example.net") ], { held: policies } ]
     when "a path that skips sign-in" then [ control, [ in_access("application", "bypass", "app.example.net/up"), "create", nil, new_bypass["change"]["after"] ], { held: policies } ]
@@ -153,7 +158,7 @@ RSpec.describe Runs::ChangeSummary, "every setting of what it describes" do
   end
 
   SCENARIOS = [ "a new instance", "a new address", "a new volume", "an instance resized", "an instance given a volume", "an instance rebuilt", "an instance created again", "a rebuild's marker", "an instance moved", "an address read again",
-                "a volume grown", "a new hostname", "a hostname changed", "a path that skips sign-in", "a new allow policy", "a new bypass policy", "an allow policy changed", "an allow list's save", "a new tunnel", "a tunnel's secret",
+                "a volume grown", "a volume deleted", "a volume detached for its deletion", "a new hostname", "a hostname changed", "a path that skips sign-in", "a new allow policy", "a new bypass policy", "an allow policy changed", "an allow list's save", "a new tunnel", "a tunnel's secret",
                 "a new route", "a route put back", "a new firewall rule", "a firewall rule changed", "a new port forward", "a port forward changed", "a new alias", "an alias changed", "a new alias a rule uses", "a migrated rule",
                 "an outbound rule moved", "a tenant's port group", "a tenant's VLAN", "a tenant's addresses", "a tenant's rule" ].freeze
 
@@ -192,7 +197,7 @@ RSpec.describe Runs::ChangeSummary, "every setting of what it describes" do
   def key_of(path) = path.each_with_object(+"") { |part, name| name << (part.is_a?(Integer) ? "[]" : "#{'.' unless name.empty?}#{part}") }
 
   # What the page calls the values it doesn't give as they are.
-  CALLED = { 4096 => "4 GB", "24h" => "24 hours", "/rails/storage/images/debian13-1.0.0.ova" => "debian13-1.0.0", "net-1" => "the private network", "opt7" => "tenant shop", "opw_t_shop" => "tenant shop (198.51.100.0/28)",
+  CALLED = { 4096 => "4 GB", "24h" => "24 hours", "net-1" => "the private network", "opt7" => "tenant shop", "opw_t_shop" => "tenant shop (198.51.100.0/28)",
              "opw_web" => "web-1 (web-1-vm.example.net)", "wan" => "the internet", "wanip" => "the internet", "p-office" => "Allow list office", "t-1.cfargotunnel.com" => "this tunnel", "pass" => "→" }.freeze
 
   def shows?(words, value) = Array(value).all? { |one| words.any? { _1.downcase.include?(CALLED.fetch(one, one).to_s.downcase) } }
@@ -204,15 +209,16 @@ RSpec.describe Runs::ChangeSummary, "every setting of what it describes" do
       plain = summary(change, action, after, **rest)
       type = planned(address, actions)["type"]
       expect(plain["also"]).to be_empty unless actions == "update" && before == after # as it is, all of it is said
-      odd_ones = settings(after).to_h { |path| [ path, odd(after.dig(*path)) ] }.merge(OTHERS.fetch(type, {}))
+      held = after || before # a delete has only what it was
+      odd_ones = settings(held).to_h { |path| [ path, odd(held.dig(*path)) ] }.merge(OTHERS.fetch(type, {}))
       left_out = odd_ones.filter_map do |path, value|
         next if unknown.to_h.dig(path.first) == true || Runs::PlanSettings.provider_only?(type, Runs::PlanAction::Leaf.new(path:, before: nil, after: nil, hidden: false, unknown: false, added: false, dropped: false))
-        next if actions != "create" && before.dig(*path) == value # then nothing changes
+        next if after && actions != "create" && before.dig(*path) == value # then nothing changes
 
-        facts = summary(change, action, with(after, path, value), **rest)
+        facts = after ? summary(change, action, with(after, path, value), **rest) : summary(change, [ address, actions, with(before, path, value) ], nil, **rest)
         listed = facts["also"].any? { _1["address"] == address } && !facts["complete"]
         said = words(facts)
-        shown = said != words(plain) && shows?(said, value) && (actions == "create" || shows?(said, before.dig(*path)))
+        shown = said != words(plain) && shows?(said, value) && (%w[create delete].include?(actions) || shows?(said, before.dig(*path)))
         "#{name}: #{key_of(path)}" unless listed || shown
       end
       expect(left_out.uniq).to match_array(EXCEPTIONS.keys.select { _1.start_with?("#{name}: ") })

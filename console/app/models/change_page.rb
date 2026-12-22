@@ -123,7 +123,7 @@ class ChangePage
   def progress
     return "Waiting for an earlier change to finish." if change.apply_wait == "behind"
     return "Waiting for tests to pass.#{' Nothing has been done yet.' if untouched?}" if change.apply_wait
-    return "Checking once more before anything is touched." if !change.merged? && !change.of_main?
+    return "Checking once more before anything is touched." if !change.merged? && !change.of_main? && untouched?
     return MOVE_DOING.fetch(change.move_step.to_s).call(self) if change.kind == "move"
     return "#{@name} was shut down for this, and is started again after it." if power_off_at
 

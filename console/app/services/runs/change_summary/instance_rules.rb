@@ -19,8 +19,8 @@ module Runs
         row("New instance", say(action, :after, "name"), note: made_of(action))
         path = action.after(*IMAGE)
         found = Image.find_by(ova_path: path.to_s)
-        say(action, :after, *IMAGE) { found ? "Image #{found.version}" : File.basename(path.to_s, ".ova") }
-        found ? row("System", ImageFamilies[found.family]&.label || found.family, note: "Image #{found.version}") : row("System", File.basename(path.to_s, ".ova").presence || "Not known")
+        say(action, :after, *IMAGE) { found ? "Image #{found.version}" : path }
+        found ? row("System", ImageFamilies[found.family]&.label || found.family, note: "Image #{found.version}") : row("System", path.presence || "Not known")
         disks.each { |file, disk| attached(action, file) if disk["attach"] }
         true
       end
@@ -191,10 +191,8 @@ module Runs
         row("#{@name}'s network", now, was:) if was && now
       end
 
-      def image_of(path)
-        file = File.basename(path.to_s, ".ova")
-        Image.find_by(ova_path: path.to_s)&.version || file.presence || "Not known"
-      end
+      # An image's version, or the whole path of one the console doesn't know: two folders may each have a debian13.ova.
+      def image_of(path) = Image.find_by(ova_path: path.to_s)&.version || path.presence || "Not known"
 
       # What approving a plan with nothing for the instance still does: its services and volumes are set up again (ApplyJob).
       def carries_on_rebuilding
@@ -262,7 +260,7 @@ module Runs
 
       def created_volumes = @actions.select { _1.type == "vsphere_virtual_disk" && _1.create? }.map { TerraformPlan.volume_path(_1.after("vmdk_path")) }
 
-      def volume_sizes(action) = plan_of(action).resources_of("vsphere_virtual_disk").values.to_h { [ TerraformPlan.volume_path(_1["vmdk_path"]), _1["size"] ] }
+      def volume_sizes(action, side: "after") = plan_of(action).resources_of("vsphere_virtual_disk", side:).values.to_h { [ TerraformPlan.volume_path(_1["vmdk_path"]), _1["size"] ] }
     end
   end
 end

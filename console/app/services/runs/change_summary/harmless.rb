@@ -36,7 +36,7 @@ module Runs
           "disk[].attach" => [ "whether it is a volume or the system disk, whose words say which", ->(_, leaf) { leaf.added } ],
           "disk[].unit_number" => [ "its slot, which a guest doesn't go by", ->(_, leaf) { leaf.added } ],
           "disk[].io_share_count" => [ "a normal share, as every disk's", ->(_, leaf) { leaf.added && leaf.after == 1000 } ],
-          "disk[].size" => [ "a volume's size is its own resource's, whose row says it", ->(action, leaf) { volume_sizes(action)[leaf.path[1]].then { |size| size && (leaf.after == size || (leaf.unknown && leaf.added)) } } ]
+          "disk[].size" => [ "a volume's size is its own resource's, whose row says it", ->(action, leaf) { sized_by_its_own?(action, leaf) } ]
         }.merge(FIRST_BOOT.to_h { |key| [ "extra_config.#{key}", [ "the first boot's data, made from this same request; it holds keys, so it is never shown", ->(action, leaf) { leaf.before.blank? && MADE.(action, leaf) } ] ] }),
         "vsphere_virtual_disk" => {
           "type" => [ "how every volume is stored", ->(action, leaf) { action.create? && leaf.after == "thin" } ],
@@ -95,6 +95,15 @@ module Runs
 
         _why, test = HARMLESS.dig(action.type, leaf.key)
         test ? instance_exec(action, leaf, &test) : false
+      end
+
+      # Whether a volume's size on its instance is what its own resource says: the same, not known yet on one just added,
+      # or left out (null) while the resource's size stays as it was.
+      def sized_by_its_own?(action, leaf)
+        size = volume_sizes(action)[leaf.path[1]] or return false
+        return leaf.added if leaf.unknown
+
+        leaf.after == size || (leaf.after.nil? && volume_sizes(action, side: "before")[leaf.path[1]] == size)
       end
 
       # Whether it is on the datacenter, host or datastore the plan's own lookups found.

@@ -108,6 +108,19 @@ RSpec.describe "The fleet agent as a service" do
     expect(change.attributes.to_json + instance.attributes.to_json + AuditEvent.all.to_json).not_to include(fleet_token) # nothing keeps it
   end
 
+  it "records that it touched something before the host is pre-registered" do
+    recorded = nil
+    preregisters.to_return do
+      recorded = ChangeRequest.last.touched_at
+      { status: 500, body: "{}" }
+    end
+    change = apply!({ "fleet_agent" => { "version" => "0.2.0" } })
+    expect(change.state).to eq("failed")
+    expect(tool_calls("ansible-playbook")).to be_empty
+    expect(recorded).to be_present
+    expect(change).not_to be_untouched
+  end
+
   it "asks for no token when fleet-cmdb has the stored host enrolled, a new one when it is pending, and a new host when it is gone" do
     instance.update!(fleet_host_id: 245)
     reads(245, state: "active", liveness: "online")

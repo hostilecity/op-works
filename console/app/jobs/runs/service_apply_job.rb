@@ -74,6 +74,7 @@ module Runs
             remove_runner!(log, workspace, host, env, change) if change.removes_runner?
             apply_tunnel(change, log, workspace) if terraform
             env = env.merge(tunnel_credential(change, log, workspace)) if change.tunnel_values
+            change.touched! # fleet_env may pre-register the host in fleet-cmdb, before the play
             recap = playbook(log, workspace, host, env.merge(fleet_env(log, change.root, change.instance_name, content)), check: false)
             drop_unused_host(run, log, change.root, change.instance_name)
             unless recap&.finished?

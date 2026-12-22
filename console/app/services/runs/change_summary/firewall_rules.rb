@@ -11,13 +11,22 @@ module Runs
       ACCESS_OBJECT = /\Amodule\.access_(?:tenant_)?[a-z0-9-]+\.opnsense_/
 
       def access?(action)
-        return false unless action.address.match?(ACCESS_OBJECT)
+        return false unless own_access?(action)
 
         firewall?(action) { |label, line, note, was| row(label, line, note:, was:) }
       end
 
       # A migration's plan check lets it update descriptions alone, which are harmless; anything else is listed.
-      def migrated?(action) = action.address.match?(ACCESS_OBJECT) && action.update?
+      def migrated?(action) = own_access?(action) && action.update?
+
+      # In a module of the change's own access files: the one it writes, and any it deletes. Another tenant's rules are
+      # from outside the request.
+      def own_access?(action) = action.address.match?(ACCESS_OBJECT) && own_access_modules.include?(action.address[/\Amodule\.([^.]+)\./, 1])
+
+      def own_access_modules
+        tenant = @change.files.first.to_h.dig("tenant_access", "tenant")
+        [ @change.target_path, *@change.files.filter_map { _1["delete"] } ].map { File.basename(_1.to_s, ".tf") } + (tenant ? [ Generated::TenantAccessFile.module_name(tenant) ] : [])
+      end
 
       def about_migration
         row("Rules", "Stay the same", note: "They move into one place")

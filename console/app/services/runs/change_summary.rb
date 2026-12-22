@@ -202,10 +202,12 @@ module Runs
     end
 
     # An action no rule describes, whole: every setting it changes by name, and its value where it may be shown. One
-    # that creates leaves out what nobody set, of a type whose settings are known; one that only deletes says so.
+    # that creates leaves out what nobody set, of a type whose settings are known, and one made again what only the
+    # provider keeps, which is new each time; one that only deletes says so.
     def list(action)
       leaves = action.delete? || action.forget? ? [] : action.changed
       leaves = leaves.reject { action.create? && set_by_nobody?(action, _1) }
+      leaves = leaves.reject { PlanSettings.provider_only?(action.type, _1) } if action.replace?
       @also << { "address" => action.address, "root" => Tenants::Roots.label(action.root), "action" => action.words, "own" => own_thing?(action.address), "changes" => leaves.map { listed(action, _1) } }.compact
     end
 
@@ -218,7 +220,7 @@ module Runs
 
     # Whether the address is one of the change's own things, so an action listed there isn't from outside the request.
     def own_thing?(address)
-      own = [ "module.#{@name}.", "module.tunnel_#{@name}.", "module.access_control_#{@name}.", "module.access_#{@name}.", "vsphere_virtual_disk.#{@name}_" ]
+      own = [ *own_access_modules.map { "module.#{_1}." }, "module.#{@name}.", "module.tunnel_#{@name}.", "module.access_control_#{@name}.", "module.access_#{@name}.", "vsphere_virtual_disk.#{@name}_" ]
       own << %(module.tenant["#{@change.tenant_key}"].) << %(vsphere_host_port_group.tenant["#{@change.tenant_key}"]) if @change.kind == "tenant"
       own.any? { address.start_with?(_1) } || nil
     end

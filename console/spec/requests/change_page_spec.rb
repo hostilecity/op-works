@@ -187,7 +187,7 @@ RSpec.describe "A change's page", :signed_in, type: :request do
       facts = Runs::ChangeSummary.for(change!("request"), request)
       facts["rows"] << { "label" => "Image", "was" => "a", "value" => "b", "gone" => true, "lines" => [ "one", "two" ] }
       show(waits!(ChangeRequest.last, request, summary: facts))
-      expect(page.css(".chg-rows > div").map { _1.text.squish }).to eq([ "New instance db-1 2 vCPU, 4 GB memory, 40 GB system disk, on the private network", "System debian13-1.0.0", "Image a →becomes b onetwo" ])
+      expect(page.css(".chg-rows > div").map { _1.text.squish }).to eq([ "New instance db-1 2 vCPU, 4 GB memory, 40 GB system disk, on the private network", "System /rails/storage/images/debian13-1.0.0.ova", "Image a →becomes b onetwo" ])
     end
   end
 
@@ -314,6 +314,16 @@ RSpec.describe "A change's page", :signed_in, type: :request do
       waits!(change, grown, run: run!(change, "apply", state: "failed", failure_reason: "needs_approval"))
       show(change)
       expect(text("#change_notice .now")).to eq("Something changed since you approved, so nothing more was done. Check it and approve again.")
+    end
+
+    it "says it checks before anything is touched only while nothing was" do
+      waits!(change, grown)
+      approved!(change, state: "applying", apply_run: run!(change, "apply", state: "running"))
+      show(change)
+      expect(text("#change_progress p")).to eq("Checking once more before anything is touched.")
+      change.touched! # an attached volume's Delete disconnects it before the merge
+      show(change)
+      expect(text("#change_progress p")).to eq("Working on it.")
     end
 
     it "keeps why it can't be approved beside its instance's power" do
