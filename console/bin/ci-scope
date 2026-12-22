@@ -54,6 +54,8 @@ module CiScope
     "spec/services/generated/instance_file_spec.rb" => [ "#{INSTANCES}.tf", "tf-config/modules/placement/main.tf", "tf-config/test-instance-file/**/*", ".gitignore" ],
     "spec/tasks/console_move_tasks_spec.rb" => [ "tf-config/projects/platform/instance_console.*" ],
     "spec/requests/vm_requests_spec.rb" => [ "tf-config/modules/placement/main.tf", "tf-config/projects/{homealert,fleet,shadetree,platform}/*.tf" ],
+    # The console's own instance, which config/console.yml names, so that Reboot never stops refusing it.
+    "spec/models/reboot_request_spec.rb" => [ "#{INSTANCES}.tf" ],
     "spec/services/vsphere_guestinfo_spec.rb" => [ "tf-config/modules/placement/*.tf" ],
     "spec/services/generated/tenant_root_spec.rb" => [ "tf-config/{projects,tenants}/*/.terraform.lock.hcl", "tf-config/projects/*/variables.tf", "tf-config/test-tenant-root/**/*", ".gitignore" ],
     "spec/services/generated/tenant_access_file_spec.rb" => [ "tf-config/modules/tenant_access/variables.tf", "tf-config/test-tenant-access/**/*" ],

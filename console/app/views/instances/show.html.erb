@@ -184,4 +184,4 @@
 <% else %>
   <%= render "service_tab", instance: @instance, marketplace: instance_marketplace, entry: instance_marketplace.entry(tab) %>
 <% end %>
-<% if params[:dialog] == "reboot" %><%= render "reboot_dialog", instance: @instance, reboot: @reboot %><% end %>
+<% if params[:dialog] == "reboot" %><%= render "reboot_dialog", instance: @instance, reboot: reboot_request %><% end %>

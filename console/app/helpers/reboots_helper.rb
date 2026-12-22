@@ -20,8 +20,11 @@ module RebootsHelper
   # isn't known to run.
   def reboot_in_header? = instance_reboot.nil? || instance_reboot.running? || (instance_reboot.retry? && reboot_stop.present?)
 
+  # The controller's, or, where another one shows the page again (AccessControlController), a new one.
+  def reboot_request = @reboot ||= RebootRequest.new(instance: @instance)
+
   # Why it can't be rebooted now (RebootRequest::Stop), or nil.
-  def reboot_stop = defined?(@reboot_stop) ? @reboot_stop : (@reboot_stop = @reboot.stop)
+  def reboot_stop = defined?(@reboot_stop) ? @reboot_stop : (@reboot_stop = reboot_request.stop)
 
   # The status line's words while it goes on.
   def reboot_progress(reboot)
