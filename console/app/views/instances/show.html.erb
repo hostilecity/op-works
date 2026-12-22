@@ -28,7 +28,6 @@
     <% else %><%= link_to "Reboot", reboot_dialog_path(@instance, tab:), id: "reboot_open", class: "btn-outline btn-sm2" %><% end %>
   <% end %>
 <% end %>
-<% if instance_reboot %><%= render "reboot_line", instance: @instance, reboot: instance_reboot %><% end %>
 <% values = ChangeRequest.generated_values(@instance) %>
 <dl class="flex flex-wrap gap-x-8 gap-y-2 text-sm">
   <div class="flex flex-col"><dt class="hint text-xs">Tenant</dt><dd><%= tenant_label(@instance.tenant, link: true, class: "text-primary") %></dd></div>
@@ -37,6 +36,7 @@
   <div class="flex flex-col"><dt class="hint text-xs">Operating system</dt><dd><%= @instance.os || "Not known" %></dd></div>
   <div class="flex flex-col"><dt class="hint text-xs">Network</dt><dd><%= instance_network(@instance, values) %></dd></div>
 </dl>
+<% if instance_reboot %><%= render "reboot_line", instance: @instance, reboot: instance_reboot %><% end %>
 <% if @planning_run %>
   <p id="updating" class="notice-info text-sm" role="status">Updating from vSphere: <%= link_to "#{@planning_run.job_type.humanize} ##{@planning_run.id}", run_path(@planning_run), class: "text-primary" %> is reading <%= @instance.name %> again. This page updates when it ends.</p>
 <% end %>
