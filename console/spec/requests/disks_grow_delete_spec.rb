@@ -235,8 +235,8 @@ RSpec.describe "Disks: grow and delete volumes", :signed_in, type: :request do
       # Nothing on it: still attached.
       expect(change.volume_in_use).to eq("Can't delete yet: volume data is attached to db-1. Reject this change.")
       expect(change.approve!(actor: operator, plan_hash: "p" * 64)).to be(false)
-      change.update_columns(merge_sha: "c" * 40, merged_at: Time.current)
-      expect(change.volume_in_use).to eq("Can't delete yet: volume data is attached to db-1. Main no longer declares volume data: put it back in db-1's file on main.")
+      change.update_columns(merge_sha: "c" * 40, merged_at: Time.current, pr_number: 42)
+      expect(change.volume_in_use).to eq("Can't delete yet: volume data is attached to db-1. Main no longer declares volume data: revert pull request #42 on GitHub, then refresh and reject this change.")
     end
   end
 end

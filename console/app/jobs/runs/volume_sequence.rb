@@ -22,8 +22,9 @@ module Runs
   # first unmounts it and drops its fstab line (Runs::VolumeAnsible), checking again that no service's input on main is
   # on it; nothing is applied when either fails. That runs before the merge (unmount_before_merge!), so main still
   # declares the volume if it fails, and again before the apply when the change was merged already. Until a Delete of an
-  # attached volume can work (VOLUME-DELETE-ATTACHED), it is refused before any of that: at its form, its approval, its
-  # plans and here (ChangeRequest#attached_delete), which one planned before that check may still reach.
+  # attached volume can work (VOLUME-DELETE-ATTACHED), it is refused at its form, its approval, its plans and, before its
+  # merge, here (ChangeRequest#attached_delete), which one planned before that check may still reach. Only one merged
+  # already, whose plan shows the volume on no instance, still unmounts and applies: nothing has the file then.
   module VolumeSequence
     include VolumeSize
 
@@ -136,7 +137,7 @@ module Runs
     def unmount_next(merged)
       return "nothing was merged or applied. Read the log, then Plan again" unless merged
 
-      "nothing was applied, but main no longer declares the volume, so its root's plans are refused: put it back in the instance's file on main"
+      "nothing was applied, but main no longer declares the volume, so its root's plans are refused: revert its pull request on GitHub"
     end
 
     # A service with a path on the volume in main's services file (the clone's): the Delete stops (owner, 2026-12-19). A

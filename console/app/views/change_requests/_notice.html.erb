@@ -14,8 +14,8 @@
       <% if page.power_off_at %>
         <%= button_to "#{page.name}'s power is how I want it", power_checked_change_request_path(change), class: page.confirm_power_first? ? "btn" : "btn-outline", form: { id: "power_checked" } %>
       <% end %>
-      <% if change.replan? %>
-        <%= button_to "Reject", reject_change_request_path(change), class: "btn-outline", form: { data: { turbo_confirm: "Reject this change? #{page.reject_words} Its pull request is closed." } } %>
+      <% if change.replan? || change.put_back? %>
+        <%= button_to "Reject", reject_change_request_path(change), class: "btn-outline", form: { data: { turbo_confirm: "Reject this change? #{page.reject_words}#{' Its pull request is closed.' unless change.merged?}" } } %>
       <% end %>
       <% if change.failed? && change.checks_main? && (instance = Instance.current.find_by(tenant: change.root, name: change.instance_name)) %>
         <%= link_to "#{instance.name}'s Services tab", instance_path(instance, tab: "services") %>

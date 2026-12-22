@@ -98,10 +98,14 @@ class ChangePage
   # be refused until then).
   def confirm_power_first? = power_off_at.present? && power_off_at <= RESTORES.ago
 
-  def try_again? = (change.plan_again? || unreached.present?) && !confirm_power_first?
+  def try_again? = (change.plan_again? || unreached.present?) && !confirm_power_first? && !change.put_back?
 
   # Its check never got into the instance: it is checked again, not approved.
-  def unreached = (@unreached ||= change.unreached_check)
+  def unreached
+    return @unreached if defined?(@unreached)
+
+    @unreached = change.unreached_check
+  end
 
   # Where to read how to let the console in, when that is what stopped it.
   def guide = Runs::Reach.guide(unreached || (change.failure if change.failed?))
@@ -142,6 +146,7 @@ class ChangePage
   # What rejecting it means for what was done already.
   def reject_words
     return "Nothing will be done." if untouched? && !change.merged?
+    return "Volume #{volume} stays as it is." if change.put_back?
     return "The change stays saved but isn't carried out." if untouched?
 
     "The rest isn't carried out. #{already_done}"
@@ -149,6 +154,7 @@ class ChangePage
 
   def rejected_words
     return "Nothing was done." if untouched? && !change.merged?
+    return "It wasn't carried out." if untouched? && change.attached_delete # its merge may have been reverted since
     return "The change stays saved but isn't carried out." if untouched?
 
     "It isn't carried out any further. #{already_done}"
@@ -231,6 +237,7 @@ class ChangePage
   end
 
   def failed_now
+    return "Volume #{volume} is on #{@name} on main again. Reject this change." if change.put_back?
     return "The rebuild stopped after the old instance was removed. Its volumes are kept. Try again creates the new one." if instance_gone?
     return "The rest didn't finish." if agent_gone?
     return "Nothing was changed on #{@name}." if untouched? && Runs::Reach.said(change.failure)

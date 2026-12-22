@@ -143,9 +143,9 @@ module Runs
     # controller's own target 7 (assignDisk: unit_numbers 7 to 14 are targets 8 to 15; modules/vm maps it back).
     def self.scsi_target(unit_number) = unit_number.is_a?(Integer) && unit_number >= 7 ? unit_number + 1 : unit_number
 
-    # A disk file's path as the vm module and vsphere_virtual_disk give it, without a "[datastore] " prefix or a leading
-    # slash, whichever the provider reports.
-    def self.volume_path(path) = path.to_s.sub(/\A\[[^\]]*\]\s*/, "").delete_prefix("/")
+    # A disk file's path as the vm module and vsphere_virtual_disk give it, without a "[datastore] " prefix, a leading
+    # slash or a doubled one, whichever the provider reports.
+    def self.volume_path(path) = path.to_s.sub(/\A\[[^\]]*\]\s*/, "").squeeze("/").delete_prefix("/")
 
     # A create of a rebuild marker (VOLUME-REBUILD), whatever it holds: the first plan after modules/vm took the marker
     # creates it for every VM, a move's target creates it beside the VM and record it imports, and a revert's source with
@@ -272,10 +272,7 @@ module Runs
 
     # The managed resources the root's state held when it was planned (prior_state), by address: none for a root that
     # holds nothing, such as a new tenant's empty root (TENANT-CREATE), whose data sources aren't counted.
-    def state_resources
-      walk = ->(mod) { Array(mod["resources"]).select { _1["mode"] == "managed" }.map { _1["address"] } + Array(mod["child_modules"]).flat_map(&walk) }
-      walk.(@plan.dig("prior_state", "values", "root_module") || {})
-    end
+    def state_resources = managed_in_state.map { |_, resource| resource["address"] }
 
     # The managed resources the plan changes in one module instance (module.<name>), as resource_changes has them.
     def module_changes(address) = changes.select { _1["mode"] == "managed" && _1["module_address"] == address }
@@ -480,12 +477,21 @@ module Runs
       "The plan would delete volume #{path} while it is attached to #{on.to_sentence}: refused." if on.any?
     end
 
-    # Every VM with a disk of that file, attached as a volume or not, in the refreshed state or before a change of it.
+    # Every VM with a disk of that file, attached as a volume or not, in the refreshed state or before a change of it,
+    # wherever it is declared: in the root, a module or one inside it.
     def holding(path)
-      state = observed.transform_values { _1.dig("vsphere_virtual_machine", "disk") }
-      changed = changes.select { _1["type"] == "vsphere_virtual_machine" }.map { [ _1["module_address"] || _1["address"], _1.dig("change", "before").to_h["disk"] ] }
-      held = [ *state, *changed ].select { |_, disks| Array(disks).any? { |disk| self.class.volume_path(disk.to_h["path"]) == path } }
-      held.map { |address, _| vm_name({ "module_address" => address }) || address }.uniq.sort
+      state = managed_in_state.map { |mod, resource| [ { "module_address" => mod, **resource.slice("type", "address") }, resource["values"] ] }
+      changed = changes.map { [ _1, _1.dig("change", "before") ] }
+      held = [ *state, *changed ].select do |resource, values|
+        resource["type"] == "vsphere_virtual_machine" && Array(values.to_h["disk"]).any? { self.class.volume_path(_1.to_h["path"]) == path }
+      end
+      held.map { |resource, _| vm_name(resource) }.uniq.sort
+    end
+
+    # Each managed resource in the refreshed state the plan started from, with its module's address (nil in the root).
+    def managed_in_state
+      walk = ->(mod) { Array(mod["resources"]).select { _1["mode"] == "managed" }.map { [ mod["address"], _1 ] } + Array(mod["child_modules"]).flat_map(&walk) }
+      walk.(@plan.dig("prior_state", "values", "root_module") || {})
     end
 
     # A volume's file created at an address that refresh found gone (resource_drift: deleted outside Terraform) or that the
