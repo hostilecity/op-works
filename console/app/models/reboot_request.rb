@@ -13,7 +13,8 @@ class RebootRequest
   end
 
   # What a change does to an instance, and what it is called.
-  DOING = { "request" => %w[created creation], "resize" => %w[resized resize], "rebuild" => %w[rebuilt rebuild], "move" => %w[moved move], "retire" => %w[retired retire] }.freeze
+  DOING = { "request" => %w[created creation], "resize" => %w[resized resize], "rebuild" => %w[rebuilt rebuild], "move" => %w[moved move], "retire" => %w[retired retire],
+            "rename" => %w[renamed rename] }.freeze
   NOUNS = { "services" => "services change", "tidy" => "move", "revert" => "move", "access_control" => "access change", "access_list" => "access change", "tenant" => "tenant change",
             "tenant_root" => "tenant change", "volume_add" => "volume change", "volume_attach" => "volume change", "volume_grow" => "volume change", "volume_delete" => "volume change" }.freeze
 
@@ -53,7 +54,7 @@ class RebootRequest
       Runs::RootTurn.take([ instance.tenant ])
       asked = Reboot.asked(instance) or next nil
       run = Runs.start_once!("reboot", tenant: instance.tenant, name: instance.name, actor:, look_only: true) or next nil
-      Reboot.new(run).note!(**asked.facts.slice("asked_at", "boot_id", "stopped_at").symbolize_keys)
+      Reboot.new(run).note!(**asked.facts.slice(*Reboot::CARRIED).symbolize_keys)
       run
     end
   end
@@ -91,6 +92,7 @@ class RebootRequest
     change = @board.change_on(instance.tenant) or return
     doing, noun = DOING[change.kind] || [ nil, NOUNS.fetch(change.kind, "change") ]
     named = File.basename(change.target_path.to_s).start_with?("instance_") ? change.instance_name : nil
+    named = instance.name if named && change.try(:renamed_from) == instance.name # its rename's file has its new name (INSTANCE-RENAME)
     return running(noun, change, of: named) unless doing && named
 
     running(noun, change, of: named, message: "#{named} is being #{doing}. Reboot #{named == instance.name ? 'it' : instance.name} when that's done.")

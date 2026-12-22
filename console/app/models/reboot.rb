@@ -3,7 +3,8 @@
 #
 # runs.reboot: asked_at (saved before the restart is asked for) and boot_id (the server's before it), stopped_at (its
 # tools were first seen to stop), outcome with why (a reboot not asked for), back_at and away_seconds, and checked (its
-# services check was seen to). A Check again's run (look_only) starts with the first three of the reboot it looks at.
+# services check was seen to). restarted: its new boot was seen. A Check again's run (look_only) starts with asked_at,
+# boot_id, stopped_at and restarted of the reboot it looks at (CARRIED).
 class Reboot
   # How one ends, each but back also its run's failure reason (Run::FAILURE_REASONS).
   BACK = "back".freeze
@@ -17,11 +18,30 @@ class Reboot
 
   # How long the worker waits for the instance, and how long the page says it is back.
   WAIT = 10.minutes
+  # How long a press stands before its run asks: later, it would restart the instance when nobody expects it any more, and
+  # every apply on its root would have waited.
+  STANDS_FOR = 15.minutes
+  TOO_LATE = "it waited too long".freeze
   SHOWN_FOR = 10.minutes
+
+  CARRIED = %w[asked_at boot_id stopped_at restarted].freeze
 
   attr_reader :run
 
   def initialize(run) = @run = run
+
+  # Ends those still queued past STANDS_FOR (Runs.recover_interrupted!), so the applies on their roots go on. Returns how
+  # many. A Check again that never ran leaves what it looks at unknown, as before it.
+  def self.expire!(now: Time.current)
+    Run.where(job_type: "reboot", state: "queued", created_at: ...(now - STANDS_FOR)).order(:id).pluck(:id).count do |id|
+      Run.transaction do
+        run = Run.lock.find(id)
+        next false unless run.queued?
+
+        new(run).expired!(now:)
+      end
+    end
+  end
 
   # The reboots queued or running on these roots (keys), oldest first; not Check again, which restarts nothing.
   def self.on(roots) = Run.where(job_type: "reboot", state: %w[queued running], root: roots).where.not("parameters ? 'look_only'").order(:id)
@@ -47,6 +67,15 @@ class Reboot
   def facts = run.reboot.to_h
 
   def note!(**facts) = run.update_columns(reboot: self.facts.merge(facts.stringify_keys).compact)
+
+  def expired?(now: Time.current) = run.created_at < now - STANDS_FOR
+
+  def expired!(now:)
+    note!(outcome: NOT_REBOOTED, why: TOO_LATE) unless look_only?
+    run.update_columns(summary: words(facts["outcome"]))
+    RunLog.new(run).console("Not started: it waited longer than #{STANDS_FOR.inspect}. Nothing was asked for.")
+    run.finish!("failed", reason: facts["outcome"] || LOST, actor: Audit::SYSTEM, now:, from: "queued")
+  end
 
   def time(name) = facts[name]&.then { Time.iso8601(_1) }
 

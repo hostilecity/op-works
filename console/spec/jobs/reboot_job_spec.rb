@@ -65,7 +65,7 @@ RSpec.describe Runs::RebootJob do
       run = reboot
       expect(run.reboot).not_to have_key("boot_id")
       ends(run, "back", "web-1 is back.") # no answer before, so how long isn't known
-      expect(lines(run).first).to eq("No answer over SSH before the restart: going on without it.")
+      expect(lines(run).first).to eq("No answer over SSH: going on without knowing whether a backup of its own runs.")
 
       travel_to(epoch)
       Run.where(job_type: "reboot").delete_all
@@ -74,8 +74,11 @@ RSpec.describe Runs::RebootJob do
     end
 
     it "takes an answer that isn't a boot id and an uptime for none" do
-      self.ssh = ->(t) { [ "Your account has expired", "" ] }
-      ends(reboot, "no_sign_in", "web-1 restarted, but the console can't sign in to it.", check_again: true)
+      [ "Your account has expired", "caf\xE9" ].each do |said| # the second isn't UTF-8
+        self.ssh = ->(_) { [ said, "" ] }
+        travel_to(epoch)
+        ends(reboot, "not_known", "web-1 is running. The console can't tell whether it restarted.")
+      end
     end
 
     it "stays back when its services check can't start, and says so" do
@@ -157,17 +160,41 @@ RSpec.describe Runs::RebootJob do
       expect(RebootRequest.new(instance: web)).to be_asked_before
     end
 
-    it "restarted but can't be signed in to, when its tools stopped and ran again: at once without Instance access, after 10 minutes with it" do
+    it "can't tell whether it restarted when only its tools stopped and ran again: at once without Instance access, after 10 minutes with it" do
       self.ssh = ->(_) { nil }
-      ends(reboot, "no_sign_in", "web-1 restarted, but the console can't sign in to it.", check_again: true)
+      ends(reboot, "not_known", "web-1 is running. The console can't tell whether it restarted.")
       expect(passed).to eq(600)
       Integration.for("vm_access").destroy!
       travel_to(epoch)
-      ends(reboot, "no_sign_in", "web-1 restarted, but the console can't sign in to it.", check_again: true)
+      run = reboot
+      ends(run, "not_known", "web-1 is running. The console can't tell whether it restarted.")
       expect(passed).to eq(60)
+      expect(lines(run).first).to eq("Instance access isn't set up: going on without knowing whether a backup of its own runs.")
     end
 
-    it "can't be signed in to either when SSH showed the new boot and then stopped answering" do
+    it "says when the Instance access key can't be opened, and that a backup wasn't looked for" do
+      [ CredentialBox::Unreadable, CredentialBox::NoKey ].each do |error|
+        travel_to(epoch)
+        allow_any_instance_of(Integration).to receive(:credential).and_wrap_original { |original| original.receiver.provider == "vm_access" ? raise(error) : original.call }
+        run = reboot
+        ends(run, "not_known", "web-1 is running. The console can't tell whether it restarted.")
+        expect(lines(run).first).to eq("The Instance access key can't be opened by this worker (test it in Settings, Integrations): going on without knowing whether a backup of its own runs.")
+        expect(ssh_calls).to be_empty
+      end
+    end
+
+    it "was not rebooted when it waited longer than 15 minutes, however it was held" do
+      run = press
+      travel 15.minutes + 1.second
+      ends(perform(run), "not_rebooted", "web-1 was not rebooted: it waited too long.", retry: true)
+      expect(guest).not_to have_received(:reboot)
+      expect(ssh_calls).to be_empty
+      run = press
+      travel 14.minutes
+      expect(perform(run).state).to eq("succeeded")
+    end
+
+    it "restarted but can't be signed in to when SSH showed the new boot and then stopped answering" do
       self.tools = ->(t) { t < 10 || t > 590 || Integrations::Http::Unreachable.new("no") }
       self.ssh = ->(t) { [ new_boot, t - 58 ] if t.between?(60, 300) }
       ends(reboot, "no_sign_in", "web-1 restarted, but the console can't sign in to it.", check_again: true)
@@ -205,7 +232,7 @@ RSpec.describe Runs::RebootJob do
       allow_any_instance_of(Runs::Command).to receive(:run).and_raise(Runs::Failure.new("interrupted", "the worker stopped ssh"))
       expect(reboot).to have_attributes(failure_reason: "interrupted")
       allow_any_instance_of(Runs::Command).to receive(:run).and_raise(Runs::Failure.new("error", "ssh ran longer than 20 seconds and was stopped"))
-      expect(reboot).to have_attributes(failure_reason: "no_sign_in") # an answer that never ends is none
+      expect(reboot).to have_attributes(failure_reason: "not_known") # an answer that never ends is none
     end
 
     it "gives vSphere a beat that ends it once the run was ended" do
@@ -294,10 +321,11 @@ RSpec.describe Runs::RebootJob do
       expect(guest).to have_received(:reboot).once
     end
 
-    it "says it restarted, when the reboot before saw it stop and only its tools answer now" do
-      restarts(up: 700)
-      self.ssh = ->(_) { nil }
-      reboot
+    it "keeps that the reboot before saw the new boot, when only the tools answer now" do
+      self.tools = ->(t) { t < 10 }
+      self.ssh = ->(t) { [ new_boot, t - 58 ] if t.between?(60, 300) }
+      ends(reboot, "not_back", "web-1 isn't back after 10 minutes. Look at its console in ESXi.", check_again: true)
+      self.tools = ->(_) { true }
       ends(check_again, "no_sign_in", "web-1 restarted, but the console can't sign in to it.", check_again: true)
       expect(guest).to have_received(:reboot).once
     end

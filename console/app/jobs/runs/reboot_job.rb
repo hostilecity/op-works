@@ -2,7 +2,8 @@ module Runs
   # Reboots one instance (INSTANCE-REBOOT, FR-2.5; ADR 0001's exception): asks its guest for a clean restart through the
   # vSphere API (RebootGuest, and nothing else: no power off, power on or reset) and waits until it is back. In order:
   #
-  # 1. checks again what the button checked (RebootRequest, with this run as its place), then reads its power and its guest
+  # 1. checks that the press still stands (Reboot::STANDS_FOR) and again what the button checked (RebootRequest, with this
+  #    run as its place), then reads its power and its guest
   #    tools live;
   # 2. looks over SSH, when Instance access is set up, for a backup its own timer started, and reads its boot id, which is
   #    new at every boot. No answer stops nothing: that may be why it is being rebooted;
@@ -64,6 +65,7 @@ module Runs
       integration = Integration.for(provider)
       [ integration.settings, integration.credential ] if integration.set_up?
     rescue CredentialBox::Unreadable, CredentialBox::NoKey
+      (@unopened ||= []) << provider
       nil
     end
 
@@ -73,6 +75,7 @@ module Runs
 
     # Step 1. The console's own instance is among what stops it (RebootRequest#stop).
     def ready!
+      not_rebooted!(Reboot::TOO_LATE) if @reboot.expired?
       instance = Instance.current.find_by(tenant: @run.root, name: @name) or not_rebooted!("it isn't in #{Tenants::Roots.label(@run.root)} now")
       stop = RebootRequest.new(instance:, place: @run).stop
       not_rebooted!(stop.why) if stop
@@ -89,7 +92,7 @@ module Runs
     # Step 3. A refusal from the host asked for nothing, so it leaves no asked_at. Any other error may have come after it was
     # asked: it is waited for all the same.
     def ask!(before)
-      say("No answer over SSH before the restart: going on without it.") unless before
+      say("#{no_look}: going on without knowing whether a backup of its own runs.") unless before
       @reboot.note!(asked_at: Time.current.utc.iso8601(6), boot_id: before&.boot_id)
       guest.reboot(@name) ? say("Asked #{@name} to restart.") : not_asked!("vSphere has no instance of that name")
     rescue VsphereGuestinfo::Refused, VsphereGuestinfo::Fault => e
@@ -97,6 +100,13 @@ module Runs
       not_asked!("vSphere refused it")
     rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
       say("vSphere: #{e.message}. The restart may have been asked for: waiting to see.")
+    end
+
+    # Why it wasn't looked at over SSH before the restart.
+    def no_look
+      return "No answer over SSH" if @access
+
+      Array(@unopened).include?("vm_access") ? "The Instance access key can't be opened by this worker (test it in Settings, Integrations)" : "Instance access isn't set up"
     end
 
     def not_asked!(why)
@@ -113,12 +123,14 @@ module Runs
         started = Time.current
         tools = tools?
         answer = look(BOOT)
-        if answer && restarted?(answer) then first ||= answer.at
+        if answer && restarted?(answer)
+          first ||= answer.at
+          @reboot.note!(restarted: true)
         elsif answer then last = answer.at
         end
         return back!(last, first) if tools && first && answer
-        # Without a way in, nothing more can be learned once it has restarted.
-        ending!(tools, answer, seen: first || stopped?) if Time.current >= deadline || (tools && stopped? && @access.nil?)
+        # Without a way in, nothing more can be learned once its tools have stopped and run again.
+        ending!(tools, answer) if Time.current >= deadline || (tools && stopped? && @access.nil?)
 
         beat!
         pause([ LOOK_EVERY - (Time.current - started), 0 ].max)
@@ -149,13 +161,13 @@ module Runs
       saved ? answer.boot_id != saved : answer.uptime < answer.at - @reboot.time("asked_at")
     end
 
-    # seen: whether it was seen to restart, or to stop.
-    def ending!(tools, answer, seen:)
+    # That it restarted is said only when its new boot was seen: tools that stop and run again may have been restarted alone.
+    def ending!(tools, answer)
       raise_ended(Reboot::STILL_RUNNING) if answer && !restarted?(answer)
       raise_ended(Reboot::LOST) if tools.nil?
       raise_ended(Reboot::NOT_BACK) unless tools
 
-      raise_ended(seen ? Reboot::NO_SIGN_IN : Reboot::NOT_KNOWN)
+      raise_ended(@reboot.facts["restarted"] ? Reboot::NO_SIGN_IN : Reboot::NOT_KNOWN)
     end
 
     # Step 5, once that it is back is saved.
@@ -192,7 +204,7 @@ module Runs
       out = File.join(@dir, "look")
       at = Time.current
       command(@log, timeout: 20.seconds).run([ *ssh, host, script ], chdir: @dir, allow_failure: true, stdout_to: out, quiet: true)
-      read(at, File.read(out).lines(chomp: true))
+      read(at, File.read(out).scrub.lines(chomp: true))
     rescue Runs::Failure => e
       raise if e.reason == "interrupted" # the worker is stopping
 

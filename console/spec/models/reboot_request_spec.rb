@@ -119,6 +119,14 @@ RSpec.describe RebootRequest do
     expect(stop(instance!("lb-1", tenant: "legacy/fleet"))).to be_nil
   end
 
+  # Not a kind yet (INSTANCE-RENAME): its file has the new name, while the instance has the old one.
+  it "waits for a rename, its own by either name" do
+    rename = Struct.new(:kind, :target_path, :instance_name, :renamed_from).new("rename", "tf-config/tenants/app/instance_web-2.tf", "web-2", "web-1")
+    board = instance_double(RebootBoard, retired?: false, vsphere?: true, change_on: rename)
+    expect(stop(board:)).to have_attributes(short: "Reboot after [the rename]", message: "web-1 is being renamed. Reboot it when that's done.")
+    expect(stop(db, board:).short).to eq("Reboot after [web-2's rename]")
+  end
+
   it "can't be off or suspended, as last read; the worker reads that live instead" do
     { "off" => "Powered off", "suspended" => "Suspended" }.each do |state, words|
       web.update!(power_state: state)

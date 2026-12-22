@@ -95,6 +95,46 @@ RSpec.describe Runs::RootTurn do
       expect(apply(run).state).to eq("succeeded")
     end
 
+    it "ends a reboot still queued after 15 minutes, freeing the apply behind it, and leaves a younger one" do
+      run = approve
+      old = press(web)
+      expect(apply(run)).to be_parked
+      run.update_columns(heartbeat_at: 1.day.from_now) # its job is pending in the queue, which specs don't have
+      travel 14.minutes
+      young = press(db)
+      expect(Runs.recover_interrupted!).to eq(0)
+      travel 2.minutes
+      expect(Runs.recover_interrupted!).to eq(1)
+      expect(old.reload).to have_attributes(state: "failed", failure_reason: "not_rebooted", summary: "web-1 was not rebooted: it waited too long.")
+      expect(Reboot.shown(web)).to have_attributes(outcome: "not_rebooted", retry?: true)
+      expect(perform(old)).to have_attributes(state: "failed") # its job, late, does nothing
+      expect(guest).not_to have_received(:reboot)
+      expect(young.reload).to be_queued
+      perform(young)
+      expect(apply(run).state).to eq("succeeded")
+    end
+
+    it "ends an old Check again too, which leaves what it looks at unknown" do
+      restarts(up: 5000)
+      reboot(web)
+      look = RebootRequest.new(instance: web).check_again!(actor: operator)
+      travel 16.minutes
+      Runs.recover_interrupted!
+      expect(look.reload).to have_attributes(state: "failed", failure_reason: "lost")
+      expect(Reboot.shown(web)).to have_attributes(outcome: "lost", check_again?: true)
+    end
+
+    it "leaves one the worker took as it was being ended" do
+      reboot = press(web)
+      travel 16.minutes
+      allow(Run).to receive(:lock).and_wrap_original do |original|
+        Run.where(id: reboot.id).update_all(state: "running", heartbeat_at: Time.current)
+        original.call
+      end
+      expect(Reboot.expire!).to eq(0)
+      expect(reboot.reload).to be_running
+    end
+
     it "ends a queued reboot whose job the queue lost, and only that one" do
       solid_queue_jobs_table
       SolidQueue::Job.connection.create_table(:solid_queue_failed_executions) { |t| t.bigint :job_id }
@@ -102,7 +142,7 @@ RSpec.describe Runs::RootTurn do
       reboot = press(web)
       solid_queue_job(reboot)
       Runs.recover_interrupted!
-      expect(reboot.reload).to be_queued # waits its turn, however long
+      expect(reboot.reload).to be_queued # waits its turn
       SolidQueue::Job.connection.execute("INSERT INTO solid_queue_failed_executions (job_id) SELECT id FROM solid_queue_jobs")
       expect(Runs.recover_interrupted!).to eq(1)
       expect(reboot.reload).to have_attributes(state: "failed", failure_reason: "not_queued")
