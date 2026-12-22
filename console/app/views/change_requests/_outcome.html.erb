@@ -1,0 +1,47 @@
+<%# Where the change stands besides its summary: what the worker is doing, how it ended, and what follows it. %>
+<%# locals: (change:, page:) %>
+<% if change.legacy? %>
+  <section class="chg-card chg-say" id="legacy_change"><p>An old kind of change, kept to read.</p></section>
+<% elsif change.proposing? %>
+  <section class="chg-card chg-say" id="change_progress">
+    <p>You can approve once this is checked.</p>
+    <% if change.access_list %><%= render "access_list", change: %><% end %>
+    <% if (run = change.latest_run) %><div class="chg-line"><%= link_to "View log", run_path(run) %></div><% end %>
+  </section>
+<% elsif change.applying? %>
+  <section class="chg-card chg-say" id="change_progress">
+    <p role="status">
+      <% if (behind = page.behind) %>Waiting for <%= link_to ChangeTitle.new(behind).now, change_request_path(behind) %> to finish.
+      <% else %><%= page.progress %><% end %>
+    </p>
+    <div class="chg-line">
+      <% if change.rejectable_while_waiting? %>
+        <%= button_to "Reject", reject_change_request_path(change), class: "btn-outline", form: { data: { turbo_confirm: "Reject this change? It stops here. #{page.reject_words}" } } %>
+      <% end %>
+      <% if (run = change.latest_run) %><%= link_to "View log", run_path(run) %><% end %>
+    </div>
+  </section>
+<% elsif change.rejected? %>
+  <section class="chg-card chg-say"><p>Rejected by <%= change.ended_by_label %>. <%= page.rejected_words %></p></section>
+<% elsif change.superseded? %>
+  <section class="chg-card chg-say" id="change_replaced">
+    <% if (later = change.superseded_by) %>
+      <p><%= "Nothing was done. " if page.untouched? %><%= link_to "#{ChangeTitle.new(later).now}, change ##{later.id}", change_request_path(later) %>, took its place.</p>
+    <% elsif page.undone? %>
+      <% undo = change.revert_change %>
+      <p><%= page.name %> stays in <%= change.source_label %>.<% if undo %> <%= link_to "#{ChangeTitle.new(undo).now}, change ##{undo.id}", change_request_path(undo) %>, put everything back.<% end %></p>
+    <% else %>
+      <% ended = Tenant.find_by(key: change.tenant_key)&.delete_change_request %>
+      <p>Its tenant's deletion<% if ended %>, <%= link_to "change ##{ended.id}", change_request_path(ended) %>,<% end %> took its place.</p>
+    <% end %>
+    <% if change.failure.present? %><p class="chg-small"><%= change.failure %></p><% end %>
+  </section>
+<% elsif page.ungrown? %>
+  <section class="chg-card chg-say"><p><%= page.name %> is off. The filesystem grows once it's running.</p></section>
+<% elsif change.kind == "move" && change.applied? %>
+  <%= render "move_done", change:, page: %>
+<% end %>
+<% if change.moving? && change.applying? %>
+  <p class="chg-small" id="move_holds">Other changes to <%= change.source_label %>, <%= change.target_label %> and the network rules wait until this is done.</p>
+<% end %>
+<% if change.fleet_state %><%= render "fleet_cmdb", change: %><% end %>

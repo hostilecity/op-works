@@ -159,10 +159,15 @@ class AccessControl
   # A retire that would take Cloudflare Access's variables out of the root while an open change adds an access-control
   # file there would leave that file without them: refused until that change is applied or rejected.
   def retire_refusal
+    adding = retire_blocker or return nil
+    "Change ##{adding.id} adds Cloudflare Access in #{instance.tenant_label}'s root, whose variables.tf retiring #{instance.name} rewrites: finish it first."
+  end
+
+  # That open change, or nil.
+  def retire_blocker
     return nil unless installed? && others_on_main.empty? && pending_additions.any?
 
-    adding = ChangeRequest.pending.where(kind: "access_control").find { (self.class.entries(_1).map(&:first) & pending_additions).any? }
-    "Change ##{adding.id} adds Cloudflare Access in #{instance.tenant_label}'s root, whose variables.tf retiring #{instance.name} rewrites: finish it first."
+    ChangeRequest.pending.where(kind: "access_control").find { (self.class.entries(_1).map(&:first) & pending_additions).any? }
   end
 
   # What a retire deletes beside the instance's file (owner, 2026-12-17, as for Cloudflare Tunnel): its access-control

@@ -1,0 +1,67 @@
+<%# The change's full record: its plan and commits, changed files, pull request and runs, and a move's folders, addresses
+    and steps. Closed, but when something is deleted or replaced, or there is no summary to approve by (owner, 2026-12-21). %>
+<%# locals: (change:, page:) %>
+<details class="chg-card chg-tech" id="technical_details" data-controller="keep-open" data-action="turbo:before-morph-attribute->keep-open#keep"<%= " open" if page.details_open? %>>
+  <summary>Technical details</summary>
+  <div class="bd">
+    <section class="part" aria-labelledby="plan_heading">
+      <h2 id="plan_heading">Plan <% if change.plan_run %><%= link_to "Full log", run_path(change.plan_run) %><% end %></h2>
+      <% if change.plan_run&.summary.present? %>
+        <% text = plan_text(change.plan_run) %>
+        <% if text.cut && text.lines.any? %><p class="chg-small" id="plan_cut">Its start isn't here. It's in <%= link_to "the full log", run_path(change.plan_run) %>.</p><% end %>
+        <pre class="chg-log" tabindex="0" aria-label="Plan"><% text.lines.each do |line| %><%= plan_line(line) %><% end %><% if text.lines.empty? || change.roots.size > 1 %><%= change.plan_run.summary %><% end %></pre>
+        <p class="chg-small" id="planned_of">
+          <% if change.kind == "tenant_root" %>
+            Terraform's plan, read only, of <span class="font-mono"><%= Tenants::Roots.path(change.root) %></span> on main before the deletion: the folder can't be planned once it's gone.
+          <% elsif change.kind == "services" %>
+            Ansible's check, which changes nothing<%= ", with Terraform's plan of the tunnel" if change.tunnel? %>.
+          <% else %>
+            Terraform's plan, read only.
+          <% end %>
+        </p>
+      <% else %>
+        <p class="chg-small">Not planned yet.</p>
+      <% end %>
+    </section>
+    <section class="part" aria-labelledby="files_heading">
+      <h2 id="files_heading">Changed files</h2>
+      <% if change.of_main? %><p class="chg-small" id="no_files"><%= change.kind == "access_list" ? "None: an allow list's addresses are kept in the console." : "None: main's own file is checked." %> There's nothing to merge.</p><% end %>
+      <ul class="fl">
+        <% change.files.reject { _1.key?("access_list") }.zip(change.paths).each do |file, path| %>
+          <li><span class="font-mono"><%= path %><%= "/" if change.kind == "tenant_root" %></span>
+            <span class="chip"><%= if change.kind == "tenant_root" then "deleted, the whole folder" elsif file.key?("delete") then "deleted" elsif change.checks_main? then "not written" else "generated" end %></span></li>
+        <% end %>
+      </ul>
+      <% if change.kind == "tenant_root" && (names = Tenant.find_by(key: change.root)&.root_files).present? %>
+        <p class="chg-small" id="root_deletion_files">Hand-written files included: <span class="font-mono"><%= names.join(", ") %></span></p>
+      <% end %>
+    </section>
+    <section class="part" aria-label="Commits">
+      <dl class="kv">
+        <% if (url = pull_request_url(change)) %>
+          <dt>Pull request</dt><dd><%= link_to url, target: "_blank", rel: "noopener noreferrer" do %>#<%= change.pr_number %> on GitHub <span aria-hidden="true">↗</span><span class="sr-only"> (opens in a new tab)</span><% end %><%= ", merged #{clock(change.merged_at)}" if change.merged_at %></dd>
+        <% end %>
+        <% if change.plan_run && change.kind == "tenant_root" && change.base_sha %>
+          <dt>Planned commit</dt><dd><span class="font-mono"><%= change.base_sha.first(7) %></span> on main, the pull request's parent</dd>
+        <% elsif change.plan_run && change.head_sha %>
+          <dt>Planned commit</dt><dd><span class="font-mono"><%= change.head_sha.first(7) %></span><%= change.of_main? || (change.merged? && change.base_sha.nil?) ? " on main" : ", the pull request's head" %></dd>
+          <% if change.base_sha %><dt>On top of</dt><dd><span class="font-mono"><%= change.base_sha.first(7) %></span> on main</dd><% end %>
+        <% end %>
+        <% if change.merge_sha %><dt>Merged as</dt><dd><span class="font-mono"><%= change.merge_sha.first(7) %></span></dd><% end %>
+        <% unless change.legacy? %><dt><%= "Folder".pluralize(change.roots.size) %></dt><dd class="font-mono"><%= change.roots.map { Tenants::Roots.path(_1) }.join(", ") %></dd><% end %>
+        <dt>Requested by</dt><dd><%= change.requested_by_label %>, <%= clock(change.created_at) %></dd>
+      </dl>
+    </section>
+    <% if change.kind == "move" %><%= render "move_record", change:, page: %><% end %>
+    <% if (runs = change_runs(change)).any? %>
+      <section class="part" aria-labelledby="runs_heading">
+        <h2 id="runs_heading">Runs</h2>
+        <ul class="runs">
+          <% runs.each do |run| %>
+            <li><%= link_to "#{run.job_type.humanize} ##{run.id}", run_path(run) %><span><%= run_state_words(run) %></span><span><%= run_duration(run) %></span></li>
+          <% end %>
+        </ul>
+      </section>
+    <% end %>
+  </div>
+</details>

@@ -117,11 +117,11 @@ RSpec.describe RebuildRequest do
     expect(refusal).to start_with("db-1's move (#7) still has its import and removed files on main")
     allow(ChangeRequest).to receive(:pending_tidy_for).with("db-1").and_return(move)
     expect(refusal).to eq("db-1's move's tidy change (#7) is still open: apply it first.")
-    expect(described_class.new(instance:).blocked).to have_attributes(short: "Finish [its move] first", target: move)
+    expect(described_class.new(instance:).blocked).to have_attributes(short: "[Finish its move] first", target: move)
     # Another instance's move holds the tenant.
     allow(ChangeRequest).to receive_messages(pending_tidy_for: nil, untidy_move_of: nil, hold_refusal: "Tenant fleet is held by move #7 (web): resume or finish it first.")
     allow(RootHold).to receive(:on).and_return(instance_double(RootHold, change_request: move))
-    expect(described_class.new(instance:).blocked).to have_attributes(message: start_with("Tenant fleet is held"), short: "Finish [the move under way] first", target: move)
+    expect(described_class.new(instance:).blocked).to have_attributes(message: start_with("Tenant fleet is held"), short: "[Finish the move under way] first", target: move)
   end
 
   it "asks for the name typed when a service keeps data on the system disk, which the rebuild makes again, and records what it confirmed" do

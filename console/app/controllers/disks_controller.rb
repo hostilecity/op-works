@@ -33,7 +33,7 @@ class DisksController < ApplicationController
     form = params[:resize_request].is_a?(ActionController::Parameters) ? params[:resize_request].permit(:disk_gb, :accept_warning) : {}
     @grow = ResizeRequest.new(instance:, disk_only: true, **form.to_h.symbolize_keys)
     change = @grow.submit!(actor: Current.operator)
-    return redirect_to(change_request_path(change), notice: "Growing #{instance.name}'s system disk. The worker is opening the pull request and planning it.") if change
+    return redirect_to(change_request_path(change), notice: "Growing #{instance.name}'s system disk. It needs your approval once it is ready.") if change
 
     load_rows
     render :index, status: :unprocessable_content
@@ -46,7 +46,7 @@ class DisksController < ApplicationController
     change = @volume.submit!(actor: Current.operator)
     if change
       words = @volume.attach? ? "Attaching #{@volume.volume_name} to #{@volume.instance.name}" : "Adding #{@volume.volume_name} to #{@volume.instance.name}"
-      return redirect_to(change_request_path(change), notice: "#{words}. The worker is opening the pull request and planning it.")
+      return redirect_to(change_request_path(change), notice: "#{words}. It needs your approval once it is ready.")
     end
 
     load_rows
@@ -91,7 +91,7 @@ class DisksController < ApplicationController
 
   def submit_volume_change(verb)
     change = @volume_change.submit!(actor: Current.operator)
-    return redirect_to(change_request_path(change), notice: "#{verb} #{@volume_change.volume.name}. The worker is opening the pull request and planning it.") if change
+    return redirect_to(change_request_path(change), notice: "#{verb} #{@volume_change.volume.name}. It needs your approval once it is ready.") if change
 
     load_rows
     render :index, status: :unprocessable_content

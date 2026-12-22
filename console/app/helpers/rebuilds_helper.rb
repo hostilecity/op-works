@@ -1,17 +1,7 @@
 # The Settings tab's Image card and its Rebuild dialog in words (VOLUME-REBUILD; mockups settings-tab*.html; screen
 # principles, owner, 2026-12-21): one line for each state, and nothing that doesn't apply to the instance.
 module RebuildsHelper
-  RUNNING = %i[backing_up waiting rebuilding].freeze
-
-  def rebuild_under_way?(rebuild) = RUNNING.include?(rebuild.status&.state)
-
-  # Whether the card offers a rebuild: nothing stops it, and none is under way.
-  def rebuild_offered?(rebuild) = !rebuild_under_way?(rebuild) && rebuild.blocked.nil?
-
-  # The dialog is open when asked for (?dialog=rebuild) and offered, or on a refused form's answer.
-  def rebuild_dialog?(rebuild) = params[:dialog] == "rebuild" && (rebuild.errors.any? || rebuild_offered?(rebuild))
-
-  def rebuild_dialog_path(instance, **) = instance_path(instance, tab: "settings", dialog: "rebuild", **)
+  def rebuild_dialog_path(instance, **) = setting_dialog_path(instance, :rebuild, **)
 
   # The image the instance runs, by name, or nil when it isn't known.
   def running_image(instance) = instance.image&.version || File.basename(instance.ovf_path.to_s, ".ova").presence
@@ -61,18 +51,10 @@ module RebuildsHelper
   # :dialog, the rebuild again when it didn't; or nil, when the change's own page is where it goes on (Plan again).
   def rebuild_retry(instance, rebuild)
     change = rebuild.status.change
-    return (:dialog unless rebuild.blocked) unless change&.applied?
+    return (:dialog if setting_offered?(:rebuild, rebuild)) unless change&.applied?
     return :volumes if RebuildRequest.retry_change(instance, change.id)
 
     :services if rebuild.status.run&.job_type == "service_install" && instance_marketplace.retry_install?
-  end
-
-  # Why it can't be rebuilt, in a few words, linked to where that is dealt with.
-  def rebuild_why(instance, blocked)
-    before, words, after = blocked.short.match(/\A([^\[]*)(?:\[([^\]]+)\](.*))?\z/).captures
-    return before unless words
-
-    safe_join([ before, link_to(words, rebuild_blocked_path(instance, blocked.target)), after ])
   end
 
   private
@@ -82,14 +64,5 @@ module RebuildsHelper
     return "Rebuilding… new system disk" unless change.applied?
 
     change.services_plan_hash ? "Rebuilding… setting up services" : "Rebuilding… starting"
-  end
-
-  def rebuild_blocked_path(instance, target)
-    case target
-    when :disks then disks_path(instance: instance.name)
-    when :images then images_path
-    when Run then run_path(target)
-    else change_request_path(target)
-    end
   end
 end

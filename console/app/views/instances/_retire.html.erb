@@ -1,34 +1,13 @@
-<%# Retire (P2-RESIZE-RETIRE, FR-2.3; mockup instance.html card F). A refusal is said in place of the button. %>
+<%# The Settings tab's Retire card (SETTINGS-TAB, P2-RESIZE-RETIRE, FR-2.3; mockups settings-tab*.html): Retire, whose
+    dialog says what is kept and what goes, and takes the name typed. %>
 <%# locals: (instance:, retire:) %>
-<section class="card flex flex-col gap-3" id="retire" aria-labelledby="retire_heading">
-  <h2 id="retire_heading" class="text-base font-medium">Retire</h2>
-  <% if (refusal = retire.refusal) %>
-    <p><%= status(:warn, "Can't retire here") %></p>
-    <p class="hint"><%= refusal %></p>
-  <% else %>
-    <p>Opens a pull request that removes <span class="font-mono text-xs break-all"><%= instance.instance_file %></span>: the apply destroys the instance and its disk.</p>
-    <p class="hint">
-      Once applied, the console retires its host in fleet-cmdb too, if the console pre-registered it (ADR 0015). A host enrolled
-      by hand is yours to retire in fleet-cmdb<% if (url = fleet_cmdb_host_url(instance)) %> (<%= fleet_cmdb_link("find #{instance.name} in fleet-cmdb", url) %>)<% end %>;
-      the change's page says which.
-    </p>
-    <% if retire.tunnel? %>
-      <div class="notice-alert" role="note" id="retire_tunnel"><p>Cloudflare Tunnel goes too: the change also removes <span class="font-mono text-xs break-all"><%= Generated::TunnelFile.path_for(instance.tenant, instance.name) %></span>, so the apply destroys the tunnel and its routes' DNS records.</p></div>
-    <% end %>
-    <% if (lost = retire.tenant_egress).any? %>
-      <div class="notice-alert" role="note"><p>Tenant <%= Tenant.by_key(instance.tenant)&.network_tenant&.name || Tenants::Roots.name_of(instance.tenant) %> loses egress to <%= RetireRequest.egress_words(lost) %>: <%= instance.name %>'s access file holds it for the whole tenant. Add it on another of its instances once the removal is applied.</p></div>
-    <% end %>
-    <% if (losing = retire.rules_losing).any? %>
-      <%# ACCESS-PORTS: its tenant's rules lose it in a change opened beside the retire; a rule left with no target goes. %>
-      <% name = ->(rule) { "#{TenantAccessRequest.source_label(rule).upcase_first}'s rule" } %>
-      <% removed = retire.rules_removed %>
-      <p id="retire_rules">Retiring removes it from <%= html_sentence(losing.map { link_to(name.(_1), tenant_access_url(retire.rules_tenant, anchor: "rule-#{_1['id']}"), class: "text-primary") }) %><% if removed.any? %> (<%= removed.map { name.(_1) }.to_sentence %> <%= removed.one? ? "goes" : "go" %>: no target left)<% end %>.</p>
-    <% end %>
-    <% if retire.errors[:base].any? %>
-      <div class="notice-alert" role="alert"><% retire.errors[:base].each do |message| %><p><%= message %></p><% end %></div>
-    <% end %>
-    <%= form_with url: retire_instance_path(instance), method: :post, data: { turbo: false } do %>
-      <%= render "shared/confirm_name", name: instance.name, button: "Retire #{instance.name}", action: "retire" %>
-    <% end %>
-  <% end %>
+<section class="setting gone" id="retire" aria-labelledby="retire_heading">
+  <div class="setting-row">
+    <div class="min-w-0">
+      <h2 id="retire_heading">Retire instance</h2>
+      <p>Removes <%= instance.name %> and its system disk</p>
+    </div>
+    <%= render "setting_act", instance:, action: :retire, request: retire, label: "Retire", css: "btn-danger-outline" %>
+  </div>
+  <%= render "setting_status", instance:, action: :retire, request: retire %>
 </section>

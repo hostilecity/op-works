@@ -26,7 +26,7 @@ RSpec.describe "Instance page", :signed_in, type: :request do
     expect(page.text).to include("Running", "Protected")
     expect(page.css("dl div").map { _1.css("dt, dd").map(&:text).join(" ").squish })
       .to eq([ "Tenant fleet (Legacy) Legacy", "Address fleet-vm.example.net, 192.0.2.21", "Size, as vSphere reports 2 vCPU, 4 GB, 40 GB", "Operating system Debian 13", "Network Not recorded: created before the console" ])
-    expect(page.css("a.btn-outline").map { [ _1.text, _1["href"] ] }).to eq([ [ "Resize", instance_path(fleet, tab: "settings", anchor: "resize_heading") ] ])
+    expect(page.css("a.btn-outline").map { [ _1.text, _1["href"] ] }).to be_empty # Resize is on Settings (SETTINGS-TAB)
     # No Backups tab: backups are part of PostgreSQL (SERVICES-MARKETPLACE), whose tab comes once it is applied. No Access
     # tab (ACCESS-PORTS): its exposed ports are on the Overview's Network card.
     expect(tabs).to eq([ [ "Overview", "page" ], [ "Services", nil ], [ "Settings", nil ] ])

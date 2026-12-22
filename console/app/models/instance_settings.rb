@@ -1,0 +1,96 @@
+# Where an instance's Settings actions stand (SETTINGS-TAB; mockups settings-tab*.html): its latest Resize, Rebuild, Move
+# and Retire, each under way, failed or neither, so that the tab shows one status line and the other actions wait. Read
+# from their changes (a rebuild's from RebuildRequest#status, whose backup and later runs count too). Read-only.
+class InstanceSettings
+  ACTIONS = %i[resize rebuild move retire].freeze
+  UNDER_WAY = %i[proposing waiting applying].freeze
+
+  # action's latest change: state proposing, waiting (for approval), applying or failed.
+  Status = Data.define(:action, :state, :change) do
+    def under_way? = UNDER_WAY.include?(state)
+
+    def failed? = state == :failed
+
+    # Failed with its change not merged, so nothing was applied.
+    def unchanged? = failed? && !change.merged?
+  end
+
+  STATES = { "proposing" => :proposing, "waiting_for_approval" => :waiting, "applying" => :applying, "failed" => :failed }.freeze
+
+  attr_reader :instance
+
+  def initialize(instance:, rebuild: RebuildRequest.new(instance:))
+    @instance = instance
+    @rebuild = rebuild
+  end
+
+  # Resize's, Move's or Retire's status, or nil when it is neither under way nor failed.
+  def status(action)
+    @statuses ||= {}
+    return @statuses[action] if @statuses.key?(action)
+
+    change = latest(action)
+    state = change && (removed_unseen?(change) ? :applying : STATES[change.state])
+    @statuses[action] = state && Status.new(action:, state:, change:)
+  end
+
+  # The action under way, which the others wait for, or nil.
+  def under_way
+    return @under_way if defined?(@under_way)
+
+    @under_way = if @rebuild.under_way? then :rebuild
+    else (ACTIONS - [ :rebuild ]).find { status(_1)&.under_way? }
+    end
+  end
+
+  # The merged retire that explains why main has no file of the console's for it, or nil: under way or failed
+  # (status). Without it, the instance would read as managed by hand. Not once it is applied and a plan has looked since:
+  # it may be an earlier instance's of the same name.
+  def removal
+    return @removal if defined?(@removal)
+
+    change = latest(:retire)
+    @removal = (change if change&.merged? && status(:retire))
+  end
+
+  # The change that failed after its merge and may have left the instance off or gone: where it goes on, whatever else
+  # stops an action meanwhile. nil while the instance runs.
+  def left_off
+    return nil if instance.running?
+
+    change = ChangeRequest.pending_for(instance) || ChangeRequest.pending_move_of(instance)
+    change if change&.failed?
+  end
+
+  private
+
+  # The path its file has, or had until a retire took it off main; nil for an instance declared by hand without one.
+  def path = instance.address == "module.#{instance.name}" ? Generated::Writer.path_for(instance.tenant, instance.name) : nil
+
+  # An applied retire whose instance no plan has looked for since: it is listed until one does.
+  def removed_unseen?(change)
+    change.kind == "retire" && change.applied? && change.merged? && (instance.observed_at.nil? || instance.observed_at <= change.merged_at)
+  end
+
+  # The change this VM's own come after: the request that created it, or an applied retire of an earlier VM of its name,
+  # which is itself read (removed_unseen?).
+  def since
+    return @since if defined?(@since)
+
+    merged = ChangeRequest.merged_newest_first.where(target_path: path)
+    last = merged.first
+    @since = last&.kind == "retire" && last.applied? ? last.id - 1 : merged.find_by(kind: "request")&.id.to_i
+  end
+
+  # Only this VM's, never an earlier VM's of the same name. A system disk's Grow (Disks) is a resize too, but not this
+  # card's.
+  def latest(action)
+    return nil unless path
+
+    changes = ChangeRequest.where(kind: action.to_s).where("id > ?", since).order(:id)
+    return changes.where(source_root: instance.tenant).where("target_path LIKE ?", "%/#{ChangeRequest.sanitize_sql_like("instance_#{instance.name}.tf")}").last if action == :move
+
+    changes = changes.where(target_path: path)
+    action == :resize ? changes.where.not("title LIKE ?", "#{ResizeRequest::GROW_TITLE} %").last : changes.last
+  end
+end

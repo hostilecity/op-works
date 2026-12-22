@@ -30,6 +30,7 @@ module ApplicationHelper
     down: '<path d="M6 9l6 6 6-6"/>',
     google: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11.5h8.5"/>',
     minus_circle: '<circle cx="12" cy="12" r="9"/><path d="M8 12h8"/>',
+    minus: '<path d="M6 12h12"/>',
     lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
     more: '<circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/>',
     # Access tabs (ACCESS-V3): what a rule's source or destination is, and the drawer's marks.
@@ -85,6 +86,8 @@ module ApplicationHelper
   # The area's own page, or a page under it (Activity's audit log is /activity/audit).
   def current_nav?(path_helper)
     path = public_send(path_helper)
+    return true if path_helper == :activity_path && controller_name == "change_requests" # a change is under Activity (CHANGE-PAGE)
+
     current_page?(path) || (path != "/" && request.path.start_with?("#{path}/"))
   end
 

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_21_050000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_21_070000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -130,6 +130,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_21_050000) do
     t.jsonb "rebuild_data_lost"
     t.datetime "host_key_retrust_at"
     t.jsonb "rebuild_identity"
+    t.jsonb "plan_summary"
+    t.datetime "touched_at"
+    t.boolean "touch_recorded", default: true, null: false
     t.index ["apply_run_id"], name: "index_change_requests_on_apply_run_id"
     t.index ["fleet_run_id"], name: "index_change_requests_on_fleet_run_id"
     t.index ["move_change_request_id"], name: "index_change_requests_on_move_change_request_id"
@@ -144,6 +147,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_21_050000) do
     t.check_constraint "kind::text = ANY (ARRAY['request'::character varying, 'resize'::character varying, 'retire'::character varying, 'agent_version'::character varying, 'services'::character varying, 'access'::character varying, 'tenant'::character varying, 'move'::character varying, 'tidy'::character varying, 'revert'::character varying, 'tenant_root'::character varying, 'access_migrate'::character varying, 'access_control'::character varying, 'access_list'::character varying, 'volume_add'::character varying, 'volume_attach'::character varying, 'volume_grow'::character varying, 'volume_delete'::character varying, 'rebuild'::character varying]::text[])", name: "change_requests_kind"
     t.check_constraint "move_step IS NULL OR (move_step::text = ANY (ARRAY['target_applied'::character varying, 'forgotten'::character varying, 'network_applied'::character varying, 'restarted'::character varying, 'addressed'::character varying, 'dns'::character varying, 'done'::character varying]::text[]))", name: "change_requests_move_step_known"
     t.check_constraint "move_target_state IS NULL OR jsonb_typeof(move_target_state) = 'array'::text", name: "change_requests_move_target_state_is_array"
+    t.check_constraint "plan_summary IS NULL OR jsonb_typeof(plan_summary) = 'object'::text", name: "change_requests_plan_summary_is_object"
     t.check_constraint "state::text <> 'applying'::text OR approved_plan_hash IS NOT NULL", name: "change_requests_applying_is_approved"
     t.check_constraint "state::text = ANY (ARRAY['proposing'::character varying::text, 'waiting_for_approval'::character varying::text, 'applying'::character varying::text, 'applied'::character varying::text, 'rejected'::character varying::text, 'failed'::character varying::text, 'superseded'::character varying::text])", name: "change_requests_state"
   end

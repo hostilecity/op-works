@@ -67,7 +67,7 @@ module Runs
           run.update_columns(summary: plan.summary)
 
           if moved || plan.fingerprint != change.approved_plan_hash
-            change.waiting_on!(plan_run: run, plan:, head_sha: main, base_sha: nil)
+            waits_for_approval!(change, run, plan, head_sha: main, base_sha: nil, workspace:)
             reason = moved ? "main moved after the approved plan" : "the merged commit's plan isn't the approved one"
             raise Runs::Failure.new("needs_approval", "#{reason}: nothing was applied, and the new plan waits for approval#{unmounted_note(change)}")
           end
@@ -93,6 +93,13 @@ module Runs
     end
 
     private
+
+    # The first thing an apply does to anything is recorded before it is done (ChangeRequest#touched!): here every
+    # Terraform apply, and a volume's disconnect, a shutdown and a play where they start.
+    def terraform_apply(...)
+      change_request(@run).touched!
+      super
+    end
 
     # A tenant deletion's last change, before its merge deletes the root's files: the propose run's checks again, on main
     # as it is now (ChangeRequestWork#check_tenant_removable!), since the tenant's root may have changed by hand since.
@@ -204,7 +211,7 @@ module Runs
     end
 
     # A retired VM in a tenant may hold some of its tenant's egress (MoveRequest.tenant_egress_of): its access file's
-    # removal, opened beside the retire, takes that egress from the whole tenant. Said here and on the Retire card.
+    # removal, opened beside the retire, takes that egress from the whole tenant. Said here and in the Retire dialog.
     def tenant_egress_lost(change, log)
       return unless change.kind == "retire" && change.applied?
 

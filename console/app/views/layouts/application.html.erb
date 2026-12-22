@@ -3,7 +3,7 @@
   <head>
     <%# page_title: the tab's words when they differ from the heading's (a legacy tenant's "fleet (Legacy)"). %>
     <% page_title = content_for?(:page_title) ? yield(:page_title) : content_for(:title) %>
-    <title><%= page_title ? "#{page_title} · Homelab Cloud" : "Homelab Cloud" %></title>
+    <title><%= page_title ? safe_join([ page_title, " · Homelab Cloud" ]) : "Homelab Cloud" %></title>
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="application-name" content="Homelab Cloud">
@@ -21,11 +21,14 @@
       <div class="flex flex-1 flex-wrap content-start md:flex-nowrap md:content-stretch">
         <%= render "shared/nav" %>
         <main class="flex min-w-0 flex-[999_1_560px] flex-col gap-5 px-6 pt-4 pb-7">
-          <div class="-mx-6 flex min-h-12 flex-wrap items-center gap-2 border-b border-line px-6 pb-2">
-            <%= yield :breadcrumb %>
-            <h1 class="mr-4 text-[22px] font-normal"><%= yield :title %></h1>
-            <%= yield :actions %>
-          </div>
+          <%# A page with its own headline (CHANGE-PAGE) has the page's h1 itself. %>
+          <% unless content_for?(:own_header) %>
+            <div class="-mx-6 flex min-h-12 flex-wrap items-center gap-2 border-b border-line px-6 pb-2">
+              <%= yield :breadcrumb %>
+              <h1 class="mr-4 text-[22px] font-normal"><%= yield :title %></h1>
+              <%= yield :actions %>
+            </div>
+          <% end %>
           <%= render "shared/flash" %>
           <%= yield %>
         </main>

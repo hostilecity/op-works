@@ -9,8 +9,11 @@ export default class extends Controller {
   connect() {
     this.element.close()
     this.element.showModal()
-    const first = this.element.querySelector("[autofocus], input:checked:not([disabled]), input:not([type=hidden]):not([disabled]), select, textarea")
-    first?.focus()
+    // The field a refused form marks, else the first one: of a group of choices, the one chosen.
+    const first = this.element.querySelector("[autofocus]") ||
+      this.element.querySelector("input:not([type=hidden]):not([disabled]), select, textarea")
+    const chosen = first?.type === "radio" && this.element.querySelector(`input[name="${first.name}"]:checked:not([disabled])`)
+    ;(chosen || first)?.focus()
     this.backdrop = (event) => { if (event.target === this.element) this.close(event) }
     this.element.addEventListener("click", this.backdrop)
   }

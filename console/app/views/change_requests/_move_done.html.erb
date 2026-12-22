@@ -1,0 +1,13 @@
+<%# A move that is done: its new address, what may still hold the old one, and its tidy change. %>
+<%# locals: (change:, page:) %>
+<% moved = Instance.current.find_by(tenant: change.root, name: page.name) %>
+<section class="chg-card chg-say" id="move_done">
+  <p><%= "Its new address is #{moved.ipv4}. " if moved&.ipv4 %>Update anything that still uses the old one.</p>
+  <ul class="chg-small"><% MoveRequest::HOLDERS.each do |holder| %><li><%= holder %></li><% end %></ul>
+  <% if (tidy = change.tidy_change)&.then { _1.pending? || _1.applied? } %>
+    <p><%= link_to "Tidy up after the move", change_request_path(tidy) %> <%= if tidy.applied? then "is done." else "#{tidy.waiting_for_approval? ? 'needs you' : 'is under way'}. #{page.name} can't be resized or retired until then." end %></p>
+  <% elsif change.tidy_due? %>
+    <p><%= page.name %> can't be resized or retired until the move is tidied up.</p>
+    <%= button_to "Tidy up after the move", tidy_change_request_path(change), class: "btn" %>
+  <% end %>
+</section>

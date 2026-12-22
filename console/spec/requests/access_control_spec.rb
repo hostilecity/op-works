@@ -428,7 +428,7 @@ RSpec.describe "Cloudflare Access", :signed_in, type: :request do
                                    apply_run: Run.create!(job_type: "apply", parameters: { "root" => "shadetree" }, root: "shadetree", state: "failed", failure_reason: "error", **Run.starter_columns(operator)),
                                    **ChangeRequest.requested_by(operator))
     get change_request_path(change)
-    expect(page.at_css("#unfinished_save").text).to include("Approve it, or save the list again")
+    expect(page.at_css("#unfinished_save").text).to eq("This was started before, so it can't be rejected.")
     expect(page.css("form[action='#{reject_change_request_path(change)}']")).to be_empty
     post reject_change_request_path(change)
     expect(change.reload.state).to eq("waiting_for_approval")
@@ -472,13 +472,13 @@ RSpec.describe "Cloudflare Access", :signed_in, type: :request do
       expect(AccessAllowList.find_by!(name: "owner-only").addresses).to eq([ "owner@example.com" ]) # only once applied
       get change_request_path(change)
       dump("access-list-change")
-      expect(page.at_css("#access_list_change").text.squish).to include("Added: helper@example.com", "Removed: none")
+      expect(page.at_css("#access_list_change").text.squish).to eq("1 address added +Added helper@example.com")
       expect(page.at_css("#no_files").text).to include("an allow list's addresses are kept in the console")
       post access_list_instance_path(vm), params: { access_list: { name: "owner-only", emails: %w[owner@example.com other@example.com] } }
       expect(alert).to include("Change ##{change.id} on allow list owner-only is open")
       change.update!(state: "waiting_for_approval", plan_hash: "h" * 64)
       get change_request_path(change)
-      expect(page.at_css("#access_list_approve").text).to include("Nothing to merge")
+      expect(page.at_css("#no_files").text).to end_with("There's nothing to merge.")
 
       post access_list_instance_path(vm), params: { op: "new", access_list: { name: "team", new_email: "team@example.com" } }
       expect(response).to redirect_to(tab_path)
@@ -520,7 +520,7 @@ RSpec.describe "Cloudflare Access", :signed_in, type: :request do
       expect(change.access_list).to eq("name" => "owner-only", "addresses" => [])
       expect(change.paths).to eq([ "tf-config/tenants/shadetree/access_control_shadetree.tf" ])
       get change_request_path(change)
-      expect(page.at_css("#access_list_change").text.squish).to include("Removed: owner@example.com")
+      expect(page.at_css("#access_list_change").text.squish).to eq("1 address removed −Removed owner@example.com Removed people lose access")
       expect(AccessListRequest.new(operation: "empty", name: "owner-only").tap(&:valid?).errors.full_messages.first).to include("Change ##{change.id} on allow list owner-only is open")
 
       change.update!(state: "rejected")

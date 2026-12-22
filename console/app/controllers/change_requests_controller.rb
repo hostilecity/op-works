@@ -1,8 +1,8 @@
-# A change's page (P2-APPROVE-APPLY, FR-S.2; mockup run.html, "Plan and approval"): its plan, generated files and pull
+# A change's page (P2-APPROVE-APPLY, CHANGE-PAGE, FR-S.2; mockups change-*.html): what changes, its plan, files and pull
 # request, approved with a fresh second factor or rejected. Approving starts the apply run, which merges and applies
 # only the approved plan from main (Runs::ApplyJob).
 #
-# A move (TENANT-MOVE, mockup instance-move-run.html) shows its steps and held roots here, and its ways on: Resume (a
+# A move (TENANT-MOVE, mockup change-move.html) shows its steps and held roots here, and its ways on: Resume (a
 # second factor), Revert (a change of its own, approved like any), Abandon (a second factor and the VM's name typed) and,
 # once done, its tidy change, which the owner approves without a second factor (owner, 2026-12-13).
 #
@@ -34,7 +34,7 @@ class ChangeRequestsController < ApplicationController
     if @change.approve!(actor: Current.operator, plan_hash:, power_off: params[:power_off] == "1")
       show_run @change.apply_run, notice: @change.checks_main? ? "Approved. The worker applies main with Ansible." : "Approved. The worker merges the pull request and applies the merged commit."
     else
-      redirect_to change_request_path(@change), alert: "Nothing was approved: the plan on this page is no longer the one waiting. Review the current plan."
+      redirect_to change_request_path(@change), alert: "Something changed since you opened this page. Check it and approve again."
     end
   end
 
