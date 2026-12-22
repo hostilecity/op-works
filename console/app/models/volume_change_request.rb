@@ -11,7 +11,8 @@
 # Delete takes the volume's name typed and a fresh second factor (the controller checks both), and is refused while a
 # service has a path on it (owner, 2026-12-19). Until VOLUME-ROLES records where a role keeps its data, a service has a
 # path on a volume when an input in main's services file names /srv/<name> or a path under it. The file is written
-# without the volume, so without its prevent_destroy, for that apply only; the worker unmounts it first.
+# without the volume, so without its prevent_destroy, for that apply only. It is refused while the volume is attached:
+# Terraform would delete the file before it takes it off the instance (VOLUME-DELETE-ATTACHED).
 class VolumeChangeRequest
   include ActiveModel::Model
   include ActiveModel::Attributes
@@ -25,7 +26,6 @@ class VolumeChangeRequest
   validates :action, inclusion: { in: ACTIONS }
   validate :volume_allowed
   validate :size_allowed, if: -> { errors.none? && grow? }
-  validate :unused, if: -> { errors.none? && !grow? }
 
   def grow? = action == "grow"
 
@@ -34,8 +34,10 @@ class VolumeChangeRequest
   # The instance it is attached to, or nil for an unattached one.
   def instance = (@instance ||= volume&.instance_name && Instance.current.find_by(tenant: volume.tenant, name: volume.instance_name))
 
-  # The size it can't go below or stay at: what vSphere has, and what Terraform's state records, whichever is more.
-  def floor_gb = [ volume&.real_gb, volume&.recorded_gb ].compact.max
+  # The size it can't go below or stay at: what vSphere has, and what Terraform's state records, whichever is more, and
+  # the size shown. An attached volume's size in vSphere may not be known here: the worker reads it from the VM before
+  # it proposes and again before it applies, and refuses a grow to no more than that (Runs::VolumeSize).
+  def floor_gb = [ volume&.real_gb, volume&.recorded_gb, (volume&.size_gb if volume&.real_gb.nil?) ].compact.max
 
   def powers_off? = grow? && instance.present?
 
@@ -83,7 +85,12 @@ class VolumeChangeRequest
     # The console's own instance: powering it off would stop the worker in the middle of the Grow.
     return "#{instance.name} runs the console: growing its volume would power it off mid-apply." if grow? && MoveRequest.console_vm?(instance)
 
-    nil
+    grow? ? nil : delete_refusal
+  end
+
+  # A service with a path on it, else that it is attached at all.
+  def delete_refusal
+    Volume.use_refusal(Volume.instance_services(instance.tenant, instance.name), volume.mount) || "#{Volume.attached_words(volume.name, instance.name)}."
   end
 
   def generated_values = (@generated_values ||= ChangeRequest.generated_values(instance))
@@ -111,16 +118,11 @@ class VolumeChangeRequest
   end
 
   def size_allowed
-    return errors.add(:size_gb, "Its real size isn't known yet: refresh, then grow it") unless volume.real_gb
+    return errors.add(:size_gb, "Its real size isn't known yet: refresh, then grow it") unless volume.real_gb || instance
     return errors.add(:size_gb, "Use a whole number of GB") unless size_gb
     return errors.add(:size_gb, "More than #{floor_gb} GB: a disk can grow, never shrink") unless size_gb > floor_gb
 
     errors.add(:size_gb, "Use a whole number of GB up to 65,536") if size_gb > 65_536
-  end
-
-  def unused
-    refusal = instance && Volume.use_refusal(Volume.instance_services(instance.tenant, instance.name), volume.mount)
-    errors.add(:base, refusal) if refusal
   end
 
   def reset_checks

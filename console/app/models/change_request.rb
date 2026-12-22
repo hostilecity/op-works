@@ -253,13 +253,25 @@ class ChangeRequest < ApplicationRecord
 
   # Why a volume's Delete can't be approved, or nil: a service whose input on main, as the worker last recorded it, or in
   # an open services change of the instance, is on the volume (Volume.use_refusal; owner, 2026-12-19). Checked when it
-  # is opened and here; the apply checks main's file again just before the unmount (Runs::VolumeSequence).
+  # is opened and here; the apply checks main's file again just before the unmount (Runs::VolumeSequence). Else, that it
+  # is attached at all (attached_delete).
   def volume_in_use
     return nil unless kind == "volume_delete" && attached_volume?
 
     mount = "/srv/#{File.basename(volume_path, '.vmdk')}"
-    refusal = Volume.use_refusal(Volume.instance_services(root, instance_name), mount)
-    "#{refusal}. Reject this change." if refusal
+    refusal = Volume.use_refusal(Volume.instance_services(root, instance_name), mount) || attached_delete
+    "#{refusal}. #{put_back_words || 'Reject this change.'}" if refusal
+  end
+
+  # Why a Delete of an attached volume can't work yet, or nil for any other change: Terraform would delete its file before
+  # it takes it off the instance (VOLUME-DELETE-ATTACHED). None is opened now; one opened before that was refused may be.
+  def attached_delete
+    Volume.attached_words(File.basename(volume_path, ".vmdk"), instance_name) if kind == "volume_delete" && attached_volume?
+  end
+
+  # What to do once such a Delete is merged: main no longer declares the volume, and nothing can be applied.
+  def put_back_words
+    "Main no longer declares volume #{File.basename(volume_path, '.vmdk')}: put it back in #{instance_name}'s file on main." if merged? && attached_delete
   end
 
   # Why a rebuild can't be approved, or nil (VOLUME-REBUILD; owner, 2026-12-21): a service whose data is on the system

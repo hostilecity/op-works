@@ -117,7 +117,7 @@ RSpec.describe "Service placement on volumes", :signed_in, type: :request do
     expect(system.at_css(".c-data").text.squish).to eq("Docker data root")
     data = page.at_css("#volume_#{Volume.find_by!(name: 'data').id}")
     expect(data.at_css(".c-data").text.squish).to eq("PostgreSQL data directory")
-    expect(data.at_css(".c-act button[disabled]").text).to eq("Delete")
+    expect(data.at_css(".c-act").text).to include("Can't delete yet: attached to db-1")
     expect(page.at_css("#volume_#{Volume.find_by!(name: 'logs').id} .c-data").text.squish).to eq("None")
     users = VolumeChangeRequest.new(action: "delete", volume_id: Volume.find_by!(name: "data").id).users
     expect(Volume.users_sentence(users, "/srv/data")).to eq("PostgreSQL data directory is on /srv/data")
