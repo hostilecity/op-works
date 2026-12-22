@@ -334,7 +334,7 @@ RSpec.describe "Move to another tenant", :signed_in, type: :request do
       expect(flash[:notice]).to eq("Resuming from step 4. The worker re-plans what's left and applies it.")
       expect(change.reload).to have_attributes(state: "applying", failure: nil)
       expect(change.apply_run.parameters).to eq("root" => "ci", "change_request" => change.id, "resume" => "move")
-      expect(response).to redirect_to(run_path(change.apply_run)) # its log, live, with the way back to the move
+      expect(response).to redirect_to(change_request_path(change)) # its steps, live (CHANGE-STEPS)
       post resume_change_request_path(change), params: { second_factor_code: totp_code(totp_secret, offset: 1) }
       expect(flash[:notice]).to eq("Only a merged move that stopped can be resumed.")
 
@@ -359,7 +359,7 @@ RSpec.describe "Move to another tenant", :signed_in, type: :request do
 
       post revert_change_request_path(change)
       revert = change.revert_change
-      expect(response).to redirect_to(run_path(revert.latest_run)) # its propose run, which links back to the revert
+      expect(response).to redirect_to(change_request_path(revert))
       expect(revert).to have_attributes(kind: "revert", state: "proposing", move_change_request: change)
       post revert_change_request_path(change)
       expect(flash[:alert]).to eq("Revert is offered only after a failed step 1 whose target state holds nothing of the instance.")
@@ -419,7 +419,7 @@ RSpec.describe "Move to another tenant", :signed_in, type: :request do
       expect(ResizeRequest.new(instance: moved).refusal).to eq("sandbox's move (##{change.id}) still has its import and removed files on main: open its tidy change from the move's page and apply it first.")
       post tidy_change_request_path(change)
       tidy = change.tidy_change
-      expect(response).to redirect_to(run_path(tidy.latest_run)) # its propose run, which links back to the tidy change
+      expect(response).to redirect_to(change_request_path(tidy))
       post tidy_change_request_path(change)
       expect(flash[:alert]).to eq("Only a move that's done and has no tidy change takes one.")
 

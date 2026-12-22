@@ -13,6 +13,24 @@ Implementation details for the GitHub issue with this key. Requirements: FR-S.1,
 - **Not steps:** closing the pull request, the refresh after an apply and the services check after an install. They're housekeeping, listed in Technical details. A closing that fails still shows in the bell, or on the change, as it does today.
 - **Changes from before this ships** show their runs in Technical details and no steps.
 
+## Reading what was recorded
+
+`ChangeSteps` reads each step with its run, so nothing depends on a worker saying that it stopped:
+
+- A step left running by a run that ended is failed, or done when that run succeeded or the change was applied. One whose change was rejected while it waited is stopped.
+- A step that is a run of its own has that run's state. If it failed or couldn't start, a later run of the same work for the same target counts, wherever it was started: one that succeeded, else the latest. For services, so does a services change applied since. Until the run that starts it has ended, one with no run yet waits.
+- The instance is followed to the tenant a later move took it to, for that lookup and for Try again. Once it's gone, the page says so and asks for nothing: "Not finished" instead of "Needs attention" (chosen while building, 2026-12-22; the owner was told). A later request for the name ends the old instance too. A Grow whose instance was off and is gone since reads the same.
+- A later applied rebuild takes the place of an earlier one's volumes and services, of a request's services and of a move's restart of its containers: nothing is asked for.
+- A rebuild's Try again shows only while the console would accept it (`RebuildRequest.retry_change`). While another rebuild was started since, the page leads to Settings. After a move it can't be tried again: the page says to forget the old SSH key, and leads to the Services tab until its services are applied there.
+- A restart vSphere refused reads "Restart it yourself now, if you haven't already" until the move sees the instance's new address.
+- "Couldn't start db-1" is said only while the change's power record says it may be off.
+- A resumed move also lists what its earlier attempts did.
+- Steps to come are worked out from the change's kind, and go once it's applied, except a filesystem that waits for its instance and a rebuild's services that wait for its volumes.
+- fleet-cmdb's step is what the change says of its host (`fleet_state`), with its card as today. One still "retiring" when its run has ended needs attention, with Try again.
+- An open log stays the same box when its step ends, so the reader's place and focus stay. Auto-scroll is only on a log that still grows. Lines written after the last step are counted under it, with a link to the run's full log.
+
+**Approve, Try again, Resume, Undo the move and Tidy up** land on the change's page. A follow-up's retry lands where it does today.
+
 ## Final checks
 
 The first step of every kind, from the approval to the first thing touched:

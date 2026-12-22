@@ -139,7 +139,7 @@ module Runs
     end
 
     def unmount_next(merged)
-      return "nothing was merged or applied. Read the log, then Plan again" unless merged
+      return "nothing was merged or applied. Read the log, then try again" unless merged
 
       "nothing was applied, but main no longer declares the volume, so its root's plans are refused: revert its pull request on GitHub"
     end

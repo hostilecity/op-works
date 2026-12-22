@@ -8,7 +8,8 @@
 <% else %>
   <% parts << "#{parts.any? ? "requested" : "Requested"} by #{change.requested_by_label}, #{clock(change.created_at)}" %>
 <% end %>
-<% parts << "finished #{clock(change.apply_run.finished_at)}" if change.applied? && change.apply_run&.finished_at %>
+<% finished = page.steps.finished_at || change.apply_run&.finished_at if change.applied? && !page.following? && !page.stopped && !page.ungrown? %>
+<% parts << "finished #{clock(finished)}" if finished %>
 <% if change.kind == "move" %>
   <% parts << safe_join([ "from tenant ", tenant_label(change.source_root, link: true), " to ", tenant_label(change.root, link: true) ]) %>
 <% elsif (tenant = page.tenant) && !change.legacy? %>

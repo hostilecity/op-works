@@ -475,11 +475,11 @@ RSpec.describe "Volume Grow and Delete runs" do
     it "merges nothing when the unmount fails or prints no recap, and says main lacks the volume when it was merged already" do
       allow(ansible).to receive(:unmount).and_return(Runs::AnsibleWork::Recap.new(ok: 1, changed: 0, unreachable: 0, failed: 1, status: 2))
       change = deleting
-      expect(apply!(change).failure).to eq("couldn't unmount data on db-1: 0 unreachable, 1 failed: nothing was merged or applied. Read the log, then Plan again")
+      expect(apply!(change).failure).to eq("couldn't unmount data on db-1: 0 unreachable, 1 failed: nothing was merged or applied. Read the log, then try again")
       expect(merge).not_to have_been_requested
       expect(change).not_to be_untouched # recorded before the disconnect was tried
       allow(ansible).to receive(:unmount).and_return(nil)
-      expect(again!(change).failure).to eq("couldn't unmount data on db-1: nothing was merged or applied. Read the log, then Plan again")
+      expect(again!(change).failure).to eq("couldn't unmount data on db-1: nothing was merged or applied. Read the log, then try again")
       change.update_columns(state: "applying", failure: nil, merge_sha:, merged_at: Time.current, approved_head_sha: merge_sha) # Plan again planned main
       change.apply_run.update_columns(state: "queued")
       expect(apply!(change).failure).to eq("couldn't unmount data on db-1: nothing was applied, but main no longer declares the volume, so its root's plans are refused: " \
@@ -541,7 +541,7 @@ RSpec.describe "Volume Grow and Delete runs" do
       allow(Generated::ServicesFile).to receive(:read).and_return("postgres" => { "data_dir" => "/srv/data/postgresql/17" }, "docker" => {})
       change = deleting
       expect(apply!(change).failure).to eq("postgres's data_dir on main is on /srv/data: it can't be deleted while a service uses it; nothing was merged or applied. " \
-                                           "Read the log, then Plan again")
+                                           "Read the log, then try again")
       allow(Generated::ServicesFile).to receive(:read).and_raise(ServiceCatalog::Invalid, "edited")
       expect(again!(change).failure).to start_with("db-1's services file on main doesn't check (edited), so whether a service uses /srv/data isn't known")
       allow(Generated::ServicesFile).to receive(:read).and_return("docker" => { "data_root" => "/srv/database" })
@@ -564,7 +564,7 @@ RSpec.describe "Volume Grow and Delete runs" do
       fake.join("files", file.path).write(file.content)
       change = deleting
       expect(apply!(change).failure).to eq("PostgreSQL data directory on main is on /srv/data: it can't be deleted while a service uses it; nothing was merged or applied. " \
-                                           "Read the log, then Plan again")
+                                           "Read the log, then try again")
       expect(ansible).not_to have_received(:unmount)
     end
 

@@ -17,6 +17,11 @@ RSpec.describe RunLog do
     expect(run.log_lines.count).to eq(2)
   end
 
+  it "sends its lines to the run's own page and to a step's log that follows it" do
+    expect { described_class.new(run).out("one") }.to have_broadcasted_to(Turbo::StreamsChannel.send(:stream_name_from, [ run, :log ]))
+      .with(a_string_including(%(targets="#run_#{run.id}_log, .run_#{run.id}_log")))
+  end
+
   it "keeps no more than MAX_LINES lines, noting once where the log was cut (review R71-12)" do
     stub_const("RunLog::MAX_LINES", 3)
     log = described_class.new(run)

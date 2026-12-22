@@ -1,8 +1,8 @@
 require "rails_helper"
 
-# Approving a change, and every other way on from its page that starts a run, lands on that run's page (owner,
-# 2026-12-14): its log follows the run live, and when the run fails it is read in place, beside why, with a link back to
-# the change named for what it waits for next. An apply refused because CI failed says so, there and on the
+# Approving a change, and every other way on from its page that starts a run, lands on the change's page, whose steps
+# follow the run live (CHANGE-STEPS; owner, 2026-12-21). The run's own page has its log and why it failed, with a link
+# back to the change named for what it waits for next. An apply refused because CI failed says so, there and on the
 # change's page, which waits for approval again; one approved while CI runs says it's waiting for it.
 RSpec.describe "The run after approving a change", :signed_in, type: :request do
   include_context "terraform stand-ins" # the integrations an apply opens, set up
@@ -33,13 +33,15 @@ RSpec.describe "The run after approving a change", :signed_in, type: :request do
   end
 
 
-  it "lands on the apply run, which stays put when CI failed: its log and why, and the way back to approve again" do
+  it "lands on the change, and the apply run stays put when CI failed: its log and why, and the way back to approve again" do
     post approve_change_request_path(change), params: { second_factor_code: totp_code(totp_secret), plan_hash: change.plan_hash }
     apply = change.reload.apply_run
-    expect(response).to redirect_to(run_path(apply))
+    expect(response).to redirect_to(change_request_path(change))
     expect(flash[:notice]).to eq("Approved. The worker merges the pull request and applies the merged commit.")
 
     follow_redirect!
+    expect(page.at_css("#step_final_checks").text.squish).to eq("Not started: Final checks")
+    get run_path(apply)
     expect(page.at_css("#run_#{apply.id}_header").text.squish).to eq("Queued")
     expect(card.text.squish).to include("Approved: merging and applying", "Change ##{change.id}: Add stg-fleet", "Back to change ##{change.id} →")
     expect(page.css("turbo-cable-stream-source").size).to eq(2) # the header with its change, and the log, live
@@ -72,7 +74,7 @@ RSpec.describe "The run after approving a change", :signed_in, type: :request do
     expect(card.at_css("a").text).to eq("Back to change ##{change.id} →")
   end
 
-  it "lands on the new plan's run after Plan again, from a failed apply whose run names it" do
+  it "lands on the change after Plan again, from a failed apply whose run names it" do
     apply = Run.create!(job_type: "apply", parameters: { "root" => "legacy/fleet", "change_request" => change.id }, root: "legacy/fleet", state: "failed", failure_reason: "exit_status",
                         exit_status: 1, started_at: 2.minutes.ago, finished_at: 1.minute.ago, **Run.starter_columns(operator))
     change.update!(state: "failed", apply_run: apply, merge_sha: "c" * 40, failure: "terraform exited with status 1")
@@ -83,8 +85,10 @@ RSpec.describe "The run after approving a change", :signed_in, type: :request do
     post plan_again_change_request_path(change)
     propose = change.reload.latest_run
     expect(propose).to have_attributes(job_type: "propose", parameters: { "root" => "legacy/fleet", "change_request" => change.id })
-    expect(response).to redirect_to(run_path(propose))
+    expect(response).to redirect_to(change_request_path(change))
     follow_redirect!
+    expect(page.at_css("#change_status").text).to eq("Checking")
+    get run_path(propose)
     expect(card.text.squish).to include("Opening the pull request and planning it", "Back to change ##{change.id} →")
 
     post plan_again_change_request_path(change) # nothing started: the change's page says so
@@ -101,7 +105,7 @@ RSpec.describe "The run after approving a change", :signed_in, type: :request do
     dump("change-waiting-for-ci")
     expect(page.at_css("#change_status").text).to eq("Final checks")
     expect(page.at_css("#change_progress p").text.squish).to eq("Waiting for tests to pass. Nothing has been done yet.")
-    expect(page.css("turbo-cable-stream-source").size).to eq(1) # live: it moves on by itself
+    expect(page.css("turbo-cable-stream-source").size).to eq(2) # live: it moves on by itself
     expect(page.at_css("#change_progress form")["action"]).to eq(reject_change_request_path(change))
     get run_path(apply)
     expect(card.text.squish).to include("Approved: waiting for CI on pull request #7")
@@ -136,11 +140,5 @@ RSpec.describe "The run after approving a change", :signed_in, type: :request do
     run.update!(parameters: { "root" => "legacy/fleet", "change_request" => 0 })
     get run_path(run)
     expect(card).to be_nil
-  end
-
-  it "lands on the change's page when an action left no run, which none does today" do
-    allow_any_instance_of(ChangeRequest).to receive(:approve!).and_return(true)
-    post approve_change_request_path(change), params: { second_factor_code: totp_code(totp_secret), plan_hash: change.plan_hash }
-    expect(response).to redirect_to(change_request_path(change))
   end
 end

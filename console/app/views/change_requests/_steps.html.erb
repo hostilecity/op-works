@@ -1,0 +1,27 @@
+<%# A change's steps (CHANGE-STEPS), each with its time and its own log lines, loaded when it is opened. A live refresh
+    leaves the logs as the reader left them. %>
+<%# locals: (change:, steps:) %>
+<section class="chg-card" id="change_steps" aria-label="Steps">
+  <p class="sr-only" role="status"><%= step_announcement(steps) %></p>
+  <ol class="chg-run">
+    <% steps.to_a.each do |step| %>
+      <li id="step_<%= step.key %>" class="<%= step_class(step) %>">
+        <% row = capture do %>
+          <%= step_mark(step) %>
+          <span class="nm"><span class="sr-only"><%= step_words(step) %>: </span><%= step.label %><% if step.note %><small><%= step.note %></small><% end %></span>
+          <%= step_time(step) %>
+        <% end %>
+        <% if step.run && step.lines %>
+          <details id="step_<%= step.key %>_details" data-controller="keep-open" data-action="turbo:before-morph-attribute->keep-open#keep">
+            <summary class="rw"><%= row %><span class="vl"></span></summary>
+            <%= turbo_frame_tag "step_#{step.key}_frame", src: change_request_step_path(change, step.key), loading: "lazy", refresh: "morph", target: "_top" do %>
+              <p class="wait-log"><%= link_to "Open its log", change_request_step_path(change, step.key) %></p>
+            <% end %>
+          </details>
+        <% else %>
+          <div class="rw"><%= row %></div>
+        <% end %>
+      </li>
+    <% end %>
+  </ol>
+</section>

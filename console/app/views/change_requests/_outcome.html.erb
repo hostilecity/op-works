@@ -8,6 +8,8 @@
     <% if change.access_list %><%= render "access_list", change: %><% end %>
     <% if (run = change.latest_run) %><div class="chg-line"><%= link_to "View log", run_path(run) %></div><% end %>
   </section>
+<% elsif change.applying? && page.steps.any? && !change.apply_wait %>
+  <%# Its steps say where it is. %>
 <% elsif change.applying? %>
   <section class="chg-card chg-say" id="change_progress">
     <p role="status">
@@ -18,7 +20,7 @@
       <% if change.rejectable_while_waiting? %>
         <%= button_to "Reject", reject_change_request_path(change), class: "btn-outline", form: { data: { turbo_confirm: "Reject this change? It stops here. #{page.reject_words}" } } %>
       <% end %>
-      <% if (run = change.latest_run) %><%= link_to "View log", run_path(run) %><% end %>
+      <% if page.steps.none? && (run = change.latest_run) %><%= link_to "View log", run_path(run) %><% end %>
     </div>
   </section>
 <% elsif change.rejected? %>
@@ -36,12 +38,11 @@
     <% end %>
     <% if change.failure.present? %><p class="chg-small"><%= change.failure %></p><% end %>
   </section>
+<% elsif page.following? || page.stopped || page.past? %>
+  <%# What follows the apply isn't finished: its steps say how far it is, and the notice what stopped. %>
 <% elsif page.ungrown? %>
   <section class="chg-card chg-say"><p><%= page.name %> is off. The filesystem grows once it's running.</p></section>
 <% elsif change.kind == "move" && change.applied? %>
   <%= render "move_done", change:, page: %>
-<% end %>
-<% if change.moving? && change.applying? %>
-  <p class="chg-small" id="move_holds">Other changes to <%= change.source_label %>, <%= change.target_label %> and the network rules wait until this is done.</p>
 <% end %>
 <% if change.fleet_state %><%= render "fleet_cmdb", change: %><% end %>

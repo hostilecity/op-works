@@ -5,10 +5,10 @@ import { Controller } from "@hotwired/stimulus"
 // choice outlives a live refresh's morph and nothing else: each page load starts ticked.
 export default class extends Controller {
   static targets = [ "box", "toggle", "label" ]
+  static values = { live: { type: Boolean, default: true } }
 
   connect() {
     this.following = true
-    this.labelTarget.hidden = false // only here: without JavaScript there is nothing to tick
     this.show()
     this.toEnd()
     this.lines = new MutationObserver(() => this.follow())
@@ -22,6 +22,13 @@ export default class extends Controller {
     this.size.disconnect()
     cancelAnimationFrame(this.frame)
     this.frame = null
+  }
+
+  // The tick is shown only here, as without JavaScript there is nothing to tick, and goes once no more lines come. A
+  // reader on it then is on the log.
+  liveValueChanged() {
+    if (!this.liveValue && document.activeElement === this.toggleTarget) this.boxTarget.focus({ preventScroll: true })
+    this.labelTarget.hidden = !this.liveValue
   }
 
   toggled() {

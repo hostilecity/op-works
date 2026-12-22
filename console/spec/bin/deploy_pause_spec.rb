@@ -127,6 +127,19 @@ RSpec.describe "bin/deploy-pause" do
       expect(slept).to eq([])
     end
 
+    # Whether a process ends within a few seconds: on a busy machine it isn't gone the moment its shell is.
+    def gone?(pid, within: 5)
+      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + within
+      loop do
+        Process.kill(0, pid)
+        return false if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+
+        sleep 0.05
+      end
+    rescue Errno::ESRCH
+      true
+    end
+
     # GitHub signals only the step's shell on a cancel: what survived it paused runs again after the clean-up.
     it "ends at once when the workflow's step is cancelled, while it waits or asks, leaving nothing behind" do
       step = YAML.safe_load_file(Rails.root.join("../.github/workflows/deploy.yml"), aliases: true).dig("jobs", "deploy", "steps").find { _1["run"].to_s.include?("bin/deploy-pause pause") }
@@ -142,8 +155,7 @@ RSpec.describe "bin/deploy-pause" do
         Process.kill(signal, shell)
         Timeout.timeout(5) { Process.wait(shell) }
         expect($?.exitstatus).to eq(130), File.read("#{dir}/out")
-        sleep 0.1
-        expect { Process.kill(0, Integer(File.read("#{dir}/pid"))) }.to raise_error(Errno::ESRCH)
+        expect(gone?(Integer(File.read("#{dir}/pid")))).to be(true)
       end
     end
 

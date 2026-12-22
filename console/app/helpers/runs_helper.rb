@@ -21,7 +21,8 @@ module RunsHelper
   def run_duration(run)
     return "—" unless run.started_at
 
-    seconds = ((run.finished_at || Time.current) - run.started_at).round
-    seconds < 60 ? "#{seconds}s" : "#{seconds / 60}m #{seconds % 60}s"
+    duration_words(((run.finished_at || Time.current) - run.started_at).round)
   end
+
+  def duration_words(seconds) = seconds < 60 ? "#{seconds}s" : "#{seconds / 60}m #{seconds % 60}s"
 end
