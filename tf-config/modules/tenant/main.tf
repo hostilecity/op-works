@@ -51,7 +51,12 @@ resource "opnsense_kea_subnet" "this" {
   pools       = ["${var.pool[0]}-${var.pool[1]}"]
   routers     = [var.gateway]
   dns_servers = [var.gateway]
+  ntp_servers = [var.gateway]
   description = local.description
+
+  # Off: when Kea's settings are saved, as the worker does for each new tenant, OPNsense fills in the gateway, DNS, time
+  # server and domain name of every subnet that has it on, and each later plan would take them out again.
+  auto_collect = false
 
   # Clients are matched on their MAC address alone, so a rebuilt instance (same MAC address, new client ID) keeps its
   # lease (owner, 2026-12-21, ADR 0021 section 7). The provider's default is true.

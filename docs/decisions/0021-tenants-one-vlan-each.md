@@ -128,6 +128,7 @@ The provider manages Kea DHCPv4 subnets and reservations, but not ISC, so tenant
 - **By hand, not Terraform (proposed).** Kea for the existing interfaces is set up in that window and stays outside Terraform, like the interfaces themselves. Only tenant subnets are generated.
 - **Kea's interface list.** A tenant's interface also joins Kea's list of interfaces it serves. The list is one setting that also holds the hand-made interfaces, so the worker reads it, adds or removes only the tenant's `t_<tenant>` interface, and writes it back; it never replaces the list.
 - **Clients matched by MAC address (owner, 2026-12-21).** Tenant subnets have client-ID matching off (`match_client_id = false`), as the hand-made subnets do, so a rebuilt instance, which keeps its static MAC address but may send a new client ID, keeps its lease (KEA-MATCH-MAC).
+- **Options written out, not collected.** Tenant subnets have `auto_collect` off, and the module writes the gateway, DNS and time server clients get, all the tenant's gateway. With it on, which is the provider's default, saving Kea's settings, as the worker does for each new tenant, makes OPNsense fill in those options and, since 26.7.11, the firewall's domain name, so every later plan took them out again. A tenant's network gives out no domain name (KEA-MATCH-MAC).
 
 ### 8. Uplink tagging
 

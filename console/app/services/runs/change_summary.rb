@@ -99,7 +99,7 @@ module Runs
       return false if action.create? && !told
       return false if action.update? && action.changed.all? { PlanSettings.provider_only?(action.type, _1) }
 
-      action.changed.all? { |leaf| (PlanSettings.nobodys?(action, leaf) && !off?(action, leaf)) || harmless?(action, leaf) || told?(action, leaf) }
+      action.changed.all? { |leaf| (PlanSettings.nobodys?(action, leaf) && !switch?(action, leaf)) || harmless?(action, leaf) || told?(action, leaf) }
     end
 
     def told?(action, leaf)
@@ -202,11 +202,12 @@ module Runs
     end
 
     # An action no rule describes, whole: every setting it changes by name, and its value where it may be shown. One
-    # that creates leaves out what nobody set, of a type whose settings are known, and one made again what only the
-    # provider keeps, which is new each time; one that only deletes says so.
+    # that creates leaves out what nobody set, of a type whose settings are known, but not a switch the
+    # console has the other way. One made again leaves out what only the provider keeps, which is new each time; one that
+    # only deletes says so.
     def list(action)
       leaves = action.delete? || action.forget? ? [] : action.changed
-      leaves = leaves.reject { action.create? && set_by_nobody?(action, _1) }
+      leaves = leaves.reject { action.create? && set_by_nobody?(action, _1) && (!switch?(action, _1) || harmless?(action, _1)) }
       leaves = leaves.reject { PlanSettings.provider_only?(action.type, _1) } if action.replace?
       @also << { "address" => action.address, "root" => Tenants::Roots.label(action.root), "action" => action.words, "own" => own_thing?(action.address), "changes" => leaves.map { listed(action, _1) } }.compact
     end

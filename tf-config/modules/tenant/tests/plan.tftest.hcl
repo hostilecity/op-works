@@ -85,12 +85,21 @@ run "private" {
 
 # Kea matches a tenant's clients on their MAC address alone (KEA-MATCH-MAC, ADR 0021 section 7); the provider's default
 # is client ID first, and a rebuilt instance has a new one.
+# auto_collect is on by default too, and OPNsense then writes options of its own over the module's.
 run "dhcp" {
   command = plan
 
   assert {
     condition     = length(opnsense_kea_subnet.this) == 1 && opnsense_kea_subnet.this[0].match_client_id == false
     error_message = "A tenant's Kea subnet has client-ID matching off, so a rebuilt instance keeps its lease."
+  }
+  assert {
+    condition     = opnsense_kea_subnet.this[0].auto_collect == false
+    error_message = "OPNsense fills in no option of a tenant's Kea subnet by itself: every later plan would show it."
+  }
+  assert {
+    condition     = opnsense_kea_subnet.this[0].routers == toset(["10.27.192.1"]) && opnsense_kea_subnet.this[0].dns_servers == toset(["10.27.192.1"]) && opnsense_kea_subnet.this[0].ntp_servers == toset(["10.27.192.1"])
+    error_message = "With auto_collect off, the gateway, DNS and time server clients get are the ones written here: the tenant's gateway."
   }
 }
 

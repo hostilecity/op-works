@@ -54,9 +54,15 @@ module Runs
         return removing?(action) && gone("Address range", action.before("subnet")) if action.delete?
 
         made_or_gone?(action) do
-          gateway, dns = %w[routers dns_servers].map { |key| say(action, :after, key) { shown(_1) } }
-          row("Address range", say(action, :after, "subnet"), note: "Gives out #{say(action, :after, 'pools') { shown(_1) }}, #{gateway == dns ? "gateway and DNS #{gateway}" : "gateway #{gateway}, DNS #{dns}"}")
+          row("Address range", say(action, :after, "subnet"), note: "Gives out #{say(action, :after, 'pools') { shown(_1) }}, #{told_clients(action)}")
         end
+      end
+
+      # What the network tells its instances to use, with one address said once: "gateway, DNS and time server 198.51.100.1".
+      def told_clients(action)
+        named = { "routers" => "gateway", "dns_servers" => "DNS", "ntp_servers" => "time server" }
+        by_address = named.keys.group_by { |key| say(action, :after, key) { shown(_1) } }
+        by_address.except("", "none").map { |address, keys| "#{named.values_at(*keys).to_sentence(last_word_connector: " and ")} #{address}" }.join(", ")
       end
 
       # Created, as the block says, or deleted in a step that removes the tenant, whose own rows say so.

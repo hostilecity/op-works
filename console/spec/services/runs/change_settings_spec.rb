@@ -36,7 +36,7 @@ RSpec.describe Runs::ChangeSummary, "every setting of what it describes" do
     },
     "opnsense_firewall_alias" => { %w[ip_protocol] => [ "IPv6" ] },
     "opnsense_kea_subnet" => {
-      %w[static_routes] => [ { "destination_ip" => "odd", "router_ip" => "odd" } ], %w[domain_name] => "odd", %w[domain_search] => [ "odd" ], %w[ntp_servers] => [ "odd" ], %w[time_servers] => [ "odd" ], %w[next_server] => "odd",
+      %w[static_routes] => [ { "destination_ip" => "odd", "router_ip" => "odd" } ], %w[domain_name] => "odd", %w[domain_search] => [ "odd" ], %w[time_servers] => [ "odd" ], %w[next_server] => "odd",
       %w[tftp_server] => "odd", %w[tftp_bootfile] => "odd"
     }
   }.freeze
@@ -151,7 +151,8 @@ RSpec.describe Runs::ChangeSummary, "every setting of what it describes" do
       [ tenant, [ 'vsphere_host_port_group.tenant["shop"]', "create", nil, group, { "key" => true, "computed_policy" => true } ], { on: "host" } ]
     when "a tenant's VLAN" then [ tenant, [ 'module.tenant["shop"].opnsense_interfaces_vlan.this', "create", nil, { "tag" => 2702, "parent" => "igb1", "description" => "opw t_shop", "priority" => 0, "device" => "" } ], {} ]
     when "a tenant's addresses"
-      kea = { "subnet" => "198.51.100.0/28", "pools" => [ "198.51.100.2-198.51.100.14" ], "routers" => [ "198.51.100.1" ], "dns_servers" => [ "198.51.100.1" ], "match_client_id" => true, "auto_collect" => true, "description" => "opw t_shop" }
+      kea = { "subnet" => "198.51.100.0/28", "pools" => [ "198.51.100.2-198.51.100.14" ], "routers" => [ "198.51.100.1" ], "dns_servers" => [ "198.51.100.1" ], "ntp_servers" => [ "198.51.100.1" ],
+              "match_client_id" => false, "auto_collect" => false, "description" => "opw t_shop" }
       [ tenant, [ 'module.tenant["shop"].opnsense_kea_subnet.this[0]', "create", nil, kea ], {} ]
     when "a tenant's rule" then [ tenant, [ 'module.tenant["shop"].opnsense_firewall_filter.last[0]', "create", nil, rule.merge("sequence" => 9000) ], { held: aliases } ]
     end
