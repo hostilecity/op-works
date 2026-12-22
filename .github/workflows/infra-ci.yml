@@ -214,12 +214,13 @@ jobs:
     if: always()
     runs-on: ubuntu-24.04
     steps:
-      - name: Fail if any infra check failed
+      # Each job unless it was found not needed: skipped isn't passed.
+      - name: Fail if a check this run needed didn't pass
         if: >-
-          needs.changes.result != 'success' ||
-          contains(fromJSON('["failure","cancelled"]'), needs.terraform.result) ||
-          contains(fromJSON('["failure","cancelled"]'), needs.packer.result) ||
-          contains(fromJSON('["failure","cancelled"]'), needs.ansible.result) ||
-          needs.wording.result != 'success'
+          needs.changes.result != 'success' || needs.wording.result != 'success' ||
+          (needs.changes.outputs.terraform != 'false' && needs.terraform.result != 'success') ||
+          (needs.changes.outputs.packer != 'false' && needs.packer.result != 'success') ||
+          (needs.changes.outputs.ansible != 'false' && needs.ansible.result != 'success') ||
+          contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
         run: exit 1
       - run: echo "Infra CI passed (or nothing it checks changed)."

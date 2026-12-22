@@ -54,7 +54,7 @@ RSpec.describe "bin/deploy-pause" do
   it "stops the deploy on a 409 or a refused token, and says what to do" do
     output, status = call("pause", FAKE_CODE: "409", FAKE_BODY: '{"busy_runs":[{"id":7,"job_type":"apply"}]}')
     expect(status).to eq(1)
-    expect(output).to include("::error::the console refused the deploy: a run is applying changes", '"job_type":"apply"')
+    expect(output).to include("::error::the console refused the deploy: a run that changes infrastructure is running (apply). Run the deploy again", '"job_type":"apply"')
     output, status = call("pause", FAKE_CODE: "401")
     expect([ status, output ]).to match([ 1, /refused DEPLOY_TOKEN/ ])
     expect(call("pause", FAKE_CODE: "500").last).to eq(1)
@@ -62,19 +62,74 @@ RSpec.describe "bin/deploy-pause" do
   end
 
   # A Terraform change's CI takes about a minute, so the deploy after it can meet the change's own apply (2026-12-22).
-  it "waits for an apply that ends within DEPLOY_PAUSE_WAIT, then pauses, and never waits to resume" do
-    File.write("#{dir}/sleep", "#!/bin/sh\necho \"$1\" >> \"#{dir}/slept\"\n[ $(wc -l < \"#{dir}/slept\") -lt 2 ] || echo 200 > \"#{dir}/code\"\n")
-    File.chmod(0o755, "#{dir}/sleep")
-    File.write("#{dir}/code", "409")
-    File.write("#{dir}/curl", File.read("#{dir}/curl").sub("${FAKE_CODE:-200}", "$(cat #{dir}/code)"))
-    output, status = call("pause", DEPLOY_PAUSE_WAIT: "1800")
-    expect([ status, output ]).to match([ 0, /applying changes: asking again.*Runs paused/m ])
-    expect(File.readlines("#{dir}/slept", chomp: true)).to eq(%w[60 60])
+  describe "with DEPLOY_PAUSE_WAIT" do
+    let(:busy) { '{"busy_runs":[{"id":7,"job_type":"apply"}]}' }
 
-    File.write("#{dir}/code", "409")
-    expect(call("resume", DEPLOY_PAUSE_WAIT: "1800").last).to eq(0)
-    expect(call("pause", DEPLOY_PAUSE_WAIT: "soon")).to match([ /refused the deploy/, 1 ])
-    expect(File.readlines("#{dir}/slept").size).to eq(2)
+    # Answers each ask with the next of answers (a code, or "exit N"), the last one from then on, and records its URL.
+    # sleep takes no time but moves the script's clock, bash's SECONDS, on by what it was asked for.
+    def wait_through(*answers, action: "pause", seconds: "1800")
+      File.write("#{dir}/answers", answers.join("\n") + "\n")
+      File.write("#{dir}/curl", <<~SH)
+        #!/usr/bin/env bash
+        n=$(($(cat "#{dir}/n" 2> /dev/null || echo 0) + 1)); echo "$n" > "#{dir}/n"
+        while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift ;; https://*) echo "$1" >> "#{dir}/urls" ;; esac; shift; done
+        answer="$(sed -n "${n}p" "#{dir}/answers")"; [ -n "$answer" ] || answer="$(tail -1 "#{dir}/answers")"
+        [[ "$answer" != exit* ]] || exit "${answer#exit }"
+        [ "$answer" != 409 ] || printf '%s' '#{busy}' > "$out"
+        printf '%s' "$answer"
+      SH
+      clock = %(sleep() { echo "$1" >> "#{dir}/slept"; SECONDS=$((SECONDS + $1)); }; export -f sleep\n)
+      File.write("#{dir}/env", clock)
+      %w[n urls slept].each { FileUtils.rm_f("#{dir}/#{_1}") }
+      call(action, DEPLOY_PAUSE_WAIT: seconds, BASH_ENV: "#{dir}/env")
+    end
+
+    def slept = File.exist?("#{dir}/slept") ? File.readlines("#{dir}/slept", chomp: true).map(&:to_i) : []
+
+    def urls = File.readlines("#{dir}/urls", chomp: true)
+
+    it "waits for a run that ends in time, saying each minute what it waits for, then pauses" do
+      output, status = wait_through("409", "409", "200")
+      expect([ status, output ]).to match([ 0, /Runs paused/ ])
+      expect(output.scan("Waiting: a run that changes infrastructure is running (apply). Asking again in a minute").size).to eq(2)
+      expect(slept).to eq([ 60, 60 ])
+      expect(urls.map { _1.include?("again=1") }).to eq([ false, true, true ])
+      expect(urls.last).to end_with("/deploy/pause?revision=#{'a' * 40}&again=1")
+    end
+
+    it "goes on only with the console's yes once it has said a run is going, whatever it answers in between" do
+      output, status = wait_through("409", "502", "503", "504", "404", "500", "429", "exit 6", "exit 7", "exit 28", "409", "200")
+      expect([ status, output ]).to match([ 0, /Runs paused/ ])
+      expect(slept.size).to eq(11)
+      expect(output).not_to include("deploying without")
+    end
+
+    it "refuses at the end of the wait, whatever the last answer, and records that refusal" do
+      [ "409", "502", "404", "500", "exit 7", "exit 28" ].each do |last|
+        output, status = wait_through("409", last)
+        expect([ status, output ]).to match([ 1, /::error::the console refused the deploy: .* after 30 minutes of waiting/ ]), last
+        expect(output).not_to include("deploying without"), last
+        expect(slept.sum).to be_between(1790, 1800), last
+        expect(urls.values_at(0, -1).join).not_to include("again=1")
+        expect(urls[1..-2]).to all(include("again=1"))
+      end
+    end
+
+    it "stops at once when the token is refused, and doesn't wait when no run was said to be going" do
+      expect(wait_through("409", "401")).to match([ /refused DEPLOY_TOKEN/, 1 ])
+      expect(wait_through("502")).to match([ /the console is down/, 0 ])
+      expect(wait_through("exit 7")).to match([ /no console answered/, 0 ])
+      expect(wait_through("exit 28")).to match([ /couldn't reach/, 1 ])
+      expect(slept).to eq([])
+    end
+
+    it "asks once without a wait, as Kamal's hook does, or to resume" do
+      expect(wait_through("409", seconds: "").last).to eq(1)
+      expect(wait_through("409", seconds: "soon").last).to eq(1)
+      expect(wait_through("409", action: "resume").last).to eq(0)
+      expect(urls.size).to eq(1)
+      expect(slept).to eq([])
+    end
   end
 
   it "lets the first deploy go on when no console answers or the release has no pause yet" do

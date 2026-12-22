@@ -223,30 +223,83 @@ RSpec.describe "bin/ci-scope" do
     end
   end
 
+  # The files a spec reads outside console/, where its source doesn't name them in full: a folder it reads from or copies,
+  # or a path it builds. { spec => { the expression => what it reads there } }. Of a copy of ansible/, only the catalog.
+  CATALOG = "ansible/roles/*/meta/console.yml".freeze
+  READS = {
+    "spec/bin/tf_spec.rb" => { 'Rails.root.join("../tf-config/bin")' => "tf-config/bin/*" },
+    "spec/config/workflows_spec.rb" => { 'Rails.root.join("../.github/workflows", name)' => ".github/workflows/*.yml" },
+    "spec/jobs/propose_job_spec.rb" => { 'Rails.root.join("../ansible/roles")' => CATALOG },
+    "spec/jobs/service_change_jobs_spec.rb" => { 'Rails.root.join("../ansible/roles")' => CATALOG },
+    "spec/jobs/volume_change_jobs_spec.rb" => { 'Rails.root.join("../ansible/roles/#{role}/meta/console.yml")' => CATALOG },
+    "spec/models/image_families_spec.rb" => { 'Rails.root.join("../images", _1.template)' => "images/*.pkr.hcl" },
+    "spec/models/postgres_read_spec.rb" => { 'Rails.root.join("../ansible/sql")' => "ansible/sql/*.sql" },
+    "spec/models/service_catalog_spec.rb" => { "repo" => CATALOG },
+    "spec/requests/vm_requests_spec.rb" => { 'Rails.root.join("../tf-config/projects", _1)' => "tf-config/projects/{homealert,fleet,shadetree,platform}/*.tf" },
+    "spec/services/generated/access_control_file_spec.rb" => { 'Rails.root.join("../tf-config/test-access-control/example")' => "tf-config/test-access-control/example/**/*" },
+    "spec/services/generated/instance_file_spec.rb" => { 'Rails.root.join("../tf-config/test-instance-file/example")' => "tf-config/test-instance-file/example/**/*" },
+    "spec/services/generated/services_file_spec.rb" => { 'repo.join(path.sub(".services.yml", ".tf"))' => "tf-config/{projects,tenants}/*/instance_*.tf" },
+    "spec/services/generated/tenant_root_spec.rb" => { 'Rails.root.join("../tf-config/test-tenant-root/example")' => "tf-config/test-tenant-root/example/**/*" },
+    "spec/services/runs/services_sync_spec.rb" => { 'Rails.root.join("../ansible")' => CATALOG },
+    "spec/tasks/console_move_tasks_spec.rb" => { "repo.join(_1)" => "tf-config/projects/platform/instance_console.*", "repo.join(source_files.last)" => "tf-config/projects/platform/instance_console.*" },
+    "spec/tasks/services_tasks_spec.rb" => { 'Rails.root.join("../ansible")' => CATALOG }
+  }.freeze
+
+  # [ the files and globs a spec's source names outside console/, the expressions that lead there and name none ].
+  def outside(text)
+    text = text.gsub(/ServiceCatalog\.new\(Rails\.root\.join\("\.\."\)\)/, "CATALOG")
+    named = []
+    unnamed = text.scan(/\b__dir__\b|\b__FILE__\b|File\.expand_path|Rails\.root\.(?:parent|dirname)|Rails\.root\}\/\.\.|Rails\.root *[+\/]/)
+    text.scan(/Rails\.root\.join\((?=[^)]*\.\.)(?:"[^"]*"|'[^']*'|[^()"']|\([^()]*\))*\)(?:\.glob\("[^"#]+"\))?/) do |read|
+      before = $~.pre_match
+      path, glob = read.match(/\ARails\.root\.join\("\.\.\/([^"#]+)"\)(?:\.glob\("([^"]+)"\))?\z/)&.captures
+      if path && (glob || Rails.root.join("..", path).file?) then named << [ path, glob ].compact.join("/")
+      elsif read == 'Rails.root.join("..")' && (name = before[/(?:let!?\(:\w+\) \{ |\b\w+ = )\z/]&.then { _1[/:(\w+)/, 1] || _1[/\w+/] })
+        # The top directory, given a name: each use of the name.
+        text.scan(/(?<![\w"':.#])#{name}(?=\s*(?:[.),}\]]|$))(?:\.(?:join|glob)\((?:"[^"]*"|[^()"]|\((?:"[^"]*"|[^()"])*\))*\))?/) do |use|
+          next if use == name && $~.pre_match.end_with?("relative_path_from(", "ServiceCatalog.new(")
+
+          (literal = use[/\A\w+\.(?:join|glob)\("([^"#]+)"\)\z/, 1]) ? named << literal : unnamed << use
+        end
+      else unnamed << read
+      end
+    end
+    [ named.uniq, unnamed.uniq ]
+  end
+
+  # Paths a glob stands for, one for each of its alternatives.
+  def samples(glob)
+    return [ glob.gsub("**/*", "x/x").gsub("**/", "x/").gsub("*", "x") ] unless (braces = glob[/\{([^}]*)\}/, 1])
+
+    braces.split(",").flat_map { samples(glob.sub("{#{braces}}", _1)) }
+  end
+
   # A spec that reads a file outside console/ which nothing watches would pass its pull request and fail on main later.
-  it "watches every file outside console/ that a spec reads" do
-    top = Rails.root.join("..")
+  it "watches every file outside console/ that a spec's source reads, and refuses a read it can't follow" do
     areas, specs = lists.values_at("areas", "specs")
     whole = areas.dig("console-ci.yml", "console", "paths")
     matches = ->(patterns, name) { patterns.any? { File.fnmatch?(_1, name, File::FNM_PATHNAME | File::FNM_DOTMATCH | File::FNM_EXTGLOB) } }
-    # Copies of these are made, of which only the catalog is read.
-    copied = { "ansible" => %w[spec/services/runs/services_sync_spec.rb spec/tasks/services_tasks_spec.rb], "ansible/roles" => %w[spec/jobs/propose_job_spec.rb spec/jobs/service_change_jobs_spec.rb] }
     expect(specs.keys.reject { Rails.root.join(_1).file? }).to be_empty
-    found = Rails.root.glob("spec/**/*.rb").flat_map do |path|
-      spec = path.relative_path_from(Rails.root).to_s
-      next [] if %w[spec/bin/ci_scope_spec.rb spec/config/workflows_spec.rb].include?(spec) # the workflows, and names only
 
-      text = path.read
-      named = text.scan(/Rails\.root\.join\("\.\.\/([^"#]+)"/).flatten
-      named += text.scan(/\brepo\.(?:join|glob)\("([^"#]+)"/).flatten if text.match?(/repo(?:\)| =).*Rails\.root\.join\("\.\."\)/)
-      named.reject { copied[_1]&.include?(spec) }.map { [ spec, _1 ] }
+    unnamed = {}
+    Rails.root.glob("spec/**/*.rb").each do |path|
+      spec = path.relative_path_from(Rails.root).to_s
+      next if spec == "spec/bin/ci_scope_spec.rb" # it reads the workflows, and names the others
+
+      named, unknown = outside(path.read)
+      unnamed[spec] = unknown if unknown.any?
+      (named + unknown.filter_map { READS.dig(spec, _1) }).flat_map { samples(_1) }.each do |file|
+        expect(matches.(whole + specs.fetch(spec, []), file)).to be(true), "#{spec} reads #{file}, which console/bin/ci-scope doesn't watch: add it to SPECS"
+      end
     end
-    expect(found.size).to be > 20
-    found.each do |spec, name|
-      watched = whole + specs.fetch(spec, [])
-      # A file is watched itself; a folder or a glob, by a pattern equal to it or for what is in it.
-      ok = matches.(watched, name) || watched.include?(name) || (!top.join(name).file? && watched.any? { _1.start_with?("#{name}/") })
-      expect(ok).to be(true), "#{spec} reads #{name}, which console/bin/ci-scope doesn't watch: add it to SPECS"
-    end
+    expect(unnamed).to eq(READS.transform_values(&:keys)), "Specs read outside console/ in ways this can't follow. In READS, say what each reads:\n#{(unnamed.to_a - READS.transform_values(&:keys).to_a).to_h}"
+  end
+
+  it "follows the forms specs read by, and none silently" do
+    expect(outside('Rails.root.join("../ansible/requirements.yml").read; Rails.root.join("../tf-config").glob("**/*.tf")')).to eq([ %w[ansible/requirements.yml tf-config/**/*.tf], [] ])
+    expect(outside(%(let(:top) { Rails.root.join("..") }\ntop.glob("a/*"); top.join(_1); top.join("a/\#{x}"); y.relative_path_from(top); f(top)))).to eq([ %w[a/*], [ "top.join(_1)", 'top.join("a/#{x}")', "top" ] ])
+    [ 'Rails.root.join("..", "docs")', 'Rails.root.join("../docs")', 'Rails.root.join("../a/#{b}")', "Rails.root.join('../docs/a.md')", 'Rails.root.join("..")', "Rails.root.parent",
+      "File.expand_path", "__dir__", "Rails.root}/.." ].each { expect(outside("x(#{_1})")).to eq([ [], [ _1 ] ]), _1 }
+    expect(outside('Rails.root.join("app/a.rb"); "Rails.root.join"')).to eq([ [], [] ])
   end
 end

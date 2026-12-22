@@ -119,6 +119,27 @@ RSpec.describe "GitHub workflows" do
     expect(resume["if"]).to eq("failure() || cancelled()")
   end
 
+  # The wait for a run is a step of its own before Kamal takes its lock (a cancel in Kamal's hook would leave it held);
+  # whichever step fails or is cancelled, runs are resumed and this run's lock released.
+  it "waits for runs before Kamal, fits the wait and the longest stop in the job's time, and cleans up after either" do
+    job = WORKFLOWS.fetch("deploy.yml").dig("jobs", "deploy")
+    steps = job["steps"]
+    at = ->(text) { steps.index { _1["run"].to_s.include?(text) } }
+    pause = steps[at.("bin/deploy-pause pause")]
+    kamal = steps[at.("kamal deploy --skip-push")]
+    expect([ at.("bin/deploy-pause pause"), at.("kamal deploy --skip-push"), at.("bin/deploy-pause resume"), at.("bin/deploy-unlock") ]).to eq([ 0, 1, 2, 3 ].map { _1 + at.("bin/deploy-pause pause") })
+    expect(pause["env"]).to include("DEPLOY_PAUSE_WAIT" => "1800", "KAMAL_VERSION" => "${{ needs.gate.outputs.sha }}", "DEPLOY_SKIP_PAUSE" => kamal["env"]["DEPLOY_SKIP_PAUSE"])
+    expect(steps.select { _1.dig("env", "DEPLOY_PAUSE_WAIT") }).to eq([ pause ]) # the hook asks once
+    expect(job["env"]).not_to include("DEPLOY_PAUSE_WAIT")
+    %w[bin/deploy-pause\ resume bin/deploy-unlock].each { expect(steps[at.(_1)]["if"]).to eq("failure() || cancelled()") }
+
+    expect(kamal["env"]).to include("GIT_CONFIG_COUNT" => "1", "GIT_CONFIG_KEY_0" => "user.name", "GIT_CONFIG_VALUE_0" => "Deploy run ${{ github.run_id }}-${{ github.run_attempt }}")
+    expect(steps[at.("bin/deploy-unlock")]["run"]).to include('bin/deploy-unlock "Deploy run $GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"')
+
+    longest_stop = Integer(steps.find { _1["name"] == "Check the deploy settings" }["run"][/"\$WORKER_STOP_TIMEOUT" -le (\d+)/, 1])
+    expect(job["timeout-minutes"] * 60).to be >= longest_stop + Integer(pause["env"]["DEPLOY_PAUSE_WAIT"]) + 15 * 60
+  end
+
   # Console CI's container jobs run as root and share RUNNER_TEMP with Deploy's host jobs (a root-owned kamal-gems
   # directory there broke Install Kamal on the runner, 2026-12-07).
   it "keeps every root-run container job out of RUNNER_TEMP, and installs Kamal into a directory of the deploy's own" do
@@ -170,8 +191,33 @@ RSpec.describe "GitHub workflows" do
       expect(scope).to include("id" => "scope", "run" => "ruby console/bin/ci-scope #{name}", "env" => { "GH_TOKEN" => "${{ github.token }}" })
       expect(scope).not_to include("if", "continue-on-error")
     end
-    infra = WORKFLOWS.dig("infra-ci.yml", "jobs")
-    %w[terraform packer ansible].each { expect(infra.dig(_1, "if")).to eq("needs.changes.outputs.#{_1} == 'true'") }
+  end
+
+  it "is green for Infra CI only when each job it needed passed" do
+    jobs = WORKFLOWS.dig("infra-ci.yml", "jobs")
+    checks = %w[terraform packer ansible]
+    expect(jobs.keys).to match_array(%w[changes wording result] + checks)
+    checks.each { expect(jobs.dig(_1, "if")).to eq("needs.changes.outputs.#{_1} == 'true'") }
+    expect(jobs["wording"]).not_to include("if", "needs")
+    expect(jobs.values.flat_map { [ _1, *_1["steps"] ] }.select { _1.key?("continue-on-error") }).to be_empty
+    result = jobs.fetch("result")
+    expect(result.values_at("name", "if")).to eq([ "Infra CI", "always()" ])
+    expect(result["needs"]).to match_array(jobs.keys - [ "result" ])
+    expect(result["steps"].first["run"]).to eq("exit 1")
+    fails = lambda do |needed: {}, **results|
+      needs = (%i[changes wording] + checks.map(&:to_sym)).to_h { |job| [ job, { result: results.fetch(job, %i[changes wording].include?(job) ? "success" : "skipped") } ] }
+      needs[:changes][:outputs] = checks.to_h { [ _1.to_sym, "false" ] }.merge(needed)
+      condition(result["steps"].first["if"], needs)
+    end
+    expect(fails.()).to be(false) # nothing it checks changed
+    expect(fails.(needed: { terraform: "true", packer: "true", ansible: "true" }, terraform: "success", packer: "success", ansible: "success")).to be(false)
+    checks.map(&:to_sym).each do |job|
+      expect(fails.(needed: { job => "true" }, job => "success")).to be(false), job.to_s
+      expect(fails.(needed: { job => "" })).to be(true), job.to_s # no answer isn't "not needed"
+      %w[failure cancelled skipped].each { |bad| expect(fails.(needed: { job => "true" }, job => bad)).to be(true), "#{job} #{bad}" }
+      %w[failure cancelled].each { |bad| expect(fails.(job => bad)).to be(true), "#{job} #{bad}" }
+    end
+    %i[changes wording].product(%w[failure cancelled skipped]).each { |job, bad| expect(fails.(job => bad)).to be(true), "#{job} #{bad}" }
   end
 
   it "runs the full suite, or else the specs of the files that changed, and is green only when what was needed passed" do

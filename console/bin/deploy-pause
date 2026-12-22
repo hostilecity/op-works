@@ -1,19 +1,23 @@
 #!/usr/bin/env bash
-# Pauses or resumes the console's runs around a deploy (P1-DEPLOY, DEC-11). Called by .kamal/hooks/pre-deploy (pause),
-# .kamal/hooks/post-deploy (resume) and the Deploy workflow's clean-up after a failed deploy (resume).
+# Pauses or resumes the console's runs around a deploy (P1-DEPLOY, DEC-11). Called by the Deploy workflow's wait step
+# (pause, with DEPLOY_PAUSE_WAIT) and its clean-up after a failed deploy (resume), and by .kamal/hooks/pre-deploy (pause,
+# one ask) and .kamal/hooks/post-deploy (resume).
 #
 #   bin/deploy-pause pause|resume
 #
 # Calls https://ORIGIN_HOST on the console VM (DEPLOY_HOST, PUBLISH_PORT) over the LAN, not through Access, trusting
 # only Cloudflare's Origin CA (config/tls) and sending DEPLOY_TOKEN from a mode-0600 file, never on a command line.
-# KAMAL_VERSION, set by Kamal, is the release being deployed.
+# KAMAL_VERSION, set by Kamal and the wait step, is the release being deployed.
 #
 # pause fails the deploy when the console answers 409 (a run that changes infrastructure is running: deploy again
-# later) or refuses the token. On a 409 it first asks again each minute, for up to DEPLOY_PAUSE_WAIT seconds (none by
-# default; Deploy sets it): CI on a Terraform change takes about a minute, so the deploy after it can meet that change's
-# own apply (2026-12-22). It warns and lets the deploy go on when no console answers, when it is down behind kamal-proxy
-# (502, 503, 504: so a rollback can replace a broken release, review R74-2), or when the running release has no pause
-# yet (the first deploy). DEPLOY_SKIP_PAUSE=true, from Run workflow's skip-pause choice, deploys without one.
+# later) or refuses the token. It warns and lets the deploy go on when no console answers, when it is down behind
+# kamal-proxy (502, 503, 504: so a rollback can replace a broken release, review R74-2), or when the running release has
+# no pause yet (the first deploy). DEPLOY_SKIP_PAUSE=true, from Run workflow's skip-pause choice, deploys without one.
+#
+# With DEPLOY_PAUSE_WAIT seconds, a 409 is asked again each minute until then: CI on a Terraform change takes about a
+# minute, so the deploy after it can meet that change's own apply (2026-12-22). Once the console has said a run is going,
+# only its yes (200) lets the deploy go on: a console that then stops answering, or answers anything else, may still be
+# running it, so that is asked again too, and refused at the end. A refused token (401) still fails at once.
 # resume only ever warns: the new worker clears a pause older than the deploy can take.
 set -euo pipefail
 
@@ -22,7 +26,7 @@ action="${1:-}"
 fail() { if [ "$action" = pause ]; then echo "::error::$*" >&2; exit 1; else echo "::warning::$*" >&2; exit 0; fi; }
 
 if [ "$action" = pause ] && [ "${DEPLOY_SKIP_PAUSE:-}" = true ]; then
-  echo "::warning::deploying without pausing runs (skip pause was chosen): a run that is applying may be cut off"
+  echo "::warning::deploying without pausing runs (skip pause was chosen): a run that is going may be cut off"
   exit 0
 fi
 
@@ -41,21 +45,39 @@ trap 'rm -rf "$dir"' EXIT
 cat "$(dirname "$0")/../config/tls/"cloudflare-origin-*.pem > "$dir/ca.pem"
 
 wait="${DEPLOY_PAUSE_WAIT:-0}"
-[[ "$wait" =~ ^[0-9]{1,4}$ ]] || wait=0
+[[ "$action" == pause && "$wait" =~ ^[0-9]{1,4}$ ]] || wait=0
 deadline=$((SECONDS + 10#$wait))
+busy=no # whether the console has said a run is going
+query="${revision:+revision=$revision}"
 
 while true; do
+  left=$((deadline - SECONDS))
+  # Between a wait's first and last asks, the console is told not to record its refusal in the audit log again.
+  asked="$query"
+  if [ "$busy" = yes ] && [ "$left" -gt 0 ]; then asked="${query:+$query&}again=1"; fi
+  : > "$dir/body"
   set +e
   code="$(curl -sS --max-time 30 --proto =https --cacert "$dir/ca.pem" --connect-to "$origin:443:$DEPLOY_HOST:$port" \
-    -H @"$dir/headers" -X POST -o "$dir/body" -w '%{http_code}' "https://$origin/deploy/$action${revision:+?revision=$revision}" 2> "$dir/error")"
+    -H @"$dir/headers" -X POST -o "$dir/body" -w '%{http_code}' "https://$origin/deploy/$action${asked:+?$asked}" 2> "$dir/error")"
   status=$?
   set -e
-  [ "$action" = pause ] && [ "$status" -eq 0 ] && [ "$code" = 409 ] && [ "$SECONDS" -lt "$deadline" ] || break
-  echo "The console is applying changes: asking again in a minute"
-  sleep 60
+  # The console's words, kept from being read as workflow commands (a line starting "::") in the Actions log (R74-16).
+  body="$(head -c 2000 "$dir/body" 2> /dev/null | tr -d '\r' | tr '\n' ' ' | sed 's/::/: :/g' || true)"
+  if [ "$action" = pause ] && [ "$status" -eq 0 ] && [ "$code" = 409 ]; then busy=yes; fi
+  if [ "$busy" = no ] || { [ "$status" -eq 0 ] && [[ "$code" =~ ^(200|401)$ ]]; }; then break; fi
+
+  if [ "$status" -ne 0 ]; then answer="the console didn't answer (curl exit $status)"
+  elif [ "$code" = 409 ]; then
+    types="$(grep -o '"job_type":"[a-z_]*"' "$dir/body" | cut -d'"' -f4 | sort -u | paste -sd, - || true)"
+    answer="a run that changes infrastructure is running${types:+ ($types)}"
+  else answer="the console answered HTTP $code"; fi
+  left=$((deadline - SECONDS))
+  if [ "$left" -le 0 ]; then
+    fail "the console refused the deploy: $answer$([ "$wait" = 0 ] || echo ", after $((10#$wait / 60)) minutes of waiting"). Run the deploy again once the run has finished. $body"
+  fi
+  echo "Waiting: $answer. Asking again in a minute, for up to $(((left + 59) / 60)) more."
+  sleep "$((left < 60 ? left : 60))"
 done
-# The console's words, kept from being read as workflow commands (a line starting "::") in the Actions log (R74-16).
-body="$(head -c 2000 "$dir/body" 2> /dev/null | tr -d '\r' | tr '\n' ' ' | sed 's/::/: :/g' || true)"
 
 if [ "$status" -ne 0 ]; then
   if [ "$action" = pause ] && [[ "$status" =~ ^(6|7)$ ]]; then
@@ -66,7 +88,6 @@ if [ "$status" -ne 0 ]; then
 fi
 case "$code" in
   200) echo "Runs ${action}d: $body" ;;
-  409) fail "the console refused the deploy: a run is applying changes, so the deploy waits for it. Run the deploy again once it has finished. $body" ;;
   404)
     if [ "$action" = pause ]; then
       echo "::warning::the running console has no deploy pause (404: an older release, or DEPLOY_TOKEN unset on web): deploying without one"
