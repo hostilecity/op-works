@@ -168,6 +168,39 @@ RSpec.describe "A change's page", :signed_in, type: :request do
       expect(page.at_css("#nothing_else")).to be_nil
     end
 
+    it "says what stopped the console getting into an instance, where to fix it, and that nothing was changed" do
+      StoredCatalog.record!(catalog: ServiceCatalog.new(Rails.root.join("..")), commit_sha: "a" * 40)
+      files = [ { "services" => { "name" => "db-1", "services" => { "docker" => {} } } } ]
+      key = Runs::Reach.words(:sign_in, "db-1")
+      stopped = change!("services", files:, target_path: "tf-config/projects/fleet/instance_db-1.services.yml", state: "failed", merge_sha: "c" * 40, pr_number: 7, failure: key)
+      show(stopped)
+      expect([ text("#change_notice .now"), text("#change_notice .why") ]).to eq([ "Nothing was changed on db-1.", key ])
+      expect(page.css("#change_notice a").to_h { [ _1.text, _1["href"] ] }).to include("Instance access" => edit_integration_path("vm_access"), "How to set it up" => Runs::Reach::GUIDE)
+      expect(text("#change_notice")).to include("Try again")
+      stopped.update!(failure: Runs::Reach.words(:reach, "db-1"), touched_at: Time.current)
+      show(stopped)
+      expect(text("#change_notice .now")).to eq("It failed partway, so db-1 may be partly changed.")
+      expect(text("#change_notice")).not_to include("How to set it up")
+
+      # One that waits on such a check from before it was refused.
+      stopped.update!(state: "rejected")
+      waiting = change!("services", files:, target_path: stopped.target_path, pr_number: 8)
+      checked = run!(waiting, "service_propose")
+      RunLog.new(checked).console("$ ansible-playbook playbook.yml --limit db-1.example.net --check")
+      RunLog.new(checked.reload).out("fatal: [db-1.example.net]: UNREACHABLE! => {\"msg\": \"Permission denied (publickey).\"}")
+      waits!(waiting, Runs::ServicesPlan.for("x", "y", "Ansible's check didn't finish"), run: checked, summary: nil)
+      show(waiting)
+      expect(text("#change_notice .now")).to eq(key)
+      expect(text("#change_notice")).to include("Try again", "How to set it up")
+      expect(page.at_css("#approve_change")).to be_nil
+      post approve_change_request_path(waiting), params: { plan_hash: waiting.plan_hash }
+      expect(flash[:alert]).to eq("Nothing was approved: #{key}")
+      expect(waiting.reload.state).to eq("waiting_for_approval")
+      post plan_again_change_request_path(waiting)
+      expect(waiting.reload).to have_attributes(state: "proposing", replan_head_sha: "b" * 40)
+      expect(flash[:notice]).to start_with("Planning pull request #8 again")
+    end
+
     it "says what an empty plan means for each kind that has one, and lists many rows" do
       new_tenant!("ci", posture: "protected", interface_identifier: "opt9", root_written: true)
       empty = Runs::CombinedPlan.new("ci" => plan_of, "legacy/fleet" => plan_of)
@@ -353,13 +386,52 @@ RSpec.describe "A change's page", :signed_in, type: :request do
       delete.update!(merge_sha: "c" * 40, failure: nil) # as Approve leaves it
       waits!(delete, plan_of(planned("vsphere_virtual_disk.db-1_data", "delete", before: volume_file(volume, 10))), run: run!(delete, "apply", state: "failed", failure_reason: "needs_approval"))
       show(delete) # an attached volume can't be deleted yet (VOLUME-DELETE-ATTACHED), so approving again isn't offered
-      expect(text("#change_notice .now")).to eq("Can't delete yet: volume data is attached to db-1. Main no longer declares volume data: put it back in db-1's file on main.")
+      expect(text("#change_notice .now")).to eq("Can't delete yet: volume data is attached to db-1. Main no longer declares volume data: revert pull request #7 on GitHub.")
       allow_any_instance_of(ChangeRequest).to receive(:attached_delete).and_return(nil) # rubocop:disable RSpec/AnyInstance
       show(delete)
       expect(text("#change_notice .now")).to end_with("Check it and approve again. Volume data is disconnected from db-1 until this is approved.")
       delete.update!(touched_at: nil)
       show(delete)
       expect(text("#change_notice .now")).to eq("Something changed since you approved, so nothing was done. Check it and approve again.")
+    end
+
+    # Nothing of a merged Delete of an attached volume can be applied (VOLUME-DELETE-ATTACHED).
+    it "offers Reject for a merged Delete once a plan since its merge finds the volume on main again" do
+      delete = change!("volume_delete", volume_path: volume, files: [ { "write" => write.merge("volumes" => []) } ], state: "failed", merge_sha: "c" * 40, merged_at: 1.hour.ago, pr_number: 7, failure: "x")
+      rejects = -> { show(delete).css("#change_notice form").select { _1["action"] == reject_change_request_path(delete) }.size }
+      reading = ->(at) { Run.create!(job_type: "plan", state: "succeeded", root: "legacy/fleet", parameters: { "root" => "legacy/fleet" }, started_at: at, **Run.starter_columns(operator)) }
+      expect(rejects.()).to eq(0)
+      expect(text("#change_notice")).to include("Try again")
+      found = Volume.create!(tenant: "legacy/fleet", address: "vsphere_virtual_disk.db-1_data", path: volume, name: "data", instance_name: "db-1", observed_at: Time.current, last_plan_run: reading.(2.hours.ago))
+      expect(rejects.()).to eq(0) # that plan read main from before the merge
+      found.update!(last_plan_run: reading.(1.minute.ago), instance_name: nil)
+      expect(rejects.()).to eq(0) # in state, and not in db-1's file
+      post reject_change_request_path(delete)
+      expect(delete.reload.state).to eq("failed")
+      found.update!(instance_name: "db-1")
+      expect(rejects.()).to eq(0) # its file isn't in state: a Delete that got that far isn't undone
+      found.update!(recorded_gb: 10)
+      delete.update!(touched_at: Time.current)
+      expect(rejects.()).to eq(0)
+      expect(text("#change_notice .now")).to eq("It failed partway, so db-1 may be partly changed. Volume data is disconnected from db-1.")
+      expect(text("#change_notice")).to include("Try again")
+      expect(delete.put_back_words).to eq("Main no longer declares volume data: revert pull request #7 on GitHub.")
+      post reject_change_request_path(delete)
+      expect(delete.reload.state).to eq("failed")
+      delete.update!(touched_at: nil)
+      expect(rejects.()).to eq(1)
+      expect(page.at_css("#change_notice form[action='#{reject_change_request_path(delete)}']")["data-turbo-confirm"]).to include("Volume data stays as it is.")
+      expect(text("#change_notice .now")).to eq("Volume data is on db-1 on main again. Reject this change.")
+      expect(text("#change_notice")).not_to include("Try again")
+      post plan_again_change_request_path(delete)
+      expect(delete.reload.state).to eq("failed")
+      expect(flash[:notice]).to start_with("Only a failed change")
+      post reject_change_request_path(delete)
+      expect(flash[:notice]).to eq("Rejected.")
+      show(delete)
+      expect(page.text.squish).to include("It wasn't carried out.")
+      expect(delete.reload).to have_attributes(state: "rejected", pending?: false)
+      expect(Run.where(job_type: "pull_close")).to be_empty
     end
 
     it "says each refusal before the merge in a sentence, with its own words under it, and any other as it is" do

@@ -50,12 +50,14 @@ module Runs
           content = file.file? ? file.read : ""
           tree = ansible_tree(log, workspace)
           host = ansible_host(log, workspace, change.root, change.instance_name)
+          @nothing_listed = nothing_listed?(content)
           env = secret_env(log)
           terraform = on_main { tunnel_terraform(change, log, workspace, lock: true) } if change.tunnel?
           services = ServicesPlan.for(content, tree, nil)
           if (terraform ? TunnelPlan.for(services, terraform) : services).fingerprint != change.approved_plan_hash
             # Checked again first, so what waits for approval is a check of main as it is now.
             recap = playbook(log, workspace, host, env, check: true)
+            refuse_unreached!(change.instance_name)
             recheck = check_summary(recap)
             services = ServicesPlan.for(content, tree, "Main changed since the approved check. #{recheck}")
             plan = terraform ? TunnelPlan.for(services, terraform, summary: "Main changed since the approved check. Terraform: #{terraform.summary} #{recheck}") : services
@@ -70,18 +72,19 @@ module Runs
           begin
             remove_agent!(log, workspace, host, env, change, run) if change.removes_agent?
             remove_tunnel!(log, workspace, host, env, change) if change.removes_tunnel?
-            @runner_played = true
+            @runner_next = true
             remove_runner!(log, workspace, host, env, change) if change.removes_runner?
             apply_tunnel(change, log, workspace) if terraform
             env = env.merge(tunnel_credential(change, log, workspace)) if change.tunnel_values
-            change.touched! # fleet_env may pre-register the host in fleet-cmdb, before the play
             recap = playbook(log, workspace, host, env.merge(fleet_env(log, change.root, change.instance_name, content)), check: false)
             drop_unused_host(run, log, change.root, change.instance_name)
             unless recap&.finished?
+              refuse_unreached!(change.instance_name)
               raise Runs::Failure.new("exit_status", "Ansible didn't finish on #{change.instance_name} (#{recap ? "#{recap.unreachable} unreachable, #{recap.failed} failed" : 'no recap'})")
             end
           ensure
             # Once the role has run, whether or not it finished: no runner is left registered where it no longer belongs.
+            # Not when no play of it got into the instance, whose runners are as they were.
             sweep_runners(log, change.instance_name, runner, change.runner_before) if @runner_played
           end
 
@@ -96,10 +99,34 @@ module Runs
 
     private
 
-    # Every play but a check, a removal's too, recorded before it starts (ApplyJob#terraform_apply).
+    # Every play but a check, a removal's too, recorded before it starts (ApplyJob#terraform_apply). Taken back when it was
+    # the first thing done and never got into the instance: no task ran there (Runs::Reach). @runner_played likewise, so a
+    # play that raises (stopped at the time limit) is still swept after.
     def playbook(*, check:, **)
-      change_request(@run).touched! unless check
-      super
+      return super if check
+
+      change = change_request(@run)
+      first = change.touched_at.nil?
+      change.touched!
+      played = @runner_played
+      @runner_played = true if @runner_next
+      super.tap do |recap|
+        never_in = @reach_problem.present? && recap.present? && recap.ok.zero? && recap.changed.zero?
+        @runner_played = played if never_in
+        change.never_touched! if first && never_in
+      end
+    end
+
+    # A write to fleet-cmdb (Runs::FleetEnrollment), recorded before it is made, and taken back when fleet-cmdb
+    # refused it. An error of its own, or no answer, leaves it: the write may have been made.
+    def writing_to_fleet
+      change = change_request(@run)
+      first = change.touched_at.nil?
+      change.touched!
+      yield
+    rescue Integrations::FleetCmdb::Refused => e
+      change.never_touched! if first && e.status < 500
+      raise
     end
 
     # Remove really uninstalls the fleet agent (FLEET-AGENT-SERVICE): its uninstall play, before the services; once it
@@ -108,6 +135,7 @@ module Runs
       recap = playbook(log, workspace, host, env, check: false, file: "fleet_agent_remove.yml")
       return retire_removed_agent(change, run, log) if recap&.finished?
 
+      refuse_unreached!(change.instance_name)
       raise Runs::Failure.new("exit_status", "Ansible didn't uninstall the fleet agent from #{change.instance_name} " \
                                              "(#{recap ? "#{recap.unreachable} unreachable, #{recap.failed} failed" : 'no recap'}): nothing else was applied")
     end
@@ -118,6 +146,7 @@ module Runs
       recap = playbook(log, workspace, host, env, check: false, file: "github_runner_remove.yml")
       return if recap&.finished?
 
+      refuse_unreached!(change.instance_name)
       raise Runs::Failure.new("exit_status", "Ansible didn't remove the GitHub runner from #{change.instance_name} " \
                                              "(#{recap ? "#{recap.unreachable} unreachable, #{recap.failed} failed" : 'no recap'}): nothing else was applied")
     end
@@ -128,6 +157,7 @@ module Runs
       recap = playbook(log, workspace, host, env, check: false, file: "cloudflare_tunnel_remove.yml")
       return if recap&.finished?
 
+      refuse_unreached!(change.instance_name)
       raise Runs::Failure.new("exit_status", "Ansible didn't stop cloudflared on #{change.instance_name} " \
                                              "(#{recap ? "#{recap.unreachable} unreachable, #{recap.failed} failed" : 'no recap'}): nothing else was applied, and the tunnel is still there")
     end
@@ -155,10 +185,10 @@ module Runs
     end
 
     # The root's plan records the new services; a check then shows the instance in sync. Neither can undo the apply,
-    # so a failure to start them is only logged.
+    # so a failure to start them is only logged. With no service left there is nothing to check.
     def follow_up(change, log)
       Runs.refresh_plans!(roots: [ change.root ], actor: Audit::SYSTEM)
-      Runs.check_services!(tenant: change.root, name: change.instance_name, actor: Audit::SYSTEM)
+      Runs.check_services!(tenant: change.root, name: change.instance_name, actor: Audit::SYSTEM) unless @nothing_listed
     rescue StandardError => e
       log.console("Couldn't start the plan and check that follow an apply (#{e.class.name.demodulize}); Refresh on Instances, and Check now, start them.")
     end

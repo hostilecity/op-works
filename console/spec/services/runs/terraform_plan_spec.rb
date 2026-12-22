@@ -336,6 +336,22 @@ RSpec.describe Runs::TerraformPlan do
       expect(plan_with(disks: [ system ], changes: [ gone ]).disk_refusals(deleting: [ "volumes/web/other.vmdk" ])).to eq([ "The plan would delete volume volumes/web/data.vmdk, which this change doesn't ask for: refused." ])
     end
 
+    it "finds an instance that has the file wherever it is declared, however its path is written" do
+      gone = disk_change("data", %w[delete], file["values"], nil)
+      vm = ->(address, disk) { { "address" => address, "mode" => "managed", "type" => "vsphere_virtual_machine", "values" => { "disk" => [ system, disk ] } } }
+      doubled = volume.merge("path" => "[datastore1] volumes//web/data.vmdk")
+      nested = { "address" => "module.a", "child_modules" => [ { "address" => "module.a.module.b", "resources" => [ vm.("module.a.module.b.vsphere_virtual_machine.this", doubled) ] } ] }
+      second = { "address" => "module.c", "resources" => [ vm.("module.c.vsphere_virtual_machine.one", system), vm.("module.c.vsphere_virtual_machine.two", volume) ] }
+      refusals = lambda do |root|
+        described_class.new({ "prior_state" => { "values" => { "root_module" => root } }, "resource_changes" => [ gone ] }).disk_refusals(deleting: [ "/volumes/web//data.vmdk" ])
+      end
+      words = ->(on) { [ "The plan would delete volume volumes/web/data.vmdk while it is attached to #{on}: refused." ] }
+      expect(refusals.({ "resources" => [ vm.("vsphere_virtual_machine.direct", volume) ] })).to eq(words.("vsphere_virtual_machine.direct"))
+      expect(refusals.({ "child_modules" => [ nested ] })).to eq(words.("module.a.module.b.vsphere_virtual_machine.this"))
+      expect(refusals.({ "child_modules" => [ second ] })).to eq(words.("c"))
+      expect(refusals.({ "resources" => [ vm.("vsphere_virtual_machine.direct", system) ] })).to eq([])
+    end
+
     it "refuses a volume's file replaced, deleted unasked, shrunk or changed otherwise" do
       values = file["values"]
       cases = {

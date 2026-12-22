@@ -10,7 +10,10 @@
 - name: Remove the GitHub runner
   hosts: all
   remote_user: engineer
-  gather_facts: false
+  # Facts first: the assertion below runs on the worker, so without them an instance that can't be reached would count a
+  # task as done (Runs::ServiceApplyJob#playbook).
+  gather_subset:
+    - min
   tasks:
     # Never every host at once: without --limit this play would remove every instance's runners.
     - name: Refuse more than one host

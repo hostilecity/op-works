@@ -8,7 +8,10 @@
 - name: Remove Cloudflare Tunnel
   hosts: all
   remote_user: engineer
-  gather_facts: false
+  # Facts first: the assertion below runs on the worker, so without them an instance that can't be reached would count a
+  # task as done (Runs::ServiceApplyJob#playbook).
+  gather_subset:
+    - min
   become: true
   tasks:
     # Never every host at once: without --limit this play would stop every instance's tunnel.

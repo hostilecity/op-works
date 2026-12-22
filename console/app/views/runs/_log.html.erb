@@ -1,0 +1,17 @@
+<%# A live log: its heading with Auto-scroll beside it, and its lines, which RunLog appends to #id as the worker writes them. %>
+<%# locals: (id:, lines:, hidden: 0) %>
+<div class="flex flex-col gap-2" data-controller="log-scroll" data-action="turbo:before-morph-attribute->log-scroll#keep">
+  <div class="flex items-center justify-between gap-4 px-6 pt-5">
+    <h2 id="log_heading" class="text-base font-medium">Log</h2>
+    <label class="flex cursor-pointer items-center gap-2 text-sm" data-log-scroll-target="label" hidden>
+      <input type="checkbox" id="<%= id %>_auto_scroll" class="size-4 flex-none accent-primary" checked autocomplete="off" aria-controls="<%= id %>" data-log-scroll-target="toggle" data-action="log-scroll#toggled"> Auto-scroll
+    </label>
+  </div>
+  <% if hidden.positive? %>
+    <p class="hint px-6"><%= pluralize(number_with_delimiter(hidden), "earlier line") %> not shown; the newest <%= number_with_delimiter(RunsController::LOG_TAIL) %> are below.</p>
+  <% end %>
+  <%# Not a live region: a busy log would flood a screen reader. The header announces state changes instead. %>
+  <ol id="<%= id %>" role="log" tabindex="0" class="max-h-[70vh] overflow-auto bg-[#202124] px-4 py-3 font-mono text-xs leading-5 text-[#e8eaed]" aria-label="Log lines" data-log-scroll-target="box" data-action="scroll->log-scroll#scrolled">
+    <%= render partial: "runs/log_line", collection: lines, as: :line %>
+  </ol>
+</div>
