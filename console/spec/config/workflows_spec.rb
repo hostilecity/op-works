@@ -255,6 +255,10 @@ RSpec.describe "GitHub workflows" do
     expect(services["if"]).to eq("needs.changes.outputs.console == 'false' && needs.changes.outputs.specs != ''")
     expect(services["container"]).to eq(jobs.dig("test", "container")) # the same Ruby
     expect(services["services"]).to eq(jobs.dig("test", "services")) # the specs boot the app, which needs the database
+    # The same specs run in either job, so both install the same tools. Chromium is for system specs, which run only in bin/ci.
+    tools = ->(job) { job["steps"].filter_map { _1["run"].to_s[/apt-get install --no-install-recommends -y (.+)$/, 1] }.flat_map(&:split) }
+    expect(tools.(jobs.fetch("test"))).to eq(%w[age chromium])
+    expect(tools.(services)).to eq(%w[age])
     expect(services["env"]).to eq(jobs.dig("test", "env"))
     expect(services["steps"].first).to include("with" => { "persist-credentials" => false })
     expect(services["steps"].last).to include("run" => "bundle exec rspec $SPECS", "env" => { "SPECS" => "${{ needs.changes.outputs.specs }}" })
