@@ -14,7 +14,7 @@ RSpec.configure do |config|
   config.before do |example|
     next if ENV["RECORD_STEPS"] || example.metadata[:records_steps]
 
-    BrokenSteps.break!(self) if BrokenSteps::FILES.match?(File.expand_path(example.metadata[:absolute_file_path].to_s))
+    BrokenSteps.break!(self) if BrokenSteps::FILES.match?(example.metadata[:absolute_file_path].to_s)
   end
 end
 
