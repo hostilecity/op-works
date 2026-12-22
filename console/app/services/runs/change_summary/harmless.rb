@@ -32,7 +32,7 @@ module Runs
           "network_interface[].use_static_mac" => [ "goes with the card's address", ->(action, leaf) { MADE.(action, leaf) && leaf.after == ![ nil, PlanAction::LATER ].include?(action.after("network_interface", 0, "mac_address")) } ],
           "network_interface[].mac_address" => [ "the console's pick from the range for it, on a card that had none", ->(action, leaf) { action.create? && leaf.after.to_s.match?(STATIC_MAC) } ],
           "ovf_deploy[].disk_provisioning" => [ "how every image is copied, whose row says which", ->(action, leaf) { leaf.after == "thin" && leaf.before.nil? && MADE.(action, leaf) } ],
-          "disk[].label" => [ "what the provider knows the disk by", ->(action, leaf) { leaf.added || MADE.(action, leaf) } ],
+          "disk[].label" => [ "what the provider knows the disk by, or its mark for the volume a Delete takes off", ->(action, leaf) { leaf.added || MADE.(action, leaf) || takes_off?(leaf) } ],
           "disk[].attach" => [ "whether it is a volume or the system disk, whose words say which", ->(_, leaf) { leaf.added } ],
           "disk[].unit_number" => [ "its slot, which a guest doesn't go by", ->(_, leaf) { leaf.added } ],
           "disk[].io_share_count" => [ "a normal share, as every disk's", ->(_, leaf) { leaf.added && leaf.after == 1000 } ],
@@ -95,6 +95,12 @@ module Runs
 
         _why, test = HARMLESS.dig(action.type, leaf.key)
         test ? instance_exec(action, leaf, &test) : false
+      end
+
+      # Whether the label is how the provider marks a disk it detaches (TerraformPlan#detached?), on the volume the change
+      # deletes, whose row says it.
+      def takes_off?(leaf)
+        @change.kind == "volume_delete" && @change.attached_volume? && leaf.path[1] == TerraformPlan.volume_path(@change.volume_path) && leaf.after == TerraformPlan::DETACHED_LABEL
       end
 
       # Whether a volume's size on its instance is what its own resource says: the same, not known yet on one just added,

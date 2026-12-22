@@ -428,6 +428,18 @@ RSpec.describe Runs::ChangeSummary do
       expect(summary(volume_change("volume_delete"), plan_of(delete, resized))["also"].size).to eq(1)
     end
 
+    it "takes the label the provider gives a disk it detaches as the Delete's own, and lists it anywhere else" do
+      delete = planned("vsphere_virtual_disk.db-1_data", "delete", before: volume_file(path, 20))
+      data, logs = vm_volume(path, 1), vm_volume("volumes/db-1/logs.vmdk", 2)
+      off = ->(disk, label = "<remove, keep disk>") { disk.merge("label" => label) }
+      facts = ->(*disks) { summary(volume_change("volume_delete"), plan_of(delete, planned(vm("db-1"), "update", before: with_disks(data, logs), after: with_disks(*disks)))) }
+      expect(rows(facts.(off.(data), logs))).to eq([ [ "Volume data on db-1", "20 GB", "Deleted" ] ])
+      expect(facts.(off.(data), logs)).to include("complete" => true, "also" => [])
+      [ [ off.(data), off.(logs) ], [ data, off.(logs) ], [ off.(data, "<deleted>"), logs ], [ off.(data).merge("write_through" => true), logs ] ].each do |disks|
+        expect(facts.(*disks)["also"].map { _1["address"] }).to eq([ vm("db-1") ])
+      end
+    end
+
     it "takes a size left out for a volume only while its own resource's stays as it was" do
       left_out = planned(vm("db-1"), "update", before: with_disks(vm_volume(path, 1, size: 20)), after: with_disks(vm_volume(path, 1)).merge("num_cpus" => 4))
       resize = change("resize", name: "db-1")
