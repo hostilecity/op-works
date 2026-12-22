@@ -1,11 +1,20 @@
 <%# The way on when a run that follows the apply failed or couldn't be started: today's retry of it, where it is offered. %>
 <%# tenant: where the instance is now, which a later move may have changed. %>
-<%# locals: (change:, step:, tenant:) %>
+<%# moved: a rebuild's volumes run can't be tried again then, so its services are what is left to apply. %>
+<%# locals: (change:, step:, tenant:, moved: false) %>
 <% instance = Instance.current.find_by(tenant:, name: change.instance_name) unless change.kind == "tenant" %>
 <div class="chg-line" id="follow_up">
   <% case ChangeStep::FOLLOWS[step.name] %>
   <% when "volumes" %>
-    <% if instance %>
+    <% if instance && change.kind == "rebuild" && !RebuildRequest.retry_change(instance, change.id) %>
+      <% if moved %>
+        <%= link_to "Go to its Services tab", instance_path(instance, tab: "services"), class: "btn" %>
+        <span class="chg-small">It moved, so this can't be tried again. Use Check now there: it shows what its services still need.</span>
+      <% elsif RebuildRequest.started_since?(instance, change) %>
+        <%= link_to "Go to its Settings tab", instance_path(instance, tab: "settings", anchor: "rebuild_heading"), class: "btn" %>
+        <span class="chg-small">Another rebuild was started since, so this one can't be tried again.</span>
+      <% end %>
+    <% elsif instance %>
       <% if change.kind == "rebuild" %>
         <%= button_to "Try again", rebuild_volumes_instance_path(instance), params: { change_request: change.id }, class: "btn" %>
       <% else %>

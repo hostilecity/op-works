@@ -38,7 +38,7 @@
     <% end %>
     <% if change.failure.present? %><p class="chg-small"><%= change.failure %></p><% end %>
   </section>
-<% elsif page.following? || page.stopped %>
+<% elsif page.following? || page.stopped || page.past? %>
   <%# What follows the apply isn't finished: its steps say how far it is, and the notice what stopped. %>
 <% elsif page.ungrown? %>
   <section class="chg-card chg-say"><p><%= page.name %> is off. The filesystem grows once it's running.</p></section>

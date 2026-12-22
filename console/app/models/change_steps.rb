@@ -61,14 +61,26 @@ class ChangeSteps
     step.run.log_lines.where(position: (step.lines.end + 1)..).count
   end
 
-  # The tenants the instance has been in since, oldest first: the change's own, then where each later move took it.
-  def tenants = place.first
+  # The tenant the instance is in now, where a later move may have taken it.
+  def tenant = place.tenants.last
 
-  def tenant = tenants.last
+  def moved? = place.tenants.many?
 
-  # Whether what the change is about is gone since, so nothing is left to do about it: the instance, retired here or no
-  # longer found; or the tenant of a tenant change.
-  def gone? = @change.kind == "tenant" ? Tenant.current.find_by(key: @change.tenant_key).nil? : place.last.present?
+  # Why nothing is left to do about what this change didn't finish, or nil: what it is about is gone since (:gone, the
+  # instance or a tenant change's tenant); a later rebuild made the instance again, volumes and services included
+  # (:rebuilt); or it is a rebuild whose instance moved, which can't be tried again (RebuildRequest.retry_change), with
+  # its services applied since or none to apply (:moved).
+  def over
+    return (:gone unless Tenant.current.exists?(key: @change.tenant_key)) if @change.kind == "tenant"
+    return :gone if place.gone_at
+    return unless stopped && (@change.kind == "rebuild" || stopped.name == "install_services")
+    return :rebuilt if place.rebuilt
+
+    :moved if @change.kind == "rebuild" && moved? && (@change.services_plan_hash.nil? || services_changed_since(rows.fetch([ stopped.name, nil ])))
+  end
+
+  # Whether its filesystem's growth was left for later, and nothing recorded it since.
+  def filesystem_left? = to_a.any? { _1.name == "grow_filesystem" && %i[next waiting].include?(_1.state) }
 
   # Whether a move waits for the owner to restart its instance, as vSphere wouldn't.
   def restart_by_hand? = to_a.any? { _1.name == "restart_instance" && _1.state == :waiting }
@@ -92,24 +104,28 @@ class ChangeSteps
 
   def apply_run = @change.apply_run
 
-  # [its tenants, when it went or nil].
+  # tenants: those the instance has been in since, oldest first. gone_at: when it went, or nil. rebuilt: made again since.
+  Place = Data.define(:tenants, :gone_at, :rebuilt)
+
+  # Followed through the changes applied since. A request for the name ends the old instance, whatever became of it.
   def place
     @place ||= begin
       tenants = [ @change.root ]
-      gone = nil
-      moved_or_retired.each do |later|
-        next tenants << later.root if later.kind == "move" && later.source_root == tenants.last
-        next unless later.kind == "retire" && later.root == tenants.last
+      rebuilt = false
+      gone_at = nil
+      later_changes.each do |later|
+        break gone_at = later.apply_run&.started_at || later.updated_at if later.kind == "request" || (later.kind == "retire" && later.root == tenants.last)
 
-        break gone = later.apply_run&.started_at || later.updated_at
+        tenants << later.root if later.kind == "move" && later.source_root == tenants.last
+        rebuilt ||= later.kind == "rebuild" && later.root == tenants.last
       end
-      [ tenants, gone || removed_at(tenants.last) ]
+      Place.new(tenants:, gone_at: gone_at || removed_at(tenants.last), rebuilt:)
     end
   end
 
-  def moved_or_retired
+  def later_changes
     file = ChangeRequest.sanitize_sql_like("instance_#{@name}.tf")
-    ChangeRequest.where(kind: %w[move retire], state: "applied", id: (@change.id + 1)..).where("target_path LIKE ?", "%/#{file}").order(:id)
+    ChangeRequest.where(kind: %w[request move rebuild retire], state: "applied", id: (@change.id + 1)..).where("target_path LIKE ?", "%/#{file}").order(:id)
   end
 
   # Gone from git and vSphere without the console. One not listed yet, as after a request, isn't.
@@ -140,7 +156,7 @@ class ChangeSteps
     state = ended ? ended_as(row) : row.state.to_sym
     by_hand = row.note == "restart_by_hand" && RESTARTING.include?(@change.move_step)
     state = :waiting if by_hand
-    step(row.name, row.subject, state:, note: by_hand ? "vSphere wouldn't restart it. Restart it yourself now." : note(row.note), run:, started_at: row.started_at,
+    step(row.name, row.subject, state:, note: by_hand ? "vSphere wouldn't restart it. Restart it yourself now, if you haven't already." : note(row.note), run:, started_at: row.started_at,
                                 finished_at: ended ? run.finished_at : row.finished_at, lines: row.first_line..row.last_line)
   end
 
@@ -179,7 +195,7 @@ class ChangeSteps
   # rebuild's volumes run must be its own (Runs::ApplyJob#rebuilt). After the instance went, a run is another's.
   def tried_again(row)
     type = ChangeStep::FOLLOWS.fetch(row.name)
-    runs = Run.where(job_type: type, created_at: row.created_at..place.last)
+    runs = Run.where(job_type: type, created_at: row.created_at..place.gone_at)
     runs = runs.where("id > ?", row.run_id) if row.run_id
     runs = case type
     when "service_install" then of_change(runs)
@@ -192,11 +208,11 @@ class ChangeSteps
 
   def of_change(runs) = runs.where("parameters->>'change_request' = ?", @change.id.to_s)
 
-  def of_instance(runs) = runs.where(root: tenants).where("parameters->>'instance' = ?", @name)
+  def of_instance(runs) = runs.where(root: place.tenants).where("parameters->>'instance' = ?", @name)
 
   # A services change of the instance applied since: it installed them, as Check and approve does.
   def services_changed_since(row)
-    ChangeRequest.where(kind: "services", state: "applied", root: tenants, created_at: row.created_at..place.last).order(:id).reverse_each.find { _1.instance_name == @name }&.apply_run
+    ChangeRequest.where(kind: "services", state: "applied", root: place.tenants, created_at: row.created_at..place.gone_at).order(:id).reverse_each.find { _1.instance_name == @name }&.apply_run
   end
 
   # A resumed move goes on where it stopped: what it did before that is done, in the attempt that did it.
@@ -241,19 +257,22 @@ class ChangeSteps
     left = plan.map { |name, subject| [ name.to_s, subject ] }.reject { |name, subject| taken.any? { _1.name == name && _1.subject == subject } }
     left.reject! { |name, _| name == FLEET && @change.fleet_state }
     left.select! { |name, _| left_of_applied?(name, taken) } if @change.applied? && !applying_still?
-    left.map { |name, subject| name == "grow_filesystem" && @change.filesystem_ungrown_at ? step(name, subject, state: :waiting, note: "Once #{@name} is running") : ahead_step(name, subject) }
+    left.map { |name, subject| ahead_step(name, subject) }
   end
 
   def ahead_step(name, subject)
-    run = grown_since if name == "grow_filesystem" && @change.applied?
-    return step(name, subject, state: :next) unless run
+    return step(name, subject, state: :next) unless name == "grow_filesystem" && @change.applied?
+
+    run = grown_since
+    return step(name, subject, state: :next, note: ("#{@name} is gone" if place.gone_at)) if run.nil? && (place.gone_at || @change.filesystem_ungrown_at.nil?)
+    return step(name, subject, state: :waiting, note: "Once #{@name} is running") if run.nil?
 
     step(name, subject, state: :done, run:, started_at: run.started_at, finished_at: run.finished_at, lines: 1..)
   end
 
   def left_of_applied?(name, taken)
     case name
-    when "grow_filesystem" then @change.filesystem_ungrown_at.present? || grown_since.present?
+    when "grow_filesystem" then @change.filesystem_ungrown_at.present? || grown_since.present? || place.gone_at.present?
     when "install_services" then @change.kind == "rebuild" && @change.services_plan_hash.present? && taken.any? { _1.name == "check_volumes" && _1.state != :done }
     end
   end
@@ -262,7 +281,7 @@ class ChangeSteps
   def grown_since
     return @grown_since if defined?(@grown_since)
 
-    @grown_since = of_instance(Run.where(job_type: "volumes", state: "succeeded", id: (@change.apply_run_id..), created_at: ..place.last)).order(:id).first
+    @grown_since = of_instance(Run.where(job_type: "volumes", state: "succeeded", id: (@change.apply_run_id..), created_at: ..place.gone_at)).order(:id).first
   end
 
   # Every step of the change's kind, in the order its job takes them (the spec's table).

@@ -43,6 +43,8 @@ RSpec.describe "A change's steps", :signed_in, type: :request do
     change.update_columns(state:, **)
   end
 
+  def later!(kind, **) = applying!(kind, **).tap { ends!(_1, "applied") }
+
   def volumes!(change, state) = run!(change, "volumes", state:, parameters: { "change_request" => nil, "instance" => "db-1" })
 
   def page = Nokogiri::HTML(response.body)
@@ -310,10 +312,6 @@ RSpec.describe "A change's steps", :signed_in, type: :request do
       ends!(grow, "applied")
     end
 
-    def later!(kind, **)
-      applying!(kind, **).tap { ends!(_1, "applied") }
-    end
-
     it "moved, is retried and looked up where the instance is now" do
       new_tenant!("shop")
       later!("move", source_root: "legacy/fleet", root: "shop")
@@ -333,6 +331,15 @@ RSpec.describe "A change's steps", :signed_in, type: :request do
       expect(listed(grow).last).to eq("Failed: Grow the filesystem")
       expect([ text("h1"), text("#change_status") ]).to eq([ "Couldn't grow the filesystem", "Not finished" ])
       expect(text("#change_notice .now")).to eq("db-1 is gone, so there's nothing left to do here.")
+      expect(page.at_css("#follow_up")).to be_nil
+    end
+
+    it "was removed outside the console and its name taken by a new one, isn't followed as that one" do
+      later!("request")
+      Instance.create!(tenant: "legacy/fleet", name: "db-1", address: "module.db-1", in_git: true, in_state: true)
+      volumes!(grow, "succeeded")
+      show(grow)
+      expect([ text("#change_status"), text("#change_notice .now") ]).to eq([ "Not finished", "db-1 is gone, so there's nothing left to do here." ])
       expect(page.at_css("#follow_up")).to be_nil
     end
 
@@ -357,7 +364,7 @@ RSpec.describe "A change's steps", :signed_in, type: :request do
     end
 
     it "asks for the restart while it waits for the address, and not after" do
-      expect(listed(move)[4..5]).to eq([ "Waiting: Restart db-1vSphere wouldn't restart it. Restart it yourself now.", "In progress: Get its new address" ])
+      expect(listed(move)[4..5]).to eq([ "Waiting: Restart db-1vSphere wouldn't restart it. Restart it yourself now, if you haven't already.", "In progress: Get its new address" ])
       move.steps.last.update!(state: "done")
       move.update_columns(move_step: "addressed")
       expect(listed(move)[4]).to eq("Done: Restart db-1vSphere wouldn't restart it")
@@ -366,7 +373,7 @@ RSpec.describe "A change's steps", :signed_in, type: :request do
     it "doesn't say it restarted when it stops there, nor in the attempt that resumes" do
       ends!(move, "failed", failure: "db-1 has no address")
       show(move)
-      expect(text("#change_notice .now")).to eq("db-1 is on shop's network, but vSphere wouldn't restart it. Restart it yourself, then resume.")
+      expect(text("#change_notice .now")).to eq("db-1 is on shop's network, but vSphere wouldn't restart it. Restart it yourself if you haven't already, then resume.")
       move.update_columns(state: "applying", apply_run_id: run!(move).id)
       step!(move.reload, "final_checks", "running")
       expect(listed(move)[4]).to start_with("Waiting: Restart db-1")
@@ -405,6 +412,22 @@ RSpec.describe "A change's steps", :signed_in, type: :request do
     expect(text("#change_status")).to eq("Done")
   end
 
+  # The plans forget the filesystem once its volume is on no instance, which doesn't mean that it grew.
+  it "doesn't wait for an instance that was off and is gone since, before and after a plan forgets it" do
+    step!(grow, "final_checks")
+    step!(grow, "shut_down", note: "was_off")
+    step!(grow, "grow_disk")
+    ends!(grow, "applied", filesystem_ungrown_at: Time.current)
+    later!("retire")
+    [ Time.current, nil ].each do |mark|
+      grow.update_columns(filesystem_ungrown_at: mark)
+      expect(listed(grow).last).to eq("Not started: Grow the filesystemdb-1 is gone")
+      expect([ text("h1"), text("#change_status") ]).to eq([ "Volume data grew, its filesystem may not have", "Not finished" ])
+      expect(text("#change_notice")).to eq("db-1 is gone, so there's nothing left to do here.")
+      expect(response.body).not_to include("grows once it's running")
+    end
+  end
+
   it "shows an install that failed as done once it is retried, or a later services change installed them" do
     request = applying!("request", files: [ { "write" => write.except("volumes") }, { "services" => { "name" => "db-1" } } ])
     %w[final_checks create_instance].each { step!(request, _1) }
@@ -437,6 +460,101 @@ RSpec.describe "A change's steps", :signed_in, type: :request do
     volumes.update!(state: "succeeded")
     2.times { step!(rebuild, "install_services", "follows", run: run!(rebuild, "service_install", state: _1.zero? ? "failed" : "succeeded")) } # the volumes run tried again starts it again
     expect(listed(rebuild).last(2)).to eq([ "Done: Check its volumes", "Done: Install its services" ])
+  end
+
+  describe "a rebuild whose volumes run failed" do
+    let(:services) { "f" * 64 }
+    let(:rebuild) { applying!("rebuild", title: "Rebuild db-1") }
+    let!(:instance) { Instance.create!(tenant: "legacy/fleet", name: "db-1", address: "module.db-1", in_git: true, in_state: true) }
+
+    before do
+      %w[final_checks shut_down replace_instance].each { step!(rebuild, _1) }
+      step!(rebuild, "check_volumes", "follows", run: run!(rebuild, "volumes", state: "failed", parameters: { "instance" => "db-1" }))
+      ends!(rebuild, "applied", services_plan_hash: services, host_key_retrust_at: Time.current)
+    end
+
+    def moves!
+      new_tenant!("shop")
+      later!("move", source_root: "legacy/fleet", root: "shop", target_path: "tf-config/tenants/shop/instance_db-1.tf")
+      instance.update!(tenant: "shop")
+    end
+
+    it "asks for nothing once a later rebuild was applied" do
+      later!("rebuild")
+      show(rebuild)
+      expect([ text("h1"), text("#change_status") ]).to eq([ "Couldn't check db-1's volumes", "Not finished" ])
+      expect(text("#change_notice .now")).to eq("db-1 was rebuilt again since, so there's nothing left to do here.")
+      expect(page.css("#follow_up, #forget_key")).to be_empty
+    end
+
+    it "asks for nothing about its services' install either" do
+      rebuild.steps.last.run.update!(state: "succeeded")
+      step!(rebuild, "install_services", "follows", run: run!(rebuild, "service_install", state: "failed"))
+      show(rebuild)
+      expect(text("#change_status")).to eq("Needs attention")
+      later!("rebuild")
+      show(rebuild)
+      expect([ text("h1"), text("#change_status") ]).to eq([ "Couldn't install db-1's services", "Not finished" ])
+    end
+
+    it "offers no Try again that would be refused while another rebuild was started, only where that one is" do
+      later = applying!("rebuild")
+      show(rebuild)
+      expect(text("#change_status")).to eq("Needs attention")
+      expect(page.at_css("#follow_up form")).to be_nil
+      expect(text("#follow_up")).to eq("Go to its Settings tab Another rebuild was started since, so this one can't be tried again.")
+      later.update_columns(state: "rejected")
+      show(rebuild)
+      expect(page.at_css("#follow_up form")).to be_nil
+      later.destroy!
+      Run.create!(job_type: "backup_now", state: "running", root: "legacy/fleet", parameters: { "tenant" => "legacy/fleet", "instance" => "db-1", "rebuild" => "rebuild" }, **Run.starter_columns(operator))
+      show(rebuild)
+      expect(text("#follow_up")).to start_with("Go to its Settings tab")
+    end
+
+    it "has neither a button nor words when it can't be tried again for another reason" do
+      instance.update!(in_git: false)
+      show(rebuild)
+      expect(text("#follow_up")).to eq("")
+    end
+
+    it "says what to do instead once its instance moved, until its services are applied there" do
+      moves!
+      show(rebuild)
+      expect(text("#change_status")).to eq("Needs attention")
+      expect(text("#change_notice .now")).to eq("db-1 is rebuilt, but its services may not be installed.")
+      expect(text("#forget_key")).to eq("The console doesn't know db-1's new SSH key. Forget the old one first. See how")
+      expect(page.at_css("#follow_up form")).to be_nil
+      expect(text("#follow_up")).to eq("Go to its Services tab It moved, so this can't be tried again. Use Check now there: it shows what its services still need.")
+      expect(page.at_css("#follow_up a")["href"]).to eq(instance_path(instance, tab: "services"))
+      later!("services", root: "shop", files: [ { "services" => { "name" => "db-1", "services" => {} } } ])
+      show(rebuild)
+      expect(text("#change_status")).to eq("Not finished")
+      expect(text("#change_notice .now")).to eq("db-1 moved since, and its services were applied there, so there's nothing left to do here.")
+      expect(page.css("#follow_up, #forget_key")).to be_empty
+    end
+
+    context "without services" do
+      let(:services) { nil }
+
+      it "says only that its key is to be forgotten once it moved" do
+        moves!
+        show(rebuild)
+        expect([ text("#change_status"), text("#change_notice .now") ]).to eq([ "Not finished", "db-1 moved since, so this can't be tried again." ])
+        expect(page.at_css("#forget_key a")["href"]).to eq(Runs::Reach::GUIDE)
+        expect(page.at_css("#follow_up")).to be_nil
+      end
+    end
+  end
+
+  it "says a request's failed install is a later rebuild's to finish, as that installs them again" do
+    request = applying!("request", files: [ { "write" => write.except("volumes") }, { "services" => { "name" => "db-1" } } ])
+    %w[final_checks create_instance].each { step!(request, _1) }
+    step!(request, "install_services", "follows", run: run!(request, "service_install", state: "failed"))
+    ends!(request, "applied")
+    later!("rebuild")
+    show(request)
+    expect([ text("#change_status"), text("#change_notice .now") ]).to eq([ "Not finished", "db-1 was rebuilt since, so there's nothing left to do here." ])
   end
 
   it "shows fleet-cmdb's part from what the change says of it" do
