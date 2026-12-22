@@ -57,10 +57,11 @@ class ChangeSteps
     names = ChangeStep::FOLLOWS.select { |_, type| retries.map(&:job_type).include?(type) }.keys
     rows = ChangeStep.where(state: "follows", name: names).joins(:change_request).includes(:change_request)
                      .where(change_requests: { state: "applied", root: retries.map(&:root).uniq }).order(id: :desc).to_a
+    known = InstanceNames.new
     retries.each do |run|
       row = rows.find do |step|
         change = step.change_request
-        ChangeStep::FOLLOWS[step.name] == run.job_type && step.created_at <= run.created_at && [ change.root, change.instance_name ] == [ run.root, run.parameters["instance"] ]
+        ChangeStep::FOLLOWS[step.name] == run.job_type && step.created_at <= run.created_at && change.root == run.root && known.now(change.root, change.instance_name, since: change.created_at, at: run.created_at) == run.parameters["instance"]
       end
       found[run.id] = row.change_request if row
     end
@@ -120,15 +121,16 @@ class ChangeSteps
 
   def moved? = place.tenants.many?
 
+  # The name it has now, where a later rename may have changed it.
+  def name_now = place.names.last.first
+
   # Why nothing is left to do about what this change didn't finish, or nil: what it is about is gone since (:gone, the
   # instance or a tenant change's tenant); a later rebuild made the instance again, volumes and services included
-  # (:rebuilt); it was renamed since, so what followed this change can't be tried again from here (:renamed); or it is a
-  # rebuild whose instance moved, which can't be tried again (RebuildRequest.retry_change), with its services applied since
+  # (:rebuilt); or it is a rebuild whose instance moved, which can't be tried again (RebuildRequest.retry_change), with its services applied since
   # or none to apply (:moved); or its containers were to be restarted, and its services have no Docker any more (:no_docker).
   def over
     return (:gone unless @history.tenant?(@change.tenant_key)) if @change.kind == "tenant"
     return :gone if place.gone_at
-    return :renamed if place.renamed_to && stopped
     return (:moved if stopped && moved?) if @change.kind == "rename"
     return unless stopped && (@change.kind == "rebuild" || REMADE.include?(stopped.name))
     return :rebuilt if place.rebuilt_at
@@ -140,7 +142,7 @@ class ChangeSteps
   # Whether main's services of the instance are known, and Docker isn't one: none at all counts, a file that can't be read
   # doesn't, nor an instance no plan has read yet.
   def no_docker?
-    recorded = @history.services([ tenant ], @name)
+    recorded = @history.services([ tenant ], name_now)
     recorded.present? && recorded.problem.blank? && !recorded.services.key?("docker")
   end
 
@@ -172,33 +174,39 @@ class ChangeSteps
 
   def apply_run = @change.apply_run
 
-  # tenants: those the instance has been in since, oldest first. gone_at and rebuilt_at: when it went, and when it
-  # was last made again, or nil. renamed_to: the name it has had since a rename (INSTANCE-RENAME), or nil: what came after
-  # that isn't followed.
-  Place = Data.define(:tenants, :gone_at, :rebuilt_at, :renamed_to)
+  # tenants: those the instance has been in since, oldest first. names: [each name it had since, when it took it], the same
+  # way. gone_at and rebuilt_at: when it went, and when it was last made again, or nil.
+  Place = Data.define(:tenants, :names, :gone_at, :rebuilt_at) do
+    def name_at(time) = names.reverse_each.find { |_, from| from.nil? || from <= time }.first
+  end
 
-  # Followed through the changes applied since. A request for the name ends the old instance, whatever became of it, and so
-  # does another's rename to it.
+  # Followed through the changes since, a rename to another name included (INSTANCE-RENAME). A request for its name ends the
+  # old instance, whatever became of it, and so does another's rename to it.
   def place
     @place ||= begin
       tenants = [ @change.root ]
-      rebuilt_at = gone_at = renamed_to = nil
+      names = [ [ @name, nil ] ]
+      rebuilt_at = gone_at = nil
       @history.later_changes(@change).each do |later|
-        next if later.kind == "rename" && !later.name_changes?
-        break renamed_to = later.instance_name if later.kind == "rename" && later.renamed_from == @name && later.root == tenants.last
+        here = later.root == tenants.last
+        if later.kind == "rename"
+          next unless later.name_changes?
+          next names << [ later.instance_name, later.renamed_at ] if here && later.renamed_from == names.last.first
+        end
+        next unless later.instance_name == names.last.first
 
         at = later.apply_run&.started_at || later.updated_at
-        break gone_at = at if %w[request rename].include?(later.kind) || (later.kind == "retire" && later.root == tenants.last)
+        break gone_at = at if %w[request rename].include?(later.kind) || (later.kind == "retire" && here)
 
         tenants << later.root if later.kind == "move" && later.source_root == tenants.last
-        rebuilt_at = at if later.kind == "rebuild" && later.root == tenants.last
+        rebuilt_at = at if later.kind == "rebuild" && here
       end
-      Place.new(tenants:, gone_at: gone_at || (removed_at(tenants.last) unless renamed_to), rebuilt_at:, renamed_to:)
+      Place.new(tenants:, names:, gone_at: gone_at || removed_at(tenants.last, names.last.first), rebuilt_at:)
     end
   end
 
   # Gone from git and vSphere without the console. One not listed yet, as after a request, isn't.
-  def removed_at(tenant) = @history.removed_at(tenant, @name)&.then { _1 if _1 >= @change.created_at }
+  def removed_at(tenant, name) = @history.removed_at(tenant, name)&.then { _1 if _1 >= @change.created_at }
 
   # Applied, and its run still has what follows it to start.
   def applying_still? = @change.applied? && !apply_run.finished?
@@ -281,11 +289,12 @@ class ChangeSteps
 
   def of_change?(run) = run.parameters["change_request"].to_s == @change.id.to_s
 
-  def of_instance?(run) = place.tenants.include?(run.root) && run.parameters["instance"] == @name
+  def of_instance?(run) = place.tenants.include?(run.root) && run.parameters["instance"] == place.name_at(run.created_at)
 
   # A services change of the instance applied since: it installed them, as Check and approve does.
   def services_changed_since(row)
-    @history.services_changes(@name).reverse_each.find { |change| place.tenants.include?(change.root) && change.created_at >= row.created_at && before_gone?(change) }&.apply_run
+    applied = place.names.flat_map { |name, _| @history.services_changes(name) }.uniq.sort_by(&:id)
+    applied.reverse_each.find { |change| place.tenants.include?(change.root) && change.instance_name == place.name_at(change.created_at) && change.created_at >= row.created_at && before_gone?(change) }&.apply_run
   end
 
   def before_gone?(record) = place.gone_at.nil? || record.created_at <= place.gone_at
@@ -319,9 +328,8 @@ class ChangeSteps
     else @change.rename_step ? %w[rename_instance] : []
     end
     missing = did - taken.map(&:name)
-    (taken + missing.map { |name| before[name] ? own(before[name]) : step(name, nil, state: :done, note: "Done earlier") }).sort_by { order.index(_1.name) }
+    (taken + missing.map { |name| before[name] ? own(before[name]) : step(name, nil, state: :done, note: "Done earlier") }).sort_by { order.index(_1.name) || order.size }
   end
-
 
   # fleet-cmdb's step comes right after what removed the agent.
   def with_fleet(taken)
@@ -407,7 +415,7 @@ class ChangeSteps
 
   # Only the steps it has something to do in (Runs::RenameWork).
   def rename_plan
-    [ "rename_instance", ("rename_rules" if @change.renames_rules?), ("rename_hostnames" if @change.dns_changes? && @change.rename_tunnels.any?), ("rename_hostname" if @change.name_changes?) ].compact
+    [ "rename_instance", ("rename_rules" if @change.renames_rules?), ("rename_hostnames" if (@change.dns_changes? && @change.rename_tunnels.any?) || @change.left_tunnels.any?), ("rename_hostname" if @change.name_changes? || @change.hostname_left?) ].compact
   end
 
   # An instance that is off isn't shut down or started, and one grown by an earlier run isn't either.

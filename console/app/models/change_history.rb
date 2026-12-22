@@ -7,8 +7,9 @@ class ChangeHistory
     @changes = changes
   end
 
-  # The changes applied after change that rename, move, rebuild or end its instance, oldest first.
-  def later_changes(change) = placing.fetch(change.instance_name, []).select { _1.id > change.id }
+  # The changes made after change that rename, move, rebuild or end an instance of its name, or of one that such an
+  # instance took later, oldest first: ChangeSteps follows its own instance through them.
+  def later_changes(change) = placing.select { _1.id > change.id }
 
   # The services changes applied to the instance, oldest first.
   def services_changes(name) = services_applied.fetch(name, [])
@@ -44,17 +45,17 @@ class ChangeHistory
   # Whether the row is the instance the change retired, not seen by a plan since: not one that was made again under the name.
   def retired_row?(instance, change)
     retired_at = change.apply_run&.finished_at if change.kind == "retire"
-    retired_at.present? && instance.tenant == change.root && later_changes(change).none? && (instance.observed_at.nil? || instance.observed_at <= retired_at)
+    retired_at.present? && instance.tenant == change.root && later_changes(change).none? { [ _1.instance_name, _1.renamed_from ].include?(change.instance_name) } && (instance.observed_at.nil? || instance.observed_at <= retired_at)
   end
 
-  def names = (@names ||= @changes.map(&:instance_name).uniq)
+  # Theirs, and those their instances took later (INSTANCE-RENAME).
+  def names = (@names ||= InstanceNames.new.later(@changes.map(&:instance_name).uniq))
 
-  # A rename is under both its names: the one it took and the one it left (INSTANCE-RENAME).
   def placing
     @placing ||= begin
-      found = ChangeRequest.where(kind: %w[request move rebuild retire rename], state: "applied")
-      changes = of_files(found, instance_files).or(ChangeRequest.where(kind: "rename", state: "applied", renamed_from: names)).includes(:apply_run).order(:id)
-      changes.flat_map { |change| [ change.instance_name, change.renamed_from ].compact.uniq.map { [ _1, change ] } }.group_by(&:first).transform_values { |held| held.map(&:last) }
+      applied = of_files(ChangeRequest.where(kind: %w[request move rebuild retire], state: "applied"), instance_files)
+      renames = ChangeRequest.where(kind: "rename").where.not(rename_step: nil)
+      applied.or(renames.where(renamed_from: names)).or(of_files(renames, instance_files)).includes(:apply_run).order(:id).to_a
     end
   end
 

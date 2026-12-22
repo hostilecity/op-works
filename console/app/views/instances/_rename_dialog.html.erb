@@ -21,6 +21,9 @@
         <% if problems.any? %>
           <div class="notice-alert" role="alert" id="rename_problems"><div><% problems.each do |message| %><p><%= message %></p><% end %></div></div>
         <% end %>
+        <%# Whether the DNS name was edited, as the script says, and the one shown here: without the script, one left as it is follows the name. %>
+        <%= hidden_field_tag "rename_request[dns_shown]", rename.dns_label, id: nil %>
+        <%= f.hidden_field :dns_edited, value: ("1" if rename.dns_edited?), id: "rename_request_dns_edited", data: { rename_target: "edited" } %>
         <% { name: "Name", dns_label: "DNS name" }.each do |field, label| %>
           <% error = errors[field].first %>
           <div class="svc-f">
@@ -39,6 +42,7 @@
           <p id="rename_interrupts" data-rename-target="dns"<%= " hidden" unless rename.dns_changes? %>><%= interrupted %>.</p>
         <% end %>
         <div class="svc-callout" id="rename_stops" data-rename-target="dns"<%= " hidden" unless rename.dns_changes? %>>
+          <%= tag.svg(status_mark(:warn), width: 18, height: 18, viewBox: "0 0 24 24", class: "float-left mr-2.5 mb-2", "aria-hidden": "true") %>
           <strong><span class="font-mono break-all"><%= rename.old_dns %></span> stops working right away.</strong> Update anything that uses it, such as deploy settings and GitHub variables.
         </div>
       <% end %>

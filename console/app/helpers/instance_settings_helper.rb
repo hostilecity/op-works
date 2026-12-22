@@ -48,7 +48,11 @@ module InstanceSettingsHelper
 
   # A status line's words for Resize, Move and Retire while under way.
   def setting_progress(status)
-    return "#{SETTING_WORDS.fetch(status.action).capitalize} is ready for your approval" if status.state == :waiting
+    if status.state == :waiting
+      return "Part of the rename is done. The rest is ready for your approval" if status.action == :rename && !status.change.untouched?
+
+      return "#{SETTING_WORDS.fetch(status.action).capitalize} is ready for your approval"
+    end
 
     return renaming_words(status) if status.action == :rename
 
@@ -60,7 +64,7 @@ module InstanceSettingsHelper
   def setting_failure(instance, status)
     change = status.change
     name = instance.name
-    return "The rename didn't start. #{name} is unchanged." if status.unchanged? && status.action == :rename
+    return "The rename didn't start. #{name} is unchanged." if status.action == :rename && (status.unchanged? || change.untouched?)
     return "The #{SETTING_WORDS.fetch(status.action)} failed. #{name} was not changed." if status.unchanged?
 
     case status.action
@@ -141,16 +145,17 @@ module InstanceSettingsHelper
     hostnames.any? ? "Its Cloudflare Access: the sign-in for #{and_list(hostnames)}" : "Its Cloudflare Access"
   end
 
-  # What it still does once the instance has its new name, by the last step done.
-  RENAMING = { "renamed" => "access rules", "rules_updated" => "public hostnames" }.freeze
-
+  # What it is at once the instance has its new name: the first that this rename has left.
   def renaming_words(status)
     change = status.change
     doing = change.name_changes? ? "Renaming" : "Changing its DNS name"
-    return "#{doing}… #{RENAMING.fetch(change.rename_step, 'hostname')}" if change.rename_step
-    return "#{doing}… getting ready" if status.state == :proposing && !change.name_changes?
+    left = if change.rename_step == "renamed" then "access rules"
+    elsif change.rename_applied? && change.left_tunnels.any? then "public hostnames"
+    elsif change.rename_applied? && change.hostname_left? then "hostname"
+    end
+    return "#{doing}… #{left}" if left
 
-    change.name_changes? ? "Renaming to #{change.instance_name}…#{' getting ready' if status.state == :proposing}" : "#{doing}…"
+    "#{doing}#{" to #{change.instance_name}" if change.name_changes?}…#{' getting ready' if status.state == :proposing}"
   end
 
   # A rename that stopped after its merge, by the last step done, or what is left of one that is applied.
@@ -159,7 +164,7 @@ module InstanceSettingsHelper
     return "The rename stopped partway, and #{change.renamed_from} may be renamed only in part." unless change.rename_step
     return "#{done}, but its access rules may not work." unless change.rename_left?
 
-    left = [ ("#{and_list(change.left_hostnames)} may not work" if change.left_tunnels.any?), ("its hostname is still #{change.renamed_from}" if change.hostname_left?) ].compact
+    left = [ ("#{and_list(change.left_hostnames)} may not work" if change.left_tunnels.any?), ("its hostname is still #{change.rename_left['hostname']}" if change.hostname_left?) ].compact
     "#{done}, but #{left.join(' and ')}."
   end
 

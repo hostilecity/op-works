@@ -365,7 +365,6 @@ class ChangePage
   def past_notice
     now = case past
     when :gone then "#{change.kind == 'tenant' ? Tenants::Roots.label(change.tenant_key) : @name} is gone, so there's nothing left to do here."
-    when :renamed then "#{@name} was renamed since, so this can't be tried again."
     when :no_docker then "#{@name} has no Docker any more, so there's nothing left to do here."
     when :rebuilt then "#{@name} was rebuilt #{'again ' if change.kind == 'rebuild'}since, so there's nothing left to do here."
     else change.services_plan_hash ? "#{@name} moved since, and its services were applied there, so there's nothing left to do here." : "#{@name} moved since, so this can't be tried again."
@@ -375,7 +374,7 @@ class ChangePage
 
   # What is true of an applied rename that has something left.
   def rename_left_now
-    still = "still calls itself #{change.renamed_from}"
+    still = "still calls itself #{change.rename_left['hostname']}"
     return "The rename is done everywhere but on the instance itself, which #{still}." if change.left_tunnels.empty?
 
     "#{RENAME_DONE.call(change)}, but #{change.left_hostnames.to_sentence} may not work until this is finished#{", and it #{still}" if change.hostname_left?}."
@@ -397,8 +396,8 @@ class ChangePage
 
   STOPPED = {
     "install_services" => ->(page) { "#{page.made}, but its services aren't all installed." }, "check_volumes" => ->(page) { "#{page.made}, but its #{page.steps.moved? ? 'services may not be installed' : 'volumes may not be mounted'}." }, # one with volumes doesn't move
-    "set_up_volume" => ->(page) { "It's attached to #{page.name}, but may not be mounted." }, "grow_filesystem" => ->(page) { "The disk grew to #{page.change.grown_to} GB, but its filesystem #{page.stopped.note ? 'may not have' : "didn't"}." },
-    "restart_containers" => ->(page) { "#{page.name} is in #{Tenants::Roots.label(page.steps.tenant)}. Its containers may still use the old network settings." },
+    "set_up_volume" => ->(page) { "It's attached to #{page.steps.name_now}, but may not be mounted." }, "grow_filesystem" => ->(page) { "The disk grew to #{page.change.grown_to} GB, but its filesystem #{page.stopped.note ? 'may not have' : "didn't"}." },
+    "restart_containers" => ->(page) { "#{page.steps.name_now} is in #{Tenants::Roots.label(page.steps.tenant)}. Its containers may still use the old network settings." },
     "assign_interface" => ->(page) { "Its network is there, but has no interface yet." }, "unassign_interface" => ->(page) { "Its rules are gone, but its interface may still be assigned." }
   }.freeze
 

@@ -37,11 +37,10 @@ RSpec.describe "Rename", type: :system do
       fill_in "DNS name", with: "web-1-vm" # today's: nothing stops working
       expect(page).to have_button("Rename", disabled: false)
       expect(lines).to eq(1)
-      fill_in "DNS name", with: "store"
       click_on "Rename"
     end
     expect(page).to have_css("h1", text: "Rename web-1 to shop-1")
-    expect(ChangeRequest.find_by!(kind: "rename")).to have_attributes(instance_name: "shop-1", dns_to: "store.example.net")
+    expect(ChangeRequest.find_by!(kind: "rename")).to have_attributes(instance_name: "shop-1", dns_to: "web-1-vm.example.net") # edited to today's, so it stays
   end
 
   it "keeps a refused form's DNS name as it was typed" do

@@ -27,10 +27,12 @@ class RenameRequest
 
   # name and dns_label: as typed; nil shows what it has. A blank DNS name follows the name. change: the rename itself, when
   # it is checked again, which its own open change doesn't refuse.
-  def initialize(instance:, name: nil, dns_label: nil, change: nil)
+  # dns_shown: the DNS name the form had, when nothing says that it was edited: one left as it was follows the name.
+  def initialize(instance:, name: nil, dns_label: nil, change: nil, dns_shown: nil)
     @instance = instance
     @name = name.nil? ? instance.name : name.to_s.strip.downcase
     @dns_label = dns_label.nil? && name.nil? ? old_label : (dns_label.to_s.strip.downcase.presence || "#{@name}-vm")
+    @dns_label = suggested_label if dns_shown.present? && dns_shown == @dns_label
     @change = change
     super()
   end
@@ -53,6 +55,12 @@ class RenameRequest
 
   # What it has now, as main's file says: the record's name, its zone, and the two together.
   def old_label = generated_values.to_h["dns_name"] || "#{instance.name}-vm"
+
+  # The DNS name that goes with the name: the one it has while its name is its own.
+  def suggested_label = name_changes? ? "#{name}-vm" : old_label
+
+  # Whether the DNS name is one of its own choosing, which no longer follows the name.
+  def dns_edited? = dns_label != suggested_label
 
   def zone = generated_values.to_h["dns_zone"]
 

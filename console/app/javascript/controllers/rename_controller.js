@@ -4,11 +4,12 @@ import { Controller } from "@hotwired/stimulus"
 // it is edited; what the rename does shows once something changes, and Rename stays off until then. The server renders the
 // same lines for the values it has, and checks both fields.
 export default class extends Controller {
-  static targets = ["name", "label", "changed", "dns", "button"]
+  static targets = ["name", "label", "edited", "changed", "dns", "button"]
   static values = { name: String, label: String }
 
   connect() {
-    this.own = this.typed(this.labelTarget) !== this.suggested()
+    this.own = this.editedTarget.value === "1" || this.typed(this.labelTarget) !== this.suggested()
+    this.mark()
     this.show()
   }
 
@@ -19,7 +20,13 @@ export default class extends Controller {
 
   edited() {
     this.own = true
+    this.mark()
     this.show()
+  }
+
+  // Tells the server that the DNS name is the one typed, though it may be today's.
+  mark() {
+    this.editedTarget.value = this.own ? "1" : ""
   }
 
   show() {

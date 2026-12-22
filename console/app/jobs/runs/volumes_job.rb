@@ -21,7 +21,7 @@ module Runs
       next nil unless values["change_request"]
 
       change = ChangeRequest.find(values["change_request"])
-      { "change_request" => "isn't a rebuild of this instance" } unless change.kind == "rebuild" && change.root == values["tenant"] && change.instance_name == values["instance"]
+      { "change_request" => "isn't a rebuild of this instance" } unless change.kind == "rebuild" && change.root == values["tenant"] && InstanceNames.new.now(change.root, change.instance_name, since: change.created_at) == values["instance"]
     end
     limits_concurrency to: 1, key: ->(run_id) { "ansible:#{Run.find(run_id).parameters['instance']}" }, duration: 1.hour
 

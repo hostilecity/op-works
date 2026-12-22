@@ -203,9 +203,10 @@ Where the code left a choice, the smallest safe one. The owner may change any of
 - **Retiring a renamed instance retires its fleet-cmdb host under the name fleet-cmdb has for it,** as the owner may or may not have renamed it there.
 - **The hostname play checks its own result** and fails with the reason, on Ubuntu too: the hostname, `/etc/hosts`, sudo, that the server resolves its own name, and that cloud-init won't put the old one back.
 - **Retry on the Name card** after a stop past the merge does what Try again on the change's page does: it asks for a new approval only when something is left to plan.
-- **A step that ran after an earlier change, such as setting up a volume, can't be tried again from that change's page once the instance was renamed.** The page says so. Its own tabs still offer it.
+- **What failed before a rename still needs its owner after it:** it stays in the bell, and Try again goes to the instance under its new name. Another instance that has the old name since is never taken for it.
 - **A resize or other change that failed under the old name** is no longer shown on the renamed instance's Settings tab. It stays in Activity.
-- **Activity's Instance filter finds a renamed instance's changes under each name it had,** until the rename that ended it. A rename is under Instances.
+- **Activity's Instance filters find a renamed instance's changes and runs under each name it had,** and a link with an old name leads to them. A new instance with that name has only its own. A rename is under Instances.
+- **Without JavaScript** the DNS name still follows the name when it is left as it was.
 
 ## Out of scope
 

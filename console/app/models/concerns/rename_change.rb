@@ -69,19 +69,15 @@ module RenameChange
       applied.where(root: rebuilt.first).where("jsonb_exists(rename_facts->'left', 'hostname')").find_each { |change| change.rename_done!(hostname: true) if change.instance_name == rebuilt.last }
     end
 
-    # An instance's changes of one of its files (the block gives a name's path), the renames it had since included: those
-    # of the path it has now, then of each earlier name's until it was renamed from it.
+    # An instance's changes of one of its files (the block gives a name's path), under each name it had (InstanceNames).
     def through_renames(instance)
-      names_of(instance.tenant, instance.name).map { |name, before| where(target_path: yield(name)).where(id: ...before) }.reduce(:or)
+      InstanceNames.new.spans(instance.tenant, instance.name).map { |span| in_span(where(target_path: yield(span.name)), span) }.reduce(:or)
     end
 
-    # An instance's names, newest first: [[its name, nil], [the one before, the id of the rename that ended it], ...].
-    def names_of(tenant, name)
-      names = [ [ name, nil ] ]
-      while (rename = renamed_to(tenant, *names.last))
-        names << [ rename.renamed_from, rename.id ]
-      end
-      names
+    # The changes made while a name was one instance's.
+    def in_span(scope, span)
+      scope = scope.where(id: (span.after.id + 1)..) if span.after
+      span.before ? scope.where(id: ...span.before.id) : scope
     end
 
     # An instance that is there now and had this name before a rename, or nil: its new name.
@@ -104,6 +100,9 @@ module RenameChange
   def dns_to = rename_facts.to_h["dns"].to_a.last
 
   def dns_changes? = dns_from != dns_to
+
+  # When the console's records had its new names.
+  def renamed_at = rename_facts.to_h["renamed_at"]&.then { Time.zone.parse(_1) } || merged_at || updated_at
 
   # The tunnels that route to it, [[tenant, instance]], and the public hostnames they route.
   def rename_tunnels = rename_facts.to_h["tunnels"].to_a
@@ -130,7 +129,7 @@ module RenameChange
   # The public hostnames that the tunnels left route to it.
   def left_hostnames
     rows = left_tunnels.filter_map { |tenant, name| InstanceService.find_by(tenant:, name:) }
-    rows.flat_map { |row| Array(row.services.dig(ServiceCatalog::TUNNEL, "routes")).select { _1["vm"] == instance_name }.map { _1["hostname"] } }.uniq.sort.presence || rename_hostnames
+    rows.flat_map { |row| Array(row.services.dig(ServiceCatalog::TUNNEL, "routes")).select { _1["vm"] == instance_name }.map { _1["hostname"] } }.uniq.sort.presence || rename_hostnames.presence || [ "its public hostnames" ]
   end
 
   def hostname_left? = rename_left.key?("hostname")

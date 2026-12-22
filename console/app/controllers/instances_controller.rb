@@ -254,8 +254,8 @@ class InstancesController < ApplicationController
   # Rename (INSTANCE-RENAME, FR-2.3; mockups settings-rename*.html): its name, its DNS name or both. A refused one opens
   # nothing and shows its dialog again, with the reason under its field.
   def rename
-    form = params[:rename_request].is_a?(ActionController::Parameters) ? params[:rename_request].permit(:name, :dns_label) : {}
-    @rename = RenameRequest.new(instance: @instance, name: form[:name].to_s, dns_label: form[:dns_label].to_s)
+    form = params[:rename_request].is_a?(ActionController::Parameters) ? params[:rename_request].permit(:name, :dns_label, :dns_edited, :dns_shown) : {}
+    @rename = RenameRequest.new(instance: @instance, name: form[:name].to_s, dns_label: form[:dns_label].to_s, dns_shown: (form[:dns_shown].to_s unless form[:dns_edited] == "1"))
     params[:dialog] = "rename"
     change = @rename.submit!(actor: Current.operator)
     return render(:show, status: :unprocessable_content) unless change
