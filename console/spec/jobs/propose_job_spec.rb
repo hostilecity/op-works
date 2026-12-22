@@ -324,6 +324,42 @@ RSpec.describe Runs::ProposeJob do
     expect(propose.("volume_attach", [ attached, { "volumes" => { "name" => "old", "volumes" => [] } } ]).failure).to eq("#{instance_file.path} isn't on main: the volume or stg-fleet is gone")
   end
 
+  # Left behind, its services file would configure an instance that doesn't exist, and Console CI would refuse the retire.
+  it "retires an instance with its services file, as main has it, before its volumes file" do
+    described_class.perform_now(run.id)
+    change.update!(state: "applied")
+    volume = { "name" => "data", "size_gb" => 5, "path" => "volumes/stg-fleet/data.vmdk" }
+    file = Generated::InstanceFile.new(tenant: "legacy/fleet", **write["write"].merge("disk_uuid" => true, "volumes" => [ volume.merge("unit" => 1) ]).symbolize_keys)
+    services = "tf-config/projects/fleet/instance_stg-fleet.services.yml"
+    FileUtils.mkdir_p(fake.join("files/tf-config/projects/fleet"))
+    fake.join("files", file.path).write(file.content)
+    plan_json(fleet_plan_with("stg-fleet", "delete"))
+    retire = lambda do |files = [ { "delete" => file.path } ]|
+      proposed = ChangeRequest.propose!(root: "legacy/fleet", title: "Retire stg-fleet", files:, actor: operator, kind: "retire")
+      described_class.perform_now(Run.where(job_type: "propose").last.id)
+      proposed.reload.tap { _1.update!(state: "rejected") if _1.waiting_for_approval? }
+    end
+    kept = { "volumes" => { "name" => "stg-fleet", "volumes" => [ volume ] } }
+
+    fake.join("files", services).write(Generated::Header.wrap("fleet_agent:\n  version: 0.1.1\n"))
+    expect(retire.()).to have_attributes(failure: nil, files: [ { "delete" => file.path }, { "delete" => services }, kept ])
+    expect(tool_calls("git", "add").last["args"].first(4)).to eq([ "add", "--", file.path, services ])
+    expect(lines(Run.where(job_type: "propose").last)).to include("Deleted #{services}")
+
+    # One edited by hand, or a link, is refused, with nothing pushed.
+    pushes = tool_calls("git", "push").size
+    fake.join("files", services).write("fleet_agent: {}\n")
+    expect(retire.().failure).to include(services)
+    fake.join("files", services).delete
+    File.symlink("/etc/hostname", fake.join("files", services))
+    expect(retire.().failure).to eq("#{services} is not a regular file.")
+    fake.join("files", services).delete
+    expect(tool_calls("git", "push").size).to eq(pushes)
+
+    # Gone from main since the change was made: nothing of it to delete.
+    expect(retire.([ { "delete" => file.path }, { "delete" => services } ])).to have_attributes(failure: nil, files: [ { "delete" => file.path }, kept ])
+  end
+
   it "resizes only a file on main with new values, and retires only a file on main (P2-RESIZE-RETIRE)" do
     described_class.perform_now(run.id) # stg-fleet: requested, then written to the fake main below
     change.update!(state: "applied")
