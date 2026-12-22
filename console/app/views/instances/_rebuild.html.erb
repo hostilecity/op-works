@@ -5,7 +5,8 @@
 <%# locals: (instance:, rebuild:) %>
 <% progress = rebuild.status %>
 <% failed = progress&.state == :failed %>
-<% under_way = rebuild_under_way?(rebuild) %>
+<% under_way = rebuild.under_way? %>
+<% blocked = setting_blocked(:rebuild, rebuild) %>
 <% again = rebuild_retry(instance, rebuild) if failed %>
 <% running = running_image(instance) %>
 <% current = rebuild_up_to_date?(instance, rebuild) unless under_way || (failed && progress.change&.applied?) %>
@@ -17,9 +18,9 @@
       <% unless current.nil? %><span id="rebuild_image_state" class="<%= current ? "pill-ok" : "pill-new" %>"><%= current ? "Up to date" : "Update available" %></span><% end %>
     </div>
     <%# A failed rebuild's own change stops another one: its page, linked below, is where it goes on. %>
-    <% if !under_way && rebuild.blocked && !(progress&.change && rebuild.blocked.target == progress.change) %>
-      <span class="setting-why setting-act" id="rebuild_blocked"><%= rebuild_why(instance, rebuild.blocked) %></span>
-    <% elsif !under_way && !again && rebuild.blocked.nil? %>
+    <% if !under_way && blocked && !(progress&.change && blocked.target == progress.change) %>
+      <span class="setting-why setting-act" id="rebuild_blocked"><%= blocked_why(instance, blocked) %></span>
+    <% elsif !under_way && !again && blocked.nil? %>
       <%= link_to "Rebuild", rebuild_dialog_path(instance), id: "rebuild_open", class: "btn-outline setting-act" %>
     <% end %>
   </div>
@@ -44,7 +45,7 @@
         <%= link_to "Retry", rebuild_dialog_path(instance), id: "rebuild_open", class: "btn-outline btn-sm2" %>
       <% end %>
     </div>
-  <% elsif rebuild.blocked.nil? && (line = rebuild_line(rebuild)) %>
+  <% elsif blocked.nil? && (line = rebuild_line(rebuild)) %>
     <p class="setting-foot" id="rebuild_line"><%= line %></p>
   <% end %>
 </section>

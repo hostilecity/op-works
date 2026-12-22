@@ -96,14 +96,14 @@ RSpec.describe "Tenants' access files elsewhere" do
       tenant_file!("shadetree", { "vms" => vms, "rules" => [ only_stg, both ] })
       form = MoveRequest.new(instance: stg)
       expect(form.rules_on_it.map { _1["id"] }).to eq(%w[r000001 r000002])
-      expect(form.send(:rules_refusal)).to eq("Lb's rule and tenant fleet's rule target stg-shadetree: take it out of them on its tenant's Access tab, then move it.")
+      expect(form.send(:blocked_by_rules).message).to eq("Lb's rule and tenant fleet's rule target stg-shadetree: take it out of them on its tenant's Access tab, then move it.")
       tenant_file!("shadetree", { "vms" => vms, "rules" => [ both ] })
-      expect(MoveRequest.new(instance: stg).send(:rules_refusal)).to eq("Tenant fleet's rule targets stg-shadetree: take it out of that rule on its tenant's Access tab, then move it.")
+      expect(MoveRequest.new(instance: stg).send(:blocked_by_rules).message).to eq("Tenant fleet's rule targets stg-shadetree: take it out of that rule on its tenant's Access tab, then move it.")
       expect(MoveRequest.new(instance: legacy_vm!("ci")).rules_on_it).to eq([])
 
       tenant_file!("shadetree", { "vms" => vms, "rules" => [ only_stg ] })
       lb = legacy_vm!("lb")
-      expect(MoveRequest.new(instance: lb).send(:source_refusal)).to start_with("lb is the source of grants on tenant shadetree's rules, rules that match its current address")
+      expect(MoveRequest.new(instance: lb).send(:blocked_by_source).message).to start_with("lb is the source of grants on tenant shadetree's rules, rules that match its current address")
       expect(MoveRequest.new(instance: placed_vm!("fleet", "fleet-api")).grants_from_source).to eq([])
       tenant_file!("shadetree", { "vms" => vms, "rules" => [ both ] })
       expect(MoveRequest.new(instance: placed_vm!("fleet", "fleet-db")).grants_from_source).to eq([ "tenant shadetree's rules" ])
@@ -113,9 +113,9 @@ RSpec.describe "Tenants' access files elsewhere" do
       lb = legacy_vm!("lb")
       vm_file!("lb", { "network" => "protected", "host" => "lb.hostilecity.net", "exposures" => {}, "grants" => [], "egress" => [ { "id" => "e000001", "alias" => "Sentry", "ports" => "443", "protocol" => "TCP" } ] })
       form = MoveRequest.new(instance: lb, target: "shadetree")
-      expect(form.send(:rules_target_refusal)).to be_nil
+      expect(form.send(:blocked_by_target_rules)).to be_nil
       tenant_file!("shadetree", { "egress" => [ { "id" => "e000002", "alias" => "Sentry", "ports" => "443", "protocol" => "TCP" } ] })
-      expect(MoveRequest.new(instance: lb, target: "shadetree").send(:rules_target_refusal))
+      expect(MoveRequest.new(instance: lb, target: "shadetree").send(:blocked_by_target_rules).message)
         .to eq("lb has an access file of its own, which a move into tenant shadetree, whose rules are in the tenant's file, can't carry yet.")
     end
   end

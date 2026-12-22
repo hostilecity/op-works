@@ -1,7 +1,7 @@
 require "rails_helper"
 
 # Move to another tenant (TENANT-MOVE, ADR 0023 point 5; mockups instance-move.html, instance-move-run.html): the
-# Settings tab's section, offered with its warnings, refused, and in progress; and the move's change page in each of its
+# Settings tab's Tenant card and its dialog (SETTINGS-TAB), offered with its warnings, refused, and in progress; and the move's change page in each of its
 # states, with Resume, Revert, Abandon and the tidy change.
 #
 # MOVE_DUMPS=<folder> saves each page as it renders, for the pull request's screenshots.
@@ -24,8 +24,13 @@ RSpec.describe "Move to another tenant", :signed_in, type: :request do
 
   def card = page.at_css("section#move")
 
-  # The move section's table rows, as "cell | cell | cell".
-  def rows = card.css("tbody tr").map { |row| row.css("td").map { _1.text.squish }.join(" | ") }
+  def dialog = page.at_css("dialog#move_dialog")
+
+  def open_dialog(**params) = get(instance_path(sandbox, tab: "settings", dialog: "move", **params))
+
+  def refused = dialog.at_css("#move_refused").text.squish
+
+  def access_changes = dialog.css("#move_access li").map { _1.text.squish }
 
   def dump(name)
     return unless ENV["MOVE_DUMPS"]
@@ -70,7 +75,7 @@ RSpec.describe "Move to another tenant", :signed_in, type: :request do
   end
 
   describe "the Settings tab" do
-    it "offers the move into a target picked from the ready new tenants, with what changes, the files and the warnings" do
+    it "offers the move into a target picked from the ready new tenants, with what is kept and what changes" do
       db = vm!("fleet-db", tenant: "ci", network: "tenant")
       access!(db.name, { "network" => "tenant", "tenant" => "ci", "host" => "fleet-db-vm.hostilecity.net", "exposures" => {}, "grants" => [], "egress" => [ egress.last.merge("id" => "e00000a") ] })
       vm!("security", tenant: "legacy/shadetree", network: "public")
@@ -78,36 +83,32 @@ RSpec.describe "Move to another tenant", :signed_in, type: :request do
       new_tenant!("ops", posture: "private", root_written: false)
 
       get instance_path(sandbox, tab: "settings")
+      dump("move-card")
+      expect(card.at_css("h2").text).to eq("Tenant")
+      expect(card.at_css("#move_open")["href"]).to eq(instance_path(sandbox, tab: "settings", dialog: "move"))
+      expect(dialog).to be_nil
+      open_dialog
       dump("move-form")
-      expect(card.at_css("h2").text).to eq("Move to another tenant")
-      options = card.css("select#move_target option").map { [ _1.text, _1["value"], _1["disabled"].present?, _1["selected"].present? ] }
-      expect(options).to eq([ [ "ci: protected, 10.27.192.0/28, 12 addresses left", "ci", false, true ],
-                              [ "ops: private, #{Tenant.find_by(key: 'ops').cidr}, 13 addresses left (its root isn't written yet)", "ops", true, false ],
-                              [ "web: public, #{Tenant.find_by(key: 'web').cidr}, 13 addresses left (creating)", "web", true, false ] ])
-      text = card.text.squish
-      expect(rows).to include("Subnet | Legacy public /24 | VLAN 2701, 10.27.192.0/28 (protected)", "Address | 10.28.0.22 | The next free from ci's DHCP, in 10.27.192.2–10.27.192.14",
-                              "Terraform root | tf-config/projects/fleet | tf-config/tenants/ci",
-                              "DNS name | sandbox-vm.hostilecity.net | sandbox-vm.hostilecity.net, unchanged: only its address changes",
-                              "tf-config/tenants/ci/import_sandbox.tf | Imports the instance and its DNS record into ci's state, in the same apply that moves its card",
-                              "tf-config/tenants/ci/instance_sandbox.services.yml | Its services and inputs, moved unchanged",
-                              "tf-config/projects/fleet/instance_sandbox.tf | Deleted, with its services file",
-                              "tf-config/projects/fleet/removed_sandbox.tf | Takes the instance out of fleet (Legacy)'s state without destroying it (destroy = false)",
-                              "tf-config/projects/network/access_sandbox.tf | Its egress becomes tenant ci's: a new rule for github_web on 443/tcp; none for smtp_relay on 587/tcp, which ci already allows.")
-      expect(text).to include("The instance sandbox is in legacy tenant fleet (Legacy) Legacy, on the legacy public /24, where OPNsense can't filter traffic between it and its neighbours.",
-                              "Apply tenant ci's root: import the instance and its record, and move its card to t_ci.",
-                              "Its address changes from 10.28.0.22.", "fleet-cmdb's host record", "TRUSTED_PROXIES",
-                              "Tenant ci's instances gain sandbox's egress: fleet-db.", "every instance in tenant ci may reach github_web on 443/tcp",
-                              "Sharing the legacy public /24 with it today, and reaching it directly: security. After the move that traffic crosses OPNsense and needs a grant.")
+      expect(dialog.at_css("h2").text).to eq("Move sandbox to another tenant")
+      options = dialog.css("select#move_target option").map { [ _1.text, _1["value"], _1["disabled"].present?, _1["selected"].present? ] }
+      expect(options).to eq([ [ "ci · protected · 12 addresses left", "ci", false, true ], [ "ops · private (not ready yet)", "ops", true, false ], [ "web · public (creating)", "web", true, false ] ])
+      expect(dialog.css("form").first.css("input[type=hidden]").to_h { [ _1["name"], _1["value"] ] }).to eq("tab" => "settings", "dialog" => "move")
+      expect(dialog.css("#move_kept li").map { _1.text.squish }).to eq([ "Name and DNS", "Disk and services" ])
+      expect(dialog.at_css("#move_address").text.squish).to eq("Its address changes from 10.28.0.22, and it restarts once. Update anything that uses the old address.")
       # Into a protected tenant from a legacy /24: no HTTP/HTTPS out any more (ADR 0024), a warning, not a refusal.
-      expect(card.at_css("#move_web_warning").text.squish).to eq("ci is protected: no HTTP/HTTPS out; add its outbound rules first.")
-      form = card.css("form").last
+      expect(access_changes).to eq([ "Every instance in ci can reach github_web on 443, as sandbox does now.", "security and sandbox need a rule to reach each other.",
+                                     "ci has no web access out until you add a rule." ])
+      expect(dialog.at_css("#move_waits").text).to eq("Other changes in fleet (Legacy) and ci, and access changes in every tenant, wait until the move is done.")
+      form = dialog.css("form").last
       expect(form["action"]).to eq(move_instance_path(sandbox))
       expect(form.at_css("input[name=move_target]")["value"]).to eq("ci")
-      expect(form.at_css("button").text).to eq("Open pull request")
+      expect(dialog.at_css("button[form='#{form['id']}']").text).to eq("Move")
 
       post move_instance_path(sandbox, move_target: "ci", confirm_name: "sandbx")
       expect(response).to have_http_status(:unprocessable_content)
-      expect(card.at_css("#confirm_move_name_error").text).to include("Nothing was done: type sandbox exactly to confirm.")
+      dump("move-wrong-name")
+      expect(dialog.at_css("#move_confirm_name_error").text).to eq("Nothing was done: type sandbox exactly to confirm.")
+      expect(dialog.at_css("#move_confirm_name")["aria-invalid"]).to eq("true")
       expect(ChangeRequest.where(kind: "move")).to be_empty
 
       post move_instance_path(sandbox, move_target: "ci", confirm_name: "sandbox")
@@ -119,7 +120,27 @@ RSpec.describe "Move to another tenant", :signed_in, type: :request do
       expect(AuditEvent.where(action: Audit::Actions::CHANGE_PROPOSED).last.changeset).to include("from" => "legacy/fleet", "to" => "ci", "address" => "10.28.0.22")
 
       get instance_path(sandbox, tab: "settings")
-      expect(card.text.squish).to include("A move into tenant ci is open", "Change ##{change.id} moves sandbox into tenant ci.")
+      expect(card.at_css("#move_state").text.squish).to eq("Moving to ci… getting ready Details")
+      expect(card.at_css("#move_state a")["href"]).to eq(change_request_path(change))
+      expect(page.css("#resize_blocked, #rebuild_blocked, #retire_blocked").map(&:text)).to include("After the move")
+    end
+
+    it "says where a failed move left the instance: Retry only when nothing changed" do
+      change = move!(state: "failed")
+      get instance_path(sandbox, tab: "settings")
+      dump("move-failed")
+      expect(card.at_css("#move_state").text.squish).to eq("The move failed. sandbox was not changed. Details Retry")
+      expect(card.at_css("#move_open")["href"]).to eq(instance_path(sandbox, tab: "settings", dialog: "move", move_target: "ci"))
+      said = lambda do |step, target_state|
+        change.update_columns(merge_sha: "c" * 40, merged_at: 1.minute.ago, move_step: step, move_target_state: target_state)
+        get instance_path(sandbox, tab: "settings")
+        card.at_css("#move_state").text.squish
+      end
+      expect(said.(nil, [])).to eq("The move to ci failed. sandbox was not changed. Details")
+      expect(said.(nil, nil)).to eq("The move to ci stopped partway, and sandbox may be unreachable. Details")
+      expect(said.("restarted", nil)).to eq("The move to ci stopped partway, and sandbox may be unreachable. Details")
+      expect(said.("dns", nil)).to eq("sandbox is in ci, but the move did not finish. Details")
+      expect(card.css("#move_open, #move_blocked")).to be_empty # its own change is where it goes on
     end
 
     # A rebuilt instance (VOLUME-REBUILD): its static MAC address goes with it; the marker and the image, which only a
@@ -135,91 +156,107 @@ RSpec.describe "Move to another tenant", :signed_in, type: :request do
     end
 
     it "shows why the target picked can't take it, and refuses a post to it" do
-      get instance_path(sandbox, tab: "settings", move_target: "legacy/fleet")
-      expect(card.at_css("#move_refused").text).to eq("sandbox can't move into fleet (Legacy): it's a legacy tenant, which takes no instances.")
-      get instance_path(sandbox, tab: "settings", move_target: "nope")
-      expect(card.at_css("#move_refused").text).to eq("sandbox can't move into nope: there's no such tenant.")
+      open_dialog(move_target: "legacy/fleet")
+      expect(refused).to eq("A legacy tenant takes no instances.")
+      open_dialog(move_target: "nope")
+      expect(refused).to eq("There is no such tenant.")
+      expect(dialog.css("#move_form, button[form=move_form], input[name=confirm_name]")).to be_empty
+      new_tenant!("web", posture: "public", root_written: true) # one that can take it, so Move is offered
       ci.update!(state: "awaiting_assignment")
-      get instance_path(sandbox, tab: "settings", move_target: "ci")
-      expect(card.at_css("#move_refused").text).to eq("sandbox can't move into ci: its tenant is awaiting assignment.")
-      expect(card.text).to include("None of these tenants can take sandbox now") if card.at_css("#move_refused").nil?
+      open_dialog(move_target: "ci")
+      expect(refused).to eq("ci isn't ready yet.")
+      expect(dialog.at_css("#move_refused a")["href"]).to eq(tenant_path("ci"))
       ci.update!(state: "ready", root_written: false)
-      get instance_path(sandbox, tab: "settings", move_target: "ci")
-      expect(card.at_css("#move_refused").text).to eq("sandbox can't move into ci: its root isn't written yet.")
+      open_dialog(move_target: "ci")
+      expect(refused).to eq("ci isn't ready yet.")
+      Tenant.find_by!(key: "web").update!(state: "creating")
       get instance_path(sandbox, tab: "settings")
-      expect(card.text).to include("None of these tenants can take sandbox now: each says why.")
+      expect(card.at_css("#move_blocked").text).to eq("No tenant can take it now")
+      expect(card.at_css("#move_blocked a")["href"]).to eq(tenants_path)
+      open_dialog(move_target: "ci")
+      expect(dialog).to be_nil
+      Tenant.find_by!(key: "web").update!(state: "ready")
       ci.update!(root_written: true)
       13.times { |i| vm!("vm#{i}", tenant: "ci", network: "tenant") }
-      get instance_path(sandbox, tab: "settings", move_target: "ci")
-      expect(card.at_css("#move_refused").text).to eq("sandbox can't move into ci: its tenant is full (13 instances).")
+      open_dialog(move_target: "ci")
+      expect(refused).to eq("ci is full.")
       Instance.where(tenant: "ci").delete_all
       Instance.create!(tenant: "ci", name: "sandbox", address: "module.sandbox", removed_at: 1.day.ago)
-      get instance_path(sandbox, tab: "settings", move_target: "ci")
-      expect(card.at_css("#move_refused").text).to eq("An instance named sandbox is already in tenant ci's records: a move keeps its name, so it can't go there.")
+      open_dialog(move_target: "ci")
+      expect(refused).to eq("ci already has an instance named sandbox.")
       Instance.where(tenant: "ci").delete_all
       access!("sandbox", { "network" => "public", "host" => "sandbox-vm.hostilecity.net", "exposures" => { "web" => { "ports" => [ "443" ], "protocol" => "TCP" } },
                            "grants" => [ { "id" => "g000001", "exposure" => "web", "from" => "internet", "wan_port" => 8443 } ], "egress" => [] })
-      get instance_path(sandbox, tab: "settings", move_target: "ci")
+      open_dialog(move_target: "ci")
       dump("move-refused-target")
-      expect(card.at_css("#move_refused").text).to eq("Tenant ci is protected, which takes no grants from the internet: revoke web from the internet on the Access tab first.")
+      expect(refused).to eq("ci is protected: remove access to web from the internet first.")
       post move_instance_path(sandbox, move_target: "ci", confirm_name: "sandbox")
       expect(response).to have_http_status(:unprocessable_content)
+      expect(refused).to eq("Nothing was done. ci is protected: remove access to web from the internet first.")
+      expect(dialog.at_css("#move_refused a")["href"]).to eq(legacy_tenant_path("fleet", tab: "access"))
       expect(ChangeRequest.where(kind: "move")).to be_empty
       # A private tenant takes grants only from protected tenants (ADR 0024): a legacy /24's isn't one.
       ci.update!(posture: "private")
       access!("sandbox", { "network" => "public", "host" => "sandbox-vm.hostilecity.net", "exposures" => { "web" => { "ports" => [ "443" ], "protocol" => "TCP" } },
                            "grants" => [ { "id" => "g000002", "exposure" => "web", "from" => "network", "source" => "protected" } ], "egress" => [] })
-      get instance_path(sandbox, tab: "settings", move_target: "ci")
-      expect(card.at_css("#move_refused").text).to eq("Tenant ci is private, which takes grants only from protected tenants: revoke web from network protected on the Access tab first.")
+      open_dialog(move_target: "ci")
+      expect(refused).to eq("ci is private: remove access to web from network protected first.")
     end
 
     it "refuses the console's own VM, a VM powered off or with volumes, an open change or a hold on its roots, and grants from it" do
       console = vm!("console", tenant: "legacy/platform", network: "protected", file_values: values.merge("name" => "console"), num_cpus: 1, memory_mb: 2048, disk_gb: 20)
       get instance_path(console, tab: "settings")
       dump("move-refused-console")
-      expect(card.text.squish).to include("Can't move now", "console runs the console's worker, which a move would cut off mid-run: the owner moves it by hand with the runbook, " \
-                                                             "with the same files and steps.")
-      expect(card.at_css("a[href='#{MoveRequest::RUNBOOK_URL}']").text).to eq("Read the runbook")
+      expect(card.at_css("#move_blocked").text).to eq("Runs this console: move it by hand")
+      expect(card.at_css("#move_blocked a")["href"]).to eq(MoveRequest::RUNBOOK_URL)
+      expect(MoveRequest.new(instance: console).refusal).to eq("console runs the console's worker, which a move would cut off mid-run: the owner moves it by hand with the runbook, with the same files and steps.")
 
-      refusal = -> { get(instance_path(sandbox, tab: "settings")) && card.at_css("p.hint").text }
+      # [the server's words, the card's, where its link goes]
+      refusal = lambda do
+        get instance_path(sandbox, tab: "settings")
+        [ MoveRequest.new(instance: sandbox).refusal, card.at_css("#move_blocked").text, card.at_css("#move_blocked a")&.[]("href") ]
+      end
       sandbox.update!(power_state: "off")
-      expect(refusal.()).to eq("sandbox is powered off: start it first, since the move waits for its new address.")
+      expect(refusal.()).to eq([ "sandbox is powered off: start it first, since the move waits for its new address.", "Powered off: start it first", nil ])
       sandbox.update!(power_state: "on", disk_count: 2)
-      expect(refusal.()).to eq("sandbox owns volumes, which don't move with it yet.")
+      expect(refusal.()).to eq([ "sandbox owns volumes, which don't move with it yet.", "Can't move with volumes", disks_path(instance: "sandbox") ])
       sandbox.update!(disk_count: 1)
       InstanceService.find_by(name: "sandbox").update!(state: "edited")
-      expect(refusal.()).to eq("sandbox's services file was edited by hand, so the console can't move it: convert it first.")
+      expect(refusal.()).to eq([ "sandbox's services file was edited by hand, so the console can't move it: convert it first.", "Its services are managed by hand", instance_path(sandbox, tab: "services") ])
       InstanceService.find_by(name: "sandbox").update!(state: "generated")
       sandbox.update!(file_values: values.except("disk_label"))
-      expect(refusal.()).to eq("Its disk label isn't known yet: refresh, then move sandbox.")
+      expect(refusal.()).to eq([ "Its disk label isn't known yet: refresh, then move sandbox.", "Refresh first: its disk isn't read yet", nil ])
       sandbox.update!(file_values: nil)
-      expect(refusal.()).to eq("tf-config/projects/fleet/instance_sandbox.tf is hand-written: convert it to the generated form first, in a pull request whose plan shows no changes, then move sandbox.")
+      expect(refusal.()).to eq([ "tf-config/projects/fleet/instance_sandbox.tf is hand-written: convert it to the generated form first, in a pull request whose plan shows no changes, then move sandbox.", "Managed by hand: can't be moved here", nil ])
       sandbox.update!(file_values: values, in_state: false)
-      expect(refusal.()).to eq("sandbox isn't created yet: it moves once main is applied.")
+      expect(refusal.()).to eq([ "sandbox isn't created yet: it moves once main is applied.", "Not created yet", nil ])
       sandbox.update!(in_state: true)
 
       open = ChangeRequest.create!(root: "network", title: "web's access", kind: "access", **ChangeRequest.requested_by(operator), files: [ { "delete" => Generated::AccessFile.path_for("web") } ])
-      expect(refusal.()).to eq("Change ##{open.id} is open on the network project: finish it first.")
+      expect(refusal.()).to eq([ "Change ##{open.id} is open on the network project: finish it first.", "Finish the open change first", change_request_path(open) ])
       open.update!(state: "rejected")
       other = vm!("other", tenant: "legacy/shadetree", network: "public", file_values: values.merge("name" => "other"), num_cpus: 1, memory_mb: 2048, disk_gb: 20)
       move = MoveRequest.new(instance: other, target: "ci").submit!(actor: operator)
-      expect(refusal.()).to eq("Change ##{move.id} is open on the network project: finish it first.")
+      expect(refusal.()).to eq([ "Change ##{move.id} is open on the network project: finish it first.", "Finish the open change first", change_request_path(move) ])
       move.update_columns(state: "failed", merge_sha: "c" * 40)
       RootHold.take!(move, move.roots)
-      expect(refusal.()).to eq("The network project is held by move ##{move.id} (other): resume or finish it first.")
+      expect(refusal.()).to eq([ "The network project is held by move ##{move.id} (other): resume or finish it first.", "Finish the move under way first", change_request_path(move) ])
       RootHold.release!(move)
       move.update_columns(state: "superseded")
 
       access!("web", { "network" => "public", "host" => "web-vm.hostilecity.net", "exposures" => { "http" => { "ports" => [ "80" ], "protocol" => "TCP" } },
                        "grants" => [ { "id" => "g000002", "exposure" => "http", "from" => "instance", "source" => "sandbox", "source_host" => "sandbox-vm.hostilecity.net", "source_network" => "public" } ],
                        "egress" => [] })
-      expect(refusal.()).to eq("sandbox is the source of grants on web, rules that match its current address and would stop once it moves: grant from its new tenant on each, revoke these, then move it.")
+      expect(refusal.()).to eq([ "sandbox is the source of grants on web, rules that match its current address and would stop once it moves: grant from its new tenant on each, revoke these, then move it.", "Remove its access to web first", legacy_tenant_path("fleet", tab: "access") ])
     end
 
     it "says there's no tenant to move into, and what a new tenant's VM loses" do
       ci.destroy!
       get instance_path(sandbox, tab: "settings")
-      expect(card.text.squish).to include("No new tenant to move sandbox into yet: create one on Tenants first.")
+      expect(card.at_css("#move_blocked").text).to eq("Create a tenant to move it to")
+      expect(card.at_css("#move_blocked a")["href"]).to eq(new_tenant_path)
+      post move_instance_path(sandbox, confirm_name: "sandbox")
+      expect(dialog.at_css("[role=alert]").text.squish).to eq("Nothing was done. Create a tenant to move it to.")
 
       ci2 = new_tenant!("ci", posture: "protected", interface_identifier: "opt9", root_written: true)
       new_tenant!("web", posture: "public", root_written: true)
@@ -228,20 +265,18 @@ RSpec.describe "Move to another tenant", :signed_in, type: :request do
       access!("app", { "network" => "tenant", "tenant" => "ci", "host" => "app-vm.hostilecity.net", "exposures" => {}, "grants" => [], "egress" => egress.first(1) })
       access!("peer", { "network" => "tenant", "tenant" => "ci", "host" => "peer-vm.hostilecity.net", "exposures" => { "http" => { "ports" => [ "80" ], "protocol" => "TCP" } },
                         "grants" => [ { "id" => "g000003", "exposure" => "http", "from" => "tenant", "source" => "ci" } ], "egress" => [] })
-      get instance_path(app, tab: "settings")
-      text = card.text.squish
-      expect(card.css("select#move_target option").map(&:text)).to eq([ "web: public, #{Tenant.find_by(key: 'web').cidr}, 13 addresses left" ])
-      expect(rows).to include("Subnet | Tenant ci's /28 | VLAN #{Tenant.find_by(key: 'web').vlan_id}, #{Tenant.find_by(key: 'web').cidr} (public)", "Address | unknown | The next free from web's DHCP, in #{Tenant.find_by(key: 'web').pool_range.join('–')}",
-                              "tf-config/projects/network/access_app.tf | Its egress becomes tenant web's: a new rule for github_web on 443/tcp.")
-      expect(text).to include("The instance app is in tenant ci, on its network.", "Tenant ci loses egress to github_web on 443/tcp, which only app's access file holds.",
-                              "Sharing its tenant with it today, and reaching it directly: peer.", "Grants from tenant ci on peer no longer cover app once it moves.")
-      expect(card.at_css("#move_web_warning")).to be_nil # into a public tenant: web out built in
+      get instance_path(app, tab: "settings", dialog: "move")
+      expect(dialog.css("select#move_target option").map(&:text)).to eq([ "web · public · 13 addresses left" ])
+      expect(dialog.at_css("#move_kept li:last-child").text.squish).to eq("Disk")
+      expect(dialog.at_css("#move_address").text.squish).to start_with("Its address changes, and it restarts once.") # not known
+      expect(access_changes).to eq([ "ci can no longer reach github_web on 443.", "peer and app need a rule to reach each other.", "Rules that let ci reach peer no longer cover app." ])
+      expect(access_changes.grep(/web access/)).to be_empty # into a public tenant: web out built in
       Tenant.find_by!(key: "web").update!(posture: "private")
-      get instance_path(app, tab: "settings")
-      expect(card.at_css("#move_web_warning")).to be_nil # from a protected tenant: it had no web out to lose
+      get instance_path(app, tab: "settings", dialog: "move")
+      expect(access_changes.grep(/web access/)).to be_empty # from a protected tenant: it had no web out to lose
       ci2.update!(posture: "public")
-      get instance_path(app, tab: "settings")
-      expect(card.at_css("#move_web_warning").text.squish).to eq("web is private: no HTTP/HTTPS out; add its outbound rules first.")
+      get instance_path(app, tab: "settings", dialog: "move")
+      expect(access_changes).to include("web has no web access out until you add a rule.")
       expect(ci2.key).to eq("ci")
     end
   end

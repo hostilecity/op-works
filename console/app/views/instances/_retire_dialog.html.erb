@@ -1,0 +1,51 @@
+<%# Retire (SETTINGS-TAB, P2-RESIZE-RETIRE, FR-2.3; mockup settings-tab-dialogs.html#retire): that it can't be undone, what is
+    kept, what else goes, a fleet-cmdb host left to retire by hand, and the name typed. Only what applies. %>
+<%# locals: (instance:, retire:) %>
+<% back = setting_card_path(instance, :retire) %>
+<% blocked = setting_reason(:retire, retire) %>
+<div class="svc-scrim" aria-hidden="true"></div>
+<dialog id="retire_dialog" class="svc-dialog" open aria-labelledby="retire_dialog_title" data-controller="drawer" data-drawer-close-url-value="<%= back %>"
+        data-drawer-opener-value="retire_open" data-action="cancel->drawer#cancel">
+  <%= form_with url: retire_instance_path(instance), method: :post, data: { turbo: false, controller: ("confirm-name" unless blocked), confirm_name_expected_value: (instance.name unless blocked) } do %>
+    <div class="svc-dh">
+      <h2 id="retire_dialog_title">Retire <%= instance.name %>?</h2>
+      <%= link_to back, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %>
+    </div>
+    <div class="svc-db">
+      <% if blocked %>
+        <div class="notice-alert" role="alert"><p>Nothing was done. <%= blocked_why(instance, blocked) %>.</p></div>
+      <% else %>
+        <% if retire.errors[:base].any? %>
+          <div class="notice-alert" role="alert"><div><% retire.errors[:base].each do |message| %><p><%= message %></p><% end %></div></div>
+        <% end %>
+        <p>Removes <%= instance.name %> and its system disk. This can't be undone.</p>
+        <% volumes = retire.volume_names %>
+        <% backups = RebuildRequest.backup?(instance) %>
+        <% if volumes.any? || backups %>
+          <h3>Kept</h3>
+          <ul class="kept-list" id="retire_kept">
+            <% if volumes.any? %><li><%= icon(:check, size: 18) %><span>Volumes: <%= volumes.join(", ") %> (on <%= link_to "Disks", disks_path, class: "text-primary" %>)</span></li><% end %>
+            <% if backups %><li><%= icon(:check, size: 18) %><span>Backups, until they expire</span></li><% end %>
+          </ul>
+        <% end %>
+        <% if (gone = retire_also_removed(instance, retire)).any? %>
+          <h3>Also removed</h3>
+          <ul class="kept-list gone" id="retire_removed">
+            <% gone.each do |line| %><li><%= icon(:minus, size: 18) %><span><%= line %></span></li><% end %>
+          </ul>
+        <% end %>
+        <%# A host the console didn't enroll is retired by hand: known when it has the fleet agent, else it may be there. %>
+        <% url = fleet_cmdb_host_url(instance) %>
+        <% agent = InstanceService.for(instance)&.services.to_h.key?(ServiceCatalog::FLEET_AGENT) %>
+        <% if instance.fleet_host_id.nil? && (agent || url) %>
+          <p id="retire_fleet"><%= agent ? "#{instance.name} stays listed in fleet-cmdb:" : "If #{instance.name} is listed in fleet-cmdb," %> <%= url ? fleet_cmdb_link("retire it there", url) : "retire it there" %>.</p>
+        <% end %>
+        <%= render "setting_name", instance:, action: :retire %>
+      <% end %>
+    </div>
+    <div class="svc-df">
+      <%= link_to blocked ? "Close" : "Cancel", back, class: "btn-outline", data: { action: "drawer#close" } %>
+      <% unless blocked %><button type="submit" class="btn-danger" data-confirm-name-target="button">Retire</button><% end %>
+    </div>
+  <% end %>
+</dialog>

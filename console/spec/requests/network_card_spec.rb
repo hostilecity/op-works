@@ -112,11 +112,11 @@ RSpec.describe "Network card", :signed_in, type: :request do
     expect(card.css("tbody tr").map { |tr| tr.css("td").first(2).map { _1.text.squish } }).to eq([ [ "https 443/tcp", "The legacy public /24" ], [ "ssh 22/tcp", "Nobody outside platform (Legacy)" ] ])
   end
 
-  it "lists on the Retire card the rules a retire takes the VM out of" do
+  it "lists in the Retire dialog the rules a retire takes the VM out of" do
     tenant_file!("shadetree", { "vms" => vms, "rules" => rules })
     allow_any_instance_of(RetireRequest).to receive(:generated?).and_return(true)
-    get instance_path(stg, tab: "settings")
-    expect(page.at_css("#retire_rules").text.squish).to eq("Retiring removes it from Lb's rule and Tenant fleet's rule (Lb's rule and Tenant fleet's rule go: no target left).")
-    expect(page.css("#retire_rules a").map { _1["href"] }).to eq([ tenant_path("shadetree", tab: "access", anchor: "rule-r000001"), tenant_path("shadetree", tab: "access", anchor: "rule-r000002") ])
+    get instance_path(stg, tab: "settings", dialog: "retire")
+    expect(page.css("#retire_removed li").map { _1.text.squish }).to eq([ "shadetree's rule for lb, left with no instance", "shadetree's rule for tenant fleet, left with no instance" ])
+    expect(page.css("#retire_removed a").map { _1["href"] }).to eq([ tenant_path("shadetree", tab: "access", anchor: "rule-r000001"), tenant_path("shadetree", tab: "access", anchor: "rule-r000002") ])
   end
 end

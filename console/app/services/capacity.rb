@@ -11,10 +11,14 @@ class Capacity
     def warn? = !total.nil? && reserved > total * WARN_AT
   end
   # status: :fits, :warn (fits, past 80%), :refused (over a total) or :unset (no host totals yet). messages: what to show.
-  Result = Data.define(:status, :messages) do
+  # past: what would pass 80%, each as "27 of 32 GB memory", for the Resize dialog.
+  Result = Data.define(:status, :messages, :past) do
+    def initialize(status:, messages:, past: []) = super
+
     def allowed? = %i[fits warn].include?(status)
   end
   LABELS = { vcpus: [ "vCPU", "" ], memory_gb: [ "Memory", " GB" ], disk_gb: [ "Disk", " GB" ] }.freeze
+  WORDS = { vcpus: "vCPU", memory_gb: "GB memory", disk_gb: "GB disk" }.freeze
 
   def initialize(host: HostCapacity.current, instances: Instance.current)
     @host = host
@@ -51,7 +55,8 @@ class Capacity
         "#{use.label} would need #{value}#{use.unit}: #{use.reserved} reserved + #{net[use]} requested, over the host's #{use.total}#{use.unit} by #{tidy(value - use.total)}#{use.unit}."
       })
     elsif (high = growing.select { |use, value| use.with(reserved: value).warn? }).any?
-      Result.new(status: :warn, messages: [ summary ] + high.map { |use, value| "#{use.label} would reach #{value} of #{use.total}#{use.unit} (#{(value * 100.0 / use.total).round}%)." })
+      Result.new(status: :warn, messages: [ summary ] + high.map { |use, value| "#{use.label} would reach #{value} of #{use.total}#{use.unit} (#{(value * 100.0 / use.total).round}%)." },
+                 past: high.map { |use, value| "#{value} of #{use.total} #{WORDS.fetch(use.resource)}" })
     else
       Result.new(status: :fits, messages: [ "#{summary.delete_suffix('.')}: " + after.map { |use, value| "#{use.label.downcase.sub('vcpu', 'vCPU')} #{value} of #{use.total}#{use.unit}" }.join(", ") + "." ])
     end
@@ -61,9 +66,8 @@ class Capacity
 
   # "Adds 1 vCPU, 2 GB memory, 40 GB disk." with what the request adds net; what it gives back reads as "frees".
   def summary(net)
-    words = { vcpus: "vCPU", memory_gb: "GB memory", disk_gb: "GB disk" }
-    adds = net.select { |_, value| value.positive? }.map { |use, value| "#{value} #{words.fetch(use.resource)}" }
-    frees = net.select { |_, value| value.negative? }.map { |use, value| "#{-value} #{words.fetch(use.resource)}" }
+    adds = net.select { |_, value| value.positive? }.map { |use, value| "#{value} #{WORDS.fetch(use.resource)}" }
+    frees = net.select { |_, value| value.negative? }.map { |use, value| "#{-value} #{WORDS.fetch(use.resource)}" }
     parts = [ ("Adds #{adds.join(', ')}" if adds.any?), ("#{adds.any? ? 'frees' : 'Frees'} #{frees.join(', ')}" if frees.any?) ].compact
     parts.empty? ? "Adds nothing." : "#{parts.join('; ')}."
   end

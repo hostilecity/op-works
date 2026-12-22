@@ -1,0 +1,64 @@
+<%# Resize (SETTINGS-TAB, P2-RESIZE-RETIRE, FR-2.3; mockup settings-tab-dialogs.html#resize): a catalog size or a custom one,
+    whose two fields show only for Custom, by style alone. The host's capacity is checked when it is posted: past 80%, or
+    refused, the dialog comes back saying so. The server checks the fields, so one that is hidden never holds the form. %>
+<%# locals: (instance:, resize:) %>
+<% back = setting_card_path(instance, :resize) %>
+<% errors = resize.errors %>
+<% blocked = setting_reason(:resize, resize) %>
+<% current = resize.current %>
+<% chosen = resize_choice(resize) unless blocked %>
+<%# A catalog size's problems are said at the top: the custom fields, where a custom size's are, don't show for it. %>
+<% problems = errors[:base] + (resize.custom? ? %i[size] : %i[size vcpus memory_gb]).flat_map { errors.full_messages_for(_1) } %>
+<% invalid = resize.custom? ? %i[vcpus memory_gb].find { errors[_1].any? } : nil %>
+<% past = resize.capacity_result.past if errors[:accept_warning].any? %>
+<div class="svc-scrim" aria-hidden="true"></div>
+<dialog id="resize_dialog" class="svc-dialog" open aria-labelledby="resize_dialog_title" data-controller="drawer" data-drawer-close-url-value="<%= back %>"
+        data-drawer-opener-value="resize_open" data-action="cancel->drawer#cancel">
+  <%= form_with model: resize, scope: :resize_request, url: resize_instance_path(instance), method: :post, data: { turbo: false }, html: { novalidate: true } do |f| %>
+    <div class="svc-dh">
+      <h2 id="resize_dialog_title">Resize <%= instance.name %></h2>
+      <%= link_to back, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %>
+    </div>
+    <div class="svc-db">
+      <% if blocked %>
+        <div class="notice-alert" role="alert"><p>Nothing was done. <%= blocked_why(instance, blocked) %>.</p></div>
+      <% else %>
+        <% if problems.any? %>
+          <div class="notice-alert" role="alert" id="resize_problems"><div><% problems.each do |message| %><p><%= message %></p><% end %></div></div>
+        <% end %>
+        <fieldset class="size-opts">
+          <legend class="sr-only">Size</legend>
+          <% InstanceType.by_size.each do |type| %>
+            <% off = instance.protected && shrinks?(resize, type) %>
+            <label class="svc-opt<%= " off" if off %>">
+              <%= f.radio_button :size, type.id.to_s, checked: chosen == type.id.to_s, disabled: off %><b><%= type.name %></b>
+              <span><%= size_words({ vcpus: type.vcpus, memory_gb: type.memory_gb }) %><%= ", now" if current.values_at(:vcpus, :memory_gb) == [ type.vcpus, type.memory_gb ] %></span>
+            </label>
+          <% end %>
+          <label class="svc-opt"><%= f.radio_button :size, SizeFields::CUSTOM, checked: chosen == SizeFields::CUSTOM %><b>Custom</b> <span>Choose vCPU and memory</span></label>
+        </fieldset>
+        <div class="svc-grid2 size-custom">
+          <% { vcpus: "vCPU", memory_gb: "Memory, GB" }.each do |field, label| %>
+            <% error = errors.full_messages_for(field).first if resize.custom? %>
+            <div class="svc-f">
+              <%= f.label field, label %>
+              <%= f.number_field field, min: 1, step: 1, class: "fld", autofocus: (true if field == invalid), "aria-invalid": ("true" if error), "aria-describedby": ("resize_request_#{field}_error" if error) %>
+              <% if error %><span id="resize_request_<%= field %>_error" class="text-fail"><%= error %></span><% end %>
+            </div>
+          <% end %>
+        </div>
+        <% if instance.protected %><p class="text-[13px] text-muted" id="resize_protected"><%= instance.name %> is protected, so it can only grow.</p><% end %>
+        <p id="resize_restart"><%= instance.name %> turns off and on again to change size.</p>
+        <% if past %>
+          <p class="svc-callout" role="alert" id="resize_past">The host would use <%= and_list(past) %>.</p>
+          <label class="flex items-start gap-2 text-[13px]"><%= f.check_box :accept_warning, { class: "mt-0.5", autofocus: true, "aria-invalid": "true", "aria-describedby": "resize_past" } %> Resize anyway</label>
+        <% end %>
+        <p class="text-[13px] text-muted">Need more disk? Grow it on <%= link_to "Disks", disks_path(instance: instance.name), class: "text-primary" %>.</p>
+      <% end %>
+    </div>
+    <div class="svc-df">
+      <%= link_to blocked ? "Close" : "Cancel", back, class: "btn-outline", data: { action: "drawer#close" } %>
+      <% unless blocked %><button type="submit" class="btn">Resize</button><% end %>
+    </div>
+  <% end %>
+</dialog>

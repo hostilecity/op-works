@@ -1,0 +1,57 @@
+<%# Move (SETTINGS-TAB, TENANT-MOVE, FR-6.7, ADR 0023 point 5; mockup settings-tab-dialogs.html#move): the target tenant, whose
+    select opens the dialog again for another, what is kept, the new address, every access change it makes, and the name
+    typed. A tenant that can't take it says why in place of the rest. %>
+<%# locals: (instance:, move:) %>
+<% back = setting_card_path(instance, :move) %>
+<% blocked = setting_reason(:move, move) %>
+<% refused = move.target_blocked unless blocked %>
+<% target = move.target unless blocked || refused %>
+<% attempted = move.errors.any? %>
+<div class="svc-scrim" aria-hidden="true"></div>
+<dialog id="move_dialog" class="svc-dialog" open aria-labelledby="move_dialog_title" data-controller="drawer<%= " confirm-name" if target %>"<% if target %> data-confirm-name-expected-value="<%= instance.name %>"<% end %> data-drawer-close-url-value="<%= back %>"
+        data-drawer-opener-value="move_open" data-action="cancel->drawer#cancel">
+  <div class="svc-dh">
+    <h2 id="move_dialog_title">Move <%= instance.name %> to another tenant</h2>
+    <%= link_to back, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %>
+  </div>
+  <div class="svc-db">
+    <% if blocked %>
+      <div class="notice-alert" role="alert"><p>Nothing was done. <%= blocked_why(instance, blocked) %>.</p></div>
+    <% else %>
+      <%= form_with url: instance_path(instance), method: :get, class: "svc-f", data: { controller: "autosubmit" } do %>
+        <%= hidden_field_tag :tab, "settings", id: nil %>
+        <%= hidden_field_tag :dialog, "move", id: nil %>
+        <label for="move_target">Tenant</label>
+        <div class="flex items-center gap-2">
+          <%= select_tag :move_target, options_for_select(move.targets.map { [ _1.words, _1.tenant.key, { disabled: _1.reason.present? } ] }, move.target_key),
+                         id: "move_target", class: "fld min-w-0", data: { action: "change->autosubmit#submit" } %>
+          <noscript><button type="submit" class="btn-outline">Show</button></noscript>
+        </div>
+      <% end %>
+      <% if refused %>
+        <div class="notice-alert" role="alert" id="move_refused"><p><%= "Nothing was done. " if attempted %><%= blocked_why(instance, refused) %>.</p></div>
+      <% else %>
+        <% if attempted %>
+          <div class="notice-alert" role="alert"><div><% move.errors[:base].each do |message| %><p><%= message %></p><% end %></div></div>
+        <% end %>
+        <h3>Kept</h3>
+        <ul class="kept-list" id="move_kept">
+          <% [ "Name and DNS", move_kept(instance, move) ].each do |kept| %><li><%= icon(:check, size: 18) %><span><%= kept %></span></li><% end %>
+        </ul>
+        <p id="move_address">Its address changes<% if move.old_address %> from <span class="font-mono text-[13px]"><%= move.old_address %></span><% end %>, and it restarts once. Update anything that uses the old address.</p>
+        <% if (changes = move_access_changes(instance, move)).any? %>
+          <div class="svc-callout" id="move_access"><strong>Access changes</strong><ul><% changes.each do |line| %><li><%= line %></li><% end %></ul></div>
+        <% end %>
+        <p class="text-[13px] text-muted" id="move_waits">Other changes in <%= Tenants::Roots.label(instance.tenant) %> and <%= target.name %>, and access changes in every tenant, wait until the move is done.</p>
+        <%= form_with url: move_instance_path(instance), method: :post, id: "move_form", data: { turbo: false } do %>
+          <%= hidden_field_tag :move_target, target.key, id: nil %>
+          <%= render "setting_name", instance:, action: :move %>
+        <% end %>
+      <% end %>
+    <% end %>
+  </div>
+  <div class="svc-df">
+    <%= link_to target ? "Cancel" : "Close", back, class: "btn-outline", data: { action: "drawer#close" } %>
+    <% if target %><button type="submit" form="move_form" class="btn" data-confirm-name-target="button">Move</button><% end %>
+  </div>
+</dialog>
