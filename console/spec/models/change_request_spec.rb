@@ -55,6 +55,12 @@ RSpec.describe ChangeRequest do
     kept = [ { "name" => "logs", "size_gb" => 1, "path" => "volumes/old/logs.vmdk" } ]
     expect(change.("volume_attach", [ with, left.("old", kept) ]).file_operations.last.last).to be_a(Generated::VolumesFile)
     expect(change.("retire", [ { "delete" => "tf-config/projects/fleet/instance_stg-fleet.tf" }, left.("stg-fleet", kept) ])).to be_valid
+    services = { "delete" => "tf-config/projects/fleet/instance_stg-fleet.services.yml" }
+    expect(change.("retire", [ { "delete" => "tf-config/projects/fleet/instance_stg-fleet.tf" }, services, left.("stg-fleet", kept) ])).to be_valid
+    # Another instance's services file is never a retire's to delete, nor any other kind's.
+    other = change.("retire", [ { "delete" => "tf-config/projects/fleet/instance_stg-fleet.tf" }, { "delete" => "tf-config/projects/fleet/instance_web-1.services.yml" } ])
+    expect(other.tap(&:validate).errors[:files]).to include("must be the instance's file, then its tunnel file, for a retire")
+    expect(change.("services", [ services ])).not_to be_valid
     {
       [ "volume_add", [ write ] ] => "must write the instance's file with its volumes for a volume_add",
       [ "volume_add", [ with, left.("old", kept) ] ] => "must be the instance's file alone for a volume_add",

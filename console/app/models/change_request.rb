@@ -1004,9 +1004,10 @@ class ChangeRequest < ApplicationRecord
     tenant_file_matches if kind == "tenant"
   end
 
-  # A retire of an instance with Cloudflare Tunnel or Cloudflare Access (owner, 2026-12-17): its instance file, then its
-  # tunnel file, then its access-control file and, when that was the root's last, its root's variables.tf without
-  # Cloudflare Access's variables; each only when the instance has it.
+  # A retire of an instance with services, Cloudflare Tunnel or Cloudflare Access (owner, 2026-12-17): its instance
+  # file, then its services file (the worker adds it from main, Runs::ProposeJob#retire_services_file!), then its tunnel
+  # file, then its access-control file and, when that was the root's last, its root's variables.tf without Cloudflare
+  # Access's variables; each only when the instance has it.
   def retire_files_match
     access = Generated::AccessControlFile.path_for(root, instance_name)
     rest = files.drop(1)
@@ -1016,6 +1017,7 @@ class ChangeRequest < ApplicationRecord
 
       rest = rest[0...-1]
     end
+    rest = rest.drop(1) if rest.first.to_h["delete"] == Generated::ServicesFile.path_for(root, instance_name)
     rest = rest.drop(1) if rest.first.to_h["delete"] == Generated::TunnelFile.path_for(root, instance_name)
     had_access = rest.first.to_h["delete"] == access
     rest = rest.drop(1) if had_access
@@ -1224,6 +1226,7 @@ class ChangeRequest < ApplicationRecord
       next move_delete_allowed(target.to_s) if MOVE_KINDS.include?(kind)
 
       match = Generated::Writer::PATH.match(target.to_s) || (Generated::TunnelFile::PATH.match(target.to_s) if %w[services retire].include?(kind)) ||
+              (Generated::ServicesFile::PATH.match(target.to_s) if kind == "retire") ||
               (Generated::VolumesFile::PATH.match(target.to_s) if %w[volume_attach volume_delete request].include?(kind))
       errors.add(:files, "can delete only #{Tenants::Roots.label(root)}'s instance files") unless match && Tenants::Roots.key_at(match[:root]) == root
     end
