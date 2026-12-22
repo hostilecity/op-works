@@ -37,6 +37,7 @@ class ChangeSteps
     OR EXISTS (SELECT 1 FROM change_steps LEFT JOIN runs ON runs.id = change_steps.run_id
                WHERE change_steps.change_request_id = change_requests.id AND change_steps.apply_run_id = change_requests.apply_run_id
                AND (change_steps.state = 'failed' OR (change_steps.state = 'follows' AND runs.state IS DISTINCT FROM 'succeeded')))
+    OR (change_requests.kind = 'rename' AND change_requests.rename_facts->'left' <> '{}')
     OR (change_requests.kind = 'volume_grow'
         AND EXISTS (SELECT 1 FROM change_steps WHERE change_steps.change_request_id = change_requests.id AND change_steps.apply_run_id = change_requests.apply_run_id)
         AND NOT EXISTS (SELECT 1 FROM change_steps WHERE change_steps.change_request_id = change_requests.id AND change_steps.apply_run_id = change_requests.apply_run_id
@@ -128,6 +129,7 @@ class ChangeSteps
     return (:gone unless @history.tenant?(@change.tenant_key)) if @change.kind == "tenant"
     return :gone if place.gone_at
     return :renamed if place.renamed_to && stopped
+    return (:moved if stopped && moved?) if @change.kind == "rename"
     return unless stopped && (@change.kind == "rebuild" || REMADE.include?(stopped.name))
     return :rebuilt if place.rebuilt_at
     return (:no_docker if no_docker?) if stopped.name == "restart_containers"
@@ -207,6 +209,7 @@ class ChangeSteps
 
     taken = rows.values.map { own(_1) }
     taken.insert(1, *before_resume) if taken.any?
+    taken = renamed(taken) if @change.kind == "rename" && taken.any?
     with_fleet(taken) + ahead(taken)
   end
 
@@ -221,6 +224,7 @@ class ChangeSteps
     state = ended ? ended_as(row) : row.state.to_sym
     by_hand = row.note == "restart_by_hand" && RESTARTING.include?(@change.move_step)
     state = :waiting if by_hand
+    state = rename_left?(row.name) ? :failed : :done if @change.kind == "rename" && carried_out?(row) # whatever its run came to
     step(row.name, row.subject, state:, note: by_hand ? "vSphere wouldn't restart it. Restart it yourself now, if you haven't already." : note(row.note), run:, started_at: row.started_at,
                                 finished_at: ended ? run.finished_at : row.finished_at, lines: row.first_line..row.last_line)
   end
@@ -286,10 +290,9 @@ class ChangeSteps
 
   def before_gone?(record) = place.gone_at.nil? || record.created_at <= place.gone_at
 
-  # A resumed move goes on where it stopped, and so does a rename tried again: what it did before that is done, in the
-  # attempt that did it.
+  # A resumed move goes on where it stopped: what it did before that is done, in the attempt that did it.
   def before_resume
-    return [] unless %w[move rename].include?(@change.kind) && @change.merged?
+    return [] unless @change.kind == "move" && @change.merged?
 
     order = plan.map(&:first)
     first = rows.keys.map(&:first).drop(1).filter_map { order.index(_1) }.min || moved_to(order)
@@ -303,14 +306,22 @@ class ChangeSteps
   # A move's steps done, by what it records of itself (MoveChange), while this attempt is still at its checks.
   MOVED = { "target_applied" => "release", "forgotten" => "outbound_rules", "network_applied" => "restart_instance", "restarted" => "new_address", "addressed" => "dns_name", "dns" => "move_records" }.freeze
 
-  # The same of a rename (RenameChange::RENAME_STEPS): the first of what may come next that this one has.
-  RENAMED = { "renamed" => %w[rename_rules rename_hostnames rename_hostname], "rules_updated" => %w[rename_hostnames rename_hostname], "hostnames_moved" => %w[rename_hostname] }.freeze
+  def moved_to(order) = order.index(MOVED[@change.move_step]) || 1
 
-  def moved_to(order)
-    return RENAMED[@change.rename_step].to_a.filter_map { order.index(_1) }.first || 1 if @change.kind == "rename"
+  # Whether a step of a rename is left (RenameChange#rename_left).
+  def rename_left?(name) = (name == "rename_hostnames" && @change.left_tunnels.any?) || (name == "rename_hostname" && @change.hostname_left?)
 
-    order.index(MOVED[@change.move_step]) || 1
+  # A rename's steps in its own order, with those that an earlier attempt did, or that what came later settled.
+  def renamed(taken)
+    order = plan.map(&:first)
+    before = records.values.flatten.select(&:done?).index_by(&:name)
+    did = if @change.rename_applied? then order.reject { rename_left?(_1) }
+    else @change.rename_step ? %w[rename_instance] : []
+    end
+    missing = did - taken.map(&:name)
+    (taken + missing.map { |name| before[name] ? own(before[name]) : step(name, nil, state: :done, note: "Done earlier") }).sort_by { order.index(_1.name) }
   end
+
 
   # fleet-cmdb's step comes right after what removed the agent.
   def with_fleet(taken)
@@ -340,6 +351,7 @@ class ChangeSteps
   end
 
   def ahead_step(name, subject)
+    return step(name, subject, state: :unstarted) if rename_left?(name) && @change.applied?
     return step(name, subject, state: :next) unless name == "grow_filesystem" && @change.applied?
 
     run = grown_since
@@ -352,6 +364,7 @@ class ChangeSteps
   def left_of_applied?(name, taken)
     case name
     when "grow_filesystem" then @change.filesystem_ungrown_at.present? || grown_since.present? || place.gone_at.present?
+    when "rename_hostnames", "rename_hostname" then rename_left?(name)
     when "install_services" then @change.kind == "rebuild" && @change.services_plan_hash.present? && taken.any? { _1.name == "check_volumes" && _1.state != :done }
     end
   end

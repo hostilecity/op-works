@@ -107,7 +107,7 @@ class ChangePage
   end
 
   # A failure something can still be done about here: Try again, or a move's Resume.
-  def attention? = change.failed? && (change.plan_again? || change.resume? || change.retry_rename?)
+  def attention? = change.failed? && (change.plan_again? || change.resume?)
 
   # A host in fleet-cmdb the console can try again to retire. One it never had, or that is the operator's to retire, is
   # done with a note (owner, 2026-12-21).
@@ -258,11 +258,11 @@ class ChangePage
 
   def name = @name
 
-  # What a rename's Try again does, once nothing of it is left to plan (RenameChange#retry_rename?).
+  # What a rename's Try again does, once nothing of it is left to plan (RenameChange#rename_left).
   def rename_left
-    return "Only changes the hostname." if change.rename_step == "hostnames_moved"
+    return "Does what is left." if change.left_tunnels.any? && change.hostname_left?
 
-    "Goes on from here#{', then changes the hostname' if change.name_changes?}."
+    change.hostname_left? ? "Only changes the hostname." : "Only updates the #{'tunnel'.pluralize(change.left_tunnels.size)}."
   end
 
   # A move's step in progress, and one that failed, by the last step done.
@@ -358,9 +358,7 @@ class ChangePage
       had = [ ("its new name in vSphere" if change.name_changes?), ("its new DNS name" if change.dns_changes?) ].compact.join(" and ")
       "#{change.renamed_from} keeps running, and may already have #{had}.#{" #{change.dns_from} may have stopped working." if change.dns_changes?}"
     end,
-    "renamed" => ->(change) { "#{RENAME_DONE.call(change)}. Access rules for it may not work until this is finished." },
-    "rules_updated" => ->(change) { "#{RENAME_DONE.call(change)}, but #{change.rename_hostnames.to_sentence} may not work until this is finished." },
-    "hostnames_moved" => ->(change) { "The rename is done everywhere but on the instance itself, which still calls itself #{change.renamed_from}." }
+    "renamed" => ->(change) { "#{RENAME_DONE.call(change)}. Access rules for it may not work until this is finished." }
   }.freeze
   RENAME_DONE = ->(change) { change.name_changes? ? "#{change.renamed_from} is #{change.instance_name} now" : "#{change.instance_name} has its new DNS name" }
 
@@ -375,8 +373,18 @@ class ChangePage
     Notice.new(tone: "info", now:, why: (stopped_why if stopped))
   end
 
+  # What is true of an applied rename that has something left.
+  def rename_left_now
+    still = "still calls itself #{change.renamed_from}"
+    return "The rename is done everywhere but on the instance itself, which #{still}." if change.left_tunnels.empty?
+
+    "#{RENAME_DONE.call(change)}, but #{change.left_hostnames.to_sentence} may not work until this is finished#{", and it #{still}" if change.hostname_left?}."
+  end
+
   # A run that follows the apply failed, or couldn't be started: what is done stays done.
   def stopped_notice
+    return Notice.new(tone: "bad", now: rename_left_now, why: change.failure) if change.kind == "rename"
+
     Notice.new(tone: "bad", now: STOPPED.fetch(stopped.name, ->(_) { "This step didn't finish." }).call(self), why: stopped_why)
   end
 

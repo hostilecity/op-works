@@ -30,7 +30,11 @@ class InstanceSettings
     return @statuses[action] if @statuses.key?(action)
 
     change = latest(action)
-    state = change && (removed_unseen?(change) ? :applying : STATES[change.state])
+    state = if change.nil? then nil
+    elsif removed_unseen?(change) then :applying
+    elsif change.rename_left? then :failed # applied, with something of it left
+    else STATES[change.state]
+    end
     @statuses[action] = state && Status.new(action:, state:, change:)
   end
 

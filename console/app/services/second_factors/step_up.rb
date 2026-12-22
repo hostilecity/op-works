@@ -9,30 +9,30 @@ module SecondFactors
   class StepUp
     MAX_CODE_LENGTH = 32
 
-    def initialize(operator_session:, code:, purpose:, fresh:, now:)
+    def initialize(operator_session:, code:, purpose:, now:)
       raise ArgumentError, "unknown second factor purpose #{purpose.inspect}" unless PURPOSES.key?(purpose.to_s)
 
       @session = operator_session
       # Spaces and hyphens are how apps and the printed codes group digits ("123 456", "ABCDE-FGHIJ"): not part of a code.
       @code = code.to_s.gsub(/[[:space:]-]/, "")
       @purpose = purpose.to_s
-      @fresh = fresh
       @now = now
     end
 
     def call
       SecondFactor.transaction do
         # The factor row lock is shared with setting up, replacing, and resetting, which all take it before they clear
-        # session windows; the session is read again under it, so a window cleared a moment ago is not used.
+        # what sessions have accepted; the session is read again under it, so a code cleared a moment ago is not used.
         factor = SecondFactor.lock.find_by(operator_id: @session.operator_id)
         next result(:not_enrolled) unless factor
 
         @session.reload
         locked = factor.locked?(@now)
-        # A lock holds even inside an open window: wrong codes may mean someone else is using the session.
+        # A lock holds even while an accepted code counts: wrong codes may mean someone else is using the session.
         next result(:locked, locked_until: factor.locked_until) if @code.empty? && locked
-        next result(:passed, valid_until: SecondFactors.window_ends_at(@session)) if !@fresh && !locked && SecondFactors.window_open?(@session, now: @now)
-        next result(@session.second_factor_passed_at && !SecondFactors.window_open?(@session, now: @now) ? :expired : :code_required) if @code.empty?
+        valid_until = SecondFactors.valid_until(@session, now: @now)
+        next relied_on(valid_until) if valid_until && !locked && !ALWAYS_ASKED.include?(@purpose)
+        next result(:code_required) if @code.empty?
         next refuse(factor, :locked) if locked
 
         kind, match = check(factor)
@@ -41,6 +41,12 @@ module SecondFactors
     end
 
     private
+
+    # Passed on a code this session gave earlier, and recorded with when that was (owner, 2026-12-22), as a code typed is.
+    def relied_on(valid_until)
+      audit(Audit::Actions::SECOND_FACTOR_RELIED_ON, "accepted_at" => (valid_until - SESSION).utc.iso8601)
+      result(:passed, valid_until:)
+    end
 
     # [:totp, step], [:recovery, record], [:reused, nil], or [:wrong, nil].
     def check(factor)
@@ -59,8 +65,8 @@ module SecondFactors
     def accept(factor, kind, match)
       factor.update!(failed_attempts: 0, failures_started_at: nil, last_accepted_at: @now, **(kind == :totp ? { last_used_step: match } : {}))
       match.update!(used_at: @now) if kind == :recovery
-      @session.update!(second_factor_passed_at: @now)
-      valid_until = @now + STEP_UP_WINDOW
+      valid_until = @now + SESSION
+      @session.update!(second_factor_valid_until: valid_until)
       audit(Audit::Actions::SECOND_FACTOR_STEP_UP_PASSED, "method" => kind == :totp ? "authenticator app" : "recovery code", "valid_until" => valid_until.utc.iso8601)
       return result(:passed, valid_until:) unless kind == :recovery
 

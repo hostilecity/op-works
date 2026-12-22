@@ -11,6 +11,11 @@
   <% end %>
   <% if page.past? %>
     <%# Nothing to do. %>
+  <% elsif page.stopped && change.kind == "rename" %>
+    <div class="chg-line">
+      <% if (refusal = change.rename_retry_refusal) %><span class="chg-small"><%= refusal %></span>
+      <% else %><%= button_to "Try again", retry_rename_change_request_path(change), class: "btn" %><span class="chg-small"><%= page.rename_left %></span><% end %>
+    </div>
   <% elsif page.stopped %>
     <%= render "follow_up", change:, step: page.stopped, tenant: page.steps.tenant, moved: page.steps.moved? %>
   <% elsif change.resume? %>
@@ -18,7 +23,6 @@
   <% else %>
     <div class="chg-line">
       <% if page.try_again? %><%= button_to "Try again", plan_again_change_request_path(change), class: "btn" %><% end %>
-      <% if change.retry_rename? %><%= button_to "Try again", retry_rename_change_request_path(change), class: "btn" %><span class="chg-small"><%= page.rename_left %></span><% end %>
       <% if page.power_off_at %>
         <%= button_to "#{page.name}'s power is how I want it", power_checked_change_request_path(change), class: page.confirm_power_first? ? "btn" : "btn-outline", form: { id: "power_checked" } %>
       <% end %>

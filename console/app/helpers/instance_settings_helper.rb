@@ -153,15 +153,14 @@ module InstanceSettingsHelper
     change.name_changes? ? "Renaming to #{change.instance_name}…#{' getting ready' if status.state == :proposing}" : "#{doing}…"
   end
 
-  # A rename that stopped after its merge, by the last step done.
+  # A rename that stopped after its merge, by the last step done, or what is left of one that is applied.
   def rename_failure(change)
     done = change.name_changes? ? "Renamed" : "It has its new DNS name"
-    case change.rename_step
-    when nil then "The rename stopped partway, and #{change.renamed_from} may be renamed only in part."
-    when "renamed" then "#{done}, but its access rules may not work."
-    when "rules_updated" then "#{done}, but #{and_list(change.rename_hostnames)} may not work."
-    else "Renamed, but its hostname is still #{change.renamed_from}."
-    end
+    return "The rename stopped partway, and #{change.renamed_from} may be renamed only in part." unless change.rename_step
+    return "#{done}, but its access rules may not work." unless change.rename_left?
+
+    left = [ ("#{and_list(change.left_hostnames)} may not work" if change.left_tunnels.any?), ("its hostname is still #{change.renamed_from}" if change.hostname_left?) ].compact
+    "#{done}, but #{left.join(' and ')}."
   end
 
   def move_failure(name, change)

@@ -132,7 +132,7 @@ module MoveChange
     end
   end
 
-  # Starts the abandon run (ADR 0001's one exception): the caller has checked a fresh second factor and the typed name.
+  # Starts the abandon run (ADR 0001's one exception): the caller has checked a second factor and the typed name.
   def abandon!(actor:)
     self.class.transaction do
       lock!

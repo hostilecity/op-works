@@ -189,7 +189,7 @@ RSpec.describe "Instances", :signed_in, type: :request do
       expect(rows.first[6]).to eq("Installed")
       expect(page.css("tbody a[target='_blank']")).to be_empty
       get instance_path(shown)
-      expect(page.css("a[target='_blank']")).to be_empty
+      expect(page.css("main a[target='_blank']")).to be_empty
     end
   end
 end

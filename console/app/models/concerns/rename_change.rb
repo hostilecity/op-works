@@ -127,6 +127,12 @@ module RenameChange
 
   def left_tunnels = rename_left["tunnels"].to_a
 
+  # The public hostnames that the tunnels left route to it.
+  def left_hostnames
+    rows = left_tunnels.filter_map { |tenant, name| InstanceService.find_by(tenant:, name:) }
+    rows.flat_map { |row| Array(row.services.dig(ServiceCatalog::TUNNEL, "routes")).select { _1["vm"] == instance_name }.map { _1["hostname"] } }.uniq.sort.presence || rename_hostnames
+  end
+
   def hostname_left? = rename_left.key?("hostname")
 
   def rename_left? = kind == "rename" && applied? && rename_left.any?

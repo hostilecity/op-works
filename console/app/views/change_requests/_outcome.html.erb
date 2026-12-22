@@ -45,5 +45,5 @@
 <% elsif change.kind == "move" && change.applied? %>
   <%= render "move_done", change:, page: %>
 <% end %>
-<% if change.kind == "rename" && change.applied? %><%= render "rename_done", change: %><% end %>
+<% if change.kind == "rename" && change.applied? && !change.rename_left? %><%= render "rename_done", change: %><% end %>
 <% if change.fleet_state %><%= render "fleet_cmdb", change: %><% end %>
