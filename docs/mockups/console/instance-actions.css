@@ -1,0 +1,21 @@
+/* Quick actions in an instance's header (INSTANCE-REBOOT, INSTANCE-MAINTENANCE): a button or its short reason, and one status line under the header. */
+.ip .actions{flex-wrap:wrap}
+.ip .actions .why{font-size:13px;color:var(--muted);line-height:1.4}
+.ip .act-line{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:11px 16px;background:#fff;border:1px solid var(--rule);border-radius:10px;font-size:14px;line-height:1.45}
+.ip .act-line > svg{flex:none}
+.ip .act-line .msg{flex:1 1 150px;min-width:0;overflow-wrap:anywhere}
+.ip .act-line .end{display:flex;align-items:center;gap:12px;margin-left:auto}
+.ip .act-line a:not(.btn2){font-weight:500;text-decoration:none}
+.ip .act-line.bad{border-color:#f0c2c2;color:var(--bad)}
+.ip .act-line.warn{border-color:#ecd28a}
+.ip .state.busy{background:#e8f0fe;color:#174ea6}
+.ip .strip{display:flex;flex-direction:column;gap:12px;padding:16px;background:#fff;border:1px solid var(--rule);border-radius:10px}
+.ip .strip .nm{font-size:20px;font-weight:600}
+.ip .figs.acts .dlg{width:auto;box-shadow:0 2px 10px rgba(27,31,36,.14);border:1px solid var(--rule)}
+.ip .figs.acts figure.wide{grid-column:1 / -1}
+.dlg .db .mono{overflow-wrap:anywhere}
+.ip table.it.slim{min-width:0}
+.ip .menufig{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;padding:16px;background:#fff;border:1px solid var(--rule);border-radius:10px}
+.ip .rmenu{list-style:none;margin:0;padding:6px 0;min-width:150px;border:1px solid var(--rule);border-radius:8px;box-shadow:0 4px 14px rgba(27,31,36,.14)}
+.ip .rmenu a{display:block;padding:8px 14px;color:var(--ink);text-decoration:none}
+.ip .rmenu a.bad{color:var(--bad)}
