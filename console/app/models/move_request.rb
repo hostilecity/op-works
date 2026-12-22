@@ -246,13 +246,13 @@ class MoveRequest
     name = instance.name
     if console_vm? && !@by_hand
       return block("#{name} runs the console's worker, which a move would cut off mid-run: the owner moves it by hand with the runbook, with the same files and steps.",
-                   "Runs this console: [move it by hand]", RUNBOOK_URL)
+                   "Runs this console: [move it by hand]", RUNBOOK_URL, lasting: true)
     end
     return block_absent("#{name} isn't created yet: it moves once main is applied.") unless instance.in_state && instance.instance_file
     return blocked_by_backup if blocked_by_backup # VOLUME-REBUILD: its backup holds the instance
     return block("#{name} is powered off: start it first, since the move waits for its new address.", "Powered off: start it first") unless instance.running?
     unless generated_values
-      return block("#{instance.instance_file} is hand-written: convert it to the generated form first, in a pull request whose plan shows no changes, then move #{name}.", "Managed by hand: can't be moved here")
+      return block("#{instance.instance_file} is hand-written: convert it to the generated form first, in a pull request whose plan shows no changes, then move #{name}.", "Managed by hand: can't be moved here", lasting: true)
     end
     return block("Its disk label isn't known yet: refresh, then move #{name}.", "Refresh first: its disk isn't read yet") unless generated_values.key?("disk_label") # from before VM-ONE-SHAPE
 

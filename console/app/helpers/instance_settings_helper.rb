@@ -15,7 +15,7 @@ module InstanceSettingsHelper
   def setting_blocked(action, request)
     own = action == :move ? request.card_blocked : request.blocked
     busy = instance_settings.under_way
-    return own if busy.nil? || busy == action || own&.lasting?
+    return own if busy.nil? || busy == action || own&.lasting
 
     Blocked.new(message: nil, short: "After the #{SETTING_WORDS.fetch(busy)}")
   end

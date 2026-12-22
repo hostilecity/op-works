@@ -122,11 +122,12 @@ RSpec.describe "Settings tab", :signed_in, type: :request do
       expect(text("#resize_state")).to eq("Resize is ready for your approval Review")
       expect(page.at_css("#resize_state a")["href"]).to eq(change_request_path(change))
       change.update_columns(state: "applying", approved_plan_hash: "f" * 64)
-      db.update!(protected: true)
+      db.update!(protected: true, power_state: "off") # as a change that restarts it leaves it meanwhile
       settings
       dump("resizing")
       expect(text("#resize_state")).to eq("Resizing… Details")
       expect(text("#retire_blocked")).to eq("Protected: can't be retired")
+      expect(text("#move_blocked")).to eq("After the resize") # never "start it first"
       change.update_columns(state: "applied")
       settings
       expect(page.at_css("#resize_state")).to be_nil

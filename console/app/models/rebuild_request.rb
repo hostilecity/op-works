@@ -209,17 +209,17 @@ class RebuildRequest
   def blocked_by_instance
     name = instance.name
     return block_absent("#{name} isn't created yet: rebuild it once main is applied.") unless instance.in_state && instance.in_git && instance.instance_file
-    return block("#{name} is protected: it can't be rebuilt. Unprotect it first (an audited change).", "Protected: can't be rebuilt") if instance.protected
-    return block("#{name} runs the console: rebuilding it would stop the worker mid-apply.", "Runs this console: can't be rebuilt") if MoveRequest.console_vm?(instance)
+    return block("#{name} is protected: it can't be rebuilt. Unprotect it first (an audited change).", "Protected: can't be rebuilt", lasting: true) if instance.protected
+    return block("#{name} runs the console: rebuilding it would stop the worker mid-apply.", "Runs this console: can't be rebuilt", lasting: true) if MoveRequest.console_vm?(instance)
 
     return if generated_values
 
-    block("Its file is hand-written: convert it to the generated form in a pull request whose plan shows no changes, then rebuild here.", "Managed by hand: can't be rebuilt here")
+    block("Its file is hand-written: convert it to the generated form in a pull request whose plan shows no changes, then rebuild here.", "Managed by hand: can't be rebuilt here", lasting: true)
   end
 
   def blocked_by_image
     name = instance.name
-    return block("#{name} wasn't created from an image (imported or moved): there is no image to rebuild it from.", "Not created from an image: can't be rebuilt") if generated_values["image_ovf"].blank?
+    return block("#{name} wasn't created from an image (imported or moved): there is no image to rebuild it from.", "Not created from an image: can't be rebuilt", lasting: true) if generated_values["image_ovf"].blank?
     return block("#{name}'s OS family isn't known: there is no current image to rebuild it on.", "No image for its operating system", :images) unless image
     unless image[:ovf_path].to_s.match?(Generated::InstanceFile::IMAGE)
       return block("#{image[:label] || 'The current image'} isn't a console image: rebuild once one is promoted.", "[Promote an image] first", :images)

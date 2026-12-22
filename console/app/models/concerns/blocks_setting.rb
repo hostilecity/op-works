@@ -8,7 +8,7 @@ module BlocksSetting
 
   private
 
-  def block(message, short, target = nil) = Blocked.new(message:, short:, target:)
+  def block(message, short, target = nil, lasting: false) = Blocked.new(message:, short:, target:, lasting:)
 
   def block_open(message, change) = block(message, "[Finish the open change] first", change)
 
