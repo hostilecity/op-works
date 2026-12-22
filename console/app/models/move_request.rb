@@ -245,8 +245,8 @@ class MoveRequest
   def blocked_by_instance
     name = instance.name
     if console_vm? && !@by_hand
-      return block("#{name} runs the console's worker, which a move would cut off mid-run: the owner moves it by hand with the runbook, with the same files and steps.",
-                   "Runs this console: [move it by hand]", RUNBOOK_URL, lasting: true)
+      message = "#{name} runs the console's worker, which a move would cut off mid-run: the owner moves it by hand with the runbook, with the same files and steps."
+      return block(message, "Runs this console: [move it by hand]", RUNBOOK_URL, lasting: true)
     end
     return block_absent("#{name} isn't created yet: it moves once main is applied.") unless instance.in_state && instance.instance_file
     return blocked_by_backup if blocked_by_backup # VOLUME-REBUILD: its backup holds the instance
@@ -306,9 +306,10 @@ class MoveRequest
     granting = (vms + tenants.map { "tenant #{_1}'s rules" }).sort
     on = vms.any? ? Instance.current.find_by(name: vms.min)&.tenant || instance.tenant : tenants.min
     first, *rest = vms.sort + tenants.sort
-    block("#{instance.name} is the source of grants on #{granting.to_sentence}, rules that match its current address and would stop once it moves: " \
-          "grant from its new tenant on each, revoke these, then move it.",
-          "Remove its access to [#{first}]#{" and #{rest.to_sentence}" if rest.any?} first", [ :access, on ])
+    message = "#{instance.name} is the source of grants on #{granting.to_sentence}, rules that match its current address and would stop once it moves: " \
+              "grant from its new tenant on each, revoke these, then move it."
+    short = "Remove its access to [#{first}]#{" and #{rest.to_sentence}" if rest.any?} first"
+    block(message, short, [ :access, on ])
   end
 
   # Rules of its tenant that target it (rules_on_it), which would follow its old address.
@@ -316,8 +317,8 @@ class MoveRequest
     rules = rules_on_it
     return nil if rules.empty?
 
-    block("#{rules.map { "#{TenantAccessRequest.source_label(_1)}'s rule" }.to_sentence.upcase_first} #{rules.one? ? 'targets' : 'target'} #{instance.name}: take it out of #{rules.one? ? 'that rule' : 'them'} on its tenant's Access tab, then move it.",
-          "Take it out of its tenant's [access rules] first", [ :access, instance.tenant ])
+    message = "#{rules.map { "#{TenantAccessRequest.source_label(_1)}'s rule" }.to_sentence.upcase_first} #{rules.one? ? 'targets' : 'target'} #{instance.name}: take it out of #{rules.one? ? 'that rule' : 'them'} on its tenant's Access tab, then move it."
+    block(message, "Take it out of its tenant's [access rules] first", [ :access, instance.tenant ])
   end
 
   # A VM with its own access file moving into a tenant whose rules are in the tenant's file (ACCESS-PORTS): the move
@@ -325,8 +326,8 @@ class MoveRequest
   def blocked_by_target_rules
     return nil unless access_before && (ChangeRequest.tenant_access_state(target.key) || ChangeRequest.pending_tenant_access(target.key))
 
-    block("#{instance.name} has an access file of its own, which a move into tenant #{target.name}, whose rules are in the tenant's file, can't carry yet.",
-          "#{target.name} can't take its access rules yet")
+    message = "#{instance.name} has an access file of its own, which a move into tenant #{target.name}, whose rules are in the tenant's file, can't carry yet."
+    block(message, "#{target.name} can't take its access rules yet")
   end
 
   # Grants on it the target's posture doesn't take (AccessPosture, ADR 0024: a protected tenant none from the internet,
@@ -336,8 +337,8 @@ class MoveRequest
     return nil if refused.empty?
 
     named = refused.map { |g| "#{g['exposure']} from #{g['from'] == 'internet' ? 'the internet' : "#{g['from']} #{g['source']}"}" }.uniq
-    block("Tenant #{target.name} is #{target.posture}, which #{AccessPosture.limit(target.posture)}: revoke #{named.to_sentence} on the Access tab first.",
-          "#{target.name} is #{target.posture}: remove [access to #{named.to_sentence}] first", [ :access, instance.tenant ])
+    message = "Tenant #{target.name} is #{target.posture}, which #{AccessPosture.limit(target.posture)}: revoke #{named.to_sentence} on the Access tab first."
+    block(message, "#{target.name} is #{target.posture}: remove [access to #{named.to_sentence}] first", [ :access, instance.tenant ])
   end
 
   def reset_checks

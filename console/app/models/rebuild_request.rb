@@ -229,8 +229,8 @@ class RebuildRequest
     end
     return unless (mac = generated_values["mac_address"].presence) && !Generated::InstanceFile::MAC_ADDRESS.match?(mac.to_s)
 
-    block("Its file sets the MAC address #{mac}, outside ESXi's static range: ESXi wouldn't power the new instance on. Fix it in a pull request, then rebuild.",
-          "Its MAC address can't be used: fix it by hand first")
+    message = "Its file sets the MAC address #{mac}, outside ESXi's static range: ESXi wouldn't power the new instance on. Fix it in a pull request, then rebuild."
+    block(message, "Its MAC address can't be used: fix it by hand first")
   end
 
   def blocked_by_change
