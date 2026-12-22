@@ -2,7 +2,7 @@
 
 One throwaway VM, about 25 minutes. It tries what [VOLUME-DELETE-ATTACHED](../backlog/specs/volume-delete-attached.md) (#386) rests on: the console takes a volume off a running instance through the vSphere API, keeping its file, and a later Delete removes the file.
 
-**It can't touch a real instance.** It is the [rename spike](rename-and-volume-delete-spike.md)'s kit with three more steps: its own state on your Mac, fixed names (`spike-new`, the folder `volumes/spike-rename`), and a plan before every apply.
+**It can't touch a real instance.** It is the [rename spike](rename-and-volume-delete-spike.md)'s kit with four more steps: its own state on your Mac, fixed names (`spike-new`, the folder `volumes/spike-rename`), and a plan before every apply.
 
 ## Before you start
 
