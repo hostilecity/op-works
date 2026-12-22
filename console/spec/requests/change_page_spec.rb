@@ -352,6 +352,9 @@ RSpec.describe "A change's page", :signed_in, type: :request do
       expect(text("#change_notice .now")).to eq("Volume data may be disconnected from db-1, and nothing else was touched. Try again finds out where it stopped.")
       delete.update!(merge_sha: "c" * 40, failure: nil) # as Approve leaves it
       waits!(delete, plan_of(planned("vsphere_virtual_disk.db-1_data", "delete", before: volume_file(volume, 10))), run: run!(delete, "apply", state: "failed", failure_reason: "needs_approval"))
+      show(delete) # an attached volume can't be deleted yet (VOLUME-DELETE-ATTACHED), so approving again isn't offered
+      expect(text("#change_notice .now")).to eq("Can't delete yet: volume data is attached to db-1. Main no longer declares volume data: put it back in db-1's file on main.")
+      allow_any_instance_of(ChangeRequest).to receive(:attached_delete).and_return(nil) # rubocop:disable RSpec/AnyInstance
       show(delete)
       expect(text("#change_notice .now")).to end_with("Check it and approve again. Volume data is disconnected from db-1 until this is approved.")
       delete.update!(touched_at: nil)
