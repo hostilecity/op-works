@@ -66,7 +66,7 @@ module RenameChange
       applied.where("rename_facts @> ?", { left: { tunnels: [ tunnel ] } }.to_json).find_each { _1.rename_done!(tunnels: [ tunnel ]) } if tunnel
       return unless rebuilt
 
-      applied.where(root: rebuilt.first).where("rename_facts @> ?", { left: { hostname: true } }.to_json).find_each { |change| change.rename_done!(hostname: true) if change.instance_name == rebuilt.last }
+      applied.where(root: rebuilt.first).where("jsonb_exists(rename_facts->'left', 'hostname')").find_each { |change| change.rename_done!(hostname: true) if change.instance_name == rebuilt.last }
     end
 
     # An instance's changes of one of its files (the block gives a name's path), the renames it had since included: those
@@ -120,7 +120,7 @@ module RenameChange
   def held_roots = kind == "rename" ? [ *rename_roots, *rename_tunnels.map(&:first) ].uniq : roots
 
   # What is left of it once every plan of it is applied: { "tunnels" => [[tenant, instance]], those not pointed at its new
-  # DNS name yet; "hostname" => true }, each only while it is. The rename is over then, whatever is left: applied, holding
+  # DNS name yet; "hostname" => the name it still calls itself }, each only while it is. The rename is over then, whatever is left: applied, holding
   # nothing, so that a tunnel or an SSH login that stays broken never keeps another change waiting. What is left is tried
   # again by itself, with nothing to plan or approve; before that, Plan again asks for an approval of the rest.
   def rename_left = rename_facts.to_h["left"].to_h
@@ -128,6 +128,13 @@ module RenameChange
   def left_tunnels = rename_left["tunnels"].to_a
 
   def hostname_left? = rename_left.key?("hostname")
+
+  # What is left once its plans are applied: its own, and what earlier renames of the instance had left, which only this one
+  # can finish now.
+  def left_of_rename(inherited = {})
+    own = dns_changes? ? rename_tunnels.map { |tenant, name| [ tenant, tenant == root && name == renamed_from ? instance_name : name ] } : []
+    { "tunnels" => (inherited["tunnels"].to_a | own).presence, "hostname" => inherited["hostname"] || (renamed_from if name_changes?) }.compact
+  end
 
   def rename_left? = kind == "rename" && applied? && rename_left.any?
 
@@ -137,7 +144,7 @@ module RenameChange
   # A tunnel, or its hostname, is done. Under the row's lock: a services change of a tunnel says so too.
   def rename_done!(tunnels: [], hostname: false)
     with_lock do
-      left = { "tunnels" => (left_tunnels - tunnels).presence, "hostname" => (hostname_left? && !hostname) || nil }.compact
+      left = { "tunnels" => (left_tunnels - tunnels).presence, "hostname" => (rename_left["hostname"] unless hostname) }.compact
       next if left == rename_left
 
       update!(rename_facts: rename_facts.merge("left" => left), failure: (failure if left.any?))

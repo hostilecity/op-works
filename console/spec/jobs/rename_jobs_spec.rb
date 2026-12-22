@@ -364,7 +364,7 @@ RSpec.describe "Rename jobs" do
       change = proposed
       fails("hostname", "shop-1-vm.example.net", message: "OP_WORKS_HOSTNAME /etc/hosts still has web-1")
       change = approved(change)
-      expect(change).to have_attributes(state: "applied", rename_left: { "hostname" => true }, failure: "Its hostname couldn't be changed: /etc/hosts still has web-1.")
+      expect(change).to have_attributes(state: "applied", rename_left: { "hostname" => "web-1" }, failure: "Its hostname couldn't be changed: /etc/hosts still has web-1.")
       expect([ RebuildRequest, RetireRequest ].map { _1.new(instance: web.reload).blocked&.target }).not_to include(change)
 
       fails("hostname", "shop-1-vm.example.net")
@@ -377,7 +377,7 @@ RSpec.describe "Rename jobs" do
 
     it "with no address to reach it at any more: says so, and leaves the hostname" do
       change = approved(proposed) { on_merge { addresses.clear } }
-      expect(change).to have_attributes(state: "applied", rename_left: { "hostname" => true }, failure: "shop-1's guest tools report no address.")
+      expect(change).to have_attributes(state: "applied", rename_left: { "hostname" => "web-1" }, failure: "shop-1's guest tools report no address.")
     end
 
     it "with both left: says each, and the holds of a retry whose worker died are let go" do
@@ -389,7 +389,7 @@ RSpec.describe "Rename jobs" do
       expect(RootHold.pluck(:root)).to eq(%w[tf-config/tenants/ci])
       change.reload.apply_run.update_columns(state: "running", started_at: 1.hour.ago, heartbeat_at: 1.hour.ago)
       Runs.recover_interrupted!
-      expect(change.reload).to have_attributes(state: "applied", rename_left: { "tunnels" => [ %w[ci edge-1] ], "hostname" => true })
+      expect(change.reload).to have_attributes(state: "applied", rename_left: { "tunnels" => [ %w[ci edge-1] ], "hostname" => "web-1" })
       expect(RootHold.count).to eq(0)
     end
 
@@ -399,7 +399,7 @@ RSpec.describe "Rename jobs" do
         options[:check] ? original.call(*args, **options) : raise(Runs::Failure.new("interrupted", "the worker stopped ansible-playbook"))
       end
       change = approved(change)
-      expect(change).to have_attributes(state: "applied", rename_left: { "tunnels" => [ %w[ci edge-1] ], "hostname" => true }, failure: "the worker stopped ansible-playbook")
+      expect(change).to have_attributes(state: "applied", rename_left: { "tunnels" => [ %w[ci edge-1] ], "hostname" => "web-1" }, failure: "the worker stopped ansible-playbook")
       expect(playbooks.last.first).to eq("playbook.yml") # the check
     end
 
@@ -408,7 +408,7 @@ RSpec.describe "Rename jobs" do
         fails("hostname", "shop-1-vm.example.net")
         on_merge { known_hosts.write("") }
       end
-      expect(change).to have_attributes(state: "applied", rename_left: { "hostname" => true })
+      expect(change).to have_attributes(state: "applied", rename_left: { "hostname" => "web-1" })
       expect(lines(change.apply_run)).to include("Its SSH host key wasn't moved to its new name: the worker has no pinned SSH host key for web-1-vm.example.net.")
       expect(connections.last["ansible_ssh_args"]).to include("StrictHostKeyChecking=yes")
     end
@@ -432,7 +432,7 @@ RSpec.describe "Rename jobs" do
   end
 
   describe "what settles what is left" do
-    let(:left) { { "tunnels" => [ %w[ci edge-1] ], "hostname" => true } }
+    let(:left) { { "tunnels" => [ %w[ci edge-1] ], "hostname" => "web-1" } }
     let(:change) do
       approved(proposed) do
         fails("hostname", "shop-1-vm.example.net")
@@ -447,21 +447,38 @@ RSpec.describe "Rename jobs" do
       ChangeRequest.settle_renames!(rebuilt: %w[shop other])
       expect(change.reload.rename_left).to eq(left)
       ChangeRequest.settle_renames!(tunnel: %w[ci edge-1])
-      expect(change.reload).to have_attributes(rename_left: { "hostname" => true }, failure: be_present)
+      expect(change.reload).to have_attributes(rename_left: { "hostname" => "web-1" }, failure: be_present)
       ChangeRequest.settle_renames!(rebuilt: %w[shop shop-1])
       expect(change.reload).to have_attributes(rename_left?: false, failure: nil)
     end
 
-    it "is its next rename; and the tunnel's own is followed" do
+    it "is its next rename, which has it left instead; and a tunnel's own rename is followed" do
       # Its tunnel file isn't from a change here, so the request would refuse it.
       files = [ { "write" => rename_values("edge-2", "volumes" => []), "moved_from" => "edge-1" }, { "delete" => "tf-config/tenants/ci/instance_edge-1.tf" } ]
       tunnels = ChangeRequest.create!(root: "ci", kind: "rename", title: "x", state: "rejected", files:, renamed_from: "edge-1", rename_facts: { "dns" => %w[edge-1-vm.example.net edge-2-vm.example.net] }, **ChangeRequest.requested_by(operator))
       ChangeRequest.transaction { Instance.rename_records!(tunnels) }
       expect(change.reload.left_tunnels).to eq([ %w[ci edge-2] ])
-      again = rename_change!(web.reload, name: "store-1", state: "rejected")
+      again = rename_change!(web.reload, name: "store-1", dns_label: "shop-1-vm", state: "rejected")
       again.files.each { |file| file["services"]&.merge!("content" => "{}\n") } # as the worker leaves them
       ChangeRequest.transaction { Instance.rename_records!(again) }
       expect(change.reload.rename_left?).to be(false)
+      expect(again.rename_left).to eq("tunnels" => [ %w[ci edge-2] ], "hostname" => "web-1") # what the server still calls itself
+    end
+
+    it "is there from the moment there is nothing more to plan, with no rule to update" do
+      ChangeRequest.where(kind: "access").delete_all
+      main_file(Generated::TenantAccessFile.path_for("shop"))
+      web.reload.update!(name: "web-1", address: "module.web-1", dns_name: "web-1-vm.example.net", file_values: rename_values)
+      only = rename_change!(web, name: "shop-2", state: "rejected")
+      only.update_columns(state: "applying", approved_plan_hash: "x", merge_sha:)
+      only.files.each { |file| file["services"]&.merge!("content" => "{}\n") }
+      log = RunLog.new(change.apply_run)
+      job = Runs::ApplyJob.new
+      allow(job).to receive_messages(apply_root: nil, steps: instance_double(Runs::StepRecorder, start: nil))
+      job.send(:rename_instance, only, log, {})
+      expect(only).to have_attributes(rename_step: "rules_updated", rename_applied?: true)
+      only.failed!(from: "applying", message: "the worker stopped")
+      expect(only.reload).to have_attributes(state: "applied", rename_left?: true)
     end
 
     it "is a tunnel that doesn't route to it any more" do

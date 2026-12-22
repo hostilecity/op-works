@@ -105,7 +105,7 @@ The server checks at the request, again under the request lock, at approval and 
 
 `VmRequest` gains the backup folder check too: a new instance under the old name would write into the renamed one's backups.
 
-No name is typed. FR-S.3 asks for it on destructive actions; a rename loses no data and can be renamed back. Approval with a second factor stays.
+No name is typed. FR-S.3 asks for it on destructive actions; a rename loses no data and can be renamed back. It is approved like every change, with a code at most once in 8 hours ([CODE-DIALOG](code-dialog.md)). Trying again what is left asks for none.
 
 ## The order, and what is true if it stops
 
@@ -190,7 +190,7 @@ Where the code left a choice, the smallest safe one. The owner may change any of
 - **A server the console never logged in to is refused,** since no key is pinned. Its daily disk check, or Check now, logs in.
 - **Once merged, the server's SSH key is never trusted afresh:** only the key pinned before counts, and it moves to the new name.
 - **A rename ends once its plans are applied.** The tunnels and the hostname are tried after that, each whatever became of the other. One that doesn't work is recorded on the change with its own Try again, which plans nothing and needs no approval. The change is applied and holds nothing, so a broken tunnel or SSH login never blocks a rebuild, a retire or any other change.
-- **What is left is settled elsewhere too:** a tunnel by any services change applied to it, or when it no longer routes to the instance; the hostname by a rebuild; both by the next rename.
+- **What is left is settled elsewhere too:** a tunnel by any services change applied to it, or when it no longer routes to the instance; the hostname by a rebuild; and the next rename takes over whatever is left.
 - **The tunnel step applies main's whole tunnel role** on each tunnel, not just the one route: a cloudflared version or another route that main has and the tunnel doesn't yet goes with it.
 - **Something changed by hand after the merge** stops the plan. The message names it, says to put it back in ESXi, OPNsense or Cloudflare, and never to apply main, which would apply the rename unchecked.
 - **A pull request merged by hand on GitHub** is taken as merged when the rename is approved, and goes on from there.
