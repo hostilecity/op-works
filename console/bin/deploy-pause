@@ -9,9 +9,11 @@
 # KAMAL_VERSION, set by Kamal, is the release being deployed.
 #
 # pause fails the deploy when the console answers 409 (a run that changes infrastructure is running: deploy again
-# later) or refuses the token. It warns and lets the deploy go on when no console answers, when it is down behind
-# kamal-proxy (502, 503, 504: so a rollback can replace a broken release, review R74-2), or when the running release has
-# no pause yet (the first deploy). DEPLOY_SKIP_PAUSE=true, from Run workflow's skip-pause choice, deploys without one.
+# later) or refuses the token. On a 409 it first asks again each minute, for up to DEPLOY_PAUSE_WAIT seconds (none by
+# default; Deploy sets it): CI on a Terraform change takes about a minute, so the deploy after it can meet that change's
+# own apply (2026-12-22). It warns and lets the deploy go on when no console answers, when it is down behind kamal-proxy
+# (502, 503, 504: so a rollback can replace a broken release, review R74-2), or when the running release has no pause
+# yet (the first deploy). DEPLOY_SKIP_PAUSE=true, from Run workflow's skip-pause choice, deploys without one.
 # resume only ever warns: the new worker clears a pause older than the deploy can take.
 set -euo pipefail
 
@@ -38,11 +40,20 @@ trap 'rm -rf "$dir"' EXIT
 (umask 077 && printf 'Authorization: Bearer %s\n' "$token" > "$dir/headers")
 cat "$(dirname "$0")/../config/tls/"cloudflare-origin-*.pem > "$dir/ca.pem"
 
-set +e
-code="$(curl -sS --max-time 30 --proto =https --cacert "$dir/ca.pem" --connect-to "$origin:443:$DEPLOY_HOST:$port" \
-  -H @"$dir/headers" -X POST -o "$dir/body" -w '%{http_code}' "https://$origin/deploy/$action${revision:+?revision=$revision}" 2> "$dir/error")"
-status=$?
-set -e
+wait="${DEPLOY_PAUSE_WAIT:-0}"
+[[ "$wait" =~ ^[0-9]{1,4}$ ]] || wait=0
+deadline=$((SECONDS + 10#$wait))
+
+while true; do
+  set +e
+  code="$(curl -sS --max-time 30 --proto =https --cacert "$dir/ca.pem" --connect-to "$origin:443:$DEPLOY_HOST:$port" \
+    -H @"$dir/headers" -X POST -o "$dir/body" -w '%{http_code}' "https://$origin/deploy/$action${revision:+?revision=$revision}" 2> "$dir/error")"
+  status=$?
+  set -e
+  [ "$action" = pause ] && [ "$status" -eq 0 ] && [ "$code" = 409 ] && [ "$SECONDS" -lt "$deadline" ] || break
+  echo "The console is applying changes: asking again in a minute"
+  sleep 60
+done
 # The console's words, kept from being read as workflow commands (a line starting "::") in the Actions log (R74-16).
 body="$(head -c 2000 "$dir/body" 2> /dev/null | tr -d '\r' | tr '\n' ' ' | sed 's/::/: :/g' || true)"
 

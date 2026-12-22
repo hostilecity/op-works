@@ -68,7 +68,7 @@ The worker pre-registers a host when it installs the fleet agent, and retires it
 
 ## Deploy (P1-DEPLOY)
 
-`.github/workflows/deploy.yml` deploys with Kamal once Console CI has passed on main for a commit that changes `console/`. A re-run of an earlier run is the rollback. `/health` reports the database, the worker's heartbeat and a deploy's pause. `bin/deploy-pause`, run by the Kamal hooks, pauses runs during a deploy, and the deploy is refused while an apply, image build or restore runs.
+`.github/workflows/deploy.yml` deploys with Kamal once Console CI has passed on main's newest commit, if `console/` changed since the last deployment. A re-run of an earlier run is the rollback. `/health` reports the database, the worker's heartbeat and a deploy's pause. `bin/deploy-pause`, run by the Kamal hooks, pauses runs during a deploy, and the deploy waits up to 30 minutes for a running apply, image build or restore, then is refused.
 
 One-time setup, in this order:
 
@@ -83,4 +83,6 @@ The first deploy warns that no console answered the pause: there is none yet. To
 
 ## CI
 
-`.github/workflows/console-ci.yml` runs `bin/ci` against PostgreSQL on GitHub-hosted runners for every PR that touches `console/`, renders `config/deploy.yml` with dummy settings (`kamal config`), builds the image, and runs the web and worker containers with the options Kamal renders for each role (`bin/kamal-docker-flags`) to check `/up`, host checks, HSTS and that the worker stays up. `spec/config/deploy_spec.rb` checks the roles themselves: hardening, the proxy, volumes, the origin and secrets. Actions are pinned to commit SHAs and updated by Dependabot. Require its "Console CI" job in branch protection: it always reports, and passes when `console/` did not change.
+`.github/workflows/console-ci.yml` runs `bin/ci` against PostgreSQL on GitHub-hosted runners for every change that touches `console/`, renders `config/deploy.yml` with dummy settings (`kamal config`), builds the image, and runs the web and worker containers with the options Kamal renders for each role (`bin/kamal-docker-flags`) to check `/up`, host checks, HSTS and that the worker stays up. `spec/config/deploy_spec.rb` checks the roles themselves: hardening, the proxy, volumes, the origin and secrets. Actions are pinned to commit SHAs and updated by Dependabot. Require its "Console CI" job in branch protection: it always reports, and passes when `console/` did not change.
+
+`bin/ci-scope` decides what each run needs. A Terraform or Ansible change doesn't run the full suite, on a pull request or on main (owner, 2026-12-22). On main it compares with the last commit whose full suite passed, so a console change whose run failed or was superseded is still tested before anything deploys. A change to a file outside `console/` that a few specs read (instance files, Terraform fixtures, SQL) runs just those specs: `SPECS` there lists them, and `spec/bin/ci_scope_spec.rb` fails when a spec reads a file nothing watches.

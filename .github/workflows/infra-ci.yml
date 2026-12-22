@@ -19,6 +19,9 @@
 # (mirror.gcr.io), which needs no login: Docker Hub refused GitHub's runners on 2026-12-16 and blocked CI.
 # Dependabot proposes updates (.github/dependabot.yml).
 #
+# Each job runs when a file it reads changed (console/bin/ci-scope has the lists): in the pull request, or, on main, since
+# the last commit on main that passed it, so a Terraform change doesn't run Packer's or Ansible's checks (owner, 2026-12-22).
+#
 # Require the "Infra CI" job in branch protection. It always runs and passes when nothing it checks changed, so path
 # filtering never leaves a required check pending.
 name: Infra CI
@@ -45,22 +48,25 @@ jobs:
   changes:
     name: Detect infra changes
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     permissions:
       contents: read
-      pull-requests: read # paths-filter lists PR files through the API
+      actions: read # which of main's runs passed each job
     outputs:
-      terraform: ${{ github.event_name == 'push' && 'true' || steps.filter.outputs.terraform }}
-      packer: ${{ github.event_name == 'push' && 'true' || steps.filter.outputs.packer }}
-      ansible: ${{ github.event_name == 'push' && 'true' || steps.filter.outputs.ansible }}
+      terraform: ${{ steps.scope.outputs.terraform }}
+      packer: ${{ steps.scope.outputs.packer }}
+      ansible: ${{ steps.scope.outputs.ansible }}
     steps:
-      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
-        id: filter
-        if: github.event_name == 'pull_request'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          filters: |
-            terraform: ['tf-config/**', '.github/workflows/infra-ci.yml']
-            packer: ['images/**', 'console/config/ansible-requirements.txt', '.github/workflows/infra-ci.yml']
-            ansible: ['ansible/**', 'tf-config/projects/*/instance_*', 'tf-config/tenants/*/instance_*', 'images/harden.yml', 'images/roles/**', '.github/workflows/infra-ci.yml']
+          persist-credentials: false
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1000 }} # as in console-ci.yml
+          filter: blob:none
+      - name: Decide what this run needs
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ruby console/bin/ci-scope infra-ci.yml
 
   terraform:
     name: Terraform fmt and validate

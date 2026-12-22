@@ -6,13 +6,16 @@
 #   role moves to the new container once /up answers, so no dashboard request is dropped. The worker overlaps the old
 #   one, which finishes its current run.
 # - Kamal's hooks pause runs first (.kamal/hooks/pre-deploy, bin/deploy-pause): the console refuses (409) while an
-#   apply, image build or restore is running, and the deploy fails, to be run again later. They resume runs after; this
-#   workflow's clean-up resumes them after a failed deploy.
+#   apply, image build or restore is running, and the deploy waits up to 30 minutes for it, then fails, to be run again
+#   later. They resume runs after; this workflow's clean-up resumes them after a failed deploy.
 #
 # When: once Console CI has passed on main's newest commit and something under console/ changed since the console's last
-# successful deployment (review R74-3); or Run workflow on main. A re-run of an earlier run is the rollback: its image is
-# still in the registry, so nothing is built. Run workflow's "skip pause" deploys without pausing runs, for a console
-# that can't answer the pause (bin/deploy-pause already goes on when it is down).
+# successful deployment (review R74-3). Console CI is green on a commit only when the full suite passed on it, or on an
+# earlier commit of main with the same console (console/bin/ci-scope), so a Terraform change after a console change
+# deploys it, and only once it's tested. Or Run workflow on main, which deploys main's newest commit without looking at
+# CI. A re-run of an earlier run is the rollback: its image is still in the registry, so nothing is built. Run workflow's
+# "skip pause" deploys without pausing runs, for a console that can't answer the pause (bin/deploy-pause already goes on
+# when it is down).
 #
 # The "console" environment must allow deployments from main only (Settings, Environments, Deployment branches): a
 # manual run from another branch would otherwise run that branch's copy of this file (review R74-13).
@@ -345,6 +348,7 @@ jobs:
           CREDENTIALS_PRIVATE_KEY: ${{ secrets.CREDENTIALS_PRIVATE_KEY }}
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }} # optional (ADR 0019)
+          DEPLOY_PAUSE_WAIT: "1800" # seconds to wait for an apply that is running, before refusing (bin/deploy-pause)
           DEPLOY_SKIP_PAUSE: ${{ github.event_name == 'workflow_dispatch' && inputs.skip_pause && 'true' || 'false' }}
         run: |
           [[ "$IMAGE" == "${IMAGE,,}" ]] || { echo "::error::the image name $IMAGE must be lowercase, as the build pushed it"; exit 1; }

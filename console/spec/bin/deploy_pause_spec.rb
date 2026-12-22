@@ -61,6 +61,22 @@ RSpec.describe "bin/deploy-pause" do
     expect(call("pause", FAKE_EXIT: "28").last).to eq(1) # a timeout is not "no console"
   end
 
+  # A Terraform change's CI takes about a minute, so the deploy after it can meet the change's own apply (2026-12-22).
+  it "waits for an apply that ends within DEPLOY_PAUSE_WAIT, then pauses, and never waits to resume" do
+    File.write("#{dir}/sleep", "#!/bin/sh\necho \"$1\" >> \"#{dir}/slept\"\n[ $(wc -l < \"#{dir}/slept\") -lt 2 ] || echo 200 > \"#{dir}/code\"\n")
+    File.chmod(0o755, "#{dir}/sleep")
+    File.write("#{dir}/code", "409")
+    File.write("#{dir}/curl", File.read("#{dir}/curl").sub("${FAKE_CODE:-200}", "$(cat #{dir}/code)"))
+    output, status = call("pause", DEPLOY_PAUSE_WAIT: "1800")
+    expect([ status, output ]).to match([ 0, /applying changes: asking again.*Runs paused/m ])
+    expect(File.readlines("#{dir}/slept", chomp: true)).to eq(%w[60 60])
+
+    File.write("#{dir}/code", "409")
+    expect(call("resume", DEPLOY_PAUSE_WAIT: "1800").last).to eq(0)
+    expect(call("pause", DEPLOY_PAUSE_WAIT: "soon")).to match([ /refused the deploy/, 1 ])
+    expect(File.readlines("#{dir}/slept").size).to eq(2)
+  end
+
   it "lets the first deploy go on when no console answers or the release has no pause yet" do
     output, status = call("pause", FAKE_EXIT: "7")
     expect([ status, output ]).to match([ 0, /no console answered on console-vm.lan:443/ ])
