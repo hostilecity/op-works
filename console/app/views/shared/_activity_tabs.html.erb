@@ -1,7 +1,7 @@
-<%# Activity's tabs (mockup audit.html): Runs (P1-RUNS; filters with P1-OVERVIEW) and the audit log (P1-AUDIT). %>
+<%# Activity's tabs (ACTIVITY-CHANGES; mockups activity-v2.html, audit.html): changes, the runs beside them, and the audit
+    log (P1-AUDIT). %>
 <nav aria-label="Activity" class="-mt-2 tab-bar">
-  <% [ [ "Runs", activity_path ], [ "Audit log", audit_log_path ] ].each do |label, path| %>
-    <% current = current_page?(path) %>
-    <%= link_to label, path, class: "tab-link", "aria-current": (current ? "page" : nil) %>
+  <% [ [ "Changes", activity_path ], [ "Other activity", other_activity_path ], [ "Audit log", audit_log_path ] ].each do |label, path| %>
+    <%= link_to label, path, class: "tab-link", "aria-current": ("page" if current_page?(path)) %>
   <% end %>
 </nav>

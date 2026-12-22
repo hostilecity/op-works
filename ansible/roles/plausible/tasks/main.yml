@@ -1,0 +1,219 @@
+---
+# Plausible Community Edition (PLAUSIBLE-SERVICE, FR-4.1): the app, its PostgreSQL and its ClickHouse, as one Docker
+# Compose project of its own, apart from the postgres role's. Inputs: plausible_hostname, and optionally
+# plausible_data_volume with its plausible_data_volume_path (VOLUME-ROLES). Its secret key is made on the instance at
+# install and stays there, beside the data it belongs to: nothing here is a secret the console holds.
+# Idempotent: on a host that has it, a run changes nothing, so --check shows drift only (FR-4.2).
+- name: Check the inputs (the inventory checks them too; a break-glass -e doesn't)
+  ansible.builtin.assert:
+    that:
+      - plausible_hostname is match('^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?[.])+[a-z]{2,63}\Z')
+    fail_msg: plausible_hostname must be a lowercase hostname, such as stats.example.com.
+    quiet: true
+
+- name: Deploy Plausible
+  become: true
+  block:
+    # ClickHouse stops at once on a CPU without it, which an old vSphere compatibility mode can hide.
+    - name: Read whether the CPU has SSE 4.2
+      ansible.builtin.command:
+        argv: [grep, -q, -m1, -w, sse4_2, /proc/cpuinfo]
+      register: plausible_cpu
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Stop on a CPU without SSE 4.2
+      ansible.builtin.assert:
+        that:
+          - plausible_cpu.rc == 0
+        fail_msg: This instance's CPU doesn't offer SSE 4.2, which Plausible's events database (ClickHouse) needs. Nothing was changed.
+        quiet: true
+
+    # On a volume (VOLUME-ROLES): only while that volume's own filesystem is mounted at /srv/<volume>, so the data never
+    # lands on the system disk under its mount point.
+    - name: Check its volume is mounted
+      ansible.builtin.command:
+        argv: [findmnt, -rn, -S, "LABEL=opw-{{ plausible_data_volume }}", --mountpoint, "/srv/{{ plausible_data_volume }}"]
+      register: plausible_volume_mounted
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: plausible_data_volume is defined
+
+    - name: Stop if its volume isn't mounted, or its path isn't the catalog's
+      ansible.builtin.assert:
+        that:
+          - instance_volumes_refused is not defined
+          - plausible_data_volume is match('^[a-z]([a-z0-9-]{0,10}[a-z0-9])?$')
+          - plausible_data_dir == '/srv/' ~ plausible_data_volume ~ '/' ~ plausible_catalog_data.folder
+          - plausible_volume_mounted.rc == 0
+        fail_msg: >-
+          /srv/{{ plausible_data_volume }} isn't mounted from its volume (or the instance's volumes couldn't be read), so
+          Plausible's data on it isn't there: run the instance's volumes step (Retry its volumes run), then this again.
+        quiet: true
+      when: plausible_data_volume is defined
+
+    # Its data stays where its install put it (nothing ever moves): starting it somewhere else would start an empty one.
+    - name: Look for Plausible's data where it isn't
+      ansible.builtin.command:
+        argv:
+          - sh
+          - -c
+          - >-
+            for d in "$1" /srv/*/"$2"; do
+            [ -e "$d/secret_key_base" ] && [ "$d" != "$3" ] && echo "$d"; done; true
+          - sh
+          - "{{ plausible_catalog_data.default_path }}"
+          - "{{ plausible_catalog_data.folder }}"
+          - "{{ plausible_data_dir }}"
+      register: plausible_elsewhere
+      changed_when: false
+      check_mode: false
+
+    # The deployed compose file says it too, and still does when that volume isn't mounted or attached any more.
+    - name: Read the deployed compose file
+      ansible.builtin.slurp:
+        src: /home/{{ ansible_facts['user_id'] }}/docker-compose/plausible.yml
+      register: plausible_deployed_compose
+      failed_when: false
+      check_mode: false
+
+    - name: Stop if Plausible's data is somewhere else already
+      ansible.builtin.assert:
+        that:
+          - plausible_elsewhere.stdout_lines | length == 0
+          - plausible_deployed_compose.content is not defined or plausible_deployed_dirs == [plausible_data_dir]
+        fail_msg: >-
+          Plausible's data is already at {{ plausible_places or plausible_unread }}, not {{ plausible_data_dir }}: it
+          stays where its install put it, and nothing moves it. Install it as it was.
+        quiet: true
+      vars:
+        plausible_unread: a place its compose file (docker-compose/plausible.yml) no longer says
+        plausible_places: >-
+          {{ (plausible_elsewhere.stdout_lines + plausible_deployed_dirs) | unique
+             | reject('equalto', plausible_data_dir) | join(', ') }}
+        plausible_deployed_volumes: >-
+          {{ ((((plausible_deployed_compose.content | b64decode | from_yaml) or {}).get('services') or {}).get('plausible_db') or {}).get('volumes') or []
+             if plausible_deployed_compose.content is defined else [] }}
+        plausible_deployed_dirs: >-
+          {{ plausible_deployed_volumes | select('mapping') | selectattr('target', 'defined')
+             | selectattr('target', 'equalto', '/var/lib/postgresql/data') | selectattr('source', 'defined')
+             | map(attribute='source') | map('dirname') | list }}
+
+    - name: Create its settings folder, and Docker's unit folder
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+      loop: [/etc/plausible, /etc/systemd/system/docker.service.d]
+
+    - name: Start Docker only once Plausible's volume is mounted
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/docker.service.d/opw-plausible-volume.conf
+        content: |
+          # Written by the console's plausible role (VOLUME-ROLES): Plausible's data is on this volume.
+          [Unit]
+          RequiresMountsFor=/srv/{{ plausible_data_volume }}
+        owner: root
+        group: root
+        mode: '0644'
+      when: plausible_data_volume is defined
+      notify: Read Docker's unit again
+
+    - name: Create its data folder
+      ansible.builtin.file:
+        path: "{{ plausible_data_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+
+    # Each container's own user: postgres (70) and clickhouse (101) in the Alpine images, plausible (999, nogroup 65533).
+    - name: Create each container's data folder
+      ansible.builtin.file:
+        path: "{{ plausible_data_dir }}/{{ item.name }}"
+        state: directory
+        owner: "{{ item.owner }}"
+        group: "{{ item.group }}"
+        mode: '0700'
+      loop:
+        - { name: postgres, owner: 70, group: 70 }
+        - { name: clickhouse, owner: 101, group: 101 }
+        - { name: app, owner: 999, group: 65533 }
+      loop_control:
+        label: "{{ item.name }}"
+
+    # Made once. Signed-in sessions and two-factor secrets are made from it, so it stays with the data, on its volume too.
+    - name: Look for its secret key
+      ansible.builtin.stat:
+        path: "{{ plausible_data_dir }}/secret_key_base"
+      register: plausible_secret_file
+
+    - name: Look for databases made with an earlier key
+      ansible.builtin.stat:
+        path: "{{ plausible_data_dir }}/postgres/PG_VERSION"
+      register: plausible_found_database
+
+    - name: Stop if its secret key is gone
+      ansible.builtin.assert:
+        that:
+          - plausible_secret_file.stat.exists or not plausible_found_database.stat.exists
+        fail_msg: >-
+          {{ plausible_data_dir }} holds Plausible's databases but not its secret_key_base: a new key would sign everyone out
+          and lock out accounts with two-factor sign-in. Put the file back, or move the data aside, then run this again.
+        quiet: true
+
+    - name: Generate its secret key
+      ansible.builtin.command: openssl rand -base64 48
+      register: plausible_generated_secret
+      changed_when: false # writing it is the change
+      check_mode: false # only reads, so the next task has a value in check mode too
+      no_log: true
+      when: not plausible_secret_file.stat.exists
+
+    - name: Write its secret key
+      ansible.builtin.copy:
+        content: "{{ plausible_generated_secret.stdout }}"
+        dest: "{{ plausible_data_dir }}/secret_key_base"
+        owner: 999
+        group: root
+        mode: '0400'
+      no_log: true
+      when: not plausible_secret_file.stat.exists
+
+    - name: Write ClickHouse's settings
+      ansible.builtin.copy:
+        src: "{{ item }}"
+        dest: /etc/plausible/{{ item }}
+        owner: root
+        group: root
+        mode: '0644'
+      loop: [clickhouse-config.xml, clickhouse-users.xml]
+
+    - name: Create docker-compose directory
+      ansible.builtin.file:
+        path: /home/{{ ansible_facts['user_id'] }}/docker-compose
+        state: directory
+        mode: '0755'
+
+    - name: Create compose file
+      ansible.builtin.template:
+        src: plausible-compose.yml.j2
+        dest: /home/{{ ansible_facts['user_id'] }}/docker-compose/plausible.yml
+        mode: '0644'
+      register: plausible_compose_file
+
+    # Before its first install there is no compose file for the module to read in check mode: the task above is the change.
+    # Waits until every container is healthy: the first start creates and migrates both databases.
+    - name: Stack deploy
+      community.docker.docker_compose_v2:
+        project_name: plausible
+        project_src: /home/{{ ansible_facts['user_id'] }}/docker-compose
+        files: [plausible.yml]
+        state: present
+        wait: true
+        wait_timeout: 600
+      when: not (ansible_check_mode and plausible_compose_file.changed)

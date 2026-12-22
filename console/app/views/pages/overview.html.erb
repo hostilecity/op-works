@@ -2,8 +2,7 @@
 <% content_for :title, "Overview" %>
 <%# A live refresh morphs the page in place, keeping the scroll and any filter not yet applied (review R83-1). %>
 <% turbo_refreshes_with method: :morph, scroll: :preserve %>
-<%= turbo_stream_from :runs %>
-<%= turbo_stream_from :instances %>
+<div hidden><%= turbo_stream_from :runs %><%= turbo_stream_from :change_steps %><%= turbo_stream_from :instances %></div>
 <% content_for :actions do %>
   <%# Not while filtered to a legacy tenant, which takes no new VMs (TENANT-RENAME). %>
   <% unless @tenant && Tenants::Roots.legacy?(@tenant) %><%= link_to new_vm_request_path(tenant: @tenant), class: "text-action" do %><%= icon(:plus, size: 18) %>Request instance<% end %><% end %>
@@ -44,7 +43,7 @@
     <% else %>
       <span class="flex flex-col gap-1">
         <% @waiting.first(3).each do |change| %>
-          <%= link_to change_request_path(change), class: "text-primary" do %><%= status(:warn, change.audit_label) %><% end %>
+          <%= link_to change_request_path(change), class: "text-primary" do %><%= status(:warn, ChangeTitle.new(change).now) %><% end %>
         <% end %>
         <% if @waiting.size > 3 %><span class="hint">and <%= @waiting.size - 3 %> more</span><% end %>
       </span>
@@ -55,26 +54,12 @@
   <section class="card flex min-w-0 flex-[1_1_480px] flex-col gap-3" aria-labelledby="recent_heading">
     <div class="flex flex-wrap justify-between gap-2">
       <h2 id="recent_heading" class="text-base font-medium">Recent activity</h2>
-      <%= link_to "All activity →", activity_query_path(tenant: @tenant), class: "text-primary" %>
+      <%= link_to "All activity →", filtered_path(activity_path, tenant: @tenant), class: "text-primary" %>
     </div>
     <% if @recent.empty? %>
-      <p class="hint">No runs yet. Every plan, apply, build and check appears here, with its log.</p>
+      <p class="hint">No changes yet.</p>
     <% else %>
-      <div class="overflow-x-auto">
-        <table class="data-table min-w-[520px]">
-          <thead><tr><th scope="col">Run</th><th scope="col">State</th><th scope="col">Started by</th><th scope="col">Queued (UTC)</th></tr></thead>
-          <tbody>
-            <% @recent.each do |run| %>
-              <tr>
-                <td><%= link_to run.title, run_path(run), class: "text-primary" %></td>
-                <td><%= run_state(run) %></td>
-                <td><%= run.started_by_label %></td>
-                <td class="whitespace-nowrap font-mono text-xs"><time datetime="<%= run.created_at.utc.iso8601 %>"><%= run.created_at.utc.strftime("%-d %b %H:%M:%S") %></time></td>
-              </tr>
-            <% end %>
-          </tbody>
-        </table>
-      </div>
+      <%= render "activity/changes", pages: @recent %>
     <% end %>
   </section>
   <div class="flex min-w-0 flex-[1_1_320px] flex-col gap-4">

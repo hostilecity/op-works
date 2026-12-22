@@ -94,6 +94,7 @@ module Runs
     def record
       ChangeStep.transaction(requires_new: true) { yield }
       Turbo::StreamsChannel.broadcast_refresh_later_to("change", change_request_id, :steps)
+      Turbo::StreamsChannel.broadcast_refresh_later_to(:change_steps) # and the lists that say the step a change is on
       nil
     rescue StandardError => e
       Rails.logger.error("[runs] a step of run #{@run&.id} wasn't recorded: #{e.class}")

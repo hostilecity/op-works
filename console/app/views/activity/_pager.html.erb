@@ -1,0 +1,6 @@
+<%# Newer and older, keeping the filters. %>
+<%# locals: (url:, list:) %>
+<nav class="acts-pager" aria-label="Pages">
+  <% if list.page.newer %><%= link_to "← Newer", filtered_path(url, list.filter_params.merge(list.page.newer)), rel: "prev" %><% else %><span aria-disabled="true">← Newer</span><% end %>
+  <% if list.page.older %><%= link_to "Older →", filtered_path(url, list.filter_params.merge(list.page.older)), rel: "next" %><% else %><span aria-disabled="true">Older →</span><% end %>
+</nav>

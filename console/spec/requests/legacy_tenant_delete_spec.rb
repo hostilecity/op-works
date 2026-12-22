@@ -189,7 +189,8 @@ RSpec.describe "Deleting a legacy tenant", :signed_in, type: :request do
       get legacy_tenant_path("fleet")
       dump("legacy-delete-deleted-page")
       expect(response).to have_http_status(:ok)
-      expect(page.text.squish).to include("fleet (Legacy) is deleted", "You may delete it by hand.", "they're in Activity, unfiltered, since its Tenant filter lists current tenants only.")
+      expect(page.text.squish).to include("fleet (Legacy) is deleted", "You may delete it by hand.", "they're in Activity, its changes under Changes and its runs under Other activity, unfiltered, since its Tenant filter lists current tenants only.")
+      expect(page.at_css("main a[href='/activity/other?show=every']")).to be_present
       expect(page.at_css("a[href='#{activity_path}']")).to be_present
       expect(page.at_css("#deleted_config_step").text.squish).to eq("One step left for you: add fleet to deleted_legacy_tenants in console/config/console.yml in a pull request, " \
                                                                     "so a console database made from scratch never seeds it again.")

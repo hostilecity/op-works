@@ -44,13 +44,16 @@ module RenameChange
     # An instance's changes of one of its files (the block gives a name's path), the renames it had since included: those
     # of the path it has now, then of each earlier name's until it was renamed from it.
     def through_renames(instance)
-      name, before = instance.name, nil
-      scope = where(target_path: yield(name))
-      while (rename = renamed_to(instance.tenant, name, before))
-        name, before = rename.renamed_from, rename.id
-        scope = scope.or(where(target_path: yield(name)).where(id: ...before))
+      names_of(instance.tenant, instance.name).map { |name, before| where(target_path: yield(name)).where(id: ...before) }.reduce(:or)
+    end
+
+    # An instance's names, newest first: [[its name, nil], [the one before, the id of the rename that ended it], ...].
+    def names_of(tenant, name)
+      names = [ [ name, nil ] ]
+      while (rename = renamed_to(tenant, *names.last))
+        names << [ rename.renamed_from, rename.id ]
       end
-      scope
+      names
     end
 
     # The rename that gave an instance of the tenant this name, once its records had it; before: only one older than that.
