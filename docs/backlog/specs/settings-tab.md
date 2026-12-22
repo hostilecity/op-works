@@ -49,6 +49,17 @@ They replace the Settings cards in `storage.html`, `instance-v2-settings.html` a
 
 After its button, an action goes where it goes today: to its change's page, or for a rebuild that backs up first, back to this tab.
 
+### As built
+
+- Each refusal is a `Blocked`: the server's words, the card's short reason and where it links. A refused form shows the short one.
+- While one action is under way the others say "After the …", but for a reason that will still hold ("Protected: can't be retired").
+- A merged retire goes before the instance's other reasons, as main has no file of it any more: "After the retire" while it is under way; once it failed, "Finish the open change first", or "Already being removed" when a plan has seen the file gone, each linked to it. Once it is applied, "Already being removed" has no link: the last retire of that name may be an earlier instance's. So does a change that failed and left the instance off. Only what the tab shows: the server's refusals and their order are the same.
+- A system disk's Grow, a volume's change or a services change isn't one of the tab's actions: the cards say "Finish the open change first".
+- No tenant with room: "No tenant can take it now", linking to Tenants.
+- Retry opens Resize with the size that failed, and Move with its tenant.
+- Beyond the mockups, when they apply: Move says that rules for the instance can take up to an hour to follow its new address; Retire lists Cloudflare Access with its hostnames, and says that the console retires its fleet-cmdb host too, or, when it can't know of one, "If db-1 is listed in fleet-cmdb, retire it there".
+- "Resize disk" after a failed restore test opens the disk's Grow on Disks.
+
 ## Out of scope
 
 Moving an instance with volumes; removing protection; the change and run pages.

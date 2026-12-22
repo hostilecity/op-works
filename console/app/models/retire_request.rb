@@ -5,6 +5,7 @@
 # is deleted. Once it is applied, the worker retires its fleet-cmdb host, if the console pre-registered it (ADR 0015).
 class RetireRequest
   include ActiveModel::Model
+  include BlocksSetting
 
   attr_reader :instance
 
@@ -15,47 +16,11 @@ class RetireRequest
     super()
   end
 
-  # Why it can't be retired here, or nil. Shown in place of the button.
-  def refusal
-    return "#{instance.name} is protected: it can't be retired. Unprotect it first (an audited change)." if instance.protected
-    return "#{instance.name} is no longer in git: its file was already removed." unless instance.in_git && instance.instance_file
-    return "Its file is hand-written: retire it in a pull request that removes #{instance.instance_file}." unless generated?
-    # VOLUME-DISKS: its volumes are kept, in its volumes file; a disk its file doesn't declare would be deleted with it.
-    return "#{instance.name} has disks its file doesn't declare: retire it in a pull request." if instance.disk_count.to_i > 1 + volumes.size
-    if (open = ChangeRequest.pending_volumes_file(instance.tenant, instance.name))
-      return "Change ##{open.id} changes #{instance.name}'s volumes file: finish it first."
-    end
-    return "#{instance.name} already has a change waiting (##{pending_change.id}): finish it first." if pending_change
-    # TENANT-MOVE: a move holds its roots, and a retire before its tidy change would leave an import block for a VM gone.
-    if (tidy = ChangeRequest.pending_tidy_for(instance.name))
-      return "#{instance.name}'s move's tidy change (##{tidy.id}) is still open: apply it first."
-    end
-    if (move = ChangeRequest.untidy_move_of(instance.name))
-      return "#{instance.name}'s move (##{move.id}) still has its import and removed files on main: open its tidy change from the move's page and apply it first."
-    end
-    return ChangeRequest.hold_refusal([ instance.tenant, Tenants::Roots::NETWORK ]) if ChangeRequest.hold_refusal([ instance.tenant, Tenants::Roots::NETWORK ])
-    return RebuildRequest.hold_refusal(instance) if RebuildRequest.hold_refusal(instance) # VOLUME-REBUILD
-    # Cloudflare Access (owner, 2026-12-17): its file is deleted in the retire, which an open change of it would conflict with.
-    access = AccessControl.new(instance)
-    return "#{instance.name}'s Cloudflare Access has a change waiting (##{access.pending_change.id}): finish it first." if access.pending_change
-    return access.retire_refusal if access.retire_refusal
-    return "Set up the State bucket in Settings, Integrations first: retiring #{instance.name} rewrites its root's variables.tf for Cloudflare Access." if access.retire_files.size > 1 && AccessControl.bucket.blank?
-    # Its access file is removed beside the retire, which an open access change would leave behind (review R153-6).
-    return "#{instance.name}'s access has a change waiting (##{pending_access.id}): finish it first, so its rules go with it." if pending_access
-    # ACCESS-PORTS: it leaves its tenant's rules in a change of the tenant's file, which an open one would conflict with;
-    # an open migration of its tenant's files also deletes its own access file, which a retire deletes too.
-    if (open = pending_rules)&.kind == "access_migrate"
-      return "Change ##{open.id} moves tenant #{rules_tenant.name}'s rules into its own file: retire #{instance.name} once it's applied."
-    end
-    if (open = pending_rules) && (TenantAccessRequest.held(rules_tenant.key).after.to_h["rules"].to_a + rules_losing).any? { |r| r["targets"].any? { _1["vm"] == instance.name } }
-      return "Tenant #{rules_tenant.name}'s rules have a change waiting (##{open.id}) that #{instance.name} is in: finish it first, so it leaves them with it."
-    end
-
-    nil
-  end
+  # Why it can't be retired here, or nil. The Retire card shows its short reason in place of the button (SETTINGS-TAB).
+  def blocked = blocked_by_instance || blocked_by_change || blocked_by_hold([ instance.tenant, Tenants::Roots::NETWORK ]) || blocked_by_backup || blocked_by_access
 
   # Its tenant's rules on main that target it (ACCESS-PORTS): retiring it takes it out of each, and a rule left with no
-  # target is removed, in a change of the tenant's file opened beside the retire. Listed on the Retire card.
+  # target is removed, in a change of the tenant's file opened beside the retire. Listed in the Retire dialog.
   def rules_losing
     return [] unless rules_tenant
 
@@ -66,7 +31,7 @@ class RetireRequest
   def rules_removed = rules_losing.select { |rule| rule["targets"].all? { _1["vm"] == instance.name } }
 
   # The tenant's egress this VM holds in its access file (MoveRequest.tenant_egress_of): retiring it removes that egress
-  # for every VM of the tenant, so the card and the run say so (a warning: the same egress can't be added on another VM
+  # for every VM of the tenant, so the dialog and the run say so (a warning: the same egress can't be added on another VM
   # while this one holds it, so it's added again once the removal is applied).
   def tenant_egress = Tenant.placed?(instance) ? ChangeRequest.access_state(instance)&.fetch("egress", nil).to_a : []
 
@@ -97,7 +62,61 @@ class RetireRequest
   # Its tenant (a new one) when it's placed there, whose file holds its rules.
   def rules_tenant = (defined?(@rules_tenant) ? @rules_tenant : (@rules_tenant = Tenant.placed?(instance) ? Tenant.by_key(instance.tenant)&.network_tenant : nil))
 
+  # Its volumes, which a retire keeps, by name.
+  def volume_names = volumes.map { _1["name"] }
+
+  # The hostnames that stop working with its Cloudflare Tunnel.
+  def tunnel_hostnames = tunnel? ? Array(InstanceService.for(instance).services.dig(ServiceCatalog::TUNNEL, "routes")).map { _1["hostname"] }.sort : []
+
   private
+
+  def blocked_by_instance
+    name = instance.name
+    return block("#{name} is protected: it can't be retired. Unprotect it first (an audited change).", "Protected: can't be retired", lasting: true) if instance.protected
+    return block_absent("#{name} is no longer in git: its file was already removed.", "retired") unless instance.in_git && instance.instance_file
+    return block("Its file is hand-written: retire it in a pull request that removes #{instance.instance_file}.", "Managed by hand: can't be retired here", lasting: true) unless generated?
+    # VOLUME-DISKS: its volumes are kept, in its volumes file; a disk its file doesn't declare would be deleted with it.
+    return unless instance.disk_count.to_i > 1 + volumes.size
+
+    block("#{name} has disks its file doesn't declare: retire it in a pull request.", "Has [disks] the console doesn't manage", :disks)
+  end
+
+  # TENANT-MOVE: a move holds its roots, and a retire before its tidy change would leave an import block for a VM gone.
+  def blocked_by_change
+    name = instance.name
+    if (open = ChangeRequest.pending_volumes_file(instance.tenant, name))
+      return block_open("Change ##{open.id} changes #{name}'s volumes file: finish it first.", open)
+    end
+    return block_open("#{name} already has a change waiting (##{pending_change.id}): finish it first.", pending_change) if pending_change
+
+    blocked_by_tidy
+  end
+
+  def blocked_by_access
+    name = instance.name
+    # Cloudflare Access (owner, 2026-12-17): its file is deleted in the retire, which an open change of it would conflict with.
+    access = AccessControl.new(instance)
+    return block_open("#{name}'s Cloudflare Access has a change waiting (##{access.pending_change.id}): finish it first.", access.pending_change) if access.pending_change
+    return block_open(access.retire_refusal, access.retire_blocker) if access.retire_blocker
+    if access.retire_files.size > 1 && AccessControl.bucket.blank?
+      return block("Set up the State bucket in Settings, Integrations first: retiring #{name} rewrites its root's variables.tf for Cloudflare Access.", "Set up [the State bucket] first", :integrations)
+    end
+    # Its access file is removed beside the retire, which an open access change would leave behind (review R153-6).
+    return block_open("#{name}'s access has a change waiting (##{pending_access.id}): finish it first, so its rules go with it.", pending_access) if pending_access
+
+    blocked_by_rules
+  end
+
+  # ACCESS-PORTS: it leaves its tenant's rules in a change of the tenant's file, which an open one would conflict with;
+  # an open migration of its tenant's files also deletes its own access file, which a retire deletes too.
+  def blocked_by_rules
+    name = instance.name
+    open = pending_rules or return
+    return block_open("Change ##{open.id} moves tenant #{rules_tenant.name}'s rules into its own file: retire #{name} once it's applied.", open) if open.kind == "access_migrate"
+    return unless (TenantAccessRequest.held(rules_tenant.key).after.to_h["rules"].to_a + rules_losing).any? { |r| r["targets"].any? { _1["vm"] == name } }
+
+    block_open("Tenant #{rules_tenant.name}'s rules have a change waiting (##{open.id}) that #{name} is in: finish it first, so it leaves them with it.", open)
+  end
 
   def pending_access
     return @pending_access if defined?(@pending_access)

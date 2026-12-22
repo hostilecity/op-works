@@ -34,6 +34,7 @@
   .data-table tr:hover td { @apply bg-row; }
   .btn { @apply inline-flex cursor-pointer items-center justify-center gap-2.5 rounded bg-primary px-4.5 py-2 font-medium text-white no-underline hover:bg-primary-dark disabled:cursor-not-allowed disabled:opacity-45; }
   .btn-outline { @apply inline-flex cursor-pointer items-center justify-center rounded border border-line bg-white px-4.5 py-2 font-medium text-primary no-underline hover:bg-primary-soft; }
+  .btn-danger-outline { @apply inline-flex cursor-pointer items-center justify-center rounded border border-[#f0c2c2] bg-white px-4.5 py-2 font-medium text-fail no-underline hover:bg-[#fdecec]; }
   .btn-danger { @apply inline-flex cursor-pointer items-center justify-center rounded bg-fail px-4.5 py-2 font-medium text-white disabled:cursor-not-allowed disabled:opacity-45; }
   .field-input { @apply w-full rounded border border-line bg-white px-3 py-2 text-ink aria-invalid:border-fail; }
   .notice-alert { @apply flex items-start gap-1.5 rounded bg-[#fce8e6] px-3 py-2.5 text-[#a50e0e]; }
@@ -463,24 +464,34 @@
   .svc-pill.info { @apply bg-primary-soft text-primary-dark; }
   /* The Settings tab's cards (mockups settings-tab*.html): a setting's name, its state and its action on one line, and
      under a hairline what else to know, or its progress or failure. On a phone, the name is above the state. */
+  .settings { @apply flex max-w-[760px] flex-col gap-3; }
   .setting { @apply rounded-lg border border-line bg-white; }
-  .setting-row { @apply grid min-h-9 grid-cols-[84px_minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 py-3.5 pr-4 pl-5; }
+  .setting-row { @apply grid min-h-16 grid-cols-[84px_minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 py-3.5 pr-4 pl-5; }
   .setting-row h2 { @apply font-semibold; }
   .setting-state { @apply flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1; }
   .setting-why { @apply max-w-[230px] text-right text-[13px] leading-[1.4] text-muted; }
   .setting-why a { @apply text-primary underline underline-offset-2; }
+  .svc-db .notice-alert a { @apply font-medium underline underline-offset-2; }
   .setting-foot { @apply mx-5 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-line-soft pt-[11px] pb-3 text-[13px] text-muted; }
   .setting-foot.now { @apply text-ink; }
   .setting-foot.bad { @apply text-[#a50e0e]; }
   .setting-foot .msg { @apply min-w-0 flex-[1_1_200px]; }
   .setting-foot a:not([class]) { @apply font-medium text-primary no-underline; }
   .setting-foot .end { @apply ml-auto; }
+  .setting.gone { @apply border-[#f0c2c2]; }
+  .setting.gone .setting-row { @apply grid-cols-[minmax(0,1fr)_auto]; }
+  .setting.gone h2 { @apply text-fail; }
+  .setting.gone p { @apply mt-0.5 text-[13px] text-muted; }
   .setting-spin { @apply size-3.5 flex-none rounded-full border-2 border-[#d2e3fc] border-t-primary motion-safe:animate-spin; }
   .pill-new { @apply rounded-full bg-primary-soft px-2 py-0.5 text-xs font-medium whitespace-nowrap text-primary-dark; }
   .pill-ok { @apply rounded-full bg-[#e6f4ea] px-2 py-0.5 text-xs font-medium whitespace-nowrap text-[#137333]; }
   .kept-list { @apply flex flex-col gap-[7px]; }
   .kept-list li { @apply flex items-start gap-2 leading-[1.4]; }
   .kept-list svg { @apply mt-px flex-none text-ok; }
+  .kept-list.gone svg { @apply text-fail; }
+  .size-opts { @apply grid grid-cols-2 gap-2.5; }
+  .size-opts .off { @apply cursor-not-allowed bg-[#f6f8fa] text-muted; }
+  .svc-db:not(:has(.size-opts input[value=custom]:checked)) .size-custom { @apply hidden; }
   .quiet-link { @apply self-start text-[13px] text-muted underline underline-offset-2; }
   @media (width < 760px) {
     .setting-row { @apply grid-cols-[minmax(0,1fr)_auto] px-4; }
@@ -488,6 +499,8 @@
     .setting-state { @apply col-start-1 row-start-2; }
     .setting-act { @apply col-start-2 row-span-2 row-start-1; }
     .setting-why { @apply max-w-[150px]; }
+    .setting.gone h2 { @apply text-[14px] font-semibold text-fail; }
+    .setting.gone .setting-act { @apply row-span-1; }
     .setting-foot { @apply mx-4; }
   }
   .btn-sm2 { @apply px-3 py-1.5 text-[13px]; }
@@ -541,6 +554,7 @@
   .svc-dep .t { @apply min-w-0 flex-1; }
   .svc-callout { @apply rounded-lg bg-[#fff4d6] px-3 py-2.5 text-[13px] text-[#3d2c00]; }
   .svc-callout.bad { @apply bg-[#fdecec] text-[#5a1414]; }
+  .svc-callout ul { @apply mt-1 flex list-disc flex-col gap-1 pl-[18px]; }
   .svc-callout.info { @apply bg-primary-soft text-[#0b2e66]; }
   .svc-grid2 { @apply grid grid-cols-2 gap-3 max-sm:grid-cols-1; }
   .svc-f { @apply flex flex-col gap-1 text-[12.5px] text-muted; }

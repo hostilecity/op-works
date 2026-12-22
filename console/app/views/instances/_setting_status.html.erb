@@ -1,0 +1,21 @@
+<%# A setting's one status line (SETTINGS-TAB): where its change under way is, or how the last one failed. Retry opens the
+    dialog again; once its change is merged, the change's page is where it goes on. %>
+<%# locals: (instance:, action:, request:) %>
+<% if (progress = instance_settings.status(action)) %>
+  <% if progress.under_way? %>
+    <% ready = progress.state == :waiting %>
+    <div class="setting-foot now" role="status" id="<%= action %>_state">
+      <% if ready %><%= status(:warn, "") %><% else %><span class="setting-spin" aria-hidden="true"></span><% end %>
+      <span><%= setting_progress(progress) %></span>
+      <span class="end"><%= link_to ready ? "Review" : "Details", change_request_path(progress.change) %></span>
+    </div>
+  <% else %>
+    <div class="setting-foot bad" role="alert" id="<%= action %>_state">
+      <%= status(:fail, "") %>
+      <span class="msg"><%= setting_failure(instance, progress) %> <%= link_to "Details", change_request_path(progress.change) %></span>
+      <% if progress.unchanged? && setting_offered?(action, request) %>
+        <%= link_to "Retry", setting_dialog_path(instance, action, **(action == :move ? { move_target: progress.change.root } : {})), id: "#{action}_open", class: "btn-outline btn-sm2" %>
+      <% end %>
+    </div>
+  <% end %>
+<% end %>

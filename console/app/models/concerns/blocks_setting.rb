@@ -1,0 +1,45 @@
+# The refusals Resize, Rebuild, Move and Retire share (SETTINGS-TAB), each with its short reason (Blocked). The request
+# has an instance.
+module BlocksSetting
+  extend ActiveSupport::Concern
+
+  # Why it can't be done here, or nil: the server's words.
+  def refusal(**) = blocked(**)&.message
+
+  private
+
+  def block(message, short, target = nil, lasting: false) = Blocked.new(message:, short:, target:, lasting:)
+
+  def block_open(message, change) = block(message, "[Finish the open change] first", change)
+
+  # Its file gone from main, not created yet, or declared by hand in a way that has no file of its own (for_each).
+  def block_absent(message, done)
+    return block(message, "Already being removed") unless instance.in_git
+    return block(message, "Not created yet") unless instance.in_state
+
+    block(message, "Managed by hand: can't be #{done} here", lasting: true)
+  end
+
+  # Its move's tidy change, open or not opened yet (TENANT-MOVE).
+  def blocked_by_tidy
+    name = instance.name
+    if (tidy = ChangeRequest.pending_tidy_for(name))
+      return block("#{name}'s move's tidy change (##{tidy.id}) is still open: apply it first.", "[Finish its move] first", tidy)
+    end
+    return unless (move = ChangeRequest.untidy_move_of(name))
+
+    block("#{name}'s move (##{move.id}) still has its import and removed files on main: open its tidy change from the move's page and apply it first.", "[Finish its move] first", move)
+  end
+
+  # A move holding one of these roots (keys), but except, the move itself.
+  def blocked_by_hold(keys, except: nil)
+    held = ChangeRequest.hold_refusal(keys, except:) or return
+    block(held, "[Finish the move under way] first", RootHold.on(keys).change_request)
+  end
+
+  # Its rebuild's backup, which holds the instance and its volumes (VOLUME-REBUILD).
+  def blocked_by_backup
+    held = RebuildRequest.hold_refusal(instance) or return
+    block(held, "[Being backed up] for a rebuild", RebuildRequest.backing_up(instance))
+  end
+end

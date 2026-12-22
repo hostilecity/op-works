@@ -1,0 +1,11 @@
+<%# The instance's name, typed to confirm a dialog's action (FR-S.3, SETTINGS-TAB): its form has the confirm-name
+    controller, and the server checks it again (ConfirmsName). %>
+<%# locals: (instance:, action:) %>
+<% id = "#{action}_confirm_name" %>
+<% error = @confirm_name_error if @confirm_name_action == action.to_s %>
+<div class="svc-f">
+  <label for="<%= id %>"><span>Type <span class="font-mono text-ink"><%= instance.name %></span> to confirm</span></label>
+  <%= text_field_tag ConfirmsName::PARAM, nil, id:, class: "fld font-mono", autocomplete: "off", spellcheck: false, required: true, autofocus: (error ? true : nil),
+        "aria-invalid": (error ? "true" : nil), "aria-describedby": (error ? "#{id}_error" : nil), data: { confirm_name_target: "input", action: "input->confirm-name#check" } %>
+  <% if error %><div role="alert" id="<%= id %>_error" class="text-fail"><%= error %></div><% end %>
+</div>

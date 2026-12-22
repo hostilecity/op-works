@@ -9,8 +9,8 @@
 <%# While a plan reads it again, runs too: a plan that fails changes no instance, and the notice below must still go. So
     too while a services check is on its way: the rail and the Services tab show its result when it ends. %>
 <% checking = service_check_run(@instance) %>
-<%# And while a rebuild is on its way, whose status line follows its runs (VOLUME-REBUILD). %>
-<%= turbo_stream_from :runs if request.get? && (@planning_run || checking || (instance_tab == "settings" && rebuild_under_way?(@rebuild))) %>
+<%# And while a setting's change is on its way, whose status line follows its runs (SETTINGS-TAB). %>
+<%= turbo_stream_from :runs if request.get? && (@planning_run || checking || (instance_tab == "settings" && instance_settings.under_way)) %>
 <% content_for :breadcrumb do %>
   <%= link_to "Instances", instances_path, class: "text-muted no-underline hover:text-ink" %><span class="text-muted">›</span>
 <% end %>
@@ -19,7 +19,6 @@
   <%= instance_state(@instance) %>
   <% if @instance.protected %><span class="chip">Protected</span><% end %>
   <span class="grow"></span>
-  <%= link_to "Resize", instance_path(@instance, tab: "settings", anchor: "resize_heading"), class: "btn-outline" %>
   <%= button_to refresh_instances_path(tenant: @instance.tenant, instance_id: @instance.id, tab:), class: "text-action", form_class: "inline" do %>
     <%= icon(:refresh, size: 18) %>Refresh
   <% end %>
@@ -159,13 +158,23 @@
     <%= render "services", instance: @instance, marketplace: instance_marketplace %>
   </div>
 <% when "settings" %>
-  <div class="grid items-start gap-4 lg:grid-cols-2">
+  <%# One line and one button per setting, the detail in the button's dialog (SETTINGS-TAB; mockups settings-tab*.html). %>
+  <div class="settings">
     <%= render "resize", instance: @instance, resize: @resize %>
     <%= render "rebuild", instance: @instance, rebuild: @rebuild %>
     <%= render "move", instance: @instance, move: @move %>
     <%= render "retire", instance: @instance, retire: @retire %>
   </div>
-  <% if rebuild_dialog?(@rebuild) %><%= render "rebuild_dialog", instance: @instance, rebuild: @rebuild %><% end %>
+  <% case params[:dialog] %>
+  <% when "resize" %>
+    <% if setting_dialog?(:resize, @resize) %><%= render "resize_dialog", instance: @instance, resize: @resize %><% end %>
+  <% when "rebuild" %>
+    <% if setting_dialog?(:rebuild, @rebuild) %><%= render "rebuild_dialog", instance: @instance, rebuild: @rebuild %><% end %>
+  <% when "move" %>
+    <% if setting_dialog?(:move, @move) %><%= render "move_dialog", instance: @instance, move: @move %><% end %>
+  <% when "retire" %>
+    <% if setting_dialog?(:retire, @retire) %><%= render "retire_dialog", instance: @instance, retire: @retire %><% end %>
+  <% end %>
 <% else %>
   <%= render "service_tab", instance: @instance, marketplace: instance_marketplace, entry: instance_marketplace.entry(tab) %>
 <% end %>
