@@ -209,7 +209,8 @@ Only when `clean` stopped, or a spike VM is still listed after it.
 7. **Last,** once nothing of the spike is left. On your Mac, in the kit's folder:
 
    ```
-   rm -rf out */errored.tfstate
+   find . -name errored.tfstate -delete
+   rm -rf out
    ```
 
 ## What stays unproven if you skip a part
