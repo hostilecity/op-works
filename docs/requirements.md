@@ -256,7 +256,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 - Resize changes vCPU, memory or disk through the same pull-request path. A smaller disk is refused. A change that needs the VM off is shown in the plan and needs a confirmation.
 - Every VM, whether the console created it, it was imported or it moved between tenants, is written in one VM module shape, so Resize changes CPU, memory and disk the same way for each (owner, 2026-12-13, DEC-23).
 - The system disk grows from the Disks screen (FR-7.1), not Resize, with the same rules: it grows, never shrinks, and the guest grows its filesystem (owner, 2026-12-19, ADR 0017 amendment).
-- Retire removes the generated file through the same path, requires typing the instance's name, and is refused for a protected instance. Backups of a retired instance are kept until their policy expires them.
+- Retire removes the generated file, and its services file if it has one, through the same path, requires typing the instance's name, and is refused for a protected instance. Backups of a retired instance are kept until their policy expires them.
 - Once a retire is applied, the console retires the VM's host in fleet-cmdb, passing its hostname, if the console pre-registered it: that host, by the id fleet-cmdb gave it, and no other. A host enrolled by hand is left to the operator, with a link to it in fleet-cmdb. fleet-cmdb being down or refusing never blocks or undoes the retire: the change shows where the host stands and can try again. (ADR 0015)
 
 ### FR-2.4 Generated files
