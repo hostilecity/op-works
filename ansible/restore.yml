@@ -162,11 +162,14 @@
           when: backup_agent_method == 'pgbackrest'
 
         # Its restore_command reads WAL from the bucket, so it has the network, but no published port, and archiving off.
+        # hot_standby=off: with it on, PostgreSQL refuses to recover with fewer max_connections than the original had. It then
+        # takes connections only once recovery is over, which is what the wait asks for.
         - name: Start the restored server, without archiving and with little memory
           ansible.builtin.command:
             argv: [docker, run, --detach, --name, "{{ restore_container }}", --memory, 1g, --env, PGDATA=/var/lib/postgresql/data/pgdata,
                    --volume, "{{ restore_dir }}/data:/var/lib/postgresql/data", --volume, /etc/op-works-backup/pgbackrest:/etc/pgbackrest:ro,
-                   op-works/postgres-pgbackrest:17, postgres, -c, archive_mode=off, -c, shared_buffers=128MB, -c, max_connections=20]
+                   op-works/postgres-pgbackrest:17, postgres, -c, archive_mode=off, -c, hot_standby=off, -c, shared_buffers=128MB,
+                   -c, max_connections=20]
           changed_when: true
           when: backup_agent_method == 'pgbackrest'
 
