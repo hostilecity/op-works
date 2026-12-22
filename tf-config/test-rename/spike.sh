@@ -1,5 +1,6 @@
 #!/bin/bash
-# The rename and volume-delete spike, one step per command: docs/runbooks/rename-and-volume-delete-spike.md.
+# The rename and volume-delete spike, one step per command: docs/runbooks/rename-and-volume-delete-spike.md. And the
+# volume detach spike, with steps of its own (detach.sh): docs/runbooks/volume-detach-spike.md.
 #
 # Each step plans, and applies only when the plan is exactly what the step expects: anything else stops it, with nothing
 # applied. It uses this folder's own local state (out/) and fixed names, so it can't reach a real instance. What it
@@ -107,9 +108,13 @@ apply() {
 applied() { apply; [ "$APPLIED" = 0 ] || stop "the apply failed: $(first_error "$OUT/apply.log")"; }
 
 address() { terraform -chdir="$KIT/$STAGE" output -raw address; }
-on() {
+on() { over_ssh "$KIT/guest.sh" "$@"; }
+# over_ssh <script> [arguments]: a script of this repository, run on the VM as root.
+over_ssh() {
+  local script=$1
+  shift
   ssh -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="\"$OUT/known_hosts\"" -o LogLevel=ERROR \
-    "engineer@$ADDRESS" sudo sh -s -- "$@" < "$KIT/guest.sh"
+    "engineer@$ADDRESS" sudo sh -s -- "$@" < "$script"
 }
 # ask <what>: its answer in GOT, or stops.
 ask() { GOT=$(on "$@" 2> "$OUT/ssh.log") || stop "the VM didn't answer over SSH ($1): $(tail -n 1 "$OUT/ssh.log")"; }
@@ -199,10 +204,10 @@ setup() {
   rm -f "$OUT"/done-*
   ova="$(cd "$(dirname "$ova")" && pwd)/$(basename "$ova")"
   { printf 'image_ovf = "%s"\n' "$ova"; [ -z "$zone" ] || printf 'dns_zone = "%s"\n' "$zone"; } > "$OUT/spike.tfvars"
-  { echo "Rename and volume-delete spike, $(date -u +%Y-%m-%d), commit $(git rev-parse --short HEAD)"
+  { echo "Throwaway VM spike, $(date -u +%Y-%m-%d), commit $(git rev-parse --short HEAD)"
     echo "$(terraform version | sed -n 1p), image $(basename "$ova"), DNS $([ -n "$zone" ] && echo on || echo off)"; } > "$ANSWERS"
   touch "$OUT/done-setup"
-  say "Ready. Next: ./spike.sh create"
+  say "Ready. Next: ./spike.sh create, or ./spike.sh volumes for the volume detach spike"
 }
 
 create() {
@@ -440,7 +445,10 @@ clean() {
     init after
     stage=after
     held=$(terraform -chdir="$KIT/after" state list) || stop "the spike's state couldn't be read"
-    case $held in *module.spike-old.*) stage=before; init before ;; esac
+    case $held in
+      *module.spike-old.*) stage=before; init before ;;
+      *vsphere_virtual_disk.spike-rename_keep*) stage=detach; init detach ;;
+    esac
     say "Removing the VM and its volume..."
     run "$OUT/clean.log" tf "$stage" destroy -auto-approve
     if [ "$RAN" != 0 ] || holds spike; then stop "the clean-up failed: $(first_error "$OUT/clean.log")"; fi
@@ -471,6 +479,8 @@ ubuntu() {
   note "PASS  ubuntu: ran on $(basename "$ova")"
 }
 
+. "$KIT/detach.sh"
+
 STEP=${1:-}
 [ $# -eq 0 ] || shift
 TAIL=
@@ -486,7 +496,7 @@ case $STEP in
       echo "Another step is running. If none is (the Mac restarted, or a window was closed): rmdir '$OUT/lock'" >&2
       exit 2
     fi
-    trap 'no_tail; rmdir "$OUT/lock" 2> /dev/null || true' EXIT
+    trap 'sign_out; no_tail; rmdir "$OUT/lock" 2> /dev/null || true' EXIT
     # Keeps the Mac awake until this step ends.
     if command -v caffeinate > /dev/null; then caffeinate -i -w $$ & fi
     ;;
@@ -503,8 +513,12 @@ case $STEP in
   two) two; finish "./spike.sh cbd" ;;
   cbd) cbd; finish "./spike.sh clean" ;;
   by-hand) by_hand; finish "./spike.sh clean" ;;
+  volumes) volumes; finish "./spike.sh detach" ;;
+  detach) detach; if [ -f "$OUT/done-attach" ]; then finish "./spike.sh delete"; else finish "./spike.sh attach, or ./spike.sh delete to skip it"; fi ;;
+  attach) attach; finish "./spike.sh detach once more" ;;
+  delete) delete; finish "./spike.sh clean" ;;
   clean) clean ;;
   ubuntu) ubuntu "$@" ;;
   answers) [ -f "$ANSWERS" ] || { echo "No answers yet." >&2; exit 2; }; echo '```'; cat "$ANSWERS"; echo '```' ;;
-  *) echo "Steps: setup create rename [firewall] hostname rebuild plans together two cbd clean answers [ubuntu]" >&2; exit 2 ;;
+  *) echo "Steps: setup create rename [firewall] hostname rebuild plans together two cbd clean answers [ubuntu]. Or: setup volumes detach [attach detach] delete clean answers" >&2; exit 2 ;;
 esac
