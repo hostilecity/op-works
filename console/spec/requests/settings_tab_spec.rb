@@ -26,6 +26,9 @@ RSpec.describe "Settings tab", :signed_in, type: :request do
 
   def settings(instance = db, **params) = get(instance_path(instance, tab: "settings", **params))
 
+  # What Size, Image and Tenant show in place of their buttons.
+  def others = page.css("#resize_blocked, #rebuild_blocked, #move_blocked").map(&:text)
+
   def lines(css) = page.css("#{css} li").map { _1.text.squish }
 
   def dump(name)
@@ -146,12 +149,56 @@ RSpec.describe "Settings tab", :signed_in, type: :request do
       expect(text("#retire_state")).to eq("The retire failed. db-1 was not changed. Details Retry")
       expect(page.at_css("#retire_open")["href"]).to eq(instance_path(db, tab: "settings", dialog: "retire"))
       change.update_columns(merge_sha: "e" * 40, merged_at: Time.current)
-      allow(ChangeRequest).to receive(:generated_values).and_return(db_values)
       settings
       dump("retire-failed")
       expect(text("#retire_state")).to eq("The retire failed partway, and db-1 may be gone. Details")
       expect(page.css("#retire_open, #retire_blocked")).to be_empty
-      expect(text("#resize_blocked")).to eq("Finish the open change first")
+      expect(others).to eq([ "Finish the open change first" ] * 3)
+      expect(page.css("#resize_blocked a, #rebuild_blocked a, #move_blocked a").map { _1["href"] }.uniq).to eq([ change_request_path(change) ])
+      # The next plan reads main without its file.
+      db.update!(in_git: false, observed_at: 1.minute.from_now)
+      settings
+      dump("retire-failed-planned")
+      expect(text("#retire_state")).to eq("The retire failed partway, and db-1 may be gone. Details")
+      expect(others).to eq([ "Already being removed" ] * 3)
+      expect(page.at_css("#resize_blocked a")["href"]).to eq(change_request_path(change))
+      post resize_instance_path(db), params: { resize_request: { size: large.id.to_s } }
+      expect(dialog.at_css("[role=alert]").text.squish).to eq("Nothing was done. Already being removed.")
+    end
+
+    it "keeps saying it is being retired once the retire is merged, until a plan no longer finds it" do
+      change = RetireRequest.new(instance: db).submit!(actor: operator)
+      change.update_columns(state: "applying", approved_plan_hash: "f" * 64, merge_sha: "e" * 40, merged_at: Time.current)
+      settings
+      expect(ResizeRequest.new(instance: db).refusal).to start_with("Its file is hand-written") # the server's words, as before
+      expect(text("#retire_state")).to eq("Retiring… Details")
+      expect(others).to eq([ "After the retire" ] * 3)
+      change.update_columns(state: "applied")
+      settings
+      expect(text("#retire_state")).to eq("Retiring… Details")
+      db.update!(in_git: false, observed_at: 1.minute.from_now)
+      settings
+      expect(page.at_css("#retire_state")).to be_nil
+      expect(page.css(".setting-why a").map { [ _1.text, _1["href"] ] }).to eq([ [ "Already being removed", change_request_path(change) ] ] * 4)
+    end
+
+    it "points at the change that failed and left it off, before anything else that stops a move" do
+      change = ResizeRequest.new(instance: web, size: large.id.to_s).submit!(actor: operator)
+      change.update_columns(state: "failed", merge_sha: "e" * 40, merged_at: Time.current)
+      web.update!(power_state: "off")
+      settings(web)
+      expect(text("#move_blocked")).to eq("Finish the open change first")
+      expect(page.at_css("#move_blocked a")["href"]).to eq(change_request_path(change))
+      expect(MoveRequest.new(instance: web).refusal).to eq("web-1 is powered off: start it first, since the move waits for its new address.")
+      change.update_columns(state: "applied")
+      settings(web)
+      expect(text("#move_blocked")).to eq("Powered off: start it first")
+    end
+
+    it "says an instance declared by hand without a file of its own is managed by hand" do
+      web.update!(address: 'module.nodes["web-1"]')
+      settings(web)
+      expect(page.css(".setting-why").map(&:text)).to eq(%w[resized rebuilt moved retired].map { "Managed by hand: can't be #{_1} here" })
     end
 
     it "asks again for the size a failed resize wanted, and goes on at its change once it is merged" do
@@ -201,7 +248,16 @@ RSpec.describe "Settings tab", :signed_in, type: :request do
       expect(dialog.css("input[disabled]").map { _1["value"] }).to eq([ small.id.to_s ])
       resize(size: small.id.to_s)
       expect(response).to have_http_status(:unprocessable_content)
-      expect(text("#resize_request_vcpus_error")).to eq("vCPU can't shrink: db-1 is protected")
+      dump("dialog-resize-shrink")
+      expect(page.css("#resize_problems p").map(&:text)).to eq([ "vCPU can't shrink: db-1 is protected", "Memory can't shrink: db-1 is protected" ])
+      expect(dialog.at_css("input[checked]")["value"]).to eq(medium.id.to_s) # the size it has
+      expect(dialog.css("#resize_request_vcpus_error, [aria-invalid]")).to be_empty # the custom fields don't show
+      medium.destroy!
+      resize(size: small.id.to_s)
+      expect(dialog.at_css("input[checked]")["value"]).to eq(SizeFields::CUSTOM)
+      resize(size: SizeFields::CUSTOM, vcpus: "2", memory_gb: "2")
+      expect(page.at_css("#resize_problems")).to be_nil
+      expect(page.at_css("[autofocus]")["id"]).to eq("resize_request_memory_gb")
     end
 
     it "checks the capacity when it is posted: past 80% it asks, and over the host it refuses" do
@@ -236,7 +292,7 @@ RSpec.describe "Settings tab", :signed_in, type: :request do
       dump("dialog-move")
       expect(lines("#move_kept")).to eq([ "Name and DNS", "Disk, services and backups" ])
       expect(lines("#move_access")).to eq([ "shop has no web access out until you add a rule." ])
-      expect(text("#move_waits")).to eq("Other changes in fleet and shop wait until the move is done.")
+      expect(text("#move_waits")).to eq("Other changes in fleet and shop, and access changes in every tenant, wait until the move is done.")
 
       %w[cache-1 api-1].each { instance!(_1, base.merge("name" => _1)) }
       instance!("pay-1", base.merge("name" => "pay-1"), tenant: "shop")
@@ -303,13 +359,24 @@ RSpec.describe "Settings tab", :signed_in, type: :request do
       settings(web, dialog: "retire")
       dump("dialog-retire-more")
       expect(lines("#retire_removed")).to eq([ "Its Cloudflare Tunnel: app.example.com stops working", "fleet's rule for tenant shop, left with no instance", "Its place in fleet's rule for tenant ci",
-                                               "fleet's access out to smtp_relay on 587, for every instance in it" ])
+                                               "fleet's access out to smtp_relay on 587, for every instance in it; add it to another one afterwards" ])
       expect(text("#retire_fleet")).to start_with("web-1 stays listed in fleet-cmdb: retire it there")
       services.update!(services: { "fleet_agent" => {}, "cloudflare_tunnel" => { "routes" => [ { "hostname" => "b.example.com" }, { "hostname" => "a.example.com" } ] } })
       web.update!(fleet_host_id: 7) # the console enrolled it, so the console retires it
       settings(web, dialog: "retire")
       expect(lines("#retire_removed")).to include("Its Cloudflare Tunnel: a.example.com and b.example.com stop working", "Its host in fleet-cmdb")
       expect(dialog.at_css("#retire_fleet")).to be_nil
+    end
+
+    it "says that Cloudflare Access goes too, with the hostnames that lose their sign-in" do
+      state_bucket!(actor: operator)
+      allow_any_instance_of(AccessControl).to receive(:main).and_return([ { "hostname" => "app.example.com", "allow" => "team", "session" => "24h", "bypass" => [] } ])
+      settings(web, dialog: "retire")
+      dump("dialog-retire-access")
+      expect(lines("#retire_removed")).to eq([ "Its Cloudflare Access: the sign-in for app.example.com" ])
+      allow_any_instance_of(AccessControl).to receive(:main).and_return([])
+      settings(web, dialog: "retire")
+      expect(lines("#retire_removed")).to eq([ "Its Cloudflare Access" ])
     end
 
     it "gives every refusal a short reason, linked to where it is dealt with" do

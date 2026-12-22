@@ -3,7 +3,7 @@
     typed. A tenant that can't take it says why in place of the rest. %>
 <%# locals: (instance:, move:) %>
 <% back = setting_card_path(instance, :move) %>
-<% blocked = move.card_blocked %>
+<% blocked = setting_reason(:move, move) %>
 <% refused = move.target_blocked unless blocked %>
 <% target = move.target unless blocked || refused %>
 <% attempted = move.errors.any? %>
@@ -42,7 +42,7 @@
         <% if (changes = move_access_changes(instance, move)).any? %>
           <div class="svc-callout" id="move_access"><strong>Access changes</strong><ul><% changes.each do |line| %><li><%= line %></li><% end %></ul></div>
         <% end %>
-        <p class="text-[13px] text-muted" id="move_waits">Other changes in <%= Tenants::Roots.label(instance.tenant) %> and <%= target.name %> wait until the move is done.</p>
+        <p class="text-[13px] text-muted" id="move_waits">Other changes in <%= Tenants::Roots.label(instance.tenant) %> and <%= target.name %>, and access changes in every tenant, wait until the move is done.</p>
         <%= form_with url: move_instance_path(instance), method: :post, id: "move_form", data: { turbo: false } do %>
           <%= hidden_field_tag :move_target, target.key, id: nil %>
           <%= render "setting_name", instance:, action: :move %>

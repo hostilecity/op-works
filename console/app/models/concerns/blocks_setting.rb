@@ -12,8 +12,13 @@ module BlocksSetting
 
   def block_open(message, change) = block(message, "[Finish the open change] first", change)
 
-  # Not created yet, or its file gone from main while the instance is still there.
-  def block_absent(message) = block(message, instance.in_state && !instance.in_git ? "Already being removed" : "Not created yet")
+  # Its file gone from main, not created yet, or declared by hand in a way that has no file of its own (for_each).
+  def block_absent(message, done)
+    return block(message, "Already being removed") unless instance.in_git
+    return block(message, "Not created yet") unless instance.in_state
+
+    block(message, "Managed by hand: can't be #{done} here", lasting: true)
+  end
 
   # Its move's tidy change, open or not opened yet (TENANT-MOVE).
   def blocked_by_tidy

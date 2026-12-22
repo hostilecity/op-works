@@ -208,7 +208,7 @@ class RebuildRequest
 
   def blocked_by_instance
     name = instance.name
-    return block_absent("#{name} isn't created yet: rebuild it once main is applied.") unless instance.in_state && instance.in_git && instance.instance_file
+    return block_absent("#{name} isn't created yet: rebuild it once main is applied.", "rebuilt") unless instance.in_state && instance.in_git && instance.instance_file
     return block("#{name} is protected: it can't be rebuilt. Unprotect it first (an audited change).", "Protected: can't be rebuilt", lasting: true) if instance.protected
     return block("#{name} runs the console: rebuilding it would stop the worker mid-apply.", "Runs this console: can't be rebuilt", lasting: true) if MoveRequest.console_vm?(instance)
 

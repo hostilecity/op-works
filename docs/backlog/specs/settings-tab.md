@@ -53,10 +53,11 @@ After its button, an action goes where it goes today: to its change's page, or f
 
 - Each refusal is a `Blocked`: the server's words, the card's short reason and where it links. A refused form shows the short one.
 - While one action is under way the others say "After the …", but for a reason that will still hold ("Protected: can't be retired").
+- A merged retire goes before the instance's other reasons, as main has no file of it any more: "After the retire", "Finish the open change first", then "Already being removed" once a plan has seen the file gone, each linked to it (but the first). So does a change that failed and left the instance off. Only what the tab shows: the server's refusals and their order are the same.
 - A system disk's Grow, a volume's change or a services change isn't one of the tab's actions: the cards say "Finish the open change first".
 - No tenant with room: "No tenant can take it now", linking to Tenants.
 - Retry opens Resize with the size that failed, and Move with its tenant.
-- Beyond the mockups, when they apply: Move says that rules for the instance can take up to an hour to follow its new address; Retire says that the console retires its fleet-cmdb host too, or, when it can't know of one, "If db-1 is listed in fleet-cmdb, retire it there".
+- Beyond the mockups, when they apply: Move says that rules for the instance can take up to an hour to follow its new address; Retire lists Cloudflare Access with its hostnames, and says that the console retires its fleet-cmdb host too, or, when it can't know of one, "If db-1 is listed in fleet-cmdb, retire it there".
 - "Resize disk" after a failed restore test opens the disk's Grow on Disks.
 
 ## Out of scope

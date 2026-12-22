@@ -27,7 +27,7 @@ RSpec.describe "Move to another tenant", type: :system do
       expect(page).to have_text("Its address changes from 10.28.0.22, and it restarts once.")
       expect(page).to have_text("ci has no web access out until you add a rule.")
       select("web · public · 13 addresses left", from: "Tenant")
-      expect(page).to have_text("Other changes in fleet (Legacy) and web wait until the move is done.")
+      expect(page).to have_text("Other changes in fleet (Legacy) and web, and access changes in every tenant, wait until the move is done.")
       expect(page).to have_no_text("no web access out")
       expect(page).to have_button("Move", disabled: true)
       fill_in "Type sandbox to confirm", with: "sandbox"

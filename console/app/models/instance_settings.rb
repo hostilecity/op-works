@@ -30,7 +30,7 @@ class InstanceSettings
     return @statuses[action] if @statuses.key?(action)
 
     change = latest(action)
-    state = change && STATES[change.state]
+    state = change && (removed_unseen?(change) ? :applying : STATES[change.state])
     @statuses[action] = state && Status.new(action:, state:, change:)
   end
 
@@ -43,18 +43,53 @@ class InstanceSettings
     end
   end
 
+  # The merged retire that explains why main has no file of the console's for it, or nil: under way, failed, or applied
+  # with the instance still listed. Without it, the instance would read as managed by hand.
+  def removal
+    return @removal if defined?(@removal)
+
+    change = latest(:retire)
+    @removal = (change if change&.merged? && (status(:retire) || !instance.in_git))
+  end
+
+  # The change that failed after its merge and may have left the instance off or gone: where it goes on, whatever else
+  # stops an action meanwhile. nil while the instance runs.
+  def left_off
+    return nil if instance.running?
+
+    change = ChangeRequest.pending_for(instance) || ChangeRequest.pending_move_of(instance)
+    change if change&.failed?
+  end
+
   private
 
-  # Only this VM's: since the request that created it, never an earlier VM's of the same name. A system disk's Grow
-  # (Disks) is a resize too, but not this card's.
-  def latest(action)
-    return nil unless instance.instance_file
+  # The path its file has, or had until a retire took it off main; nil for an instance declared by hand without one.
+  def path = instance.address == "module.#{instance.name}" ? Generated::Writer.path_for(instance.tenant, instance.name) : nil
 
-    since = (@since ||= [ ChangeRequest.creating_request(instance)&.id.to_i ]).first
+  # An applied retire whose instance no plan has looked for since: it is listed until one does.
+  def removed_unseen?(change)
+    change.kind == "retire" && change.applied? && change.merged? && (instance.observed_at.nil? || instance.observed_at <= change.merged_at)
+  end
+
+  # The change this VM's own come after: the request that created it, or an applied retire of an earlier VM of its name,
+  # which is itself read (removed_unseen?).
+  def since
+    return @since if defined?(@since)
+
+    merged = ChangeRequest.merged_newest_first.where(target_path: path)
+    last = merged.first
+    @since = last&.kind == "retire" && last.applied? ? last.id - 1 : merged.find_by(kind: "request")&.id.to_i
+  end
+
+  # Only this VM's, never an earlier VM's of the same name. A system disk's Grow (Disks) is a resize too, but not this
+  # card's.
+  def latest(action)
+    return nil unless path
+
     changes = ChangeRequest.where(kind: action.to_s).where("id > ?", since).order(:id)
     return changes.where(source_root: instance.tenant).where("target_path LIKE ?", "%/#{ChangeRequest.sanitize_sql_like("instance_#{instance.name}.tf")}").last if action == :move
 
-    changes = changes.where(target_path: instance.instance_file)
+    changes = changes.where(target_path: path)
     action == :resize ? changes.where.not("title LIKE ?", "#{ResizeRequest::GROW_TITLE} %").last : changes.last
   end
 end

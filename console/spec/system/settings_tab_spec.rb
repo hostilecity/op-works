@@ -44,6 +44,18 @@ RSpec.describe "Settings tab", type: :system do
     expect(change.files.sole["write"]).to include("num_cpus" => 3, "memory_mb" => 30_720)
   end
 
+  it "says why a protected instance can't shrink, where it can be read" do
+    small = InstanceType.create!(name: "Small", vcpus: 1, memory_gb: 2, disk_gb: 20)
+    instance.update!(protected: true)
+    visit instance_path(instance, tab: "settings", dialog: "resize")
+    page.execute_script("const small = document.querySelector('input[value=\"#{small.id}\"]'); small.disabled = false; small.checked = true") # as a page from before it was protected
+    within("#resize_dialog") do
+      click_on "Resize"
+      expect(page).to have_css("[role=alert]", text: "vCPU can't shrink: db-1 is protected", visible: :visible)
+      expect(page).to have_checked_field("Medium")
+    end
+  end
+
   it "keeps Retire off until the name is typed, and closes back to its card with the keyboard" do
     visit instance_path(instance, tab: "settings")
     within("#retire") { click_on "Retire" }

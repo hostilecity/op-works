@@ -98,7 +98,7 @@ RSpec.describe "Move to another tenant", :signed_in, type: :request do
       # Into a protected tenant from a legacy /24: no HTTP/HTTPS out any more (ADR 0024), a warning, not a refusal.
       expect(access_changes).to eq([ "Every instance in ci can reach github_web on 443, as sandbox does now.", "security and sandbox need a rule to reach each other.",
                                      "ci has no web access out until you add a rule." ])
-      expect(dialog.at_css("#move_waits").text).to eq("Other changes in fleet (Legacy) and ci wait until the move is done.")
+      expect(dialog.at_css("#move_waits").text).to eq("Other changes in fleet (Legacy) and ci, and access changes in every tenant, wait until the move is done.")
       form = dialog.css("form").last
       expect(form["action"]).to eq(move_instance_path(sandbox))
       expect(form.at_css("input[name=move_target]")["value"]).to eq("ci")

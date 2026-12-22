@@ -23,6 +23,8 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
 
   def resize(**form) = post(resize_instance_path(instance), params: { resize_request: { size: medium.id.to_s }.merge(form) })
 
+  def retire_refusal = RetireRequest.new(instance: instance.reload).refusal
+
   # What the Size and Retire cards show in place of their buttons.
   def reasons
     get instance_path(instance, tab: "settings")
@@ -112,6 +114,7 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
   it "says why it can't resize or retire: hand-written, not created, size unknown, an open change, protected" do
     requested.update!(merge_sha: nil, merged_at: nil) # never merged: main's file isn't the console's
     expect(reasons).to eq([ "Managed by hand: can't be resized here", "Managed by hand: can't be retired here" ])
+    expect(retire_refusal).to eq("Its file is hand-written: retire it in a pull request that removes tf-config/projects/fleet/instance_sandbox.tf.")
     expect(page.css("#resize_open, #retire_open")).to be_empty
     get instance_path(instance, tab: "settings", dialog: "resize")
     expect(dialog).to be_nil
@@ -124,6 +127,7 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
     open = ChangeRequest.propose!(root: "legacy/fleet", title: "Grow sandbox's system disk", files: [ { "write" => values.merge("disk_gb" => 50) } ], actor: operator, kind: "resize")
     expect(reasons).to eq([ "Finish the open change first" ] * 2) # a disk's Grow isn't the Size card's
     expect(page.css("#resize_blocked a, #retire_blocked a").map { _1["href"] }.uniq).to eq([ change_request_path(open) ])
+    expect(retire_refusal).to eq("sandbox already has a change waiting (##{open.id}): finish it first.")
     post retire_instance_path(instance), params: { confirm_name: "sandbox" }
     expect(response).to have_http_status(:unprocessable_content)
     expect(dialog.at_css("[role=alert]").text.squish).to eq("Nothing was done. Finish the open change first.")
@@ -136,11 +140,13 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
     expect(reasons.first).to eq("Not created yet")
     instance.update!(in_state: true, protected: true)
     expect(reasons).to eq([ "Protected: can't be retired" ])
+    expect(retire_refusal).to eq("sandbox is protected: it can't be retired. Unprotect it first (an audited change).")
     post retire_instance_path(instance), params: { confirm_name: "sandbox" }
     expect(response).to have_http_status(:unprocessable_content)
     expect(ChangeRequest.where(kind: "retire")).to be_empty
     instance.update!(in_git: false, protected: false)
     expect(reasons).to eq([ "Already being removed" ] * 2)
+    expect(retire_refusal).to eq("sandbox is no longer in git: its file was already removed.")
   end
 
   it "grows an imported VM's disk from Disks like any other's, in the one VM shape, pointing to the runbook for its filesystem (VM-ONE-SHAPE)" do
@@ -181,7 +187,10 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
   it "says a retired file is no longer the console's, even if one by that name is back" do
     ChangeRequest.create!(root: "legacy/fleet", title: "Retire", kind: "retire", state: "applied", files: [ { "delete" => instance.instance_file } ], merge_sha: "d" * 40,
                           merged_at: 1.hour.ago, **ChangeRequest.requested_by(operator))
-    expect(reasons.first).to eq("Managed by hand: can't be resized here")
+    expect(reasons).to eq([ "After the retire" ]) # until a plan looks for it
+    expect(ResizeRequest.new(instance:).refusal).to start_with("Its file is hand-written: convert it")
+    instance.update!(observed_at: Time.current)
+    expect(reasons).to eq([ "Managed by hand: can't be resized here", "Managed by hand: can't be retired here" ])
   end
 
   it "counts a change merged but not applied as waiting, and its values as main's (review R91-3)" do

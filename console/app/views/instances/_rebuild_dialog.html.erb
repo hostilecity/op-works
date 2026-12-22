@@ -3,7 +3,7 @@
     takes the instance's name typed, and the services it named are posted with the form (review of #359). %>
 <%# locals: (instance:, rebuild:) %>
 <% back = instance_path(instance, tab: "settings", anchor: "rebuild_heading") %>
-<% blocked = rebuild.blocked %>
+<% blocked = setting_reason(:rebuild, rebuild) %>
 <% backup = rebuild.backup? %>
 <% skip = backup && params[:skip_backup] == "1" %>
 <% lost = lost_data(rebuild) unless blocked %>

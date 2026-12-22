@@ -2,7 +2,7 @@
     kept, what else goes, a fleet-cmdb host left to retire by hand, and the name typed. Only what applies. %>
 <%# locals: (instance:, retire:) %>
 <% back = setting_card_path(instance, :retire) %>
-<% blocked = retire.blocked %>
+<% blocked = setting_reason(:retire, retire) %>
 <div class="svc-scrim" aria-hidden="true"></div>
 <dialog id="retire_dialog" class="svc-dialog" open aria-labelledby="retire_dialog_title" data-controller="drawer" data-drawer-close-url-value="<%= back %>"
         data-drawer-opener-value="retire_open" data-action="cancel->drawer#cancel">

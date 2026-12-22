@@ -13,11 +13,24 @@ module InstanceSettingsHelper
 
   # Why the card has no button, or nil: another action under way, or its request's own reason.
   def setting_blocked(action, request)
-    own = action == :move ? request.card_blocked : request.blocked
+    own = setting_reason(action, request)
     busy = instance_settings.under_way
-    return own if busy.nil? || busy == action || own&.lasting
+    return own if busy.nil? || busy == action || (own&.lasting && !instance_settings.removal)
 
     Blocked.new(message: nil, short: "After the #{SETTING_WORDS.fetch(busy)}")
+  end
+
+  # The request's own reason, or nil when nothing stops it, as a refused form's dialog says it too. Two others go first,
+  # only in what is shown: a merged retire, whose instance would read as managed by hand, and the change that failed and
+  # left the instance off.
+  def setting_reason(action, request)
+    own = (action == :move ? request.card_blocked : request.blocked) or return
+    if (change = instance_settings.removal)
+      return own.with(short: change.pending? && @instance.in_git ? "[Finish the open change] first" : "[Already being removed]", target: change, lasting: false)
+    end
+    return own if own.lasting || (change = instance_settings.left_off).nil?
+
+    own.with(short: "[Finish the open change] first", target: change)
   end
 
   def setting_offered?(action, request) = instance_settings.under_way.nil? && setting_blocked(action, request).nil?
@@ -63,6 +76,15 @@ module InstanceSettingsHelper
     type.vcpus < current[:vcpus] || type.memory_gb < current[:memory_gb]
   end
 
+  # The size the Resize dialog picks: the one asked for, or its own when that one would shrink a protected instance.
+  def resize_choice(resize)
+    asked = resize.instance_type
+    return resize.size unless resize.instance.protected && asked && shrinks?(resize, asked)
+
+    current = resize.current
+    InstanceType.by_size.find { _1.vcpus == current[:vcpus] && _1.memory_gb == current[:memory_gb] }&.id&.to_s || SizeFields::CUSTOM
+  end
+
   # "a, b and c", as the dialogs' lines join names.
   def and_list(items) = items.to_sentence(last_word_connector: " and ")
 
@@ -94,9 +116,10 @@ module InstanceSettingsHelper
     gone = retire.rules_removed
     rule = ->(r) { link_to("rule for #{TenantAccessRequest.source_label(r)}", tenant_access_url(retire.rules_tenant, anchor: "rule-#{r['id']}"), class: "text-primary") }
     [ ("Its Cloudflare Tunnel#{": #{and_list(hostnames)} #{hostnames.one? ? 'stops' : 'stop'} working" if hostnames.any?}" if retire.tunnel?),
+      (access_control_line(instance) if AccessControl.new(instance).installed?),
       *gone.map { |r| safe_join([ "#{tenant}'s ", rule.(r), ", left with no instance" ]) },
       *(retire.rules_losing - gone).map { |r| safe_join([ "Its place in #{tenant}'s ", rule.(r) ]) },
-      ("#{tenant}'s access out to #{egress_list(retire.tenant_egress)}, for every instance in it" if retire.tenant_egress.any?),
+      ("#{tenant}'s access out to #{egress_list(retire.tenant_egress)}, for every instance in it; add it to another one afterwards" if retire.tenant_egress.any?),
       ("Its host in fleet-cmdb" if instance.fleet_host_id) ].compact
   end
 
@@ -104,6 +127,12 @@ module InstanceSettingsHelper
 
   # The tenant whose rules and egress cover it: the one whose network it is on.
   def access_tenant_name(instance) = Tenant.by_key(instance.tenant)&.network_tenant&.name || Tenants::Roots.name_of(instance.tenant)
+
+  # Its hostnames lose their sign-in with it.
+  def access_control_line(instance)
+    hostnames = AccessControl.new(instance).hosts.map(&:hostname).sort
+    hostnames.any? ? "Its Cloudflare Access: the sign-in for #{and_list(hostnames)}" : "Its Cloudflare Access"
+  end
 
   def move_failure(name, change)
     target = change.target_label
