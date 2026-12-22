@@ -1,4 +1,4 @@
-"""The postgres and docker roles' guards for a data path placed on a volume (VOLUME-ROLES, review of #354): the volume's
+"""The postgres, docker and plausible roles' guards for a data path placed on a volume (VOLUME-ROLES, review of #354): the volume's
 own filesystem mounted, the path the catalog says, data that stays where its install put it, Docker's own image store,
 and the boot ordering. The roles' conditions and contents are evaluated as Ansible would, with stand-in results; nothing
 here touches this machine."""
@@ -284,13 +284,31 @@ class PlausibleTest(unittest.TestCase):
             self.assertEqual(found("srv/data/plausible"), [f"{folder}/opt/plausible"])
             self.assertEqual(found("opt/plausible"), [f"{folder}/srv/data/plausible"])
         name = "Stop if Plausible's data is somewhere else already"
-        self.assertTrue(passes("plausible", name, plausible_elsewhere={"stdout_lines": []}))
-        self.assertFalse(passes("plausible", name, plausible_elsewhere={"stdout_lines": ["/opt/plausible"]}, **self.PLACED))
+        none, absent = {"stdout_lines": []}, {"failed": True}
+        compose = "services:\n  plausible_db:\n    volumes:\n      - type: bind\n        source: {}/postgres\n        target: /var/lib/postgresql/data\n"
+        self.assertTrue(passes("plausible", name, plausible_elsewhere=none, plausible_deployed_compose=absent))
+        self.assertTrue(passes("plausible", name, plausible_elsewhere=none, plausible_deployed_compose=slurped(compose.format("/srv/data/plausible")), **self.PLACED))
+        self.assertFalse(passes("plausible", name, plausible_elsewhere={"stdout_lines": ["/opt/plausible"]}, plausible_deployed_compose=absent, **self.PLACED))
+        # Its volume detached since: nothing is found on disk, but the compose file still says where the data was.
+        self.assertFalse(passes("plausible", name, plausible_elsewhere=none, plausible_deployed_compose=slurped(compose.format("/srv/data/plausible"))))
+        self.assertFalse(passes("plausible", name, plausible_elsewhere=none, plausible_deployed_compose=slurped("{}\n")))
+
+    def test_never_makes_a_new_key_for_databases_that_had_one(self):
+        name, here, gone = "Stop if its secret key is gone", {"stat": {"exists": True}}, {"stat": {"exists": False}}
+        self.assertTrue(passes("plausible", name, plausible_secret_file=gone, plausible_found_database=gone))
+        self.assertTrue(passes("plausible", name, plausible_secret_file=here, plausible_found_database=here))
+        self.assertFalse(passes("plausible", name, plausible_secret_file=gone, plausible_found_database=here))
 
     def test_docker_starts_only_once_its_volume_is_mounted(self):
         dropin = task("plausible", "Start Docker only once Plausible's volume is mounted")
         self.assertIn("RequiresMountsFor=/srv/data\n", templar("plausible", **self.PLACED).template(trust_as_template(dropin["ansible.builtin.copy"]["content"])))
         self.assertEqual((dropin["when"], dropin["notify"]), ("plausible_data_volume is defined", "Read Docker's unit again"))
+
+    def test_its_hostname(self):
+        name = "Check the inputs (the inventory checks them too; a break-glass -e doesn't)"
+        self.assertTrue(passes("plausible", name, plausible_hostname="stats.example.com"))
+        for bad in ("stats.example.com\n", "https://stats.example.com", "stats", "stats.example.com:8000"):
+            self.assertFalse(passes("plausible", name, plausible_hostname=bad), bad)
 
     def test_its_compose_file(self):
         """Only the app publishes a port, its key is a file and in no environment, and its data is all under its folder."""

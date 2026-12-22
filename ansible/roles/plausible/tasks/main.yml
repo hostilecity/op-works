@@ -7,7 +7,7 @@
 - name: Check the inputs (the inventory checks them too; a break-glass -e doesn't)
   ansible.builtin.assert:
     that:
-      - plausible_hostname is match('^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?[.])+[a-z]{2,63}$')
+      - plausible_hostname is match('^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?[.])+[a-z]{2,63}\Z')
     fail_msg: plausible_hostname must be a lowercase hostname, such as stats.example.com.
     quiet: true
 
@@ -71,14 +71,33 @@
       changed_when: false
       check_mode: false
 
+    # The deployed compose file says it too, and still does when that volume isn't mounted or attached any more.
+    - name: Read the deployed compose file
+      ansible.builtin.slurp:
+        src: /home/{{ ansible_facts['user_id'] }}/docker-compose/plausible.yml
+      register: plausible_deployed_compose
+      failed_when: false
+      check_mode: false
+
     - name: Stop if Plausible's data is somewhere else already
       ansible.builtin.assert:
         that:
           - plausible_elsewhere.stdout_lines | length == 0
+          - plausible_deployed_compose.content is not defined or plausible_deployed_dirs == [plausible_data_dir]
         fail_msg: >-
-          Plausible's data is already at {{ plausible_elsewhere.stdout_lines | join(', ') }}, not {{ plausible_data_dir }}:
-          it stays where its install put it, and nothing moves it. Install it as it was.
+          Plausible's data is already at
+          {{ (plausible_elsewhere.stdout_lines + plausible_deployed_dirs) | unique | reject('equalto', plausible_data_dir) | join(', ')
+             or 'a place its compose file (docker-compose/plausible.yml) no longer says' }}, not
+          {{ plausible_data_dir }}: it stays where its install put it, and nothing moves it. Install it as it was.
         quiet: true
+      vars:
+        plausible_deployed_volumes: >-
+          {{ ((((plausible_deployed_compose.content | b64decode | from_yaml) or {}).get('services') or {}).get('plausible_db') or {}).get('volumes') or []
+             if plausible_deployed_compose.content is defined else [] }}
+        plausible_deployed_dirs: >-
+          {{ plausible_deployed_volumes | select('mapping') | selectattr('target', 'defined')
+             | selectattr('target', 'equalto', '/var/lib/postgresql/data') | selectattr('source', 'defined')
+             | map(attribute='source') | map('dirname') | list }}
 
     - name: Create its settings folder, and Docker's unit folder
       ansible.builtin.file:
@@ -130,6 +149,20 @@
       ansible.builtin.stat:
         path: "{{ plausible_data_dir }}/secret_key_base"
       register: plausible_secret_file
+
+    - name: Look for databases made with an earlier key
+      ansible.builtin.stat:
+        path: "{{ plausible_data_dir }}/postgres/PG_VERSION"
+      register: plausible_found_database
+
+    - name: Stop if its secret key is gone
+      ansible.builtin.assert:
+        that:
+          - plausible_secret_file.stat.exists or not plausible_found_database.stat.exists
+        fail_msg: >-
+          {{ plausible_data_dir }} holds Plausible's databases but not its secret_key_base: a new key would sign everyone out
+          and lock out accounts with two-factor sign-in. Put the file back, or move the data aside, then run this again.
+        quiet: true
 
     - name: Generate its secret key
       ansible.builtin.command: openssl rand -base64 48

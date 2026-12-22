@@ -1,5 +1,5 @@
 # Written by the console's plausible role (PLAUSIBLE-SERVICE), after Plausible Community Edition {{ plausible_version }}'s own
-# compose.yml. The two databases publish no port: only the containers of this project reach them.
+# compose.yml, its database passwords included: neither database publishes a port, so nothing off this instance reaches them.
 services:
   plausible_db:
     image: {{ plausible_postgres_image }}

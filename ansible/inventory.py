@@ -83,9 +83,10 @@ UNIX_USER = re.compile(r"\A[a-z_][a-z0-9_-]{0,31}\Z")
 TIME = re.compile(r"\A(?:[01]\d|2[0-3]):[0-5]\d\Z")
 # A fleet agent release (the fleet_agent role's version input, chosen at install): X.Y.Z, as the role checks it.
 RELEASE = re.compile(r"\A\d{1,4}\.\d{1,4}\.\d{1,4}\Z")
-# A hostname input (PLAUSIBLE-SERVICE), and a tunnel route's hostname (CLOUDFLARE-TUNNEL-SERVICE): lowercase labels and a top-level domain, no wildcard. Its target
-# is an instance's name, as instance files are named (Generated::InstanceFile::NAME).
+# A hostname input (PLAUSIBLE-SERVICE) and a tunnel route's hostname (CLOUDFLARE-TUNNEL-SERVICE): lowercase labels and a
+# top-level domain, no wildcard.
 HOSTNAME = re.compile(r"\A(?=.{1,253}\Z)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\Z")
+# A route's target: an instance's name, as instance files are named (Generated::InstanceFile::NAME).
 VM_NAME = re.compile(r"\A[a-z][a-z0-9-]{0,61}[a-z0-9]\Z")
 SCHEMES = ("https", "http")
 # RFC 1918, as Ruby's IPAddr#private? (ServiceCatalog) has it: not loopback, link-local or documentation ranges (R116-8).

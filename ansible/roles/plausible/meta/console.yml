@@ -15,7 +15,7 @@ inputs:
     label: Public hostname
     type: hostname
     required: true
-    description: Where it's opened, such as stats.example.com. Route it to port 8000 on this instance.
+    description: Such as stats.example.com, routed to port 8000 here. Open it as soon as it's routed, as the first person there makes the first account.
   data_volume:
     label: Data
     type: volume

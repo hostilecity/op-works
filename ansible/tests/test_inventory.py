@@ -228,7 +228,7 @@ class RefusalTest(unittest.TestCase):
         self.path.write_text(generated(good + "  data_volume: data\n"))
         found, _ = inventory.host_vars(self.path, inventory.body(self.path), self.entries, ["data"])
         self.assertEqual(found["plausible_data_volume_path"], "/srv/data/plausible")
-        for bad in ("https://stats.example.com", "stats.example.com:8000", "Stats.example.com", "stats", "'*.example.com'", '"stats.example.com\\nX: y"', "[stats.example.com]"):
+        for bad in ("https://stats.example.com", "stats.example.com:8000", "Stats.example.com", "stats", "'*.example.com'", '"stats.example.com\\nX: y"', "[stats.example.com]", '"stats.example.com\\n"'):
             self.refused(generated(good.replace("stats.example.com", bad)), "valid hostname")
         self.refused(generated("docker: {}\nplausible: {}\n"), "plausible.hostname is required")
         self.refused(generated(good.replace("docker: {}\n", "")), "plausible needs docker on the same host")

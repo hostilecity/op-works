@@ -29,6 +29,6 @@ A pull request that changes `plausible_version` and the two database images toge
 
 ## Out of scope
 
-- **Backups.** The backup agent backs up the postgres role's databases only (ADR 0018), so nothing here is backed up. Losing it loses the statistics' history, not the sites. ClickHouse would need a method of its own.
+- **Backups.** The backup agent backs up the postgres role's databases only (ADR 0018), so nothing here is backed up. Losing it loses the statistics' history and Plausible's own accounts, site list and goals, which are set up again by hand. ClickHouse would need a method of its own.
 - **Email** (invitations and reports), Google integrations and city-level locations: inputs to add when wanted.
 - Ubuntu: as for the docker role it needs (`FR-8.7`).
