@@ -1593,7 +1593,7 @@
   spec: specs/request-steps.md
   goal: "Request instance becomes four steps, Instance, Volumes, Services and Review, and a request with a volume asks which disk each service's data goes on."
   done:
-  - "The owner has approved the request-steps-* mockups and answered the spec's question; the built screens match them at 1400 and 390 px."
-  - "With a volume in the request, a service that stores data is refused until its disk is chosen, on its step and at submit, and Review shows where each one's data will live."
+  - "The built screens match the request-steps-* mockups, which the owner approved on 2026-12-22, at 1400 and 390 px."
+  - "With a volume in the request, a service that stores data, an added Docker included, is refused until its disk is chosen, on its step and at submit, and Review shows where each one's data will live."
   - "Back, a reload, a refusal and a deploy between steps keep what was saved, with JavaScript or without; submitting checks everything again under the lock and makes one change."
   blocked_by: [SERVICES-MARKETPLACE]

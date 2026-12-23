@@ -53,10 +53,7 @@
 .ip .dkp .o .muted{margin-left:auto}
 .ip .dkp.badf .o{border-color:var(--bad);box-shadow:0 0 0 1px var(--bad)}
 .ip .dkp > .mono{overflow-wrap:anywhere}
-.ip .dkc summary{display:flex;justify-content:space-between;gap:12px;font-size:13px;cursor:pointer;list-style:none}
-.ip .dkc summary::-webkit-details-marker{display:none}
-.ip .dkc[open] summary{display:none}
-.ip .dkc .lnk,.ip .rs-opt summary{color:var(--accent);font-size:13px;cursor:pointer}
+.ip .rs-opt summary{color:var(--accent);font-size:13px;cursor:pointer}
 .ip .pks.one{grid-template-columns:minmax(0,1fr)}
 /* Review. */
 .ip .rs-p .sec-h .aside{font-size:14px;font-weight:500;color:var(--accent);text-decoration:none}

@@ -20,12 +20,11 @@ Implementation details for the GitHub issue with this key. Requirements: FR-2.2,
 
 Every field and rule of today's form keeps its function. Only the layout and the disk choice change. The rest of this spec is chosen while designing, and isn't his wording.
 
-## Question for the owner
+He approved the mockups the same day: "Looks great", in answer to "Do you approve the step form, with Docker asking for a disk too?"
 
-1. **When Docker is only added because Plausible or PostgreSQL needs it, should it ask for a disk too?** It holds what Docker downloads and its logs, and **the files of any app he later runs in Docker on this instance, as with Kamal, unless that app is set up to keep them elsewhere.** On the system disk, those are lost when the instance is rebuilt or retired, and the choice can't be changed later. Plausible's and PostgreSQL's own data isn't in there.
-   - **Suggested: don't ask, but say it.** With a volume in the request, Docker's card says "Its files go on System disk", with Change, and Review says it again. That is right for an instance that only runs Plausible or PostgreSQL. If he means to run his own apps there, he has to notice the line and press Change.
-   - **The other way:** ask, as for the others. One more choice each time, and nothing to miss.
-   - Docker picked by himself is asked either way.
+## Answered
+
+1. **Docker added because another service needs it asks for a disk too**, like any other service, whenever the request has a volume (2026-12-22). Docker keeps what it downloads, its logs, and the files of any app he later runs in it, unless that app is set up to keep them elsewhere. Its card says "Includes the files of apps you run in Docker."
 
 ## Mockups
 
@@ -121,16 +120,18 @@ One list in `VmRequest` maps each error to its step, and a spec fails if an erro
 
 ### The disk choice
 
-- **Asked for each placeable path of every service in the request, when it has a volume,** the ones added for another service too. Docker added for another is the one exception (the question above), marked in its catalog entry, so a service added later isn't quiet by accident. Radio buttons: System disk, then each volume with its size. None is chosen.
+- **Asked for each placeable path of every service in the request, when it has a volume.** One added because another needs it, Docker today, asks like one he picked. Radio buttons: System disk, then each volume with its size. None is chosen.
+- **Without JavaScript,** a service added by a tick shows after Continue, with its choice still to make.
 - **Each volume row has an id**, a number the draft gives it once and never again, also after the row is removed. New rows and attached ones both have one. A choice is saved by that id, never by the name, which can be blank, repeated, swapped between rows or used again. So a renamed volume keeps its choices, and a new volume with a removed one's name doesn't get them.
 - **The saved choice is one of four:** not chosen, the system disk, a row, or a row that is gone (with the name it had, to say it).
 
-| Choice | A service that is asked | Docker, added for another |
-|---|---|---|
-| Not chosen | Refused | The system disk, said on its card and on Review |
-| System disk | Accepted | Accepted |
-| A row | Accepted | Accepted |
-| A row that is gone | **Refused:** "Volume shop-data was removed. Choose again" | **Refused**, the same |
+| Choice | When the request is checked |
+|---|---|
+| Not chosen, with a volume in the request | **Refused:** "Choose where Plausible keeps its data" |
+| Not chosen, with no volume | The system disk |
+| System disk | Accepted |
+| A row | Accepted |
+| A row that is gone | **Refused:** "Volume shop-data was removed. Choose again" |
 
 - Refused on Services, on Review and at submit. **A choice never moves to the system disk by itself,** also when the last volume goes: System disk is then the only answer, and it still has to be picked (`states#d-gone-last`).
 - **No volumes, and no choice made before:** nothing is asked, and Review says "Data on System disk".
@@ -165,14 +166,14 @@ One list in `VmRequest` maps each error to its step, and a spec fails if an erro
 Not changed in the mockup pull request. In `docs/requirements.md`, FR-2.2 gains:
 
 > - The form has four steps: Instance, Volumes, Services and Review. Volumes and Services can be skipped. Going back keeps what was typed, and nothing is requested until Review is submitted. (Owner, 2026-12-22)
-> - When the request has a volume, each service picked that stores data asks which disk it goes on, with none preselected. Review shows where each service's data will live. (Owner, 2026-12-22)
+> - When the request has a volume, each service that stores data, one added because another needs it included, asks which disk it goes on, with none preselected. Review shows where each service's data will live. (Owner, 2026-12-22)
 
-If he agrees with the suggestion, one more sentence: "Docker added for another service goes on the system disk unless changed, and the form says so." `volume-roles.md` says "System disk (the default)" for Request instance too: it then says so for the install dialog only.
+`volume-roles.md` says "System disk (the default)" for Request instance too: it then says so for the install dialog only.
 
 ## Tests
 
 - Every check in `spec/requests/vm_requests_spec.rb` and `vm_request_volumes_spec.rb` still holds, at its step and at submit.
-- The disk: with a volume, not chosen is refused at Services **and** when posted straight to submit. System disk and each volume are accepted. No volumes: not asked. A volume added later: asked. A service added for another, other than Docker: asked.
+- The disk: with a volume, not chosen is refused at Services **and** when posted straight to submit. System disk and each volume are accepted. No volumes: not asked. A volume added later: asked. Docker added by Plausible: asked, and refused when not chosen.
 - **Docker, added by Plausible, put on a volume that is then removed:** refused on Services, Review and submit, with other volumes left and with none. The same for Plausible.
 - Row ids: a rename keeps the choice; two rows swapping names keep theirs; a removed row's name used again doesn't bring its choice back; blank and repeated names don't mix up choices; an unknown id is refused.
 - Back, a step in the indicator, a refusal and a reload keep every value, an unfinished one included. A volume attached before a tenant change.
