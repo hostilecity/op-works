@@ -155,8 +155,10 @@ RSpec.describe Runs::ServicesRestartJob do
 
     answer({ "error" => "The restart script stopped (exit 1): Traceback" })
     expect(restart).to have_attributes(failure_reason: "error", summary: "The console can't tell whether they are all back.")
-    answer(nil, recap: "ok=1 changed=0 unreachable=1 failed=0")
+    answer(nil, recap: "ok=0 changed=0 unreachable=1 failed=0")
     expect(restart).to have_attributes(failure_reason: "check_failed", summary: "web can't be reached. Nothing was restarted.")
+    answer(nil, recap: "ok=1 changed=0 unreachable=1 failed=0") # it got in, and was cut off later
+    expect(restart).to have_attributes(failure_reason: "check_failed", summary: "The console can't tell whether they are all back.")
     fake.join("out").write("PLAY RECAP ****\n")
     expect(restart.summary).to eq("The console can't tell whether they are all back.")
     answer(nil)
@@ -181,18 +183,75 @@ RSpec.describe Runs::ServicesRestartJob do
     expect(restart).to have_attributes(failure_reason: "error", summary: "kamal-proxy isn't there any more.")
   end
 
-  it "lets only the Retry of a restart that left its container down start it" do
-    again = lambda do |name|
+  # Which stopped container a restart may start: the one that the last restart to touch it may have left down.
+  describe "a Retry" do
+    let(:request) { DockerRequest.new(instance: Instance.find_by!(name: "web")) }
+
+    def one(name = "kamal-proxy")
       run = Runs.restart_services!(tenant: "web", name: "web", actor: operator, container: name)
       described_class.perform_now(run.id)
-      JSON.parse(calls.last["args"].find { _1.include?("services_restart_retry") })["services_restart_retry"]
+      run.reload
     end
-    answer({ "docker" => { "active" => true }, "containers" => [ containers.last.merge("problem" => "it didn't start again") ] })
-    expect(again.("kamal-proxy")).to be(false)
-    expect(Run.where(job_type: "services_restart").last.summary).to eq("kamal-proxy didn't start again.")
-    expect(again.("kamal-proxy")).to be(true)
-    expect(again.("postgres")).to be(false)
-    expect(again.("kamal-proxy")).to be(false) # another was restarted since
+
+    def down! = answer({ "docker" => { "active" => true }, "containers" => [ containers.last.merge("problem" => "it didn't start again") ] })
+
+    def up! = answer({ "docker" => { "active" => true }, "containers" => containers })
+
+    def retry_given = JSON.parse(calls.last["args"].find { _1.include?("services_restart_retry") })["services_restart_retry"]
+
+    it "may start the one a restart of it left down, until it is back" do
+      down!
+      one
+      expect(retry_given).to be(false)
+      expect([ request.retries?("kamal-proxy"), request.retries?("postgres") ]).to eq([ true, false ])
+      up!
+      one
+      expect(retry_given).to be(true)
+      expect(request.retries?("kamal-proxy")).to be(false)
+    end
+
+    it "looks past restarts of another container, and those that touched nothing" do
+      down!
+      one
+      up!
+      one("postgres")
+      answer(nil, recap: "ok=0 changed=0 unreachable=1 failed=0")
+      one
+      restart
+      answer({ "busy" => true })
+      restart
+      answer({ "docker" => { "active" => true }, "containers" => [], "error" => "kamal-proxy was replaced by a newer one" })
+      one
+      allow(guest).to receive(:ipv4).and_return(nil)
+      one # refused before its play
+      expect(request.retries?("kamal-proxy")).to be(true)
+    end
+
+    it "counts Restart all: by the names it left down, all of them with Docker, and as over once it brought them back" do
+      answer({ "docker" => { "active" => true }, "containers" => containers.map { _1["name"] == "web-web-1a2b" ? _1 : _1.merge("problem" => "docker start failed: no") } })
+      expect(restart.summary).to eq("postgres and kamal-proxy didn't start again. The other one did.")
+      expect(%w[postgres kamal-proxy web-web-1a2b].map { request.retries?(_1) }).to eq([ true, true, false ])
+      answer({ "docker" => { "active" => false }, "containers" => [] })
+      restart
+      expect(request.retries?("web-web-1a2b")).to be(true)
+      answer({ "docker" => { "active" => true }, "containers" => [ containers.first.merge("problem" => "its resolv.conf names no upstream resolver") ] })
+      restart
+      expect(request.retries?("postgres")).to be(false) # it runs
+      up!
+      restart
+      expect(request.retries?("kamal-proxy")).to be(false)
+    end
+
+    it "counts one that ran past its limit, was cut off, or reported nothing as one that may have left it down" do
+      up!
+      fake.join("ansible-playbook").write(fake.join("ansible-playbook").read.sub(/^for a;/, "sleep 5\nfor a;"))
+      stub_const("Runs::ServicesRestartJob::ANSIBLE_TIMEOUT", 1)
+      expect(one).to have_attributes(state: "failed", failure_reason: "error", summary: nil)
+      expect(described_class.unknown?(Run.where(job_type: "services_restart").last)).to be(true)
+      expect(request.retries?("kamal-proxy")).to be(true)
+      Run.where(job_type: "services_restart").last.update_columns(failure_reason: "interrupted")
+      expect(request.retries?("kamal-proxy")).to be(true)
+    end
   end
 
   describe "its turn" do

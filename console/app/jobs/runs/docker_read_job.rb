@@ -63,7 +63,7 @@ module Runs
         "health" => row["health"].presence_in(HEALTH), "since" => time(row["since"]), "restarts" => row["restarts"].to_i, "image" => image,
         "newer" => (tags.newer?(image, Array(row["digests"]).grep(DIGEST)) if image && row["kind"] != "app"),
         "ports" => Array(row["ports"]).grep(Hash).filter_map { { "port" => _1["port"].to_i, "local" => _1["local"] == true } if _1["port"].to_i.between?(1, 65_535) }.first(20),
-        "starts_itself" => row["starts_itself"] == true, "long_lived" => row["long_lived"] == true,
+        "starts_itself" => row["starts_itself"] == true, "long_lived" => row["long_lived"] == true, "replaced" => row["replaced"] == true,
         "looks_up_names" => (row["looks_up_names"] if [ true, false ].include?(row["looks_up_names"])) }
     end
 

@@ -128,7 +128,7 @@ module DockerHelper
 
   def docker_done(run) = (Line.new(level: :ok, words: run.summary, run:) if run.finished_at > DockerRequest::SHOWN_FOR.ago)
 
-  def docker_unknown?(run) = run.failure_reason == "interrupted" || run.summary == Runs::ServicesRestartJob::UNKNOWN
+  def docker_unknown?(run) = Runs::ServicesRestartJob.unknown?(run)
 
   def docker_sentence(words) = words.to_s.end_with?(".") ? words : "#{words}."
 end

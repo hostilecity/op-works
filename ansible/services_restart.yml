@@ -23,6 +23,10 @@
     services_restart_container: ""
     services_restart_retry: false
   tasks:
+    # Alone first, so that a run which can't get in is told from one cut off later: only then was nothing restarted.
+    - name: Sign in
+      ansible.builtin.ping:
+
     - name: Wait for a runner job to end
       ansible.builtin.command:
         argv: [pgrep, -f, "[b]in[^/]*/Runner[.]Worker"]

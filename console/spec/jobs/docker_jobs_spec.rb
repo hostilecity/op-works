@@ -98,11 +98,25 @@ RSpec.describe "Docker runs" do # rubocop:disable RSpec/DescribeClass
 
     it "compares the tag's digest with the instance's, by a HEAD, which is no pull, once a day for each image" do
       expect(described_class.new.newer?("postgres:17", [ digest ])).to be(true)
-      expect(described_class.new.newer?("postgres:17", [ digest, there ])).to be(false) # another instance
+      expect(described_class.new.newer?("postgres:17", [ digest ])).to be(true) # another instance with the same build
       expect(a_request(:head, /registry-1/)).to have_been_made.once
       expect(a_request(:get, /registry-1/)).not_to have_been_made
       travel(25.hours) { described_class.new.newer?("postgres:17", [ digest ]) }
       expect(a_request(:head, /registry-1/)).to have_been_made.twice
+    end
+
+    it "asks again once the instance has another build, so an update made today isn't said to be missing" do
+      kept = "sha256:#{'c' * 64}"
+      stub_request(:head, "https://registry-1.docker.io/v2/library/postgres/manifests/17").to_return({ headers: { "Docker-Content-Digest" => kept } }, { headers: { "Docker-Content-Digest" => there } })
+      expect(described_class.new.newer?("postgres:17", [ digest ])).to be(true)
+      expect(described_class.new.newer?("postgres:17", [ there ])).to be(false) # published and pulled since
+    end
+
+    it "takes only a well-formed digest" do
+      [ nil, "", "sha256:abc", "md5:#{'b' * 32}", "sha256:#{'b' * 64}x", "x sha256:#{'b' * 64}", "sha256:#{'B' * 63}g" ].each_with_index do |said, i|
+        stub_request(:head, "https://registry-1.docker.io/v2/library/postgres/manifests/17").to_return(headers: { "Docker-Content-Digest" => said }.compact)
+        expect(described_class.new.newer?("postgres:17", [ "sha256:#{i.to_s * 64}" ])).to be_nil
+      end
     end
 
     it "says nothing when it can't know, and never asks a host that an image's name chooses" do

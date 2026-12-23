@@ -36,16 +36,17 @@ class DockerRequest
 
   def console? = MoveRequest.console_vm?(instance)
 
-  # Whether this container may be restarted: it runs, as far as the last read knows, or the last restart was of it and may have
-  # left it down. One that failed before it touched anything didn't.
-  def restarts?(container) = container.restartable? || retries?(container.name)
+  # Whether this container may be restarted: it runs, as far as the last read knows, or the last restart that touched it may
+  # have left it down, and no deploy has put a newer one in its place since.
+  def restarts?(container) = container.restartable? || (!container.replaced && retries?(container.name))
 
-  # before: a run's own place, on the worker.
+  # By the last restart that may have touched the container: of it or of all, not one of another, nor one that changed
+  # nothing. before: a run's own place, on the worker. The instance's own script looks for a newer one again.
   def retries?(name, before: nil)
-    runs = Run.where(job_type: "services_restart", root: instance.tenant).where("parameters->>'instance' = ?", instance.name)
+    runs = Run.where(job_type: "services_restart", root: instance.tenant, state: Run::FINISHED).where("parameters->>'instance' = ? AND coalesce(parameters->>'container', ?) = ?", instance.name, name, name)
     runs = runs.where(id: ...before.id) if before
-    last = runs.order(:id).last
-    last.present? && last.failed? && last.parameters["container"] == name && Runs::ServicesRestartJob.left_down?(last)
+    last = runs.order(id: :desc).limit(100).find { Runs::ServicesRestartJob.touched?(_1) }
+    last.present? && Runs::ServicesRestartJob.left_down?(last, name)
   end
 
   # The change on the instance that has its turn already, or nil.

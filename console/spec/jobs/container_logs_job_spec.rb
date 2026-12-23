@@ -106,6 +106,16 @@ RSpec.describe Runs::ContainerLogsJob do
       expect(texts.sole).not_to match(/own-|zzz/)
     end
 
+    it "drops as much of a cut line as the longest secret, when that is more than 512 characters" do
+      long = "l0ng-#{'v.' * 447}v" # no shape of a secret's own; as base64, 1,200
+      ServiceSecret.put!(name: "BIG_LOGIN", value: long, actor: operator)
+      container(log: [ "#{"#{long} " * 5}#{'c ' * 1300}#{long} end" ]) # 7,105 before the last, of which 895 characters are read
+      line = texts.sole
+      expect(line).to start_with("[hidden] [hidden]").and end_with("c c ")
+      expect(line).not_to match(/l0ng|v\.v/)
+      expect(line.length).to eq(5 * 9 + 2_600 + 895 - 1_200)
+    end
+
     it "carries a full 512 KB of what JSON would write longest" do
       container(log: Array.new(1_000) { "<&>" * 170 })
       answer, run = read(lines: 1_000)

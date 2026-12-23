@@ -28,8 +28,24 @@ module Runs
     NAMES = /resolv|getent/
     HOST = /\A[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?\z/i
 
-    # Whether a failed restart may have stopped what it didn't start again.
-    def self.left_down?(run) = run.failure_reason == "interrupted" || run.summary == UNKNOWN || run.summary.to_s.include?("didn't start again")
+    DOCKER_DOWN = "Docker didn't start again, so none of its containers run.".freeze
+    # How the summary of one that stopped before it touched a container ends, or is.
+    NOTHING = /[Nn]othing was restarted\.\z|isn't there any more\.\z|so it wasn't restarted\.\z|by a newer one\.\z|\ADocker isn't running\.\z/
+
+    # Whether a finished restart may have touched a container: its play began, as its log says however it ended, and it
+    # isn't known to have stopped before that.
+    def self.touched?(run) = !NOTHING.match?(run.summary.to_s) && run.log_lines.where("text LIKE '$ ansible-playbook services_restart.yml%'").exists?
+
+    # Whether how it ended isn't known: cut off, at its time limit, or without a report.
+    def self.unknown?(run) = run.failed? && touched?(run) && (run.summary.blank? || run.summary == UNKNOWN)
+
+    # Whether one that touched the container may have left it down.
+    def self.left_down?(run, name)
+      return false unless run.failed?
+      return true if unknown?(run) || run.summary == DOCKER_DOWN
+
+      run.summary[/\A(.+?) didn't start again\./, 1].to_s.split(/, and |, | and /).include?(name)
+    end
 
     def secrets_for(run) = super.merge("vsphere_password" => @credentials["vsphere"])
 
@@ -45,14 +61,15 @@ module Runs
         request.take_turn!(run)
       end
 
-      # A container that isn't running is only started where the last restart, of it, left it so.
+      # A container that isn't running is only started where the last restart that touched it left it so.
       extra_vars = { services_restart_container: @container, services_restart_retry: request.retries?(@container, before: run) } if @container
       in_workspace(run) do |workspace|
         run.update_columns(commit_sha: clone(log, workspace))
         host = ansible_host(log, workspace, tenant, name)
         reach!(log, host, Tenant.by_key(tenant), name)
         recap = @recap = playbook(log, workspace, host, {}, check: false, file: "services_restart.yml", extra_vars:)
-        fail!(run, "check_failed", "#{name} can't be reached. Nothing was restarted.") if recap&.unreachable&.positive?
+        # The play's first task only signs in: past it, what was restarted isn't known.
+        fail!(run, "check_failed", "#{name} can't be reached. Nothing was restarted.") if recap&.unreachable&.positive? && recap.ok.zero?
         fail!(run, "check_failed", UNKNOWN) unless recap&.finished?
 
         finished(run, log, name, reported(run))
@@ -97,7 +114,7 @@ module Runs
       unless docker["active"]
         Array(docker["journal"]).last(20).each { log.console("  journal: #{_1.to_s.first(300)}") }
         log.console("docker.service is #{docker['state'].to_s.first(20).presence || 'in an unknown state'}.")
-        fail!(run, "check_failed", "Docker didn't start again, so none of its containers run.")
+        fail!(run, "check_failed", DOCKER_DOWN)
       end
 
       containers.each { log.console(line(_1)) }

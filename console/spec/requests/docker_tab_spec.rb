@@ -87,10 +87,16 @@ RSpec.describe "Docker tab", :signed_in, type: :request do
       expect(flash[:alert]).to eq("shop-web-9b0e771 isn't running: a restart would start it.")
 
       failed = run!("services_restart", state: "failed", failure_reason: "check_failed", summary: "web-1 can't be reached. Nothing was restarted.", finished_at: Time.current, parameters: { container: "shop-web-9b0e771" })
+      played = -> { failed.log_lines.create!(position: 1, stream: "console", text: "$ ansible-playbook services_restart.yml --limit web-1.example.net") }
+      played.call
       expect { ask.call }.not_to change(Run, :count) # that one touched nothing
       failed.update_columns(summary: "shop-web-9b0e771 didn't start again.")
       expect(words(tab(dialog: "restart", container: "shop-web-9b0e771").at_css("#docker_dialog h2"))).to eq("Restart shop-web-9b0e771?")
       expect(tab(dialog: "restart", container: "shop-web-other").at_css("#docker_dialog")).to be_nil
+      docker_read!(containers: [ docker_container("shop-web-9b0e771", state: "exited", replaced: true) ]) # a deploy since
+      expect { ask.call }.not_to change(Run, :count)
+      expect(tab(dialog: "restart", container: "shop-web-9b0e771").at_css("#docker_dialog")).to be_nil
+      docker_read!
       expect { ask.call }.to change(Run, :count).by(1)
     end
 
@@ -122,6 +128,7 @@ RSpec.describe "Docker tab", :signed_in, type: :request do
       expect(tab.at_css("#docker_restart_line")).to be_nil
       run.update_columns(state: "failed", failure_reason: "check_failed", summary: "kamal-proxy didn't start again. The other 3 did.")
       expect(words(tab.at_css("#docker_restart_line"))).to eq("kamal-proxy didn't start again. The other 3 did. Details Retry")
+      run.log_lines.create!(position: 1, stream: "console", text: "$ ansible-playbook services_restart.yml --limit web-1.example.net")
       run.update_columns(failure_reason: "interrupted", summary: nil, finished_at: 1.minute.from_now)
       expect(words(tab.at_css("#docker_restart_line"))).to eq("The console can't tell whether they are all back. Details Check again")
       DockerRead.sole.update_columns(found_at: 2.minutes.from_now)

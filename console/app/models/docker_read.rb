@@ -33,7 +33,7 @@ class DockerRead < ApplicationRecord
   end
 
   # One container, as the read found it.
-  Container = Data.define(:name, :kind, :tier, :state, :health, :since, :restarts, :image, :newer, :ports, :starts_itself, :long_lived, :looks_up_names) do
+  Container = Data.define(:name, :kind, :tier, :state, :health, :since, :restarts, :image, :newer, :ports, :starts_itself, :long_lived, :looks_up_names, :replaced) do
     def self.from(row) = new(**members.index_with { row[_1.to_s] }, since: Time.zone.parse(row["since"].to_s))
 
     def running? = state == "running" || restarting? || state == "paused"

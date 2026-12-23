@@ -385,6 +385,29 @@ class TabTest(unittest.TestCase):
         self.run_with(answer, "x", "shop-web-1")
         self.assertTrue([c for c in calls if "restart" in c])
 
+    def test_a_retry_never_starts_one_that_a_deploy_replaced(self):
+        def named(cid, name, status, **labels):
+            made = container(cid, name, labels={"service": "shop", "role": "web", **labels}, running=status == "running")
+            made["State"]["Status"] = status
+            return made
+
+        old = named("o", "shop-web-old", "exited")
+        for other, refused in ((named("n", "shop-web-new", "running"), True), (named("n", "shop-web-new", "restarting"), True), (named("n", "shop-web-new", "exited"), False),
+                               (named("n", "shop-job-new", "running", role="job"), False), (named("n", "shop-web-stg", "running", destination="staging"), False)):
+            answer, calls = self.docker([old, other])
+            report = self.run_with(answer, "x", "shop-web-old", "retry")
+            self.assertEqual(report.get("error"), "shop-web-old was replaced by a newer one" if refused else None, other["Name"])
+            self.assertEqual(bool([c for c in calls if "restart" in c]), not refused)
+            self.assertEqual({c["name"]: c["replaced"] for c in self.run_with(answer, "--read")["containers"]}, {"shop-web-old": refused, other["Name"][1:]: False})
+        proxy = container("p", "kamal-proxy", image="basecamp/kamal-proxy:v1", running=False)
+        proxy["State"]["Status"] = "exited"
+        answer, calls = self.docker([proxy, named("n", "shop-web-new", "running")])
+        self.assertIsNone(self.run_with(answer, "x", "kamal-proxy", "retry").get("error"))
+        # Nor does Restart all, from the list an earlier one kept.
+        new = named("n", "shop-web-new", "running")
+        with mock.patch.object(restart, "inspect", lambda ids: [c for c in (old, new) if c["Id"] in ids]):
+            self.assertEqual([c["Id"] for c in restart.listed(["n"], ["o"])], ["n"])
+
     def test_one_that_is_gone_or_only_an_id_restarts_nothing(self):
         answer, calls = self.docker([self.web()])
         for wanted in ("shop-web-2", "w" * 64):

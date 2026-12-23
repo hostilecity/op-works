@@ -36,14 +36,14 @@ In `docs/mockups/console/`: `services-v3-docker.html` (the tab), `services-v3-do
 - **A script on the instance picks the fields.** `docker inspect` also has each container's environment, command and labels, which can hold secrets, so its output never leaves the instance.
 - **Per container:** name, kind (PostgreSQL, app, proxy, kept for rollback, other), state, health, since when, restarts, image and tag, published ports, whether it starts by itself, and whether it can look up names (`services_restart.py`'s check of its resolvers).
 - **Of Docker:** its version, disk use by kind, and the unused images with their sizes.
-- **Newer build:** the tag's digest in its registry isn't the one here. Asked by the worker, without signing in, so only for public images, and only of Docker Hub and ghcr.io: an image's name never chooses which host the worker talks to. A `HEAD`, which Docker Hub doesn't count as a pull, once a day for each image. Not known shows nothing. The console never pulls an app's image.
+- **Newer build:** the tag's digest in its registry isn't the one here. Asked by the worker, without signing in, so only for public images, and only of Docker Hub and ghcr.io: an image's name never chooses which host the worker talks to. A `HEAD`, which Docker Hub doesn't count as a pull, once a day for each image and the build an instance has of it. Not known shows nothing. The console never pulls an app's image.
 
 ## Restarts
 
 The `services_restart` run, with an optional container. Its button moves here from the Services tab.
 
 - **Restart all** is today's run: Docker itself, then the long-lived containers in order. Restarting Docker also stops any container that doesn't start by itself, so the dialog names those.
-- **Restart one** restarts that container alone, then checks it. It doesn't restart Docker. Only one that is running or restarting: Docker's restart would start any other, such as an old release's beside the new one. Retry alone may start one, and only the one its own failed run left down.
+- **Restart one** restarts that container alone, then checks it. It doesn't restart Docker. Only one that is running or restarting: Docker's restart would start any other, such as an old release's beside the new one. Retry alone may start one: the one that the last restart to touch it may have left down, by that run's own words, or because how it ended isn't known. Never once a deploy has put a newer one in its place (Kamal's app, role and destination, or Compose's service): the instance's script looks for one again.
 - **The container** is checked against the last read and `[a-zA-Z0-9][a-zA-Z0-9_.-]*`, and looked up again on the instance.
 - **Confirmed and audited, with no code,** as the runner's restart is.
 - **It takes turns** on the instance's Ansible key, with services runs, maintenance switches, reboots and reads. A rename, move, resize, rebuild or retire of the instance has no such key: whichever took its turn first goes first, and the other waits, parked (`DockerRequest`, `Runs::ApplyJob#take_turn!`). A press stands for 15 minutes, as Reboot's.

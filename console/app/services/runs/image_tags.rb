@@ -5,7 +5,7 @@ module Runs
   #
   # Nothing is pulled, and nothing counts as one: a HEAD of the manifest, which Docker Hub doesn't count against its limit
   # for an address (100 pulls in 6 hours), where a GET would, and deploys share that address. Each image is asked about once
-  # a day at most, whatever the answer and however many instances have it.
+  # a day at most for each build of it that instances have, so an instance that was just updated is asked about anew.
   class ImageTags
     REGISTRIES = { "docker.io" => [ "https://auth.docker.io/token?service=registry.docker.io", "https://registry-1.docker.io" ], "ghcr.io" => [ "https://ghcr.io/token?service=ghcr.io", "https://ghcr.io" ] }.freeze
     REPOSITORY = %r{\A[a-z0-9]+(?:[._-]+[a-z0-9]+)*(?:/[a-z0-9]+(?:[._-]+[a-z0-9]+)*)+\z}
@@ -20,7 +20,7 @@ module Runs
     def newer?(image, digests)
       return nil if digests.empty?
 
-      there = Rails.cache.fetch("image_tag:#{image}", expires_in: AGAIN_AFTER) { digest(image).to_s }
+      there = Rails.cache.fetch("image_tag:#{image}:#{digests.sort.join(',')}", expires_in: AGAIN_AFTER) { digest(image).to_s }
       digests.exclude?(there) if there.present?
     end
 
