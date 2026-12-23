@@ -65,7 +65,7 @@ class VmRequest
   end
 
   with_options if: -> { checking?("instance") } do
-    validates :tenant, inclusion: { in: ->(_) { Tenants::Roots.tenants }, message: "isn't a tenant" }
+    validates :tenant, inclusion: { in: ->(_) { Tenants::Roots.tenants }, message: ->(request, _) { request.tenant.present? ? "isn't a tenant" : "is required" } }
     validate :tenant_has_room
     validate :name_is_free
     validate :dns_zone_is_offered
@@ -549,7 +549,7 @@ class VmRequest
     end
   end
 
-  # A catalog size's disk when none is typed.
+  # A catalog size's disk.
   def default_disk_gb(type) = type&.disk_gb
 
   # Whether <name>-vm already resolves in one of the zones (P2-REQUEST): a record Terraform doesn't manage

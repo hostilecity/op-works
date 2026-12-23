@@ -47,6 +47,10 @@ In `docs/mockups/console/`, each named `request-steps-*.html`:
 | Review with a problem on an earlier step | `review-problem` |
 | Every other state, the step indicator on a phone included | `states` |
 
+**The system disk is asked only for a Custom size** (owner, 2026-12-23): a size from the catalog brings its own. The mockups were changed to match.
+
+**No tenant is chosen for him** (owner, 2026-12-23), unless he opens the form from a tenant's page or a list of one tenant's instances.
+
 **One line differs from the approved mockups:** Plausible's card says "Web analytics for your sites. Needs 2 GB of memory." The mockups leave out the memory, which matters to the choice.
 
 ## How it works today
