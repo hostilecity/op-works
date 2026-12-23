@@ -7,8 +7,9 @@ module Runs
   #
   # - described: a rule for this kind of change and this resource takes it, and each setting it changes is really in the
   #   rows and effects, before and after (vouched?), or is on the short list of harmless ones (Harmless);
-  # - anything else: listed whole in "also", by address, action and each changed setting. A setting, a resource type, an
-  #   action or an address no rule knows lands here, so nothing is ever left out. complete ("Nothing else changes") is
+  # - anything else: listed in "also", by address and action. One a rule describes but for a setting or two is listed with
+  #   those only, as its rows say the rest; any other is listed whole, with each changed setting. A setting, a resource
+  #   type, an action or an address no rule knows lands here, so nothing is ever left out. complete ("Nothing else changes") is
   #   true only when also is empty, and never for a services change, whose check can't prove it.
   #
   # Values Terraform marks sensitive are never read (Runs::PlanAction), and one without a rule is shown only when its
@@ -61,7 +62,12 @@ module Runs
       about_services if @change.kind == "request" # after the instance they go on
       nothing_planned
       # Only once every rule has written, since one thing's setting may be said in another's row.
-      @actions.each { |action| list(action) unless ruled.any? { _1.equal?(action) } && vouched?(action) }
+      @actions.each do |action|
+        described = ruled.any? { _1.equal?(action) }
+        next if described && vouched?(action)
+
+        list(action, but: (unsaid(action) if described && said?(action) && !action.delete? && !action.forget?))
+      end
       outputs.each { |root, name, change| list_output(root, name, change) unless output_described?(root, name, change) }
       @plans.each { |root, plan| around(root, plan) }
       marked
@@ -95,12 +101,19 @@ module Runs
     # differ and that a row or an effect really has. The one way past that is HARMLESS, a short list with a reason each.
     # So a rule that takes an action and leaves a setting out can't make the summary say nothing else changes.
     def vouched?(action)
-      told = @parts.key?(action) || @texts[action].any?
-      return told if action.delete? || action.forget?
-      return false if action.create? && !told
+      return said?(action) if action.delete? || action.forget?
+      return false if action.create? && !said?(action)
       return false if action.update? && action.changed.all? { PlanSettings.provider_only?(action.type, _1) }
 
-      action.changed.all? { |leaf| (PlanSettings.nobodys?(action, leaf) && !off?(action, leaf)) || harmless?(action, leaf) || told?(action, leaf) || renamed?(action, leaf) }
+      unsaid(action).empty?
+    end
+
+    # Whether a row or an effect is about the action.
+    def said?(action) = @parts.key?(action) || @texts[action].any?
+
+    # The settings it changes that neither the page's words nor a reason accounts for.
+    def unsaid(action)
+      action.changed.reject { |leaf| (PlanSettings.nobodys?(action, leaf) && !off?(action, leaf)) || harmless?(action, leaf) || told?(action, leaf) || renamed?(action, leaf) }
     end
 
     def told?(action, leaf)
@@ -205,11 +218,17 @@ module Runs
     # An action no rule describes, whole: every setting it changes by name, and its value where it may be shown. One
     # that creates leaves out what nobody set, of a type whose settings are known, and one made again what only the
     # provider keeps, which is new each time; one that only deletes says so.
-    def list(action)
-      leaves = action.delete? || action.forget? ? [] : action.changed
-      leaves = leaves.reject { action.create? && set_by_nobody?(action, _1) }
-      leaves = leaves.reject { PlanSettings.provider_only?(action.type, _1) } if action.replace?
+    # but: the only settings the page doesn't say of one a rule describes, which are then all that is listed.
+    def list(action, but: nil)
+      leaves = but.presence || whole(action)
       @also << { "address" => action.address, "root" => Tenants::Roots.label(action.root), "action" => action.words, "own" => own_thing?(action.address), "changes" => leaves.map { listed(action, _1) } }.compact
+    end
+
+    def whole(action)
+      return [] if action.delete? || action.forget?
+
+      leaves = action.changed.reject { action.create? && set_by_nobody?(action, _1) }
+      action.replace? ? leaves.reject { PlanSettings.provider_only?(action.type, _1) } : leaves
     end
 
     def set_by_nobody?(action, leaf)

@@ -58,7 +58,7 @@ module Renames
     if record
       was, now = dns
       change = if was == now then planned("module.#{new}.cloudflare_record.this[0]", "no-op", before: record_of(was), after: record_of(was))
-      else planned("module.#{new}.cloudflare_record.this[0]", %w[delete create], before: record_of(was).merge("id" => "r1", "hostname" => "#{was}.example.net"), after: record_of(now).except("value"),
+      else planned("module.#{new}.cloudflare_record.this[0]", %w[delete create], before: held_record(was), after: record_of(now).except("value"),
                    unknown: { "id" => true, "hostname" => true, "value" => true }, **record)
       end
       changes << (renamed ? moved(change, "module.#{old}.cloudflare_record.this[0]") : change)
@@ -71,6 +71,9 @@ module Renames
   end
 
   def record_of(label) = record(label, content: "192.0.2.10")
+
+  # A record as state has it once the provider has read it from Cloudflare: what its file leaves out is "", false or [].
+  def held_record(label) = record_of(label).merge("id" => "r1", "hostname" => "#{label}.example.net", "comment" => "", "proxied" => false, "tags" => [])
 
   # The network project's: web-1's aliases moved and renamed, and the rule on it.
   def rename_rules_plan(old = "web-1", new = "shop-1", dns: %w[web-1-vm.example.net shop-1-vm.example.net], extra: [], hosts: {}, filter: {})
