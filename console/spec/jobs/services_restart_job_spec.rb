@@ -220,7 +220,9 @@ RSpec.describe Runs::ServicesRestartJob do
       restart
       answer({ "busy" => true })
       restart
-      answer({ "docker" => { "active" => true }, "containers" => [], "error" => "kamal-proxy was replaced by a newer one" })
+      answer({ "docker" => { "active" => true }, "containers" => [], "error" => "kamal-proxy was replaced by kamal-proxy.2" })
+      one
+      answer({ "docker" => { "active" => true }, "containers" => [], "error" => "kamal-proxy was replaced by kamal-proxy.2, which isn't running: restart that one, or deploy again" })
       one
       allow(guest).to receive(:ipv4).and_return(nil)
       one # refused before its play
@@ -240,6 +242,22 @@ RSpec.describe Runs::ServicesRestartJob do
       up!
       restart
       expect(request.retries?("kamal-proxy")).to be(false)
+    end
+
+    it "looks past a Restart all whose report doesn't name it" do
+      down!
+      one
+      answer({ "docker" => { "active" => true }, "containers" => [ containers.first, containers.last.merge("name" => "kamal-proxy-2") ] })
+      expect(restart.state).to eq("succeeded")
+      expect(request.retries?("kamal-proxy")).to be(true)
+    end
+
+    it "says that a deploy is the way on once an app's container fails to start a second time" do
+      failing = containers.map { _1["name"] == "kamal-proxy" ? _1 : _1.merge("problem" => "docker start failed: no", "kind" => _1["name"] == "postgres" ? "postgres" : "app") }
+      answer({ "docker" => { "active" => true }, "containers" => failing })
+      expect(restart.summary).to eq("postgres and web-web-1a2b didn't start again. The other one did.")
+      expect(restart.summary).to eq("postgres and web-web-1a2b didn't start again. The other one did. Deploy again to bring back web-web-1a2b.")
+      expect(%w[postgres web-web-1a2b kamal-proxy].map { request.retries?(_1) }).to eq([ true, true, false ])
     end
 
     it "counts one that ran past its limit, was cut off, or reported nothing as one that may have left it down" do
