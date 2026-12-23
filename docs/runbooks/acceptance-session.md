@@ -11,7 +11,7 @@ About two hours, on one throwaway instance and the one that takes over its volum
 | #41 | PostgreSQL installed from the form, with the app's user and databases |
 | #177 | Two instances of one tenant reach each other; another tenant's reaches only what a rule allows |
 
-**You press everything in the console,** on a phone or a computer. **The script looks at the result from your Mac.** It changes the trial instance in three places only (`drift`, `mount`, `backup`), each with its way back, and it never touches another instance. The names here are examples.
+**You press everything in the console,** on a phone or a computer. **The script looks at the result from your Mac.** It changes the trial instance in three places only (`drift`, `mount`, `backup`), each with its way back. The instance itself refuses each change unless it has the trial's name and this session's mark. The names here are examples.
 
 ## Before the session
 
@@ -43,11 +43,11 @@ On the VPN, with your SSH key loaded, in your clone on up-to-date `main`:
 
 ```
 cd docs/runbooks/acceptance-session
-./session.sh setup engineer@console-vm.example.net
+./session.sh setup engineer@console-vm.example.net trial-1
 ./session.sh secret
 ```
 
-Use the console's own server in the first command: the script goes through it to reach the trial. **Expect** `Ready.`
+Use the console's own server in the first command: the script goes through it to reach the trial. `trial-1` is the name you'll give the instance. **Expect** `Ready.`
 
 The second makes a password for this session and puts it on the clipboard. It never shows it. In the console, open **Settings › Service secrets**. Name: `TRIAL_DB_PASSWORD`. Value: paste. **Save.** Then copy something else, so it isn't left on the clipboard.
 
@@ -68,9 +68,9 @@ The second makes a password for this session and puts it on the clipboard. It ne
 3. **Services.** Tick **PostgreSQL**. Docker is added with it.
    - Application user: `trial`
    - Databases: `trial_app, trial_app_cache, trial_app_queue, trial_app_cable`
-   - Application user's password: `TRIAL_DB_PASSWORD`. That's the secret's name, not the password.
-   - Store PostgreSQL's data on: **data**
-   - Store Docker's data on: **data**
+   - Password (name of a saved secret): `TRIAL_DB_PASSWORD`. That's its name, not the password.
+   - Store its data on: **data**
+   - On Docker's card, Store its files on: **data**
    - Backups: **Daily**, at any time
 4. **Review** must say both services are on volume **data**. **Request instance**, then approve.
 
@@ -90,15 +90,15 @@ On your Mac, with the address from trial-1's page:
 ./session.sh git
 ```
 
-Then three pages. On each: click on the page, select all, copy, and run the command beside it.
+Then three copies. For each: click on the page, select all, copy, and run the command beside it.
 
 | Page | Command |
 |---|---|
 | Step 1's change, with **Technical details** open | `./session.sh page change` |
-| That change's **Install its services** log | `./session.sh page run-log` |
+| The same page, with **Install its services** open and its log loaded | `./session.sh page run-log` |
 | **Settings › Service secrets** | `./session.sh page secrets` |
 
-**Expect** `PASS` each time. **If one says `FOUND`, don't paste that page anywhere.** Paste only the script's line.
+It stops if you copied another page. **Expect** `PASS` each time. **If one says `FOUND`, don't paste that page anywhere.** Paste only the script's line.
 
 ### 3. A change made by hand is found (8 minutes)
 
@@ -120,7 +120,7 @@ Don't press **Check and approve** here: it would put the container back through 
    ./session.sh isolation 192.0.2.11 198.51.100.10
    ```
 
-   It only tries connections. **Expect** `PASS` on every line: trial-1 and `neighbour` reach each other, `outsider` reaches neither over SSH, and `outsider` does reach `neighbour` on 443.
+   It only tries connections. **Expect** `PASS` on every line: trial-1 and `neighbour` reach each other, `outsider` reaches neither of them on 22, and `outsider` does reach `neighbour` on 443.
 3. When the backup is done, press **Test restore**. **You should see** Restore test: **Passed**.
 
 ### 5. Grow the volume (10 minutes)
@@ -145,7 +145,9 @@ It restarts trial-1 as if the volume had gone missing, by changing one line in `
 ./session.sh mount on
 ```
 
-### 7. A failed backup stops the rebuild (5 minutes)
+### 7. Without a backup, a rebuild stops or asks (10 minutes)
+
+**When the backup fails:**
 
 1. **Images**: open the candidate, **Approve and promote**. From now on it's the default for every new instance, as after any promotion.
 2. `./session.sh backup off` makes the next backup fail.
@@ -153,7 +155,12 @@ It restarts trial-1 as if the volume had gone missing, by changing one line in `
 4. **You should see** "The backup failed, so trial-1 was not rebuilt." No change was opened. An alert email may come too.
 5. `./session.sh backup on`
 
-**Optional, 4 minutes: skipping the backup.** **Retry › Skip the backup › Rebuild.** It asks for a code only if you haven't given one in the last 8 hours, then opens a change. **Reject** that change. Activity's audit log then says the backup was skipped.
+**When you skip it:**
+
+6. **Your account**: press **Ask again now**. Without this the console may not ask, as one code lasts 8 hours. If the button isn't there, it will ask anyway.
+7. trial-1's **Settings** tab: **Retry**, then **Skip the backup**, then **Rebuild**. **You should see** it ask for a code. Give it. A change opens.
+8. On that change, once it says **Needs you**: **Reject**. Don't approve it.
+9. **Activity › Audit log.** **You should see** a passed code "For rebuilding an instance without its backup", and the change's own entry with `backup: skipped`.
 
 ### 8. Rebuild on the newer image (15 minutes)
 
@@ -213,23 +220,24 @@ Paste all of it in one message, with:
 - the change numbers of steps 1, 5, 8, 9, 10 and 11;
 - step 3: the number of tasks that would change, and whether it ended **In sync**;
 - step 4 and step 10: whether **Test restore** passed;
-- step 7: the sentence you saw;
+- step 7: the sentence you saw, whether it asked for a code, and the words of the two audit entries;
 - step 8: the plan's last line, and the two images' names;
 - anything that looked wrong.
 
-It holds no password, address or key. **Never paste anything else from `out/`.** Each issue then gets its own part, and #41 its delivery note.
+It holds no password, address, key or error text from your Mac. **Never paste anything else from `out/`.** Each issue then gets its own part, and #41 its delivery note.
 
 ## If it stops
 
-- **`didn't work`, or no answer over SSH:** check the VPN, and that `ssh-add -l` lists your key. Run the same command again.
+- **`didn't work`:** the reason is on the screen, and isn't in the answers. If it says the instance isn't the trial or has no mark, nothing was changed: the address belongs to something else, or the trial was rebuilt since. Stop there. If there was no answer, check the VPN, and that `ssh-add -l` lists your key. Run the same command again.
 - **Step 6 stopped halfway:** run `./session.sh mount on`. If it can't get in, retire trial-1: its volume is kept.
 - **Step 7 stopped halfway:** run `./session.sh backup on` before anything else.
 - **A change says Needs attention:** its page says what is true and has the way on. Copy the sentence. If **Try again** fails too, stop there and paste what you have.
 - **You run out of time:** stop after any step. After step 8, #144 and part of #145 are left. Retire the trial when you can.
-- **To run it again,** delete the folder `out/`, and use names that weren't used before (`trial-3`), since the console remembers the old servers' SSH keys.
+- **To run it again,** delete the folder `out/`, and use names that weren't used before (`trial-3`, given to `setup` too), since the console remembers the old servers' SSH keys.
 
 ## What it doesn't show
 
+- **Add volume and Attach on an instance that exists.** Both volumes here come with a request. Those two buttons are moving to the instance's own Disks tab (#455), and are best tried there.
 - **Deleting or detaching an attached volume.** The console refuses that until #386 is built.
 - **A new instance of the same name finding its old volume by itself,** as #144 first said. ADR 0017 changed that on 2026-12-19: a volume is attached only when you ask.
 - **A rule being added and removed again** between tenants (AC-6.1). Step 4 looks at one that is there already.

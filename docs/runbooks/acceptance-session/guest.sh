@@ -1,6 +1,7 @@
 #!/bin/sh
 # Runs on the trial instance as root, sent over SSH by session.sh: docs/runbooks/acceptance-session.md. It reads what a
 # step needs to know, one "key=value" a line, and makes the few changes the session asks for, each of which it can undo.
+# Every change comes with the trial's name and the session's mark, and is refused on any instance that isn't both.
 # It never reads a secret: no password, key or token is opened or printed.
 set -eu
 
@@ -9,11 +10,25 @@ key=/etc/op-works-backup/writer.json
 real='LABEL=opw-data /srv/data ext4 defaults,nofail 0 2'
 broken='LABEL=opw-absent /srv/data ext4 defaults,nofail 0 2'
 
+marked=/etc/op-works-acceptance
+
 fail() { echo "guest: $*" >&2; exit 1; }
 sql() { docker exec --user postgres postgres psql --no-psqlrc --tuples-only --no-align --set ON_ERROR_STOP=1 --dbname "$1" --command "$2"; }
 or() { "$@" 2> /dev/null || echo none; }
 one_line() { tr '\n' ' ' | sed 's/ *$//'; }
 fs_gb() { df -B1 --output=size "$1" | tail -n 1 | awk '{ printf "%.1f", $1 / 1073741824 }'; }
+
+short_name() { hostname | cut -d . -f 1; }
+named() {
+  case "$1" in *[!a-z0-9-]* | '') fail "no trial name was given" ;; esac
+  case "$2" in *[!a-z0-9-]* | '') fail "no mark was given" ;; esac
+  [ "$(short_name)" = "$1" ] || fail "this instance isn't $1: nothing was changed"
+}
+# Only the trial that start marked: an address can belong to another instance by now.
+trial() {
+  named "$1" "$2"
+  [ "$(cat "$marked" 2> /dev/null)" = "$2" ] || fail "this instance doesn't carry the session's mark: nothing was changed"
+}
 
 # A volume's filesystem id, size and mount: the id stays the same as long as nobody formats it again.
 volume() {
@@ -27,7 +42,7 @@ volume() {
 }
 
 facts() {
-  echo "hostname=$(hostname)"
+  echo "hostname=$(short_name)"
   echo "boot=$(cat /proc/sys/kernel/random/boot_id)"
   echo "machine=$(cat /etc/machine-id)"
   volume data
@@ -41,14 +56,22 @@ facts() {
   echo "kept=$(or sql trial_app 'SELECT note FROM kept' | one_line)"
 }
 
-case "${1:-}" in
+command=${1:-} name=${2:-} mark=${3:-}
+case "$command" in
+  mark) named "$name" "$mark" ;;
+  drift-on | drift-off | mount-off | mount-on | backup-off | backup-on) trial "$name" "$mark" ;;
+esac
+case "$command" in
   facts) facts ;;
   boot) cat /proc/sys/kernel/random/boot_id ;;
-  # A row to find again after each step. Made as the app's own user, as an app's tables are.
+  # The mark, and a row to find again after each step, made as the app's own user, as an app's tables are. Only on an
+  # instance that is as the session's request makes it.
   mark)
-    case "${2:-}" in *[!a-z0-9-]* | '') fail "a mark is lowercase letters, digits and dashes" ;; esac
+    [ ! -e "$marked" ] || [ "$(cat "$marked")" = "$mark" ] || fail "another session marked this instance: nothing was changed"
+    [ "$(or sql postgres "SELECT rolname FROM pg_roles WHERE rolname = 'trial'")" = trial ] || fail "PostgreSQL here has no user trial: nothing was changed"
+    printf '%s\n' "$mark" > "$marked"
     sql trial_app "SET ROLE trial; CREATE TABLE IF NOT EXISTS kept (note text NOT NULL)" > /dev/null
-    sql trial_app "SET ROLE trial; INSERT INTO kept SELECT '$2' WHERE NOT EXISTS (SELECT 1 FROM kept)" > /dev/null
+    sql trial_app "SET ROLE trial; INSERT INTO kept SELECT '$mark' WHERE NOT EXISTS (SELECT 1 FROM kept)" > /dev/null
     ;;
   # The change made by hand that Check now must find: the container goes, its data stays on the volume.
   drift-on) docker rm --force postgres > /dev/null ;;

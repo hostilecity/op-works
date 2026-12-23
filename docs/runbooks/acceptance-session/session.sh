@@ -34,17 +34,42 @@ on() {
   ssh -o BatchMode=yes -o ConnectTimeout=10 -o LogLevel=ERROR -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="\"$OUT/known_hosts\"" \
     -J "$JUMP" "engineer@$address" sudo -n sh -s -- "$@" < "$KIT/guest.sh"
 }
-ask() { GOT=$(on "$@" 2> "$OUT/ssh.log") || stop "$2 didn't work: $(tail -n 1 "$OUT/ssh.log")"; }
+# Why something failed is for the screen alone: ssh names hosts and folders.
+ask() {
+  if GOT=$(on "$@" 2> "$OUT/ssh.log"); then return 0; fi
+  tail -n 3 "$OUT/ssh.log" >&2
+  stop "$2 didn't work: the reason is above, on the screen only"
+}
+# change <command>: one that changes the instance, which refuses it unless it is this session's trial.
+change() { ask "$ADDRESS" "$1" "$(saved name 'run setup first')" "$(saved mark 'run setup first')"; }
 # A fact by name, from the last reading or, with a file, from an earlier one.
 fact() { sed -n "s/^$1=//p" "${2:-$OUT/now}"; }
 look() { ask "$ADDRESS" facts; printf '%s\n' "$GOT" > "$OUT/now"; }
-kept() { check "the row written at the start is there" "$(fact kept)" "$(saved mark 'run start first')"; }
+kept() { check "the row written at the start is there" "$(fact kept)" "$(saved mark 'run setup first')"; }
 same_volume() { check "volume data is the same filesystem, never formatted again" "$(fact data_uuid)" "$(fact data_uuid "$OUT/first")"; }
 placed() {
   check "volume data is mounted at /srv/data" "$(fact data_mounted)" yes
   check "Docker keeps its data on it" "$(fact docker_root) $(fact docker_driver)" "/srv/data/docker overlay2"
   check "PostgreSQL keeps its data on it" "$(fact postgres_data)" /srv/data/postgresql/17
   check "PostgreSQL is running" "$(fact postgres)" running
+}
+# tries <from> <to> <port>: whether one instance reaches another: yes, no, or no answer when ssh itself failed.
+tries() {
+  local status=0
+  ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="\"$OUT/known_hosts\"" \
+    -J "$JUMP" "engineer@$1" "timeout 5 bash -c '</dev/tcp/$2/$3'" > /dev/null 2>&1 || status=$?
+  case $status in 0) echo yes ;; 255) echo "no answer over SSH" ;; *) echo no ;; esac
+}
+# relabel <address> <label>...: whole addresses by their labels, never one inside another. Twice, for two side by side.
+relabel() {
+  local script='' address
+  while [ $# -gt 1 ]; do
+    address=$(printf '%s' "$1" | sed 's/[.]/[.]/g')
+    script="$script;s#(^|[^0-9A-Za-z.-])$address([^0-9A-Za-z.-]|\$)#\\1$2\\2#g"
+    script="$script;s#(^|[^0-9A-Za-z.-])$address([^0-9A-Za-z.-]|\$)#\\1$2\\2#g"
+    shift 2
+  done
+  sed -E "${script#;}"
 }
 # Waits until the instance answers, on another boot than $1.
 another_boot() {
@@ -60,7 +85,13 @@ another_boot() {
 case $STEP in
   setup)
     host_name "${2:-}"
+    case ${3:-} in '' | [!a-z]* | *[!a-z0-9-]*) stop "say the trial's name too: ./session.sh setup <the console's server> trial-1" ;; esac
     mkdir -p "$OUT"
+    if [ "$(cat "$OUT/name" 2> /dev/null)" != "$3" ] || [ ! -s "$OUT/mark" ]; then
+      rm -f "$OUT/address" "$OUT/first" "$OUT/known_hosts"
+      printf 'kept-%s\n' "$(openssl rand -hex 4)" > "$OUT/mark"
+    fi
+    printf '%s\n' "$3" > "$OUT/name"
     printf '%s\n' "$2" > "$OUT/jump"
     ssh -o BatchMode=yes -o ConnectTimeout=10 "$2" true || stop "the console's server didn't answer: is the VPN on, and the SSH key loaded?"
     say "Ready."
@@ -68,7 +99,7 @@ case $STEP in
     ;;
   answers) [ -s "$ANSWERS" ] || stop "nothing recorded yet"; cat "$ANSWERS"; exit 0 ;;
   clean)
-    rm -f "$OUT/secret" "$OUT/known_hosts"
+    rm -f "$OUT/secret" "$OUT/known_hosts" "$OUT/address"
     say "The trial password is gone from this Mac. The answers stay in out/answers.txt."
     exit 0
     ;;
@@ -89,10 +120,10 @@ case $STEP in
     done_ "The trial password is on the clipboard. Paste it as the value of TRIAL_DB_PASSWORD, and nowhere else."
     ;;
   start)
+    rm -f "$OUT/address" # an earlier one may be another instance's by now
     host_name "${2:-}"
     ADDRESS=$2
-    [ -s "$OUT/mark" ] || printf 'kept-%s\n' "$(openssl rand -hex 4)" > "$OUT/mark"
-    ask "$ADDRESS" mark "$(cat "$OUT/mark")"
+    change mark
     printf '%s\n' "$ADDRESS" > "$OUT/address"
     look
     cp "$OUT/now" "$OUT/first"
@@ -120,21 +151,30 @@ case $STEP in
     done_ "Next: copy each page the runbook names, and ./session.sh page <its name>"
     ;;
   page)
-    [ -n "${2:-}" ] || stop "say which page: ./session.sh page run-log"
-    case $2 in *[!a-z-]*) stop "a page's name is lowercase letters and dashes" ;; esac
+    # What only that page says, so an earlier copy doesn't pass for it.
+    case ${2:-} in
+      change) words='Changed files' open="open Technical details" ;;
+      run-log) words='PLAY RECAP' open="open Install its services" ;;
+      secrets) words='Named by' open="open Settings, Service secrets" ;;
+      *) stop "say which page: change, run-log or secrets" ;;
+    esac
+    about=TRIAL_DB_PASSWORD
+    [ "$2" = secrets ] || about=$(saved name "run setup first")
     saved secret "run secret first" > /dev/null
     pbpaste > "$OUT/page"
     lines=$(grep -c . "$OUT/page" || true)
-    found=absent
+    found=absent right=yes
     if grep -q -F -f "$OUT/secret" "$OUT/page"; then found=FOUND; fi
+    grep -q -i -F "$words" "$OUT/page" && grep -q -F "$about" "$OUT/page" || right=no
     rm -f "$OUT/page"
-    [ "$lines" -ge 5 ] || stop "the clipboard doesn't hold a page: click on the page, select all, copy, then run this again"
+    # A password found is said whatever the page is.
+    [ "$right" = yes ] || [ "$found" = FOUND ] || stop "the clipboard doesn't hold that page: $open, click on the page, select all, copy, then run this again"
     check "the password isn't on the page $2 ($lines lines looked at)" "$found" absent
     ;;
   drift)
     case ${2:-} in
       on)
-        ask "$ADDRESS" drift-on
+        change drift-on
         look
         check "the container is gone" "$(fact postgres)" none
         done_ "Press Check now in the console: it must say Drifted."
@@ -145,7 +185,7 @@ case $STEP in
         done_ "Next: ./session.sh drift off"
         ;;
       off)
-        ask "$ADDRESS" drift-off
+        change drift-off
         look
         check "PostgreSQL is running again" "$(fact postgres)" running
         kept
@@ -160,12 +200,11 @@ case $STEP in
     host_name "$neighbour"
     host_name "$other"
     result=0
-    JUMP=$JUMP "$KIT/../../../tf-config/test-tenants/check.sh" "$ADDRESS" "$neighbour" "$other" > "$OUT/isolation" 2>&1 || result=$?
-    sed -e "s/$ADDRESS/trial/g" -e "s/$neighbour/neighbour/g" -e "s/$other/other-tenant/g" "$OUT/isolation" | hide | tee -a "$ANSWERS"
+    JUMP=$JUMP KNOWN_HOSTS=$OUT/known_hosts "$KIT/../../../tf-config/test-tenants/check.sh" "$ADDRESS" "$neighbour" "$other" > "$OUT/isolation" 2>&1 || result=$?
+    relabel "$ADDRESS" trial "$neighbour" neighbour "$other" outsider a1 trial m1 neighbour b1 outsider < "$OUT/isolation" | hide | tee -a "$ANSWERS"
     check "every line above is a PASS" "$result" 0
-    allowed=no
-    if ssh -o BatchMode=yes -o ConnectTimeout=10 -J "$JUMP" "engineer@$other" "timeout 5 bash -c '</dev/tcp/$neighbour/443'" > /dev/null 2>&1; then allowed=yes; fi
-    check "the other tenant reaches the neighbour on 443, which a rule allows" "$allowed" yes
+    check "outsider doesn't reach neighbour on 22" "$(tries "$other" "$neighbour" 22)" no
+    check "outsider reaches neighbour on 443, which a rule allows" "$(tries "$other" "$neighbour" 443)" yes
     done_
     ;;
   grown)
@@ -175,7 +214,7 @@ case $STEP in
     before=$(fact data_gb "$OUT/first")
     # ext4 keeps a few percent for itself.
     check "volume data's filesystem grew to about $2 GB (it was $before, it is $size)" \
-      "$(awk -v now="$size" -v was="$before" -v want="$2" 'BEGIN { print (now > was && now > want * 0.93 && now <= want) ? "yes" : "no" }')" yes
+      "$(awk -v now="$size" -v was="$before" -v want="$2" 'BEGIN { print (was > 0 && now > was && now > want * 0.93 && now <= want) ? "yes" : "no" }')" yes
     check "the instance was off and on again" "$([ "$(fact boot)" != "$(fact boot "$OUT/first")" ] && echo yes || echo no)" yes
     same_volume
     placed
@@ -188,7 +227,7 @@ case $STEP in
         ask "$ADDRESS" boot
         boot=$GOT
         say "Restarting it with its volume missing. Docker waits up to a minute and a half for it."
-        ask "$ADDRESS" mount-off
+        change mount-off
         another_boot "$boot"
         tries=0
         while :; do
@@ -205,7 +244,7 @@ case $STEP in
         done_ "Now: ./session.sh mount on"
         ;;
       on)
-        ask "$ADDRESS" mount-on
+        change mount-on
         look
         placed
         same_volume
@@ -217,8 +256,8 @@ case $STEP in
     ;;
   backup)
     case ${2:-} in
-      off) ask "$ADDRESS" backup-off; done_ "The next backup fails. Press Rebuild in the console." ;;
-      on) ask "$ADDRESS" backup-on; done_ "Backups work again." ;;
+      off) change backup-off; done_ "The next backup fails. Press Rebuild in the console." ;;
+      on) change backup-on; done_ "Backups work again." ;;
       *) stop "say off or on" ;;
     esac
     ;;
@@ -235,6 +274,7 @@ case $STEP in
     done_
     ;;
   attached)
+    rm -f "$OUT/address" # the first trial is gone, and its address is free for another instance
     host_name "${2:-}"
     ADDRESS=$2
     rm -f "$OUT/known_hosts"
