@@ -1,0 +1,60 @@
+<%# Volumes: new ones and existing ones, or none (mockups request-steps-volumes*.html). Its buttons post what is typed and
+    draw the page again; the script puts the answer in place, so one Back leaves the step. %>
+<% rows = @draft.rows %>
+<% attachable = @request.attachable %>
+<% kept = @request.kept_here %>
+<section class="rs-panel" aria-labelledby="step_heading">
+  <div class="rs-sec">
+    <h2 id="step_heading">Volumes</h2>
+    <p class="rs-sub">A separate disk that keeps its data when the instance is rebuilt or retired.</p>
+    <% if kept.any? %>
+      <div class="act-line warn" role="alert" id="kept_volumes">
+        <%= status(:warn, "") %>
+        <span class="msg"><%= @request.name %> had volumes before. Attach them, or <button type="submit" name="go" value="instance" class="rs-link" formnovalidate>choose another name</button>.</span>
+        <span class="end"><button type="submit" name="attach_kept" value="1" class="btn-outline btn-sm2" formnovalidate data-in-place>Attach <%= kept.map(&:name).to_sentence %></button></span>
+      </div>
+    <% end %>
+    <%= request_errors(request_problems(:volumes).reject { _1.options[:kept] }, id: "vm_request_volumes_error") %>
+    <% if rows.any? %>
+      <div class="rs-row hd" aria-hidden="true"><span>Name</span><span>Size</span><span>Mounted at</span><span></span></div>
+      <ul class="rs-rows" aria-label="Volumes">
+        <% rows.each do |row| %>
+          <% id = "volume_#{row['id']}" %>
+          <% name = @request.row_name(row) %>
+          <% field = "vm_request[rows][#{row['id']}]" %>
+          <% mount = "/srv/#{name}" if Generated::InstanceFile::VOLUME_NAME.match?(name) %>
+          <% if row["volume_id"] %>
+            <% problems = request_problems(:volumes, row: row["id"]) + request_problems(:volumes, row: row["id"], field: "name") %>
+            <% volume = @request.volume_of(row) %>
+            <li class="rs-row att" id="<%= id %>">
+              <span class="min-w-0"><b class="font-medium"><%= name %></b><% if volume&.volumes_file %><br><span class="hint text-[12.5px]">From <%= volume.volumes_file %>, with its data</span><% end %><%= hidden_field_tag "#{field}[volume_id]", row["volume_id"], id: nil %></span>
+              <span><%= "#{@request.row_gb(row)} GB" if @request.row_gb(row) %></span>
+              <span class="mount"><%= mount %></span>
+              <button type="submit" name="remove_volume" value="<%= row["id"] %>" class="x" formnovalidate data-in-place aria-label="Don’t attach <%= name %>"><%= icon(:close, size: 18) %></button>
+              <%= request_errors(problems, id: "#{id}_error") %>
+            </li>
+          <% else %>
+            <% of = { "name" => request_problems(:volumes, row: row["id"], field: "name"), "size_gb" => request_problems(:volumes, row: row["id"], field: "size_gb") } %>
+            <li class="rs-row" id="<%= id %>">
+              <span class="f"><%= label_tag "#{id}_name", "Name" %><%= text_field_tag "#{field}[name]", row["name"], id: "#{id}_name", class: "field-input font-mono", maxlength: 12, autocomplete: "off", autocapitalize: "none", spellcheck: false, **request_field(of["name"], "#{id}_name") %></span>
+              <span class="f"><%= label_tag "#{id}_size_gb", "Size" %><span class="flex items-center gap-1.5"><%= number_field_tag "#{field}[size_gb]", row["size_gb"], id: "#{id}_size_gb", min: 1, max: 65_536, step: 1, class: "field-input", "aria-label": "Size in GB", **request_field(of["size_gb"], "#{id}_size_gb") %>GB</span></span>
+              <span class="mount"><%= mount %></span>
+              <button type="submit" name="remove_volume" value="<%= row["id"] %>" class="x" formnovalidate data-in-place aria-label="Remove <%= name.presence || "this volume" %>"><%= icon(:close, size: 18) %></button>
+              <% of.each do |part, errors| %><%= request_errors(errors, id: "#{id}_#{part}_error") %><% end %>
+            </li>
+          <% end %>
+        <% end %>
+      </ul>
+    <% end %>
+    <div class="rs-add">
+      <% if rows.size < VmRequest::MAX_VOLUMES %><button type="submit" name="add_volume" value="1" class="btn-outline gap-2" formnovalidate data-in-place><%= icon(:plus, size: 16) %>Add volume</button><% end %>
+      <% if attachable.any? %>
+        <span class="att">
+          <%= select_tag :attach_pick, options_for_select(attachable.map { [ "#{_1.name} · #{"#{_1.declared_gb} GB · " if _1.declared_gb}from #{_1.volumes_file}", _1.id ] }), id: "attach_pick", class: "field-input", "aria-label": "Existing volume" %>
+          <button type="submit" name="attach_volume" value="1" class="btn-outline" formnovalidate data-in-place>Attach</button>
+        </span>
+      <% end %>
+    </div>
+  </div>
+  <%= render "foot", back: "instance", forward: (rows.any? ? "Continue" : ("Skip" if kept.empty?)) %>
+</section>

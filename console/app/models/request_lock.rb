@@ -10,10 +10,14 @@ module RequestLock
   # Takes the lock for the rest of the transaction the caller is in.
   def take = ChangeRequest.connection.execute(ChangeRequest.sanitize_sql([ "SELECT pg_advisory_xact_lock(hashtext(?))", KEY ]))
 
-  # Yields inside the transaction; returns what the block returns, or nil when the form has errors.
-  def hold(form)
+  # Yields inside the transaction; returns what the block returns, or nil when the form has errors. already: asked first,
+  # under the lock: what this same request has made by now, if anything, which is then the answer (REQUEST-STEPS).
+  def hold(form, already: nil)
     ChangeRequest.transaction do
       take
+      made = already&.call
+      next made if made
+
       form.send(:reset_checks)
       raise ActiveRecord::Rollback unless form.valid?
 

@@ -29,6 +29,13 @@ RSpec.describe ServiceCatalog do
     expect { catalog.fetch("nginx") }.to raise_error(described_class::Invalid, "nginx isn't in the catalog")
   end
 
+  # Request instance's cards (REQUEST-STEPS). The releases before it refuse the field, so an entry may be without it.
+  it "has an entry's one-line summary, and its description without one" do
+    entry = { "name" => "x", "title" => "X", "version" => 1, "description" => "A long one.", "installed_by" => "ansible", "check" => "c", "uninstall" => "u" }
+    expect(described_class.from_data("x" => entry).fetch("x").short).to eq("A long one.")
+    expect(described_class.from_data("x" => entry.merge("summary" => "Short.")).fetch("x").short).to eq("Short.")
+  end
+
   it "checks inputs against their types, closed: no unknown input, no shell, no value for a secret" do
     good = { "app_user" => "shadetree", "app_databases" => %w[a b], "app_password" => { "secret" => "SHADETREE_DB_PASSWORD" } }
     expect(catalog.check_inputs("postgres", good)).to eq(good)
@@ -122,6 +129,7 @@ RSpec.describe ServiceCatalog do
     placed = { "label" => "Data", "type" => "volume", "fixed" => true, "default_path" => "/var/lib/x", "folder" => "x" }
     {
       "not a mapping" => "x: its catalog entry must be a mapping",
+      entry("x", "summary" => "a\nb") => "x: summary must be one line of 1 to 80 characters",
       entry("x", "extra" => 1) => "x: unknown fields extra",
       entry("y") => "x: name must be x",
       entry("x", "installed_by" => "hand") => "x: installed_by must be one of ansible, cloud-init",

@@ -1,0 +1,8 @@
+<%# The browser's Back after Request instance was pressed: it can't be sent twice (mockup request-steps-states.html). %>
+<% content_for :title, "Request instance" %>
+<% content_for :breadcrumb do %>
+  <%= link_to "Instances", instances_path, class: "text-muted no-underline hover:text-ink" %><span class="text-muted">›</span>
+<% end %>
+<div class="act-line max-w-[820px]" role="status" id="request_sent">
+  <%= status(:ok, "") %><span class="msg"><%= @draft.request.name %> was requested.</span><span class="end"><%= link_to "Open it", change_request_path(@draft.change_request) %></span>
+</div>

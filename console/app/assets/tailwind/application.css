@@ -606,6 +606,98 @@
   .pk:has(.pk-top input:checked) .pk-x { @apply flex; }
   .pk-x .svc-f { @apply text-xs; }
 
+  /* Request instance's steps (REQUEST-STEPS; mockups request-steps-*.html with request-steps.css). */
+  .rs { @apply flex max-w-[820px] flex-col gap-5; }
+  .rs-steps { @apply flex; }
+  .rs-steps li { @apply relative flex min-w-0 flex-1 items-center last:flex-none; }
+  .rs-steps li:not(:last-child)::after { content: ""; @apply mx-3 h-0.5 flex-1 bg-line; }
+  .rs-steps li.done::after { @apply bg-primary; }
+  .rs-steps .s { @apply inline-flex min-h-11 items-center gap-2 whitespace-nowrap text-muted; }
+  .rs-steps button.s { @apply cursor-pointer rounded text-ink hover:[&_.l]:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary; }
+  .rs-steps .n { @apply box-border inline-flex size-5 flex-none items-center justify-center rounded-full border-2 border-[#b7c0c9] bg-white text-xs leading-none font-bold; }
+  .rs-steps .done .n, .rs-steps .open .n { @apply border-primary text-primary [&_svg]:stroke-[3.4]; }
+  .rs-steps .now .n { @apply border-[6px] border-primary; }
+  .rs-steps .now .l { @apply font-semibold text-ink; }
+  .rs-steps .bad .n { @apply border-fail text-fail; }
+  .rs-steps .now.bad .n { @apply border-2 border-fail bg-fail text-white; }
+  .rs-panel { @apply rounded-[10px] border border-line bg-white; }
+  .rs-sec { @apply flex flex-col gap-4 px-5 py-[18px]; }
+  .rs-sec + .rs-sec { @apply border-t border-line; }
+  .rs-panel:has(> .rs-sec + .rs-sec) .rs-sec { @apply gap-3; }
+  .rs-sec.bad { @apply shadow-[inset_3px_0_0_var(--color-fail)]; }
+  .rs-sec h2 { @apply text-base font-semibold; }
+  .rs-sub { @apply -mt-2.5 text-[13.5px] text-muted; }
+  .rs-field { @apply flex max-w-[420px] flex-col gap-[5px]; }
+  .rs-field label, .rs-field .lb, .rs-num label, .rs-set legend { @apply text-[13px] font-medium; }
+  .rs .field-input { @apply h-10; }
+  .rs-set { @apply flex min-w-0 flex-col gap-1.5; }
+  .rs-set legend { @apply mb-1.5; }
+  .rs-sizes { @apply grid grid-cols-4 gap-2.5; }
+  .rs-sizes b { @apply font-semibold; }
+  .rs-nums { @apply flex flex-wrap gap-4; }
+  .rs-num { @apply flex flex-col gap-[5px]; }
+  .rs-num .field-input { @apply w-24; }
+  .rs:not(:has(.rs-sizes input[value=custom]:checked)) .rs-num.custom { @apply hidden; }
+  .rs-err { @apply flex items-start gap-[7px] text-[13px] leading-[1.4] text-[#a50e0e]; }
+  .rs-err svg { @apply flex-none; }
+  .rs-err > span { @apply min-w-0 wrap-anywhere; }
+  .rs-callout { @apply flex gap-3 rounded-lg bg-[#fff4d6] px-3.5 py-3 text-[13.5px] text-[#3d2c00]; }
+  .rs-link { @apply cursor-pointer font-medium text-primary hover:underline; }
+  .rs-foot { @apply flex items-center gap-3 border-t border-line px-5 py-3.5; }
+  .rs-foot .say { @apply ml-auto text-right text-[13px] text-muted; }
+  .rs-foot .btn, .rs-foot .btn-outline, .rs-add .btn-outline { @apply h-10; }
+  .rs-rows { @apply -mt-2 flex flex-col gap-2; }
+  .rs-row { @apply grid max-w-[640px] grid-cols-[minmax(0,1fr)_150px_minmax(0,1fr)_44px] items-center gap-2; }
+  .rs-row.hd { @apply text-[12.5px] text-muted; }
+  .rs-row.att { @apply py-1.5 text-[13.5px]; }
+  .rs-row .f label { @apply sr-only; }
+  .rs-row .f input[type=number] { @apply w-[90px]; }
+  .rs-row .mount { @apply font-mono text-[12.5px] text-muted; }
+  .rs-row .x { @apply inline-flex size-11 cursor-pointer items-center justify-center rounded-full text-muted hover:bg-hover; }
+  .rs-row > div { @apply col-span-full; }
+  .rs-add { @apply flex flex-wrap gap-3; }
+  .rs-add .att { @apply flex min-w-0 gap-2; }
+  .rs-g2 { @apply grid grid-cols-2 gap-2; }
+  .rs-g2 > :only-child, .rs-g2 > .wide { @apply col-span-full; }
+  .rs .pk-x .fld { @apply rounded-md border border-line bg-white px-2 py-1.5 text-[13px] text-ink aria-invalid:border-fail; }
+  .rs-disk { @apply flex min-w-0 flex-col gap-1 text-[13px]; }
+  .rs-disk legend { @apply mb-1 text-xs text-muted; }
+  .rs-disk .o { @apply flex flex-col divide-y divide-[#eceff2] rounded-md border border-line bg-white; }
+  .rs-disk .o label { @apply flex min-h-9 cursor-pointer items-center gap-2 px-2.5; }
+  .rs-disk .o input { @apply m-0 accent-primary; }
+  .rs-disk .o .hint { @apply ml-auto; }
+  .rs-disk.bad .o { @apply border-fail shadow-[0_0_0_1px_var(--color-fail)]; }
+  .rs-kv { @apply grid grid-cols-[120px_1fr] gap-x-4 gap-y-2.5 text-[13.5px]; }
+  .rs-kv dt { @apply min-w-0 wrap-anywhere text-muted; }
+  .rs-kv dd { @apply min-w-0 wrap-anywhere; }
+  .rs-services li { @apply grid grid-cols-[28px_minmax(0,1fr)_minmax(0,1fr)] gap-x-3 gap-y-1 border-t border-[#eceff2] py-3 text-[13.5px] first:border-t-0 first:pt-0 last:pb-0; }
+  .rs-services .t, .rs-services .w { @apply flex min-w-0 flex-col gap-0.5 wrap-anywhere; }
+  @media (width < 760px) {
+    .rs-steps li:not(.now) .l { @apply sr-only; }
+    .rs-steps li:not(.now) .s { @apply min-w-11 justify-center; }
+    .rs-steps li:not(:last-child)::after { @apply mx-1; }
+    .rs-steps li.now:not(:last-child) { @apply grow-[2.2]; }
+    .rs-field { @apply max-w-none; }
+    .rs-sizes { @apply grid-cols-2; }
+    .rs .field-input, .rs .pk-x .fld, .rs .mk-search input { @apply text-base; }
+    .rs .pk-x .fld { @apply h-10; }
+    .rs-sec { @apply p-4; }
+    .rs-foot { @apply flex-wrap px-4 py-3; }
+    .rs-foot .btn { @apply ml-auto; }
+    .rs-foot .say:not(:empty) { @apply -order-1 basis-full text-left; }
+    .rs-row { @apply grid-cols-[minmax(0,1fr)_120px_44px] border-b border-[#eceff2] pb-2; }
+    .rs-row.hd { @apply hidden; }
+    .rs-row .f label { @apply not-sr-only text-xs text-muted; }
+    .rs-row .mount { @apply col-span-2 row-start-2; }
+    .rs-row .x { @apply col-start-3 row-start-1 self-end; }
+    .rs-add .att { @apply basis-full; }
+    .rs-g2 { @apply grid-cols-1; }
+    .rs-disk .o label { @apply min-h-11; }
+    .rs-kv { @apply grid-cols-[96px_1fr]; }
+    .rs-services li { @apply grid-cols-[28px_minmax(0,1fr)]; }
+    .rs-services .w { @apply col-start-2; }
+  }
+
   /* The PostgreSQL tab (SERVICE-TABS-POSTGRES; mockups services-v3-postgres*.html). */
   .pg-asof { @apply flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[12.5px] text-muted; }
   .pg-asof form { @apply ml-auto max-sm:ml-0; }

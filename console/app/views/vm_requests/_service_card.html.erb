@@ -1,0 +1,65 @@
+<%# A service's card on the Services step. needed_by: the titles of the ticked services that need it, or nil. closed: the
+    tenant lets nothing out by itself. %>
+<%# locals: (entry:, needed_by:, closed:) %>
+<% gated = VmRequest.gated(entry) %>
+<% id = "vm_request_services_#{entry.name}" %>
+<% on = ->(input) { request_problems(:services, **{ service: entry.name, input: }.compact) } %>
+<div class="pk<%= " gated" if gated %>" id="card_<%= entry.name %>" data-service-picker-target="card" data-name="<%= entry.name %>" data-title="<%= entry.title %>" data-category="<%= entry.category %>"
+     data-needs="<%= entry.depends_on.join(" ") %>" data-text="<%= [ entry.name, entry.title, entry.description, entry.category_label ].compact.join(" ").downcase %>">
+  <label class="pk-top" for="<%= id %>">
+    <%= check_box_tag "vm_request[selected][#{entry.name}]", "1", @request.picked?(entry.name), id:, disabled: needed_by.present? || gated.present?,
+                      data: { service_picker_target: "box", action: "service-picker#pick", chosen: @request.chosen.include?(entry.name) } %>
+    <%= service_icon(entry, size: 18, small: true) %>
+    <span class="pk-t"><b><%= entry.title %></b><% if entry.category_label %><span><%= entry.category_label %></span><% end %></span>
+    <% if gated %><span class="svc-pill off">Not offered</span><% end %>
+    <span class="svc-pill info" data-service-picker-target="lock" data-for="<%= entry.name %>"<%= " hidden" unless needed_by %>>Added</span>
+  </label>
+  <p class="pk-d" data-service-picker-target="words" data-for="<%= entry.name %>" data-short="<%= entry.short %>"><%= needed_by ? "Needed to run #{needed_by.to_sentence}." : entry.short %></p>
+  <% if gated %><p class="pk-h"><%= gated %>.</p><% end %>
+  <% backups = @request.catalog.parts_of(entry.name).any? { _1.name == ServicesRequest::BACKUP_ROLE } %>
+  <% asked = entry.placements.keys.select { @request.asks_disk?(entry.name, _1) } %>
+  <% egress = closed && entry.egress.any? %>
+  <% if !gated && (entry.settings.any? || backups || asked.any? || egress) %>
+    <div class="pk-x">
+      <%= request_errors(on.(nil), id: "#{id}_error") %>
+      <% if egress %>
+        <div class="rs-callout"><%= status(:warn, "") %><div>Needs outbound access to <%= entry.egress.to_sentence %>. Allow it on <%= link_to safe_join([ tenant_label(@request.tenant), "’s Access tab" ]), tenant_page_path(@request.tenant, tab: "access"), target: "_blank", rel: "noopener", class: "underline" %> before you approve.</div></div>
+      <% end %>
+      <% required, optional = entry.settings.partition { |_, spec| spec["required"] || spec["type"] == "release" } %>
+      <% if required.any? %>
+        <div class="rs-g2"><% required.each do |input, spec| %><%= render "service_input", entry:, input:, spec:, errors: on.(input) %><% end %></div>
+      <% end %>
+      <% asked.each do |input| %>
+        <% placed = @request.placed(entry.name, input) %>
+        <% errors = on.(input) %>
+        <% field = "vm_request[disks][#{entry.name}][#{input}]" %>
+        <% error_id = "#{id}_#{input}_error" %>
+        <fieldset class="rs-disk<%= " bad" if errors.any? %>" id="<%= id %>_<%= input %>" <%= tag.attributes("aria-describedby": error_id) if errors.any? %>>
+          <legend>Store <span aria-hidden="true">its</span><span class="sr-only"><%= entry.title %>’s</span> <%= VmRequest.kept_words(entry.name) %> on</legend>
+          <%= request_errors(errors, id: error_id) %>
+          <div class="o">
+            <label><%= radio_button_tag field, "system", placed.state == :system, id: "#{id}_#{input}_system", autofocus: (true if errors.any? && focus_first_problem) %>System disk</label>
+            <% @request.asked_rows.each do |row| %>
+              <label><%= radio_button_tag field, "row:#{row['id']}", placed.row == row, id: "#{id}_#{input}_row_#{row['id']}" %><%= @request.row_name(row).presence || "Unnamed volume" %><% if @request.row_gb(row) %> <span class="hint"><%= @request.row_gb(row) %> GB</span><% end %></label>
+            <% end %>
+          </div>
+        </fieldset>
+      <% end %>
+      <% if asked.any? && entry.name == "docker" %><span class="hint text-[12.5px]">Includes the files of apps you run in Docker.</span><% end %>
+      <% if backups %>
+        <% errors = on.("backups") %>
+        <div class="rs-g2">
+          <div class="svc-f"><%= label_tag :vm_request_backups_choice, "Backups" %><%= select_tag "vm_request[backups][choice]", options_for_select(VmRequest::BACKUP_CHOICES.map { |value, words| [ words, value ] }, @request.backup_choice), id: "vm_request_backups_choice", class: "fld", **request_field(errors, "vm_request_backups") %></div>
+          <div class="svc-f"><%= label_tag :vm_request_backups_at, "At (UTC)" %><%= text_field_tag "vm_request[backups][at]", @request.backups["at"], id: "vm_request_backups_at", class: "fld font-mono", placeholder: "HH:MM", autocomplete: "off" %></div>
+        </div>
+        <%= request_errors(errors, id: "vm_request_backups_error") %>
+      <% end %>
+      <% if optional.any? %>
+        <details <%= "open" if optional.any? { |input, _| @request.typed(entry.name, input).present? || on.(input).any? } %>>
+          <summary class="cursor-pointer text-[13px] text-primary">Optional settings</summary>
+          <div class="rs-g2 mt-2"><% optional.each do |input, spec| %><%= render "service_input", entry:, input:, spec:, errors: on.(input) %><% end %></div>
+        </details>
+      <% end %>
+    </div>
+  <% end %>
+</div>
