@@ -30,7 +30,7 @@ RSpec.describe Runs::SizeCheckJob do
     save("vm_access", { user: "engineer" }, ssh_key)
     fake.join("inventory.json").write({ "_meta" => { "hostvars" => { "shadetree-vm.hostilecity.net" => { "instance_tenant" => "legacy/shadetree", "instance_name" => "shadetree" } } } }.to_json)
     answer(report)
-    record = %(ruby -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..], callback: ENV.values_at("ANSIBLE_STDOUT_CALLBACK", "ANSIBLE_CALLBACK_RESULT_FORMAT", "ANSIBLE_DISPLAY_OK_HOSTS") }.to_json) }' -- "$(basename "$0")" "$@")
+    record = %(ruby -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..], ssh: ENV["ANSIBLE_SSH_ARGS"], callback: ENV.values_at("ANSIBLE_STDOUT_CALLBACK", "ANSIBLE_CALLBACK_RESULT_FORMAT", "ANSIBLE_DISPLAY_OK_HOSTS") }.to_json) }' -- "$(basename "$0")" "$@")
     { "git" => <<~SH, "ansible-inventory" => %(cat "#{fake}/inventory.json"), "ansible-playbook" => %(if [ "$ANSIBLE_DISPLAY_OK_HOSTS" = True ]; then cat "#{fake}/out"; else grep -v '"msg":' "#{fake}/out"; fi) }.each do |tool, body|
       case "$1" in
         clone) mkdir -p "$8/ansible" ;;
@@ -154,6 +154,25 @@ RSpec.describe Runs::SizeCheckJob do
       expect(measure.state).to eq("succeeded")
       expect(played).to eq(%w[sizes.yml sizes.yml])
       expect(guest).not_to have_received(:ipv4)
+    end
+
+    # Every run but a rename's own goes by the same rule (AnsibleWork#pin_renamed!), the daily checks too.
+    it "isn't reached while a change of its DNS name is unfinished, and only by its pinned key after one, until it is rebuilt" do
+      renamed = ChangeRequest.new(root: "shop", title: "Change web-1's DNS name", kind: "rename", renamed_from: "web-1", state: "failed", rename_step: "renamed", target_path: created.target_path, merged_at: 1.minute.ago,
+                                  merge_sha: "d" * 40, rename_facts: { "dns" => [ "old.example.net", host ] }, files: [ { "write" => write } ], **ChangeRequest.requested_by(operator))
+      renamed.save!(validate: false)
+      expect(lines(measure).last).to include("Finish web-1's rename first (change ##{renamed.id})")
+      expect(played).to be_empty
+      strict = -> { calls.select { _1["tool"] == "ansible-playbook" }.last["ssh"][/StrictHostKeyChecking=\S+/] }
+      [ { rename_step: "hostnames_moved" }, { rename_step: "done", state: "applied" } ].each do |now|
+        renamed.update_columns(now)
+        expect(measure.state).to eq("succeeded")
+        expect(strict.()).to eq("StrictHostKeyChecking=yes")
+      end
+      id = next_change_id
+      ChangeRequest.create!(id:, root: "shop", title: "Rebuild web-1", kind: "rebuild", state: "applied", merged_at: 1.second.ago, merge_sha: "e" * 40, files: [ { "write" => write.merge("rebuild" => id.to_s) } ], **ChangeRequest.requested_by(operator))
+      expect(measure.state).to eq("succeeded")
+      expect(strict.()).to eq("StrictHostKeyChecking=accept-new")
     end
   end
 end

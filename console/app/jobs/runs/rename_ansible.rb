@@ -90,7 +90,7 @@ module Runs
     # likeliest. Returns its name in the inventory.
     def connect!(change, log, workspace, name, vsphere_names:, pinned: false)
       disconnect
-      host = ansible_host(log, workspace, change.root, name)
+      host = ansible_host(log, workspace, change.root, name, renaming: true)
       raise Runs::Failure.new("refused", "the inventory's name for #{name} (#{host}) isn't a host name") unless HOST_NAME.match?(host)
 
       where, addresses = vm_network(change, Tenant.by_key(change.root))

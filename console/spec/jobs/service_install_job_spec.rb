@@ -85,19 +85,45 @@ RSpec.describe Runs::ServiceInstallJob do
                                     files: [ { "write" => change.files.first["write"].merge("rebuild" => id.to_s) } ], **ChangeRequest.requested_by(operator))
     change.update!(merged_at: 3.hours.ago, merge_sha: "b" * 40)
     renamed = ChangeRequest.new(root: "fleet", title: "Change web's DNS name", kind: "rename", renamed_from: "web", state: "applied", target_path: change.target_path, merged_at: 1.hour.ago, merge_sha: "d" * 40,
-                                files: [ { "write" => change.files.first["write"].merge("dns_name" => "store") } ], **ChangeRequest.requested_by(operator))
-    renamed.save!(validate: false) # only its file counts here
+                                rename_facts: { "dns" => [ host, "store.example.net" ] }, files: [ { "write" => change.files.first["write"].merge("dns_name" => "store") } ], **ChangeRequest.requested_by(operator))
+    renamed.save!(validate: false) # only its file and names count here
     fake.join("inventory.json").write({ "_meta" => { "hostvars" => { "store.example.net" => { "instance_tenant" => "fleet", "instance_name" => "web" } } } }.to_json)
     [ change, rebuild ].each do |of|
       fake.join("count").write("0")
       2.times { |i| fake.join("recap#{i}").write("store.example.net : ok=3    changed=0    unreachable=0    failed=0    skipped=0") }
       run = Runs.install_services!(change: of, actor: operator).tap { described_class.perform_now(_1.id) }.reload
       expect(run.state).to eq("succeeded"), run.log_lines.pluck(:text).last
-      expect(connection["ansible_ssh_args"]).to include("-o HostKeyAlias=store.example.net")
+      expect(connection["ansible_ssh_args"]).to include("-o HostKeyAlias=store.example.net", "-o StrictHostKeyChecking=yes") # its key moved there, or nothing gets in
     end
     # The name it had is no longer its own.
     fake.join("inventory.json").write({ "_meta" => { "hostvars" => { host => { "instance_tenant" => "fleet", "instance_name" => "web" } } } }.to_json)
-    expect(install.log_lines.pluck(:text)).to include(a_string_including("not its own DNS name: nothing was installed."))
+    expect(install.log_lines.pluck(:text)).to include("Failed: main's file calls web #{host}, but change ##{renamed.id} named it store.example.net: nothing was installed. Put that name back in the file on GitHub, then Retry")
+  end
+
+  # Merged, its key not moved yet: under the new name nothing is pinned, so any key would be taken, and the secrets sent.
+  it "connects to nothing while a change of its DNS name is unfinished, though its key is pinned under the old one" do
+    workspaces.join("ssh").mkpath
+    known = workspaces.join("ssh/known_hosts").tap { _1.write("#{host} ssh-ed25519 AAAAC3Nzold\n") }
+    renamed = ChangeRequest.new(root: "fleet", title: "Change web's DNS name", kind: "rename", renamed_from: "web", state: "failed", target_path: change.target_path, merged_at: 1.minute.ago, merge_sha: "d" * 40,
+                                rename_facts: { "dns" => [ host, "store.example.net" ] }, files: [ { "write" => change.files.first["write"].merge("dns_name" => "store") } ], **ChangeRequest.requested_by(operator))
+    renamed.save!(validate: false)
+    fake.join("inventory.json").write({ "_meta" => { "hostvars" => { "store.example.net" => { "instance_tenant" => "fleet", "instance_name" => "web" } } } }.to_json)
+    said = "Failed: Finish web's rename first (change ##{renamed.id}): until then the console can't tell that what answers as store.example.net is web"
+    [ [ nil, "failed" ], [ "renamed", "applying" ], [ "rules_updated", "failed" ] ].each do |rename_step, state|
+      renamed.update_columns(rename_step:, state:, approved_plan_hash: "f" * 64, approved_head_sha: "b" * 40)
+      expect(install.log_lines.pluck(:text).last).to eq(said), rename_step.to_s
+    end
+    renamed.update_columns(merge_sha: nil, merged_at: nil, rename_step: nil, state: "waiting_for_approval") # merged on GitHub, which the console hasn't seen
+    expect(install.log_lines.pluck(:text).last).to eq(said)
+    expect(calls.map { _1["tool"] }).not_to include("ansible-playbook")
+    expect(known.read).to eq("#{host} ssh-ed25519 AAAAC3Nzold\n")
+  end
+
+  it "says so when its last change deleted its file, which someone put back" do
+    change.update!(merged_at: 3.hours.ago, merge_sha: "b" * 40)
+    retired = ChangeRequest.create!(root: "fleet", title: "Retire web", kind: "retire", state: "rejected", files: [ { "delete" => change.target_path } ], merged_at: 1.hour.ago, merge_sha: "d" * 40, **ChangeRequest.requested_by(operator))
+    expect(install.log_lines.pluck(:text).last).to eq("Failed: web's file is on main, but its last change here (##{retired.id}, Retire web) deleted it: nothing was installed. " \
+                                                      "Remove the file from main, then request web again")
   end
 
   describe "an instance in a second zone" do
@@ -114,7 +140,7 @@ RSpec.describe Runs::ServiceInstallJob do
       fake.join("inventory.json").write({ "_meta" => { "hostvars" => { "web-vm.example.net" => { "instance_tenant" => "fleet", "instance_name" => "web" } } } }.to_json)
       run = install
       expect(run).to have_attributes(state: "failed", failure_reason: "refused")
-      expect(run.log_lines.pluck(:text)).to include("Failed: the inventory's name for web is web-vm.example.net, not its own DNS name: nothing was installed. Refresh, then Retry")
+      expect(run.log_lines.pluck(:text)).to include("Failed: main's file calls web web-vm.example.net, but change ##{change.id} named it web-vm.example.org: nothing was installed. Put that name back in the file on GitHub, then Retry")
       expect(calls.map { _1["tool"] }).not_to include("ansible-playbook")
     end
   end

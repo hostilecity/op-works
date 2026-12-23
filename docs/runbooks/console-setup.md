@@ -40,6 +40,13 @@ The console checks and applies Ansible roles on VMs over SSH from its worker.
 docker exec -it $(docker ps -qf label=role=worker | head -1) ssh-keygen -R <name>-vm.<zone> -f storage/ssh/known_hosts
 ```
 
+After a change of an instance's DNS name, the worker takes no new key: it moves the old one to the new name. If a run says that no key is pinned under the new name, pin it by hand. On the instance, from ESXi's own console, read its key's fingerprint with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`. Then add the key in the worker container, and compare the fingerprint that the last command prints:
+
+```
+docker exec -it $(docker ps -qf label=role=worker | head -1) sh -c 'ssh-keyscan -t ed25519 <address> | sed "s/^[^ ]*/<dns name>/" >> storage/ssh/known_hosts'
+docker exec -it $(docker ps -qf label=role=worker | head -1) ssh-keygen -lF <dns name> -f storage/ssh/known_hosts
+```
+
 ## Fleet agent (FLEET-AGENT-SERVICE)
 
 The fleet agent is a service like the others: Install on an instance's Services tab, or tick it in Request instance's Services step. The worker pre-registers the host in fleet-cmdb when it installs it (ADR 0015).

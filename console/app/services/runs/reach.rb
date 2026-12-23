@@ -19,6 +19,7 @@ module Runs
       dns: /Could not resolve hostname/i,
       sudo: /waiting for privilege escalation prompt/,
       disk: /No space left on device/,
+      no_host_key: /host key is known for .* and you have requested strict checking/i,
       host_key: /HOST IDENTIFICATION HAS CHANGED|Host key verification failed/i,
       sign_in: /Permission denied \(|Permission denied, please try again|Too many authentication failures/i
     }.freeze
@@ -28,11 +29,12 @@ module Runs
            "A new record can take half an hour to show.",
       reach: "Can't reach %s: check that it's on and that its address is right.",
       host_key: "%s's SSH host key changed. If you made it again, forget its old key first.",
+      no_host_key: "%s was renamed, but its SSH host key isn't pinned under its new name, and the console takes no new one after a rename. Pin it by hand.",
       sudo: "%s asks for a password for sudo: let the console's user run sudo without one.",
       disk: "%s's disk is full: free some space on it."
     }.freeze
     # The problems the runbook's section is about.
-    GUIDED = %i[sign_in host_key sudo].freeze
+    GUIDED = %i[sign_in host_key no_host_key sudo].freeze
     GUIDE = "https://github.com/hostilecity/op-works/blob/main/docs/runbooks/console-setup.md#services-phase-4".freeze
 
     module_function

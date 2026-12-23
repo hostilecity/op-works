@@ -535,6 +535,19 @@ RSpec.describe Runs::ApplyJob do
       expect(lines(run)).to include("Couldn't start the measuring of stg-fleet's disks (ConnectionTimeoutError): the daily check does it.")
     end
 
+    it "measures for a request alone: every other change's instance was there before, and has its daily check" do
+      Integration.transaction { Integration.for("vm_access").change!(settings: { user: "engineer" }, secret: "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXk=\n-----END OPENSSH PRIVATE KEY-----", actor: operator) }
+      started = ChangeRequest::KINDS.select do |kind|
+        change.assign_attributes(kind:, state: "applied")
+        described_class.new.send(:measure_disks, change, instance_double(RunLog, console: nil))
+        Run.where(job_type: "size_check").delete_all.positive?
+      end
+      expect(started).to eq([ "request" ])
+      change.assign_attributes(kind: "request", state: "failed")
+      described_class.new.send(:measure_disks, change, nil)
+      expect(Run.where(job_type: "size_check")).to be_empty
+    end
+
     it "takes its turn after the services install, and measures nothing without Instance access" do
       approve
       fake.join("files/tf-config/tenants/fleet").mkpath
