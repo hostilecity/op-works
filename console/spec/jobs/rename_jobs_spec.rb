@@ -286,6 +286,36 @@ RSpec.describe "Rename jobs" do
     end
   end
 
+  describe "what vSphere reports moving between the approval and the merged commit's plan" do
+    let(:reads) { ->(**now) { rename_plan(vm: { before: old_vm("web-1", volumes: [ Renames::VOLUME ], **now), after: old_vm("web-1", volumes: [ Renames::VOLUME ], **now).merge("name" => "shop-1") }) } }
+
+    it "needs no second approval" do
+      plans(shop: reads.(change_version: "a", guest_ip_addresses: %w[192.0.2.10]))
+      change = approved(proposed) { plans(shop: reads.(change_version: "b", guest_ip_addresses: %w[192.0.2.10 172.17.0.1])) }
+      expect(change).to have_attributes(state: "applied", rename_left?: false)
+    end
+
+    it "still stops at a power-off, whatever the rename check and the fingerprint say" do
+      change = proposed
+      allow_any_instance_of(Runs::RenameCheck).to receive(:check!)
+      allow_any_instance_of(Runs::CombinedPlan).to receive(:approved_as?).and_return(true)
+      change = approved(change) { plans(shop: reads.(num_cpus: 1).tap { |plan| plan.resource_changes.first["change"]["after"]["num_cpus"] = 2 }) }
+      expect(change).to have_attributes(state: "waiting_for_approval", needs_power_off: true)
+      expect(lines(change.apply_run).last).to include("the plan would power off shop-1, which the approval didn't ask about")
+      expect(applied_roots).to be_empty
+    end
+
+    it "is still bound to by an approval from before that was so, which waits for another one" do
+      plans(shop: reads.(change_version: "a"))
+      change = proposed
+      whole = Runs::CombinedPlan.new("shop" => reads.(change_version: "a"), "network" => rename_rules_plan).fingerprint(whole: true)
+      change.update_columns(plan_hash: whole)
+      expect(approved(change) { plans(shop: reads.(change_version: "b")) }).to have_attributes(state: "waiting_for_approval", merge_sha:)
+      expect(applied_roots).to be_empty
+      expect(approved(change)).to have_attributes(state: "applied")
+    end
+  end
+
   describe "stopped after the merge" do
     it "waits for a new approval when the merged commit plans something else, and is applied from that one" do
       change = proposed

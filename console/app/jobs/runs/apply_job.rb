@@ -72,9 +72,8 @@ module Runs
           plan = on_main { plan_change(log, workspace, change, lock: true) }
           run.update_columns(summary: plan.summary)
 
-          if moved || plan.fingerprint != change.approved_plan_hash
+          if (reason = unapproved(change, plan, moved))
             waits_for_approval!(change, run, plan, head_sha: main, base_sha: nil, workspace:)
-            reason = moved ? "main moved after the approved plan" : "the merged commit's plan isn't the approved one"
             raise Runs::Failure.new("needs_approval", "#{reason}: nothing was applied, and the new plan waits for approval#{unmounted_note(change)}")
           end
 
@@ -184,7 +183,7 @@ module Runs
       refuse_root_moved!(change, workspace, log, main)
       Runs::TerraformLock.hold(change.root) do
         plan = check_root_deletion!(change, run, workspace, log, locked: true)
-        refuse_unmerged!(change, "main's plan of #{Tenants::Roots.label(change.root)} isn't the approved one; nothing was merged") unless plan.fingerprint == change.approved_plan_hash
+        refuse_unmerged!(change, "main's plan of #{Tenants::Roots.label(change.root)} isn't the approved one; nothing was merged") unless plan.approved_as?(change.approved_plan_hash)
         merge!(change, log)
       end
     rescue Runs::Failure => e

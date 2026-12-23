@@ -29,6 +29,18 @@ module Runs
       change.waiting_on!(plan_run: run, plan:, head_sha:, base_sha:, summary: change_summary(change, terraform, services || requested_services(change, workspace)))
     end
 
+    # Why the merged commit's plan needs a new approval, or nil: main moved, it isn't the plan approved, or it powers off an
+    # instance and the approval didn't ask for that (ChangeRequest#needs_power_off). The last looks at the plan itself, so it
+    # holds whatever the fingerprint covers.
+    def unapproved(change, plan, moved)
+      why = [ moved ? "main moved after the approved plan" : ("the merged commit's plan isn't the approved one" unless plan.approved_as?(change.approved_plan_hash)), unasked_power_off(change, plan) ]
+      why.compact.join(", and ").presence
+    end
+
+    def unasked_power_off(change, plan)
+      "the plan would power off #{plan.powering_off.to_sentence}, which the approval didn't ask about" if plan.power_off? && !change.needs_power_off
+    end
+
     # What a file the console can't read says is nobody's bug. Anything else is, and is reported by its class and place
     # alone, since its message could quote the plan (and raised in development and tests).
     def change_summary(change, terraform, services)

@@ -568,6 +568,18 @@ RSpec.describe "Move jobs" do
       expect(change.abandon?).to be(true)
     end
 
+    it "step 1: a re-plan that would power it off applies nothing, whatever the move check says" do
+      change = proposed
+      fake.join("apply_fails_ci").write("")
+      change = approved(change)
+      FileUtils.rm_f(fake.join("apply_fails_ci"))
+      fake.join("calls").write("")
+      allow_any_instance_of(Runs::MoveCheck).to receive(:check!)
+      plans(target: move_target_plan(imports: [], vm_after: move_vm_values.merge("num_cpus" => 4)))
+      expect(resume(change)).to have_attributes(state: "failed", move_step: nil, failure: "the plan would power off sandbox, which the approval didn't ask about: nothing more was changed")
+      expect(tool_calls("terraform", "apply")).to be_empty
+    end
+
     it "step 2: fails when the source's state still holds the VM after the forget, and resumes (review of #248, item 2)" do
       fake.join("list_shadetree").write("module.sandbox.cloudflare_record.this[0]\nmodule.web.vsphere_virtual_machine.this\n")
       change = approved
