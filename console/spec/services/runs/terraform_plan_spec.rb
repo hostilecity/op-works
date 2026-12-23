@@ -171,7 +171,39 @@ RSpec.describe Runs::TerraformPlan do
     expect(instances["fleet"].ipv4).to be_nil
   end
 
-  it "needs the VM off only when an update changes a VM's vCPU or memory (FR-2.3)" do
+  # Each setting the provider restarts a VM for, changed alone. A value a setting can't have is as good as any here.
+  it "needs the VM off when an update changes anything the provider shuts it down for" do
+    plan = ->(before, after) { plan_of(planned("module.web.vsphere_virtual_machine.this", "update", before:, after:)) }
+    base = old_vm("web", volumes: %w[volumes/web/data.vmdk])
+    changed = lambda do |setting|
+      base.deep_dup.tap do |vm|
+        list, key = setting.split("[].")
+        key ? vm[list].last[key] = "other" : vm[setting] = { "extra_config" => { "guestinfo.a" => "b" }, "vapp" => [ { "properties" => { "a" => "b" } } ], "pci_device_id" => %w[00:01.0] }.fetch(setting, "other")
+      end
+    end
+    Runs::PlanSettings::RESTARTS.fetch("vsphere_virtual_machine").each do |setting|
+      expect(plan.(base, changed.(setting))).to have_attributes(power_off?: true, powering_off: %w[web]), setting
+      expect(plan.(changed.(setting), base).power_off?).to be(true), setting # back, as after a change by hand
+    end
+    expect(plan.(base, base.merge("name" => "shop", "annotation" => "x", "reboot_required" => true)).power_off?).to be(true)
+  end
+
+  it "needs it on for the rest: another name, a bigger system disk, a volume added or taken off, a card's network" do
+    path = "volumes/web/data.vmdk"
+    plan = ->(before, after) { plan_of(planned("module.web.vsphere_virtual_machine.this", "update", before:, after:)).power_off? }
+    base = old_vm("web", volumes: [ path ])
+    card = base.deep_dup.tap { _1["network_interface"][0]["network_id"] = "net-2" }
+    [ base.merge("name" => "shop"), base.merge("memory_limit" => 4096), card, old_vm("web", disk: 60, volumes: [ path ]), old_vm("web", volumes: [ path, "volumes/web/logs.vmdk" ]), old_vm("web", enable_disk_uuid: true) ]
+      .each_with_index { |after, i| expect(plan.(base, after)).to be(false), i.to_s }
+    unset = { "firmware" => "", "nested_hv_enabled" => false, "scsi_controller_count" => 0, "extra_config" => {}, "vapp" => [] }
+    expect(plan.(base.merge(unset), base.merge(unset.transform_values { nil }).merge("name" => "shop"))).to be(false)
+    later = plan_of(planned("module.web.vsphere_virtual_machine.this", "update", before: base.except("hv_mode"), after: base.except("hv_mode"), unknown: { "hv_mode" => true }))
+    expect(later.power_off?).to be(true) # not known, so asked
+    gone = base.deep_dup.tap { _1["network_interface"] = [] }
+    expect(plan.(base, gone)).to be(true)
+  end
+
+  it "needs the VM off when an update changes its vCPU or memory, and not when it is made or replaced (FR-2.3)" do
     vm = ->(actions, before, after, type: "vsphere_virtual_machine") { described_class.new({ "resource_changes" => [ { "type" => type, "change" => { "actions" => actions, "before" => before, "after" => after } } ] }) }
     expect(vm.([ "update" ], { "num_cpus" => 1, "memory" => 2048, "disk" => [ 40 ] }, { "num_cpus" => 2, "memory" => 2048 }).power_off?).to be(true)
     expect(vm.([ "update" ], { "num_cpus" => 1, "memory" => 2048 }, { "num_cpus" => 1, "memory" => 4096 }).power_off?).to be(true)

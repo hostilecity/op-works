@@ -575,6 +575,27 @@ RSpec.describe Runs::ApplyJob do
       waits("the plan would power off web, which the approval didn't ask about")
     end
 
+    it "waits for a setting only the provider's source says restarts it" do
+      plan_json(json(grow(firmware: "efi")))
+      approve
+      described_class.perform_now(run.id)
+      waits("the merged commit's plan isn't the approved one, and the plan would power off web, which the approval didn't ask about")
+    end
+
+    it "counts only for the instances the approval named" do
+      both = ->(memory) { plan_of(*{ "web" => 2048, "db" => memory }.map { |name, was| planned("module.#{name}.vsphere_virtual_machine.this", "update", before: old_vm(name, memory: was), after: old_vm(name)) }) }
+      asked = both.(4096)
+      change.update!(plan_hash: asked.fingerprint, needs_power_off: true, plan_summary: { "plan_hash" => asked.fingerprint, "power_off" => %w[web] })
+      allow_any_instance_of(Runs::TerraformPlan).to receive(:approved_as?).and_return(true)
+      yes = -> { change.approve!(actor: operator, plan_hash: change.plan_hash, power_off: true) && described_class.perform_now(change.apply_run_id) }
+      plan_json(json(both.(2048)))
+      yes.call
+      waits("the plan would power off db, which the approval didn't ask about")
+      expect(ChangePage.new(change).power_off_names).to eq(%w[web db]) # what it asks now
+      yes.call
+      expect(change.reload.state).to eq("applied")
+    end
+
     it "applies a grow alone, with nothing asked" do
       approve
       described_class.perform_now(run.id)
