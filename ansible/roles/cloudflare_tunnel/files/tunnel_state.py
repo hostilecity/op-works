@@ -275,7 +275,9 @@ def plan(given):
     config = read_config()
     old = load()
     new = applied(old, given, config)
-    return {"changed": differs(old, new) or config != render(new), "page": bool(new["maintenance"]), "maintenance": new["maintenance"]}
+    # A rename alone isn't drift: the record takes it in at its next write.
+    known = old and with_renames(old, given.get("renamed"))
+    return {"changed": differs(known, new) or config != render(new), "page": bool(new["maintenance"]), "maintenance": new["maintenance"]}
 
 
 def apply(given):

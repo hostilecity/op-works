@@ -331,6 +331,8 @@ RSpec.describe RebuildRequest do
       expect(described_class.busy_refusal(instance)).to eq("maintenance is being switched on db-1's tunnel (run ##{switch.id}): run it once that's done.")
       switch.update_columns(parameters: switch.parameters.merge("instance" => "tunnel-1", "app" => "db-1"))
       expect(described_class.busy_refusal(instance)).to be_nil # on another's tunnel, which leaves this one alone
+      switch.update_columns(root: "shop", parameters: switch.parameters.merge("tenant" => "shop", "instance" => "db-1"))
+      expect(described_class.busy_refusal(instance)).to be_nil # nor on one of its name in another tenant
     end
   end
 end

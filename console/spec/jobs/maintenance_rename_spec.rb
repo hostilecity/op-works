@@ -169,6 +169,26 @@ RSpec.describe "Maintenance and a rename" do
     end
   end
 
+  # A tunnel's record takes in a rename only when it is later than the last it has (Maintenance.renamed).
+  it "gives each rename a later time than the one before, though the clock was set back, one rename at a time" do
+    records = lambda do |change|
+      seen = []
+      note = ->(*, payload) { seen << (payload[:sql].include?("hashtext('instance.rename_records')") ? :lock : (:last if payload[:sql].match?(/\ASELECT rename_facts->>'renamed_at'/))) }
+      ActiveSupport::Notifications.subscribed(note, "sql.active_record") { ChangeRequest.transaction { Instance.rename_records!(change) } }
+      change.update_columns(rename_step: "done", state: "applied")
+      expect(seen.compact).to eq(%i[lock last])
+    end
+    records.(rename_change!(rename_instance!("db-1", values: rename_values("db-1", "volumes" => [])), name: "db-2"))
+    first = Maintenance.renamed.sole["at"]
+    travel(-1.hour)
+    records.(rename_change!(rename_instance!("cache-1", values: rename_values("cache-1", "volumes" => [])), name: "cache-2"))
+    expect(Maintenance.renamed.map { _1["from"] }).to eq(%w[db-1 cache-1])
+    expect(Time.zone.parse(Maintenance.renamed.last["at"]) - Time.zone.parse(first)).to be_within(1e-7).of(1e-6)
+    travel 3.hours
+    records.(rename_change!(Instance.find_by!(name: "cache-2"), name: "cache-3"))
+    expect(Time.zone.parse(Maintenance.renamed.last["at"])).to be_within(2.seconds).of(Time.current)
+  end
+
   it "follows a chain of names, and a tunnel's instance renamed itself" do
     page_up!
     approved
@@ -203,6 +223,21 @@ RSpec.describe "Maintenance and a rename" do
   end
 
   describe "who goes first" do
+    # Both write the tunnel's record. Whichever takes the lock they share first is seen by the other.
+    it "is decided under the tunnel's tenant's lock, for a switch of another app on it too, each taking its locks in order" do
+      locks = lambda do |&work|
+        taken = []
+        note = ->(*, payload) { payload[:sql][/pg_advisory_xact_lock\(hashtext\('root_turn:([^']+)'/, 1]&.then { taken << _1 } }
+        ActiveSupport::Notifications.subscribed(note, "sql.active_record", &work)
+        taken
+      end
+      new_tenant!("data", vlan_id: 2703, subnet: "10.27.194.0/28", root_written: true)
+      rename_instance!("db-1", tenant: "data", values: rename_values("db-1", "volumes" => []))
+      switch = switch!("on", on: edge, app: "db-1", state: "queued", at: Time.current)
+      expect(locks.() { work(switch) }).to eq(%w[tf-config/tenants/ci tf-config/tenants/data])
+      expect(locks.() { approved }).to eq(%w[tf-config/projects/network tf-config/tenants/ci tf-config/tenants/shop])
+    end
+
     it "is about the instance by any of its names, its own tunnel, and those that route to it" do
       change = rename_change!(web)
       about = ->(*switch) { change.renames_with?(*switch) }

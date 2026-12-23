@@ -472,6 +472,22 @@ class RenameTest(unittest.TestCase):
         self.on.services(more, laptop=True)
         self.assertEqual((self.on.on_page(), len(self.on.file["routes"])), (HOSTS, 4))
 
+    def test_a_rename_that_keeps_its_dns_name_is_no_drift_but_a_real_change_is(self):
+        for turn in ("on", "off"):
+            on = Instance(self)
+            on.services()
+            on.turn("web-1", turn)
+            on.renamed = renames(("web-1", "shop-1"))
+            kept = renamed(ROUTES, "web-1", "shop-1", dns=False)
+            with self.subTest(turn=turn):
+                self.assertFalse(on.check(kept))
+                self.assertTrue(on.check(renamed(ROUTES, "web-1", "shop-1")))  # its DNS name changed too
+                self.assertTrue(on.check(kept[:-1]))
+                self.assertTrue(on.check([*kept[:-1], {**kept[-1], "vm": "web-3"}]))  # the same origin, another instance
+                on.services(kept)
+                self.assertEqual([r["vm"] for r in on.file["routes"]], [r["vm"] for r in kept])  # an apply still takes it in
+                self.assertFalse(on.check(kept))
+
     def test_a_rename_of_another_instance_is_no_change_here(self):
         self.on.renamed = renames(("cache-1", "cache-2"))
         self.on.steps = []

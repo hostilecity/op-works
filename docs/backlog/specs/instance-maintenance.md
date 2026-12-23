@@ -53,7 +53,7 @@ The owner was asked "do you approve the Maintenance screens, with my suggestions
 - **The console keeps a copy** in a `maintenances` row per instance: on or off, who, when, and on which tunnels. The worker gives that copy to the role, which uses it only for a first route, or when the file doesn't exist, as after a rebuild of the tunnel's instance.
 - **A run from a laptop** keeps the names too, since they are on the instance.
 
-So neither a restored console database nor a run without the console turns an app back on.
+So a run without the console never turns an app back on, and neither does a restored console database, with one exception. A database from before a rename doesn't know of it. If the tunnel's file hasn't taken that rename in yet either, a services run can turn the app back on. [The runbook](../../runbooks/console-setup.md) says what to check first.
 
 **When the two differ, the page says so and asks which is right,** with Turn on and Turn off. `tunnel_read` finds it within five minutes. Nothing is corrected by itself.
 
@@ -196,7 +196,7 @@ TUNNEL-REBUILD is built first. Without it, a rebuild of the tunnel's instance le
 - **"See the page" opens the console's own copy** of the page (`public/maintenance-page.html`), as the hostname may be behind a sign-in. A spec holds it equal to the role's.
 - **Turning it off for a retired instance** says that visitors get an error, as there is no app.
 - **Renames are given to the role as a dated list,** from the console's records, and the file keeps the time of the last one it has taken in. A map from old names to new would be wrong once another instance has an old name. Every services run and every switch gets the list, so the file may have an old name for a while, as after a rename that keeps its DNS name; the console reads it with the same list.
-- **A services run from a laptop has no such list.** If a hostname on the page goes to another instance's name on main, it can't tell a rename from an edited route, so it stops and changes nothing: the page stays. The services are applied from the console then.
+- **A services run from a laptop has no such list.** If a hostname on the page goes to another instance's name on main, it can't tell a rename from an edited route, so it stops and changes nothing: the page stays. The services are applied from the console then. If a laptop's run gave a tunnel its first route to a name used again, Turn on says "its route isn't live yet" until its services are applied from the console.
 - **A rename waits, before its merge, for a switch** that is queued or running on the instance or on a tunnel that routes to it. From then on a switch waits for the rename, for the 15 minutes that a press stands. A change's page and the status line say which.
 - **An instance can't be renamed to a name that a tunnel still shows the page for,** as for a retired instance of another tenant.
 - **How it ended is the run's failure reason** (`not_switched`, `switch_not_known`, `tunnel_down`), so the audit log's `run.finished` says it.
