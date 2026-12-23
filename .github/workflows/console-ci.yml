@@ -1,6 +1,6 @@
 # Console CI (P1-APP, NFR-4).
-# Runs console/bin/ci (rubocop, bundler-audit, importmap audit, brakeman, RSpec at 100% line
-# coverage) against PostgreSQL, then builds the production image and runs it as Kamal would
+# Runs console/bin/ci (rubocop, bundler-audit, importmap audit, brakeman, RSpec at 100% line coverage) against PostgreSQL,
+# the specs in four jobs at once (CI-PARALLEL), builds the production image and runs it as Kamal would
 # (ADR 0011). On GitHub's hosted runners, free for a public repository (owner, 2026-12-06); only Deploy runs on the
 # homelab's runner, since it reaches the console VM on the LAN. Toolchains run in containers, pinned the same way on any
 # runner, pulled through Google's Docker Hub mirror (mirror.gcr.io), which needs no login: Docker Hub refused GitHub's
@@ -59,12 +59,76 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: ruby console/bin/ci-scope console-ci.yml
 
-  test:
-    name: bin/ci
+  # bin/ci in parts, at once (console/config/ci.rb): its checks, and the specs in four parts. The whole suite in one job had
+  # grown to its time limit (2026-12-23), and a run that is cut off on main stops the deploy.
+  checks:
+    name: Style and security
     needs: changes
     if: needs.changes.outputs.console == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 15
+    # The Ruby .ruby-version names, from its official image: setup-ruby supports only Ubuntu runners.
+    container:
+      image: mirror.gcr.io/library/ruby:3.4.13
+    defaults:
+      run:
+        working-directory: console
+    services:
+      postgres:
+        image: mirror.gcr.io/library/postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      RAILS_ENV: test
+      # database.yml sets no host or user, so libpq reads these for every connection. The service's name is its host.
+      PGHOST: postgres
+      PGUSER: postgres
+      PGPASSWORD: postgres
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the image's Ruby is .ruby-version's
+        run: test "ruby-$(ruby -e 'print RUBY_VERSION')" = "$(cat .ruby-version)"
+
+      - name: Install the gems
+        run: bundle install --jobs 4
+
+      - name: Run bin/ci's checks
+        env:
+          CI_PART: checks
+        run: bin/ci
+
+      # What the Deploy workflow does before handing Kamal to the self-hosted runner: the lockfile's gems, checksummed.
+      # Each gem gets a minute (the script names it), and two probes say whether DNS or HTTPS to rubygems.org is the
+      # trouble. Diagnostics never fail the step.
+      - name: Fetch Kamal's gems as the deploy does
+        timeout-minutes: 8
+        run: |
+          getent ahosts rubygems.org | head -4 || true
+          timeout 20 ruby -rnet/http -e 'puts "rubygems.org answered HTTP #{Net::HTTP.get_response(URI("https://rubygems.org/")).code}"' || echo "rubygems.org: no HTTPS answer in 20 seconds"
+          # In the workspace, not RUNNER_TEMP: this job runs as root in a container (R134-1).
+          bin/fetch-kamal-gems Gemfile.lock tmp/kamal-gems
+          rm -rf tmp/kamal-gems
+
+  specs:
+    name: Specs ${{ matrix.part }}
+    needs: changes
+    if: needs.changes.outputs.console == 'true'
+    runs-on: ubuntu-24.04
+    # Room for the suite to grow, until the parts are more.
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false # so a run shows every failure
+      matrix:
+        part: [1/4, 2/4, 3/4, 4/4]
     # The Ruby .ruby-version names, from its official image: setup-ruby supports only Ubuntu runners.
     container:
       image: mirror.gcr.io/library/ruby:3.4.13
@@ -104,20 +168,51 @@ jobs:
       - name: Install the gems
         run: bundle install --jobs 4
 
-      - name: Run bin/ci
+      - name: Run this part of the specs
+        env:
+          CI_PART: ${{ matrix.part }}
         run: bin/ci
 
-      # What the Deploy workflow does before handing Kamal to the self-hosted runner: the lockfile's gems, checksummed.
-      # Each gem gets a minute (the script names it), and two probes say whether DNS or HTTPS to rubygems.org is the
-      # trouble. Diagnostics never fail the step.
-      - name: Fetch Kamal's gems as the deploy does
-        timeout-minutes: 8
-        run: |
-          getent ahosts rubygems.org | head -4 || true
-          timeout 20 ruby -rnet/http -e 'puts "rubygems.org answered HTTP #{Net::HTTP.get_response(URI("https://rubygems.org/")).code}"' || echo "rubygems.org: no HTTPS answer in 20 seconds"
-          # In the workspace, not RUNNER_TEMP: this job runs as root in a container (R134-1).
-          bin/fetch-kamal-gems Gemfile.lock tmp/kamal-gems
-          rm -rf tmp/kamal-gems
+      # What it ran and covered, for the job that puts the parts together. A job run again replaces its own.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: specs-${{ strategy.job-index }}
+          path: console/tmp/ci-part
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 3
+
+  # Passes only when every part did, together they ran every spec file, and every line of app/ and lib/ ran (NFR-4). Its
+  # name is the one bin/ci-scope looks for among main's runs.
+  test:
+    name: bin/ci
+    needs: [changes, checks, specs]
+    if: needs.changes.outputs.console == 'true' # and each of them passed: else this is skipped, and Console CI fails
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    container:
+      image: mirror.gcr.io/library/ruby:3.4.13
+    defaults:
+      run:
+        working-directory: console
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the image's Ruby is .ruby-version's
+        run: test "ruby-$(ruby -e 'print RUBY_VERSION')" = "$(cat .ruby-version)"
+
+      - name: Install the gems
+        run: bundle install --jobs 4
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: specs-*
+          path: console/tmp/ci-parts
+
+      - name: Put the parts together
+        run: bin/ci-specs merge 4 tmp/ci-parts
 
   # The specs that read the changed files outside console/, when bin/ci isn't needed. The suite's own setup, without
   # bin/ci's other steps: the specs boot the app, which needs the database, and read tenants' rows.
@@ -280,7 +375,7 @@ jobs:
 
   result:
     name: Console CI
-    needs: [changes, test, image, services]
+    needs: [changes, checks, specs, test, image, services]
     if: always()
     runs-on: ubuntu-24.04
     steps:
@@ -288,7 +383,8 @@ jobs:
       - name: Fail if a check this run needed didn't pass
         if: >-
           needs.changes.result != 'success' ||
-          (needs.changes.outputs.console != 'false' && (needs.test.result != 'success' || needs.image.result != 'success')) ||
+          (needs.changes.outputs.console != 'false' && (needs.checks.result != 'success' || needs.specs.result != 'success' ||
+          needs.test.result != 'success' || needs.image.result != 'success')) ||
           (needs.changes.outputs.specs != '' && needs.services.result != 'success') ||
           contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
         run: exit 1

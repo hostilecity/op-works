@@ -60,7 +60,7 @@ RSpec.describe "PostgreSQL jobs" do
     travel_to now
     infrastructure_app!("hostilecity/op-works", actor: operator)
     save("vm_access", { user: "engineer" }, ssh_key)
-    record = %(ruby -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..], env: ENV.select { |k, _| k.start_with?("OP_WORKS_PG_", "OP_WORKS_RESTORE_") && k != "OP_WORKS_RESTORE_DUMPS" }, names: ENV.keys.sort }.to_json) }' -- "$(basename "$0")" "$@")
+    record = %(ruby --disable-gems -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..], env: ENV.select { |k, _| k.start_with?("OP_WORKS_PG_", "OP_WORKS_RESTORE_") && k != "OP_WORKS_RESTORE_DUMPS" }, names: ENV.keys.sort }.to_json) }' -- "$(basename "$0")" "$@")
     { "git" => <<~SH, "ansible-inventory" => %(cat "#{fake}/inventory.json"), "ansible-playbook" => %(if [ "$ANSIBLE_DISPLAY_OK_HOSTS" = True ]; then cat "#{fake}/out"; else grep -v '"msg":' "#{fake}/out"; fi) }.each do |tool, body|
       case "$1" in
         clone) mkdir -p "$8/ansible" ;;
