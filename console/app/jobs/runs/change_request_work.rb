@@ -142,7 +142,7 @@ module Runs
       plan = plans.size == 1 ? plans.values.first : Runs::CombinedPlan.new(plans)
       refuse_protected!(plan, change.root) unless change.kind == "rename" # its own check refuses a destroy of any instance, and the new address isn't the protected one's
       refuse_console_loss!(plan, change)
-      refuse_disk_changes!(plan, change)
+      refuse_disk_changes!(plan, change) unless change.detach? # its own check allows one disk less, and nothing else
       refuse_unexpected_plan!(plan, change)
       refuse_outside_access_apps!(plans, change)
       refuse_keyless!(log, plan)
@@ -255,6 +255,7 @@ module Runs
       return if change.kind == "services" # Cloudflare Tunnel's: only its own module may change (Runs::TunnelWork#tunnel_terraform)
       return refuse_volume_plan!(plan, change) if ChangeRequest::VOLUME_CHANGE_KINDS.include?(change.kind)
       return refuse_rebuild_plan!(plan, change) if change.kind == "rebuild"
+      return refuse_detach_plan!(plan, change) if change.detach?
       return refuse_rename_plan!(plan, change) if change.kind == "rename"
 
       address = "module.#{change.instance_name}"
@@ -291,6 +292,22 @@ module Runs
 
       raise Runs::Failure.new("refused", "a volume's #{grow ? 'Grow' : 'Delete'} changes only #{path}, but the plan would " \
                                          "#{wrong.first(3).to_sentence}: apply main first, then Plan again; nothing was changed", plan_again: true)
+    end
+
+    # A Detach's plan (VOLUME-DELETE-ATTACHED), which is never applied while it changes anything: the VM loses this one disk,
+    # and nothing else changes anywhere. It is what the approval binds to, with the VM's id and the disk's unit, which are
+    # recorded when it is planned for an approval and must be the same when it is planned again after it.
+    def refuse_detach_plan!(plan, change)
+      if (why = plan.detach_refusal(change.instance_name, change.volume_path))
+        raise Runs::Failure.new("refused", "#{why}. Finish the other change first, then try again", plan_again: true)
+      end
+
+      identity = { "vm" => plan.state_vm_id("module.#{change.instance_name}"), "unit" => plan.volume_unit(change.volume_path) }
+      raise Runs::Failure.new("refused", "Terraform's state doesn't say which VM #{change.instance_name} is: refresh, then try again", plan_again: true) if identity.values.any?(&:nil?)
+      return change.detach_step!(change.detach_step, **identity) if change.proposing?
+      return if identity == change.detach_facts.slice("vm", "unit")
+
+      raise Runs::Failure.new("refused", "#{change.instance_name} was made again, or its disks were moved, since this was approved: try again")
     end
 
     # A rebuild (ADR 0017, VOLUME-REBUILD) replaces its instance's VM, through its marker, and nothing else: its marker

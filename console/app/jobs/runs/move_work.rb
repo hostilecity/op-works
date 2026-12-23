@@ -87,18 +87,19 @@ module Runs
         ChangeRequest.transaction do
           RequestLock.take if change.kind == "rename" # no request that would name either of its names lands in between
           change.lock!
-          blocked = change.kind == "rename" ? change.rename_refusal : move_blocked(change)
+          blocked = { "rename" => -> { change.rename_refusal }, "volume_detach" => -> { ChangeRequest.hold_refusal(change.roots, except: change.id) } }.fetch(change.kind) { -> { move_blocked(change) } }.call
           RootHold.take!(change, change.held_roots) unless blocked
+          change.detach_step!("merging") if change.detach? && !blocked
           blocked
         end
       rescue ActiveRecord::RecordNotUnique
-        "another #{change.kind == 'rename' ? 'change' : 'move'} took one of its roots just now"
+        "another #{change.kind == 'move' ? 'move' : 'change'} took one of its roots just now"
       end
       refuse_unmerged!(change, "#{reason.delete_suffix('.')}: nothing was merged") if reason
 
       @merge_asked = false
       begin
-        merge!(change, log).tap { log.console("Holding #{change.held_roots.map { Tenants::Roots.path(_1) }.to_sentence} until the #{change.kind} is done.") }
+        merge!(change, log).tap { log.console("Holding #{change.held_roots.map { Tenants::Roots.path(_1) }.to_sentence} until the #{change.kind.delete_prefix('volume_')} is done.") }
       rescue Integrations::Github::HeadMoved
         RootHold.release!(change)
         raise

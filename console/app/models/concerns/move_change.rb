@@ -71,7 +71,7 @@ module MoveChange
     # Why a change on these roots must wait for a move holding one of them (but except, the move itself), or nil.
     def hold_refusal(keys, except: nil)
       hold = RootHold.on(keys)
-      return "#{hold.words.upcase_first}: resume or finish it first." if hold && hold.change_request_id != except
+      return "#{hold.refusal}." if hold && hold.change_request_id != except
 
       nil
     end

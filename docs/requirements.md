@@ -30,7 +30,7 @@ Git is the system of record for infrastructure (DEC-01). The console writes gene
 
 ## 2. Design principles
 
-- **Git is the source of truth.** Every infrastructure change is a commit on `main`, reached through a pull request. The console never writes Terraform state or edits vSphere outside an apply of a merged commit. (DEC-01)
+- **Git is the source of truth.** Every infrastructure change is a commit on `main`, reached through a pull request. The console never writes Terraform state or edits vSphere outside an apply of a merged commit, but for one thing: once a volume's Detach is merged, it takes that volume's disk off its instance itself, keeping the file (owner, 2026-12-22, ADR 0001). (DEC-01)
 - **Everything is a run.** Every change is a run with a plan or dry run, an approval where it changes something, a live log and an exit state.
 - **The web app holds no provider credentials.** Only the worker does. (DEC-03)
 - **Catalog only.** The worker runs a fixed list of job types with typed parameters. (DEC-03, DEC-09)
@@ -467,7 +467,8 @@ The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 
 - An instance can have volumes: virtual disks of their own, each with a name and a size in GB, declared in its generated instance file and attached to its VM. Each mounts at `/srv/<name>` by its filesystem label, formatted ext4 only the first time.
 - Adding and growing a volume are change requests. A volume is never shrunk. Deleting one is its own change request, with its name typed and a fresh second factor.
 - Growing a volume attached to an instance powers the instance off for the grow, which the plan shows and approval confirms; it starts again straight after, and the filesystem grows online. An unattached volume grows with no downtime (owner, 2026-12-20).
-- **An instance's disks are changed on its page's Disks tab** (owner, 2026-12-23): its system disk and each volume, with their use, fill dates and the services with data on them, and Grow, Add volume and Attach volume. Detach comes with VOLUME-DELETE-ATTACHED.
+- **An instance's disks are changed on its page's Disks tab** (owner, 2026-12-23): its system disk and each volume, with their use, fill dates and the services with data on them, and Grow, Detach, Add volume and Attach volume.
+- **Detach** (owner, 2026-12-22, VOLUME-DELETE-ATTACHED) takes a volume off its running instance and keeps its file, unattached, to be attached again or deleted. It needs approval, but no typed name or code. It isn't offered while a service keeps data on the volume, while the instance is off, or on the console's own instance. Nothing is taken off until the volume is unmounted and nothing on the instance holds it. It can be rejected until it is merged; from then on it can only be finished, and other changes in its tenant wait. Only an unattached volume can be deleted.
 - **The Disks screen** in the main navigation is the overview: every instance's system disk and every volume, attached or not, with their use and fill dates. An attached disk opens its instance's tab. Only an unattached volume is changed there: attached, grown or deleted (owner, 2026-12-19, ADR 0017 amendment; amended 2026-12-23).
 
 ### FR-7.2 Rebuild

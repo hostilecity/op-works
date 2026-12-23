@@ -18,6 +18,8 @@ module Runs
   # goes on from the first step not done. While a move holds a root (RootHold), every other change's apply on it is
   # refused, but its own revert's; a revert applied lifts the holds and supersedes its move.
   #
+  # A volume's Detach (VOLUME-DELETE-ATTACHED) runs here (Runs::DetachWork), holding its root from its merge until it is done.
+  #
   # A rename (INSTANCE-RENAME) runs its steps here too (Runs::RenameWork), Terraform's and Ansible's, holding its roots alike.
   #
   # A legacy tenant's deletion (LEGACY-TENANT-DELETE) has nothing to apply: before its merge, its refusals, main's folder
@@ -29,6 +31,7 @@ module Runs
     include MoveWork
     include VolumeSequence
     include RenameWork
+    include DetachWork
 
     job_type "apply"
     CHANGE_STATE = "applying"
@@ -51,6 +54,7 @@ module Runs
       change = change_request(run)
       return execute_move(change, run, log) if change.kind == "move"
       return execute_rename(change, run, log) if change.kind == "rename"
+      return execute_detach(change, run, log) if change.detach?
       return execute_root_deletion(change, run, log) if change.kind == "tenant_root"
 
       failing_change(change, from: "applying") do
@@ -235,9 +239,9 @@ module Runs
     # isn't. Unmerged, the change waits again with its plan.
     def refuse_held!(change)
       hold = RootHold.on(change.roots)
-      return unless hold && hold.change_request_id != change.move_change_request_id
+      return unless hold && [ change.id, change.move_change_request_id ].exclude?(hold.change_request_id)
 
-      message = "#{hold.words.upcase_first}: resume or finish it first"
+      message = hold.refusal
       change.merged? ? raise(Runs::Failure.new("refused", message)) : refuse_unmerged!(change, "#{message}; nothing was merged")
     end
 

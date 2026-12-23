@@ -5,6 +5,7 @@
 <% data = instance_disks.data(row) %>
 <% progress = instance_disks.status(row) %>
 <% actions = disk_actions(row) %>
+<% shown = progress&.failed? ? actions.reject { _1.key == progress.action } : actions %>
 <li class="disk-card" id="<%= key %>" aria-labelledby="<%= key %>_heading">
   <div class="disk-card-row">
     <div class="disk-card-name">
@@ -19,9 +20,9 @@
       </div>
     <% end %>
     <div class="disk-card-use"><%= row.system? ? disk_use(row) : volume_use(row) %></div>
-    <% if actions.any? && !progress&.failed? %>
+    <% if shown.any? %>
       <div class="disk-card-act">
-        <% actions.each do |action| %>
+        <% shown.each do |action| %>
           <% if action.reason %><span class="act-why" id="<%= action.id %>_blocked"><%= action.reason %></span>
           <% else %><%= link_to action.label, action.path, id: action.id, class: "btn-outline btn-sm2", "aria-label": action.said %><% end %>
         <% end %>
@@ -39,7 +40,7 @@
     <div class="setting-foot bad" role="alert" id="<%= key %>_state">
       <%= status(:fail, "") %>
       <span class="msg"><%= disk_failure(row, progress) %> <%= link_to "Details", change_request_path(progress.change) %></span>
-      <% if (again = actions.find { _1.key == progress.action && _1.reason.nil? }) %><%= link_to "Retry", again.path, id: again.id, class: "btn-outline btn-sm2", "aria-label": "Retry: #{again.said}" %><% end %>
+      <% if (again = disk_retry(actions, progress)) %><%= link_to "Retry", again.path, id: again.id, class: "btn-outline btn-sm2", "aria-label": "Retry: #{again.said}" %><% end %>
     </div>
   <% end %>
   <% if instance_disks.ungrown?(row) && !progress&.under_way? %>

@@ -1,8 +1,7 @@
 # The Disks tab's changes (INSTANCE-DISKS-TAB, FR-7.1, FR-2.3; mockups instance-disks*.html): grow the instance's system
-# disk or one of its volumes, add a volume, attach an unattached one. Each opens the change it always has (ResizeRequest
+# disk or one of its volumes, detach one, add a volume, attach an unattached one. Each opens the change it always has (ResizeRequest
 # with disk_only, VolumeChangeRequest, VolumeRequest), approved like any other. The instance is the address's, never a
-# field's. A refused form shows its dialog again on the tab, saying why. Detach is to be one more action here
-# (VOLUME-DELETE-ATTACHED).
+# field's. A refused form shows its dialog again on the tab, saying why.
 class InstanceDisksController < ApplicationController
   before_action :load_instance
   before_action -> { response.headers["Cache-Control"] = "no-store" }
@@ -19,6 +18,12 @@ class InstanceDisksController < ApplicationController
   def grow_volume
     volume = Volume.current.find_by!(id: params[:volume_id], tenant: @instance.tenant, instance_name: @instance.name)
     submit(VolumeChangeRequest.new(action: "grow", volume_id: volume.id, **fields(:volume_change_request, :size_gb)), "Growing #{volume.name}", dialog: "grow", volume: volume.id)
+  end
+
+  # Keeps the volume's file (VOLUME-DELETE-ATTACHED).
+  def detach
+    volume = Volume.current.find_by!(id: params[:volume_id], tenant: @instance.tenant, instance_name: @instance.name)
+    submit(VolumeChangeRequest.new(action: "detach", volume_id: volume.id), "Detaching #{volume.name} from #{@instance.name}", dialog: "detach", volume: volume.id)
   end
 
   def add

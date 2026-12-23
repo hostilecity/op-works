@@ -2,7 +2,7 @@
 
 Implementation details for the GitHub issue with this key. Requirements: FR-7.1. Decision: [ADR 0017](../../decisions/0017-persistent-volumes.md). Builds on [VOLUME-DISKS](volume-disks.md) part 3.
 
-**Being built, in parts.** Built so far: the unmount's proof and the closed folder (`opw-volume-unmount --prove`, `opw-volume`), which nothing uses yet. Detach itself isn't there. The owner approved the design on 2026-12-23. [The detach hand test](../../runbooks/volume-detach-spike.md) passed the same day, so the build can start.
+**Built.** Detach is `Runs::DetachWork`, `DetachChange` and `DetachPage`; the guest's part is `opw-volume-unmount --prove`, and the host's `VsphereDisks`. The owner approved the design on 2026-12-23, and [the detach hand test](../../runbooks/volume-detach-spike.md) passed the same day. No Detach has run on the real host yet: the first is to be of a throwaway volume (see [Hand tests](#hand-tests)).
 
 ## Owner decisions (owner, 2026-12-22)
 
@@ -112,7 +112,7 @@ So `opw-volume-unmount`:
 A volumes run could mount the volume again, and a services or restart run could start a container that uses it. They have a queue of their own, beside the apply's.
 
 - Before the unmount, the worker waits for queued and running ones: volumes, services (install, change, PostgreSQL's upgrade) and restarts. If they don't end in 30 minutes, it stops with nothing touched.
-- From the unmount on, none of them starts on the instance. The change's own remount is the exception. **Backups, restores, checks and reads go on:** an unfinished Detach must not stop db-1's backups.
+- From the unmount on, none of them starts on the instance: one that is started fails at once and says "Finish detaching logs from db-1 first" (`Runs::DetachBlock`). The change's own remount is the exception. **Backups, restores, checks and reads go on:** an unfinished Detach must not stop db-1's backups.
 - **The block ends:** for a stop before the merge, once the volume is confirmed mounted again, or once the change is rejected. After the merge, once the Detach is done.
 - Right before the detach, step 3's proof is made again. A mount found in between stops it.
 
@@ -154,6 +154,7 @@ Detach has its own. Today's Try again (`plan_again!`, then `recover_merge`) ends
 - **Why Reject closes the pull request first:** closed, it can't be merged by hand while the volume is being mounted again. If it can't be closed, or its state can't be confirmed, nothing else is done, and Reject can be pressed again.
 - **An old approval doesn't count again before the merge.** That is how every other change works today: tried again, it is planned again and approved again. After the merge it does count. It covers that disk and that VM, and there is no other way on.
 - **Reject is offered at every stop before the merge,** and runs on the worker, as it may have to reach the instance.
+- **As built, Reject mounts the volume with the volumes run,** a run of its own started as the change ends, whether or not db-1 can be reached. Most stops have mounted it again already, and then there is nothing to do.
 - **If db-1 can't be reached to mount it again,** Reject still ends the change. The page says that logs is still attached, but not mounted, and starts the volumes run, which has Retry. So a broken instance never keeps an unmerged Detach open.
 - If the pull request was closed on GitHub or can't merge, the volume is mounted again, and the change ends.
 

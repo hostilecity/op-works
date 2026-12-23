@@ -3,7 +3,7 @@
 # reads its own (InstanceSettings). Read-only: the requests decide what can be done, again when a form is posted.
 class InstanceDisks
   # What each kind of change does to a disk.
-  ACTIONS = { "volume_add" => :add, "volume_attach" => :attach, "volume_grow" => :grow, "volume_delete" => :delete }.freeze
+  ACTIONS = { "volume_add" => :add, "volume_attach" => :attach, "volume_grow" => :grow, "volume_detach" => :detach, "volume_delete" => :delete }.freeze
 
   attr_reader :instance
 
@@ -17,12 +17,12 @@ class InstanceDisks
 
   def measured_at = rows.filter_map { _1.filesystem&.latest&.taken_at }.max
 
-  # A row's change under way, or its latest Grow when that failed; nil when there is nothing to say.
+  # A row's change under way, or its latest Grow or Detach when that failed; nil when there is nothing to say.
   def status(row)
     return @settings.status(:grow) if row.system?
     return standing(row.change) if row.change
 
-    standing(@settings.changes.where(kind: "volume_grow", volume_path: row.volume.path, target_path: instance.instance_file).order(:id).last)
+    standing(@settings.changes.where(kind: %w[volume_grow volume_detach], volume_path: row.volume.path, target_path: instance.instance_file).order(:id).last)
   end
 
   # The latest Add or Attach that failed with nothing changed: there is no disk to say it on.

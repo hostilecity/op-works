@@ -2,7 +2,7 @@
 
 Implementation details for the GitHub issue with this key. Requirements: FR-7.1, FR-2.3, FR-S.6. Follows the [screen principles](../../mockups/README.md#screen-principles-owner-2026-12-21).
 
-**Built, but for Detach.** The owner approved the mockups on 2026-12-23: see [Approved](#approved).
+**Built,** Detach included ([VOLUME-DELETE-ATTACHED](volume-delete-attached.md)). The owner approved the mockups on 2026-12-23: see [Approved](#approved).
 
 ## What the owner said (2026-12-23)
 
@@ -14,7 +14,7 @@ The coordinator suggested what goes on it, and he answered "draw disk tab". The 
 
 The owner was asked "Do you approve the Disks tab, including the change to the main Disks page?" and answered "looks good!" (2026-12-23). The change to the main page, as it was put to him: attached disks lose their buttons there and open the tab; Add volume moves to the tab; unattached volumes keep Attach, Grow and Delete.
 
-**Detach isn't covered by that.** It waits for his own go-ahead and his hand test, in [#413](https://github.com/hostilecity/op-works/pull/413).
+**Detach isn't covered by that.** He approved its design on its own the same day, and its hand test passed.
 
 ## Mockups
 

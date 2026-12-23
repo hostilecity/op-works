@@ -14,6 +14,7 @@ module Runs
     include ChangeRequestWork
     include VolumeSize
     include RenameFiles
+    include DetachWork
 
     job_type "propose"
     CHANGE_STATE = "proposing"
@@ -26,6 +27,7 @@ module Runs
         restore_power!(change, log) # an instance an earlier run powered off for a Grow, before anything is planned
         next plan_main(change, run, log) if change.of_main? # an allow list's save: main as it is (ADR 0025)
         adopt_rename!(change, log)
+        next detach_again(change, run, log) if change.detach? && change.pr_number
         next replan_head(change, run, log) if change.replan_head_sha && !change.merged? && !approved_delete?(change)
         next propose_joined(change, run, log) if change.joined_from && !change.merged?
 
@@ -84,6 +86,33 @@ module Runs
 
       change.merged!(merge)
     end
+
+    # Try again of a Detach (DetachChange). GitHub is asked first: merged, it goes on under the approval it has, or asks for one
+    # when none stands; not merged, the volume is mounted again if this change unmounted it, everything is planned again, and
+    # an approval given before doesn't count again.
+    def detach_again(change, run, log)
+      unless change.merged?
+        merged_head = ask_github { github.merged_head(change.pr_number) }
+        change.detach_merged!(ask_github { github.merge_of(change.pr_number, branch: change.branch) }, head: merged_head) if merged_head
+      end
+      if change.merged?
+        next_run = change.go_on!(actor: run.starter) if change.approved_plan_hash
+        return next_run ? log.console("Pull request ##{change.pr_number} is merged, and its approval stands: the detach goes on.") : plan_main(change, run, log)
+      end
+
+      RootHold.release!(change) # kept when the merge's answer was lost
+      status = ask_github { github.pull_status(change.pr_number, branch: change.branch) }
+      if status != :open
+        change.mount_by_run!(actor: Audit::SYSTEM) if change.unmounted?
+      elsif change.unmounted?
+        in_workspace(run) { |workspace| clone(log, workspace) && mount_again!(change, log, workspace) }
+        raise Runs::Failure.new("error", "Couldn't mount #{change.volume_name} again: read the log, then try again") if change.unmounted?
+      end
+      replan_head(change, run, log, pushed: change.approved_head_sha || change.replan_head_sha || change.head_sha)
+    end
+
+    # Only a Detach that left its volume unmounted signs in to the instance here, to mount it again.
+    def instance_access_for(change) = ("a volume's Detach mounts it again" if change.detach? && change.unmounted?)
 
     def approved_delete?(change) = change.kind == "volume_delete" && !change.attached_volume? && change.approved_head_sha.present?
 
@@ -379,7 +408,7 @@ module Runs
     # grown to the size asked or without it.
     def rebuild_volumes_file!(change, repo, log)
       return rebuild_request_volumes_files!(change, repo, log) if change.kind == "request"
-      return unless %w[volume_attach retire].include?(change.kind) || (ChangeRequest::VOLUME_CHANGE_KINDS.include?(change.kind) && !change.attached_volume?)
+      return unless %w[volume_attach volume_detach retire].include?(change.kind) || (ChangeRequest::VOLUME_CHANGE_KINDS.include?(change.kind) && !change.attached_volume?)
 
       entry = change.files.index { _1.key?("volumes") }
       name = change.kind == "retire" ? change.instance_name : change.files[entry]["volumes"]["name"]
@@ -397,6 +426,10 @@ module Runs
         write = change.files.first["write"]
         change.files = [ { "write" => write.merge("volumes" => write["volumes"].map { folder_as_on_main(_1, attached[_1["path"]]) }) }, *change.files.drop(1) ]
         held.reject { taken.include?(_1["path"]) }
+      elsif change.detach?
+        file = Generated::Writer.path_for(change.root, name)
+        own = main_volumes(repo, file).find { _1["path"] == change.volume_path } or raise Runs::Failure.new("refused", "#{file} on main doesn't have #{change.volume_path}: nothing was pushed")
+        held.reject { _1["path"] == change.volume_path } + [ Generated::InstanceFile.volume_values(own) ]
       else
         own = main_volumes(repo, change.files.first["delete"]).reject { |volume| held.any? { _1["path"] == volume["path"] } }
         own.empty? ? [] : held + own # no volume of its own: its volumes file, if any, stays as it is
@@ -503,7 +536,7 @@ module Runs
     # file on main, and an Attach its volume's volumes file, or deletes it with its last volume.
     # A rebuild changes the file of an instance that exists: its marker, always new, and its image (VOLUME-REBUILD).
     EXPECTED = { "request" => [ :created ], "resize" => [ :updated ], "rebuild" => [ :updated ], "retire" => %i[deleted created updated], "volume_add" => [ :updated ], "volume_attach" => %i[updated deleted],
-                 "volume_grow" => [ :updated ], "volume_delete" => %i[updated deleted],
+                 "volume_grow" => [ :updated ], "volume_delete" => %i[updated deleted], "volume_detach" => %i[updated created],
                  "services" => %i[created updated], "access" => %i[created updated deleted], "access_migrate" => %i[created deleted],
                  "tenant" => [ :updated ], "access_control" => %i[created updated deleted] }.freeze
 
@@ -543,6 +576,7 @@ module Runs
         "volume_add" => result == :unchanged ? "main already has this volume on #{name}: nothing to add" : "#{path} isn't on main: #{name} was retired or never created",
         "volume_attach" => result == :unchanged ? "main already has this volume on #{name}: nothing to attach" : "#{path} isn't on main: the volume or #{name} is gone",
         "volume_grow" => result == :unchanged ? "main already has #{change.volume_path} at this size: nothing to grow" : "#{path} isn't on main: the volume is gone",
+        "volume_detach" => result == :unchanged ? "main already has #{change.volume_path} off #{name}: nothing to detach" : "#{path} isn't on main: #{name} was retired or never created",
         "volume_delete" => result == :unchanged ? "main no longer declares #{change.volume_path}: nothing to delete" : "#{path} isn't on main: the volume is gone"
       }.fetch(change.kind))
     end

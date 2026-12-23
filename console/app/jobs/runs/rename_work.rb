@@ -111,13 +111,13 @@ module Runs
     end
 
     # The clone of main, with the approved commit merged into it as GitHub would, never pushed: what main will be.
-    def merge_with_main!(change, log, workspace)
+    def merge_with_main!(change, log, workspace, again: "rename again")
       repo = workspace.join("repo").to_s
       remote_git(log, workspace, [ "git", "fetch", "origin", "refs/heads/#{change.branch}" ], chdir: repo)
       raise Runs::Failure.new("refused", "#{change.branch} isn't at the commit you approved any more") unless rev_parse(log, workspace, "FETCH_HEAD") == change.approved_head_sha
 
       merged = git(log).run([ "git", "merge", "--no-commit", "--no-ff", change.approved_head_sha ], env: committer_env(workspace), chdir: repo, allow_failure: true)
-      raise Runs::Failure.new("refused", "main changed the same files since this was opened: reject it, then rename again") unless merged.zero?
+      raise Runs::Failure.new("refused", "main changed the same files since this was opened: reject it, then #{again}") unless merged.zero?
     end
 
     def rename_ansible = (@rename_ansible ||= RenameAnsible.new(run: @run, integrations: @integrations, credentials: @credentials, ssh_user: @ssh_user))

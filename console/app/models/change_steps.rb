@@ -392,7 +392,7 @@ class ChangeSteps
 
   PLANS = {
     "resize" => %w[resize_instance], "retire" => [ "delete_instance", FLEET ], "volume_add" => %w[attach_volume set_up_volume], "volume_attach" => %w[attach_volume set_up_volume],
-    "access" => %w[update_firewall], "access_migrate" => %w[update_firewall], "tenant_root" => %w[delete_tenant], "tidy" => %w[tidy_up], "revert" => %w[put_files_back release_hold]
+    "access" => %w[update_firewall], "access_migrate" => %w[update_firewall], "tenant_root" => %w[delete_tenant], "tidy" => %w[tidy_up], "volume_detach" => %w[unmount_volume detach_volume], "revert" => %w[put_files_back release_hold]
   }.freeze
   TENANT_PLANS = { "create" => %w[prepare_tenant host_network firewall_network assign_interface], "assign" => %w[tenant_rules], "root" => %w[prepare_tenant], "drop" => %w[remove_tenant_rules unassign_interface],
                    "remove" => %w[delete_firewall_network delete_host_network] }.freeze
@@ -460,6 +460,7 @@ class ChangeSteps
     when "attach_volume" then [ "Attach #{volume}" ]
     when "set_up_volume" then [ "Set it up", "set up #{volume}" ]
     when "unmount_volume" then [ "Unmount #{volume}" ]
+    when "detach_volume" then [ "Detach #{volume}" ]
     when "shut_down" then [ "Shut down #{@name}" ]
     when "start_instance" then [ "Start #{@name}" ]
     when "restart_instance" then [ "Restart #{@name}" ]
@@ -511,6 +512,7 @@ class ChangeSteps
 
   # "volume data", from what the change says of it.
   def volume
+    return @change.volume_name if @change.detach?
     return "volume #{File.basename(@change.volume_path, '.vmdk')}" if @change.volume_path
 
     @volume ||= ChangeTitle.new(@change).now[/(?<!a )\bvolume \S+/] || "the volume"
