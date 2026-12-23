@@ -44,7 +44,7 @@ RSpec.describe InstancesHelper do
     flat = [ series.("/", 50_000, 50_000), series.("/srv/data", 85_000, 85_000), series.("/srv/other", 99_000, 99_000) ]
     expect(helper.send(:disk_signal, flat)).to have_attributes(subject: "/", value: "50% used", level: :ok)
     expect(helper.send(:disk_signal, flat, %w[/srv/data])).to have_attributes(subject: "/srv/data", value: "85% used", level: :warn)
-    filling = [ series.("/", 40_000, 70_000), *flat.drop(1) ]
+    filling = [ series.("/", 40_000, 75_000), *flat.drop(1) ] # well inside the alert's 30 days, not on its edge
     expect(helper.send(:disk_signal, filling, %w[/srv/data])).to have_attributes(subject: "/", level: :fail)
     # A full / that isn't growing outranks a volume growing slowly (filling beyond the alert's 30 days).
     mixed = [ series.("/", 95_000, 95_000), series.("/srv/data", 10_000, 11_000) ]
