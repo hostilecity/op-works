@@ -255,6 +255,25 @@ RSpec.describe "Detach runs" do
       expect(try_again!).to have_attributes(state: "waiting_for_approval", unmounted?: false, approved_plan_hash: nil)
     end
 
+    it "says so too when the mount couldn't even be started" do
+      guest.says = "couldn't unmount /srv/logs: something still uses it"
+      allow(guest).to receive(:mount).and_raise(Runs::Failure.new("refused", "the inventory has no host for db-1"))
+      apply!
+      expect(says.drop(1)).to eq([ "logs is still attached to db-1, but not mounted.", "Something still uses it." ])
+      expect(lines(change.apply_run)).to include("Couldn't mount logs on db-1 again: the inventory has no host for db-1")
+    end
+
+    it "parks, with nothing touched, when another run starts on the instance during the final checks" do
+      run = Run.create!(job_type: "volumes", parameters: { "tenant" => "legacy/fleet", "instance" => "db-1" }, root: "legacy/fleet", state: "queued", **Run.starter_columns(operator))
+      allow(Runs::DetachBlock).to receive(:going).and_return([], [ run ])
+      apply!
+      expect(change).to have_attributes(state: "applying", apply_wait: "runs", touched_at: nil, detach_step: nil)
+      expect(guest.calls).to be_empty
+      allow(Runs::DetachBlock).to receive(:going).and_return([])
+      change.apply_run.update_columns(parked_until: 1.second.ago)
+      expect(apply!.state).to eq("applied")
+    end
+
     it "mounts the volume again when CI or the merge stops it after the unmount" do
       stub_request(:put, "https://api.github.com/repos/hostilecity/op-works/pulls/42/merge").to_return(status: 405, body: { message: "no" }.to_json, headers: json)
       apply!
@@ -316,6 +335,14 @@ RSpec.describe "Detach runs" do
       expect(merge).not_to have_been_requested
       expect(guest.calls).to eq([ [ :unmount, "--prove" ] ]) # it hadn't unmounted it
       expect([ off?, held? ]).to eq([ true, false ])
+    end
+
+    it "is recorded even when another change takes the root's hold at that very moment" do
+      RootHold.create!(change_request: ChangeRequest.create!(root: "legacy/fleet", title: "Resize", kind: "resize", state: "failed", files: [ { "write" => values.merge("name" => "web-1") } ], **ChangeRequest.requested_by(operator)),
+                       root: Tenants::Roots.path("legacy/fleet"), held_at: Time.current)
+      allow(RootHold).to receive(:on).and_return(nil)
+      expect(change.detach_merged!(merge_sha, head: approved_sha)).to be(true)
+      expect(change.reload).to have_attributes(merge_sha:, root_holds: [])
     end
 
     it "at another commit asks for an approval before anything is touched" do
@@ -548,6 +575,21 @@ RSpec.describe "Detach runs" do
       expect(change.approve!(actor: operator, plan_hash: change.plan_hash)).to be_truthy
       expect(apply!.state).to eq("applied")
       expect(off?).to be(true)
+    end
+
+    it "stops quietly when its run was ended after the disk came off, and ends when it is tried again" do
+      ended = false
+      allow_any_instance_of(Runs::ApplyJob).to receive(:terraform_apply) do # rubocop:disable RSpec/AnyInstance
+        next if ended
+
+        ended = true
+        change.apply_run.update_columns(state: "failed", failure_reason: "interrupted", finished_at: Time.current)
+        raise Runs::Ended
+      end
+      expect(apply!).to have_attributes(state: "applying", detach_step: "detached")
+      change.failed!(from: "applying", message: "interrupted")
+      expect(try_again!.state).to eq("applied")
+      expect(host.calls.count(:take_off)).to eq(1)
     end
 
     it "ends when the file is gone, and says so" do
