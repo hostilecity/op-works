@@ -68,7 +68,7 @@ RSpec.describe "GitHub runner jobs" do
     github_app!(actor: operator)
     inputs!("target" => "repo:example-org/web-app", "runners" => 2, "labels" => %w[deploy ci], "user" => "runner")
     fake.join("inventory.json").write({ "_meta" => { "hostvars" => { "runner.example.net" => { "instance_tenant" => "runner", "instance_name" => "runner" } } } }.to_json)
-    record = %(ruby -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..] }.to_json) }' -- "$(basename "$0")" "$@")
+    record = %(ruby --disable-gems -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..] }.to_json) }' -- "$(basename "$0")" "$@")
     { "git" => <<~SH, "ansible-inventory" => %(cat "#{fake}/inventory.json"), "ansible-playbook" => %(if [ "$ANSIBLE_DISPLAY_OK_HOSTS" = True ]; then cat "#{fake}/out"; else grep -v '"msg":' "#{fake}/out"; fi) }.each do |tool, body|
       case "$1" in
         clone) mkdir -p "$8/ansible" ;;

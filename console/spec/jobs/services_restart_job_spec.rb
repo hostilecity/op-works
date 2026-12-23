@@ -44,7 +44,7 @@ RSpec.describe Runs::ServicesRestartJob do
     allow(VsphereGuestinfo).to receive(:new).and_return(guest)
     hostvars = { host => { "instance_tenant" => "web", "instance_name" => "web" }, "web-legacy.example.net" => { "instance_tenant" => "legacy/fleet", "instance_name" => "web" } }
     fake.join("inventory.json").write({ "_meta" => { "hostvars" => hostvars } }.to_json)
-    record = %(ruby -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..] }.to_json) }' -- "$(basename "$0")" "$@")
+    record = %(ruby --disable-gems -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..] }.to_json) }' -- "$(basename "$0")" "$@")
     playbook = <<~SH
       for a; do case "$a" in @*) cp "${a#@}" "#{fake}/connection.json" ;; esac; done
       if [ "$ANSIBLE_DISPLAY_OK_HOSTS" = True ]; then cat "#{fake}/out"; else grep -v '"msg":' "#{fake}/out"; fi

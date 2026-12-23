@@ -17,7 +17,7 @@ RSpec.describe Runs::MaintenanceJob do
     infrastructure_app!("hostilecity/op-works", actor: operator)
     Integration.transaction { Integration.for("vm_access").change!(settings: { user: "engineer" }, secret: ssh_key, actor: operator) }
     fake.join("inventory.json").write({ "_meta" => { "hostvars" => %w[tunnel-1 tunnel-2].to_h { [ "#{_1}.example.net", { "instance_tenant" => "edge", "instance_name" => _1, "cloudflare_tunnel_tunnel_name" => "edge" } ] } } }.to_json)
-    record = %(ruby -rjson -e 'File.open("#{fake}/calls", "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..] }.to_json) }' -- "$(basename "$0")" "$@")
+    record = %(ruby --disable-gems -rjson -e 'File.open("#{fake}/calls", "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..] }.to_json) }' -- "$(basename "$0")" "$@")
     { "git" => %(case "$1" in clone\) mkdir -p "$8/ansible" ;; rev-parse\) echo "#{'a' * 40}" ;; esac),
       "ansible-inventory" => %(cat "#{fake}/inventory.json"), "ansible-playbook" => %(cat "#{fake}/out") }.each do |tool, body|
       fake.join(tool).write("#!/bin/sh\n#{record}\n#{body}\n")

@@ -29,7 +29,7 @@ RSpec.describe Runs::ServiceCheckJob do
     ServiceSecret.put!(name: "STG_DB_PASSWORD", value: "staging-database-password", actor: operator)
     fake.join("inventory.json").write({ "_meta" => { "hostvars" => hostvars } }.to_json)
     recap
-    record = %(ruby -rjson -e 'vars = ARGV.find { _1.start_with?("@") }&.delete_prefix("@"); File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..], dir: Dir.pwd, env: ENV.to_h, key: (File.read(ENV["ANSIBLE_PRIVATE_KEY_FILE"]) rescue nil), key_mode: (File.stat(ENV["ANSIBLE_PRIVATE_KEY_FILE"]).mode & 0o777 rescue nil), vars: (JSON.parse(File.read(vars)) if vars), vars_mode: (File.stat(vars).mode & 0o777 if vars) }.to_json) }' -- "$(basename "$0")" "$@")
+    record = %(ruby --disable-gems -rjson -e 'vars = ARGV.find { _1.start_with?("@") }&.delete_prefix("@"); File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..], dir: Dir.pwd, env: ENV.to_h, key: (File.read(ENV["ANSIBLE_PRIVATE_KEY_FILE"]) rescue nil), key_mode: (File.stat(ENV["ANSIBLE_PRIVATE_KEY_FILE"]).mode & 0o777 rescue nil), vars: (JSON.parse(File.read(vars)) if vars), vars_mode: (File.stat(vars).mode & 0o777 if vars) }.to_json) }' -- "$(basename "$0")" "$@")
     { "git" => <<~SH, "ansible-inventory" => %(cat "#{fake}/inventory.json"), "ansible-playbook" => <<~PLAY }.each do |tool, body|
       case "$1" in
         clone) mkdir -p "$8/ansible" && echo "Cloning into '$8'..." ;;

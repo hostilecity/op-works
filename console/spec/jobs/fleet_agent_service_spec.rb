@@ -73,7 +73,7 @@ RSpec.describe "The fleet agent as a service" do
     FileUtils.mkdir_p(fake.join("files/ansible"))
     answer("inventory.json", { "_meta" => { "hostvars" => { host_name => { "instance_tenant" => "legacy/shadetree", "instance_name" => "stg-shadetree" } } } }.to_json)
     recap
-    record = %(ruby -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..], dir: Dir.pwd, env: ENV.to_h }.to_json) }' -- "$(basename "$0")" "$@")
+    record = %(ruby --disable-gems -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..], dir: Dir.pwd, env: ENV.to_h }.to_json) }' -- "$(basename "$0")" "$@")
     { "ansible-inventory" => %(cat "#{fake}/inventory.json"),
       # recap_main, when there, is playbook.yml's alone: the uninstall finished, the services didn't. report, when there,
       # is what the play printed before its recap.

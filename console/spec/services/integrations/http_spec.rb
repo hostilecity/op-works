@@ -13,7 +13,7 @@ RSpec.describe Integrations::Http do
     WebMock.disable_net_connect!(allow_localhost: true)
   end
 
-  let(:key) { OpenSSL::PKey::RSA.new(2048) }
+  let(:key) { BackupBundle.rsa("server") }
   let(:certificate) do
     OpenSSL::X509::Certificate.new.tap do |cert|
       cert.version = 2
