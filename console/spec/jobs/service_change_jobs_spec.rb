@@ -97,7 +97,7 @@ RSpec.describe "Services change jobs" do
       refused_key
       described_class.perform_now(Run.find_by!(job_type: "service_propose").id)
       expect(change.reload).to have_attributes(state: "failed", pr_number: 42, merge_sha: nil, replan_head_sha: "b" * 40, plan_again?: true, replan?: true, plan_hash: nil,
-                                               failure: "Can't sign in to stg-shadetree: it doesn't have the console's SSH key. Add the public key that Settings › Integrations › Instance access shows.")
+                                               failure: "Can't sign in to stg-shadetree: it doesn't have the console's SSH key, or has an earlier one. Add the key that Settings › Integrations › Instance access shows.")
       expect(change).to be_untouched
       expect(Run.where(job_type: "pull_close")).to be_empty
 
@@ -397,6 +397,15 @@ RSpec.describe "Services change jobs" do
       described_class.perform_now(other.reload.apply_run_id)
       expect(other.apply_run.reload).to be_parked # behind the same instance's earlier apply
       expect(lines(other.apply_run)).to eq([ "Waiting for #{elsewhere.title}, started earlier, to end first." ])
+    end
+
+    it "merges nothing when a public hostname it adds is an instance's by now (HOSTNAME-FIELD)" do
+      change = waiting_change
+      allow(HostnameUse).to receive(:refusal).with(change).and_return("app.example.net is web's DNS name")
+      change.approve!(actor: operator, plan_hash: change.plan_hash)
+      described_class.perform_now(change.reload.apply_run_id)
+      expect(change.reload).to have_attributes(state: "waiting_for_approval", failure: "app.example.net is web's DNS name: nothing was merged. Reject this change, then ask for it with another name")
+      expect(merge).not_to have_been_made
     end
 
     it "applies nothing when main's file isn't the approved one, and waits for approval again" do

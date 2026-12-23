@@ -190,6 +190,10 @@ RSpec.describe "Disks tab", :signed_in, type: :request do
       dump("failed")
       expect(text("#volume_#{db_data.id}_state")).to eq("The grow failed. data was not changed. Details Retry")
       expect(page.css("#volume_#{db_data.id} a.btn-outline").map(&:text)).to eq([ "Retry" ]) # in Grow's place
+      lost = Run.create!(job_type: "propose", state: "failed", failure_reason: "not_queued", root: change.root, parameters: { "root" => change.root, "change_request" => change.id }, **Run.starter_columns(operator))
+      tab
+      expect(text("#volume_#{db_data.id}_state")).to eq("The console lost track of the grow: it may be done already. Details Retry")
+      lost.destroy!
       tab(volume: db_data.id, dialog: "grow")
       expect(dialog.at_css("#volume_change_request_size_gb")["value"]).to eq("200")
       change.update!(merge_sha: "d" * 40, merged_at: Time.current, needs_power_off: true, volume_powered_off_at: Time.current)
@@ -248,6 +252,10 @@ RSpec.describe "Disks tab", :signed_in, type: :request do
                      [ { "volumes" => { "name" => "web-old", "volumes" => [] } } ], state: "failed", failure: "no")
       tab(web)
       expect(text("#add_failed")).to eq("Attaching cache failed. Nothing was attached. Details") # and the volume is gone
+      lost = Run.create!(job_type: "propose", state: "failed", failure_reason: "not_queued", root: attach.root, parameters: { "root" => attach.root, "change_request" => attach.id }, **Run.starter_columns(operator))
+      tab(web)
+      expect(text("#add_failed")).to eq("The console lost track of attaching cache: it may be done already. Details")
+      lost.destroy!
       cache = volume!("cache", "volumes/web-old/cache.vmdk", file: "web-old", gb: 20)
       volume!("data", "volumes/web-old/data.vmdk", file: "web-old")
       tab(web)

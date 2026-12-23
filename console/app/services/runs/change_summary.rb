@@ -59,6 +59,7 @@ module Runs
       outputs = @plans.flat_map { |root, plan| plan.output_changes.map { |name, change| [ root, name, change ] } }
       about
       ruled = @actions.select { |action| action.managed? && !action.deposed? && by_rule?(action) }
+      about_console_key if @change.console_key && ruled.any? { own?(_1, "vsphere_virtual_machine.this") }
       about_services if @change.kind == "request" # after the instance they go on
       nothing_planned
       # Only once every rule has written, since one thing's setting may be said in another's row.

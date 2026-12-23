@@ -885,12 +885,14 @@ class ChangeRequest < ApplicationRecord
 
   def plan_again!(actor:)
     self.class.transaction do
+      RequestLock.take if replan? # no request takes its names in between
       lock!
       again = recheck?
       next false if put_back? || !(plan_again? || again) || (kind == "rename" && rejecting?)
       # Unmerged, a later change of its file may be pending meanwhile (an approved change whose merge is unknown isn't
       # superseded by it): that one goes first.
       next false if !merged? && self.class.pending.where(target_path:).where.not(id:).exists?
+      next false if replan? && HostnameUse.refusal(self)
 
       update!(state: "proposing", failure: nil, **(again && !merged? && !checks_main? ? { replan_head_sha: head_sha } : {}))
       Runs.start!(job_type: PROPOSE_JOB[kind], parameters: { self.class.root_parameter(kind) => root, change_request: id }, actor:)
@@ -935,6 +937,13 @@ class ChangeRequest < ApplicationRecord
     return touched_at.nil? if touch_recorded
 
     touched_at.nil? && Run.where("parameters->>'change_request' = ?", id.to_s).where("job_type LIKE '%apply'").none?
+  end
+
+  # Whether a run of it was lost before it started, as far as the records say (Runs.recover_interrupted!). After a restore
+  # from a backup (OPS-CONSOLE-RECOVERY) it may have run all the same, after the backup was taken, so no page says that
+  # nothing was done, even once it was tried again.
+  def start_lost?
+    Run.where(job_type: %w[propose apply service_propose service_apply], failure_reason: "not_queued").exists?([ "parameters->>'change_request' = ?", id.to_s ])
   end
 
   APPROVAL_CLEARED = { approved_plan_hash: nil, approved_head_sha: nil, approved_base_sha: nil, approved_by_label: nil, approved_at: nil, replan_head_sha: nil }.freeze

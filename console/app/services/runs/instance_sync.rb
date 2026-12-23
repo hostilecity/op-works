@@ -47,8 +47,12 @@ module Runs
       instance.os ||= console.fetch(:imported_os) if instance.new_record? && imported?(found.name)
       instance.family ||= family_of(instance)
       # A VM first seen here, or seen again under a retired one's name: whether it grows its disk by itself, from the
-      # request that created it, when the console did (ApplyJob records it too, on a row that exists by then).
-      instance.guest_grows_disk = ChangeRequest.creating_request(instance)&.guest_grows_disk || false if appears
+      # request that created it, when the console did, and with which of the console's keys (ApplyJob records them too, on a
+      # row that exists by then).
+      if appears
+        request = ChangeRequest.creating_request(instance)
+        instance.assign_attributes(guest_grows_disk: request&.guest_grows_disk || false, console_key: request&.console_key)
+      end
       instance.protected = true if instance.new_record? && console_vm?(found.name) # its own VM (FR-1.2), as console.yml's console_vm names it
       instance.save!
     end

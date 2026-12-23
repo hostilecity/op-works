@@ -156,19 +156,18 @@ The order matters. If Deploy runs first, it fills the database with empty tables
    ```sh
    BACKUP=$(ssh engineer@$HOST "docker exec -u postgres postgres psql -d console_production -Atc \"select to_char(max(occurred_at), 'YYYY-MM-DD HH24:MI:SS+00') from audit_events\""); echo "$BACKUP"
    ```
-4. **Write down what it doesn't know:** the changes merged since, with their files. You need the list in [After, 3](#after-either-part).
+4. **Write down what it doesn't know:** every merge since that changed `tf-config`, with its files, by the console or by hand. You need the list in [After, 3](#after-either-part).
 
    ```sh
    git fetch origin
-   git log origin/main --since="$BACKUP" --grep='(change #[0-9]*)$' --first-parent -m --format='%n%s' --name-only | tee "$SAFE/lost-changes.txt"
+   git log origin/main --since="$BACKUP" --first-parent -m --no-renames --format='%n%s' --name-only -- tf-config | tee "$SAFE/lost-changes.txt"
    ```
 5. **Settle the open pull requests** from `console/change-N` that were opened since: note what each asks for, and close it. Left open, the console closes them itself as soon as it makes its next change.
-6. **Two repairs, before the console starts.** End the runs that were waiting when the backup was taken: their jobs are gone, and each would block every later run like it. And move the change numbers past those GitHub has, or a new change can't be pushed.
+6. **One repair, before the console starts.** Move the change numbers past those GitHub has, or a new change can't be pushed.
 
    ```sh
    LAST=$(git ls-remote origin 'refs/heads/console/change-*' | sed 's/.*change-//' | sort -n | tail -1); LAST=${LAST:-0}; echo "$LAST"
    ssh engineer@$HOST "docker exec -i -u postgres postgres psql -d console_production -v ON_ERROR_STOP=1" <<SQL
-   update runs set queued_job_id = null where state = 'queued';
    select setval('change_requests_id_seq', greatest($LAST, (select coalesce(max(id), 1) from change_requests)));
    SQL
    ```
@@ -200,7 +199,7 @@ Go on to [After either part](#after-either-part).
 
 ## B. Only the database is lost
 
-1. **Stop Deploys, then the console.** GitHub, Actions: cancel any waiting **Deploy**, and merge nothing until step 6 is done: a Deploy starts a new worker. Then stop web and worker, and note the two names:
+1. **Stop Deploys, then the console.** GitHub, Actions: cancel any waiting **Deploy**, and merge nothing until step 5 is done: a Deploy starts a new worker. Then stop web and worker, and note the two names:
 
    ```sh
    ssh engineer@$HOST 'docker ps --filter label=service=console --format "{{.Names}}"'
@@ -221,24 +220,16 @@ Go on to [After either part](#after-either-part).
 
    **Check:** `docker exec -u postgres postgres psql -c '\l'` lists an empty `console_production` and `console_production_queue`, owned by `console`.
 3. **Restore:** [step A6](#6-the-database-before-the-console-starts), all of it.
-4. **Keep the images.** On the instance. A worker that starts deletes each image its records don't know: the newest ones after a restore, all of them without one.
-
-   ```sh
-   D=$(docker volume inspect -f "{{.Mountpoint}}" console_worker)      # step 6 uses it too: stay in this window
-   sudo cp -al "$D/images" "$D/images-kept"        # links: no space needed
-   ```
-
-   **Check:** `sudo ls "$D/images-kept"` lists a folder for each image.
-5. **Start the web container first**, since it brings the tables up to date: `docker start WEB_NAME`.
+4. **Start the web container first**, since it brings the tables up to date: `docker start WEB_NAME`.
 
    **Check:** `docker logs --tail 50 WEB_NAME` shows it listening and no migration error.
-6. `docker start WORKER_NAME`. After a minute, put back what it deleted, and compare: `sudo cp -al --update=none "$D/images-kept/." "$D/images/"; sudo ls "$D/images"`. **Do this again after every Deploy or restart** while `images-kept` is needed ([below](#until-the-worker-is-safe-to-start)).
+5. `docker start WORKER_NAME`.
 
 Then [After either part](#after-either-part).
 
 ## After either part
 
-1. **It works.** `https://APP_HOST/health` says `"status":"ok"` once the worker has run for a minute. A run the backup caught halfway shows as failed ("The worker stopped while it was running").
+1. **It works.** `https://APP_HOST/health` says `"status":"ok"` once the worker has run for a minute. A run the backup caught halfway shows as failed ("The worker stopped while it was running"). One that was still waiting fails too, and its change says "The console lost track of this change": check main before you try it again.
 2. **It can open its credentials.** Settings, Integrations: **Test the saved settings** on each. If all fail to open, `CREDENTIALS_PRIVATE_KEY` isn't the key they were saved with.
 3. **Changes newer than the backup.** "No changes." in a plan doesn't mean the console's records are right. It writes some files from the last change it knows, so a new change there can **take out what was added since**. Go through `lost-changes.txt` before you change anything a file in it is about:
 
@@ -246,7 +237,7 @@ Then [After either part](#after-either-part).
    |---|---|---|
    | `instance_NAME.tf`, `instance_NAME.services.yml` | Change nothing on that instance | Press **Refresh** on Instances (5, below): the plan reads both from main |
    | `access_tenant_NAME.tf` | Change no rule of that tenant | Add every missing rule again, all in **one** waiting change. Approve it only when its pull request takes out no rule you still want. Replacing one with the same rule is fine |
-   | `generated/tenants.tfvars`, and a tenant's own `backend.tf` | **Create, change and delete no tenant at all** | No way yet: the console would write the file without that tenant, and so remove its network. Ask for help on #174 |
+   | `generated/tenants.tfvars`, and a tenant's own `backend.tf` | Create and delete no tenant | No way yet. The console would write the file without that tenant, but the plan check refuses to remove its network, so the request fails and nothing changes. Ask for help on #174 |
    | Anything else (`*.tunnel.tf`, `access_control_*`, `volumes_*`) | Change nothing it's about | No way yet. The same |
 
    A change the console lists as waiting may have been merged or closed since: look at its pull request. If so, **don't approve it: reject it.**
@@ -258,26 +249,20 @@ Then [After either part](#after-either-part).
    done
    ```
 
-   Do this again after every Deploy or restart, for the reason [below](#until-the-worker-is-safe-to-start). Request and rebuild nothing yet: the image the console offers is one of these stand-ins.
+   Request and rebuild nothing yet: the image the console offers is one of these stand-ins.
 5. **Nothing else moved.** Press **Refresh** on Instances. **Check:** every tenant's plan ends "No changes.", and the console's own instance shows its new address. Anything else: read it, approve nothing.
 
-   Only then, in part A: **Images**, **Build now**, and promote the new build. A build also deletes old images it thinks nothing uses, so the console must have seen every instance first.
+   Only then, in part A: **Images**, **Build now**, and promote the new build.
 6. **Maintenance.** Look at each instance in maintenance before you apply services to a tunnel: a rename newer than the backup isn't known here, and applying can bring its app back.
 7. **Turn the backup on again.** Part A: the services are in git, but the bucket's keys on the instance aren't. On its Services tab, **Check now**, then **Check and approve** what it finds. **Check:** **Back up now** on the PostgreSQL tab, and a new file in the bucket.
 8. The fleet agent, if the console had one: retire the old host in fleet-cmdb, then install it from the Services tab.
-9. After a normal day: delete `console-old`, the `_broken` databases or `data.broken`, `images-kept` ([when it can go](#until-the-worker-is-safe-to-start)), and `$SAFE`. Add how long this took, and what was wrong here, to #174.
-
-## Until the worker is safe to start
-
-Two steps are by hand only because of how the worker starts today: keeping the images (B4, B6 and After, 4's "again"), and ending the waiting runs (the first line of the SQL in A6). #474 makes both safe in code. Skip them once it is deployed, and take them out of this page.
-
-Until then, `images-kept` can go once every image in it is listed as built on the console's Images page, or no instance's file on main names it.
+9. After a normal day: delete `console-old`, the `_broken` databases or `data.broken`, and `$SAFE`. Add how long this took, and what was wrong here, to #174.
 
 ## No backup
 
-You can still have a working console: do part A or B without step A6 (in part B, **B4 still counts**: with no records, every image goes), and allow yourself in with `bin/rails operators:allow EMAIL=you@example.com` in the web container. Then type every integration and secret again.
+You can still have a working console: do part A or B without step A6, and allow yourself in with `bin/rails operators:allow EMAIL=you@example.com` in the web container. Then type every integration and secret again.
 
-**But it won't know your new tenants.** Only legacy tenants are made in an empty database, and nothing reads the others back from git. Their instances keep running, and Terraform still manages them by hand from your laptop. Don't create a tenant with that console: it would write the tenants file without the ones it doesn't know. Stop there and plan it.
+**But it won't know your new tenants.** Only legacy tenants are made in an empty database, and nothing reads the others back from git. Their instances keep running, and Terraform still manages them by hand from your laptop. Don't create a tenant with that console: it would write the tenants file without the ones it doesn't know, which the plan check refuses. Stop there and plan it.
 
 If the old disk still exists, try it first: attach it to another instance and look for `/opt/postgres/data`.
 
@@ -290,8 +275,8 @@ If the old disk still exists, try it first: attach it to another instance and lo
 | Making an instance from an image; Docker, PostgreSQL and Deploy | Yes, each on its own, many times. Not on a console made from today's hardened image |
 | Making it from your laptop, then taking `ovf_path` out (A3, A4) | **Partly.** A spike (#239) saw the plan run without the image, but didn't record that it changed nothing |
 | The restore command (A6) | The console's own **Restore** runs the same one. Not into `console_production` |
-| The repairs in A6 | The commands, on a scratch database. Not on a real one |
-| A new queue (B2), PostgreSQL on a new folder (B2), keeping the images (B4, B6), the SSH keys (A7) | **No.** From reading the code |
+| The repair in A6 | The command, on a scratch database. Not on a real one |
+| A new queue (B2), PostgreSQL on a new folder (B2), the SSH keys (A7) | **No.** From reading the code |
 | Putting lost rules back (After, 3) | **No.** From reading the code |
 | Stand-in image files (After, 4) | **No.** From the same spike: Terraform only looked for the file |
 | No backup | **No** |

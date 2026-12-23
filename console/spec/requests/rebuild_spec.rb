@@ -52,7 +52,7 @@ RSpec.describe "Rebuild", :signed_in, type: :request do
   end
 
   def integrations!
-    Integration.transaction { Integration.for("vm_access").change!(settings: { user: "opsuser" }, secret: "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXk=\n-----END OPENSSH PRIVATE KEY-----", actor: operator) }
+    vm_access!(user: "opsuser")
     Integration.transaction { Integration.for("backup_bucket").change!(settings: { bucket: "backups-example" }, secret: BackupBundle.credential, actor: operator) }
   end
 
@@ -66,6 +66,7 @@ RSpec.describe "Rebuild", :signed_in, type: :request do
     StoredCatalog.record!(catalog: ServiceCatalog.new(Rails.root.join("..")), commit_sha: "a" * 40)
     image!("debian13-2026-w47")
     image!("debian13-2026-w51")
+    vm_access!
   end
 
   describe "with PostgreSQL's backup on" do
@@ -253,6 +254,9 @@ RSpec.describe "Rebuild", :signed_in, type: :request do
         text("#rebuild_state")
       end
       expect(said.()).to eq("The rebuild failed. db-1 was not changed. Details")
+      lost = Run.create!(job_type: "propose", state: "failed", failure_reason: "not_queued", root: change.root, parameters: { "root" => change.root, "change_request" => change.id }, **Run.starter_columns(operator))
+      expect([ said.(), said.(rebuild_identity: nil) ]).to all(eq("The console lost track of the rebuild: it may be done already. Details"))
+      lost.destroy!
       expect(said.(volume_powered_off_at: Time.current)).to eq("The rebuild failed, and db-1 may be off. Details")
       expect(said.(failure: "db-1 may be powered off: the apply didn't finish", host_key_retrust_at: Time.current)).to eq("The rebuild failed, and db-1 may be off. Details")
       expect(said.(host_key_retrust_at: Time.current)).to eq("The rebuild failed partway. db-1 may be down until it is finished. Details")
@@ -328,7 +332,13 @@ RSpec.describe "Rebuild", :signed_in, type: :request do
       instance.update!(protected: false, disk_count: 3)
       settings
       expect(card.at_css("#rebuild_blocked a")["href"]).to eq(instance_path(instance, tab: "disks"))
-      instance.update!(disk_count: 2, guest_id: "otherGuest", ovf_path: nil)
+      instance.update!(disk_count: 2)
+      Integration.for("vm_access").destroy!
+      settings
+      expect(text("#rebuild_blocked")).to eq("Set up Instance access first")
+      expect(card.at_css("#rebuild_blocked a")["href"]).to eq(edit_integration_path("vm_access"))
+      vm_access!
+      instance.update!(guest_id: "otherGuest", ovf_path: nil)
       settings
       expect(text("#rebuild")).to eq("Image Not known No image for its operating system")
       Image.update_all(promoted_at: nil)

@@ -40,11 +40,14 @@ module RebuildsHelper
     return "#{name} was backed up, but not rebuilt." if change.nil? && status.message.to_s.start_with?(RebuildRequest::NOT_OPENED)
     return "The backup failed, so #{name} was not rebuilt." unless change
     return "#{name} was rebuilt, but its #{change.services_plan_hash ? 'services did not start' : 'setup did not finish'}." if change.applied?
+    return lost_words("the rebuild") if change.rebuild_identity.nil? && change.start_lost?
     return "The rebuild failed. #{name} was not changed." if change.rebuild_identity.nil?
     return "The rebuild failed partway: #{name} is gone.#{' Its volumes are kept.' if rebuild.volumes.any?}" if status.message.to_s.start_with?("#{name} is gone:")
     return "The rebuild failed, and #{name} may be off." if change.volume_powered_off_at || status.message.to_s.start_with?("#{name} may be powered off")
 
-    change.host_key_retrust_at ? "The rebuild failed partway. #{name} may be down until it is finished." : "The rebuild failed. #{name} was not changed."
+    return "The rebuild failed partway. #{name} may be down until it is finished." if change.host_key_retrust_at
+
+    change.start_lost? ? lost_words("the rebuild") : "The rebuild failed. #{name} was not changed."
   end
 
   # What Retry does after a failed rebuild: :volumes or :services, what is left of one that replaced the instance;

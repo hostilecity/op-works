@@ -61,10 +61,14 @@ module InstanceSettingsHelper
     status.state == :proposing ? "#{doing} getting ready" : doing
   end
 
+  # A change whose run was lost before it started, which after a restore may have run (ChangeRequest#start_lost?).
+  def lost_words(what) = "The console lost track of #{what}: it may be done already."
+
   # A failed Resize, Move or Retire in one sentence: what state it left the instance in.
   def setting_failure(instance, status)
     change = status.change
     name = instance.name
+    return lost_words("the #{SETTING_WORDS.fetch(status.action)}") if (status.unchanged? || change.untouched?) && change.start_lost?
     return "The rename didn't start. #{name} is unchanged." if status.action == :rename && (status.unchanged? || change.untouched?)
     return "The #{SETTING_WORDS.fetch(status.action)} failed. #{name} was not changed." if status.unchanged?
 
@@ -174,6 +178,7 @@ module InstanceSettingsHelper
 
   def move_failure(name, change)
     target = change.target_label
+    return lost_words("the move") if change.move_step.nil? && change.start_lost?
     return "The move to #{target} failed. #{name} was not changed." if change.move_step.nil? && change.move_target_state == []
     return "#{name} is in #{target}, but the move did not finish." if change.move_step == "dns"
 
@@ -203,6 +208,7 @@ module InstanceSettingsHelper
     when :tunnel then instance_path(instance, tab: ServiceCatalog::TUNNEL)
     when :access_control then instance_path(instance, tab: AccessControl::SERVICE)
     when :integrations then integrations_path
+    when :vm_access then edit_integration_path("vm_access")
     when :tenants then tenants_path
     when :new_tenant then new_tenant_path
     when Array then tenant_page_path(target.last, **(target.first == :access ? { tab: "access" } : {}))

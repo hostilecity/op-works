@@ -50,6 +50,110 @@ RSpec.describe Runs::ProposeJob do
     expect(workspaces.children.reject { _1.basename.to_s == "plugins" }).to be_empty
   end
 
+  # CONSOLE-SSH-KEY: derived by the worker, for a plan that makes or rebuilds an instance, and for no other.
+  describe "the console's own key" do
+    let(:owners) { "ssh-ed25519 #{'A' * 68} jane@example.com" }
+
+    before do
+      FileUtils.mkdir_p(fake.join("files/tf-config"))
+      root = fake.join("files/tf-config/projects/fleet").tap(&:mkpath)
+      root.join("variables.tf").write("variable \"admin_ssh_public_keys\" {\n  type = list(string)\n}\n")
+      fake.join("files/tf-config/shared.tfvars").write("admin_ssh_public_keys = [\n  \"#{owners}\",\n]\n")
+    end
+
+    def given = tool_calls("terraform", "plan").sole["args"].grep(/admin_ssh_public_keys/)
+
+    it "goes to Terraform beside git's, after its files, with the private one nowhere" do
+      described_class.perform_now(run.id)
+      expect(run.reload.state).to eq("succeeded"), lines(run).last
+      expect(given).to eq([ "-var=admin_ssh_public_keys=#{[ owners, "#{public_key} homelab-console-worker" ].to_json}" ])
+      args = tool_calls("terraform", "plan").sole["args"]
+      expect(args.index(given.sole)).to be > args.rindex { _1.start_with?("-var-file=") }
+      expect(change.reload.console_key).to eq(console_key)
+      expect(change.plan_summary["rows"]).to include(hash_including("label" => "Console's SSH key", "value" => console_key))
+      secret = VmAccessSupport.pair(:first).first.lines[1].strip
+      expect([ calls.to_json, *lines(run), change.attributes.to_json ].join).not_to include(secret)
+      expect(tool_calls("git", "add").sole["args"]).to eq([ "add", "--", "tf-config/projects/fleet/instance_stg-fleet.tf" ])
+    end
+
+    it "refuses an instance whose first boot doesn't get it" do
+      json = fleet_plan_with("stg-fleet", "create")
+      made = json["resource_changes"].find { _1["address"] == "module.stg-fleet.vsphere_virtual_machine.this" }.merge!("mode" => "managed", "type" => "vsphere_virtual_machine")
+      made["change"]["after"] = { "extra_config" => { "guestinfo.userdata" => [ "- #{owners}" ].pack("m0") } }
+      plan_json(json)
+      described_class.perform_now(run.id)
+      expect(change.reload).to have_attributes(state: "failed", failure: "the plan would make module.stg-fleet.vsphere_virtual_machine.this, which the console couldn't sign in to: its first boot doesn't get the console's " \
+                                                                         "SSH key. Nothing was changed")
+      expect(lines(run).join).not_to include([ "- #{owners}" ].pack("m0"))
+    end
+
+    it "goes to Plan again of the merged change, the same" do
+      described_class.perform_now(run.id)
+      change.reload.update_columns(state: "proposing", merge_sha: "c" * 40, merged_at: Time.current)
+      run.update_columns(state: "queued")
+      described_class.perform_now(run.id)
+      expect(change.reload.state).to eq("waiting_for_approval"), lines(run).last
+      plans = tool_calls("terraform", "plan").map { _1["args"].grep(/admin_ssh_public_keys/) }
+      expect(plans.size).to eq(2)
+      expect(plans.uniq.sole.sole).to include(owners, public_key)
+    end
+
+    it "is refused without Instance access, before anything is written, and when it can't be opened" do
+      Integration.for("vm_access").destroy!
+      described_class.perform_now(run.id)
+      expect(run.reload).to have_attributes(state: "failed", failure_reason: "refused")
+      expect(change.reload.failure).to eq("Instance access isn't set up, so the console couldn't sign in to the instance: set it up in Settings, Integrations. Nothing was planned")
+      expect(fake.join("calls")).not_to exist
+      vm_access!.update_columns(credential_box: "nonsense")
+      change.update_columns(state: "proposing")
+      run.update_columns(state: "queued")
+      described_class.perform_now(run.id)
+      expect(change.reload.failure).to include("a saved credential can't be opened by this worker")
+    end
+
+    describe "another change in the same root" do
+      before do
+        fake.join("files/tf-config/projects/fleet/instance_stg-fleet.tf").write(Generated::InstanceFile.new(tenant: "legacy/fleet", **write["write"].symbolize_keys).content)
+        change.update_columns(kind: "resize", files: [ { "write" => write["write"].merge("num_cpus" => 2) } ])
+      end
+
+      # web-1 is merged, and its apply failed: this plan has it too.
+      def with_unmade!
+        json = fleet_plan_with("stg-fleet", "update")
+        json["resource_changes"].find { _1["address"] == "module.newbox.vsphere_virtual_machine.this" }.merge!("mode" => "managed", "type" => "vsphere_virtual_machine")
+        plan_json(json)
+      end
+
+      it "gives an instance that is merged but not made yet the same key as its own change does" do
+        with_unmade!
+        described_class.perform_now(run.id)
+        expect(run.reload.state).to eq("succeeded"), lines(run).last
+        expect(given).to eq([ "-var=admin_ssh_public_keys=#{[ owners, "#{public_key} homelab-console-worker" ].to_json}" ])
+        expect(change.reload.console_key).to be_nil # its own instance was made before
+        secret = VmAccessSupport.pair(:first).first.lines[1].strip
+        expect([ calls.to_json, *lines(run) ].join).not_to include(secret)
+      end
+
+      it "is refused when it would make one without the key, and goes on when it makes none" do
+        Integration.for("vm_access").destroy!
+        with_unmade!
+        described_class.perform_now(run.id)
+        expect(change.reload).to have_attributes(state: "failed", failure: "the plan would make module.newbox.vsphere_virtual_machine.this, which the console couldn't sign in to: set up Instance access in Settings, " \
+                                                                           "Integrations. Nothing was changed")
+        vm_access!.update_columns(credential_box: "nonsense")
+        json = fleet_plan_with("stg-fleet", "update")
+        json["resource_changes"].reject! { _1["module_address"] == "module.newbox" }
+        plan_json(json)
+        change.update_columns(state: "proposing", pr_number: nil, replan_head_sha: nil)
+        run.update_columns(state: "queued")
+        described_class.perform_now(run.id)
+        expect(run.reload.state).to eq("succeeded"), lines(run).last
+        expect(lines(run)).to include("The Instance access key can't be read, so no instance can be made: test it in Settings, Integrations.")
+        expect(tool_calls("terraform", "plan").last["args"].grep(/admin_ssh_public_keys/)).to be_empty
+      end
+    end
+  end
+
   # Only the worker asks, and Cloudflare's API, never DNS: the form's lookup made a resolver remember "no such name".
   it "refuses a requested instance whose DNS name Cloudflare has a record of already, in its own zone, saying what to do" do
     cloudflare_checked!("example.net", "example.org")
@@ -62,6 +166,31 @@ RSpec.describe Runs::ProposeJob do
     expect(change.reload.failure).to include("stg-fleet-vm.example.org already has a DNS record in Cloudflare: remove it there, or choose another name, then request the instance again. Nothing was pushed")
     expect(tool_calls("git", "push")).to be_empty
     expect(pull).not_to have_been_made
+  end
+
+  # A failed request holds no name (HOSTNAME-FIELD), and a record may have been made since its pull request opened.
+  it "asks again for a requested instance's names on Plan again, plans nothing once they are taken, and goes on when they are free" do
+    stub_request(:get, "https://api.github.com/repos/hostilecity/op-works/pulls/42")
+      .to_return(status: 200, body: { state: "open", merged: false, mergeable: true, base: { ref: "main" }, head: { sha: "b" * 40, ref: change.branch, repo: { full_name: "hostilecity/op-works" } } }.to_json, headers: { "Content-Type" => "application/json" })
+    change.update_columns(state: "failed", pr_number: 42, replan_head_sha: "b" * 40)
+    again = lambda do
+      expect(change.reload.plan_again!(actor: operator)).to be(true)
+      described_class.perform_now(Run.where(job_type: "propose").last.id)
+      change.reload
+    end
+    answer("head", "b" * 40) # the branch, as pushed
+    lookup = %r{/dns_records\?name=stg-fleet-vm\.example\.net\z}
+    stub_request(:get, lookup).to_return(status: 200, body: { result: [ { name: "stg-fleet-vm.example.net", type: "A" } ] }.to_json, headers: { "Content-Type" => "application/json" })
+    expect(again.()).to have_attributes(state: "failed", replan?: true, failure: "stg-fleet-vm.example.net already has a DNS record in Cloudflare: remove it there, then try again, or reject this change and choose another name. Nothing was planned")
+    # Taken after Plan again was pressed, before the worker came to it.
+    stub_request(:get, lookup).to_return(status: 200, body: { result: [] }.to_json, headers: { "Content-Type" => "application/json" })
+    expect(change.plan_again!(actor: operator)).to be(true)
+    web = Instance.create!(tenant: "legacy/fleet", name: "web", address: "module.web", in_git: true, in_state: true, dns_name: "stg-fleet-vm.example.net")
+    described_class.perform_now(Run.where(job_type: "propose").last.id)
+    expect(change.reload.failure).to eq("stg-fleet-vm.example.net is web's DNS name: reject this change, then ask for it with another name. Nothing was planned")
+    expect(tool_calls("terraform", "plan")).to be_empty
+    web.update!(dns_name: "web.example.net")
+    expect(again.()).to have_attributes(state: "waiting_for_approval", head_sha: "b" * 40)
   end
 
   it "says what to do when Cloudflare can't be asked: its last test failed since, or it doesn't answer" do

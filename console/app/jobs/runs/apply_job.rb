@@ -65,6 +65,7 @@ module Runs
         await_checks!(change, run, log)
         refuse_held!(change)
         recheck_removable!(change, run, log)
+        refuse_taken_names!(change, log)
         refuse_stuck_request!(change) unless change.merged?
         unmount_before_merge!(change, run, log) unless change.merged? # a volume's Delete (Runs::VolumeSequence)
         merged_now = remounting_unmerged(change, log) { merge!(change, log) } unless change.merged? || change.of_main?
@@ -94,7 +95,7 @@ module Runs
             list_saved(change, run, log)
           end
           steps.done
-          guest_grows_disk_on_instance(change)
+          made_with_on_instance(change)
           log.console("Applied #{main[0, 7]}.")
         end
       end
@@ -394,7 +395,7 @@ module Runs
     # rename needs. It takes its turn after its volumes and services runs, on the same key, and isn't a step of the change:
     # the instance is made, whatever it finds.
     def measure_disks(change, log)
-      return unless change.kind == "request" && change.applied? && Integration.for("vm_access").set_up?
+      return unless change.kind == "request" && change.applied?
 
       Runs.check_sizes!(tenant: change.root, name: change.instance_name, actor: Audit::SYSTEM)
       log.console("Measuring #{change.instance_name}'s disks, in a run of its own.")
@@ -445,11 +446,11 @@ module Runs
     # A request's VM grows its disk by itself or not for as long as it exists: recorded on its instance (VM-ONE-SHAPE),
     # which Resize reads, and which TENANT-MOVE carries with the row. An instance row from a VM of the same name retired
     # before is the new VM's now; a new name's row is made by the next plan, which copies it (Runs::InstanceSync).
-    # A rebuild's new VM is created from main's template too.
-    def guest_grows_disk_on_instance(change)
+    # A rebuild's new VM is created from main's template too. So with the console's key it was made with (Runs::ConsoleKey).
+    def made_with_on_instance(change)
       return unless %w[request rebuild].include?(change.kind)
 
-      Instance.find_by(tenant: change.root, name: change.instance_name)&.update!(guest_grows_disk: change.guest_grows_disk)
+      Instance.find_by(tenant: change.root, name: change.instance_name)&.update!(guest_grows_disk: change.guest_grows_disk, console_key: change.console_key)
     end
 
     def grows_disk?(change, workspace)
@@ -656,6 +657,22 @@ module Runs
       refuse_unmerged!(change, "#{names.to_sentence} failed on #{number}: nothing was merged. #{names.one? ? 'Its log' : 'Their logs'} on GitHub say#{'s' if names.one?} why. " \
                                "The change waits for your approval again: re-run #{names.one? ? 'it' : 'them'} in GitHub if it was a flake and approve again " \
                                "once #{names.one? ? 'it passes' : 'they pass'}, or reject the change.")
+    end
+
+    # The last look at a request's names before its merge, which may be days after its pull request opened: another's by
+    # now, or with a record in Cloudflare. The change waits again, and so when Cloudflare can't be asked.
+    def refuse_taken_names!(change, log)
+      return if change.merged?
+
+      taken = HostnameUse.refusal(change)
+      refuse_unmerged!(change, "#{taken}: nothing was merged. Reject this change, then ask for it with another name") if taken
+      why = begin
+        refuse_recorded_name!(change, log, nothing: "nothing was merged", again: "approve it again")
+        nil
+      rescue Runs::Failure => e
+        e.message
+      end
+      refuse_unmerged!(change, why) if why
     end
 
     # The approval stands for nothing unmerged: the change waits again with the same plan, saying why on its page (and on

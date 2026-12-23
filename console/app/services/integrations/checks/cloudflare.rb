@@ -32,14 +32,18 @@ module Integrations
           next failed("Can't see the zone #{name}") unless id
           next failed("Can't look zone #{name} up by name: give the token Zone Read") unless found_by_name?(name, id)
 
-          records = get("/zones/#{id}/dns_records?per_page=1")
-          records.ok? ? passed("Reads DNS in #{name}", "zone" => { "name" => name, "id" => id }) : failed("Can't read DNS in #{name}: #{said(records, 'errors', 0, 'message')}")
+          records = get("/zones/#{id}/dns_records?name=#{CGI.escape("*.#{name}")}")
+          records.ok? ? passed("Reads DNS in #{name}", "zone" => { "name" => name, "id" => id, "wildcard" => ("yes" if wildcard?(records, name)) }.compact) : failed("Can't read DNS in #{name}: #{said(records, 'errors', 0, 'message')}")
         end
         extra = zones.keys - wanted
         extra.empty? ? passed("Sees no zone outside #{wanted.join(', ')}") : failed("Can also see #{extra.first(5).join(', ')}: limit the token to the instances' zones (NFR-1)")
         access_checks
         tunnel_access(wanted.filter_map { zones[_1] })
       end
+
+      # Whether it answers for every name in the zone that has no record of its own (HOSTNAME-FIELD): the read that proves
+      # the token reads DNS there asks for that record, so it costs none more.
+      def wildcard?(records, zone) = Array(records.json["result"]).any? { _1["name"] == "*.#{zone}" && %w[A AAAA CNAME].include?(_1["type"]) }
 
       # The two Access reads, in the account the allowed zones are in.
       def access_checks

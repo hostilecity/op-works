@@ -67,6 +67,15 @@ RSpec.describe Integrations::Check do
       expect(a_request(:get, "#{api}/zones?name=hostilecity.com").with(headers: { "Authorization" => "Bearer #{credential}" })).to have_been_made.at_least_once
     end
 
+    it "records which zones have a wildcard record, in the read that proves it reads DNS there (HOSTNAME-FIELD)" do
+      zones("homealert.app", "hostilecity.com")
+      wildcard = stub_request(:get, "#{api}/zones/id-homealert.app/dns_records?name=*.homealert.app").to_return(json({ result: [ { name: "*.homealert.app", type: "CNAME" } ] }))
+      stub_request(:get, "#{api}/zones/id-hostilecity.com/dns_records?name=*.hostilecity.com").to_return(json({ result: [ { name: "*.hostilecity.com", type: "MX" }, { name: "a.hostilecity.com", type: "A" } ] }))
+      expect(outcome.results.filter_map { _1["zone"] }.to_h { _1.values_at("name", "wildcard") }).to eq("homealert.app" => "yes", "hostilecity.com" => nil)
+      expect(wildcard).to have_been_requested.once
+      expect(a_request(:get, %r{/dns_records})).to have_been_made.twice
+    end
+
     it "fails a zone it can't look up by name: the token lacks Zone Read, which every plan needs" do
       zones("homealert.app", "hostilecity.com")
       stub_request(:get, "#{api}/zones?name=homealert.app").to_return(json({ errors: [ { message: "Forbidden" } ] }, status: 403))
@@ -79,7 +88,7 @@ RSpec.describe Integrations::Check do
 
     it "fails a missing zone, a zone without DNS access, and every extra zone" do
       zones("homealert.app", "example.org")
-      stub_request(:get, "#{api}/zones/id-homealert.app/dns_records?per_page=1").to_return(json({ errors: [ { message: "Authentication error" } ] }, status: 403))
+      stub_request(:get, "#{api}/zones/id-homealert.app/dns_records?name=*.homealert.app").to_return(json({ errors: [ { message: "Authentication error" } ] }, status: 403))
       expect(results.drop(1)).to eq([ [ false, "Can't read DNS in homealert.app: HTTP 403: Authentication error" ], [ false, "Can't see the zone hostilecity.com" ],
                                       [ false, "Can also see example.org: limit the token to the instances' zones (NFR-1)" ], *ACCESS_PASSED, [ true, "Lists Cloudflare Tunnels in the zones' account" ] ])
     end
@@ -717,7 +726,7 @@ RSpec.describe Integrations::Check do
       public_key = Integrations::Checks::VmAccess.public_key(private_key)
       outcome = described_class.for(integration, credential: private_key, log: RunLog.new(run, secrets: Integrations::Checks::VmAccess.secrets(private_key, "private_key"))).call
       expect(outcome.results.map { [ _1["ok"], _1["text"] ] }).to eq([ [ true, "An unencrypted Ed25519 key, for the user engineer" ],
-                                                                       [ true, "Its public key, for admin_ssh_public_keys and each instance's authorized_keys: #{public_key.split.first(2).join(' ')} homelab-console-worker" ] ])
+                                                                       [ true, "Its public key, #{Integrations::InstanceAccess.fingerprint(public_key)}: #{public_key.split.first(2).join(' ')} homelab-console-worker" ] ])
       expect(run.log_lines.pluck(:text).join).not_to include(private_key.lines[1].strip)
     end
 
@@ -727,8 +736,24 @@ RSpec.describe Integrations::Check do
         [ key("rsa", bits: 3072), "An unencrypted RSA key, for the user engineer" ] ].each do |private_key, text|
         expect(described_class.for(integration, credential: private_key, log:).call.results.first["text"]).to eq(text)
       end
-      allow(Integrations::Checks::VmAccess).to receive(:public_key).and_return("ssh-dss AAAAB3 old")
-      expect(results).to eq([ [ false, "ssh-dss keys aren't accepted: use Ed25519" ] ])
+      { "ssh-dss AAAAB3 old" => "ssh-dss keys aren't accepted: use Ed25519", "ssh-ed25519 AAAAB3 old" => "ssh-keygen gave no Ed25519 public key: save the key again",
+        "ssh-ed25519 not/base64! old" => "ssh-keygen gave no Ed25519 public key: save the key again", "ssh-ed25519 AAA= old" => "ssh-keygen gave no Ed25519 public key: save the key again",
+        "ssh-rsa #{[ [ 7, "ssh-rsa" ].pack("Na*") ].pack("m0")}" => "A 0-bit RSA key is too weak: use Ed25519, or RSA of 3072 bits or more" }.each do |public_key, text|
+        allow(Integrations::Checks::VmAccess).to receive(:public_key).and_return(public_key)
+        expect(described_class.for(integration, credential:, log:).call.results.map { [ _1["ok"], _1["text"] ] }).to eq([ [ false, text ] ])
+      end
+    end
+
+    it "takes the key from ssh-keygen's output alone, never a warning before it" do
+      private_key = key("ed25519")
+      bin = dir.join("bin").tap(&:mkpath)
+      bin.join("ssh-keygen").write("#!/bin/sh\necho 'Warning: something' >&2\nexec #{`which ssh-keygen`.strip} \"$@\"\n")
+      bin.join("ssh-keygen").chmod(0o755)
+      path = ENV.fetch("PATH")
+      ENV["PATH"] = "#{bin}:#{path}"
+      expect(described_class.public_key(private_key)).to match(/\Assh-ed25519 AAAA\S+/)
+    ensure
+      ENV["PATH"] = path
     end
 
     describe "its key's lines in the log" do

@@ -269,6 +269,7 @@ class RenameRequest
     return errors.add(:dns_label, "Use at most #{LABEL_MAX} characters") if dns_label.length > LABEL_MAX
     return errors.add(:dns_label, "Use lowercase letters, digits and hyphens, starting with a letter and not ending with a hyphen") unless Generated::InstanceFile::NAME.match?(dns_label)
     return errors.add(:dns_label, "#{dns_label} is reserved") if HostnameUse::SPECIAL.include?(dns_label)
+    return errors.add(:dns_label, "#{new_dns} is a domain of its own. Choose another") if HostnameUse.domain?(new_dns)
     return errors.add(:dns_label, "#{new_dns} already exists") if Instance.current.where.not(id: instance.id).exists?(dns_name: new_dns) || InstanceService.routing(new_dns).exists?
 
     held = errors.none? && ChangeRequest.where.not(id: @change&.id).holding_dns(new_dns, except: instance) and return errors.add(:dns_label, held.dns_refusal(new_dns))
