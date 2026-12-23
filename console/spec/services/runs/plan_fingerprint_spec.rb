@@ -108,6 +108,8 @@ RSpec.describe Runs::TerraformPlan, "#fingerprint" do
       expect(print(renamed(after: { "guest_ip_addresses" => nil }, unknown: { "guest_ip_addresses" => true }))).not_to eq(base)
       expect(print(renamed(unknown: { "guest_ip_addresses" => [ false, true ] }))).not_to eq(base)
       expect(print(renamed(unknown: { "change_version" => true }))).not_to eq(base)
+      inside = ->(value) { print(update("cloudflare_record", { "metadata" => { "note" => value } }).tap { _1["change"]["after_sensitive"] = { "metadata" => { "note" => true } } }) }
+      expect(inside.("a")).not_to eq(inside.("b"))
       hidden = ->(version) { print(renamed({ "change_version" => version }, sensitive: { "change_version" => true })) }
       expect(hidden.("a")).not_to eq(hidden.("b"))
       whole = ->(version) { print(renamed({ "change_version" => version }).tap { _1["change"]["after_sensitive"] = true }) }
