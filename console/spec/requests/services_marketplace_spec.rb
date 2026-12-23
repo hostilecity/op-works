@@ -520,7 +520,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
       post install_service_instance_path(fleet), params: { services_request: { service: "fleet_agent" } }
       expect(page.at_css("[role=alert]").text).to include("The fleet agent needs fleet-cmdb set up in Settings, Integrations")
       expect(ChangeRequest.count).to eq(0)
-      expect(a_request(:get, %r{api.github.com/repos/hostilecity/fleet-cmdb})).not_to have_been_made # nothing read until it is set up
+      expect(a_request(:get, %r{api.github.com/repos/hostilecity/fleet-security})).not_to have_been_made # nothing read until it is set up
 
       fleet_cmdb!
       stub_fleet_releases(tags: %w[0.1.1 0.2.0 0.3.0])
@@ -567,7 +567,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
       get instance_path(fleet, tab: "services", install: "fleet_agent")
       dump("fleet-agent-install-unreadable")
       dialog = page.at_css("dialog#service_dialog")
-      refusal = "fleet-cmdb's agent releases can't be read, so the release to install can't be chosen: GitHub answered HTTP 500 for hostilecity/fleet-cmdb's release tags. Try again."
+      refusal = "fleet-cmdb's agent releases can't be read, so the release to install can't be chosen: GitHub answered HTTP 500 for hostilecity/fleet-security's release tags. Try again."
       expect(dialog.at_css(".svc-callout").text).to eq(refusal)
       expect(dialog.at_css("button[type=submit]")["disabled"]).to be_present
       expect(dialog.at_css("select#services_request_inputs_fleet_agent_version")).to have_attributes(children: be_empty)
