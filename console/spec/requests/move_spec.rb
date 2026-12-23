@@ -207,6 +207,7 @@ RSpec.describe "Move to another tenant", :signed_in, type: :request do
     end
 
     it "refuses the console's own VM, a VM powered off or with volumes, an open change or a hold on its roots, and grants from it" do
+      console_vm_in!
       console = vm!("console", tenant: "legacy/platform", network: "protected", file_values: values.merge("name" => "console"), num_cpus: 1, memory_mb: 2048, disk_gb: 20)
       get instance_path(console, tab: "settings")
       dump("move-refused-console")
