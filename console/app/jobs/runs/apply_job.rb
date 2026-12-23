@@ -513,8 +513,12 @@ module Runs
     end
 
     # The roots the run applies with Terraform: none for a services change without a tunnel, which the instance's ansible
-    # key keeps apart from its reboot.
-    def turn_roots(change) = change.kind == "services" && !change.tunnel? ? [] : change.roots
+    # key keeps apart from its reboot. A rename's tunnels' too, whose instances it signs in to (INSTANCE-RENAME).
+    def turn_roots(change)
+      return change.held_roots if change.kind == "rename"
+
+      change.kind == "services" && !change.tunnel? ? [] : change.roots
+    end
 
     def ci_not_finished!(change, run, states, waited, error)
       ci_waited(run)

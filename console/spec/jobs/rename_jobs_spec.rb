@@ -583,6 +583,28 @@ RSpec.describe "Rename jobs" do
     end
   end
 
+  describe "beside a reboot (INSTANCE-REBOOT)" do
+    def reboot!(tenant, name, **attributes)
+      Run.create!(job_type: "reboot", parameters: { "tenant" => tenant, "instance" => name }, root: tenant, state: "running", started_at: Time.current, heartbeat_at: Time.current, **attributes, **Run.starter_columns(operator))
+    end
+
+    it "waits for one of an instance whose tunnel routes to it, in another tenant, with nothing merged" do
+      reboot = nil
+      change = approved(proposed) { reboot = reboot!("ci", "edge-1") }
+      expect(change).to have_attributes(state: "applying", merge_sha: nil, apply_wait: "reboot")
+      expect(change.apply_run.ci_wait["said"]).to eq("Waiting for edge-1's reboot to end first.")
+      reboot.update_columns(state: "succeeded", finished_at: Time.current)
+      expect(perform(Runs::ApplyJob, change.apply_run_id, change)).to have_attributes(state: "applied", rename_left?: false)
+    end
+
+    it "leaves the reboots of the one that had the name before to it" do
+      reboot!("shop", "shop-1", state: "failed", failure_reason: "not_back", finished_at: Time.current, reboot: { "asked_at" => Time.current.iso8601, "outcome" => "not_back" }, created_at: 1.hour.ago)
+      approved(proposed)
+      expect(web.reload.name).to eq("shop-1")
+      expect(Reboot.shown(web)).to be_nil
+    end
+  end
+
   describe "the names its /etc/hosts may still have" do
     def renamed(name, dns = nil, step: "done")
       change = rename_change!(web.reload, name:, dns_label: dns, state: "rejected")
