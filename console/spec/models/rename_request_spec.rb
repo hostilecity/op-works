@@ -49,6 +49,16 @@ RSpec.describe RenameRequest do
       expect(form.submit!(actor: operator).files.first["write"]).to eq(rename_values("shop-1", dns_name: "shop-1"))
     end
 
+    it "suggests no -vm to a new instance whose own name ends in it" do
+      instance.update!(name: "web-vm", address: "module.web-vm", file_values: rename_values("web-vm", dns_name: "web-vm"), dns_name: "web-vm.example.net")
+      expect(form("shop-1", nil)).to have_attributes(old_dns: "web-vm.example.net", suffix: "", suggested_label: "shop-1", new_dns: "shop-1.example.net")
+    end
+
+    it "refuses a DNS name that is one of the domains itself" do
+      cloudflare_checked!("example.net", "staging.example.net")
+      expect(form("staging", "staging").tap(&:valid?).errors[:dns_label]).to eq([ "staging.example.net is a domain of its own. Choose another" ])
+    end
+
     it "drops a DNS name that is <name>-vm again" do
       instance.update!(file_values: rename_values("web-1", dns_name: "shop-1-vm"), dns_name: "shop-1-vm.example.net")
       change = form.submit!(actor: operator)

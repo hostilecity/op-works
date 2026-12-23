@@ -45,6 +45,7 @@ module Runs
 
         steps.start(:final_checks)
         await_checks!(change, run, log)
+        refuse_taken_names!(change, log) unless change.checks_main?
         merge!(change, log) unless change.merged? || change.checks_main?
         in_workspace(run) do |workspace|
           main = clone(log, workspace)

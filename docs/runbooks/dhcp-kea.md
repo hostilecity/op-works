@@ -116,7 +116,7 @@ Within 5–10 minutes every client has renewed against Kea. Check:
   ```sh
   dig +short console-vm.hostilecity.net lb.hostilecity.net fleet-vm.hostilecity.net
   ```
-  Each VM's DNS name is on its instance page (`<name>-vm` for console-made VMs).
+  Each VM's DNS name is on its instance page.
   Compare with the leases page. Open the console, and run **Check** on one instance: it uses SSH from the worker, which proves the protected network and the VM's address.
 - **A fresh client:** on each network, a device that had no lease (toggle Wi-Fi on a phone, or `sudo networkctl renew <interface>` from a test VM's console, not over SSH) gets an address from the pool, the right gateway and DNS.
 - **Cameras:** they reconnect and your recorder or app sees them.

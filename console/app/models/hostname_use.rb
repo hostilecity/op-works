@@ -14,10 +14,10 @@ class HostnameUse
   SPECIAL = %w[localhost wpad isatap].freeze
 
   class << self
-    # An instance's, now or once it is made, or one that a rename still holds.
-    def of_instance(name)
+    # An instance's, now or once it is made, or one that a rename still holds. except: a change that doesn't count, by its id.
+    def of_instance(name, except: nil)
       if (instance = Instance.current.find_by(dns_name: name)) then Use.new(words: "#{name} is #{instance.name}'s DNS name", fix: instance)
-      else requested(name) || held(name)
+      else requested(name, except:) || held(name)
       end
     end
 
@@ -32,15 +32,41 @@ class HostnameUse
     end
 
     # An instance's that is requested and not made yet. One asked for before HOSTNAME-FIELD has its -vm.
-    def requested(name)
-      change = ChangeRequest.holding.where(kind: "request").order(:id).find { |found| found.files.first.to_h["write"].then { |write| write && Generated::InstanceFile.full_dns_name(write) == name } }
+    def requested(name, except: nil)
+      change = ChangeRequest.holding.where(kind: "request").where.not(id: except).order(:id).find { |found| found.files.first.to_h["write"].then { |write| write && Generated::InstanceFile.full_dns_name(write) == name } }
       Use.new(words: "#{name} is #{change.instance_name}'s DNS name, in change ##{change.id}", fix: change) if change
     end
+
+    # Why a request, or a change of services, can't go on with the names it asks for, or nil. They were free when it was
+    # made, but one that failed before its merge holds none, so another may have taken them since: asked again when it is
+    # planned again and before it is merged. A rename asks for itself (RenameChange#rename_refusal).
+    def refusal(change)
+      return unless %w[request services].include?(change.kind) && !change.merged?
+
+      if change.kind == "request" && (write = change.files.first["write"])
+        holder = VmRequest.name_holder(write["name"], except: change.id)
+        return "#{write['name']} is #{holder.is_a?(Instance) ? "an instance in #{holder.tenant_label}" : "used by change ##{holder.id}"} now" if holder
+
+        name = Generated::InstanceFile.full_dns_name(write)
+        use = of_instance(name, except: change.id) || published(name, except: change.id) if name
+      end
+      use ||= new_hostnames(change).lazy.filter_map { of_instance(_1, except: change.id) }.first
+      use&.words
+    end
+
+    # One of the domains themselves (HOSTNAME-FIELD): its own records are at that name, and it isn't an instance's to have.
+    def domain?(name) = Integrations::Cloudflare.zones.to_a.any? { _1.name == name }
 
     # Every public hostname in an instance's services: { role => inputs }.
     def published_in(services) = services.to_h.values.flat_map { hostnames(_1) }.uniq
 
     private
+
+    # Those a change adds to what main has.
+    def new_hostnames(change)
+      now = InstanceService.find_by(tenant: change.root, name: change.instance_name)&.services
+      services_of(change).flat_map { published_in(_1) }.uniq - published_in(now)
+    end
 
     def held(name)
       change = ChangeRequest.holding_dns(name) and Use.new(words: change.dns_refusal(name), fix: change)

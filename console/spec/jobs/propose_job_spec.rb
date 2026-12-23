@@ -64,6 +64,31 @@ RSpec.describe Runs::ProposeJob do
     expect(pull).not_to have_been_made
   end
 
+  # A failed request holds no name (HOSTNAME-FIELD), and a record may have been made since its pull request opened.
+  it "asks again for a requested instance's names on Plan again, plans nothing once they are taken, and goes on when they are free" do
+    stub_request(:get, "https://api.github.com/repos/hostilecity/op-works/pulls/42")
+      .to_return(status: 200, body: { state: "open", merged: false, mergeable: true, base: { ref: "main" }, head: { sha: "b" * 40, ref: change.branch, repo: { full_name: "hostilecity/op-works" } } }.to_json, headers: { "Content-Type" => "application/json" })
+    change.update_columns(state: "failed", pr_number: 42, replan_head_sha: "b" * 40)
+    again = lambda do
+      expect(change.reload.plan_again!(actor: operator)).to be(true)
+      described_class.perform_now(Run.where(job_type: "propose").last.id)
+      change.reload
+    end
+    answer("head", "b" * 40) # the branch, as pushed
+    lookup = %r{/dns_records\?name=stg-fleet-vm\.example\.net\z}
+    stub_request(:get, lookup).to_return(status: 200, body: { result: [ { name: "stg-fleet-vm.example.net", type: "A" } ] }.to_json, headers: { "Content-Type" => "application/json" })
+    expect(again.()).to have_attributes(state: "failed", replan?: true, failure: "stg-fleet-vm.example.net already has a DNS record in Cloudflare: remove it there, or choose another name, then request the instance again. Nothing was planned")
+    # Taken after Plan again was pressed, before the worker came to it.
+    stub_request(:get, lookup).to_return(status: 200, body: { result: [] }.to_json, headers: { "Content-Type" => "application/json" })
+    expect(change.plan_again!(actor: operator)).to be(true)
+    web = Instance.create!(tenant: "legacy/fleet", name: "web", address: "module.web", in_git: true, in_state: true, dns_name: "stg-fleet-vm.example.net")
+    described_class.perform_now(Run.where(job_type: "propose").last.id)
+    expect(change.reload.failure).to eq("stg-fleet-vm.example.net is web's DNS name: reject this change, then ask for it with another name. Nothing was planned")
+    expect(tool_calls("terraform", "plan")).to be_empty
+    web.update!(dns_name: "web.example.net")
+    expect(again.()).to have_attributes(state: "waiting_for_approval", head_sha: "b" * 40)
+  end
+
   it "pushes nothing and opens no pull request when GitHub won't mint the push's token, as for an app without Contents write" do
     tokens = "https://api.github.com/app/installations/#{GithubAppSupport::INFRASTRUCTURE_INSTALLATION}/access_tokens"
     stub_request(:post, tokens).with(body: hash_including("permissions" => { "contents" => "write", "pull_requests" => "write" }))
