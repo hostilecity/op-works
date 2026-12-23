@@ -348,7 +348,7 @@ module Runs
       raise Runs::Failure.new("error", "couldn't read #{vm}'s power state (#{e.message.first(200)}): nothing was applied")
     end
 
-    def console_vm?(change, vm) = MoveRequest.console_vm?(Instance.current.find_by(tenant: change.root, name: vm) || Instance.new(tenant: change.root, name: vm))
+    def console_vm?(change, vm) = MoveRequest.console_named?(change.root, vm)
 
     # The shutdown was asked, but the instance isn't known to be off: on again if it is off now, else the change keeps
     # its record, so its next run powers it on if the guest goes down after all.
