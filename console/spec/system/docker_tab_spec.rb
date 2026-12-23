@@ -27,6 +27,9 @@ RSpec.describe "Docker tab", type: :system do
     FileUtils.rm_rf(fake)
   end
 
+  # A read goes to a worker and back, longer than the two seconds a page has.
+  around { |example| Capybara.using_wait_time(20) { example.run } }
+
   def says(lines) = fake.join("answer").write({ lines:, more: false }.to_json)
 
   it "asks for a code, shows the lines to this page alone, reads again, and closing takes them away" do
