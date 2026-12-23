@@ -52,9 +52,6 @@ module Runs
       result = self.class.settle_rename(github_for(run), change)
       number = "Pull request ##{change.pr_number}"
       say(run, log, result == :merged ? "#{number} was merged on GitHub: change ##{change.id} goes on from there." : "#{number} is closed: change ##{change.id} was #{change.reload.state}.")
-    rescue Runs::Failure, Integrations::Http::Unreachable => e
-      change.reload.rejected_by_run!(actor: Audit::SYSTEM, failure: "It wasn't rejected: #{log.mask(e.message)}".first(1000))
-      raise
     end
 
     def say(run, log, said)

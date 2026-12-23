@@ -230,7 +230,7 @@ RSpec.describe "Rebuild runs" do
       json = plan
       plan_json(json)
       fingerprint = Runs::TerraformPlan.new(json).fingerprint
-      id = ChangeRequest.maximum(:id).to_i + 1
+      id = next_change_id
       change = ChangeRequest.create!(id:, root: "legacy/fleet", title: "Rebuild db-1", state: "waiting_for_approval", plan_hash: fingerprint, head_sha: "b" * 40, base_sha: main_sha,
                                      pr_number: 42, branch: "console/change-1", kind: "rebuild", files: [ { "write" => values.merge("rebuild" => id.to_s) } ],
                                      **ChangeRequest.requested_by(operator))

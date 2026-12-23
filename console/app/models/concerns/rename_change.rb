@@ -60,11 +60,11 @@ module RenameChange
 
     # The rename in whose way a DNS name still is, or nil: one that isn't done yet, of its old and its new one; and one
     # applied with a tunnel left, of each that tunnel may still send public traffic to. Whatever had that name would get it.
-    # except: the instance that may have it, [tenant, name], as the traffic is its own.
+    # except: the instance that may have it, as the traffic is its own.
     def holding_dns(fqdn, except: nil)
       open = holding.where(kind: "rename").where("rename_facts->'dns' @> ?", [ fqdn ].to_json)
       left = where(kind: "rename").where("jsonb_exists(rename_facts->'left', 'tunnels') AND rename_facts->'routed_dns' @> ?", [ fqdn ].to_json)
-      open.or(left).order(:id).find { |change| except.nil? || [ [ change.root, change.renamed_from ], [ change.root, change.instance_name ] ].exclude?(except) }
+      open.or(left).order(:id).find { |change| except.nil? || !change.renames?(except) }
     end
 
     def renamed_after(time) = where(kind: "rename").where("(rename_facts->>'renamed_at')::timestamptz >= ?", time)
@@ -182,11 +182,16 @@ module RenameChange
   # Whether another change gave the name to an instance after this one was made, and is merged: main has it from that one.
   def name_taken_since? = self.class.where(target_path:, id: (id + 1)..).where.not(merge_sha: nil).exists?
 
-  # Why another instance can't have this DNS name now (holding_dns).
+  # Whether it is this instance that it renames: by its old name until the records have the new one, as another
+  # instance may have the old one from then on.
+  def renames?(instance) = [ instance.tenant, instance.name ] == [ root, rename_facts.to_h.key?("renamed_at") ? instance_name : renamed_from ]
+
+  # Why another instance can't have this DNS name now (holding_dns). With the renamed one gone, there is nothing to finish.
   def dns_refusal(fqdn)
     return "#{fqdn} is part of change ##{id}" unless left_tunnels.any?
 
-    "#{rename_hostnames.to_sentence.presence || 'A public hostname'} may still go to #{fqdn}: finish change ##{id} first"
+    way = Instance.current.exists?(tenant: root, name: instance_name) ? "finish change ##{id} first" : "remove that route from #{left_tunnels.map(&:last).to_sentence}'s Cloudflare Tunnel first"
+    "#{rename_hostnames.to_sentence.presence || 'A public hostname'} may still go to #{fqdn}: #{way}"
   end
 
   # Its pull request, merged by someone on GitHub and not by the console, whatever the commit and whatever became of the
@@ -227,7 +232,7 @@ module RenameChange
   def rejected_by_run!(actor:, failure: nil)
     self.class.transaction do
       lock!
-      asked = rename_facts["rejecting"] or next false
+      asked = rename_facts.to_h["rejecting"] or next false
       rest = rename_facts.except("rejecting")
       next update!(rename_facts: rest, failure:) if failure
 
