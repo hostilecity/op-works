@@ -8,7 +8,7 @@ RSpec.describe Generated::InstanceFile, "a volume's create_directories" do
   let(:operator) { create(:operator) }
   let(:made) { { "volumes/web-1/data.vmdk" => true, "volumes/web-1/logs.vmdk" => false, "volumes/old/media.vmdk" => true, "volumes/old/tmp.vmdk" => false } }
   let(:volumes) { [ { "name" => "data", "size_gb" => 10, "unit" => 1, "path" => "volumes/web-1/data.vmdk" }, { "name" => "logs", "size_gb" => 5, "unit" => 2, "path" => "volumes/web-1/logs.vmdk", "create_directories" => false } ] }
-  let(:web) { rename_instance!("web-1", values: rename_values("web-1", "volumes" => volumes), disk_count: 3) }
+  let(:web) { rename_instance!("web-1", values: rename_values("web-1", "volumes" => volumes), disk_count: 3, guest_id: "debian11_64Guest") }
 
   before do
     new_tenant!("shop", root_written: true)
