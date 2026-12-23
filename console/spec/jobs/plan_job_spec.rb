@@ -100,6 +100,22 @@ RSpec.describe Runs::PlanJob do
     expect(a_request(:post, %r{/access_tokens})).to have_been_made.once
   end
 
+  # A refresh sees an instance that isn't made yet as its change's own plan does (Runs::ConsoleKey).
+  it "gives the console's own public key to a root whose instances take the list, and to no other" do
+    vm_access!
+    declared = %(variable "admin_ssh_public_keys" {\n  type = list(string)\n}\n)
+    %w[fleet homealert host].each { |root| fake.join("files/tf-config/projects/#{root}").tap(&:mkpath).join("variables.tf").write(root == "homealert" ? "" : declared) }
+    given = lambda do |root|
+      described_class.perform_now(plan(root).id)
+      calls.reverse.find { _1["tool"] == "terraform" && _1["args"].first == "plan" }.then { [ _1["dir"][%r{projects/\w+}], _1["args"].grep(/admin_ssh_public_keys/) ] }
+    end
+    expect(given.("legacy/fleet")).to eq([ "projects/fleet", [ "-var=admin_ssh_public_keys=#{[ "#{public_key} homelab-console-worker" ].to_json}" ] ])
+    expect(given.("legacy/homealert")).to eq([ "projects/homealert", [] ])
+    save("vsphere_network", { server: "esxi.lan", user: "svc-network" }, vsphere_password)
+    expect(given.("host")).to eq([ "projects/host", [] ])
+    expect(calls.to_json).not_to include(VmAccessSupport.pair(:first).first.lines[1].strip)
+  end
+
   it "fails closed, cloning nothing, when the GitHub App's repository was changed without its key typed again" do
     Integration.for("github_app").update_columns(settings: { "app_id" => "1048213", "repository" => "example-org/other" })
     run = plan

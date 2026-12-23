@@ -14,6 +14,9 @@
     <% if zones.nil? %>
       <div class="act-line fail" role="alert" id="no_zone"><%= status(:fail, "") %><span class="msg">There’s no DNS zone to use. <%= Integrations::Cloudflare.refusal %></span><span class="end"><%= link_to "Open Cloudflare", edit_integration_path("cloudflare") %></span></div>
     <% end %>
+    <% if (why = Integrations::InstanceAccess.refusal) %>
+      <div class="act-line fail" role="alert" id="no_access"><%= status(:fail, "") %><span class="msg"><%= why %>.</span><span class="end"><%= link_to "Open Instance access", edit_integration_path("vm_access") %></span></div>
+    <% end %>
     <% unless VmRequest.image_set? %>
       <div class="act-line fail" role="alert" id="no_image"><%= status(:fail, "") %><span class="msg">No image is set up to make an instance from.</span><span class="end"><%= link_to "Open Images", images_path %></span></div>
     <% end %>

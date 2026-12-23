@@ -65,6 +65,7 @@ RSpec.describe "Settings tab", :signed_in, type: :request do
   end
 
   before do
+    vm_access!
     HostCapacity.create!(vcpus: 32, memory_gb: 64, disk_gb: 1000, set_by_label: "owner@example.com")
     StoredCatalog.record!(catalog: ServiceCatalog.new(Rails.root.join("..")), commit_sha: "a" * 40)
     run = Run.create!(job_type: "image_build", state: "succeeded", parameters: { "family" => "debian13" }, **Run.starter_columns(operator))
@@ -88,13 +89,15 @@ RSpec.describe "Settings tab", :signed_in, type: :request do
       expect(text("#move .setting-state")).to eq("fleet")
       expect(text("#retire")).to eq("Retire instance Removes db-1 and its system disk Retire")
       expect(page.css(".settings a.setting-act").map { [ _1.text, _1["href"] ] })
-        .to eq([ [ "Resize", "resize" ], [ "Rebuild", "rebuild" ], [ "Retire", "retire" ] ].map { |label, name| [ label, instance_path(db, tab: "settings", dialog: name) ] })
-      expect(text("#rename_blocked")).to eq("Set up Instance access first")
+        .to eq([ [ "Rename", "rename" ], [ "Resize", "resize" ], [ "Rebuild", "rebuild" ], [ "Retire", "retire" ] ].map { |label, name| [ label, instance_path(db, tab: "settings", dialog: name) ] })
       expect(text("#move_blocked")).to eq("Can't move with volumes") # owner, 2026-12-21
       expect(page.at_css("#move_blocked a")["href"]).to eq(instance_path(db, tab: "disks"))
       expect(page.css(".setting-foot").map { _1.text.squish }).to eq([ "Volumes and data are kept. Backed up first." ])
       expect(dialog).to be_nil
       expect(page.css("a").select { _1.text == "Resize" }.size).to eq(1)
+      Integration.for("vm_access").destroy!
+      settings
+      expect([ text("#rename_blocked"), text("#rebuild_blocked") ]).to eq([ "Set up Instance access first", "Set up Instance access first" ])
     end
 
     it "says a protected instance can't be rebuilt or retired, and still resizes it" do

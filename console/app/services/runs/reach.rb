@@ -24,7 +24,7 @@ module Runs
       sign_in: /Permission denied \(|Permission denied, please try again|Too many authentication failures/i
     }.freeze
     WORDS = {
-      sign_in: "Can't sign in to %s: it doesn't have the console's SSH key. Add the public key that Settings › Integrations › Instance access shows.",
+      sign_in: "Can't sign in to %s: it doesn't have the console's SSH key, or has an earlier one. Add the key that Settings › Integrations › Instance access shows.",
       dns: "%s's name can't be found in DNS. Check that Cloudflare has its record, and that your DNS server allows private addresses in its zone, then try again. " \
            "A new record can take half an hour to show.",
       reach: "Can't reach %s: check that it's on and that its address is right.",

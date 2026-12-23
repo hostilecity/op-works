@@ -515,7 +515,6 @@ RSpec.describe Runs::ApplyJob do
 
     # Nothing else logs in to an instance with no volumes and no services that day (the owner's first rename, 2026-12-23).
     it "measures the new instance's disks after its other runs, with or without services, and keeps the apply when it can't" do
-      Integration.transaction { Integration.for("vm_access").change!(settings: { user: "engineer" }, secret: "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXk=\n-----END OPENSSH PRIVATE KEY-----", actor: operator) }
       change.update_columns(files: [ change.files.first ]) # no services, and no volumes
       approve
       fake.join("files/tf-config/tenants/fleet").mkpath
@@ -536,7 +535,6 @@ RSpec.describe Runs::ApplyJob do
     end
 
     it "measures for a request alone: every other change's instance was there before, and has its daily check" do
-      Integration.transaction { Integration.for("vm_access").change!(settings: { user: "engineer" }, secret: "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXk=\n-----END OPENSSH PRIVATE KEY-----", actor: operator) }
       started = ChangeRequest::KINDS.select do |kind|
         change.assign_attributes(kind:, state: "applied")
         described_class.new.send(:measure_disks, change, instance_double(RunLog, console: nil))
@@ -548,20 +546,56 @@ RSpec.describe Runs::ApplyJob do
       expect(Run.where(job_type: "size_check")).to be_empty
     end
 
-    it "takes its turn after the services install, and measures nothing without Instance access" do
+    it "takes its turn after the services install" do
       approve
       fake.join("files/tf-config/tenants/fleet").mkpath
-      described_class.perform_now(run.id)
-      expect(Run.where(job_type: "size_check")).to be_empty
-      Integration.transaction { Integration.for("vm_access").change!(settings: { user: "engineer" }, secret: "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXk=\n-----END OPENSSH PRIVATE KEY-----", actor: operator) }
-      Run.where(job_type: "service_install").delete_all
-      change.update_columns(state: "applying", merge_sha: nil)
-      run.update_columns(state: "queued")
       described_class.perform_now(run.id)
       install, check = %w[service_install size_check].map { Run.find_by!(job_type: _1) }
       expect(check.id).to be > install.id
       keys = [ [ Runs::ServiceInstallJob, install ], [ Runs::SizeCheckJob, check ] ].map { |job, of| job.new(of.id).concurrency_key.split("/").last }
       expect(keys.uniq.size).to eq(1)
+    end
+
+    # CONSOLE-SSH-KEY: it is in the user data, so the plan made with another isn't the one approved.
+    it "makes nothing with a key replaced after the approval: the plan with the new one waits for a new approval" do
+      change.update_columns(console_key: console_key)
+      Instance.create!(tenant: "fleet", name: "stg-fleet", address: "module.stg-fleet", in_git: true, in_state: true, removed_at: 1.day.ago)
+      approve
+      vm_access!(:second)
+      root = fake.join("files/tf-config/tenants/fleet").tap(&:mkpath)
+      root.join("variables.tf").write("variable \"admin_ssh_public_keys\" {\n  type = list(string)\n}\n")
+      json = requested_plan.instance_variable_get(:@plan)
+      made = json["resource_changes"].find { _1["address"] == "module.stg-fleet.vsphere_virtual_machine.this" }
+      made["change"]["after"] = made.dig("change", "after").to_h.merge("extra_config" => { "guestinfo.userdata" => "another" })
+      plan_json(json)
+      root.join("instance_stg-fleet.services.yml").write("docker: {}\n")
+      described_class.perform_now(run.id)
+      expect(run.reload).to have_attributes(state: "failed", failure_reason: "needs_approval")
+      expect(lines(run).last).to include("the console's SSH key was replaced after the approval: nothing was applied, and the new plan waits for approval")
+      expect(tool_calls("terraform", "apply")).to be_empty
+      expect(tool_calls("terraform", "plan").sole["args"].join).to include(public_key(:second))
+      expect(change.reload).to have_attributes(state: "waiting_for_approval", console_key: console_key(:second))
+
+      change.approve!(actor: operator, plan_hash: change.plan_hash)
+      described_class.perform_now(change.reload.apply_run.id)
+      expect(change.reload.state).to eq("applied")
+      # The plan that was approved and the one applied, with the same list.
+      expect(tool_calls("terraform", "plan").map { _1["args"].grep(/admin_ssh_public_keys/) }.uniq.sole.sole).to include(public_key(:second))
+      expect(Instance.find_by!(name: "stg-fleet").console_key).to eq(console_key(:second))
+    end
+
+    it "keeps the key an instance was made with when a later plan no longer makes it" do
+      change.update_columns(console_key: console_key)
+      json = requested_plan.instance_variable_get(:@plan)
+      json["resource_changes"].find { _1["address"] == "module.stg-fleet.vsphere_virtual_machine.this" }["change"]["actions"] = [ "no-op" ]
+      plan_json(json)
+      change.update_columns(plan_hash: Runs::TerraformPlan.new(json).fingerprint)
+      vm_access!(:second)
+      approve
+      fake.join("files/tf-config/tenants/fleet").mkpath
+      described_class.perform_now(run.id)
+      expect(change.reload.state).to eq("applied"), lines(run).last
+      expect(change.console_key).to eq(console_key)
     end
 
     it "records the approved services file and roles, starts their install once applied, and keeps the apply when it can't" do

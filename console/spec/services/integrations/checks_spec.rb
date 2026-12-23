@@ -717,7 +717,7 @@ RSpec.describe Integrations::Check do
       public_key = Integrations::Checks::VmAccess.public_key(private_key)
       outcome = described_class.for(integration, credential: private_key, log: RunLog.new(run, secrets: Integrations::Checks::VmAccess.secrets(private_key, "private_key"))).call
       expect(outcome.results.map { [ _1["ok"], _1["text"] ] }).to eq([ [ true, "An unencrypted Ed25519 key, for the user engineer" ],
-                                                                       [ true, "Its public key, for admin_ssh_public_keys and each instance's authorized_keys: #{public_key.split.first(2).join(' ')} homelab-console-worker" ] ])
+                                                                       [ true, "Its public key, #{Integrations::InstanceAccess.fingerprint(public_key)}: #{public_key.split.first(2).join(' ')} homelab-console-worker" ] ])
       expect(run.log_lines.pluck(:text).join).not_to include(private_key.lines[1].strip)
     end
 

@@ -15,7 +15,7 @@ module Runs
     # not set up, a box that won't open) fails the change too, as one in the work does.
     def secrets_for(run)
       change = change_request(run)
-      failing_change(change, from: self.class::CHANGE_STATE) { super }
+      failing_change(change, from: self.class::CHANGE_STATE) { super.merge(console_key_secrets(change)) }
     end
 
     private
@@ -29,13 +29,49 @@ module Runs
       change.waiting_on!(plan_run: run, plan:, head_sha:, base_sha:, summary: change_summary(change, terraform, services || requested_services(change, workspace)))
     end
 
+    MAKES_INSTANCE = %w[request rebuild].freeze
+
+    # The Instance access key, for a change that makes or rebuilds an instance: its public half goes on it
+    # (Runs::ConsoleKey). Refused without one: the console couldn't sign in to what it made.
+    def console_key_secrets(change)
+      return {} unless MAKES_INSTANCE.include?(change.kind)
+
+      access = Integration.for("vm_access")
+      raise Runs::Failure.new("refused", "#{Integrations::InstanceAccess.refusal(access)}: set it up in Settings, Integrations. Nothing was planned") unless access.set_up?
+
+      @console_key = Runs::ConsoleKey.new(access.credential)
+      Integrations::Checks::VmAccess.secrets(access.credential, "vm_access_key")
+    rescue CredentialBox::Unreadable, CredentialBox::NoKey
+      raise Runs::Failure.new("error", "a saved credential can't be opened by this worker: test the integrations in Settings")
+    end
+
+    # Whatever the change is for, an instance its plan makes, another's that is merged but not made yet included, gets the
+    # console's key or isn't made.
+    def refuse_keyless!(log, plan)
+      made = plan.managed_changes.find { _1["type"] == "vsphere_virtual_machine" && Array(_1.dig("change", "actions")).include?("create") } or return
+      return if console_key(log)
+
+      raise Runs::Failure.new("refused", "the plan would make #{made['address']}, which the console couldn't sign in to: set up Instance access in Settings, Integrations. Nothing was changed", plan_again: true)
+    end
+
+    # Which key the change's instance gets, kept with the plan that has it, for the approval and the instance's record.
+    # A plan that no longer makes it (Plan again, once it exists) says nothing: it has the key it was made with.
+    def record_console_key(change, plan)
+      return unless MAKES_INSTANCE.include?(change.kind) && plan.makes?(change.instance_name)
+
+      @key_replaced = change.approved_plan_hash.present? && change.console_key.present? && change.console_key != @console_key.fingerprint
+      change.update_columns(console_key: @console_key.fingerprint)
+    end
+
     # Why the merged commit's plan needs a new approval, or nil: main moved, it isn't the plan approved, or it powers off an
     # instance and the approval didn't ask for that (ChangeRequest#needs_power_off). The last looks at the plan itself, so it
     # holds whatever the fingerprint covers.
     def unapproved(change, plan, moved)
-      why = [ moved ? "main moved after the approved plan" : ("the merged commit's plan isn't the approved one" unless plan.approved_as?(change.approved_plan_hash)), unasked_power_off(change, plan) ]
+      why = [ moved ? "main moved after the approved plan" : (another_plan unless plan.approved_as?(change.approved_plan_hash)), unasked_power_off(change, plan) ]
       why.compact.join(", and ").presence
     end
+
+    def another_plan = @key_replaced ? "the console's SSH key was replaced after the approval" : "the merged commit's plan isn't the approved one"
 
     # The approval names each instance it lets the worker power off, from its plan's summary (ChangePage#power_off_names).
     # One with no summary asked about "the instance", with no name to go by: then only whether it asked counts.
@@ -100,6 +136,8 @@ module Runs
       refuse_disk_changes!(plan, change)
       refuse_unexpected_plan!(plan, change)
       refuse_outside_access_apps!(plans, change)
+      refuse_keyless!(log, plan)
+      record_console_key(change, plan)
       plan
     end
 

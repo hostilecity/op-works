@@ -16,6 +16,9 @@
       <% if errors.none? && (missing = integration_missing(@integration)) %>
         <div class="notice-alert" role="status"><%= missing %></div>
       <% end %>
+      <% if errors.none? && @integration.provider == "vm_access" && (earlier = Integrations::InstanceAccess.with_earlier_key.to_a).any? %>
+        <div class="notice-alert" role="status" id="earlier_key"><span><%= safe_join(earlier.map { link_to(_1.name, instance_path(_1), class: "underline") }, ", ") %> <%= earlier.one? ? "has" : "have" %> an earlier key. The console can’t sign in to <%= earlier.one? ? "it" : "them" %> until this one is added there.</span></div>
+      <% end %>
       <% unless catalog.compact %>
         <p class="hint">The credential is write-only: this page can replace it, but nobody can read it back here. It is sealed to a key only the worker holds.</p>
       <% end %>

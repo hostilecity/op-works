@@ -36,7 +36,10 @@ RSpec.describe RebuildRequest do
 
   def refusal = described_class.new(instance: instance.reload).refusal
 
-  before { image!("debian13-2026-w51") }
+  before do
+    image!("debian13-2026-w51")
+    vm_access!
+  end
 
   it "opens a change that writes its file again with the current image and its marker set to the change's own id, volumes as they are" do
     expect(described_class.new(instance:).new_mac?).to be(true)
@@ -91,6 +94,9 @@ RSpec.describe RebuildRequest do
     instance.update!(protected: false, disk_count: 3)
     expect(refusal).to eq("db-1 has disks its file doesn't declare: rebuild it in a pull request.")
     instance.update!(disk_count: 2)
+    vm_access!(state: "failed") # its new disk would let the console in with this key alone
+    expect(refusal).to eq("Instance access failed its last test, so the console couldn't sign in to it. Set it up in Settings, Integrations, then rebuild db-1.")
+    vm_access!
     # A static MAC address outside ESXi's range, which ESXi refuses at power-on (owner, 2026-12-21).
     requested.update_columns(files: [ { "write" => values.merge("mac_address" => mac) } ])
     expect(refusal).to eq("Its file sets the MAC address #{mac}, outside ESXi's static range: ESXi wouldn't power the new instance on. Fix it in a pull request, then rebuild.")
@@ -162,7 +168,7 @@ RSpec.describe RebuildRequest do
     end
 
     def integrations!
-      Integration.transaction { Integration.for("vm_access").change!(settings: { user: "opsuser" }, secret: "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXk=\n-----END OPENSSH PRIVATE KEY-----", actor: operator) }
+      vm_access!(user: "opsuser")
       Integration.transaction { Integration.for("backup_bucket").change!(settings: { bucket: "backups-example" }, secret: BackupBundle.credential, actor: operator) }
     end
 

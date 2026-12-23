@@ -46,6 +46,7 @@ RSpec.shared_context "terraform stand-ins" do
                             client_email: "state@example.iam.gserviceaccount.com" }.to_json ]
     }.each { |provider, (settings, secret)| Integration.transaction { Integration.for(provider).change!(settings:, secret:, actor: operator) } }
     cloudflare_checked!("example.net")
+    vm_access!
     # Cloudflare has no record of a requested instance's name, unless an example says so (Runs::CloudflareRecords).
     stub_request(:get, %r{\Ahttps://api\.cloudflare\.com/client/v4/zones/\h{32}/dns_records\?name=}).to_return(status: 200, body: { result: [] }.to_json, headers: { "Content-Type" => "application/json" })
     infrastructure_app!(actor: operator)

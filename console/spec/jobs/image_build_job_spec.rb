@@ -124,10 +124,11 @@ RSpec.describe Runs::ImageBuildJob do
   end
 
   it "gives the VM access user passwordless sudo in the image, and leaves the template's default when it isn't set" do
+    Integration.for("vm_access").destroy!
     described_class.perform_now(run.id)
     expect(tool_calls("packer", "build").sole["args"].grep(/admin_user/)).to be_empty
 
-    Integration.for("vm_access").update!(settings: { "user" => "ops" })
+    vm_access!(user: "ops")
     described_class.perform_now(Image.build!(family: "debian13", actor: operator).id)
     expect(tool_calls("packer", "build").last["args"]).to include("-var=admin_user=ops")
   end

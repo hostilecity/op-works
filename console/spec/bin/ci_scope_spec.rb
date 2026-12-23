@@ -170,7 +170,7 @@ RSpec.describe "bin/ci-scope" do
 
     it "needs what its own files need, not what changed on main meanwhile, without asking GitHub" do
       pull("tf-config/tenants/web/instance_web.tf", "ansible/roles/docker/tasks/main.yml")
-      expect(scope(event: "pull_request")).to eq("console" => "false", "specs" => "spec/services/generated/services_file_spec.rb spec/services/generated/instance_file_spec.rb")
+      expect(scope(event: "pull_request")).to eq("console" => "false", "specs" => "spec/services/generated/services_file_spec.rb spec/services/generated/instance_file_spec.rb spec/services/runs/console_key_spec.rb")
       expect(dir.join("calls")).not_to exist
     end
 

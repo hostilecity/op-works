@@ -22,6 +22,7 @@ RSpec.describe "Request instance: volumes", :request_steps, :signed_in, type: :r
   end
 
   before do
+    vm_access!
     allow(Rails.configuration.x.console).to receive(:[]).and_call_original
     allow(Rails.configuration.x.console).to receive(:[]).with(:default_image).and_return(image)
     HostCapacity.create!(vcpus: 16, memory_gb: 32, disk_gb: 500, set_by_label: "owner@example.com")

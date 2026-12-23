@@ -13,11 +13,12 @@ RSpec.describe "Request instance: its steps", :request_steps, :signed_in, type: 
     HostCapacity.create!(vcpus: 16, memory_gb: 32, disk_gb: 500, set_by_label: "owner@example.com")
     new_tenant!("shop", vlan_id: 2701, subnet: "10.27.192.0/28", interface_identifier: "opt9", root_written: true)
     cloudflare_checked!("example.net")
+    vm_access!
   end
 
   def with_services!
     StoredCatalog.record!(catalog: ServiceCatalog.new(Rails.root.join("..")), commit_sha: "c" * 40)
-    Integration.transaction { Integration.for("vm_access").change!(settings: { user: "engineer" }, secret: "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXk=\n-----END OPENSSH PRIVATE KEY-----", actor: operator) }
+    vm_access!
   end
 
   def step = response.request.path.split("/").last
@@ -214,6 +215,22 @@ RSpec.describe "Request instance: its steps", :request_steps, :signed_in, type: 
     expect(ChangeRequest.count).to eq(0)
   end
 
+  # The console puts its own key on it: without one it could never sign in (CONSOLE-SSH-KEY).
+  it "says at once that no instance can be made without Instance access, or once its test failed, and goes no further" do
+    vm_access!(state: "failed")
+    open_step("instance")
+    expect(page.at_css("#no_access").text.squish).to eq("Instance access failed its last test, so the console couldn't sign in to it.Open Instance access")
+    Integration.for("vm_access").destroy!
+    press("instance", defaults)
+    follow
+    expect(page.at_css("#step_heading").text).to eq("Instance")
+    expect(page.at_css("#no_access .msg").text).to eq("Instance access isn't set up, so the console couldn't sign in to it.")
+    vm_access!
+    press("instance", defaults)
+    follow
+    expect(page.at_css("#step_heading").text).to eq("Volumes")
+  end
+
   it "says on Review what stopped being set up since, each with where to set it up" do
     with_services!
     ask(services: cards("docker"), review: true)
@@ -222,7 +239,7 @@ RSpec.describe "Request instance: its steps", :request_steps, :signed_in, type: 
     allow(Rails.configuration.x.console).to receive(:[]).with(:default_image).and_return(nil)
     open_step("review")
     expect(page.css("#review_instance_error a, #review_services_error a").map { [ _1.text, _1["href"] ] })
-      .to eq([ [ "Open Cloudflare", edit_integration_path("cloudflare") ], [ "Open Images", images_path ], [ "Set it up", edit_integration_path("vm_access") ] ])
+      .to eq([ [ "Open Cloudflare", edit_integration_path("cloudflare") ], [ "Open Images", images_path ], [ "Open Instance access", edit_integration_path("vm_access") ], [ "Open Instance access", edit_integration_path("vm_access") ] ])
     expect(page.at_css("#continue")).to be_nil
   end
 

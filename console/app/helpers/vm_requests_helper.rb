@@ -31,7 +31,7 @@ module VmRequestsHelper
     when :service_secrets then [ "Set it in Settings", service_secrets_path ]
     when :backup_bucket then [ "Set it up", edit_integration_path("backup_bucket"), "or choose None" ]
     when :fleet_cmdb then [ "Set it up", edit_integration_path("fleet_cmdb"), "or untick it" ]
-    when :vm_access then [ "Set it up", edit_integration_path("vm_access") ]
+    when :vm_access then [ "Open Instance access", edit_integration_path("vm_access") ]
     when :cloudflare then [ "Open Cloudflare", edit_integration_path("cloudflare") ]
     when :images then [ "Open Images", images_path ]
     when :sizes then [ "Set them in Settings", sizes_path ]
@@ -41,7 +41,7 @@ module VmRequestsHelper
   # A link leaves the request open in its own tab.
   def request_error_words(error)
     # A name's problem may be a sentence of its own ("web-1 is already an instance"), or go on from the field's name ("must be").
-    whole = %i[volumes services capacity accept_warning image dns_zone base].include?(error.attribute) || (error.attribute == :name && !error.message.match?(/\A(?:must|is) /))
+    whole = %i[volumes services capacity accept_warning image access dns_zone base].include?(error.attribute) || (error.attribute == :name && !error.message.match?(/\A(?:must|is) /))
     message = whole ? error.message : error.full_message
     text, path, otherwise = request_fix(error.options[:fix])
     return message unless text
