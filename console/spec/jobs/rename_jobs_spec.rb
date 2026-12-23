@@ -566,6 +566,28 @@ RSpec.describe "Rename jobs" do
       expect(back.routed_dns).to eq(%w[shop-1-vm.example.net store-1-vm.example.net])
     end
 
+    it "isn't free to the instance that has its old name now, nor is one of a chain's" do
+      dns = ->(instance, label) { RenameRequest.new(instance: instance.reload, name: instance.name, dns_label: label) }
+      db = rename_instance!("db-1")
+      of_db = rename_change!(db, name: "web-1", dns_label: "web-9-vm", state: "rejected")
+      of_db.files.each { |file| file["services"]&.merge!("content" => "{}\n") }
+      of_db.update_columns(state: "applied", rename_step: "done")
+      ChangeRequest.transaction { Instance.rename_records!(of_db) }
+      expect(db.reload).to have_attributes(name: "web-1", dns_name: "web-9-vm.example.net")
+      form = dns.(db, "web-1-vm")
+      expect(form.submit!(actor: operator)).to be_nil
+      expect(form.errors[:dns_label]).to eq([ refusal ])
+
+      last = then_renamed("store-1")
+      %w[web-1-vm shop-1-vm].each { |label| expect(dns.(db, label).tap(&:valid?).errors[:dns_label].sole).to include("finish change ##{last.id} first") }
+      expect(dns.(web, "web-1-vm").tap(&:valid?).errors[:dns_label]).to be_empty # its own traffic
+    end
+
+    it "says what frees it once the renamed one is gone" do
+      web.reload.update!(removed_at: Time.current)
+      expect(request_error("web-1")).to eq([ "app.example.net may still go to web-1-vm.example.net: remove that route from edge-1's Cloudflare Tunnel first" ])
+    end
+
     it "is also one that an open rename has or takes, or another instance's" do
       ChangeRequest.settle_renames!(tunnel: %w[ci edge-1])
       open = rename_change!(web.reload, name: "shop-1", dns_label: "store-vm")
@@ -736,6 +758,37 @@ RSpec.describe "Rename jobs" do
       expect(change.reload).to have_attributes(state: "rejected", ended_by_label: operator.email, failure: nil)
       expect(a_request(:post, %r{/issues/42/comments}).with(body: /was rejected in the console/)).to have_been_made
       expect(ChangeRequest.maybe_merged).to be_empty
+    end
+
+    it "says that a Reject came to nothing when its run never got to GitHub, and can be rejected again" do
+      solid_queue_jobs_table
+      SolidQueue::Job.connection.create_table(:solid_queue_failed_executions) { |t| t.bigint :job_id }
+      SolidQueue::FailedExecution.reset_column_information
+      change = proposed
+      reject = -> { change.reload.reject!(actor: operator) && Run.where(job_type: "pull_close").order(:id).last }
+      waits = ->(why) { expect(change.reload).to have_attributes(state: "waiting_for_approval", rejecting?: false, rename_refusal: nil, failure: "It wasn't rejected: #{why}") }
+
+      lost = reject.call
+      expect(ChangePage.new(change).status).to eq([ "run", "Rejecting" ])
+      solid_queue_job(lost)
+      Runs.recover_interrupted!
+      expect(change.reload).to be_rejecting # its job waits its turn
+      SolidQueue::Job.connection.execute("INSERT INTO solid_queue_failed_executions (job_id) SELECT id FROM solid_queue_jobs")
+      expect(Runs.recover_interrupted!).to eq(1)
+      waits.(lost.reload.failure_text)
+
+      stopped = reject.call
+      stopped.update_columns(state: "running", started_at: 1.hour.ago, heartbeat_at: 1.hour.ago)
+      Runs.recover_interrupted!
+      waits.(stopped.reload.failure_text)
+
+      Integration.for("github_app").destroy!
+      Runs::PullCloseJob.perform_now(reject.call.id)
+      waits.("GitHub isn't set up in Settings, Integrations")
+      expect(reject.call).to be_queued
+    ensure
+      SolidQueue::FailedExecution.connection.schema_cache.clear_data_source_cache!("solid_queue_failed_executions")
+      SolidQueue::FailedExecution.reset_column_information
     end
 
     it "at another commit than the approved one stops there, and Try again finishes it" do

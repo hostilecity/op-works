@@ -94,6 +94,7 @@ class ChangePage
   def status
     return [ "off", "History" ] if change.legacy?
     return [ "run", "Final checks" ] if change.apply_wait
+    return [ "run", "Rejecting" ] if change.rejecting?
 
     case change.state
     when "proposing" then [ "run", "Checking" ]
