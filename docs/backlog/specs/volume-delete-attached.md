@@ -231,9 +231,9 @@ Only for an unattached volume, with the name typed and a new code, as today. The
 | The file goes between the plan and the apply | The provider reports an error | Try again finds it gone, and is done |
 | It had finished | "The volume is gone", as a failure | Done, saying it was deleted already |
 
-**"Done" with nothing to delete needs all three:** the commit doesn't declare the volume, Terraform's refreshed state doesn't have it, and the datastore has no such file. If the file is there but Terraform doesn't know it, the Delete stops and says so. The worker never deletes a file itself.
+**"Done" with nothing to delete needs all three:** the commit doesn't declare the volume, Terraform's refreshed state doesn't have it, and the datastore has neither the file nor its data (`<name>-flat.vmdk`), as the host says of that very folder. If the file is there but Terraform doesn't know it, the Delete stops and says so. The worker never deletes a file itself.
 
-**When it goes on by itself:** Try again plans it again. If nothing is merged yet and the plan is the one approved, or the volume is gone and the plan does nothing else, a new apply run starts with the approval it has, and checks everything again. Otherwise the new plan waits for approval, as for any other change. One that is merged but not applied, with its volume still there, waits too.
+**When it goes on by itself:** Try again plans it again. If nothing is merged yet and the plan is the one approved, or the volume is gone and the plan does nothing else, a new apply run starts with the approval it has, and checks everything again. Otherwise the new plan waits for approval, as for any other change. One that is merged but not applied, with its volume still there, waits too. **When main has changed since the approval and nothing is merged, it ends,** and is asked for again: its own commit's plan would undo what was applied since.
 
 ## Options considered
 

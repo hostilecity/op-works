@@ -183,6 +183,21 @@ RSpec.describe "Disks: grow and delete volumes", :signed_in, type: :request do
       expect(response).to have_http_status(:unprocessable_content)
     end
 
+    it "says so of a volume only when its own Delete was applied: same path, same tenant" do
+      name = -> { VolumeChangeRequest.deleted_name(kept_logs.id) }
+      run = Run.create!(job_type: "apply", parameters: { "root" => kept_logs.tenant }, root: kept_logs.tenant, state: "succeeded", started_at: 1.minute.from_now, finished_at: 2.minutes.from_now, **Run.starter_columns(operator))
+      done = ChangeRequest.create!(root: kept_logs.tenant, title: "Delete volume logs", kind: "volume_delete", volume_path: kept_logs.path, state: "applied", apply_run: run,
+                                   files: [ { "volumes" => { "name" => "web-old", "volumes" => [ kept.file_values ] } } ], **ChangeRequest.requested_by(operator))
+      expect(name.()).to eq("logs")
+      { state: "rejected", kind: "volume_grow", volume_path: kept.path, root: "legacy/other" }.each do |column, other|
+        was = done[column]
+        done.update_columns(column => other)
+        expect(name.()).to be_nil, column.to_s
+        done.update_columns(column => was)
+      end
+      expect(VolumeChangeRequest.deleted_name(0)).to be_nil
+    end
+
     # Terraform would delete the file before it takes it off the instance (VOLUME-DELETE-ATTACHED).
     it "offers it for no attached volume, created from an image or not, and refuses it on the server" do
       secret
