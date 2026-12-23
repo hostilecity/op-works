@@ -9,7 +9,7 @@ RSpec.describe Runs::PlanJob do
   let(:token) { infrastructure_token("clone") }
   let(:vsphere_password) { "vsphere-#{'p' * 20}" }
   let(:cloudflare_token) { "cf-token-#{'c' * 30}" }
-  let(:key) { { type: "service_account", private_key_id: "0123456789abcdef0123456789abcdef01234567", private_key: OpenSSL::PKey::RSA.new(2048).to_pem, client_email: "state@example.iam.gserviceaccount.com" }.to_json }
+  let(:key) { { type: "service_account", private_key_id: "0123456789abcdef0123456789abcdef01234567", private_key: BackupBundle.rsa("state").to_pem, client_email: "state@example.iam.gserviceaccount.com" }.to_json }
 
   def save(provider, settings, secret)
     Integration.transaction { Integration.for(provider).change!(settings:, secret:, actor: operator) }
@@ -27,7 +27,7 @@ RSpec.describe Runs::PlanJob do
     FileUtils.cp(file_fixture("plan_fleet.json"), fake.join("plan.json"))
     fake.join("plan_exit").write("2")
     # Each stand-in records its arguments, working directory and environment as one JSON line.
-    record = %(ruby -rjson -e 'File.open(File.join(File.dirname($0 == "-e" ? ENV["FAKE"] : $0), "calls"), "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..], dir: Dir.pwd, env: ENV.to_h }.to_json) }' -- "$(basename "$0")" "$@")
+    record = %(ruby --disable-gems -rjson -e 'File.open(File.join(File.dirname($0 == "-e" ? ENV["FAKE"] : $0), "calls"), "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..], dir: Dir.pwd, env: ENV.to_h }.to_json) }' -- "$(basename "$0")" "$@")
     fake.join("git").write(<<~SH)
       #!/bin/sh
       FAKE="#{fake}/x"; export FAKE

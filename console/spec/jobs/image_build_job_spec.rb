@@ -41,7 +41,7 @@ RSpec.describe Runs::ImageBuildJob do
     fake.join("packer").write(<<~SH)
       #!/bin/sh
       FAKE_CALLS="#{fake}/calls"; export FAKE_CALLS
-      ruby -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..], dir: Dir.pwd, env: ENV.to_h }.to_json) }' -- packer "$@"
+      ruby --disable-gems -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..], dir: Dir.pwd, env: ENV.to_h }.to_json) }' -- packer "$@"
       [ "$1" = init ] && { echo "Installed plugin github.com/hashicorp/vsphere"; exit 0; }
       for arg; do case "$arg" in -var=preseed_url=*) cp "#{workspaces}/preseed/${arg##*/}" "#{fake}/served.cfg" ;; esac; done
       [ -f "#{fake}/guest_says_checksum" ] && { echo "==> vsphere-iso.debian13: Provisioning with shell script: scripts/base.sh"; echo "==> vsphere-iso.debian13: sha256sum: WARNING: 1 computed checksums did NOT match"; echo "==> vsphere-iso.debian13: Timeout waiting for SSH."; exit 1; }

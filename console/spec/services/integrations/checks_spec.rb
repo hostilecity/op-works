@@ -216,7 +216,7 @@ RSpec.describe Integrations::Check do
   describe Integrations::Checks::StateBucket do
     let(:provider) { "state_bucket" }
     let(:settings) { { "bucket" => "tf-state-example", "prefix" => "projects/" } }
-    let(:rsa) { OpenSSL::PKey::RSA.new(2048) }
+    let(:rsa) { BackupBundle.rsa("state") }
     let(:key) { { type: "service_account", private_key_id: "0123456789abcdef0123456789abcdef01234567", private_key: rsa.to_pem, client_email: "state@example.iam.gserviceaccount.com", token_uri: "https://oauth2.googleapis.com/token" } }
     let(:credential) { key.to_json }
     let(:log) { RunLog.new(run, secrets: described_class.secrets(credential, "service_account_key")) }
