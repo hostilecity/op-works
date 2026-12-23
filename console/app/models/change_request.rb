@@ -288,9 +288,34 @@ class ChangeRequest < ApplicationRecord
     "Main no longer declares volume #{File.basename(volume_path, '.vmdk')}: revert pull request ##{pr_number} on GitHub#{', then refresh and reject this change' if untouched?}."
   end
 
+  # What to do about a merged Add or request whose new volume can't be made (Runs::VolumeFolders), as for such a Delete.
+  def undo_add_words = ("Revert pull request ##{pr_number} on GitHub, then refresh, reject this change and ask for it again." if merged? && adds_volume?)
+
+  def adds_volume? = kind == "volume_add" || (kind == "request" && Array(files.first.to_h.dig("write", "volumes")).any?)
+
+  # The volumes an Add or a request makes, as its instance's file declares them: an Add's comes last (VolumeRequest), and a
+  # request's are all but those it takes from a volumes file (attaches).
+  def new_volumes
+    return [] unless adds_volume?
+
+    volumes = files.first["write"]["volumes"]
+    attached = files.flat_map { Array(_1.dig("volumes", "attaches")) }
+    kind == "request" ? volumes.reject { attached.include?(_1["path"]) } : volumes.last(1)
+  end
+
+  # Whether such an Add or request was reverted, so that it may be rejected though it was merged: a plan started since the
+  # merge found neither its new volumes nor, for a request, its instance, on main or in state.
+  def undone_add?
+    return false unless failed? && merged_at && adds_volume?
+    return false unless Run.exists?([ "job_type = 'plan' AND root = ? AND state = 'succeeded' AND started_at > ?", root, merged_at ])
+
+    !Volume.current.exists?(tenant: root, path: new_volumes.map { _1["path"] }) && !(kind == "request" && Instance.current.exists?(tenant: root, name: instance_name))
+  end
+
   # Whether such a Delete was undone whole, so that the change may be rejected though it was merged: nothing was touched
   # by it, and a plan started since the merge saw the volume on its instance on main again and its file in state.
   def put_back?
+    return true if undone_add?
     return false unless failed? && merged_at && put_back_words && untouched?
 
     Volume.current.joins(:last_plan_run).where(tenant: root, path: volume_path, instance_name:).where.not(recorded_gb: nil).exists?([ "runs.started_at > ?", merged_at ])

@@ -29,19 +29,19 @@ RSpec.describe "Instance page", :signed_in, type: :request do
     expect(page.css("a.btn-outline").map { [ _1.text, _1["href"] ] }).to be_empty # Resize is on Settings (SETTINGS-TAB)
     # No Backups tab: backups are part of PostgreSQL (SERVICES-MARKETPLACE), whose tab comes once it is applied. No Access
     # tab (ACCESS-PORTS): its exposed ports are on the Overview's Network card.
-    expect(tabs).to eq([ [ "Overview", "page" ], [ "Services", nil ], [ "Settings", nil ] ])
+    expect(tabs).to eq([ [ "Overview", "page" ], [ "Services", nil ], [ "Disks", nil ], [ "Settings", nil ] ])
     expect(page.at_css("#drift_heading").text).to eq("Configuration")
     expect(page.at_css("#details_heading, #agent_heading")).to be_present
     expect(page.at_css("#services_heading, #resize_heading, #backups_heading")).to be_nil
   end
 
   it "shows each tab's cards and only those, and falls back to Overview for an unknown tab" do
-    { "services" => %w[services_heading], "settings" => %w[resize_heading retire_heading] }.each do |tab, headings|
+    { "services" => %w[services_heading], "disks" => %w[system_disk_heading], "settings" => %w[resize_heading retire_heading] }.each do |tab, headings|
       get instance_path(fleet, tab:)
       expect(tabs.to_h.key("page")).to eq(tab.capitalize)
       headings.each { expect(page.at_css("##{_1}")).to be_present, "#{tab}: #{_1}" }
       expect(page.at_css("#drift_heading")).to be_nil
-      expect(page.at_css("#sizes_heading")).to be_nil # disks are on Disks (VOLUME-DISKS)
+      expect(page.at_css("#sizes_heading")).to be_nil # disks are on the Disks tab (INSTANCE-DISKS-TAB)
     end
     get instance_path(fleet, tab: "nope")
     expect(tabs.to_h.key("page")).to eq("Overview")
@@ -60,8 +60,8 @@ RSpec.describe "Instance page", :signed_in, type: :request do
     get instance_path(fleet)
     expect(rail).to eq([ [ "ok", "Configuration | In step | Checked 4 Dec 14:02 UTC" ], [ "none", "Services | Not recorded | The next plan records them" ],
                          [ "none", "Disk | Not measured | Read daily over SSH" ] ])
-    expect(page.css(".signal-rail a").map { _1["href"][/tab=(\w+)/, 1] }).to eq([ "overview", "services", nil ])
-    expect(page.css(".signal-rail a").last["href"]).to eq(disks_path(instance: "fleet"))
+    expect(page.css(".signal-rail a").map { _1["href"][/tab=(\w+)/, 1] }).to eq(%w[overview services disks])
+    expect(page.css(".signal-rail a").last["href"]).to eq(instance_path(fleet, tab: "disks"))
     expect(page.at_css(".signal-rail").text).not_to include("needs attention", "Backups", "Fleet agent")
   end
 
@@ -196,7 +196,7 @@ RSpec.describe "Instance page", :signed_in, type: :request do
     SizeSample.create!(tenant: "legacy/fleet", name: "fleet", kind: "filesystem", subject: "/var", bytes: 36.gigabytes, capacity: 40.gigabytes, taken_at: now)
     get instance_path(fleet)
     expect(rail.last).to eq([ "ok", "Disk | 25% used | 10 GB of 40 GB" ]) # /var fills within days, but isn't a disk the console resizes
-    expect(page.css(".signal-rail a").last["href"]).to eq(disks_path(instance: "fleet"))
+    expect(page.css(".signal-rail a").last["href"]).to eq(instance_path(fleet, tab: "disks"))
 
     SizeSample.delete_all
     disk(36.gigabytes, 40.gigabytes, days_ago: 5)

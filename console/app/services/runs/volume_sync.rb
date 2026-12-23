@@ -36,7 +36,8 @@ module Runs
       name = File.basename(found.path, ".vmdk")
       volume.update!(path: found.path, name:, declared_gb: found.declared_gb, recorded_gb: found.recorded_gb, real_gb: found.real_gb || known_gb(volume, found),
                      instance_name: known_as(found.declared_by), attached_to: known_as(found.instance), unit_number: found.unit_number,
-                     volumes_file: (files[found.path] unless found.declared_by), last_plan_run: @run, observed_at: @now, removed_at: nil)
+                     volumes_file: (files[found.path] unless found.declared_by), last_plan_run: @run, observed_at: @now, removed_at: nil,
+                     **{ create_directories: found.create_directories }.compact)
     end
 
     # The last size read, while it is still of this file where it was: not once it is on another instance, nor for a

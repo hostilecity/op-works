@@ -65,6 +65,7 @@ module Runs
         await_checks!(change, run, log)
         refuse_held!(change)
         recheck_removable!(change, run, log)
+        refuse_stuck_request!(change) unless change.merged?
         unmount_before_merge!(change, run, log) unless change.merged? # a volume's Delete (Runs::VolumeSequence)
         merged_now = remounting_unmerged(change, log) { merge!(change, log) } unless change.merged? || change.of_main?
 
@@ -80,7 +81,9 @@ module Runs
             raise Runs::Failure.new("needs_approval", "#{reason}: nothing was applied, and the new plan waits for approval#{unmounted_note(change)}")
           end
 
+          refuse_stuck_volumes!(change, plan.new_volume_files)
           APPLY_STEP[change.kind]&.then { steps.start(_1) }
+          make_volume_folders!(change, plan.new_volume_files, log)
           volume_apply(change, run, log, workspace, plan) { apply_roots(log, workspace, change.roots) }
           services_plan_hash = request_services_plan(change, log, workspace)
           LAST_STEP[change.kind]&.then { steps.start(_1) }
@@ -368,11 +371,11 @@ module Runs
       requested = change.kind == "request" && Array(change.files.first.dig("write", "volumes")).any?
       return unless (ChangeRequest::VOLUME_KINDS.include?(change.kind) || (change.kind == "volume_grow" && change.attached_volume?) || requested) && change.applied?
       # An instance a Grow found off and left off (Runs::VolumeSequence): Ansible can't reach it. The change says its
-      # filesystem isn't grown (owner, 2026-12-21): Disks shows it with Grow filesystem, and the first plan that sees the
+      # filesystem isn't grown (owner, 2026-12-21): its Disks tab shows it with Grow filesystem, and the first plan that sees the
       # instance running starts the volumes run once (Runs::PlanJob#grow_filesystems).
       if @volume_left_off
         filesystem_ungrown!(change)
-        return log.console("#{@volume_left_off} is off, so no volumes run was started: the first plan that sees it running starts one, and Disks offers Grow filesystem.")
+        return log.console("#{@volume_left_off} is off, so no volumes run was started: the first plan that sees it running starts one, and its Disks tab offers Grow filesystem.")
       end
 
       follow = VOLUMES_STEP.fetch(change.kind)

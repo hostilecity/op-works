@@ -94,7 +94,8 @@ class Volume < ApplicationRecord
   def stale? = real_gb.present? && recorded_gb.present? && real_gb != recorded_gb
 
   # As Generated::InstanceFile and Generated::VolumesFile take it, at its declared size.
-  def file_values = { "name" => name, "size_gb" => declared_gb, "path" => path }
+  # Its own create_directories with it, for good (Generated::InstanceFile.volume_values).
+  def file_values = Generated::InstanceFile.volume_values("name" => name, "size_gb" => declared_gb, "path" => path, "create_directories" => create_directories)
 
   def tenant_label = Tenants::Roots.label(tenant)
 end

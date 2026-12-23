@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_22_160000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_23_010000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -686,6 +686,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_160000) do
     t.datetime "removed_at"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.boolean "create_directories", default: true, null: false
     t.index ["last_plan_run_id"], name: "index_volumes_on_last_plan_run_id"
     t.index ["tenant", "address"], name: "index_volumes_on_tenant_and_address", unique: true
   end

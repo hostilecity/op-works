@@ -28,25 +28,59 @@ RSpec.describe BackupPolicy do
     expect(policy).to have_attributes(backup_method: "pgbackrest", databases: "shadetree_production", at: "03:15", keep_full: "6", applied: recorded_policy)
   end
 
-  # Switching to or from pgBackRest recreates PostgreSQL's container, which on the console's own instance is the worker's database.
-  it "keeps the console's own instance off pgBackRest, or on it, and lets everything else change" do
-    recorded("docker" => {}, "postgres" => postgres)
-    allow(MoveRequest).to receive(:console_vm?).and_return(true)
-    refused = policy(backup_method: "pgbackrest", databases: "shadetree_production", at: "02:00")
-    expect(refused.submit!(actor: operator)).to be_nil
-    expect(refused.errors.full_messages).to eq([ "shadetree runs this console: changing to or from pgBackRest would restart the database it uses." ])
-    expect(described_class::METHODS.select { refused.method_blocked?(_1) }).to eq(%w[pgbackrest])
-    expect(policy(backup_method: "pg_dump", databases: "shadetree_production", interval: "daily", at: "02:00").submit!(actor: operator)).to be_present
+  # pgBackRest recreates PostgreSQL's container, which on the console's own instance is the worker's database: refused by what
+  # the services would be, since main may have what was never applied.
+  describe "on the console's own instance" do
+    let(:kamal) { postgres.merge("kamal_network" => "kamal", "kamal_subnet" => "172.30.9.0/24") }
 
-    ChangeRequest.delete_all
-    on_it = { "method" => "pgbackrest", "databases" => %w[shadetree_production], "at" => "02:00" }
-    InstanceService.last.update!(services: { "docker" => {}, "postgres" => postgres, "backup_agent" => on_it })
-    expect(described_class::METHODS.select { policy.method_blocked?(_1) }).to eq(%w[pg_dump])
-    expect(policy(backup_method: "pgbackrest", databases: "shadetree_production", at: "04:00")).to be_valid
-    expect(policy(backup_method: "none")).to be_valid
-    allow(MoveRequest).to receive(:console_vm?).and_call_original
-    expect(described_class::METHODS.select { policy.method_blocked?(_1) }).to be_empty
-    expect(policy(backup_method: "pg_dump", databases: "shadetree_production", interval: "daily", at: "02:00")).to be_valid
+    before { allow(MoveRequest).to receive(:console_vm?).and_return(true) }
+
+    def blocked = described_class::METHODS.select { policy.method_blocked?(_1) }
+
+    def daily(at: "02:00") = policy(backup_method: "pg_dump", databases: "shadetree_production", interval: "daily", at:)
+
+    it "takes a daily pg_dump, and changes to it, and never pgBackRest" do
+      recorded("docker" => {}, "postgres" => kamal)
+      expect(blocked).to eq(%w[pgbackrest])
+      refused = policy(backup_method: "pgbackrest", databases: "shadetree_production", at: "02:00")
+      expect(refused.submit!(actor: operator)).to be_nil
+      expect(refused.errors.full_messages).to eq([ "shadetree runs this console: pgBackRest would restart the database it uses." ])
+      change = daily.submit!(actor: operator)
+      expect(change.files.sole.dig("services", "services", "backup_agent")).to include("method" => "pg_dump", "interval" => "daily")
+      change.update!(state: "applied", merge_sha: "c" * 40)
+      InstanceService.last.update!(services: change.files.sole.dig("services", "services"))
+      expect(daily(at: "04:00")).to be_valid
+      expect(policy(backup_method: "none")).to be_valid
+    end
+
+    it "changes nothing about pgBackRest that main has, which may never have been applied, but can take it out" do
+      recorded("docker" => {}, "postgres" => kamal, "backup_agent" => { "method" => "pgbackrest", "databases" => %w[shadetree_production], "at" => "02:00" })
+      expect(policy(backup_method: "pgbackrest", databases: "shadetree_production", at: "04:00")).not_to be_valid
+      expect(blocked).to eq(%w[pg_dump pgbackrest])
+      expect(policy(backup_method: "none")).to be_valid
+    end
+
+    it "doesn't go from pgBackRest to pg_dump by way of none, whatever says that it ran" do
+      recorded("docker" => {}, "postgres" => kamal)
+      expect(daily).to be_valid
+      words = "shadetree runs this console: it may still have pgBackRest, and leaving that would restart the database it uses."
+      check = BackupCheck.create!(tenant: "legacy/shadetree", name: "shadetree", kind: "status", state: "ok", backup_method: "pgbackrest", checked_at: Time.current, details: {})
+      expect(daily.tap(&:valid?).errors.full_messages).to eq([ words ])
+      check.destroy!
+      expect(daily).to be_valid
+      before = { "services" => { "name" => "shadetree", "services" => { "docker" => {}, "postgres" => kamal, "backup_agent" => { "method" => "pgbackrest", "databases" => %w[a], "at" => "02:00" } } } }
+      change = ChangeRequest.create!(root: "legacy/shadetree", kind: "services", title: "x", state: "failed", files: [ before ], **ChangeRequest.requested_by(operator))
+      expect(daily).to be_valid # it never reached main
+      change.update_columns(merge_sha: "c" * 40, state: "applied")
+      expect(daily.tap(&:valid?).errors.full_messages).to eq([ words ])
+    end
+
+    it "leaves every other instance alone" do
+      allow(MoveRequest).to receive(:console_vm?).and_call_original
+      recorded("docker" => {}, "postgres" => postgres, "backup_agent" => { "method" => "pgbackrest", "databases" => %w[shadetree_production], "at" => "02:00" })
+      expect(blocked).to be_empty
+      expect(daily).to be_valid
+    end
   end
 
   it "applies pg_dump as a services change that keeps the other services" do

@@ -146,6 +146,32 @@ RSpec.describe Runs::InstanceSync do
     end
   end
 
+  # Read back from main's file, so the next change writes each volume as it is: another value would replace its disk.
+  it "records whether Terraform makes each volume's folder, for one from before and a new one" do
+    volumes = [ { "name" => "data", "size_gb" => 10, "unit" => 1, "path" => "volumes/fleet/data.vmdk" }, { "name" => "logs", "size_gb" => 5, "unit" => 2, "path" => "volumes/fleet/logs.vmdk", "create_directories" => false } ]
+    values = { "name" => "fleet", "network" => "public", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 20, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "disk_label" => "disk0", "disk_uuid" => true, "volumes" => volumes }
+    literal = ->(value) { { "constant_value" => value } }
+    call = { "source" => "../../modules/vm",
+             "expressions" => { **{ "name" => "fleet", "num_cpus" => 1, "memory" => 2048, "disk_gb" => 20, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "disk_label" => "disk0", "enable_disk_uuid" => true,
+                                    "volume_units" => { "data" => 1, "logs" => 2 } }.transform_values(&literal), "network_id" => { "references" => [ "module.placement.network_ids.public" ] },
+                                "volume_paths" => { "references" => %w[vsphere_virtual_disk.fleet_data vsphere_virtual_disk.fleet_logs] } } }
+    disks = { "data" => [ 10, true ], "logs" => [ 5, false ] }.map do |name, (size, makes)|
+      { "address" => "vsphere_virtual_disk.fleet_#{name}", "mode" => "managed", "type" => "vsphere_virtual_disk",
+        "expressions" => { "vmdk_path" => "volumes/fleet/#{name}.vmdk", "size" => size, "create_directories" => makes }.transform_values(&literal) }
+    end
+    file = Generated::InstanceFile.new(tenant: "legacy/fleet", **values.symbolize_keys)
+    Dir.mktmpdir do |repo|
+      path = Pathname(repo).join(file.path)
+      FileUtils.mkdir_p(path.dirname)
+      path.write(file.content)
+      plan = Runs::TerraformPlan.new({ "configuration" => { "root_module" => { "module_calls" => { "fleet" => call }, "resources" => disks } } })
+      described_class.new(run:, tenant: "legacy/fleet", plan:, now: Time.current, repo: Pathname(repo)).call
+      found = Instance.find_by!(name: "fleet").file_values
+      expect(found).to eq(values)
+      expect(Generated::InstanceFile.new(tenant: "legacy/fleet", **found.symbolize_keys).content).to eq(file.content)
+    end
+  end
+
   # A requested instance's file from before cloud-init was always given its zone stays the console's own.
   it "records the values of a requested instance's file in the form from before cloud-init had its zone, and in today's" do
     values = { "name" => "web", "network" => "public", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.org",

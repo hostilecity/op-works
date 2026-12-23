@@ -199,6 +199,7 @@ module Runs
         main = clone(log, workspace)
         run.update_columns(commit_sha: main)
         plan = on_main { plan_change(log, workspace, change) }
+        refuse_stuck_volumes!(change, plan.new_volume_files)
         run.update_columns(summary: plan.summary)
         waits_for_approval!(change, run, plan, head_sha: main, base_sha: nil, workspace:)
         log.console("#{plan.summary} #{change.of_main? ? "Main as it is, with allow list #{change.access_list['name']}'s new addresses," : 'Main, with the change merged,'} waits for approval.")
@@ -376,6 +377,9 @@ module Runs
         taken = Array(change.files.first.dig("write", "volumes")).map { _1["path"] }
         raise Runs::Failure.new("refused", "#{path} on main doesn't hold the volume this change attaches: nothing was pushed") if held.none? { taken.include?(_1["path"]) }
 
+        attached = held.index_by { _1["path"] }
+        write = change.files.first["write"]
+        change.files = [ { "write" => write.merge("volumes" => write["volumes"].map { folder_as_on_main(_1, attached[_1["path"]]) }) }, *change.files.drop(1) ]
         held.reject { taken.include?(_1["path"]) }
       else
         own = main_volumes(repo, change.files.first["delete"]).reject { |volume| held.any? { _1["path"] == volume["path"] } }
@@ -387,11 +391,14 @@ module Runs
       else
         files[entry || files.size] = { "volumes" => { "name" => name, "volumes" => kept } }
       end
-      return if files == change.files
+      return if files == change.files && !change.files_changed?
 
       change.update!(files:)
       log.console("#{path} is written from main's files: #{kept.map { _1['path'] }.to_sentence.presence || 'no volume'}.")
     end
+
+    # A volume with its create_directories as main has it (Generated::InstanceFile.volume_values), when main has the volume.
+    def folder_as_on_main(volume, held) = held ? volume.except("create_directories").merge(held.slice("create_directories")) : volume
 
     # A retired instance's services file goes with its instance file, right after it: left behind, it would configure an
     # instance that doesn't exist, and Console CI refuses it. Main decides, whatever the console last recorded: one that
@@ -412,7 +419,7 @@ module Runs
     def rebuild_request_volumes_files!(change, repo, log)
       return unless change.files.any? { _1.key?("volumes") }
 
-      sizes = {}
+      held_now = {}
       files = change.files.map do |file|
         next file unless file.key?("volumes")
 
@@ -427,16 +434,16 @@ module Runs
           raise Runs::Failure.new("refused", "#{path} on main holds #{unknown.to_sentence}, which the console doesn't know of: refresh, then request again. Nothing was pushed")
         end
 
-        held.each { sizes[_1["path"]] = _1["size_gb"] if entry["attaches"].include?(_1["path"]) }
+        held.each { held_now[_1["path"]] = _1 if entry["attaches"].include?(_1["path"]) }
         kept = held.reject { entry["attaches"].include?(_1["path"]) }.sort_by { _1["path"] }
         log.console("#{path} is written from main's files: #{kept.map { _1['path'] }.to_sentence.presence || 'no volume'}.")
         { "volumes" => entry.merge("volumes" => kept) }
       end
       write = files.first["write"]
       volumes = write["volumes"].map do |volume|
-        size = sizes.fetch(volume["path"], volume["size_gb"])
+        size = held_now.dig(volume["path"], "size_gb") || volume["size_gb"]
         log.console("#{volume['path']} is #{size} GB on main, not #{volume['size_gb']} GB: its size is main's.") if size != volume["size_gb"]
-        volume.merge("size_gb" => size)
+        folder_as_on_main(volume, held_now[volume["path"]]).merge("size_gb" => size)
       end
       files[0] = { "write" => write.merge("volumes" => volumes) }
       change.update!(files:) unless files == change.files

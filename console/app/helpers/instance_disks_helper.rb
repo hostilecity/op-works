@@ -1,0 +1,170 @@
+# An instance's Disks tab in words (INSTANCE-DISKS-TAB; mockups instance-disks*.html; screen principles, owner,
+# 2026-12-21): each disk's use, buttons and one status line, and what its dialogs say. Nothing here decides anything: the
+# requests' refusals do, again when a form is posted.
+module InstanceDisksHelper
+  BY_HAND = "https://github.com/hostilecity/op-works#resize-a-vm-disk".freeze
+
+  # One of a card's buttons, or its reason in its place. key: as InstanceDisks::ACTIONS; said: its words for screen readers.
+  DiskAction = Data.define(:key, :label, :path, :id, :said, :reason)
+
+  # A dialog of the tab's: where its form goes and which button opened it; problems: what isn't about a field on it; field,
+  # now and floor: a Grow's size, today's, and what the new one must be more than.
+  DiskDialog = Data.define(:title, :button, :scope, :url, :opener, :problems, :field, :now, :floor) do
+    def initialize(field: nil, now: nil, floor: nil, **rest) = super
+  end
+
+  def instance_disks = (@instance_disks ||= InstanceDisks.new(instance: @instance, settings: instance_settings))
+
+  # The tab, or a dialog open on it (dialog: grow, with a volume's id for one; add; attach).
+  def disks_tab_path(instance, **) = instance_path(instance, tab: "disks", **)
+
+  # What stops every change of the instance's disks, said once above them, or nil.
+  def disks_blocked
+    return @disks_blocked if defined?(@disks_blocked)
+
+    @disks_blocked = setting_reason(:grow, ResizeRequest.new(instance: @instance, disk_only: true))
+  end
+
+  # What stops Add volume and Attach volume alone, or nil.
+  def volumes_blocked
+    return @volumes_blocked if defined?(@volumes_blocked)
+
+    @volumes_blocked = VolumeRequest.new(action: "add", instance_id: @instance.id).blocked
+  end
+
+  # The form of the dialog asked for (?dialog=), or the refused one that was posted. None is open for what can't be done:
+  # the tab says why. One that failed with nothing changed starts from what it asked for (Retry).
+  def disk_form
+    return @disk_form if defined?(@disk_form)
+
+    @disk_form = (asked_disk_form unless disks_blocked)
+  end
+
+  # Whether the volumes step can't run now, as DisksController#mount refuses it.
+  def volumes_run_refused?
+    return @volumes_run_refused if defined?(@volumes_run_refused)
+
+    @volumes_run_refused = ChangeRequest.open_volume_change(@instance.tenant, @instance.name).present? || RebuildRequest.busy_refusal(@instance).present?
+  end
+
+  # Where a volume of this name is mounted, for an Add's or an Attach's dialog, which its script keeps up to date.
+  def mount_words(name) = safe_join([ "Mounted at ", tag.span("/srv/#{name.presence || '<name>'}", class: "font-mono", data: { mount_path_target: "path" }) ])
+
+  # A disk's id on the page, which its button's and its dialog's are named after.
+  def disk_key(row) = row.system? ? "system_disk" : "volume_#{row.volume&.id || "new_#{row.name}"}"
+
+  # What can be done to a disk, in the card's order; none while something holds the instance, or this disk's own change is
+  # under way. Detach goes after Grow, for a volume (VOLUME-DELETE-ATTACHED).
+  def disk_actions(row)
+    return [] if disks_blocked || (!row.system? && row.change)
+
+    [ DiskAction.new(key: :grow, label: "Grow", path: disks_tab_path(@instance, dialog: "grow", volume: (row.volume.id unless row.system?)), id: "grow_#{disk_key(row)}",
+                     said: "Grow #{row.system? ? 'the system disk' : row.name}", reason: disk_grow_reason(row)) ]
+  end
+
+  def disk_dialog(form)
+    problems = form.errors[:base]
+    case form
+    when ResizeRequest
+      DiskDialog.new(title: "Grow #{@instance.name}'s system disk", button: "Grow", scope: :resize_request, url: grow_disk_instance_path(@instance), opener: "grow_system_disk",
+                     problems:, field: :disk_gb, now: form.current[:disk_gb], floor: form.current[:disk_gb])
+    when VolumeChangeRequest
+      DiskDialog.new(title: "Grow #{form.volume.name}", button: "Grow", scope: :volume_change_request, url: grow_attached_volume_instance_path(@instance, volume_id: form.volume_id),
+                     opener: "grow_volume_#{form.volume_id}", problems:, field: :size_gb, now: form.volume.size_gb, floor: form.floor_gb)
+    else volume_dialog(form, problems + form.errors[:instance_id])
+    end
+  end
+
+  # A status line's words while a disk's change is under way.
+  def disk_progress(status)
+    grown = grown_words(status) if status.action == :grow
+    if status.state == :waiting
+      return "#{{ grow: "Grow#{grown}", add: 'Adding it', attach: 'Attaching it', delete: 'Deleting it' }.fetch(status.action)} is ready for your approval"
+    end
+
+    "#{{ grow: 'Growing', add: 'Adding', attach: 'Attaching', delete: 'Deleting' }.fetch(status.action)}#{grown}…#{' getting ready' if status.state == :proposing}"
+  end
+
+  # A failed one in one sentence: what state it left the disk, or the instance, in. A volume's Grow has the worker's own
+  # record of an instance it shut down and hasn't turned on again; any other change says only that it was to turn it off.
+  def disk_failure(row, status)
+    what = { grow: "grow", add: "add", attach: "attach", delete: "delete" }.fetch(status.action)
+    return "The #{what} failed. #{row.system? ? 'The disk' : row.name} was not changed." if status.unchanged?
+
+    off = status.change.kind == "volume_grow" ? status.change.volume_powered_off_at : status.change.needs_power_off
+    off ? "The #{what} failed, and #{@instance.name} may be off." : "The #{what} didn't finish."
+  end
+
+  def failed_add_words(status)
+    name = added_volume(status.change).fetch("name")
+    status.action == :attach ? "Attaching #{name} failed. Nothing was attached." : "Adding #{name} failed. Nothing was added."
+  end
+
+  # Whether the change turns the instance off or on, or nil when it does neither. The worker shuts a running instance down
+  # to grow a volume, and leaves one that is off as it is (Runs::VolumeSequence). Any change of the VM itself (its system
+  # disk, a volume added or attached) ends with Terraform's provider turning it on, whatever it was before.
+  def disk_power_words(form)
+    name = @instance.name
+    off = @instance.power_state == "off"
+    return off ? "The new space is there once #{name} is on." : "#{name} turns off and on again." if form.is_a?(VolumeChangeRequest)
+    return "#{name} is off. This turns it on." if off
+
+    "#{name} turns off and on again." if form.is_a?(VolumeRequest) && form.powers_off?
+  end
+
+  private
+
+  def volume_dialog(form, problems)
+    if form.attach?
+      return DiskDialog.new(title: "Attach a volume to #{@instance.name}", button: "Attach", scope: :volume_request, url: attach_volume_instance_path(@instance), opener: "attach_volume",
+                            problems: problems + form.errors[:name])
+    end
+
+    DiskDialog.new(title: "Add a volume to #{@instance.name}", button: "Add volume", scope: :volume_request, url: add_volume_instance_path(@instance), opener: "add_volume", problems:)
+  end
+
+  def disk_grow_reason(row) = row.system? ? nil : VolumeChangeRequest.new(action: "grow", volume_id: row.volume.id).short_refusal
+
+  def asked_disk_form
+    case params[:dialog]
+    when "grow" then params[:volume].present? ? asked_volume_grow : ResizeRequest.new(instance: @instance, disk_only: true, disk_gb: params[:size_gb] || retried(:grow) { _1.files.first.dig("write", "disk_gb") })
+    when "add" then (asked_add unless volumes_blocked)
+    when "attach" then (asked_attach unless volumes_blocked)
+    end
+  end
+
+  def asked_volume_grow
+    row = instance_disks.rows.find { !_1.system? && _1.volume&.id.to_s == params[:volume].to_s } or return
+    return if disk_grow_reason(row)
+
+    failed = instance_disks.status(row)
+    VolumeChangeRequest.new(action: "grow", volume_id: row.volume.id, size_gb: params[:size_gb] || (failed.change.grown_to if failed&.unchanged?))
+  end
+
+  def asked_add
+    added = retried(:add) { added_volume(_1) }.to_h
+    VolumeRequest.new(action: "add", instance_id: @instance.id, name: params[:name] || added["name"], size_gb: params[:size_gb] || added["size_gb"])
+  end
+
+  def asked_attach
+    return if instance_disks.attachable.empty?
+
+    path = retried(:attach) { added_volume(_1)["path"] }
+    chosen = instance_disks.attachable.find { params[:volume] ? _1.id.to_s == params[:volume].to_s : _1.path == path }
+    VolumeRequest.new(action: "attach", instance_id: @instance.id, volume_id: (chosen || (instance_disks.attachable.sole if instance_disks.attachable.one?))&.id)
+  end
+
+  # What the change that failed asked for, when nothing was changed.
+  def retried(action)
+    failed = action == :grow ? instance_settings.status(:grow) : instance_disks.failed_add
+    yield failed.change if failed&.action == action && failed.unchanged?
+  end
+
+  # An Add's or an Attach's own volume: the last its instance file has.
+  def added_volume(change) = change.files.first.dig("write", "volumes").last
+
+  def grown_words(status)
+    size = status.change.kind == "volume_grow" ? status.change.grown_to : status.change.files.first.dig("write", "disk_gb")
+    " to #{size} GB"
+  end
+end

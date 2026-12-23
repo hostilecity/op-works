@@ -261,7 +261,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 - Rename changes an instance's name, its DNS name or both, through the same pull-request path and one approval: in the console, vSphere, DNS, access rules, tunnels and the server's own hostname. The DNS name follows the new name but can be edited; the old one stops working at once. The instance isn't restarted and keeps its address, volumes and backups. A plan that would delete or replace an instance, a volume or a disk is refused, whether the instance is protected or not. Each step that stops says what is true, and Try again finishes it. (owner, 2026-12-22; INSTANCE-RENAME)
 - Resize changes vCPU, memory or disk through the same pull-request path. A smaller disk is refused. A change that needs the VM off is shown in the plan and needs a confirmation.
 - Every VM, whether the console created it, it was imported or it moved between tenants, is written in one VM module shape, so Resize changes CPU, memory and disk the same way for each (owner, 2026-12-13, DEC-23).
-- The system disk grows from the Disks screen (FR-7.1), not Resize, with the same rules: it grows, never shrinks, and the guest grows its filesystem (owner, 2026-12-19, ADR 0017 amendment).
+- The system disk grows from the instance's Disks tab (FR-7.1), not Resize, with the same rules: it grows, never shrinks, and the guest grows its filesystem (owner, 2026-12-19, ADR 0017 amendment).
 - Retire removes the generated file, and its services file if it has one, through the same path, requires typing the instance's name, and is refused for a protected instance. Backups of a retired instance are kept until their policy expires them.
 - Once a retire is applied, the console retires the VM's host in fleet-cmdb, passing its hostname, if the console pre-registered it: that host, by the id fleet-cmdb gave it, and no other. A host enrolled by hand is left to the operator, with a link to it in fleet-cmdb. fleet-cmdb being down or refusing never blocks or undoes the retire: the change shows where the host stands and can try again. (ADR 0015)
 
@@ -330,7 +330,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 - Installing a service writes that file through a pull request; after merge the worker runs the role with `--limit <host> --tags <service>`.
 - A **Check** run uses `--check --diff` and changes nothing. The services page shows each install as in sync, drifted or failed, with the diff.
 - One apply happens outside a change: PostgreSQL's minor upgrade, from its tab with a second factor (FR-S.2), applies the postgres and backup_agent roles with variables that pull `postgres:17` again; the services file doesn't change, only the image, and it runs only while the last check is in step (SERVICE-TABS-POSTGRES, ADR 0003's amendment, for the owner's approval).
-- On the console's own instance, nothing the console does may take down the database, Docker or the instance its worker is using. So the web app and the worker both refuse there: changing backups to or from pgBackRest, changing PostgreSQL's Kamal network, Restore with Replace, the minor upgrade, Restart services, a resize and a retire.
+- On the console's own instance, nothing the console does may take down the database, Docker or the instance its worker is using. So the web app and the worker both refuse there: backups with pgBackRest, or from it to pg_dump, PostgreSQL off Kamal's network, Restore with Replace, the minor upgrade, Restart services, a resize and a retire.
 
 ### FR-4.3 Inventory and inputs
 
@@ -467,7 +467,8 @@ The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 
 - An instance can have volumes: virtual disks of their own, each with a name and a size in GB, declared in its generated instance file and attached to its VM. Each mounts at `/srv/<name>` by its filesystem label, formatted ext4 only the first time.
 - Adding and growing a volume are change requests. A volume is never shrunk. Deleting one is its own change request, with its name typed and a fresh second factor.
 - Growing a volume attached to an instance powers the instance off for the grow, which the plan shows and approval confirms; it starts again straight after, and the filesystem grows online. An unattached volume grows with no downtime (owner, 2026-12-20).
-- All disk management is on one Disks screen in the main navigation: every instance's system disk and every volume, attached or not, with their use and fill dates. Growing a system disk, and adding, growing, deleting and attaching a volume, happen there (owner, 2026-12-19, ADR 0017 amendment).
+- **An instance's disks are changed on its page's Disks tab** (owner, 2026-12-23): its system disk and each volume, with their use, fill dates and the services with data on them, and Grow, Add volume and Attach volume. Detach comes with VOLUME-DELETE-ATTACHED.
+- **The Disks screen** in the main navigation is the overview: every instance's system disk and every volume, attached or not, with their use and fill dates. An attached disk opens its instance's tab. Only an unattached volume is changed there: attached, grown or deleted (owner, 2026-12-19, ADR 0017 amendment; amended 2026-12-23).
 
 ### FR-7.2 Rebuild
 

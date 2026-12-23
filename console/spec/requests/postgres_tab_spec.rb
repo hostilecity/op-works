@@ -173,7 +173,7 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
     dump("postgres-restore-test-refused")
     expect(dialog.text.squish).to include("Test restore failed", "Not enough free disk for a restore test", "Free disk space on the instance")
     expect(dialog.css(".svc-df a").map(&:text)).to eq([ "Resize disk", "Done" ])
-    expect(dialog.at_css(".svc-df a")["href"]).to eq(disks_path(instance: vm.name, grow: vm.name)) # the disk grows on Disks
+    expect(dialog.at_css(".svc-df a")["href"]).to eq(instance_path(vm, tab: "disks", dialog: "grow")) # the disk grows on the Disks tab
 
     PostgresRead.sole.update!(data: PostgresRead.sole.data.merge("latest_version" => "17.6", "dead" => [], "bloat" => [], "unused" => [], "sessions" => [
       { "pid" => 9, "database" => "shadetree_production", "application" => "", "state" => "active", "seconds" => 400, "statement" => "SELECT pg_sleep($1)" }
@@ -469,6 +469,7 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
       vm_access!
       bucket!
       InstanceService.sole.update!(services: InstanceService.sole.services.merge("backup_agent" => { "method" => "pg_dump", "databases" => %w[shadetree_production], "interval" => "daily", "at" => "03:00" }))
+      BackupCheck.update_all(backup_method: "pg_dump") # it never had pgBackRest
       ServiceCheck.create!(tenant: "shadetree", name: "shadetree", run: run!("service_check", "succeeded"), state: "in_sync", checked_at: now)
       allow(MoveRequest).to receive(:console_vm?).and_return(true)
       get instance_path(vm, tab: "postgres")
@@ -501,7 +502,7 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
       end
       post change_backups_instance_path(vm), params: { backup_policy: { backup_method: "pgbackrest", databases: "shadetree_production", at: "02:00" } }
       expect(response).to have_http_status(:unprocessable_content)
-      expect(dialog.text).to include("changing to or from pgBackRest would restart the database it uses")
+      expect(dialog.text).to include("pgBackRest would restart the database it uses")
       expect(Run.where(job_type: %w[restore postgres_upgrade service_propose])).to be_empty
 
       post restore_instance_path(vm), params: { restore: { database: "shadetree_production", mode: "new" } }

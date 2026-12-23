@@ -126,20 +126,36 @@ class ServicesRequest
     "#{missing.join(', ')} #{missing.one? ? "isn't" : "aren't"} set in Settings, Service secrets: set #{missing.one? ? 'it' : 'them'} first" if missing.any?
   end
 
-  # Why services can't go from before to after on the console's own instance, or nil: Ansible recreates PostgreSQL's
-  # container when its backups change to or from pgBackRest (the postgres and backup_agent roles' compose files) or its
-  # Kamal network changes, and the worker applying it uses that database. None leaves the container as it is.
-  # before: {} when it isn't known what the instance runs.
-  def self.console_refusal(tenant, name, before:, after:)
+  # The network Kamal puts the app's containers on: its own name for it, which no setting changes.
+  KAMAL_NETWORK = "kamal".freeze
+
+  # Why the console's own instance can't have these services, or nil: what applying them would do to the PostgreSQL
+  # container, whose database the worker applying them uses. By the services themselves, not by what they change: main may
+  # have what was never applied, so it doesn't say what the server runs.
+  # - With pgBackRest, Ansible recreates the container on an image of its own.
+  # - With pg_dump it recreates it only where pgBackRest ran before, which any sign of it counts as.
+  # - Off Kamal's network, it recreates it where the console can't reach it.
+  # No backups, or PostgreSQL left out of the file, leave the container alone.
+  def self.console_refusal(tenant, name, services)
     return unless MoveRequest.console_named?(tenant, name)
 
-    was, now = [ before, after ].map { _1[BACKUP_ROLE].to_h["method"] }
-    networks = [ before, after ].filter_map { |services| services["postgres"].to_h["kamal_network"].to_s if services.key?("postgres") }
-    what = if now && now != was && [ was, now ].include?("pgbackrest") then "changing to or from pgBackRest"
-    elsif networks.uniq.many? then "changing PostgreSQL's Kamal network"
+    method = services[BACKUP_ROLE].to_h["method"]
+    postgres = services["postgres"]
+    what = if method == "pgbackrest" then "pgBackRest would restart the database it uses."
+    elsif method && pgbackrest_ran?(name) then "it may still have pgBackRest, and leaving that would restart the database it uses."
+    elsif postgres && postgres["kamal_network"] != KAMAL_NETWORK then "its PostgreSQL stays on the #{KAMAL_NETWORK} network, where the console reaches it."
     end
-    "#{name} runs this console: #{what} would restart the database it uses." if what
+    "#{name} runs this console: #{what}" if what
   end
+
+  # Whether an instance of this name, in any tenant (a move keeps the server), has or had pgBackRest: on main, in a change
+  # that reached main, or found by a check of its backups.
+  def self.pgbackrest_ran?(name)
+    pgbackrest = { BACKUP_ROLE => { method: "pgbackrest" } }
+    InstanceService.where(name:).where("services @> ?", pgbackrest.to_json).exists? || BackupCheck.where(name:, backup_method: "pgbackrest").exists? ||
+      ChangeRequest.where.not(merge_sha: nil).where("files @> ?", [ { services: { name:, services: pgbackrest } } ].to_json).exists?
+  end
+  private_class_method :pgbackrest_ran?
 
   # A change's title for the operation, or nil for a change of the whole file.
   def operation_title
@@ -512,7 +528,7 @@ class ServicesRequest
   end
 
   def console_database_kept
-    problem = self.class.console_refusal(instance.tenant, instance.name, before: current, after: services)
+    problem = self.class.console_refusal(instance.tenant, instance.name, services)
     errors.add(:base, problem) if problem
   end
 

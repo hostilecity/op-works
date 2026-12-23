@@ -68,7 +68,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     expect(card("GitHub Actions runner")).to eq([ "GitHub Actions runner", "Available", "" ])
     expect(page.css("article.svc-card")[3].at_css("a")["href"]).to eq(instance_path(fleet, tab: "services", install: "github_runner"))
     # A tab per service on main and applied, after Services, in the marketplace's order.
-    expect(tabs).to eq(%w[Overview Services Docker PostgreSQL Settings])
+    expect(tabs).to eq(%w[Overview Services Docker PostgreSQL Disks Settings])
 
     get instance_path(fleet, tab: "services", q: "Postgre")
     expect(page.at_css("#services_found").text).to eq('Searching "Postgre"')
@@ -87,7 +87,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     record("sandbox", {})
     get instance_path(sandbox, tab: "services")
     dump("services-empty")
-    expect(tabs).to eq(%w[Overview Services Settings])
+    expect(tabs).to eq(%w[Overview Services Disks Settings])
     expect(page.css("article.svc-card")[1].at_css(".svc-meta").text).to eq("Needs Docker: added with it")
 
     get instance_path(sandbox, tab: "services", install: "postgres")
@@ -245,7 +245,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     get instance_path(fleet, tab: "services")
     expect([ card("Docker"), card("GitHub Actions runner") ].map { _1.first(2) }).to eq([ %w[Docker Installing], [ "GitHub Actions runner", "Installing" ] ])
     expect(page.css("article.svc-card")[0].at_css("a")["href"]).to eq(run_path(running))
-    expect(tabs).to eq(%w[Overview Services Settings]) # no tab until it is applied
+    expect(tabs).to eq(%w[Overview Services Disks Settings]) # no tab until it is applied
 
     running.update!(state: "failed", failure_reason: "error")
     run!("service_install", "failed", params, summary: "Ansible didn't finish installing fleet's services: 0 unreachable, 1 failed",
@@ -261,7 +261,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     expect(runner_card.at_css("a")["href"]).to eq(instance_path(fleet, tab: "github_runner", edit: "github_runner"))
     expect(runner_card.at_css("form")["action"]).to eq(install_services_instance_path(fleet))
     # A failed service keeps its tab, with Edit settings and Remove.
-    expect(tabs).to eq([ "Overview", "Services", "Docker", "GitHub Actions runner", "Settings" ])
+    expect(tabs).to eq([ "Overview", "Services", "Docker", "GitHub Actions runner", "Disks", "Settings" ])
     get instance_path(fleet, tab: "github_runner")
     expect(page.at_css("#edit_github_runner")).to be_present
     expect(page.at_css("#remove_github_runner")).to be_present
@@ -590,7 +590,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
       expect(card("Fleet agent")).to eq([ "Fleet agent", "Installed", "Online in fleet-cmdb" ])
       expect(agent_card.at_css("a[target=_blank]")["href"]).to eq("https://fleet.example.com/?q=fleet")
       expect(agent_card.at_css("a#remove_fleet_agent")["href"]).to eq(instance_path(fleet, tab: "services", remove: "fleet_agent"))
-      expect(tabs).to eq(%w[Overview Services Docker Settings]) # the fleet agent has none
+      expect(tabs).to eq(%w[Overview Services Docker Disks Settings]) # the fleet agent has none
       expect(page.at_css(".mk-grp-h span").text).to eq("2") # not every installed service has a tab
       fleet.update!(fleet_liveness: nil, fleet_read_at: nil)
       get instance_path(fleet, tab: "services")

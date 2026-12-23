@@ -288,7 +288,7 @@ RSpec.describe "Rebuild", :signed_in, type: :request do
       change.update_columns(state: "applied", services_plan_hash: "f" * 64)
       Runs.install_services!(change:, actor: operator)
       post mount_volumes_path(instance)
-      expect(response).to redirect_to(disks_path(instance: "db-1"))
+      expect(response).to redirect_to(instance_path(instance, tab: "disks"))
       expect(flash[:alert]).to eq("The volumes step wasn't started: db-1 is being rebuilt: run it once its services are applied again.")
       expect(Run.where(job_type: "volumes")).to be_empty
     end
@@ -327,7 +327,7 @@ RSpec.describe "Rebuild", :signed_in, type: :request do
 
       instance.update!(protected: false, disk_count: 3)
       settings
-      expect(card.at_css("#rebuild_blocked a")["href"]).to eq(disks_path(instance: "db-1"))
+      expect(card.at_css("#rebuild_blocked a")["href"]).to eq(instance_path(instance, tab: "disks"))
       instance.update!(disk_count: 2, guest_id: "otherGuest", ovf_path: nil)
       settings
       expect(text("#rebuild")).to eq("Image Not known No image for its operating system")
