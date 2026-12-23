@@ -64,6 +64,17 @@ RSpec.describe HostnameUse do
       expect(described_class.refusal(first)).to be_nil # main has it
     end
 
+    it "is asked under the request lock, so no other request takes the name in between" do
+      failed = request!("app-1", state: "failed", replan_head_sha: "b" * 40, pr_number: 7)
+      allow(RequestLock).to receive(:take).and_wrap_original do |take|
+        take.call
+        rename_instance!.update!(dns_name: "app-1.example.net") # what the one that had the lock left
+      end
+      expect { expect(failed.plan_again!(actor: operator)).to be(false) }.not_to change(Run, :count)
+      expect(RequestLock).to have_received(:take).once
+      expect(failed.reload).to be_failed
+    end
+
     it "refuses a request whose hostname is a public one or another instance's by now" do
       failed = request!("app-1", state: "failed")
       taken = change!("services", { "services" => { "name" => "edge-1", "services" => tunnel_services(route("app-1.example.net", "web-1")) } }, target_path: "tf-config/tenants/shop/instance_edge-1.services.yml")

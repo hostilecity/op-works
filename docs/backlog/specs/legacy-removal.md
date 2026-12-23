@@ -2,7 +2,7 @@
 
 Implementation details for the GitHub issue with this key. Requirements: FR-6.7, FR-S.7. Decision: the owner, 2026-12-16: "we will eventually delete all references to legacy, all of it." The legacy tenants (the four former projects, TENANT-RENAME, ADR 0023 point 7) are emptied by moves (TENANT-MOVE) and deleted one by one (LEGACY-TENANT-DELETE); once none is left, nothing in the repository should still know about them.
 
-**Start when the last legacy root is deleted**: `tf-config/projects/` holds only `network` and `host`, and every legacy tenant row is marked deleted. Until then, legacy code stays, and the stopgap is `deleted_legacy_tenants` in `console/config/console.yml`, one name per deletion. CONSOLE-MOVE (the console's own VM) and LEGACY-TENANT-MOVES (fleet, sandbox, security and lb, and deleting `legacy/fleet`, `legacy/homealert` and `legacy/platform`) empty the legacy roots, so they block it.
+**Start when the last legacy root is deleted**: `tf-config/projects/` holds only `network` and `host`, and every legacy tenant row is marked deleted. Until then, legacy code stays, and the stopgap is `deleted_legacy_tenants` in `console/config/console.yml`, one name per deletion. CONSOLE-MOVE (the console's own VM) and LEGACY-TENANT-MOVES (lb, the runner and image builds, and deleting `legacy/platform`, the last one left on 2026-12-23) empty the legacy roots, so they block it.
 
 ## Scope
 

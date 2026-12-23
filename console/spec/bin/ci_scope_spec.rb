@@ -183,7 +183,7 @@ RSpec.describe "bin/ci-scope" do
   end
 
   describe "Infra CI" do
-    let(:every_job) { [ "Terraform fmt and validate", "Packer validate", "ansible-lint" ] }
+    let(:every_job) { [ "Terraform fmt and validate", "Packer validate", "ansible-lint", "Volume scripts on real mounts" ] }
 
     it "runs only the jobs whose files changed, each since it last passed" do
       ran(commit("images/debian13.pkr.hcl"), *every_job)
@@ -202,7 +202,7 @@ RSpec.describe "bin/ci-scope" do
       ran(commit("README.md"), *every_job)
       commit("console/app/a.rb")
       expect(scope("infra-ci.yml").values).to all(eq("false"))
-      ran(commit("ansible/roles/volumes/files/opw-volume.sh"), every_job.last)
+      ran(commit("ansible/roles/volumes/files/opw-volume.sh"), *every_job.last(2))
       expect(scope("infra-ci.yml")).to eq("terraform" => "true", "packer" => "false", "ansible" => "false")
       ran(git("rev-parse", "HEAD"), *every_job)
       commit("images/scripts/base.sh")
@@ -240,7 +240,7 @@ RSpec.describe "bin/ci-scope" do
     "spec/jobs/volume_change_jobs_spec.rb" => { 'Rails.root.join("../ansible/roles/#{role}/meta/console.yml")' => CATALOG },
     "spec/models/image_families_spec.rb" => { 'Rails.root.join("../images", _1.template)' => "images/*.pkr.hcl" },
     "spec/models/postgres_read_spec.rb" => { 'Rails.root.join("../ansible/sql")' => "ansible/sql/*.sql" },
-    "spec/models/reboot_request_spec.rb" => { 'Rails.root.join("..", Generated::Writer.path_for(vm[:tenant], vm[:name]))' => "tf-config/{projects,tenants}/*/instance_console.tf" },
+    "spec/models/reboot_request_spec.rb" => { 'Rails.root.join("..").glob("tf-config/{projects,tenants}/*/instance_console.tf")' => "tf-config/{projects,tenants}/*/instance_console.tf" },
     "spec/models/service_catalog_spec.rb" => { "repo" => CATALOG },
     "spec/requests/vm_requests_spec.rb" => { 'Rails.root.join("../tf-config/projects", _1)' => "tf-config/projects/{homealert,fleet,shadetree,platform}/*.tf" },
     "spec/services/generated/access_control_file_spec.rb" => { 'Rails.root.join("../tf-config/test-access-control/example")' => "tf-config/test-access-control/example/**/*" },
@@ -250,7 +250,6 @@ RSpec.describe "bin/ci-scope" do
     "spec/services/generated/tenant_root_spec.rb" => { 'Rails.root.join("../tf-config/test-tenant-root/example")' => "tf-config/test-tenant-root/example/**/*" },
     "spec/services/runs/services_sync_spec.rb" => { 'Rails.root.join("../ansible")' => CATALOG },
     "spec/support/rename_runs.rb" => { 'Rails.root.join("../ansible/roles")' => CATALOG },
-    "spec/tasks/console_move_tasks_spec.rb" => { "repo.join(_1)" => "tf-config/projects/platform/instance_console.*", "repo.join(source_files.last)" => "tf-config/projects/platform/instance_console.*" },
     "spec/tasks/services_tasks_spec.rb" => { 'Rails.root.join("../ansible")' => CATALOG }
   }.freeze
 

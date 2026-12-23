@@ -45,6 +45,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
 
   describe "the list" do
     it "lists new tenants, then legacy ones tagged Legacy, the VMs to move, and the room left" do
+      console_vm_in!
       tenant("fleet", change_request: change(files: tenant_files("fleet")))
       creating = change(state: "waiting_for_approval", files: tenant_files("ci"), merged: false)
       tenant("ci", posture: "private", vlan: 2901, subnet: "10.29.192.0/28", state: "creating", change_request: creating)
@@ -419,6 +420,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
     end
 
     it "offers only Move VMs out, says the console moves last, and reads every tab" do
+      console_vm_in!
       get legacy_tenant_path("platform")
       expect(text).to include("Legacy", "Planning now.")
       expect(page.at_css("button[aria-disabled=true][aria-describedby=move_refused]").text).to eq("Move instances out")

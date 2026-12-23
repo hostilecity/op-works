@@ -368,7 +368,7 @@ RSpec.describe Runs::RebootJob do
   end
 
   it "refuses the console's own instance on the worker too, with nothing asked" do
-    vm = Rails.configuration.x.console[:console_vm]
+    vm = console_vm_in!
     console = rebootable!(vm[:name], tenant: vm[:tenant])
     run = Runs.start!(job_type: "reboot", parameters: { tenant: vm[:tenant], instance: vm[:name] }, actor: operator)
     expect(perform(run)).to have_attributes(state: "failed", failure_reason: "not_rebooted", summary: "#{console.name} was not rebooted: it runs this console.")

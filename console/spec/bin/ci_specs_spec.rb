@@ -81,6 +81,12 @@ RSpec.describe "bin/ci-specs" do
         File.write("#{dir}/specs-1/coverage.json", left)
         expect(merge.()).to eq([ false, "bin/ci-specs: specs-1/coverage.json #{problem}\n" ])
       end
+      # And these: every line run of the one file that is named, and all but one file's.
+      only = { a: { coverage: { Rails.root.join("app/models/tenant.rb") => { lines: [ 1 ] } }, timestamp: 1 } }.to_json
+      2.times { |part| File.write("#{dir}/specs-#{part}/coverage.json", only) }
+      expect(merge.()).to match([ false, /\Abin\/ci-specs: no part's coverage has app\/\S+, app\/\S+, app\/\S+ and \d+ more\n\z/ ])
+      2.times { |part| File.write("#{dir}/specs-#{part}/coverage.json", covered(part).tap { _1.values.sole["coverage"].delete(Rails.root.join("lib/trusted_proxies.rb").to_s) }.to_json) }
+      expect(merge.()).to eq([ false, "bin/ci-specs: no part's coverage has lib/trusted_proxies.rb\n" ])
       FileUtils.rm("#{dir}/specs-1/coverage.json")
       expect(merge.()).to eq([ false, "bin/ci-specs: specs-1/coverage.json is missing\n" ])
     end

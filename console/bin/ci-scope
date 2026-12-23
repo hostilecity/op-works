@@ -38,7 +38,7 @@ module CiScope
       "packer" => Area.new([ "Packer validate" ], [ "images/**/*", "console/config/ansible-requirements.txt" ]),
       # The inventory reads the instance files, tests/test_services_restart.py the image's base.sh, and
       # tests/test_firewall_inventory.py the script it tests.
-      "ansible" => Area.new([ "ansible-lint" ], [ "ansible/**/*", "tf-config/{projects,tenants}/*/instance_*", "images/ansible.cfg", "images/harden.yml", "images/roles/**/*", "images/scripts/base.sh", "docs/runbooks/firewall-cleanup/*.py" ])
+      "ansible" => Area.new([ "ansible-lint", "Volume scripts on real mounts" ], [ "ansible/**/*", "tf-config/{projects,tenants}/*/instance_*", "images/ansible.cfg", "images/harden.yml", "images/roles/**/*", "images/scripts/base.sh", "docs/runbooks/firewall-cleanup/*.py" ])
     }
   }.freeze
   # A change to how a workflow decides or runs needs all of it.
@@ -56,7 +56,6 @@ module CiScope
     "spec/services/runs/console_key_spec.rb" => [ "#{INSTANCES}.tf", "tf-config/shared.tfvars", "tf-config/modules/vm/main.tf" ],
     "spec/jobs/backup_folder_spec.rb" => [ "ansible/roles/backup_agent/**/*" ],
     "spec/services/generated/moved_spec.rb" => [ "tf-config/test-instance-file/renamed/**/*" ],
-    "spec/tasks/console_move_tasks_spec.rb" => [ "tf-config/projects/platform/instance_console.*" ],
     "spec/requests/vm_requests_spec.rb" => [ "tf-config/modules/placement/main.tf", "tf-config/projects/{homealert,fleet,shadetree,platform}/*.tf" ],
     # The console's own instance, which config/console.yml names, so that Reboot never stops refusing it.
     "spec/models/reboot_request_spec.rb" => [ "tf-config/{projects,tenants}/*/instance_console.tf" ],

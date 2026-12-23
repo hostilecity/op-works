@@ -47,6 +47,7 @@ module Runs
         refuse_console_restart!(change, change.files.first.dig("services", "services").to_h)
         await_checks!(change, run, log)
         refuse_taken_names!(change, log) unless change.checks_main?
+        recheck_records!(change, run, log)
         merge!(change, log) unless change.merged? || change.checks_main?
         in_workspace(run) do |workspace|
           main = clone(log, workspace)
@@ -114,6 +115,29 @@ module Runs
     end
 
     private
+
+    # The last look at a tunnel's new routes in Cloudflare before the merge, against main as it is now. The change waits
+    # again when one has a record by now, and so when Cloudflare can't be asked.
+    def recheck_records!(change, run, log)
+      return if change.merged? || Array(change.tunnel_values&.fetch("routes", nil)).empty?
+
+      in_workspace(run) do |workspace|
+        clone_before_merge(log, workspace)
+        refuse_existing_records!(change, workspace, log, nothing: "nothing was merged", again: "approve it again")
+      end
+    rescue Runs::Failure => e
+      raise if e.reason == "interrupted" # the worker is stopping
+
+      refuse_unmerged!(change, e.message)
+    end
+
+    def clone_before_merge(log, workspace)
+      clone(log, workspace)
+    rescue Runs::Failure => e
+      raise if e.reason == "interrupted"
+
+      raise Runs::Failure.new(e.reason, "main couldn't be read (#{e.message}): nothing was merged. Wait a moment, then approve it again")
+    end
 
     # Every play but a check, a removal's too, recorded before it starts (ApplyJob#terraform_apply). Taken back when it was
     # the first thing done and never got into the instance: no task ran there (Runs::Reach). @runner_played likewise, so a
