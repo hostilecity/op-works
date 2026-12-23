@@ -489,9 +489,12 @@ class TabTest(unittest.TestCase):
                                      (self.KAMAL, "paused", "old was replaced by new, which is paused: unpause it by hand, or deploy again"),
                                      (self.COMPOSE, "paused", "old was replaced by new, which is paused: unpause it by hand"),
                                      (self.COMPOSE, "exited", "old was replaced by new, which isn't running: restart that one")):
-            restart.save_state(["new"])
+            # Refused while the newer one is paused or saved, it isn't forgotten; while one is up, it is.
+            saved = ["new"] if state == "running" else ["old"] if state == "paused" else ["old", "new"]
+            restart.save_state(["old", *(["new"] if state != "paused" else [])])
             answer, _ = self.docker([self.made("old", "exited", "2026-12-21T10:00:05Z", labels), self.made("new", state, "2026-12-21T10:00:06Z", labels)])
             self.assertEqual(self.run_with(answer, "x", "old", "retry")["error"], words)
+            self.assertEqual(restart.load_state(), saved)
 
     def test_a_retry_after_a_rollback_drops_the_newer_one_from_the_list(self):
         restart.save_state(["z", "new"])
@@ -499,6 +502,22 @@ class TabTest(unittest.TestCase):
         self.assertEqual(self.run_with(answer, "x", "new", "retry")["error"], "new was replaced by old")
         self.assertEqual(restart.load_state(), ["z"])
         self.assertFalse([c for c in calls if "restart" in c])
+
+    def test_a_failed_restart_of_a_rolled_back_release_never_brings_the_newer_one_back(self):
+        old, new = self.made("old", "running", "2026-12-21T10:00:05Z", self.KAMAL), self.made("new", "exited", "2026-12-21T10:00:06Z", self.KAMAL)
+        restart.save_state(["z", "new"])
+        answer, _ = self.docker([old, new])
+
+        def fails(argv, timeout=120):
+            if argv[:2] == ["docker", "restart"]:
+                old["State"].update(Status="exited", Running=False)
+                return subprocess.CompletedProcess(argv, 1, "", "")
+            return answer(argv, timeout)
+
+        self.assertEqual(self.run_with(fails, "x", "old")["containers"][0]["problem"], "it didn't start again")
+        self.assertEqual(restart.load_state(), ["z", "old"])
+        with mock.patch.object(restart, "sh", answer):  # the next Restart all
+            self.assertEqual([c["Id"] for c in restart.listed([], restart.load_state())], ["old"])
 
     def test_after_a_cut_off_restart_of_all_the_newer_one_starts_and_the_older_one_never(self):
         restart.save_state(["old", "new"])  # both ran when it began, in the middle of a deploy

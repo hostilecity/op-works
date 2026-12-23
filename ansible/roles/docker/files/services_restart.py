@@ -297,14 +297,18 @@ def restart_one(name, wanted, retry=False):
     if not retry and not is_up(found[0]):
         return {"docker": {"active": True}, "containers": [], "error": wanted + " isn't running, so it wasn't restarted"}
     saved = load_state()
-    by = replaced_by(found[0], every_container(), saved)
+    everything = every_container()
+    by = replaced_by(found[0], everything, saved)
     if by:
         if is_up(by) and found[0]["Id"] in saved:
             save_state([i for i in saved if i != found[0]["Id"]])
         return {"docker": {"active": True}, "containers": [], "error": replaced_words(found[0], by)}
     entry = {"name": wanted, "tier": tier(found[0]), "kind": kind(found[0]), "action": "restarted"}
-    # Saved as one that is down until it is back, for a Restart all or a Retry after this.
-    others = [i for i in saved if i != found[0]["Id"]]
+    # Saved as one that is down until it is back, for a Restart all or a Retry after this. One that is up is the release in
+    # use, after a rollback too, so no other of its identity stays saved: that one would be started in its place if this fails.
+    mine = identity(found[0]) if is_up(found[0]) else None
+    dropped = {found[0]["Id"], *(c["Id"] for c in everything if mine and identity(c) == mine)}
+    others = [i for i in saved if i not in dropped]
     save_state([*others, found[0]["Id"]])
     before = time.monotonic()
     done = sh(["docker", "restart", "--time", str(STOP_SECONDS), found[0]["Id"]], timeout=STOP_SECONDS + 120)
