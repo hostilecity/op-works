@@ -106,7 +106,7 @@ RSpec.describe Runs::ProposeJob do
     plan_json(json)
     allow(Rails.configuration.x).to receive(:console).and_return(Rails.configuration.x.console.merge(console_vm: { tenant: "legacy/fleet", name: "sandbox" }))
     described_class.perform_now(run.id)
-    expect(change.reload).to have_attributes(state: "failed", failure: "the plan would destroy sandbox, which is protected: nothing was changed", plan_hash: nil)
+    expect(change.reload).to have_attributes(state: "failed", failure: "the plan would destroy sandbox, which runs this console: nothing was applied", plan_hash: nil)
   end
 
   it "refuses a plan that powers off the console's own instance, whatever the change is for" do
