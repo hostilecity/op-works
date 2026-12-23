@@ -153,6 +153,9 @@ proxy:
     interval: 2
     timeout: 5
   run:
+    # What this Kamal needs at least (spec/config/deploy_spec.rb): it refuses to deploy to an older one, so the Deploy
+    # workflow replaces one that isn't this version first.
+    version: v0.10.5
     http_port: <%= ENV.fetch("PUBLISH_HTTP_PORT", "80") %>
     https_port: <%= ENV.fetch("PUBLISH_PORT", "443") %>
     # It holds the origin key and faces the LAN: only the capability to bind ports 80 and 443.

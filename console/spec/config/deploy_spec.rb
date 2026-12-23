@@ -46,6 +46,11 @@ RSpec.describe "config/deploy.yml" do
     expect(options("web").join(" ")).not_to include("--volume")
   end
 
+  # Kamal refuses to deploy to an older one (GHSA-4php-9m4f-pxp7): a new Kamal that needs more than this says so here.
+  it "runs the kamal-proxy this Kamal needs, which the Deploy workflow puts in an older one's place" do
+    expect(config.proxy_run("console.lan").image).to eq("basecamp/kamal-proxy:#{Kamal::Configuration::Proxy::Run::MINIMUM_VERSION}")
+  end
+
   it "routes APP_HOST and the origin, and tells the app the origin even when ORIGIN_HOST is unset (R62-4)" do
     web = config.role("web")
     expect(web.proxy.hosts).to eq(%w[console.example.com console.lan])
