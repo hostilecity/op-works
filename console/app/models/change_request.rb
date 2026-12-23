@@ -563,7 +563,7 @@ class ChangeRequest < ApplicationRecord
   def apply_wait
     return nil unless applying? && apply_run&.running?
 
-    apply_run.ci_wait&.fetch("state")&.then { _1 if !merged? || %w[reboot switch].include?(_1) }
+    apply_run.ci_wait&.fetch("state")&.then { _1 if !merged? || %w[reboot switch docker].include?(_1) }
   end
 
   def waiting_for_ci? = apply_wait.present?

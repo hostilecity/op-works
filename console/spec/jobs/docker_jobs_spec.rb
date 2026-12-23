@@ -74,6 +74,16 @@ RSpec.describe "Docker runs" do # rubocop:disable RSpec/DescribeClass
       expect(perform("docker_read")).to have_attributes(state: "succeeded", summary: "Docker isn't running on web-1.")
       expect(DockerRead.for(web).state).to eq("down")
     end
+
+    it "takes a report it can't read for a failed one, and a cancelled run for no finding" do
+      fake.join("out").write("ok: [#{host}] => {\n    \"msg\": \"OP_WORKS_DOCKER [\"\n}\nPLAY RECAP ****\n#{host} : ok=2 changed=0 unreachable=0 failed=0\n")
+      expect(perform("docker_read").log_lines.last.text).to eq("Failed: The play reported nothing the console can read.")
+      expect(DockerRead.for(web).state).to eq("failed")
+      DockerRead.delete_all
+      allow_any_instance_of(Runs::DockerReadJob).to receive(:docker_report).and_raise(Runs::Ended)
+      perform("docker_read")
+      expect(DockerRead.for(web)).to be_nil
+    end
   end
 
   describe Runs::ImageTags do
@@ -97,6 +107,8 @@ RSpec.describe "Docker runs" do # rubocop:disable RSpec/DescribeClass
       expect([ [ "postgres:17", [] ], [ "registry.lan:5000/shop:1", [ digest ] ], [ "localhost/shop:1", [ digest ] ], [ "169.254.169.254/x:1", [ digest ] ], [ "a/../b:1", [ digest ] ] ].map { tags.newer?(*_1) }).to all(be_nil)
       stub_request(:get, "https://ghcr.io/token?service=ghcr.io&scope=repository:example/private:pull").to_return(status: 403, body: "{}")
       expect(tags.newer?("ghcr.io/example/private:1", [ digest ])).to be_nil
+      stub_request(:get, "https://auth.docker.io/token?service=registry.docker.io&scope=repository:library/redis:pull").to_timeout
+      expect(tags.newer?("redis:7", [ digest ])).to be_nil
     end
   end
 

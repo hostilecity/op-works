@@ -129,6 +129,29 @@ RSpec.describe Runs::ContainerLogsJob do
     end
   end
 
+  it "says that Instance access isn't set up or its key can't be opened, and when the instance has no name or the command didn't finish" do
+    container(log: [ "a" ])
+    tool("sudo", "exit 1")
+    expect(read.first).to eq("error" => "logs")
+    tool("ssh", "head -c #{9.megabytes} /dev/zero")
+    expect(read.first).to eq("error" => "unreached") # stopped at 8 MB
+    web.update!(dns_name: nil)
+    expect(read.first).to eq("error" => "unreached")
+    allow_any_instance_of(Integration).to receive(:credential).and_raise(CredentialBox::Unreadable)
+    expect(read.first).to eq("error" => "access")
+    allow_any_instance_of(Integration).to receive(:set_up?).and_return(false)
+    expect(read.first).to eq("error" => "access")
+  end
+
+  it "ends as interrupted when the worker stops, and says when PostgreSQL's notifications are backed up" do
+    container(log: [ "a" ])
+    allow(SealedHandover).to receive(:deliver).and_raise(SealedHandover::Busy)
+    expect(read.last).to have_attributes(state: "failed", failure_reason: "error")
+    expect(Run.last.log_lines.last.text).to eq("Failed: PostgreSQL's notifications are backed up: try again later.")
+    allow_any_instance_of(Runs::Command).to receive(:run).and_raise(Runs::Failure.new("interrupted", "the worker stopped ssh"))
+    expect(read.last).to have_attributes(state: "failed", failure_reason: "interrupted")
+  end
+
   it "reads nothing for a page that no longer waits" do
     container(log: [ marker ])
     run = start("#{'a' * 32}:#{Base64.strict_encode64('k' * 32)}")

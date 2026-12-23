@@ -130,6 +130,8 @@ RSpec.describe "Docker tab", :signed_in, type: :request do
       2.times { post prune_docker_instance_path(web) }
       expect(Run.where(job_type: "docker_prune").count).to eq(1)
       expect(words(tab.at_css(".docker-free"))).to eq("Removing 9 images…")
+      Run.where(job_type: "docker_prune").update_all(state: "failed", failure_reason: "refused", summary: "A GitHub job is running on web-1. Nothing was removed.", finished_at: Time.current)
+      expect(words(tab.at_css("#docker_prune_line"))).to eq("A GitHub job is running on web-1. Nothing was removed. Details Retry")
       docker_read!(unused: [], unused_count: 0)
       Run.delete_all
       expect(words(tab.at_css(".docker-free"))).to eq("No unused images")
@@ -193,6 +195,13 @@ RSpec.describe "Docker tab", :signed_in, type: :request do
       ask
       expect(words(Nokogiri::HTML(response.body).at_css("#logs_empty"))).to eq("It hasn't logged anything.")
     end
+  end
+
+  it "says so when other logs are being read just then, and starts nothing" do
+    allow(SealedHandover).to receive(:ask).and_raise(SealedHandover::Busy)
+    result = ContainerLogs.read(instance: web, container: "postgres", lines: 200, actor: operator)
+    expect(result).to have_attributes(lines: [], problem: "Other logs are being read. Try again in a moment.")
+    expect(Run.where(job_type: "container_logs")).to be_empty
   end
 
   it "reads every instance with Docker hourly, once each" do
