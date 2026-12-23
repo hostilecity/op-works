@@ -87,7 +87,7 @@ Use your copy. With none, build one, about an hour: [images/README.md](../../ima
    +   guestinfo  = module.console_cloud_init.guestinfo
      }
    ```
-3. The new instance trusts only the keys in `admin_ssh_public_keys` (`tf-config/shared.tfvars`). Yours and Deploy's must be there: `ssh-keygen -y -f DEPLOY_KEY_FILE` prints Deploy's. Add what's missing.
+3. The new instance trusts only the keys in `admin_ssh_public_keys` (`tf-config/shared.tfvars`). Yours, Deploy's (`ssh-keygen -y -f DEPLOY_KEY_FILE` prints it) and the console's worker's must be there. The worker's is in `~/.ssh/authorized_keys` on every other instance. Add what's missing, for this apply only.
 4. Plan it, read it, apply it:
 
    ```sh
@@ -109,7 +109,7 @@ The name is right, sudo works and the disk has its full size.
 
 ### 4. Put its file right, on main
 
-Take the lines marked `+` out again. Keep `disk_label = "disk0"`. The image is on your laptop, so with `ovf_path` left in, every plan the console makes would fail. Then:
+Take the lines marked `+` out again, and any key you added. Keep `disk_label = "disk0"`. The image is on your laptop, so with `ovf_path` left in, every plan the console makes would fail. Then:
 
 ```sh
 sed 1,4d $DIR/instance_console.tf | shasum -a 256     # put this after "sha256:" on line 3
