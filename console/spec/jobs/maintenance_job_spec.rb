@@ -281,6 +281,16 @@ RSpec.describe Runs::MaintenanceJob do
       expect(audited.last).to match([ "maintenance.turned_off", "web-1 in app", hash_including("tunnel" => "tunnel-2") ])
     end
 
+    it "stays wanted while the second is still to come on, though the first didn't" do
+      first, last = press("on")
+      says("put_back")
+      work(first)
+      expect(Maintenance.names).to eq([ "web-1" ]) # a first route meanwhile still goes to the page
+      work(last)
+      expect(Maintenance.names).to eq([])
+      expect(status.state).to eq(:on_failed)
+    end
+
     it "is off only once no tunnel has it" do
       on!(web, tunnel, second, at: 1.hour.ago)
       first, last = press("off")

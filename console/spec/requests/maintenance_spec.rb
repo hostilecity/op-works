@@ -168,9 +168,10 @@ RSpec.describe "Maintenance", :signed_in, type: :request do
     it "takes another instance's name only from the tunnel that routes to it" do
       on!
       copy!(db, tunnel)
+      routes!(tunnel, "app.example.net" => "web-1", "shop.example.net" => "db-1")
       turn("off", web, app: "db-1")
       expect(switches.sole.parameters).to include("app" => "web-1")
-      turn("on", tunnel, app: "db-1")
+      turn("on", tunnel, app: "cache-1")
       expect(text("#maintenance_dialog [role=alert]")).to eq("No tunnel of the console's sends a hostname to tunnel-1.")
     end
 
