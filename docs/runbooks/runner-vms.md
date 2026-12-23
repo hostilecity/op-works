@@ -49,7 +49,7 @@ Once the console is in a tenant of its own: expose its HTTPS and add an inbound 
 
 **By hand, in a public tenant:** the console writes only rules that allow, so block `storage.googleapis.com` (the Terraform state bucket) and `api.cloudflare.com` yourself. Make an alias of both names, and a block rule to it on the tenant's interface in Firewall → Automation → Filter, with a sequence below 5000. That, and holding no credentials for either, is what keeps the runner out of them. `storage.googleapis.com` shares its addresses with other Google services, so check that a Deploy still works.
 
-Jobs reach GitHub's Actions, artifact and cache hosts, GHCR, Docker Hub's CDN, rubygems.org, pypi.org, releases.hashicorp.com, registry.terraform.io, deb.debian.org and security.debian.org. Aliases can't follow GitHub's wildcards, so a protected tenant's list may need more after the first Deploy.
+Jobs reach GitHub's Actions, artifact and cache hosts, GHCR, Docker Hub's CDN, rubygems.org, pypi.org, releases.hashicorp.com, registry.terraform.io, deb.debian.org and security.debian.org. The instance itself needs download.docker.com (Docker's packages) and raw.githubusercontent.com (installing the fleet agent). Aliases can't follow GitHub's wildcards, so a protected tenant's list may need more after the first Deploy.
 
 To check from it:
 - `curl -sI https://github.com` answers.
