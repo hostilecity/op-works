@@ -46,7 +46,9 @@
 
     - name: Restart Docker and the containers, or the one, and check their resolvers
       ansible.builtin.script:
-        cmd: roles/docker/files/services_restart.py {{ inventory_hostname | quote }} {{ services_restart_container | quote }}{{ ' retry' if services_restart_retry | bool }}
+        cmd: >-
+          roles/docker/files/services_restart.py {{ inventory_hostname | quote }} {{ services_restart_container | quote }}
+          {{ 'retry' if services_restart_retry | bool else '' }}
         executable: python3
       register: services_restart
       changed_when: true

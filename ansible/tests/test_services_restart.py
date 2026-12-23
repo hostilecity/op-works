@@ -6,6 +6,7 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 import subprocess
 import tempfile
 import unittest
@@ -282,6 +283,14 @@ class ReportTest(unittest.TestCase):
         variables = {name: trust_as_template(value) for name, value in task["vars"].items()}
         variables["services_restart"] = registered
         return Templar(loader=DataLoader(), variables=variables).template(trust_as_template(task["ansible.builtin.debug"]["msg"]))
+
+    def test_what_the_script_is_given(self):
+        task = next(t for t in yaml.safe_load((ROOT / "services_restart.yml").read_text())[0]["tasks"] if "ansible.builtin.script" in t)
+        for given, wanted in (({}, ["web-1.example.net", ""]), ({"services_restart_container": "shop-web-1"}, ["web-1.example.net", "shop-web-1"]),
+                              ({"services_restart_container": "shop-web-1", "services_restart_retry": True}, ["web-1.example.net", "shop-web-1", "retry"])):
+            variables = {"inventory_hostname": "web-1.example.net", "services_restart_container": "", "services_restart_retry": False, **given}
+            cmd = Templar(loader=DataLoader(), variables=variables).template(trust_as_template(task["ansible.builtin.script"]["cmd"]))
+            self.assertEqual(shlex.split(cmd)[1:], wanted)
 
     def test_passes_the_scripts_report_on(self):
         self.assertEqual(self.report({"rc": 0, "stdout": '{"docker": {"active": true}, "containers": []}\n', "stderr": ""}),
