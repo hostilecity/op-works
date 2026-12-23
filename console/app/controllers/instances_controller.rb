@@ -7,7 +7,7 @@ class InstancesController < ApplicationController
   include ShowsTenantPage
 
   before_action -> { refuse_unknown_tenant(instances_path) }
-  before_action :load_instance, only: %i[show rename resize retire rebuild rebuild_volumes move reboot check_reboot check_services install_service edit_service remove_service install_services check_approve_services expose unexpose change_backups sizes check_backups refresh_tunnel tunnel_route test_restore restore refresh_runner restart_runner restart_services]
+  before_action :load_instance, only: %i[show rename resize retire rebuild rebuild_volumes move reboot check_reboot check_services install_service edit_service remove_service install_services check_approve_services expose unexpose change_backups sizes check_backups refresh_tunnel tunnel_route maintenance test_restore restore refresh_runner restart_runner restart_services]
   before_action -> { response.headers["Cache-Control"] = "no-store" }, only: %i[show rename resize retire rebuild move restore]
   # Replacing a database (SERVICE-TABS-POSTGRES, FR-5.4): its name typed, checked before the code so a wrong name doesn't
   # spend one, then a new code.
@@ -22,6 +22,11 @@ class InstancesController < ApplicationController
   # under its root's lock.
   before_action :refuse_stopped_reboot, only: :reboot
   require_second_factor "reboot_instance", only: :reboot, words: -> { "reboot #{@instance.name}" }, button: "Reboot", back: -> { instance_path(@instance, tab: helpers.instance_tab) }, carry: %i[tab]
+
+  # Maintenance (INSTANCE-MAINTENANCE): the same.
+  before_action :refuse_stopped_maintenance, only: :maintenance
+  require_second_factor "change_maintenance", only: :maintenance, words: -> { "turn #{@maintenance.turn} maintenance for #{@maintenance.name}" }, button: -> { "Turn #{@maintenance.turn}" },
+                        back: -> { instance_path(@instance, tab: helpers.instance_tab) }, carry: %i[tab turn app]
 
   # The list (INSTANCES-TABLE, mockup instances-v2.html): attention first, then name, unless a header sorts it. The
   # filters are query parameters, so a filtered list can be linked; the Tenant select in the filter row scopes it.
@@ -344,6 +349,14 @@ class InstancesController < ApplicationController
     redirect_to instance_path(@instance, tab: helpers.instance_tab)
   end
 
+  # Maintenance (INSTANCE-MAINTENANCE, FR-6.8; mockups instance-maintenance*.html): turned on or off by the worker, with no
+  # change. From a tunnel's Routes it is another instance's (app), which may be retired.
+  def maintenance
+    return show_stopped_maintenance unless @maintenance.submit!(actor: Current.operator)
+
+    redirect_to instance_path(@instance, tab: helpers.instance_tab)
+  end
+
   # Move to another tenant (TENANT-MOVE, ADR 0023 point 5; mockup instance-move.html): one change across the target's,
   # the source's and the network project's roots, once a target is picked and the name typed (it restarts the VM and
   # changes its address).
@@ -376,6 +389,20 @@ class InstancesController < ApplicationController
   def show_stopped_reboot
     params[:dialog] = "reboot"
     render(:show, status: :unprocessable_content)
+  end
+
+  def refuse_stopped_maintenance = @maintenance.stop && show_stopped_maintenance
+
+  def show_stopped_maintenance
+    params[:dialog] = "maintenance"
+    render(:show, status: :unprocessable_content)
+  end
+
+  # The switch is about this instance, or about one that this one's tunnel routes to, from its Routes. A name that the
+  # tunnel has nothing of, as its route went meanwhile, is refused, and never taken for this instance.
+  def asked_maintenance
+    app = params[:app].to_s.presence_in([ @instance.name, "" ]) ? @instance.name : params[:app].to_s
+    MaintenanceRequest.new(name: app, turn: params[:turn].to_s, from: (@instance unless app == @instance.name))
   end
 
   def matches?(instance)
@@ -489,6 +516,7 @@ class InstancesController < ApplicationController
     @move = MoveRequest.new(instance: @instance, target: move_target)
     @resize = default_resize
     @reboot = RebootRequest.new(instance: @instance)
+    @maintenance = asked_maintenance
     @rename = default_rename
   end
 

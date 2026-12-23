@@ -22,6 +22,9 @@ class InstanceNames
     name
   end
 
+  # The same for a name of any tenant, as an instance's name is one tenant's only at a time.
+  def current(name, since:) = renames.reduce(name) { |found, rename| rename.at > since && rename.from == found ? rename.to : found }
+
   # Every name the instance that has this one now had, newest first.
   def spans(tenant, name)
     found, before = [], nil

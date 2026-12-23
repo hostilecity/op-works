@@ -14,7 +14,7 @@ class RunTitle
     "tenant_assign" => [ "Interface assignment", "Assign %{tenant}'s interface" ], "tenant_unassign" => [ "Interface removal", "Unassign %{tenant}'s interface" ],
     "propose" => [ "Change check", "Check %{change}" ], "service_propose" => [ "Services change check", "Check %{change}" ], "apply" => [ "Change", "Carry out %{change}" ], "service_apply" => [ "Services change", "Carry out %{change}" ],
     "service_install" => [ "Services install", "Install services for %{change}" ], "fleet_retire" => [ "Host retirement", "Retire a host in fleet-cmdb for %{change}" ],
-    "reboot" => [ "Reboot", "Reboot %{on}" ], "pull_close" => [ "Close a change", "Close the pull request of %{change}" ], "abandon" => [ "Abandoned move", "Abandon %{change}" ]
+    "reboot" => [ "Reboot", "Reboot %{on}" ], "maintenance" => [ "Maintenance", "Turn %{turn} maintenance for %{app}" ], "pull_close" => [ "Close a change", "Close the pull request of %{change}" ], "abandon" => [ "Abandoned move", "Abandon %{change}" ]
   }.freeze
   # Those the system starts only on a schedule. Another of its runs may follow something else, which no run records.
   SCHEDULED = %w[restore_test size_check alias_sync image_build pull_reconcile runner_read tunnel_read].freeze
@@ -40,7 +40,7 @@ class RunTitle
   def to_s
     case run.state
     when "succeeded" then Wording.done(base)
-    when "failed" then rebooted_or_looked? ? base : "Couldn't #{base.downcase_first}"
+    when "failed" then rebooted_or_looked? || unsure? ? base : "Couldn't #{base.downcase_first}"
     when "running" then Wording.doing(base)
     else base
     end
@@ -68,6 +68,9 @@ class RunTitle
   # A reboot that was asked for, or a look at one (INSTANCE-REBOOT): its failure says how it ended, not that it wasn't.
   def rebooted_or_looked? = run.job_type == "reboot" && Reboot.new(run).asked?
 
+  # A switch of maintenance that ended without knowing (INSTANCE-MAINTENANCE): it may have worked.
+  def unsure? = run.job_type == "maintenance" && MaintenanceSwitch.new(run).unknown?
+
   # A type from before, kept for its rows, has no words of its own.
   def base
     return "Check whether #{on} is back" if run.parameters["look_only"]
@@ -75,7 +78,7 @@ class RunTitle
     _, words = TYPES[run.job_type]
     return "#{run.job_type.humanize}#{" on #{on}" if on}" unless words
 
-    format(words, on:, root:, tenant: Tenants::Roots.name_of(run.root), image:, integration:, change: "change ##{run.parameters['change_request']}")
+    format(words, on:, root:, tenant: Tenants::Roots.name_of(run.root), image:, integration:, change: "change ##{run.parameters['change_request']}", turn: run.parameters["turn"], app: run.parameters["app"])
   end
 
   def on = run.parameters["instance"]

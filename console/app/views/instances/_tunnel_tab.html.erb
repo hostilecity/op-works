@@ -13,6 +13,7 @@
 <% reading = nil if reading&.finished? %>
 <%= turbo_stream_from :runs if request.get? && reading %>
 <% vm = read&.vm || {} %>
+<% current_names = Instance.current.pluck(:name).to_set %>
 <div class="flex flex-col gap-4" id="tunnel_tab">
   <div class="rn-asof" id="tunnel_asof">
     <%= icon(:refresh, size: 13) %>
@@ -54,8 +55,15 @@
                 <% routes.each do |route| %>
                   <% words, css, note = tunnel_dns(read, route["hostname"], pending: ("Change ##{pending.id} removes it" if removed.include?(route["hostname"]))) %>
                   <tr id="route_<%= route["hostname"].parameterize %>">
-                    <td><b class="block font-medium break-all text-ink"><%= route["hostname"] %></b> <span class="block text-xs text-muted">to <%= route["vm"] %> · <span class="font-mono"><%= route["port"] %></span>, <%= route["scheme"].upcase %></span></td>
-                    <td><span class="tn-stt <%= css %>"><%= words %></span> <span class="block text-xs text-muted"><%= note %></span></td>
+                    <td><b class="block font-medium break-all text-ink"><%= route["hostname"] %></b> <span class="block text-xs text-muted">to <%= route["vm"] %> · <span class="font-mono"><%= route["port"] %></span>, <%= route["scheme"].upcase %><%= " · retired" if current_names.exclude?(maintenance_board.renaming.fetch(route["vm"], route["vm"])) %></span></td>
+                    <td><span class="tn-stt <%= css %>"><%= words %></span> <span class="block text-xs text-muted"><%= note %></span>
+                      <%# Turned off here too, as its instance may be retired (INSTANCE-MAINTENANCE). %>
+                      <% app = maintenance_board.renaming.fetch(route["vm"], route["vm"]) %>
+                      <% if route_in_maintenance(instance, app) %>
+                        <% status = maintenance_board.status(app) %>
+                        <span class="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1" data-maintenance="<%= app %>"><%= status.state == :turning_off ? "Turning off maintenance…" : maintenance_badge(status) %>
+                          <% unless %i[turning_on turning_off].include?(status.state) %><%= link_to "Turn off", maintenance_dialog_path(instance, "off", tab: entry.name, app:), class: "text-[13px] font-medium text-primary", "aria-label": "Turn off maintenance for #{app}" %><% end %></span>
+                      <% end %></td>
                     <td><div class="flex flex-col items-end gap-1 whitespace-nowrap sm:flex-row sm:gap-3">
                       <%= link_to "Edit", instance_path(instance, tab: entry.name, route: "edit", hostname: route["hostname"]), class: "text-[13px] font-medium text-primary", "aria-label": "Edit #{route['hostname']}" %>
                       <%= link_to "Remove", instance_path(instance, tab: entry.name, route: "remove", hostname: route["hostname"]), class: "text-[13px] font-medium text-primary", "aria-label": "Remove #{route['hostname']}" %>

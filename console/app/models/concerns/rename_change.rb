@@ -186,6 +186,13 @@ module RenameChange
   # instance may have the old one from then on.
   def renames?(instance) = [ instance.tenant, instance.name ] == [ root, rename_facts.to_h.key?("renamed_at") ? instance_name : renamed_from ]
 
+  # Whether a switch of maintenance on a tunnel's instance, for app, is about what it renames or a tunnel it updates
+  # (INSTANCE-MAINTENANCE): one of the two waits for the other.
+  def renames_with?(tenant, tunnel, app)
+    names = rename_facts.to_h.key?("renamed_at") ? [ instance_name ] : [ renamed_from, instance_name ]
+    names.include?(app) || (tenant == root && names.include?(tunnel)) || (rename_tunnels | left_tunnels).include?([ tenant, tunnel ])
+  end
+
   # Why another instance can't have this DNS name now (holding_dns). With the renamed one gone, there is nothing to finish.
   def dns_refusal(fqdn)
     return "#{fqdn} is part of change ##{id}" unless left_tunnels.any?
@@ -276,7 +283,7 @@ module RenameChange
     open = self.class.pending_for(instance) || self.class.pending.where(target_path: services).order(:id).first
     return "Change ##{open.id} is open: finish it first." if open
 
-    RebuildRequest.busy_refusal(instance)
+    RebuildRequest.rebuild_refusal(instance) # a switch of maintenance is waited for (Runs::ApplyJob#take_turn!)
   end
 
   # Tries again what is left. The tunnels' roots are held meanwhile, so no change of theirs lands under it.

@@ -9,7 +9,7 @@ module Wording
     "Move" => %w[Moving Moved], "Point" => %w[Pointing Pointed], "Prepare" => %w[Preparing Prepared], "Protect" => %w[Protecting Protected], "Put" => %w[Putting Put], "Read" => %w[Reading Read], "Reboot" => %w[Rebooting Rebooted],
     "Rebuild" => %w[Rebuilding Rebuilt], "Release" => %w[Releasing Released], "Remove" => %w[Removing Removed], "Rename" => %w[Renaming Renamed], "Replace" => %w[Replacing Replaced], "Resize" => %w[Resizing Resized], "Restart" => %w[Restarting Restarted],
     "Restore" => %w[Restoring Restored], "Retire" => %w[Retiring Retired], "Route" => %w[Routing Routed], "Save" => %w[Saving Saved], "Set" => %w[Setting Set], "Shut" => [ "Shutting", "Shut" ],
-    "Start" => %w[Starting Started], "Stop" => %w[Stopping Stopped], "Test" => %w[Testing Tested], "Tidy" => %w[Tidying Tidied], "Unassign" => %w[Unassigning Unassigned], "Undo" => %w[Undoing Undid],
+    "Start" => %w[Starting Started], "Stop" => %w[Stopping Stopped], "Test" => %w[Testing Tested], "Tidy" => %w[Tidying Tidied], "Turn" => %w[Turning Turned], "Unassign" => %w[Unassigning Unassigned], "Undo" => %w[Undoing Undid],
     "Uninstall" => %w[Uninstalling Uninstalled], "Unmount" => %w[Unmounting Unmounted], "Update" => %w[Updating Updated]
   }.freeze
 

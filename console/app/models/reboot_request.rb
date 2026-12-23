@@ -101,6 +101,7 @@ class RebootRequest
   # Something that writes on it, copies its data, or is a reboot already.
   def stopped_by_run
     if (run = @board.writer_on(instance)) then running(RebootBoard::WRITERS.fetch(run.job_type), run.job_type == "service_apply" ? @board.change_of(run) : run)
+    elsif (run = @board.switch_on(instance)) then running("maintenance switch", run)
     elsif (run = @board.copy_on(instance)) then running(RebootBoard::COPIES.fetch(run.job_type), run)
     elsif (run = @board.reboot_on(instance)) then running(Reboot.new(run).look_only? ? "check" : "reboot", run)
     end

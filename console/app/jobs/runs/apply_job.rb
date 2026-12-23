@@ -100,6 +100,7 @@ module Runs
       tenant_next(change, run, log)
       tenant_egress_lost(change, log)
       exposures_retired(change, log)
+      maintenance_ended(change, log)
     end
 
     # A change's step once Final checks is done (CHANGE-STEPS), for a kind with one apply. A volume's Grow and Delete and a
@@ -279,6 +280,22 @@ module Runs
 
       log.console("Warning: change ##{companion.id}, which takes #{instance.name} out of its tenant's rules, isn't applied yet (#{companion.state.humanize(capitalize: false)}): " \
                   "until it is, those rules still name #{instance.name}. Approve it, or Plan again it from its page.")
+    end
+
+    # Maintenance (INSTANCE-MAINTENANCE): a retired tunnel's page went with it, and an instance made under a name that is still
+    # in maintenance somewhere, a retired one's, never starts in it. A failure is only logged: the instance's page says what
+    # its tunnels show, and turns it off.
+    def maintenance_ended(change, log)
+      return unless change.applied? && %w[retire request].include?(change.kind)
+
+      if change.kind == "retire"
+        Instance.where(tenant: change.root, name: change.instance_name).find_each { Maintenance.tunnel_gone!(_1) }
+      elsif Maintenance.end_for_new!(change.instance_name).any?
+        log.console("Turning off maintenance for #{change.instance_name}, which an earlier instance of the name was in.")
+      end
+    rescue StandardError => e
+      log.console("Couldn't end maintenance for #{change.instance_name} (#{e.class.name.demodulize}): its page says what its tunnels show.")
+      Rails.error.report(e, handled: true, source: "runs")
     end
 
     # After a tenant's change: its first starts the interface's assignment, its second makes it ready (ADR 0021
@@ -497,19 +514,23 @@ module Runs
     # The wait for CI ends (passed, or failed, for merge! to say), and the apply takes its turn on its roots under their
     # lock (Runs::RootTurn, INSTANCE-REBOOT): before its merge, or before its first plan when it is merged already. From
     # then on (runs.turn_roots) no instance in them is rebooted until this run ends. While a reboot is there first, it
-    # parks and looks again, as for CI: an instance that is booting can fail this apply or show as drift.
+    # parks and looks again, as for CI: an instance that is booting can fail this apply or show as drift. A rename waits the
+    # same for a switch of maintenance on the instance or a tunnel of its (INSTANCE-MAINTENANCE), which waits for it from
+    # then on (Runs::MaintenanceJob).
     def take_turn!(change, run, log)
       roots = turn_roots(change)
-      reboot = Run.transaction do
+      first = Run.transaction do
         Runs::RootTurn.take(roots)
-        first = Reboot.on(roots).first
+        first = Reboot.on(roots).first || (Maintenance.switches_of(change).first if change.kind == "rename")
         next first if first
 
         raise Runs::Ended if Run.where(id: run.id, state: "running").update_all(turn_roots: roots.presence).zero?
       end
-      return ci_waited(run) unless reboot
-
-      ci_wait!(run, log, { "state" => "reboot", "said" => "Waiting for #{reboot.parameters['instance']}'s reboot to end first." })
+      case first
+      when nil then ci_waited(run)
+      when MaintenanceSwitch then ci_wait!(run, log, { "state" => "switch", "said" => "Waiting for #{first.app}'s maintenance to be turned #{first.turn} first." })
+      else ci_wait!(run, log, { "state" => "reboot", "said" => "Waiting for #{first.parameters['instance']}'s reboot to end first." })
+      end
     end
 
     # The roots the run applies with Terraform: none for a services change without a tunnel, which the instance's ansible

@@ -107,8 +107,13 @@ class RebuildRequest
   end
 
   # The refusal of a PostgreSQL restore, upgrade or maintenance run while the instance's rebuild holds it: its backup
-  # runs, or its change is open, or not yet followed by its volumes and services runs (review of #359). Or nil.
+  # runs, or its change is open, or not yet followed by its volumes and services runs (review of #359). Or while a switch of
+  # maintenance runs on it (INSTANCE-MAINTENANCE); one that is only queued waits its turn behind them. Or nil.
   def self.busy_refusal(instance)
+    switch_refusal(instance) || rebuild_refusal(instance)
+  end
+
+  def self.rebuild_refusal(instance)
     return hold_refusal(instance) if hold_refusal(instance)
 
     change = instance.instance_file && ChangeRequest.pending.find_by(kind: "rebuild", target_path: instance.instance_file)
@@ -116,6 +121,11 @@ class RebuildRequest
 
     status = new(instance:).status
     "#{instance.name} is being rebuilt: run it once its services are applied again." if status&.state == :rebuilding
+  end
+
+  def self.switch_refusal(instance)
+    switch = Run.where(job_type: "maintenance", state: "running", root: instance.tenant).find_by("parameters->>'instance' = ?", instance.name) or return nil
+    "maintenance is being switched on #{instance.name}'s tunnel (run ##{switch.id}): run it once that's done."
   end
 
   # The applied rebuild whose volumes run Retry may start again (the run page, or the card when it never started):

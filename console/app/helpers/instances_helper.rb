@@ -61,7 +61,7 @@ module InstancesHelper
 
   # Every instance's row, its signals read for all of them at once.
   # sources: the signals' rows when the caller has read them already (the bell reads them once for its two groups).
-  # One that is rebooting says so in place of its state (INSTANCE-REBOOT).
+  # One that is rebooting says so in place of its state (INSTANCE-REBOOT), and one in maintenance has a badge under it.
   def instance_rows(instances, planning: [], sources: instance_signal_sources(instances))
     rebooting = Reboot.on(instances.map(&:tenant).uniq).where(state: "running").map { [ _1.root, _1.parameters["instance"] ] }
     instances.map do |instance|

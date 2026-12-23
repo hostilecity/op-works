@@ -46,6 +46,11 @@ module Runs
       "main has Cloudflare Tunnel on #{name}, which the console hasn't read yet: nothing was changed on it. Press Refresh on its page, then try again"
     end
 
+    # Its routes, or who is in maintenance on it, may be others now: a look at once (INSTANCE-MAINTENANCE).
+    def read_tunnel_next(tenant, name, content)
+      Runs.read_tunnel!(tenant:, name:, actor: Audit::SYSTEM) if tunnel_listed?(content)
+    end
+
     def tunnel_listed?(content)
       services = YAML.safe_load(content.to_s)
       services.is_a?(Hash) && services.key?(ServiceCatalog::TUNNEL)

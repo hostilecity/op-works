@@ -76,7 +76,10 @@ module Runs
           env = env.merge(runner_env(log, change, runner))
           begin
             remove_agent!(log, workspace, host, env, change, run) if change.removes_agent?
-            remove_tunnel!(log, workspace, host, env, change) if change.removes_tunnel?
+            if change.removes_tunnel?
+              remove_tunnel!(log, workspace, host, env, change)
+              Instance.current.find_by(tenant: change.root, name: change.instance_name)&.then { Maintenance.tunnel_gone!(_1) } # its page is gone too
+            end
             @runner_next = true
             remove_runner!(log, workspace, host, env, change) if change.removes_runner?
             steps.start(change.removes_tunnel? ? :delete_tunnel : :update_tunnel) if terraform
@@ -98,6 +101,7 @@ module Runs
           change.update!(state: "applied")
           ChangeRequest.settle_renames!(tunnel: [ change.root, change.instance_name ]) # its routes were applied with it
           steps.done
+          @content = content
           read_liveness(log, change.root, change.instance_name) if listed?(content)
           run.update_columns(summary: "Applied: #{recap.changed} tasks changed.")
           log.console("Applied #{main[0, 7]} to #{change.instance_name}: #{recap.changed} tasks changed.")
@@ -201,6 +205,7 @@ module Runs
     def follow_up(change, log)
       Runs.refresh_plans!(roots: [ change.root ], actor: Audit::SYSTEM)
       Runs.check_services!(tenant: change.root, name: change.instance_name, actor: Audit::SYSTEM) unless @nothing_listed
+      read_tunnel_next(change.root, change.instance_name, @content)
     rescue StandardError => e
       log.console("Couldn't start the plan and check that follow an apply (#{e.class.name.demodulize}); Refresh on Instances, and Check now, start them.")
     end

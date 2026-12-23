@@ -70,6 +70,9 @@ class Instance < ApplicationRecord
   # them: the same row, so its page, its exposed ports and its fleet-cmdb host stay, and everything kept under its name.
   # What happened before is history: changes, runs and audit entries keep the name they had.
   def self.rename_records!(change)
+    # One at a time, so that a rename is never seen after a later one: what has taken in the later one is past it
+    # (Maintenance.renamed).
+    connection.execute("SELECT pg_advisory_xact_lock(hashtext('instance.rename_records'))")
     tenant, from, to = change.root, change.renamed_from, change.instance_name
     instance = current.find_by!(tenant:, name: from)
     values = change.files.first.fetch("write")
@@ -91,10 +94,20 @@ class Instance < ApplicationRecord
     inherited = { "tunnels" => earlier.flat_map(&:left_tunnels).uniq, "hostname" => earlier.filter_map { |change| change.rename_left["hostname"] }.first }
     names = change.names_left_of_rename(earlier)
     earlier.each { _1.rename_done!(tunnels: _1.left_tunnels, hostname: true) }
-    change.update!(rename_facts: change.rename_facts.merge(names).merge("renamed_at" => Time.current.iso8601(6), "left" => change.left_of_rename(inherited)))
+    change.update!(rename_facts: change.rename_facts.merge(names).merge("renamed_at" => next_renamed_at, "left" => change.left_of_rename(inherited)))
     instance.update!(name: to, address: "module.#{to}", dns_name: change.dns_to, file_values: values)
     Audit.record(actor: Audit::SYSTEM, action: Audit::Actions::INSTANCE_RENAMED, target: instance, changes: { "name" => [ from, to ], "dns_name" => [ change.dns_from, change.dns_to ], "change_request" => change.id })
   end
+
+  # Now, or just after the last rename when the clock was set back since: a tunnel's record takes in only what is later than
+  # the last it has. Under rename_records!'s lock.
+  def self.next_renamed_at
+    last = ChangeRequest.where(kind: "rename").pluck(Arel.sql("rename_facts->>'renamed_at'")).compact.max
+    now = Time.current
+    now = [ now, Time.zone.parse(last) + Rational(1, 1_000_000) ].max if last
+    now.iso8601(6)
+  end
+  private_class_method :next_renamed_at
 
   # Moves a VM's row, its services and backup policy, its backup, service and size history, and its PostgreSQL reads
   # from one tenant to another, inside the caller's transaction: a move's step 5 (Runs::MoveWork) and the console's own move by hand

@@ -205,7 +205,7 @@ class RenameRequest
     return waiting if waiting
 
     open = open_change and return block_open("Change ##{open.id} is open: finish it first.", open)
-    busy = RebuildRequest.busy_refusal(instance) and block(busy, "After the rebuild")
+    busy = RebuildRequest.rebuild_refusal(instance) and block(busy, "After the rebuild") # a switch of maintenance is waited for (Runs::ApplyJob#take_turn!)
   end
 
   # Its tenant's root, the network's when a rule names it, and those of the tunnels that route to it.
@@ -250,6 +250,11 @@ class RenameRequest
     return "#{instance.tenant_label} had an instance named #{name}" if Instance.exists?(tenant: instance.tenant, name:)
     if (kept = Volume.unattached.where(volumes_file: name).order(:tenant).first)
       return "#{name}'s volumes are still kept in #{kept.tenant_label}"
+    end
+
+    # A retired one's of another tenant: the page a tunnel still shows for it would become this one's.
+    if (tunnel = MaintenanceBoard.new.status(name).sides.find { _1.actual != :off })
+      return "#{name} is still in maintenance on #{tunnel.name}: turn it off on its Cloudflare Tunnel first"
     end
 
     other = InstanceService.backing_up_to(name).where.not(tenant: instance.tenant, name: instance.name).first

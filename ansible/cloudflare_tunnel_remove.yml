@@ -41,3 +41,26 @@
       ansible.builtin.file:
         path: /etc/cloudflared/credentials.json
         state: absent
+
+    # The maintenance page goes with the tunnel (INSTANCE-MAINTENANCE): its unit, its files and who was in maintenance.
+    # cloudflared's configuration goes before that record: without the record, the role takes a hostname that the
+    # configuration sends to the page for one in maintenance, so a tunnel installed here again would start with the page.
+    - name: Stop the maintenance page
+      ansible.builtin.include_role:
+        name: cloudflare_tunnel
+        tasks_from: page_stop
+
+    - name: Remove cloudflared's configuration, the maintenance page and its record
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/cloudflared/config.yml
+        - /etc/systemd/system/op-works-maintenance.service
+        - /usr/local/share/op-works/maintenance.html
+        - /usr/local/lib/op-works/maintenance_page.py
+        - /etc/cloudflared/op-works.json
+
+    - name: Have systemd forget the maintenance page's unit
+      ansible.builtin.systemd_service:
+        daemon_reload: true

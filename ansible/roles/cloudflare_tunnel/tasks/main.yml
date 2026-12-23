@@ -131,15 +131,48 @@
         quiet: true
       when: not ansible_check_mode
 
-    - name: Write cloudflared's configuration
-      ansible.builtin.template:
-        src: config.yml.j2
-        dest: "{{ cloudflare_tunnel_dir }}/config.yml"
-        owner: root
-        group: cloudflared
-        mode: "0640"
+    # The configuration is rendered on the instance from the routes and the names in maintenance it keeps
+    # (files/tunnel_state.py, INSTANCE-MAINTENANCE): this run gives the routes, and never adds or removes a name but for an
+    # instance's first route here. What would change is found first, in a check too.
+    - name: Compare the routes and the configuration with what is on the instance
+      ansible.builtin.script:
+        cmd: tunnel_state.py plan {{ cloudflare_tunnel_given | to_json | quote }}
+        executable: python3
+      vars: &cloudflare_tunnel_given
+        cloudflare_tunnel_given:
+          tunnel: "{{ cloudflare_tunnel_id }}"
+          routes: "{{ cloudflare_tunnel_routes }}"
+          copy: "{{ cloudflare_tunnel_maintenance }}"
+          renamed: "{{ cloudflare_tunnel_renamed }}"
+      register: cloudflare_tunnel_plan
+      check_mode: false
+      changed_when: ansible_check_mode and (cloudflare_tunnel_plan.stdout | from_json).changed | default(false)
       when: cloudflare_tunnel_id is match('^[0-9a-f-]{36}$')
-      notify: Restart cloudflared
+
+    # One that doesn't start stops only a hostname that would newly go to it, which the next task sees to: every other
+    # change of the tunnel's goes on.
+    - name: Have the maintenance page while an instance is in maintenance
+      when:
+        - cloudflare_tunnel_plan is not skipped
+        - (cloudflare_tunnel_plan.stdout | from_json).page
+      block:
+        - name: Run the maintenance page
+          ansible.builtin.include_tasks: page.yml
+      rescue:
+        - name: Say that the maintenance page didn't start
+          ansible.builtin.debug:
+            msg: The maintenance page didn't start. Visitors to an instance in maintenance get an error until it does.
+
+    - name: Write the routes, and cloudflared's configuration from them
+      ansible.builtin.script:
+        cmd: tunnel_state.py apply {{ cloudflare_tunnel_given | to_json | quote }}
+        executable: python3
+      vars: *cloudflare_tunnel_given
+      register: cloudflare_tunnel_written
+      changed_when: (cloudflare_tunnel_written.stdout | from_json).changed | default(false)
+      when:
+        - cloudflare_tunnel_plan is not skipped
+        - not ansible_check_mode
 
     - name: Write cloudflared's unit
       ansible.builtin.template:
@@ -157,3 +190,24 @@
         state: started
         daemon_reload: true
       when: cloudflare_tunnel_id is match('^[0-9a-f-]{36}$')
+
+    # Its configuration changed in this run, or in one that was cut off before it restarted cloudflared.
+    - name: Look whether cloudflared started before its configuration was written
+      ansible.builtin.script:
+        cmd: tunnel_state.py stale
+        executable: python3
+      register: cloudflare_tunnel_stale
+      check_mode: false
+      changed_when: (cloudflare_tunnel_stale.stdout | from_json).stale
+      when: cloudflare_tunnel_plan is not skipped
+      notify: Restart cloudflared
+
+    # Not before cloudflared has let go of it.
+    - name: Restart cloudflared now if it must be
+      ansible.builtin.meta: flush_handlers
+
+    - name: Stop the maintenance page when no instance is in maintenance
+      ansible.builtin.include_tasks: page_stop.yml
+      when:
+        - cloudflare_tunnel_plan is not skipped
+        - not (cloudflare_tunnel_plan.stdout | from_json).page

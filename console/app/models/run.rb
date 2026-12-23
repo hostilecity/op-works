@@ -18,7 +18,11 @@ class Run < ApplicationRecord
     "no_sign_in" => "The instance restarted, but the console can't sign in to it",
     "not_known" => "Whether the instance restarted isn't known",
     "not_back" => "The instance didn't come back in time",
-    "lost" => "Whether the instance is back isn't known"
+    "lost" => "Whether the instance is back isn't known",
+    # How a switch of maintenance ended, when it didn't switch (MaintenanceSwitch).
+    "not_switched" => "Maintenance wasn't switched",
+    "switch_not_known" => "What visitors see now isn't known",
+    "tunnel_down" => "The tunnel didn't connect again"
   }.freeze
 
   has_many :log_lines, -> { order(:position) }, class_name: "RunLogLine", dependent: :delete_all, inverse_of: :run
@@ -155,6 +159,7 @@ class Run < ApplicationRecord
       reload
       Audit.record(actor:, action: Audit::Actions::RUN_FINISHED, target: self,
                    changes: { "state" => [ from, state ], "reason" => reason, "exit_status" => exit_status }.compact)
+      MaintenanceSwitch.new(self).ended! if job_type == "maintenance"
       # A Reject that waited for it says why it came to nothing (RenameChange#ask_to_reject!), however the run ended.
       change_request&.rejected_by_run!(actor: Audit::SYSTEM, failure: "It wasn't rejected: #{failure_said || failure_text}".first(1000)) if job_type == "pull_close" && state != "succeeded"
       true
@@ -183,9 +188,9 @@ class Run < ApplicationRecord
 
   private
 
-  # Instances and an instance's page too, for a reboot, which they show (INSTANCE-REBOOT).
+  # Instances and an instance's page too, for a reboot and a switch of maintenance, which they show.
   def refresh_lists
     Turbo::StreamsChannel.broadcast_refresh_later_to(:runs)
-    Turbo::StreamsChannel.broadcast_refresh_later_to(:instances) if job_type == "reboot"
+    Turbo::StreamsChannel.broadcast_refresh_later_to(:instances) if %w[reboot maintenance].include?(job_type)
   end
 end

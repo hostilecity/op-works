@@ -66,6 +66,7 @@ module Runs
 
         read_liveness(log, change.root, name) if listed?(content)
         run.update_columns(summary: "Installed: #{recap.changed} tasks changed.")
+        @content = content
         log.console("Installed #{name}'s services from #{commit[0, 7]}: #{recap.changed} tasks changed.")
       end
       follow_up(change, log)
@@ -82,6 +83,7 @@ module Runs
     # A check then shows the instance in sync. It can't undo the install, so a failure to start it is only logged.
     def follow_up(change, log)
       Runs.check_services!(tenant: change.root, name: change.instance_name, actor: Audit::SYSTEM)
+      read_tunnel_next(change.root, change.instance_name, @content)
     rescue StandardError => e
       log.console("Couldn't start the check that follows an install (#{e.class.name.demodulize}); Check now, on the Services tab, starts it.")
     end
