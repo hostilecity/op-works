@@ -42,12 +42,12 @@ RSpec.describe Runs::InstanceSync do
   end
 
   it "records its disks as state holds them, and whether a VM it first sees grows its disk by itself, from its creating request (VM-ONE-SHAPE)" do
-    request = ChangeRequest.create!(root: "legacy/fleet", title: "Request newbox", kind: "request", state: "applied", merge_sha: "c" * 40, merged_at: 1.hour.ago, guest_grows_disk: true,
+    request = ChangeRequest.create!(root: "legacy/fleet", title: "Request newbox", kind: "request", state: "applied", merge_sha: "c" * 40, merged_at: 1.hour.ago, guest_grows_disk: true, console_key:,
                                     files: [ { "write" => { "name" => "newbox", "num_cpus" => 2, "memory_mb" => 4096, "disk_gb" => 40, "guest_id" => "otherLinux64Guest", "dns_zone" => "example.net",
                                                             "disk_label" => "disk0", "image_ovf" => "/rails/storage/images/d.ova" } } ], **ChangeRequest.requested_by(operator))
     sync
     expect(Instance.find_by!(name: "fleet")).to have_attributes(disk_label: "disk0", disk_count: 1, guest_grows_disk: false)
-    expect(Instance.find_by!(name: "newbox")).to have_attributes(guest_grows_disk: true)
+    expect(Instance.find_by!(name: "newbox")).to have_attributes(guest_grows_disk: true, console_key:)
     request.update_columns(guest_grows_disk: false)
     sync
     expect(Instance.find_by!(name: "newbox").guest_grows_disk).to be(true) # kept: only a VM it first sees takes it

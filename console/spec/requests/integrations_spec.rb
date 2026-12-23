@@ -14,6 +14,19 @@ RSpec.describe "Integrations", :signed_in, type: :request do
     patch integration_path(provider), params: { integration: { settings:, secret: }, second_factor_code: code }
   end
 
+  it "names the instances with an earlier key on Instance access, and says nothing while there are none" do
+    vm_access!
+    get edit_integration_path("vm_access")
+    expect(page.at_css("#earlier_key")).to be_nil
+    made = %w[db-1 web-1].map { Instance.create!(tenant: "legacy/fleet", name: _1, address: "module.#{_1}", in_git: true, in_state: true, console_key: console_key(:second)) }
+    get edit_integration_path("vm_access")
+    expect(page.at_css("#earlier_key").text.squish).to eq("db-1, web-1 have an earlier key. The console can’t sign in to them until this one is added there.")
+    expect(page.css("#earlier_key a").map { _1["href"] }).to eq(made.map { instance_path(_1) })
+    made.last.destroy!
+    get edit_integration_path("vm_access")
+    expect(page.at_css("#earlier_key").text.squish).to eq("db-1 has an earlier key. The console can’t sign in to it until this one is added there.")
+  end
+
   it "lists every provider with its status, last successful check and credential age, under Settings" do
     Integration.transaction { Integration.for("cloudflare").change!(settings: { zones: "example.net" }, secret: token, actor: operator) }
     Integration.for("cloudflare").update!(last_check_state: "failed", last_checked_at: 1.minute.from_now, last_success_at: Time.utc(2026, 12, 2, 9, 15),

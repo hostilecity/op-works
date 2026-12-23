@@ -28,6 +28,7 @@ module Runs
         recap = playbook(log, workspace, host, {}, check: false, file: "sizes.yml")
         raise Runs::Failure.new("check_failed", "The size check didn't finish#{": #{recap.unreachable} unreachable, #{recap.failed} failed" if recap}.") unless recap&.finished?
 
+        signed_in!(tenant, name)
         taken_at = Time.current
         rows = reported(run).map { |kind, subject, bytes, capacity| sample(run, kind, subject, bytes, capacity, taken_at) }
         SizeSample.insert_all!(rows) if rows.any?
@@ -40,6 +41,12 @@ module Runs
     end
 
     private
+
+    # It let the console in, so it has the saved key, however it got it (Integrations::InstanceAccess.with_earlier_key).
+    def signed_in!(tenant, name)
+      public_key = Integrations::Checks::VmAccess.public_key(@credentials.fetch("vm_access")) or return
+      Instance.where(tenant:, name:).update_all(console_key: Integrations::InstanceAccess.fingerprint(public_key))
+    end
 
     # A new instance: at the address its guest tools report, once it has one (AnsibleWork#reach_vm!), and once its first boot
     # is done. Its key is pinned as any new instance's is. One the inventory has another name for is reached by that name.
