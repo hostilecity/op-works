@@ -10,6 +10,8 @@ class VsphereGuestinfo
   class Refused < Error; end
   # The host answered a request with a fault: it was not done. Any other Error, and no answer, leaves that open.
   class Fault < Error; end
+  # The account lacks a privilege the request needs: it was not done.
+  class Denied < Fault; end
   # A task that failed because the file or folder it names isn't there.
   class NotFound < Error; end
 
@@ -237,13 +239,20 @@ class VsphereGuestinfo
       info = object_properties(content, "Task", task, "info")
       case info.at_xpath("//vim25:state", NS)&.text
       when "success" then return info
-      when "error" then raise (faults(info).include?("FileNotFound") ? NotFound : Error), "the host's task failed: #{info.at_xpath('//vim25:localizedMessage', NS)&.text.presence || 'no reason given'}"
+      when "error" then raise task_error(info), "the host's task failed: #{info.at_xpath('//vim25:localizedMessage', NS)&.text.presence || 'no reason given'}"
       end
       raise Error, "the host's task didn't finish within #{TASK_WAIT.inspect}" if Time.current > deadline
 
       @beat.call
       sleep(TASK_POLL)
     end
+  end
+
+  def task_error(info)
+    kinds = faults(info)
+    return NotFound if kinds.include?("FileNotFound")
+
+    kinds.include?("NoPermission") ? Denied : Error
   end
 
   def find(search_index, inventory_path)
@@ -270,7 +279,12 @@ class VsphereGuestinfo
 
   def soap(body)
     response = raw_soap(body)
-    raise (fault_text(response) ? Fault : Error), "the host answered #{fault(response)}" unless response.ok?
+    unless response.ok?
+      kind = if faults(Nokogiri::XML(response.body)).include?("NoPermission") then Denied
+      else fault_text(response) ? Fault : Error
+      end
+      raise kind, "the host answered #{fault(response)}"
+    end
 
     Nokogiri::XML(response.body)
   end

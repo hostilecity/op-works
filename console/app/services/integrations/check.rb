@@ -51,7 +51,7 @@ module Integrations
     def failed(text) = record(false, text)
 
     # A failure that doesn't fail the test (Integration.passed?): only the feature that needs it is refused.
-    def optional_failed(text) = record(false, text, optional: true)
+    def optional_failed(text, fields = {}) = record(false, text, fields, optional: true)
 
     # A failure later checks can't go on from.
     def stop(text)
