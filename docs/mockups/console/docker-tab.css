@@ -1,0 +1,60 @@
+/* The Docker tab (SERVICE-TABS-DOCKER), redrawn 2026-12-23. Builds on settings-tab.css, services-v3.css and instance-actions.css. */
+.ip .dk-t{max-width:860px;display:flex;flex-direction:column;gap:12px}
+.ip .figs .dk-t{max-width:none}
+.ip .asof2{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;min-height:30px}
+.ip .asof2 .btn2{margin-left:auto}
+.ip .cts{background:#fff;border:1px solid var(--rule);border-radius:10px;container-type:inline-size}
+.ip .ct-h{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:14px 16px 14px 20px}
+.ip .ct-h h2,.ip .du-h h2{font-size:15px;font-weight:600}
+.ip .ct-t{margin-left:auto}
+.ip .cts .why,.ip .du .why{font-size:13px;color:var(--muted);line-height:1.4}
+.ip .cts ul{list-style:none;margin:0;padding:0}
+.ip .ct{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) 150px;gap:4px 16px;align-items:center;padding:12px 16px 12px 20px;border-top:1px solid #eceff2}
+.ip .ct-n h3{font-size:14px;font-weight:600;overflow-wrap:anywhere}
+.ip .ct-n h3 a{color:var(--ink);text-decoration:none}
+.ip .ct-n h3 a:hover{color:var(--accent);text-decoration:underline}
+.ip .ct-s{display:flex;flex-direction:column;gap:2px;font-size:14px}
+.ip .ct-a{display:flex;gap:8px}
+.ip .ct-p{grid-column:1 / -1;font-size:13px;color:var(--warn)}
+.ip .ct:has(.stt.bad) .ct-p{color:var(--bad)}
+.ip .ct-e{padding:0 20px 16px;color:var(--muted);font-size:14px}
+.ip .du{padding:14px 16px 14px 20px;display:flex;flex-direction:column;gap:10px}
+.ip .du-h{display:flex;align-items:baseline;gap:12px}
+.ip .du-k{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 18px;font-size:13px;color:var(--muted)}
+.ip .du-f{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;font-size:14px;min-height:30px}
+.ip .du-f > :last-child:not(:first-child){margin-left:auto}
+.ip .du-n{display:inline-flex;align-items:center;gap:8px}
+.dlg .logs2{max-height:440px;overflow:auto;background:#1b1f24;color:#d7dde3;border-radius:8px;padding:10px 12px;font-family:"Roboto Mono",ui-monospace,Menlo,monospace;font-size:12px;line-height:1.6}
+.dlg .logs2 div{display:grid;grid-template-columns:64px minmax(0,1fr);gap:8px;overflow-wrap:anywhere}
+.dlg .logs2 time{color:#8b949e}
+.dlg .logs2 .e{color:#ff9b93}
+.dlg .logs2 .rd{background:#3a2f12;color:#f2cc60;border-radius:3px;padding:0 3px}
+.dlg .lg-t{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px}
+.dlg .lg-t label{display:flex;align-items:center;gap:8px}
+.dlg .lg-t .fld{width:auto}
+.dlg .lg-e{display:flex;align-items:center;gap:10px;padding:18px 0}
+.dlg .lg-e.bad{color:var(--bad)}
+.dlg .spin{width:14px;height:14px;box-sizing:border-box;border-radius:50%;border:2px solid #d2e3fc;border-top-color:var(--accent);flex:none}
+.dlg ul.kept4{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:4px;font-size:14px}
+.dlg ul.imgs{list-style:none;margin:0;padding:0;font-size:13.5px}
+.dlg ul.imgs li{display:flex;justify-content:space-between;gap:16px;padding:7px 0;border-top:1px solid #eceff2}
+.dlg ul.imgs li span:last-child{white-space:nowrap}
+.dlg ul.imgs .mono{overflow-wrap:anywhere}
+/* A narrow card, on a phone or in a figure: name and state side by side, the buttons under them. */
+@container (max-width:560px){
+  .ip .ct-h{padding:14px 16px}
+  .ip .ct{grid-template-columns:minmax(0,1fr) auto;padding:12px 16px}
+  .ip .ct-s{text-align:right;align-items:flex-end}
+  .ip .ct-a{grid-column:1 / -1;grid-row:3}
+  .ip .ct-p{grid-row:2}
+  .ip .ct-a:empty{display:none}
+}
+@media (max-width:760px){
+  .ip .ct-h{padding:14px 16px}
+  .ip .du{padding:14px 16px}
+  .ip .du-f > .btn2{flex:1 1 100%;justify-content:center;min-height:40px}
+  .ip .ct-a .btn2{flex:1 1 0;justify-content:center;min-height:40px}
+  .dlg .logs2 div{grid-template-columns:minmax(0,1fr);gap:0}
+  .dlg .logs2 div + div{margin-top:4px}
+  .dlg .df .btn2{flex:1 1 auto;justify-content:center}
+}

@@ -1248,19 +1248,19 @@
   blocked_by: [RUNNER-REGISTRATION-SCOPE]
 
 - key: SERVICE-TABS-DOCKER
-  title: "FR-4.2, FR-6.7: a Docker tab with containers, logs, restarts, DNS checks and disk use"
+  title: "FR-4.2, FR-6.7: a Docker tab with containers, logs, restarts and disk use"
   milestone: 8
   labels:
   - "area:console"
   - "area:worker"
   - "security"
-  covers: [FR-4.2, FR-6.7]
+  covers: [FR-4.2, FR-6.7, FR-S.1, FR-S.4, FR-S.6]
   spec: specs/service-tabs-docker.md
-  goal: "A VM with docker has a Docker tab listing its containers with health, uptime, restart policy, ports, DNS check and image hints, with redacted logs, restarts, and removing unused images as audited worker runs."
+  goal: "An instance with docker has a Docker tab: its containers with their state and details, their logs on demand, restarts, and removing unused images, each action an audited run."
   done:
-  - "One read-only docker_read run fills the tab with its time and a Refresh; Restart all is MOVE-RESTARTS-SERVICES's run, and restarting one container uses the same order rules and check."
-  - "Logs are redacted on the worker (best effort) and sent on a stream that writes no RunLogLine; a spec proves run_log_lines holds no container line and no known secret reaches the browser or Activity."
-  - "Remove unused images keeps every image a container uses, stopped ones too, and asks first; each action is in Activity with who started it."
+  - "One read-only docker_read run fills the tab, hourly and by Refresh, and keeps no container's environment, command or labels; restarts are the services_restart run, for all or one, and wait their turn."
+  - "Logs are read only when asked for, hidden as well as we can, shown only to who asked and stored nowhere: a marker in a container's log is found in no table, file, log or error report."
+  - "Remove unused images keeps every image a container uses, stopped ones too, and asks first; each action is in Activity with who started it. The built screens match the mockups redrawn on 2026-12-23."
   blocked_by: [SERVICES-MARKETPLACE, MOVE-RESTARTS-SERVICES]
 
 - key: FLEET-AGENT-SERVICE
