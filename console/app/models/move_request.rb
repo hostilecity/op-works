@@ -53,6 +53,9 @@ class MoveRequest
     instance.id.present? && AuditEvent.exists?(action: Audit::Actions::MOVE_RECORDED_BY_HAND, target_type: "Instance", target_id: instance.id)
   end
 
+  # The same by tenant (its key) and name, for a job, whose instance may be gone.
+  def self.console_named?(tenant, name) = console_vm?(Instance.current.find_by(tenant:, name:) || Instance.new(tenant:, name:))
+
   def console_vm? = self.class.console_vm?(instance)
 
   # Every new tenant but its own, for the select: ready ones that have room can be chosen; legacy tenants never appear.

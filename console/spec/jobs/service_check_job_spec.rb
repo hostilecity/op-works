@@ -29,7 +29,7 @@ RSpec.describe Runs::ServiceCheckJob do
     ServiceSecret.put!(name: "STG_DB_PASSWORD", value: "staging-database-password", actor: operator)
     fake.join("inventory.json").write({ "_meta" => { "hostvars" => hostvars } }.to_json)
     recap
-    record = %(ruby -rjson -e 'vars = ARGV.find { _1.start_with?("@") }&.delete_prefix("@"); File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..], dir: Dir.pwd, env: ENV.to_h, key: (File.read(ENV["ANSIBLE_PRIVATE_KEY_FILE"]) rescue nil), key_mode: (File.stat(ENV["ANSIBLE_PRIVATE_KEY_FILE"]).mode & 0o777 rescue nil), vars: (JSON.parse(File.read(vars)) if vars), vars_mode: (File.stat(vars).mode & 0o777 if vars) }.to_json) }' -- "$(basename "$0")" "$@")
+    record = %(ruby --disable-gems -rjson -e 'vars = ARGV.find { _1.start_with?("@") }&.delete_prefix("@"); File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..], dir: Dir.pwd, env: ENV.to_h, key: (File.read(ENV["ANSIBLE_PRIVATE_KEY_FILE"]) rescue nil), key_mode: (File.stat(ENV["ANSIBLE_PRIVATE_KEY_FILE"]).mode & 0o777 rescue nil), vars: (JSON.parse(File.read(vars)) if vars), vars_mode: (File.stat(vars).mode & 0o777 if vars) }.to_json) }' -- "$(basename "$0")" "$@")
     { "git" => <<~SH, "ansible-inventory" => %(cat "#{fake}/inventory.json"), "ansible-playbook" => <<~PLAY }.each do |tool, body|
       case "$1" in
         clone) mkdir -p "$8/ansible" && echo "Cloning into '$8'..." ;;
@@ -127,6 +127,16 @@ RSpec.describe Runs::ServiceCheckJob do
       expect(vars).not_to have_key("ansible_host")
       expect(log).to include("its address couldn't be read over the vSphere API (refused [vsphere_password])")
       expect(log).not_to include("p" * 20)
+    end
+
+    # VM names are unique across tenants, but a retired one's may be used again in another.
+    it "goes by name for an instance that another tenant's new one shares its name with" do
+      new_tenant!("lab", posture: "protected", vlan_id: 2702, subnet: "10.27.192.16/28", state: "ready", interface_identifier: "opt10", root_written: true)
+      created.update_columns(root: "lab", target_path: "tf-config/tenants/lab/instance_web.tf")
+      expect(checked.first).not_to have_key("ansible_host")
+      expect(guest).not_to have_received(:ipv4)
+      created.update_columns(root: "shop", target_path: "tf-config/tenants/shop/instance_web.tf")
+      expect(checked.first).to include("ansible_host" => "10.27.192.3")
     end
 
     it "goes by name when the inventory's name isn't its own, once it isn't new, or without vSphere" do

@@ -1,7 +1,9 @@
 module Runs
   # Database and disk sizes of one instance (P5-SIZES, FR-5.5): ansible-playbook sizes.yml from main, limited to its
   # host, read-only. The play prints one OP_WORKS_SIZES line, which this reads back from the log and keeps as
-  # SizeSamples. Daily for every current instance (SizeChecksJob).
+  # SizeSamples. Daily for every current instance (SizeChecksJob), and once a request's apply created one (Runs::ApplyJob):
+  # with no volumes and no services, nothing else would log in to it that day, so its SSH host key wouldn't be pinned and
+  # it couldn't be renamed (Runs::RenameAnsible#reach).
   class SizeCheckJob < RunJob
     include AnsibleWork
 
@@ -9,7 +11,7 @@ module Runs
     NEEDED = %w[github_app vm_access].freeze
     parameter :tenant, :tenant
     parameter :instance, :name
-    limits_concurrency to: 1, key: ->(run_id) { "ansible:#{Run.find(run_id).parameters['instance']}" }, duration: 1.hour
+    limits_concurrency to: 1, key: ->(run_id) { "ansible:#{Run.find(run_id).parameters['instance']}" }, duration: 2.hours
 
     MARKER = "OP_WORKS_SIZE ".freeze
     READS_REPORTS = true
@@ -20,7 +22,9 @@ module Runs
       tenant, name = run.parameters.values_at("tenant", "instance")
       in_workspace(run) do |workspace|
         run.update_columns(commit_sha: clone(log, workspace))
-        host = ansible_host(log, workspace, tenant, name)
+        created = creating_request(tenant, name)
+        host = ansible_host(log, workspace, tenant, name, by_name: created.present?)
+        first_contact!(log, workspace, host, created, tenant, name) if created
         recap = playbook(log, workspace, host, {}, check: false, file: "sizes.yml")
         raise Runs::Failure.new("check_failed", "The size check didn't finish#{": #{recap.unreachable} unreachable, #{recap.failed} failed" if recap}.") unless recap&.finished?
 
@@ -36,6 +40,31 @@ module Runs
     end
 
     private
+
+    # A new instance: at the address its guest tools report, once it has one (AnsibleWork#reach_vm!), and once its first boot
+    # is done. Its key is pinned as any new instance's is. One the inventory has another name for is reached by that name.
+    def first_contact!(log, workspace, host, created, tenant, name)
+      return unless own_name?(host, created)
+
+      open_vsphere!(log)
+      reach_vm!(log, host, created, Tenant.by_key(tenant), name, stopped: "nothing was measured")
+      booted = playbook(log, workspace, host, {}, check: false, file: "first_boot.yml")
+      refuse_unreached!(name)
+      raise Runs::Failure.new("check_failed", "#{name}'s first boot didn't finish: nothing was measured.") unless booted&.finished?
+    end
+
+    # Only a new instance's check needs vSphere, so any other goes on without it.
+    def open_vsphere!(log)
+      vsphere = Integration.for("vsphere")
+      raise Runs::Failure.new("error", "vSphere isn't set up in Settings, Integrations: nothing was measured") unless vsphere.set_up?
+
+      password = vsphere.credential
+      log.add_secret("vsphere_password", password)
+      @integrations = @integrations.merge("vsphere" => vsphere)
+      @credentials = @credentials.merge("vsphere" => password)
+    rescue CredentialBox::Unreadable, CredentialBox::NoKey
+      raise Runs::Failure.new("error", "the vSphere credential can't be opened by this worker: test it in Settings. Nothing was measured")
+    end
 
     # The play's reports, one debug line per subject ("msg": "OP_WORKS_SIZE [kind, subject, bytes, capacity]"), each
     # checked for its shape. The run sets Ansible's default output, so the lines are the same whatever ansible.cfg says.

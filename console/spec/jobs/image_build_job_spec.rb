@@ -41,7 +41,7 @@ RSpec.describe Runs::ImageBuildJob do
     fake.join("packer").write(<<~SH)
       #!/bin/sh
       FAKE_CALLS="#{fake}/calls"; export FAKE_CALLS
-      ruby -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..], dir: Dir.pwd, env: ENV.to_h }.to_json) }' -- packer "$@"
+      ruby --disable-gems -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..], dir: Dir.pwd, env: ENV.to_h }.to_json) }' -- packer "$@"
       [ "$1" = init ] && { echo "Installed plugin github.com/hashicorp/vsphere"; exit 0; }
       for arg; do case "$arg" in -var=preseed_url=*) cp "#{workspaces}/preseed/${arg##*/}" "#{fake}/served.cfg" ;; esac; done
       [ -f "#{fake}/guest_says_checksum" ] && { echo "==> vsphere-iso.debian13: Provisioning with shell script: scripts/base.sh"; echo "==> vsphere-iso.debian13: sha256sum: WARNING: 1 computed checksums did NOT match"; echo "==> vsphere-iso.debian13: Timeout waiting for SSH."; exit 1; }
@@ -360,6 +360,36 @@ RSpec.describe Runs::ImageBuildJob do
       expect(described_class.sweep!).to eq(0) # the live build keeps its output and its preseed
       FileUtils.rm_rf(workspaces.join("preseed"))
       expect(described_class.sweep!).to eq(0)
+    end
+  end
+
+  # A database restored from an older backup, or made new (OPS-CONSOLE-RECOVERY), beside the images as they are.
+  describe "an image the records don't know" do
+    def folder(version, *files) = images.join(version).tap { |dir| FileUtils.mkdir_p(dir) && files.each { dir.join(_1).write("0" * 64) } }
+
+    def record(version, state) = Image.create!(family: "debian13", version:, build_run: run, state:)
+
+    it "stays when the worker starts, unless its build failed with the OVA cut off and nothing names it" do
+      unknown = folder("debian13-2026-w50", "debian13-2026-w50.ova", "debian13-2026-w50.ova.sha256")
+      by_hand = folder("debian13-2026-w49", "debian13-2026-w49.ova")
+      record("debian13-2026-w48", "failed") # building when the backup was taken, finished since
+      finished = folder("debian13-2026-w48", "debian13-2026-w48.ova", "debian13-2026-w48.ova.sha256")
+      %w[debian13-2026-w47 debian13-2026-w46].each { record(_1, "failed") }
+      cut_off = folder("debian13-2026-w47", "debian13-2026-w47.ova")
+      named = folder("debian13-2026-w46", "debian13-2026-w46.ova")
+      allow(Image).to receive(:paths_in_use).and_return(Set[named.join("debian13-2026-w46.ova").to_s])
+      partial = folder("debian13-2026-w45", "disk.vmdk")
+
+      expect(described_class.sweep!).to eq(2)
+      expect([ unknown, by_hand, finished, named ]).to all(exist)
+      expect([ cut_off, partial ].map(&:exist?)).to eq([ false, false ])
+    end
+
+    it "never gives its name to a new build, which would delete it when it failed" do
+      taken = folder(Image.next_version("debian13"), "x.ova")
+      described_class.perform_now(run.id)
+      expect(Image.sole.version).to eq("#{taken.basename}-2")
+      expect(taken.join("x.ova")).to exist
     end
   end
 

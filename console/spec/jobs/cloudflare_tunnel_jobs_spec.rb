@@ -65,18 +65,18 @@ RSpec.describe "Cloudflare Tunnel jobs" do
     answer("lock_after", %(# This file is maintained automatically by "terraform init".\n\n#{random_lock}))
     plan_json(tunnel_plan)
     recap
-    record = %(ruby -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..], dir: Dir.pwd, env: ENV.to_h }.to_json) }' -- "$(basename "$0")" "$@")
+    record = %(ruby --disable-gems -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..], dir: Dir.pwd, env: ENV.to_h }.to_json) }' -- "$(basename "$0")" "$@")
     { "ansible-inventory" => %(cat "#{fake}/inventory.json"),
       # Each prints the secrets it was given, as a tool's own error could, so a spec sees that the log masks them.
       "ansible-playbook" => <<~SH,
         if [ -n "$OP_WORKS_TUNNEL_CREDENTIAL" ]; then
           echo "credential: $OP_WORKS_TUNNEL_CREDENTIAL"
-          ruby -rjson -e 'puts "secret alone: " + JSON.parse(ENV.fetch("OP_WORKS_TUNNEL_CREDENTIAL")).fetch("TunnelSecret")'
+          ruby --disable-gems -rjson -e 'puts "secret alone: " + JSON.parse(ENV.fetch("OP_WORKS_TUNNEL_CREDENTIAL")).fetch("TunnelSecret")'
         fi
         echo "PLAY RECAP ****"; cat "#{fake}/recap"; echo
       SH
       "terraform" => <<~SH }.each do |tool, body|
-        if [ -n "$GOOGLE_CREDENTIALS" ]; then ruby -rjson -e 'warn "bucket key: " + JSON.parse(ENV.fetch("GOOGLE_CREDENTIALS")).fetch("private_key").lines[1]'; fi
+        if [ -n "$GOOGLE_CREDENTIALS" ]; then ruby --disable-gems -rjson -e 'warn "bucket key: " + JSON.parse(ENV.fetch("GOOGLE_CREDENTIALS")).fetch("private_key").lines[1]'; fi
         case "$1" in
           init) echo "Terraform has been successfully initialized!"; [ "$2" = "-backend=false" ] || touch .initialised; if [ "$2" = "-backend=false" ]; then cp "#{fake}/lock_after" .terraform.lock.hcl; fi ;;
           plan) echo "Plan: 2 to add, 0 to change, 0 to destroy."; exit "$(cat "#{fake}/plan_exit")" ;;
@@ -172,12 +172,12 @@ RSpec.describe "Cloudflare Tunnel jobs" do
       stub_request(:get, %r{/dns_records}).to_return(status: 500, body: "{}")
       change = propose([ services([ route ]), { "tunnel" => tunnel.merge("routes" => [ "shadetree.hostilecity.net" ]) } ], title: "Route")
       _run, change = proposed(change)
-      expect(change.failure).to eq("Cloudflare didn't answer the record lookup for shadetree.hostilecity.net (HTTP 500): nothing was pushed")
+      expect(change.failure).to eq("Cloudflare didn't answer the record lookup for shadetree.hostilecity.net (HTTP 500): nothing was pushed. Wait a moment, then try again")
 
       stub_request(:get, %r{/dns_records}).to_raise(Errno::ECONNREFUSED)
       change = propose([ services([ route ]), { "tunnel" => tunnel.merge("routes" => [ "shadetree.hostilecity.net" ]) } ], title: "Route")
       _run, change = proposed(change)
-      expect(change.failure).to eq("couldn't reach api.cloudflare.com (ECONNREFUSED)")
+      expect(change.failure).to eq("couldn't reach api.cloudflare.com (ECONNREFUSED): nothing was pushed. Wait a moment, then try again")
 
       cloudflare_checked!("example.org", account:)
       change = propose([ services([ route ]), { "tunnel" => tunnel.merge("routes" => [ "shadetree.hostilecity.net" ]) } ], title: "Route")

@@ -33,7 +33,7 @@ RSpec.describe Runs::VolumesJob do
     allow(VsphereGuestinfo).to receive(:new).and_return(guest)
     hostvars = { host => { "instance_tenant" => "web", "instance_name" => "web", "instance_volumes" => [ { "name" => "data", "unit" => 1 } ] } }
     fake.join("inventory.json").write({ "_meta" => { "hostvars" => hostvars } }.to_json)
-    record = %(ruby -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..] }.to_json) }' -- "$(basename "$0")" "$@")
+    record = %(ruby --disable-gems -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..] }.to_json) }' -- "$(basename "$0")" "$@")
     { "git" => <<~SH, "ansible-inventory" => %(cat "#{fake}/inventory.json"), "ansible-playbook" => %(cat "#{fake}/out") }.each do |tool, body|
       case "$1" in
         clone) mkdir -p "$8/ansible" ;;
@@ -78,7 +78,7 @@ RSpec.describe Runs::VolumesJob do
       expect(lines(mount)).to include(a_string_including("not one in tenant web's 10.27.192.0/28: its volumes weren't checked"))
     end
 
-    it "goes by name once it isn't new, or its DNS name was changed since" do
+    it "goes by name once it isn't new, or when the inventory has another name for it" do
       created.update!(files: [ { "write" => write.merge("dns_name" => "shop") } ])
       expect(mount.state).to eq("succeeded")
       created.update!(files: [ { "write" => write } ], merged_at: 3.hours.ago)
@@ -222,6 +222,18 @@ RSpec.describe Runs::VolumesJob do
         expect([ retried.state, fake.join("known_used").read.strip ]).to eq([ "succeeded", known.to_s ])
         expect(connection.keys).not_to include("ansible_host")
         expect(lines(retried).grep(/Connecting|Trusted/)).to be_empty
+      end
+
+      it "takes the new key on that first contact even after a change of its DNS name, and only the pinned one from then on" do
+        change = rebuild!
+        change.update_columns(host_key_retrust_at: Time.current)
+        renamed = ChangeRequest.new(root: "web", title: "Change web's DNS name", kind: "rename", renamed_from: "web", state: "applied", rename_step: "done", target_path: change.target_path, merged_at: Time.current,
+                                    merge_sha: "d" * 40, rename_facts: { "dns" => [ "old.example.net", host ] }, files: [ { "write" => values } ], **ChangeRequest.requested_by(operator))
+        renamed.save!(validate: false)
+        expect(mount_after(change).state).to eq("succeeded")
+        expect(connection["ansible_ssh_args"]).to include("StrictHostKeyChecking=accept-new", "ssh/first_contact_known_hosts")
+        expect(mount_after(change).state).to eq("succeeded")
+        expect(connection["ansible_ssh_args"]).to include("StrictHostKeyChecking=yes", "UserKnownHostsFile=#{known} ")
       end
 
       it "leaves the shared file and the mark when the run doesn't finish, so Retry tries again" do

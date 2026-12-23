@@ -38,9 +38,18 @@ module Runs
     BUSY = "OP_WORKS_RESTORE_BUSY ".freeze
     NO_TIME = "OP_WORKS_RESTORE_NO_TIME".freeze
 
+    # Why a Replace can't run on the instance, or nil: it cuts the app off from its database, which on the console's own
+    # instance is the one the worker doing it uses. A restore into a new database is fine there.
+    def self.replace_refusal(tenant, name)
+      "#{name} runs this console: replacing its database would cut the console off." if MoveRequest.console_named?(tenant, name)
+    end
+
     def execute(run, log)
       tenant, name, database, into, time, mode = run.parameters.values_at("tenant", "instance", "database", "into", "time", "mode")
       replace = mode == "replace"
+      refusal = self.class.replace_refusal(tenant, name) if replace
+      raise Runs::Failure.new("refused", "#{refusal} Nothing was replaced") if refusal
+
       @timeout = REPLACE_TIMEOUT if replace
       into = replace ? "#{database.first(53)}_restoring" : (into || "#{database}_restored".first(63))
       keep = "#{database.first(43)}_before_#{Time.current.utc.strftime('%Y%m%d%H%M')}" if replace
