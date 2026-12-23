@@ -51,7 +51,7 @@ class ServiceCatalog
   # The GitHub runner (RUNNER-REGISTRATION-SCOPE): its target is chosen from the GitHub App integration's last test, so it
   # is installed from an instance's Services tab, not a request's Services step, and its apply mints its runners' tokens.
   RUNNER = "github_runner".freeze
-  FIELDS = %w[name title version description installed_by depends_on inputs ports check uninstall category icon part_of removes family_gate egress].freeze
+  FIELDS = %w[name title version description installed_by depends_on inputs ports check uninstall category icon part_of removes family_gate egress summary].freeze
   INPUT_FIELDS = %w[label type required together_with description choices max reserved fixed default default_path folder].freeze
   # A volume input's folder on a volume, and its path on the system disk.
   FOLDER = %r{\A[a-z0-9][a-z0-9._-]{0,62}(?:/[a-z0-9][a-z0-9._-]{0,62}){0,3}\z}
@@ -62,10 +62,13 @@ class ServiceCatalog
   # category and icon are optional (a role without them shows under All, with the box glyph); part_of names the role this
   # one is configured through: it has no card or tab of its own and is added and removed with that role.
   # removes: what Remove means (REMOVALS). family_gate: the gate an image family must pass (FAMILY_GATES), or nil. egress:
-  # the destinations the service needs out of a protected or private tenant, in words, for its card and dialog.
+  # the destinations the service needs out of a protected or private tenant, in words, for its card and dialog. summary:
+  # what it is in one short line, for Request instance's cards; the description without one.
   Entry = Data.define(:name, :title, :version, :description, :installed_by, :depends_on, :inputs, :ports, :check, :uninstall, :category, :icon, :part_of,
-                      :removes, :family_gate, :egress) do
-    def initialize(removes: "stop_managing", family_gate: nil, egress: [], **rest) = super
+                      :removes, :family_gate, :egress, :summary) do
+    def initialize(removes: "stop_managing", family_gate: nil, egress: [], summary: nil, **rest) = super
+
+    def short = summary || description
 
     def ansible? = installed_by == "ansible"
 
@@ -209,14 +212,17 @@ class ServiceCatalog
     raise Invalid, "#{role}: removes must be one of #{REMOVALS.join(', ')}" if data.key?("removes") && !REMOVALS.include?(data["removes"])
     raise Invalid, "#{role}: family_gate must be one of #{FAMILY_GATES.join(', ')}" if data.key?("family_gate") && !FAMILY_GATES.include?(data["family_gate"])
     raise Invalid, "#{role}: egress must list destinations in words" if data.key?("egress") && !egress?(data["egress"])
+    raise Invalid, "#{role}: summary must be one line of 1 to 80 characters" if data.key?("summary") && !line?(data["summary"])
 
     Entry.new(name: role, title: data["title"], version: data["version"], description: data["description"], installed_by: data["installed_by"],
               depends_on: Array(data["depends_on"]), inputs:, ports: Array(data["ports"]), check: data["check"], uninstall: data["uninstall"],
               category: data["category"], icon: data["icon"] || "box", part_of: data["part_of"], removes: data["removes"] || "stop_managing",
-              family_gate: data["family_gate"], egress: Array(data["egress"]))
+              family_gate: data["family_gate"], egress: Array(data["egress"]), summary: data["summary"])
   end
 
-  def egress?(value) = value.is_a?(Array) && value.all? { _1.is_a?(String) && _1.strip.length.between?(1, 80) }
+  def egress?(value) = value.is_a?(Array) && value.all? { line?(_1) }
+
+  def line?(value) = value.is_a?(String) && value.strip.length.between?(1, 80) && value.lines.one?
 
   def check_spec(role, inputs, key, spec)
     raise Invalid, "#{role}.#{key}: input names are lowercase identifiers" unless IDENTIFIER.match?(key.to_s)

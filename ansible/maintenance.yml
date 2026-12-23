@@ -28,7 +28,8 @@
     - name: Look whether it can be switched
       ansible.builtin.script:
         cmd: >-
-          roles/cloudflare_tunnel/files/tunnel_state.py look {{ {'app': maintenance_app, 'turn': maintenance_turn, 'renamed': maintenance_renamed} | to_json | quote }}
+          roles/cloudflare_tunnel/files/tunnel_state.py look
+          {{ {'app': maintenance_app, 'turn': maintenance_turn, 'renamed': maintenance_renamed} | to_json | quote }}
         executable: python3
       register: maintenance_look
       changed_when: false
@@ -56,7 +57,8 @@
         - name: Change the one name, and restart cloudflared
           ansible.builtin.script:
             cmd: >-
-              roles/cloudflare_tunnel/files/tunnel_state.py turn {{ {'app': maintenance_app, 'turn': maintenance_turn, 'renamed': maintenance_renamed} | to_json | quote }}
+              roles/cloudflare_tunnel/files/tunnel_state.py turn
+              {{ {'app': maintenance_app, 'turn': maintenance_turn, 'renamed': maintenance_renamed} | to_json | quote }}
             executable: python3
           register: maintenance_switch
           changed_when: true

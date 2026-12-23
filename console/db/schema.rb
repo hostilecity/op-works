@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_22_130000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_22_160000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -236,6 +236,22 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_130000) do
     t.check_constraint "promoted_at IS NULL OR state::text = 'built'::text", name: "images_promoted_is_built"
     t.check_constraint "state::text <> 'built'::text OR commit_sha IS NOT NULL AND iso_sha256 IS NOT NULL AND ova_path IS NOT NULL AND ova_sha256 IS NOT NULL AND built_at IS NOT NULL", name: "images_built_has_facts"
     t.check_constraint "state::text = ANY (ARRAY['building'::character varying::text, 'built'::character varying::text, 'failed'::character varying::text])", name: "images_state"
+  end
+
+  create_table "instance_drafts", id: :uuid, default: nil, force: :cascade do |t|
+    t.bigint "operator_id", null: false
+    t.bigint "change_request_id"
+    t.jsonb "form", default: {}, null: false
+    t.integer "reached", default: 0, null: false
+    t.string "tried", default: [], null: false, array: true
+    t.integer "revision", default: 0, null: false
+    t.integer "next_row", default: 1, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["change_request_id"], name: "index_instance_drafts_on_change_request_id"
+    t.index ["operator_id"], name: "index_instance_drafts_on_operator_id"
+    t.index ["updated_at"], name: "index_instance_drafts_on_updated_at"
+    t.check_constraint "jsonb_typeof(form) = 'object'::text", name: "instance_drafts_form_is_object"
   end
 
   create_table "instance_services", force: :cascade do |t|
@@ -682,6 +698,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_130000) do
   add_foreign_key "change_requests", "runs", column: "fleet_run_id"
   add_foreign_key "change_requests", "runs", column: "plan_run_id"
   add_foreign_key "images", "runs", column: "build_run_id"
+  add_foreign_key "instance_drafts", "change_requests", on_delete: :cascade
+  add_foreign_key "instance_drafts", "operators", on_delete: :cascade
   add_foreign_key "instances", "runs", column: "last_plan_run_id", on_delete: :nullify
   add_foreign_key "integrations", "runs", column: "last_check_run_id", on_delete: :nullify
   add_foreign_key "maintenances", "instances", on_delete: :cascade

@@ -1,0 +1,42 @@
+<%# Services: which, with their settings, and the disk of each that stores data (mockups request-steps-services*.html). A
+    card opens when it is ticked, by CSS alone; what a ticked service needs is ticked and locked by the script, or after
+    Continue without it. The disk is asked, with nothing chosen, when the request has a volume. %>
+<% cards = @request.service_cards %>
+<% locked = @request.locked %>
+<% access = Integration.for("vm_access").set_up? %>
+<% closed = %w[protected private].include?(@request.tenant_record&.posture) %>
+<section class="rs-panel" aria-labelledby="step_heading" data-controller="service-picker">
+  <div class="rs-sec">
+    <h2 id="step_heading">Services</h2>
+    <%= request_errors(request_problems(:services), id: "vm_request_services_error") if cards.empty? %>
+    <% if cards.empty? %>
+      <p class="hint" id="no_services">No services yet. <%= link_to "Refresh on Instances", instances_path, target: "_blank", rel: "noopener", class: "text-primary underline" %></p>
+    <% elsif !access %>
+      <div class="act-line fail" role="alert" id="no_access"><%= status(:fail, "") %><span class="msg">Services can’t be installed until Instance access is set up.</span><span class="end"><%= link_to "Set it up", edit_integration_path("vm_access"), target: "_blank", rel: "noopener" %></span></div>
+    <% else %>
+      <%= hidden_field_tag "vm_request[shown]", "1", id: nil %>
+      <% if @request.volumes? %><p class="rs-sub">Where a service keeps its data can’t be changed later.</p><% end %>
+      <div class="mk-top">
+        <div class="mk-search">
+          <%= icon(:search, size: 16) %>
+          <label for="services_step_q" class="sr-only">Search services</label>
+          <input type="search" id="services_step_q" placeholder="Search services" autocomplete="off" data-service-picker-target="search" data-action="input->service-picker#filter keydown.enter->service-picker#stay">
+        </div>
+        <% counts = cards.filter_map(&:category).tally %>
+        <div class="mk-cats" role="group" aria-label="Category">
+          <button type="button" class="mk-cat cursor-pointer" aria-current="true" data-service-picker-target="chip" data-category="" data-action="service-picker#choose">All <span class="c"><%= cards.size %></span></button>
+          <% ServiceCatalog::CATEGORIES.each do |key, label| %>
+            <% next unless counts.key?(key) %>
+            <button type="button" class="mk-cat cursor-pointer" data-service-picker-target="chip" data-category="<%= key %>" data-action="service-picker#choose"><%= label %> <span class="c"><%= counts[key] %></span></button>
+          <% end %>
+        </div>
+      </div>
+      <div class="pks">
+        <% cards.each do |entry| %>
+          <%= render "service_card", entry:, needed_by: locked[entry.name], closed: %>
+        <% end %>
+      </div>
+    <% end %>
+  </div>
+  <%= render "foot", back: "volumes", forward: (cards.empty? || !access ? "Skip" : "Continue"), skip: cards.any? && access %>
+</section>

@@ -1,12 +1,12 @@
 <%# A service's inputs as fields (P4-INSTALL, SERVICES-MARKETPLACE): each by its catalog type, the required ones first and
-    the optional ones folded away unless one is set. Names are services_request[inputs][role][input], or the request
-    form's (scope). %>
+    the optional ones folded away unless one is set. Names are services_request[inputs][role][input]. Request
+    instance's cards have their own (vm_requests/service_input). %>
 <%# A release input (the fleet agent's) offers fleet-cmdb's releases, the latest first and chosen unless another is
     (releases: an Integrations::FleetReleases::Offer); with none, it says why and can't be chosen. %>
-<%# locals: (entry:, values:, scope: "services_request", compact: false, releases: nil) %>
+<%# locals: (entry:, values:, releases: nil) %>
 <% field_for = lambda do |input, spec|
-     id = "#{scope}_inputs_#{entry.name}_#{input}"
-     name = "#{scope}#{scope == 'vm_request' ? '[services]' : ''}[inputs][#{entry.name}][#{input}]"
+     id = "services_request_inputs_#{entry.name}_#{input}"
+     name = "services_request[inputs][#{entry.name}][#{input}]"
      value = service_input_text(values[input])
      control = if spec["type"] == "release"
        offer = releases || Integrations::FleetReleases::Offer.new([], "no releases were read")
@@ -20,7 +20,7 @@
        text_field_tag(name, value, id:, spellcheck: false, autocomplete: "off", placeholder: ("HH:MM" if spec["type"] == "time"), class: "fld font-mono", "aria-describedby": "#{id}_hint")
      end
      hint = spec["type"] == "release" && releases&.problem ? "No release to choose: #{releases.problem}." : service_input_hint(spec)
-     tag.div(class: [ "svc-f", ("sm:col-span-2" if spec["type"] == "secret" && !compact) ]) { safe_join([ label_tag(id, "#{spec['label']}#{' (required)' if spec['required'] && !compact}"), control, tag.span(hint, id: "#{id}_hint", class: ("sr-only" if compact || hint.blank?)) ]) }
+     tag.div(class: [ "svc-f", ("sm:col-span-2" if spec["type"] == "secret") ]) { safe_join([ label_tag(id, "#{spec['label']}#{' (required)' if spec['required']}"), control, tag.span(hint, id: "#{id}_hint", class: ("sr-only" if hint.blank?)) ]) }
    end %>
 <%# Cloudflare Tunnel's routes are set on its Tunnel tab (TunnelRoute), never typed here. %>
 <%# A release is always shown: the install chooses one. %>
