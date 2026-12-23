@@ -162,6 +162,9 @@ proxy:
     options:
       cap-drop: ALL
       cap-add: NET_BIND_SERVICE
+      # Longer than cloudflared on lb keeps an idle connection, 90 seconds: closed first here, at its usual 60, one that is
+      # being used again would fail now and then.
+      env: KAMAL_PROXY_IDLE_TIMEOUT=120s
       security-opt: no-new-privileges
 
 logging:

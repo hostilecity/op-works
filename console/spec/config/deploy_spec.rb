@@ -48,7 +48,10 @@ RSpec.describe "config/deploy.yml" do
 
   # Kamal refuses to deploy to an older one (GHSA-4php-9m4f-pxp7): a new Kamal that needs more than this says so here.
   it "runs the kamal-proxy this Kamal needs, which the Deploy workflow puts in an older one's place" do
-    expect(config.proxy_run("console.lan").image).to eq("basecamp/kamal-proxy:#{Kamal::Configuration::Proxy::Run::MINIMUM_VERSION}")
+    run = config.proxy_run("console.lan")
+    expect(run.image).to eq("basecamp/kamal-proxy:#{Kamal::Configuration::Proxy::Run::MINIMUM_VERSION}")
+    # Hardened, and idle connections kept longer than cloudflared's 90 seconds.
+    expect(Shellwords.split(run.docker_options_args.join(" ")).join(" ")).to include("--cap-drop ALL --cap-add NET_BIND_SERVICE --env KAMAL_PROXY_IDLE_TIMEOUT=120s --security-opt no-new-privileges")
   end
 
   it "routes APP_HOST and the origin, and tells the app the origin even when ORIGIN_HOST is unset (R62-4)" do
