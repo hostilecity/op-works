@@ -111,7 +111,7 @@ RSpec.describe Runs::ContainerLogsJob do
       ServiceSecret.put!(name: "BIG_LOGIN", value: long, actor: operator)
       container(log: [ "#{"#{long} " * 5}#{'c ' * 1300}#{long} end" ]) # 7,105 before the last, of which 895 characters are read
       line = texts.sole
-      expect(line).to start_with("[hidden] [hidden]").and end_with("c c ")
+      expect(line).to start_with("[hidden] [hidden]").and end_with("c c")
       expect(line).not_to match(/l0ng|v\.v/)
       expect(line.length).to eq(5 * 9 + 2_600 + 895 - 1_200)
     end
