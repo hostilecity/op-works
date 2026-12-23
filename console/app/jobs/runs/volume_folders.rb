@@ -23,9 +23,11 @@ module Runs
                                        "The vSphere account needs Datastore > Low level file operations")
     end
 
-    # Before the merge, from the change's own files.
+    # Before the merge, from the change's own files. When vSphere can't be asked, the change waits for approval again.
     def refuse_stuck_request!(change)
-      stuck = stuck_volumes(change.new_volumes.to_h { [ _1["path"], _1["create_directories"] != false ] })
+      stuck = stuck_volumes(change.new_volumes.to_h { [ _1["path"], _1["create_directories"] != false ] }) do |why|
+        return refuse_unmerged!(change, "#{why}: nothing was merged. Approve it again once vSphere answers")
+      end
       refuse_unmerged!(change, "#{stuck_words(stuck)} Reject this change, then ask for it again. Nothing was merged") if stuck.any?
     end
 
@@ -38,11 +40,14 @@ module Runs
     end
 
     # Of those whose folder Terraform would make, each whose folder is there already, or will be for another one of these.
+    # The block, when there is one, is given why vSphere couldn't be asked.
     def stuck_volumes(files)
       guest = volume_guest if files.value?(true)
       files.select { |path, terraform| terraform && (files.keys.count { File.dirname(_1) == File.dirname(path) } > 1 || guest.folder?(File.dirname(path))) }.keys
     rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
-      raise Runs::Failure.new("error", "couldn't look for a volume's folder on the datastore (#{e.message.first(200)}): nothing was changed")
+      why = "couldn't look for a volume's folder on the datastore (#{e.message.first(200)})"
+      yield why if block_given?
+      raise Runs::Failure.new("error", "#{why}: nothing was changed")
     end
 
     def stuck_words(paths) = "#{paths.map { File.basename(_1, '.vmdk') }.to_sentence} can't be made: this was written before the console could add a volume to a folder that is there."

@@ -693,7 +693,7 @@ RSpec.describe "Volume Grow and Delete runs" do
       vm = detach({}, disks: [ *disks, { "label" => "volume-logs", "attach" => true, "path" => volume["path"], "unit_number" => 2 } ])
       json = plan(%w[create])
       disk = { "address" => "vsphere_virtual_disk.db-1_logs", "mode" => "managed", "type" => "vsphere_virtual_disk",
-               "change" => { "actions" => %w[create], "before" => nil, "after" => { "vmdk_path" => volume["path"], "size" => 5, "type" => "thin", "create_directories" => makes }, "after_unknown" => {} } }
+               "change" => { "actions" => %w[create], "before" => nil, "after" => { "vmdk_path" => volume["path"], "size" => 5, "type" => "thin", "datastore" => "datastore1", "create_directories" => makes }, "after_unknown" => {} } }
       vm["change"]["after_unknown"] = { "disk" => [ {}, {}, {} ] }
       json.merge("resource_changes" => [ disk, vm ])
     end
@@ -743,6 +743,29 @@ RSpec.describe "Volume Grow and Delete runs" do
         expect(change).to have_attributes(state: "waiting_for_approval", merge_sha: nil, failure: "#{words} Reject this change, then ask for it again. Nothing was merged")
         expect(merge).not_to have_been_requested
         expect(change.reject!(actor: operator)).to be_truthy
+      end
+
+      it "waits for approval again when vSphere can't be asked before the merge" do
+        esxi.errors = { folder?: [ Integrations::Http::Unreachable.new("esxi.lan didn't answer") ] }
+        change = apply!(add(former, makes: true))
+        expect(change).to have_attributes(state: "waiting_for_approval", merge_sha: nil, approved_plan_hash: nil,
+                                          failure: "couldn't look for a volume's folder on the datastore (esxi.lan didn't answer): nothing was merged. Approve it again once vSphere answers")
+        expect(merge).not_to have_been_requested
+        expect(change.approve!(actor: operator, plan_hash: change.plan_hash, power_off: true)).to be_truthy
+        expect(apply!(change.reload).state).to eq("applied")
+      end
+
+      it "is refused at Try again too, once merged, before anything waits for approval" do
+        esxi.folders = [ folder ]
+        change = add(former, makes: true)
+        change.update_columns(state: "failed", merge_sha:, merged_at: 1.hour.ago)
+        expect(change.plan_again!(actor: operator)).to be(true)
+        Runs::ProposeJob.perform_now(Run.where(job_type: "propose").last.id)
+        expect(change.reload).to have_attributes(state: "failed", failure: "#{words} Revert pull request #42 on GitHub, then refresh, reject this change and ask for it again. Nothing was applied")
+        esxi.folders = []
+        change.plan_again!(actor: operator)
+        Runs::ProposeJob.perform_now(Run.where(job_type: "propose").last.id)
+        expect(change.reload).to have_attributes(state: "waiting_for_approval", failure: nil)
       end
 
       it "is refused for a request with two, one of which would find the other's" do

@@ -154,10 +154,13 @@ module Runs
       end
     end
 
-    # The disk files the plan creates, by path: whether Terraform makes each one's folder (Runs::VolumeFolders).
+    # The volumes' files the plan creates, by path: whether Terraform makes each one's folder (Runs::VolumeFolders). Only a
+    # path as the console writes it (InstanceFile::VOLUME_PATH), on the volumes' own datastore: a disk written by hand may
+    # be anywhere, and its folder is Terraform's to see to.
     def new_volume_files
-      changes.select { _1["mode"] == "managed" && _1["type"] == "vsphere_virtual_disk" && _1.dig("change", "actions") == %w[create] }
-             .to_h { |change| change.dig("change", "after").then { [ self.class.volume_path(_1["vmdk_path"]), _1["create_directories"] == true ] } }
+      changes.select { _1["mode"] == "managed" && _1["type"] == "vsphere_virtual_disk" && _1.dig("change", "actions") == %w[create] }.map { _1.dig("change", "after").to_h }
+             .select { Generated::InstanceFile::VOLUME_PATH.match?(_1["vmdk_path"].to_s) && _1["datastore"] == VsphereGuestinfo::DATASTORE }
+             .to_h { [ _1["vmdk_path"], _1["create_directories"] == true ] }
     end
 
     # A volume's SCSI target, as the console and the guest number it, from the provider's unit_number, which skips the

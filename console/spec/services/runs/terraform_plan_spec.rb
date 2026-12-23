@@ -283,8 +283,11 @@ RSpec.describe Runs::TerraformPlan do
       json["configuration"] = { "root_module" => { "module_calls" => {}, "resources" => [ disk.("data", true), disk.("new", false) ] } }
       json["planned_values"] = { "root_module" => { "resources" => [ file("data", 5), file("new", 5) ] } }
       expect(described_class.new(json).volumes.to_h { [ _1.path, _1.create_directories ] }).to include("volumes/web/data.vmdk" => true, "volumes/web/new.vmdk" => false)
-      made = ->(name, **values) { disk_change(name, %w[create], nil, file(name, 5)["values"].merge(values.transform_keys(&:to_s))) }
+      made = ->(name, **values) { disk_change(name, %w[create], nil, file(name, 5)["values"].merge("datastore" => "datastore1", **values.transform_keys(&:to_s))) }
       expect(plan_with(changes: [ made.("a", create_directories: true), made.("b", create_directories: false), made.("c"), grow(1, 2) ]).new_volume_files).to eq("volumes/web/a.vmdk" => true, "volumes/web/b.vmdk" => false, "volumes/web/c.vmdk" => false)
+      # A disk written by hand: Terraform's own to make a folder for, or not.
+      elsewhere = [ "db-1/x.vmdk", "volumes/../db-1/x.vmdk", "x.vmdk", "/volumes/web/x.vmdk", "[datastore2] volumes/web/x.vmdk", "volumes/web/x/y.vmdk" ].map { |path| made.("x", vmdk_path: path) }
+      expect(plan_with(changes: [ *elsewhere, made.("y", datastore: "datastore2"), made.("z", datastore: nil) ]).new_volume_files).to be_empty
       [ %w[delete create], %w[create delete] ].product([ true, false ]).each do |actions, was|
         values = file("data", 5)["values"].merge("create_directories" => was)
         plan = plan_with(changes: [ disk_change("data", actions, values, values.merge("create_directories" => !was)) ])

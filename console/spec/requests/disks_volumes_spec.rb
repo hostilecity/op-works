@@ -141,11 +141,11 @@ RSpec.describe "Disks: volumes", :signed_in, type: :request do
       change = ChangeRequest.order(:id).last
       expect(response).to redirect_to(change_request_path(change))
       expect(change).to have_attributes(kind: "volume_add", title: "Add volume logs (10 GB) to db-1 in fleet (Legacy)", state: "proposing", target_path: "tf-config/projects/fleet/instance_db-1.tf")
-      expect(change.files).to eq([ { "write" => db_values.merge("volumes" => [ data, { "name" => "logs", "size_gb" => 10, "unit" => 2, "path" => "volumes/db-1/logs.vmdk" } ]) } ])
+      expect(change.files).to eq([ { "write" => db_values.merge("volumes" => [ data, { "name" => "logs", "size_gb" => 10, "unit" => 2, "path" => "volumes/db-1/logs.vmdk", "create_directories" => false } ]) } ])
       expect(change.file_operations.sole.last.body).to include("volume_units = {\n    data = 1\n    logs = 2\n  }", %(resource "vsphere_virtual_disk" "db-1_logs" {))
       expect(flash[:notice]).to start_with("Adding logs to db-1.")
       add(instance_id: web.id, name: "uploads", size_gb: "5")
-      expect(ChangeRequest.order(:id).last.files.sole["write"]).to include("disk_uuid" => true, "volumes" => [ { "name" => "uploads", "size_gb" => 5, "unit" => 1, "path" => "volumes/web-1/uploads.vmdk" } ])
+      expect(ChangeRequest.order(:id).last.files.sole["write"]).to include("disk_uuid" => true, "volumes" => [ { "name" => "uploads", "size_gb" => 5, "unit" => 1, "path" => "volumes/web-1/uploads.vmdk", "create_directories" => false } ])
     end
 
     it "refuses a name already on the instance or already a file, a bad name or size, and an instance it can't change, beside each field" do
