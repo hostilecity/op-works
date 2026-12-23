@@ -65,7 +65,7 @@ RSpec.describe Runs::MaintenanceJob do
     expect(run).to have_attributes(state: "succeeded", root: "edge", commit_sha: "a" * 40, summary: "web-1 is in maintenance on tunnel-1's tunnel.",
                                    parameters: { "tenant" => "edge", "instance" => "tunnel-1", "app" => "web-1", "turn" => "on" })
     play = calls("ansible-playbook").sole
-    expect(play.first(5)).to eq([ "maintenance.yml", "--limit", "tunnel-1.example.net", "--extra-vars", { maintenance_app: "web-1", maintenance_turn: "on" }.to_json ])
+    expect(play.first(5)).to eq([ "maintenance.yml", "--limit", "tunnel-1.example.net", "--extra-vars", { maintenance_app: "web-1", maintenance_turn: "on", maintenance_renamed: [] }.to_json ])
     expect(play).not_to include("--check", "playbook.yml")
     expect(copy).to have_attributes(on: true, tunnels: [ tunnel.id ], changed_by_label: operator.email, changed_at: epoch)
     expect(status).to have_attributes(state: :on, hostnames: %w[app.example.net www.example.net])
@@ -74,7 +74,7 @@ RSpec.describe Runs::MaintenanceJob do
 
     travel 1.minute
     run = switch("off")
-    expect(calls("ansible-playbook").last[4]).to eq({ maintenance_app: "web-1", maintenance_turn: "off" }.to_json)
+    expect(calls("ansible-playbook").last[4]).to eq({ maintenance_app: "web-1", maintenance_turn: "off", maintenance_renamed: [] }.to_json)
     expect(run.summary).to eq("web-1 is out of maintenance on tunnel-1's tunnel.")
     expect(copy).to have_attributes(on: false, tunnels: [], changed_by_label: operator.email)
     expect(status.state).to eq(:off)
@@ -339,7 +339,7 @@ RSpec.describe Runs::MaintenanceJob do
       travel 1.minute
       work(press("off"), press("on", "db-1"))
       expect([ status.state, status("db-1").state ]).to eq(%i[off on])
-      expect(calls("ansible-playbook").map { JSON.parse(_1[4]).values.join(" ") }).to eq([ "db-1 on", "web-1 on", "web-1 off", "db-1 on" ])
+      expect(calls("ansible-playbook").map { JSON.parse(_1[4]).values.first(2).join(" ") }).to eq([ "db-1 on", "web-1 on", "web-1 off", "db-1 on" ])
     end
 
     it "goes by the last press for one instance pressed twice" do

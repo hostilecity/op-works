@@ -68,7 +68,12 @@ class MaintenanceStatus
   def down = sides.find { _1.actual == :down }
 
   # The tunnel's own work that a queued switch waits for.
-  def waits_for = latest.select { _1.run.queued? }.filter_map { |switch| @board.busy(side_of(switch).tunnel)&.then { [ switch.tunnel, _1 ] } }.first
+  def waits_for
+    parked = latest.find { _1.run.parked? }
+    return [ Maintenance.rename_in_way(parked)&.renamed_from || parked.tunnel, "rename" ] if parked
+
+    latest.select { _1.run.queued? }.filter_map { |switch| @board.busy(side_of(switch).tunnel)&.then { [ switch.tunnel, _1 ] } }.first
+  end
 
   # Whether the tunnels say it is on, when they and the console differ.
   def there? = sides.any? { _1.actual == :on }

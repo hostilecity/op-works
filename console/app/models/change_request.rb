@@ -44,6 +44,7 @@
 # (review R91-1).
 class ChangeRequest < ApplicationRecord
   include MoveChange
+  include RenameChange
 
   # A change refused because a move holds one of its roots (TENANT-MOVE): RequestLock.hold says why on the form.
   class Held < StandardError; end
@@ -64,7 +65,9 @@ class ChangeRequest < ApplicationRecord
   # The later change of the same file that took this one's place (CHANGE-PR-CLEANUP).
   belongs_to :superseded_by, class_name: "ChangeRequest", optional: true
 
-  KINDS = %w[request resize retire services access access_migrate tenant move tidy revert tenant_root access_control access_list volume_add volume_attach volume_grow volume_delete rebuild].freeze
+  KINDS = %w[request resize retire services access access_migrate tenant move tidy revert tenant_root access_control access_list volume_add volume_attach volume_grow volume_delete rebuild rename].freeze
+  # A rename (INSTANCE-RENAME) writes an instance's files under its new name and every other file that names it; RenameChange
+  # has its files, its steps and the names.
   # A rebuild (VOLUME-REBUILD, ADR 0017) writes the instance's file again with the current image and its rebuild marker
   # set to the change's own id ([{ "write" => ... }]): the plan replaces its VM, and only it, keeping every volume.
   # Volumes (VOLUME-DISKS, ADR 0017): an Add writes the instance's file with a new volume; an Attach writes it with an
@@ -87,7 +90,7 @@ class ChangeRequest < ApplicationRecord
   # The kinds a later change of the same file supersedes when they failed unmerged (CHANGE-PR-CLEANUP): one instance's
   # file, which nothing else follows. A tenant's changes are its tenant's to end (Tenant.release!,
   # TenantDeletion), and a move's are its own (Resume, Revert, Abandon); a tenant_root change holds a whole folder.
-  SUPERSEDABLE_KINDS = %w[request resize retire services access access_migrate access_control volume_add volume_attach volume_grow volume_delete rebuild].freeze
+  SUPERSEDABLE_KINDS = %w[request resize retire services access access_migrate access_control volume_add volume_attach volume_grow volume_delete rebuild rename].freeze
   TENANT_STEPS = %w[create assign drop remove root].freeze
   # The job types each kind proposes and applies with: Terraform's, or Ansible's for a change of services (P4-INSTALL).
   PROPOSE_JOB = Hash.new("propose").merge("services" => "service_propose").freeze
@@ -147,13 +150,16 @@ class ChangeRequest < ApplicationRecord
   def audit_label = "Change ##{id}: #{title}"
 
   # The generated files, as the writer takes them: [[:write, InstanceFile] or [:delete, path]].
-  def file_operations
+  def file_operations = own_operations + unmoved_files.map { [ :write, Generated::Moved::Dropped.new(path: _1.fetch("path"), content: _1.fetch("content")) ] }
+
+  # Those of files alone, without the files written again only to leave out a done rename's block (unmoved_files).
+  def own_operations
     return [] if legacy? # its file is gone; its path stays in target_path
     return [ [ :delete_root, Tenants::Roots.path(root) ] ] if kind == "tenant_root" # the whole folder (LEGACY-TENANT-DELETE)
 
     files.reject { _1.key?("access_list") }.map do |file|
       if file.key?("write")
-        [ :write, Generated::InstanceFile.new(**file.fetch("write").symbolize_keys.merge(tenant: file["tenant"] || root)) ]
+        [ :write, Generated::InstanceFile.new(**file.fetch("write").symbolize_keys.merge(tenant: file["tenant"] || root, **moved_from(file))) ]
       elsif file.key?("import")
         values = file.fetch("import")
         [ :write, Generated::MoveFiles::ImportFile.new(tenant: root, name: values.fetch("name"), record_id: values["record_id"]) ]
@@ -165,7 +171,7 @@ class ChangeRequest < ApplicationRecord
         [ :write, Generated::TenantRoot::File.new(**file.fetch("tenant_root").slice("tenant", "file", "bucket", "access").symbolize_keys) ]
       elsif file.key?("access_control")
         values = file.fetch("access_control")
-        [ :write, Generated::AccessControlFile.new(tenant: values.fetch("tenant"), name: values.fetch("name"), hostnames: values.fetch("hostnames")) ]
+        [ :write, Generated::AccessControlFile.new(tenant: values.fetch("tenant"), name: values.fetch("name"), hostnames: values.fetch("hostnames"), **moved_from(file)) ]
       elsif file.key?("access")
         values = file.fetch("access")
         [ :write, Generated::AccessFile.new(name: values.fetch("name"), state: values.fetch("state")) ]
@@ -174,14 +180,14 @@ class ChangeRequest < ApplicationRecord
         [ :write, Generated::TenantAccessFile.new(tenant: values.fetch("tenant"), state: values.fetch("state")) ]
       elsif file.key?("tunnel")
         values = file.fetch("tunnel")
-        [ :write, Generated::TunnelFile.new(tenant: root, **values.slice("name", "tunnel_name", "account_id", "dns_zone", "routes").symbolize_keys) ]
+        [ :write, Generated::TunnelFile.new(tenant: root, **values.slice("name", "tunnel_name", "account_id", "dns_zone", "routes").symbolize_keys, **moved_from(file)) ]
       elsif file.key?("volumes")
         values = file.fetch("volumes")
         volumes = Array(values.fetch("volumes"))
         volumes.empty? ? [ :delete, Generated::VolumesFile.path_for(root, values.fetch("name")) ] : [ :write, Generated::VolumesFile.new(tenant: root, name: values.fetch("name"), volumes:) ]
       elsif file.key?("services")
         values = file.fetch("services")
-        if values["content"].is_a?(String) || MOVE_KINDS.include?(kind)
+        if values["content"].is_a?(String) || MOVE_KINDS.include?(kind) || kind == "rename"
           [ :write, Generated::ServicesFile::Rendered.new(tenant: values["tenant"] || root, name: values.fetch("name"), content: values["content"]) ]
         else
           [ :write, Generated::ServicesFile.new(tenant: root, name: values.fetch("name"), services: values.fetch("services"), catalog: services_catalog) ]
@@ -191,6 +197,9 @@ class ChangeRequest < ApplicationRecord
       end
     end
   end
+
+  # The name a rename's file moves from (INSTANCE-RENAME), or nothing for any other file.
+  def moved_from(file) = file["moved_from"] ? { moved_from: file["moved_from"] } : {}
 
   def paths = legacy? ? [ target_path ].compact : file_operations.map { |operation, target| operation == :write ? target.path : target }
 
@@ -221,6 +230,7 @@ class ChangeRequest < ApplicationRecord
   # its tidy change the target and the source.
   def roots
     return [ root, source_root, Tenants::Roots::NETWORK ] if %w[move revert].include?(kind)
+    return rename_roots if kind == "rename"
     return files.first.fetch("access_list").fetch("roots") if kind == "access_list"
     return [ root, *AccessControl.entries(self).map { AccessControl.owner(_1.first).first } ].uniq if kind == "access_control"
     return [ root, source_root ] if kind == "tidy"
@@ -362,7 +372,7 @@ class ChangeRequest < ApplicationRecord
   def tunnel? = kind == "services" && files.drop(1).any?
 
   # The tunnel file's values a services change writes, or nil.
-  def tunnel_values = kind == "services" ? files.find { _1.key?("tunnel") }&.fetch("tunnel") : nil
+  def tunnel_values = %w[services rename].include?(kind) ? files.find { _1.key?("tunnel") }&.fetch("tunnel") : nil
 
   # Whether it is a services change that removes Cloudflare Tunnel: its apply stops cloudflared, then Terraform destroys the tunnel.
   def removes_tunnel? = uninstalls.include?(ServiceCatalog::TUNNEL)
@@ -457,7 +467,7 @@ class ChangeRequest < ApplicationRecord
     transaction do
       Image.lock_use!
       change = new(root:, title:, files:, kind:, **extra, **requested_by(actor))
-      raise Held, change.errors[:root].first if !change.valid? && change.errors[:root].any? { _1.include?(" is held by move #") }
+      raise Held, change.errors[:root].first if !change.valid? && change.errors[:root].any? { _1.match?(/ is held by (?:move|rename) #/) }
 
       change.save!
       change.update!(branch: "console/change-#{change.id}")
@@ -506,7 +516,7 @@ class ChangeRequest < ApplicationRecord
       next false unless waiting_with?(plan_hash)
       next false if needs_power_off && !power_off
       next false if kind == "tidy" && !tidy_plans_empty?
-      next false if volume_in_use || rebuild_unconfirmed || unreached_check
+      next false if volume_in_use || rebuild_unconfirmed || unreached_check || rename_refusal
       if kind == "tenant_root" # its refusals again, under the request lock (LEGACY-TENANT-DELETE)
         RequestLock.take
         next false if root_deletion_refusal
@@ -528,7 +538,7 @@ class ChangeRequest < ApplicationRecord
   def apply_wait
     return nil unless applying? && apply_run&.running?
 
-    apply_run.ci_wait&.fetch("state")&.then { _1 if !merged? || _1 == "reboot" }
+    apply_run.ci_wait&.fetch("state")&.then { _1 if !merged? || %w[reboot switch].include?(_1) }
   end
 
   def waiting_for_ci? = apply_wait.present?
@@ -540,9 +550,14 @@ class ChangeRequest < ApplicationRecord
   def reject!(actor:)
     self.class.transaction do
       lock!
-      next false if kind == "move" && merged? # main holds it: only its own ways out (Resume, Revert, Abandon)
+      next false if %w[move rename].include?(kind) && merged? # main holds it: only its own ways out (Resume, Revert, Abandon; a rename is finished, then renamed back)
       next false if unfinished_save? # some root may have its addresses: approve it, or save the list again (ADR 0025)
-      next false unless waiting_for_approval? || replan? || put_back? || stop_waiting_apply!(actor)
+      next false if kind == "rename" && rejecting?
+      next false unless waiting_for_approval? || replan? || put_back? || (stopped = stop_waiting_apply!(actor))
+      if kind == "rename" && pr_number # GitHub is asked first (RenameChange#ask_to_reject!)
+        update!(state: "waiting_for_approval", **APPROVAL_CLEARED) if stopped
+        next ask_to_reject!(actor)
+      end
 
       update!(state: "rejected", ended_by_label: actor.email, failure: nil, replan_head_sha: nil)
       Tenant.release!(self)
@@ -594,8 +609,9 @@ class ChangeRequest < ApplicationRecord
     last && last.kind != "retire" ? merged_newest_first.find_by(target_path: last.target_path, kind: "request") : nil
   end
 
-  # The instance's pending change (open, or merged and not applied), or nil.
-  def self.pending_for(instance) = instance.instance_file && pending.find_by(target_path: instance.instance_file)
+  # The instance's pending change (open, or merged and not applied), or nil: its file's, or its rename, whose file is the
+  # new name's (INSTANCE-RENAME).
+  def self.pending_for(instance) = instance.instance_file && (pending.find_by(target_path: instance.instance_file) || pending.find_by(kind: "rename", root: instance.tenant, renamed_from: instance.name))
 
   # The change that writes or deletes a retired instance's volumes file (VOLUME-DISKS) and isn't finished with it, or
   # nil: a retire of that name, or an Attach of one of its volumes.
@@ -652,33 +668,39 @@ class ChangeRequest < ApplicationRecord
   # Per-VM access changes (ACCESS-POLICIES), not a tenant's file's (ACCESS-PORTS).
   def self.vm_access = where(kind: "access").where.not("target_path LIKE ?", "tf-config/projects/network/access\\_tenant\\_%")
 
-  # A tenant's access file (ACCESS-PORTS) as main has it: its last merged change's state (a migration's or an access
-  # change's), or nil when it has none or the last one deleted it.
-  def self.tenant_access_state(key)
-    last = tenant_access.merged_newest_first.find_by(target_path: Generated::TenantAccessFile.path_for(key))
-    last && last.files.first["tenant_access"]&.fetch("state")
-  end
+  # A tenant's access file (ACCESS-PORTS) as main has it: the state the last merged change that wrote or deleted it left (a
+  # migration's, an access change's, or the rename's of an instance its rules name), or nil when it has none.
+  def self.tenant_access_state(key) = touching_tenant_access(key).merged_newest_first.first&.tenant_access_for(key)
 
   # Its open change, or one merged and not applied.
-  def self.pending_tenant_access(key) = pending.find_by(target_path: Generated::TenantAccessFile.path_for(key))
+  def self.pending_tenant_access(key) = touching_tenant_access(key).pending.first
 
   # Changes of tenants' access files (ACCESS-PORTS).
   def self.tenant_access = where(kind: %w[access access_migrate]).where("target_path LIKE ?", "tf-config/projects/network/access\\_tenant\\_%")
 
+  # Every change that writes or deletes a tenant's access file, or any tenant's: those, and renames (INSTANCE-RENAME).
+  def self.touching_tenant_access(key = nil)
+    own = key ? tenant_access.where(target_path: Generated::TenantAccessFile.path_for(key)) : tenant_access
+    own.or(where(kind: "rename").where("files @> ?", [ { tenant_access: { tenant: key }.compact } ].to_json))
+  end
+
+  # The state this change leaves each tenant's access file in: { tenant => state, or nil when it deletes it }.
+  def tenant_access_entries
+    written = files.filter_map { _1["tenant_access"] }.to_h { [ _1["tenant"], _1["state"] ] }
+    written.empty? && (match = Generated::TenantAccessFile::PATH.match(target_path.to_s)) ? { match[:tenant] => nil } : written
+  end
+
+  def tenant_access_for(key) = tenant_access_entries[key]
+
   # Every tenant's access file as main has it: { tenant => state }, one query.
   def self.tenant_access_states_on_main
-    tenant_access.merged_newest_first.to_a.uniq(&:target_path).each_with_object({}) do |change, states|
-      state = change.files.first["tenant_access"]&.fetch("state")
-      states[state["tenant"]] = state if state
-    end
+    touching_tenant_access.merged_newest_first.to_a.each_with_object({}) { |change, states| states.reverse_merge!(change.tenant_access_entries) }.compact
   end
 
   # Every tenant's access file as main has it, and as its open change would leave it: { tenant => [states] }.
   def self.tenant_access_states
-    (tenant_access.merged_newest_first.to_a.uniq(&:target_path) + tenant_access.pending.to_a).each_with_object(Hash.new { |h, k| h[k] = [] }) do |change, states|
-      state = change.files.first["tenant_access"]&.fetch("state")
-      states[state["tenant"]] << state if state
-    end
+    open = touching_tenant_access.pending.to_a.flat_map { _1.tenant_access_entries.to_a }
+    (tenant_access_states_on_main.to_a + open).each_with_object(Hash.new { |h, k| h[k] = [] }) { |(key, state), states| states[key] << state if state }
   end
 
   # Changes that write or delete a VM's access file: an access change of the file, or any change whose files hold an
@@ -704,7 +726,7 @@ class ChangeRequest < ApplicationRecord
   def self.for_tenant(key, names)
     where(root: key).or(where(source_root: key)).or(where(kind: "tenant").where("files -> 0 -> 'tenants' ->> 'tenant' = ? OR files -> 0 -> 'tenant_root' ->> 'tenant' = ?", key, key))
                    .or(where(kind: "access", target_path: names.map { Generated::AccessFile.path_for(_1) }))
-                   .or(where(kind: %w[access access_migrate], target_path: Generated::TenantAccessFile.path_for(key)))
+                   .or(touching_tenant_access(key))
   end
 
   def self.pending_access(instance) = pending.find_by(target_path: Generated::AccessFile.path_for(instance.name))
@@ -779,7 +801,7 @@ class ChangeRequest < ApplicationRecord
   def pull_close_note
     why = if superseded? && (later = superseded_by)
       "superseded by #{later.pr_number ? "##{later.pr_number} (change ##{later.id})" : "change ##{later.id}"}"
-    elsif rejected? then "rejected in the console"
+    elsif rejected? || rejecting? then "rejected in the console"
     else "#{state} and can't go on"
     end
     "#{Integrations::Github::CLOSE_MARK}: change ##{id} was #{why}. Nothing of it was merged; its branch is left as it is."
@@ -840,7 +862,7 @@ class ChangeRequest < ApplicationRecord
     self.class.transaction do
       lock!
       again = recheck?
-      next false if put_back? || !(plan_again? || again)
+      next false if put_back? || !(plan_again? || again) || (kind == "rename" && rejecting?)
       # Unmerged, a later change of its file may be pending meanwhile (an approved change whose merge is unknown isn't
       # superseded by it): that one goes first.
       next false if !merged? && self.class.pending.where(target_path:).where.not(id:).exists?
@@ -896,7 +918,10 @@ class ChangeRequest < ApplicationRecord
   # final: it can never go on (Runs::Final), so
   # its approval is cleared and Plan again isn't offered. Failed for good, unmerged, its pull request is closed by a
   # worker run, whatever its kind (CHANGE-PR-CLEANUP).
+  # A rename whose Terraform is all done isn't failed by what is left of it (RenameChange#end_rename!).
   def failed!(from:, message:, final: false)
+    return end_rename!(message) if from == "applying" && rename_applied?
+
     values = { state: "failed", failure: message.to_s.first(1000), updated_at: Time.current }
     values.merge!(APPROVAL_CLEARED) if final && !merged?
     failed = self.class.where(id:, state: from).update_all(values).positive?
@@ -980,6 +1005,7 @@ class ChangeRequest < ApplicationRecord
     return volume_change_files_match(shape) if VOLUME_CHANGE_KINDS.include?(kind)
     return retire_files_match if kind == "retire" && shape.size > 1
     return rebuild_files_match(shape) if kind == "rebuild"
+    return rename_files_match if kind == "rename"
     wanted = { "request" => [ [ "write" ] ], "resize" => [ [ "write" ] ], "retire" => [ [ "delete" ] ], "services" => [ [ "services" ] ] }[kind]
     return errors.add(:files, "must be one #{{ 'retire' => 'delete', 'services' => 'services file' }.fetch(kind, 'write')} for a #{kind}") if wanted && shape != wanted
     return errors.add(:files, "must be one access file, or its deletion, for an access change") if kind == "access" && ![ [ [ "access" ] ], [ [ "tenant_access" ] ], [ [ "delete" ] ] ].include?(shape)
@@ -1210,6 +1236,7 @@ class ChangeRequest < ApplicationRecord
         errors.add(:files, "can delete only instances' access-control files in a new tenant's root") unless match && Tenants::Roots.vm.include?(Tenants::Roots.key_at(match[:root]))
         next
       end
+      next rename_delete_allowed(target.to_s) if kind == "rename"
       next if kind == "tenant" # its root's files, checked with its step (tenant_root_deletes_match)
       next move_delete_allowed(target.to_s) if MOVE_KINDS.include?(kind)
 

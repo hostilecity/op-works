@@ -181,7 +181,8 @@ class ServicesRequest
   def pending_change
     return @pending_change if defined?(@pending_change)
 
-    @pending_change = ChangeRequest.pending.find_by(target_path: Generated::ServicesFile.path_for(instance.tenant, instance.name))
+    # Or the rename of an instance its tunnel routes to, which writes the file too (INSTANCE-RENAME).
+    @pending_change = ChangeRequest.pending.find_by(target_path: Generated::ServicesFile.path_for(instance.tenant, instance.name)) || ChangeRequest.pending_services_rename(instance.tenant, instance.name)
   end
 
   def vm_change
@@ -225,7 +226,7 @@ class ServicesRequest
     return "The fleet agent needs fleet-cmdb set up in Settings, Integrations." unless Integrations::FleetCmdb.ready?
 
     # The latest Remove of it whose apply got as far as the uninstall: its retire not started (nil), under way or failed.
-    changes = ChangeRequest.where(kind: "services", target_path: Generated::ServicesFile.path_for(instance.tenant, instance.name), state: %w[applied failed])
+    changes = ChangeRequest.through_renames(instance) { |name| Generated::ServicesFile.path_for(instance.tenant, name) }.where(kind: "services", state: %w[applied failed])
     removal = changes.order(id: :desc).find(&:removes_agent?)
     if removal && (removal.applied? || removal.fleet_state) && [ nil, "retiring", "retire_failed", "unchecked" ].include?(removal.fleet_state)
       return "Change ##{removal.id} removed the fleet agent and hasn't retired its host in fleet-cmdb: retire it there first (its page offers it again)."
@@ -263,10 +264,12 @@ class ServicesRequest
 
   def self.route_hostnames(inputs) = Array(inputs.to_h["routes"]).map { _1["hostname"] }.sort
 
-  # The tunnel file's values as main has them: the last merged services change of the instance that wrote or deleted it.
+  # The tunnel file's values as main has them: the last merged services change of the instance that wrote or deleted it,
+  # or its rename, which wrote it under the new name.
   def tunnel_on_main
     path = Generated::ServicesFile.path_for(instance.tenant, instance.name)
-    ChangeRequest.where(kind: "services", target_path: path).merged_newest_first.find(&:tunnel?)&.tunnel_values&.except("routes", "install")
+    renames = ChangeRequest.where(kind: "rename", root: instance.tenant).where("files @> ?", [ { tunnel: { name: instance.name } } ].to_json)
+    ChangeRequest.where(kind: "services", target_path: path).or(renames).merged_newest_first.find { _1.tunnel? || _1.kind == "rename" }&.tunnel_values&.except("routes", "install")
   end
 
   # An install's tunnel: in the account and zone the Cloudflare check recorded, the zone the instance's own record is in.

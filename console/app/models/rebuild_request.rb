@@ -89,13 +89,16 @@ class RebuildRequest
     gate = Run.where(job_type: "backup_now", root: instance.tenant).where("parameters->>'instance' = ? AND parameters->>'rebuild' = ?", instance.name, GATE)
     gate = gate.where(created_at: since.created_at..) if since
     gate = gate.order(:id).last
-    change = instance.instance_file && ChangeRequest.where(kind: "rebuild", target_path: instance.instance_file).where("id > ?", since&.id.to_i).order(:id).last
+    change = instance.instance_file && self.class.rebuilds(instance).where("id > ?", since&.id.to_i).order(:id).last
     @status = if gate && %w[queued running].include?(gate.state) then Status.new(state: :backing_up, change: nil, run: gate, message: nil)
     elsif gate&.state == "failed" && (change.nil? || change.created_at < gate.created_at)
       Status.new(state: :failed, change: nil, run: gate, message: gate.failure_said || gate.failure_text)
     elsif change then change_status(change)
     end
   end
+
+  # Its rebuilds, under each name it had (INSTANCE-RENAME).
+  def self.rebuilds(instance) = ChangeRequest.through_renames(instance) { |name| Generated::Writer.path_for(instance.tenant, name) }.where(kind: "rebuild")
 
   # The refusal every other change of the instance gives while its rebuild's backup runs, or nil.
   def self.hold_refusal(instance)
@@ -107,7 +110,10 @@ class RebuildRequest
   # runs, or its change is open, or not yet followed by its volumes and services runs (review of #359). Or while a switch of
   # maintenance runs on it (INSTANCE-MAINTENANCE); one that is only queued waits its turn behind them. Or nil.
   def self.busy_refusal(instance)
-    return switch_refusal(instance) if switch_refusal(instance)
+    switch_refusal(instance) || rebuild_refusal(instance)
+  end
+
+  def self.rebuild_refusal(instance)
     return hold_refusal(instance) if hold_refusal(instance)
 
     change = instance.instance_file && ChangeRequest.pending.find_by(kind: "rebuild", target_path: instance.instance_file)
@@ -138,7 +144,7 @@ class RebuildRequest
 
   # Whether another rebuild of the instance was started after change, whatever became of it: a change, or its backup.
   def self.started_since?(instance, change)
-    return true if instance.instance_file && ChangeRequest.exists?(kind: "rebuild", target_path: instance.instance_file, id: (change.id + 1)..)
+    return true if instance.instance_file && rebuilds(instance).exists?(id: (change.id + 1)..)
 
     new(instance:).status&.then { _1.change.nil? } || false
   end

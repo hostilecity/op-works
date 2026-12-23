@@ -61,6 +61,44 @@ class Instance < ApplicationRecord
   # The records keyed by tenant that follow a VM moved into another tenant (ADR 0023 point 5, step 5): besides its row.
   MOVED_RECORDS = [ "InstanceService", "BackupCheck", "ServiceCheck", "SizeSample", "PostgresRead" ].freeze
 
+  # The records keyed by its name, all of which a rename changes; and those with one row for each name, where one under the
+  # new name can only be from a plan of main made meanwhile.
+  NAMED_RECORDS = [ *MOVED_RECORDS, "RunnerRead", "TunnelRead" ].freeze
+  ONE_EACH = %w[InstanceService PostgresRead RunnerRead TunnelRead].freeze
+
+  # Gives an instance its new name and DNS name (INSTANCE-RENAME), inside the caller's transaction, once vSphere and DNS have
+  # them: the same row, so its page, its exposed ports and its fleet-cmdb host stay, and everything kept under its name.
+  # What happened before is history: changes, runs and audit entries keep the name they had.
+  def self.rename_records!(change)
+    # One at a time, so that a rename is never seen after a later one: what has taken in the later one is past it
+    # (Maintenance.renamed).
+    connection.execute("SELECT pg_advisory_xact_lock(hashtext('instance.rename_records'))")
+    tenant, from, to = change.root, change.renamed_from, change.instance_name
+    instance = current.find_by!(tenant:, name: from)
+    values = change.files.first.fetch("write")
+    if change.name_changes?
+      ONE_EACH.each { _1.constantize.where(tenant:, name: to).delete_all }
+      NAMED_RECORDS.each { _1.constantize.where(tenant:, name: from).update_all(name: to) }
+      Volume.where(tenant:, instance_name: from).update_all(instance_name: to)
+      Volume.where(tenant:, attached_to: from).update_all(attached_to: to)
+      MacAddress.where(address: values["mac_address"]).update_all(instance_name: to)
+      Alerts.rename!(from, to)
+    end
+    # Its services file, and those of the tunnels that route to it, as the merge left them.
+    change.files.filter_map { _1["services"] }.each { |file| InstanceService.where(tenant: file["tenant"] || tenant, name: file["name"]).update_all(services: YAML.safe_load(file["content"]) || {}) }
+    ChangeRequest.where(kind: "rename", state: "applied").where("rename_facts @> ?", { left: { tunnels: [ [ tenant, from ] ] } }.to_json).find_each do |other|
+      other.update!(rename_facts: other.rename_facts.deep_merge("left" => { "tunnels" => other.left_tunnels.map { _1 == [ tenant, from ] ? [ tenant, to ] : _1 } }))
+    end
+    # What its earlier renames had left is this one's now.
+    earlier = ChangeRequest.where(kind: "rename", root: tenant, state: "applied").where("rename_facts->'left' <> '{}' OR jsonb_exists(rename_facts, 'hosts')").order(:id).select { _1.instance_name == from }
+    inherited = { "tunnels" => earlier.flat_map(&:left_tunnels).uniq, "hostname" => earlier.filter_map { |change| change.rename_left["hostname"] }.first }
+    names = change.names_left_of_rename(earlier)
+    earlier.each { _1.rename_done!(tunnels: _1.left_tunnels, hostname: true) }
+    change.update!(rename_facts: change.rename_facts.merge(names).merge("renamed_at" => Time.current.iso8601(6), "left" => change.left_of_rename(inherited)))
+    instance.update!(name: to, address: "module.#{to}", dns_name: change.dns_to, file_values: values)
+    Audit.record(actor: Audit::SYSTEM, action: Audit::Actions::INSTANCE_RENAMED, target: instance, changes: { "name" => [ from, to ], "dns_name" => [ change.dns_from, change.dns_to ], "change_request" => change.id })
+  end
+
   # Moves a VM's row, its services and backup policy, its backup, service and size history, and its PostgreSQL reads
   # from one tenant to another, inside the caller's transaction: a move's step 5 (Runs::MoveWork) and the console's own move by hand
   # (ConsoleMove). Runs and changes keep the tenant they ran in; backups in the bucket are keyed by the VM's name.

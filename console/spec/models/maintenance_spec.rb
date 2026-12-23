@@ -103,7 +103,7 @@ RSpec.describe Maintenance do
       read!(tunnel, [ "web-1" ])
       expect(status).to have_attributes(state: :differ, there?: true, turn_off?: true)
       expect(described_class.count).to eq(0)
-      expect(described_class.playbook_vars).to eq("cloudflare_tunnel_maintenance" => [], "cloudflare_tunnel_renamed" => {})
+      expect(described_class.playbook_vars).to eq("cloudflare_tunnel_maintenance" => [], "cloudflare_tunnel_renamed" => [])
       expect(switches).to be_empty
     end
 

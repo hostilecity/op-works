@@ -54,6 +54,8 @@ class AccessControlRequest
     if (open = control.pending_change)
       return "Change ##{open.id} on #{instance.name}'s Cloudflare Access is open: approve or reject it first."
     end
+    renaming = ChangeRequest.pending_for(instance)
+    return "Change ##{renaming.id} renames #{instance.name}: finish it first." if renaming&.kind == "rename"
     return "Cloudflare Access is already on #{instance.name}." if operation == "install" && control.installed?
     return "Cloudflare Access isn't on #{instance.name}." if operation != "install" && !control.installed?
 

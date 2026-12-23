@@ -26,6 +26,7 @@ module Runs
     include CloudflareRules
     include FirewallRules
     include MoveRules
+    include RenameRules
     include TenantRules
     include ServiceRules
 
@@ -73,11 +74,11 @@ module Runs
     private
 
     # Each kind's rules, by the module that has them. A kind that isn't here describes nothing.
-    ABOUT = { "services" => :about_services, "move" => :about_move, "tenant" => :about_tenant, "tenant_root" => :about_tenant_root,
+    ABOUT = { "services" => :about_services, "move" => :about_move, "rename" => :about_rename, "tenant" => :about_tenant, "tenant_root" => :about_tenant_root,
               "access_migrate" => :about_migration }.freeze
     RULES = { "request" => :request?, "resize" => :resize?, "retire" => :retire?, "volume_add" => :volume_added?, "volume_attach" => :volume_added?, "volume_grow" => :volume_grown?,
               "volume_delete" => :volume_deleted?, "services" => :tunnel?, "access" => :access?, "access_migrate" => :migrated?, "access_control" => :access_control?,
-              "access_list" => :access_list?, "tenant" => :tenant?, "move" => :move?, "rebuild" => :rebuild? }.freeze
+              "access_list" => :access_list?, "tenant" => :tenant?, "move" => :move?, "rename" => :rename?, "rebuild" => :rebuild? }.freeze
 
     # What the change is about besides its plan's actions.
     def about = ABOUT.key?(@change.kind) && send(ABOUT.fetch(@change.kind))
@@ -99,7 +100,7 @@ module Runs
       return false if action.create? && !told
       return false if action.update? && action.changed.all? { PlanSettings.provider_only?(action.type, _1) }
 
-      action.changed.all? { |leaf| (PlanSettings.nobodys?(action, leaf) && !off?(action, leaf)) || harmless?(action, leaf) || told?(action, leaf) }
+      action.changed.all? { |leaf| (PlanSettings.nobodys?(action, leaf) && !off?(action, leaf)) || harmless?(action, leaf) || told?(action, leaf) || renamed?(action, leaf) }
     end
 
     def told?(action, leaf)
@@ -186,7 +187,7 @@ module Runs
       @also << { "address" => "The plan", "root" => label, "action" => "isn't complete: #{plan.unfinished}", "changes" => [] } if plan.unfinished
       plan.unread_changes.each { |section, address| @also << { "address" => address.to_s, "root" => label, "action" => section.humanize(capitalize: false), "changes" => [] } }
       plan.acted_on_drift.each { |change| list_drift(PlanAction.new(change, root:)) }
-      moved = plan.only_moved.size
+      moved = @change.kind == "rename" ? 0 : plan.only_moved.size # which is what a rename does, and its check held each to it
       effect("note", "#{moved} #{'record'.pluralize(moved)} in Terraform's state #{moved == 1 ? 'is' : 'are'} renamed, which changes nothing else") if moved.positive?
     end
 
@@ -252,6 +253,7 @@ module Runs
       actions = Array(change["actions"])
       return name == "port_groups" && Tenants::Roots.host?(root) if @change.kind == "tenant"
       return false unless root == @change.root || root == @change.source_root
+      return renamed_output?(name, actions) if @change.kind == "rename"
       return actions == %w[create] || actions == %w[delete] if name == "tunnel_#{@name}_credential" && %w[services retire].include?(@change.kind)
 
       name == "#{@name}-ipv4"

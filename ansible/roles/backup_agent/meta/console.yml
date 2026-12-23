@@ -43,6 +43,13 @@ inputs:
     type: count
     required: false
     description: pgBackRest expires older ones itself. pg_dump's are expired by the bucket's lifecycle rules.
+  # Written by a rename (INSTANCE-RENAME), never typed: the instance's first name, whose folder its backups stay in.
+  folder:
+    label: Folder in the bucket
+    type: label
+    required: false
+    fixed: true
+    description: Set when the instance is renamed, so its backups stay where they are.
 ports: []
 check: The timer, the script and its configuration are present; for pgBackRest, the image, its configuration and the stanza, checked with --check.
 uninstall: >-

@@ -1,0 +1,13 @@
+<%# A rename that is done (INSTANCE-RENAME; mockup change-rename-done.html): what the console can't change itself. %>
+<%# locals: (change:) %>
+<% instance = Instance.current.find_by(tenant: change.root, name: change.instance_name) if change.name_changes? %>
+<% host = fleet_cmdb_url("/?#{{ q: change.renamed_from }.to_query}") if instance && InstanceService.for(instance)&.services.to_h.key?(ServiceCatalog::FLEET_AGENT) %>
+<% if change.dns_changes? || host %>
+  <section class="chg-card chg-alert info" id="rename_done" aria-label="What is left to you">
+    <% if change.dns_changes? %>
+      <p class="now">Update anything that still uses <%= change.dns_from %>.</p>
+      <p class="why">The console can't see it in deploy settings, GitHub variables or SSH settings.</p>
+    <% end %>
+    <% if host %><div class="chg-line"><%= fleet_cmdb_link("Rename its host in fleet-cmdb", host) %></div><% end %>
+  </section>
+<% end %>

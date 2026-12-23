@@ -18,6 +18,8 @@ module Runs
   # goes on from the first step not done. While a move holds a root (RootHold), every other change's apply on it is
   # refused, but its own revert's; a revert applied lifts the holds and supersedes its move.
   #
+  # A rename (INSTANCE-RENAME) runs its steps here too (Runs::RenameWork), Terraform's and Ansible's, holding its roots alike.
+  #
   # A legacy tenant's deletion (LEGACY-TENANT-DELETE) has nothing to apply: before its merge, its refusals, main's folder
   # (the same tree as the approved plan's commit), its state and its plan are all checked again, holding the root's
   # lock through the merge; once merged it's applied, and the tenant marked deleted.
@@ -26,12 +28,14 @@ module Runs
     include ChangeRequestWork
     include MoveWork
     include VolumeSequence
+    include RenameWork
 
     job_type "apply"
     CHANGE_STATE = "applying"
     parameter :change_request, :change_request, state: %w[applying]
-    # A move's Resume (MoveChange#resume!): from its first step not done, without a new approval.
-    parameter :resume, :choice, in: %w[move], optional: true
+    # A move's Resume (MoveChange#resume!), or a rename's Try again once nothing of it is left to plan
+    # (RenameChange#retry_rename!): from its first step not done, without a new approval.
+    parameter :resume, :choice, in: %w[move rename], optional: true
     # Longer than any apply can run (its commands' timeouts together), so the limit never lapses mid-apply.
     limits_concurrency to: 1, key: ->(run_id) { "apply:#{Tenants::Roots.path(Run.find(run_id).root)}" }, duration: 8.hours
 
@@ -46,6 +50,7 @@ module Runs
     def execute(run, log)
       change = change_request(run)
       return execute_move(change, run, log) if change.kind == "move"
+      return execute_rename(change, run, log) if change.kind == "rename"
       return execute_root_deletion(change, run, log) if change.kind == "tenant_root"
 
       failing_change(change, from: "applying") do
@@ -80,6 +85,7 @@ module Runs
           ChangeRequest.transaction do # a revert's holds and its move go with it, all or none
             change.update!(state: "applied", guest_grows_disk: grows_disk?(change, workspace), services_plan_hash:)
             reverted(change, log) if change.kind == "revert"
+            ChangeRequest.settle_renames!(rebuilt: [ change.root, change.instance_name ]) if change.kind == "rebuild" # it starts with its own name
             list_saved(change, run, log)
           end
           steps.done
@@ -508,24 +514,32 @@ module Runs
     # The wait for CI ends (passed, or failed, for merge! to say), and the apply takes its turn on its roots under their
     # lock (Runs::RootTurn, INSTANCE-REBOOT): before its merge, or before its first plan when it is merged already. From
     # then on (runs.turn_roots) no instance in them is rebooted until this run ends. While a reboot is there first, it
-    # parks and looks again, as for CI: an instance that is booting can fail this apply or show as drift.
+    # parks and looks again, as for CI: an instance that is booting can fail this apply or show as drift. A rename waits the
+    # same for a switch of maintenance on the instance or a tunnel of its (INSTANCE-MAINTENANCE), which waits for it from
+    # then on (Runs::MaintenanceJob).
     def take_turn!(change, run, log)
       roots = turn_roots(change)
-      reboot = Run.transaction do
+      first = Run.transaction do
         Runs::RootTurn.take(roots)
-        first = Reboot.on(roots).first
+        first = Reboot.on(roots).first || (Maintenance.switches_of(change).first if change.kind == "rename")
         next first if first
 
         raise Runs::Ended if Run.where(id: run.id, state: "running").update_all(turn_roots: roots.presence).zero?
       end
-      return ci_waited(run) unless reboot
-
-      ci_wait!(run, log, { "state" => "reboot", "said" => "Waiting for #{reboot.parameters['instance']}'s reboot to end first." })
+      case first
+      when nil then ci_waited(run)
+      when MaintenanceSwitch then ci_wait!(run, log, { "state" => "switch", "said" => "Waiting for #{first.app}'s maintenance to be turned #{first.turn} first." })
+      else ci_wait!(run, log, { "state" => "reboot", "said" => "Waiting for #{first.parameters['instance']}'s reboot to end first." })
+      end
     end
 
     # The roots the run applies with Terraform: none for a services change without a tunnel, which the instance's ansible
-    # key keeps apart from its reboot.
-    def turn_roots(change) = change.kind == "services" && !change.tunnel? ? [] : change.roots
+    # key keeps apart from its reboot. A rename's tunnels' too, whose instances it signs in to (INSTANCE-RENAME).
+    def turn_roots(change)
+      return change.held_roots if change.kind == "rename"
+
+      change.kind == "services" && !change.tunnel? ? [] : change.roots
+    end
 
     def ci_not_finished!(change, run, states, waited, error)
       ci_waited(run)

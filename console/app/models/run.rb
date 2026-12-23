@@ -160,6 +160,8 @@ class Run < ApplicationRecord
       Audit.record(actor:, action: Audit::Actions::RUN_FINISHED, target: self,
                    changes: { "state" => [ from, state ], "reason" => reason, "exit_status" => exit_status }.compact)
       MaintenanceSwitch.new(self).ended! if job_type == "maintenance"
+      # A Reject that waited for it says why it came to nothing (RenameChange#ask_to_reject!), however the run ended.
+      change_request&.rejected_by_run!(actor: Audit::SYSTEM, failure: "It wasn't rejected: #{failure_said || failure_text}".first(1000)) if job_type == "pull_close" && state != "succeeded"
       true
     end
     broadcast_state if finished

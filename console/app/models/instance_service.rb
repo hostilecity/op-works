@@ -9,6 +9,12 @@ class InstanceService < ApplicationRecord
   validates :tenant, inclusion: { in: ->(_) { Tenants::Roots.tenants } }
   validates :name, presence: true, uniqueness: { scope: :tenant }
 
+  # The rows whose backups go to this folder of the bucket, by their services file: a renamed instance's (INSTANCE-RENAME).
+  scope :backing_up_to, ->(folder) { where("services @> ?", { backup_agent: { folder: } }.to_json).order(:tenant, :name) }
+
+  # The rows with a tunnel route for this public hostname.
+  scope :routing, ->(hostname) { where("services @> ?", { ServiceCatalog::TUNNEL => { routes: [ { hostname: } ] } }.to_json) }
+
   def self.for(instance) = find_by(tenant: instance.tenant, name: instance.name)
 
   def path = Generated::ServicesFile.path_for(tenant, name)

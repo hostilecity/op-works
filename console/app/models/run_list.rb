@@ -42,9 +42,16 @@ class RunList
     scope = scope.where(state:) if state
     if instance
       key, name = instance_key
-      scope = scope.where(root: key).where("runs.job_type IN (?) OR runs.parameters ->> 'instance' = ?", ROOT_WIDE, name)
+      scope = scope.where(root: key).merge(InstanceNames.new.spans(key, name).map { of_name(_1) }.reduce(Run.where(job_type: ROOT_WIDE), :or))
     end
     scope
+  end
+
+  # The runs that name it by one of its names, while that was its own.
+  def of_name(span)
+    named = Run.where("runs.parameters ->> 'instance' = ?", span.name)
+    named = named.where("runs.created_at > ?", span.after.at) if span.after
+    span.before ? named.where(created_at: ..span.before.at) : named
   end
 
   # [how many runs that belong to no change were started today (UTC), how many of them failed], for the foot of Changes.

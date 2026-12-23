@@ -75,7 +75,7 @@ module DisksHelper
   def volumes_retry(run)
     return unless run.job_type == "volumes" && run.failed?
 
-    Instance.current.find_by(tenant: run.root, name: run.parameters["instance"])
+    InstanceNames.new.instance_of(run)
   end
 
   # A failed volumes run's rebuild (VOLUME-REBUILD), which its Retry carries (InstancesController#rebuild_volumes), or nil.

@@ -2,7 +2,7 @@
 # Turns maintenance on or off for one instance, on one tunnel (INSTANCE-MAINTENANCE, FR-6.8): the console's maintenance run,
 # limited to the tunnel's instance.
 #
-#   ansible-playbook maintenance.yml --limit <host> --extra-vars '{"maintenance_app": "<instance>", "maintenance_turn": "on"}'
+#   ansible-playbook maintenance.yml --limit <host> --extra-vars '{"maintenance_app": "<instance>", "maintenance_turn": "on", "maintenance_renamed": []}'
 #
 # It never compares with main, and applies nothing of it but the maintenance page and its unit: the routes are those the
 # role last applied, kept on the instance (roles/cloudflare_tunnel/files/tunnel_state.py), and it changes one name. It puts
@@ -21,13 +21,14 @@
           - ansible_play_hosts_all | length == 1
           - maintenance_app is match('^[a-z][a-z0-9-]{0,61}[a-z0-9]$')
           - maintenance_turn in ['on', 'off']
-        fail_msg: Name exactly one host with --limit, and maintenance_app and maintenance_turn (on or off).
+          - maintenance_renamed is sequence
+        fail_msg: Name exactly one host with --limit, and maintenance_app, maintenance_turn (on or off) and maintenance_renamed (the console's renames).
         quiet: true
 
     - name: Look whether it can be switched
       ansible.builtin.script:
         cmd: >-
-          roles/cloudflare_tunnel/files/tunnel_state.py look {{ {'app': maintenance_app, 'turn': maintenance_turn} | to_json | quote }}
+          roles/cloudflare_tunnel/files/tunnel_state.py look {{ {'app': maintenance_app, 'turn': maintenance_turn, 'renamed': maintenance_renamed} | to_json | quote }}
         executable: python3
       register: maintenance_look
       changed_when: false
@@ -55,7 +56,7 @@
         - name: Change the one name, and restart cloudflared
           ansible.builtin.script:
             cmd: >-
-              roles/cloudflare_tunnel/files/tunnel_state.py turn {{ {'app': maintenance_app, 'turn': maintenance_turn} | to_json | quote }}
+              roles/cloudflare_tunnel/files/tunnel_state.py turn {{ {'app': maintenance_app, 'turn': maintenance_turn, 'renamed': maintenance_renamed} | to_json | quote }}
             executable: python3
           register: maintenance_switch
           changed_when: true

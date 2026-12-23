@@ -112,7 +112,7 @@ RSpec.describe RebuildRequest do
                                      files: [ { "services" => { "name" => "db-1", "services" => { "docker" => {} } } } ], **ChangeRequest.requested_by(operator))
     expect(refusal).to eq("Change ##{services.id} for db-1's services is still open: finish it first.")
     services.update!(state: "rejected")
-    move = instance_double(ChangeRequest, id: 7)
+    move = instance_double(ChangeRequest, id: 7, kind: "move")
     allow(ChangeRequest).to receive(:untidy_move_of).with("db-1").and_return(move)
     expect(refusal).to start_with("db-1's move (#7) still has its import and removed files on main")
     allow(ChangeRequest).to receive(:pending_tidy_for).with("db-1").and_return(move)

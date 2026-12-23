@@ -99,12 +99,6 @@ module NeedsYouHelper
             AND (later.parameters = runs.parameters
                  OR (runs.job_type = 'restore' AND later.root = runs.root AND later.parameters->>'instance' = runs.parameters->>'instance')))
   SQL
-  # A run naming an instance that's gone from main, or a root no longer the console's, has nothing left to act on.
-  GONE = <<~SQL.squish.freeze
-    (runs.parameters ? 'instance' AND NOT EXISTS (SELECT 1 FROM instances WHERE instances.removed_at IS NULL
-                                                  AND instances.tenant = runs.root AND instances.name = runs.parameters->>'instance'))
-  SQL
-
   # Failed runs not yet superseded, newest first, that no change speaks for, each once: a failed run nobody ran again since
   # is here or is its change's item, unless what it was for is gone or was made again after it. One naming a change is
   # that change's.
@@ -115,10 +109,27 @@ module NeedsYouHelper
     end
   end
 
+  # A run naming an instance that's gone from main, or a root no longer the console's, has nothing left to act on. One whose
+  # instance was renamed since is that instance's still (INSTANCE-RENAME), and is superseded by a later run of its new name.
   def needs_you_unanswered_runs
     Run.where(state: "failed").where.not(job_type: QUIET_JOB_TYPES).where.not("runs.parameters ? 'change_request'")
-       .where.not(SUPERSEDED).where.not(GONE).where("runs.root IS NULL OR runs.root IN (?)", [ *Tenants::Roots.tenants, *Tenants::Roots::SYSTEM ])
-       .order(id: :desc).to_a
+       .where("runs.parameters->>'instance' IN (?) OR NOT #{SUPERSEDED}", needs_you_names.renames.map(&:from)).where("runs.root IS NULL OR runs.root IN (?)", [ *Tenants::Roots.tenants, *Tenants::Roots::SYSTEM ])
+       .order(id: :desc).to_a.reject { |run| run.parameters.key?("instance") && needs_you_answered?(run) }
+  end
+
+  def needs_you_names = (@needs_you_names ||= InstanceNames.new)
+
+  # Whether its instance is gone, or a later run of the instance did its work, under whichever name it had by then.
+  def needs_you_answered?(run)
+    @needs_you_current ||= Instance.current.pluck(:tenant, :name).to_set
+    name = run.parameters["instance"]
+    return true unless @needs_you_current.include?([ run.root, needs_you_names.now(run.root, name, since: run.created_at) ])
+    return false unless needs_you_names.renames.any? { _1.from == name } # SQL has looked already
+
+    Run.where(job_type: run.job_type, root: run.root, id: (run.id + 1)..).any? do |later|
+      later.parameters["instance"] == needs_you_names.now(run.root, name, since: run.created_at, at: later.created_at) &&
+        (run.job_type == "restore" || later.parameters.except("instance") == run.parameters.except("instance"))
+    end
   end
 
   # Without those that a change's step came to, or that were run again as part of one.

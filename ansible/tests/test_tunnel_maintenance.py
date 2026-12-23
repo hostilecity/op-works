@@ -77,6 +77,11 @@ class Killed(BaseException):
     """The worker's connection gone: nothing of the script goes on."""
 
 
+def renames(*pairs, at=1):
+    """The console's list: each (old name, new name), in order."""
+    return [{"at": f"2026-12-22T14:00:{at + n:02}.000000Z", "from": old, "to": new} for n, (old, new) in enumerate(pairs)]
+
+
 class Instance:
     """The tunnel's instance. steps: what the script did to it, in order; kill_after: the step it doesn't live past."""
 
@@ -94,6 +99,7 @@ class Instance:
         self.valid = lambda text: True
         self.steps = []
         self.kill_after = None
+        self.renamed = []  # the console's renames
         clock = mock.Mock()
         clock.time.side_effect = lambda: self.now
         clock.sleep.side_effect = self.pass_time
@@ -162,8 +168,9 @@ class Instance:
         return self.state.on_the_page(self.serves)
 
     # A services run, as the role makes it: plan, the page, apply, a restart when it is stale.
-    def services(self, routes=None, copy=None, renamed=None):
-        given = {"tunnel": TUNNEL, "routes": ROUTES if routes is None else routes, "copy": copy, "renamed": renamed or {}}
+    # laptop: with neither the console's copy nor its renames.
+    def services(self, routes=None, copy=None, laptop=False):
+        given = {"tunnel": TUNNEL, "routes": ROUTES if routes is None else routes, "copy": None if laptop else copy, "renamed": None if laptop else self.renamed}
         planned = self.state.plan(given)
         self.page = self.page or (planned["page"] and self.page_starts)
         self.state.apply(given)
@@ -173,11 +180,11 @@ class Instance:
         return planned
 
     def check(self, routes=None, copy=None):
-        return self.state.plan({"tunnel": TUNNEL, "routes": ROUTES if routes is None else routes, "copy": copy, "renamed": {}})["changed"] or not self.state.loaded()
+        return self.state.plan({"tunnel": TUNNEL, "routes": ROUTES if routes is None else routes, "copy": copy, "renamed": self.renamed})["changed"] or not self.state.loaded()
 
     # A maintenance run, as maintenance.yml makes it.
     def turn(self, app, turn):
-        given = {"app": app, "turn": turn}
+        given = {"app": app, "turn": turn, "renamed": self.renamed}
         try:
             found = self.state.look(given)
             if "outcome" in found:
@@ -318,7 +325,7 @@ class ServicesRunTest(unittest.TestCase):
         fresh.fetch = lambda url: (200, b"") if url == fresh.state.READY_URL else None
         fresh.state.fetch = fresh.fetch
         with self.assertRaises(fresh.state.Stop):
-            fresh.state.apply({"tunnel": TUNNEL, "routes": [*ROUTES, route("api.example.net", "web-3")], "copy": ["web-3"], "renamed": {}})
+            fresh.state.apply({"tunnel": TUNNEL, "routes": [*ROUTES, route("api.example.net", "web-3")], "copy": ["web-3"], "renamed": []})
         self.assertEqual((fresh.config, fresh.file["routes"]), (config, ROUTES))
 
     def test_a_route_edited_to_another_instance_follows_it(self):
@@ -333,17 +340,6 @@ class ServicesRunTest(unittest.TestCase):
         self.on.services([SHOP])
         self.assertEqual(self.on.turn("web-1", "off"), "switched")
         self.assertEqual((self.on.file["maintenance"], self.on.page), ([], False))
-
-    def test_a_rename_takes_the_name_along(self):
-        for copy in (None, [], ["shop-1"]):
-            on = Instance(self)
-            on.services()
-            on.turn("web-1", "on")
-            on.services([route("app.example.net", "shop-1"), SHOP], copy=copy, renamed={"web-1": "shop-1"})
-            self.assertEqual((on.file["maintenance"], on.on_page()), (["shop-1"], {"app.example.net"}))
-        # One that isn't in maintenance is no first route under its new name.
-        self.on.services([APP, WWW, route("shop.example.net", "shop-2")], copy=["shop-2"], renamed={"web-2": "shop-2"})
-        self.assertEqual(self.on.file["maintenance"], ["web-1"])
 
     def test_a_rebuilt_instance_has_no_file_and_takes_the_consoles_copy(self):
         rebuilt = Instance(self)
@@ -378,6 +374,118 @@ class ServicesRunTest(unittest.TestCase):
         self.on.real_replace(str(self.on.folder / "config.yml"), edited, 0o640)
         self.assertEqual(self.on.turn("web-2", "on"), "switched")
         self.assertEqual(self.on.on_page(), HOSTS | {"shop.example.net"})
+
+
+def renamed(routes, old, new, dns=True):
+    """main's routes after a rename. dns: whether its DNS name changed too."""
+    return [{**r, "vm": new, **({"origin": f"{new}-vm.example.net"} if dns else {})} if r["vm"] == old else r for r in routes]
+
+
+class RenameTest(unittest.TestCase):
+    """An instance in maintenance that is renamed: its page stays up through it, and is no other instance's (INSTANCE-RENAME)."""
+
+    def setUp(self):
+        self.on = Instance(self)
+        self.on.services()
+        self.on.turn("web-1", "on")
+
+    def test_the_renames_tunnel_step_keeps_the_page_up_wherever_it_is_killed(self):
+        for dns in (True, False):
+            for copy in ([], ["shop-1"]):
+                for after in range(4):
+                    on = Instance(self)
+                    on.services()
+                    on.turn("web-1", "on")
+                    seen, real = [], on.restart
+                    on.restart = lambda real=real, seen=seen, on=on: (real(), seen.append(on.on_page()))
+                    on.renamed = renames(("web-1", "shop-1"))
+                    main, on.steps, on.kill_after = renamed(ROUTES, "web-1", "shop-1", dns), [], after
+                    try:
+                        on.services(main, copy=copy)
+                    except Killed:
+                        on.restart()  # for whatever reason, before anyone tries again
+                    on.kill_after = None
+                    on.services(main, copy=copy)
+                    self.assertTrue(all(hosts == HOSTS for hosts in [*seen, on.on_page()]))
+                    self.assertEqual((on.file["maintenance"], on.claims("shop-1"), on.claims("web-1")), (["shop-1"], "on", "off"))
+                    self.assertFalse(on.check(main, copy=copy))
+                    self.assertEqual((on.turn("shop-1", "off"), on.on_page()), ("switched", set()))
+
+    def test_turning_off_by_the_new_name_takes_the_page_down_before_the_tunnel_step_too(self):
+        self.on.renamed = renames(("web-1", "shop-1"))
+        self.assertEqual((self.on.turn("shop-1", "off"), self.on.on_page(), self.on.file["maintenance"], self.on.page), ("switched", set(), [], False))
+        self.assertEqual((self.on.turn("shop-1", "on"), self.on.on_page(), self.on.claims("shop-1")), ("switched", HOSTS, "on"))
+
+    def test_a_switch_put_back_leaves_the_record_as_it_was(self):
+        old, self.on.renamed = self.on.file, renames(("web-1", "shop-1"))
+        self.on.connects = lambda text: "20250" in text
+        self.assertEqual((self.on.turn("shop-1", "off"), self.on.file, self.on.on_page()), ("put_back", old, HOSTS))
+        self.on.connects = lambda text: True
+        self.assertEqual(self.on.turn("shop-1", "off"), "switched")
+
+    def test_a_chain_and_a_name_taken_back(self):
+        for pairs, name in (((("web-1", "shop-1"), ("shop-1", "store-1")), "store-1"), ((("web-1", "shop-1"), ("shop-1", "web-1")), "web-1"),
+                            ((("web-1", "old-1"), ("web-2", "web-1"), ("old-1", "web-2")), "web-2")):  # the last: two that swapped
+            with self.subTest(pairs=pairs):
+                on = Instance(self)
+                on.services()
+                on.turn("web-1", "on")
+                on.renamed = renames(*pairs)
+                self.assertEqual((on.turn(name, "on"), on.file["maintenance"], on.on_page()), ("switched", [name], HOSTS))
+
+    def test_a_reused_name_is_another_instance(self):
+        self.on.renamed = renames(("web-1", "shop-1"))
+        new = route("new.example.net", "web-1")
+        main = [*renamed(ROUTES, "web-1", "shop-1"), new]
+        # Whether or not the record had the new name before the new instance came, as after a rename that kept its DNS name.
+        for first in (True, False):
+            with self.subTest(first=first):
+                on = Instance(self)
+                on.services()
+                on.turn("web-1", "on")
+                on.renamed = self.on.renamed
+                if first:
+                    on.services(main[:-1])
+                on.services(main, copy=["shop-1"])
+                self.assertEqual((on.file["maintenance"], on.on_page()), (["shop-1"], HOSTS))
+                # And once each has its own, the old rename is never taken in again.
+                self.assertEqual(on.file["renamed"], self.on.renamed[-1]["at"])
+                self.assertEqual((on.turn("web-1", "on"), on.turn("shop-1", "off")), ("switched", "switched"))
+                on.services(main, copy=["web-1"])
+                self.assertEqual((on.file["maintenance"], on.on_page()), (["web-1"], {"new.example.net"}))
+
+    def test_a_first_route_isnt_one_for_a_renamed_instance(self):
+        self.on.renamed = renames(("web-2", "shop-2"))
+        self.on.services(renamed(ROUTES, "web-2", "shop-2"), copy=["shop-2"])
+        self.assertEqual((self.on.file["maintenance"], self.on.on_page()), (["web-1"], HOSTS))
+
+    def test_a_laptop_that_cant_tell_a_rename_stops_and_leaves_the_page(self):
+        config, file = self.on.config, self.on.file
+        with self.assertRaises(self.on.state.Stop) as stopped:
+            self.on.services(renamed(ROUTES, "web-1", "shop-1"), laptop=True)
+        self.assertEqual((stopped.exception.outcome, self.on.config, self.on.file, self.on.on_page()), ("renamed", config, file, HOSTS))
+        self.assertIn("app.example.net, www.example.net shows", str(stopped.exception))
+        # Once the console has applied it, a laptop's run goes on, and any other change of one does too.
+        self.on.renamed = renames(("web-1", "shop-1"))
+        self.on.services(renamed(ROUTES, "web-1", "shop-1"))
+        more = [*renamed(ROUTES, "web-1", "shop-1"), route("db.example.net", "db-1")]
+        self.on.services(more, laptop=True)
+        self.assertEqual((self.on.on_page(), len(self.on.file["routes"])), (HOSTS, 4))
+
+    def test_a_rename_of_another_instance_is_no_change_here(self):
+        self.on.renamed = renames(("cache-1", "cache-2"))
+        self.on.steps = []
+        self.assertFalse(self.on.check())
+        self.on.services()
+        self.on.turn("web-1", "on")
+        self.assertEqual((self.on.steps, self.on.file["renamed"]), ([], ""))
+
+    def test_a_record_made_anew_takes_in_no_rename_from_before(self):
+        rebuilt = Instance(self)
+        rebuilt.renamed = renames(("web-1", "shop-1"))
+        rebuilt.services([route("new.example.net", "web-1")], copy=["web-1"])  # another web-1
+        rebuilt.services([route("new.example.net", "web-1")])
+        self.assertEqual((rebuilt.file["maintenance"], rebuilt.on_page()), (["web-1"], {"new.example.net"}))
 
 
 class MaintenanceRunTest(unittest.TestCase):
@@ -439,9 +547,9 @@ class MaintenanceRunTest(unittest.TestCase):
         self.assertIsNone(self.on.claims("web-2"))
         # And not on again, nor another: what is there stays as it is. The script itself refuses, whatever the play did.
         with self.assertRaises(self.on.state.Stop):
-            self.on.state.turn({"app": "web-1", "turn": "on"})
+            self.on.state.turn({"app": "web-1", "turn": "on", "renamed": []})
         with self.assertRaises(self.on.state.Stop):
-            self.on.state.turn({"app": "web-2", "turn": "on"})  # on already, and its page is what isn't right
+            self.on.state.turn({"app": "web-2", "turn": "on", "renamed": []})  # on already, and its page is what isn't right
         self.assertEqual(self.on.on_page(), {"shop.example.net"})
         self.assertEqual((self.on.turn("web-2", "off"), self.on.on_page()), ("switched", set()))
 
@@ -514,13 +622,13 @@ class MaintenanceRunTest(unittest.TestCase):
 
     def test_a_read_names_no_route(self):
         self.on.turn("web-1", "on")
-        self.assertEqual(self.on.state.read(), {"file": "there", "names": ["web-1"], "matches": True, "loaded": True, "ready": True, "page": True})
+        self.assertEqual(self.on.state.read(), {"file": "there", "names": ["web-1"], "renamed": "", "matches": True, "loaded": True, "ready": True, "page": True})
 
 
 class CommandTest(unittest.TestCase):
     def test_prints_one_object_and_fails_only_a_services_run(self):
         on = Instance(self)
-        given = json.dumps({"tunnel": TUNNEL, "routes": ROUTES, "copy": None, "renamed": {}})
+        given = json.dumps({"tunnel": TUNNEL, "routes": ROUTES, "copy": None, "renamed": []})
 
         def main(*argv):
             with mock.patch("builtins.print") as printed:
@@ -531,9 +639,9 @@ class CommandTest(unittest.TestCase):
         self.assertIsNone(on.config)
         self.assertEqual(main("apply", given)[0], 0)
         self.assertEqual(main("stale"), (0, {"stale": True}))
-        self.assertEqual(main("look", '{"app": "db-1", "turn": "on"}')[1]["outcome"], "no_route")
+        self.assertEqual(main("look", '{"app": "db-1", "turn": "on", "renamed": []}')[1]["outcome"], "no_route")
         (on.folder / "op-works.json").write_text("{")
-        self.assertEqual([main("plan", given)[0], main("apply", given)[0], main("turn", '{"app": "web-1", "turn": "off"}')[0]], [1, 1, 0])
+        self.assertEqual([main("plan", given)[0], main("apply", given)[0], main("turn", '{"app": "web-1", "turn": "off", "renamed": []}')[0]], [1, 1, 0])
         self.assertEqual(main("read")[1]["file"], "unreadable")
 
 
@@ -646,7 +754,7 @@ class PlaysTest(unittest.TestCase):
             command = Templar(loader=DataLoader(), variables=found).template(trust_as_template(compare["ansible.builtin.script"]["cmd"]))
             words = shlex.split(command)
             self.assertEqual(words[:2], ["tunnel_state.py", "plan"])
-            self.assertEqual(json.loads(words[2]), {"tunnel": TUNNEL, "routes": ROUTES, "copy": expected, "renamed": {}})
+            self.assertEqual(json.loads(words[2]), {"tunnel": TUNNEL, "routes": ROUTES, "copy": expected, "renamed": None})
         write = next(t for t in self.role if t["name"].startswith("Write the routes"))
         self.assertEqual(write["vars"], compare["vars"])
         self.assertIn("not ansible_check_mode", write["when"])
@@ -682,6 +790,16 @@ class PlaysTest(unittest.TestCase):
                 found["maintenance_result"] = trust_as_template(report["vars"]["maintenance_result"])
                 line = templated(report["ansible.builtin.debug"]["msg"], **found)
                 self.assertEqual(json.loads(line.removeprefix("OP_WORKS_MAINTENANCE ")), {**expected, "now": now})
+
+    def test_a_maintenance_run_gives_the_script_the_consoles_renames_both_times(self):
+        given = renames(("web-1", "shop-1"))
+        found = [t["ansible.builtin.script"]["cmd"] for t in flat(tasks("maintenance.yml")) if "maintenance_app" in str(t.get("ansible.builtin.script"))]
+        self.assertEqual(len(found), 2)
+        refuse = tasks("maintenance.yml")[0]["ansible.builtin.assert"]["that"]
+        self.assertIn("maintenance_renamed is sequence", refuse)  # never without them: the page could stay up under an old name
+        for cmd, command in zip(found, ("look", "turn")):
+            words = shlex.split(templated(cmd, maintenance_app="shop-1", maintenance_turn="off", maintenance_renamed=given))
+            self.assertEqual((words[1], json.loads(words[2])), (command, {"app": "shop-1", "turn": "off", "renamed": given}))
 
     def test_the_unit_is_shut_in(self):
         unit = (ROLE / "templates/op-works-maintenance.service.j2").read_text()

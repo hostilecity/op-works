@@ -339,6 +339,20 @@ RSpec.describe "Maintenance", :signed_in, type: :request do
       expect(text("[data-maintenance=old-1]")).to eq("Turning off maintenance…")
     end
 
+    # Main's routes have an instance's new name before the console's records do (INSTANCE-RENAME).
+    it "is the instance's own on the Routes while its rename is half done, which isn't retired" do
+      on!
+      ChangeRequest.create!(root: "app", kind: "rename", title: "Rename web-1", state: "failed", merge_sha: "c" * 40, merged_at: Time.current, renamed_from: "web-1", rename_facts: { "dns" => %w[a b] },
+                            files: [ { "write" => { "name" => "shop-1", "num_cpus" => 2, "memory_mb" => 4096, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "disk_label" => "disk0", "network" => "tenant", "image_ovf" => image }, "moved_from" => "web-1" }, { "delete" => web.instance_file } ],
+                            **ChangeRequest.requested_by(operator))
+      routes!(tunnel, "app.example.net" => "shop-1")
+      show(tunnel, tab:)
+      expect(text("#route_app-example-net")).to include("to shop-1").and(satisfy { !_1.include?("retired") })
+      expect(text("[data-maintenance=web-1]")).to eq("Maintenance Turn off")
+      get page.at_css("[data-maintenance=web-1] a")["href"]
+      expect(dialog.first).to eq("Visitors to app.example.net get the app again.")
+    end
+
     it "is told of where a route is added" do
       show(tunnel, tab:, route: "add")
       dump("route-add")

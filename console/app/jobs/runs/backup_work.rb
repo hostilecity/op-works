@@ -33,9 +33,9 @@ module Runs
     end
 
     # Each database's newest dump, downloaded and decrypted into the workspace, which is removed with the run.
-    def fetch_dumps(log, workspace, instance, databases)
+    def fetch_dumps(log, workspace, databases)
       reader = bucket_reader(log)
-      dumps = latest_dumps(reader, instance, databases)
+      dumps = latest_dumps(reader, databases)
       missing = dumps.select { |_, dump| dump.nil? }.keys
       raise Runs::Failure.new("refused", "no dump in the bucket for #{missing.join(', ')}") if missing.any?
 
@@ -57,9 +57,9 @@ module Runs
 
     # The newest pg_dump object of each database, from any period's folder: { database => Entry or nil }. Names carry
     # the time, so the greatest name is the newest.
-    def latest_dumps(reader, instance, databases)
+    def latest_dumps(reader, databases)
       databases.index_with do |db|
-        PERIODS.flat_map { reader.list("pgdump/#{_1}/#{instance}/#{db}/") }.max_by { _1.name.split("/").last }
+        PERIODS.flat_map { reader.list("pgdump/#{_1}/#{backup_folder}/#{db}/") }.max_by { _1.name.split("/").last }
       end
     rescue Integrations::BackupBucket::Reader::Refused, Integrations::Http::Unreachable => e
       raise Runs::Failure.new("error", "the Backup bucket couldn't be read: #{e.message}")

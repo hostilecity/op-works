@@ -79,7 +79,7 @@ class MoveRequest
   # Why it can't move at all, whatever the target, or nil. The Tenant card shows its short reason in place of Move
   # (SETTINGS-TAB); its message (refusal) is checked at proposal and at approval.
   def blocked
-    blocked_by_instance || blocked_by_services || blocked_by_own_tidy || blocked_by_cloudflare_access ||
+    blocked_by_rename || blocked_by_instance || blocked_by_services || blocked_by_own_tidy || blocked_by_cloudflare_access ||
       blocked_by_open([ instance.tenant, Tenants::Roots::NETWORK ]) || blocked_by_source || blocked_by_rules
   end
 
@@ -271,6 +271,12 @@ class MoveRequest
   def blocked_by_own_tidy
     tidy = ChangeRequest.pending_tidy_for(instance.name) or return
     block("The tidy change of #{tidy.move_change_request_id ? "move ##{tidy.move_change_request_id}" : "the console's move by hand"} (##{tidy.id}) is still open: apply it first.", "[Finish its move] first", tidy)
+  end
+
+  # What a rename has left is done in the tenant it was renamed in (INSTANCE-RENAME).
+  def blocked_by_rename
+    rename = ChangeRequest.where(kind: "rename", root: instance.tenant, state: "applied").order(:id).select(&:rename_left?).find { _1.instance_name == instance.name } or return
+    block("#{instance.name}'s rename isn't finished (change ##{rename.id}): finish it first.", "[Finish its rename] first", rename)
   end
 
   # Cloudflare Access is generated in its tenant's root and doesn't move with it (owner, 2026-12-17).

@@ -5,8 +5,14 @@ variable "hostname" {
   type = string
 }
 
+variable "dns_name" {
+  description = "The VM's name in DNS when it isn't <hostname>-vm (INSTANCE-RENAME), as modules/vm's dns_name."
+  type        = string
+  default     = null
+}
+
 variable "domain" {
-  description = "The project's DNS zone; the VM's FQDN is <hostname>-vm.<domain>."
+  description = "The VM's DNS zone; its FQDN is <dns_name>.<domain>."
   type        = string
   default     = "hostilecity.net"
 }
@@ -85,7 +91,7 @@ output "guestinfo" {
     metadata = templatefile("${path.module}/templates/cloud-init-metadata.yaml.tftpl", { hostname = var.hostname })
     userdata = templatefile("${path.module}/templates/cloud-init-userdata.yaml.tftpl", {
       hostname                = var.hostname
-      fqdn                    = "${var.hostname}-vm.${var.domain}"
+      fqdn                    = "${coalesce(var.dns_name, "${var.hostname}-vm")}.${var.domain}"
       admin_user              = var.admin_user
       ssh_keys                = var.ssh_keys
       fleet_verify_script_b64 = local.verify_script == "" ? "" : base64encode(local.verify_script)

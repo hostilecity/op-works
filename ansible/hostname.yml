@@ -1,0 +1,19 @@
+---
+# A rename's last step on the instance, and the first look at it (INSTANCE-RENAME, FR-2.3), limited to the instance:
+#   ansible-playbook hostname.yml --limit <host> --tags reach     only that the console gets in, with sudo: changes nothing
+#   ansible-playbook hostname.yml --limit <host>                  its hostname, with the names as hostname_<name>
+- name: Hostname
+  hosts: all
+  remote_user: engineer
+  gather_facts: false
+  tasks:
+    - name: Reach the instance, with sudo
+      become: true
+      ansible.builtin.command:
+        cmd: "true"
+      changed_when: false
+      tags: reach
+
+    - name: Change its hostname
+      ansible.builtin.include_role:
+        name: hostname

@@ -21,6 +21,7 @@ module Runs
     LINE = /\A\S+ \S+ [^:]+: (?:\S+Z )?(?<level>DBG|INF|WRN|ERR|FTL) (?<text>.*)\z/
     UUID = /\A\h{8}-\h{4}-\h{4}-\h{4}-\h{12}\z/
     VERSION = /\A\d{4}\.\d{1,2}\.\d{1,3}\z/
+    RENAMED = /\A\d{4}-\d\d-\d\dT[\d:.]{15}Z\z/ # the last rename that the tunnel's record has taken in (Maintenance.renamed)
     LOCATION = /\A[a-z]{3}\d{2}\z/
 
     def execute(run, log)
@@ -78,7 +79,7 @@ module Runs
       return {} unless given.is_a?(Hash)
 
       holds = %w[matches loaded ready page].index_with { given[_1] == true }
-      { "maintenance" => { "file" => given["file"].to_s[/\A(?:there|none|unreadable)\z/], "names" => Array(given["names"]).grep(Generated::InstanceFile::NAME), "at" => Time.current.utc.iso8601(6), **holds } }
+      { "maintenance" => { "file" => given["file"].to_s[/\A(?:there|none|unreadable)\z/], "names" => Array(given["names"]).grep(Generated::InstanceFile::NAME), "renamed" => given["renamed"].to_s[RENAMED].to_s, "at" => Time.current.utc.iso8601(6), **holds } }
     end
 
     def reported(file)

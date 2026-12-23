@@ -148,11 +148,14 @@ RSpec.describe Runs::TunnelReadJob do
     web = Instance.create!(tenant: "apps", name: "web-1", address: "module.web-1", in_git: true, in_state: true)
     switch = Run.create!(job_type: "maintenance", root: "apps", state: "failed", failure_reason: "interrupted", finished_at: 1.minute.ago, maintenance: { "press" => "p", "began" => true },
                          parameters: { "tenant" => "apps", "instance" => "cloudflared", "app" => "web-1", "turn" => "on" }, **Run.starter_columns(operator))
-    answer(report.merge("maintenance" => { "file" => "there", "names" => [ "web-1", "No Name", 7 ], "matches" => true, "loaded" => true, "ready" => true, "page" => "yes", "routes" => [ "secret" ] }))
+    answer(report.merge("maintenance" => { "file" => "there", "names" => [ "web-1", "No Name", 7 ], "renamed" => "2026-12-17T13:00:00.123456Z", "matches" => true, "loaded" => true, "ready" => true, "page" => "yes", "routes" => [ "secret" ] }))
     read
     found = TunnelRead.for(tunnel).vm["maintenance"]
-    expect(found).to eq("file" => "there", "names" => [ "web-1" ], "at" => now.utc.iso8601(6), "matches" => true, "loaded" => true, "ready" => true, "page" => false)
+    expect(found).to eq("file" => "there", "names" => [ "web-1" ], "renamed" => "2026-12-17T13:00:00.123456Z", "at" => now.utc.iso8601(6), "matches" => true, "loaded" => true, "ready" => true, "page" => false)
     expect(MaintenanceSwitch.new(switch.reload).outcome).to eq("switched")
+    answer(report.merge("maintenance" => { "file" => "there", "names" => [], "renamed" => "<b>yesterday</b>" }))
+    read
+    expect(TunnelRead.for(tunnel).vm["maintenance"]["renamed"]).to eq("")
     expect(Maintenance.sole).to have_attributes(instance: web, on: true, tunnels: [ tunnel.id ])
   end
 end

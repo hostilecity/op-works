@@ -1,11 +1,6 @@
 # Tunnels, their routes, what each showed of itself and the switches made on them (INSTANCE-MAINTENANCE), as the worker leaves
 # them. web-1 is an app's instance, and tunnel-1 runs a tunnel in another tenant.
-RSpec.shared_context "a tunnel with maintenance" do
-  let!(:app_tenant) { new_tenant!("app", posture: "public", root_written: true, interface_identifier: "opt8") }
-  let!(:edge_tenant) { new_tenant!("edge", root_written: true, interface_identifier: "opt9") }
-  let!(:web) { instance!("web-1") }
-  let!(:tunnel) { instance!("tunnel-1", tenant: "edge") }
-
+RSpec.shared_context "maintenance records" do
   def instance!(name, tenant: "app", **attributes)
     Instance.create!({ tenant:, name:, address: "module.#{name}", in_git: true, in_state: true, num_cpus: 2, memory_mb: 4096, disk_gb: 40, power_state: "on", dns_name: "#{name}.example.net", os: "Debian 13",
                        network: "tenant", disk_count: 1, observed_at: Time.current }.merge(attributes))
@@ -47,4 +42,13 @@ RSpec.shared_context "a tunnel with maintenance" do
   def status(name = "web-1") = MaintenanceBoard.new.status(name)
 
   def switches = Run.where(job_type: "maintenance").order(:id)
+end
+
+RSpec.shared_context "a tunnel with maintenance" do
+  include_context "maintenance records"
+
+  let!(:app_tenant) { new_tenant!("app", posture: "public", root_written: true, interface_identifier: "opt8") }
+  let!(:edge_tenant) { new_tenant!("edge", root_written: true, interface_identifier: "opt9") }
+  let!(:web) { instance!("web-1") }
+  let!(:tunnel) { instance!("tunnel-1", tenant: "edge") }
 end

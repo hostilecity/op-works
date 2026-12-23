@@ -29,7 +29,8 @@ cloudflare_tunnel_page: /usr/local/share/op-works/maintenance.html
 cloudflare_tunnel_page_server: /usr/local/lib/op-works/maintenance_page.py
 
 # From the console's worker only: the names it has in maintenance, used for an instance's first route on this tunnel and
-# when the instance has no record of its own; and the names of renamed instances, {old: new}. A run from a laptop has
-# neither, and leaves who is in maintenance as it is.
+# when the instance has no record of its own; and its renames of instances, oldest first, [{at, from, to}]. A run from a
+# laptop has neither. It leaves who is in maintenance as it is, and stops where it can't tell a renamed instance from
+# another one.
 cloudflare_tunnel_maintenance: null
-cloudflare_tunnel_renamed: {}
+cloudflare_tunnel_renamed: null

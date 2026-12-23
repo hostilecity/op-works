@@ -16,7 +16,11 @@ class MaintenanceSwitch
 
   attr_reader :run
 
-  def initialize(run) = @run = run
+  # names: shared by a board of many.
+  def initialize(run, names = InstanceNames.new)
+    @run = run
+    @names = names
+  end
 
   # Ends those still queued past STANDS_FOR (Runs.recover_interrupted!). Returns how many.
   def self.expire!(now: Time.current)
@@ -47,11 +51,12 @@ class MaintenanceSwitch
 
   def deciding(&) = run.with_lock { Maintenance.deciding(app, &) }
 
-  def app = run.parameters["app"]
+  # The instance and the tunnel's, as they are called now: either may have been renamed since (INSTANCE-RENAME).
+  def app = @app ||= @names.current(run.parameters["app"], since: run.created_at)
 
   def turn = run.parameters["turn"]
 
-  def tunnel = run.parameters["instance"]
+  def tunnel = @tunnel ||= @names.now(run.root, run.parameters["instance"], since: run.created_at)
 
   def press = facts["press"]
 

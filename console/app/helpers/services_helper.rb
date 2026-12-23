@@ -32,7 +32,7 @@ module ServicesHelper
   def services_restart_retry(run)
     return unless run.job_type == "services_restart" && run.failed?
 
-    instance = Instance.current.find_by(tenant: run.root, name: run.parameters["instance"])
+    instance = InstanceNames.new.instance_of(run)
     instance if instance && restarts_services?(instance)
   end
 
