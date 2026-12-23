@@ -150,7 +150,7 @@ RSpec.describe "GitHub workflows" do
     Dir.mktmpdir do |dir|
       File.write("#{dir}/step", script)
       # Takes a moment to stop, as Kamal does.
-      File.write("#{dir}/kamal", %(#!/usr/bin/env ruby\nbegin\n  File.write("#{dir}/started", "")\n  sleep 60\nensure\n  sleep 0.5\n  File.write("#{dir}/stopped", "")\nend\n))
+      File.write("#{dir}/kamal", %(#!/usr/bin/env ruby\nexit if ARGV.first == 'server'\nbegin\n  File.write("#{dir}/started", "")\n  sleep 60\nensure\n  sleep 0.5\n  File.write("#{dir}/stopped", "")\nend\n))
       File.chmod(0o755, "#{dir}/kamal")
       %w[INT TERM].each do |signal|
         FileUtils.rm_f([ "#{dir}/started", "#{dir}/stopped" ])
@@ -163,6 +163,51 @@ RSpec.describe "GitHub workflows" do
       end
       File.write("#{dir}/kamal", "#!/bin/sh\nexit 3\n")
       expect(system(env.merge("PATH" => "#{dir}:#{ENV.fetch('PATH')}"), "bash", "-eo", "pipefail", "#{dir}/step")).to be(false) # a failed deploy still fails
+    end
+  end
+
+  # Kamal won't deploy to a kamal-proxy older than it needs, and its reboot stops the old one before it starts the new. The
+  # stand-in keeps the container as Docker does: its version, and whether it runs.
+  it "replaces an older kamal-proxy before it deploys, running or stopped, and leaves a current, newer or missing one alone" do
+    script = WORKFLOWS.fetch("deploy.yml").dig("jobs", "deploy", "steps").find { _1["name"] == "Deploy with Kamal" }["run"]
+    env = %w[SECRET_KEY_BASE DATABASE_PASSWORD CREDENTIALS_PRIVATE_KEY].index_with("x").merge("DEPLOY_SHA" => "abc", "IMAGE" => "o/i", "DEPLOY_TOKEN" => "x" * 40, "IMAGE_BUILD_HTTP" => "")
+    wanted = Rails.root.join("config/deploy.yml").read[/^    version: (v[\d.]+)$/, 1]
+    Dir.mktmpdir do |dir|
+      File.write("#{dir}/kamal", <<~SH)
+        #!/bin/sh
+        cd "#{dir}"; echo "$*" >> calls
+        [ -f fails ] && case "$*" in "$(cat fails)"*) exit 1 ;; esac
+        case "$*" in
+          "server exec docker inspect kamal-proxy --format '{{.Config.Image}}'")
+            echo "Running '$*' on console.lan..."
+            [ -f version ] || { echo "Error: No such object: kamal-proxy" >&2; exit 1; }
+            echo "App Host: console.lan"; echo "basecamp/kamal-proxy:$(cat version)" ;;
+          "server exec docker pull"*) ;;
+          "proxy reboot --confirmed") echo stopped > state; [ -f cut ] && exit 1; echo "#{wanted}" > version; echo running > state ;;
+          "deploy "*)
+            [ -f version ] && [ "$(printf '%s\\n' "$(cat version)" "#{wanted}" | sort -V | head -1)" != "#{wanted}" ] && { echo "kamal-proxy version $(cat version) is too old" >&2; exit 1; }
+            [ -f version ] || echo "#{wanted}" > version; echo running > state ;;
+        esac
+      SH
+      File.chmod(0o755, "#{dir}/kamal")
+      deploy = lambda do |**left|
+        FileUtils.rm_f(%w[calls fails cut].map { "#{dir}/#{_1}" })
+        left.each { |name, value| value ? File.write("#{dir}/#{name}", value) : FileUtils.rm_f("#{dir}/#{name}") }
+        passed = system(env.merge("PATH" => "#{dir}:#{ENV.fetch('PATH')}"), "bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script, chdir: Rails.root.to_s, %i[out err] => File::NULL)
+        [ passed, File.readlines("#{dir}/calls", chomp: true).drop(1).map { _1.split.first(2).join(" ") }, *%w[version state].map { |name| File.exist?("#{dir}/#{name}") ? File.read("#{dir}/#{name}").chomp : nil } ]
+      end
+      replaced = [ true, [ "server exec", "proxy reboot", "deploy --skip-push" ], wanted, "running" ]
+      expect(deploy.(version: "v0.9.2", state: "running")).to eq(replaced)
+      expect(File.read("#{dir}/calls")).to include("server exec docker pull basecamp/kamal-proxy:#{wanted}\n")
+      expect(deploy.(version: "v0.9.2", state: "stopped")).to eq(replaced)
+      expect(deploy.(version: wanted, state: "running")).to eq([ true, [ "deploy --skip-push" ], wanted, "running" ])
+      expect(deploy.(version: "v0.99.0", state: "running")).to eq([ true, [ "deploy --skip-push" ], "v0.99.0", "running" ])
+      expect(deploy.(version: nil, state: nil)).to eq([ true, [ "deploy --skip-push" ], wanted, "running" ]) # a new host, or docker rm -f
+
+      expect(deploy.(version: "v0.9.2", state: "running", fails: "server exec docker pull")).to eq([ false, [ "server exec" ], "v0.9.2", "running" ])
+      # Cut off after its stop: down, and the next deploy puts it right.
+      expect(deploy.(version: "v0.9.2", state: "running", cut: "1")).to eq([ false, [ "server exec", "proxy reboot" ], "v0.9.2", "stopped" ])
+      expect(deploy.()).to eq(replaced)
     end
   end
 
