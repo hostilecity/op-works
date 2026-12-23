@@ -122,11 +122,21 @@ module Runs
       return if change.merged? || Array(change.tunnel_values&.fetch("routes", nil)).empty?
 
       in_workspace(run) do |workspace|
-        clone(log, workspace)
+        clone_before_merge(log, workspace)
         refuse_existing_records!(change, workspace, log, nothing: "nothing was merged", again: "approve it again")
       end
     rescue Runs::Failure => e
+      raise if e.reason == "interrupted" # the worker is stopping
+
       refuse_unmerged!(change, e.message)
+    end
+
+    def clone_before_merge(log, workspace)
+      clone(log, workspace)
+    rescue Runs::Failure => e
+      raise if e.reason == "interrupted"
+
+      raise Runs::Failure.new(e.reason, "main couldn't be read (#{e.message}): nothing was merged. Wait a moment, then approve it again")
     end
 
     # Every play but a check, a removal's too, recorded before it starts (ApplyJob#terraform_apply). Taken back when it was
