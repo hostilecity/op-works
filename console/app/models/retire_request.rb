@@ -165,7 +165,7 @@ class RetireRequest
   # own, unattached, at the sizes their files declare.
   def kept_volumes
     held = Volume.unattached.where(tenant: instance.tenant, volumes_file: instance.name).order(:path).map(&:file_values)
-    held + volumes.map { _1.slice("name", "size_gb", "path") }
+    held + volumes.map { Generated::InstanceFile.volume_values(_1) }
   end
 
   def generated?
