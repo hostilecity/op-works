@@ -30,11 +30,21 @@ module Runs
 
     DOCKER_DOWN = "Docker didn't start again, so none of its containers run.".freeze
     # How the summary of one that stopped before it touched a container ends, or is.
-    NOTHING = /[Nn]othing was restarted\.\z|isn't there any more\.\z|so it wasn't restarted\.\z|by a newer one\.\z|\ADocker isn't running\.\z/
+    NOTHING = /[Nn]othing was restarted\.\z|isn't there any more\.\z|so it wasn't restarted\.\z|was replaced by [^ ]+?(, which isn't running: .+)?\.\z|\ADocker isn't running\.\z/
 
     # Whether a finished restart may have touched a container: its play began, as its log says however it ended, and it
     # isn't known to have stopped before that.
-    def self.touched?(run) = !NOTHING.match?(run.summary.to_s) && run.log_lines.where("text LIKE '$ ansible-playbook services_restart.yml%'").exists?
+    # name: whether it may have touched that one. A restart of all that reported did only where a line of its log (line) is
+    # that container's.
+    def self.touched?(run, name = nil)
+      return false if NOTHING.match?(run.summary.to_s) || !run.log_lines.where("text LIKE '$ ansible-playbook services_restart.yml%'").exists?
+      return true if name.nil? || run.parameters["container"] || unreported?(run)
+
+      run.log_lines.where("starts_with(text, ?)", "#{name}: ").exists?
+    end
+
+    # One that ended with no line for each container.
+    def self.unreported?(run) = run.failed? && (run.summary.blank? || [ UNKNOWN, DOCKER_DOWN ].include?(run.summary))
 
     # Whether how it ended isn't known: cut off, at its time limit, or without a report.
     def self.unknown?(run) = run.failed? && touched?(run) && (run.summary.blank? || run.summary == UNKNOWN)
@@ -54,7 +64,7 @@ module Runs
       # Whoever started it: restarting this Docker would stop the worker doing it.
       fail!(run, "refused", "#{name} runs this console: nothing was restarted.") if MoveRequest.console_named?(tenant, name)
 
-      request = DockerRequest.new(instance: Instance.current.find_by(tenant:, name:), place: run)
+      request = @request = DockerRequest.new(instance: Instance.current.find_by(tenant:, name:), place: run)
       if run.started_by_type == "operator"
         stop = request.stop
         fail!(run, "refused", "#{stop} Nothing was restarted.") if stop
@@ -118,7 +128,7 @@ module Runs
       end
 
       containers.each { log.console(line(_1)) }
-      fail!(run, "check_failed", trouble(containers)) if containers.any? { _1["problem"].present? }
+      fail!(run, "check_failed", trouble(run, containers)) if containers.any? { _1["problem"].present? }
 
       summary = restarted(containers)
       run.update_columns(summary:)
@@ -133,14 +143,17 @@ module Runs
       "#{what} restarted.#{" Down for #{down} #{'second'.pluralize(down)}#{' at most' unless containers.one?}." if down}"
     end
 
-    # What is wrong with those that have a problem, and that the others are back.
-    def trouble(containers)
+    # What is wrong with those that have a problem, and that the others are back. An app's that the restart before this one
+    # left down too needs a deploy.
+    def trouble(run, containers)
       bad, good = containers.partition { _1["problem"].present? }
       up, down = bad.partition { NAMES.match?(_1["problem"]) }
       said = []
       said << "#{down.map { _1['name'] }.to_sentence} didn't start again." if down.any?
       said << "#{up.map { _1['name'] }.to_sentence} restarted, but can't look up names." if up.any?
       said << (good.one? ? "The other one did." : "The other #{good.size} did.") if down.any? && up.empty? && good.any?
+      stuck = down.select { _1["kind"] == "app" && @request.retries?(_1["name"], before: run) }
+      said << "Deploy again to bring back #{stuck.map { _1['name'] }.to_sentence}." if stuck.any?
       said.join(" ")
     end
 

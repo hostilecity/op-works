@@ -101,7 +101,7 @@ class Docker:
         if argv[0] == "docker" and self.down and argv[1] != "info":
             return subprocess.CompletedProcess(argv, 1, "", "Cannot connect to the Docker daemon")
         if argv[:2] == ["docker", "ps"]:
-            return subprocess.CompletedProcess(argv, 0, "\n".join(i for i, c in self.containers.items() if c["State"]["Running"]), "")
+            return subprocess.CompletedProcess(argv, 0, "\n".join(i for i, c in self.containers.items() if c["State"]["Running"] or "--all" in argv), "")
         if argv[:2] == ["docker", "inspect"]:
             found = [self.containers[i] for i in argv[2:] if i in self.containers]
             return subprocess.CompletedProcess(argv, 0 if len(found) == len(argv) - 2 else 1, json.dumps(found), "")
@@ -242,6 +242,24 @@ class RetryTest(RunTest):
             restart.save_state(["a"])
         self.assertEqual(target.read_text(), "kept")
 
+    def test_one_that_failed_alone_comes_back_with_a_restart_of_all(self):
+        docker = Docker(self.containers(), failing={"w"})
+        real = docker.containers["w"]
+
+        def by_name(argv, timeout=120):
+            if argv == ["docker", "inspect", "app-web-1"]:
+                return subprocess.CompletedProcess(argv, 0, json.dumps([real]), "")
+            if argv[:2] == ["docker", "restart"] and argv[-1] == "w":
+                real["State"]["Running"] = False
+            return docker(argv, timeout)
+
+        real["State"]["Status"] = "running"
+        with mock.patch.object(restart, "sh", by_name):
+            self.assertEqual(restart.restart_one("web-vm.example.net", "app-web-1")["containers"][0]["problem"], "it didn't start again")
+        docker.failing.clear()
+        self.assertIn("app-web-1", [c["name"] for c in self.run_with(docker)["containers"]])
+        self.assertTrue(real["State"]["Running"])
+
 
 class InterfacesTest(unittest.TestCase):
     """The docker role's tasks and the image's base.sh make the same change to the same sample file."""
@@ -301,6 +319,13 @@ class ReportTest(unittest.TestCase):
 
 class TabTest(unittest.TestCase):
     """What the Docker tab reads, one container's restart and the image clean-up (SERVICE-TABS-DOCKER)."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        patch = mock.patch.object(restart, "STATE", str(Path(folder.name, "state", "restart.json")))
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def docker(self, containers, images=(), prune="Total reclaimed space: 4.1GB\n", active=True):
         held = {c["Id"]: c for c in containers}
@@ -385,28 +410,85 @@ class TabTest(unittest.TestCase):
         self.run_with(answer, "x", "shop-web-1")
         self.assertTrue([c for c in calls if "restart" in c])
 
-    def test_a_retry_never_starts_one_that_a_deploy_replaced(self):
-        def named(cid, name, status, **labels):
-            made = container(cid, name, labels={"service": "shop", "role": "web", **labels}, running=status == "running")
-            made["State"]["Status"] = status
-            return made
+    KAMAL = {"service": "shop", "role": "web"}
+    COMPOSE = {"com.docker.compose.project": "stats", "com.docker.compose.service": "web", "com.docker.compose.container-number": "1"}
 
-        old = named("o", "shop-web-old", "exited")
-        for other, refused in ((named("n", "shop-web-new", "running"), True), (named("n", "shop-web-new", "restarting"), True), (named("n", "shop-web-new", "exited"), False),
-                               (named("n", "shop-job-new", "running", role="job"), False), (named("n", "shop-web-stg", "running", destination="staging"), False)):
-            answer, calls = self.docker([old, other])
-            report = self.run_with(answer, "x", "shop-web-old", "retry")
-            self.assertEqual(report.get("error"), "shop-web-old was replaced by a newer one" if refused else None, other["Name"])
-            self.assertEqual(bool([c for c in calls if "restart" in c]), not refused)
-            self.assertEqual({c["name"]: c["replaced"] for c in self.run_with(answer, "--read")["containers"]}, {"shop-web-old": refused, other["Name"][1:]: False})
-        proxy = container("p", "kamal-proxy", image="basecamp/kamal-proxy:v1", running=False)
-        proxy["State"]["Status"] = "exited"
-        answer, calls = self.docker([proxy, named("n", "shop-web-new", "running")])
-        self.assertIsNone(self.run_with(answer, "x", "kamal-proxy", "retry").get("error"))
-        # Nor does Restart all, from the list an earlier one kept.
-        new = named("n", "shop-web-new", "running")
-        with mock.patch.object(restart, "inspect", lambda ids: [c for c in (old, new) if c["Id"] in ids]):
-            self.assertEqual([c["Id"] for c in restart.listed(["n"], ["o"])], ["n"])
+    def made(self, cid, status, at, labels, name=None):
+        found = container(cid, name or cid, labels=labels, running=status in ("running", "restarting", "paused"))
+        found["State"]["Status"] = status
+        found["Created"] = at
+        return found
+
+    def test_what_is_never_started_a_down_one_whose_newer_one_is_up_paused_or_saved(self):
+        """One table: "old" is down and was made at :05. Each case is another container, and whether old may start."""
+        later, earlier = "2026-12-21T10:00:06.5Z", "2026-12-21T10:00:04Z"
+        kamal, compose = self.KAMAL, self.COMPOSE
+        cases = [
+            # what the other one is                    old's labels, its labels, state, made, saved, old starts
+            ("a deploy that failed: stopped, left",     kamal, kamal, "exited", later, False, True),
+            ("one never started",                       kamal, kamal, "created", later, False, True),
+            ("newer and running",                       kamal, kamal, "running", later, False, False),
+            ("newer and in a restart loop",             kamal, kamal, "restarting", later, False, False),
+            ("newer and paused",                        kamal, kamal, "paused", later, False, False),
+            ("newer, left down by a restart",           kamal, kamal, "exited", later, True, False),
+            ("older and running",                       kamal, kamal, "running", earlier, False, True),
+            ("older, left down by a restart",           kamal, kamal, "exited", earlier, True, True),
+            ("newer by a fraction with fewer digits",   kamal, kamal, "running", "2026-12-21T10:00:05.13Z", False, False),
+            ("older by a fraction with fewer digits",   kamal, kamal, "running", "2026-12-21T10:00:05.12Z", False, True),
+            ("another role",                            kamal, {**kamal, "role": "job"}, "running", later, False, True),
+            ("another destination",                     kamal, {**kamal, "destination": "staging"}, "running", later, False, True),
+            ("a newer one by Compose",                  compose, compose, "running", later, False, False),
+            ("another replica",                         compose, {**compose, "com.docker.compose.container-number": "2"}, "running", later, False, True),
+            ("a one-off run by Compose",                compose, {**compose, "com.docker.compose.oneoff": "True"}, "running", later, False, True),
+            ("nothing a deploy replaces",               {}, kamal, "running", later, False, True),
+        ]
+        for case, mine, labels, state, at, saved, starts in cases:
+            with self.subTest(case):
+                old = self.made("old", "exited", "2026-12-21T10:00:05.123Z", mine)
+                other = self.made("other", state, at, labels)
+                restart.save_state(["old"] + (["other"] if saved else []))
+                answer, calls = self.docker([old, other])
+                read = {c["name"]: c["replaced"] for c in self.run_with(answer, "--read")["containers"]}
+                self.assertEqual(read["old"], not starts)
+                with mock.patch.object(restart, "sh", answer):  # Restart all, from the list an earlier one kept
+                    self.assertEqual("old" in [c["Id"] for c in restart.listed([], restart.load_state())], starts)
+                error = self.run_with(answer, "x", "old", "retry").get("error")
+                self.assertEqual(bool([c for c in calls if "restart" in c]), starts)
+                self.assertEqual((error or "").startswith("old was replaced by other"), not starts)
+
+    def test_the_words_name_the_newer_one_and_the_way_on(self):
+        for labels, state, words in ((self.KAMAL, "running", "old was replaced by new"),
+                                     (self.KAMAL, "exited", "old was replaced by new, which isn't running: restart that one, or deploy again"),
+                                     (self.COMPOSE, "exited", "old was replaced by new, which isn't running: restart that one")):
+            restart.save_state(["new"])
+            answer, _ = self.docker([self.made("old", "exited", "2026-12-21T10:00:05Z", labels), self.made("new", state, "2026-12-21T10:00:06Z", labels)])
+            self.assertEqual(self.run_with(answer, "x", "old", "retry")["error"], words)
+
+    def test_after_a_cut_off_restart_of_all_the_newer_one_starts_and_the_older_one_never(self):
+        restart.save_state(["old", "new"])  # both ran when it began, in the middle of a deploy
+        old, new = (self.made(cid, "exited", at, self.KAMAL) for cid, at in (("old", "2026-12-21T10:00:05Z"), ("new", "2026-12-21T10:00:06Z")))
+        answer, _ = self.docker([old, new])
+        self.assertIn("error", self.run_with(answer, "x", "old", "retry"))
+        self.assertEqual([c["name"] for c in self.run_with(answer, "x", "new", "retry")["containers"]], ["new"])
+
+    def test_one_it_leaves_down_is_kept_for_a_restart_of_all_until_it_is_back(self):
+        restart.save_state(["z"])
+        for code, running, kept in ((1, False, ["z", "p"]), (0, False, ["z", "p"]), (0, True, ["z"])):
+            pg = self.made("p", "exited", "2026-12-21T10:00:05Z", {}, name="pg")
+            answer, _ = self.docker([pg])
+
+            def restarting(argv, timeout=120):
+                if argv[:2] == ["docker", "restart"]:
+                    self.assertIn("p", restart.load_state())  # before it is touched, in case this is cut off
+                    pg["State"]["Running"] = running
+                    return subprocess.CompletedProcess(argv, code, "", "")
+                return answer(argv, timeout)
+
+            report = self.run_with(restarting, "x", "pg", "retry")
+            self.assertEqual((bool(report["containers"][0]["problem"]), restart.load_state()), (not running, kept))
+        restart.save_state(["p"])
+        self.run_with(restarting, "x", "pg", "retry")
+        self.assertFalse(Path(restart.STATE).exists())
 
     def test_one_that_is_gone_or_only_an_id_restarts_nothing(self):
         answer, calls = self.docker([self.web()])

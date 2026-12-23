@@ -40,12 +40,12 @@ class DockerRequest
   # have left it down, and no deploy has put a newer one in its place since.
   def restarts?(container) = container.restartable? || (!container.replaced && retries?(container.name))
 
-  # By the last restart that may have touched the container: of it or of all, not one of another, nor one that changed
-  # nothing. before: a run's own place, on the worker. The instance's own script looks for a newer one again.
+  # By the last restart that may have touched the container: of it, or of all where its report names it or how it ended
+  # isn't known, not one of another, nor one that changed nothing. before: a run's own place, on the worker. The instance's own script looks for a newer one again.
   def retries?(name, before: nil)
     runs = Run.where(job_type: "services_restart", root: instance.tenant, state: Run::FINISHED).where("parameters->>'instance' = ? AND coalesce(parameters->>'container', ?) = ?", instance.name, name, name)
     runs = runs.where(id: ...before.id) if before
-    last = runs.order(id: :desc).limit(100).find { Runs::ServicesRestartJob.touched?(_1) }
+    last = runs.order(id: :desc).limit(100).find { Runs::ServicesRestartJob.touched?(_1, name) }
     last.present? && Runs::ServicesRestartJob.left_down?(last, name)
   end
 
