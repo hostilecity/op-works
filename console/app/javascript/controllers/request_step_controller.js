@@ -3,10 +3,10 @@ import { Controller } from "@hotwired/stimulus"
 // Request instance's steps (REQUEST-STEPS). Every button works without this script; it adds:
 // - Add volume, Attach, Remove and a tenant's Change put their answer in place of the form, so each isn't one more page
 //   for the browser's Back;
-// - Services' button says Skip while nothing is ticked, and an empty System disk shows the picked size's;
+// - Services' button says Skip while nothing is ticked;
 // - a page the browser brings back whole from its memory is read again: another page may have saved since.
 export default class extends Controller {
-  static targets = ["disk", "forward"]
+  static targets = ["forward"]
 
   connect() {
     this.restored = (event) => { if (event.persisted) location.reload() }
@@ -19,7 +19,6 @@ export default class extends Controller {
   }
 
   name() {
-    if (this.hasDiskTarget) this.diskTarget.placeholder = this.element.querySelector("[data-disk]:checked")?.dataset.disk || ""
     if (this.hasForwardTarget) this.forwardTarget.textContent = this.element.querySelector(".pk-top input:checked") ? "Continue" : "Skip"
   }
 

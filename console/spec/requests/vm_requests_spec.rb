@@ -160,9 +160,9 @@ RSpec.describe "Request instance", :request_steps, :signed_in, type: :request do
     new_tenant!("web", posture: "public", vlan_id: 2802, subnet: "10.28.192.16/28", state: "ready", interface_identifier: "opt11") # root not written yet
     open_step("instance")
     options = page.css("select#vm_request_tenant option").to_h { [ _1["value"], [ _1.text, _1["disabled"].present? ] ] }
-    expect(options).to eq("fleet" => [ "fleet", false ], "homealert" => [ "homealert (creating)", true ], "shadetree" => [ "shadetree", false ],
+    expect(options).to eq("" => [ "Choose a tenant", false ], "fleet" => [ "fleet", false ], "homealert" => [ "homealert (creating)", true ], "shadetree" => [ "shadetree", false ],
                           "web" => [ "web (root not written yet)", true ]) # never a legacy tenant
-    expect(page.at_css("select#vm_request_tenant option[selected]").text).to eq("fleet") # the first that can take an instance
+    expect(page.at_css("select#vm_request_tenant option[selected]").text).to eq("Choose a tenant") # the first that can take one isn't chosen for him
 
     open_step("instance", tenant: "legacy/platform") # by its address, for a tenant that can't take one: says why at once, chosen for nobody
     expect(page.at_css("#tenant_refused").text.squish).to include("is a legacy tenant: it takes no new instances. Request the instance in a new tenant.")
@@ -170,7 +170,7 @@ RSpec.describe "Request instance", :request_steps, :signed_in, type: :request do
     expect(page.at_css("select#vm_request_tenant option[selected]").then { [ _1["value"], _1.text ] }).to eq([ "", "Choose a tenant" ])
     expect(page.css("[id$=_error]")).to be_empty # nothing else yet
     { "homealert" => "homealert isn't ready yet (creating): request the instance once it is.", "web" => "web has no instance root yet: Write its root, on its page, first.",
-      "legacy/fleet" => "fleet (Legacy) is a legacy tenant", "../fleet" => "Tenant isn't a tenant", "" => "Tenant isn't a tenant" }.each do |tenant, words|
+      "legacy/fleet" => "fleet (Legacy) is a legacy tenant", "../fleet" => "Tenant isn't a tenant", "" => "Tenant is required" }.each do |tenant, words|
       ask(tenant:, name: "ci")
       expect(problem("vm_request_tenant")).to include(words)
     end
@@ -217,12 +217,13 @@ RSpec.describe "Request instance", :request_steps, :signed_in, type: :request do
     expect(ChangeRequest.count).to eq(2)
   end
 
-  it "takes a custom size or a bigger disk, and refuses sizes it doesn't know" do
+  it "takes a custom size, or one from the catalog with its own disk, and refuses sizes it doesn't know" do
     ask(size: "custom", vcpus: "2", memory_gb: "3", disk_gb: "60")
     expect(ChangeRequest.last.file_operations.sole.last.body).to include("num_cpus         = 2", "memory           = 3072", "disk_gb          = 60")
     another_request!
-    ask(name: "bigger", disk_gb: "80")
-    expect(ChangeRequest.last.file_operations.sole.last.body).to include("num_cpus         = 1", "disk_gb          = 80")
+    # A catalog size brings its own disk: one typed under Custom before it was picked, and hidden since, isn't used.
+    ask(name: "bigger", vcpus: "8", memory_gb: "x", disk_gb: "80")
+    expect(ChangeRequest.last.file_operations.sole.last.body).to include("num_cpus         = 1", "memory           = 2048", "disk_gb          = 40")
     another_request!
     ask(name: "x1", size: "")
     expect(problem("vm_request_size")).to eq("Size is required")

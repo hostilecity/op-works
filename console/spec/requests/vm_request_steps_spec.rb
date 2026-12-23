@@ -377,7 +377,7 @@ RSpec.describe "Request instance: its steps", :request_steps, :signed_in, type: 
       post vm_request_path, params: { vm_request: "x" }
       follow
       expect(step).to eq("review")
-      expect(page.at_css("#review_instance_error").text).to include("Tenant isn't a tenant")
+      expect(page.at_css("#review_instance_error").text).to include("Tenant is required")
     end
   end
 

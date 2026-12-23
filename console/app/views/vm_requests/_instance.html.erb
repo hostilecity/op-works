@@ -54,18 +54,18 @@
       <legend>Size</legend>
       <div class="rs-sizes">
         <% types.each_with_index do |type, i| %>
-          <label class="svc-opt"><%= radio_button_tag "vm_request[size]", type.id, size == type.id.to_s, id: "vm_request_size_#{type.id}", data: { disk: type.disk_gb }, autofocus: (true if bad_size && i.zero? && focus_first_problem) %><b><%= type.name %></b><span><%= type.vcpus %> vCPU, <%= type.memory_gb %> GB<br><%= type.disk_gb %> GB disk</span></label>
+          <label class="svc-opt"><%= radio_button_tag "vm_request[size]", type.id, size == type.id.to_s, id: "vm_request_size_#{type.id}", autofocus: (true if bad_size && i.zero? && focus_first_problem) %><b><%= type.name %></b><span><%= type.vcpus %> vCPU, <%= type.memory_gb %> GB<br><%= type.disk_gb %> GB disk</span></label>
         <% end %>
         <label class="svc-opt"><%= radio_button_tag "vm_request[size]", VmRequest::CUSTOM, size == VmRequest::CUSTOM, id: "vm_request_size_custom" %><b>Custom</b><span>Choose your own</span></label>
       </div>
       <%= request_errors(on.(:size), id: "vm_request_size_error") %>
     </fieldset>
     <div class="rs-nums">
-      <% [ [ :vcpus, "vCPU", "", true ], [ :memory_gb, "Memory", "GB", true ], [ :disk_gb, "System disk", "GB", false ] ].each do |field, label, unit, custom| %>
-        <div class="rs-num<%= " custom" if custom %>">
+      <% [ [ :vcpus, "vCPU", "" ], [ :memory_gb, "Memory", "GB" ], [ :disk_gb, "System disk", "GB" ] ].each do |field, label, unit| %>
+        <div class="rs-num">
           <%= label_tag "vm_request_#{field}", label %>
           <span class="flex items-center gap-1.5"><%= number_field_tag "vm_request[#{field}]", @draft.form[field.to_s], id: "vm_request_#{field}", min: 1, step: 1, class: "field-input",
-                                                                       placeholder: (@request.instance_type&.disk_gb if field == :disk_gb), data: ({ request_step_target: "disk" } if field == :disk_gb), **request_field(on.(field), "vm_request_#{field}") %><%= unit %></span>
+                                                                       **request_field(on.(field), "vm_request_#{field}") %><%= unit %></span>
           <%= request_errors(on.(field), id: "vm_request_#{field}_error") %>
         </div>
       <% end %>

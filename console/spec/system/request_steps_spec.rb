@@ -30,8 +30,10 @@ RSpec.describe "Request instance's steps", type: :system do
     visit new_vm_request_path(tenant: "shop")
     at "Instance"
     fill_in "Name", with: "web-1"
-    choose "M"
-    expect(find_field("System disk")["placeholder"]).to eq("40")
+    choose "Custom"
+    fill_in "System disk", with: "500"
+    choose "M" # which brings its own disk
+    expect(page).to have_no_field("System disk")
     go_on
     at "Volumes"
   end
@@ -134,6 +136,7 @@ RSpec.describe "Request instance's steps", type: :system do
     InstanceDraft.delete_all
     click_on "Add volume"
     at "Instance"
+    select "shop", from: "Tenant"
     fill_in "Name", with: "web-1"
     choose "M"
     go_on
@@ -149,6 +152,8 @@ RSpec.describe "Request instance's steps", type: :system do
     click_on "Change" # the tenant's list, by a post
     select "shop", from: "Tenant"
     fill_in "Name", with: "web-1"
+    choose "M"
+    expect(page).to have_no_field("System disk")
     choose "Custom"
     fill_in "vCPU", with: "2"
     fill_in "Memory", with: "4"

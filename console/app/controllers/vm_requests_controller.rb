@@ -51,13 +51,12 @@ class VmRequestsController < ApplicationController
   TOO_LARGE = "That is more text than a request can hold. Nothing was saved.".freeze
   private_constant :TOO_LARGE
 
-  # The tenant of a request nobody has saved yet: the link's, which is then fixed, else the first that can take an
-  # instance. One the link names that can't take one (a legacy tenant too) says why, and none is chosen.
+  # The tenant of a request nobody has saved yet: the link's, which is then fixed, else none, for the person to choose
+  # (owner, 2026-12-23). One the link names that can't take one (a legacy tenant too) says why, and none is chosen.
   def start
-    open = VmRequest.tenant_choices.filter_map { |key, reason| key unless reason }
     asked = params[:tenant].presence_in(Tenants::Roots.tenants)
-    @refused = asked unless asked.nil? || open.include?(asked)
-    @draft.form = { "tenant" => (asked || open.first unless @refused), "fixed" => (asked.present? && !@refused) }
+    @refused = asked unless asked.nil? || VmRequest.tenant_choices.include?([ asked, nil ])
+    @draft.form = { "tenant" => (asked unless @refused), "fixed" => (asked.present? && !@refused) }
   end
 
   def draw(status: :ok)

@@ -161,6 +161,8 @@ RSpec.describe "Request instance: volumes", :request_steps, :signed_in, type: :r
     another_request!
     ask
     expect(problems).to eq([ "web-2's volumes are still kept in tenant quarry: delete them, or choose another name" ])
+    ask(tenant: "") # which tenant's they are can't be told yet: once one is chosen, it may be able to attach them
+    expect(problems).to eq([ "Tenant is required" ])
   end
 
   it "gives units past the controller's own 7 once six are taken" do

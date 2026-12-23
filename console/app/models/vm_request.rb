@@ -65,7 +65,7 @@ class VmRequest
   end
 
   with_options if: -> { checking?("instance") } do
-    validates :tenant, inclusion: { in: ->(_) { Tenants::Roots.tenants }, message: "isn't a tenant" }
+    validates :tenant, inclusion: { in: ->(_) { Tenants::Roots.tenants }, message: ->(request, _) { request.tenant.present? ? "isn't a tenant" : "is required" } }
     validate :tenant_has_room
     validate :name_is_free
     validate :dns_zone_is_offered
@@ -435,8 +435,8 @@ class VmRequest
     end
 
     # Volumes a retired instance of the name left in another tenant, which this one can't attach (VOLUME-DISKS). Those in
-    # this tenant are the Volumes step's (kept_volumes_are_taken).
-    kept = Volume.unattached.where(volumes_file: name).where.not(tenant:).order(:tenant, :name).first
+    # this tenant are the Volumes step's (kept_volumes_are_taken), so with no tenant chosen yet it can't be told.
+    kept = Volume.unattached.where(volumes_file: name).where.not(tenant:).order(:tenant, :name).first if tenant.present?
     return errors.add(:name, "#{name}'s volumes are still kept in tenant #{Tenants::Roots.label(kept.tenant)}: delete them, or choose another name") if kept
 
     # A renamed instance keeps backing up to the folder of its first name (INSTANCE-RENAME, ADR 0018): a new one's backups
@@ -549,7 +549,7 @@ class VmRequest
     end
   end
 
-  # A catalog size's disk when none is typed.
+  # A catalog size's disk.
   def default_disk_gb(type) = type&.disk_gb
 
   # Whether <name>-vm already resolves in one of the zones (P2-REQUEST): a record Terraform doesn't manage

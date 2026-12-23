@@ -637,7 +637,7 @@
   .rs-nums { @apply flex flex-wrap gap-4; }
   .rs-num { @apply flex flex-col gap-[5px]; }
   .rs-num .field-input { @apply w-24; }
-  .rs:not(:has(.rs-sizes input[value=custom]:checked)) .rs-num.custom { @apply hidden; }
+  .rs:not(:has(.rs-sizes input[value=custom]:checked)) .rs-nums { @apply hidden; }
   .rs-err { @apply flex items-start gap-[7px] text-[13px] leading-[1.4] text-[#a50e0e]; }
   .rs-err svg { @apply flex-none; }
   .rs-err > span { @apply min-w-0 wrap-anywhere; }
