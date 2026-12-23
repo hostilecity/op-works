@@ -1607,7 +1607,7 @@
   spec: specs/instance-disks-tab.md
   goal: "An instance's page has a Disks tab with its system disk and volumes, where each is grown and volumes are added, attached and, once VOLUME-DELETE-ATTACHED is built, detached."
   done:
-  - "The owner has approved the instance-disks* mockups and confirmed the spec's choices; the built screens match them at 1400 and 390 px."
+  - "The built screens match the instance-disks* mockups, which the owner approved on 2026-12-23, at 1400 and 390 px; Detach is VOLUME-DELETE-ATTACHED's."
   - "Every action opens the same change, with the same refusals and approval, as on Disks before; specs cover each reason in a button's place."
   - "Links to an instance's disks open its tab, and the main Disks page has buttons only for unattached volumes."
   blocked_by: [VOLUME-DISKS, SETTINGS-TAB]

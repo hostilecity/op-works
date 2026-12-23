@@ -2,23 +2,19 @@
 
 Implementation details for the GitHub issue with this key. Requirements: FR-7.1, FR-2.3, FR-S.6. Follows the [screen principles](../../mockups/README.md#screen-principles-owner-2026-12-21).
 
-**Not built.** The build waits for the owner's approval of the mockups.
+The owner approved the mockups on 2026-12-23: see [Approved](#approved).
 
 ## What the owner said (2026-12-23)
 
 > in general i think we should add a disk tab to the instance itself so i can detach and grow (and other operations?) from the instance itself. thoughts?
 
-The coordinator suggested what goes on it, and he answered "draw disk tab". Only the tab, with Detach and Grow, is his decision. The rest here is a suggestion.
+The coordinator suggested what goes on it, and he answered "draw disk tab". The tab, with Detach and Grow, was his idea. The rest was a suggestion until he approved it.
 
-## To confirm
+## Approved
 
-| | Question | Suggested |
-|---|---|---|
-| 1 | What else is on the tab? | Add volume, and Attach volume when the tenant has an unattached one. No Delete. |
-| 2 | What happens to these buttons on the main Disks page? | They go. An attached disk's name opens its instance's tab. Unattached volumes keep Attach, Grow and Delete there. |
-| 3 | Does Add volume leave the main page too? | Yes. A volume is always added to an instance, so it starts from one. |
+The owner was asked "Do you approve the Disks tab, including the change to the main Disks page?" and answered "looks good!" (2026-12-23). The change to the main page, as it was put to him: attached disks lose their buttons there and open the tab; Add volume moves to the tab; unattached volumes keep Attach, Grow and Delete.
 
-Detach has its own questions, in [#413](https://github.com/hostilecity/op-works/pull/413).
+**Detach isn't covered by that.** It waits for his own go-ahead and his hand test, in [#413](https://github.com/hostilecity/op-works/pull/413).
 
 ## Mockups
 
