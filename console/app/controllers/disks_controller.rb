@@ -7,6 +7,7 @@ class DisksController < ApplicationController
   include ConfirmsName
 
   before_action -> { response.headers["Cache-Control"] = "no-store" }
+  before_action :deleted_already, only: :delete_volume
   before_action :load_volume_change, only: :delete_volume
   # Deleting a volume takes its name typed and a new code (ADR 0017), checked before anything else.
   before_action -> { refuse_unconfirmed_name(@volume_change.volume&.name.to_s, action: :index) unless name_confirmed?(@volume_change.volume&.name) }, only: :delete_volume
@@ -81,6 +82,11 @@ class DisksController < ApplicationController
   end
 
   private
+
+  # Asked again once it is done, from a page opened before: done, with nothing to confirm.
+  def deleted_already
+    name = VolumeChangeRequest.deleted_name(params[:id]) and redirect_to(disks_path, notice: "#{name} was deleted already.")
+  end
 
   def load_volume_change
     load_rows

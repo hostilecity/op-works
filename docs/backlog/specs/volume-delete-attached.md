@@ -220,9 +220,9 @@ Detach has its own. Today's Try again (`plan_again!`, then `recover_merge`) ends
 
 Only for an unattached volume, with the name typed and a new code, as today. The plan check still refuses to delete a file any VM in the root has at that moment. The code for deleting an attached volume (the unmount in Delete's sequence, `attached_delete`, `put_back_words`) goes once no such change is open.
 
-**It isn't idempotent today.** From the code and the provider's source (`vsphere/resource_vsphere_virtual_disk.go`):
+**Built: it is safe to repeat.** What it did before is from the code and the provider's source (`vsphere/resource_vsphere_virtual_disk.go`):
 
-| Tried again after | Today | To build |
+| Tried again after | Before | Now |
 |---|---|---|
 | The worker died after the approval, before the merge | **Ends for good.** `recover_merge` closes the pull request and asks for a new Delete, with its name and code | Asks GitHub. Not merged: checks again, and waits for approval only if the plan changed. Merged: goes on |
 | It was merged, not applied | Works | Nothing |
@@ -232,6 +232,8 @@ Only for an unattached volume, with the name typed and a new code, as today. The
 | It had finished | "The volume is gone", as a failure | Done, saying it was deleted already |
 
 **"Done" with nothing to delete needs all three:** the commit doesn't declare the volume, Terraform's refreshed state doesn't have it, and the datastore has no such file. If the file is there but Terraform doesn't know it, the Delete stops and says so. The worker never deletes a file itself.
+
+**When it goes on by itself:** Try again plans it again. If nothing is merged yet and the plan is the one approved, or the volume is gone and the plan does nothing else, a new apply run starts with the approval it has, and checks everything again. Otherwise the new plan waits for approval, as for any other change. One that is merged but not applied, with its volume still there, waits too.
 
 ## Options considered
 
