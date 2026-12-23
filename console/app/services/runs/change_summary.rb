@@ -279,11 +279,12 @@ module Runs
     end
 
     # The instances the plan powers off, by the same facts as the approval's confirmation (TerraformPlan#power_off?), so
-    # one changed on main's behalf is named too. One that is off already stays off.
+    # one changed on main's behalf is named too. One that is off already
+    # stays off, unless it is turned on before the worker gets to it.
     def restarts
       on = @power_off - @off_already
       effect("warn", "#{on.to_sentence} #{on.one? ? 'restarts' : 'restart'}") if on.any?
-      @off_already.each { effect("note", "#{_1} is off and stays off") }
+      @off_already.each { effect("note", "#{_1} is off. If it's turned on before this, it restarts") }
       @effects.sort_by!.with_index { |found, i| [ %w[warn bad note].index(found["level"]), i ] }
     end
 
