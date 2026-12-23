@@ -108,7 +108,12 @@ RSpec.describe "Maintenance and a rename" do
     expect(status("shop-1").state).to be_nil
     FileUtils.rm(fake.join("apply_fails_shop"))
     addresses["shop-1"] = addresses.delete("web-1")
-    expect(planned_again(change)).to have_attributes(state: "applied", failure: nil)
+    # Merged already, it waits for a switch pressed meanwhile just the same.
+    switch = press("on", "web-1").sole
+    expect(planned_again(change)).to have_attributes(state: "applying", rename_step: nil, apply_wait: "switch")
+    expect(ChangePage.new(change).progress).to eq("Waiting for web-1's maintenance to be turned on first.")
+    expect(work(switch).state).to eq("succeeded")
+    expect(perform(Runs::ApplyJob, change.apply_run_id, change)).to have_attributes(state: "applied", failure: nil)
     expect(status("shop-1").state).to eq(:on)
     expect(given("playbook.yml").last).to include("cloudflare_tunnel_maintenance" => [ "shop-1" ], "cloudflare_tunnel_renamed" => [ rename ])
   end
@@ -198,6 +203,15 @@ RSpec.describe "Maintenance and a rename" do
   end
 
   describe "who goes first" do
+    it "is about the instance by any of its names, its own tunnel, and those that route to it" do
+      change = rename_change!(web)
+      about = ->(*switch) { change.renames_with?(*switch) }
+      expect([ about.("ci", "edge-9", "web-1"), about.("ci", "edge-9", "shop-1"), about.("shop", "web-1", "db-1"), about.("ci", "edge-1", "db-1") ]).to all(be(true))
+      expect([ about.("ci", "edge-9", "db-1"), about.("ci", "web-1", "db-1") ]).to all(be(false))
+      change.update_columns(rename_facts: change.rename_facts.merge("renamed_at" => Time.current.iso8601(6)))
+      expect([ about.("ci", "edge-9", "shop-1"), about.("ci", "edge-9", "web-1") ]).to eq([ true, false ]) # another may have the old name since
+    end
+
     it "is a switch that is queued or running on the instance, or on a tunnel that routes to it" do
       other = rename_instance!("db-1", values: rename_values("db-1", "volumes" => []))
       InstanceService.find_by!(name: "edge-1").update!(services: tunnel_services(route("app.example.net", "web-1"), route("db.example.net", "db-1")))
@@ -240,6 +254,23 @@ RSpec.describe "Maintenance and a rename" do
       expect(work(run)).to have_attributes(state: "succeeded", summary: "shop-1 is out of maintenance on edge-1's tunnel.")
       expect(given("maintenance.yml").sole).to include("maintenance_app" => "shop-1", "maintenance_renamed" => [ rename ])
       expect(status("shop-1").state).to eq(:off)
+    end
+
+    it "goes on at the tunnel's instance under its new name, when that was what was renamed" do
+      page_up!
+      run = press("off", "web-1").sole
+      travel 1.minute
+      # Its row alone, as edge-1's own files aren't among the stand-ins.
+      change = rename_change!(rename_instance!("spare-1", tenant: "ci", values: rename_values("spare-1", "volumes" => [])), name: "edge-2", state: "applied", merge_sha:, merged_at: Time.current)
+      change.update_columns(renamed_from: "edge-1", rename_step: "done", rename_facts: change.rename_facts.merge("renamed_at" => Time.current.iso8601(6)))
+      [ edge, InstanceService.find_by!(name: "edge-1"), TunnelRead.find_by!(name: "edge-1") ].each { _1.update!(name: "edge-2") }
+      host = { "edge-2-vm.example.net" => { "instance_tenant" => "ci", "instance_name" => "edge-2", "cloudflare_tunnel_tunnel_name" => "edge" } }
+      fake.join("inventory_old.json").write({ "_meta" => { "hostvars" => host } }.to_json)
+      ansible_answers("maintenance", "edge-2-vm.example.net", message: %(OP_WORKS_MAINTENANCE {"outcome": "switched"}))
+      expect(Runs::MaintenanceJob.new(run.id).concurrency_key).to end_with("ansible:edge-2")
+      expect(work(run)).to have_attributes(state: "succeeded", summary: "web-1 is out of maintenance on edge-2's tunnel.")
+      expect(status.state).to eq(:off)
+      expect(Run.where(job_type: "tunnel_read").last.parameters).to eq("tenant" => "ci", "instance" => "edge-2")
     end
 
     it "ends a switch that waited 15 minutes for a rename, with nothing switched" do

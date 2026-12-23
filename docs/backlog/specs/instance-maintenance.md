@@ -47,7 +47,7 @@ The owner was asked "do you approve the Maintenance screens, with my suggestions
 
 **On the tunnel's instance, in one root-owned file: `/etc/cloudflared/op-works.json`.** It holds the routes the role last applied, each with its instance's name, and the names of the instances in maintenance. cloudflared's configuration is always rendered from it. This file is the truth about what visitors get.
 
-- **Only a maintenance run adds or removes a name,** with one exception, the next point. A services run or a rename keeps the names as they are; a rename writes the new name for the old one.
+- **Only a maintenance run adds or removes a name,** with one exception, the next point. A services run or a rename keeps who is in maintenance as it is; after a rename, the next run that writes the file writes the new name for the old one.
 - **The first route to an instance on a tunnel brings its name along.** When a services run applies a route to an instance that had none in this tunnel's file, and the console has that instance in maintenance, the role adds the name in the same write as the route. Otherwise a second tunnel would show the app of an instance in maintenance. For an instance the file already had a route to, the names stay as they are, so a restored console database still switches nothing.
 - **A services run writes the routes,** from main, and keeps the names.
 - **The console keeps a copy** in a `maintenances` row per instance: on or off, who, when, and on which tunnels. The worker gives that copy to the role, which uses it only for a first route, or when the file doesn't exist, as after a rebuild of the tunnel's instance.
@@ -69,7 +69,8 @@ So neither a restored console database nor a run without the console turns an ap
 | The last route goes | Maintenance stays on with no hostnames, and can still be turned off |
 | The tunnel is removed | `cloudflare_tunnel_remove.yml` stops the page's unit and deletes it, its page, cloudflared's configuration and the file, so a tunnel installed there again starts with the app. The console's copy for that tunnel ends, with an audit line |
 | The app's instance is rebuilt or moved | Stays on: the route has the same name |
-| The app's instance is renamed | Stays on: INSTANCE-RENAME's tunnel step writes the new name |
+| The app's instance is renamed | Stays on, whether or not its DNS name changes, and through a rename that is rejected, stops or leaves the tunnel for later. A switch and a rename that touch the same instance or tunnel wait for each other |
+| A new instance takes the old name of a renamed one | It has nothing of the renamed one's page |
 | The app's instance is retired | The page stays while a route names it. Retire's dialog says so, and the tunnel's Routes have Turn off |
 | A new instance takes a retired one's name | `Runs::InstanceSync` uses the same row again, so the request, once applied, starts a turn off for the name, with an audit line. The new instance never starts in maintenance unseen |
 | The tunnel's instance is rebuilt | No file: the role takes the console's copy. The tunnel itself needs TUNNEL-REBUILD |
@@ -194,7 +195,10 @@ TUNNEL-REBUILD is built first. Without it, a rebuild of the tunnel's instance le
 - **Add route's sentence says "the instance",** as the one chosen in the form isn't known to the page. Those in maintenance are named.
 - **"See the page" opens the console's own copy** of the page (`public/maintenance-page.html`), as the hostname may be behind a sign-in. A spec holds it equal to the role's.
 - **Turning it off for a retired instance** says that visitors get an error, as there is no app.
-- **A rename's names:** the role already takes `{ old: new }` and writes the new name (tested). INSTANCE-RENAME isn't on main yet, so the console gives it none: whichever of the two merges second fills in `Maintenance.renamed`.
+- **Renames are given to the role as a dated list,** from the console's records, and the file keeps the time of the last one it has taken in. A map from old names to new would be wrong once another instance has an old name. Every services run and every switch gets the list, so the file may have an old name for a while, as after a rename that keeps its DNS name; the console reads it with the same list.
+- **A services run from a laptop has no such list.** If a hostname on the page goes to another instance's name on main, it can't tell a rename from an edited route, so it stops and changes nothing: the page stays. The services are applied from the console then.
+- **A rename waits, before its merge, for a switch** that is queued or running on the instance or on a tunnel that routes to it. From then on a switch waits for the rename, for the 15 minutes that a press stands. A change's page and the status line say which.
+- **An instance can't be renamed to a name that a tunnel still shows the page for,** as for a retired instance of another tenant.
 - **How it ended is the run's failure reason** (`not_switched`, `switch_not_known`, `tunnel_down`), so the audit log's `run.finished` says it.
 
 ## Text the build changes

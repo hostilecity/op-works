@@ -173,7 +173,7 @@ RSpec.describe RenameRequest do
       expect { ChangeRequest.propose!(root: "shop", kind: "resize", title: "x", files: [ { "write" => rename_values("web-1") } ], actor: operator) }.to raise_error(ChangeRequest::Held)
       RootHold.release!(other)
       other.update_columns(state: "applied")
-      allow(RebuildRequest).to receive(:busy_refusal).and_return("web-1 is being rebuilt")
+      allow(RebuildRequest).to receive(:rebuild_refusal).and_return("web-1 is being rebuilt")
       expect(short).to eq("After the rebuild")
     end
 
