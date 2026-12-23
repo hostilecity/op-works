@@ -435,8 +435,8 @@ class VmRequest
     end
 
     # Volumes a retired instance of the name left in another tenant, which this one can't attach (VOLUME-DISKS). Those in
-    # this tenant are the Volumes step's (kept_volumes_are_taken).
-    kept = Volume.unattached.where(volumes_file: name).where.not(tenant:).order(:tenant, :name).first
+    # this tenant are the Volumes step's (kept_volumes_are_taken), so with no tenant chosen yet it can't be told.
+    kept = Volume.unattached.where(volumes_file: name).where.not(tenant:).order(:tenant, :name).first if tenant.present?
     return errors.add(:name, "#{name}'s volumes are still kept in tenant #{Tenants::Roots.label(kept.tenant)}: delete them, or choose another name") if kept
 
     # A renamed instance keeps backing up to the folder of its first name (INSTANCE-RENAME, ADR 0018): a new one's backups
