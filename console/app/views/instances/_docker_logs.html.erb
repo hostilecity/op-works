@@ -1,0 +1,32 @@
+<%# A container's logs (SERVICE-TABS-DOCKER; mockup services-v3-docker-logs.html). logs: nil until they were asked for: the
+    form then posts itself once (logs_controller), and the answer is this page again with the lines in it, in no cache.
+    Closing the dialog takes them away. %>
+<%# locals: (instance:, container:, logs:) %>
+<% content_for(:head) { tag.meta(name: "turbo-cache-control", content: "no-cache") } %>
+<% back = instance_path(instance, tab: "docker") %>
+<div class="svc-scrim" aria-hidden="true"></div>
+<dialog id="docker_dialog" class="svc-dialog wide" open aria-labelledby="docker_dialog_title" data-controller="drawer" data-drawer-close-url-value="<%= back %>"
+        data-drawer-opener-value="container_<%= container.name %>_logs" data-action="cancel->drawer#cancel">
+  <%= form_with url: container_logs_instance_path(instance), method: :post, id: "logs_form", data: { turbo: false, second_factor: true, controller: "logs", logs_asked_value: logs.present? } do %>
+    <%= hidden_field_tag :container, container.name, id: nil %>
+    <div class="svc-dh"><h2 id="docker_dialog_title" class="wrap-anywhere">Logs of <%= container.name %></h2><%= link_to back, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %></div>
+    <div class="svc-db">
+      <div class="docker-logs-top">
+        <label class="hint text-[13px]">Show <%= select_tag :lines, options_for_select(Runs::ContainerLogsJob::LINES.map { [ "Last #{number_with_delimiter(_1)} lines", _1 ] }, ContainerLogs.lines(params[:lines])), id: "logs_lines", data: { action: "logs#ask" } %></label>
+        <% if logs && !logs.problem %><span class="hint text-[13px]">Read <%= docker_when(logs.read_at) %></span><% end %>
+      </div>
+      <p class="docker-logs-note reading" role="status"><span class="setting-spin" aria-hidden="true"></span>Reading…</p>
+      <% if logs&.problem %><p class="docker-logs-note text-[#a50e0e]" role="alert" id="logs_problem"><%= status(:fail, "") %><%= logs.problem %></p>
+      <% elsif logs && logs.lines.empty? %><p class="docker-logs-note" id="logs_empty">It hasn't logged anything.</p>
+      <% elsif logs %>
+        <% if logs.more %><p class="text-[13px]" id="logs_more">These are the newest <%= pluralize(logs.lines.size, "line") %>. The older ones were too long to show.</p><% end %>
+        <div class="docker-logs" role="log" tabindex="0" aria-label="Log lines" data-logs-target="lines"><% logs.lines.each do |time, text| %><div class="<%= "e" if docker_log_error?(text) %>"><time><%= time.to_s[11, 8] %></time><span><%= docker_log_line(text) %></span></div><% end %></div>
+        <p class="hint text-[13px]">Passwords and keys the console recognises are hidden. Others can still show, and so can personal details.</p>
+      <% end %>
+    </div>
+    <div class="svc-df">
+      <button type="submit" class="btn-outline gap-1.5" data-logs-target="button"><%= icon(:refresh, size: 15) %><%= logs ? "Read again" : "Show logs" %></button>
+      <%= link_to "Close", back, class: "btn", data: { action: "drawer#close" } %>
+    </div>
+  <% end %>
+</dialog>

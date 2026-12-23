@@ -1,0 +1,29 @@
+---
+# What the Docker tab shows (SERVICE-TABS-DOCKER, FR-4.2), read-only: the console's docker_read run, limited to one host,
+# hourly and from the tab's Refresh. roles/docker/files/services_restart.py --read picks the fields on the instance: a
+# container's environment, command and labels can hold secrets and never leave it. Prints one line the worker reads
+# back: OP_WORKS_DOCKER {...}.
+- name: Read Docker
+  hosts: docker
+  remote_user: engineer
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Read Docker
+      ansible.builtin.script:
+        cmd: roles/docker/files/services_restart.py --read
+        executable: python3
+      register: docker_read
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Report it
+      vars:
+        docker_read_stopped: >-
+          {{ {'error': 'The script stopped (exit ' ~ (docker_read.rc | default('none')) ~ ')'} | to_json }}
+      ansible.builtin.debug:
+        msg: >-
+          OP_WORKS_DOCKER {{ (docker_read.stdout | from_json | to_json)
+          if (docker_read.rc | default(1) == 0 and (docker_read.stdout | default('') | trim).startswith('{'))
+          else docker_read_stopped }}

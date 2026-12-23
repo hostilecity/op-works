@@ -2,7 +2,7 @@
 
 Implementation details for the GitHub issue with this key. Goal, requirement IDs, acceptance criteria and blockers live in [`../issues.yml`](../issues.yml). Requirements: [`requirements.md`](../../requirements.md) (FR-4.2, FR-6.7, FR-S.1, FR-S.4, FR-S.6). Decisions: [ADR 0003](../../decisions/0003-web-and-worker-split.md), [ADR 0010](../../decisions/0010-one-terraform-root-per-project.md) (an app's secrets are its own repository's). Related: [MOVE-RESTARTS-SERVICES](move-restarts-services.md) (#275, built).
 
-**Waiting for the owner:** the redrawn mockups, and the question [below](#question-for-the-owner). Nothing is built.
+**Approved by the owner, 2026-12-23:** the redrawn mockups. **Waiting for him:** the question [below](#question-for-the-owner), a setting until he answers.
 
 ## What the owner said
 
@@ -36,7 +36,7 @@ In `docs/mockups/console/`: `services-v3-docker.html` (the tab), `services-v3-do
 - **A script on the instance picks the fields.** `docker inspect` also has each container's environment, command and labels, which can hold secrets, so its output never leaves the instance.
 - **Per container:** name, kind (PostgreSQL, app, proxy, kept for rollback, other), state, health, since when, restarts, image and tag, published ports, whether it starts by itself, and whether it can look up names (`services_restart.py`'s check of its resolvers).
 - **Of Docker:** its version, disk use by kind, and the unused images with their sizes.
-- **Newer build:** the tag's digest in its registry isn't the one here. Asked by the worker, without signing in, so only for public registries. Not known shows nothing. The console never pulls an app's image.
+- **Newer build:** the tag's digest in its registry isn't the one here. Asked by the worker, without signing in, so only for public images, and only of Docker Hub and ghcr.io: an image's name never chooses which host the worker talks to. Not known shows nothing. The console never pulls an app's image.
 
 ## Restarts
 
@@ -46,7 +46,7 @@ The `services_restart` run, with an optional container. Its button moves here fr
 - **Restart one** restarts that container alone, then checks it. It doesn't restart Docker.
 - **The container** is checked against the last read and `[a-zA-Z0-9][a-zA-Z0-9_.-]*`, and looked up again on the instance.
 - **Confirmed and audited, with no code,** as the runner's restart is.
-- **It takes turns** on the instance's Ansible key, with services runs, maintenance switches and reads. Reboot already waits for it (`RebootBoard::WRITERS`). A restart waits for a reboot, and for a rename, a move, a resize or a rebuild that is under way. A press stands for 15 minutes, as Reboot's.
+- **It takes turns** on the instance's Ansible key, with services runs, maintenance switches, reboots and reads. A rename, move, resize, rebuild or retire of the instance has no such key: whichever took its turn first goes first, and the other waits, parked (`DockerRequest`, `Runs::ApplyJob#take_turn!`). A press stands for 15 minutes, as Reboot's.
 - **Never on the console's own instance.**
 - **A run that stopped midway** isn't known until the next read, which follows every restart.
 
@@ -54,7 +54,7 @@ The `services_restart` run, with an optional container. Its button moves here fr
 
 `docker_prune`: `docker image prune --all --force`. Images that a container uses stay, stopped ones too. The build cache stays. Confirmed and audited.
 
-**Risk:** an image that a deploy has just pulled, and no container uses yet, is unused too. That deploy fails and must be run again. It is refused while a GitHub job runs on the instance; a deploy from elsewhere can't be seen.
+**Risk:** an image that a deploy has just pulled, and no container uses yet, is unused too. That deploy fails and must be run again. It is refused while a GitHub job runs on the instance; a deploy from elsewhere can't be seen. Never on the console's own instance, whose deploys pull an image first.
 
 ## Logs
 
@@ -72,7 +72,7 @@ The `services_restart` run, with an optional container. Its button moves here fr
 
 **What is true to say:** those are hidden. A secret in any other form isn't: split over lines, shorter than 8 characters, or encoded in a way we don't know. Emails, addresses and names aren't hidden at all. The dialog says so in two sentences. No text may say that logs are safe to share.
 
-### Never stored
+### Never stored in a readable form
 
 **The first spec was wrong here.** It sent the lines as a Turbo Stream "with no row written". In production Action Cable is `solid_cable`: every message is a row in the cable database, kept for a day.
 
@@ -80,10 +80,14 @@ So the lines don't use Action Cable. The request that opened the dialog stays op
 
 1. It makes a key pair in memory and starts the run with the public key.
 2. The worker reads the lines over SSH into memory, hides what it can, and seals them to that key, as `CredentialBox` seals a credential.
-3. It hands them over with PostgreSQL's `NOTIFY`, in pieces. `NOTIFY` writes no table row, no WAL and no backup. Its queue can touch the server's disk, which is why the pieces are sealed.
+3. It hands them over with PostgreSQL's `NOTIFY`, in pieces. `NOTIFY` writes no table row, no WAL and no backup. Its queue is files on the server's disk (`pg_notify`), which hold the sealed pieces until PostgreSQL reuses them. The key they need was never written, so nobody can read them.
 4. The request opens them and answers with `Cache-Control: no-store`. The key is gone with it. If nobody is listening any more, the lines are lost.
 
-**Try this first in the build,** with two containers as in production. If it doesn't hold, stop and ask. Don't fall back to storing.
+**A request that died can't fill the queue.** The request holds a lock that PostgreSQL frees with its connection. The worker reads and sends only while it is held, and sends nothing once the queue is over 1% full.
+
+**Tried in the build (2026-12-23),** with the two sides as separate processes (`spec/services/sealed_handover_spec.rb`): the words are in no table, dump, log or file of PostgreSQL's. Not tried with two containers.
+
+**Limits:** the request waits 25 seconds, below kamal-proxy's 30, so the worker uses one fixed SSH command, with no clone and no play. One request waits at a time, since a web process has three threads.
 
 They must not reach, each with a spec that puts a known marker in a container's log and looks for it:
 
@@ -100,11 +104,11 @@ They must not reach, each with a spec that puts a known marker in a container's 
 
 ## Question for the owner
 
-**Ask for a code before showing logs?** They can hold secrets and customers' details. Suggested: yes, under the 8-hour rule, as Reboot. Restarts and removing images ask for none, as the runner's restart.
+**Ask for a code before showing logs?** `container_logs_code` in `config/console.yml` decides, and is on until he answers. They can hold secrets and customers' details. Suggested: yes, under the 8-hour rule, as Reboot. Restarts and removing images ask for none, as the runner's restart.
 
 ## Docs the build changes
 
-Proposed, not approved, and not changed by the mockup pull request:
+Changed with the build, for the owner's approval with it:
 
 - **ADR 0003:** the job types `docker_read`, `docker_prune` and `container_logs`, and `services_restart`'s container. `container_logs` is the first whose result is in no log: "What it reads goes, sealed, to the one request that asked, and is kept nowhere."
 - **FR-S.1** says a run records its full log. It gains: "but for a container's logs, which the run never records."

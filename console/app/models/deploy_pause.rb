@@ -13,7 +13,7 @@ class DeployPause < ApplicationRecord
   # list or the other. The postgres, runner and tunnel reads change nothing on their VM (tunnel_read's report is a
   # private temporary file it removes). The proposes write to GitHub; propose can also power back on an instance an
   # earlier run powered off for a Grow (ProposeJob#execute), which the old worker finishes as it stops.
-  READ_ONLY_JOB_TYPES = %w[plan propose service_check service_propose integration_check alias_sync size_check backup_check postgres_read runner_read tunnel_read].freeze
+  READ_ONLY_JOB_TYPES = %w[plan propose service_check service_propose integration_check alias_sync size_check backup_check postgres_read runner_read tunnel_read docker_read container_logs].freeze
   LOCK = "console:deploy-pause".freeze
 
   Result = Data.define(:paused, :busy)

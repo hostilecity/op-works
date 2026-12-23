@@ -100,7 +100,7 @@ docs/
 ### FR-S.1 Runs
 
 - Every change is a `Run` of one job type: `plan`, `apply`, `image_build`, `service_check`, `service_apply`, `backup_apply`, `restore_test`, and those later ADRs add (`propose`, `integration_check`, `fleet_preregister` (no longer started since FLEET-AGENT-SERVICE) and `fleet_retire` from ADR 0015, `tenant_assign` from ADR 0021, which assigns a tenant's interface in OPNsense, and `service_install` from ADR 0009's marketplace amendment, a requested VM's first install of its services). Each has typed parameters validated on the server; there is no other job type and no free-form parameter.
-- A run records the commit it ran from, who or what started it, its parameters (secrets as names only), a plan or diff summary, the full log, start and end times and exit state: queued, running, waiting for approval, succeeded, failed, cancelled.
+- A run records the commit it ran from, who or what started it, its parameters (secrets as names only), a plan or diff summary, the full log (but for a container's logs, which the run never records), start and end times and exit state: queued, running, waiting for approval, succeeded, failed, cancelled.
 - Logs stream to the browser while the run is running and are kept afterwards. Secrets never appear in a log; the worker masks every secret value it injects.
 - Only one `apply` runs at a time against a Terraform root (Terraform's state lock is the backstop, not the mechanism). A move between tenants holds the target's, the source's and the network project's roots from its merge until it's done, and nothing else applies on them meanwhile, so one move runs at a time (owner, 2026-12-13, DEC-23).
 
@@ -330,6 +330,8 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 - Installing a service writes that file through a pull request; after merge the worker runs the role with `--limit <host> --tags <service>`.
 - A **Check** run uses `--check --diff` and changes nothing. The services page shows each install as in sync, drifted or failed, with the diff.
 - One apply happens outside a change: PostgreSQL's minor upgrade, from its tab with a second factor (FR-S.2), applies the postgres and backup_agent roles with variables that pull `postgres:17` again; the services file doesn't change, only the image, and it runs only while the last check is in step (SERVICE-TABS-POSTGRES, ADR 0003's amendment, for the owner's approval).
+- An instance with Docker has a Docker tab: its containers with their state and details, read hourly and by Refresh; a restart of all of them or one, confirmed, which waits its turn with whatever else works on the instance; and removing unused images, confirmed. The console's own instance can't be restarted from it. (Mockups approved by the owner, 2026-12-23; SERVICE-TABS-DOCKER)
+- A container's last log lines are read only when an operator asks, and shown only to them. Known passwords and keys are hidden; others can still show. The lines are never stored in a readable form. Who asked, for which container and how many lines are audited.
 
 ### FR-4.3 Inventory and inputs
 

@@ -39,6 +39,10 @@ production:
   read_postgres:
     class: PostgresReadsJob
     schedule: every hour at minute 47
+  # The Docker tab's read of each instance with Docker (SERVICE-TABS-DOCKER), refreshed hourly.
+  read_docker:
+    class: DockerReadsJob
+    schedule: every hour at minute 17
   # Each GitHub runner's status, current job and last jobs (SERVICE-TABS-RUNNER): its tab says how old they are.
   read_runners:
     class: RunnerReadsJob

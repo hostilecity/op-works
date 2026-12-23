@@ -29,6 +29,8 @@ module Audit
     MAINTENANCE_TURNED_ON = "maintenance.turned_on"
     MAINTENANCE_TURNED_OFF = "maintenance.turned_off"
     MAINTENANCE_ENDED = "maintenance.ended"
+    # SERVICE-TABS-DOCKER: who was shown a container's logs, and how many lines. Never a line.
+    CONTAINER_LOGS_SHOWN = "container.logs_shown"
     CHANGE_PROPOSED = "change_request.proposed"
     CHANGE_APPROVED = "change_request.approved"
     CHANGE_REJECTED = "change_request.rejected"
@@ -91,6 +93,7 @@ module Audit
       MAINTENANCE_TURNED_ON => "Maintenance turned on",
       MAINTENANCE_TURNED_OFF => "Maintenance turned off",
       MAINTENANCE_ENDED => "Maintenance ended",
+      CONTAINER_LOGS_SHOWN => "Container logs shown",
       CHANGE_PROPOSED => "Change proposed",
       CHANGE_APPROVED => "Change approved",
       CHANGE_REJECTED => "Change rejected",

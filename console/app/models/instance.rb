@@ -63,8 +63,8 @@ class Instance < ApplicationRecord
 
   # The records keyed by its name, all of which a rename changes; and those with one row for each name, where one under the
   # new name can only be from a plan of main made meanwhile.
-  NAMED_RECORDS = [ *MOVED_RECORDS, "RunnerRead", "TunnelRead" ].freeze
-  ONE_EACH = %w[InstanceService PostgresRead RunnerRead TunnelRead].freeze
+  NAMED_RECORDS = [ *MOVED_RECORDS, "RunnerRead", "TunnelRead", "DockerRead" ].freeze
+  ONE_EACH = %w[InstanceService PostgresRead RunnerRead TunnelRead DockerRead].freeze
 
   # Gives an instance its new name and DNS name (INSTANCE-RENAME), inside the caller's transaction, once vSphere and DNS have
   # them: the same row, so its page, its exposed ports and its fleet-cmdb host stay, and everything kept under its name.

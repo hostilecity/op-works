@@ -1,13 +1,15 @@
 <%# A service's own tab (SERVICES-MARKETPLACE; mockups services-v3-*.html): shown once the service is on main and applied.
     Its About card says what main has and holds Edit and Remove. PostgreSQL's tab is its own (SERVICE-TABS-POSTGRES):
-    a read of the server, its backups, hygiene, databases and largest tables. What else the other tabs show is their own
-    issue (SERVICE-TABS-DOCKER, SERVICE-TABS-RUNNER). %>
+    a read of the server, its backups, hygiene, databases and largest tables. So are Docker's (SERVICE-TABS-DOCKER) and the
+    GitHub runner's (SERVICE-TABS-RUNNER). %>
 <%# locals: (instance:, marketplace:, entry:) %>
 <% runner = entry.name == "github_runner" %>
 <% if entry.terraform? %>
   <%= render "access_control_tab", instance:, marketplace: %>
 <% elsif entry.tunnel? %>
   <%= render "tunnel_tab", instance:, marketplace:, entry:, read: TunnelRead.for(instance) %>
+<% elsif entry.name == "docker" %>
+  <%= render "docker_tab", instance:, marketplace:, entry:, read: docker_read %>
 <% elsif entry.name == "postgres" %>
   <%= render "postgres_tab", instance:, marketplace:, entry: %>
 <% elsif runner %>

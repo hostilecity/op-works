@@ -537,6 +537,55 @@
   .svc-dl { @apply grid grid-cols-[minmax(0,40%)_minmax(0,1fr)] gap-x-3.5 gap-y-1.5 text-[13.5px]; }
   .svc-dl dt { @apply text-muted; }
   .svc-dl dd { @apply min-w-0 break-words; }
+  /* The Docker tab (SERVICE-TABS-DOCKER; mockups services-v3-docker*.html): a line per container; on a phone its name and
+     state side by side, and its buttons under them. */
+  .docker-tab { @apply flex max-w-[860px] flex-col gap-3; }
+  .docker-tab > .setting { @apply mt-0; }
+  .docker-asof { @apply flex min-h-[30px] flex-wrap items-center justify-between gap-x-4 gap-y-2 text-[13px] text-muted; }
+  .docker-asof button { @apply inline-flex items-center; }
+  .docker-card { @apply @container rounded-lg border border-line bg-white; }
+  .docker-card h2 { @apply text-[15px] font-semibold; }
+  .docker-head { @apply flex flex-wrap items-center gap-x-3 gap-y-2 py-3.5 pr-4 pl-5 max-sm:pl-4; }
+  .docker-row { @apply grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 border-t border-line-soft px-4 py-3 @min-[560px]:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_150px] @min-[560px]:pl-5; }
+  .docker-row h3 { @apply font-semibold wrap-anywhere; }
+  .docker-row h3 a { @apply text-ink no-underline hover:text-primary hover:underline; }
+  .docker-state { @apply flex flex-col items-end gap-0.5 text-right @min-[560px]:items-start @min-[560px]:text-left; }
+  .docker-act { @apply col-span-full row-start-3 flex gap-2 empty:hidden @min-[560px]:col-span-1 @min-[560px]:col-start-3 @min-[560px]:row-start-1; }
+  .docker-act > * { @apply max-sm:min-h-10 max-sm:flex-1 max-sm:justify-center; }
+  .docker-trouble { @apply col-span-full row-start-2 text-[13px] text-warn-text; }
+  .docker-trouble.bad { @apply text-fail; }
+  .docker-disk { @apply flex flex-col gap-2.5 py-3.5 pr-4 pl-5 max-sm:pl-4; }
+  .docker-bar { @apply flex h-2.5 gap-px overflow-hidden rounded-full bg-[#eef1f4]; }
+  .docker-bar svg { @apply block flex-none; }
+  .docker-bar .images { @apply text-[#1a73e8]; }
+  .docker-bar .cache { @apply text-[#8ab4f8]; }
+  .docker-bar .volumes { @apply text-[#5d3a9b]; }
+  .docker-bar .containers { @apply text-[#80868b]; }
+  .docker-key { @apply flex flex-wrap gap-x-[18px] gap-y-1 text-[13px] text-muted; }
+  .docker-key .sw { @apply mr-1.5 inline-block size-2.5 rounded-[3px]; }
+  .docker-key .images { @apply bg-[#1a73e8]; }
+  .docker-key .cache { @apply bg-[#8ab4f8]; }
+  .docker-key .volumes { @apply bg-[#5d3a9b]; }
+  .docker-key .containers { @apply bg-[#80868b]; }
+  .docker-free { @apply flex min-h-[30px] flex-wrap items-center gap-x-3 gap-y-2; }
+  .docker-free > a { @apply ml-auto max-sm:min-h-10 max-sm:basis-full max-sm:justify-center; }
+  .docker-images { @apply text-[13.5px]; }
+  .docker-images li { @apply flex justify-between gap-4 border-t border-line-soft py-[7px]; }
+  .svc-dialog.wide { @apply w-[860px]; }
+  .docker-logs { @apply max-h-[440px] overflow-auto rounded-lg bg-[#1b1f24] px-3 py-2.5 font-mono text-xs leading-relaxed text-[#d7dde3]; }
+  .docker-logs div { @apply grid gap-x-2 wrap-anywhere max-sm:mt-1 sm:grid-cols-[64px_minmax(0,1fr)]; }
+  .docker-logs time { @apply text-[#8b949e]; }
+  .docker-logs .e { @apply text-[#ff9b93]; }
+  .docker-logs .rd { @apply rounded-[3px] bg-[#3a2f12] px-[3px] text-[#f2cc60]; }
+  .docker-logs-top { @apply flex flex-wrap items-center justify-between gap-x-3 gap-y-2; }
+  .docker-logs-top label { @apply flex items-center gap-2; }
+  .docker-logs-note { @apply flex items-center gap-2.5 py-4; }
+  .docker-logs-note.reading { @apply hidden; }
+  .docker-logs-top select { @apply rounded-md border border-line bg-white px-2 py-1.5 text-[13px] text-ink; }
+  .docker-asof turbo-cable-stream-source { @apply hidden; }
+  .svc-df [data-busy] svg { @apply hidden; }
+  form:has([data-busy]) .docker-logs-note.reading { @apply flex; }
+  form:has([data-busy]) .docker-logs-note:not(.reading) { @apply hidden; }
   /* The GitHub runner tab (SERVICE-TABS-RUNNER; mockup services-v3-runner.html): the read's age and four tiles. */
   .rn-asof { @apply flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[12.5px] text-muted; }
   .rn-asof .rn-refresh { @apply ml-auto max-sm:ml-0; }

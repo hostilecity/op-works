@@ -29,9 +29,9 @@
       <% else %><h2 class="sr-only" id="result_heading">Result</h2><% end %>
       <% if retry_instance %>
         <div class="chg-line">
-          <%= button_to "Try again", restart_services_instance_path(retry_instance), method: :post, id: "retry_services_restart", class: "btn",
-                        form: { data: { turbo_confirm: "Restart Docker and the long-lived containers on #{retry_instance.name}? Each container is down briefly, and so is every connection through kamal-proxy." } } %>
-          <span class="chg-small">Restarts them again. A move it followed stays done.</span>
+          <%= button_to "Try again", restart_services_instance_path(retry_instance), params: @run.parameters.slice("container"), method: :post, id: "retry_services_restart", class: "btn",
+                        form: { data: { turbo_confirm: @run.parameters["container"] ? "Restart #{@run.parameters['container']}? It is down until it's back." : "Restart Docker and the long-lived containers on #{retry_instance.name}? Each container is down briefly, and so is every connection through kamal-proxy." } } %>
+          <span class="chg-small"><%= @run.parameters["container"] ? "Restarts it again." : "Restarts them again. A move it followed stays done." %></span>
         </div>
       <% elsif retry_volumes %>
         <div class="chg-line">
@@ -55,7 +55,7 @@
       <section class="part" aria-label="Details">
         <dl class="kv" id="run_details">
           <dt>Job type</dt><dd class="font-mono"><%= @run.job_type %></dd>
-          <% @run.parameters.each do |name, value| %>
+          <% @run.parameters.except("ask").each do |name, value| %>
             <dt><%= name.humanize %></dt>
             <dd class="font-mono"><%= { "plan_run" => -> { link_to("##{value}", run_path(value)) }, "change_request" => -> { link_to("Change ##{value}", change_request_path(value)) },
                    "tenant" => -> { tenant_label(value) }, "root" => -> { tenant_label(value) } }.fetch(name, -> { value }).call %></dd>

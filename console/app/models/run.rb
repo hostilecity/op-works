@@ -34,10 +34,10 @@ class Run < ApplicationRecord
   STATES.each { |state| define_method(:"#{state}?") { self.state == state } }
 
   # The reads the worker starts on a schedule for a VM's service tab: each runner and each tunnel every 5 minutes
-  # (RunnerReadsJob, TunnelReadsJob), each PostgreSQL server hourly (PostgresReadsJob). Owner, 2026-12-17 (FR-1.4): the system's stay out of the run lists while
+  # (RunnerReadsJob, TunnelReadsJob), each PostgreSQL server and each Docker hourly (PostgresReadsJob, DockerReadsJob). Owner, 2026-12-17 (FR-1.4): the system's stay out of the run lists while
   # queued, running or once succeeded; a failed or cancelled one is listed, as is a read someone started (Refresh). Each
   # keeps its run page, which its VM's tab links.
-  SCHEDULED_READS = %w[runner_read postgres_read tunnel_read].freeze
+  SCHEDULED_READS = %w[runner_read postgres_read tunnel_read docker_read].freeze
   QUIET_STATES = %w[queued running succeeded].freeze
 
   # The runs Activity, Overview and a tenant's page list.

@@ -1,0 +1,20 @@
+<%# Remove unused images (SERVICE-TABS-DOCKER; mockup services-v3-docker-actions.html). %>
+<%# locals: (instance:, read:) %>
+<% shown = read.unused.first(3) %>
+<% more = read.unused_count - shown.size %>
+<% back = instance_path(instance, tab: "docker") %>
+<div class="svc-scrim" aria-hidden="true"></div>
+<dialog id="docker_dialog" class="svc-dialog" open aria-labelledby="docker_dialog_title" data-controller="drawer" data-drawer-close-url-value="<%= back %>"
+        data-drawer-opener-value="docker_images" data-action="cancel->drawer#cancel">
+  <%= form_with url: prune_docker_instance_path(instance), method: :post, data: { turbo: false } do %>
+    <div class="svc-dh"><h2 id="docker_dialog_title">Remove <%= pluralize(read.unused_count, "unused image") %>?</h2><%= link_to back, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %></div>
+    <div class="svc-db">
+      <p>Frees about <%= docker_size(read.freed) %>. Images that a container uses stay, stopped ones too, so you can still roll back.</p>
+      <ul class="docker-images">
+        <% shown.each do |image| %><li><span class="font-mono wrap-anywhere"><%= image["name"] %></span><span class="whitespace-nowrap"><%= docker_size(image["bytes"]) if image["bytes"] %></span></li><% end %>
+        <% if more.positive? %><li class="text-muted"><span><%= more %> more</span></li><% end %>
+      </ul>
+    </div>
+    <div class="svc-df"><%= link_to "Cancel", back, class: "btn-outline", data: { action: "drawer#close" } %><button type="submit" class="btn">Remove</button></div>
+  <% end %>
+</dialog>

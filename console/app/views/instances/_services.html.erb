@@ -24,11 +24,6 @@
         <% end %>
         <%= service_check_status(check, running:) %> ·
         <%= button_to "Check now", check_services_instance_path(instance), method: :post, class: "cursor-pointer font-medium text-primary", form: { class: "inline" } %>
-        <%# MOVE-RESTARTS-SERVICES: Docker and its long-lived containers, for a change of the instance's network settings. %>
-        <% if restarts_services?(instance) %>
-          · <%= button_to "Restart services", restart_services_instance_path(instance), method: :post, id: "restart_services", class: "cursor-pointer font-medium text-primary",
-                          form: { class: "inline", data: { turbo_confirm: "Restart Docker and the long-lived containers on #{instance.name}? Each container is down briefly, and so is every connection through kamal-proxy." } } %>
-        <% end %>
         <%# SERVICES-CHECK-APPROVE: drift, or an apply that stopped outside any service; a failed card offers it itself. %>
         <% if marketplace.check_and_approve? && marketplace.cards.none? { _1.state == :failed } %>
           · <%= button_to "Check and approve", check_approve_services_instance_path(instance), method: :post, class: "cursor-pointer font-medium text-primary", form: { class: "inline" } %>
