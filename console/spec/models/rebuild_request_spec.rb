@@ -322,5 +322,15 @@ RSpec.describe RebuildRequest do
       Run.update_all(state: "succeeded")
       expect(described_class.busy_refusal(instance)).to be_nil
     end
+
+    it "refuses while maintenance is switched on its tunnel, but not for a switch that waits its turn" do
+      switch = Run.create!(job_type: "maintenance", state: "queued", root: "legacy/fleet", parameters: { "tenant" => "legacy/fleet", "instance" => "db-1", "app" => "web-1", "turn" => "on" },
+                           **Run.starter_columns(operator))
+      expect(described_class.busy_refusal(instance)).to be_nil
+      switch.update_columns(state: "running")
+      expect(described_class.busy_refusal(instance)).to eq("maintenance is being switched on db-1's tunnel (run ##{switch.id}): run it once that's done.")
+      switch.update_columns(parameters: switch.parameters.merge("instance" => "tunnel-1", "app" => "db-1"))
+      expect(described_class.busy_refusal(instance)).to be_nil # on another's tunnel, which leaves this one alone
+    end
   end
 end

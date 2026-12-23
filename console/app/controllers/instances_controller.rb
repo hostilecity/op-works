@@ -386,10 +386,11 @@ class InstancesController < ApplicationController
     render(:show, status: :unprocessable_content)
   end
 
-  # The instance the switch is about: this one, or one that this one's tunnel routes to, turned off from its Routes.
-  def maintenance_app
-    app = params[:app].to_s
-    app != "" && MaintenanceBoard.new.tunnels.any? { |tunnel| tunnel.instance == @instance && tunnel.hostnames(app).any? } ? app : @instance.name
+  # The switch is about this instance, or about one that this one's tunnel routes to, from its Routes. A name that the
+  # tunnel has nothing of, as its route went meanwhile, is refused, and never taken for this instance.
+  def asked_maintenance
+    app = params[:app].to_s.presence_in([ @instance.name, "" ]) ? @instance.name : params[:app].to_s
+    MaintenanceRequest.new(name: app, turn: params[:turn].to_s, from: (@instance unless app == @instance.name))
   end
 
   def matches?(instance)
@@ -503,7 +504,7 @@ class InstancesController < ApplicationController
     @move = MoveRequest.new(instance: @instance, target: move_target)
     @resize = default_resize
     @reboot = RebootRequest.new(instance: @instance)
-    @maintenance = MaintenanceRequest.new(name: maintenance_app, turn: params[:turn].to_s)
+    @maintenance = asked_maintenance
   end
 
   # The move's target tenant (its key), from the Settings tab's select; by default the first that can be chosen.

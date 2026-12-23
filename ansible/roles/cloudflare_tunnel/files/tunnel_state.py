@@ -107,6 +107,12 @@ def on_the_page(config):
     return {line.split(": ", 1)[1] for line, after in zip(lines, lines[1:]) if line.startswith("  - hostname: ") and after == f"    service: {PAGE_URL}"}
 
 
+def newly_on_the_page(config, text):
+    """Whether text sends a hostname to the page that config doesn't. Only that needs a page that answers: with the page
+    down, an instance can still be taken off it, and a services run can still change everything else."""
+    return bool(on_the_page(text) - on_the_page(config))
+
+
 def applied(old, given, config):
     """The file as a services run leaves it: main's routes, and the names as they were."""
     routes = [{key: route[key] for key in ("hostname", "vm", "port", "scheme", "origin")} for route in given["routes"]]
@@ -242,7 +248,7 @@ def apply(given):
     config = read_config()
     old = load()
     new = applied(old, given, config)
-    if new["maintenance"] and not wait_for(page_answers, PAGE_WAIT):
+    if newly_on_the_page(config, render(new)) and not wait_for(page_answers, PAGE_WAIT):
         raise Stop("no_page", "the maintenance page doesn't answer, so no route was changed")
     if old != new:
         write_state(new)
@@ -276,7 +282,7 @@ def turn(given):
     old, config = load(), read_config()
     new = turned(old, given["app"], given["turn"])
     text = render(new)
-    if new["maintenance"] and not wait_for(page_answers, PAGE_WAIT):
+    if (given["turn"] == "on" or newly_on_the_page(config, text)) and not wait_for(page_answers, PAGE_WAIT):
         raise Stop("put_back", "the maintenance page doesn't answer: nothing was changed")
     if config != text:
         wrong = validate(text)

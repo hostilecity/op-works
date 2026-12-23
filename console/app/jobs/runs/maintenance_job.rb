@@ -25,6 +25,7 @@ module Runs
 
     def execute(run, log)
       @switch = MaintenanceSwitch.new(run)
+      too_late!(run) if @switch.expired?
       tenant, name = run.parameters.values_at("tenant", "instance")
       in_workspace(run) do |workspace|
         run.update_columns(commit_sha: clone(log, workspace))
@@ -40,6 +41,13 @@ module Runs
 
     private
 
+    # The recovery ends one that waits (MaintenanceSwitch.expire!); this is for one that a worker takes first.
+    def too_late!(run)
+      @switch.note!(outcome: MaintenanceSwitch::TOO_LATE)
+      run.update_columns(summary: @switch.words(MaintenanceSwitch::TOO_LATE))
+      raise Runs::Failure.new("not_switched", @switch.words(MaintenanceSwitch::TOO_LATE))
+    end
+
     # The play's report, or what its recap leaves: it never got in, so nothing changed, or it stopped, and it isn't known.
     def found(run, recap)
       report = JSON.parse(play_messages(run, MARKER).last.to_s.delete_prefix(MARKER))
@@ -49,7 +57,7 @@ module Runs
     end
 
     def ended(run, log, tunnel, outcome, why)
-      Maintenance.deciding(@switch.app) do
+      @switch.deciding do
         @switch.note!(outcome:, why: why.to_s.first(300).presence)
         if outcome == MaintenanceSwitch::SWITCHED
           Maintenance.switched!(@switch.app, tunnel, @switch.turn, by: run.started_by_label)

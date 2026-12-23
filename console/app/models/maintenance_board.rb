@@ -1,7 +1,15 @@
 # Everything the pages say of maintenance (INSTANCE-MAINTENANCE), read once for every instance on a page: the tunnels and
 # their routes on main, what each tunnel's last read found, the console's copy, and the latest switches.
 class MaintenanceBoard
-  Tunnel = Data.define(:instance, :routes, :found) do
+  # read: its TunnelRead, or nil. found: what the last one that got through said of maintenance.
+  Tunnel = Data.define(:instance, :routes, :read) do
+    def found = read&.vm.to_h["maintenance"].to_h
+
+    def found_at = found["at"]&.then { Time.iso8601(_1) }
+
+    # Whether nothing newer than at is known, as a later read didn't get through, or it is too long ago.
+    def old?(at) = at < TunnelRead::STALE_AFTER.ago || ((read&.unreachable? || read&.failed?) && read.read_at > at)
+
     # The hostnames it sends to an instance.
     def hostnames(name) = routes.select { _1["vm"] == name }.map { _1["hostname"] }.sort
   end
@@ -19,7 +27,7 @@ class MaintenanceBoard
       services.filter_map do |row|
         key = [ row.tenant, row.name ]
         instance = instances[key] or next
-        Tunnel.new(instance:, routes: Array(row.services[ServiceCatalog::TUNNEL].to_h["routes"]), found: reads[key]&.vm.to_h["maintenance"].to_h)
+        Tunnel.new(instance:, routes: Array(row.services[ServiceCatalog::TUNNEL].to_h["routes"]), read: reads[key])
       end
     end
   end
@@ -45,7 +53,7 @@ class MaintenanceBoard
   def copies = @copies ||= Maintenance.includes(:instance).group_by { _1.instance.name }
 
   def switches
-    @switches ||= Run.where(job_type: "maintenance").select("DISTINCT ON (root, parameters->>'instance', parameters->>'app') runs.*")
+    @switches ||= Run.where(job_type: "maintenance").where("NOT coalesce(maintenance, '{}') ? 'gone'").select("DISTINCT ON (root, parameters->>'instance', parameters->>'app') runs.*")
                      .order(Arel.sql("root, parameters->>'instance', parameters->>'app', id DESC")).to_h { |run| [ [ run.parameters["app"], run.root, run.parameters["instance"] ], MaintenanceSwitch.new(run) ] }
   end
 

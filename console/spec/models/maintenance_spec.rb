@@ -58,6 +58,46 @@ RSpec.describe Maintenance do
     end
   end
 
+  # The latest read that got through, however long ago, isn't what is so now.
+  describe "a tunnel that isn't heard from" do
+    it "isn't known once the last read failed or is too long ago, and is again with the next" do
+      on!
+      %w[unreachable failed].each do |state|
+        travel 1.minute
+        TunnelRead.record!(tenant: "edge", name: "tunnel-1", run: nil, state:)
+        expect([ status.state, status.hostnames ]).to eq([ :unknown, [] ])
+        travel 1.minute
+        found!(tunnel, [ "web-1" ])
+        expect(status.state).to eq(:on)
+      end
+      travel TunnelRead::STALE_AFTER - 1.minute
+      expect(status.state).to eq(:on)
+      travel 2.minutes
+      expect(status.state).to eq(:unknown)
+      found!(tunnel, [ "web-1" ])
+      expect(status.state).to eq(:on)
+    end
+
+    it "isn't known after a switch either, whose own word is as old" do
+      copy!(web, tunnel)
+      switch!("on", state: "succeeded", outcome: "switched")
+      expect(status.state).to eq(:on)
+      TunnelRead.record!(tenant: "edge", name: "tunnel-1", run: nil, state: "unreachable")
+      expect(status.state).to eq(:unknown)
+      TunnelRead.delete_all
+      travel TunnelRead::STALE_AFTER
+      expect(status.state).to eq(:unknown)
+    end
+
+    it "says nothing of an instance that nothing has in maintenance" do
+      found!(tunnel, [])
+      TunnelRead.record!(tenant: "edge", name: "tunnel-1", run: nil, state: "unreachable", now: 1.minute.from_now)
+      expect(status.state).to be_nil
+      travel 1.day
+      expect(status.state).to be_nil
+    end
+  end
+
   describe "the console and a tunnel differ" do
     it "asks which is right, and changes neither, after its database was restored from before maintenance" do
       read!(tunnel, [ "web-1" ])
@@ -104,13 +144,47 @@ RSpec.describe Maintenance do
       second = instance!("tunnel-2", tenant: "edge")
       routes!(second, "www2.example.net" => "web-1")
       on!(web, tunnel, second)
-      described_class.transaction { described_class.tunnel_gone!(tunnel) }
+      described_class.tunnel_gone!(tunnel)
       expect(described_class.sole).to have_attributes(on: true, tunnels: [ second.id ], changed_by_label: "jane@example.com")
-      described_class.transaction { described_class.tunnel_gone!(second) }
+      described_class.tunnel_gone!(second)
       expect(described_class.sole).to have_attributes(on: false, tunnels: [], changed_by_label: nil, changed_at: nil)
       expect(ended).to eq([ "tunnel-1", "tunnel-2" ].map { [ "system", "web-1 in app", { "tunnel" => _1, "why" => "the tunnel was removed" } ] })
       InstanceService.where(name: %w[tunnel-1 tunnel-2]).delete_all
       expect(status.state).to be_nil
+    end
+  end
+
+  describe "a switch that ended without knowing, on a tunnel that then goes" do
+    before { described_class.wanted!(web) }
+
+    it "leaves no copy on that no page would show, and says nothing of a tunnel installed there later" do
+      switch!("on", reason: "interrupted")
+      found!(tunnel, [ "web-1" ], loaded: false)
+      expect(described_class.names).to eq([ "web-1" ])
+      described_class.tunnel_gone!(tunnel)
+      expect(described_class.names).to eq([])
+      expect(ended.sole).to eq([ "system", "web-1 in app", { "tunnel" => "tunnel-1", "why" => "the tunnel was removed" } ])
+      expect(status.state).to be_nil # its services file lists the tunnel still, or again
+      switch!("on", state: "succeeded", outcome: "switched")
+      described_class.tunnel_gone!(tunnel)
+      expect(status.state).to be_nil
+    end
+
+    it "keeps it while another tunnel may have it, until that one is known" do
+      second = instance!("tunnel-2", tenant: "edge")
+      routes!(second, "www2.example.net" => "web-1")
+      switch!("on", reason: "interrupted")
+      switch!("on", on: second, reason: "interrupted")
+      described_class.tunnel_gone!(tunnel)
+      expect(described_class.names).to eq([ "web-1" ])
+      described_class.tunnel_gone!(second)
+      expect(described_class.names).to eq([])
+    end
+
+    it "keeps it on for a name that never had a switch there" do
+      switch!("on", app: "db-1", reason: "interrupted")
+      described_class.tunnel_gone!(tunnel)
+      expect(described_class.names).to eq([ "web-1" ])
     end
   end
 

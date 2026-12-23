@@ -112,13 +112,21 @@ class MaintenanceStatus
   # How long the page says that it is off again.
   SHOWN_FOR = 10.minutes
 
-  # From the later of the tunnel's last read and the last switch there: runs on one tunnel never overlap.
+  # From the later of the tunnel's last read and the last switch there: runs on one tunnel never overlap. What is too long
+  # ago to say of it now isn't said, but for an instance that nothing has in maintenance.
   def actual_on(tunnel, switch)
-    found = tunnel.found
-    return from_switch(tunnel, switch) if switch && !switch.under_way? && (found["at"].nil? || Time.iso8601(found["at"]) <= switch.run.finished_at)
-    return copied?(tunnel) ? :unknown : :off if found["file"].nil?
+    at, actual = last_known(tunnel, switch)
+    actual = :unknown if at && tunnel.old?(at) && (actual != :off || copied?(tunnel))
+    actual
+  end
 
-    from_read(tunnel, found)
+  # [ when, what ]
+  def last_known(tunnel, switch)
+    at = tunnel.found_at
+    return [ switch.run.finished_at, from_switch(tunnel, switch) ] if switch && !switch.under_way? && (at.nil? || at <= switch.run.finished_at)
+    return [ at, copied?(tunnel) ? :unknown : :off ] if tunnel.found["file"].nil?
+
+    [ at, from_read(tunnel, tunnel.found) ]
   end
 
   def from_switch(tunnel, switch)

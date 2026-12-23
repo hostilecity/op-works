@@ -52,20 +52,23 @@ class Maintenance < ApplicationRecord
       end
     end
 
-    # It didn't come on there: off again when no tunnel has it, or is still to.
+    # It didn't come on there: off again when no tunnel has it, or may still.
     def not_on!(name)
-      return if Run.where(job_type: "maintenance", state: %w[queued running]).exists?([ "parameters->>'app' = ? AND parameters->>'turn' = 'on'", name ])
+      return if may_come_on?(name)
 
       of(name).where(on: true, tunnels: []).update_all(on: false, changed_by_label: nil, changed_at: nil, updated_at: Time.current)
     end
 
-    # A tunnel is gone with its instance's services, or the instance: it is on no longer there.
+    # A tunnel is gone with its instance's services, or the instance: it is on no longer there, nor may a switch there that
+    # ended without knowing have turned it on. Neither its switches nor its last read say anything of a tunnel installed there
+    # later.
     def tunnel_gone!(tunnel, actor: Audit::SYSTEM)
-      where("? = ANY(tunnels)", tunnel.id).includes(:instance).find_each do |row|
-        left = row.tunnels - [ tunnel.id ]
-        row.update!(tunnels: left, on: left.any?, **({ changed_by_label: nil, changed_at: nil } if left.empty?).to_h)
-        Audit.record(actor:, action: Audit::Actions::MAINTENANCE_ENDED, target: row.instance, changes: { "tunnel" => tunnel.name, "why" => "the tunnel was removed" })
-      end
+      switches = Run.where(job_type: "maintenance", root: tunnel.tenant, state: Run::FINISHED).where("parameters->>'instance' = ?", tunnel.name)
+      asked = switches.where("NOT coalesce(maintenance, '{}') ? 'gone'").distinct.pluck(Arel.sql("parameters->>'app'"))
+      switches.update_all("maintenance = coalesce(maintenance, '{}') || '{\"gone\": true}'")
+      TunnelRead.for(tunnel)&.then { _1.update!(vm: _1.vm.except("maintenance")) }
+      where(on: true).includes(:instance).select { _1.tunnels.include?(tunnel.id) || (_1.tunnels.empty? && asked.include?(_1.instance.name)) }
+                     .each { |found| deciding(found.instance.name) { gone_from!(found.reload, tunnel, actor) } }
     end
 
     # A new instance has the name of one that was in maintenance: it never starts in it unseen. A page a tunnel still
@@ -97,6 +100,22 @@ class Maintenance < ApplicationRecord
 
     private
 
+    # A switch that turns it on goes on, or the last one on a tunnel ended without knowing whether it did.
+    def may_come_on?(name)
+      return true if Run.where(job_type: "maintenance", state: %w[queued running]).exists?([ "parameters->>'app' = ? AND parameters->>'turn' = 'on'", name ])
+
+      board = MaintenanceBoard.new
+      board.tunnels.filter_map { board.switch(name, _1) }.any? { _1.turn == "on" && [ MaintenanceSwitch::UNKNOWN, MaintenanceSwitch::TUNNEL_DOWN ].include?(_1.outcome) }
+    end
+
+    def gone_from!(row, tunnel, actor)
+      left = row.tunnels - [ tunnel.id ]
+      return if left.empty? && may_come_on?(row.instance.name)
+
+      row.update!(tunnels: left, on: left.any?, **({ changed_by_label: nil, changed_at: nil } if left.empty?).to_h)
+      Audit.record(actor:, action: Audit::Actions::MAINTENANCE_ENDED, target: row.instance, changes: { "tunnel" => tunnel.name, "why" => "the tunnel was removed" })
+    end
+
     def on!(name, tunnel, by:, at:)
       instance = instance_of(name) or return # none the console ever knew: the tunnel's record alone says so
       row = wanted!(instance)
@@ -115,7 +134,7 @@ class Maintenance < ApplicationRecord
 
     def settle!(run, tunnel, on, at)
       switch = MaintenanceSwitch.new(run)
-      deciding(switch.app) do
+      switch.deciding do
         turn = on ? "on" : "off"
         switch.note!(settled: turn)
         next not_on!(switch.app) if switch.turn == "on" && !on

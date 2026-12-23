@@ -503,6 +503,13 @@ RSpec.describe Runs::PlanJob do
       expect([ Run.where(job_type: "volumes").count, data.reload.filesystem_auto_started_at ]).to eq([ 0, nil ])
     end
 
+    it "waits while maintenance is switched on the instance's tunnel, too" do
+      ungrown("fleet", "data")
+      Run.create!(job_type: "maintenance", state: "running", root: "legacy/fleet", parameters: { "tenant" => "legacy/fleet", "instance" => "fleet", "app" => "web-1", "turn" => "on" }, **Run.starter_columns(operator))
+      expect(lines(plan!)).to include(start_with("fleet is running again, but a switch of maintenance holds it: a plan once it is done starts the volumes step"))
+      expect(Run.where(job_type: "volumes")).to be_empty
+    end
+
     it "starts nothing, and leaves the once unspent, when the volumes run can't be started" do
       data = ungrown("fleet", "data")
       allow(Runs).to receive(:mount_volumes!).and_raise(ActiveRecord::ConnectionTimeoutError)

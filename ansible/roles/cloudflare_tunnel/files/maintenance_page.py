@@ -7,6 +7,7 @@ read and dropped, up to a limit, so that closing the connection doesn't cut the 
 
     maintenance_page.py <the page's file>
 """
+import errno
 import socket
 import sys
 import time
@@ -17,6 +18,8 @@ WORKERS = 16
 HEADERS = 64 * 1024
 DROPPED = 8 * 1024 * 1024
 SECONDS = 10
+# What accept() fails with while too much is open, or for a client that has gone: the next one may be answered.
+PASSING = {errno.EMFILE, errno.ENFILE, errno.ENOBUFS, errno.ENOMEM, errno.ECONNABORTED}
 
 
 def answer(page):
@@ -61,7 +64,13 @@ def main(path):
         head, whole = answer(file.read())
     with ThreadPoolExecutor(WORKERS) as pool, socket.create_server(ADDRESS, backlog=128) as server:
         while True:
-            client, _ = server.accept()
+            try:
+                client, _ = server.accept()
+            except OSError as error:
+                if error.errno not in PASSING:
+                    raise
+                time.sleep(0.1)
+                continue
             pool.submit(serve, client, head, whole)
 
 

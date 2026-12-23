@@ -170,9 +170,24 @@ RSpec.describe "Maintenance", :signed_in, type: :request do
       copy!(db, tunnel)
       routes!(tunnel, "app.example.net" => "web-1", "shop.example.net" => "db-1")
       turn("off", web, app: "db-1")
-      expect(switches.sole.parameters).to include("app" => "web-1")
-      turn("on", tunnel, app: "cache-1")
-      expect(text("#maintenance_dialog [role=alert]")).to eq("No tunnel of the console's sends a hostname to tunnel-1.")
+      expect(text("#maintenance_dialog [role=alert]")).to eq("web-1's tunnel has nothing of db-1 now.")
+      expect(switches).to be_empty
+    end
+
+    it "refuses an instance whose route went while the dialog was open, and never takes the tunnel's own for it" do
+      routes!(tunnel, "app.example.net" => "web-1", "own.example.net" => "tunnel-1", "shop.example.net" => "db-1")
+      show(tunnel, tab:, dialog: "maintenance", turn: "on", app: "db-1")
+      expect(text("#maintenance_dialog h2")).to eq("Turn on maintenance for db-1?")
+      routes!(tunnel, "app.example.net" => "web-1", "own.example.net" => "tunnel-1")
+      turn("on", tunnel, app: "db-1")
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(text("#maintenance_dialog [role=alert]")).to eq("tunnel-1's tunnel has nothing of db-1 now.")
+      expect(switches).to be_empty
+      # One that is in maintenance there can still be turned off.
+      copy!(db, tunnel)
+      found!(tunnel, [ "db-1" ])
+      turn("off", tunnel, app: "db-1")
+      expect(switches.sole.parameters).to include("app" => "db-1", "turn" => "off")
     end
 
     it "finds under the lock what changed after the page looked" do
@@ -233,7 +248,8 @@ RSpec.describe "Maintenance", :signed_in, type: :request do
 
     it "says each failure, what visitors see, and the button for it" do
       { "put_back" => "Maintenance didn't turn on. Visitors still get the app. Details", "unreachable" => "Maintenance didn't turn on: tunnel-1 can't be reached. Details",
-        "no_route" => "Maintenance didn't turn on: its route isn't live yet. Details" }.each do |outcome, words|
+        "no_route" => "Maintenance didn't turn on: its route isn't live yet. Details",
+        "too_late" => "Maintenance didn't turn on: it waited too long. Visitors still get the app. Details" }.each do |outcome, words|
         switch!("on", outcome:)
         show(tab: "settings")
         dump("on-failed-#{outcome.dasherize}")

@@ -4,6 +4,7 @@ who is in maintenance and renders cloudflared's configuration, the maintenance p
 The instance is a stand-in: a folder of its own for /etc/cloudflared, a clock, a systemd and a cloudflared that has
 loaded whatever its configuration was when it last started. That is what visitors get, and what every claim is held
 against. Nothing here touches this machine."""
+import errno
 import http.client
 import importlib.util
 import itertools
@@ -88,6 +89,7 @@ class Instance:
         self.since = None  # when cloudflared started
         self.serves = None  # the configuration it started with
         self.page = False  # whether the page's unit runs
+        self.page_starts = True
         self.connects = lambda text: True
         self.valid = lambda text: True
         self.steps = []
@@ -143,6 +145,10 @@ class Instance:
             return (200, b"") if self.serves is not None and self.connects(self.serves) else (503, b"")
         return (503, Path(self.state.PAGE).read_bytes()) if self.page else None
 
+    def breaks_page(self):
+        """It stops, and doesn't start again."""
+        self.page = self.page_starts = False
+
     @property
     def config(self):
         return self.state.read_config()
@@ -159,11 +165,11 @@ class Instance:
     def services(self, routes=None, copy=None, renamed=None):
         given = {"tunnel": TUNNEL, "routes": ROUTES if routes is None else routes, "copy": copy, "renamed": renamed or {}}
         planned = self.state.plan(given)
-        self.page = self.page or planned["page"]
+        self.page = self.page or (planned["page"] and self.page_starts)
         self.state.apply(given)
         if not self.state.loaded():
             self.restart()
-        self.page = planned["page"]
+        self.page = self.page and planned["page"]
         return planned
 
     def check(self, routes=None, copy=None):
@@ -176,7 +182,9 @@ class Instance:
             found = self.state.look(given)
             if "outcome" in found:
                 return found["outcome"]
-            self.page = self.page or found["page"]
+            self.page = self.page or (found["page"] and self.page_starts)
+            if found["page"] and not self.page and turn == "on":
+                return "put_back"
             found = self.state.turn(given)
         except self.state.Stop as stop:
             found = {"outcome": stop.outcome}
@@ -281,6 +289,27 @@ class ServicesRunTest(unittest.TestCase):
         # And without the console's copy, or for one that isn't in maintenance, it is an ordinary route.
         self.on.services([*ROUTES, first, route("one.example.net", "web-4")], copy=["web-3"])
         self.assertEqual(self.on.file["maintenance"], ["web-1", "web-3"])
+
+    def test_removed_and_installed_again_with_the_same_hostname_it_starts_with_the_app(self):
+        self.assertEqual(self.on.on_page(), HOSTS)
+        for path in REMOVED:  # what cloudflare_tunnel_remove.yml deletes of cloudflared's folder
+            if Path(path).parent == Path("/etc/cloudflared"):
+                (self.on.folder / Path(path).name).unlink(missing_ok=True)
+        self.assertEqual(list(self.on.folder.iterdir()), [])
+        self.on.since = self.on.serves = None
+        self.on.page = False
+        self.on.services(copy=[])
+        self.assertEqual((self.on.file["maintenance"], self.on.on_page(), self.on.page), ([], set(), False))
+
+    def test_a_page_that_is_down_stops_only_what_newly_goes_to_it(self):
+        self.on.breaks_page()
+        self.on.services([{**APP, "port": 8443}, WWW, SHOP, route("db.example.net", "db-1")])  # everything else goes on
+        self.assertEqual((self.on.on_page(), len(self.on.file["routes"])), (HOSTS, 4))
+        written = self.on.file
+        for routes in ([*ROUTES, route("new.example.net", "web-1")], [APP, WWW, {**SHOP, "vm": "web-1"}]):
+            with self.assertRaises(self.on.state.Stop):
+                self.on.services(routes)
+            self.assertEqual((self.on.file, self.on.on_page()), (written, HOSTS))
 
     def test_a_first_route_is_not_written_while_the_page_doesnt_answer(self):
         fresh = Instance(self)
@@ -401,6 +430,20 @@ class MaintenanceRunTest(unittest.TestCase):
                 self.on.state.fetch = lambda url, answer=answer: self.on.fetch(url) if url == self.on.state.READY_URL else answer
                 self.assertEqual((self.on.turn("web-1", "on"), self.on.on_page()), ("put_back", set()))
                 self.assertEqual(self.on.steps, ["config.yml.check"])
+
+    def test_with_the_page_down_each_of_two_apps_can_be_turned_off(self):
+        self.on.turn("web-1", "on")
+        self.on.turn("web-2", "on")
+        self.on.breaks_page()
+        self.assertEqual((self.on.turn("web-1", "off"), self.on.claims("web-1"), self.on.on_page()), ("switched", "off", {"shop.example.net"}))
+        self.assertIsNone(self.on.claims("web-2"))
+        # And not on again, nor another: what is there stays as it is. The script itself refuses, whatever the play did.
+        with self.assertRaises(self.on.state.Stop):
+            self.on.state.turn({"app": "web-1", "turn": "on"})
+        with self.assertRaises(self.on.state.Stop):
+            self.on.state.turn({"app": "web-2", "turn": "on"})  # on already, and its page is what isn't right
+        self.assertEqual(self.on.on_page(), {"shop.example.net"})
+        self.assertEqual((self.on.turn("web-2", "off"), self.on.on_page()), ("switched", set()))
 
     def test_a_tunnel_that_doesnt_connect_gets_its_old_configuration_back(self):
         self.on.connects = lambda text: "20250" not in text
@@ -541,6 +584,18 @@ class PageTest(unittest.TestCase):
             client.sendall(b"GET / HTTP/1.1\r\n")
             self.assertEqual(client.recv(10), b"")
 
+    def test_too_many_open_connections_dont_stop_it(self):
+        client = mock.Mock()
+        server = mock.MagicMock()
+        server.__enter__.return_value = server
+        server.accept.side_effect = [OSError(errno.EMFILE, "Too many open files"), OSError(errno.ECONNABORTED, "gone"), (client, None), OSError(errno.EBADF, "closed")]
+        with mock.patch.object(self.page.socket, "create_server", return_value=server), mock.patch.object(self.page, "serve") as serve, mock.patch.object(self.page.time, "sleep"):
+            with self.assertRaises(OSError) as ended:  # one that won't pass still ends it, and systemd starts it again
+                self.page.main(str(ROLE / "files/maintenance.html"))
+        self.assertEqual(ended.exception.errno, errno.EBADF)
+        serve.assert_called_once_with(client, self.head, self.whole)
+        self.assertIn("Restart=", (ROLE / "templates/op-works-maintenance.service.j2").read_text())
+
     def test_it_listens_on_loopback_alone(self):
         self.assertEqual(self.page.ADDRESS, ("127.0.0.1", 20250))
         self.assertEqual(script("tunnel_state").PAGE_URL, "http://127.0.0.1:20250")
@@ -562,13 +617,21 @@ def flat(items):
         yield from flat(task.get("block", []) + task.get("rescue", []) + task.get("always", []))
 
 
+GONE = "Remove cloudflared's configuration, the maintenance page and its record"
+REMOVED = next(t for t in tasks("cloudflare_tunnel_remove.yml") if t["name"] == GONE)["loop"]
+
+
+def templated(text, **variables):
+    return Templar(loader=DataLoader(), variables=variables).template(trust_as_template(text))
+
+
 class PlaysTest(unittest.TestCase):
     def setUp(self):
         self.role = list(flat(tasks("roles/cloudflare_tunnel/tasks/main.yml")))
         self.names = [t.get("name") for t in self.role]
 
     def test_the_role_has_the_page_up_before_it_writes_and_down_only_after_a_restart(self):
-        order = ["Compare the routes and the configuration with what is on the instance", "Run the maintenance page while an instance is in maintenance",
+        order = ["Compare the routes and the configuration with what is on the instance", "Have the maintenance page while an instance is in maintenance",
                  "Write the routes, and cloudflared's configuration from them", "Start cloudflared", "Look whether cloudflared started before its configuration was written",
                  "Restart cloudflared now if it must be", "Stop the maintenance page when no instance is in maintenance"]
         self.assertEqual([n for n in self.names if n in order], order)
@@ -587,6 +650,38 @@ class PlaysTest(unittest.TestCase):
         write = next(t for t in self.role if t["name"].startswith("Write the routes"))
         self.assertEqual(write["vars"], compare["vars"])
         self.assertIn("not ansible_check_mode", write["when"])
+
+    def test_a_run_cut_off_before_its_restart_is_put_right_by_the_next(self):
+        stale = next(t for t in self.role if t["name"] == "Look whether cloudflared started before its configuration was written")
+        handler, = yaml.safe_load((ROLE / "handlers/main.yml").read_text())
+        self.assertEqual(stale["notify"], handler["name"])
+        self.assertEqual(handler["ansible.builtin.systemd_service"]["state"], "restarted")
+        for answer in (True, False):
+            changed = templated("{{ " + stale["changed_when"] + " }}", cloudflare_tunnel_stale={"stdout": json.dumps({"stale": answer})})
+            self.assertIs(changed, answer)
+
+    def test_a_page_that_doesnt_start_stops_no_services_run_and_no_turn_off(self):
+        have = next(t for t in self.role if t["name"].startswith("Have the maintenance page"))
+        self.assertEqual([list(t)[1] for t in have["block"] + have["rescue"]], ["ansible.builtin.include_tasks", "ansible.builtin.debug"])
+        have = next(t for t in flat(tasks("maintenance.yml")) if t["name"] == "Have the maintenance page")
+        self.assertEqual(have["block"][0]["ansible.builtin.include_role"]["tasks_from"], "page")
+        rescue, = have["rescue"]
+        self.assertEqual([templated("{{ " + rescue["ansible.builtin.assert"]["that"] + " }}", maintenance_turn=turn) for turn in ("on", "off")], [False, True])
+
+    def test_the_report_is_the_looks_when_the_switch_was_skipped(self):
+        report = next(t for t in tasks("maintenance.yml") if t["name"] == "Report it")
+        skipped = {"changed": False, "skipped": True, "skip_reason": "Conditional result was False", "false_condition": "maintenance_found.outcome is not defined"}
+        no_route = {"outcome": "no_route", "why": "no route on this tunnel goes to web-1 yet"}
+        switched, stopped = {"outcome": "switched", "maintenance": ["web-1"]}, {"outcome": "unknown", "why": "it stopped"}
+        now = {"file": "there", "names": []}
+        for look, given, expected in ((no_route, {"maintenance_switch": skipped}, no_route), ({"outcome": "unreadable", "why": "x"}, {"maintenance_switch": skipped}, {"outcome": "unreadable", "why": "x"}),
+                                      ({"page": True}, {"maintenance_switch": {"stdout": json.dumps(switched), "rc": 0}}, switched),
+                                      ({"page": True}, {"maintenance_switch": {"stdout": "", "rc": 1}, "maintenance_stopped": stopped}, stopped), ({"page": True}, {"maintenance_stopped": stopped}, stopped)):
+            with self.subTest(look=look, given=given):
+                found = {"maintenance_look": {"stdout": json.dumps(look)}, "maintenance_now": {"stdout": json.dumps(now)}, **given}
+                found["maintenance_result"] = trust_as_template(report["vars"]["maintenance_result"])
+                line = templated(report["ansible.builtin.debug"]["msg"], **found)
+                self.assertEqual(json.loads(line.removeprefix("OP_WORKS_MAINTENANCE ")), {**expected, "now": now})
 
     def test_the_unit_is_shut_in(self):
         unit = (ROLE / "templates/op-works-maintenance.service.j2").read_text()
@@ -617,13 +712,14 @@ class PlaysTest(unittest.TestCase):
 
     def test_removing_the_tunnel_leaves_no_page_unit_or_file(self):
         found = tasks("cloudflare_tunnel_remove.yml")
-        gone = next(t for t in found if t["name"] == "Remove the maintenance page and its record")
-        self.assertEqual(gone["loop"], ["/etc/systemd/system/op-works-maintenance.service", "/usr/local/share/op-works/maintenance.html", "/usr/local/lib/op-works/maintenance_page.py", "/etc/cloudflared/op-works.json"])
+        gone = next(t for t in found if t["name"] == GONE)
+        # The configuration before the record, so that a run cut off between them doesn't bring the page back.
+        self.assertEqual(gone["loop"], ["/etc/cloudflared/config.yml", "/etc/systemd/system/op-works-maintenance.service", "/usr/local/share/op-works/maintenance.html", "/usr/local/lib/op-works/maintenance_page.py", "/etc/cloudflared/op-works.json"])
         defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
         self.assertTrue({defaults["cloudflare_tunnel_page"], defaults["cloudflare_tunnel_page_server"]} <= set(gone["loop"]))
         names = [t["name"] for t in found]
         self.assertLess(names.index("Stop and disable cloudflared"), names.index("Stop the maintenance page"))
-        self.assertLess(names.index("Stop the maintenance page"), names.index("Remove the maintenance page and its record"))
+        self.assertLess(names.index("Stop the maintenance page"), names.index(GONE))
 
 
 if __name__ == "__main__":

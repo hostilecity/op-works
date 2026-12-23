@@ -228,12 +228,104 @@ RSpec.describe Runs::MaintenanceJob do
       expect(copy.on).to be(false)
     end
 
+    it "on one of two tunnels keeps the copy on while that one isn't known, though the other didn't come on" do
+      second = instance!("tunnel-2", tenant: "edge")
+      routes!(second, "www2.example.net" => "web-1")
+      first, last = press("on")
+      killed(first, :found)
+      last.update_columns(created_at: Time.current)
+      allow_any_instance_of(described_class).to receive(:found).and_return([ "put_back", nil ])
+      work(last)
+      expect(last.failure_reason).to eq("not_switched")
+      expect(Maintenance.names).to eq([ "web-1" ])
+      read([])
+      expect(Maintenance.names).to eq([])
+    end
+
     it "with no GitHub to read main from, turned nothing on either" do
       allow_any_instance_of(described_class).to receive(:clone).and_raise(Runs::Failure.new("error", "GitHub didn't answer."))
       switch("on")
       expect(status.state).to eq(:on_failed)
       expect(copy.on).to be(false)
     end
+  end
+
+  # A worker that was down: a press stands for as long as a reboot's.
+  describe "a switch that waited too long" do
+    def ends_late(run)
+      expect(run.reload).to have_attributes(state: "failed", failure_reason: "not_switched")
+      expect(calls("ansible-playbook")).to be_empty
+    end
+
+    it "is ended by the recovery, and by the worker that takes it first, and the console's copy is off again" do
+      [ ->(_) { expect(Runs.recover_interrupted!).to eq(1) }, ->(run) { work(run) } ].each do |by|
+        run = press("on").sole
+        travel MaintenanceSwitch::STANDS_FOR
+        expect(Runs.recover_interrupted!).to eq(0)
+        expect(status.state).to eq(:turning_on)
+        travel 1.second
+        by.call(run)
+        ends_late(run)
+        expect(run.summary).to eq("Maintenance didn't turn on: it waited too long. Visitors still get the app.")
+        expect(status.state).to eq(:on_failed)
+        expect(Maintenance.names).to eq([])
+        expect(copy.on).to be(false)
+      end
+      expect(audited).to be_empty
+    end
+
+    it "leaves the copy on for one that didn't turn off, though no read has shown yet that it came on" do
+      Maintenance.wanted!(web)
+      press("off")
+      travel MaintenanceSwitch::STANDS_FOR + 1.second
+      Runs.recover_interrupted!
+      expect(Maintenance.names).to eq([ "web-1" ])
+    end
+
+    it "leaves one that didn't turn off as it is, on the page and in the console's copy" do
+      on!(at: 1.hour.ago)
+      [ ->(_) { Runs.recover_interrupted! }, ->(run) { work(run) } ].each do |by|
+        run = press("off").sole
+        travel MaintenanceSwitch::STANDS_FOR + 1.second
+        found!(tunnel, [ "web-1" ], at: 1.minute.ago)
+        by.call(run)
+        ends_late(run)
+        expect(run.summary).to eq("Maintenance didn't turn off: it waited too long. Visitors still see the maintenance page.")
+        expect(status.state).to eq(:off_failed)
+        expect(copy).to have_attributes(on: true, tunnels: [ tunnel.id ])
+        expect(Maintenance.names).to eq([ "web-1" ]) # a first route elsewhere goes to the page too
+      end
+    end
+  end
+
+  # Two that lock them the other way round could wait for each other for good.
+  it "locks its run first and the instance's name after it, in every transaction that has both" do
+    orders = lambda do |&work|
+      all, seen, depth = [], [], 0
+      note = lambda do |*, payload|
+        case payload[:sql]
+        when /\ASAVEPOINT/ then depth += 1
+        when /\A(?:RELEASE|ROLLBACK TO) SAVEPOINT/
+          depth -= 1
+          (all << seen.uniq) && seen = [] if depth.zero?
+        when /pg_advisory_xact_lock.*maintenance:web-1/ then seen << :name if depth.positive?
+        when /FROM "runs".*FOR UPDATE/, /\AUPDATE "runs"/ then seen << :run if depth.positive?
+        end
+      end
+      ActiveSupport::Notifications.subscribed(note, "sql.active_record", &work)
+      all.select { _1.size == 2 }.uniq
+    end
+    run = press("on").sole
+    says("unknown")
+    expect(orders.() { work(run) }).to eq([ %i[run name] ]) # its end
+    expect(orders.() { read([ "web-1" ]) }).to eq([ %i[run name] ]) # what a read settles
+    says("put_back")
+    run = press("on").sole
+    expect(orders.() { work(run) }).to eq([ %i[run name] ])
+    travel 1.minute
+    press("on")
+    travel MaintenanceSwitch::STANDS_FOR + 1.second
+    expect(orders.() { Runs.recover_interrupted! }).to eq([ %i[run name] ])
   end
 
   describe "two switches on one tunnel" do

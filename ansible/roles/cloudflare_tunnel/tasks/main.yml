@@ -149,11 +149,19 @@
       changed_when: ansible_check_mode and (cloudflare_tunnel_plan.stdout | from_json).changed | default(false)
       when: cloudflare_tunnel_id is match('^[0-9a-f-]{36}$')
 
-    - name: Run the maintenance page while an instance is in maintenance
-      ansible.builtin.include_tasks: page.yml
+    # One that doesn't start stops only a hostname that would newly go to it, which the next task sees to: every other
+    # change of the tunnel's goes on.
+    - name: Have the maintenance page while an instance is in maintenance
       when:
         - cloudflare_tunnel_plan is not skipped
         - (cloudflare_tunnel_plan.stdout | from_json).page
+      block:
+        - name: Run the maintenance page
+          ansible.builtin.include_tasks: page.yml
+      rescue:
+        - name: Say that the maintenance page didn't start
+          ansible.builtin.debug:
+            msg: The maintenance page didn't start. Visitors to an instance in maintenance get an error until it does.
 
     - name: Write the routes, and cloudflared's configuration from them
       ansible.builtin.script:

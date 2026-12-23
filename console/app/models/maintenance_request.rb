@@ -8,9 +8,10 @@ class MaintenanceRequest
 
   attr_reader :name, :turn
 
-  # name: the instance's, which may be retired.
-  def initialize(name:, turn:, board: MaintenanceBoard.new)
+  # name: the instance's, which may be retired. from: the tunnel's instance whose Routes it was asked on, or nil.
+  def initialize(name:, turn:, from: nil, board: MaintenanceBoard.new)
     @name = name
+    @from = from
     @turn = turn.presence_in(%w[on off])
     @board = board
     super()
@@ -21,6 +22,7 @@ class MaintenanceRequest
   # Why it can't be switched, or nil. offered?: whether the page says anything at all.
   def stop
     return Stop.new(message: "Choose on or off.", short: nil, target: nil) unless turn
+    return Stop.new(message: "#{@from.name}'s tunnel has nothing of #{name} now.", short: nil, target: nil) if @from && !carried?
     return off_stop || access_stop if turn == "off"
     return Stop.new(message: "No tunnel of the console's sends a hostname to #{name}.", short: nil, target: nil) unless status.routed? && instance
 
@@ -71,6 +73,12 @@ class MaintenanceRequest
   def instance = @instance ||= Instance.current.find_by(name:)
 
   def targets = turn == "on" ? status.sides.select { _1.hostnames.any? } : status.sides
+
+  # Another instance's name is taken only from the page of a tunnel that routes to it, or has it in maintenance.
+  def carried?
+    tunnel = @board.tunnels.find { _1.instance == @from }
+    tunnel && (tunnel.hostnames(name).any? || @board.names_on(tunnel).include?(name))
+  end
 
   def off_stop = (Stop.new(message: "#{name} isn't in maintenance.", short: nil, target: nil) unless status.turn_off?)
 

@@ -67,7 +67,7 @@ So neither a restored console database nor a run without the console turns an ap
 | A route on another tunnel is added, the first there to the instance | The same: the role adds the name with the route, and the page's unit starts before cloudflared restarts. The console's copy gains that tunnel |
 | A route is edited to another instance | It follows the new instance |
 | The last route goes | Maintenance stays on with no hostnames, and can still be turned off |
-| The tunnel is removed | `cloudflare_tunnel_remove.yml` stops the page's unit and deletes it, its page and the file. The console's copy for that tunnel ends, with an audit line |
+| The tunnel is removed | `cloudflare_tunnel_remove.yml` stops the page's unit and deletes it, its page, cloudflared's configuration and the file, so a tunnel installed there again starts with the app. The console's copy for that tunnel ends, with an audit line |
 | The app's instance is rebuilt or moved | Stays on: the route has the same name |
 | The app's instance is renamed | Stays on: INSTANCE-RENAME's tunnel step writes the new name |
 | The app's instance is retired | The page stays while a route names it. Retire's dialog says so, and the tunnel's Routes have Turn off |
@@ -138,10 +138,11 @@ All of these, read from the instance:
 |---|---|---|
 | The tunnel's instance can't be reached | Didn't turn on: tunnel-1 can't be reached | Retry |
 | The route isn't live there yet | Didn't turn on: its route isn't live yet | Retry |
+| It waited 15 minutes for its turn, or for the worker | Didn't turn on, or off: it waited too long | Retry |
 | A step failed, the old configuration is back **and `/ready` answers again** | Didn't turn on; visitors still get the app. Or didn't turn off; visitors still see the page | Retry |
 | A step failed and the tunnel didn't come back | tunnel-1's tunnel is down, and every site on it | Turn on, Turn off |
 | One of two tunnels failed | Which hostname still shows the app | Retry |
-| It stopped midway | The console can't tell what visitors see | Turn on, Turn off |
+| It stopped midway, or the tunnel's last read failed or is over 15 minutes old | The console can't tell what visitors see | Turn on, Turn off |
 | The file and the console differ | Which says what, and asks which is right | Turn on, Turn off |
 | It is on, but the page doesn't answer | The maintenance page isn't answering; visitors get an error | Turn on, Turn off |
 
@@ -182,6 +183,12 @@ TUNNEL-REBUILD is built first. Without it, a rebuild of the tunnel's instance le
 - **A read follows every switch at once,** and every services change and install on the tunnel's instance. It settles what a run left unsaid, with the audit line then.
 - **The console's copy is on from the press,** so a route applied meanwhile goes to the page. If the switch changes nothing, however its run ended, the copy is off again: a name left there would put the page up at a later first route.
 - **After a failed switch the page says what was known before the press,** which may be that the two differ.
+- **A press stands for 15 minutes,** as a reboot's, checked by the recovery and by the worker before it begins. One that never turned on leaves the console's copy off. One that never turned off leaves it on, as visitors still see the page.
+- **Only a hostname that newly goes to the page needs one that answers,** and turning on. With the page down, an instance can still be taken off it, and a services change goes on.
+- **What a tunnel showed isn't said once its last read failed or is over 15 minutes old,** but for an instance that nothing has in maintenance, which shows nothing.
+- **A removed tunnel's switches and last read count for nothing** in one installed there later.
+- **A switch that runs on a tunnel's instance** also holds back a restore, a PostgreSQL update or maintenance and a volumes run there, as a rebuild does. One that waits doesn't.
+- **From a tunnel's Routes, an instance that the tunnel has nothing of any more is refused.**
 - **A switch whose job the queue lost** is ended by the every-minute recovery, as a reboot is.
 - **Reboot of the tunnel's instance waits for a switch there:** "Reboot after the maintenance switch".
 - **Add route's sentence says "the instance",** as the one chosen in the form isn't known to the page. Those in maintenance are named.

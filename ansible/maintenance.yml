@@ -37,11 +37,20 @@
         maintenance_found: "{{ maintenance_look.stdout | from_json }}"
       when: maintenance_found.outcome is not defined
       block:
-        - name: Run the maintenance page
-          ansible.builtin.include_role:
-            name: cloudflare_tunnel
-            tasks_from: page
+        - name: Have the maintenance page
           when: maintenance_found.page
+          block:
+            - name: Run the maintenance page
+              ansible.builtin.include_role:
+                name: cloudflare_tunnel
+                tasks_from: page
+          rescue:
+            # One that doesn't start never keeps an instance on it: only turning on needs it.
+            - name: Stop unless this turns an instance off
+              ansible.builtin.assert:
+                that: maintenance_turn == 'off'
+                fail_msg: The maintenance page didn't start.
+                quiet: true
 
         - name: Change the one name, and restart cloudflared
           ansible.builtin.script:
@@ -66,9 +75,10 @@
       changed_when: false
 
     - name: Report it
+      # A switch that was skipped, as the look had said how it ends, is registered too, without an output.
       vars:
         maintenance_result: >-
-          {{ maintenance_stopped | default((maintenance_look.stdout if maintenance_switch is not defined else maintenance_switch.stdout) | from_json) }}
+          {{ maintenance_stopped | default((maintenance_switch.stdout if maintenance_switch.stdout is defined else maintenance_look.stdout) | from_json) }}
       ansible.builtin.debug:
         msg: >-
           OP_WORKS_MAINTENANCE {{ maintenance_result | combine({'now': maintenance_now.stdout | from_json}) | to_json }}

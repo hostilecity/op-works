@@ -1,20 +1,51 @@
 # One run of a switch (INSTANCE-MAINTENANCE): one instance turned on or off on one tunnel. runs.maintenance: press (the runs
 # of one press share it), hostnames (those it was about), before (what visitors got at the press, when that was known),
 # began (saved before the play), outcome with why, and settled, what a later read found when the run itself couldn't say.
+# gone: the tunnel was removed since, so it says nothing of one installed there later.
+#
+# Whatever changes a run and a name's copy locks the run first and the name after it (Maintenance.deciding), as Run#finish! does.
 class MaintenanceSwitch
   SWITCHED = "switched".freeze
   # Nothing changed for visitors, each with its own words.
-  NOT_SWITCHED = %w[unreachable no_route put_back unreadable].freeze
+  NOT_SWITCHED = %w[unreachable no_route put_back unreadable too_late].freeze
   TUNNEL_DOWN = "tunnel_down".freeze
   UNKNOWN = "unknown".freeze
+  TOO_LATE = "too_late".freeze
+  # How long a press stands before its run begins, as a reboot's: later, it would switch a site when nobody expects it any more.
+  STANDS_FOR = Reboot::STANDS_FOR
 
   attr_reader :run
 
   def initialize(run) = @run = run
 
+  # Ends those still queued past STANDS_FOR (Runs.recover_interrupted!). Returns how many.
+  def self.expire!(now: Time.current)
+    Run.where(job_type: "maintenance", state: "queued", created_at: ...(now - STANDS_FOR)).order(:id).pluck(:id).count do |id|
+      Run.transaction do
+        run = Run.lock.find(id)
+        next false unless run.queued?
+
+        new(run).expired!(now:)
+      end
+    end
+  end
+
+  def expired?(now: Time.current) = run.created_at < now - STANDS_FOR
+
+  # Nothing was switched, so the console's copy goes back to what it was: off for one that never came on (ended!), and on
+  # for one that never went off, as visitors still see the page.
+  def expired!(now:)
+    note!(outcome: TOO_LATE)
+    run.update_columns(summary: words(TOO_LATE))
+    RunLog.new(run).console("Not started: it waited longer than #{STANDS_FOR.inspect}. Nothing was switched.")
+    run.finish!("failed", reason: "not_switched", actor: Audit::SYSTEM, now:, from: "queued")
+  end
+
   def facts = run.maintenance.to_h
 
   def note!(**facts) = run.update_columns(maintenance: self.facts.merge(facts.stringify_keys).compact)
+
+  def deciding(&) = run.with_lock { Maintenance.deciding(app, &) }
 
   def app = run.parameters["app"]
 
@@ -56,6 +87,7 @@ class MaintenanceSwitch
     when "unreachable" then "Maintenance didn't turn #{turn}: #{tunnel} can't be reached."
     when "no_route" then turn == "on" ? "Maintenance didn't turn on: its route isn't live yet." : "Maintenance didn't turn off: #{tunnel}'s services must be applied again first."
     when "unreadable" then "Maintenance didn't turn #{turn}: #{tunnel}'s own record of it can't be read. #{now}"
+    when TOO_LATE then "Maintenance didn't turn #{turn}: it waited too long. #{now}"
     when TUNNEL_DOWN then "#{tunnel}'s tunnel is down, and every site on it."
     when UNKNOWN then "The console can't tell what visitors see now."
     else "Maintenance didn't turn #{turn}. #{now}"
