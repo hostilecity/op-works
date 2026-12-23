@@ -446,6 +446,16 @@ RSpec.describe Runs::ApplyJob do
     expect(lines(run)).to include("Tenant fleet loses egress to smtp_relay on 587/tcp when old's access file is removed: add it on another of its instances once that's applied.")
   end
 
+  it "ends maintenance on a retired instance's own tunnel (INSTANCE-MAINTENANCE)" do
+    old = Instance.create!(tenant: "legacy/fleet", name: "old", address: "module.old", in_git: true, in_state: true)
+    web = Instance.create!(tenant: "legacy/fleet", name: "web-1", address: "module.web-1", in_git: true, in_state: true)
+    Maintenance.create!(instance: web, on: true, tunnels: [ old.id ])
+    approve
+    described_class.perform_now(run.id)
+    expect(Maintenance.sole).to have_attributes(on: false, tunnels: [])
+    expect(AuditEvent.where(action: "maintenance.ended").sole).to have_attributes(target_id: web.id, changeset: { "tunnel" => "old", "why" => "the tunnel was removed" })
+  end
+
   it "keeps a successful retire applied when its fleet-cmdb run can't start" do
     allow_any_instance_of(ChangeRequest).to receive(:retire_fleet_host!).and_raise(ActiveRecord::ConnectionTimeoutError)
     approve
@@ -463,11 +473,26 @@ RSpec.describe Runs::ApplyJob do
     change.update!(plan_hash: Runs::TerraformPlan.new(requested).fingerprint)
     # A retired VM's row, of the same name: the new VM's now, so it takes whether the new one grows its disk (VM-ONE-SHAPE).
     old = Instance.create!(tenant: "legacy/fleet", name: "stg-fleet", address: "module.stg-fleet", removed_at: 1.day.ago, guest_grows_disk: true)
+    # And it never starts in the maintenance that one was in (INSTANCE-MAINTENANCE).
+    tunnel = Instance.create!(tenant: "legacy/fleet", name: "tunnel-1", address: "module.tunnel-1", in_git: true, in_state: true)
+    InstanceService.create!(tenant: "legacy/fleet", name: "tunnel-1", state: "generated", commit_sha: "a" * 40, synced_at: Time.current, services: { "cloudflare_tunnel" => { "routes" => [] } })
+    Maintenance.create!(instance: old, on: true, tunnels: [ tunnel.id ])
     travel_to(25.hours.from_now) { approve } # no token, so no deadline
     described_class.perform_now(run.id)
+    expect(Run.where(job_type: "maintenance").sole).to have_attributes(started_by_type: "system", parameters: { "tenant" => "legacy/fleet", "instance" => "tunnel-1", "app" => "stg-fleet", "turn" => "off" })
+    expect(lines(run)).to include("Turning off maintenance for stg-fleet, which an earlier instance of the name was in.")
     expect(change.reload).to have_attributes(state: "applied", guest_grows_disk: false)
     expect(old.reload.guest_grows_disk).to be(false)
     expect(tool_calls("terraform", "apply").sole["env"].keys.grep(/fleet/i)).to be_empty
+  end
+
+  it "keeps an apply applied when what it does about maintenance fails" do
+    allow(Maintenance).to receive(:tunnel_gone!).and_raise(ActiveRecord::ConnectionTimeoutError)
+    Instance.create!(tenant: "legacy/fleet", name: "old", address: "module.old", in_git: true, in_state: true)
+    approve
+    described_class.perform_now(run.id)
+    expect(change.reload.state).to eq("applied")
+    expect(lines(run)).to include("Couldn't end maintenance for old (ConnectionTimeoutError): its page says what its tunnels show.")
   end
 
   # SERVICES-MARKETPLACE: a request with services records what its approval covers of them (its services file and the

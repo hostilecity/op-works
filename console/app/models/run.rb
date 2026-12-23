@@ -159,6 +159,7 @@ class Run < ApplicationRecord
       reload
       Audit.record(actor:, action: Audit::Actions::RUN_FINISHED, target: self,
                    changes: { "state" => [ from, state ], "reason" => reason, "exit_status" => exit_status }.compact)
+      MaintenanceSwitch.new(self).ended! if job_type == "maintenance"
       true
     end
     broadcast_state if finished

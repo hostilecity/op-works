@@ -1,0 +1,26 @@
+<%# Maintenance's status line under an instance's header (INSTANCE-MAINTENANCE; mockups instance-maintenance-on.html and
+    instance-maintenance-states.html). Where what visitors see isn't known, both ways are named: Retry wouldn't say which. %>
+<%# locals: (instance:, status:) %>
+<% details = (link_to("Details", run_path(status.run)) if status.run) %>
+<% if %i[turning_on turning_off].include?(status.state) %>
+  <div class="act-line" role="status" id="maintenance_line">
+    <span class="setting-spin" aria-hidden="true"></span>
+    <span class="msg"><%= maintenance_progress(status) %></span>
+    <span class="end"><%= details %></span>
+  </div>
+<% else %>
+  <% level, words = maintenance_line(status) %>
+  <% again = maintenance_retry(status) %>
+  <div class="act-line <%= level %>" role="<%= level == :fail ? "alert" : "status" %>" id="maintenance_line">
+    <%= status(level, "") %>
+    <span class="msg"><%= words %><% if again || (status.unclear? && status.state != :differ) %> <%= details %><% end %></span>
+    <span class="end">
+      <% if again %><%= link_to "Retry", maintenance_dialog_path(instance, again, tab: instance_tab), id: "maintenance_open", class: "btn-outline btn-sm2" %>
+      <% elsif status.unclear? %>
+        <% if status.routed? %><%= link_to "Turn on", maintenance_dialog_path(instance, "on", tab: instance_tab), id: "maintenance_on", class: "btn-outline btn-sm2" %><% end %>
+        <%= link_to "Turn off", maintenance_dialog_path(instance, "off", tab: instance_tab), id: "maintenance_open", class: "btn-outline btn-sm2" %>
+      <% elsif status.state == :on %><%= link_to "See the page", "/maintenance-page.html", target: "_blank", rel: "noopener" %>
+      <% else %><%= details %><% end %>
+    </span>
+  </div>
+<% end %>

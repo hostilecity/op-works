@@ -22,6 +22,9 @@ class RebootBoard
 
   def copy_on(instance) = on(instance, COPIES)
 
+  # A switch of maintenance on the tunnel it runs (INSTANCE-MAINTENANCE).
+  def switch_on(instance) = on(instance, { "maintenance" => nil })
+
   # Its reboot, or Check again.
   def reboot_on(instance) = on(instance, { "reboot" => nil })
 
@@ -45,7 +48,7 @@ class RebootBoard
   def runs
     @runs ||= begin
       live = Run.where(state: %w[queued running])
-      mine = live.where(job_type: [ *WRITERS.keys, *COPIES.keys, *READS, "reboot" ])
+      mine = live.where(job_type: [ *WRITERS.keys, *COPIES.keys, *READS, "reboot", "maintenance" ])
       mine = mine.where(id: ...@before.id) if @before
       mine.or(live.where.not(turn_roots: nil)).order(:id).to_a
     end

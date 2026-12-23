@@ -53,9 +53,8 @@ class Maintenance < ApplicationRecord
     end
 
     # It didn't come on there: off again when no tunnel has it, or is still to.
-    # but: the run that says so.
-    def not_on!(name, but: nil)
-      return if Run.where(job_type: "maintenance", state: %w[queued running]).where.not(id: but&.id).exists?([ "parameters->>'app' = ? AND parameters->>'turn' = 'on'", name ])
+    def not_on!(name)
+      return if Run.where(job_type: "maintenance", state: %w[queued running]).exists?([ "parameters->>'app' = ? AND parameters->>'turn' = 'on'", name ])
 
       of(name).where(on: true, tunnels: []).update_all(on: false, changed_by_label: nil, changed_at: nil, updated_at: Time.current)
     end
@@ -76,7 +75,7 @@ class Maintenance < ApplicationRecord
         status = MaintenanceBoard.new.status(name)
         next [] unless of(name).exists?(on: true) || status.sides.any? { _1.actual != :off }
 
-        Audit.record(actor:, action: Audit::Actions::MAINTENANCE_ENDED, target: instance_of(name), changes: { "why" => "a new instance has the name #{name}" })
+        Audit.record(actor:, action: Audit::Actions::MAINTENANCE_ENDED, target: instance_of(name), target_label: (name unless instance_of(name)), changes: { "why" => "a new instance has the name #{name}" })
         MaintenanceRequest.start!(name, "off", status.sides, actor:)
       end
     end
@@ -99,7 +98,8 @@ class Maintenance < ApplicationRecord
     private
 
     def on!(name, tunnel, by:, at:)
-      row = wanted!(instance_of(name))
+      instance = instance_of(name) or return # none the console ever knew: the tunnel's record alone says so
+      row = wanted!(instance)
       first = row.tunnels.empty?
       row.update!(tunnels: row.tunnels | [ tunnel.id ], **({ changed_by_label: by, changed_at: at } if first).to_h)
     end

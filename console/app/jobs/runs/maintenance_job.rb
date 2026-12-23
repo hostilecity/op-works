@@ -64,11 +64,8 @@ module Runs
       log.console(words)
     end
 
-    # A look at once, not in five minutes, at what is so. And one that didn't come on isn't on in the console's copy.
+    # A look at once, not in five minutes, at what is so.
     def read_after(run)
-      app = run.parameters["app"]
-      # This run isn't finished yet, so it still counts as on its way: not_on! is for the read, and for what is known now.
-      Maintenance.deciding(app) { Maintenance.not_on!(app, but: run) } if @switch&.turn == "on" && MaintenanceSwitch::NOT_SWITCHED.include?(@switch.facts["outcome"])
       Runs.read_tunnel!(tenant: run.root, name: run.parameters["instance"], actor: Audit::SYSTEM)
     rescue StandardError => e
       Rails.error.report(e, handled: true, source: "runs")

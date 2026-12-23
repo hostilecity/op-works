@@ -17,6 +17,7 @@
 <% tab = instance_tab %>
 <% content_for :actions do %>
   <%= instance_header_state(@instance) %>
+  <%= maintenance_badge(instance_maintenance) %>
   <% if @instance.protected %><span class="chip">Protected</span><% end %>
   <span class="grow"></span>
   <%= button_to refresh_instances_path(tenant: @instance.tenant, instance_id: @instance.id, tab:), class: "btn-outline btn-sm2 gap-1.5", form_class: "inline" do %>
@@ -26,6 +27,12 @@
   <% if reboot_in_header? %>
     <% if reboot_stop %><span class="act-why" id="reboot_blocked"><%= blocked_why(@instance, reboot_stop) %></span>
     <% else %><%= link_to "Reboot", reboot_dialog_path(@instance, tab:), id: "reboot_open", class: "btn-outline btn-sm2" %><% end %>
+  <% end %>
+  <%# Maintenance beside it, only where a tunnel routes here or it is on (INSTANCE-MAINTENANCE; mockup instance-maintenance.html). %>
+  <% if (turn = maintenance_offered) %>
+    <% stop = maintenance_stop(turn) %>
+    <% if stop.nil? %><%= link_to turn == "on" ? "Maintenance" : "Turn off maintenance", maintenance_dialog_path(@instance, turn, tab:), id: "maintenance_open", class: "btn-outline btn-sm2" %>
+    <% elsif stop.short %><span class="act-why" id="maintenance_blocked"><%= blocked_why(@instance, stop) %></span><% end %>
   <% end %>
 <% end %>
 <% values = ChangeRequest.generated_values(@instance) %>
@@ -37,6 +44,7 @@
   <div class="flex flex-col"><dt class="hint text-xs">Network</dt><dd><%= instance_network(@instance, values) %></dd></div>
 </dl>
 <% if instance_reboot %><%= render "reboot_line", instance: @instance, reboot: instance_reboot %><% end %>
+<% if instance_maintenance.state %><%= render "maintenance_line", instance: @instance, status: instance_maintenance %><% end %>
 <% if @planning_run %>
   <p id="updating" class="notice-info text-sm" role="status">Updating from vSphere: <%= link_to "#{@planning_run.job_type.humanize} ##{@planning_run.id}", run_path(@planning_run), class: "text-primary" %> is reading <%= @instance.name %> again. This page updates when it ends.</p>
 <% end %>
@@ -183,4 +191,5 @@
 <% else %>
   <%= render "service_tab", instance: @instance, marketplace: instance_marketplace, entry: instance_marketplace.entry(tab) %>
 <% end %>
+<% if params[:dialog] == "maintenance" %><%= render "maintenance_dialog", instance: @instance, maintenance: maintenance_request %><% end %>
 <% if params[:dialog] == "reboot" %><%= render "reboot_dialog", instance: @instance, reboot: reboot_request %><% end %>

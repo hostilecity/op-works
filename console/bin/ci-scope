@@ -56,6 +56,8 @@ module CiScope
     "spec/requests/vm_requests_spec.rb" => [ "tf-config/modules/placement/main.tf", "tf-config/projects/{homealert,fleet,shadetree,platform}/*.tf" ],
     # The console's own instance, which config/console.yml names, so that Reboot never stops refusing it.
     "spec/models/reboot_request_spec.rb" => [ "tf-config/{projects,tenants}/*/instance_console.tf" ],
+    # The maintenance page: the console shows the one that the tunnel's role installs, which is the approved mockup.
+    "spec/models/maintenance_spec.rb" => [ "ansible/roles/cloudflare_tunnel/files/maintenance.html", "docs/mockups/console/maintenance-page.html" ],
     "spec/services/vsphere_guestinfo_spec.rb" => [ "tf-config/modules/placement/*.tf" ],
     "spec/services/generated/tenant_root_spec.rb" => [ "tf-config/{projects,tenants}/*/.terraform.lock.hcl", "tf-config/projects/*/variables.tf", "tf-config/test-tenant-root/**/*", ".gitignore" ],
     "spec/services/generated/tenant_access_file_spec.rb" => [ "tf-config/modules/tenant_access/variables.tf", "tf-config/test-tenant-access/**/*" ],

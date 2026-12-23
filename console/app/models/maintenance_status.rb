@@ -126,7 +126,7 @@ class MaintenanceStatus
     when MaintenanceSwitch::SWITCHED then switch.turn.to_sym
     when MaintenanceSwitch::TUNNEL_DOWN then :down
     when MaintenanceSwitch::UNKNOWN then :unknown
-    else copied?(tunnel) ? :on : :off # as it was
+    else switch.before || (copied?(tunnel) ? :on : :off) # as it was
     end
   end
 

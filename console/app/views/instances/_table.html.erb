@@ -36,7 +36,7 @@
             <% end %>
             <% unless tenant %><span class="inst-sub"><%= tenant_label(instance.tenant) %></span><% end %>
           </td>
-          <td role="cell" class="c-status"><%= instance_status_dot(row) %></td>
+          <td role="cell" class="c-status"><%= instance_status_dot(row) %><% if maintenance_board.names.include?(instance.name) && (badge = maintenance_badge(maintenance_board.status(instance.name))) %><span class="mt-1 block"><%= badge %></span><% end %></td>
           <td role="cell" class="c-issues<%= " c-empty" if row.chips.empty? %>">
             <% if row.chips.any? %>
               <div class="flex flex-wrap gap-1"><% row.chips.each do |signal| %><%= instance_chip(instance, signal) %><% end %></div>

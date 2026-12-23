@@ -50,7 +50,7 @@ class MaintenanceRequest
     press = SecureRandom.uuid
     sides.map do |side|
       run = Runs.start!(job_type: "maintenance", parameters: { tenant: side.tunnel.instance.tenant, instance: side.name, app: name, turn: }, actor:)
-      MaintenanceSwitch.new(run).note!(press:, hostnames: side.hostnames)
+      MaintenanceSwitch.new(run).note!(press:, hostnames: side.hostnames, before: (side.actual unless side.switch&.under_way?))
       run
     end
   end

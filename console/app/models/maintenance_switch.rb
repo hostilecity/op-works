@@ -1,6 +1,6 @@
 # One run of a switch (INSTANCE-MAINTENANCE): one instance turned on or off on one tunnel. runs.maintenance: press (the runs
-# of one press share it), hostnames (those it was about), began (saved before the play), outcome with why, and settled, what a
-# later read found when the run itself couldn't say.
+# of one press share it), hostnames (those it was about), before (what visitors got at the press, when that was known),
+# began (saved before the play), outcome with why, and settled, what a later read found when the run itself couldn't say.
 class MaintenanceSwitch
   SWITCHED = "switched".freeze
   # Nothing changed for visitors, each with its own words.
@@ -26,6 +26,8 @@ class MaintenanceSwitch
 
   def hostnames = Array(facts["hostnames"])
 
+  def before = facts["before"]&.to_sym
+
   def under_way? = !run.finished?
 
   # How it ended, or nil while it goes on. A run that ended without saying (its worker stopped) changed nothing when its play
@@ -41,6 +43,10 @@ class MaintenanceSwitch
   def unknown? = !under_way? && facts["settled"].nil? && (facts["outcome"].nil? || [ UNKNOWN, TUNNEL_DOWN ].include?(facts["outcome"]))
 
   def failed? = NOT_SWITCHED.include?(outcome)
+
+  # However its run ended (Run#finish!), a killed worker's and a lost job's too: one that didn't come on isn't on in the
+  # console's copy either, or an instance's first route on another tunnel would bring the page along.
+  def ended! = (Maintenance.deciding(app) { Maintenance.not_on!(app) } if turn == "on" && failed?)
 
   # One sentence, as the page, the run and its log say it.
   def words(outcome = self.outcome)
@@ -59,6 +65,7 @@ class MaintenanceSwitch
   # Who turned it, once it is so.
   def audit!
     action = turn == "on" ? Audit::Actions::MAINTENANCE_TURNED_ON : Audit::Actions::MAINTENANCE_TURNED_OFF
-    Audit.record(actor: run.starter, action:, target: Maintenance.instance_of(app), changes: { "tunnel" => tunnel, "hostnames" => hostnames, "run" => run.id })
+    instance = Maintenance.instance_of(app)
+    Audit.record(actor: run.starter, action:, target: instance, target_label: (app unless instance), changes: { "tunnel" => tunnel, "hostnames" => hostnames, "run" => run.id })
   end
 end

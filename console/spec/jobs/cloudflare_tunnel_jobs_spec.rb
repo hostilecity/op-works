@@ -356,6 +356,24 @@ RSpec.describe "Cloudflare Tunnel jobs" do
       expect(tool_calls("terraform", "plan").sole["args"]).to include("-lock-timeout=5m")
     end
 
+    # INSTANCE-MAINTENANCE: the role uses them only for an instance's first route here, or with no record of its own.
+    it "gives the role who is in maintenance, in the check and in the apply, and reads the tunnel again after it" do
+      Instance.create!(tenant: "legacy/shadetree", name: "prod-shadetree", address: "module.x", in_git: true, in_state: true).then { Maintenance.create!(instance: _1, on: true) }
+      answer("inventory.json", { "_meta" => { "hostvars" => { "cloudflared-vm.hostilecity.net" => { "instance_tenant" => "apps", "instance_name" => "cloudflared", "cloudflare_tunnel_tunnel_name" => "apps" } } } }.to_json)
+      main_has("#{root}/instance_cloudflared.services.yml", services_file.content)
+      given = ->(play) { play["args"].each_cons(2).filter_map { |flag, value| JSON.parse(value) if flag == "--extra-vars" && !value.start_with?("@") } }
+      applied(approved([ services, { "tunnel" => tunnel.merge("routes" => [], "install" => true) } ], content: services_file.content, plan: tunnel_plan))
+      expect(given.(tool_calls("ansible-playbook").sole)).to eq([ { "cloudflare_tunnel_maintenance" => [ "prod-shadetree" ], "cloudflare_tunnel_renamed" => {} } ])
+      expect(Run.where(job_type: "tunnel_read").sole).to have_attributes(state: "queued", parameters: { "tenant" => "apps", "instance" => "cloudflared" })
+      run = Run.where(job_type: "service_check").sole # it follows the apply
+      stub_const("Runs::ServiceCheckJob::WORKSPACES", -> { workspaces })
+      stub_const("Runs::ServiceCheckJob::KNOWN_HOSTS", -> { workspaces.join("known_hosts") })
+      Runs::ServiceCheckJob.perform_now(run.id)
+      check = tool_calls("ansible-playbook").last
+      expect(check["args"]).to include("--check")
+      expect(given.(check).first).to include("cloudflare_tunnel_maintenance" => [ "prod-shadetree" ])
+    end
+
     it "records the tunnel's steps (CHANGE-STEPS)", :records_steps do
       main_has("#{root}/instance_cloudflared.services.yml", services_file.content)
       recap(changed: 7)
@@ -376,8 +394,13 @@ RSpec.describe "Cloudflare Tunnel jobs" do
       plan = tunnel_plan.merge("resource_changes" => tunnel_plan["resource_changes"].map { _1.deep_merge("change" => { "actions" => [ "delete" ] }) })
       plan_json(plan)
       change = approved([ {}, { "delete" => "#{root}/instance_cloudflared.tunnel.tf" } ], content:, plan:, uninstall: [ ServiceCatalog::TUNNEL ])
+      app = Instance.create!(tenant: "legacy/shadetree", name: "prod-shadetree", address: "module.x", in_git: true, in_state: true)
+      paged = Maintenance.create!(instance: app, on: true, tunnels: [ Instance.find_by!(name: "cloudflared").id ])
       _run, change = applied(change)
       expect(change.state).to eq("applied")
+      expect(paged.reload).to have_attributes(on: false, tunnels: []) # its page went with the tunnel (INSTANCE-MAINTENANCE)
+      expect(AuditEvent.where(action: "maintenance.ended").sole.target_id).to eq(app.id)
+      paged.update!(on: true, tunnels: [ Instance.find_by!(name: "cloudflared").id ])
       order = calls.filter_map { |call| [ call["tool"], call["args"].first ] if (call["tool"] == "terraform" && call["args"].first == "apply") || call["tool"] == "ansible-playbook" }
       expect(order).to eq([ %w[ansible-playbook cloudflare_tunnel_remove.yml], %w[terraform apply], %w[ansible-playbook playbook.yml] ])
       expect(tool_calls("terraform", "output")).to be_empty
@@ -389,6 +412,7 @@ RSpec.describe "Cloudflare Tunnel jobs" do
       expect(change.failure).to eq("Ansible didn't stop cloudflared on cloudflared (0 unreachable, 1 failed): nothing else was applied, and the tunnel is still there")
       expect(change).not_to be_untouched # its removal ran, though Terraform's apply didn't
       expect(tool_calls("terraform", "apply")).to be_empty
+      expect(paged.reload.on).to be(true)
 
       change.update_columns(state: "rejected")
       answer("recap", "cloudflared-vm.hostilecity.net : ok=0 changed=0 unreachable=1 failed=0 skipped=0")

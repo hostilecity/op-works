@@ -71,11 +71,14 @@ module Runs
       Turbo::StreamsChannel.broadcast_refresh_later_to(:instances)
     end
 
-    # The names, and each thing that must hold (MaintenanceStatus), as the instance's own script says them.
+    # The names, and each thing that must hold (MaintenanceStatus), as the instance's own script says them; nothing when it
+    # said nothing.
     def maintenance(report)
-      given = report["maintenance"].to_h
+      given = report["maintenance"]
+      return {} unless given.is_a?(Hash)
+
       holds = %w[matches loaded ready page].index_with { given[_1] == true }
-      { "file" => given["file"].to_s[/\A(?:there|none|unreadable)\z/], "names" => Array(given["names"]).grep(Generated::InstanceFile::NAME), "at" => Time.current.utc.iso8601(6), **holds }
+      { "maintenance" => { "file" => given["file"].to_s[/\A(?:there|none|unreadable)\z/], "names" => Array(given["names"]).grep(Generated::InstanceFile::NAME), "at" => Time.current.utc.iso8601(6), **holds } }
     end
 
     def reported(file)
@@ -105,7 +108,7 @@ module Runs
         "version" => metrics.find { _1[:name] == "build_info" }&.then { labels.(_1)["version"] }.to_s[VERSION],
         "tunnel_id" => Array(report["tunnel"]).first.to_s.delete_prefix("tunnel: ").strip[UUID],
         "protocol" => Array(report["journal"]).reverse.map(&:to_s).find { _1.include?("protocol=") }.to_s[/protocol=(quic|http2)\b/, 1],
-        "journal" => journal, "maintenance" => maintenance(report) }
+        "journal" => journal, **maintenance(report) }
     end
 
     def journal_line(line)
