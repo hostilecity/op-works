@@ -402,7 +402,7 @@ RSpec.describe "Request a VM", :signed_in, type: :request do
       stub_request(:get, Integrations::FleetReleases::TAGS).to_timeout
       get new_vm_request_path(tenant: "fleet")
       expect(page.at_css("select#vm_request_inputs_fleet_agent_version")["disabled"]).to be_present
-      expect(page.at_css("#vm_request_inputs_fleet_agent_version_hint").text).to start_with("No release to choose: Couldn't reach GitHub for hostilecity/fleet-cmdb's release tags")
+      expect(page.at_css("#vm_request_inputs_fleet_agent_version_hint").text).to start_with("No release to choose: Couldn't reach GitHub for hostilecity/fleet-security's release tags")
       ask(services: services(%w[fleet_agent]))
       expect(page.at_css("#vm_request_services_error").text).to include("fleet-cmdb's agent releases can't be read, so the release to install can't be chosen: Couldn't reach GitHub")
       expect(ChangeRequest.count).to eq(0)

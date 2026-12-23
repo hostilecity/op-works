@@ -33,13 +33,13 @@ RSpec.describe Integrations::FleetReleases do
   it "says why there are none when the releases can't be read, never guessing" do
     expect(described_class.offer(settings: {}).problem).to eq("fleet-cmdb's API address isn't saved in Settings, Integrations")
     stub_request(:get, tags).to_return(status: 403, body: "{}")
-    expect(offer.problem).to eq("GitHub answered HTTP 403 for hostilecity/fleet-cmdb's release tags")
+    expect(offer.problem).to eq("GitHub answered HTTP 403 for hostilecity/fleet-security's release tags")
     stub_request(:get, tags).to_return(status: 200, body: "{}")
-    expect(offer.problem).to eq("GitHub's answer for hostilecity/fleet-cmdb's release tags wasn't a list")
+    expect(offer.problem).to eq("GitHub's answer for hostilecity/fleet-security's release tags wasn't a list")
     stub_request(:get, tags).to_return(status: 200, body: "not json")
-    expect(offer.problem).to eq("Couldn't reach GitHub for hostilecity/fleet-cmdb's release tags (the answer (HTTP 200) wasn't JSON)")
+    expect(offer.problem).to eq("Couldn't reach GitHub for hostilecity/fleet-security's release tags (the answer (HTTP 200) wasn't JSON)")
     stub_request(:get, tags).to_return(status: 200, body: [].to_json)
-    expect(offer.problem).to eq("hostilecity/fleet-cmdb on GitHub has no agent release tag")
+    expect(offer.problem).to eq("hostilecity/fleet-security on GitHub has no agent release tag")
     stub_fleet_releases(tags: %w[0.1.1 0.2.0], served: [])
     expect(offer.problem).to eq("fleet-cmdb serves none of the newest agent releases (0.2.0, 0.1.1): import one on its Agents page")
     stub_request(:get, "https://fleet.example.lan/api/v1/releases/0.2.0/manifest").to_return(status: 429, body: "{}")
@@ -56,15 +56,15 @@ RSpec.describe Integrations::FleetReleases do
     stub_request(:get, tags).to_return(status: 429, body: "{}", headers: { "x-ratelimit-remaining" => "0" })
     expect(offer.problem).to eq("GitHub's unauthenticated limit (60/hour) is used up")
     stub_request(:get, tags).to_return(status: 403, body: "{}", headers: { "x-ratelimit-remaining" => "12" })
-    expect(offer.problem).to eq("GitHub answered HTTP 403 for hostilecity/fleet-cmdb's release tags")
+    expect(offer.problem).to eq("GitHub answered HTTP 403 for hostilecity/fleet-security's release tags")
   end
 
   it "keeps a reading for five minutes, and why one failed for a minute, so a page drawn again doesn't ask again" do
     allow(Rails).to receive(:cache).and_return(ActiveSupport::Cache::MemoryStore.new)
     stub_request(:get, tags).to_return(status: 500, body: "{}")
-    expect(offer.problem).to eq("GitHub answered HTTP 500 for hostilecity/fleet-cmdb's release tags")
+    expect(offer.problem).to eq("GitHub answered HTTP 500 for hostilecity/fleet-security's release tags")
     stub_fleet_releases(tags: %w[0.2.0])
-    expect(offer.problem).to eq("GitHub answered HTTP 500 for hostilecity/fleet-cmdb's release tags") # kept: not asked again
+    expect(offer.problem).to eq("GitHub answered HTTP 500 for hostilecity/fleet-security's release tags") # kept: not asked again
     expect(a_request(:get, tags)).to have_been_made.once
     travel(61.seconds) do
       expect(offer.versions).to eq(%w[0.2.0])
