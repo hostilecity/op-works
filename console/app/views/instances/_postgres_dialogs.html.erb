@@ -84,7 +84,7 @@
         <%= text_field_tag "restore[into]", params[:restore_into], id: "restore_into", class: "fld font-mono", placeholder: "#{chosen}_restored", "aria-label": "New database name", autocomplete: "off", spellcheck: false %></label>
       <label class="svc-opt bad"><%= radio_button_tag "restore[mode]", "replace", !console && params[:restore_mode] == "replace", id: "restore_mode_replace", disabled: console %><b>Replace <%= chosen %></b><span><%= console ? "Runs this console: can't be replaced" : "Overwrites the live database; two steps." %></span></label>
       <% unless console %>
-      <div class="pg-replace-only flex flex-col gap-3">
+      <div class="pg-replace-only">
         <% db = read&.database(chosen) %>
         <div class="pg-callout bad mb-0!"><%= status(:fail, "") %><div><b>What it overwrites</b>
           <ul class="mt-1 list-disc pl-5">
@@ -152,7 +152,7 @@
     </div>
     <div class="svc-f"><label for="backup_policy_databases">Databases</label><%= text_field_tag "backup_policy[databases]", policy.databases, id: "backup_policy_databases", class: "fld font-mono", autocomplete: "off", spellcheck: false %><span>Separated by commas. The app's own; queue, cache and cable are left out unless you add them.</span></div>
     <div class="svc-f"><label for="backup_policy_restore_tables">Tables to count in restore tests</label><%= text_field_tag "backup_policy[restore_tables]", policy.restore_tables, id: "backup_policy_restore_tables", class: "fld font-mono", autocomplete: "off", spellcheck: false, placeholder: "jobs, customers" %></div>
-    <p class="pg-small">Opens a change of <%= instance.name %>'s backup settings in <span class="font-mono"><%= Generated::ServicesFile.path_for(instance.tenant, instance.name) %></span>; its diff is in the pull request. Ansible applies it once you approve.</p>
+    <p class="pg-small">Opens a change of <%= instance.name %>'s backup settings in <span class="font-mono wrap-anywhere"><%= Generated::ServicesFile.path_for(instance.tenant, instance.name) %></span>; its diff is in the pull request. Ansible applies it once you approve.</p>
   <% end %>
   <% foot = safe_join([ link_to("Cancel", back, class: "btn-outline", data: { action: "drawer#close" }), tag.button("Open change", type: "submit", class: "btn", disabled: refusal.present?) ]) %>
   <% form_url = change_backups_instance_path(instance) %>

@@ -137,7 +137,10 @@ class ServicesRequest
   # - With pg_dump it recreates it only where pgBackRest ran before, which any sign of it counts as.
   # - Off Kamal's network, it recreates it where the console can't reach it.
   # No backups, or PostgreSQL left out of the file, leave the container alone.
-  def self.console_refusal(tenant, name, services)
+  #
+  # before: main's services, where they are known. The worker never applies Docker or PostgreSQL there
+  # (Runs::AnsibleWork#playbook), so a change of what either has would be approved and do nothing.
+  def self.console_refusal(tenant, name, services, before: nil)
     return unless MoveRequest.console_named?(tenant, name)
 
     method = services[BACKUP_ROLE].to_h["method"]
@@ -145,6 +148,7 @@ class ServicesRequest
     what = if method == "pgbackrest" then "pgBackRest would restart the database it uses."
     elsif method && pgbackrest_ran?(name) then "it may still have pgBackRest, and leaving that would restart the database it uses."
     elsif postgres && postgres["kamal_network"] != KAMAL_NETWORK then "its PostgreSQL stays on the #{KAMAL_NETWORK} network, where the console reaches it."
+    elsif before && Runs::AnsibleWork::KEPT_ON_CONSOLE.any? { before.key?(_1) && services.key?(_1) && before[_1].to_h != services[_1].to_h } then "change its Docker and PostgreSQL by hand."
     end
     "#{name} runs this console: #{what}" if what
   end
@@ -536,7 +540,7 @@ class ServicesRequest
   end
 
   def console_database_kept
-    problem = self.class.console_refusal(instance.tenant, instance.name, services)
+    problem = self.class.console_refusal(instance.tenant, instance.name, services, before: current)
     errors.add(:base, problem) if problem
   end
 

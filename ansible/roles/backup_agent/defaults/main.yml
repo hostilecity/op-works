@@ -6,3 +6,6 @@ backup_agent_rebuild: false
 # The instance's folder in the bucket (INSTANCE-RENAME, ADR 0018): its name, or, once it was renamed, the first one it had,
 # which the console writes in its services file. The worker derives pgBackRest's passphrase from the same.
 backup_agent_folder: "{{ instance_name }}"
+# Set only by the console's worker, for the instance it runs on: PostgreSQL is its own database there, so a run that would
+# redeploy it stops first.
+backup_agent_keep_postgres: false

@@ -80,6 +80,37 @@ RSpec.describe Runs::ServiceCheckJob do
     expect(workspaces.join("runs").children).to be_empty # the key went with the workspace
   end
 
+  # Whatever the docker and postgres roles have become on main (Runs::AnsibleWork#playbook).
+  describe "on the console's own instance" do
+    before { allow(MoveRequest).to receive(:console_vm?).and_return(true) }
+
+    def plays = calls.select { _1["tool"] == "ansible-playbook" }.map { _1["args"] }
+
+    def checked = check.tap { described_class.perform_now(_1.id) }.reload
+
+    it "checks what the console applies, then Docker and PostgreSQL apart, whose drift it says but doesn't count" do
+      recap(changed: 2)
+      fake.join("ansible-playbook").write(fake.join("ansible-playbook").read.sub(%(cat "#{fake}/recap"), %{case "$*" in *--skip-tags*) sed 's/changed=2/changed=0/' "#{fake}/recap" ;; *) cat "#{fake}/recap" ;; esac}))
+      expect(checked.summary).to eq("In sync: nothing would change. Its Docker and PostgreSQL differ from main in 2 tasks: change them by hand.")
+      expect(ServiceCheck.last).to have_attributes(state: "in_sync", changed_tasks: 0)
+      first, second = plays
+      expect(first).to include("--skip-tags", "docker,postgres", { backup_agent_keep_postgres: true }.to_json, "--check")
+      expect(first).not_to include("--tags")
+      expect(second).to include("--tags", "docker,postgres", "--check")
+      expect(second).not_to include("--skip-tags")
+    end
+
+    it "says nothing of them when they are as on main, and when they can't be checked, so" do
+      expect(checked.summary).to eq("In sync: nothing would change.")
+      fake.join("ansible-playbook").write(fake.join("ansible-playbook").read.sub(%(cat "#{fake}/recap"), %{case "$*" in *--skip-tags*) cat "#{fake}/recap" ;; esac}))
+      expect(checked.summary).to eq("In sync: nothing would change. Its Docker and PostgreSQL couldn't be checked.")
+    end
+
+    it "never applies them" do
+      expect { described_class.new.send(:playbook, nil, nil, "h", {}, check: false, kept: true) }.to raise_error(ArgumentError)
+    end
+  end
+
   # The runs that follow a new instance's first install, each through ansible_host: its name may not be known yet.
   describe "a new instance, in a zone of its own" do
     let(:host) { "web-vm.example.org" }

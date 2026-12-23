@@ -96,6 +96,18 @@ RSpec.describe ServicesRequest do
     expect(asked.(kept, "numbers.example.net")).to eq([])
   end
 
+  it "refuses a change of Docker's or PostgreSQL's settings on the console's own instance, and takes one of its backups" do
+    allow(MoveRequest).to receive(:console_named?).and_return(true)
+    now = { "app_user" => "shadetree", "app_databases" => %w[shadetree_staging], "app_password" => { "secret" => "STG_DB_PASSWORD" }, "kamal_network" => "kamal", "kamal_subnet" => "172.30.9.0/24" }
+    recorded(services: { "docker" => {}, "postgres" => now })
+    asked = ->(services) { described_class.new(instance:, services:).tap(&:valid?).errors.full_messages }
+    by_hand = [ "stg-shadetree runs this console: change its Docker and PostgreSQL by hand." ]
+    expect(asked.("docker" => {}, "postgres" => now.merge("app_databases" => %w[shadetree_staging more]))).to eq(by_hand)
+    expect(asked.("docker" => {}, "postgres" => now, "backup_agent" => { "method" => "pg_dump", "databases" => %w[shadetree_staging], "interval" => "daily", "at" => "02:00" })).to eq([])
+    allow(MoveRequest).to receive(:console_named?).and_return(false)
+    expect(asked.("docker" => {}, "postgres" => now.merge("app_databases" => %w[shadetree_staging more]))).to eq([])
+  end
+
   it "refuses secret names that aren't set, or that the worker's own settings use, and a pending change of the VM (R152-5, R152-7)" do
     expect(form(inputs: { "postgres" => postgres.merge("app_password" => "UNSET_SECRET") }).tap(&:validate).errors.full_messages)
       .to eq([ "UNSET_SECRET isn't set in Settings, Service secrets: set it first" ])

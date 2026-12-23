@@ -330,7 +330,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 - Installing a service writes that file through a pull request; after merge the worker runs the role with `--limit <host> --tags <service>`.
 - A **Check** run uses `--check --diff` and changes nothing. The services page shows each install as in sync, drifted or failed, with the diff.
 - One apply happens outside a change: PostgreSQL's minor upgrade, from its tab with a second factor (FR-S.2), applies the postgres and backup_agent roles with variables that pull `postgres:17` again; the services file doesn't change, only the image, and it runs only while the last check is in step (SERVICE-TABS-POSTGRES, ADR 0003's amendment, for the owner's approval).
-- On the console's own instance, nothing the console does may take down the database, Docker or the instance its worker is using. So the web app and the worker both refuse there: backups with pgBackRest, or from it to pg_dump, PostgreSQL off Kamal's network, Restore with Replace, the minor upgrade, Restart services, a resize and a retire.
+- On the console's own instance, nothing the console does may take down the database, Docker or the instance its worker is using. So the web app and the worker both refuse there: backups with pgBackRest, or from it to pg_dump, PostgreSQL off Kamal's network, Restore with Replace, the minor upgrade, Restart services, a resize and a retire. Nor does the worker ever apply the docker and postgres roles there, so a change of either role on main can't restart them: its check says what differs, and their settings are changed by hand. Daily pg_dump is applied as anywhere.
 
 ### FR-4.3 Inventory and inputs
 

@@ -264,7 +264,19 @@ RSpec.describe "Services change jobs" do
       InstanceService.delete_all
       services["postgres"] = services["postgres"].merge("kamal_network" => "kamal", "kamal_subnet" => "172.30.9.0/24")
       expect(check_main.(recorded: services).failure).to be_nil
-      expect(tool_calls("ansible-playbook").sole["args"]).to include("--check")
+      expect(tool_calls("ansible-playbook").sole["args"]).to include("--check", "--skip-tags", "docker,postgres")
+    end
+
+    it "takes a daily pg_dump there, says what stays as it is, and refuses a change of PostgreSQL itself, which it would never apply" do
+      services["postgres"] = services["postgres"].merge("kamal_network" => "kamal", "kamal_subnet" => "172.30.9.0/24")
+      FileUtils.mkdir_p(fake.join("files/tf-config/projects/shadetree"))
+      fake.join("files", file.path).write(Generated::ServicesFile.new(tenant: "legacy/shadetree", name: "stg-shadetree", services: services.deep_dup, catalog:).content)
+      allow(MoveRequest).to receive(:console_vm?).and_return(true)
+      services["postgres"] = services["postgres"].merge("app_databases" => %w[another])
+      change = propose
+      described_class.perform_now(Run.where(job_type: "service_propose").last.id)
+      expect(change.reload).to have_attributes(state: "failed", failure: "stg-shadetree runs this console: change its Docker and PostgreSQL by hand. Nothing was applied", pr_number: nil)
+      expect(tool_calls("ansible-playbook")).to be_empty
     end
 
     it "runs one Ansible run per instance at a time, whichever job runs it" do
@@ -320,6 +332,7 @@ RSpec.describe "Services change jobs" do
       expect(merge).to have_been_made
       playbook = tool_calls("ansible-playbook").sole
       expect(playbook["args"]).not_to include("--check")
+      expect(playbook["args"].join(" ")).not_to include("skip-tags", "backup_agent_keep_postgres") # only on the console's own instance
       expect(Run.where(job_type: "plan", root: "legacy/shadetree")).to exist
       expect(Run.where(job_type: "service_check", root: "legacy/shadetree").sole.parameters).to eq("tenant" => "legacy/shadetree", "instance" => "stg-shadetree")
     end
@@ -354,6 +367,10 @@ RSpec.describe "Services change jobs" do
 
       recap(changed: 1)
       expect(again.call).to have_attributes(state: "applied", failure: nil) # daily pg_dump, on Kamal's network
+      # Without the two roles that could restart what the worker is using, whatever they are on main.
+      applied = tool_calls("ansible-playbook").sole["args"]
+      expect(applied).to include("--skip-tags", "docker,postgres", { backup_agent_keep_postgres: true }.to_json)
+      expect(applied).not_to include("--check")
     end
 
     # Moved by hand (the console's move runbook) while config/console.yml still names its old tenant.

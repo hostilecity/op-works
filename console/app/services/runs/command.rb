@@ -140,11 +140,15 @@ module Runs
       deadline = clock.() + @timeout
       next_tick = clock.() + @tick_every
       exited_at = nil
+      eof = false
 
       loop do
-        batch, eof = drain(lines)
+        # The output can end long before the tool does: at once, when it all goes to a file or nowhere. The clock and the
+        # run are watched until the tool has exited too.
+        waiter.join(POLL) if eof
+        batch, eof = eof ? [ [], true ] : drain(lines)
         @log.out_lines(batch) if batch.any?
-        break if eof
+        break if eof && !waiter.alive?
 
         now = clock.()
         if now >= next_tick
@@ -155,7 +159,7 @@ module Runs
           stop!(pgid, waiter, reader, output)
           raise Runs::Failure.new("error", "#{tool} ran longer than #{@timeout.inspect} and was stopped")
         end
-        next if waiter.alive?
+        next if waiter.alive? || eof
 
         # The tool exited but its output is still open: a child holds it. End the group, then stop waiting.
         exited_at ||= (self.class.signal("TERM", pgid) && now) || now

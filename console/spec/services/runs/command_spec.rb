@@ -24,4 +24,16 @@ RSpec.describe Runs::Command do
     3.times { expect { described_class.new(log).run(%w[sh -c true], chdir: dir.join("missing").to_s) }.to raise_error(Errno::ENOENT) }
     expect(Dir.children("/proc/self/fd").size).to be <= before_count
   end
+
+  # A tool whose output all goes to a file, or nowhere, ends its output at once: a reboot's look (Runs::RebootJob) waited for ssh
+  # however long it took.
+  it "stops a tool at its time, and watches the run, though its output ended at once" do
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    quiet = { chdir: dir.to_s, stdout_to: dir.join("out").to_s, quiet: true }
+    expect { described_class.new(log, timeout: 1).run([ "sh", "-c", "sleep 30" ], **quiet) }.to raise_error(Runs::Failure, /ran longer than 1/)
+    expect { described_class.new(log, on_tick: -> { false }, tick_every: 0.3).run([ "sh", "-c", "sleep 30" ], **quiet) }.to raise_error(Runs::Ended)
+    expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 15
+    expect(described_class.new(log, timeout: 10).run([ "sh", "-c", "sleep 0.5; echo done; exit 3" ], allow_failure: true, **quiet)).to eq(3)
+    expect(dir.join("out").read).to eq("done\n")
+  end
 end
