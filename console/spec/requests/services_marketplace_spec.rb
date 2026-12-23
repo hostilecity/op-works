@@ -333,7 +333,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
   it "takes the latest applied rebuild's install for the first, and retries it" do
     record("fleet", "docker" => {})
     request = request!({ "docker" => {} })
-    id = ChangeRequest.maximum(:id).to_i + 1
+    id = next_change_id
     rebuild = ChangeRequest.create!(id:, root: "fleet", title: "Rebuild fleet", kind: "rebuild", state: "applied", services_plan_hash: "e" * 64, **ChangeRequest.requested_by(operator),
                                     files: [ { "write" => request.files.first["write"].merge("rebuild" => id.to_s) } ])
     expect(ServiceMarketplace.new(fleet).request_change).to eq(rebuild)
