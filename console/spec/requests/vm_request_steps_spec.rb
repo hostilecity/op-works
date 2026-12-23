@@ -77,7 +77,7 @@ RSpec.describe "Request instance: its steps", :request_steps, :signed_in, type: 
     press("volumes", { rows: { "1" => { name: "data", size_gb: "1" } } }, button: { go: "review" })
     follow
     expect(step).to eq("instance") # a step on the way to Review has a problem: it is opened
-    expect(page.css(".rs-err").map { _1.text.squish }).to match([ a_string_starting_with("Name must be 2 to 63"), a_string_starting_with("vCPU must be"), a_string_starting_with("Disk must be") ])
+    expect(page.css(".rs-err").map { _1.text.squish }).to match([ a_string_starting_with("Hostname must be 2 to 63"), a_string_starting_with("vCPU must be"), a_string_starting_with("Disk must be") ])
     open_step("review")
     expect(marks.first).to eq([ "Instance, has a problem", "bad" ])
     expect(page.at_css("#review_instance button").text).to eq("Fix")
@@ -243,17 +243,17 @@ RSpec.describe "Request instance: its steps", :request_steps, :signed_in, type: 
       end
       expect(page.at_css("#vm_request_name_error a")["href"]).to eq(change_request_path(change))
       change.update_columns(state: "rejected", rename_facts: change.rename_facts.merge("pull_closed" => true))
-      renamed.update!(dns_name: "web-1-vm.example.net")
+      renamed.update!(dns_name: "web-1.example.net")
       ask
-      expect([ step, refusal ]).to eq([ "instance", "web-1-vm.example.net is db-1's DNS name. Open it" ])
+      expect([ step, refusal ]).to eq([ "instance", "web-1.example.net is db-1's DNS name. Choose another name. Open it" ])
       expect(page.at_css("#vm_request_name_error a")["href"]).to eq(instance_path(renamed))
     end
 
     it "refuses a DNS name a tunnel may still send traffic to, and the name another's backups are kept under" do
-      facts = change.rename_facts.merge("left" => { "tunnels" => [ [ "shop", "edge-1" ] ] }, "routed_dns" => [ "web-1-vm.example.net" ], "hostnames" => [ "app.example.net" ])
+      facts = change.rename_facts.merge("left" => { "tunnels" => [ [ "shop", "edge-1" ] ] }, "routed_dns" => [ "web-1.example.net" ], "hostnames" => [ "app.example.net" ])
       change.update_columns(state: "applied", rename_facts: facts)
       ask
-      expect([ step, refusal ]).to match([ "instance", a_string_matching(/\A\S.* may still go to web-1-vm\.example\.net: .*Open it\z/) ]) # a sentence of its own, not "Name …"
+      expect([ step, refusal ]).to match([ "instance", a_string_matching(/\A\S.* may still go to web-1\.example\.net: .*Open it\z/) ]) # a sentence of its own, not "Name …"
       expect(refusal).not_to start_with("Name")
       change.update_columns(rename_facts: facts.merge("left" => {}))
       InstanceService.create!(tenant: "shop", name: "db-1", state: "generated", services: { "backup_agent" => { "folder" => "web-1" } }, commit_sha: "a" * 40, synced_at: Time.current)
@@ -262,13 +262,13 @@ RSpec.describe "Request instance: its steps", :request_steps, :signed_in, type: 
     end
 
     it "is found on Review, by the check when it is sent, and by the one under the request lock" do
-      facts = change.rename_facts.merge("left" => { "tunnels" => [ [ "shop", "edge-1" ] ] }, "routed_dns" => [ "web-1-vm.example.net" ])
+      facts = change.rename_facts.merge("left" => { "tunnels" => [ [ "shop", "edge-1" ] ] }, "routed_dns" => [ "web-1.example.net" ])
       change.update_columns(state: "applied")
       ask(review: true)
       seen = page.at_css("input[name=seen]")["value"]
       change.update_columns(rename_facts: facts)
       send_request(seen:)
-      expect([ step, refusal ]).to match([ "review", a_string_including("may still go to web-1-vm.example.net") ])
+      expect([ step, refusal ]).to match([ "review", a_string_including("may still go to web-1.example.net") ])
       expect(page.at_css("#continue")).to be_nil
 
       change.update_columns(rename_facts: facts.merge("left" => {}))
@@ -280,7 +280,7 @@ RSpec.describe "Request instance: its steps", :request_steps, :signed_in, type: 
         change.update_columns(rename_facts: facts)
       end
       expect(request.submit!(actor: operator, draft:, seen:)).to be_nil
-      expect(request.errors[:name].sole).to include("may still go to web-1-vm.example.net")
+      expect(request.errors[:name].sole).to include("may still go to web-1.example.net")
       expect(ChangeRequest.where(kind: "request")).to be_empty
     end
   end

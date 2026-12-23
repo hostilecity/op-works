@@ -51,6 +51,8 @@ In `docs/mockups/console/`, each named `request-steps-*.html`:
 
 **No tenant is chosen for him** (owner, 2026-12-23), unless he opens the form from a tenant's page or a list of one tenant's instances.
 
+**The hostname is one field, and new instances have no `-vm`** (owner, 2026-12-23). Asked "1. This design, labelled Hostname? 2. Drop -vm for new instances? The catch is still that a public app can't use the same name as an instance in the same domain.", he answered "yes looks good, go for it!" The field, the catch and what is refused: [HOSTNAME-FIELD](hostname-field.md). The mockups were changed to match.
+
 **One line differs from the approved mockups:** Plausible's card says "Web analytics for your sites. Needs 2 GB of memory." The mockups leave out the memory, which matters to the choice.
 
 ## How it works today
@@ -120,7 +122,7 @@ One list in `VmRequest` maps each error to its step, and a spec fails if an erro
 
 | Step | Problems |
 |---|---|
-| Instance | Tenant, name, DNS zone, size, disk, over capacity, past 80%, no host totals, no image. What a rename holds ([INSTANCE-RENAME](instance-rename.md)): its old and new name, a DNS name still in use, and a name another instance's backups are kept under. A name whose volumes were kept in **another** tenant |
+| Instance | Tenant, name, domain, size, disk, over capacity, past 80%, no host totals, no image. What a rename holds ([INSTANCE-RENAME](instance-rename.md)): its old and new name, a DNS name still in use, and a name another instance's backups are kept under. A name whose volumes were kept in **another** tenant |
 | Volumes | Rows, attached volumes. A name whose kept volumes are in **this** tenant: Instance lets it through, and Volumes offers to attach them all (`states#v-kept`) |
 | Services | On the card it is about: inputs, secrets, disk, backups, releases. Instance access not set up is above the cards |
 | Review | A move holding the tenant, no MAC address left, another change for the same file |
@@ -156,7 +158,7 @@ One list in `VmRequest` maps each error to its step, and a spec fails if an erro
 
 - Review runs every check when it opens. A section with a problem says it and has Fix; a short reason takes the button's place.
 - It shows each service's disk, and each volume with the services on it, or "No service uses it". No paths: "Mounted at" is on Volumes, and an installed service shows its path as today.
-- **Request instance** posts the revision and a fingerprint of **everything Review shows**: tenant, name and DNS name, the size with its vCPU, memory and disk, the image, volumes, services with their settings and disks, releases and backups. It is worked out again under the lock. If any of it differs, Review is drawn again with a short line, and nothing is sent.
+- **Request instance** posts the revision and a fingerprint of **everything Review shows**: tenant, hostname, the size with its vCPU, memory and disk, the image, volumes, services with their settings and disks, releases and backups. It is worked out again under the lock. If any of it differs, Review is drawn again with a short line, and nothing is sent.
 - **A double press ends at the change, both times.** The draft is asked for its change (1) before the first check, (2) again if that check fails, since the first press may have just taken the name, and (3) under the lock, before anything is checked again. If it has one, the answer is that change's page, never "web-1 is already requested".
 - `submit!` otherwise keeps its order: check, `RequestLock`, forget, **check everything again**, `propose!`. The draft's row is locked in the same transaction and gets the change's id. A refusal goes back to Review with the values kept.
 - Then the change's page, as today.
@@ -166,7 +168,7 @@ One list in `VmRequest` maps each error to its step, and a spec fails if an erro
 - **Shorter cards.** A catalog entry can have a one-line `summary`; without one, the card shows its `description`, as the marketplace does. The lines come in a pull request of their own, merged once this is deployed: the releases before it refuse the field (`console/README.md`, Deploy). A service added for another says why instead: "Needed to run Plausible".
 - **Plain names.** Backups are Weekly, Daily, Monthly, Continuous (pgBackRest) and None; the values posted don't change. A secret's field is "Password (name of a saved secret)".
 - **Gone from the page:** the zones' check time, "written into the tenant's own root", volumes files, cloud-init, the fleet agent's token and pre-registration, "pull request". The image is on Review only, since it isn't a choice.
-- **Kept, because they matter to the choice:** a volume keeps its data after a rebuild or retire; where data lives can't be changed later; outbound access a service needs, now only in a protected or private tenant; the DNS zone can't be changed later, shown under the select when there is more than one.
+- **Kept, because they matter to the choice:** a volume keeps its data after a rebuild or retire; where data lives can't be changed later; outbound access a service needs, now only in a protected or private tenant; the domain can't be changed later, shown under the select when there is more than one.
 - "Attach them all in step 3" becomes the Volumes step's own line.
 
 **The indicator** has names and marks, no numbers: a tick for done, a filled ring for the current step, an empty ring for to do, and ! for a problem. On a phone, only the current name and small marks.

@@ -4,6 +4,8 @@ Implementation details for the GitHub issue with this key. Requirements: NFR-2. 
 
 Blocked by P5-ACCEPT, which turns on the console's own backup and proves it restores onto a scratch VM. The backup is switched on through Change services on `console` (adding `backup_agent` to `instance_console.services.yml`); pg_dump daily is our suggestion, not the owner's choice.
 
+**Status (2026-12-23):** the runbook is written and nobody has tried it: the rehearsal is left. It differs from the steps below in three places. It forgets a lost instance with `state rm`, not a `removed` block, so its address stays the same. It takes `ovf_path` out again before the file goes to main, since the image is on the laptop. It moves the change numbers past the branches on GitHub before the console starts. It also covers losing only the database. It gives no deploy from the laptop.
+
 ## Scope
 
 `docs/runbooks/console-recovery.md`, for the owner at a workstation with the repository, Terraform, Packer, Ansible, the state bucket's credentials, the Kamal secrets and the age identity for backups. The steps, in this order:

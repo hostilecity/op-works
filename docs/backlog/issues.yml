@@ -1599,6 +1599,20 @@
   - "Back, a reload, a refusal and a deploy between steps keep what was saved, with JavaScript or without; submitting checks everything again under the lock and makes one change."
   blocked_by: [SERVICES-MARKETPLACE]
 
+- key: HOSTNAME-FIELD
+  title: "FR-2.2, FR-6.8: a new instance's hostname is one field, with no -vm"
+  milestone: 7
+  labels:
+  - "area:console"
+  covers: [FR-2.2, FR-2.3, FR-6.8, FR-S.6]
+  spec: specs/hostname-field.md
+  goal: "Request instance has one Hostname field, a name and its domain, and a new instance is <name>.<domain>; every instance made before keeps its DNS name."
+  done:
+  - "The field matches request-steps-states at 1400 and 390 px, with 1 to 100 domains, by keyboard, and as a select without JavaScript."
+  - "A name an instance, a request, a rename, a tunnel's route, a service's public hostname or a Cloudflare record has is refused, and so is a new route or public hostname that is an instance's DNS name."
+  - "A rename suggests -vm only for an instance that has it."
+  blocked_by: [REQUEST-STEPS]
+
 - key: INSTANCE-DISKS-TAB
   title: "FR-7.1, FR-S.6: a Disks tab on an instance's page"
   milestone: 9
