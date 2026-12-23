@@ -11,13 +11,14 @@ module InstanceSettingsHelper
   # Where a dialog closes to, its card.
   def setting_card_path(instance, action) = instance_path(instance, tab: "settings", anchor: "#{action}_heading")
 
-  # Why the card has no button, or nil: another action under way, or its request's own reason.
+  # Why the card has no button, or nil: another action under way, its request's own reason, or a reboot (INSTANCE-REBOOT).
+  # That one is only shown: a change opened meanwhile, or approved, waits for it (Runs::ApplyJob#take_turn!).
   def setting_blocked(action, request)
     own = setting_reason(action, request)
     busy = instance_settings.under_way
-    return own if busy.nil? || busy == action || (own&.lasting && !instance_settings.removal)
+    return own || (after("reboot") if busy.nil? && instance_rebooting?) if busy.nil? || busy == action || (own&.lasting && !instance_settings.removal)
 
-    Blocked.new(message: nil, short: "After the #{SETTING_WORDS.fetch(busy)}")
+    after(SETTING_WORDS.fetch(busy))
   end
 
   # The request's own reason, or nil when nothing stops it, as a refused form's dialog says it too. Two others go first,
@@ -135,6 +136,8 @@ module InstanceSettingsHelper
   end
 
   private
+
+  def after(what) = Blocked.new(message: nil, short: "After the #{what}")
 
   # The tenant whose rules and egress cover it: the one whose network it is on.
   def access_tenant_name(instance) = Tenant.by_key(instance.tenant)&.network_tenant&.name || Tenants::Roots.name_of(instance.tenant)

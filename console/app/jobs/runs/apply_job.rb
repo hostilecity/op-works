@@ -423,8 +423,8 @@ module Runs
     end
 
     # Waits, before anything is locked, held or merged, for an earlier apply on the same root or instance to end, then for CI to pass
-    # on the approved head, so an approval given while CI runs merges once it passes instead of failing (owner,
-    # 2026-12-14). Each look is one execution of the job: between two, the run is parked (Runs::Parked) and its job
+    # on the approved head, so an approval given while CI runs merges once it passes instead of failing (owner, 2026-12-14),
+    # then for its turn on its roots, after any reboot there (take_turn!). Each look is one execution of the job: between two, the run is parked (Runs::Parked) and its job
     # enqueued again, so no worker thread sleeps (review of #253). What it has seen is kept in the run's ci_wait.
     #
     # Nothing is held meanwhile: not the roots' Terraform locks (taken after the merge for the plan and apply, or for a
@@ -438,7 +438,7 @@ module Runs
     def await_checks!(change, run, log)
       earlier = earlier_apply(change, run)
       return ci_wait!(run, log, { "state" => "behind", "said" => "Waiting for #{earlier.title}, started earlier, to end first." }) if earlier
-      return ci_waited(run) if change.merged? || change.of_main? # nothing to merge: main has it (SERVICES-CHECK-APPROVE, ADR 0025)
+      return take_turn!(change, run, log) if change.merged? || change.of_main? # nothing to merge: main has it (SERVICES-CHECK-APPROVE, ADR 0025)
 
       wait = run.ci_wait.to_h
       since = wait["since"]&.then { Time.zone.parse(_1) } || Time.current
@@ -448,7 +448,7 @@ module Runs
         [ nil, e.message ]
       end
       verdict = states && Integrations::Github.verdict(states)
-      return ci_passed!(change, run) unless verdict.nil? || %i[pending missing].include?(verdict)
+      return take_turn!(change, run, log) unless verdict.nil? || %i[pending missing].include?(verdict)
 
       refuse_conflicted!(change) if verdict == :missing # GitHub runs no pull_request workflow on a pull request that conflicts
       waited = Time.current - since
@@ -494,8 +494,31 @@ module Runs
       run.broadcast_state
     end
 
-    # CI passed (or failed, for merge! to say): the wait ends.
-    def ci_passed!(_change, run) = ci_waited(run)
+    # The wait for CI ends (passed, or failed, for merge! to say), and the apply takes its turn on its roots under their
+    # lock (Runs::RootTurn, INSTANCE-REBOOT): before its merge, or before its first plan when it is merged already. From
+    # then on (runs.turn_roots) no instance in them is rebooted until this run ends. While a reboot is there first, it
+    # parks and looks again, as for CI: an instance that is booting can fail this apply or show as drift.
+    def take_turn!(change, run, log)
+      roots = turn_roots(change)
+      reboot = Run.transaction do
+        Runs::RootTurn.take(roots)
+        first = Reboot.on(roots).first
+        next first if first
+
+        raise Runs::Ended if Run.where(id: run.id, state: "running").update_all(turn_roots: roots.presence).zero?
+      end
+      return ci_waited(run) unless reboot
+
+      ci_wait!(run, log, { "state" => "reboot", "said" => "Waiting for #{reboot.parameters['instance']}'s reboot to end first." })
+    end
+
+    # The roots the run applies with Terraform: none for a services change without a tunnel, which the instance's ansible
+    # key keeps apart from its reboot. A rename's tunnels' too, whose instances it signs in to (INSTANCE-RENAME).
+    def turn_roots(change)
+      return change.held_roots if change.kind == "rename"
+
+      change.kind == "services" && !change.tunnel? ? [] : change.roots
+    end
 
     def ci_not_finished!(change, run, states, waited, error)
       ci_waited(run)

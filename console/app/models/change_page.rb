@@ -213,6 +213,7 @@ class ChangePage
   # What the worker is doing, in one line.
   def progress
     return "Waiting for an earlier change to finish." if change.apply_wait == "behind"
+    return change.apply_run.ci_wait["said"] if change.apply_wait == "reboot"
     return "Waiting for tests to pass.#{' Nothing has been done yet.' if untouched?}" if change.apply_wait
     return "Checking once more before anything is touched." if !change.merged? && !change.of_main? && untouched?
     return MOVE_DOING.fetch(change.move_step.to_s).call(self) if change.kind == "move"

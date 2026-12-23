@@ -11,7 +11,14 @@ class Run < ApplicationRecord
     "check_failed" => "A connection test found a problem",
     "needs_approval" => "The plan changed: the new plan waits for approval",
     "refused" => "The change was refused before anything changed",
-    "rejected" => "The change was rejected while it waited: nothing was merged"
+    "rejected" => "The change was rejected while it waited: nothing was merged",
+    # How a reboot ended, when it isn't back (Reboot).
+    "not_rebooted" => "The instance was not rebooted",
+    "still_running" => "The instance was asked to reboot and is still running",
+    "no_sign_in" => "The instance restarted, but the console can't sign in to it",
+    "not_known" => "Whether the instance restarted isn't known",
+    "not_back" => "The instance didn't come back in time",
+    "lost" => "Whether the instance is back isn't known"
   }.freeze
 
   has_many :log_lines, -> { order(:position) }, class_name: "RunLogLine", dependent: :delete_all, inverse_of: :run
@@ -70,7 +77,7 @@ class Run < ApplicationRecord
 
   # Activity and Overview refresh when a run appears or changes state (P1-OVERVIEW). Later, so a burst of changes
   # (the hourly plans: create, claim, finish) reaches open pages as one refresh (review R83-3).
-  after_create_commit { Turbo::StreamsChannel.broadcast_refresh_later_to(:runs) }
+  after_create_commit { refresh_lists }
 
   def finished? = FINISHED.include?(state)
 
@@ -169,6 +176,14 @@ class Run < ApplicationRecord
   def broadcast_state
     Turbo::StreamsChannel.broadcast_replace_to(self, :state, target: "run_#{id}_header", partial: "runs/header", locals: { run: self })
     Turbo::StreamsChannel.broadcast_replace_to(self, :state, target: "run_#{id}_change", partial: "runs/change", locals: { run: self })
+    refresh_lists
+  end
+
+  private
+
+  # Instances and an instance's page too, for a reboot, which they show (INSTANCE-REBOOT).
+  def refresh_lists
     Turbo::StreamsChannel.broadcast_refresh_later_to(:runs)
+    Turbo::StreamsChannel.broadcast_refresh_later_to(:instances) if job_type == "reboot"
   end
 end
