@@ -87,9 +87,7 @@ module Runs
     # hand (docs/runbooks/console-setup.md), never taken on trust.
     def pin_renamed!(tenant, name, host)
       rename = ChangeRequest.latest_dns_rename(tenant, name, host) or return
-      unless rename.host_key_settled?
-        raise Runs::Failure.new("refused", "Finish #{name}'s rename first (change ##{rename.id}): until then the console can't tell that what answers as #{host} is #{name}")
-      end
+      raise Runs::Failure.new("refused", rename.host_key_refusal(host)) unless rename.host_key_settled?
 
       @pinned_only = true
     end

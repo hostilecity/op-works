@@ -115,6 +115,11 @@ RSpec.describe Runs::ServiceInstallJob do
     end
     renamed.update_columns(merge_sha: nil, merged_at: nil, rename_step: nil, state: "waiting_for_approval") # merged on GitHub, which the console hasn't seen
     expect(install.log_lines.pluck(:text).last).to eq(said)
+    # Ended here, and merged on GitHub all the same, or its name written in the file by hand.
+    %w[rejected failed superseded].each do |state|
+      renamed.update_columns(state:)
+      expect(install.log_lines.pluck(:text).last).to(start_with("Failed: main calls web store.example.net already, but change ##{renamed.id}, which gave it that name, ended here.").and(end_with("put #{host} back in web's file on GitHub")), state)
+    end
     expect(calls.map { _1["tool"] }).not_to include("ansible-playbook")
     expect(known.read).to eq("#{host} ssh-ed25519 AAAAC3Nzold\n")
   end

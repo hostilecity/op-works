@@ -36,7 +36,7 @@ gem "sentry-rails", "~> 7.3"
 gem "bootsnap", require: false
 
 # Deploys (ADR 0011): run by the Deploy workflow. In the test group too, so a spec can check the roles deploy.yml renders.
-gem "kamal", "~> 2.12", group: %i[development test], require: false
+gem "kamal", "~> 2.13", group: %i[development test], require: false
 
 group :development, :test do
   # Specs (ADR 0002, NFR-4)

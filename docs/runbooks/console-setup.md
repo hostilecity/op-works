@@ -41,12 +41,21 @@ The console checks and applies Ansible roles on VMs over SSH from its worker.
 docker exec -it $(docker ps -qf label=role=worker | head -1) ssh-keygen -R <name>-vm.<zone> -f storage/ssh/known_hosts
 ```
 
-After a change of an instance's DNS name, the worker takes no new key: it moves the old one to the new name. If a run says that no key is pinned under the new name, pin it by hand. On the instance, from ESXi's own console, read its key's fingerprint with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`. Then add the key in the worker container, and compare the fingerprint that the last command prints:
+After a change of an instance's DNS name, the worker takes no new key: it moves the old one to the new name. If a run says that no key is pinned under the new name, pin it by hand:
 
-```
-docker exec -it $(docker ps -qf label=role=worker | head -1) sh -c 'ssh-keyscan -t ed25519 <address> | sed "s/^[^ ]*/<dns name>/" >> storage/ssh/known_hosts'
-docker exec -it $(docker ps -qf label=role=worker | head -1) ssh-keygen -lF <dns name> -f storage/ssh/known_hosts
-```
+1. On the instance, from ESXi's own console, read its key's fingerprint: `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`.
+2. In the worker container, read the key that answers at its address, into a file of its own, and its fingerprint:
+
+   ```
+   docker exec -it $(docker ps -qf label=role=worker | head -1) sh -c 'ssh-keyscan -t ed25519 <address> 2>/dev/null | sed "s/^[^ ]*/<dns name>/" > /tmp/scanned && ssh-keygen -lf /tmp/scanned'
+   ```
+
+3. **Compare the two.** If they differ, stop: something else answers at that address. Add nothing, delete `/tmp/scanned`, and check the address, and what else has it, before you try again.
+4. If they are the same, add it:
+
+   ```
+   docker exec -it $(docker ps -qf label=role=worker | head -1) sh -c 'cat /tmp/scanned >> storage/ssh/known_hosts && rm /tmp/scanned'
+   ```
 
 ## Fleet agent (FLEET-AGENT-SERVICE)
 
