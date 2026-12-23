@@ -62,6 +62,7 @@ module Runs
         await_checks!(change, run, log)
         refuse_held!(change)
         recheck_removable!(change, run, log)
+        refuse_stuck_request!(change) unless change.merged?
         unmount_before_merge!(change, run, log) unless change.merged? # a volume's Delete (Runs::VolumeSequence)
         merged_now = remounting_unmerged(change, log) { merge!(change, log) } unless change.merged? || change.of_main?
 
@@ -77,7 +78,9 @@ module Runs
             raise Runs::Failure.new("needs_approval", "#{reason}: nothing was applied, and the new plan waits for approval#{unmounted_note(change)}")
           end
 
+          refuse_stuck_volumes!(change, plan.new_volume_files)
           APPLY_STEP[change.kind]&.then { steps.start(_1) }
+          make_volume_folders!(change, plan.new_volume_files, log)
           volume_apply(change, run, log, workspace, plan) { apply_roots(log, workspace, change.roots) }
           services_plan_hash = request_services_plan(change, log, workspace)
           LAST_STEP[change.kind]&.then { steps.start(_1) }

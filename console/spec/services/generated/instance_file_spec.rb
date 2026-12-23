@@ -261,7 +261,7 @@ RSpec.describe Generated::InstanceFile do
       expect(fixture.children.map { _1.basename.to_s }.sort).to eq((Generated::TenantRoot::FILES + [ "instance_web.tf", "volumes_old-web.tf" ]).sort)
       # Rebuilt once, so Infra CI validates the marker and the static MAC address too.
       expect(fixture.join("instance_web.tf").read).to eq(web(rebuild: "42", mac_address: "00:50:56:00:00:01").content)
-      kept = Generated::VolumesFile.new(tenant: "example", name: "old-web", volumes: [ { "name" => "logs", "size_gb" => 3, "path" => "volumes/old-web/logs.vmdk" } ])
+      kept = Generated::VolumesFile.new(tenant: "example", name: "old-web", volumes: [ { "name" => "logs", "size_gb" => 3, "path" => "volumes/old-web/logs.vmdk", "create_directories" => false } ]) # as a new volume has it
       expect(fixture.join("volumes_old-web.tf").read).to eq(kept.content)
       Generated::TenantRoot.files(tenant: "example", bucket: "tf-state-example").each { expect(fixture.join(_1.file).read).to eq(_1.content), _1.file }
       expect(Rails.root.join("../.github/workflows/infra-ci.yml").read).to include("tf-config/test-instance-file/*/")

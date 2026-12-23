@@ -7,6 +7,8 @@ module Runs
   # the worker stopped, mid-sequence): the change's next propose or apply run powers it on first (restore_power!), and
   # fails loudly when it can't.
   module VolumeSize
+    include VolumeFolders
+
     private
 
     # Signs in to vSphere with the integration's credential. Its beat never raises: a sequence that powered an instance
