@@ -106,9 +106,15 @@ module Runs
       log.console("#{name} is new, but its address couldn't be read over the vSphere API (#{log.mask(e.message)}): connecting by name.")
     end
 
-    # Whether the inventory's name for the VM is the DNS name the change gave it, in its own zone. A file from before
-    # VM-DNS-ZONE says no zone, so there is nothing to compare.
-    def own_name?(host, change) = (own = Generated::InstanceFile.full_dns_name(change.files.first.fetch("write"))).nil? || own == host
+    # Whether the inventory's name for the VM the change created or rebuilt is its own DNS name, in its own zone: the one
+    # main gives it now, which a rename of the DNS name alone may have changed since. A file from before VM-DNS-ZONE says no
+    # zone, so there is nothing to compare.
+    def own_name?(host, change)
+      name = change.instance_name
+      merged = ChangeRequest.merged_newest_first.where(target_path: Generated::Writer.path_for(change.root, name)).first || change
+      own = Generated::InstanceFile.full_dns_name(merged.files.filter_map { _1["write"] }.find { _1["name"] == name })
+      own.nil? || own == host
+    end
 
     def guest_reader(settings, password) = VsphereGuestinfo.new(settings:, password:, beat: -> { @run.beat! || raise(Runs::Ended) })
 
@@ -258,7 +264,7 @@ module Runs
     # stopped: what wasn't done, for a failure's words.
     def reach_vm!(log, host, change, tenant, name, stopped:, first_contact: false)
       raise Runs::Failure.new("refused", "the inventory's name for #{name} (#{host}) isn't a host name") unless HOST_NAME.match?(host)
-      raise Runs::Failure.new("refused", "the inventory's name for #{name} is #{host}, not its own DNS name: #{stopped}") unless own_name?(host, change)
+      raise Runs::Failure.new("refused", "the inventory's name for #{name} is #{host}, not its own DNS name: #{stopped}. Refresh, then Retry") unless own_name?(host, change)
 
       where, addresses = vm_network(change, tenant)
       raise Runs::Failure.new("refused", "the console knows no network #{name}'s address must be on, so it can't be checked: #{stopped}") unless addresses

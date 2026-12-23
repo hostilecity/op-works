@@ -64,6 +64,24 @@ RSpec.describe Runs::ProposeJob do
     expect(pull).not_to have_been_made
   end
 
+  it "says what to do when Cloudflare can't be asked: its last test failed since, or it doesn't answer" do
+    ask = lambda do
+      change.update_columns(state: "proposing", failure: nil)
+      described_class.perform_now(Run.create!(job_type: "propose", parameters: run.parameters, root: run.root, **Run.starter_columns(operator)).id)
+      change.reload.failure
+    end
+    lookup = stub_request(:get, %r{\Ahttps://api\.cloudflare\.com/client/v4/zones/\h{32}/dns_records\?name=})
+    lookup.to_return(status: 500, body: "{}")
+    expect(ask.()).to eq("Cloudflare didn't answer the record lookup for stg-fleet-vm.example.net (HTTP 500): nothing was pushed. Wait a moment, then request the instance again")
+    lookup.to_timeout
+    expect(ask.()).to end_with(": nothing was pushed. Wait a moment, then request the instance again")
+    cloudflare_checked!("example.net", state: "failed")
+    expect(ask.()).to eq("Cloudflare hasn't passed its last test, so stg-fleet-vm.example.net can't be looked up there: nothing was pushed. Test it in Settings, Integrations, then request the instance again")
+    cloudflare_checked!("example.org")
+    expect(ask.()).to eq("example.net isn't a zone the Cloudflare token can edit: nothing was pushed")
+    expect(tool_calls("git", "push")).to be_empty
+  end
+
   it "pushes nothing and opens no pull request when GitHub won't mint the push's token, as for an app without Contents write" do
     tokens = "https://api.github.com/app/installations/#{GithubAppSupport::INFRASTRUCTURE_INSTALLATION}/access_tokens"
     stub_request(:post, tokens).with(body: hash_including("permissions" => { "contents" => "write", "pull_requests" => "write" }))

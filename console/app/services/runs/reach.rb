@@ -24,7 +24,8 @@ module Runs
     }.freeze
     WORDS = {
       sign_in: "Can't sign in to %s: it doesn't have the console's SSH key. Add the public key that Settings › Integrations › Instance access shows.",
-      dns: "%s's name isn't in DNS yet: Retry in a few minutes.",
+      dns: "%s's name can't be found in DNS. Check that Cloudflare has its record, and that your DNS server allows private addresses in its zone, then try again. " \
+           "A new record can take half an hour to show.",
       reach: "Can't reach %s: check that it's on and that its address is right.",
       host_key: "%s's SSH host key changed. If you made it again, forget its old key first.",
       sudo: "%s asks for a password for sudo: let the console's user run sudo without one.",

@@ -172,12 +172,12 @@ RSpec.describe "Cloudflare Tunnel jobs" do
       stub_request(:get, %r{/dns_records}).to_return(status: 500, body: "{}")
       change = propose([ services([ route ]), { "tunnel" => tunnel.merge("routes" => [ "shadetree.hostilecity.net" ]) } ], title: "Route")
       _run, change = proposed(change)
-      expect(change.failure).to eq("Cloudflare didn't answer the record lookup for shadetree.hostilecity.net (HTTP 500): nothing was pushed")
+      expect(change.failure).to eq("Cloudflare didn't answer the record lookup for shadetree.hostilecity.net (HTTP 500): nothing was pushed. Wait a moment, then try again")
 
       stub_request(:get, %r{/dns_records}).to_raise(Errno::ECONNREFUSED)
       change = propose([ services([ route ]), { "tunnel" => tunnel.merge("routes" => [ "shadetree.hostilecity.net" ]) } ], title: "Route")
       _run, change = proposed(change)
-      expect(change.failure).to eq("couldn't reach api.cloudflare.com (ECONNREFUSED)")
+      expect(change.failure).to eq("couldn't reach api.cloudflare.com (ECONNREFUSED): nothing was pushed. Wait a moment, then try again")
 
       cloudflare_checked!("example.org", account:)
       change = propose([ services([ route ]), { "tunnel" => tunnel.merge("routes" => [ "shadetree.hostilecity.net" ]) } ], title: "Route")

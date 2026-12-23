@@ -78,6 +78,28 @@ RSpec.describe Runs::ServiceInstallJob do
     expect(run.log_lines.pluck(:text)).to include("Connecting to #{host} at 10.27.192.3, the address its guest tools report.")
   end
 
+  # The Services tab still offers Retry after its DNS name alone was changed: the install is the same one (review of #452).
+  it "is tried again under the DNS name main gives the instance now, a request's and a rebuild's" do
+    id = next_change_id
+    rebuild = ChangeRequest.create!(id:, root: "fleet", title: "Rebuild web", kind: "rebuild", state: "applied", services_plan_hash: approved, merged_at: 2.hours.ago, merge_sha: "c" * 40,
+                                    files: [ { "write" => change.files.first["write"].merge("rebuild" => id.to_s) } ], **ChangeRequest.requested_by(operator))
+    change.update!(merged_at: 3.hours.ago, merge_sha: "b" * 40)
+    renamed = ChangeRequest.new(root: "fleet", title: "Change web's DNS name", kind: "rename", renamed_from: "web", state: "applied", target_path: change.target_path, merged_at: 1.hour.ago, merge_sha: "d" * 40,
+                                files: [ { "write" => change.files.first["write"].merge("dns_name" => "store") } ], **ChangeRequest.requested_by(operator))
+    renamed.save!(validate: false) # only its file counts here
+    fake.join("inventory.json").write({ "_meta" => { "hostvars" => { "store.example.net" => { "instance_tenant" => "fleet", "instance_name" => "web" } } } }.to_json)
+    [ change, rebuild ].each do |of|
+      fake.join("count").write("0")
+      2.times { |i| fake.join("recap#{i}").write("store.example.net : ok=3    changed=0    unreachable=0    failed=0    skipped=0") }
+      run = Runs.install_services!(change: of, actor: operator).tap { described_class.perform_now(_1.id) }.reload
+      expect(run.state).to eq("succeeded"), run.log_lines.pluck(:text).last
+      expect(connection["ansible_ssh_args"]).to include("-o HostKeyAlias=store.example.net")
+    end
+    # The name it had is no longer its own.
+    fake.join("inventory.json").write({ "_meta" => { "hostvars" => { host => { "instance_tenant" => "fleet", "instance_name" => "web" } } } }.to_json)
+    expect(install.log_lines.pluck(:text)).to include(a_string_including("not its own DNS name: nothing was installed."))
+  end
+
   describe "an instance in a second zone" do
     let(:host) { "web-vm.example.org" }
 
@@ -92,7 +114,7 @@ RSpec.describe Runs::ServiceInstallJob do
       fake.join("inventory.json").write({ "_meta" => { "hostvars" => { "web-vm.example.net" => { "instance_tenant" => "fleet", "instance_name" => "web" } } } }.to_json)
       run = install
       expect(run).to have_attributes(state: "failed", failure_reason: "refused")
-      expect(run.log_lines.pluck(:text)).to include("Failed: the inventory's name for web is web-vm.example.net, not its own DNS name: nothing was installed")
+      expect(run.log_lines.pluck(:text)).to include("Failed: the inventory's name for web is web-vm.example.net, not its own DNS name: nothing was installed. Refresh, then Retry")
       expect(calls.map { _1["tool"] }).not_to include("ansible-playbook")
     end
   end
@@ -105,13 +127,13 @@ RSpec.describe Runs::ServiceInstallJob do
     expect(calls.map { _1["tool"] }).not_to include("ansible-playbook")
   end
 
-  it "says plainly when the instance's name isn't in DNS yet, and what to do" do
+  it "says plainly when the instance's name can't be found in DNS, and what to check" do
     recaps({ failed: 1 })
     said = "Task failed: Action failed: timed out waiting for ping module test: Failed to connect to the host via ssh: ssh: Could not resolve hostname #{host}: Name or service not known"
     fake.join("recap0").write(%(fatal: [#{host}]: FAILED! => {"changed": false, "elapsed": 900, "msg": "#{said}"}\n#{fake.join('recap0').read}))
     run = install
     expect(run).to have_attributes(state: "failed", failure_reason: "check_failed")
-    expect(run.log_lines.pluck(:text)).to include("Failed: web's name isn't in DNS yet: Retry in a few minutes.")
+    expect(run.log_lines.pluck(:text)).to include(a_string_starting_with("Failed: web's name can't be found in DNS. Check that Cloudflare has its record, and that your DNS server allows private addresses in its zone, then try again."))
   end
 
   it "fails when the VM doesn't come up, or a service's install doesn't finish, and logs a check it couldn't start" do

@@ -78,7 +78,7 @@ RSpec.describe Runs::VolumesJob do
       expect(lines(mount)).to include(a_string_including("not one in tenant web's 10.27.192.0/28: its volumes weren't checked"))
     end
 
-    it "goes by name once it isn't new, or its DNS name was changed since" do
+    it "goes by name once it isn't new, or when the inventory has another name for it" do
       created.update!(files: [ { "write" => write.merge("dns_name" => "shop") } ])
       expect(mount.state).to eq("succeeded")
       created.update!(files: [ { "write" => write } ], merged_at: 3.hours.ago)

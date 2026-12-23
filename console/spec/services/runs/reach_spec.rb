@@ -36,7 +36,7 @@ RSpec.describe Runs::Reach do
     expect(problem([ fatal("UNREACHABLE!", unknown), recap(unreachable: 1) ])).to eq(:dns)
     expect(problem([ fatal("FAILED!", "#{waited}Permission denied (publickey)."), recap(failed: 1) ])).to eq(:sign_in)
     expect(problem([ fatal("FAILED!", "#{waited}Connection timed out"), recap(failed: 1) ])).to eq(:reach)
-    expect(described_class.words(:dns, "web")).to eq("web's name isn't in DNS yet: Retry in a few minutes.")
+    expect(described_class.words(:dns, "web")).to start_with("web's name can't be found in DNS. Check that Cloudflare has its record")
   end
 
   it "takes nothing from what a task printed, another host's lines, or a playbook that finished" do
