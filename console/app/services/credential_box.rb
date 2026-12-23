@@ -20,8 +20,9 @@ module CredentialBox
 
   module_function
 
-  def seal(plaintext, context:)
-    recipient = public_key
+  # to: the worker's key, or a request's own (SealedHandover).
+  def seal(plaintext, context:, to: public_key)
+    recipient = to
     ephemeral = OpenSSL::PKey.generate_key("X25519")
     nonce = SecureRandom.random_bytes(NONCE_BYTES)
     cipher = OpenSSL::Cipher.new("aes-256-gcm").encrypt
@@ -34,12 +35,12 @@ module CredentialBox
 
   # Worker only: raises NoKey anywhere the private key is absent (the web container), Unreadable if the box was
   # changed, belongs to another context, or was sealed to another key.
-  def open(box, context:)
+  def open(box, context:, with: nil)
     box = box.to_s.b
     raise Unreadable, "not a sealed credential" unless box.bytesize > HEADER && box.start_with?(MAGIC)
 
     ephemeral_raw, nonce, tag = box.byteslice(4, KEY_BYTES), box.byteslice(36, NONCE_BYTES), box.byteslice(48, TAG_BYTES)
-    key = private_key
+    key = with || private_key
     ephemeral = OpenSSL::PKey.new_raw_public_key("X25519", ephemeral_raw)
     cipher = OpenSSL::Cipher.new("aes-256-gcm").decrypt
     cipher.key = derive(key.derive(ephemeral), ephemeral_raw, key.raw_public_key, context)

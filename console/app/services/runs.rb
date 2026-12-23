@@ -79,7 +79,8 @@ module Runs
       "runner_read" => Runs::RunnerReadJob, "runner_restart" => Runs::RunnerRestartJob,
       "services_restart" => Runs::ServicesRestartJob,
       "tunnel_read" => Runs::TunnelReadJob, "volumes" => Runs::VolumesJob,
-      "reboot" => Runs::RebootJob, "maintenance" => Runs::MaintenanceJob
+      "reboot" => Runs::RebootJob, "maintenance" => Runs::MaintenanceJob,
+      "docker_read" => Runs::DockerReadJob, "docker_prune" => Runs::DockerPruneJob, "container_logs" => Runs::ContainerLogsJob
     }
   end
 
@@ -171,8 +172,14 @@ module Runs
   def restart_runner!(tenant:, name:, actor:) = start_once!("runner_restart", tenant:, name:, actor:)
 
   # A restart of one VM's Docker daemon and long-lived containers (MOVE-RESTARTS-SERVICES): after a move, and from its
-  # Services tab. Unless one is already queued or running.
-  def restart_services!(tenant:, name:, actor:) = start_once!("services_restart", tenant:, name:, actor:)
+  # Docker tab. Unless one is already queued or running.
+  # container: that one alone (SERVICE-TABS-DOCKER).
+  def restart_services!(tenant:, name:, actor:, container: nil) = start_once!("services_restart", tenant:, name:, actor:, **{ container: }.compact)
+
+  # A read of one instance's Docker, and its unused images removed (SERVICE-TABS-DOCKER), unless one is already queued or running.
+  def read_docker!(tenant:, name:, actor:) = start_once!("docker_read", tenant:, name:, actor:)
+
+  def prune_docker!(tenant:, name:, actor:) = start_once!("docker_prune", tenant:, name:, actor:)
 
   # The volumes step (VOLUME-DISKS) on one instance: after an Add or an Attach, unless one is already queued or running.
   # After a rebuild (VOLUME-REBUILD), with its change, so the run installs its services again once they are mounted.
@@ -215,8 +222,8 @@ module Runs
   # alone, so a deploy that starts the new worker before the old one finishes does not end the old one's run.
   #
   # Also ends a queued run that never got its job (review R71-13), one whose job the queue lost, and a reboot or a switch
-  # of maintenance that waited too long (Reboot.expire!, MaintenanceSwitch.expire!). Every apply on a root would wait for
-  # its reboot (INSTANCE-REBOOT), and a rename for a switch. A database restored from a backup (OPS-CONSOLE-RECOVERY) has
+  # of maintenance that waited too long (Reboot.expire!, MaintenanceSwitch.expire!), and a restart of containers (DockerRequest.expire!). Every apply
+  # on a root would wait for its reboot (INSTANCE-REBOOT), and a rename for a switch. A database restored from a backup (OPS-CONSOLE-RECOVERY) has
   # the runs queued when it was taken, with a queue that has none of their jobs: left queued, each would refuse every
   # later run like it. They end, and never start by themselves: an apply approved then may be long out of date.
   # Returns how many runs it ended.
@@ -237,7 +244,7 @@ module Runs
     lost = Run.where(state: "queued").where.not(queued_job_id: nil).to_a.count do |waiting|
       job_lost?(waiting.queued_job_id) && end_run(waiting.id, now:, reason: "not_queued", note: ->(_) { "Not started: its job was lost while it waited." }, &:queued?)
     end
-    ended + unqueued + lost + Reboot.expire!(now:) + MaintenanceSwitch.expire!(now:)
+    ended + unqueued + lost + Reboot.expire!(now:) + MaintenanceSwitch.expire!(now:) + DockerRequest.expire!(now:)
   end
 
   def interrupted_note(run)

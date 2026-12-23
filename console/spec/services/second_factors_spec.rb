@@ -19,7 +19,7 @@ RSpec.describe SecondFactors do
   describe "which purposes need a new code every time (owner, 2026-12-22)" do
     it "asks always for exactly these, and once a session for the rest" do
       expect(described_class::ALWAYS_ASKED).to contain_exactly("delete_volume", "replace_database", "remove_access_protection", "change_integration", "replace_second_factor", "replace_recovery_codes")
-      expect(described_class::ONCE_A_SESSION).to contain_exactly("approve", "resume_move", "abandon_move", "change_service_secret", "upgrade_postgres", "promote_image", "change_host_capacity", "skip_rebuild_backup", "reboot_instance", "change_maintenance")
+      expect(described_class::ONCE_A_SESSION).to contain_exactly("approve", "resume_move", "abandon_move", "change_service_secret", "upgrade_postgres", "promote_image", "change_host_capacity", "skip_rebuild_backup", "reboot_instance", "change_maintenance", "show_container_logs")
       step_up(totp_code(secret, at: now))
       asked = described_class::PURPOSES.keys.select { step_up(nil, purpose: _1, at: now + 1.minute).status == :code_required }
       expect(asked).to match_array(described_class::ALWAYS_ASKED)

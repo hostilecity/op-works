@@ -1,0 +1,27 @@
+<%# Restart, all or one (SERVICE-TABS-DOCKER; mockup services-v3-docker-actions.html): what is down meanwhile, and what won't
+    come back. %>
+<%# locals: (instance:, read:, container:) %>
+<% all = Array(read&.restarted) %>
+<% title = container ? "Restart #{container.name}?" : (all.empty? ? "Restart Docker on #{instance.name}?" : "Restart #{docker_containers(all.size)} on #{instance.name}?") %>
+<% back = instance_path(instance, tab: "docker") %>
+<div class="svc-scrim" aria-hidden="true"></div>
+<dialog id="docker_dialog" class="svc-dialog" open aria-labelledby="docker_dialog_title" data-controller="drawer" data-drawer-close-url-value="<%= back %>"
+        data-drawer-opener-value="<%= container ? "container_#{container.name}_restart" : "docker_restart_all" %>" data-action="cancel->drawer#cancel">
+  <%= form_with url: restart_services_instance_path(instance), method: :post, data: { turbo: false } do %>
+    <% if container %><%= hidden_field_tag :container, container.name, id: nil %><% end %>
+    <div class="svc-dh"><h2 id="docker_dialog_title"><%= title %></h2><%= link_to back, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %></div>
+    <div class="svc-db">
+      <% if container&.kind == "proxy" %><p>Every app on <%= instance.name %> is unreachable until it's back, and open connections drop.</p>
+      <% elsif container %><p>It is down until it's back.</p>
+      <% else %>
+        <% if all.any? %>
+          <p>Docker restarts with them. Until they are back, everything that runs in them is down:</p>
+          <ul class="list-disc pl-5"><% all.each do |one| %><li class="wrap-anywhere"><%= one.name %></li><% end %></ul>
+        <% end %>
+        <% if RunnerRead.for(instance)&.busy? %><p id="docker_job">A GitHub job is running on <%= instance.name %>. The restart waits for it, up to 30 minutes.</p><% end %>
+        <% if (left = Array(read&.left_stopped)).any? %><p id="docker_left"><%= to_sentence(left.map { tag.span(_1.name, class: "font-mono") }) %> <%= left.one? ? "stops too, and doesn't start again by itself" : "stop too, and don't start again by themselves" %>.</p><% end %>
+      <% end %>
+    </div>
+    <div class="svc-df"><%= link_to "Cancel", back, class: "btn-outline", data: { action: "drawer#close" } %><button type="submit" class="btn">Restart</button></div>
+  <% end %>
+</dialog>

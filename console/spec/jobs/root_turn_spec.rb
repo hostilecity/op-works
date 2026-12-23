@@ -72,6 +72,24 @@ RSpec.describe Runs::RootTurn do
       expect(stops).to be_nil # an ended apply holds nothing
     end
 
+    it "waits the same for a restart of the containers of the instance it changes, or a clean-up of its images, not of another's (SERVICE-TABS-DOCKER)" do
+      other = ansible!("services_restart")
+      { "services_restart" => "Waiting for the container restart on old to end first.", "docker_prune" => "Waiting for the image clean-up on old to end first." }.each do |type, words|
+        first = ansible!(type, instance: "old")
+        run = change.reload.apply_run || approve
+        travel_to(run.parked_until) if run.parked_until
+        expect(apply(run)).to have_attributes(parked?: true, summary: words)
+        expect(change.reload).to have_attributes(apply_wait: "docker", rejectable_while_waiting?: true)
+        expect(ChangePage.new(change).progress).to eq(words)
+        first.update_columns(state: "succeeded")
+      end
+      expect(merge).not_to have_been_requested
+      run = change.reload.apply_run
+      travel_to(run.parked_until)
+      expect(apply(run)).to have_attributes(state: "succeeded")
+      expect(other.reload.state).to eq("running")
+    end
+
     it "lets every kind of ending free the apply: failed, interrupted, never queued, and its job lost by the queue" do
       endings = {
         "not_rebooted" => lambda do |run|

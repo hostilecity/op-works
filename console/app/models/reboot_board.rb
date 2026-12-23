@@ -4,11 +4,11 @@
 # while a reboot is there first.
 class RebootBoard
   # Runs that write on an instance, as a refusal names each.
-  WRITERS = { "service_apply" => "services change", "service_install" => "services change", "services_restart" => "services restart", "runner_restart" => "runner restart",
+  WRITERS = { "service_apply" => "services change", "service_install" => "services change", "services_restart" => "services restart", "runner_restart" => "runner restart", "docker_prune" => "image clean-up",
               "volumes" => "volume setup", "postgres_maintenance" => "PostgreSQL maintenance", "postgres_upgrade" => "PostgreSQL update" }.freeze
   COPIES = { "backup_now" => "backup", "restore" => "restore", "restore_test" => "restore test" }.freeze
   # Checks and reads, which a reboot waits for on the instance's ansible key.
-  READS = %w[service_check service_propose size_check backup_check postgres_read runner_read tunnel_read].freeze
+  READS = %w[service_check service_propose size_check backup_check postgres_read runner_read tunnel_read docker_read].freeze
 
   def initialize(before: nil) = @before = before
 
