@@ -26,3 +26,5 @@ Implementation details for the GitHub issues FIREWALL-CLEANUP-SPIKE (the invento
 ## Notes
 
 - The console's design says hand-made rules are never read or changed by the console (ACCESS-POLICIES): this spike reads them once, by hand, from the owner's laptop; it doesn't add that to the console.
+- The script is `docs/runbooks/firewall-cleanup/inventory.py`; its first lines say how to run it. From OPNsense 26.7's source: the API lists the old rules page's enabled rules but not its disabled ones, and never lists the old outbound NAT page's rules, so those two come from the backup.
+- This repository and its issues are public, and the inventory shows how the network is protected. Before any of it goes on the issue, the owner decides what may: for example only the decisions, without addresses and ports.
