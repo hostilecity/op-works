@@ -119,12 +119,6 @@ RSpec.describe "Services", :signed_in, type: :request do
       expect(page.css(".signal-rail .signal-fail")).to be_empty
       # The page listens for runs, so the worker's claim and finish refresh it (Run#broadcast_state).
       expect(page.css("turbo-cable-stream-source").map { Turbo::StreamsChannel.verified_stream_name(_1["signed-stream-name"]) }).to include("runs")
-      # A service's own tab says so in its About card too.
-      get instance_path(fleet, tab: "docker")
-      about = page.at_css("section[aria-labelledby=about_heading]")
-      expect(about.at_css("#about_check_run").ancestors("dd").first.text.squish).to eq("Checking · started less than a minute ago")
-      expect(about.text).not_to include("Check failed")
-      expect(about.at_css("#about_check_run")["href"]).to eq(run_path(run))
 
       run.claim!(worker: "w1")
       get instance_path(fleet, tab: "services")
@@ -139,11 +133,22 @@ RSpec.describe "Services", :signed_in, type: :request do
       expect(head.at_css(".chip")).to be_nil
       expect(page.at_css("article.svc-card").text).to include("In step")
       expect(rail_services).to eq("Services | 1 service, in sync | Checked less than a minute ago")
-      get instance_path(fleet, tab: "docker")
-      about = page.at_css("section[aria-labelledby=about_heading]")
-      expect(about.text).to include("In sync")
-      expect(about.at_css("#about_check_run")["href"]).to eq(run_path(run))
       expect(page.css("turbo-cable-stream-source").map { Turbo::StreamsChannel.verified_stream_name(_1["signed-stream-name"]) }).not_to include("runs")
+    end
+
+    it "says so in a service's About card too, on its own tab" do
+      InstanceService.find_by!(name: "fleet").update!(services: { "docker" => {}, "plausible" => { "hostname" => "stats.example.net" } })
+      checked("fleet", "failed")
+      post check_services_instance_path(fleet)
+      run = Run.last
+      about = -> { get(instance_path(fleet, tab: "plausible")).then { page.at_css("section[aria-labelledby=about_heading]") } }
+      expect(about.call.at_css("#about_check_run").ancestors("dd").first.text.squish).to eq("Checking · started less than a minute ago")
+      expect(about.call.text).not_to include("Check failed")
+      expect(about.call.at_css("#about_check_run")["href"]).to eq(run_path(run))
+      ServiceCheck.create!(tenant: "legacy/fleet", name: "fleet", run:, state: "in_sync", changed_tasks: 0, checked_at: Time.current)
+      run.update!(state: "succeeded", finished_at: Time.current)
+      expect(about.call.text).to include("In sync")
+      expect(about.call.at_css("#about_check_run")["href"]).to eq(run_path(run))
     end
 
     it "keeps another reason on the rail while a check is on its way, and the last result on Instances" do

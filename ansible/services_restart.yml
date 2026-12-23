@@ -11,12 +11,22 @@
 # docker.service, checks dockerd is active, starts them in order (dependencies, then apps, kamal-proxy last) and checks
 # each one's resolvers. Each container is down briefly, and so is
 # every connection through kamal-proxy. Prints one line the worker reads back: OP_WORKS_SERVICES_RESTART {...}.
+#
+# services_restart_container: only that one is restarted (SERVICE-TABS-DOCKER), and not Docker, so no job is waited for.
+# services_restart_retry: also when it isn't running, since the restart before this one left it so.
 - name: Restart Docker and its long-lived containers
   hosts: docker
   remote_user: engineer
   gather_facts: false
   become: true
+  vars:
+    services_restart_container: ""
+    services_restart_retry: false
   tasks:
+    # Alone first, so that a run which can't get in is told from one cut off later: only then was nothing restarted.
+    - name: Sign in
+      ansible.builtin.ping:
+
     - name: Wait for a runner job to end
       ansible.builtin.command:
         argv: [pgrep, -f, "[b]in[^/]*/Runner[.]Worker"]
@@ -27,19 +37,22 @@
       changed_when: false
       failed_when: false
       check_mode: false
+      when: services_restart_container == ""
 
     - name: Report a runner job still running
       ansible.builtin.debug:
         msg: "OP_WORKS_SERVICES_RESTART {{ {'busy': true} | to_json }}"
-      when: services_restart_job.rc == 0
+      when: services_restart_job.rc | default(1) == 0
 
     - name: Stop while a runner job runs
       ansible.builtin.meta: end_host
-      when: services_restart_job.rc == 0
+      when: services_restart_job.rc | default(1) == 0
 
-    - name: Restart Docker and the containers, and check their resolvers
+    - name: Restart Docker and the containers, or the one, and check their resolvers
       ansible.builtin.script:
-        cmd: roles/docker/files/services_restart.py {{ inventory_hostname | quote }}
+        cmd: >-
+          roles/docker/files/services_restart.py {{ inventory_hostname | quote }} {{ services_restart_container | quote }}
+          {{ 'retry' if services_restart_retry | bool else '' }}
         executable: python3
       register: services_restart
       changed_when: true

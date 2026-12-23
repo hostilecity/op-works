@@ -1,0 +1,20 @@
+<%# One container's details, from its name (SERVICE-TABS-DOCKER; mockup services-v3-docker-actions.html). %>
+<%# locals: (instance:, container:) %>
+<% back = instance_path(instance, tab: "docker") %>
+<div class="svc-scrim" aria-hidden="true"></div>
+<dialog id="docker_dialog" class="svc-dialog" open aria-labelledby="docker_dialog_title" data-controller="drawer" data-drawer-close-url-value="<%= back %>"
+        data-drawer-opener-value="container_<%= container.name %>_details" data-action="cancel->drawer#cancel">
+  <div class="svc-dh"><h2 id="docker_dialog_title" class="wrap-anywhere"><%= container.name %></h2><%= link_to back, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %></div>
+  <div class="svc-db">
+    <dl class="svc-dl">
+      <dt>State</dt><dd><%= [ docker_state(container).first, docker_since(container)&.downcase_first ].compact.join(", ") %></dd>
+      <dt>Health check</dt><dd><%= container.health ? container.health.capitalize : "None" %></dd>
+      <dt>Image</dt><dd class="font-mono text-xs wrap-anywhere"><%= container.image || "Not known" %></dd>
+      <% unless container.newer.nil? %><dt>Newer build</dt><dd><%= container.newer ? "Yes" : "No" %></dd><% end %>
+      <dt>Ports</dt><dd><%= docker_ports(container) %></dd>
+      <dt>After a restart</dt><dd><%= container.starts_itself ? "Starts by itself" : "Stays stopped" %></dd>
+      <% unless container.looks_up_names.nil? %><dt>Looks up names</dt><dd><%= container.looks_up_names ? "Yes" : "No. #{docker_names_fix(container).delete_suffix('.')}" %></dd><% end %>
+    </dl>
+  </div>
+  <div class="svc-df"><%= link_to "Close", back, class: "btn", data: { action: "drawer#close" } %></div>
+</dialog>

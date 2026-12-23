@@ -1,8 +1,8 @@
 module Runs
   # Restart services (MOVE-RESTARTS-SERVICES, FR-6.7, FR-4.2): a VM's Docker daemon and its long-lived containers,
   # restarted so they take the VM's current network settings, and their resolvers checked. Started when a move of a VM
-  # whose services file lists docker is done (Runs::MoveWork#moved_on), and from the VM's Services tab for other network
-  # changes. ansible/services_restart.yml waits for a runner job, stops the containers in reverse order, restarts
+  # whose services file lists docker is done (Runs::MoveWork#moved_on), and from the instance's Docker tab
+  # (SERVICE-TABS-DOCKER), all of them or one container alone, which leaves Docker and the others running. ansible/services_restart.yml waits for a runner job, stops the containers in reverse order, restarts
   # docker.service, checks dockerd is active, starts them in order (dependencies, apps, kamal-proxy last) and checks
   # each one's upstream resolvers from the host. A failure fails the run, which offers Retry on its page; a move it
   # follows stays done.
@@ -18,28 +18,64 @@ module Runs
     NEEDED = %w[github_app vm_access vsphere].freeze
     parameter :tenant, :tenant
     parameter :instance, :name
+    parameter :container, :container, optional: true
     limits_concurrency to: 1, key: ->(run_id) { "ansible:#{Run.find(run_id).parameters['instance']}" }, duration: 1.hour
 
     MARKER = "OP_WORKS_SERVICES_RESTART ".freeze
     READS_REPORTS = true
+    UNKNOWN = "The console can't tell whether they are all back.".freeze
+    # A problem that is only of its lookups: it runs.
+    NAMES = /resolv|getent/
     HOST = /\A[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?\z/i
+
+    DOCKER_DOWN = "Docker didn't start again, so none of its containers run.".freeze
+    # How the summary of one that stopped before it touched a container ends, or is.
+    NOTHING = /[Nn]othing was restarted\.\z|isn't there any more\.\z|so it wasn't restarted\.\z|by a newer one\.\z|\ADocker isn't running\.\z/
+
+    # Whether a finished restart may have touched a container: its play began, as its log says however it ended, and it
+    # isn't known to have stopped before that.
+    def self.touched?(run) = !NOTHING.match?(run.summary.to_s) && run.log_lines.where("text LIKE '$ ansible-playbook services_restart.yml%'").exists?
+
+    # Whether how it ended isn't known: cut off, at its time limit, or without a report.
+    def self.unknown?(run) = run.failed? && touched?(run) && (run.summary.blank? || run.summary == UNKNOWN)
+
+    # Whether one that touched the container may have left it down.
+    def self.left_down?(run, name)
+      return false unless run.failed?
+      return true if unknown?(run) || run.summary == DOCKER_DOWN
+
+      run.summary[/\A(.+?) didn't start again\./, 1].to_s.split(/, and |, | and /).include?(name)
+    end
 
     def secrets_for(run) = super.merge("vsphere_password" => @credentials["vsphere"])
 
     def execute(run, log)
-      tenant, name = run.parameters.values_at("tenant", "instance")
-      # As the Services tab, which doesn't offer it: restarting this Docker would stop the worker doing it.
-      raise Runs::Failure.new("refused", "#{name} runs this console: nothing was restarted") if MoveRequest.console_named?(tenant, name)
+      tenant, name, @container = run.parameters.values_at("tenant", "instance", "container")
+      # Whoever started it: restarting this Docker would stop the worker doing it.
+      fail!(run, "refused", "#{name} runs this console: nothing was restarted.") if MoveRequest.console_named?(tenant, name)
 
+      request = DockerRequest.new(instance: Instance.current.find_by(tenant:, name:), place: run)
+      if run.started_by_type == "operator"
+        stop = request.stop
+        fail!(run, "refused", "#{stop} Nothing was restarted.") if stop
+        request.take_turn!(run)
+      end
+
+      # A container that isn't running is only started where the last restart that touched it left it so.
+      extra_vars = { services_restart_container: @container, services_restart_retry: request.retries?(@container, before: run) } if @container
       in_workspace(run) do |workspace|
         run.update_columns(commit_sha: clone(log, workspace))
         host = ansible_host(log, workspace, tenant, name)
         reach!(log, host, Tenant.by_key(tenant), name)
-        recap = playbook(log, workspace, host, {}, check: false, file: "services_restart.yml")
-        fail!(run, "check_failed", "The restart didn't finish#{": #{recap.unreachable} unreachable, #{recap.failed} failed" if recap}: try again.") unless recap&.finished?
+        recap = @recap = playbook(log, workspace, host, {}, check: false, file: "services_restart.yml", extra_vars:)
+        # The play's first task only signs in: past it, what was restarted isn't known.
+        fail!(run, "check_failed", "#{name} can't be reached. Nothing was restarted.") if recap&.unreachable&.positive? && recap.ok.zero?
+        fail!(run, "check_failed", UNKNOWN) unless recap&.finished?
 
         finished(run, log, name, reported(run))
       end
+    ensure
+      Runs.read_docker!(tenant:, name:, actor: Audit::SYSTEM) if @recap
     end
 
     private
@@ -66,27 +102,46 @@ module Runs
     end
 
     def finished(run, log, name, report)
-      fail!(run, "refused", "A runner job was still running after 30 minutes, so nothing was restarted. Try again once it ends.") if report["busy"]
-      fail!(run, "error", report["error"].to_s.first(300)) if report["error"].present?
+      fail!(run, "refused", "A GitHub job was still running after 30 minutes. Nothing was restarted.") if report["busy"]
+      if report["error"].present?
+        said = "#{report['error'].to_s.first(300).delete_suffix('.')}."
+        log.console(said)
+        fail!(run, "error", said.start_with?("The restart script stopped") ? UNKNOWN : said) # part way, so which are back isn't known
+      end
 
       docker = report["docker"].is_a?(Hash) ? report["docker"] : {}
       containers = Array(report["containers"]).grep(Hash)
       unless docker["active"]
         Array(docker["journal"]).last(20).each { log.console("  journal: #{_1.to_s.first(300)}") }
-        fail!(run, "check_failed", "Docker on #{name} isn't active after its restart (docker.service is #{docker['state'].to_s.first(20).presence || 'in an unknown state'}): " \
-                                   "#{containers.size} containers stopped and none started. Its last journal lines are in the log. Try again once Docker runs.")
+        log.console("docker.service is #{docker['state'].to_s.first(20).presence || 'in an unknown state'}.")
+        fail!(run, "check_failed", DOCKER_DOWN)
       end
 
       containers.each { log.console(line(_1)) }
-      bad = containers.select { _1["problem"].present? }
-      if bad.any?
-        fail!(run, "check_failed", "Docker on #{name} restarted, but #{bad.map { "#{_1['name']}: #{_1['problem']}" }.join('; ').first(400)}. Try again.")
-      end
+      fail!(run, "check_failed", trouble(containers)) if containers.any? { _1["problem"].present? }
 
-      summary = containers.empty? ? "Restarted Docker on #{name}; it has no long-lived containers." :
-                                    "Restarted Docker and #{containers.size} long-lived #{'container'.pluralize(containers.size)} on #{name}: each resolves through the host's nameservers."
+      summary = restarted(containers)
       run.update_columns(summary:)
       log.console(summary)
+    end
+
+    def restarted(containers)
+      return "Docker restarted. It had no containers to restart." if containers.empty?
+
+      down = containers.filter_map { _1["down_seconds"] }.max&.ceil
+      what = containers.one? ? containers.first["name"] : "#{containers.size} containers"
+      "#{what} restarted.#{" Down for #{down} #{'second'.pluralize(down)}#{' at most' unless containers.one?}." if down}"
+    end
+
+    # What is wrong with those that have a problem, and that the others are back.
+    def trouble(containers)
+      bad, good = containers.partition { _1["problem"].present? }
+      up, down = bad.partition { NAMES.match?(_1["problem"]) }
+      said = []
+      said << "#{down.map { _1['name'] }.to_sentence} didn't start again." if down.any?
+      said << "#{up.map { _1['name'] }.to_sentence} restarted, but can't look up names." if up.any?
+      said << (good.one? ? "The other one did." : "The other #{good.size} did.") if down.any? && up.empty? && good.any?
+      said.join(" ")
     end
 
     # One container's line: its name, what was done, how long it was down, and its check.

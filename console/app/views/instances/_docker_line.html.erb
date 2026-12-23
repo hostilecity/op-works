@@ -1,0 +1,13 @@
+<%# One status line of the Docker tab (mockup services-v3-docker-states.html). %>
+<%# locals: (instance:, line:, id:, blocked:) %>
+<% details = (link_to("Details", run_path(line.run)) if line.run) %>
+<div class="act-line <%= line.level %>" role="<%= line.level == :fail ? "alert" : "status" %>" id="<%= id %>">
+  <% if line.level %><%= status(line.level, "") %><% else %><span class="setting-spin" aria-hidden="true"></span><% end %>
+  <% button = line.refresh || (line.again && !blocked) %>
+  <span class="msg"><%= line.words %><% if button && details %> <%= details %><% end %></span>
+  <span class="end">
+    <% if line.refresh %><%= button_to "Check again", refresh_docker_instance_path(instance), class: "btn-outline btn-sm2" %>
+    <% elsif button %><%= link_to id == "docker_read_line" ? "Restart Docker" : "Retry", instance_path(instance, tab: "docker", **line.again), class: "btn-outline btn-sm2" %>
+    <% else %><%= details %><% end %>
+  </span>
+</div>

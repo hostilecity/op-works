@@ -3,7 +3,13 @@
 
 Run as root by services_restart.yml, once no runner job runs:
 
-    services_restart.py <name>
+    services_restart.py <name>                 Docker and every long-lived container, as below
+    services_restart.py <name> <container> [retry]
+                                               that container alone, then its check; Docker isn't restarted. One that isn't
+                                               running is refused, since docker restart would start it: an old release's,
+                                               say, beside the new one. retry: the restart before this one left it so
+    services_restart.py --read                 what the Docker tab shows (SERVICE-TABS-DOCKER), changing nothing
+    services_restart.py --prune                removes the images no container uses
 
 <name> is the name each container looks up with getent where its image has getent: the VM's own DNS name, which
 OPNsense's Unbound answers through the tenant's DNS rule, so the check needs no egress.
@@ -20,7 +26,8 @@ OPNsense's Unbound answers through the tenant's DNS rule, so the check needs no 
 5. Checks each: its resolv.conf's upstream resolvers (the "# ExtServers:" line behind Docker's embedded 127.0.0.11)
    must be the host's nameservers, never loopback or none; and, where the image has getent, that it resolves <name>.
 
-Prints one JSON object on stdout, which the play hands back to the worker.
+Prints one JSON object on stdout, which the play hands back to the worker. A container's environment, command and labels
+can hold secrets: no mode prints any of them.
 """
 import ipaddress
 import json
@@ -208,15 +215,187 @@ def check(container, name, host_text):
     return found
 
 
+def identity(container):
+    """What a deploy replaces a container by: Kamal's app, role and destination, or Compose's project and service. None for
+    one that is only ever made again under its own name, as kamal-proxy."""
+    labels = (container.get("Config") or {}).get("Labels") or {}
+    if labels.get("service") and labels.get("role"):
+        return ("kamal", labels["service"], labels["role"], labels.get("destination"))
+    if labels.get("com.docker.compose.project"):
+        return ("compose", labels["com.docker.compose.project"], labels.get("com.docker.compose.service"))
+    return None
+
+
+def is_up(container):
+    return (container.get("State") or {}).get("Status") in ("running", "restarting")
+
+
+def replaced(container, everything):
+    """Whether a newer one runs in this one's place: starting it would run an old release beside it."""
+    mine = identity(container)
+    return bool(mine) and not is_up(container) and any(c["Id"] != container["Id"] and is_up(c) and identity(c) == mine for c in everything)
+
+
+def every_container():
+    return inspect(sh(["docker", "ps", "--all", "--quiet", "--no-trunc"]).stdout.split())
+
+
 def listed(ids, saved):
     """The long-lived containers among those running (ids) and those an earlier run stopped and didn't start (saved),
     in order."""
     current = [c for c in inspect(ids) if long_lived(c)]
-    left = [c for c in inspect(saved) if long_lived(c) and c["Id"] not in {x["Id"] for x in current}]
+    left = [c for c in inspect(saved) if long_lived(c) and c["Id"] not in {x["Id"] for x in current} and not replaced(c, current)]
     return ordered(current + left)
 
 
+def host_resolv():
+    try:
+        with open("/etc/resolv.conf", encoding="utf-8") as handle:
+            return handle.read()
+    except OSError:
+        return ""
+
+
+def restart_one(name, wanted, retry=False):
+    """One container, by its name: looked up here again, since it may have gone since the tab was read."""
+    if not docker_active()[1]:
+        return {"docker": {"active": False}, "containers": [], "error": "Docker isn't running"}
+    found = [c for c in inspect_one(wanted) if name_of(c) == wanted]
+    if not found:
+        return {"docker": {"active": True}, "containers": [], "error": wanted + " isn't there any more"}
+    if not retry and not is_up(found[0]):
+        return {"docker": {"active": True}, "containers": [], "error": wanted + " isn't running, so it wasn't restarted"}
+    if replaced(found[0], every_container()):
+        return {"docker": {"active": True}, "containers": [], "error": wanted + " was replaced by a newer one"}
+    entry = {"name": wanted, "tier": tier(found[0]), "action": "restarted"}
+    before = time.monotonic()
+    done = sh(["docker", "restart", "--time", str(STOP_SECONDS), found[0]["Id"]], timeout=STOP_SECONDS + 120)
+    entry["down_seconds"] = round(time.monotonic() - before, 1)
+    if done.returncode != 0:
+        entry["problem"] = "it didn't start again"
+    else:
+        entry.update(check((inspect_one(found[0]["Id"]) or found)[0], name, host_resolv()))
+    return {"docker": {"active": True}, "containers": [entry]}
+
+
+MOST_CONTAINERS = 60
+MOST_IMAGES = 60
+UNITS = {"B": 1, "kB": 10**3, "KB": 10**3, "MB": 10**6, "GB": 10**9, "TB": 10**12}
+
+
+def size_of(text):
+    """Docker's "6.8GB (60%)" in bytes, or None."""
+    match = re.match(r"([0-9.]+(?:e[+-]?[0-9]+)?)\s*([kKMGT]?B)\b", text or "")
+    return round(float(match.group(1)) * UNITS[match.group(2)]) if match else None
+
+
+def kind(container):
+    labels = (container.get("Config") or {}).get("Labels") or {}
+    image = ((container.get("Config") or {}).get("Image") or "").split("@")[0].rsplit("/", 1)[-1].split(":")[0]
+    if tier(container) == 2:
+        return "proxy"
+    if "service" in labels and "role" in labels:
+        return "app"
+    return "postgres" if image == "postgres" else "other"
+
+
+def ports(container):
+    """The ports the host answers on for it, once each: those only the host itself can reach say so."""
+    found = set()
+    for bound in ((container.get("NetworkSettings") or {}).get("Ports") or {}).values():
+        for one in bound or []:
+            local = (one.get("HostIp") or "").startswith("127.") or one.get("HostIp") == "::1"
+            if (one.get("HostPort") or "").isdigit():
+                found.add((int(one["HostPort"]), local))
+    return [{"port": port, "local": local} for port, local in sorted(found)]
+
+
+def looks_up_names(container, host_text):
+    """Whether its lookups go to the host's nameservers; None when that can't be said."""
+    mode = (container.get("HostConfig") or {}).get("NetworkMode") or ""
+    path = container.get("ResolvConfPath") or ""
+    if not (container.get("State") or {}).get("Running") or mode in ("none", "host") or mode.startswith("container:") or not path:
+        return None
+    try:
+        with open(path, encoding="utf-8") as handle:
+            return resolver_problem(handle.read(), host_text) is None
+    except OSError:
+        return None
+
+
+def described(container, host_text):
+    state = container.get("State") or {}
+    config = container.get("Config") or {}
+    policy = ((container.get("HostConfig") or {}).get("RestartPolicy") or {}).get("Name") or "no"
+    return {"name": name_of(container), "kind": kind(container), "tier": tier(container), "state": state.get("Status"),
+            "health": (state.get("Health") or {}).get("Status"), "since": state.get("StartedAt") if state.get("Running") else state.get("FinishedAt"),
+            "restarts": container.get("RestartCount") or 0, "image": (config.get("Image") or "").split("@")[0], "image_id": container.get("Image"),
+            "ports": ports(container), "starts_itself": policy in LONG_LIVED_POLICIES, "long_lived": long_lived(container),
+            "looks_up_names": looks_up_names(container, host_text)}
+
+
+def image_name(image):
+    tags = image.get("RepoTags") or []
+    if tags:
+        return tags[0]
+    digests = image.get("RepoDigests") or []
+    return digests[0].split("@")[0] + ", older" if digests else (image.get("Id") or "").replace("sha256:", "")[:12]
+
+
+def images():
+    out = sh(["docker", "image", "ls", "--quiet", "--no-trunc"])
+    ids = sorted(set(out.stdout.split()))
+    if not ids:
+        return []
+    found = sh(["docker", "image", "inspect", *ids])
+    try:
+        return json.loads(found.stdout)
+    except ValueError:
+        return []
+
+
+def read():
+    state, up = docker_active()
+    if not up:
+        return {"active": False, "state": state}
+    everything = every_container()
+    kept = [c for c in everything if not (c.get("HostConfig") or {}).get("AutoRemove")]
+    here = images()
+    used = {c.get("Image") for c in everything}
+    unused = sorted((i for i in here if i.get("Id") not in used), key=lambda i: -(i.get("Size") or 0))
+    digests = {i.get("Id"): [d.split("@")[1] for d in i.get("RepoDigests") or [] if "@" in d] for i in here}
+    disk = {}
+    for line in sh(["docker", "system", "df", "--format", "{{json .}}"], timeout=300).stdout.splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        disk[row.get("Type")] = {"bytes": size_of(row.get("Size")), "freed": size_of(row.get("Reclaimable"))}
+    host_text = host_resolv()
+    containers = [dict(described(c, host_text), replaced=replaced(c, everything), digests=digests.get(c.get("Image"), [])) for c in ordered(kept)]
+    return {"active": True, "version": sh(["docker", "version", "--format", "{{.Server.Version}}"]).stdout.strip(),
+            "containers": containers[:MOST_CONTAINERS], "more_containers": max(len(containers) - MOST_CONTAINERS, 0), "disk": disk,
+            "unused": [{"name": image_name(i), "bytes": i.get("Size")} for i in unused[:MOST_IMAGES]], "unused_count": len(unused)}
+
+
+def prune():
+    if not docker_active()[1]:
+        return {"error": "Docker isn't running"}
+    before = {i.get("Id") for i in images()}
+    done = sh(["docker", "image", "prune", "--all", "--force"], timeout=1200)
+    if done.returncode != 0:
+        return {"error": "Docker couldn't remove them"}
+    freed = re.search(r"^Total reclaimed space: (.+)$", done.stdout, re.M)
+    return {"removed": len(before - {i.get("Id") for i in images()}), "bytes": size_of(freed.group(1)) if freed else None}
+
+
 def main(argv):
+    if argv[1] == "--read":
+        return read()
+    if argv[1] == "--prune":
+        return prune()
+    if len(argv) > 2 and argv[2]:
+        return restart_one(argv[1], argv[2], argv[3:] == ["retry"])
     name = argv[1]
     saved = load_state()
     running = sh(["docker", "ps", "--quiet", "--no-trunc"])
@@ -245,11 +424,7 @@ def main(argv):
         now_running = sh(["docker", "ps", "--quiet", "--no-trunc"])
         containers = listed(now_running.stdout.split() if now_running.returncode == 0 else [], saved)
 
-    try:
-        with open("/etc/resolv.conf", encoding="utf-8") as handle:
-            host_text = handle.read()
-    except OSError:
-        host_text = ""
+    host_text = host_resolv()
 
     report = []
     failed = []

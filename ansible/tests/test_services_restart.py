@@ -6,6 +6,7 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 import subprocess
 import tempfile
 import unittest
@@ -283,12 +284,152 @@ class ReportTest(unittest.TestCase):
         variables["services_restart"] = registered
         return Templar(loader=DataLoader(), variables=variables).template(trust_as_template(task["ansible.builtin.debug"]["msg"]))
 
+    def test_what_the_script_is_given(self):
+        task = next(t for t in yaml.safe_load((ROOT / "services_restart.yml").read_text())[0]["tasks"] if "ansible.builtin.script" in t)
+        for given, wanted in (({}, ["web-1.example.net", ""]), ({"services_restart_container": "shop-web-1"}, ["web-1.example.net", "shop-web-1"]),
+                              ({"services_restart_container": "shop-web-1", "services_restart_retry": True}, ["web-1.example.net", "shop-web-1", "retry"])):
+            variables = {"inventory_hostname": "web-1.example.net", "services_restart_container": "", "services_restart_retry": False, **given}
+            cmd = Templar(loader=DataLoader(), variables=variables).template(trust_as_template(task["ansible.builtin.script"]["cmd"]))
+            self.assertEqual(shlex.split(cmd)[1:], wanted)
+
     def test_passes_the_scripts_report_on(self):
         self.assertEqual(self.report({"rc": 0, "stdout": '{"docker": {"active": true}, "containers": []}\n', "stderr": ""}),
                          'OP_WORKS_SERVICES_RESTART {"docker": {"active": true}, "containers": []}')
 
     def test_a_script_that_stopped_reports_an_error(self):
         self.assertEqual(self.report({"rc": 1, "stdout": "", "stderr": "Traceback"}), 'OP_WORKS_SERVICES_RESTART {"error": "The restart script stopped (exit 1): Traceback"}')
+
+class TabTest(unittest.TestCase):
+    """What the Docker tab reads, one container's restart and the image clean-up (SERVICE-TABS-DOCKER)."""
+
+    def docker(self, containers, images=(), prune="Total reclaimed space: 4.1GB\n", active=True):
+        held = {c["Id"]: c for c in containers}
+        calls = []
+
+        def answer(argv, timeout=120):
+            calls.append(argv)
+            out, code = "", 0
+            if argv[:2] == ["systemctl", "is-active"]:
+                out = "active\n" if active else "failed\n"
+            elif argv[:2] == ["docker", "info"]:
+                code = 0 if active else 1
+            elif argv[:2] == ["docker", "ps"]:
+                out = "\n".join(held)
+            elif argv[:2] == ["docker", "inspect"]:
+                found = [c for i in argv[2:] for c in held.values() if i in (c["Id"], restart.name_of(c))]
+                out, code = json.dumps(found), 0 if len(found) == len(argv) - 2 else 1
+            elif argv[:3] == ["docker", "image", "ls"]:
+                out = "\n".join(i["Id"] for i in images)
+            elif argv[:3] == ["docker", "image", "inspect"]:
+                out = json.dumps([i for i in images if i["Id"] in argv[3:]])
+            elif argv[:3] == ["docker", "image", "prune"]:
+                out = prune
+            elif argv[:3] == ["docker", "system", "df"]:
+                out = '{"Type":"Images","Size":"6.8GB","Reclaimable":"4.1GB (60%)"}\nnonsense\n'
+            elif argv[:2] == ["docker", "version"]:
+                out = "28.5.1\n"
+            return subprocess.CompletedProcess(argv, code, out, "")
+
+        return answer, calls
+
+    def run_with(self, answer, *args):
+        with mock.patch.object(restart, "sh", answer), mock.patch.object(restart, "host_resolv", lambda: HOST):
+            return restart.main(["services_restart.py", *args])
+
+    def web(self):
+        found = container("w" * 64, "shop-web-1", labels={"service": "shop", "role": "web", "note": "LABEL-SECRET"}, image="ghcr.io/example/shop:1@sha256:abc")
+        found["Config"].update(Env=["DB_PASSWORD=ENV-SECRET"], Cmd=["run", "--token=CMD-SECRET"])
+        found["State"].update(Status="running", StartedAt="2026-12-21T10:00:00Z", Health={"Status": "healthy", "Log": [{"Output": "HEALTH-SECRET"}]})
+        found.update(Image="sha256:one", RestartCount=2, Args=["CMD-SECRET"],
+                     NetworkSettings={"Ports": {"443/tcp": [{"HostIp": "0.0.0.0", "HostPort": "443"}, {"HostIp": "::", "HostPort": "443"}], "5432/tcp": [{"HostIp": "127.0.0.1", "HostPort": "5432"}], "80/tcp": None}})
+        return found
+
+    IMAGES = [{"Id": "sha256:one", "RepoTags": ["ghcr.io/example/shop:1"], "RepoDigests": ["ghcr.io/example/shop@sha256:d1"], "Size": 9},
+              {"Id": "sha256:two", "RepoTags": [], "RepoDigests": ["postgres@sha256:d2"], "Size": 7}, {"Id": "sha256:three", "RepoTags": ["shop:0"], "RepoDigests": [], "Size": 8}]
+
+    def test_reads_the_tabs_fields_and_never_an_environment_command_label_or_health_output(self):
+        answer, calls = self.docker([self.web(), container("r", "runner-job", auto_remove=True)], self.IMAGES)
+        report = self.run_with(answer, "--read")
+        self.assertNotIn("SECRET", json.dumps(report))
+        self.assertEqual([c["name"] for c in report["containers"]], ["shop-web-1"])
+        found = report["containers"][0]
+        self.assertEqual({k: found[k] for k in ("kind", "state", "health", "restarts", "image", "starts_itself", "digests")},
+                         {"kind": "app", "state": "running", "health": "healthy", "restarts": 2, "image": "ghcr.io/example/shop:1", "starts_itself": True, "digests": ["sha256:d1"]})
+        self.assertEqual(found["ports"], [{"port": 443, "local": False}, {"port": 5432, "local": True}])
+        self.assertEqual(report["disk"], {"Images": {"bytes": 6800000000, "freed": 4100000000}})
+        self.assertEqual((report["unused"], report["unused_count"]), ([{"name": "shop:0", "bytes": 8}, {"name": "postgres, older", "bytes": 7}], 2))
+        changing = {"stop", "start", "restart", "rm", "exec", "prune", "pull"}
+        self.assertFalse([c for c in calls if changing & set(c)])
+
+    def test_docker_down_is_all_a_read_says(self):
+        answer, _ = self.docker([], active=False)
+        self.assertEqual(self.run_with(answer, "--read"), {"active": False, "state": "failed"})
+
+    def test_restarts_one_and_leaves_docker_and_the_others(self):
+        answer, calls = self.docker([self.web(), container("p", "postgres")])
+        report = self.run_with(answer, "web-vm.example.net", "shop-web-1")
+        self.assertEqual([c for c in calls if "restart" in c or "stop" in c], [["docker", "restart", "--time", "10", "w" * 64]])
+        self.assertEqual([(c["name"], c["problem"]) for c in report["containers"]], [("shop-web-1", None)])
+
+    def test_one_that_isnt_running_is_started_only_by_a_retry(self):
+        for status in ("exited", "created", "paused", "dead"):
+            web = self.web()
+            web["State"].update(Status=status, Running=False)
+            answer, calls = self.docker([web])
+            self.assertEqual(self.run_with(answer, "x", "shop-web-1")["error"], "shop-web-1 isn't running, so it wasn't restarted")
+            self.assertFalse([c for c in calls if "restart" in c])
+            self.run_with(answer, "x", "shop-web-1", "retry")
+            self.assertTrue([c for c in calls if "restart" in c])
+        web["State"].update(Status="restarting")
+        answer, calls = self.docker([web])
+        self.run_with(answer, "x", "shop-web-1")
+        self.assertTrue([c for c in calls if "restart" in c])
+
+    def test_a_retry_never_starts_one_that_a_deploy_replaced(self):
+        def named(cid, name, status, **labels):
+            made = container(cid, name, labels={"service": "shop", "role": "web", **labels}, running=status == "running")
+            made["State"]["Status"] = status
+            return made
+
+        old = named("o", "shop-web-old", "exited")
+        for other, refused in ((named("n", "shop-web-new", "running"), True), (named("n", "shop-web-new", "restarting"), True), (named("n", "shop-web-new", "exited"), False),
+                               (named("n", "shop-job-new", "running", role="job"), False), (named("n", "shop-web-stg", "running", destination="staging"), False)):
+            answer, calls = self.docker([old, other])
+            report = self.run_with(answer, "x", "shop-web-old", "retry")
+            self.assertEqual(report.get("error"), "shop-web-old was replaced by a newer one" if refused else None, other["Name"])
+            self.assertEqual(bool([c for c in calls if "restart" in c]), not refused)
+            self.assertEqual({c["name"]: c["replaced"] for c in self.run_with(answer, "--read")["containers"]}, {"shop-web-old": refused, other["Name"][1:]: False})
+        proxy = container("p", "kamal-proxy", image="basecamp/kamal-proxy:v1", running=False)
+        proxy["State"]["Status"] = "exited"
+        answer, calls = self.docker([proxy, named("n", "shop-web-new", "running")])
+        self.assertIsNone(self.run_with(answer, "x", "kamal-proxy", "retry").get("error"))
+        # Nor does Restart all, from the list an earlier one kept.
+        new = named("n", "shop-web-new", "running")
+        with mock.patch.object(restart, "inspect", lambda ids: [c for c in (old, new) if c["Id"] in ids]):
+            self.assertEqual([c["Id"] for c in restart.listed(["n"], ["o"])], ["n"])
+
+    def test_one_that_is_gone_or_only_an_id_restarts_nothing(self):
+        answer, calls = self.docker([self.web()])
+        for wanted in ("shop-web-2", "w" * 64):
+            self.assertEqual(self.run_with(answer, "x", wanted)["error"], wanted + " isn't there any more")
+        self.assertFalse([c for c in calls if "restart" in c])
+
+    def test_prune_counts_what_went(self):
+        images = list(self.IMAGES)
+        answer, calls = self.docker([self.web()], images)
+
+        def pruning(argv, timeout=120):
+            done = answer(argv, timeout)
+            if argv[:3] == ["docker", "image", "prune"]:
+                del images[1:]
+            return done
+
+        self.assertEqual(self.run_with(pruning, "--prune"), {"removed": 2, "bytes": 4100000000})
+        self.assertIn(["docker", "image", "prune", "--all", "--force"], calls)
+
+    def test_sizes_as_docker_prints_them(self):
+        self.assertEqual([restart.size_of(t) for t in ("0B", "12.5kB (3%)", "438MB", "1.234GB (100%)", "", None, "x")], [0, 12500, 438000000, 1234000000, None, None, None])
+
 
 
 if __name__ == "__main__":

@@ -1,0 +1,46 @@
+---
+# Remove the images no container uses (SERVICE-TABS-DOCKER, FR-4.2): the console's docker_prune run, limited to one host.
+# Images of stopped containers stay, and so does the build cache. A runner's job may have just built or pulled one that no
+# container uses yet, so nothing is removed while one runs. A deploy from elsewhere can't be seen. Prints one line the
+# worker reads back: OP_WORKS_DOCKER_PRUNE {...}.
+- name: Remove unused images
+  hosts: docker
+  remote_user: engineer
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Look for a runner job
+      ansible.builtin.command:
+        argv: [pgrep, -f, "[b]in[^/]*/Runner[.]Worker"]
+      register: docker_prune_job
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Report a runner job running
+      ansible.builtin.debug:
+        msg: "OP_WORKS_DOCKER_PRUNE {{ {'busy': true} | to_json }}"
+      when: docker_prune_job.rc == 0
+
+    - name: Stop while a runner job runs
+      ansible.builtin.meta: end_host
+      when: docker_prune_job.rc == 0
+
+    - name: Remove unused images
+      ansible.builtin.script:
+        cmd: roles/docker/files/services_restart.py --prune
+        executable: python3
+      register: docker_prune
+      changed_when: true
+      failed_when: false
+      check_mode: false
+
+    - name: Report it
+      vars:
+        docker_prune_stopped: >-
+          {{ {'error': 'The script stopped (exit ' ~ (docker_prune.rc | default('none')) ~ ')'} | to_json }}
+      ansible.builtin.debug:
+        msg: >-
+          OP_WORKS_DOCKER_PRUNE {{ (docker_prune.stdout | from_json | to_json)
+          if (docker_prune.rc | default(1) == 0 and (docker_prune.stdout | default('') | trim).startswith('{'))
+          else docker_prune_stopped }}

@@ -63,6 +63,11 @@ RSpec.describe Runs::ServicesRestartJob do
     stub_const("#{described_class}::KNOWN_HOSTS", -> { workspaces.join("known_hosts") })
   end
 
+  before do
+    Instance.create!(tenant: "web", name: "web", address: "module.web", in_git: true, in_state: true, power_state: "on", observed_at: Time.current)
+    InstanceService.create!(tenant: "web", name: "web", state: "generated", services: { "docker" => {} }, commit_sha: "a" * 40, synced_at: Time.current)
+  end
+
   after { FileUtils.rm_rf([ fake, workspaces ]) }
 
   it "never restarts the console's own instance" do
@@ -76,7 +81,7 @@ RSpec.describe Runs::ServicesRestartJob do
   it "connects at the address the guest tools report in the tenant's pool, restarts Docker and the containers, and logs each one's downtime and check" do
     answer({ "docker" => { "active" => true, "state" => "active" }, "containers" => containers })
     run = restart
-    expect(run).to have_attributes(state: "succeeded", summary: "Restarted Docker and 3 long-lived containers on web: each resolves through the host's nameservers.")
+    expect(run).to have_attributes(state: "succeeded", summary: "3 containers restarted. Down for 12 seconds at most.")
     expect(calls.last["args"]).to include("services_restart.yml", "--limit", host)
     expect(calls.last["args"]).not_to include("--check")
     expect(guest).to have_received(:ipv4).with("web")
@@ -90,7 +95,7 @@ RSpec.describe Runs::ServicesRestartJob do
     expect(AuditEvent.where(target_type: "Run", target_id: run.id).pluck(:action)).to match_array(%w[run.started run.finished])
 
     answer({ "docker" => { "active" => true, "state" => "active" }, "containers" => [] })
-    expect(restart.summary).to eq("Restarted Docker on web; it has no long-lived containers.")
+    expect(restart.summary).to eq("Docker restarted. It had no containers to restart.")
   end
 
   it "refuses an address outside the tenant's pool, or none, and fails when vSphere can't be read, restarting nothing" do
@@ -113,6 +118,7 @@ RSpec.describe Runs::ServicesRestartJob do
   it "reaches a legacy tenant's VM by its DNS name, and refuses an inventory name that isn't a host name" do
     answer({ "docker" => { "active" => true }, "containers" => [] }, recap: "ok=4 changed=1 unreachable=0 failed=0").then { fake.join("out").write(fake.join("out").read.gsub(host, "web-legacy.example.net")) }
     Tenant.legacy_row!("fleet")
+    [ Instance, InstanceService ].each { |records| records.update_all(tenant: "legacy/fleet") }
     run = restart(tenant: "legacy/fleet")
     expect(run).to have_attributes(state: "succeeded")
     expect(lines(run)).to include("fleet is a legacy tenant, with no address pool: connecting to web-legacy.example.net by its DNS name.")
@@ -120,39 +126,41 @@ RSpec.describe Runs::ServicesRestartJob do
     expect(connection["ansible_ssh_args"]).not_to include("HostKeyAlias")
     expect(guest).not_to have_received(:ipv4)
 
+    [ Instance, InstanceService ].each { |records| records.update_all(tenant: "web") }
     fake.join("inventory.json").write({ "_meta" => { "hostvars" => { "web -oProxyCommand=x" => { "instance_tenant" => "web", "instance_name" => "web" } } } }.to_json)
     expect(lines(restart).last).to eq("Failed: the inventory's name for web (web -oProxyCommand=x) isn't a host name")
   end
 
   it "fails with Retry when a runner job runs, Docker doesn't come back, a container's check fails, or the play doesn't finish or report" do
     answer({ "busy" => true })
-    expect(restart).to have_attributes(state: "failed", failure_reason: "refused", summary: "A runner job was still running after 30 minutes, so nothing was restarted. Try again once it ends.")
+    expect(restart).to have_attributes(state: "failed", failure_reason: "refused", summary: "A GitHub job was still running after 30 minutes. Nothing was restarted.")
 
     answer({ "docker" => { "active" => false, "state" => "failed", "journal" => [ "dockerd: failed to start daemon" ] }, "containers" => containers.map { _1.slice("name", "tier").merge("action" => "not started") } })
     run = restart
     expect(run).to have_attributes(failure_reason: "check_failed",
-                                   summary: "Docker on web isn't active after its restart (docker.service is failed): 3 containers stopped and none started. " \
-                                            "Its last journal lines are in the log. Try again once Docker runs.")
+                                   summary: "Docker didn't start again, so none of its containers run.")
     expect(lines(run)).to include("  journal: dockerd: failed to start daemon")
     answer({ "docker" => "nonsense" })
-    expect(restart.summary).to start_with("Docker on web isn't active after its restart (docker.service is in an unknown state): 0 containers")
+    expect(lines(restart)).to include("docker.service is in an unknown state.")
 
     bad = containers.dup
     bad[1] = bad[1].merge("problem" => "its upstream resolvers are loopback (127.0.0.1, ::1), which answer nothing")
     answer({ "docker" => { "active" => true, "state" => "active" }, "containers" => bad })
     run = restart
     expect(run).to have_attributes(failure_reason: "check_failed",
-                                   summary: "Docker on web restarted, but web-web-1a2b: its upstream resolvers are loopback (127.0.0.1, ::1), which answer nothing. Try again.")
+                                   summary: "web-web-1a2b restarted, but can't look up names.")
     expect(lines(run)).to include("web-web-1a2b: started, down 9.8 s; its upstream resolvers are loopback (127.0.0.1, ::1), which answer nothing")
     answer({ "docker" => { "active" => true }, "containers" => [ { "name" => "x", "action" => "gone", "problem" => "it was removed during the restart" } ] })
     expect(lines(restart)).to include("x: gone; it was removed during the restart")
 
     answer({ "error" => "The restart script stopped (exit 1): Traceback" })
-    expect(restart).to have_attributes(failure_reason: "error", summary: "The restart script stopped (exit 1): Traceback")
-    answer(nil, recap: "ok=1 changed=0 unreachable=1 failed=0")
-    expect(restart).to have_attributes(failure_reason: "check_failed", summary: "The restart didn't finish: 1 unreachable, 0 failed: try again.")
+    expect(restart).to have_attributes(failure_reason: "error", summary: "The console can't tell whether they are all back.")
+    answer(nil, recap: "ok=0 changed=0 unreachable=1 failed=0")
+    expect(restart).to have_attributes(failure_reason: "check_failed", summary: "web can't be reached. Nothing was restarted.")
+    answer(nil, recap: "ok=1 changed=0 unreachable=1 failed=0") # it got in, and was cut off later
+    expect(restart).to have_attributes(failure_reason: "check_failed", summary: "The console can't tell whether they are all back.")
     fake.join("out").write("PLAY RECAP ****\n")
-    expect(restart.summary).to eq("The restart didn't finish: try again.")
+    expect(restart.summary).to eq("The console can't tell whether they are all back.")
     answer(nil)
     expect(lines(restart).last).to eq("Failed: The play reported nothing.")
     [ "OP_WORKS_SERVICES_RESTART {", "OP_WORKS_SERVICES_RESTART []" ].each do |message|
@@ -160,4 +168,140 @@ RSpec.describe Runs::ServicesRestartJob do
       expect(lines(restart).last).to eq("Failed: The play's report isn't the shape services_restart.yml prints.")
     end
   end
+
+  it "restarts one container alone when it is named, and says which didn't come back" do
+    answer({ "docker" => { "active" => true }, "containers" => [ containers.last ] })
+    run = Runs.restart_services!(tenant: "web", name: "web", actor: operator, container: "kamal-proxy")
+    described_class.perform_now(run.id)
+    expect(run.reload).to have_attributes(state: "succeeded", summary: "kamal-proxy restarted. Down for 12 seconds.")
+    expect(calls.last["args"]).to include({ services_restart_container: "kamal-proxy", services_restart_retry: false }.to_json)
+    expect(Run.where(job_type: "docker_read", root: "web").count).to eq(1) # what it left is read next
+
+    answer({ "docker" => { "active" => true }, "containers" => [ *containers.first(2), containers.last.merge("problem" => "docker start failed: no") ] })
+    expect(restart.summary).to eq("kamal-proxy didn't start again. The other 2 did.")
+    answer({ "docker" => { "active" => true }, "containers" => [], "error" => "kamal-proxy isn't there any more" })
+    expect(restart).to have_attributes(failure_reason: "error", summary: "kamal-proxy isn't there any more.")
+  end
+
+  # Which stopped container a restart may start: the one that the last restart to touch it may have left down.
+  describe "a Retry" do
+    let(:request) { DockerRequest.new(instance: Instance.find_by!(name: "web")) }
+
+    def one(name = "kamal-proxy")
+      run = Runs.restart_services!(tenant: "web", name: "web", actor: operator, container: name)
+      described_class.perform_now(run.id)
+      run.reload
+    end
+
+    def down! = answer({ "docker" => { "active" => true }, "containers" => [ containers.last.merge("problem" => "it didn't start again") ] })
+
+    def up! = answer({ "docker" => { "active" => true }, "containers" => containers })
+
+    def retry_given = JSON.parse(calls.last["args"].find { _1.include?("services_restart_retry") })["services_restart_retry"]
+
+    it "may start the one a restart of it left down, until it is back" do
+      down!
+      one
+      expect(retry_given).to be(false)
+      expect([ request.retries?("kamal-proxy"), request.retries?("postgres") ]).to eq([ true, false ])
+      up!
+      one
+      expect(retry_given).to be(true)
+      expect(request.retries?("kamal-proxy")).to be(false)
+    end
+
+    it "looks past restarts of another container, and those that touched nothing" do
+      down!
+      one
+      up!
+      one("postgres")
+      answer(nil, recap: "ok=0 changed=0 unreachable=1 failed=0")
+      one
+      restart
+      answer({ "busy" => true })
+      restart
+      answer({ "docker" => { "active" => true }, "containers" => [], "error" => "kamal-proxy was replaced by a newer one" })
+      one
+      allow(guest).to receive(:ipv4).and_return(nil)
+      one # refused before its play
+      expect(request.retries?("kamal-proxy")).to be(true)
+    end
+
+    it "counts Restart all: by the names it left down, all of them with Docker, and as over once it brought them back" do
+      answer({ "docker" => { "active" => true }, "containers" => containers.map { _1["name"] == "web-web-1a2b" ? _1 : _1.merge("problem" => "docker start failed: no") } })
+      expect(restart.summary).to eq("postgres and kamal-proxy didn't start again. The other one did.")
+      expect(%w[postgres kamal-proxy web-web-1a2b].map { request.retries?(_1) }).to eq([ true, true, false ])
+      answer({ "docker" => { "active" => false }, "containers" => [] })
+      restart
+      expect(request.retries?("web-web-1a2b")).to be(true)
+      answer({ "docker" => { "active" => true }, "containers" => [ containers.first.merge("problem" => "its resolv.conf names no upstream resolver") ] })
+      restart
+      expect(request.retries?("postgres")).to be(false) # it runs
+      up!
+      restart
+      expect(request.retries?("kamal-proxy")).to be(false)
+    end
+
+    it "counts one that ran past its limit, was cut off, or reported nothing as one that may have left it down" do
+      up!
+      fake.join("ansible-playbook").write(fake.join("ansible-playbook").read.sub(/^for a;/, "sleep 5\nfor a;"))
+      stub_const("Runs::ServicesRestartJob::ANSIBLE_TIMEOUT", 1)
+      expect(one).to have_attributes(state: "failed", failure_reason: "error", summary: nil)
+      expect(described_class.unknown?(Run.where(job_type: "services_restart").last)).to be(true)
+      expect(request.retries?("kamal-proxy")).to be(true)
+      Run.where(job_type: "services_restart").last.update_columns(failure_reason: "interrupted")
+      expect(request.retries?("kamal-proxy")).to be(true)
+    end
+  end
+
+  describe "its turn" do
+    def asked = Runs.restart_services!(tenant: "web", name: "web", actor: operator)
+
+
+    it "waits, parked, while a change of the instance has its own, then goes on" do
+      answer({ "docker" => { "active" => true }, "containers" => containers })
+      change = instance_double(ChangeRequest, kind: "resize", instance_name: "web", renamed_from: nil)
+      allow_any_instance_of(RebootBoard).to receive(:change_on).with("web").and_return(change)
+      run = asked
+      described_class.perform_now(run.id)
+      expect(run.reload).to be_parked
+      expect(calls_made).to be_empty
+
+      allow(change).to receive(:instance_name).and_return("another")
+      described_class.perform_now(run.id)
+      expect(run.reload.state).to eq("succeeded")
+    end
+
+    it "is refused once it waited too long, and one that never started is ended, so that no change waits for it" do
+      run = asked
+      travel 16.minutes
+      Runs.recover_interrupted!
+      expect(run.reload).to have_attributes(state: "failed", failure_reason: "refused", summary: "It waited too long. Nothing was changed.")
+      late = asked
+      travel 16.minutes
+      described_class.perform_now(late.id)
+      expect(late.reload).to have_attributes(state: "failed", summary: "It waited too long. Nothing was restarted.")
+    end
+
+    it "goes first when a change of the instance hasn't had its own yet, but not for another instance's or another kind" do
+      change = ->(**given) { instance_double(ChangeRequest, kind: "resize", instance_name: "web", renamed_from: nil, roots: [ "web" ], **given) }
+      expect(DockerRequest.at_work(change.())).to be_nil
+      run = asked
+      expect(DockerRequest.at_work(change.())).to eq(run)
+      expect(DockerRequest.at_work(change.(kind: "rename", instance_name: "new", renamed_from: "web"))).to eq(run)
+      [ { instance_name: "other" }, { kind: "services" }, { roots: [ "legacy/fleet" ] } ].each { expect(DockerRequest.at_work(change.(**_1))).to be_nil }
+      run.update_columns(state: "succeeded")
+      expect(DockerRequest.at_work(change.())).to be_nil
+    end
+
+    it "never on the console's own instance, whatever started it" do
+      run = asked
+      allow(MoveRequest).to receive(:console_vm?).and_return(true)
+      described_class.perform_now(run.id)
+      expect(run.reload).to have_attributes(state: "failed", failure_reason: "refused", summary: "web runs this console: nothing was restarted.")
+      expect(calls_made).to be_empty
+    end
+  end
+
+  def calls_made = fake.join("calls").file? ? calls : []
 end

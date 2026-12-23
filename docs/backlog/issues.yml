@@ -1259,7 +1259,7 @@
   goal: "An instance with docker has a Docker tab: its containers with their state and details, their logs on demand, restarts, and removing unused images, each action an audited run."
   done:
   - "One read-only docker_read run fills the tab, hourly and by Refresh, and keeps no container's environment, command or labels; restarts are the services_restart run, for all or one, and wait their turn."
-  - "Logs are read only when asked for, hidden as well as we can, shown only to who asked and stored nowhere: a marker in a container's log is found in no table, file, log or error report."
+  - "Logs are read only when asked for, hidden as well as we can, shown only to who asked and never stored in a readable form: a marker in a container's log is found in no table, file, log or error report."
   - "Remove unused images keeps every image a container uses, stopped ones too, and asks first; each action is in Activity with who started it. The built screens match the mockups redrawn on 2026-12-23."
   blocked_by: [SERVICES-MARKETPLACE, MOVE-RESTARTS-SERVICES]
 
