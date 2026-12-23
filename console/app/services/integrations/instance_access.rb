@@ -8,9 +8,9 @@ module Integrations
       # Why no instance can be made or rebuilt now, or nil: the console couldn't sign in to it. One not tested yet is let
       # through: the worker opens the key before it plans.
       def refusal(integration = Integration.for("vm_access"))
-        return "Instance access isn't set up, so the console couldn't sign in to it" unless integration.set_up?
+        return "Instance access isn't set up, so the console couldn't sign in to the instance" unless integration.set_up?
 
-        "Instance access failed its last test, so the console couldn't sign in to it" if integration.status == :failed
+        "Instance access failed its last test, so the console couldn't sign in to the instance" if integration.status == :failed
       end
 
       # An OpenSSH public key's fingerprint, as ssh-keygen -l says it.

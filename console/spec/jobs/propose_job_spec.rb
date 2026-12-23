@@ -91,7 +91,7 @@ RSpec.describe Runs::ProposeJob do
       Integration.for("vm_access").destroy!
       described_class.perform_now(run.id)
       expect(run.reload).to have_attributes(state: "failed", failure_reason: "refused")
-      expect(change.reload.failure).to eq("Instance access isn't set up, so the console couldn't sign in to it: set it up in Settings, Integrations. Nothing was planned")
+      expect(change.reload.failure).to eq("Instance access isn't set up, so the console couldn't sign in to the instance: set it up in Settings, Integrations. Nothing was planned")
       expect(fake.join("calls")).not_to exist
       vm_access!.update_columns(credential_box: "nonsense")
       change.update_columns(state: "proposing")

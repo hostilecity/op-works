@@ -5,11 +5,11 @@ RSpec.describe Integrations::InstanceAccess do
   def instance!(name, key, **) = Instance.create!(tenant: "legacy/fleet", name:, address: "module.#{name}", in_git: true, in_state: true, console_key: key, **)
 
   it "refuses without a key, and with one that failed its last test, but not one still to be tested" do
-    expect(described_class.refusal).to eq("Instance access isn't set up, so the console couldn't sign in to it")
+    expect(described_class.refusal).to eq("Instance access isn't set up, so the console couldn't sign in to the instance")
     vm_access!
     expect(described_class.refusal).to be_nil
     vm_access!(state: "failed")
-    expect(described_class.refusal).to eq("Instance access failed its last test, so the console couldn't sign in to it")
+    expect(described_class.refusal).to eq("Instance access failed its last test, so the console couldn't sign in to the instance")
     Integration.for("vm_access").update_columns(last_check_state: nil)
     expect(described_class.refusal).to be_nil
   end

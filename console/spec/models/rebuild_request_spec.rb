@@ -95,7 +95,7 @@ RSpec.describe RebuildRequest do
     expect(refusal).to eq("db-1 has disks its file doesn't declare: rebuild it in a pull request.")
     instance.update!(disk_count: 2)
     vm_access!(state: "failed") # its new disk would let the console in with this key alone
-    expect(refusal).to eq("Instance access failed its last test, so the console couldn't sign in to it. Set it up in Settings, Integrations, then rebuild db-1.")
+    expect(refusal).to eq("Instance access failed its last test, so the console couldn't sign in to the instance. Set it up in Settings, Integrations, then rebuild db-1.")
     vm_access!
     # A static MAC address outside ESXi's range, which ESXi refuses at power-on (owner, 2026-12-21).
     requested.update_columns(files: [ { "write" => values.merge("mac_address" => mac) } ])

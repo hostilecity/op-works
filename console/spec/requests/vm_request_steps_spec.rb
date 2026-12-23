@@ -219,12 +219,12 @@ RSpec.describe "Request instance: its steps", :request_steps, :signed_in, type: 
   it "says at once that no instance can be made without Instance access, or once its test failed, and goes no further" do
     vm_access!(state: "failed")
     open_step("instance")
-    expect(page.at_css("#no_access").text.squish).to eq("Instance access failed its last test, so the console couldn't sign in to it.Open Instance access")
+    expect(page.at_css("#no_access").text.squish).to eq("Instance access failed its last test, so the console couldn't sign in to the instance.Open Instance access")
     Integration.for("vm_access").destroy!
     press("instance", defaults)
     follow
     expect(page.at_css("#step_heading").text).to eq("Instance")
-    expect(page.at_css("#no_access .msg").text).to eq("Instance access isn't set up, so the console couldn't sign in to it.")
+    expect(page.at_css("#no_access .msg").text).to eq("Instance access isn't set up, so the console couldn't sign in to the instance.")
     vm_access!
     press("instance", defaults)
     follow
