@@ -513,6 +513,57 @@ RSpec.describe Runs::ApplyJob do
       plan_json(requested_plan.instance_variable_get(:@plan))
     end
 
+    # Nothing else logs in to an instance with no volumes and no services that day (the owner's first rename, 2026-12-23).
+    it "measures the new instance's disks after its other runs, with or without services, and keeps the apply when it can't" do
+      Integration.transaction { Integration.for("vm_access").change!(settings: { user: "engineer" }, secret: "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXk=\n-----END OPENSSH PRIVATE KEY-----", actor: operator) }
+      change.update_columns(files: [ change.files.first ]) # no services, and no volumes
+      approve
+      fake.join("files/tf-config/tenants/fleet").mkpath
+      described_class.perform_now(run.id)
+      expect(run.reload.state).to eq("succeeded")
+      check = Run.find_by!(job_type: "size_check")
+      expect(check).to have_attributes(parameters: { "tenant" => "fleet", "instance" => "stg-fleet" }, started_by_type: "system")
+      expect(Run.where(job_type: %w[service_install volumes])).to be_empty
+      expect(lines(run)).to include("Measuring stg-fleet's disks, in a run of its own.")
+
+      check.update_columns(state: "succeeded")
+      allow(Runs).to receive(:check_sizes!).and_raise(ActiveRecord::ConnectionTimeoutError)
+      change.update_columns(state: "applying", merge_sha: nil)
+      run.update_columns(state: "queued")
+      described_class.perform_now(run.id)
+      expect(run.reload.state).to eq("succeeded")
+      expect(lines(run)).to include("Couldn't start the measuring of stg-fleet's disks (ConnectionTimeoutError): the daily check does it.")
+    end
+
+    it "measures for a request alone: every other change's instance was there before, and has its daily check" do
+      Integration.transaction { Integration.for("vm_access").change!(settings: { user: "engineer" }, secret: "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXk=\n-----END OPENSSH PRIVATE KEY-----", actor: operator) }
+      started = ChangeRequest::KINDS.select do |kind|
+        change.assign_attributes(kind:, state: "applied")
+        described_class.new.send(:measure_disks, change, instance_double(RunLog, console: nil))
+        Run.where(job_type: "size_check").delete_all.positive?
+      end
+      expect(started).to eq([ "request" ])
+      change.assign_attributes(kind: "request", state: "failed")
+      described_class.new.send(:measure_disks, change, nil)
+      expect(Run.where(job_type: "size_check")).to be_empty
+    end
+
+    it "takes its turn after the services install, and measures nothing without Instance access" do
+      approve
+      fake.join("files/tf-config/tenants/fleet").mkpath
+      described_class.perform_now(run.id)
+      expect(Run.where(job_type: "size_check")).to be_empty
+      Integration.transaction { Integration.for("vm_access").change!(settings: { user: "engineer" }, secret: "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXk=\n-----END OPENSSH PRIVATE KEY-----", actor: operator) }
+      Run.where(job_type: "service_install").delete_all
+      change.update_columns(state: "applying", merge_sha: nil)
+      run.update_columns(state: "queued")
+      described_class.perform_now(run.id)
+      install, check = %w[service_install size_check].map { Run.find_by!(job_type: _1) }
+      expect(check.id).to be > install.id
+      keys = [ [ Runs::ServiceInstallJob, install ], [ Runs::SizeCheckJob, check ] ].map { |job, of| job.new(of.id).concurrency_key.split("/").last }
+      expect(keys.uniq.size).to eq(1)
+    end
+
     it "records the approved services file and roles, starts their install once applied, and keeps the apply when it can't" do
       approve
       # main, as the merge left it: the tenant's root with the VM's services file; git answers main's head for ansible/'s tree.

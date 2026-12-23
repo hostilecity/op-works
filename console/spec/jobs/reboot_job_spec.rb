@@ -172,6 +172,23 @@ RSpec.describe Runs::RebootJob do
       expect(lines(run).first).to eq("Instance access isn't set up: going on without knowing whether a backup of its own runs.")
     end
 
+    # The same rule as every Ansible run's (Runs::AnsibleWork#pin_renamed!).
+    it "doesn't sign in while a change of its DNS name is unfinished, and takes only the pinned key after one" do
+      renamed = ChangeRequest.new(root: "app", title: "Change web-1's DNS name", kind: "rename", renamed_from: "web-1", state: "rejected", target_path: Generated::Writer.path_for("app", "web-1"),
+                                  rename_facts: { "dns" => [ "old.example.net", "web-1.example.net" ] }, files: [ { "write" => { "name" => "web-1" } } ], **ChangeRequest.requested_by(Audit::SYSTEM))
+      renamed.save!(validate: false) # merged by hand on GitHub, which the console hasn't seen
+      run = reboot
+      ends(run, "not_known", "web-1 is running. The console can't tell whether it restarted.")
+      expect(lines(run).first).to eq("Its DNS name is being changed (change ##{renamed.id}), so the console doesn't sign in to it: going on without knowing whether a backup of its own runs.")
+      expect(ssh_calls).to be_empty
+
+      renamed.update_columns(state: "applied", rename_step: "done", merge_sha: "d" * 40, merged_at: Time.current)
+      travel_to(epoch)
+      Run.where(job_type: "reboot").delete_all
+      expect(reboot.summary).to start_with("web-1 is back.")
+      expect(ssh_calls.flatten.grep(/StrictHostKeyChecking/).uniq).to eq([ "StrictHostKeyChecking=yes" ])
+    end
+
     it "says when the Instance access key can't be opened, and that a backup wasn't looked for" do
       [ CredentialBox::Unreadable, CredentialBox::NoKey ].each do |error|
         travel_to(epoch)

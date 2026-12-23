@@ -278,7 +278,7 @@ module Runs
       return unless change.kind == "request" && (values = change.files.first.to_h["write"])
 
       dns_name = Generated::InstanceFile.full_dns_name(values) or return
-      if recorded_names(values.fetch("dns_zone"), [ dns_name ]).any?
+      if recorded_names(values.fetch("dns_zone"), [ dns_name ], again: "request the instance again").any?
         raise Runs::Failure.new("refused", "#{dns_name} already has a DNS record in Cloudflare: remove it there, or choose another name, then request the instance again. Nothing was pushed")
       end
 
