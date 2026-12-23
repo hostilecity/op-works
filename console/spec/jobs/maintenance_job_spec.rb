@@ -81,6 +81,12 @@ RSpec.describe Runs::MaintenanceJob do
     expect(audited.map(&:first)).to eq(%w[maintenance.turned_on maintenance.turned_off])
   end
 
+  it "is switched even when the read after it can't start: the next one is within five minutes" do
+    allow(Runs).to receive(:read_tunnel!).and_raise(ActiveRecord::ConnectionTimeoutError)
+    expect(switch("on").state).to eq("succeeded")
+    expect(status.state).to eq(:on)
+  end
+
   it "takes a turn with everything else that runs on the tunnel's instance" do
     run = press("on").sole
     key = ->(job_class, id) { job_class.new(id).concurrency_key.split("/").last }

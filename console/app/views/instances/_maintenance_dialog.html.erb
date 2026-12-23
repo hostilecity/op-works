@@ -24,6 +24,8 @@
         <% if on %>
           <p id="maintenance_what">Visitors to <%= hostname_list(hostnames) %> see a <%= link_to "maintenance page", "/maintenance-page.html", target: "_blank", rel: "noopener", class: "text-primary" %> instead of the app. <%= maintenance.name %> keeps running.</p>
           <% if maintenance.on_itself? %><p id="maintenance_itself">The tunnel runs on <%= maintenance.name %> too, so while <%= maintenance.name %> reboots visitors get Cloudflare's error, not this page.</p><% end %>
+        <% elsif hostnames.any? && maintenance.retired? %>
+          <p id="maintenance_what"><%= maintenance.name %> is retired, so visitors to <%= hostname_list(hostnames) %> get an error instead of the maintenance page.</p>
         <% elsif hostnames.any? %>
           <p id="maintenance_what">Visitors to <%= hostname_list(hostnames) %> get the app again.</p>
         <% else %>

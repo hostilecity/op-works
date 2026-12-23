@@ -174,9 +174,25 @@ The build comes after INSTANCE-REBOOT, whose mockups are on main. It makes the h
 
 TUNNEL-REBUILD is built first. Without it, a rebuild of the tunnel's instance leaves the tunnel down, so the page can't come back with it. It is one of this issue's blockers.
 
+## Chosen while building
+
+- **`tunnel_state.py` renders cloudflared's configuration,** not a Jinja template, so a services run and a switch can't render it differently. Without maintenance the text is the old template's, byte for byte; a test compares them.
+- **The page's unit starts before a name is added, and stops after cloudflared has restarted without it.**
+- **A services run restarts cloudflared too when it started before its configuration was written,** so one that was cut off is put right by the next.
+- **A read follows every switch at once,** and every services change and install on the tunnel's instance. It settles what a run left unsaid, with the audit line then.
+- **The console's copy is on from the press,** so a route applied meanwhile goes to the page. If the switch changes nothing, however its run ended, the copy is off again: a name left there would put the page up at a later first route.
+- **After a failed switch the page says what was known before the press,** which may be that the two differ.
+- **A switch whose job the queue lost** is ended by the every-minute recovery, as a reboot is.
+- **Reboot of the tunnel's instance waits for a switch there:** "Reboot after the maintenance switch".
+- **Add route's sentence says "the instance",** as the one chosen in the form isn't known to the page. Those in maintenance are named.
+- **"See the page" opens the console's own copy** of the page (`public/maintenance-page.html`), as the hostname may be behind a sign-in. A spec holds it equal to the role's.
+- **Turning it off for a retired instance** says that visitors get an error, as there is no app.
+- **A rename's names:** the role already takes `{ old: new }` and writes the new name (tested). INSTANCE-RENAME isn't on main yet, so the console gives it none: whichever of the two merges second fills in `Maintenance.renamed`.
+- **How it ended is the run's failure reason** (`not_switched`, `switch_not_known`, `tunnel_down`), so the audit log's `run.finished` says it.
+
 ## Text the build changes
 
-Proposed, not approved, and not changed in the mockup pull request.
+Proposed, not approved, and not changed in the mockup pull request. Changed in the build's, for the owner's approval there.
 
 **ADR 0001, a new exception:**
 
@@ -197,7 +213,9 @@ Proposed, not approved, and not changed in the mockup pull request.
 
 CODE-DIALOG's table gains the purpose `change_maintenance`, on the 8 hours.
 
-## Hand test, before the build
+## Hand test
+
+Not done before the build: no console tunnel exists to do it on. It is for the day the first one does.
 
 On a throwaway tunnel with two hostnames, one behind Cloudflare Access:
 
@@ -224,13 +242,14 @@ A page per app, a schedule or an end time, letting some visitors through, stoppi
 ## Acceptance criteria
 
 - [x] The owner has approved the mockups and answered the questions (2026-12-22).
-- [ ] The hand test is recorded on the issue. The built screens match at 1400 and 390 px.
-- [ ] Every hostname routed to the instance, from any tenant's tunnel, answers 503 with the page, and gets the app again after Turn off.
-- [ ] Specs cover each row of the "meanwhile" table that a run can change, with a restored console database and a run from a laptop among them.
-- [ ] A spec covers a route on another tunnel: the first one there to an instance in maintenance never shows the app. Another shows that a route added where the file already had one leaves the names alone, whatever the console says.
-- [ ] Specs cover the worker killed after each step, two apps turned on together, and one turned on while another is turned off on the same tunnel.
-- [ ] A maintenance run changes one name, and nothing of main that isn't applied yet.
-- [ ] On and off are shown only when "What counts as switched" holds; a failure says what visitors see, or that it isn't known.
-- [ ] An instance with no route shows nothing about maintenance.
-- [ ] Removing the tunnel leaves no page, unit or file behind.
-- [ ] The page listens on loopback only. ADR 0001, 0003, 0009 and FR-6.8 say what is above.
+- [x] The built screens match at 1400 and 390 px.
+- [ ] The hand test is recorded on the issue.
+- [ ] (In specs; the hand test shows it for real.) Every hostname routed to the instance, from any tenant's tunnel, answers 503 with the page, and gets the app again after Turn off.
+- [x] Specs cover each row of the "meanwhile" table that a run can change, with a restored console database and a run from a laptop among them.
+- [x] A spec covers a route on another tunnel: the first one there to an instance in maintenance never shows the app. Another shows that a route added where the file already had one leaves the names alone, whatever the console says.
+- [x] Specs cover the worker killed after each step, two apps turned on together, and one turned on while another is turned off on the same tunnel.
+- [x] A maintenance run changes one name, and nothing of main that isn't applied yet.
+- [x] On and off are shown only when "What counts as switched" holds; a failure says what visitors see, or that it isn't known.
+- [x] An instance with no route shows nothing about maintenance.
+- [x] Removing the tunnel leaves no page, unit or file behind.
+- [x] The page listens on loopback only. ADR 0001, 0003, 0009 and FR-6.8 say what is above.

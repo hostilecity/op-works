@@ -220,6 +220,7 @@ RSpec.describe "Maintenance", :signed_in, type: :request do
       expect(line.last).to eq([ "See the page" ])
       get "/maintenance-page.html"
       Maintenance.sole.update!(on: false, tunnels: [], changed_at: 1.minute.ago)
+      switch!("off", state: "succeeded", outcome: "switched")
       found!(tunnel, [])
       show(tab: "settings")
       dump("off")
@@ -312,6 +313,7 @@ RSpec.describe "Maintenance", :signed_in, type: :request do
       get page.at_css("[data-maintenance=old-1] a")["href"]
       dump("dialog-off-retired")
       expect(text("#maintenance_dialog h2")).to eq("Turn off maintenance for old-1?")
+      expect(dialog.first).to eq("old-1 is retired, so visitors to old.example.net get an error instead of the maintenance page.")
       form = page.at_css("#maintenance_dialog form")
       post form["action"], params: form.css("input[type=hidden]").to_h { [ _1["name"], _1["value"] ] }
       expect(response).to redirect_to(instance_path(tunnel, tab:))

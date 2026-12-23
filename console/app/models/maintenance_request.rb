@@ -61,6 +61,8 @@ class MaintenanceRequest
   # The other instances' hostnames on the same tunnels, which drop while cloudflared restarts.
   def others = targets.flat_map { |side| side.tunnel.routes.reject { _1["vm"] == name }.map { _1["hostname"] } }.uniq.sort - hostnames
 
+  def retired? = instance.nil?
+
   # Its own tunnel stops with it.
   def on_itself? = targets.any? { _1.name == name }
 
