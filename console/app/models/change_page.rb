@@ -86,7 +86,7 @@ class ChangePage
   end
 
   # Whether the page may refresh itself: never while a code may be being typed on it (review R88-4).
-  def live? = !change.waiting_for_approval? && !resumable?
+  def live? = change.rejecting? || (!change.waiting_for_approval? && !resumable?)
 
   def resumable? = change.resumable? && !change.abandoning?
 
@@ -94,6 +94,7 @@ class ChangePage
   def status
     return [ "off", "History" ] if change.legacy?
     return [ "run", "Final checks" ] if change.apply_wait
+    return [ "run", "Rejecting" ] if change.rejecting?
 
     case change.state
     when "proposing" then [ "run", "Checking" ]

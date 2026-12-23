@@ -165,9 +165,9 @@ module Runs
     end
 
     # known_hosts: the shared file, but a rebuild's first contact, which pins into a file of its own run
-    # (with_rebuilt_host_key).
+    # (with_rebuilt_host_key). A merged rename takes only a key pinned already (@pinned_only, Runs::RenameAnsible).
     def ssh_args(workspace)
-      "-o UserKnownHostsFile=#{@first_contact_hosts || self.class::KNOWN_HOSTS.()} -o StrictHostKeyChecking=accept-new -o IdentitiesOnly=yes -o ControlMaster=auto " \
+      "-o UserKnownHostsFile=#{@first_contact_hosts || self.class::KNOWN_HOSTS.()} -o StrictHostKeyChecking=#{@pinned_only ? 'yes' : 'accept-new'} -o IdentitiesOnly=yes -o ControlMaster=auto " \
         "-o ControlPersist=60s -o ControlPath=#{workspace.join('ssh')}/cm-%C#{" -o HostKeyAlias=#{@host_key_alias}" if @host_key_alias}"
     end
 

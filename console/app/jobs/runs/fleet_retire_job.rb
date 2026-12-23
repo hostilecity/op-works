@@ -27,7 +27,11 @@ module Runs
 
     private
 
-    def retire(change, log, id, hostname)
+    # A renamed instance's host keeps its first name until the owner renames it in fleet-cmdb (INSTANCE-RENAME), so its
+    # hostname is the one fleet-cmdb has for that id. Any other's is the instance's, and one that isn't is told.
+    def retire(change, log, id, name)
+      hostname = name
+      hostname = @fleet.read_host(id).hostname if ChangeRequest.renamed_to(change.root, name)
       log.console("Retiring fleet-cmdb host ##{id}, which the console pre-registered for #{hostname}")
       @fleet.retire(id, hostname:)
       finish(change, log, "retired", "Retired #{hostname} in fleet-cmdb (##{id}); its agent credential is revoked.")

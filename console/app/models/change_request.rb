@@ -150,7 +150,10 @@ class ChangeRequest < ApplicationRecord
   def audit_label = "Change ##{id}: #{title}"
 
   # The generated files, as the writer takes them: [[:write, InstanceFile] or [:delete, path]].
-  def file_operations
+  def file_operations = own_operations + unmoved_files.map { [ :write, Generated::Moved::Dropped.new(path: _1.fetch("path"), content: _1.fetch("content")) ] }
+
+  # Those of files alone, without the files written again only to leave out a done rename's block (unmoved_files).
+  def own_operations
     return [] if legacy? # its file is gone; its path stays in target_path
     return [ [ :delete_root, Tenants::Roots.path(root) ] ] if kind == "tenant_root" # the whole folder (LEGACY-TENANT-DELETE)
 
@@ -547,9 +550,14 @@ class ChangeRequest < ApplicationRecord
   def reject!(actor:)
     self.class.transaction do
       lock!
-      next false if kind == "move" && merged? # main holds it: only its own ways out (Resume, Revert, Abandon)
+      next false if %w[move rename].include?(kind) && merged? # main holds it: only its own ways out (Resume, Revert, Abandon; a rename is finished, then renamed back)
       next false if unfinished_save? # some root may have its addresses: approve it, or save the list again (ADR 0025)
-      next false unless waiting_for_approval? || replan? || put_back? || stop_waiting_apply!(actor)
+      next false if kind == "rename" && rejecting?
+      next false unless waiting_for_approval? || replan? || put_back? || (stopped = stop_waiting_apply!(actor))
+      if kind == "rename" && pr_number # GitHub is asked first (RenameChange#ask_to_reject!)
+        update!(state: "waiting_for_approval", **APPROVAL_CLEARED) if stopped
+        next ask_to_reject!(actor)
+      end
 
       update!(state: "rejected", ended_by_label: actor.email, failure: nil, replan_head_sha: nil)
       Tenant.release!(self)
@@ -793,7 +801,7 @@ class ChangeRequest < ApplicationRecord
   def pull_close_note
     why = if superseded? && (later = superseded_by)
       "superseded by #{later.pr_number ? "##{later.pr_number} (change ##{later.id})" : "change ##{later.id}"}"
-    elsif rejected? then "rejected in the console"
+    elsif rejected? || rejecting? then "rejected in the console"
     else "#{state} and can't go on"
     end
     "#{Integrations::Github::CLOSE_MARK}: change ##{id} was #{why}. Nothing of it was merged; its branch is left as it is."
@@ -854,7 +862,7 @@ class ChangeRequest < ApplicationRecord
     self.class.transaction do
       lock!
       again = recheck?
-      next false if put_back? || !(plan_again? || again)
+      next false if put_back? || !(plan_again? || again) || (kind == "rename" && rejecting?)
       # Unmerged, a later change of its file may be pending meanwhile (an approved change whose merge is unknown isn't
       # superseded by it): that one goes first.
       next false if !merged? && self.class.pending.where(target_path:).where.not(id:).exists?
@@ -910,7 +918,10 @@ class ChangeRequest < ApplicationRecord
   # final: it can never go on (Runs::Final), so
   # its approval is cleared and Plan again isn't offered. Failed for good, unmerged, its pull request is closed by a
   # worker run, whatever its kind (CHANGE-PR-CLEANUP).
+  # A rename whose Terraform is all done isn't failed by what is left of it (RenameChange#end_rename!).
   def failed!(from:, message:, final: false)
+    return end_rename!(message) if from == "applying" && rename_applied?
+
     values = { state: "failed", failure: message.to_s.first(1000), updated_at: Time.current }
     values.merge!(APPROVAL_CLEARED) if final && !merged?
     failed = self.class.where(id:, state: from).update_all(values).positive?

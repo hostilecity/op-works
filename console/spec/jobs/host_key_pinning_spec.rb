@@ -15,9 +15,9 @@ RSpec.describe "SSH host key pinning" do
     expect(sources.grep(/StrictHostKeyChecking=(?:no|off)|UserKnownHostsFile=\/dev\/null|ansible_ssh_host_key_checking" => false|HOST_KEY_CHECKING" => "False"/)).to be_empty
   end
 
-  it "replaces a pinned key in one place only, from the rebuild's volumes run alone" do
+  it "replaces a pinned key in one place only, from the rebuild's volumes run alone; a rename moves one to its new name (INSTANCE-RENAME)" do
     forgetting = app.glob("**/*.rb").select { _1.read.match?(/"ssh-keygen", "-R"/) }
-    expect(forgetting.map { _1.relative_path_from(app).to_s }).to eq([ "jobs/runs/ansible_work.rb" ])
+    expect(forgetting.map { _1.relative_path_from(app).to_s }).to contain_exactly("jobs/runs/ansible_work.rb", "jobs/runs/rename_ansible.rb")
     expect(Runs::AnsibleWork.private_instance_methods).to include(:with_rebuilt_host_key)
     callers = app.glob("**/*.rb").select { _1.read.include?("with_rebuilt_host_key(") }.map { _1.relative_path_from(app).to_s }
     expect(callers).to contain_exactly("jobs/runs/ansible_work.rb", "jobs/runs/volumes_job.rb")

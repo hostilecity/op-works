@@ -31,6 +31,18 @@ RSpec.describe Alerts do
     end
   end
 
+  # INSTANCE-RENAME
+  it "keeps a renamed instance's open alerts under its new name, and no other's" do
+    keys = %w[backups.web-1 restore_test.web-1 sizes.web-1.filesystem backups.web-10 sizes.web_1.filesystem disk]
+    keys.each { described_class.raise!(key: _1, subject: "#{_1.split('.')[1]}: something", body: "B") }
+    described_class.raise!(key: "backups.shop-1", subject: "shop-1: old", body: "B") && described_class.resolve!(key: "backups.shop-1", body: "B")
+    described_class.raise!(key: "restore_test.web-2", subject: "web-2: x", body: "B") && described_class.resolve!(key: "restore_test.web-2", body: "B")
+    expect { described_class.rename!("web-1", "shop-1") }.not_to change { ActionMailer::Base.deliveries.size }
+    expect(Alert.open.pluck(:key, :subject).to_h).to include("backups.shop-1" => "shop-1: something", "restore_test.shop-1" => "shop-1: something", "sizes.shop-1.filesystem" => "shop-1: something",
+                                                             "backups.web-10" => "web-10: something", "sizes.web_1.filesystem" => "web_1: something")
+    expect(Alert.where("key LIKE '%.web-1' OR key LIKE '%.web-1.%'")).to be_empty
+  end
+
   it "logs only without ALERT_EMAIL" do
     ENV["ALERT_EMAIL"] = nil
     expect { expect(described_class.raise!(key: "k", subject: "S", body: "B")).to be(true) }.not_to change { ActionMailer::Base.deliveries.size }

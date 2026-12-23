@@ -209,6 +209,10 @@ module Runs
     # fleet-cmdb has a host with the VM's name already (409 host_exists): [its token, nil], or [nil, its id] when enrolled.
     def existing(log, instance, id)
       holder = Instance.current.where(fleet_host_id: id).where.not(id: instance.id).first
+      if holder && ChangeRequest.renamed_to(holder.tenant, holder.name) # its host keeps its first name until it is renamed there (INSTANCE-RENAME)
+        raise Runs::Failure.new("refused", "fleet-cmdb's host ##{id} is #{holder.name}'s, which was renamed: rename the host to #{holder.name} in fleet-cmdb, don't retire it. " \
+                                           "Then apply again")
+      end
       if holder
         raise Runs::Failure.new("refused", "fleet-cmdb's host ##{id} is #{holder.name}'s, in #{holder.tenant_label}: nothing was taken from it. Retire it in fleet-cmdb, " \
                                            "or check #{holder.name}")
@@ -217,6 +221,10 @@ module Runs
       host = @fleet.read_host(id)
       if host.enrollment_state == "active"
         log.console("Warning: #{format(OFFLINE, id:)}.") if host.liveness == "offline"
+        if (renamed = ChangeRequest.renamed_away(instance.name))
+          raise Runs::Failure.new("refused", "fleet-cmdb's host ##{id} is named #{instance.name}, which #{renamed} was before its rename. If it is #{renamed}'s, rename the host to #{renamed} " \
+                                             "in fleet-cmdb, don't retire it. Then apply again")
+        end
         log.console("fleet-cmdb has an enrolled host named #{instance.name} (##{id}) that the console didn't record for this instance: no token is asked. If its agent runs here, " \
                     "nothing changes, and Remove can't retire it (retire it in fleet-cmdb by hand); if not, retire host ##{id} in fleet-cmdb and apply again.")
         return [ nil, id ]

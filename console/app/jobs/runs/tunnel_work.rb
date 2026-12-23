@@ -17,8 +17,9 @@ module Runs
   # of anything else on an instance with the tunnel opens the state bucket's key alone, to read its credential; on any
   # other instance, none of them.
   module TunnelWork
+    include CloudflareRecords
+
     RANDOM = 'provider "registry.terraform.io/hashicorp/random"'.freeze
-    CLOUDFLARE_API = "https://api.cloudflare.com/client/v4".freeze
     LOCK = ".terraform.lock.hcl".freeze
 
     # What a tunnel change's approval binds to: its services check (the file's bytes and the ansible/ tree) and the root's
@@ -56,21 +57,10 @@ module Runs
       added = Array(change.tunnel_values&.fetch("routes", nil)) - main_hostnames(change, workspace)
       return if added.empty?
 
-      zone_name = change.tunnel_values.fetch("dns_zone")
-      zone = Integrations::Cloudflare.zones&.find { _1.name == zone_name }
-      raise Runs::Failure.new("refused", "#{zone_name} isn't a zone the Cloudflare token can edit: nothing was pushed") unless zone
+      taken = recorded_names(change.tunnel_values.fetch("dns_zone"), added).first
+      raise Runs::Failure.new("refused", "#{taken} already has a DNS record that doesn't point at this tunnel. Remove it in Cloudflare first.") if taken
 
-      http = Integrations::Http.new(beat: -> { @run.beat! })
-      added.each do |hostname|
-        response = http.get("#{CLOUDFLARE_API}/zones/#{zone.id}/dns_records?name=#{CGI.escape(hostname)}", headers: { "Authorization" => "Bearer #{@credentials.fetch('cloudflare')}" })
-        raise Runs::Failure.new("error", "Cloudflare didn't answer the record lookup for #{hostname} (HTTP #{response.status}): nothing was pushed") unless response.ok?
-        if Array(response.json["result"]).any?
-          raise Runs::Failure.new("refused", "#{hostname} already has a DNS record that doesn't point at this tunnel. Remove it in Cloudflare first.")
-        end
-      end
       log.console("No DNS record in Cloudflare for #{added.to_sentence}.")
-    rescue Integrations::Http::Unreachable => e
-      raise Runs::Failure.new("error", e.message)
     end
 
     # The routes' hostnames main's services file has for the instance.
