@@ -57,12 +57,14 @@ The console's pages come through the Cloudflare tunnel (cloudflared on lb). They
 
 - **lb, and the deploy runner if it's a VM of its own, are still on the legacy protected /24** (on main today: `tf-config/projects/platform/instance_lb.tf`, `network_id = module.placement.network_ids.protected`). The tunnel then reaches the console in `platform` through the LAN rule, with no rule of `platform`'s. **If lb has already left that /24, stop:** lb's tunnel would need an inbound rule into `platform` that targets the console's HTTPS, which can only be added once the console is in `platform`, through the console's pages, which come through that tunnel. This runbook doesn't cover that order.
 - **Instances still on legacy /24s** stay where they are, and step 1 gives the worker SSH to them. On main (2026-12-23) that's lb alone, on the protected /24: the others are in tenants, reached through `tenant_management` (step 3). `legacy/platform`'s spike VMs, on the public /24, exist only while they're switched on.
-- **The target tenant exists and holds nothing.** Make it from **Tenants → Create tenant**, posture **Protected** (below), and press **Write its root** on its page once it offers it. Its page must show it ready, with its VLAN, its /28 and its OPNsense interface (`optN`), and no instances; `tf-config/tenants/platform/` must be on main with `backend.tf`, `providers.tf`, `variables.tf` and its provider lock.
+- **The target tenant exists and holds nothing.** Make it from **Tenants → Create tenant**, posture **Protected** (below), and approve its two changes. The first writes its root too. Its page must show it ready, with its VLAN, its /28 and its OPNsense interface (`optN`), and no instances; `tf-config/tenants/platform/` must be on main with `backend.tf`, `providers.tf`, `variables.tf` and its provider lock.
 - **The console's instance file is in the generated form and the one VM shape:** `tf-config/projects/platform/instance_console.tf` has the generated header, `source = "../../modules/vm"`, `disk_label = "Hard disk 1"` and `dns_zone = "hostilecity.net"`. `legacy/platform`'s state holds the VM at `module.console.vsphere_virtual_machine.this` and its record at `module.console.cloudflare_record.this[0]` (step 5.1 checks).
 - **The console's guest takes its address from DHCP.** On the console VM, `ip -4 addr show` lists its address as `dynamic`, and its network configuration (`/etc/network/interfaces`, netplan or systemd-networkd) says `dhcp`. If it's static, switch it to DHCP and reboot before the window, while it's still on the protected /24. Its Kea reservation on the protected /24 (from the DHCP move) keeps its address there. It doesn't follow it into the tenant, and it's what a rollback comes back to: note it in OPNsense, **Services → Kea DHCP → Kea DHCPv4**, Reservations.
+- **#369 is merged and the network project applied after it,** before you make `platform`. Without it, making a tenant leaves changes to every tenant's DHCP in the network project's plan (`domain_name`, `ntp_servers`), and step 3 and step 7 want none. It also takes the search domain `hostilecity.local` away from instances in tenants: check that the **ESXi host** and **OPNsense** integrations have an address or a full name, never a short one such as `rack`.
 - **Nothing else is in flight.** On the console:
   - **Overview → Waiting for you** lists nothing on `legacy/platform`, `platform` or the network project, and no move holds any of them. Step 5's task refuses otherwise.
   - **Activity → Runs** shows nothing queued or running.
+  - **Other tenants:** finish a rename, an access rule, a move, or a tenant being made or deleted first: each changes the network project. A request, or a change of services, in another tenant harms nothing: finish it, or leave it waiting. Approved between steps 5 and 10, it only waits, and may then ask for your approval again because main moved.
   - No console change is merged and not deployed: the last **Deploy** on main succeeded at main's head. A Deploy in the window would start the worker you stopped, and deploy to the old address.
 - **The network project is applied:** a plan of it from main shows "No changes." (step 3 runs one).
 - **A maintenance window** of two hours, with no other work on the console. Merge nothing else to main from step 5 to step 10.
@@ -79,6 +81,8 @@ C=console-vm.hostilecity.net                      # how you SSH to the console V
 WEB='$(docker ps -qf label=role=web | head -1)'   # the console's web container, worked out on the VM
 WRK='$(docker ps -qf label=role=worker | head -1)'
 ```
+
+**Rebuild records.** Any plan of `platform` or `tenants/platform` below may also create or forget a `terraform_data.rebuild`, of the console or of lb. It's a note Terraform keeps in its own state (VOLUME-REBUILD): nothing in ESXi changes. Where a step says "nothing else" or "No changes.", these don't count, and a summary may count one or two more to add or forget.
 
 And these helpers, which steps 3, 7 and 9 use to read a saved plan. `touched` lists every resource a plan touches; `changed` the top-level attributes each in-place update changes, leaving out what's only known after the apply (as the console's move check reads them: `MoveCheck#beyond_network` and `record_beyond`); `disks` counts the VMs whose `disk` changes:
 
@@ -199,7 +203,12 @@ The plan must only add `module.tenant["<key>"].opnsense_firewall_filter.ssh_from
   gunzip -t "$M/console-db.sql.gz" && ls -l "$M/console-db.sql.gz"
   ```
   If `console` has a backup policy, **Back up now** on its **PostgreSQL** tab takes one to the Backup bucket too; **Check backups now** shows it.
-- **The VM:** take a snapshot of `console` in the host client (**Actions → Snapshots → Take snapshot**). Leave "Snapshot the virtual machine's memory" off.
+- **The VM:** take a snapshot of `console` in the host client (**Actions → Snapshots → Take snapshot**). Leave "Snapshot the virtual machine's memory" off. **Then check that Terraform still reads its disk the same,** since nobody has imported an instance that has a snapshot:
+  ```sh
+  tf-config/bin/tf platform init -input=false && tf-config/bin/tf platform plan -out="$M/snapshot.tfplan"
+  touched tf-config/projects/platform "$M/snapshot.tfplan"; disks tf-config/projects/platform "$M/snapshot.tfplan"
+  ```
+  `touched` may print only rebuild records, and `disks` must print `0`. An error about the disk, or anything else: delete the snapshot and go on without one. The move never touches the disk, and the dump above has the records.
 - **The three states,** from your laptop on main:
   ```sh
   tf-config/bin/tf platform init -input=false
@@ -268,7 +277,7 @@ It prints `Paused.` Queued runs wait while it holds. It lifts itself after the w
    ssh "$C" "docker exec $WEB bin/rails runner 'print Generated::MoveFiles::RemovedFile.new(tenant: %q(platform), name: %q(console)).content'" > "$M/reverse/removed_console.tf"
    head -3 "$M/reverse/"*.tf   # each starts with the generated header
    ```
-7. **Commit, push and open a pull request,** for example "Move console into tenant platform, by hand (CONSOLE-MOVE-RUNBOOK)", and wait for Infra CI. It's reviewed and merged by hand, not through the console's approval, since the console can't apply it. **Don't merge it yet.**
+7. **Commit, push and open a pull request,** for example "Move console into tenant platform, by hand (CONSOLE-MOVE-RUNBOOK)", and wait for Infra CI and Console CI. It's reviewed and merged by hand, not through the console's approval, since the console can't apply it. **Don't merge it yet.**
 
 Stopping point **A**.
 
@@ -314,11 +323,11 @@ If a root you plan by hand has an `access_control_*.tf` (Cloudflare Access, ADR 
 
    | Root | Must show, and nothing else | Its summary |
    |---|---|---|
-   | Target, `tenants/platform` | `update (import /ha-datacenter/vm/console) module.console.vsphere_virtual_machine.this`, whose `changed` line has `k` `["network_interface"]`: in words, only `network_interface[0].network_id`, from Protected Network's to `t_platform`'s. `update (import <RECORD_ID>) module.console.cloudflare_record.this[0]`, whose `k` is `["allow_overwrite","content"]`: `content` the console's current address, never a `172.x` Docker bridge (`modules/vm` skips those, #287), and `allow_overwrite`, which the import doesn't read back (VM-ONE-SHAPE's spike step 7, #239). Under "Changes to Outputs", `console-ipv4` is added: expected. | 2 to import, 0 to add, 2 to change, 0 to destroy |
-   | Source, `platform` | `forget module.console.vsphere_virtual_machine.this` and `forget module.console.cloudflare_record.this[0]`. Nothing of lb or the spike. Under "Changes to Outputs", `console-ipv4` is removed: expected. | 0 to add, 0 to change, 0 to destroy, 2 to forget |
+   | Target, `tenants/platform` | `update (import /ha-datacenter/vm/console) module.console.vsphere_virtual_machine.this`, whose `changed` line has `k` `["network_interface"]`: in words, only `network_interface[0].network_id`, from Protected Network's to `t_platform`'s. `update (import <RECORD_ID>) module.console.cloudflare_record.this[0]`, whose `k` is `["allow_overwrite","content"]`: `content` the console's current address, never a `172.x` Docker bridge (`modules/vm` skips those, #287), and `allow_overwrite`, which the import doesn't read back (VM-ONE-SHAPE's spike step 7, #239). `create module.console.terraform_data.rebuild`, its rebuild record. Under "Changes to Outputs", `console-ipv4` is added: expected. | 2 to import, 1 to add, 2 to change, 0 to destroy |
+   | Source, `platform` | `forget module.console.vsphere_virtual_machine.this` and `forget module.console.cloudflare_record.this[0]`. Perhaps rebuild records: the console's forgotten, lb's created. Nothing else of lb or the spike. Under "Changes to Outputs", `console-ipv4` is removed: expected. | 0 or 1 to add, 0 to change, 0 to destroy, 2 or 3 to forget |
    | Network | Nothing: the console has no access file, and `platform`'s rules were applied in steps 1 and 3. `touched` prints nothing. | "No changes." |
 
-   **Any other change means stop:** a create, a destroy or a replace of the VM or its record, another address, an interface, an alias, Kea, or anything in the network project. Don't apply; roll back from stopping point **B**. **Any `disk` change means stop,** whatever else the plan shows: both `disks` lines must print `0`. `disks` is stricter than the console's own disk check (`disk_refusals`): it counts any difference in `disk` at all, so a `0` here passes that check too.
+   **Any other change means stop:** another create, a destroy or a replace of the VM or its record, another address, an interface, an alias, Kea, or anything in the network project. Don't apply; roll back from stopping point **B**. **Any `disk` change means stop,** whatever else the plan shows: both `disks` lines must print `0`. `disks` is stricter than the console's own disk check (`disk_refusals`): it counts any difference in `disk` at all, so a `0` here passes that check too.
 
 ### 8. Apply, in order
 
@@ -341,7 +350,7 @@ Apply each saved plan as it was read. `tf-config/bin/tf` adds variable files, wh
    ```sh
    terraform -chdir=tf-config/tenants/platform apply -lock-timeout=5m "$M/target.tfplan"
    ```
-   **Check:** `terraform -chdir=tf-config/tenants/platform state list` lists `module.console.vsphere_virtual_machine.this` and `module.console.cloudflare_record.this[0]`, and the host client shows `console`'s Network adapter 1 on `t_platform`. The console is now cut off: its guest still holds its old address, on the new VLAN.
+   **Check:** `terraform -chdir=tf-config/tenants/platform state list` lists `module.console.vsphere_virtual_machine.this`, `module.console.cloudflare_record.this[0]` and `module.console.terraform_data.rebuild`, and the host client shows `console`'s Network adapter 1 on `t_platform`. The console is now cut off: its guest still holds its old address, on the new VLAN.
 
    **If it fails:** stopping point **C** if the host client still shows the card on Protected Network, else **D**. Fix the cause and plan and apply the target again (it plans what's left of the import, plus the card), or roll back.
 
@@ -400,6 +409,8 @@ Apply each saved plan as it was read. `tf-config/bin/tf` adds variable files, wh
 Don't wait out the record's hour (owner, 2026-12-12): the flush brings OPNsense up to date.
 
 ### 10. Tell the console's database, then start the worker
+
+If step 5's pause is more than 3 hours old, pause again first (step 5's command, at the new address): the task below refuses once it has lifted.
 
 The worker is still stopped, so no plan has seen the move. Move the records first, so the next plans find the console where it is. On the console VM, at its new address (step 9.3's `ssh -J`):
 
@@ -508,16 +519,16 @@ ssh "$C" "docker exec $WEB bin/rails runner 'p DeployPause.resume!'"
 1. Revert the merge on GitHub (**Revert** on the pull request), and merge the revert once Infra CI passes. Every file is back as it was.
 2. On main, plan all three roots with `tf-config/bin/tf`. Each must show "No changes."
 
-**C. The target's apply failed part way, the card still on Protected Network** (the host client shows Network adapter 1 on Protected Network). The target's state may hold the import, which `legacy/platform`'s state also holds. This is the console's Abandon (owner, 2026-12-13), by hand, since the console can't run it on itself: `terraform state rm` of exactly the import addresses the target's state holds, and nothing else.
+**C. The target's apply failed part way, the card still on Protected Network** (the host client shows Network adapter 1 on Protected Network). The target's state may hold the import, which `legacy/platform`'s state also holds. This is the console's Abandon (owner, 2026-12-13), by hand, since the console can't run it on itself: `terraform state rm` of exactly the import addresses the target's state holds and the rebuild record, and nothing else.
 
 1. List what it holds:
    ```sh
    terraform -chdir=tf-config/tenants/platform state list | grep '^module.console\.'
    ```
-2. Remove each of the two import addresses it lists, and only those. `grep -Fx` keeps the exact addresses `state list` printed, and the loop works on macOS's shell and on Linux:
+2. Remove the two import addresses and the rebuild record, those it lists, and only those. `grep -Fx` keeps the exact addresses `state list` printed, and the loop works on macOS's shell and on Linux:
    ```sh
    T=tf-config/tenants/platform
-   terraform -chdir=$T state list | grep -Fx -e 'module.console.vsphere_virtual_machine.this' -e 'module.console.cloudflare_record.this[0]' |
+   terraform -chdir=$T state list | grep -Fx -e 'module.console.vsphere_virtual_machine.this' -e 'module.console.cloudflare_record.this[0]' -e 'module.console.terraform_data.rebuild' |
      while IFS= read -r a; do terraform -chdir=$T state rm -lock-timeout=5m "$a"; done
    ```
    `state list` then prints nothing under `module.console`. Nothing in vSphere or Cloudflare changes: `state rm` only forgets.
@@ -563,7 +574,7 @@ ssh "$C" "docker exec $WEB bin/rails runner 'p DeployPause.resume!'"
 
 ## Dry run
 
-Before the real move, run this runbook's Terraform steps (7 to 9, and C's `state rm`) on a throwaway VM standing in for the console, with TENANT-MOVE's kit in `tf-config/test-moves/` ([its runbook](tenant-move-spike.md)), and attach the log to issue #242. Take a snapshot of the stand-in VM first (as in step 4), so a failed step can be retried from a known state. The owner reviews this runbook and the log before the window. stg-shadetree's and shadetree's moves into tenant `shadetree` (2026-12-15 and 16) ran the same files and applies through the console.
+Before the real move, run this runbook's Terraform steps (7 to 9, and C's `state rm`) on a throwaway VM standing in for the console, with TENANT-MOVE's kit in `tf-config/test-moves/` ([its runbook](tenant-move-spike.md)), and attach the log to issue #242. Take a snapshot of the stand-in VM first (as in step 4), so a failed step can be retried from a known state. The owner reviews this runbook and the log before the window. stg-shadetree's and shadetree's moves into tenant `shadetree` (2026-12-15 and 16), and fleet's and security's out of legacy tenants (2026-12-22), ran the same files and applies through the console. The last two were made after the rebuild record was added.
 
 ## Notes: gaps this runbook works around
 

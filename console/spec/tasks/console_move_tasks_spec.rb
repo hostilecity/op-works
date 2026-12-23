@@ -9,10 +9,10 @@ RSpec.describe "tenants:move_files and tenants:move_records" do
 
   before(:all) { Rails.application.load_tasks if Rake::Task.tasks.none? { _1.name == "tenants:move_files" } }
 
-  let(:repo) { Rails.root.join("..") }
   let(:root) { Pathname(Dir.mktmpdir) }
   let(:source_files) { %w[tf-config/projects/platform/instance_console.tf tf-config/projects/platform/instance_console.services.yml] }
   let!(:platform) { new_tenant!("platform", posture: "protected", vlan_id: 2701, subnet: "10.27.192.0/28", interface_identifier: "opt9", root_written: true) }
+  let(:services_text) { Generated::Header.wrap("docker: {}\npostgres:\n  app_user: console\n") }
   let(:values) do
     { "name" => "console", "network" => "protected", "num_cpus" => 2, "memory_mb" => 4096, "disk_gb" => 60, "disk_label" => "Hard disk 1", "guest_id" => "debian11_64Guest",
       "dns_zone" => "hostilecity.net", "fleet_agent" => true }
@@ -23,7 +23,11 @@ RSpec.describe "tenants:move_files and tenants:move_records" do
   end
 
   before do
-    source_files.each { root.join(_1).tap { |path| path.dirname.mkpath }.write(repo.join(_1).read) }
+    # As the console wrote them, not main's own: those go when the console has moved, and this must still pass then.
+    console_vm_in!
+    root.join("tf-config/projects/platform").mkpath
+    root.join(source_files.first).write(Generated::InstanceFile.new(tenant: "legacy/platform", **values.symbolize_keys).content)
+    root.join(source_files.last).write(services_text)
     root.join("tf-config/tenants/platform").mkpath
     root.join("tf-config/projects/network").mkpath
     InstanceService.create!(tenant: "legacy/platform", name: "console", state: "generated", services: { "postgres" => {} }, commit_sha: "a" * 40, synced_at: Time.current)
@@ -65,7 +69,7 @@ RSpec.describe "tenants:move_files and tenants:move_records" do
         Generated::MoveFiles::ImportFile.new(tenant: "platform", name: "console", record_id: MovePlans::RECORD_ID).content
       )
       expect(root.join("tf-config/tenants/platform/import_console.tf").read).to include(%(id = "/ha-datacenter/vm/console"), %(id = "#{MovePlans::RECORD_ID}"))
-      expect(root.join("tf-config/tenants/platform/instance_console.services.yml").read).to eq(repo.join(source_files.last).read)
+      expect(root.join("tf-config/tenants/platform/instance_console.services.yml").read).to eq(services_text)
       expect(root.join("tf-config/projects/platform/removed_console.tf").read).to include("from = module.console", "destroy = false")
       source_files.each { expect(root.join(_1)).not_to exist }
       expect(root.join("tf-config/projects/network").children).to be_empty # no access file: nothing to carry

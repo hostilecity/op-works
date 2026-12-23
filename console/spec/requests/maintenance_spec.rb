@@ -81,7 +81,7 @@ RSpec.describe "Maintenance", :signed_in, type: :request do
     end
 
     it "says why not on the console's own instance, and without Instance access, on the page and on the post" do
-      vm = Rails.configuration.x.console[:console_vm]
+      vm = console_vm_in!
       console = instance!(vm[:name], tenant: vm[:tenant], protected: true)
       routes!(tunnel, "console.example.net" => vm[:name], "app.example.net" => "web-1")
       show(console)
