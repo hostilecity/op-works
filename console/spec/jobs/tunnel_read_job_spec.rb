@@ -45,7 +45,7 @@ RSpec.describe Runs::TunnelReadJob do
     infrastructure_app!("hostilecity/op-works", actor: operator)
     save("vm_access", { user: "engineer" }, ssh_key)
     fake.join("inventory.json").write({ "_meta" => { "hostvars" => { "cloudflared-vm.hostilecity.net" => { "instance_tenant" => "apps", "instance_name" => "cloudflared" } } } }.to_json)
-    record = %(ruby -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..], env: ENV.to_h }.to_json) }' -- "$(basename "$0")" "$@")
+    record = %(ruby --disable-gems -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..], env: ENV.to_h }.to_json) }' -- "$(basename "$0")" "$@")
     { "git" => <<~SH, "ansible-inventory" => %(cat "#{fake}/inventory.json"),
       case "$1" in
         clone) mkdir -p "$8/ansible" ;;

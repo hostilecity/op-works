@@ -248,18 +248,18 @@ RSpec.describe "GitHub workflows" do
 
   it "runs the full suite, or else the specs of the files that changed, and is green only when what was needed passed" do
     jobs = WORKFLOWS.dig("console-ci.yml", "jobs")
-    expect(jobs.keys).to contain_exactly("changes", "test", "services", "image", "result")
-    expect(jobs.slice("test", "image").values.map { _1["if"] }).to all(eq("needs.changes.outputs.console == 'true'"))
+    expect(jobs.keys).to contain_exactly("changes", "checks", "specs", "test", "services", "image", "result")
+    expect(jobs.slice("checks", "specs", "test", "image").values.map { _1["if"] }).to all(eq("needs.changes.outputs.console == 'true'"))
 
     services = jobs.fetch("services")
     expect(services["if"]).to eq("needs.changes.outputs.console == 'false' && needs.changes.outputs.specs != ''")
-    expect(services["container"]).to eq(jobs.dig("test", "container")) # the same Ruby
-    expect(services["services"]).to eq(jobs.dig("test", "services")) # the specs boot the app, which needs the database
-    # The same specs run in either job, so both install the same tools. Chromium is for system specs, which run only in bin/ci.
+    expect(jobs.slice("checks", "specs", "test").values.map { _1["container"] }).to all(eq(services["container"])) # the same Ruby
+    expect(services["services"]).to eq(jobs.dig("specs", "services")) # the specs boot the app, which needs the database
+    # The same specs run in either job, so both install the same tools. Chromium is for system specs, which run only in the full suite.
     tools = ->(job) { job["steps"].filter_map { _1["run"].to_s[/apt-get install --no-install-recommends -y (.+)$/, 1] }.flat_map(&:split) }
-    expect(tools.(jobs.fetch("test"))).to eq(%w[age chromium])
+    expect(tools.(jobs.fetch("specs"))).to eq(%w[age chromium])
     expect(tools.(services)).to eq(%w[age])
-    expect(services["env"]).to eq(jobs.dig("test", "env"))
+    expect(services["env"]).to eq(jobs.dig("specs", "env"))
     expect(services["steps"].first).to include("with" => { "persist-credentials" => false })
     expect(services["steps"].last).to include("run" => "bundle exec rspec $SPECS", "env" => { "SPECS" => "${{ needs.changes.outputs.specs }}" })
     expect(jobs.values.flat_map { [ _1, *_1["steps"] ] }.select { _1.key?("continue-on-error") }).to be_empty
@@ -267,21 +267,42 @@ RSpec.describe "GitHub workflows" do
     result = jobs.fetch("result")
     expect(result.values_at("name", "if")).to eq([ "Console CI", "always()" ])
     expect(result["needs"]).to match_array(jobs.keys - [ "result" ])
-    fails = lambda do |changes: "success", console: "false", specs: "", test: "skipped", image: "skipped", services: "skipped"|
-      condition(result["steps"].first["if"], changes: { result: changes, outputs: { console:, specs: } }, test: { result: test }, image: { result: image }, services: { result: services })
+    fails = lambda do |changes: "success", console: "false", specs: "", checks: "skipped", parts: "skipped", test: "skipped", image: "skipped", services: "skipped"|
+      condition(result["steps"].first["if"], changes: { result: changes, outputs: { console:, specs: } }, checks: { result: checks }, specs: { result: parts }, test: { result: test }, image: { result: image },
+                                             services: { result: services })
     end
     expect(result["steps"].first["run"]).to eq("exit 1")
     expect(fails.()).to be(false) # nothing watched changed
-    expect(fails.(console: "true", test: "success", image: "success")).to be(false)
+    full = { console: "true", checks: "success", parts: "success", test: "success", image: "success" }
+    expect(fails.(**full)).to be(false)
     expect(fails.(specs: "spec/a_spec.rb", services: "success")).to be(false)
     %w[failure cancelled skipped].each do |bad|
       expect(fails.(changes: bad)).to be(true), bad
-      expect(fails.(console: "true", test: bad, image: "success")).to be(true), bad
-      expect(fails.(console: "true", test: "success", image: bad)).to be(true), bad
+      %i[checks parts test image].each { |job| expect(fails.(**full, job => bad)).to be(true), "#{job} #{bad}" }
       expect(fails.(specs: "spec/a_spec.rb", services: bad)).to be(true), bad
     end
     expect(fails.(console: "")).to be(true) # no answer isn't "not needed"
     %w[failure cancelled].each { |bad| expect(fails.(services: bad)).to be(true), bad }
+  end
+
+  # CI-PARALLEL: the specs in parts, at once, and one job that passes only when they are the whole suite. bin/ci-scope reads
+  # that job's name among main's runs, so it can't pass on less.
+  it "runs every part of the suite, and puts all of them together before it passes" do
+    jobs = WORKFLOWS.dig("console-ci.yml", "jobs")
+    parts = jobs.dig("specs", "strategy", "matrix", "part")
+    expect(parts).to eq((1..parts.size).map { "#{_1}/#{parts.size}" })
+    expect(jobs.dig("specs", "strategy")).to include("fail-fast" => false)
+    run = jobs.dig("specs", "steps").find { _1["run"] == "bin/ci" }
+    expect([ run["env"], jobs.dig("checks", "steps").find { _1["run"] == "bin/ci" }["env"] ]).to eq([ { "CI_PART" => "${{ matrix.part }}" }, { "CI_PART" => "checks" } ])
+    kept = jobs.dig("specs", "steps").last
+    expect(kept["with"]).to include("name" => "specs-${{ strategy.job-index }}", "path" => "console/tmp/ci-part", "if-no-files-found" => "error", "overwrite" => true)
+
+    together = jobs.fetch("test")
+    expect(together.values_at("name", "needs")).to eq([ "bin/ci", %w[changes checks specs] ]) # with no status function in its if, it needs each to pass
+    taken, merge = together["steps"].last(2)
+    expect(taken["with"]).to eq("pattern" => "specs-*", "path" => "console/tmp/ci-parts")
+    expect(merge["run"]).to eq("bin/ci-specs merge #{parts.size} tmp/ci-parts")
+    expect(jobs.values_at("checks", "specs", "test").flat_map { _1["steps"] }.select { _1.key?("if") }).to be_empty
   end
 
   it "pins every action to a commit" do
