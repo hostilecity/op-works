@@ -853,7 +853,7 @@
   .svc-opt.bad { @apply has-checked:border-fail; }
   .svc-opt .fld { @apply static mt-1.5 w-full; }
   .pg-form .pg-replace-only { @apply hidden; }
-  .pg-form:has(#restore_mode_replace:checked) .pg-replace-only { @apply flex; }
+  .pg-form:has(#restore_mode_replace:checked) .pg-replace-only { @apply flex flex-col gap-3; }
   .pg-form:has(#restore_mode_replace:checked) .pg-new-only { @apply hidden; }
   .pg-form:has(#restore_from_latest:checked) .pg-time-only { @apply hidden; }
 

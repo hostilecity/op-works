@@ -66,7 +66,8 @@
     <div class="setting-row">
       <h2 id="about_heading">Docker</h2>
       <div class="setting-state"><%= read&.version || "Version not read yet" %></div>
-      <% if (needing = docker_needed_by(marketplace)).any? %>
+      <% if kept_on_console?(instance, "docker") %><span class="setting-why" id="docker_kept_console">Runs this console: change it by hand</span>
+      <% elsif (needing = docker_needed_by(marketplace)).any? %>
         <span class="setting-why" id="docker_kept">Can't remove: <%= to_sentence(needing.map { link_to(_1.title, instance_path(instance, tab: _1.name)) }) %> <%= needing.one? ? "needs" : "need" %> it</span>
       <% elsif (refusal = marketplace.request.refusal) %><span class="setting-why"><%= refusal %></span>
       <% else %><%= link_to "Remove", instance_path(instance, tab: "docker", remove: "docker"), id: "remove_docker", class: "btn-outline btn-sm2 text-fail!" %><% end %>

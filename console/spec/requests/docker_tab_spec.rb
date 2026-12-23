@@ -114,11 +114,20 @@ RSpec.describe "Docker tab", :signed_in, type: :request do
       expect(words(page.at_css("#docker_blocked"))).to eq("Runs this console: can't restart")
       expect(page.css(".docker-act a").map(&:text).uniq).to eq([ "Logs" ])
       expect(page.at_css("#docker_images")).to be_nil
+      expect([ words(page.at_css("#docker_kept_console")), page.at_css("#remove_docker") ]).to eq([ "Runs this console: change it by hand", nil ])
+      expect(page.css(".docker-trouble").map { words(_1) }).to eq([ "It can't look up names. Restart it by hand." ])
+      expect(words(tab(dialog: "container", container: "kamal-proxy").at_css("#docker_dialog dl dd:last-child"))).to eq("No. Restart it by hand")
       expect { post restart_services_instance_path(web) }.not_to change(Run, :count)
       expect { post prune_docker_instance_path(web) }.not_to change(Run, :count)
       expect(flash[:alert]).to eq("web-1 runs this console: removing images could break its deploy.")
       expect(words(page.at_css("#docker_images_blocked"))).to eq("Runs this console: can't remove them")
       expect { post refresh_docker_instance_path(web) }.to change { Run.where(job_type: "docker_read").count }.by(1)
+    end
+
+    it "says that a deploy gives the console's own app its names back" do
+      allow(MoveRequest).to receive(:console_vm?).and_return(true)
+      docker_read!(containers: [ docker_container("console-web-7d20c11", looks_up_names: false) ])
+      expect(words(tab.at_css(".docker-trouble"))).to eq("It can't look up names. The next deploy fixes that.")
     end
 
     it "says how it went: done for 10 minutes, failed with Retry, or not known" do

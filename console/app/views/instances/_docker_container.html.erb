@@ -13,7 +13,7 @@
       <% unless container.newer.nil? %><dt>Newer build</dt><dd><%= container.newer ? "Yes" : "No" %></dd><% end %>
       <dt>Ports</dt><dd><%= docker_ports(container) %></dd>
       <dt>After a restart</dt><dd><%= container.starts_itself ? "Starts by itself" : "Stays stopped" %></dd>
-      <% unless container.looks_up_names.nil? %><dt>Looks up names</dt><dd><%= container.looks_up_names ? "Yes" : "No. Restart it to fix that" %></dd><% end %>
+      <% unless container.looks_up_names.nil? %><dt>Looks up names</dt><dd><%= container.looks_up_names ? "Yes" : "No. #{docker_names_fix(container).delete_suffix('.')}" %></dd><% end %>
     </dl>
   </div>
   <div class="svc-df"><%= link_to "Close", back, class: "btn", data: { action: "drawer#close" } %></div>

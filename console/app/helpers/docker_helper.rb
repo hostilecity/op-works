@@ -3,7 +3,7 @@
 module DockerHelper
   KINDS = { "postgres" => "PostgreSQL", "app" => "App", "proxy" => "Proxy", "other" => nil }.freeze
   DISK = { "images" => "Images", "cache" => "Build cache", "volumes" => "Volumes", "containers" => "Containers" }.freeze
-  TROUBLE = { unhealthy: "Its health check is failing.", names: "It can't look up names. Restart it to fix that." }.freeze
+  TROUBLE = { unhealthy: "Its health check is failing.", names: "It can't look up names. %s" }.freeze
 
   # One status line: level nil while it goes on. again: the dialog its Retry opens. run: for Details.
   Line = Data.define(:level, :words, :run, :again, :refresh) do
@@ -86,7 +86,15 @@ module DockerHelper
     return unless container.trouble
     return "It keeps stopping. It has restarted #{pluralize(container.restarts, 'time')}." if container.trouble == :restarting
 
-    TROUBLE.fetch(container.trouble)
+    format(TROUBLE.fetch(container.trouble), docker_names_fix(container))
+  end
+
+  # What has it look up names again: nothing here restarts the console's own containers. A deploy makes the app's anew, and
+  # leaves the others as they are.
+  def docker_names_fix(container)
+    return "Restart it to fix that." unless docker_request.console?
+
+    container.kind == "app" ? "The next deploy fixes that." : "Restart it by hand."
   end
 
   def docker_ports(container)

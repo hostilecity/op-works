@@ -213,15 +213,33 @@ module Runs
     #
     # An instance with Cloudflare Tunnel is given who is in maintenance too (INSTANCE-MAINTENANCE), in a check as well: its
     # role uses it only for an instance's first route there, or with no record of its own.
-    def playbook(log, workspace, host, env, check:, file: "playbook.yml", tags: nil, extra_vars: nil)
-      extra_vars = Maintenance.playbook_vars.merge(extra_vars.to_h) if file == "playbook.yml" && @hostvars.to_h.key?("cloudflare_tunnel_tunnel_name")
-      argv = [ "ansible-playbook", file, "--limit", host, *([ "--tags", tags.join(",") ] if tags), *([ "--extra-vars", extra_vars.to_json ] if extra_vars),
+    #
+    # On the console's own instance the services playbook never runs the roles that can restart or recreate what the worker
+    # is using (KEPT_ON_CONSOLE), whatever they have become on main: a check can't be asked instead, since it says nothing of
+    # a plain command. The one task outside them that redeploys PostgreSQL is refused by its role (backup_agent_keep_postgres),
+    # and ansible/tests/test_console_kept.py finds any other. kept: only those roles, in a check, to say what differs.
+    def playbook(log, workspace, host, env, check:, file: "playbook.yml", tags: nil, extra_vars: nil, kept: false)
+      raise ArgumentError, "Docker and PostgreSQL are only ever checked on the console's own instance" if kept && !check
+
+      services = file == "playbook.yml"
+      extra_vars = Maintenance.playbook_vars.merge(extra_vars.to_h) if services && @hostvars.to_h.key?("cloudflare_tunnel_tunnel_name")
+      tags = KEPT_ON_CONSOLE if kept
+      skipped = KEPT_ON_CONSOLE if services && console_host? && !kept
+      extra_vars = { "backup_agent_keep_postgres" => true }.merge(extra_vars.to_h) if skipped
+      argv = [ "ansible-playbook", file, "--limit", host, *([ "--tags", tags.join(",") ] if tags), *([ "--skip-tags", skipped.join(",") ] if skipped), *([ "--extra-vars", extra_vars.to_json ] if extra_vars),
                "--extra-vars", "@#{connection_vars(workspace)}", *("--check" if check) ]
       after = @run.log_lines.maximum(:position) || 0
       status = ansible(log).run(argv, env: env.merge(ansible_env(workspace)), chdir: workspace.join("repo/ansible").to_s, allow_failure: true)
       @reach_problem = Runs::Reach.problem(@run, after:)
       recap(host, after:, status:) || (NOTHING_LEFT if file == "playbook.yml" && @nothing_listed && status.to_i.zero? && no_hosts_left?(after))
     end
+
+    # Docker's and PostgreSQL's roles, by their tags in playbook.yml.
+    KEPT_ON_CONSOLE = %w[docker postgres].freeze
+    KEPT_WORDS = "Docker and PostgreSQL stay as they are: the console runs on them.".freeze
+
+    # Whether the host the last inventory gave is the console's own instance.
+    def console_host? = MoveRequest.console_named?(@hostvars["instance_tenant"], @hostvars["instance_name"])
 
     # playbook.yml on an instance whose services file lists no service, as after the last one is removed: its inventory
     # groups have no such host, so Ansible skips every play and leaves no recap line, having done all there is to do.
@@ -402,15 +420,17 @@ module Runs
 
     # On the console's own instance, refuses services that would take away the database the worker uses (ServicesRequest's
     # words), before anything runs.
-    def refuse_console_restart!(change, services)
-      refusal = ServicesRequest.console_refusal(change.root, change.instance_name, services) or return
+    # before: main's services before the change, where they are known.
+    def refuse_console_restart!(change, services, before: nil)
+      refusal = ServicesRequest.console_refusal(change.root, change.instance_name, services, before:) or return
       raise Runs::Failure.new("refused", "#{refusal} Nothing was applied")
     end
 
     # What a check's recap says, for a change's plan summary.
     def check_summary(recap)
       if recap&.finished?
-        recap.changed.zero? ? "Ansible's check: nothing would change." : "Ansible's check: #{recap.changed} tasks would change."
+        found = recap.changed.zero? ? "Ansible's check: nothing would change." : "Ansible's check: #{recap.changed} tasks would change."
+        console_host? ? "#{found} #{KEPT_WORDS}" : found
       else
         "Ansible's check didn't finish (#{recap ? "#{recap.unreachable} unreachable, #{recap.failed} failed" : 'no recap'}): a role that isn't installed yet " \
           "often can't be checked past its first tasks. Read the log before approving."

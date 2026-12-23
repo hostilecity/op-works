@@ -15,6 +15,13 @@
       or monthly, and keep_full 1 to 3650.
     quiet: true
 
+- name: Stop pgBackRest where PostgreSQL must keep running
+  ansible.builtin.assert:
+    that:
+      - not (backup_agent_keep_postgres | bool and backup_agent_method == 'pgbackrest')
+    fail_msg: pgBackRest would restart the database that this console uses. Nothing was changed.
+    quiet: true
+
 - name: Check the worker gave the bucket's settings
   ansible.builtin.assert:
     that:
