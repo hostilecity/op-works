@@ -171,7 +171,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 
 ### FR-0.3 VM module
 
-- `tf-config/modules/vm/` creates one VM and its `<name>-vm` Cloudflare A record from a name, size, disk, image and network. (DEC-04)
+- `tf-config/modules/vm/` creates one VM and its Cloudflare A record from a name, size, disk, image and network. The record is the VM's name, or `<name>-vm` for one made before HOSTNAME-FIELD (2026-12-23). (DEC-04)
 - One existing VM (`sandbox`) is moved into the module with `moved` blocks and a plan that shows no changes.
 
 ### FR-0.4 One state per project

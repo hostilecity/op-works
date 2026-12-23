@@ -399,6 +399,15 @@ RSpec.describe "Services change jobs" do
       expect(lines(other.apply_run)).to eq([ "Waiting for #{elsewhere.title}, started earlier, to end first." ])
     end
 
+    it "merges nothing when a public hostname it adds is an instance's by now (HOSTNAME-FIELD)" do
+      change = waiting_change
+      allow(HostnameUse).to receive(:refusal).with(change).and_return("app.example.net is web's DNS name")
+      change.approve!(actor: operator, plan_hash: change.plan_hash)
+      described_class.perform_now(change.reload.apply_run_id)
+      expect(change.reload).to have_attributes(state: "waiting_for_approval", failure: "app.example.net is web's DNS name: nothing was merged. Reject this change, then ask for it with another name")
+      expect(merge).not_to have_been_made
+    end
+
     it "applies nothing when main's file isn't the approved one, and waits for approval again" do
       change = waiting_change
       main_has("# something else\n")

@@ -73,8 +73,8 @@ RSpec.describe "Request instance's hostname", type: :system do
     row.send_keys(:enter)
     expect(page).to have_no_css("#vm_request_domains input")
     expect(focused).to eq("vm_request_domain_options")
-    press(:down)
-    expect(active).to eq("d001.example")
+    expect(active).to eq("d001.example") # shown at once
+    expect(page).to have_css(".hn-option.on", count: 1, text: "d001.example")
     press(:up)
     expect(active).to eq("d003.example")
     press(:home, :down, :end, :up, :space)

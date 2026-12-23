@@ -42,4 +42,46 @@ RSpec.describe HostnameUse do
     allow(StoredCatalog).to receive(:catalog).and_raise(ServiceCatalog::Invalid)
     expect(described_class.published("stats.example.net").words).to start_with("stats.example.net is plausible's")
   end
+
+  describe "a change's names, asked again before it goes on" do
+    before { StoredCatalog.record!(catalog: ServiceCatalog.new(Rails.root.join("..")), commit_sha: "c" * 40) }
+
+    def request!(name, tenant: "shop", **more) = ChangeRequest.create!(root: tenant, kind: "request", title: "Request #{name}", files: [ { "write" => rename_values(name, dns_name: name) } ], **ChangeRequest.requested_by(operator), **more)
+
+    it "refuses a request whose name another took while it was failed, whatever its tenant, and not one that still has it" do
+      new_tenant!("edge", root_written: true, vlan_id: 2802, subnet: "10.28.192.16/28")
+      first = request!("app-1")
+      expect(described_class.refusal(first)).to be_nil
+      first.update_columns(state: "failed", replan_head_sha: "b" * 40, pr_number: 7)
+      second = request!("app-1", tenant: "edge")
+      expect(described_class.refusal(first)).to eq("app-1 is used by change ##{second.id} now")
+      expect(described_class.refusal(second)).to be_nil
+      expect { expect(first.plan_again!(actor: operator)).to be(false) }.not_to change(Run, :count)
+      second.update_columns(state: "rejected")
+      Instance.create!(tenant: "edge", name: "app-1", address: "module.app-1", in_git: true, in_state: true, dns_name: "other.example.net")
+      expect(described_class.refusal(first)).to eq("app-1 is an instance in edge now")
+      first.update_columns(merge_sha: "c" * 40)
+      expect(described_class.refusal(first)).to be_nil # main has it
+    end
+
+    it "refuses a request whose hostname is a public one or another instance's by now" do
+      failed = request!("app-1", state: "failed")
+      taken = change!("services", { "services" => { "name" => "edge-1", "services" => tunnel_services(route("app-1.example.net", "web-1")) } }, target_path: "tf-config/tenants/shop/instance_edge-1.services.yml")
+      expect(described_class.refusal(failed)).to eq("app-1.example.net is a public hostname in change ##{taken.id}")
+      taken.update_columns(state: "rejected")
+      expect(described_class.refusal(failed)).to be_nil
+      rename_instance!.update!(dns_name: "app-1.example.net")
+      expect(described_class.refusal(failed)).to eq("app-1.example.net is web-1's DNS name")
+    end
+
+    it "refuses a new public hostname that is an instance's by now, and not one main has already" do
+      change = change!("services", { "services" => { "name" => "edge-1", "services" => tunnel_services(route("app.example.net", "web-1")) } }, target_path: "tf-config/tenants/shop/instance_edge-1.services.yml")
+      expect(described_class.refusal(change)).to be_nil
+      rename_instance!.update!(dns_name: "app.example.net")
+      expect(described_class.refusal(change)).to eq("app.example.net is web-1's DNS name")
+      services!("shop", "edge-1", tunnel_services(route("app.example.net", "web-1")))
+      expect(described_class.refusal(change)).to be_nil
+      expect(described_class.refusal(change!("retire", { "delete" => "tf-config/tenants/shop/instance_x-1.tf" }))).to be_nil
+    end
+  end
 end

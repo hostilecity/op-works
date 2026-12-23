@@ -885,12 +885,14 @@ class ChangeRequest < ApplicationRecord
 
   def plan_again!(actor:)
     self.class.transaction do
+      RequestLock.take if replan? # no request takes its names in between
       lock!
       again = recheck?
       next false if put_back? || !(plan_again? || again) || (kind == "rename" && rejecting?)
       # Unmerged, a later change of its file may be pending meanwhile (an approved change whose merge is unknown isn't
       # superseded by it): that one goes first.
       next false if !merged? && self.class.pending.where(target_path:).where.not(id:).exists?
+      next false if replan? && HostnameUse.refusal(self)
 
       update!(state: "proposing", failure: nil, **(again && !merged? && !checks_main? ? { replan_head_sha: head_sha } : {}))
       Runs.start!(job_type: PROPOSE_JOB[kind], parameters: { self.class.root_parameter(kind) => root, change_request: id }, actor:)

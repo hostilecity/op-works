@@ -66,6 +66,31 @@ RSpec.describe Runs::ApplyJob do
     expect(change.steps.first.started_at).to eq(started)
   end
 
+  # HOSTNAME-FIELD: days may have passed since its pull request opened.
+  it "looks for a requested instance's names once more before the merge, and merges nothing when one is taken or Cloudflare can't say" do
+    created = Runs::TerraformPlan.new(fleet_plan_with("stg-fleet", "create"))
+    plan_json(created.instance_variable_get(:@plan))
+    write = { "name" => "stg-fleet", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "dns_name" => "stg-fleet", "disk_label" => "disk0",
+              "image_ovf" => "/rails/storage/images/d.ova" }
+    change.update!(kind: "request", files: [ { "write" => write } ], plan_hash: created.fingerprint)
+    apply = lambda do
+      expect(approve).to be(true)
+      described_class.perform_now(change.reload.apply_run_id)
+      change.reload
+    end
+    lookup = %r{/dns_records\?name=stg-fleet\.example\.net\z}
+    stub_request(:get, lookup).to_return({ status: 200, body: { result: [ { name: "stg-fleet.example.net", type: "A" } ] }.to_json, headers: { "Content-Type" => "application/json" } }, { status: 502 })
+    expect(apply.()).to have_attributes(state: "waiting_for_approval", approved_at: nil, failure: "stg-fleet.example.net already has a DNS record in Cloudflare: remove it there, then approve it again, " \
+                                                                                                 "or reject this change and choose another name. Nothing was merged")
+    expect(apply.()).to have_attributes(state: "waiting_for_approval", failure: "Cloudflare didn't answer the record lookup for stg-fleet.example.net (HTTP 502): nothing was merged. Wait a moment, then approve it again")
+    stub_request(:get, lookup).to_return(status: 200, body: { result: [] }.to_json, headers: { "Content-Type" => "application/json" })
+    web = Instance.create!(tenant: "legacy/fleet", name: "web", address: "module.web", in_git: true, in_state: true, dns_name: "stg-fleet.example.net")
+    expect(apply.()).to have_attributes(state: "waiting_for_approval", failure: "stg-fleet.example.net is web's DNS name: nothing was merged. Reject this change, then ask for it with another name")
+    expect(merge).not_to have_been_made
+    web.update!(dns_name: "web.example.net")
+    expect(apply.()).to have_attributes(merge_sha:)
+  end
+
   it "merges nothing when GitHub won't mint CI's token, as for an app without Actions, and says why" do
     tokens = "https://api.github.com/app/installations/#{GithubAppSupport::INFRASTRUCTURE_INSTALLATION}/access_tokens"
     stub_request(:post, tokens).with(body: hash_including("permissions" => { "actions" => "read", "metadata" => "read" }))

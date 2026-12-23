@@ -67,6 +67,15 @@ RSpec.describe Integrations::Check do
       expect(a_request(:get, "#{api}/zones?name=hostilecity.com").with(headers: { "Authorization" => "Bearer #{credential}" })).to have_been_made.at_least_once
     end
 
+    it "records which zones have a wildcard record, in the read that proves it reads DNS there (HOSTNAME-FIELD)" do
+      zones("homealert.app", "hostilecity.com")
+      wildcard = stub_request(:get, "#{api}/zones/id-homealert.app/dns_records?name=*.homealert.app").to_return(json({ result: [ { name: "*.homealert.app", type: "CNAME" } ] }))
+      stub_request(:get, "#{api}/zones/id-hostilecity.com/dns_records?name=*.hostilecity.com").to_return(json({ result: [ { name: "*.hostilecity.com", type: "MX" }, { name: "a.hostilecity.com", type: "A" } ] }))
+      expect(outcome.results.filter_map { _1["zone"] }.to_h { _1.values_at("name", "wildcard") }).to eq("homealert.app" => "yes", "hostilecity.com" => nil)
+      expect(wildcard).to have_been_requested.once
+      expect(a_request(:get, %r{/dns_records})).to have_been_made.twice
+    end
+
     it "fails a zone it can't look up by name: the token lacks Zone Read, which every plan needs" do
       zones("homealert.app", "hostilecity.com")
       stub_request(:get, "#{api}/zones?name=homealert.app").to_return(json({ errors: [ { message: "Forbidden" } ] }, status: 403))
@@ -79,7 +88,7 @@ RSpec.describe Integrations::Check do
 
     it "fails a missing zone, a zone without DNS access, and every extra zone" do
       zones("homealert.app", "example.org")
-      stub_request(:get, "#{api}/zones/id-homealert.app/dns_records?per_page=1").to_return(json({ errors: [ { message: "Authentication error" } ] }, status: 403))
+      stub_request(:get, "#{api}/zones/id-homealert.app/dns_records?name=*.homealert.app").to_return(json({ errors: [ { message: "Authentication error" } ] }, status: 403))
       expect(results.drop(1)).to eq([ [ false, "Can't read DNS in homealert.app: HTTP 403: Authentication error" ], [ false, "Can't see the zone hostilecity.com" ],
                                       [ false, "Can also see example.org: limit the token to the instances' zones (NFR-1)" ], *ACCESS_PASSED, [ true, "Lists Cloudflare Tunnels in the zones' account" ] ])
     end

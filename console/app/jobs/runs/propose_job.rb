@@ -115,11 +115,21 @@ module Runs
         # commit under it, never main, so HEAD^1 is only the base of a single-commit branch.
         base = change.base_sha.presence || rev_parse(log, workspace, "HEAD^1")
         run.update_columns(commit_sha: head)
+        refuse_taken_names!(change, log)
         plan = replannable(change, head) { plan_head(change, run, log, workspace) }
         run.update_columns(summary: plan.summary)
         waits_for_approval!(change, run, plan, head_sha: head, base_sha: base, workspace:, **head_facts(change, workspace, before))
         log.console("#{plan.summary} Pull request ##{change.pr_number}'s head, planned again, waits for approval.")
       end
+    end
+
+    # Its names, which it didn't hold while it was failed: another's by now, or with a record in Cloudflare. It still
+    # offers Plan again, for once the name is free.
+    def refuse_taken_names!(change, log)
+      taken = HostnameUse.refusal(change)
+      raise Runs::Failure.new("refused", "#{taken}: reject this change, then ask for it with another name. Nothing was planned") if taken
+
+      refuse_recorded_name!(change, log, nothing: "nothing was planned", again: "try again")
     end
 
     # What replan_head plans, and what its summary needs besides: a services change's differ (Runs::ServiceProposeJob).
@@ -268,21 +278,6 @@ module Runs
       end
     rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
       log.console("Couldn't ask vSphere whether #{name} uses DHCP (#{log.mask(e.message)}): make sure it does before approving.")
-    end
-
-    # A requested instance's DNS name that Cloudflare has a record of already, made by hand or for something else: its apply
-    # would create the instance and then fail on the record. Only the worker asks, and Cloudflare itself (CloudflareRecords):
-    # the form never looks a new name up in DNS, whose "no such name" a resolver may then remember after the record is
-    # made.
-    def refuse_recorded_name!(change, log)
-      return unless change.kind == "request" && (values = change.files.first.to_h["write"])
-
-      dns_name = Generated::InstanceFile.full_dns_name(values) or return
-      if recorded_names(values.fetch("dns_zone"), [ dns_name ], again: "request the instance again").any?
-        raise Runs::Failure.new("refused", "#{dns_name} already has a DNS record in Cloudflare: remove it there, or choose another name, then request the instance again. Nothing was pushed")
-      end
-
-      log.console("No DNS record in Cloudflare for #{dns_name}.")
     end
 
     # A tenant's root folder on main already (TENANT-CREATE's edge case: left by hand, or by an earlier change): the
