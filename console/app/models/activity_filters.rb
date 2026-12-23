@@ -21,7 +21,14 @@ module ActivityFilters
   def filter_place(params, instances)
     @tenant = params[:tenant].presence_in(Tenants::Roots.tenants)
     @instances = (tenant ? instances.where(tenant:) : instances).order(:tenant, :name)
-    @instance = params[:instance].presence_in(instance_options.map(&:last))
+    known = instance_options.map(&:last)
+    @instance = params[:instance].presence_in(known) || renamed_since(params[:instance].to_s)&.then { _1.presence_in(known) }
+  end
+
+  # A link from before a rename leads to the instance under the name it has now.
+  def renamed_since(instance)
+    tenant, _, name = instance.rpartition("/")
+    "#{tenant}/#{InstanceNames.new.now(tenant, name, since: Time.zone.at(0))}"
   end
 
   # [the instance's tenant, its name].

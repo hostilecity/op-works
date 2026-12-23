@@ -1,0 +1,11 @@
+<%# The Settings tab's Name card (INSTANCE-RENAME, FR-2.3; mockups settings-rename*.html): its name and DNS name, and
+    Rename, whose dialog has both. %>
+<%# locals: (instance:, rename:) %>
+<section class="setting" id="rename" aria-labelledby="rename_heading">
+  <div class="setting-row">
+    <h2 id="rename_heading">Name</h2>
+    <div class="setting-state"><%= instance.name %><% if instance.dns_name %> · <span class="font-mono text-[13px] break-all"><%= instance.dns_name %></span><% end %></div>
+    <%= render "setting_act", instance:, action: :rename, request: rename, label: "Rename" %>
+  </div>
+  <%= render "setting_status", instance:, action: :rename, request: rename %>
+</section>

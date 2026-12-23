@@ -56,14 +56,14 @@ class ChangeList
   end
 
   # The changes of its files, in its tenant or on the way in or out of it, and its rules, which the network project has.
-  # Under each name it had before a rename too, until that rename (INSTANCE-RENAME), and a rename under way from its name.
+  # Under each name it had too (InstanceNames), and a rename under way from the one it has.
   def of_instance(scope)
     key, name = instance_key
-    scope.where("root = :key OR source_root = :key OR root = :network", key:, network: Tenants::Roots::NETWORK)
-         .merge(ChangeRequest.names_of(key, name).map { |known, until_id| of_name(known, until_id) }.reduce(:or).or(ChangeRequest.where(kind: "rename", root: key, renamed_from: name)))
+    spans = InstanceNames.new.spans(key, name)
+    named = spans.map { |span| ChangeRequest.in_span(of_name(span.name), span) }.reduce(:or)
+    leaving = ChangeRequest.in_span(ChangeRequest.where(kind: "rename", root: key, renamed_from: name), spans.first)
+    scope.where("root = :key OR source_root = :key OR root = :network", key:, network: Tenants::Roots::NETWORK).merge(named.or(leaving))
   end
 
-  def of_name(name, until_id)
-    ChangeRequest.where("target_path ~ ?", "/(instance|access|access_control|import|removed)_#{Regexp.escape(name)}\\.(services\\.yml|tf)$").where(id: ...until_id)
-  end
+  def of_name(name) = ChangeRequest.where("target_path ~ ?", "/(instance|access|access_control|import|removed)_#{Regexp.escape(name)}\\.(services\\.yml|tf)$")
 end

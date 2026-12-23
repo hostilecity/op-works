@@ -56,6 +56,15 @@ class ChangeRequestsController < ApplicationController
     redirect_to change_request_path(@change), notice:
   end
 
+  # What is left of a rename once every plan of it is applied (RenameChange#retry_rename!), without a new
+  # approval.
+  def retry_rename
+    refusal = @change.rename_retry_refusal if @change.rename_left?
+    return redirect_to(change_request_path(@change), notice: "Trying again.") if @change.retry_rename!(actor: Current.operator)
+
+    redirect_to change_request_path(@change), alert: "Nothing was started. #{refusal || 'This page says where the rename stands.'}"
+  end
+
   # A move's ways on (MoveChange): each says whether it started.
   def resume
     return redirect_to(change_request_path(@change), notice: "Only a merged move that stopped can be resumed.") unless @change.resume!(actor: Current.operator)
@@ -112,10 +121,10 @@ class ChangeRequestsController < ApplicationController
     redirect_to change_request_path(@change), alert: OTHER_PLAN unless @change.waiting_with?(params[:plan_hash])
   end
 
-  # What may have changed since the plan: a volume in use, what a rebuild loses, and a move's or a legacy tenant's own
+  # What may have changed since the plan: a volume in use, what a rebuild loses, and a move's, a rename's or a legacy tenant's own
   # refusals (ADR 0023 points 3 and 5). The reason, and nothing approved. approve! checks a deletion once more under the request lock.
   def refuse_rechecked
-    reason = @change.volume_in_use || @change.rebuild_unconfirmed || @change.move_refusal || (@change.root_deletion_refusal if @change.waiting_for_approval?) || @change.unreached_check or return
+    reason = @change.volume_in_use || @change.rebuild_unconfirmed || @change.move_refusal || (@change.rename_refusal if @change.waiting_for_approval?) || (@change.root_deletion_refusal if @change.waiting_for_approval?) || @change.unreached_check or return
     redirect_to change_request_path(@change), alert: "Nothing was approved: #{reason}"
   end
 

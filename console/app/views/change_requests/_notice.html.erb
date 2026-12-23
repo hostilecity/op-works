@@ -11,8 +11,13 @@
   <% end %>
   <% if page.past? %>
     <%# Nothing to do. %>
+  <% elsif page.stopped && change.kind == "rename" %>
+    <div class="chg-line">
+      <% if (refusal = change.rename_retry_refusal) %><span class="chg-small"><%= refusal %></span>
+      <% else %><%= button_to "Try again", retry_rename_change_request_path(change), class: "btn" %><span class="chg-small"><%= page.rename_left %></span><% end %>
+    </div>
   <% elsif page.stopped %>
-    <%= render "follow_up", change:, step: page.stopped, tenant: page.steps.tenant, moved: page.steps.moved? %>
+    <%= render "follow_up", change:, step: page.stopped, tenant: page.steps.tenant, name: page.steps.name_now, moved: page.steps.moved? %>
   <% elsif change.resume? %>
     <%= render "move_ways", change:, page: %>
   <% else %>
