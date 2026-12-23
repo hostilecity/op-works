@@ -114,6 +114,7 @@
     .disk-table .c-use { @apply min-w-0 basis-full; }
     .disk-table .c-data { @apply basis-full; }
     .disk-table .c-act { @apply text-left; }
+    .disk-table .none, .disk-table .c-act:not(:has(a)) { @apply hidden; }
   }
   /* Instances (INSTANCES-TABLE; mockup instances-v2.html with instances-table.css). On a phone each row is a card. */
   .list-filters { @apply flex flex-wrap items-center gap-2; }
@@ -504,6 +505,23 @@
     .setting.gone .setting-act { @apply row-span-1; }
     .setting-foot { @apply mx-4; }
   }
+  /* An instance's Disks tab (INSTANCE-DISKS-TAB; mockups instance-disks*.html): a card per disk, on one line where it is wide
+     enough; on a phone, its name and size, where it is, its use across the card, then its buttons. */
+  .disk-cards { @apply flex max-w-[860px] flex-col gap-3; }
+  .disk-cards-head { @apply flex min-h-9 flex-wrap items-center gap-x-4 gap-y-2; }
+  .disk-cards-head > :last-child:not(:first-child) { @apply ml-auto; }
+  .disk-cards-add { @apply flex flex-wrap gap-2 max-sm:basis-full; }
+  .disk-cards-add > * { @apply max-sm:min-h-10 max-sm:flex-1 max-sm:justify-center; }
+  .disk-card { @apply @container list-none rounded-lg border border-line bg-white; }
+  .disk-card-row { @apply flex flex-col gap-2 px-4 py-3.5 @min-[600px]:grid @min-[600px]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_172px] @min-[600px]:items-center @min-[600px]:gap-x-5 @min-[600px]:gap-y-1 @min-[600px]:pl-5; }
+  .disk-card-name { @apply flex min-w-0 flex-wrap items-baseline justify-between gap-x-2.5 @min-[600px]:justify-start; }
+  .disk-card-name:not(:has(+ .disk-card-where)) { @apply @min-[600px]:row-span-2; }
+  .disk-card-name h2 { @apply font-semibold; }
+  .disk-card-where { @apply flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 @min-[600px]:col-start-1; }
+  .disk-card-use { @apply min-w-0 @min-[600px]:col-start-2 @min-[600px]:row-span-2 @min-[600px]:row-start-1; }
+  .disk-card-use .disk-bar { @apply max-w-none; }
+  .disk-card-act { @apply mt-1 flex flex-wrap items-center gap-2 @min-[600px]:col-start-3 @min-[600px]:row-span-2 @min-[600px]:row-start-1 @min-[600px]:mt-0; }
+  .disk-card-act .btn-sm2 { @apply max-sm:min-h-10; }
   /* An instance's quick actions (INSTANCE-REBOOT; mockups instance-actions.css): one status line under its header. */
   .act-why { @apply text-[13px] leading-[1.4] text-muted; }
   .act-why a { @apply text-primary underline underline-offset-2; }

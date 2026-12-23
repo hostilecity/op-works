@@ -196,7 +196,7 @@ module InstanceSettingsHelper
   # Where a reason is dealt with (Blocked#target).
   def blocked_path(instance, target)
     case target
-    when :disks then disks_path(instance: instance.name)
+    when :disks then instance_path(instance, tab: "disks")
     when :images then images_path
     when :services then instance_path(instance, tab: "services")
     when :runner then instance_path(instance, tab: ServiceCatalog::RUNNER)

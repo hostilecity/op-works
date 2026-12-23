@@ -229,6 +229,7 @@ class ChangePage
   # What rejecting it means for what was done already.
   def reject_words
     return "Nothing will be done." if untouched? && !change.merged?
+    return "It was reverted already." if change.undone_add?
     return "Volume #{volume} stays as it is." if change.put_back?
     return "The change stays saved but isn't carried out." if untouched?
 
@@ -338,6 +339,7 @@ class ChangePage
   end
 
   def failed_now
+    return "It was reverted, so there's nothing left of it. Reject this change." if change.undone_add?
     return "Volume #{volume} is on #{@name} on main again. Reject this change." if change.put_back?
     return "The rebuild stopped after the old instance was removed. Its volumes are kept. Try again creates the new one." if instance_gone?
     return "The rest didn't finish." if agent_gone?

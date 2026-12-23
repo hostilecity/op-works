@@ -42,7 +42,7 @@ module Runs
 
     # A volume's Grow left its filesystem as it was, its instance off (owner, 2026-12-21): the first plan that sees the
     # instance the volume is attached to now running starts the volumes run on it, once, which grows the filesystem
-    # online. Its success clears the change's mark (Runs::VolumesJob); a failure leaves Disks' Grow filesystem. Marks are
+    # online. Its success clears the change's mark (Runs::VolumesJob); a failure leaves the Disks tab's Grow filesystem. Marks are
     # matched by the volume's path, which is one file on the shared datastore whatever root declares it, so a tenant move
     # or rename keeps them (review of #358). A mark whose volume is gone or no longer attached is cleared: an Attach's own
     # volumes run grows the filesystem.
@@ -84,7 +84,7 @@ module Runs
       change.update_columns(filesystem_auto_started_at: Time.current)
       log.console("#{name} is running again: #{started ? 'started' : 'a volumes run is already on its way for'} the volumes step, which grows #{change.volume_path}'s filesystem.")
     rescue StandardError => e
-      log.console("Couldn't start the volumes step on #{name} (#{e.class.name.demodulize}): the next plan tries again, or Grow filesystem on Disks starts it.")
+      log.console("Couldn't start the volumes step on #{name} (#{e.class.name.demodulize}): the next plan tries again, or Grow filesystem on its Disks tab starts it.")
       Rails.error.report(e, handled: true, source: "runs")
     end
 
