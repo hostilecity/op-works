@@ -748,15 +748,50 @@ RSpec.describe "Rename jobs" do
       expect(planned_again(change)).to have_attributes(state: "applied", rename_left?: false)
     end
 
+    def swept
+      stub_request(:get, %r{/repos/hostilecity/op-works/pulls\?}).to_return(status: 200, body: "[]", headers: { "Content-Type" => "application/json" })
+      run = Runs.start!(job_type: "pull_reconcile", parameters: {}, actor: operator)
+      Runs::PullReconcileJob.perform_now(run.id)
+      run.reload
+    end
+
+    it "is found by Try again, after an apply that ended before the merge" do
+      change = proposed
+      allow_any_instance_of(Runs::RenameAnsible).to receive(:reach).and_raise(Runs::Failure.new("interrupted", "the worker stopped"))
+      change = approved(change)
+      expect(change).to have_attributes(state: "failed", merge_sha: nil, plan_again?: true)
+      allow_any_instance_of(Runs::RenameAnsible).to receive(:reach).and_call_original
+      on_github!(merged: true, head: "9" * 40)
+      merge!(change)
+      expect(planned_again(change)).to have_attributes(state: "applied", merge_sha:, rename_left?: false)
+      expect(lines(Run.where(job_type: "propose").last)).to include("Pull request #42 was merged on GitHub, as ccccccc.")
+    end
+
+    it "is left to settle by hand when a later change of its file is open already" do
+      change = proposed
+      change.update_columns(state: "failed", failure: "x")
+      ChangeRequest.new(root: "shop", kind: "request", title: "x", state: "waiting_for_approval", target_path: change.target_path, files: [], **ChangeRequest.requested_by(operator)).save!(validate: false)
+      on_github!(merged: true)
+      run = swept
+      expect(run).to have_attributes(state: "failed", failure_reason: "error")
+      expect(lines(run)).to include(a_string_including("Pull request #42 (change ##{change.id}): pull request #42 is merged on GitHub", "settle it by hand"))
+      expect(change.reload).to have_attributes(state: "superseded", merge_sha: nil)
+    end
+
+    it "goes on without its holds when another change takes one just then: its apply takes them" do
+      change = proposed
+      allow(RootHold).to receive(:take!).and_raise(ActiveRecord::RecordNotUnique)
+      expect(change.merged_on_github!(merge_sha, "")).to be(true)
+      expect(change.reload).to have_attributes(state: "failed", merge_sha:, plan_again?: true, failure: "Pull request #42 was merged on GitHub. Try again to finish the rename.")
+      expect(RootHold.count).to eq(0)
+    end
+
     it "is found by the sweep when the rename failed here and its closing never got an answer" do
       change = proposed
       change.update_columns(state: "failed", failure: "x")
       main_seen
       on_github!(merged: true)
-      stub_request(:get, %r{/repos/hostilecity/op-works/pulls\?}).to_return(status: 200, body: "[]", headers: { "Content-Type" => "application/json" })
-      run = Runs.start!(job_type: "pull_reconcile", parameters: {}, actor: operator)
-      Runs::PullReconcileJob.perform_now(run.id)
-      expect(run.reload.state).to eq("succeeded")
+      expect(swept.state).to eq("succeeded")
       expect(change.reload).to have_attributes(state: "failed", merge_sha:, plan_again?: true)
     end
 
