@@ -32,7 +32,7 @@ RSpec.describe VsphereDisks do
     return "" if disks.nil?
 
     %(<VirtualDevice xsi:type="ParaVirtualSCSIController"><key>1000</key><busNumber>0</busNumber></VirtualDevice>) +
-      disks.map { %(<VirtualDevice xsi:type="VirtualDisk"><key>#{_1[:key]}</key>#{backing(_1[:chain])}<controllerKey>#{_1.fetch(:controller, 1000)}</controllerKey><unitNumber>#{_1[:unit]}</unitNumber><capacityInKB>10485760</capacityInKB></VirtualDevice>) }.join
+      disks.map { _1.is_a?(String) ? _1 : %(<VirtualDevice xsi:type="VirtualDisk"><key>#{_1[:key]}</key>#{backing(_1[:chain])}<controllerKey>#{_1.fetch(:controller, 1000)}</controllerKey><unitNumber>#{_1[:unit]}</unitNumber><capacityInKB>10485760</capacityInKB></VirtualDevice>) }.join
   end
 
   # snapshots: { reference => its disks }, one under the other.
@@ -145,6 +145,16 @@ RSpec.describe VsphereDisks do
     expect(sent).to be_empty
   end
 
+  it "trusts no answer without the system disk, before the request or after it" do
+    vms["42"][:disks] = [ data, logs ]
+    expect { take_off }.to raise_error(described_class::Error, "the host didn't list db-1's system disk, so its answer can't be trusted")
+    expect(sent).to be_empty
+    vms["42"][:disks] = [ root, data, logs ]
+    host[:reconfigure] = -> { vms["42"][:disks] = [ data ] }
+    expect { take_off }.to raise_error { expect([ _1.class, _1.message ]).to eq([ described_class::Error, "the host didn't list db-1's system disk, so its answer can't be trusted" ]) }
+    expect(sent.size).to eq(1)
+  end
+
   it "takes no success for true: the disk is off, and every other one as it was" do
     host[:reconfigure] = -> { }
     expect { take_off }.to raise_error(described_class::Error, "db-1 still has #{file} after the host took it off")
@@ -183,6 +193,20 @@ RSpec.describe VsphereDisks do
       [ { disks: nil }, { missing: true }, { snapshots: {} }, { snapshots: { "snap-1" => nil } } ].each do |left_out|
         vms["43"] = { name: "web-9", disks: [ other ] }.merge(left_out)
         expect(having).to eq([ [], [ "43" ], false ]), left_out.inspect
+      end
+    end
+
+    it "isn't none for a VM with a disk the host half describes: no size, no backing, or no name of its file or of one under it" do
+      vms["42"][:disks] = [ root, data ]
+      half = ->(inner) { %(<VirtualDevice xsi:type="VirtualDisk"><key>2002</key>#{inner}<controllerKey>1000</controllerKey><unitNumber>2</unitNumber></VirtualDevice>) }
+      size = "<capacityInKB>10485760</capacityInKB>"
+      backed = ->(inner) { %(<backing xsi:type="VirtualDiskFlatVer2BackingInfo">#{inner}</backing>) }
+      [ backed.("<fileName>[datastore1] web-9/a.vmdk</fileName>"), size, backed.("<diskMode>persistent</diskMode>") + size, backed.("<fileName></fileName>") + size,
+        backed.("<fileName>[datastore1] web-9/a.vmdk</fileName><parent><diskMode>persistent</diskMode></parent>") + size ].each do |inner|
+        vms["43"] = { name: "web-9", disks: [ other, half.(inner) ] }
+        expect(having).to eq([ [], [ "43" ], false ]), inner
+        vms["43"] = { name: "web-9", disks: [ other ], snapshots: { "snap-1" => [ other, half.(inner) ] } }
+        expect(having).to eq([ [], [ "43" ], false ]), "in a snapshot: #{inner}"
       end
     end
 

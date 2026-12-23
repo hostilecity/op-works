@@ -5,6 +5,8 @@
 # of its snapshots: after a snapshot the disk's own file is a new one, and the volume's file only its parent. Compared by the
 # own file alone, the volume would look taken off while it is attached.
 class VsphereDisks < VsphereGuestinfo
+  XSI = "http://www.w3.org/2001/XMLSchema-instance".freeze
+
   # What the host has isn't what may be taken off: nothing was sent.
   class NotTaken < Error; end
 
@@ -152,14 +154,18 @@ class VsphereDisks < VsphereGuestinfo
     disks_in(object_properties(content, "VirtualMachineSnapshot", snapshot, "config.hardware.device")).flat_map(&:chain)
   end
 
-  # Every VM and snapshot has devices, its controllers at least: an answer with none isn't one with no disks.
+  # Every VM and snapshot has devices, its controllers at least: an answer with none isn't one with no disks. Nor is a disk
+  # described without its size, or without the name of its file or of any under it, one that hasn't the file looked for.
   def disks_in(node)
     raise Error, "the host didn't list a VM's devices" unless node&.at_xpath(".//vim25:VirtualDevice", NS)
 
-    node.xpath(".//vim25:VirtualDevice[vim25:capacityInKB]", NS).map do |device|
+    node.xpath(".//vim25:VirtualDevice", NS).select { _1.attribute_with_ns("type", XSI)&.value.to_s.split(":").last == "VirtualDisk" }.map do |device|
       at = ->(path) { device.at_xpath(path, NS)&.text }
+      files = device.xpath("vim25:backing/descendant-or-self::*[self::vim25:backing or self::vim25:parent]", NS).map { _1.at_xpath("vim25:fileName", NS)&.text }
+      raise Error, "the host didn't say everything about a VM's disk" if at.("vim25:capacityInKB").blank? || files.empty? || files.any?(&:blank?)
+
       Disk.new(key: at.("vim25:key"), controller: at.("vim25:controllerKey"), unit: at.("vim25:unitNumber")&.to_i, kb: at.("vim25:capacityInKB").to_i, mode: at.("vim25:backing/vim25:diskMode"),
-               chain: device.xpath("vim25:backing/descendant-or-self::*[self::vim25:backing or self::vim25:parent]/vim25:fileName", NS).map(&:text))
+               chain: files)
     end
   end
 
