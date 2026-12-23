@@ -149,6 +149,10 @@ RSpec.describe "Settings tab", :signed_in, type: :request do
       settings
       expect(text("#retire_state")).to eq("The retire failed. db-1 was not changed. Details Retry")
       expect(page.at_css("#retire_open")["href"]).to eq(instance_path(db, tab: "settings", dialog: "retire"))
+      lost = Run.create!(job_type: "propose", state: "failed", failure_reason: "not_queued", root: change.root, parameters: { "root" => change.root, "change_request" => change.id }, **Run.starter_columns(operator))
+      settings
+      expect(text("#retire_state")).to eq("The console lost track of the retire: it may be done already. Details Retry")
+      lost.destroy!
       change.update_columns(merge_sha: "e" * 40, merged_at: Time.current)
       settings
       dump("retire-failed")

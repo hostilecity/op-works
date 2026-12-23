@@ -324,6 +324,28 @@ RSpec.describe "A change's page", :signed_in, type: :request do
       expect(text("#change_notice .now")).to eq("It failed partway, so db-1 may be partly changed.")
     end
 
+    # After a restore from a backup (OPS-CONSOLE-RECOVERY) a run that was queued then may have run since.
+    it "doesn't say nothing was done of one whose run was lost, also once it was tried again" do
+      said = "The console lost track of this change: it may be done already. Check main before you try again."
+      change.update!(state: "failed", failure: "Not started: its job was lost while it waited.")
+      lost = run!(change, "apply", state: "failed", failure_reason: "not_queued")
+      show(change)
+      expect(text("#change_notice .now")).to eq(said)
+      change.update!(merge_sha: "c" * 40, apply_run: lost)
+      show(change)
+      expect(text("#change_notice .now")).to eq(said)
+      run!(change, state: "failed", failure_reason: "refused")
+      show(change)
+      expect(text("#change_notice .now")).to eq(said)
+      change.touched!
+      show(change)
+      expect(text("#change_notice .now")).to eq("It failed partway, so db-1 may be partly changed.")
+      change.update_columns(touched_at: nil, merge_sha: nil)
+      waits!(change, grown)
+      show(change)
+      expect(page.at_css("form#reject_change")["data-turbo-confirm"]).to eq("Reject this change? The rest isn't carried out. Anything done already stays done.")
+    end
+
     it "never says a change from before that record was untouched, once an apply of it ran" do
       change.update_columns(state: "failed", merge_sha: "c" * 40, failure: "held", touch_recorded: false)
       show(change)

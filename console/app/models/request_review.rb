@@ -16,7 +16,7 @@ class RequestReview
 
   def facts
     @facts ||= { name: @request.name, hostname: @request.hostname, tenant: @request.tenant.present? ? Tenants::Roots.label(@request.tenant) : nil, size:, disk_gb: @request.resources[:disk_gb],
-                 system: ImageFamilies.fetch(VmRequest::FAMILY).label, image: image_label }
+                 system: ImageFamilies.fetch(VmRequest::FAMILY).label, image: image_label, wildcard: @request.wildcard }.compact
   end
 
   def volumes

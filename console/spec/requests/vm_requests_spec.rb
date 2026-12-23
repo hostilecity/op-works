@@ -171,6 +171,21 @@ RSpec.describe "Request instance", :request_steps, :signed_in, type: :request do
       expect(ChangeRequest.sole.instance_name).to eq("shop")
     end
 
+    it "refuses a name that is one of the domains itself" do
+      cloudflare_checked!("example.net", "staging.example.net")
+      ask(name: "staging", dns_zone: "example.net")
+      expect(problem("vm_request_name")).to eq("staging.example.net is a domain of its own. Choose another name")
+    end
+
+    it "says on Review that the domain has a wildcard record, and refuses nothing for it" do
+      ask(review: true)
+      expect(page.at_css("#review_wildcard")).to be_nil
+      Integration.for("cloudflare").then { |row| row.update_columns(check_results: row.check_results.each { _1["zone"]&.store("wildcard", "yes") }) }
+      ask(review: true)
+      expect(page.at_css("#review_wildcard").text).to eq("This domain has a wildcard record, *.example.net. This name gets its own.")
+      expect(page.css(".rs-err")).to be_empty
+    end
+
     it "refuses a service here a public hostname that is an instance's, this one's too" do
       StoredCatalog.record!(catalog: ServiceCatalog.new(Rails.root.join("..")), commit_sha: "c" * 40)
       vm_access!

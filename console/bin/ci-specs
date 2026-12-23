@@ -64,8 +64,11 @@ module CiSpecs
     reports = folders.map { |path| JSON.parse(File.read(File.join(path, "specs.json"))) }
     problem = problem_with(reports) and abort "bin/ci-specs: #{problem}"
 
+    covered = folders.map { |path| File.join(path, "coverage.json") }
+    problem = covered.filter_map { |path| coverage_problem(path) }.first and abort "bin/ci-specs: #{problem}"
+
     print_times(reports)
-    coverage(folders.map { |path| File.join(path, "coverage.json") }, File.expand_path(".report", folder))
+    coverage(covered, File.expand_path(".report", folder))
   end
 
   # Why the parts together aren't a passed suite, or nil.
@@ -79,6 +82,20 @@ module CiSpecs
 
     missed = files - ran.flatten
     "no part ran #{missed.join(', ')}" if missed.any?
+  end
+
+  # Why a part's coverage can't be counted, or nil. SimpleCov passes with none at all, and leaves out files that aren't here.
+  def coverage_problem(path)
+    name = path.split("/").last(2).join("/")
+    return "#{name} is missing" unless File.file?(path)
+
+    covered = JSON.parse(File.read(path)).values.flat_map { |result| result.fetch("coverage").keys }
+    return "#{name} covers no file" if covered.empty?
+
+    gone = covered.reject { |file| file.start_with?("#{ROOT}/") && File.file?(file) }
+    "#{name} covers #{gone.first}, which isn't here" if gone.any?
+  rescue JSON::ParserError, KeyError, NoMethodError
+    "#{name} can't be read"
   end
 
   # From its id, "./spec/a_spec.rb[1:2]": an example shared by files says where it is written, not where it ran.

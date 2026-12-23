@@ -223,8 +223,8 @@ class ChangePage
     "Working on it."
   end
 
-  # Whether nothing was touched, as far as is recorded: never said otherwise (ChangeRequest#untouched?).
-  def untouched? = change.untouched?
+  # Whether nothing was touched, as far as is recorded: never said otherwise (ChangeRequest#untouched?, #start_lost?).
+  def untouched? = change.untouched? && !lost?
 
   # What rejecting it means for what was done already.
   def reject_words
@@ -343,6 +343,7 @@ class ChangePage
     return "Volume #{volume} is on #{@name} on main again. Reject this change." if change.put_back?
     return "The rebuild stopped after the old instance was removed. Its volumes are kept. Try again creates the new one." if instance_gone?
     return "The rest didn't finish." if agent_gone?
+    return "The console lost track of this change: it may be done already. Check main before you try again." if lost? && change.touched_at.nil?
     return "Nothing was changed on #{@name}." if untouched? && Runs::Reach.said(change.failure)
     return nothing_done if change.replan?
     return "#{nothing_done}#{' Check and approve again from its Services tab.' unless untouched?}" if change.checks_main?
@@ -404,6 +405,12 @@ class ChangePage
     "restart_containers" => ->(page) { "#{page.steps.name_now} is in #{Tenants::Roots.label(page.steps.tenant)}. Its containers may still use the old network settings." },
     "assign_interface" => ->(page) { "Its network is there, but has no interface yet." }, "unassign_interface" => ->(page) { "Its rules are gone, but its interface may still be assigned." }
   }.freeze
+
+  def lost?
+    return @lost if defined?(@lost)
+
+    @lost = change.start_lost?
+  end
 
   def nothing_done = untouched? ? "Nothing was done." : partly_changed
 

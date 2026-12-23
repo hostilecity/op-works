@@ -256,6 +256,12 @@ RSpec.describe "Changes", :signed_in, type: :request do
     expect(page.css("form[action='#{reject_change_request_path(change)}']")).to be_present
     get root_path
     expect(page.at_css("section[aria-labelledby=bell_apply]").text.squish).to include("Needs attention (1)", "the plan also changes module.tenant", "Try again")
+    dns_name = Generated::InstanceFile.full_dns_name(change.files.first["write"])
+    web = Instance.create!(tenant: "legacy/fleet", name: "web", address: "module.web", in_git: true, in_state: true, dns_name:)
+    post plan_again_change_request_path(change) # its name is another's by now (HOSTNAME-FIELD)
+    expect(flash[:alert]).to eq("Nothing was planned: #{dns_name} is web's DNS name. Reject this change, then ask for it with another name.")
+    expect(change.reload).to be_failed
+    web.destroy!
     post plan_again_change_request_path(change)
     expect(flash[:notice]).to eq("Planning pull request #7 again. The new plan will wait for your approval.")
 

@@ -33,7 +33,8 @@ export default class extends Controller {
     this.opened(true)
     this.filter()
     this.field().focus()
-    this.activate(chosen)
+    // With no search, the list itself has the focus, so it shows where: on the first, until one is chosen.
+    this.activate(chosen || (this.hasSearchTarget ? null : this.visible()[0]))
   }
 
   // focus: whether it goes back to the row.

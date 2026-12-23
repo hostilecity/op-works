@@ -273,6 +273,10 @@ class VmRequest
   # The VM's full DNS name, or nil until it has both parts.
   def hostname = ("#{name}.#{chosen_zone}" if name.present? && chosen_zone)
 
+  # The chosen domain's wildcard record, which answers for every name in it with no record of its own, as Cloudflare's last
+  # check found it, or nil. Only said: the instance's own record comes first.
+  def wildcard = ("*.#{chosen_zone}" if Integrations::Cloudflare.zones.to_a.any? { _1.name == chosen_zone && _1.wildcard })
+
   def capacity = (@capacity ||= Capacity.new)
 
   def capacity_result
@@ -440,6 +444,8 @@ class VmRequest
       how = @name_holder.kind == "rename" ? "part of a rename" : "requested"
       return errors.add(:name, :taken, message: "#{name} is already #{how} in tenant #{Tenants::Roots.label(@name_holder.root)} (change ##{@name_holder.id})", fix: @name_holder)
     end
+
+    return errors.add(:name, :taken, message: "#{hostname} is a domain of its own. Choose another name") if hostname && HostnameUse.domain?(hostname)
 
     # Its DNS name: another instance's, one a rename still holds (INSTANCE-RENAME), or a public hostname.
     use = HostnameUse.of_instance(hostname) || HostnameUse.published(hostname) if hostname

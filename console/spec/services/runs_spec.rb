@@ -149,6 +149,21 @@ RSpec.describe Runs do
       SolidQueue::FailedExecution.reset_column_information
     end
 
+    it "leaves one the worker took as it was being ended" do
+      solid_queue_jobs_table
+      SolidQueue::Job.connection.create_table(:solid_queue_failed_executions) { |t| t.bigint :job_id }
+      SolidQueue::FailedExecution.reset_column_information
+      taken = queued(queued_job_id: SecureRandom.uuid)
+      allow(Run).to receive(:lock).and_wrap_original do |original|
+        Run.where(id: taken.id).update_all(state: "running", heartbeat_at: now)
+        original.call
+      end
+      expect(described_class.recover_interrupted!(now:)).to eq(0)
+      expect(taken.reload).to be_running
+    ensure
+      SolidQueue::FailedExecution.reset_column_information
+    end
+
     it "never flips a run that already ended: finish! applies only from the state it expects (review R71-2)" do
       run = queued(state: "running", started_at: now, heartbeat_at: now - 5.minutes)
       expect(described_class.recover_interrupted!(now:)).to eq(1)

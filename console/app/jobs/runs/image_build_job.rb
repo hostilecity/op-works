@@ -85,6 +85,7 @@ module Runs
 
       http = preseed_address
       enough_space!
+      named = nil
       image = Image.create!(version: Image.next_version(family.key, on_disk: IMAGES.().glob("*").map { _1.basename.to_s }), family: family.key, build_run: run)
       log.console("Building #{image.version}.")
       recording_failure(image) do
@@ -95,6 +96,7 @@ module Runs
         agent_release!(image, log)
         in_workspace(run) do |workspace|
           commit = clone(log, workspace)
+          named = images_named(workspace)
           image.update!(commit_sha: commit)
           run.update_columns(commit_sha: commit)
           dir = images_dir(workspace, family)
@@ -108,7 +110,7 @@ module Runs
           log.console("Built #{image.version}: it passed every gate.")
         end
       end
-      retire_unused(log) # after the build is recorded: a retirement error never fails it (R114-5)
+      retire_unused(log, named) # after the build is recorded: a retirement error never fails it (R114-5)
     end
 
     # When the worker starts: removes what builds a stopped worker left on the volume, an image folder no built Image
@@ -416,8 +418,12 @@ module Runs
     # Deletes the OVAs of builds nothing uses, older than the retention (P3-PROMOTE, FR-3.3). The default and the newest
     # build are always kept. Each is re-checked and marked retired under the lock before its folder goes (R114-6); an
     # error is logged and leaves the build that just passed alone (R114-5).
-    def retire_unused(log)
+    # named: the OVAs main's files name (images_named). After a restore from a backup (OPS-CONSOLE-RECOVERY) the records
+    # may not know an instance that runs from one yet, and without its file no plan of its tenant works.
+    def retire_unused(log, named)
       Image.retirable.each do |old|
+        next log.console("Kept #{old.version}: a file on main names it.") if named.include?(old.ova_path)
+
         folder = self.class::IMAGES.().join(old.version)
         next unless old.retire!
 
@@ -429,6 +435,9 @@ module Runs
     rescue StandardError => e
       log.console("Skipped retiring old images: #{e.class.name.demodulize}: #{e.message}.")
     end
+
+    # Every OVA a file of an instance names, on main as cloned.
+    def images_named(workspace) = workspace.glob("repo/tf-config/{projects,tenants}/*/*.tf").flat_map { _1.read.scan(/^\s*ovf_path\s*=\s*"([^"]+)"/) }.flatten.to_set
 
     def monotonic = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 

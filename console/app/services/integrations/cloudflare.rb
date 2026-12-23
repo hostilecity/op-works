@@ -3,7 +3,10 @@ module Integrations
   # check looked up by name and read DNS in, as that check recorded them (Checks::Cloudflare). Read from the integration
   # row, never from Cloudflare: the web app holds no credential.
   module Cloudflare
-    Zone = Data.define(:name, :id)
+    # wildcard: whether it had a wildcard record then.
+    Zone = Data.define(:name, :id, :wildcard) do
+      def initialize(name:, id:, wildcard: false) = super
+    end
     # What the last check found for Cloudflare Access (CLOUDFLARE-ACCESS-SERVICE): when, the account, the Access
     # permissions it lacked, whether there is a One-time PIN login method, and the hostnames of the account's Access
     # applications. Read from the integration row, never from Cloudflare.
@@ -19,7 +22,7 @@ module Integrations
       return nil unless checked?(integration)
 
       allowed = Array(integration.settings["zones"])
-      integration.check_results.filter_map { _1["zone"] }.map { Zone.new(name: _1["name"], id: _1["id"]) }.select { allowed.include?(_1.name) }.sort_by(&:name)
+      integration.check_results.filter_map { _1["zone"] }.map { Zone.new(name: _1["name"], id: _1["id"], wildcard: _1["wildcard"] == "yes") }.select { allowed.include?(_1.name) }.sort_by(&:name)
     end
 
     # Cloudflare Access as the last check found it, or nil when there is no check of the saved token, or it couldn't

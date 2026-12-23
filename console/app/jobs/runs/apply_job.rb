@@ -65,6 +65,7 @@ module Runs
         await_checks!(change, run, log)
         refuse_held!(change)
         recheck_removable!(change, run, log)
+        refuse_taken_names!(change, log)
         refuse_stuck_request!(change) unless change.merged?
         unmount_before_merge!(change, run, log) unless change.merged? # a volume's Delete (Runs::VolumeSequence)
         merged_now = remounting_unmerged(change, log) { merge!(change, log) } unless change.merged? || change.of_main?
@@ -658,6 +659,22 @@ module Runs
       refuse_unmerged!(change, "#{names.to_sentence} failed on #{number}: nothing was merged. #{names.one? ? 'Its log' : 'Their logs'} on GitHub say#{'s' if names.one?} why. " \
                                "The change waits for your approval again: re-run #{names.one? ? 'it' : 'them'} in GitHub if it was a flake and approve again " \
                                "once #{names.one? ? 'it passes' : 'they pass'}, or reject the change.")
+    end
+
+    # The last look at a request's names before its merge, which may be days after its pull request opened: another's by
+    # now, or with a record in Cloudflare. The change waits again, and so when Cloudflare can't be asked.
+    def refuse_taken_names!(change, log)
+      return if change.merged?
+
+      taken = HostnameUse.refusal(change)
+      refuse_unmerged!(change, "#{taken}: nothing was merged. Reject this change, then ask for it with another name") if taken
+      why = begin
+        refuse_recorded_name!(change, log, nothing: "nothing was merged", again: "approve it again")
+        nil
+      rescue Runs::Failure => e
+        e.message
+      end
+      refuse_unmerged!(change, why) if why
     end
 
     # The approval stands for nothing unmerged: the change waits again with the same plan, saying why on its page (and on
