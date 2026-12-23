@@ -131,16 +131,16 @@ RSpec.describe Runs do
       solid_queue_jobs_table
       SolidQueue::Job.connection.create_table(:solid_queue_failed_executions) { |t| t.bigint :job_id }
       SolidQueue::FailedExecution.reset_column_information
-      change = ChangeRequest.create!(root: "legacy/fleet", title: "Resize web-1", kind: "request", state: "applying", files: [ { "delete" => "tf-config/projects/fleet/instance_web-1.tf" } ],
+      change = ChangeRequest.create!(root: "legacy/fleet", title: "Retire web-1", kind: "retire", state: "proposing", files: [ { "delete" => "tf-config/projects/fleet/instance_web-1.tf" } ],
                                      **ChangeRequest.requested_by(operator))
-      apply = Run.create!(job_type: "apply", parameters: { "root" => "legacy/fleet", "change_request" => change.id }, root: "legacy/fleet", queued_job_id: SecureRandom.uuid, **Run.starter_columns(operator))
+      propose = Run.create!(job_type: "propose", parameters: { "root" => "legacy/fleet", "change_request" => change.id }, root: "legacy/fleet", queued_job_id: SecureRandom.uuid, **Run.starter_columns(operator))
       sweep = Run.create!(job_type: "pull_reconcile", parameters: {}, queued_job_id: SecureRandom.uuid, **Run.starter_columns(operator))
       waiting = queued(queued_job_id: SecureRandom.uuid)
       solid_queue_job(waiting)
       expect(described_class.reconcile_pulls!(actor: operator)).to be_nil
 
       expect(described_class.recover_interrupted!(now:)).to eq(2)
-      expect([ apply, sweep ].map { _1.reload.failure_reason }).to eq(%w[not_queued not_queued])
+      expect([ propose, sweep ].map { _1.reload.failure_reason }).to eq(%w[not_queued not_queued])
       expect(sweep.log_lines.sole.text).to eq("Not started: its job was lost while it waited.")
       expect(change.reload).to have_attributes(state: "failed")
       expect(waiting.reload).to be_queued
