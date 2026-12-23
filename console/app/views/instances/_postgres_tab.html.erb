@@ -27,7 +27,7 @@
     <div class="pg-tiles" aria-label="Overview">
       <div class="pg-tile"><span class="l">Version</span><span class="v"><%= read.version || "Not known" %></span>
         <span class="s">
-          <% if (newer = read.newer_version) %><%= newer %> is out · <%= link_to "Upgrade", instance_path(instance, tab: "postgres", dialog: "upgrade"), id: "pg_upgrade", class: "text-primary" %>
+          <% if (newer = read.newer_version) %><%= newer %> is out · <% if MoveRequest.console_vm?(instance) %><span id="pg_upgrade_blocked">Runs this console: can't be upgraded</span><% else %><%= link_to "Upgrade", instance_path(instance, tab: "postgres", dialog: "upgrade"), id: "pg_upgrade", class: "text-primary" %><% end %>
           <% elsif read.data["latest_version"] %>The newest 17 minor<% else %>Couldn't ask the registry<% end %>
         </span></div>
       <div class="pg-tile"><span class="l">Up for</span><span class="v"><%= read.started_at ? distance_of_time_in_words(read.started_at, read.read_at) : "Not known" %></span><span class="s"><%= "Since #{read.started_at.utc.strftime('%-d %b %H:%M UTC')}" if read.started_at %></span></div>

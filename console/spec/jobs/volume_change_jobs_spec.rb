@@ -288,6 +288,17 @@ RSpec.describe "Volume Grow and Delete runs" do
       expect(tool_calls("terraform", "apply")).to be_empty
     end
 
+    # Its own instance is checked when it is shut down (above); any other that its plan would power off, before it is applied.
+    it "applies nothing when the grow's plan would also power off the console's own instance" do
+      allow(Rails.configuration.x).to receive(:console).and_return(Rails.configuration.x.console.merge(console_vm: { tenant: "legacy/fleet", name: "console" }))
+      other = { "address" => "module.console.vsphere_virtual_machine.this", "module_address" => "module.console", "mode" => "managed", "type" => "vsphere_virtual_machine",
+                "change" => { "actions" => %w[update], "before" => { "name" => "console", "num_cpus" => 2, "memory" => 4096 }, "after" => { "name" => "console", "num_cpus" => 4, "memory" => 4096 } } }
+      esxi.sizes = [ 100 ]
+      expect(apply!(grow_attached(plan(%w[update], extra: [ other ]))).failure).to eq("the plan would power off console, which runs this console: nothing was applied")
+      expect(esxi.called).not_to include(:shutdown_guest)
+      expect(tool_calls("terraform", "apply")).to be_empty
+    end
+
     it "keeps the grow when the guest is slow to boot or its size can't be read after, saying so" do
       stub_const("Runs::VolumeSequence::BOOT_WAIT", 0.seconds)
       change = grow_attached

@@ -65,6 +65,14 @@ RSpec.describe Runs::ServicesRestartJob do
 
   after { FileUtils.rm_rf([ fake, workspaces ]) }
 
+  it "never restarts the console's own instance" do
+    allow(MoveRequest).to receive(:console_vm?).and_return(true)
+    run = restart
+    expect(run).to have_attributes(state: "failed", failure_reason: "refused")
+    expect(run.log_lines.pluck(:text).last).to include("web runs this console: nothing was restarted")
+    expect(fake.join("calls")).not_to exist
+  end
+
   it "connects at the address the guest tools report in the tenant's pool, restarts Docker and the containers, and logs each one's downtime and check" do
     answer({ "docker" => { "active" => true, "state" => "active" }, "containers" => containers })
     run = restart

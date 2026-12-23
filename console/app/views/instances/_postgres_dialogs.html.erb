@@ -57,6 +57,7 @@
                         (link_to("Open run ##{test.run_id}", run_path(test.run), class: "btn-outline") if test&.run), link_to("Done", back, class: "btn", data: { action: "drawer#close" }) ].compact) %>
 <% when "restore" %>
   <% databases = Array(inputs&.dig("databases")) %>
+  <% console = MoveRequest.console_vm?(instance) %>
   <% chosen = params[:database].presence_in(databases) || databases.first %>
   <% check = BackupCheck.latest(instance.tenant, instance.name, "status") %>
   <% title = "Restore a database on #{instance.name}" %>
@@ -79,9 +80,10 @@
         <p>From the latest dump<% if dump.is_a?(Hash) && dump["at"] %>: <b><%= pg_day(Time.zone.parse(dump["at"])) %></b>, <%= pg_bytes(dump["bytes"]) %><% end %>. pg_dump has no point in time.</p>
       <% end %>
       <h3>Into</h3>
-      <label class="svc-opt"><%= radio_button_tag "restore[mode]", "new", params[:restore_mode] != "replace", id: "restore_mode_new" %><b>A new database beside it</b><span>Nothing is overwritten. A name that exists is refused. Check it, then switch the app over yourself.</span>
+      <label class="svc-opt"><%= radio_button_tag "restore[mode]", "new", console || params[:restore_mode] != "replace", id: "restore_mode_new" %><b>A new database beside it</b><span>Nothing is overwritten. A name that exists is refused. Check it, then switch the app over yourself.</span>
         <%= text_field_tag "restore[into]", params[:restore_into], id: "restore_into", class: "fld font-mono", placeholder: "#{chosen}_restored", "aria-label": "New database name", autocomplete: "off", spellcheck: false %></label>
-      <label class="svc-opt bad"><%= radio_button_tag "restore[mode]", "replace", params[:restore_mode] == "replace", id: "restore_mode_replace" %><b>Replace <%= chosen %></b><span>Overwrites the live database; two steps.</span></label>
+      <label class="svc-opt bad"><%= radio_button_tag "restore[mode]", "replace", !console && params[:restore_mode] == "replace", id: "restore_mode_replace", disabled: console %><b>Replace <%= chosen %></b><span><%= console ? "Runs this console: can't be replaced" : "Overwrites the live database; two steps." %></span></label>
+      <% unless console %>
       <div class="pg-replace-only flex flex-col gap-3">
         <% db = read&.database(chosen) %>
         <div class="pg-callout bad mb-0!"><%= status(:fail, "") %><div><b>What it overwrites</b>
@@ -92,6 +94,7 @@
         <% full = Array(check&.details&.dig("backups")).reverse.find { _1["type"] == "full" && _1["seconds"] } %>
         <p class="text-[13px]">First the restored copy is made beside it while the app runs. Then <span class="font-mono"><%= chosen %></span> refuses connections, so the app is down, and a full backup of it is taken<%= " (the last took #{pg_duration(full['seconds'])})" if full %>. Then the copy takes its name; the original is kept as <span class="font-mono"><%= chosen.first(43) %>_before_&lt;time&gt;</span>, refusing connections, until you drop it.</p>
       </div>
+      <% end %>
     <% end %>
   <% end %>
   <% foot = safe_join([ link_to("Cancel", back, class: "btn-outline", data: { action: "drawer#close" }),
@@ -139,7 +142,8 @@
     <% { "pg_dump" => [ "pg_dump", "A full dump on a schedule, encrypted with age. For small databases; loses up to one interval of data." ],
          "pgbackrest" => [ "pgBackRest", "Full on Sundays, differential other days, WAL continuously. Encrypted (AES-256). Switching restarts postgres once." ],
          "none" => [ "None", "Stops managing backups; the timers stay until removed by hand, and backups stay in the bucket." ] }.each do |value, (label, words)| %>
-      <label class="svc-opt"><%= radio_button_tag "backup_policy[backup_method]", value, policy.backup_method == value, id: "backup_policy_backup_method_#{value}" %><b><%= label %></b><span><%= words %></span></label>
+      <% blocked = policy.method_blocked?(value) %>
+      <label class="svc-opt"><%= radio_button_tag "backup_policy[backup_method]", value, policy.backup_method == value && !blocked, id: "backup_policy_backup_method_#{value}", disabled: blocked %><b><%= label %></b><span><%= blocked ? "Runs this console: can't be chosen" : words %></span></label>
     <% end %>
     <div class="svc-grid2">
       <div class="svc-f"><label for="backup_policy_at">At (UTC)</label><%= text_field_tag "backup_policy[at]", policy.at, id: "backup_policy_at", class: "fld font-mono", placeholder: "HH:MM", autocomplete: "off" %></div>

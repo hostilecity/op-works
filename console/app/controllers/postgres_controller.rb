@@ -5,6 +5,7 @@
 # second factor (FR-S.2). Each lands back on the tab, with a dialog saying which run it started.
 class PostgresController < ApplicationController
   before_action :load_instance
+  before_action :refuse_console_upgrade, only: :upgrade # before it asks for a code
   require_second_factor "upgrade_postgres", only: :upgrade, words: -> { "upgrade PostgreSQL on #{@instance.name}" }, button: "Upgrade",
                         back: -> { instance_path(@instance, tab: "postgres", dialog: "upgrade") }
 
@@ -60,6 +61,10 @@ class PostgresController < ApplicationController
   private
 
   def load_instance = @instance = Instance.current.find(params[:id])
+
+  def refuse_console_upgrade
+    back(alert: "Nothing was upgraded: #{Runs::PostgresUpgradeJob.refusal(@instance)}") if MoveRequest.console_vm?(@instance)
+  end
 
   def postgres? = InstanceService.for(@instance)&.services.to_h.key?("postgres")
 

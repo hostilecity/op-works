@@ -66,7 +66,7 @@
     <% if newer %>
       <li class="pg-row">
         <span class="ico-info"><%= icon(:info, size: 16) %></span>
-        <div class="t"><b>PostgreSQL <%= newer %> is out</b><p class="pg-small"><%= read.version %> runs now. Upgrade from the Version tile above; the registry's postgres:17 is <%= newer %>.</p></div>
+        <div class="t"><b>PostgreSQL <%= newer %> is out</b><p class="pg-small"><%= read.version %> runs now. <%= "Upgrade from the Version tile above; " unless MoveRequest.console_vm?(instance) %><%= MoveRequest.console_vm?(instance) ? "The" : "the" %> registry's postgres:17 is <%= newer %>.</p></div>
       </li>
     <% end %>
   </ul>

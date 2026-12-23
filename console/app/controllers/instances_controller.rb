@@ -9,6 +9,7 @@ class InstancesController < ApplicationController
   before_action -> { refuse_unknown_tenant(instances_path) }
   before_action :load_instance, only: %i[show rename resize retire rebuild rebuild_volumes move reboot check_reboot check_services install_service edit_service remove_service install_services check_approve_services expose unexpose change_backups sizes check_backups refresh_tunnel tunnel_route maintenance test_restore restore refresh_runner restart_runner restart_services]
   before_action -> { response.headers["Cache-Control"] = "no-store" }, only: %i[show rename resize retire rebuild move restore]
+  before_action :refuse_console_replace, only: :restore # before it asks for a name or a code
   # Replacing a database (SERVICE-TABS-POSTGRES, FR-5.4): its name typed, checked before the code so a wrong name doesn't
   # spend one, then a new code.
   before_action :confirm_replaced_name, only: :restore, if: :replace_confirmed?
@@ -384,6 +385,11 @@ class InstancesController < ApplicationController
   private
 
   def refuse_stopped_reboot = @reboot.stop && show_stopped_reboot
+
+  def refuse_console_replace
+    refusal = Runs::RestoreJob.replace_refusal(@instance.tenant, @instance.name) if restore_form["mode"] == "replace"
+    redirect_to(instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "Nothing was replaced: #{refusal}") if refusal
+  end
 
   # The dialog again, with why.
   def show_stopped_reboot
