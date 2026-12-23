@@ -11,9 +11,10 @@ class Capacity
     def warn? = !total.nil? && reserved > total * WARN_AT
   end
   # status: :fits, :warn (fits, past 80%), :refused (over a total) or :unset (no host totals yet). messages: what to show.
-  # past: what would pass 80%, each as "27 of 32 GB memory", for the Resize dialog.
-  Result = Data.define(:status, :messages, :past) do
-    def initialize(status:, messages:, past: []) = super
+  # past: what would pass 80%, each as "27 of 32 GB memory", for the Resize dialog. short: each total passed, or 80% of
+  # one, in a sentence or two, for Request instance.
+  Result = Data.define(:status, :messages, :past, :short) do
+    def initialize(status:, messages:, past: [], short: []) = super
 
     def allowed? = %i[fits warn].include?(status)
   end
@@ -53,9 +54,10 @@ class Capacity
     if over.any?
       Result.new(status: :refused, messages: [ summary ] + over.map { |use, value|
         "#{use.label} would need #{value}#{use.unit}: #{use.reserved} reserved + #{net[use]} requested, over the host's #{use.total}#{use.unit} by #{tidy(value - use.total)}#{use.unit}."
-      })
+      }, short: over.map { |use, value| "#{use.label} would need #{value}#{use.unit}. The host has #{use.total}#{use.unit}." })
     elsif (high = growing.select { |use, value| use.with(reserved: value).warn? }).any?
-      Result.new(status: :warn, messages: [ summary ] + high.map { |use, value| "#{use.label} would reach #{value} of #{use.total}#{use.unit} (#{(value * 100.0 / use.total).round}%)." },
+      reached = high.map { |use, value| "#{use.label} would reach #{value} of #{use.total}#{use.unit} (#{(value * 100.0 / use.total).round}%)." }
+      Result.new(status: :warn, messages: [ summary ] + reached, short: reached,
                  past: high.map { |use, value| "#{value} of #{use.total} #{WORDS.fetch(use.resource)}" })
     else
       Result.new(status: :fits, messages: [ "#{summary.delete_suffix('.')}: " + after.map { |use, value| "#{use.label.downcase.sub('vcpu', 'vCPU')} #{value} of #{use.total}#{use.unit}" }.join(", ") + "." ])

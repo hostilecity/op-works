@@ -112,7 +112,7 @@ RSpec.describe RebuildRequest do
                                      files: [ { "services" => { "name" => "db-1", "services" => { "docker" => {} } } } ], **ChangeRequest.requested_by(operator))
     expect(refusal).to eq("Change ##{services.id} for db-1's services is still open: finish it first.")
     services.update!(state: "rejected")
-    move = instance_double(ChangeRequest, id: 7)
+    move = instance_double(ChangeRequest, id: 7, kind: "move")
     allow(ChangeRequest).to receive(:untidy_move_of).with("db-1").and_return(move)
     expect(refusal).to start_with("db-1's move (#7) still has its import and removed files on main")
     allow(ChangeRequest).to receive(:pending_tidy_for).with("db-1").and_return(move)
@@ -321,6 +321,18 @@ RSpec.describe RebuildRequest do
       expect(described_class.busy_refusal(instance)).to eq("db-1 is being rebuilt: run it once its services are applied again.")
       Run.update_all(state: "succeeded")
       expect(described_class.busy_refusal(instance)).to be_nil
+    end
+
+    it "refuses while maintenance is switched on its tunnel, but not for a switch that waits its turn" do
+      switch = Run.create!(job_type: "maintenance", state: "queued", root: "legacy/fleet", parameters: { "tenant" => "legacy/fleet", "instance" => "db-1", "app" => "web-1", "turn" => "on" },
+                           **Run.starter_columns(operator))
+      expect(described_class.busy_refusal(instance)).to be_nil
+      switch.update_columns(state: "running")
+      expect(described_class.busy_refusal(instance)).to eq("maintenance is being switched on db-1's tunnel (run ##{switch.id}): run it once that's done.")
+      switch.update_columns(parameters: switch.parameters.merge("instance" => "tunnel-1", "app" => "db-1"))
+      expect(described_class.busy_refusal(instance)).to be_nil # on another's tunnel, which leaves this one alone
+      switch.update_columns(root: "shop", parameters: switch.parameters.merge("tenant" => "shop", "instance" => "db-1"))
+      expect(described_class.busy_refusal(instance)).to be_nil # nor on one of its name in another tenant
     end
   end
 end

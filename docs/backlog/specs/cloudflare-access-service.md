@@ -44,7 +44,7 @@ The build's two confirmations and its simplest readings, recorded in ADR 0025's 
 - **One reusable policy per list** (`op-works: <list>`).
 - **Sessions:** 30 minutes, 6 hours, 24 hours (default), 7 days or 30 days.
 - **Bypass is for everyone;** no IP or other rules.
-- **Removing protection** asks for the hostname typed and a fresh authenticator code before its change opens. The change's approval then asks again, as every approval does.
+- **Removing protection** asks for the hostname typed and a new authenticator code before its change opens. The change's approval is like any other (FR-S.2).
 - **The token:** the existing Cloudflare integration's token gains the two Access permissions (ADR 0025 point 3). One Cloudflare token for every root, with the union of what the console's Cloudflare features need: Zone › Zone › Read and Zone › DNS › Edit on its zones (VM-DNS-ZONE), Account › Cloudflare Tunnel › Edit (CLOUDFLARE-TUNNEL-SERVICE, ADR 0003's amendment), and Account › Access: Apps and Policies › Edit and Account › Access: Identity Providers › Read (CLOUDFLARE-ACCESS-SERVICE, ADR 0025).
 
 ## Terraform
@@ -102,7 +102,7 @@ If there is no One-time PIN provider, the run is refused: "Add One-time PIN unde
 - **Protect, Edit policy, Add or Remove bypass path, Remove protection:** each writes the VM's `access_control_<vm>.tf` through a change. The flow is the usual one:
   1. a pull request;
   2. a plan of the tenant root, with the lists passed in;
-  3. approval with a fresh second factor (FR-S.2);
+  3. approval with a second factor (FR-S.2);
   4. apply from main.
 
   The catalog check refuses:
@@ -115,7 +115,7 @@ If there is no One-time PIN provider, the run is refused: "Add One-time PIN unde
 - **An Access application made outside op-works:** before each plan that adds a hostname, the worker lists the account's Access applications. If one for that hostname isn't in the root's state, the change is refused in the dialog and at the plan: "Cloudflare already has an Access application for this hostname, made outside op-works. Remove it in Cloudflare first." There is no import or takeover.
 - **Saving an allow list** opens a change with no pull request (ADR 0025 point 2):
   1. the propose run plans, from main as it is, each tenant root whose access-control files use the list, with the new addresses passed in;
-  2. the approval needs a fresh second factor and binds to those plans;
+  2. the approval needs a second factor (FR-S.2) and binds to those plans;
   3. the apply runs them;
   4. the list's new addresses replace the old ones in the database only once every apply succeeded.
 

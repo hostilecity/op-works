@@ -18,7 +18,7 @@ RSpec.describe ServiceCatalog do
   end
 
   it "reads the repository's entries, all from Ansible, the fleet agent too (FLEET-AGENT-SERVICE)" do
-    expect(catalog.entries.keys).to eq(%w[backup_agent cloudflare_tunnel docker fleet_agent github_runner postgres])
+    expect(catalog.entries.keys).to eq(%w[backup_agent cloudflare_tunnel docker fleet_agent github_runner plausible postgres])
     expect(catalog.fetch("postgres")).to have_attributes(title: "PostgreSQL", depends_on: [ "docker" ], ansible?: true)
     expect(catalog.fetch("postgres").inputs.transform_values { _1["type"] }).to eq("app_user" => "identifier", "app_databases" => "identifiers",
                                                                                  "app_password" => "secret", "kamal_network" => "identifier", "kamal_subnet" => "subnet24",
@@ -27,6 +27,13 @@ RSpec.describe ServiceCatalog do
                                                             egress: [ "raw.githubusercontent.com", "fleet-cmdb's agent API" ], agent?: true, tab?: false)
     expect(catalog.fetch("postgres")).to have_attributes(removes: "stop_managing", uninstalls?: false, family_gate: nil, egress: [], agent?: false, tab?: true)
     expect { catalog.fetch("nginx") }.to raise_error(described_class::Invalid, "nginx isn't in the catalog")
+  end
+
+  # Request instance's cards (REQUEST-STEPS). The releases before it refuse the field, so an entry may be without it.
+  it "has an entry's one-line summary, and its description without one" do
+    entry = { "name" => "x", "title" => "X", "version" => 1, "description" => "A long one.", "installed_by" => "ansible", "check" => "c", "uninstall" => "u" }
+    expect(described_class.from_data("x" => entry).fetch("x").short).to eq("A long one.")
+    expect(described_class.from_data("x" => entry.merge("summary" => "Short.")).fetch("x").short).to eq("Short.")
   end
 
   it "checks inputs against their types, closed: no unknown input, no shell, no value for a secret" do
@@ -107,11 +114,22 @@ RSpec.describe ServiceCatalog do
     }.each { |inputs, message| expect { catalog.check_inputs("backup_agent", inputs) }.to raise_error(described_class::Invalid, message) }
   end
 
+  # PLAUSIBLE-SERVICE: the hostname it is opened at, one lowercase name and nothing that could reach its URL or compose file.
+  it "checks a hostname input" do
+    expect(catalog.fetch("plausible")).to have_attributes(depends_on: [ "docker" ], removes: "stop_managing", tab?: true, settings: { "hostname" => include("type" => "hostname", "required" => true) })
+    expect(catalog.check_inputs("plausible", "hostname" => "stats.example.com")).to eq("hostname" => "stats.example.com")
+    expect { catalog.check_inputs("plausible", {}) }.to raise_error(described_class::Invalid, "plausible.hostname is required")
+    [ "https://stats.example.com", "stats.example.com/x", "stats.example.com:8000", "Stats.example.com", "stats", "*.example.com", "stats.example.com\nX: y", "stats.example.com\n", 7 ].each do |bad|
+      expect { catalog.check_inputs("plausible", "hostname" => bad) }.to raise_error(described_class::Invalid, "plausible.hostname isn't a valid hostname"), bad.inspect
+    end
+  end
+
   it "refuses a malformed entry" do
     input = { "label" => "L", "type" => "identifier" }
     placed = { "label" => "Data", "type" => "volume", "fixed" => true, "default_path" => "/var/lib/x", "folder" => "x" }
     {
       "not a mapping" => "x: its catalog entry must be a mapping",
+      entry("x", "summary" => "a\nb") => "x: summary must be one line of 1 to 80 characters",
       entry("x", "extra" => 1) => "x: unknown fields extra",
       entry("y") => "x: name must be x",
       entry("x", "installed_by" => "hand") => "x: installed_by must be one of ansible, cloud-init",
@@ -121,7 +139,7 @@ RSpec.describe ServiceCatalog do
       entry("x", "inputs" => { "Bad" => input }) => "x.Bad: input names are lowercase identifiers",
       entry("x", "inputs" => { "a" => "b" }) => "x.a: must be a mapping",
       entry("x", "inputs" => { "a" => input.merge("shell" => true) }) => "x.a: unknown fields shell",
-      entry("x", "inputs" => { "a" => input.merge("type" => "string") }) => "x.a: type must be one of identifier, identifiers, labels, label, repository, subnet24, secret, choice, time, count, routes, release, runner_target, unix_user, volume",
+      entry("x", "inputs" => { "a" => input.merge("type" => "string") }) => "x.a: type must be one of identifier, identifiers, labels, label, repository, subnet24, secret, choice, time, count, routes, release, runner_target, unix_user, volume, hostname",
       entry("x", "inputs" => { "a" => input.merge("max" => 3) }) => "x.a: max is for a count, a whole number from 1 to 3650",
       entry("x", "inputs" => { "a" => input.merge("type" => "count", "max" => 4000) }) => "x.a: max is for a count, a whole number from 1 to 3650",
       entry("x", "inputs" => { "a" => input.merge("reserved" => [ "root" ]) }) => "x.a: reserved is for a unix_user, a list of user names",
@@ -164,9 +182,9 @@ RSpec.describe ServiceCatalog do
   it "gives every role a category and an icon, and makes the backup agent part of PostgreSQL, with no card of its own" do
     expect(catalog.entries.values.map { [ _1.name, _1.category, _1.icon, _1.part_of ] }).to eq([
       %w[backup_agent databases database postgres], [ "cloudflare_tunnel", "networking", "tunnel", nil ], [ "docker", "runtime", "container", nil ], [ "fleet_agent", "agents", "agent", nil ],
-      [ "github_runner", "ci", "runner", nil ], [ "postgres", "databases", "database", nil ]
+      [ "github_runner", "ci", "runner", nil ], [ "plausible", "monitoring", "monitor", nil ], [ "postgres", "databases", "database", nil ]
     ])
-    expect(catalog.cards.map(&:name)).to eq(%w[cloudflare_tunnel docker fleet_agent github_runner postgres])
+    expect(catalog.cards.map(&:name)).to eq(%w[cloudflare_tunnel docker fleet_agent github_runner plausible postgres])
     expect(catalog.parts_of("postgres").map(&:name)).to eq(%w[backup_agent])
     expect(catalog.fetch("github_runner").category_label).to eq("CI/CD")
   end

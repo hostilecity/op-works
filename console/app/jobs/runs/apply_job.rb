@@ -18,6 +18,8 @@ module Runs
   # goes on from the first step not done. While a move holds a root (RootHold), every other change's apply on it is
   # refused, but its own revert's; a revert applied lifts the holds and supersedes its move.
   #
+  # A rename (INSTANCE-RENAME) runs its steps here too (Runs::RenameWork), Terraform's and Ansible's, holding its roots alike.
+  #
   # A legacy tenant's deletion (LEGACY-TENANT-DELETE) has nothing to apply: before its merge, its refusals, main's folder
   # (the same tree as the approved plan's commit), its state and its plan are all checked again, holding the root's
   # lock through the merge; once merged it's applied, and the tenant marked deleted.
@@ -26,12 +28,14 @@ module Runs
     include ChangeRequestWork
     include MoveWork
     include VolumeSequence
+    include RenameWork
 
     job_type "apply"
     CHANGE_STATE = "applying"
     parameter :change_request, :change_request, state: %w[applying]
-    # A move's Resume (MoveChange#resume!): from its first step not done, without a new approval.
-    parameter :resume, :choice, in: %w[move], optional: true
+    # A move's Resume (MoveChange#resume!), or a rename's Try again once nothing of it is left to plan
+    # (RenameChange#retry_rename!): from its first step not done, without a new approval.
+    parameter :resume, :choice, in: %w[move rename], optional: true
     # Longer than any apply can run (its commands' timeouts together), so the limit never lapses mid-apply.
     limits_concurrency to: 1, key: ->(run_id) { "apply:#{Tenants::Roots.path(Run.find(run_id).root)}" }, duration: 8.hours
 
@@ -46,6 +50,7 @@ module Runs
     def execute(run, log)
       change = change_request(run)
       return execute_move(change, run, log) if change.kind == "move"
+      return execute_rename(change, run, log) if change.kind == "rename"
       return execute_root_deletion(change, run, log) if change.kind == "tenant_root"
 
       failing_change(change, from: "applying") do
@@ -67,9 +72,8 @@ module Runs
           plan = on_main { plan_change(log, workspace, change, lock: true) }
           run.update_columns(summary: plan.summary)
 
-          if moved || plan.fingerprint != change.approved_plan_hash
+          if (reason = unapproved(change, plan, moved))
             waits_for_approval!(change, run, plan, head_sha: main, base_sha: nil, workspace:)
-            reason = moved ? "main moved after the approved plan" : "the merged commit's plan isn't the approved one"
             raise Runs::Failure.new("needs_approval", "#{reason}: nothing was applied, and the new plan waits for approval#{unmounted_note(change)}")
           end
 
@@ -80,6 +84,7 @@ module Runs
           ChangeRequest.transaction do # a revert's holds and its move go with it, all or none
             change.update!(state: "applied", guest_grows_disk: grows_disk?(change, workspace), services_plan_hash:)
             reverted(change, log) if change.kind == "revert"
+            ChangeRequest.settle_renames!(rebuilt: [ change.root, change.instance_name ]) if change.kind == "rebuild" # it starts with its own name
             list_saved(change, run, log)
           end
           steps.done
@@ -94,6 +99,7 @@ module Runs
       tenant_next(change, run, log)
       tenant_egress_lost(change, log)
       exposures_retired(change, log)
+      maintenance_ended(change, log)
     end
 
     # A change's step once Final checks is done (CHANGE-STEPS), for a kind with one apply. A volume's Grow and Delete and a
@@ -177,7 +183,7 @@ module Runs
       refuse_root_moved!(change, workspace, log, main)
       Runs::TerraformLock.hold(change.root) do
         plan = check_root_deletion!(change, run, workspace, log, locked: true)
-        refuse_unmerged!(change, "main's plan of #{Tenants::Roots.label(change.root)} isn't the approved one; nothing was merged") unless plan.fingerprint == change.approved_plan_hash
+        refuse_unmerged!(change, "main's plan of #{Tenants::Roots.label(change.root)} isn't the approved one; nothing was merged") unless plan.approved_as?(change.approved_plan_hash)
         merge!(change, log)
       end
     rescue Runs::Failure => e
@@ -273,6 +279,22 @@ module Runs
 
       log.console("Warning: change ##{companion.id}, which takes #{instance.name} out of its tenant's rules, isn't applied yet (#{companion.state.humanize(capitalize: false)}): " \
                   "until it is, those rules still name #{instance.name}. Approve it, or Plan again it from its page.")
+    end
+
+    # Maintenance (INSTANCE-MAINTENANCE): a retired tunnel's page went with it, and an instance made under a name that is still
+    # in maintenance somewhere, a retired one's, never starts in it. A failure is only logged: the instance's page says what
+    # its tunnels show, and turns it off.
+    def maintenance_ended(change, log)
+      return unless change.applied? && %w[retire request].include?(change.kind)
+
+      if change.kind == "retire"
+        Instance.where(tenant: change.root, name: change.instance_name).find_each { Maintenance.tunnel_gone!(_1) }
+      elsif Maintenance.end_for_new!(change.instance_name).any?
+        log.console("Turning off maintenance for #{change.instance_name}, which an earlier instance of the name was in.")
+      end
+    rescue StandardError => e
+      log.console("Couldn't end maintenance for #{change.instance_name} (#{e.class.name.demodulize}): its page says what its tunnels show.")
+      Rails.error.report(e, handled: true, source: "runs")
     end
 
     # After a tenant's change: its first starts the interface's assignment, its second makes it ready (ADR 0021
@@ -417,8 +439,8 @@ module Runs
     end
 
     # Waits, before anything is locked, held or merged, for an earlier apply on the same root or instance to end, then for CI to pass
-    # on the approved head, so an approval given while CI runs merges once it passes instead of failing (owner,
-    # 2026-12-14). Each look is one execution of the job: between two, the run is parked (Runs::Parked) and its job
+    # on the approved head, so an approval given while CI runs merges once it passes instead of failing (owner, 2026-12-14),
+    # then for its turn on its roots, after any reboot there (take_turn!). Each look is one execution of the job: between two, the run is parked (Runs::Parked) and its job
     # enqueued again, so no worker thread sleeps (review of #253). What it has seen is kept in the run's ci_wait.
     #
     # Nothing is held meanwhile: not the roots' Terraform locks (taken after the merge for the plan and apply, or for a
@@ -432,7 +454,7 @@ module Runs
     def await_checks!(change, run, log)
       earlier = earlier_apply(change, run)
       return ci_wait!(run, log, { "state" => "behind", "said" => "Waiting for #{earlier.title}, started earlier, to end first." }) if earlier
-      return ci_waited(run) if change.merged? || change.of_main? # nothing to merge: main has it (SERVICES-CHECK-APPROVE, ADR 0025)
+      return take_turn!(change, run, log) if change.merged? || change.of_main? # nothing to merge: main has it (SERVICES-CHECK-APPROVE, ADR 0025)
 
       wait = run.ci_wait.to_h
       since = wait["since"]&.then { Time.zone.parse(_1) } || Time.current
@@ -442,7 +464,7 @@ module Runs
         [ nil, e.message ]
       end
       verdict = states && Integrations::Github.verdict(states)
-      return ci_passed!(change, run) unless verdict.nil? || %i[pending missing].include?(verdict)
+      return take_turn!(change, run, log) unless verdict.nil? || %i[pending missing].include?(verdict)
 
       refuse_conflicted!(change) if verdict == :missing # GitHub runs no pull_request workflow on a pull request that conflicts
       waited = Time.current - since
@@ -488,8 +510,35 @@ module Runs
       run.broadcast_state
     end
 
-    # CI passed (or failed, for merge! to say): the wait ends.
-    def ci_passed!(_change, run) = ci_waited(run)
+    # The wait for CI ends (passed, or failed, for merge! to say), and the apply takes its turn on its roots under their
+    # lock (Runs::RootTurn, INSTANCE-REBOOT): before its merge, or before its first plan when it is merged already. From
+    # then on (runs.turn_roots) no instance in them is rebooted until this run ends. While a reboot is there first, it
+    # parks and looks again, as for CI: an instance that is booting can fail this apply or show as drift. A rename waits the
+    # same for a switch of maintenance on the instance or a tunnel of its (INSTANCE-MAINTENANCE), which waits for it from
+    # then on (Runs::MaintenanceJob).
+    def take_turn!(change, run, log)
+      roots = turn_roots(change)
+      first = Run.transaction do
+        Runs::RootTurn.take(roots)
+        first = Reboot.on(roots).first || (Maintenance.switches_of(change).first if change.kind == "rename")
+        next first if first
+
+        raise Runs::Ended if Run.where(id: run.id, state: "running").update_all(turn_roots: roots.presence).zero?
+      end
+      case first
+      when nil then ci_waited(run)
+      when MaintenanceSwitch then ci_wait!(run, log, { "state" => "switch", "said" => "Waiting for #{first.app}'s maintenance to be turned #{first.turn} first." })
+      else ci_wait!(run, log, { "state" => "reboot", "said" => "Waiting for #{first.parameters['instance']}'s reboot to end first." })
+      end
+    end
+
+    # The roots the run applies with Terraform: none for a services change without a tunnel, which the instance's ansible
+    # key keeps apart from its reboot. A rename's tunnels' too, whose instances it signs in to (INSTANCE-RENAME).
+    def turn_roots(change)
+      return change.held_roots if change.kind == "rename"
+
+      change.kind == "services" && !change.tunnel? ? [] : change.roots
+    end
 
     def ci_not_finished!(change, run, states, waited, error)
       ci_waited(run)

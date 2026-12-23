@@ -71,6 +71,7 @@ For a kind with nothing to merge it's 1 and 4. For a delete of an attached volum
 | `tenant`, drop | Remove its rules and addresses → Unassign its interface |
 | `tenant`, remove | Delete its network on the firewall; Delete it on the host |
 | `tenant_root` | Delete the tenant. Its rechecks and the merge are Final checks, under the root's lock |
+| `rename` | Change its name and DNS name; Update access rules (when a rule names it); Point its hostnames at its new name (when a tunnel routes to it and the DNS name changes); Change its hostname (when the name changes) |
 | `move` | Connect app-1 to shop's network; Release it from lab; Move its outbound rules; Restart app-1; Get its new address; Update its DNS name; Move its services, backups and history → Restart its containers (with Docker) |
 | `tidy` | Finish tidying up |
 | `revert` | Put its files back; Release the hold |

@@ -107,7 +107,7 @@ Notes:
 
 ### Services: Docker and PostgreSQL
 
-Docker and the PostgreSQL container are Ansible roles in [`ansible/roles/`](ansible/roles), each with a catalog entry (`meta/console.yml`, ADR 0009). Which VM runs which service, and with what inputs, is in each instance's `tf-config/projects/<project>/instance_<name>.services.yml`. The console generates these files; don't edit them by hand. The inventory is generated from those files by [`ansible/inventory.py`](ansible/inventory.py), so there is no `hosts` file to keep. A secret input, such as a database password, names an environment variable; set it when you run.
+Docker and the PostgreSQL container are Ansible roles in [`ansible/roles/`](ansible/roles), each with a catalog entry (`meta/console.yml`, ADR 0009). Which VM runs which service, and with what inputs, is in each instance's `tf-config/projects/<project>/instance_<name>.services.yml`. The console generates these files; don't edit them by hand. The inventory is generated from those files by [`ansible/inventory.py`](ansible/inventory.py), so there is no `hosts` file to keep. Plausible (web analytics, [spec](docs/backlog/specs/plausible-service.md)) is a role of the same kind. A secret input, such as a database password, names an environment variable; set it when you run.
 
 Break-glass runs from a laptop, in `ansible/` (`ansible.cfg` points at the inventory):
 

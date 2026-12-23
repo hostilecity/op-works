@@ -66,7 +66,7 @@ RSpec.describe "Changes", :signed_in, type: :request do
     expect(ChangeRequest.new(kind: "retire").legacy_agent_version).to be_nil
   end
 
-  it "shows the plan, the generated file, the pull request and the approval form with its code box" do
+  it "shows the plan, the generated file, the pull request and the approval form, with no code box" do
     plan_run.update!(parameters: { "tenant" => "legacy/fleet", "change_request" => change.id }) # as propose! starts it
     get change_request_path(change)
     expect(response).to have_http_status(:ok)
@@ -74,7 +74,7 @@ RSpec.describe "Changes", :signed_in, type: :request do
                                  "#7 on GitHub", "bbbbbbb, the pull request's head", "aaaaaaa on main", "Requested by #{operator.email}")
     expect(page.at_css("a[href='https://github.com/hostilecity/op-works/pull/7']")).to be_present
     expect(page.at_css("input[name=plan_hash]")["value"]).to eq("f" * 64)
-    expect(page.at_css("#second_factor_code")).to be_present
+    expect(page.css("main input").map { _1["name"] }.compact - %w[authenticity_token]).to eq([ "plan_hash" ]) # no code box (owner, 2026-12-22)
     expect(page.css("a[href='#{run_path(plan_run)}']").map(&:text)).to eq([ "Full log", "Propose ##{plan_run.id}" ])
   end
 
@@ -93,7 +93,37 @@ RSpec.describe "Changes", :signed_in, type: :request do
     expect(old.reload.title).to eq("Request old-fleet again in fleet (Legacy)")
   end
 
-  it "approves with a fresh second factor only, binding the approval to the plan shown, and starts the apply (AC-2.4)" do
+  # Owner, 2026-12-22: no approval needs a new code within the 8 hours. What a change does isn't looked at: the purpose
+  # alone decides, so a retire, a rebuild without a backup and a volume's deletion go through here as this one does.
+  it "approves on an earlier code" do
+    SecondFactors.step_up(operator_session: OperatorSession.sole, code: totp_code(totp_secret), purpose: "approve")
+    travel 1.hour
+    approve(code: nil)
+    expect(change.reload.state).to eq("applying")
+  end
+
+  it "asks for a code on a page of its own without a script, carrying the plan the page showed and the power-off tick" do
+    change.update_columns(needs_power_off: true)
+    get change_request_path(change)
+    expect_second_factor_form(page.at_css("#approve_change"), "approve Create stg-fleet", fill: { "power_off" => "1" })
+    expect(change.reload.state).to eq("waiting_for_approval")
+  end
+
+  it "refuses another plan before it spends a code, and again under its lock when the plan changes in between" do
+    approve(code: nil, plan_hash: "e" * 64)
+    expect(flash[:alert]).to eq("Something changed since you opened this page. Check it and approve again.")
+    post approve_change_request_path(change), params: { plan_hash: { "a" => "b" } }
+    expect(flash[:alert]).to start_with("Something changed")
+    allow(SecondFactors).to receive(:step_up).and_wrap_original do |original, **given|
+      change.update_columns(plan_hash: "d" * 64)
+      original.call(**given)
+    end
+    approve(plan_hash: "f" * 64)
+    expect(flash[:alert]).to eq("Something changed since you opened this page. Check it and approve again.")
+    expect(change.reload).to have_attributes(state: "waiting_for_approval", approved_plan_hash: nil)
+  end
+
+  it "approves with a second factor only, binding the approval to the plan shown, and starts the apply (AC-2.4)" do
     approve(code: "000000")
     expect(response).to have_http_status(:forbidden)
     expect(change.reload).to have_attributes(state: "waiting_for_approval", approved_plan_hash: nil)
@@ -111,7 +141,7 @@ RSpec.describe "Changes", :signed_in, type: :request do
     expect(AuditEvent.find_by!(action: "change_request.approved").changeset).to eq("plan_hash" => "f" * 64, "commit" => "b" * 40, "pull_request" => 7)
     get change_request_path(change)
     expect(page.text).to include("In progress", "Not started: Final checks", "Approved by #{operator.email}")
-    expect(page.at_css("#second_factor_code")).to be_nil
+    expect(page.at_css("#approve_change")).to be_nil
     expect(page.css("a[href='#{run_path(apply)}']").map(&:text)).to eq([ "Apply ##{apply.id}" ])
   end
 
@@ -188,7 +218,8 @@ RSpec.describe "Changes", :signed_in, type: :request do
     expect(page.text).to include("Checking", "Not planned yet.", "You can approve once this is checked.")
     run = Runs.start!(job_type: "propose", parameters: { root: "legacy/fleet", change_request: change.id }, actor: operator)
     get run_path(run)
-    expect(page.css("a[href='#{change_request_path(change)}']").map(&:text)).to eq([ "Back to change ##{change.id} →", "Change ##{change.id}" ])
+    expect(page.css("a[href='#{change_request_path(change)}']").map(&:text)).to eq([ "Change ##{change.id}", "Create stg-fleet", "Change ##{change.id}" ])
+    expect(page.at_css("#run_change").text.squish).to eq("Part of Create stg-fleet Checking")
   end
 
   it "doesn't refresh itself while waiting for approval, so no newer plan slips under a code being typed (review R88-4)" do
@@ -224,7 +255,7 @@ RSpec.describe "Changes", :signed_in, type: :request do
     expect(page.at_css("#change_notice .why").text).to eq("the plan also changes module.tenant, outside the access files")
     expect(page.css("form[action='#{reject_change_request_path(change)}']")).to be_present
     get root_path
-    expect(page.text).to include("plan refused")
+    expect(page.at_css("section[aria-labelledby=bell_apply]").text.squish).to include("Needs attention (1)", "the plan also changes module.tenant", "Try again")
     post plan_again_change_request_path(change)
     expect(flash[:notice]).to eq("Planning pull request #7 again. The new plan will wait for your approval.")
 

@@ -1,6 +1,7 @@
 # The size fields Request a VM and Resize share (P2-REQUEST, P2-RESIZE-RETIRE): a size from the catalog or "custom", with
-# vCPU and memory typed for a custom size and a disk typed for either. The including class declares the attributes
-# size, vcpus, memory_gb and disk_gb, and says what an empty disk means (default_disk_gb).
+# vCPU, memory and disk typed for a custom one only: what was typed before another size was picked counts for nothing
+# (owner, 2026-12-23). The including class declares the attributes size, vcpus, memory_gb and disk_gb, and says what disk
+# a catalog size has (default_disk_gb).
 module SizeFields
   extend ActiveSupport::Concern
 
@@ -11,10 +12,10 @@ module SizeFields
 
   def custom? = size == CUSTOM
 
-  # The size asked for: the catalog size's, or what was typed; a disk typed replaces the default.
+  # The size asked for: the catalog size's, or what was typed.
   def resources
     type = instance_type
-    { vcpus: custom? ? vcpus : type&.vcpus, memory_gb: custom? ? memory_gb : type&.memory_gb, disk_gb: disk_gb.presence || default_disk_gb(type) }
+    { vcpus: custom? ? vcpus : type&.vcpus, memory_gb: custom? ? memory_gb : type&.memory_gb, disk_gb: custom? ? disk_gb : default_disk_gb(type) }
   end
 
   def resources_known? = resources.values.all? { _1.is_a?(Integer) && _1.positive? }
@@ -25,8 +26,9 @@ module SizeFields
     return errors.add(:size, "is required") if size.blank?
     return errors.add(:size, "isn't in the catalog") unless custom? || instance_type
 
+    return unless custom?
+
     RANGES.each do |field, range|
-      next if field != :disk_gb && !custom?
       next if field == :disk_gb && disk_gb.nil? && !disk_required?
 
       check_range(field, range)

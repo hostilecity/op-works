@@ -28,7 +28,8 @@ module Runs
         "vsphere_virtual_machine" => {
           "datacenter_id" => [ placed, place ], "resource_pool_id" => [ placed, place ], "datastore_id" => [ placed, place ], "host_system_id" => [ placed, place ], "disk[].datastore_id" => [ placed, place ],
           "guest_id" => [ "vSphere's name for the image's system, which the image's row says", ->(action, leaf) { MADE.(action, leaf) && images_guest?(action, leaf.after) } ],
-          "enable_disk_uuid" => [ "what lets a guest tell its volumes apart, on with the first one", ->(action, leaf) { leaf.before.blank? && leaf.after == action.disks("after").to_h.values.any? { _1["attach"] } && (action.create? || action.changed.any? { _1.added && _1.key == "disk[].attach" }) } ],
+          "enable_disk_uuid" => [ "what lets a guest tell its volumes apart: on from the start for every instance the console requests, so its first volume needn't restart it, and otherwise on with the first one",
+                                  ->(action, leaf) { leaf.before.blank? && (action.create? && leaf.after == true || leaf.after == action.disks("after").to_h.values.any? { _1["attach"] } && (action.create? || action.changed.any? { _1.added && _1.key == "disk[].attach" })) } ],
           "network_interface[].use_static_mac" => [ "goes with the card's address", ->(action, leaf) { MADE.(action, leaf) && leaf.after == ![ nil, PlanAction::LATER ].include?(action.after("network_interface", 0, "mac_address")) } ],
           "network_interface[].mac_address" => [ "the console's pick from the range for it, on a card that had none", ->(action, leaf) { action.create? && leaf.after.to_s.match?(STATIC_MAC) } ],
           "ovf_deploy[].disk_provisioning" => [ "how every image is copied, whose row says which", ->(action, leaf) { leaf.after == "thin" && leaf.before.nil? && MADE.(action, leaf) } ],

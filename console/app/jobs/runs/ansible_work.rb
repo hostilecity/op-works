@@ -107,12 +107,15 @@ module Runs
               "OP_WORKS_AGE_RECIPIENT" => Integrations::BackupBucket.recipient(bundle["age_identity"]) }
       return env.merge("OP_WORKS_BACKUP_WRITER_KEY" => bundle["writer"].to_json) unless method == "pgbackrest"
 
-      passphrase = Integrations::BackupBucket.passphrase(bundle["age_identity"], @hostvars.fetch("instance_name"))
+      passphrase = Integrations::BackupBucket.passphrase(bundle["age_identity"], backup_folder)
       log.add_secret("pgbackrest_passphrase", passphrase)
       env.merge("OP_WORKS_BACKUP_PGBACKREST_KEY" => bundle["pgbackrest"].to_json, "OP_WORKS_PGBACKREST_PASSPHRASE" => passphrase)
     rescue Integrations::BackupBucket::Unreadable => e
       raise Runs::Failure.new("error", "the Backup bucket can't be used: #{e.message}. Test it in Settings, Integrations")
     end
+
+    # The host's folder in the Backup bucket: its instance's name, or its first one once it was renamed (INSTANCE-RENAME).
+    def backup_folder = @hostvars["backup_agent_folder"] || @hostvars.fetch("instance_name")
 
     # ansible-playbook for one host: --check changes nothing. No --diff: it prints rendered templates, which can hold a
     # secret in a form the log can't mask. The service secrets come first, so none can replace the worker's own settings.
@@ -121,7 +124,11 @@ module Runs
     #
     # tags: only these roles' plays. extra_vars: role variables this run alone sets (a minor upgrade's postgres_pull),
     # given before the connection, which still beats them.
+    #
+    # An instance with Cloudflare Tunnel is given who is in maintenance too (INSTANCE-MAINTENANCE), in a check as well: its
+    # role uses it only for an instance's first route there, or with no record of its own.
     def playbook(log, workspace, host, env, check:, file: "playbook.yml", tags: nil, extra_vars: nil)
+      extra_vars = Maintenance.playbook_vars.merge(extra_vars.to_h) if file == "playbook.yml" && @hostvars.to_h.key?("cloudflare_tunnel_tunnel_name")
       argv = [ "ansible-playbook", file, "--limit", host, *([ "--tags", tags.join(",") ] if tags), *([ "--extra-vars", extra_vars.to_json ] if extra_vars),
                "--extra-vars", "@#{connection_vars(workspace)}", *("--check" if check) ]
       after = @run.log_lines.maximum(:position) || 0
@@ -162,9 +169,9 @@ module Runs
     end
 
     # known_hosts: the shared file, but a rebuild's first contact, which pins into a file of its own run
-    # (with_rebuilt_host_key).
+    # (with_rebuilt_host_key). A merged rename takes only a key pinned already (@pinned_only, Runs::RenameAnsible).
     def ssh_args(workspace)
-      "-o UserKnownHostsFile=#{@first_contact_hosts || self.class::KNOWN_HOSTS.()} -o StrictHostKeyChecking=accept-new -o IdentitiesOnly=yes -o ControlMaster=auto " \
+      "-o UserKnownHostsFile=#{@first_contact_hosts || self.class::KNOWN_HOSTS.()} -o StrictHostKeyChecking=#{@pinned_only ? 'yes' : 'accept-new'} -o IdentitiesOnly=yes -o ControlMaster=auto " \
         "-o ControlPersist=60s -o ControlPath=#{workspace.join('ssh')}/cm-%C#{" -o HostKeyAlias=#{@host_key_alias}" if @host_key_alias}"
     end
 

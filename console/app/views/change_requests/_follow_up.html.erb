@@ -1,8 +1,9 @@
 <%# The way on when a run that follows the apply failed or couldn't be started: today's retry of it, where it is offered. %>
 <%# tenant: where the instance is now, which a later move may have changed. %>
 <%# moved: a rebuild's volumes run can't be tried again then, so its services are what is left to apply. %>
-<%# locals: (change:, step:, tenant:, moved: false) %>
-<% instance = Instance.current.find_by(tenant:, name: change.instance_name) unless change.kind == "tenant" %>
+<%# name: the one it has now, which a later rename may have changed. %>
+<%# locals: (change:, step:, tenant:, name:, moved: false) %>
+<% instance = Instance.current.find_by(tenant:, name:) unless change.kind == "tenant" %>
 <div class="chg-line" id="follow_up">
   <% case ChangeStep::FOLLOWS[step.name] %>
   <% when "volumes" %>

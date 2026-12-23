@@ -1,6 +1,11 @@
-# Request a VM (P2-REQUEST, FR-2.2, AC-2.1; mockup request.html): the form's values, checked, and turned into a change
-# request with one generated file (ChangeRequest.propose!). Name, tenant, size from the catalog or custom, disk, and
-# services. The image is the default (Phase 3 brings choices).
+# Request instance (P2-REQUEST, FR-2.2, AC-2.1; REQUEST-STEPS, mockups request-steps-*.html): what its four steps were given
+# (InstanceDraft keeps it between them), checked, and turned into a change request with one generated file
+# (ChangeRequest.propose!). Name, tenant, size from the catalog or custom, disk, and services. The image is the default
+# (Phase 3 brings choices).
+#
+# Each problem belongs to one step (step_of), and check(steps) looks for those of some steps alone, so a step doesn't
+# complain of a later one. A problem says where it is: row and field for a volume; service and input for a card; fix, what
+# to open to put it right. Review and submit! check everything.
 #
 # The VM is made in a new tenant (ACCESS-SEGMENTS, ADR 0021, ADR 0023 point 4), written into that tenant's own root: the
 # tenant must be ready, its root written, and an address left in its /28; there's no network to choose. No new VM goes
@@ -9,18 +14,21 @@
 # Its record's DNS zone is chosen per VM (VM-DNS-ZONE, ADR 0023 point 6) from the zones the Cloudflare integration's last
 # passing check reached (Integrations::Cloudflare), and kept for the VM's life: resizes and moves never offer it.
 #
-# Its Services step (SERVICES-MARKETPLACE; mockup services-v3-request.html) picks any catalog service Ansible installs,
-# with its inputs, and adds what each needs (locked, with the reason). They are written to the VM's services file in the
-# same change, checked with the catalog like any services file, and installed after the apply creates the VM
-# (Runs::ServiceInstallJob). The fleet agent is a card like the others (FLEET-AGENT-SERVICE), installed by the same run
-# with a one-time token the worker gets from fleet-cmdb then; it isn't offered where the image family has no agent release.
+# Its Services step (SERVICES-MARKETPLACE) picks any catalog service Ansible installs, with its inputs, and adds what each
+# needs (locked, with the reason). They are written to the VM's services file in the same change, checked with the catalog
+# like any services file, and installed after the apply creates the VM (Runs::ServiceInstallJob). The fleet agent is a card
+# like the others (FLEET-AGENT-SERVICE), installed by the same run with a one-time token the worker gets from fleet-cmdb
+# then; it isn't offered where the image family has no agent release.
 #
-# Its optional Volumes step (VOLUME-DISKS part 4, ADR 0017's amendments; mockup request-volumes.html) adds new volumes,
-# each a name and a size, and attaches unattached volumes of the tenant's own root, each mounted at /srv/<name>. They are
-# all in the same change: new ones are created with the instance, attached ones move from their retired instance's
-# volumes file into its file, each at the next free SCSI unit, and cloud-init formats and mounts them at first boot. The
-# instance has disk UUIDs from its creation, so nothing powers off. The checks are Add's and Attach's on Disks
-# (VolumeRequest).
+# Each placeable path (VOLUME-ROLES) of each service the request has, one added for another too, needs its disk chosen
+# when the request has a volume: nothing is put on the system disk unasked (owner, 2026-12-22). With no volume it isn't
+# asked. A choice of a volume that was removed is refused until another is made.
+#
+# Its optional Volumes step (VOLUME-DISKS part 4, ADR 0017's amendments) adds new volumes, each a name and a size, and
+# attaches unattached volumes of the tenant's own root, each mounted at /srv/<name>. They are all in the same change: new
+# ones are created with the instance, attached ones move from their retired instance's volumes file into its file, each at
+# the next free SCSI unit, and cloud-init formats and mounts them at first boot. The instance has disk UUIDs from its
+# creation, so nothing powers off. The checks are Add's and Attach's on Disks (VolumeRequest).
 class VmRequest
   include ActiveModel::Model
   include ActiveModel::Attributes
@@ -39,19 +47,50 @@ class VmRequest
   attribute :vcpus, :integer
   attribute :memory_gb, :integer
   attribute :disk_gb, :integer
-  attribute :accept_warning, :boolean, default: false
-  attribute :volumes, default: -> { [] } # the Volumes step's new volumes: [{ "name", "size_gb" }] as typed
-  attribute :attach_ids, default: -> { [] } # the unattached volumes it attaches, by id
+  attribute :accepted_for, :string # the size (size_key) that may go past 80% of a host's total
+  attribute :rows, default: -> { [] } # the volumes, new and attached, as InstanceDraft keeps them
+  attribute :disks, default: -> { {} } # each placeable path's disk, as InstanceDraft keeps it
+  attribute :not_names, default: -> { [] } # secret inputs ("role.input") given something that can't be a secret's name
 
-  validates :tenant, inclusion: { in: ->(_) { Tenants::Roots.tenants }, message: "isn't a tenant" }
-  validate :tenant_has_room
-  validate :name_is_free
-  validate :dns_zone_is_offered
-  validate :size_is_known
-  validate :volumes_fit
-  validate :services_fit
-  validate :image_is_set
-  validate :fits_capacity
+  # Where a problem's attribute is put right. RequestLock's own refusals are on base.
+  STEP_OF = { tenant: "instance", name: "instance", dns_zone: "instance", size: "instance", vcpus: "instance", memory_gb: "instance", disk_gb: "instance", capacity: "instance",
+              accept_warning: "instance", image: "instance", volumes: "volumes", services: "services", base: "review" }.freeze
+
+  # What Review showed isn't what would be requested now: another tab's save, a new image, a changed size.
+  class Changed < StandardError; end
+
+  # A path's disk: state :unmade, :system, :row (row, its volume's row) or :gone (name, the volume it was on).
+  Placed = Data.define(:state, :row, :name) do
+    def initialize(state:, row: nil, name: nil) = super
+  end
+
+  with_options if: -> { checking?("instance") } do
+    validates :tenant, inclusion: { in: ->(_) { Tenants::Roots.tenants }, message: ->(request, _) { request.tenant.present? ? "isn't a tenant" : "is required" } }
+    validate :tenant_has_room
+    validate :name_is_free
+    validate :dns_zone_is_offered
+    validate :size_is_known
+    validate :image_is_set
+    validate :fits_capacity
+  end
+  validate :volumes_fit, :kept_volumes_are_taken, if: -> { checking?("volumes") }
+  validate :services_fit, if: -> { checking?("services") }
+
+  def self.step_of(error) = STEP_OF.fetch(error.attribute)
+
+  # Looks for the problems of these steps alone. True when there are none.
+  def check(*steps)
+    @checking = steps
+    valid?
+  ensure
+    @checking = nil
+  end
+
+  # The first of these steps with a problem, or nil.
+  def first_problem(steps) = steps.find { !check(_1) }
+
+  # The problems found on a step.
+  def problems_on(step) = errors.select { self.class.step_of(_1) == step }
 
   # The family's promoted image (FR-3.3), else console.yml's default_image from before the first promotion, which is
   # Debian 13's.
@@ -72,7 +111,8 @@ class VmRequest
     @service_inputs = form["inputs"].to_h
     backups = form["backups"].to_h.stringify_keys
     # The step's one select says the method and, for pg_dump, how often ("pg_dump:weekly").
-    method, interval = backups.delete("choice").to_s.split(":", 2)
+    @backup_choice = backups.delete("choice")
+    method, interval = @backup_choice.to_s.split(":", 2)
     @service_backups = backups.slice(*ServicesRequest::BACKUP_DEFAULTS.keys).merge({ "method" => method.presence, "interval" => interval.presence }.compact)
   end
 
@@ -108,17 +148,25 @@ class VmRequest
     Array(@service_selected).select { (entry = catalog.entries[_1]) && entry.card? && entry.ansible? && !entry.tunnel? && !entry.runner? && self.class.gated(entry).nil? }
   end
 
-  # The dependencies the services ticked add: { role => the title of the first service that needs it }.
+  # The dependencies the services ticked add: { role => the titles of the services that need it }.
   def locked
     chosen.each_with_object({}) do |name, found|
-      ServicesRequest.dependencies(catalog, [ name ]).each { found[_1] ||= catalog.fetch(name).title unless chosen.include?(_1) }
+      ServicesRequest.dependencies(catalog, [ name ]).each { (found[_1] ||= []) << catalog.fetch(name).title unless chosen.include?(_1) }
     end
   end
 
   def picked?(name) = chosen.include?(name) || locked.key?(name)
 
+  # Every service the request installs, what those ticked need first: their catalog names.
+  def service_names = chosen.empty? ? [] : ServicesRequest.dependencies(catalog, chosen) | chosen
+
   # The backup choice as the step shows it: pg_dump weekly at 03:00 unless chosen otherwise.
   def backups = ServicesRequest::BACKUP_DEFAULTS.merge(@service_backups.to_h.compact_blank)
+
+  # PostgreSQL's backups, as its card's select has them.
+  BACKUP_CHOICES = { "pg_dump:weekly" => "Weekly", "pg_dump:daily" => "Daily", "pg_dump:monthly" => "Monthly", "pgbackrest" => "Continuous (pgBackRest)", "none" => "None" }.freeze
+
+  def backup_choice = BACKUP_CHOICES.key?(@backup_choice) ? @backup_choice : "pg_dump:weekly"
 
   # An input's value as typed, for the step's fields.
   def typed(service, input) = @service_inputs.to_h.dig(service, input)
@@ -127,8 +175,7 @@ class VmRequest
   def services
     return {} if chosen.empty?
 
-    names = ServicesRequest.dependencies(catalog, chosen) | chosen
-    found = names.index_with { ServicesRequest.parse_inputs(catalog, _1, @service_inputs) }
+    found = service_names.index_with { |name| ServicesRequest.parse_inputs(catalog, name, @service_inputs).except(*catalog.fetch(name).placements.keys).merge(placed_inputs(name)) }
     agent = found[ServiceCatalog::FLEET_AGENT]
     found[ServiceCatalog::FLEET_AGENT] = agent.merge("version" => agent_releases.latest) if agent && agent["version"].blank? && agent_releases.latest
     found.keys.each do |name|
@@ -146,22 +193,25 @@ class VmRequest
 
   def name = super.to_s.strip.downcase
 
-  # The Volumes step's rows as the form shows them: [{ "name", "size_gb" }], the name stripped and the size as typed.
-  def volume_rows = Array(volumes).map { |row| row.to_h.stringify_keys.then { { "name" => _1["name"].to_s.strip, "size_gb" => _1["size_gb"].to_s.strip } } }
+  # The volumes asked for: the rows but a new one with nothing typed, which asks for nothing.
+  def asked_rows = rows.reject { |row| row["volume_id"].nil? && row.values_at("name", "size_gb").all?(&:blank?) }
 
-  # The new volumes asked for: the rows with anything typed (Add volume's empty row asks for nothing).
-  def new_volumes = volume_rows.reject { _1.values.all?(&:empty?) }
+  def new_rows = asked_rows.reject { _1["volume_id"] }
 
-  # The names of the volumes the instance gets, new and attached: where the Services step can place a path (VOLUME-ROLES).
-  def volume_names = new_volumes.map { _1["name"] }.grep(Generated::InstanceFile::VOLUME_NAME) + attached.map(&:name)
+  def attached_rows = asked_rows.select { _1["volume_id"] }
 
-  # The unattached volumes the step attaches: of the tenant's own root only (owner, 2026-12-20), as asked.
-  def attached
-    return @attached if defined?(@attached)
+  # Whether a service's data has more than the system disk to go on.
+  def volumes? = asked_rows.any?
 
-    ids = Array(attach_ids).map(&:to_s).grep(/\A\d{1,18}\z/).map(&:to_i).uniq
-    @attached = ids.empty? ? [] : Volume.unattached.where(id: ids, tenant:).order(:name, :path).to_a
-  end
+  def row_name(row) = row["name"].to_s.strip
+
+  def row_gb(row) = row["volume_id"] ? volume_of(row)&.declared_gb : row["size_gb"].to_s.strip.presence
+
+  # An attached row's volume, whatever it is now, or nil when it's no more.
+  def volume_of(row) = (@volumes_of ||= Volume.current.where(id: rows.filter_map { _1["volume_id"] }).index_by(&:id))[row["volume_id"]]
+
+  # The unattached volumes it attaches: of the tenant's own root only (owner, 2026-12-20).
+  def attached = attached_rows.filter_map { volume_of(_1) }.select { _1.instance_name.nil? && _1.tenant == tenant }.sort_by { [ _1.name, _1.path ] }
 
   # What the step can still attach: the tenant's unattached volumes, not attached already, whose volumes file no other
   # change has open.
@@ -173,11 +223,31 @@ class VmRequest
     found.reject { open.include?(_1.volumes_file) }
   end
 
+  # The volumes a retired instance of this name left in this tenant and the request doesn't attach yet. All of them must be:
+  # their files are volumes/<name>/ on the datastore, where the new instance's would go.
+  def kept_here = Volume.unattached.where(volumes_file: name, tenant:).where.not(id: attached.map(&:id)).order(:name).to_a
+
+  # The disk of a service's placeable path.
+  def placed(role, input)
+    choice = disks.dig(role, input).to_h
+    case choice["on"]
+    when "system" then Placed.new(state: :system)
+    when "gone" then Placed.new(state: :gone, name: choice["name"].to_s)
+    when "row"
+      row = asked_rows.find { _1["id"] == choice["row"] }
+      row ? Placed.new(state: :row, row:, name: row_name(row)) : Placed.new(state: :gone, name: "") # its name and size were emptied
+    else Placed.new(state: :unmade)
+    end
+  end
+
+  # Whether the step asks for a path's disk: with a volume in the request, or when the volume chosen before is gone.
+  def asks_disk?(role, input) = volumes? || placed(role, input).state == :gone
+
   # Every volume the instance gets, at its SCSI unit, as its file declares it: the new ones, then the attached ones.
   def volume_values
-    rows = new_volumes.map { { "name" => _1["name"], "size_gb" => _1["size_gb"].to_i, "path" => "volumes/#{name}/#{_1['name']}.vmdk" } }
-    rows += attached.map(&:file_values)
-    rows.zip(Generated::InstanceFile::VOLUME_UNITS).map { |row, unit| row.merge("unit" => unit) }
+    values = new_rows.map { { "name" => row_name(_1), "size_gb" => _1["size_gb"].to_i, "path" => "volumes/#{name}/#{row_name(_1)}.vmdk" } }
+    values += attached.map(&:file_values)
+    values.zip(Generated::InstanceFile::VOLUME_UNITS).map { |row, unit| row.merge("unit" => unit) }
   end
 
   # The zones the form offers, or nil when Cloudflare hasn't passed a check (Integrations::Cloudflare.refusal says why).
@@ -185,9 +255,6 @@ class VmRequest
 
   # The zone the form shows chosen: the one asked for, else the only one offered. With more, none is.
   def chosen_zone = dns_zone.presence || (zones.first if zones&.one?)
-
-  # When Cloudflare's last check ran, which the zones are from.
-  def zones_checked_at = Integration.for("cloudflare").last_checked_at
 
   # The VM's DNS name as the form previews it.
   def dns_preview = "#{name.presence || '<name>'}-vm.#{chosen_zone || '<zone>'}"
@@ -198,13 +265,27 @@ class VmRequest
     @capacity_result ||= resources_known? ? capacity.check(**resources) : nil
   end
 
-  # Creates the change and starts its first run, the propose run (ChangeRequest.propose!). Returns the change, or nil when
-  # the form has errors.
-  def submit!(actor:)
-    return nil unless valid?
+  # What the size asks for, in one word: a yes past 80% is for that size alone.
+  def size_key = resources.values.join("/")
 
-    under_request_lock do
+  def accept_warning = accepted_for.present? && accepted_for == size_key
+
+  # What Review shows, and its fingerprint.
+  def review = RequestReview.new(self)
+
+  # Creates the change and starts its first run, the propose run (ChangeRequest.propose!). Returns the change, or nil when
+  # the form has errors. draft: the InstanceDraft it came from, which gets the change; one that has it already (Request
+  # instance pressed twice) answers with it, asked before the first check, again when that fails, since the first press may
+  # just have taken the name, and under the lock. seen: the fingerprint of the Review that was sent; Changed when what
+  # would be requested isn't that.
+  def submit!(actor:, draft:, seen:)
+    return draft.change_request if draft.change_request
+    return draft.reload.change_request unless valid?
+
+    RequestLock.hold(self, already: -> { draft.lock!.change_request }) do
       Image.lock_use! # the image read here stays current until the change exists (R114-6)
+      raise Changed unless review.fingerprint == seen && draft.request.review.fingerprint == seen
+
       values = { "name" => name, "network" => Generated::InstanceFile::TENANT, "num_cpus" => resources[:vcpus], "memory_mb" => resources[:memory_gb] * 1024, "disk_gb" => resources[:disk_gb],
                  "guest_id" => ImageFamilies.fetch(FAMILY).guest_id, "dns_zone" => chosen_zone, "image_ovf" => self.class.image[:ovf_path],
                  "disk_label" => Generated::InstanceFile::CREATED_DISK_LABEL, # created from the image (VM-ONE-SHAPE)
@@ -216,13 +297,13 @@ class VmRequest
       files << { "services" => { "name" => name, "services" => services } } if services.any?
       files.concat(left_volumes_files)
       title = "Request #{name} in #{Tenants::Roots.label(tenant)}#{" with #{services.keys.join(', ')}" if services.any?}#{" and volumes #{volume_values.map { _1['name'] }.join(', ')}" if volume_values.any?}"
-      ChangeRequest.propose!(root: tenant, title: title.first(120), files:, actor:)
+      ChangeRequest.propose!(root: tenant, title: title.first(120), files:, actor:).tap { draft.update!(change_request: _1) }
     end
   end
 
   # Why the tenant (a Tenant, or nil) can't take a new VM now, or nil: a VM is made only in a ready new tenant whose root
   # is written, with an address left (ADR 0021 section 1, ADR 0023 points 2 and 4). Its page and the form say it.
-  FULL = "is full: its /28 has room for #{Tenants::VM_ADDRESSES} instances.".freeze
+  FULL = "is full: it has room for #{Tenants::VM_ADDRESSES} instances.".freeze
   ROOT_NOT_WRITTEN = "has no instance root yet: Write its root, on its page, first.".freeze
 
   def self.refusal(tenant)
@@ -251,14 +332,21 @@ class VmRequest
   # What already holds the name when it's taken, for the form's link: an Instance, or a pending ChangeRequest. nil when free.
   attr_reader :name_holder
 
-  # Where a name is used now, in any tenant (ADR 0023 point 8): a current instance, or a pending request or move. nil
-  # when it's free. The database's unique index on current instances' names backs it against a race.
-  def self.name_holder(name)
+  # Where a name is used now, in any tenant (ADR 0023 point 8): a current instance, or a pending request, move or rename, whose
+  # old name is held too until it is done (INSTANCE-RENAME). nil when it's free. except: a change that doesn't count, by
+  # its id. The database's unique index on current instances' names backs it against a race.
+  def self.name_holder(name, except: nil)
+    changes = ChangeRequest.holding.where.not(id: except)
     Instance.current.find_by(name:) ||
-      ChangeRequest.holding.where(kind: %w[request move]).where("target_path LIKE ?", "%/#{ChangeRequest.sanitize_sql_like("instance_#{name}.tf")}").order(:id).first
+      changes.where(kind: %w[request move rename]).where("target_path LIKE ?", "%/#{ChangeRequest.sanitize_sql_like("instance_#{name}.tf")}").or(changes.where(renamed_from: name)).order(:id).first
   end
 
   private
+
+  def checking?(step) = @checking.nil? || @checking.include?(step)
+
+  # A service's placeable paths on a volume, by its name, for the services file: one on the system disk is left out.
+  def placed_inputs(role) = catalog.fetch(role).placements.keys.index_with { placed(role, _1) }.select { |_, on| on.state == :row }.transform_values(&:name)
 
   # Each volumes file an attached volume leaves (VolumeRequest's Attach): written with the rest of its volumes, or with
   # none, which deletes it, and naming the files it attaches from it (attaches), which the propose run checks on main.
@@ -275,38 +363,49 @@ class VmRequest
     @tenant_record = nil
     @name_holder = nil
     @zones = nil
-    remove_instance_variable(:@attached) if defined?(@attached)
+    @volumes_of = nil
   end
 
   # The Volumes step, checked as Add and Attach are on Disks (VolumeRequest): names of 1 to 12 characters, none twice,
   # sizes from 1 to 65,536 GB, a free SCSI unit each, no new file whose path is a volume in any root (the datastore is
   # shared), and attached volumes of the tenant's own root, unattached, with their sizes known and no other change of
-  # their volumes file open.
+  # their volumes file open. Each problem is on its row.
   def volumes_fit
-    rows = new_volumes
-    asked = Array(attach_ids).map(&:to_s).compact_blank.uniq
-    return if rows.empty? && asked.empty?
-    return errors.add(:volumes, "can attach only unattached volumes of #{Tenants::Roots.label(tenant)}: refresh, then choose again") if attached.size != asked.size
-    return errors.add(:volumes, "can be #{MAX_VOLUMES} at most: an instance has that many SCSI units for them") if rows.size + attached.size > MAX_VOLUMES
-
-    rows.each { |row| volume_row_fits(row) }
-    names = rows.map { _1["name"] } + attached.map(&:name)
-    names.select { names.count(_1) > 1 }.uniq.each { errors.add(:volumes, "has two volumes named #{_1}: a name is used once on an instance") }
-    attached.each do |volume|
-      next errors.add(:volumes, "can't attach #{volume.name} yet: its size or its volumes file isn't known; refresh, then choose it again") unless volume.declared_gb && volume.volumes_file.present?
-
-      open = ChangeRequest.pending_volumes_file(volume.tenant, volume.volumes_file)
-      errors.add(:volumes, "can't attach #{volume.name}: change ##{open.id} changes volumes_#{volume.volumes_file}.tf; finish it first") if open
+    errors.add(:volumes, "An instance takes #{MAX_VOLUMES} volumes at most. Remove #{asked_rows.size - MAX_VOLUMES}") if asked_rows.size > MAX_VOLUMES
+    new_rows.each { new_row_fits(_1) }
+    attached_rows.each { |row| attached_problem(row, volume_of(row))&.then { |message, fix| errors.add(:volumes, message, row: row["id"], fix:) } }
+    asked_rows.group_by { row_name(_1) }.each do |name, same|
+      same.drop(1).each { |row| errors.add(:volumes, "#{name} is used twice. Choose another name", row: row["id"], field: "name") } if name.present?
     end
   end
 
-  def volume_row_fits(row)
-    label = row["name"].presence || "a new volume"
-    return errors.add(:volumes, "#{label}: use 1 to 12 lowercase letters, digits and hyphens, starting with a letter") unless Generated::InstanceFile::VOLUME_NAME.match?(row["name"])
-    return errors.add(:volumes, "#{label}: use a whole number of GB from 1 to 65,536") unless row["size_gb"].match?(/\A\d{1,5}\z/) && row["size_gb"].to_i.between?(1, 65_536)
+  def new_row_fits(row)
+    on = { row: row["id"] }
+    name_ok = Generated::InstanceFile::VOLUME_NAME.match?(row_name(row))
+    errors.add(:volumes, "Use 1 to 12 lowercase letters, digits and hyphens, starting with a letter", field: "name", **on) unless name_ok
+    size = row["size_gb"].to_s.strip
+    errors.add(:volumes, "Type a size from 1 to 65,536 GB", field: "size_gb", **on) unless size.match?(/\A\d{1,5}\z/) && size.to_i.between?(1, 65_536)
+    return unless name_ok && Generated::InstanceFile::NAME.match?(name) && Volume.current.exists?(path: "volumes/#{name}/#{row_name(row)}.vmdk")
 
-    path = "volumes/#{name}/#{row['name']}.vmdk"
-    errors.add(:volumes, "#{label}: #{path} is already a volume; choose another name") if Generated::InstanceFile::NAME.match?(name) && Volume.current.exists?(path:)
+    errors.add(:volumes, "A volume #{row_name(row)} of #{name} is there already. Choose another name", field: "name", **on)
+  end
+
+  # Why a volume can't be attached, and what to open about it, or nil.
+  def attached_problem(row, volume)
+    return "#{row_name(row)} isn't there any more. Remove it to go on" if volume.nil?
+    return "#{volume.name} is on #{volume.instance_name} now. Remove it to go on" if volume.instance_name
+    return "#{volume.name} belongs to tenant #{volume.tenant_label}. Remove it to go on" unless volume.tenant == tenant
+    return "#{volume.name}'s size isn't known yet. Refresh on Instances, or remove it" unless volume.declared_gb && volume.volumes_file.present?
+
+    open = ChangeRequest.pending_volumes_file(volume.tenant, volume.volumes_file)
+    [ "Change ##{open.id} is changing #{volume.name}. Finish it first, or remove it", open ] if open
+  end
+
+  # A name a retired instance's volumes are kept under is taken only with all of them (VOLUME-DISKS), so a new instance
+  # never takes them back unasked, and nothing is left behind where its own would go. The Volumes step offers them.
+  def kept_volumes_are_taken
+    kept = kept_here
+    errors.add(:volumes, "#{name} had volumes before. Attach them, or choose another name", kept: kept.map(&:name)) if kept.any?
   end
 
   def tenant_has_room
@@ -322,18 +421,28 @@ class VmRequest
 
     @name_holder = self.class.name_holder(name)
     case @name_holder
-    when Instance then return errors.add(:name, :taken, message: "#{name} is already an instance in tenant #{@name_holder.tenant_label}")
-    when ChangeRequest then return errors.add(:name, :taken, message: "#{name} is already requested in tenant #{Tenants::Roots.label(@name_holder.root)} (change ##{@name_holder.id})")
+    when Instance then return errors.add(:name, :taken, message: "#{name} is already an instance in tenant #{@name_holder.tenant_label}", fix: @name_holder)
+    when ChangeRequest
+      how = @name_holder.kind == "rename" ? "part of a rename" : "requested"
+      return errors.add(:name, :taken, message: "#{name} is already #{how} in tenant #{Tenants::Roots.label(@name_holder.root)} (change ##{@name_holder.id})", fix: @name_holder)
     end
 
-    # A retired instance of the name kept its volumes (VOLUME-DISKS): their files are volumes/<name>/ on the datastore,
-    # which every tenant shares, where the new instance's volumes would go, and a new instance never takes them back
-    # unasked. The request may take them all, explicitly, in its Volumes step: then its change deletes volumes_<name>.tf
-    # and nothing of the name is left kept. Any it leaves, in any root, still refuses the name.
-    kept = Volume.unattached.where(volumes_file: name).where.not(id: attached.map(&:id)).order(:tenant, :name).first
-    if kept
-      return errors.add(:name, "#{name}'s volumes are still kept in tenant #{Tenants::Roots.label(kept.tenant)} (volumes_#{name}.tf): attach them all in step 3, delete them, " \
-                               "or choose another name")
+    # Its DNS name, another instance's or one a tunnel still sends traffic to since a rename (INSTANCE-RENAME).
+    if (other = Instance.current.find_by(dns_name: dns_preview))
+      return errors.add(:name, :taken, message: "#{dns_preview} is #{other.name}'s DNS name", fix: other)
+    elsif (held = ChangeRequest.holding_dns(dns_preview))
+      return errors.add(:name, :taken, message: held.dns_refusal(dns_preview), fix: held)
+    end
+
+    # Volumes a retired instance of the name left in another tenant, which this one can't attach (VOLUME-DISKS). Those in
+    # this tenant are the Volumes step's (kept_volumes_are_taken), so with no tenant chosen yet it can't be told.
+    kept = Volume.unattached.where(volumes_file: name).where.not(tenant:).order(:tenant, :name).first if tenant.present?
+    return errors.add(:name, "#{name}'s volumes are still kept in tenant #{Tenants::Roots.label(kept.tenant)}: delete them, or choose another name") if kept
+
+    # A renamed instance keeps backing up to the folder of its first name (INSTANCE-RENAME, ADR 0018): a new one's backups
+    # would go there too.
+    if (other = InstanceService.backing_up_to(name).first)
+      return errors.add(:name, "#{name} is where #{other.name}'s backups are kept in the bucket: choose another name")
     end
 
     taken = Dns.taken(name)
@@ -342,50 +451,105 @@ class VmRequest
 
   # One of the zones Cloudflare's last passing check reached: the module looks it up by name, which that check proved.
   def dns_zone_is_offered
-    return errors.add(:dns_zone, Integrations::Cloudflare.refusal) unless zones
+    return errors.add(:dns_zone, Integrations::Cloudflare.refusal, fix: :cloudflare) unless zones
     return errors.add(:dns_zone, "Choose a DNS zone") if chosen_zone.nil?
 
     errors.add(:dns_zone, "#{chosen_zone} isn't a zone the Cloudflare token reached at its last check: choose another") unless zones.include?(chosen_zone)
   end
 
-  # The services chosen fit the catalog, their secrets are set, and the worker can reach the VM to install them.
+  # The services chosen fit the catalog, each path's disk is chosen, their secrets are set, and the worker can reach the VM
+  # to install them. Each problem is on its service's card, and its field when it has one.
   def services_fit
     return if Array(@service_selected).empty?
-    return errors.add(:services, "can be chosen once a plan has recorded the catalog from main: Refresh on Instances") if catalog.nil?
+    return errors.add(:services, "No services can be chosen until a plan has recorded them. Refresh on Instances") if catalog.nil?
     return if chosen.empty?
-    return errors.add(:services, "need Instance access to be installed: set it up in Settings, Integrations") unless Integration.for("vm_access").set_up?
+    return errors.add(:services, "Services can't be installed until Instance access is set up", fix: :vm_access) unless Integration.for("vm_access").set_up?
 
-    if services.key?(ServicesRequest::BACKUP_ROLE) && !Integration.for("backup_bucket").set_up?
-      return errors.add(:services, "backups need the Backup bucket: set it up in Settings, Integrations, or choose None")
+    given = services
+    service_names.each do |role|
+      inputs_fit(role, given.fetch(role))
+      disks_fit(role)
+      secrets_fit(role, given.fetch(role))
     end
-    # A placeable path goes on one of the volumes of step 3 (VOLUME-ROLES), or stays on the system disk.
-    misplaced = services.flat_map { |role, inputs| catalog.fetch(role).placements.keys.filter_map { |input| [ role, input, inputs[input] ] if inputs[input] && !volume_names.include?(inputs[input]) } }
-    if misplaced.any?
-      role, input, volume = misplaced.first
-      return errors.add(:services, "can't put #{catalog.fetch(role).placement_label(input)} on #{volume}: it isn't one of the instance's volumes in step 3")
-    end
-    # The worker gets the agent's token from fleet-cmdb when it installs it (FLEET-AGENT-SERVICE, ADR 0015).
-    if services.key?(ServiceCatalog::FLEET_AGENT) && !Integrations::FleetCmdb.ready?
-      return errors.add(:services, "the fleet agent needs fleet-cmdb set up in Settings, Integrations")
-    end
-    if services.key?(ServiceCatalog::FLEET_AGENT)
-      problem = ServicesRequest.release_refusal(agent_releases, services.dig(ServiceCatalog::FLEET_AGENT, "version"))
-      return errors.add(:services, problem.sub(/\A./, &:downcase).delete_suffix(".")) if problem
-    end
-    Generated::ServicesFile.new(tenant:, name:, services:, catalog:) if Generated::InstanceFile::NAME.match?(name) && Tenants::Roots.vm.include?(tenant)
-    problem = ServicesRequest.secret_problem(services)
-    errors.add(:services, problem) if problem
+    backups_fit(given) if given.key?(ServicesRequest::BACKUP_ROLE)
+    agent_fits(given.fetch(ServiceCatalog::FLEET_AGENT)) if given.key?(ServiceCatalog::FLEET_AGENT)
+  end
+
+  def service_problem(role, message, **where) = errors.add(:services, message, service: role, **where)
+
+  def inputs_fit(role, inputs)
+    pasted = not_names.filter_map { |field| field.delete_prefix("#{role}.") if field.start_with?("#{role}.") }
+    pasted.each { service_problem(role, "Type the secret's name, not its value", input: _1) }
+    # A volume's own name is the Volumes step's to check.
+    catalog.check_inputs(role, inputs.except(*catalog.fetch(role).placements.keys)) if pasted.empty?
   rescue ServiceCatalog::Invalid => e
-    errors.add(:services, "don't fit the catalog: #{e.message}")
+    input, words = input_problem(role, e.message)
+    service_problem(role, words, input:)
+  end
+
+  # The catalog's refusal of an input, as the card says it: [input, words].
+  def input_problem(role, message)
+    input, partner = message.scan(/#{role}\.(\w+)/).flatten
+    labels = [ input, partner ].compact.map { catalog.fetch(role).inputs.dig(_1, "label") }
+    [ input, if partner then "Set #{labels.to_sentence} together" elsif message.end_with?("is required") then "#{labels.first} is required" else "#{labels.first} isn't valid" end ]
+  end
+
+  def disks_fit(role)
+    entry = catalog.fetch(role)
+    entry.placements.each_key do |input|
+      on = placed(role, input)
+      if on.state == :gone then service_problem(role, "#{on.name.present? ? "Volume #{on.name}" : 'Its volume'} was removed. Choose again", input:)
+      elsif on.state == :unmade && volumes? then service_problem(role, "Choose where #{entry.title} keeps its #{self.class.kept_words(role)}", input:)
+      end
+    end
+  end
+
+  # What a service keeps on its disk, in a word: Docker's are files of all kinds, its containers' too.
+  def self.kept_words(role) = role == "docker" ? "files" : "data"
+
+  def secrets_fit(role, inputs)
+    inputs.each do |input, value|
+      next unless value.is_a?(Hash) && ServiceCatalog::ENV_NAME.match?(value["secret"].to_s)
+
+      problem = ServicesRequest.secret_problem(role => { input => value }) or next
+      reserved = Runs::AnsibleWork::RESERVED_ENV.match?(value["secret"])
+      service_problem(role, reserved ? problem : "#{value['secret']} isn't set", input:, fix: (:service_secrets unless reserved))
+    end
+  end
+
+  # PostgreSQL's backups, on its card: after its own problems, which they follow from (its databases).
+  def backups_fit(given)
+    role = catalog.fetch(ServicesRequest::BACKUP_ROLE).part_of
+    return service_problem(role, "Backups need the Backup bucket", input: "backups", fix: :backup_bucket) unless Integration.for("backup_bucket").set_up?
+    return service_problem(role, "Choose how often to back up", input: "backups") unless @backup_choice.blank? || BACKUP_CHOICES.key?(@backup_choice)
+    return if errors.any? { _1.options[:service] == role }
+
+    catalog.check_inputs(ServicesRequest::BACKUP_ROLE, given.fetch(ServicesRequest::BACKUP_ROLE))
+  rescue ServiceCatalog::Invalid
+    service_problem(role, "Type the backups' time as HH:MM", input: "backups")
+  end
+
+  # The worker gets the agent's token from fleet-cmdb when it installs it (FLEET-AGENT-SERVICE, ADR 0015).
+  def agent_fits(inputs)
+    return service_problem(ServiceCatalog::FLEET_AGENT, "The fleet agent needs fleet-cmdb", fix: :fleet_cmdb) unless Integrations::FleetCmdb.ready?
+
+    problem = ServicesRequest.release_refusal(agent_releases, inputs["version"])
+    service_problem(ServiceCatalog::FLEET_AGENT, problem, input: "version") if problem
   end
 
   def image_is_set
-    errors.add(:base, "No default image is set: put the Packer OVA on the worker's volume and name it in config/console.yml") unless self.class.image_set?
+    errors.add(:image, "No image is set up to make an instance from", fix: :images) unless self.class.image_set?
   end
 
-  def fits_capacity = warn_or_refuse(capacity_result)
+  def fits_capacity
+    case capacity_result&.status
+    when :unset then errors.add(:capacity, "The host's totals aren't set", fix: :sizes)
+    when :refused then capacity_result.short.each { errors.add(:capacity, _1) }
+    when :warn then errors.add(:accept_warning, capacity_result.short.join(" ")) unless accept_warning
+    end
+  end
 
-  # A catalog size's disk when none is typed.
+  # A catalog size's disk.
   def default_disk_gb(type) = type&.disk_gb
 
   # Whether <name>-vm already resolves in one of the zones (P2-REQUEST): a record Terraform doesn't manage

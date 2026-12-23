@@ -11,27 +11,57 @@ RSpec.describe SecondFactors do
   let(:recovery_codes) { enrolment.last }
   let(:factor) { operator.reload.second_factor }
 
-  def step_up(code, at: now, purpose: "approve", fresh: false, session: operator_session)
-    described_class.step_up(operator_session: session, code:, purpose:, fresh:, now: at)
+  # fresh: for a purpose that always needs a new code.
+  def step_up(code, at: now, fresh: false, purpose: fresh ? "delete_volume" : "approve", session: operator_session)
+    described_class.step_up(operator_session: session, code:, purpose:, now: at)
+  end
+
+  describe "which purposes need a new code every time (owner, 2026-12-22)" do
+    it "asks always for exactly these, and once a session for the rest" do
+      expect(described_class::ALWAYS_ASKED).to contain_exactly("delete_volume", "replace_database", "remove_access_protection", "change_integration", "replace_second_factor", "replace_recovery_codes")
+      expect(described_class::ONCE_A_SESSION).to contain_exactly("approve", "resume_move", "abandon_move", "change_service_secret", "upgrade_postgres", "promote_image", "change_host_capacity", "skip_rebuild_backup", "reboot_instance", "change_maintenance")
+      step_up(totp_code(secret, at: now))
+      asked = described_class::PURPOSES.keys.select { step_up(nil, purpose: _1, at: now + 1.minute).status == :code_required }
+      expect(asked).to match_array(described_class::ALWAYS_ASKED)
+    end
+
+    it "stops the app as it loads when a purpose is on neither list" do
+      expect { described_class.check_lists!(%w[approve brand_new]) }.to raise_error(ArgumentError, "list each second factor purpose once, in ALWAYS_ASKED or ONCE_A_SESSION: brand_new")
+      expect { described_class.check_lists! }.not_to raise_error
+    end
   end
 
   describe "the step-up check" do
-    it "accepts a current code, opens a fixed 5-minute window for this session" do
+    it "accepts a current code, which counts for 8 hours in this session" do
       result = step_up(totp_code(secret, at: now))
-      expect(result).to have_attributes(status: :passed, valid_until: now + 5.minutes, recovery: nil)
-      expect(operator_session.reload.second_factor_passed_at).to eq(now)
+      expect(result).to have_attributes(status: :passed, valid_until: now + 8.hours, recovery: nil)
+      expect(operator_session.reload.second_factor_valid_until).to eq(now + 8.hours)
       expect(factor).to have_attributes(last_used_step: SecondFactors::Totp.step_at(now), last_accepted_at: now)
     end
 
-    it "passes inside the window without a code, is not extended by use, and asks again after it" do
+    it "passes for 8 hours without a code, isn't extended by use, and asks again after them" do
       step_up(totp_code(secret, at: now))
-      expect(step_up(nil, at: now + 4.minutes)).to have_attributes(status: :passed, valid_until: now + 5.minutes)
-      expect(step_up(nil, at: now + 4.minutes + 59.seconds)).to have_attributes(status: :passed, valid_until: now + 5.minutes)
-      expect(step_up(nil, at: now + 5.minutes).status).to eq(:expired)
-      expect(operator_session.reload.second_factor_passed_at).to eq(now)
+      expect(step_up(nil, at: now + 4.hours)).to have_attributes(status: :passed, valid_until: now + 8.hours)
+      expect(step_up(nil, at: now + 8.hours - 1.second)).to have_attributes(status: :passed, valid_until: now + 8.hours)
+      expect(step_up(nil, at: now + 8.hours).status).to eq(:code_required)
     end
 
-    it "asks for a code when no window was ever opened, or when fresh: true" do
+    # The release before this one accepted codes for 5 minutes, and may still do so while this one starts.
+    it "doesn't count a code the release before accepted" do
+      operator_session.update!(second_factor_passed_at: now)
+      expect(step_up(nil, at: now + 1.minute).status).to eq(:code_required)
+    end
+
+    it "asks again at once after Ask again now, in this session only" do
+      other = OperatorSession.start!(operator, now:).first
+      step_up(totp_code(secret, at: now))
+      step_up(totp_code(secret, at: now + 30.seconds), session: other, at: now + 30.seconds)
+      described_class.ask_again!(operator_session)
+      expect(step_up(nil, at: now + 1.minute).status).to eq(:code_required)
+      expect(step_up(nil, at: now + 1.minute, session: other).status).to eq(:passed)
+    end
+
+    it "asks for a code when none was accepted, or when the purpose always needs a new one" do
       expect(step_up(nil).status).to eq(:code_required)
       expect(step_up("").status).to eq(:code_required)
       step_up(totp_code(secret, at: now))
@@ -39,7 +69,7 @@ RSpec.describe SecondFactors do
       expect(step_up(totp_code(secret, at: now + 1.minute), at: now + 1.minute, fresh: true).status).to eq(:passed)
     end
 
-    it "keeps the window to the session that passed it" do
+    it "counts a code only in the session that gave it" do
       other = OperatorSession.start!(operator, now:).first
       step_up(totp_code(secret, at: now))
       expect(step_up(nil, session: other).status).to eq(:code_required)
@@ -84,7 +114,7 @@ RSpec.describe SecondFactors do
       expect(recovery_codes.map { |code| SecondFactors::RecoveryCodes.find_unused(factor, code) }).to all(be_present) # the lock spent none
     end
 
-    it "holds a lock even inside an open window" do
+    it "holds a lock even inside the 8 hours" do
       step_up(totp_code(secret, at: now))
       5.times { |i| step_up("00000#{i}", at: now + 1.minute, fresh: true) }
       expect(step_up(nil, at: now + 2.minutes).status).to eq(:locked)
@@ -110,25 +140,6 @@ RSpec.describe SecondFactors do
       code = totp_code(secret, at: now)
       expect(step_up(" #{code[0, 3]} #{code[3, 3]} ").status).to eq(:passed)
       expect(step_up("#{code[0, 3]}-#{code[3, 3]}", fresh: true).status).to eq(:reused) # the same code, so accepted once
-    end
-
-    it "reports where a session stands, as a check with no code would, without a transaction or row lock (R67-9)" do
-      other = OperatorSession.start!(create(:operator), now:).first
-      states = lambda do |session|
-        [ described_class.status(session, now:).to_h, step_up(nil, session:).to_h ]
-      end
-      expect(states.(other).map { |r| r[:status] }).to eq(%i[not_enrolled not_enrolled])
-      expect(states.(operator_session).uniq.size).to eq(1)
-      step_up(totp_code(secret, at: now))
-      expect(states.(operator_session).uniq.size).to eq(1)
-      expect(described_class.status(operator_session.reload, now: now + 6.minutes).status).to eq(:expired)
-      factor.update!(locked_until: now + 10.minutes)
-      expect(described_class.status(operator_session, now:)).to have_attributes(status: :locked, locked_until: now + 10.minutes)
-
-      statements = []
-      counter = ->(*, payload) { statements << payload[:sql] }
-      ActiveSupport::Notifications.subscribed(counter, "sql.active_record") { described_class.status(operator_session, now:) }
-      expect(statements.grep(/FOR UPDATE|SAVEPOINT|BEGIN/)).to be_empty
     end
 
     it "rejects an unknown purpose" do
@@ -164,7 +175,7 @@ RSpec.describe SecondFactors do
       expect(codes.size).to eq(10)
       expect(codes).to all(match(SecondFactors::RecoveryCodes::FORMAT))
       expect(newcomer.reload.second_factor).to have_attributes(secret: second, enrolled_at: now + 3.minutes, last_used_step: SecondFactors::Totp.step_at(now + 3.minutes))
-      expect(newcomer_session.reload).to have_attributes(pending_second_factor_secret: nil, second_factor_passed_at: now + 3.minutes)
+      expect(newcomer_session.reload).to have_attributes(pending_second_factor_secret: nil, second_factor_valid_until: now + 3.minutes + 8.hours)
     end
 
     it "keeps the pending key encrypted on the session" do
@@ -187,7 +198,7 @@ RSpec.describe SecondFactors do
 
   describe "moving to a new phone" do
     def approve_with_code(at:)
-      result = step_up(totp_code(secret, at:), at:, purpose: "replace_second_factor", fresh: true)
+      result = step_up(totp_code(secret, at:), at:, purpose: "replace_second_factor")
       described_class.approve_replacement!(operator_session, now: at) if result.passed?
       result
     end
@@ -204,14 +215,14 @@ RSpec.describe SecondFactors do
       expect(factor.secret).to eq(key)
       expect(SecondFactors::RecoveryCodes.find_unused(factor, recovery_codes.first)).to be_nil
       expect(SecondFactors::RecoveryCodes.find_unused(factor, codes.first)).to be_present
-      expect(other.reload.second_factor_passed_at).to be_nil
-      expect(operator_session.reload).to have_attributes(second_factor_replacement_approved_at: nil, pending_second_factor_secret: nil, second_factor_passed_at: now + 2.minutes)
+      expect(other.reload.second_factor_valid_until).to be_nil
+      expect(operator_session.reload).to have_attributes(second_factor_replacement_approved_at: nil, pending_second_factor_secret: nil, second_factor_valid_until: now + 2.minutes + 8.hours)
       expect(step_up(totp_code(secret, at: now + 3.minutes), at: now + 3.minutes, fresh: true).status).to eq(:wrong) # the old app stops working
     end
 
-    it "is not started by an ordinary open window, or by an approval older than 5 minutes" do
+    it "is not started by a code accepted for something else, or by an approval older than 5 minutes" do
       step_up(totp_code(secret, at: now))
-      expect(described_class.window_open?(operator_session, now: now + 1.minute)).to be(true)
+      expect(described_class.valid_until(operator_session, now: now + 1.minute)).to eq(now + 8.hours)
       expect(described_class.begin_enrolment!(operator_session, now: now + 1.minute)).to be_nil
 
       approve_with_code(at: now + 30.seconds)
@@ -235,11 +246,11 @@ RSpec.describe SecondFactors do
       expect(SecondFactors::RecoveryCodes.find_unused(factor, recovery_codes.first)).to be_present
     end
 
-    it "makes a window that was cleared by a replacement unusable, even for a request that read it before" do
+    it "makes a code that a replacement cleared unusable, even for a request that read it before" do
       other = OperatorSession.start!(operator, now:).first
       described_class.step_up(operator_session: other, code: totp_code(secret, at: now), purpose: "approve", now:)
-      stale = OperatorSession.find(other.id) # loaded while the window was open
-      expect(stale.second_factor_passed_at).to be_present
+      stale = OperatorSession.find(other.id) # loaded while the code counted
+      expect(stale.second_factor_valid_until).to be_present
 
       approve_with_code(at: now + 30.seconds)
       key = described_class.begin_enrolment!(operator_session, now: now + 1.minute)
@@ -257,12 +268,12 @@ RSpec.describe SecondFactors do
   end
 
   describe ".reset! (the console reset)" do
-    it "removes the factor and its codes, and ends every window and pending key" do
+    it "removes the factor and its codes, and ends every accepted code and pending key" do
       step_up(totp_code(secret, at: now))
       described_class.reset!(" #{operator.email.upcase} ")
       expect(SecondFactor.count).to eq(0)
       expect(SecondFactorRecoveryCode.count).to eq(0)
-      expect(operator_session.reload.second_factor_passed_at).to be_nil
+      expect(operator_session.reload.second_factor_valid_until).to be_nil
       expect(step_up("123456").status).to eq(:not_enrolled)
     end
 

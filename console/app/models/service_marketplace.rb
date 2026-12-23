@@ -93,8 +93,7 @@ class ServiceMarketplace
   def request_change
     return @request_change if defined?(@request_change)
 
-    path = Generated::Writer.path_for(instance.tenant, instance.name)
-    found = ChangeRequest.where(kind: %w[request rebuild], root: instance.tenant, target_path: path, state: "applied").order(:id).last
+    found = changes_of { |name| Generated::Writer.path_for(instance.tenant, name) }.where(kind: %w[request rebuild], root: instance.tenant, state: "applied").order(:id).last
     @request_change = found && (found.kind == "rebuild" ? found.services_plan_hash : found.services_file) ? found : nil
   end
 
@@ -103,8 +102,9 @@ class ServiceMarketplace
   def retry_install?
     run = failure&.run
     return false unless run&.job_type == "service_install" && run.failure_reason != "needs_approval" && request_change&.services_plan_hash
+    return false unless request_change.instance_name == instance.name # renamed since: that install knows it by its old name
 
-    !ChangeRequest.where(kind: "services", target_path: Generated::ServicesFile.path_for(instance.tenant, instance.name), state: "applied").where("id > ?", request_change.id).exists?
+    !services_changes.where(state: "applied").where("id > ?", request_change.id).exists?
   end
 
   # Whether Check and approve is offered (SERVICES-CHECK-APPROVE): a check of main's services file and Ansible roles as
@@ -132,6 +132,11 @@ class ServiceMarketplace
 
   private
 
+  # The instance's changes of one of its files, those from before a rename included (INSTANCE-RENAME).
+  def changes_of(&) = ChangeRequest.through_renames(instance, &)
+
+  def services_changes = changes_of { |name| Generated::ServicesFile.path_for(instance.tenant, name) }.where(kind: "services")
+
   def card_for(entry)
     return Card.new(entry:, state: access.card_state, change: access.pending_change, message: access.refusal) if entry.terraform?
     return Card.new(entry:, state: :not_offered) unless entry.ansible?
@@ -157,7 +162,7 @@ class ServiceMarketplace
     return @latest_apply if defined?(@latest_apply)
 
     tenant = instance.tenant
-    changes = ChangeRequest.where(kind: "services", target_path: Generated::ServicesFile.path_for(tenant, instance.name)).pluck(:id).map(&:to_s)
+    changes = services_changes.pluck(:id).map(&:to_s)
     # Only the first install of this VM's own request: an earlier VM of the same name had its own.
     installs = Run.where(root: tenant, job_type: "service_install").where("parameters->>'change_request' = ?", request_change&.id.to_s)
     applies = Run.where(root: tenant, job_type: "service_apply").where("parameters->>'change_request' IN (?)", changes.presence || [ "" ])

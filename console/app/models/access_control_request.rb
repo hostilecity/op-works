@@ -2,7 +2,7 @@
 # services-v3-cf-access*.html): Install, Protect a hostname, Edit policy, Add and Remove a bypass path, Remove protection
 # and Remove. Each writes the instance's generated access_control_<vm>.tf (or deletes it), with its tenant root's
 # variables.tf when it is the first Cloudflare Access there or the last, through the usual change: a pull request, a
-# plan of the root with the lists passed in, approval with a fresh second factor, and an apply from main. The checks here
+# plan of the root with the lists passed in, approval with a second factor, and an apply from main. The checks here
 # are the catalog check's (ADR 0025): the worker checks the plan again, and Cloudflare's own applications.
 #
 # Install also saves the first allow list, in the console only, when there is none yet: nothing in Cloudflare changes
@@ -54,6 +54,8 @@ class AccessControlRequest
     if (open = control.pending_change)
       return "Change ##{open.id} on #{instance.name}'s Cloudflare Access is open: approve or reject it first."
     end
+    renaming = ChangeRequest.pending_for(instance)
+    return "Change ##{renaming.id} renames #{instance.name}: finish it first." if renaming&.kind == "rename"
     return "Cloudflare Access is already on #{instance.name}." if operation == "install" && control.installed?
     return "Cloudflare Access isn't on #{instance.name}." if operation != "install" && !control.installed?
 

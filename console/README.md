@@ -29,7 +29,7 @@ bin/ci             # rubocop, bundler-audit, importmap audit, brakeman, RSpec at
 
 ## Sign-in and the second factor (P1-ACCESS)
 
-Operators sign in with Google against an allowlist; there are no passwords or sign-up. Every route needs a signed-in operator except sign-in, the OAuth callback and `/up` (`spec/requests/access_spec.rb`). Approvals will need a fresh code from an authenticator app, checked on the server (`require_second_factor`). It works as in fleet-cmdb: sessions end after 2 hours idle or 12 hours, a code opens a 5-minute window, and 5 wrong codes lock approvals for 15 minutes.
+Operators sign in with Google against an allowlist; there are no passwords or sign-up. Every route needs a signed-in operator except sign-in, the OAuth callback and `/up` (`spec/requests/access_spec.rb`). Approvals and a few other actions need a code from an authenticator app, checked on the server in the action's own request (`require_second_factor`). One accepted code lasts 8 hours in that session; the actions in `SecondFactors::ALWAYS_ASKED` need a new one every time. A form that needs one is marked `second_factor: true` and has no code box: the dialog in the layout asks (`second_factor_controller.js`), and without JavaScript the refused page does. Sessions end after 2 hours idle, which a page refreshing itself doesn't prevent, or 12 hours. 5 wrong codes lock approvals for 15 minutes.
 
 On the console VM:
 
@@ -82,6 +82,10 @@ One-time setup, in this order:
 The first deploy warns that no console answered the pause: there is none yet. To deploy without pausing runs, choose Run workflow with "skip pause"; a run that is applying may be cut off. Run `bin/rails operators:allow EMAIL=…` in the web container once to let the first operator in.
 
 **A run that never ends.** If the worker is down while web is up, a run it was doing can stay "running", and every deploy waits and is refused. Cancel any deploy that is waiting, then choose Run workflow with "skip pause".
+
+**Before a rollback past Request instance's steps (#443).** The releases before it refuse a catalog entry with a `summary`: once a plan has recorded one, they have no service catalog at all, and can't record it again while the lines are on main. Revert the pull request that adds the `summary` lines to `ansible/roles/*/meta/console.yml` first, and let a plan of main record the catalog without them, then roll back. If the rollback can't wait, do the same right after it: Refresh on Instances records the catalog again.
+
+**After a rollback past the 8-hour codes (#416).** A release from before them doesn't know the column that says until when a code counts. If an authenticator is replaced or reset while it runs, codes accepted from the old one count again once the newer release is back. So after a rollback, end every session before you deploy forward again. On the console instance: `bin/rails runner 'OperatorSession.where(revoked_at: nil).find_each(&:revoke!)'`. Everyone then signs in again.
 
 **A deploy lock left behind.** Kamal holds a lock on the VM while it deploys. If a deploy is cancelled, the workflow releases the lock that run took. If that fails (its clean-up is cut off, or the runner stops), the next deploy says "Deploy lock found". Check that no Deploy run is going, then remove it on the VM: `ssh DEPLOY_USER@DEPLOY_HOST 'rm -r ~/.kamal/lock-console'`. From a computer with Kamal and the deploy settings, `kamal lock status` shows whose it is and `kamal lock release` does the same.
 

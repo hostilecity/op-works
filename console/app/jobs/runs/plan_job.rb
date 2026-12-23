@@ -28,9 +28,9 @@ module Runs
           read_volume_sizes(run, log)
           grow_filesystems(run, log)
           # What main says about the tenant's services, for the web app, which has no checkout (P4-INSTALL).
-          Runs::ServicesSync.new(repo: workspace.join("repo"), tenant: run.root, names: plan.instances.map(&:name), commit_sha: commit, log:).call
+          Runs::ServicesSync.new(repo: workspace.join("repo"), tenant: run.root, names: plan.instances.map(&:name), commit_sha: commit, log:, since: run.started_at).call
           # Each tunnel's route records as main's plan finds them, for the Tunnel tab (CLOUDFLARE-TUNNEL-SERVICE).
-          TunnelRead.record_dns!(tenant: run.root, records: plan.tunnel_records, run:)
+          TunnelRead.record_dns!(tenant: run.root, records: plan.tunnel_records, run:, except: ChangeRequest.renames_unsettled(run.root, seen: plan.instances.map(&:name), since: run.started_at))
         end
         run.update_columns(summary: plan.summary)
         log.console(plan.summary)
@@ -75,9 +75,9 @@ module Runs
         return log.console("#{name} is running again, but change ##{open.id} (#{open.title}) is open on it: a plan once it is done starts the volumes step, which grows #{change.volume_path}'s filesystem.")
       end
 
-      # Nor while a rebuild holds it: its own volumes run comes first (VOLUME-REBUILD; review of #359).
+      # Nor while a rebuild holds it: its own volumes run comes first (VOLUME-REBUILD; review of #359). Or a switch of maintenance.
       if RebuildRequest.busy_refusal(instance)
-        return log.console("#{name} is running again, but a rebuild holds it: a plan once it is done starts the volumes step, which grows #{change.volume_path}'s filesystem.")
+        return log.console("#{name} is running again, but #{RebuildRequest.switch_refusal(instance) ? 'a switch of maintenance' : 'a rebuild'} holds it: a plan once it is done starts the volumes step, which grows #{change.volume_path}'s filesystem.")
       end
 
       started = Runs.mount_volumes!(tenant: volume.tenant, name:, actor: Audit::SYSTEM)

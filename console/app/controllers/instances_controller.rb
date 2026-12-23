@@ -7,14 +7,26 @@ class InstancesController < ApplicationController
   include ShowsTenantPage
 
   before_action -> { refuse_unknown_tenant(instances_path) }
-  before_action :load_instance, only: %i[show resize retire rebuild rebuild_volumes move check_services install_service edit_service remove_service install_services check_approve_services expose unexpose change_backups sizes check_backups refresh_tunnel tunnel_route test_restore restore refresh_runner restart_runner restart_services]
-  before_action -> { response.headers["Cache-Control"] = "no-store" }, only: %i[show resize retire rebuild move restore]
+  before_action :load_instance, only: %i[show rename resize retire rebuild rebuild_volumes move reboot check_reboot check_services install_service edit_service remove_service install_services check_approve_services expose unexpose change_backups sizes check_backups refresh_tunnel tunnel_route maintenance test_restore restore refresh_runner restart_runner restart_services]
+  before_action -> { response.headers["Cache-Control"] = "no-store" }, only: %i[show rename resize retire rebuild move restore]
   # Replacing a database (SERVICE-TABS-POSTGRES, FR-5.4): its name typed, checked before the code so a wrong name doesn't
-  # spend one, then a fresh second factor.
+  # spend one, then a new code.
   before_action :confirm_replaced_name, only: :restore, if: :replace_confirmed?
-  require_second_factor "replace_database", fresh: true, only: :restore, if: :replace_confirmed?
-  # Rebuild (VOLUME-REBUILD): skipping the instance's backup takes a fresh second factor and is audited (ADR 0017).
-  require_second_factor "skip_rebuild_backup", fresh: true, only: :rebuild, if: :skip_rebuild_backup?
+  require_second_factor "replace_database", only: :restore, if: :replace_confirmed?, words: -> { "replace database #{restore_form['database'].to_s.strip} on #{@instance.name}" },
+                        button: -> { "Replace #{restore_form['database'].to_s.strip}" }, back: -> { instance_path(@instance, tab: "postgres", anchor: "backups") },
+                        carry: [ ConfirmsName::PARAM, restore: %i[database time mode step] ]
+  # Rebuild (VOLUME-REBUILD): skipping the instance's backup takes a second factor and is audited (ADR 0017).
+  require_second_factor "skip_rebuild_backup", only: :rebuild, if: :skip_rebuild_backup?, words: -> { "rebuild #{@instance.name} without a backup" }, button: "Rebuild",
+                        back: -> { instance_path(@instance, tab: "settings", anchor: "rebuild_heading") }, carry: [ ConfirmsName::PARAM, :skip_backup, confirmed_data: [] ]
+  # Reboot (INSTANCE-REBOOT): what stops it is said before a code is asked for, so none is spent on it, and checked again
+  # under its root's lock.
+  before_action :refuse_stopped_reboot, only: :reboot
+  require_second_factor "reboot_instance", only: :reboot, words: -> { "reboot #{@instance.name}" }, button: "Reboot", back: -> { instance_path(@instance, tab: helpers.instance_tab) }, carry: %i[tab]
+
+  # Maintenance (INSTANCE-MAINTENANCE): the same.
+  before_action :refuse_stopped_maintenance, only: :maintenance
+  require_second_factor "change_maintenance", only: :maintenance, words: -> { "turn #{@maintenance.turn} maintenance for #{@maintenance.name}" }, button: -> { "Turn #{@maintenance.turn}" },
+                        back: -> { instance_path(@instance, tab: helpers.instance_tab) }, carry: %i[tab turn app]
 
   # The list (INSTANCES-TABLE, mockup instances-v2.html): attention first, then name, unless a header sorts it. The
   # filters are query parameters, so a filtered list can be linked; the Tenant select in the filter row scopes it.
@@ -95,7 +107,7 @@ class InstancesController < ApplicationController
   end
 
   # Check and approve (SERVICES-CHECK-APPROVE): only where the Services tab offers it (ServiceMarketplace#check_and_approve?),
-  # opens a services change that checks main's services file and Ansible roles as they are now; its page shows the check, approved with a fresh second factor, and its apply runs Ansible from main.
+  # opens a services change that checks main's services file and Ansible roles as they are now; its page shows the check, approved with a second factor, and its apply runs Ansible from main.
   def check_approve_services
     unless ServiceMarketplace.new(@instance).check_and_approve?
       return redirect_to(instance_path(@instance, tab: "services"), alert: "Nothing was opened. Check and approve is for a failed install Retry can't run, or an instance whose services drifted: " \
@@ -126,7 +138,7 @@ class InstancesController < ApplicationController
 
   # Restore (P5-RUNS, FR-5.4; SERVICE-TABS-POSTGRES, mockup services-v3-postgres-restore.html): a database into a new
   # one beside it, never over one that exists, in one step. Replace is two: step 1 posts here and gets step 2, which asks
-  # for the database's name and a fresh authenticator code, then starts the run.
+  # for the database's name and a new authenticator code, then starts the run.
   def restore
     form = restore_form
     parameters = { tenant: @instance.tenant, instance: @instance.name, database: form["database"].to_s.strip, into: form["into"].to_s.strip.presence,
@@ -152,7 +164,11 @@ class InstancesController < ApplicationController
       return show_restore_step(form)
     end
 
-    run = Runs.start!(job_type: "restore", parameters:, actor: Current.operator)
+    run = if parameters[:mode] then Runs.replace_database!(name: @instance.name, actor: Current.operator, **parameters.except(:instance))
+    else Runs.start!(job_type: "restore", parameters:, actor: Current.operator)
+    end
+    return redirect_to(instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "Nothing was replaced: a restore on #{@instance.name} is already on its way.") unless run
+
     redirect_to run_path(run), notice: parameters[:mode] ? "Replacing #{parameters[:database]} on #{@instance.name} with its backup." : "Restoring #{parameters[:database]} into #{parameters[:into] || "#{parameters[:database]}_restored"} on #{@instance.name}."
   rescue Runs::Refused => e
     redirect_to instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "Nothing was restored: #{e.errors.map { |field, message| "#{field} #{message}" }.to_sentence}."
@@ -244,6 +260,18 @@ class InstancesController < ApplicationController
     render(:show, status: :unprocessable_content)
   end
 
+  # Rename (INSTANCE-RENAME, FR-2.3; mockups settings-rename*.html): its name, its DNS name or both. A refused one opens
+  # nothing and shows its dialog again, with the reason under its field.
+  def rename
+    form = params[:rename_request].is_a?(ActionController::Parameters) ? params[:rename_request].permit(:name, :dns_label, :dns_edited, :dns_shown) : {}
+    @rename = RenameRequest.new(instance: @instance, name: form[:name].to_s, dns_label: form[:dns_label].to_s, dns_shown: (form[:dns_shown].to_s unless form[:dns_edited] == "1"))
+    params[:dialog] = "rename"
+    change = @rename.submit!(actor: Current.operator)
+    return render(:show, status: :unprocessable_content) unless change
+
+    redirect_to change_request_path(change), notice: "#{ChangeTitle.new(change).doing}. It needs your approval once it is ready."
+  end
+
   # Resize (P2-RESIZE-RETIRE, FR-2.3; mockups instance.html card E, storage.html): vCPU and memory. A refused one,
   # by the host's capacity too, opens nothing and shows its dialog again, with the reason (SETTINGS-TAB).
   def resize
@@ -269,7 +297,7 @@ class InstancesController < ApplicationController
 
   # Rebuild on the current image, volumes kept (VOLUME-REBUILD, FR-7.2; the Settings tab's Image card and its dialog, mockups settings-tab*.html; owner,
   # 2026-12-21). With a PostgreSQL backup on, Back up and rebuild starts the backup, which holds the instance, and the
-  # worker opens the change once it succeeds; skipping it (a fresh second factor) opens the change at once, as does Rebuild
+  # worker opens the change once it succeeds; skipping it (a second factor) opens the change at once, as does Rebuild
   # without a backup. The instance's name, typed, confirms losing what is on its system disk, when anything is.
   def rebuild
     # The services the card listed as on the system disk: the change opens only if they are all there is (review of #359).
@@ -307,6 +335,28 @@ class InstancesController < ApplicationController
     redirect_to(back, alert: "The volumes step on #{@instance.name} is already running.")
   end
 
+  # Reboot (INSTANCE-REBOOT, FR-2.5; mockups instance-reboot*.html): a clean restart of the guest by the worker, with no
+  # change. Refused when something started since the dialog was opened, which then says so.
+  def reboot
+    return show_stopped_reboot unless @reboot.submit!(actor: Current.operator)
+
+    redirect_to instance_path(@instance, tab: helpers.instance_tab)
+  end
+
+  # Check again: looks whether the last reboot is back, and restarts nothing. The page says how it goes.
+  def check_reboot
+    @reboot.check_again!(actor: Current.operator)
+    redirect_to instance_path(@instance, tab: helpers.instance_tab)
+  end
+
+  # Maintenance (INSTANCE-MAINTENANCE, FR-6.8; mockups instance-maintenance*.html): turned on or off by the worker, with no
+  # change. From a tunnel's Routes it is another instance's (app), which may be retired.
+  def maintenance
+    return show_stopped_maintenance unless @maintenance.submit!(actor: Current.operator)
+
+    redirect_to instance_path(@instance, tab: helpers.instance_tab)
+  end
+
   # Move to another tenant (TENANT-MOVE, ADR 0023 point 5; mockup instance-move.html): one change across the target's,
   # the source's and the network project's roots, once a target is picked and the name typed (it restarts the VM and
   # changes its address).
@@ -332,6 +382,28 @@ class InstancesController < ApplicationController
   end
 
   private
+
+  def refuse_stopped_reboot = @reboot.stop && show_stopped_reboot
+
+  # The dialog again, with why.
+  def show_stopped_reboot
+    params[:dialog] = "reboot"
+    render(:show, status: :unprocessable_content)
+  end
+
+  def refuse_stopped_maintenance = @maintenance.stop && show_stopped_maintenance
+
+  def show_stopped_maintenance
+    params[:dialog] = "maintenance"
+    render(:show, status: :unprocessable_content)
+  end
+
+  # The switch is about this instance, or about one that this one's tunnel routes to, from its Routes. A name that the
+  # tunnel has nothing of, as its route went meanwhile, is refused, and never taken for this instance.
+  def asked_maintenance
+    app = params[:app].to_s.presence_in([ @instance.name, "" ]) ? @instance.name : params[:app].to_s
+    MaintenanceRequest.new(name: app, turn: params[:turn].to_s, from: (@instance unless app == @instance.name))
+  end
 
   def matches?(instance)
     query = @filters[:q]&.downcase
@@ -443,6 +515,17 @@ class InstancesController < ApplicationController
     @rebuild = RebuildRequest.new(instance: @instance)
     @move = MoveRequest.new(instance: @instance, target: move_target)
     @resize = default_resize
+    @reboot = RebootRequest.new(instance: @instance)
+    @maintenance = asked_maintenance
+    @rename = default_rename
+  end
+
+  # The names it has, or those a rename that didn't start asked for (Retry).
+  def default_rename
+    failed = InstanceSettings.new(instance: @instance, rebuild: @rebuild).status(:rename) if params[:dialog] == "rename"
+    return RenameRequest.new(instance: @instance) unless failed&.unchanged?
+
+    RenameRequest.new(instance: @instance, name: failed.change.instance_name, dns_label: failed.change.dns_to.split(".").first)
   end
 
   # The move's target tenant (its key), from the Settings tab's select; by default the first that can be chosen.

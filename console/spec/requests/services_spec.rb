@@ -35,7 +35,7 @@ RSpec.describe "Services", :signed_in, type: :request do
       expect(page.at_css("a[href='#{run_path(check.run)}']")).to be_present
       expect(page.css("article.svc-card").map { [ _1.at_css("b").text, _1.at_css(".svc-pill").text ] })
         .to eq([ %w[Docker Installed], %w[PostgreSQL Installed], [ "Cloudflare Access", "Not offered" ], [ "GitHub Actions runner", "Not offered" ], [ "Cloudflare Tunnel", "Available" ],
-                 [ "Fleet agent", "Available" ] ])
+                 %w[Plausible Available], [ "Fleet agent", "Available" ] ])
       get instance_path(fleet, tab: "postgres")
       about = page.at_css("section[aria-labelledby=about_heading]").text.squish
       expect(about).to include("postgres, version 1", "cmdb_production, cmdb_cache", "secret CMDB_DB", "Check failed")
@@ -195,7 +195,7 @@ RSpec.describe "Services", :signed_in, type: :request do
       card = page.at_css("section[aria-labelledby=backups_heading]")
       expect(card.text.squish).to include("Not checked yet", "Restore test None yet: one runs weekly")
       get instance_path(fleet, tab: "postgres", dialog: "backup_settings")
-      expect(page.at_css("dialog #backup_policy_restore_tables")["value"]).to eq("jobs")
+      expect(page.at_css("main dialog #backup_policy_restore_tables")["value"]).to eq("jobs")
 
       post check_backups_instance_path(fleet)
       expect(flash[:alert]).to eq("Set up Instance access and the Backup bucket in Settings, Integrations first.")
@@ -323,8 +323,37 @@ RSpec.describe "Services", :signed_in, type: :request do
       expect(ServiceSecret.count).to eq(1)
     end
 
-    it "removes one with a second factor" do
+    it "refuses a form that isn't one, saving nothing" do
+      post service_secrets_path, params: { service_secret: "x" }
+      expect(response).to have_http_status(:forbidden)
+      post service_secrets_path, params: { service_secret: "x", second_factor_code: totp_code(totp_secret) }
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(ServiceSecret.count).to eq(0)
+    end
+
+    it "asks for the value again on the page without a script, and never shows it" do
+      get service_secrets_path
+      expect(page.at_css('meta[name="turbo-cache-control"]')["content"]).to eq("no-cache")
+      expect_second_factor_form(page.at_css("form[data-second-factor]"), "save the secret CMDB_DB", fill: { "service_secret[name]" => "CMDB_DB" }, secrets: { "service_secret[value]" => "the database password" })
+      expect(captured_log { save("CMDB_DB", "the database password", code: nil) }).not_to include("the database password")
+      expect(ServiceSecret.count).to eq(0)
+    end
+
+    it "asks before removing one, saying what it stops (owner, 2026-12-22), then removes it with a second factor" do
+      record("fleet", services: { "postgres" => { "app_user" => "cmdb", "app_databases" => [ "cmdb_production" ], "app_password" => { "secret" => "CMDB_DB" } } })
+      ServiceSecret.put!(name: "UNUSED_SECRET", value: "another long value", actor: operator)
       ServiceSecret.put!(name: "CMDB_DB", value: "the database password", actor: operator)
+      get service_secrets_path
+      expect(page.at_css("main dialog")).to be_nil
+      get page.at_css("#remove_secret_CMDB_DB")["href"]
+      expect(page.at_css("#remove_secret_dialog h2").text).to eq("Remove CMDB_DB?")
+      expect(page.at_css("#remove_secret_dialog p").text).to eq("fleet uses it. Changes to its services are refused until it is set again.")
+      expect_second_factor_form(page.at_css("#remove_secret_dialog form"), "remove the secret CMDB_DB")
+      get service_secrets_path(remove: "UNUSED_SECRET")
+      expect(page.at_css("#remove_secret_dialog p").text).to eq("No instance's services use it.")
+      get service_secrets_path(remove: "NOT_ONE")
+      expect(page.at_css("#remove_secret_dialog")).to be_nil
+      ServiceSecret.find_by!(name: "UNUSED_SECRET").remove!(actor: operator)
       delete service_secret_path("CMDB_DB"), params: { second_factor_code: totp_code(totp_secret) }
       expect(response).to redirect_to(service_secrets_path)
       expect(ServiceSecret.count).to eq(0)

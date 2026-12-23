@@ -44,7 +44,7 @@ module Runs
 
     # When the VM's services file last changed on the VM: the latest applied services change's apply, or its merge.
     def self.last_services_change(instance)
-      changes = ChangeRequest.where(target_path: Generated::ServicesFile.path_for(instance.tenant, instance.name), state: "applied")
+      changes = ChangeRequest.through_renames(instance) { |name| Generated::ServicesFile.path_for(instance.tenant, name) }.where(state: "applied")
       [ changes.maximum(:merged_at), Run.where(id: changes.select(:apply_run_id)).maximum(:finished_at) ].compact.max
     end
 

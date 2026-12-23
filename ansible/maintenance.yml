@@ -1,0 +1,97 @@
+---
+# Turns maintenance on or off for one instance, on one tunnel (INSTANCE-MAINTENANCE, FR-6.8): the console's maintenance run,
+# limited to the tunnel's instance.
+#
+#   ansible-playbook maintenance.yml --limit <host> --extra-vars '{"maintenance_app": "<instance>", "maintenance_turn": "on", "maintenance_renamed": []}'
+#
+# It never compares with main, and applies nothing of it but the maintenance page and its unit: the routes are those the
+# role last applied, kept on the instance (roles/cloudflare_tunnel/files/tunnel_state.py), and it changes one name. It puts
+# the old configuration back when the tunnel doesn't connect with the new one. Prints one line that the worker reads:
+# OP_WORKS_MAINTENANCE {"outcome": ..., "why": ..., "now": what is so on the instance after it}.
+- name: Turn maintenance on or off
+  hosts: all
+  remote_user: engineer
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Refuse more than one host, or anything but an instance and a direction
+      ansible.builtin.assert:
+        that:
+          - ansible_limit is defined
+          - ansible_play_hosts_all | length == 1
+          - maintenance_app is match('^[a-z][a-z0-9-]{0,61}[a-z0-9]$')
+          - maintenance_turn in ['on', 'off']
+          - maintenance_renamed is sequence
+        fail_msg: Name exactly one host with --limit, and maintenance_app, maintenance_turn (on or off) and maintenance_renamed (the console's renames).
+        quiet: true
+
+    - name: Look whether it can be switched
+      ansible.builtin.script:
+        cmd: >-
+          roles/cloudflare_tunnel/files/tunnel_state.py look
+          {{ {'app': maintenance_app, 'turn': maintenance_turn, 'renamed': maintenance_renamed} | to_json | quote }}
+        executable: python3
+      register: maintenance_look
+      changed_when: false
+
+    - name: Switch it
+      vars:
+        maintenance_found: "{{ maintenance_look.stdout | from_json }}"
+      when: maintenance_found.outcome is not defined
+      block:
+        - name: Have the maintenance page
+          when: maintenance_found.page
+          block:
+            - name: Run the maintenance page
+              ansible.builtin.include_role:
+                name: cloudflare_tunnel
+                tasks_from: page
+          rescue:
+            # One that doesn't start never keeps an instance on it: only turning on needs it.
+            - name: Stop unless this turns an instance off
+              ansible.builtin.assert:
+                that: maintenance_turn == 'off'
+                fail_msg: The maintenance page didn't start.
+                quiet: true
+
+        - name: Change the one name, and restart cloudflared
+          ansible.builtin.script:
+            cmd: >-
+              roles/cloudflare_tunnel/files/tunnel_state.py turn
+              {{ {'app': maintenance_app, 'turn': maintenance_turn, 'renamed': maintenance_renamed} | to_json | quote }}
+            executable: python3
+          register: maintenance_switch
+          changed_when: true
+      rescue:
+        # The page couldn't be started: nothing was switched. The switch itself stopped: what is so now isn't known.
+        - name: Note that it stopped
+          ansible.builtin.set_fact:
+            maintenance_stopped: >-
+              {{ {'outcome': 'unknown' if maintenance_switch is defined else 'put_back',
+                  'why': (ansible_failed_result.msg | default('it stopped')) | string | truncate(200)} }}
+
+    - name: Read what is so now
+      ansible.builtin.script:
+        cmd: roles/cloudflare_tunnel/files/tunnel_state.py read
+        executable: python3
+      register: maintenance_now
+      changed_when: false
+
+    - name: Report it
+      # A switch that was skipped, as the look had said how it ends, is registered too, without an output.
+      vars:
+        maintenance_result: >-
+          {{ maintenance_stopped | default((maintenance_switch.stdout if maintenance_switch.stdout is defined else maintenance_look.stdout) | from_json) }}
+      ansible.builtin.debug:
+        msg: >-
+          OP_WORKS_MAINTENANCE {{ maintenance_result | combine({'now': maintenance_now.stdout | from_json}) | to_json }}
+
+    - name: Stop the maintenance page when no instance is in maintenance
+      ansible.builtin.include_role:
+        name: cloudflare_tunnel
+        tasks_from: page_stop
+      when:
+        - (maintenance_now.stdout | from_json).file in ['there', 'none']
+        - (maintenance_now.stdout | from_json).names | length == 0
+        - (maintenance_now.stdout | from_json).matches
+        - (maintenance_now.stdout | from_json).loaded

@@ -29,6 +29,18 @@ module Runs
       change.waiting_on!(plan_run: run, plan:, head_sha:, base_sha:, summary: change_summary(change, terraform, services || requested_services(change, workspace)))
     end
 
+    # Why the merged commit's plan needs a new approval, or nil: main moved, it isn't the plan approved, or it powers off an
+    # instance and the approval didn't ask for that (ChangeRequest#needs_power_off). The last looks at the plan itself, so it
+    # holds whatever the fingerprint covers.
+    def unapproved(change, plan, moved)
+      why = [ moved ? "main moved after the approved plan" : ("the merged commit's plan isn't the approved one" unless plan.approved_as?(change.approved_plan_hash)), unasked_power_off(change, plan) ]
+      why.compact.join(", and ").presence
+    end
+
+    def unasked_power_off(change, plan)
+      "the plan would power off #{plan.powering_off.to_sentence}, which the approval didn't ask about" if plan.power_off? && !change.needs_power_off
+    end
+
     # What a file the console can't read says is nobody's bug. Anything else is, and is reported by its class and place
     # alone, since its message could quote the plan (and raised in development and tests).
     def change_summary(change, terraform, services)
@@ -78,7 +90,7 @@ module Runs
       roots.each { |key, root| refuse_bound_values!(@root_workspaces[key], root) }
       plans = roots.to_h { |key, root| [ key, terraform_plan(log, @root_workspaces[key], root, lock:) ] }
       plan = plans.size == 1 ? plans.values.first : Runs::CombinedPlan.new(plans)
-      refuse_protected!(plan, change.root)
+      refuse_protected!(plan, change.root) unless change.kind == "rename" # its own check refuses a destroy of any instance, and the new address isn't the protected one's
       refuse_disk_changes!(plan, change)
       refuse_unexpected_plan!(plan, change)
       refuse_outside_access_apps!(plans, change)
@@ -176,6 +188,7 @@ module Runs
       return if change.kind == "services" # Cloudflare Tunnel's: only its own module may change (Runs::TunnelWork#tunnel_terraform)
       return refuse_volume_plan!(plan, change) if ChangeRequest::VOLUME_CHANGE_KINDS.include?(change.kind)
       return refuse_rebuild_plan!(plan, change) if change.kind == "rebuild"
+      return refuse_rename_plan!(plan, change) if change.kind == "rename"
 
       address = "module.#{change.instance_name}"
       action = plan.instances.find { _1.address == address }&.planned_action
@@ -317,6 +330,10 @@ module Runs
     # A move's three plans (TENANT-MOVE): the move check (Runs::MoveCheck) on each root's, all imports due, as the approval
     # binds them. A resume checks each root's re-plan itself (Runs::MoveWork).
     def refuse_move_plan!(plan, change) = Runs::MoveCheck.new(change, first: true).check!(plan.plans)
+
+    # A rename's plans (INSTANCE-RENAME): the rename check (Runs::RenameCheck) on every root's. The first one must rename
+    # everything; once an apply of it was started, what is left may be less.
+    def refuse_rename_plan!(plan, change) = Runs::RenameCheck.new(change, first: change.untouched?).check!(plan)
 
     # A move's tidy change and its revert change nothing: each root's plan must show no changes (ADR 0023 point 5).
     def refuse_unless_empty!(plan, change)

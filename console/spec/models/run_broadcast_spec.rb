@@ -13,4 +13,13 @@ RSpec.describe Run do
     run.finish!("succeeded")
     expect(Turbo::StreamsChannel).to have_received(:broadcast_refresh_later_to).with(:runs).thrice
   end
+
+  it "asks Instances and an instance's page too for a reboot, which they show (INSTANCE-REBOOT)" do
+    allow(Turbo::StreamsChannel).to receive(:broadcast_refresh_later_to)
+    allow(Turbo::StreamsChannel).to receive(:broadcast_replace_to)
+    run = described_class.create!(job_type: "reboot", parameters: { "tenant" => "legacy/fleet", "instance" => "web-1" }, root: "legacy/fleet", **described_class.starter_columns(Audit::SYSTEM))
+    run.claim!(worker: "w")
+    run.finish!("failed", reason: "not_back")
+    expect(Turbo::StreamsChannel).to have_received(:broadcast_refresh_later_to).with(:instances).thrice
+  end
 end

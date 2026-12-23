@@ -30,28 +30,28 @@ RSpec.describe "The run after approving a change", type: :system do
 
   it "stays on the change, and keeps the apply run open when the apply is refused (CI failed), with why and the way back to approve again" do
     visit change_request_path(change)
-    fill_in "Authenticator code", with: totp_code(@secret)
     click_on "Approve"
+    fill_in "Authenticator code", with: totp_code(@secret)
 
-    apply = change.reload.apply_run
     expect(page).to have_text("Approved. The worker merges the pull request and applies the merged commit.")
+    apply = change.reload.apply_run
     expect(page).to have_current_path(change_request_path(change))
     expect(page).to have_css("#change_steps li", text: "Final checks")
     visit run_path(apply)
-    within("#run_change") { expect(page).to have_text("Approved: merging and applying").and have_link("Back to change ##{change.id} →") }
+    within("#run_change") { expect(page).to have_text("Part of Create stg-fleet").and have_text("In progress") }
 
     Runs::ApplyJob.perform_now(apply.id)
     broadcast_state(apply.reload)
-    expect(page).to have_css("#run_#{apply.id}_header", text: "The change was refused before anything changed.")
+    expect(page).to have_css("#run_#{apply.id}_header", text: "Infra CI failed on pull request #7: nothing was merged.")
     expect(page).to have_current_path(run_path(apply)) # no jump away from the failed run
     within("#run_change") do
-      expect(page).to have_text("Waiting for your approval").and have_text("Infra CI failed on pull request #7: nothing was merged.")
-      click_on "Review and approve change ##{change.id} →"
+      expect(page).to have_text("Needs you")
+      click_on "Create stg-fleet"
     end
 
     expect(page).to have_current_path(change_request_path(change))
     expect(page).to have_css("#change_notice", text: "approve again once it passes, or reject the change")
-    expect(page).to have_field("Authenticator code")
+    expect(page).to have_button("Approve")
 
     # Reject sits in Approve's row but is a form of its own, so it needs no code; it asks first.
     dismiss_confirm("Reject this change? Nothing will be done.") { click_on "Reject" }

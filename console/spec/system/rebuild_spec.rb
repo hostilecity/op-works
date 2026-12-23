@@ -39,9 +39,14 @@ RSpec.describe "Rebuild", type: :system do
     click_on "Skip the backup"
     within("#rebuild_dialog") do
       expect(page).to have_text("No backup is taken first.")
-      expect(page).to have_text("You have no second factor.")
-      click_on "Back up first instead"
+      fill_in "Type db-1 to confirm", with: "db-1"
+      click_on "Rebuild"
     end
+    within("#second_factor_dialog") do # over it
+      expect(page).to have_text("You need an authenticator app to rebuild db-1 without a backup.")
+      click_on "Cancel"
+    end
+    within("#rebuild_dialog") { click_on "Back up first instead" }
     expect(page).to have_css("#rebuild_skip")
   end
 end

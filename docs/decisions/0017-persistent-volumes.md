@@ -15,7 +15,7 @@ Every VM keeps everything on one root disk made from the image it was deployed f
 - **Owned by one instance.** A volume belongs to the instance named in its path and is attached only to that instance's VM. Retiring the instance detaches and keeps its volumes; a new instance requested with the same name can take them back. There's no pool of free volumes to move between VMs (owner, 2026-12-06).
 - **Mounted by label at `/srv/<name>`.** cloud-init formats a volume ext4 with the label `opw-<name>` only when it has no filesystem, and mounts it by that label with `nofail`. Catalog roles that keep data (postgres first) take a volume input and put their data on it (owner, 2026-12-06).
 - **Rebuild is a change request.** The instance file carries a rebuild marker that a `terraform_data` resource watches, and the VM has `replace_triggered_by` on it. A rebuild changes the marker and the image, so the pull request's plan shows the VM replaced and every volume kept, and the apply is from merged main (ADR 0001).
-- **Back up first.** If the instance has a database backup policy (ADR 0018), the rebuild first takes a backup and waits for it to succeed; a failure stops the rebuild. Skipping the backup takes a fresh second factor and is in the audit log (owner, 2026-12-06). Volumes themselves aren't backed up as files: what matters on them is the database.
+- **Back up first.** If the instance has a database backup policy (ADR 0018), the rebuild first takes a backup and waits for it to succeed; a failure stops the rebuild. Skipping the backup takes a fresh second factor and is in the audit log (owner, 2026-12-06). Volumes themselves aren't backed up as files: what matters on them is the database. (Amended by [ADR 0006](0006-operator-authentication.md), 2026-12-22: see FR-S.2 for when a new code is needed.)
 - **Never shrunk or deleted implicitly.** Volumes only grow. Deleting one is its own change request: the operator types its name and gives a second factor, and the generated file drops `prevent_destroy` for that apply only.
 
 Rejected:
@@ -77,7 +77,7 @@ The rebuild in the decision above, as built. Each point is the owner's, 2026-12-
 
 ## Amendment: detaching a volume (VOLUME-DELETE-ATTACHED; owner, 2026-12-22)
 
-Not built yet. The owner decided the first three points; the mockups, the open questions and the details in [the spec](../backlog/specs/volume-delete-attached.md) wait for him, and the detach for its hand test.
+Not built yet. The owner decided the first three points, and approved the design on 2026-12-23 ([the spec](../backlog/specs/volume-delete-attached.md) says what was put to him). Whether the console's own instance can have a volume detached is still open, and the detach for its hand test.
 
 - **Detach, then Delete** (owner: "Two-step: Detach, then Delete"). Detach is a change of its own on an attached volume. It leaves the volume unattached, in the instance's volumes file, as a retired instance's is. It can then be attached again or deleted. Until now, only a retire detached a volume.
 - **The worker takes the disk off** (owner: "the console detaches for you"), through the vSphere API, keeping the file. That is an exception to [ADR 0001](0001-git-is-the-source-of-truth.md), written there.

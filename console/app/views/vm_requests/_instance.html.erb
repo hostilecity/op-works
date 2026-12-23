@@ -1,0 +1,84 @@
+<%# Instance: tenant, name and size (mockups request-steps-instance*.html). %>
+<% choices = VmRequest.tenant_choices %>
+<% closed = choices.select(&:last).map(&:first) %>
+<% open = choices.map(&:first) - closed %>
+<% chosen = @request.tenant if open.include?(@request.tenant) %>
+<% on = ->(field) { @request.errors.where(field) } %>
+<% zones = @request.zones %>
+<section class="rs-panel" aria-labelledby="step_heading" data-controller="dns-preview">
+  <div class="rs-sec">
+    <h2 id="step_heading">Instance</h2>
+    <% if @refused %>
+      <div class="act-line fail" role="alert" id="tenant_refused"><%= status(:fail, "") %><span class="msg"><%= link_to tenant_label(@refused), tenant_page_path(@refused), class: "underline" %> <%= VmRequest.refusal(Tenant.by_key(@refused)) %></span></div>
+    <% end %>
+    <% if zones.nil? %>
+      <div class="act-line fail" role="alert" id="no_zone"><%= status(:fail, "") %><span class="msg">There’s no DNS zone to use. <%= Integrations::Cloudflare.refusal %></span><span class="end"><%= link_to "Open Cloudflare", edit_integration_path("cloudflare") %></span></div>
+    <% end %>
+    <% unless VmRequest.image_set? %>
+      <div class="act-line fail" role="alert" id="no_image"><%= status(:fail, "") %><span class="msg">No image is set up to make an instance from.</span><span class="end"><%= link_to "Open Images", images_path %></span></div>
+    <% end %>
+    <% if @draft.fixed? && chosen %>
+      <div class="rs-field">
+        <span class="lb">Tenant</span>
+        <span class="flex items-center gap-3"><b id="vm_request_tenant_fixed"><%= tenant_label(chosen) %></b><button type="submit" name="free_tenant" value="1" class="rs-link" formnovalidate data-in-place>Change</button></span>
+        <%= hidden_field_tag "vm_request[tenant]", chosen, id: nil %><%= hidden_field_tag "vm_request[fixed]", "1", id: nil %>
+      </div>
+    <% else %>
+      <div class="rs-field">
+        <%= label_tag :vm_request_tenant, "Tenant" %>
+        <%= select_tag "vm_request[tenant]", options_for_select([ *([ [ "Choose a tenant", "" ] ] unless chosen), *choices.map { |key, reason| [ reason ? "#{key} (#{reason})" : key, key ] } ], disabled: closed, selected: chosen.to_s),
+                       id: "vm_request_tenant", class: "field-input", **request_field(on.(:tenant), "vm_request_tenant") %>
+        <%= request_errors(on.(:tenant), id: "vm_request_tenant_error") %>
+      </div>
+    <% end %>
+    <div class="rs-field">
+      <%= label_tag :vm_request_name, "Name" %>
+      <%= text_field_tag "vm_request[name]", @request.name, id: "vm_request_name", class: "field-input", maxlength: 63, autocomplete: "off", autocapitalize: "none", spellcheck: false,
+                         data: { dns_preview_target: "name", action: "dns-preview#update" }, **request_field(on.(:name), "vm_request_name", hint: "vm_request_dns_preview") %>
+      <%= request_errors(on.(:name), id: "vm_request_name_error") %>
+      <span class="hint font-mono text-[12.5px] break-all" id="vm_request_dns_preview" data-dns-preview-target="preview"><%= @request.dns_preview %></span>
+    </div>
+    <% if zones %>
+      <div class="rs-field">
+        <%= label_tag :vm_request_dns_zone, "DNS zone" %>
+        <%= select_tag "vm_request[dns_zone]", options_for_select([ *([ [ "Choose a DNS zone", "" ] ] unless zones.one?), *zones ], @request.chosen_zone.to_s), id: "vm_request_dns_zone", class: "field-input",
+                       data: { dns_preview_target: "zone", action: "dns-preview#update" }, **request_field(on.(:dns_zone), "vm_request_dns_zone", hint: ("vm_request_dns_zone_hint" if zones.many?)) %>
+        <%= request_errors(on.(:dns_zone), id: "vm_request_dns_zone_error") %>
+        <% if zones.many? %><span class="hint text-[12.5px]" id="vm_request_dns_zone_hint">Can’t be changed later</span><% end %>
+      </div>
+    <% end %>
+    <% types = InstanceType.by_size.to_a %>
+    <% size = types.empty? ? VmRequest::CUSTOM : @request.size.to_s %>
+    <% bad_size = on.(:size).any? %>
+    <fieldset class="rs-set" <%= tag.attributes("aria-describedby": "vm_request_size_error") if bad_size %>>
+      <legend>Size</legend>
+      <div class="rs-sizes">
+        <% types.each_with_index do |type, i| %>
+          <label class="svc-opt"><%= radio_button_tag "vm_request[size]", type.id, size == type.id.to_s, id: "vm_request_size_#{type.id}", autofocus: (true if bad_size && i.zero? && focus_first_problem) %><b><%= type.name %></b><span><%= type.vcpus %> vCPU, <%= type.memory_gb %> GB<br><%= type.disk_gb %> GB disk</span></label>
+        <% end %>
+        <label class="svc-opt"><%= radio_button_tag "vm_request[size]", VmRequest::CUSTOM, size == VmRequest::CUSTOM, id: "vm_request_size_custom" %><b>Custom</b><span>Choose your own</span></label>
+      </div>
+      <%= request_errors(on.(:size), id: "vm_request_size_error") %>
+    </fieldset>
+    <div class="rs-nums">
+      <% [ [ :vcpus, "vCPU", "" ], [ :memory_gb, "Memory", "GB" ], [ :disk_gb, "System disk", "GB" ] ].each do |field, label, unit| %>
+        <div class="rs-num">
+          <%= label_tag "vm_request_#{field}", label %>
+          <span class="flex items-center gap-1.5"><%= number_field_tag "vm_request[#{field}]", @draft.form[field.to_s], id: "vm_request_#{field}", min: 1, step: 1, class: "field-input",
+                                                                       **request_field(on.(field), "vm_request_#{field}") %><%= unit %></span>
+          <%= request_errors(on.(field), id: "vm_request_#{field}_error") %>
+        </div>
+      <% end %>
+    </div>
+    <% if types.empty? %><p class="text-[12.5px]"><%= link_to "Add sizes in Settings", sizes_path, target: "_blank", rel: "noopener", class: "text-primary underline" %></p><% end %>
+    <%= request_errors(on.(:capacity), id: "vm_request_capacity_error") %>
+    <% if on.(:accept_warning).any? || @request.accept_warning %>
+      <div class="rs-callout" id="vm_request_warning">
+        <%= status(:warn, "") %>
+        <div><%= on.(:accept_warning).first&.message || "This goes past 80% of the host." %>
+          <label class="mt-1.5 flex items-center gap-2 font-medium"><%= check_box_tag "vm_request[accept_warning]", "1", @request.accept_warning, id: "vm_request_accept_warning", autofocus: (true if on.(:accept_warning).any? && focus_first_problem) %> Go ahead anyway</label></div>
+      </div>
+    <% end %>
+  </div>
+  <%= render "foot", forward: ("Continue" if zones && VmRequest.image_set?) %>
+</section>

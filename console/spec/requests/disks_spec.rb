@@ -111,7 +111,7 @@ RSpec.describe "Disks", :signed_in, type: :request do
     expect(dialog.at_css("input#resize_request_disk_gb")["min"]).to eq("41")
     expect(dialog["data-drawer-close-url-value"]).to eq(disks_path(instance: "web-1"))
     get disks_path(grow: "nobody")
-    expect(page.at_css("dialog")).to be_nil
+    expect(page.at_css("main dialog")).to be_nil
   end
 
   it "grows a system disk through a resize's pull request: the file's other values as they are (FR-2.3)" do
@@ -135,10 +135,10 @@ RSpec.describe "Disks", :signed_in, type: :request do
     web.update!(memory_mb: 3000)
     grow("5000")
     expect(response).to have_http_status(:unprocessable_content)
-    expect(page.at_css("dialog").text).to include("Disk would need")
+    expect(page.at_css("main dialog").text).to include("Disk would need")
     grow("440")
     expect(response).to have_http_status(:unprocessable_content)
-    expect(page.at_css("dialog").text).to include("Grow anyway, past 80% of the host")
+    expect(page.at_css("main dialog").text).to include("Grow anyway, past 80% of the host")
     expect(ChangeRequest.count).to eq(1)
   end
 
@@ -173,17 +173,17 @@ RSpec.describe "Disks", :signed_in, type: :request do
   it "says why it can't grow in place of the field, and points an image that doesn't grow its filesystem to the runbook" do
     open = ChangeRequest.propose!(root: "legacy/fleet", title: "Resize", files: [ { "write" => values.merge("num_cpus" => 4) } ], actor: operator, kind: "resize")
     get disks_path(grow: "web-1")
-    expect(page.at_css("dialog").text).to include("Can't grow it here", "already has a change waiting (##{open.id})")
+    expect(page.at_css("main dialog").text).to include("Can't grow it here", "already has a change waiting (##{open.id})")
     db.update!(memory_mb: nil)
     expect(ResizeRequest.new(instance: db, disk_only: true).refusal).to eq("Its size isn't known yet: refresh, then grow.") # grow, not resize
-    expect(page.at_css("dialog button[type=submit]")).to be_nil
+    expect(page.at_css("main dialog button[type=submit]")).to be_nil
     grow("60")
     expect(response).to have_http_status(:unprocessable_content)
-    expect(page.at_css("dialog").text).to include("Can't grow it here")
+    expect(page.at_css("main dialog").text).to include("Can't grow it here")
     open.update!(state: "rejected")
     web.update!(guest_grows_disk: false)
     get disks_path(grow: "web-1")
-    expect(page.at_css("dialog").text).to include("follow the README's disk-resize runbook")
+    expect(page.at_css("main dialog").text).to include("follow the README's disk-resize runbook")
   end
 
   it "links each instance's Disk signal, disk chip and bell item to Disks filtered to it, in every state" do

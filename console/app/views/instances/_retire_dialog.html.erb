@@ -34,6 +34,10 @@
             <% gone.each do |line| %><li><%= icon(:minus, size: 18) %><span><%= line %></span></li><% end %>
           </ul>
         <% end %>
+        <% paged, tunnels = retire_maintenance(instance) %>
+        <% if paged.any? %>
+          <p id="retire_maintenance"><%= hostname_list(paged) %> <%= paged.one? ? "keeps" : "keep" %> showing the maintenance page until you turn it off on <%= safe_join(tunnels.map { link_to(_1.name, instance_path(_1, tab: ServiceCatalog::TUNNEL), class: "text-primary") }, " and ") %>.</p>
+        <% end %>
         <%# A host the console didn't enroll is retired by hand: known when it has the fleet agent, else it may be there. %>
         <% url = fleet_cmdb_host_url(instance) %>
         <% agent = InstanceService.for(instance)&.services.to_h.key?(ServiceCatalog::FLEET_AGENT) %>

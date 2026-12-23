@@ -10,11 +10,67 @@ class ChangePage
 
   attr_reader :change, :title, :steps
 
-  def initialize(change)
+  # done: an applied change known to be done (ChangeSteps.undecided), so its steps aren't read for its status.
+  def initialize(change, done: false, history: ChangeHistory.new([ change ]))
     @change = change
+    @done = done
     @title = ChangeTitle.new(change)
     @name = change.instance_name
-    @steps = ChangeSteps.new(change)
+    @history = history
+    @steps = ChangeSteps.new(change, history:)
+  end
+
+  # A status by what it asks of the owner, for a list's filter.
+  GROUPS = { "needs_you" => "Needs you", "in_progress" => "In progress", "needs_attention" => "Needs attention", "done" => "Done", "not_done" => "Not done" }.freeze
+  GROUP_OF = { "run" => "in_progress", "bad" => "needs_attention", "ok" => "done", "off" => "not_done" }.freeze
+
+  # The pages of a list's changes, for their titles and statuses, in the same few queries however many: the steps are read
+  # of only those whose status they decide or name, and what came after is read once for them all (ChangeHistory).
+  def self.for(changes)
+    undecided = ChangeSteps.undecided.where(id: changes.map(&:id)).ids.to_set
+    done = changes.select { _1.applied? && !_1.legacy? && undecided.exclude?(_1.id) }.to_set
+    ActiveRecord::Associations::Preloader.new(records: changes, associations: :apply_run).call
+    ActiveRecord::Associations::Preloader.new(records: changes.reject { done.include?(_1) }, associations: [ :fleet_run, { steps: %i[run apply_run] } ]).call
+    history = ChangeHistory.new(changes.reject { done.include?(_1) })
+    changes.map { new(_1, done: done.include?(_1), history:) }
+  end
+
+  # Every change that needs attention, oldest first: Activity's filter, and what the bell lists (owner, 2026-12-22).
+  def self.needing_attention
+    self.for(ChangeRequest.where(id: ChangeRequest.plan_again.select(:id)).or(ChangeRequest.where(id: ChangeSteps.undecided.select(:id))).order(:id).to_a).select { _1.group == "needs_attention" }
+  end
+
+  # What went wrong, for a change that needs attention: the page's headline, or its part in fleet-cmdb.
+  def trouble = change.applied? && stopped.nil? ? "Its host may not be retired in fleet-cmdb" : headline
+
+  # When it did.
+  def troubled_at = (stopped&.run || (stopped ? change.apply_run : change.fleet_run) || change.apply_run)&.finished_at || change.updated_at
+
+  # The changes of a group: by their columns, but the undecided ones each by its page.
+  def self.in_group(group)
+    ids = self.for(ChangeSteps.undecided.to_a).select { _1.group == group }.map { _1.change.id }
+    current = ChangeRequest.where.not(kind: ChangeRequest::LEGACY_KINDS)
+    settled = case group
+    when "needs_you" then current.where(state: "waiting_for_approval")
+    when "in_progress" then current.where(state: %w[proposing applying])
+    when "needs_attention" then ChangeRequest.plan_again
+    when "done" then current.where(state: "applied").where.not(id: ChangeSteps.undecided.select(:id))
+    else ChangeRequest.where(kind: ChangeRequest::LEGACY_KINDS).or(ChangeRequest.where(state: %w[rejected superseded]))
+                      .or(ChangeRequest.where(state: "failed").where.not(id: ChangeRequest.plan_again.select(:id)))
+    end
+    ChangeRequest.where(id: settled.select(:id)).or(ChangeRequest.where(id: ids))
+  end
+
+  def group = GROUP_OF.fetch(status.first) { change.waiting_for_approval? ? "needs_you" : "in_progress" }
+
+  # The status as a list says it: the step it is on, or what went wrong in the page's own headline, where there is one.
+  def brief
+    kind, words = status
+    case kind
+    when "run" then [ kind, steps.doing || words ]
+    when "bad" then [ kind, retitled? ? headline : words ]
+    else [ kind, words ]
+    end
   end
 
   # The summary of the plan this change has, or nil. Not while another is being made, and not of a change that stopped:
@@ -30,7 +86,7 @@ class ChangePage
   end
 
   # Whether the page may refresh itself: never while a code may be being typed on it (review R88-4).
-  def live? = !change.waiting_for_approval? && !resumable?
+  def live? = change.rejecting? || (!change.waiting_for_approval? && !resumable?)
 
   def resumable? = change.resumable? && !change.abandoning?
 
@@ -38,6 +94,7 @@ class ChangePage
   def status
     return [ "off", "History" ] if change.legacy?
     return [ "run", "Final checks" ] if change.apply_wait
+    return [ "run", "Rejecting" ] if change.rejecting?
 
     case change.state
     when "proposing" then [ "run", "Checking" ]
@@ -110,7 +167,7 @@ class ChangePage
   def blocked
     return nil unless change.waiting_for_approval?
 
-    @blocked ||= change.volume_in_use || change.rebuild_unconfirmed || unreached || change.move_refusal || change.root_deletion_refusal
+    @blocked ||= change.volume_in_use || change.rebuild_unconfirmed || unreached || change.move_refusal || change.rename_refusal || change.root_deletion_refusal
   end
 
   def power_off_at = change.volume_powered_off_at
@@ -157,6 +214,7 @@ class ChangePage
   # What the worker is doing, in one line.
   def progress
     return "Waiting for an earlier change to finish." if change.apply_wait == "behind"
+    return change.apply_run.ci_wait["said"] if %w[reboot switch].include?(change.apply_wait)
     return "Waiting for tests to pass.#{' Nothing has been done yet.' if untouched?}" if change.apply_wait
     return "Checking once more before anything is touched." if !change.merged? && !change.of_main? && untouched?
     return MOVE_DOING.fetch(change.move_step.to_s).call(self) if change.kind == "move"
@@ -202,6 +260,13 @@ class ChangePage
 
   def name = @name
 
+  # What a rename's Try again does, once nothing of it is left to plan (RenameChange#rename_left).
+  def rename_left
+    return "Does what is left." if change.left_tunnels.any? && change.hostname_left?
+
+    change.hostname_left? ? "Only changes the hostname." : "Only updates the #{'tunnel'.pluralize(change.left_tunnels.size)}."
+  end
+
   # A move's step in progress, and one that failed, by the last step done.
   MOVE_DOING = {
     "" => ->(page) { "Connecting #{page.name} to #{page.change.target_label}'s network." }, "target_applied" => ->(page) { "Releasing it from #{page.change.source_label}." },
@@ -227,6 +292,7 @@ class ChangePage
   private
 
   def applied_status
+    return [ "ok", "Done" ] if @done
     return [ "off", "Not finished" ] if past?
     return [ "bad", "Needs attention" ] if stopped
     return [ "run", "In progress" ] if following?
@@ -281,23 +347,45 @@ class ChangePage
     return "#{'Something else changed it first. ' if change.failure.to_s.include?('conflicts with main')}#{nothing_done} Make the change again." unless attention?
     return "Some hostnames may already use the new addresses. Other changes to them wait until this is finished." if change.unfinished_save?
     return "Nothing was touched.#{' Try again finds out where it stopped.' unless change.merged?}" if untouched?
+    return RENAME_NOW.fetch(change.rename_step.to_s).call(change) if change.kind == "rename" && change.merged?
     # A Delete disconnects its volume before the merge, so it may have got that far.
     return "Volume #{volume} may be disconnected from #{@name}, and nothing else was touched. Try again finds out where it stopped." if !change.merged? && disconnects?
 
     [ partly_changed, ("Volume #{volume} #{change.failure.to_s.start_with?("couldn't unmount") ? 'may be' : 'is'} disconnected from #{@name}." if disconnects?) ].compact.join(" ")
   end
 
+  # What is true of a rename that stopped after its merge, by the last step done.
+  RENAME_NOW = {
+    "" => lambda do |change|
+      had = [ ("its new name in vSphere" if change.name_changes?), ("its new DNS name" if change.dns_changes?) ].compact.join(" and ")
+      "#{change.renamed_from} keeps running, and may already have #{had}.#{" #{change.dns_from} may have stopped working." if change.dns_changes?}"
+    end,
+    "renamed" => ->(change) { "#{RENAME_DONE.call(change)}. Access rules for it may not work until this is finished." }
+  }.freeze
+  RENAME_DONE = ->(change) { change.name_changes? ? "#{change.renamed_from} is #{change.instance_name} now" : "#{change.instance_name} has its new DNS name" }
+
   def past_notice
     now = case past
     when :gone then "#{change.kind == 'tenant' ? Tenants::Roots.label(change.tenant_key) : @name} is gone, so there's nothing left to do here."
+    when :no_docker then "#{@name} has no Docker any more, so there's nothing left to do here."
     when :rebuilt then "#{@name} was rebuilt #{'again ' if change.kind == 'rebuild'}since, so there's nothing left to do here."
     else change.services_plan_hash ? "#{@name} moved since, and its services were applied there, so there's nothing left to do here." : "#{@name} moved since, so this can't be tried again."
     end
     Notice.new(tone: "info", now:, why: (stopped_why if stopped))
   end
 
+  # What is true of an applied rename that has something left.
+  def rename_left_now
+    still = "still calls itself #{change.other_hostname}" if change.other_hostname
+    return "The rename is done everywhere but on the instance itself#{", which #{still}" if still}." if change.left_tunnels.empty?
+
+    "#{RENAME_DONE.call(change)}, but #{change.left_hostnames.to_sentence} may not work until this is finished#{", and #{change.instance_name} #{still}" if still}."
+  end
+
   # A run that follows the apply failed, or couldn't be started: what is done stays done.
   def stopped_notice
+    return Notice.new(tone: "bad", now: rename_left_now, why: change.failure) if change.kind == "rename"
+
     Notice.new(tone: "bad", now: STOPPED.fetch(stopped.name, ->(_) { "This step didn't finish." }).call(self), why: stopped_why)
   end
 
@@ -310,8 +398,8 @@ class ChangePage
 
   STOPPED = {
     "install_services" => ->(page) { "#{page.made}, but its services aren't all installed." }, "check_volumes" => ->(page) { "#{page.made}, but its #{page.steps.moved? ? 'services may not be installed' : 'volumes may not be mounted'}." }, # one with volumes doesn't move
-    "set_up_volume" => ->(page) { "It's attached to #{page.name}, but may not be mounted." }, "grow_filesystem" => ->(page) { "The disk grew to #{page.change.grown_to} GB, but its filesystem #{page.stopped.note ? 'may not have' : "didn't"}." },
-    "restart_containers" => ->(page) { "#{page.name} is in #{Tenants::Roots.label(page.steps.tenant)}. Its containers may still use the old network settings." },
+    "set_up_volume" => ->(page) { "It's attached to #{page.steps.name_now}, but may not be mounted." }, "grow_filesystem" => ->(page) { "The disk grew to #{page.change.grown_to} GB, but its filesystem #{page.stopped.note ? 'may not have' : "didn't"}." },
+    "restart_containers" => ->(page) { "#{page.steps.name_now} is in #{Tenants::Roots.label(page.steps.tenant)}. Its containers may still use the old network settings." },
     "assign_interface" => ->(page) { "Its network is there, but has no interface yet." }, "unassign_interface" => ->(page) { "Its rules are gone, but its interface may still be assigned." }
   }.freeze
 

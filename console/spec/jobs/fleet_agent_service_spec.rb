@@ -200,6 +200,15 @@ RSpec.describe "The fleet agent as a service" do
     Instance.create!(tenant: "legacy/fleet", name: "other", address: "module.other", in_git: true, in_state: true, fleet_host_id: 245)
     expect { env_for }.to raise_error(Runs::Failure, "fleet-cmdb's host #245 is other's, in fleet (Legacy): nothing was taken from it. Retire it in fleet-cmdb, or check other")
 
+    # INSTANCE-RENAME: one that had this name has its host under it until the owner renames that there, so never "retire it".
+    renamed = ChangeRequest.new(root: "legacy/fleet", kind: "rename", title: "x", state: "applied", renamed_from: "stg-shadetree", rename_step: "done", target_path: "tf-config/projects/fleet/instance_other.tf", files: [],
+                                **ChangeRequest.requested_by(operator)).tap { _1.save!(validate: false) }
+    expect { env_for }.to raise_error(Runs::Failure, "fleet-cmdb's host #245 is other's, which was renamed: rename the host to other in fleet-cmdb, don't retire it. Then apply again")
+    exists.(246)
+    reads(246, state: "active")
+    expect { env_for }.to raise_error(Runs::Failure, "fleet-cmdb's host #246 is named stg-shadetree, which other was before its rename. If it is other's, rename the host to other in fleet-cmdb, don't retire it. Then apply again")
+    renamed.destroy!
+
     exists.(246)
     reads(246, state: "active", liveness: "offline")
     expect(env_for).to include("OP_WORKS_FLEET_HOST_ID" => "246")
@@ -233,7 +242,7 @@ RSpec.describe "The fleet agent as a service" do
                                                           "remove the fleet agent and install it again. Nothing was pre-registered in fleet-cmdb")
     stub_request(:get, Integrations::FleetReleases::TAGS).to_return(status: 500, body: "{}")
     expect { env_for }.to raise_error(Runs::Failure, "fleet-cmdb's agent releases can't be read, so fleet agent 0.2.0 can't be checked: GitHub answered HTTP 500 for " \
-                                                     "hostilecity/fleet-cmdb's release tags. Apply again. Nothing was pre-registered in fleet-cmdb")
+                                                     "hostilecity/fleet-security's release tags. Apply again. Nothing was pre-registered in fleet-cmdb")
     expect(registration).not_to have_been_made
     expect(lookup).to have_been_made.times(3)
 

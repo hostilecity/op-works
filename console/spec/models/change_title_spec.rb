@@ -47,6 +47,9 @@ RSpec.describe ChangeTitle do
     expect(now("tenant", files: [ { "tenant_root" => { "tenant" => "shop" } } ])).to eq("Prepare shop for instances")
     expect(now("tenant_root")).to eq("Delete tenant fleet (Legacy)")
     expect(now("move", root: "shop")).to eq("Move web-1 to shop")
+    renamed = { renamed_from: "web-1", rename_facts: { "dns" => %w[web-1-vm.example.net store.example.net] } }
+    expect(forms("rename", name: "shop-1", **renamed)).to eq([ "Rename web-1 to shop-1", "Renaming web-1 to shop-1", "Renamed web-1 to shop-1" ])
+    expect(forms("rename", **renamed)).to eq([ "Change web-1's DNS name to store.example.net", "Changing web-1's DNS name to store.example.net", "Changed web-1's DNS name to store.example.net" ])
     expect(forms("tidy").last).to eq("Tidied up after moving web-1")
     expect(now("revert")).to eq("Undo moving web-1")
   end

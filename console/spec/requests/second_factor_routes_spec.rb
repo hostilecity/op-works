@@ -1,0 +1,44 @@
+require "rails_helper"
+
+# Every route that changes something either needs a second factor or is here with why not (CODE-DIALOG, FR-S.2), so a new
+# one fails this spec until someone decides. Most open a change or a request, which does nothing until it is approved.
+RSpec.describe "Which routes need a second factor" do
+  # restore only when it replaces a database, and rebuild only without its backup.
+  gated = {
+    "change_requests" => %w[approve resume abandon], "disks" => %w[delete_volume], "images" => %w[promote], "instances" => %w[restore rebuild reboot maintenance],
+    "access_control" => %w[unprotect empty_list], "postgres" => %w[upgrade], "integrations" => %w[update], "service_secrets" => %w[create destroy], "sizes" => %w[update],
+    "second_factors" => %w[verify create_recovery_codes]
+  }
+  open = {
+    "opens a change, or a request for one, that waits for approval" => {
+      "access_control" => %w[install protect policy add_bypass remove_bypass remove list], "disks" => %w[grow volume grow_volume],
+      "instances" => %w[install_service edit_service remove_service check_approve_services change_backups tunnel_route rename resize retire move],
+      "change_requests" => %w[plan_again revert tidy], "legacy_tenants" => %w[destroy], "tenant_access" => %w[change migrate], "tenant_networks" => %w[create destroy root], "vm_requests" => %w[create update]
+    },
+    "ends or notes something, and starts nothing on an instance" => { "change_requests" => %w[reject power_checked retire_fleet_host], "tenant_networks" => %w[assign unassigned] },
+    "reads, checks or adds a copy" => {
+      "instances" => %w[refresh refresh_runner refresh_tunnel check_services check_backups check_reboot test_restore sync_aliases], "postgres" => %w[refresh back_up_now], "integrations" => %w[test],
+      "legacy_tenants" => %w[check], "images" => %w[create]
+    },
+    "runs again what was approved, or a restart or upkeep confirmed in its dialog" => { "instances" => %w[install_services rebuild_volumes restart_services restart_runner], "change_requests" => %w[retry_rename], "disks" => %w[mount], "postgres" => %w[maintain] },
+    "is the console's own list, and changes nothing outside it" => { "instances" => %w[expose unexpose], "instance_types" => %w[create update destroy] },
+    "is the session's own, or sets up the authenticator itself" => { "sessions" => %w[destroy], "second_factors" => %w[enrol ask_again] },
+    "has a credential of its own, or is gone" => { "deploys" => %w[pause resume], "old_paths" => %w[gone] }
+  }
+  names = ->(lists) { lists.flat_map { |controller, actions| actions.map { "#{controller}##{_1}" } } }
+
+  it "lists each one once" do
+    Rails.application.reload_routes_unless_loaded
+    routes = Rails.application.routes.routes.reject { |route| route.internal || route.verb.blank? || route.verb == "GET" || route.path.spec.to_s.start_with?("/rails/") }
+    changing = routes.map { |route| "#{route.defaults[:controller]}##{route.defaults[:action]}" }.uniq
+    expect(names.(gated) + open.values.flat_map(&names)).to match_array(changing)
+  end
+
+  # The two of SecondFactorsController check in the action itself, under its locks.
+  it "matches what the controllers declare" do
+    declared = Rails.root.glob("app/controllers/*_controller.rb").flat_map do |file|
+      file.read.scan(/^  require_second_factor "\w+", only: (?::(\w+)|%i\[([^\]]+)\])/).flat_map { |one, many| (many || one).split.map { "#{file.basename('_controller.rb')}##{_1}" } }
+    end
+    expect(declared + names.("second_factors" => gated.fetch("second_factors"))).to match_array(names.(gated))
+  end
+end

@@ -1,0 +1,44 @@
+<%# Turn maintenance on or off (INSTANCE-MAINTENANCE; mockups instance-maintenance-dialog.html and
+    instance-maintenance-states.html): what visitors get, the other sites that drop for it, and why it can't be done now.
+    Nothing is typed: nothing is lost. %>
+<%# locals: (instance:, maintenance:) %>
+<% back = instance_path(instance, tab: instance_tab) %>
+<% stopped = maintenance.errors[:base].first || maintenance.stop&.message %>
+<% on = maintenance.turn != "off" %>
+<div class="svc-scrim" aria-hidden="true"></div>
+<dialog id="maintenance_dialog" class="svc-dialog" open aria-labelledby="maintenance_dialog_title" data-controller="drawer" data-drawer-close-url-value="<%= back %>"
+        data-drawer-opener-value="maintenance_open" data-action="cancel->drawer#cancel">
+  <%= form_with url: maintenance_instance_path(instance), method: :post, data: { turbo: false, second_factor: true } do %>
+    <%= hidden_field_tag :tab, instance_tab, id: nil %>
+    <%= hidden_field_tag :turn, maintenance.turn, id: nil %>
+    <%= hidden_field_tag :app, maintenance.name, id: nil %>
+    <div class="svc-dh">
+      <h2 id="maintenance_dialog_title">Turn <%= on ? "on" : "off" %> maintenance for <%= maintenance.name %>?</h2>
+      <%= link_to back, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %>
+    </div>
+    <div class="svc-db">
+      <% if stopped %>
+        <p class="svc-callout bad" role="alert"><%= stopped %></p>
+      <% else %>
+        <% hostnames = maintenance.hostnames %>
+        <% if on %>
+          <p id="maintenance_what">Visitors to <%= hostname_list(hostnames) %> see a <%= link_to "maintenance page", "/maintenance-page.html", target: "_blank", rel: "noopener", class: "text-primary" %> instead of the app. <%= maintenance.name %> keeps running.</p>
+          <% if maintenance.on_itself? %><p id="maintenance_itself">The tunnel runs on <%= maintenance.name %> too, so while <%= maintenance.name %> reboots visitors get Cloudflare's error, not this page.</p><% end %>
+        <% elsif hostnames.any? && maintenance.retired? %>
+          <p id="maintenance_what"><%= maintenance.name %> is retired, so visitors to <%= hostname_list(hostnames) %> get an error instead of the maintenance page.</p>
+        <% elsif hostnames.any? %>
+          <p id="maintenance_what">Visitors to <%= hostname_list(hostnames) %> get the app again.</p>
+        <% else %>
+          <p id="maintenance_what">No tunnel sends a hostname to <%= maintenance.name %> now. One added later shows the app.</p>
+        <% end %>
+        <% if (others = maintenance.others).any? %>
+          <p id="maintenance_others">Other sites on the same tunnel, <%= hostname_list(others) %>, drop briefly while the tunnel restarts.</p>
+        <% end %>
+      <% end %>
+    </div>
+    <div class="svc-df">
+      <%= link_to "Cancel", back, class: "btn-outline", data: { action: "drawer#close" } %>
+      <button type="submit" class="btn" <%= "disabled" if stopped %>>Turn <%= on ? "on" : "off" %></button>
+    </div>
+  <% end %>
+</dialog>

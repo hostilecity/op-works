@@ -446,6 +446,16 @@ RSpec.describe Runs::ApplyJob do
     expect(lines(run)).to include("Tenant fleet loses egress to smtp_relay on 587/tcp when old's access file is removed: add it on another of its instances once that's applied.")
   end
 
+  it "ends maintenance on a retired instance's own tunnel (INSTANCE-MAINTENANCE)" do
+    old = Instance.create!(tenant: "legacy/fleet", name: "old", address: "module.old", in_git: true, in_state: true)
+    web = Instance.create!(tenant: "legacy/fleet", name: "web-1", address: "module.web-1", in_git: true, in_state: true)
+    Maintenance.create!(instance: web, on: true, tunnels: [ old.id ])
+    approve
+    described_class.perform_now(run.id)
+    expect(Maintenance.sole).to have_attributes(on: false, tunnels: [])
+    expect(AuditEvent.where(action: "maintenance.ended").sole).to have_attributes(target_id: web.id, changeset: { "tunnel" => "old", "why" => "the tunnel was removed" })
+  end
+
   it "keeps a successful retire applied when its fleet-cmdb run can't start" do
     allow_any_instance_of(ChangeRequest).to receive(:retire_fleet_host!).and_raise(ActiveRecord::ConnectionTimeoutError)
     approve
@@ -463,11 +473,26 @@ RSpec.describe Runs::ApplyJob do
     change.update!(plan_hash: Runs::TerraformPlan.new(requested).fingerprint)
     # A retired VM's row, of the same name: the new VM's now, so it takes whether the new one grows its disk (VM-ONE-SHAPE).
     old = Instance.create!(tenant: "legacy/fleet", name: "stg-fleet", address: "module.stg-fleet", removed_at: 1.day.ago, guest_grows_disk: true)
+    # And it never starts in the maintenance that one was in (INSTANCE-MAINTENANCE).
+    tunnel = Instance.create!(tenant: "legacy/fleet", name: "tunnel-1", address: "module.tunnel-1", in_git: true, in_state: true)
+    InstanceService.create!(tenant: "legacy/fleet", name: "tunnel-1", state: "generated", commit_sha: "a" * 40, synced_at: Time.current, services: { "cloudflare_tunnel" => { "routes" => [] } })
+    Maintenance.create!(instance: old, on: true, tunnels: [ tunnel.id ])
     travel_to(25.hours.from_now) { approve } # no token, so no deadline
     described_class.perform_now(run.id)
+    expect(Run.where(job_type: "maintenance").sole).to have_attributes(started_by_type: "system", parameters: { "tenant" => "legacy/fleet", "instance" => "tunnel-1", "app" => "stg-fleet", "turn" => "off" })
+    expect(lines(run)).to include("Turning off maintenance for stg-fleet, which an earlier instance of the name was in.")
     expect(change.reload).to have_attributes(state: "applied", guest_grows_disk: false)
     expect(old.reload.guest_grows_disk).to be(false)
     expect(tool_calls("terraform", "apply").sole["env"].keys.grep(/fleet/i)).to be_empty
+  end
+
+  it "keeps an apply applied when what it does about maintenance fails" do
+    allow(Maintenance).to receive(:tunnel_gone!).and_raise(ActiveRecord::ConnectionTimeoutError)
+    Instance.create!(tenant: "legacy/fleet", name: "old", address: "module.old", in_git: true, in_state: true)
+    approve
+    described_class.perform_now(run.id)
+    expect(change.reload.state).to eq("applied")
+    expect(lines(run)).to include("Couldn't end maintenance for old (ConnectionTimeoutError): its page says what its tunnels show.")
   end
 
   # SERVICES-MARKETPLACE: a request with services records what its approval covers of them (its services file and the
@@ -506,6 +531,54 @@ RSpec.describe Runs::ApplyJob do
       described_class.perform_now(run.id)
       expect(run.reload.state).to eq("succeeded")
       expect(lines(run)).to include("Couldn't start the install of stg-fleet's services (ConnectionTimeoutError); Retry on its Services tab starts it.")
+    end
+  end
+
+  # A setting changed by hand between the approval and the merged commit's plan, which then puts it back with the VM off.
+  describe "a power-off nobody was asked about" do
+    def grow(**was) = plan_of(planned("module.web.vsphere_virtual_machine.this", "update", before: old_vm("web", disk: 20, **was), after: old_vm("web", disk: 40)))
+
+    def json(plan) = plan.instance_variable_get(:@plan)
+
+    let(:plan) { grow }
+    let(:change) do
+      write = { "name" => "web", "num_cpus" => 2, "memory_mb" => 4096, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "disk_label" => "disk0" }
+      ChangeRequest.create!(root: "legacy/fleet", title: "Grow web", state: "waiting_for_approval", plan_hash: plan.fingerprint, head_sha: "b" * 40, base_sha: main_sha, pr_number: 42, branch: "console/change-1",
+                            files: [ { "write" => write } ], kind: "resize", **ChangeRequest.requested_by(operator))
+    end
+
+    def waits(why)
+      expect(tool_calls("terraform", "apply")).to be_empty
+      expect(change.reload).to have_attributes(state: "waiting_for_approval", needs_power_off: true)
+      expect(lines(run).last).to eq("Failed: #{why}: nothing was applied, and the new plan waits for approval")
+    end
+
+    it "waits for a new approval, which asks, when its CPU or memory was changed" do
+      [ { cpus: 1 }, { memory: 2048 } ].each do |was|
+        change.update!(state: "waiting_for_approval", merge_sha: nil, plan_hash: plan.fingerprint, head_sha: "b" * 40, base_sha: main_sha, needs_power_off: false)
+        plan_json(json(grow(**was)))
+        approve
+        described_class.perform_now(change.apply_run_id)
+        waits("the merged commit's plan isn't the approved one, and the plan would power off web, which the approval didn't ask about")
+      end
+      expect(change.approve!(actor: operator, plan_hash: change.plan_hash)).to be(false)
+      expect(change.approve!(actor: operator, plan_hash: change.plan_hash, power_off: true)).to be(true)
+      described_class.perform_now(change.apply_run_id)
+      expect(change.reload.state).to eq("applied")
+    end
+
+    it "waits even if the fingerprint said it was the same plan" do
+      plan_json(json(grow(cpus: 1)))
+      allow_any_instance_of(Runs::TerraformPlan).to receive(:approved_as?).and_return(true)
+      approve
+      described_class.perform_now(run.id)
+      waits("the plan would power off web, which the approval didn't ask about")
+    end
+
+    it "applies a grow alone, with nothing asked" do
+      approve
+      described_class.perform_now(run.id)
+      expect(change.reload).to have_attributes(state: "applied", needs_power_off: false)
     end
   end
 

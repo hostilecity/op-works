@@ -1,0 +1,29 @@
+<%# Request instance, one step a page (REQUEST-STEPS; mockups request-steps-*.html). The form posts to its own address and
+    every button in it saves what was typed. Its first button is what Enter presses: Continue. %>
+<% content_for :title, "Request instance" %>
+<% content_for :page_title, "Request instance: #{VmRequestsHelper::STEP_WORDS.fetch(@step)}" %>
+<% content_for :breadcrumb do %>
+  <%= link_to "Instances", instances_path, class: "text-muted no-underline hover:text-ink" %><span class="text-muted">›</span>
+<% end %>
+<% turbo_exempts_page_from_cache %>
+<%= form_with url: vm_request_step_path(@draft, @step), id: "request_step", class: "rs", data: { turbo: false, controller: "request-step", action: "submit->request-step#send change->request-step#name" } do %>
+  <%= hidden_field_tag :revision, @draft.revision, id: nil %>
+  <button type="submit" class="absolute -left-[9999px]" tabindex="-1" aria-hidden="true" formnovalidate id="enter_continues">Continue</button>
+  <ol class="rs-steps" aria-label="Steps">
+    <% VmRequestsHelper::STEP_WORDS.each do |step, words| %>
+      <% mark, said = request_step_mark(step) %>
+      <li class="<%= [ mark, ("now" if step == @step) ].compact.join(" ") %>">
+        <% inner = capture do %><span class="n" aria-hidden="true"><% if mark == "done" %><%= icon(:check, size: 12) %><% elsif mark == "bad" %>!<% end %></span><span class="l"><%= words %><% if said %><span class="sr-only">, <%= said %></span><% end %></span><% end %>
+        <% if step == @step %><span class="s" aria-current="step"><%= inner %></span>
+        <% elsif @draft.reached?(step) %><button type="submit" name="go" value="<%= step %>" class="s" formnovalidate id="go_<%= step %>"><%= inner %></button>
+        <% else %><span class="s"><%= inner %></span><% end %>
+      </li>
+    <% end %>
+  </ol>
+  <% if @stale %>
+    <div class="act-line warn" role="alert" id="request_stale"><%= status(:warn, "") %><span class="msg">This request changed in another tab. Continue saves what is on this page.</span></div>
+  <% elsif flash[:request_changed] %>
+    <div class="act-line warn" role="alert" id="request_changed"><%= status(:warn, "") %><span class="msg">This request changed since you opened it. Check it again, then send it.</span></div>
+  <% end %>
+  <%= render @step %>
+<% end %>

@@ -10,6 +10,8 @@ module Audit
     SECOND_FACTOR_RECOVERY_CODES_REPLACED = "second_factor.recovery_codes_replaced"
     SECOND_FACTOR_STEP_UP_PASSED = "second_factor.step_up_passed"
     SECOND_FACTOR_STEP_UP_FAILED = "second_factor.step_up_failed"
+    # An action that needed no new code, since the session had given one in the last 8 hours (CODE-DIALOG).
+    SECOND_FACTOR_RELIED_ON = "second_factor.relied_on"
     SECOND_FACTOR_RECOVERY_CODE_USED = "second_factor.recovery_code_used"
     SECOND_FACTOR_LOCKED = "second_factor.locked"
     SECOND_FACTOR_RESET = "second_factor.reset"
@@ -21,6 +23,12 @@ module Audit
     DEPLOY_RESUMED = "deploy.resumed"
     INSTANCE_PROTECTED = "instance.protected"
     INSTANCE_UNPROTECTED = "instance.unprotected"
+    # INSTANCE-REBOOT: who asked for it, beside its run's own entries.
+    INSTANCE_REBOOT_REQUESTED = "instance.reboot_requested"
+    # INSTANCE-MAINTENANCE: on or off for visitors, once it is so, and by whom; and ended without anyone asking.
+    MAINTENANCE_TURNED_ON = "maintenance.turned_on"
+    MAINTENANCE_TURNED_OFF = "maintenance.turned_off"
+    MAINTENANCE_ENDED = "maintenance.ended"
     CHANGE_PROPOSED = "change_request.proposed"
     CHANGE_APPROVED = "change_request.approved"
     CHANGE_REJECTED = "change_request.rejected"
@@ -47,6 +55,9 @@ module Audit
     # (terraform state rm of exactly its addresses, ADR 0001's one exception).
     MOVE_RESUMED = "move.resumed"
     MOVE_ABANDONED = "move.abandoned"
+    # An instance's records have its new name, and a rename's last steps run again (INSTANCE-RENAME).
+    INSTANCE_RENAMED = "instance.renamed"
+    RENAME_RETRIED = "rename.retried"
     # CONSOLE-MOVE-RUNBOOK: the console's own VM, moved by hand, and its records moved to its new tenant (ConsoleMove).
     MOVE_RECORDED_BY_HAND = "move.recorded_by_hand"
     # ACCESS-PORTS (ADR 0001's exception): a VM's exposed port, saved at once in the console's database, changing no rule.
@@ -64,6 +75,7 @@ module Audit
       SECOND_FACTOR_RECOVERY_CODES_REPLACED => "Recovery codes replaced",
       SECOND_FACTOR_STEP_UP_PASSED => "Step-up passed",
       SECOND_FACTOR_STEP_UP_FAILED => "Step-up refused",
+      SECOND_FACTOR_RELIED_ON => "Earlier code relied on",
       SECOND_FACTOR_RECOVERY_CODE_USED => "Recovery code used",
       SECOND_FACTOR_LOCKED => "Approvals locked",
       SECOND_FACTOR_RESET => "Second factor reset",
@@ -75,6 +87,10 @@ module Audit
       DEPLOY_RESUMED => "Runs resumed after a deploy",
       INSTANCE_PROTECTED => "Instance protected",
       INSTANCE_UNPROTECTED => "Instance no longer protected",
+      INSTANCE_REBOOT_REQUESTED => "Reboot requested",
+      MAINTENANCE_TURNED_ON => "Maintenance turned on",
+      MAINTENANCE_TURNED_OFF => "Maintenance turned off",
+      MAINTENANCE_ENDED => "Maintenance ended",
       CHANGE_PROPOSED => "Change proposed",
       CHANGE_APPROVED => "Change approved",
       CHANGE_REJECTED => "Change rejected",
@@ -95,6 +111,8 @@ module Audit
       SERVICE_SECRET_REMOVED => "Service secret removed",
       MOVE_RESUMED => "Move resumed",
       MOVE_ABANDONED => "Move's import abandoned",
+      INSTANCE_RENAMED => "Instance renamed",
+      RENAME_RETRIED => "Rename tried again",
       MOVE_RECORDED_BY_HAND => "Move by hand recorded",
       EXPOSURE_ADDED => "Port exposed",
       EXPOSURE_REMOVED => "Port no longer exposed",

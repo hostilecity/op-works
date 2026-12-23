@@ -129,7 +129,7 @@ RSpec.describe Runs::ServiceInstallJob do
   end
 
   it "takes a rebuild whose apply recorded main's services, as it took a request's (VOLUME-REBUILD)" do
-    id = ChangeRequest.maximum(:id).to_i + 1
+    id = next_change_id
     rebuild = ChangeRequest.create!(id:, root: "fleet", title: "Rebuild web", kind: "rebuild", state: "applied", **ChangeRequest.requested_by(operator),
                                     files: [ { "write" => change.files.first["write"].merge("rebuild" => id.to_s) } ])
     expect { Runs.start!(job_type: "service_install", parameters: { tenant: "fleet", change_request: rebuild.id }, actor: Audit::SYSTEM) }.to raise_error(Runs::Refused)
@@ -144,7 +144,7 @@ RSpec.describe Runs::ServiceInstallJob do
     known = workspaces.join("ssh/known_hosts")
     FileUtils.mkdir_p(known.dirname)
     known.write("#{host} ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOld\n")
-    id = ChangeRequest.maximum(:id).to_i + 1
+    id = next_change_id
     rebuild = ChangeRequest.create!(id:, root: "fleet", title: "Rebuild web", kind: "rebuild", state: "applied", services_plan_hash: approved, host_key_retrust_at: Time.current,
                                     files: [ { "write" => change.files.first["write"].merge("rebuild" => id.to_s) } ], **ChangeRequest.requested_by(operator))
     run = Runs.install_services!(change: rebuild, actor: Audit::SYSTEM).tap { described_class.perform_now(_1.id) }.reload

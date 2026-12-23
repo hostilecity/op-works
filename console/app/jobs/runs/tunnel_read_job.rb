@@ -21,6 +21,7 @@ module Runs
     LINE = /\A\S+ \S+ [^:]+: (?:\S+Z )?(?<level>DBG|INF|WRN|ERR|FTL) (?<text>.*)\z/
     UUID = /\A\h{8}-\h{4}-\h{4}-\h{4}-\h{12}\z/
     VERSION = /\A\d{4}\.\d{1,2}\.\d{1,3}\z/
+    RENAMED = /\A\d{4}-\d\d-\d\dT[\d:.]{15}Z\z/ # the last rename that the tunnel's record has taken in (Maintenance.renamed)
     LOCATION = /\A[a-z]{3}\d{2}\z/
 
     def execute(run, log)
@@ -40,6 +41,7 @@ module Runs
         vm = parse(reported(report))
         state = status(vm)
         TunnelRead.record!(tenant:, name:, run:, state:, vm:)
+        maintenance_read(tenant, name, vm["maintenance"])
         summary = "#{state.capitalize}: #{vm['connections'] || 0} of #{TunnelRead::CONNECTIONS} connections#{", cloudflared #{vm['version']}" if vm['version']}."
         run.update_columns(summary:)
         log.console(summary)
@@ -62,6 +64,23 @@ module Runs
     end
 
     private
+
+    # What it found of maintenance settles what a switch left open (INSTANCE-MAINTENANCE), and open pages follow it.
+    def maintenance_read(tenant, name, found)
+      tunnel = Instance.current.find_by(tenant:, name:) or return
+      Maintenance.read!(tunnel, found)
+      Turbo::StreamsChannel.broadcast_refresh_later_to(:instances)
+    end
+
+    # The names, and each thing that must hold (MaintenanceStatus), as the instance's own script says them; nothing when it
+    # said nothing.
+    def maintenance(report)
+      given = report["maintenance"]
+      return {} unless given.is_a?(Hash)
+
+      holds = %w[matches loaded ready page].index_with { given[_1] == true }
+      { "maintenance" => { "file" => given["file"].to_s[/\A(?:there|none|unreadable)\z/], "names" => Array(given["names"]).grep(Generated::InstanceFile::NAME), "renamed" => given["renamed"].to_s[RENAMED].to_s, "at" => Time.current.utc.iso8601(6), **holds } }
+    end
 
     def reported(file)
       raise Runs::Failure.new("error", "The play fetched no report.") unless file.file?
@@ -90,7 +109,7 @@ module Runs
         "version" => metrics.find { _1[:name] == "build_info" }&.then { labels.(_1)["version"] }.to_s[VERSION],
         "tunnel_id" => Array(report["tunnel"]).first.to_s.delete_prefix("tunnel: ").strip[UUID],
         "protocol" => Array(report["journal"]).reverse.map(&:to_s).find { _1.include?("protocol=") }.to_s[/protocol=(quic|http2)\b/, 1],
-        "journal" => journal }
+        "journal" => journal, **maintenance(report) }
     end
 
     def journal_line(line)

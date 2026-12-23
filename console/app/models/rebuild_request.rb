@@ -12,7 +12,7 @@
 # - With a PostgreSQL backup on (backup?), Back up and rebuild starts the instance's backup run (back_up!), which holds
 #   the instance from that click (RebuildRequest.backing_up, checked by every change of it); once the backup succeeds the
 #   worker opens the change itself, every refusal checked again (Runs::BackupNowJob#open_rebuild). Skipping it takes a
-#   fresh second factor and is audited. Without one, there is no backup step.
+#   second factor and is audited. Without one, there is no backup step.
 # - A service whose data is on the system disk doesn't refuse it: the card lists each (data_on_system_disk) and the
 #   operator types the instance's name, checked here when the change opens and again at approval
 #   (ChangeRequest#rebuild_unconfirmed).
@@ -89,13 +89,16 @@ class RebuildRequest
     gate = Run.where(job_type: "backup_now", root: instance.tenant).where("parameters->>'instance' = ? AND parameters->>'rebuild' = ?", instance.name, GATE)
     gate = gate.where(created_at: since.created_at..) if since
     gate = gate.order(:id).last
-    change = instance.instance_file && ChangeRequest.where(kind: "rebuild", target_path: instance.instance_file).where("id > ?", since&.id.to_i).order(:id).last
+    change = instance.instance_file && self.class.rebuilds(instance).where("id > ?", since&.id.to_i).order(:id).last
     @status = if gate && %w[queued running].include?(gate.state) then Status.new(state: :backing_up, change: nil, run: gate, message: nil)
     elsif gate&.state == "failed" && (change.nil? || change.created_at < gate.created_at)
       Status.new(state: :failed, change: nil, run: gate, message: gate.failure_said || gate.failure_text)
     elsif change then change_status(change)
     end
   end
+
+  # Its rebuilds, under each name it had (INSTANCE-RENAME).
+  def self.rebuilds(instance) = ChangeRequest.through_renames(instance) { |name| Generated::Writer.path_for(instance.tenant, name) }.where(kind: "rebuild")
 
   # The refusal every other change of the instance gives while its rebuild's backup runs, or nil.
   def self.hold_refusal(instance)
@@ -104,8 +107,13 @@ class RebuildRequest
   end
 
   # The refusal of a PostgreSQL restore, upgrade or maintenance run while the instance's rebuild holds it: its backup
-  # runs, or its change is open, or not yet followed by its volumes and services runs (review of #359). Or nil.
+  # runs, or its change is open, or not yet followed by its volumes and services runs (review of #359). Or while a switch of
+  # maintenance runs on it (INSTANCE-MAINTENANCE); one that is only queued waits its turn behind them. Or nil.
   def self.busy_refusal(instance)
+    switch_refusal(instance) || rebuild_refusal(instance)
+  end
+
+  def self.rebuild_refusal(instance)
     return hold_refusal(instance) if hold_refusal(instance)
 
     change = instance.instance_file && ChangeRequest.pending.find_by(kind: "rebuild", target_path: instance.instance_file)
@@ -113,6 +121,11 @@ class RebuildRequest
 
     status = new(instance:).status
     "#{instance.name} is being rebuilt: run it once its services are applied again." if status&.state == :rebuilding
+  end
+
+  def self.switch_refusal(instance)
+    switch = Run.where(job_type: "maintenance", state: "running", root: instance.tenant).find_by("parameters->>'instance' = ?", instance.name) or return nil
+    "maintenance is being switched on #{instance.name}'s tunnel (run ##{switch.id}): run it once that's done."
   end
 
   # The applied rebuild whose volumes run Retry may start again (the run page, or the card when it never started):
@@ -131,7 +144,7 @@ class RebuildRequest
 
   # Whether another rebuild of the instance was started after change, whatever became of it: a change, or its backup.
   def self.started_since?(instance, change)
-    return true if instance.instance_file && ChangeRequest.exists?(kind: "rebuild", target_path: instance.instance_file, id: (change.id + 1)..)
+    return true if instance.instance_file && rebuilds(instance).exists?(id: (change.id + 1)..)
 
     new(instance:).status&.then { _1.change.nil? } || false
   end
@@ -178,7 +191,7 @@ class RebuildRequest
 
   # Creates the change and starts its propose run, under the request lock. Returns the change, or nil when it can't be
   # rebuilt. Its id is taken first, so the marker the file writes is that id. backup: what came first, for the audit
-  # log: the gate's run, "skipped" (with a fresh second factor) or "none" (no backup on).
+  # log: the gate's run, "skipped" (with a second factor) or "none" (no backup on).
   def submit!(actor:, skipped: false)
     return nil unless valid?
 
@@ -205,9 +218,11 @@ class RebuildRequest
     end
 
     RequestLock.hold(self) do
-      run = Runs.start_once!("backup_now", tenant: instance.tenant, name: instance.name, actor:, rebuild: GATE, confirm_name: (instance.name if confirm_name == instance.name),
-                                           confirmed_data: self.class.confirmed_digest(data_on_system_disk))
+      run = Runs.back_up_now!(tenant: instance.tenant, name: instance.name, actor:, rebuild: GATE, confirm_name: (instance.name if confirm_name == instance.name),
+                              confirmed_data: self.class.confirmed_digest(data_on_system_disk))
       run || refused("A backup of #{instance.name} is running already: rebuild once it ends.")
+    rescue Runs::Rebooting => e
+      refused(e.message)
     end
   end
 

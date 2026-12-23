@@ -79,7 +79,7 @@ class LayoutTest(unittest.TestCase):
         self.assertEqual((web["docker_data_root_volume"], web["docker_data_root_volume_path"]), ("data", "/srv/data/docker"))
         self.assertIn("instance_volumes_refused", web)
         self.assertEqual(sorted(listing["docker"]["hosts"]), ["db-vm.hostilecity.net", "web-vm.hostilecity.net"])
-        self.assertEqual(listing["_meta"]["hostvars"]["db-vm.hostilecity.net"]["instance_catalog_folders"], ["docker", "postgresql"])
+        self.assertEqual(listing["_meta"]["hostvars"]["db-vm.hostilecity.net"]["instance_catalog_folders"], ["docker", "plausible", "postgresql"])
         (root / "instance_web.services.yml").write_text(generated("docker:\n  data_root_volume: Data\n"))
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaisesRegex(inventory.Refused, "isn't one of the instance's volumes"):
             inventory.inventory()  # not a volume's name at all: the file is wrong, as before
@@ -219,6 +219,20 @@ class RefusalTest(unittest.TestCase):
         self.refused(generated(good.replace("  runners: 3\n", "")), "github_runner.runners is required")
         self.refused(generated(good + "  registration_token: {secret: RUNNER_TOKEN}\n"), "has no input registration_token")
 
+    def test_plausible(self):
+        """PLAUSIBLE-SERVICE: the hostname it is opened at, and its data on the system disk or a volume."""
+        good = "docker: {}\nplausible:\n  hostname: stats.example.com\n"
+        self.path.write_text(generated(good))
+        found, roles = inventory.host_vars(self.path, inventory.body(self.path), self.entries)
+        self.assertEqual((found["plausible_hostname"], found["plausible_data_volume_path"], roles), ("stats.example.com", "/opt/plausible", ["docker", "plausible"]))
+        self.path.write_text(generated(good + "  data_volume: data\n"))
+        found, _ = inventory.host_vars(self.path, inventory.body(self.path), self.entries, ["data"])
+        self.assertEqual(found["plausible_data_volume_path"], "/srv/data/plausible")
+        for bad in ("https://stats.example.com", "stats.example.com:8000", "Stats.example.com", "stats", "'*.example.com'", '"stats.example.com\\nX: y"', "[stats.example.com]", '"stats.example.com\\n"'):
+            self.refused(generated(good.replace("stats.example.com", bad)), "valid hostname")
+        self.refused(generated("docker: {}\nplausible: {}\n"), "plausible.hostname is required")
+        self.refused(generated(good.replace("docker: {}\n", "")), "plausible needs docker on the same host")
+
     def test_fleet_agent(self):
         """FLEET-AGENT-SERVICE: the agent is a service Ansible installs, its token never in the file. Its one input is the
         release chosen at install (owner, 2026-12-17), the role's fleet_agent_version; a file from before has none."""
@@ -288,6 +302,37 @@ class RefusalTest(unittest.TestCase):
         finally:
             inventory.TF_CONFIG = original
 
+    def test_each_instance_in_its_own_zone(self):
+        """A host's name is its record's, in the zone its file names, and so is a route's origin. The first instance in a
+        second zone was looked for in the first one's (request #435)."""
+        original = inventory.TF_CONFIG
+        root = self.dir / "tenants" / "apps"
+        root.mkdir(parents=True)
+        (root / "instance_cloudflared.tf").write_text('module "cloudflared" {\n  dns_zone = "example.net"\n}\n')
+        (root / "instance_stats.tf").write_text('module "stats" {\n  dns_zone         = "example.org"\n}\n')
+        (root / "instance_shop.tf").write_text('module "shop" {\n  dns_zone = "example.org"\n  dns_name = "store"\n}\n')
+        (root / "instance_old.tf").write_text('module "old" {}\n')
+        (root / "instance_cloudflared.services.yml").write_text(generated(
+            "cloudflare_tunnel:\n  tunnel_name: apps\n  routes:\n  - {hostname: a.example.net, vm: stats, port: 80, scheme: http}\n"
+            "  - {hostname: b.example.net, vm: shop, port: 80, scheme: http}\n"))
+        inventory.TF_CONFIG = self.dir
+        try:
+            hostvars = inventory.inventory()["_meta"]["hostvars"]
+            self.assertEqual({host: v["instance_name"] for host, v in hostvars.items()},
+                             {"cloudflared-vm.example.net": "cloudflared", "stats-vm.example.org": "stats", "store.example.org": "shop", "old-vm.hostilecity.net": "old"})
+            self.assertEqual([r["origin"] for r in hostvars["cloudflared-vm.example.net"]["cloudflare_tunnel_routes"]], ["stats-vm.example.org", "store.example.org"])
+            for given in ("var.zone", "null", '"not a zone"', '"example.org" # its own'):
+                (root / "instance_old.tf").write_text(f'module "old" {{\n  dns_zone = {given}\n}}\n')
+                with self.assertRaisesRegex(inventory.Refused, "instance_old.tf: dns_zone isn't a zone's name"):
+                    inventory.inventory()
+            (root / "instance_old.tf").unlink()
+            (self.dir / "tenants" / "web").mkdir()
+            (self.dir / "tenants/web/instance_stats.tf").write_text('module "stats" {\n  dns_zone = "example.net"\n}\n')
+            with self.assertRaisesRegex(inventory.Refused, "stats-vm.example.net is already apps's"):  # one name, two zones
+                inventory.inventory()
+        finally:
+            inventory.TF_CONFIG = original
+
     def test_main_refuses_cleanly(self):
         original = inventory.TF_CONFIG
         project = self.dir / "projects" / "fleet"
@@ -300,7 +345,7 @@ class RefusalTest(unittest.TestCase):
             (project / "instance_xy.services.yml").write_text(generated("docker: {}\n"))
             with contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(inventory.main(["inventory.py", "--host", "xy-vm.hostilecity.net"]), 0)
-            self.assertEqual(json.loads(out.getvalue()), {"instance_name": "xy", "instance_tenant": "legacy/fleet", "instance_volumes": [], "instance_catalog_folders": ["docker", "postgresql"],
+            self.assertEqual(json.loads(out.getvalue()), {"instance_name": "xy", "instance_tenant": "legacy/fleet", "instance_volumes": [], "instance_catalog_folders": ["docker", "plausible", "postgresql"],
                                                              "docker_data_root_volume_path": "/var/lib/docker"})
         finally:
             inventory.TF_CONFIG = original

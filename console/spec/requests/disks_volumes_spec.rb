@@ -217,7 +217,7 @@ RSpec.describe "Disks: volumes", :signed_in, type: :request do
       expect(dialog.css("select#volume_request_instance_id option").map(&:text)).to eq([ "Choose an instance", "db-1", "web-1" ])
       expect(dialog["data-drawer-opener-value"]).to eq("attach_#{kept.id}")
       get disks_path(attach: db_data.id)
-      expect(page.at_css("dialog")).to be_nil # attached already
+      expect(page.at_css("main dialog")).to be_nil # attached already
     end
 
     it "writes the instance's file with the volume, and its volumes file without it, deleted with its last" do
@@ -316,7 +316,7 @@ RSpec.describe "Disks: volumes", :signed_in, type: :request do
     run = Run.create!(job_type: "volumes", parameters: { "tenant" => "legacy/fleet", "instance" => "db-1" }, root: "legacy/fleet", state: "failed", failure_reason: "exit_status", **Run.starter_columns(operator))
     get run_path(run)
     expect(page.at_css("#retry_volumes")).to be_present
-    expect(page.text).to include("Retry runs the volumes step on db-1 again.")
+    expect(page.at_css("#run_result").text.squish).to eq("Result Try again It never formats a disk that has data.")
     post mount_volumes_path(db)
     started = Run.order(:id).last
     expect(started).to have_attributes(job_type: "volumes", parameters: { "tenant" => "legacy/fleet", "instance" => "db-1" })

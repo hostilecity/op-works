@@ -2,7 +2,7 @@
 
 Implementation details for the GitHub issue with this key. Requirements: FR-7.1. Decision: [ADR 0017](../../decisions/0017-persistent-volumes.md). Builds on [VOLUME-DISKS](volume-disks.md) part 3.
 
-**Not built.** The build waits for the owner's approval of the mockups and his answers below, and for the results of [the detach hand test](../../runbooks/volume-detach-spike.md).
+**Not built.** The owner approved the design on 2026-12-23. The build waits for the results of [the detach hand test](../../runbooks/volume-detach-spike.md).
 
 ## Owner decisions (owner, 2026-12-22)
 
@@ -10,11 +10,15 @@ Implementation details for the GitHub issue with this key. Requirements: FR-7.1.
 - "Two-step: Detach, then Delete"
 - "Safe: `umount` errors block cleanly before any destructive action; Delete is idempotent."
 
+## Approved (owner, 2026-12-23)
+
+He was asked for his go-ahead on the design, put to him as: approval, but no typed name or code; not while a service uses the volume or the instance is off; it can be cancelled until the console starts taking the disk off; and the ESXi user's permission to remove disks, which counts for every instance on the host. He answered "yes".
+
+That answers questions 1, 2, 4, 5 and 6 below as suggested. **Question 3 wasn't put to him: it is still a suggestion.** Nor was what question 6 says of the time after the disk starts coming off.
+
 ## Questions for the owner
 
-None is answered yet. The mockups and the text below follow the suggestions.
-
-| | Question | Suggested |
+| | Question | Suggested, and approved but for 3 |
 |---|---|---|
 | 1 | Does Detach ask for the volume's name or a new code? | No. Nothing is lost, and it still needs approval. |
 | 2 | Can a Detach be started while the instance is off? | No: "Start db-1 first". The console can't unmount it there. |
@@ -26,6 +30,18 @@ None is answered yet. The mockups and the text below follow the suggestions.
 ## Mockups
 
 In `docs/mockups/console/`: `disks-detach.html`, `disks-detach-dialog.html`, `disks-detach-states.html`, `change-detach-waiting.html`, `change-detach-done.html`, `change-detach-stopped.html` and `change-detach-unfinished.html`. They use the Disks and change pages as approved, with no new screen.
+
+**On the instance's Disks tab** ([INSTANCE-DISKS-TAB](instance-disks-tab.md), approved 2026-12-23), an attached volume's buttons are on its instance's page, and the main Disks page has them only for unattached volumes. So the tab's drawings replace these:
+
+| Drawing here | Then |
+|---|---|
+| `disks-detach.html` | `instance-disks.html`, and `instance-disks-overview.html` for the main page |
+| `disks-detach-dialog.html` | The same dialog, over the tab: `instance-disks-dialogs.html#detach` |
+| `disks-detach-states.html`: attached, in use, off, the console's own, detaching, the permission | `instance-disks-states.html` and `instance-disks-dialogs.html#detach-permission` |
+| `disks-detach-states.html`: unattached | Stays, on the main Disks page |
+| The four `change-detach-*.html` | Stay |
+
+`disks-detach-states.html` draws Grow on a volume of the console's own instance. The console refuses that today, so there "Runs the console" takes the place of both buttons, as the tab has it.
 
 ## Today
 
@@ -40,7 +56,7 @@ By the source, imported and moved instances have only the first problem.
 
 ## Detach
 
-**On Disks,** an attached volume has Detach where Delete was, and "Can't delete yet" goes. Where it can't be detached, a short reason takes the button's place: "In use", "Start db-1 first" or "Runs the console". While its change is open, its row says Detaching.
+**On its instance's Disks tab,** an attached volume has Detach beside Grow, and on the main page "Can't delete yet" goes. Where it can't be detached, a short reason takes the button's place: "In use", "Start db-1 first" or "Runs the console". While its change is open, its row says Detaching.
 
 **The files.** The instance's file is written without the volume, and `volumes_<instance>.tf` in the same root gains it, as in a Retire, with `prevent_destroy`. The resource's address doesn't change. The instance's file keeps `enable_disk_uuid = true`: without it, taking the last volume off would power the instance off.
 
@@ -264,7 +280,7 @@ Beside the new steps, places that know only moves or only today's volume changes
 
 ## Acceptance criteria
 
-- The owner has approved the mockups and answered the questions, and both hand tests' results are on the issue.
+- The owner has approved the design (2026-12-23) and answered question 3, and both hand tests' results are on the issue.
 - Detach takes a volume off its instance and keeps its file, with the instance running and every other disk as it was. Afterwards it can be attached again with its data, or deleted.
 - **After the unmount, nothing holds the device in any mount namespace,** proven before the merge and again right before the detach. Otherwise the volume is mounted again and nothing is merged or taken off. The CI test above passes.
 - A failed unmount leaves main, the VM and Terraform's state unchanged, and the volume mounted.

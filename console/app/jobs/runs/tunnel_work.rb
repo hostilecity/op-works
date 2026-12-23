@@ -10,23 +10,27 @@ module Runs
   # - Its check is the root's Terraform plan, which may change only the tunnel's module, and Ansible's check; one
   #   approval binds both (TunnelPlan).
   # - Its apply runs Terraform, then Ansible: for a Remove, Ansible stops cloudflared first, then Terraform destroys the
-  #   tunnel. For the Ansible run that writes the credential, the worker reads the root's sensitive output with the state
-  #   bucket's key alone, masks it before anything else is logged, and passes it in the environment only.
+  #   tunnel. The Ansible run gets the tunnel's credential as every services apply on the instance does
+  #   (Runs::TunnelCredential), once Terraform has created it.
   #
-  # The root's credentials (vSphere, Cloudflare, the state bucket) are opened only for such a change: a services change of
-  # anything else holds none of them.
+  # The root's credentials (vSphere, Cloudflare, the state bucket) are opened only for such a change. A services change
+  # of anything else on an instance with the tunnel opens the state bucket's key alone, to read its credential; on any
+  # other instance, none of them.
   module TunnelWork
+    include CloudflareRecords
+
     RANDOM = 'provider "registry.terraform.io/hashicorp/random"'.freeze
-    CLOUDFLARE_API = "https://api.cloudflare.com/client/v4".freeze
     LOCK = ".terraform.lock.hcl".freeze
 
     # What a tunnel change's approval binds to: its services check (the file's bytes and the ansible/ tree) and the root's
     # Terraform plan, keyed like a plan's fingerprint, and both summaries.
-    TunnelPlan = Data.define(:fingerprint, :summary) do
+    TunnelPlan = Data.define(:fingerprint, :whole, :summary) do
       def self.for(services, terraform, summary: nil)
-        fingerprint = OpenSSL::HMAC.hexdigest("SHA256", Runs::TerraformPlan.fingerprint_key, [ services.fingerprint, terraform.fingerprint ].to_json)
-        new(fingerprint:, summary: summary || "Terraform: #{terraform.summary} #{services.summary}".strip)
+        fingerprint, whole = [ false, true ].map { |all| OpenSSL::HMAC.hexdigest("SHA256", Runs::TerraformPlan.fingerprint_key, [ services.fingerprint, terraform.fingerprint(whole: all) ].to_json) }
+        new(fingerprint:, whole:, summary: summary || "Terraform: #{terraform.summary} #{services.summary}".strip)
       end
+
+      def approved_as?(hash) = [ fingerprint, whole ].include?(hash) # as Runs::TerraformPlan's
 
       def power_off? = false
     end
@@ -55,21 +59,10 @@ module Runs
       added = Array(change.tunnel_values&.fetch("routes", nil)) - main_hostnames(change, workspace)
       return if added.empty?
 
-      zone_name = change.tunnel_values.fetch("dns_zone")
-      zone = Integrations::Cloudflare.zones&.find { _1.name == zone_name }
-      raise Runs::Failure.new("refused", "#{zone_name} isn't a zone the Cloudflare token can edit: nothing was pushed") unless zone
+      taken = recorded_names(change.tunnel_values.fetch("dns_zone"), added).first
+      raise Runs::Failure.new("refused", "#{taken} already has a DNS record that doesn't point at this tunnel. Remove it in Cloudflare first.") if taken
 
-      http = Integrations::Http.new(beat: -> { @run.beat! })
-      added.each do |hostname|
-        response = http.get("#{CLOUDFLARE_API}/zones/#{zone.id}/dns_records?name=#{CGI.escape(hostname)}", headers: { "Authorization" => "Bearer #{@credentials.fetch('cloudflare')}" })
-        raise Runs::Failure.new("error", "Cloudflare didn't answer the record lookup for #{hostname} (HTTP #{response.status}): nothing was pushed") unless response.ok?
-        if Array(response.json["result"]).any?
-          raise Runs::Failure.new("refused", "#{hostname} already has a DNS record that doesn't point at this tunnel. Remove it in Cloudflare first.")
-        end
-      end
       log.console("No DNS record in Cloudflare for #{added.to_sentence}.")
-    rescue Integrations::Http::Unreachable => e
-      raise Runs::Failure.new("error", e.message)
     end
 
     # The routes' hostnames main's services file has for the instance.
@@ -136,32 +129,6 @@ module Runs
     def apply_tunnel(change, log, workspace)
       Runs::TerraformLock.hold(change.root) { terraform_apply(log, workspace, root_dir(workspace, change.root)) }
       log.console("Applied #{change.instance_name}'s tunnel in #{Tenants::Roots.path(change.root)}.")
-    end
-
-    # The tunnel's credential from the root's state, read once its apply has created the tunnel: masked at once, before
-    # anything else is logged, and returned for the play's environment only. Never stored or logged.
-    def tunnel_credential(change, log, workspace)
-      root = root_dir(workspace, change.root)
-      out = workspace.join("tunnel-credential")
-      terraform_tool(log).run([ "terraform", "output", "-raw", "tunnel_#{change.instance_name}_credential" ], env: state_env(workspace), chdir: root.to_s, stdout_to: out.to_s)
-      value = out.read
-      out.delete
-      wrong = "the root's tunnel_#{change.instance_name}_credential output isn't a tunnel's credentials"
-      raise Runs::Failure.new("error", wrong) if value.length < RunLog::Masker::MIN_LENGTH
-
-      log.add_secret("tunnel_credential", value)
-      parsed = begin
-        JSON.parse(value)
-      rescue JSON::ParserError
-        nil
-      end
-      secret = parsed["TunnelSecret"] if parsed.is_a?(Hash)
-      raise Runs::Failure.new("error", wrong) unless secret.is_a?(String) && secret.length >= RunLog::Masker::MIN_LENGTH
-
-      log.add_secret("tunnel_secret", secret)
-      { "OP_WORKS_TUNNEL_CREDENTIAL" => value }
-    ensure
-      FileUtils.rm_f(out) if out
     end
   end
 end

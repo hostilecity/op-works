@@ -1,0 +1,40 @@
+# Managed by Ansible (roles/cloudflare_tunnel). Don't edit by hand.
+[Unit]
+Description=Maintenance page (127.0.0.1:20250)
+Before=cloudflared.service
+
+[Service]
+Type=exec
+DynamicUser=yes
+ExecStart=/usr/bin/python3 -I {{ cloudflare_tunnel_page_server }} {{ cloudflare_tunnel_page }}
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_INET
+IPAddressDeny=any
+IPAddressAllow=localhost
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+TasksMax=32
+MemoryMax=64M
+Restart=on-failure
+RestartSec=2s
+
+[Install]
+WantedBy=multi-user.target

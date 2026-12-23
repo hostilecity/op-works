@@ -770,10 +770,10 @@
   spec: specs/volume-delete-attached.md
   goal: "An attached volume can be detached, keeping its file, and then attached again or deleted; deleting an unattached one again ends well."
   done:
-  - "The owner has approved the mockups, and the detach hand test's results are on the issue."
+  - "The detach hand test's results are on the issue; the owner approved the design on 2026-12-23."
   - "Detach takes the volume off its running instance and keeps its file; every other disk stays as it was, and a failed unmount changes nothing."
   - "Delete stays for an unattached volume only, and trying it again ends well, a file already gone included."
-  blocked_by: [VOLUME-DISKS]
+  blocked_by: [VOLUME-DISKS, INSTANCE-DISKS-TAB]
 
 - key: MOUNT-MOVE
   title: "FR-7.3: move one mount point from one disk to another"
@@ -1376,6 +1376,22 @@
   - "A route change writes the services file and the generated record file, never access rules, through plan, approval and apply; a hostname with a record outside the root is refused; the ADR 0003 amendment is merged."
   blocked_by: [SERVICES-MARKETPLACE]
 
+- key: INSTANCE-MAINTENANCE
+  title: "FR-6.8, FR-S.6: a maintenance page in place of an instance's app"
+  milestone: 7
+  labels:
+  - "area:console"
+  - "area:worker"
+  - "area:ansible"
+  covers: [FR-4.2, FR-6.8, FR-S.1, FR-S.2, FR-S.4, FR-S.6]
+  spec: specs/instance-maintenance.md
+  goal: "Maintenance on an instance's page makes the tunnel show visitors a static 503 page instead of the app, until it is turned off, with no pull request."
+  done:
+  - "The hand test is recorded, and the built screens match the instance-maintenance* and maintenance-page mockups, which the owner approved on 2026-12-22, at 1400 and 390 px."
+  - "Every hostname a console tunnel routes to the instance shows the page; services runs, checks and new routes keep it; only Turn off brings the app back."
+  - "A failed switch is put back or says what isn't known; ADR 0001, 0003 and 0009 have the text the spec proposes, once the owner approves it."
+  blocked_by: [CLOUDFLARE-TUNNEL-SERVICE, CODE-DIALOG, INSTANCE-REBOOT, TUNNEL-REBUILD]
+
 - key: CLOUDFLARE-ACCESS-SERVICE
   title: "FR-6.9: Cloudflare Access as a marketplace service in generated Terraform, allow lists kept out of git"
   milestone: 8
@@ -1420,6 +1436,21 @@
   - "modules/tenant's Kea subnet turns client-ID matching off (the provider's match_client_id, on by default), in a pull request of its own after VOLUME-REBUILD's; the network project's plan changes only the tenants' Kea subnets, in place."
   - "On the host, rebuilding an instance whose file already sets a static MAC address keeps its address."
   blocked_by: [VOLUME-REBUILD]
+
+- key: TUNNEL-REBUILD
+  title: "FR-7.2, FR-6.8: a rebuilt instance gets its tunnel's credential back"
+  milestone: 7
+  labels:
+  - "area:worker"
+  - "area:ansible"
+  - "security"
+  covers: [FR-4.2, FR-6.8, FR-7.2]
+  spec: specs/tunnel-rebuild.md
+  goal: "Rebuilding an instance with Cloudflare Tunnel brings its tunnel back by itself: the install after the rebuild passes the tunnel's credential, as a tunnel change's apply does."
+  done:
+  - "A rebuild's services install, and Check and approve, give the play the tunnel's credential in its environment alone, masked in the log, when main's services file lists the tunnel."
+  - "A credential that can't be read fails the run before any play; an instance without the tunnel opens no extra credential."
+  blocked_by: [CLOUDFLARE-TUNNEL-SERVICE]
 
 - key: SETTINGS-TAB
   title: "FR-S.6, FR-2.3: the instance's Settings tab as one line and one button per setting"
@@ -1509,6 +1540,21 @@
   - "Access rules and tunnel routes in every tenant follow the new name; a step that stops says what is true, and Try again finishes it."
   blocked_by: [SETTINGS-TAB, CHANGE-STEPS]
 
+- key: PLAUSIBLE-SERVICE
+  title: "FR-4.1: Plausible analytics as a marketplace service"
+  milestone: 7
+  labels:
+  - "area:ansible"
+  - "area:console"
+  covers: [FR-4.1]
+  spec: specs/plausible-service.md
+  goal: "Plausible Community Edition installs on an instance from the marketplace, with its own databases, opened at a hostname given at install."
+  done:
+  - "Installing it asks for its public hostname and where its data goes, adds Docker, and starts Plausible and its two databases, pinned to one release; a second run changes nothing."
+  - "Only Plausible's own port is published, its secret key is made on the instance and is in no file of the repository, and registration is by invitation after the first account."
+  - "The role is checked end to end on a Linux host: install, health, the tracking script, an event, and a second run with no changes."
+  blocked_by: [SERVICES-MARKETPLACE]
+
 - key: CODE-DIALOG
   title: "FR-S.2, FR-S.6: one dialog for the authenticator code, and one code for the working session"
   milestone: 7
@@ -1523,3 +1569,46 @@
   - "The server refuses every action in the spec's table without a valid code and does nothing, with JavaScript or without; an approval still binds to the exact plan shown, and a wrong code keeps what was typed."
   - "FR-S.2 and ADR 0006 say what the spec gives, the longer time's weaker side included."
   blocked_by: [CHANGE-PAGE]
+
+- key: INSTANCE-REBOOT
+  title: "FR-S.1, FR-S.6: reboot an instance from its page"
+  milestone: 7
+  labels:
+  - "area:console"
+  - "area:worker"
+  covers: [FR-1.2, FR-2.5, FR-S.1, FR-S.2, FR-S.4, FR-S.6]
+  spec: specs/instance-reboot.md
+  goal: "Reboot on an instance's page asks its guest to restart cleanly through ESXi, with a confirmation and no pull request, and says when it is back."
+  done:
+  - "The built screens match the instance-reboot* mockups, which the owner approved on 2026-12-22, at 1400 and 390 px."
+  - "It is refused while a change, a backup or a restore runs on the instance, and none of those starts while it reboots, on its tenant's root either; it says back only when the server shows a new boot."
+  - "Each reboot is in the audit log with who asked; ADR 0001 and ADR 0003 have the exception and the job type the spec proposes, once the owner approves them."
+  blocked_by: [CODE-DIALOG]
+
+- key: REQUEST-STEPS
+  title: "FR-2.2, FR-7.3: request an instance in four steps, choosing each service's disk"
+  milestone: 7
+  labels:
+  - "area:console"
+  covers: [FR-2.2, FR-4.1, FR-7.3, FR-S.6]
+  spec: specs/request-steps.md
+  goal: "Request instance becomes four steps, Instance, Volumes, Services and Review, and a request with a volume asks which disk each service's data goes on."
+  done:
+  - "The built screens match the request-steps-* mockups, which the owner approved on 2026-12-22, at 1400 and 390 px."
+  - "With a volume in the request, a service that stores data, an added Docker included, is refused until its disk is chosen, on its step and at submit, and Review shows where each one's data will live."
+  - "Back, a reload, a refusal and a deploy between steps keep what was saved, with JavaScript or without; submitting checks everything again under the lock and makes one change."
+  blocked_by: [SERVICES-MARKETPLACE]
+
+- key: INSTANCE-DISKS-TAB
+  title: "FR-7.1, FR-S.6: a Disks tab on an instance's page"
+  milestone: 9
+  labels:
+  - "area:console"
+  covers: [FR-7.1, FR-2.3, FR-S.6]
+  spec: specs/instance-disks-tab.md
+  goal: "An instance's page has a Disks tab with its system disk and volumes, where each is grown and volumes are added, attached and, once VOLUME-DELETE-ATTACHED is built, detached."
+  done:
+  - "The built screens match the instance-disks* mockups, which the owner approved on 2026-12-23, at 1400 and 390 px; Detach is VOLUME-DELETE-ATTACHED's."
+  - "Every action opens the same change, with the same refusals and approval, as on Disks before; specs cover each reason in a button's place."
+  - "Links to an instance's disks open its tab, and the main Disks page has buttons only for unattached volumes."
+  blocked_by: [VOLUME-DISKS, SETTINGS-TAB]

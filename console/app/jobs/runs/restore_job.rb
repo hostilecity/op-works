@@ -4,7 +4,7 @@ module Runs
   # pg_dump the worker downloads and decrypts the database's newest dump first.
   #
   # mode new (the default): into a new database beside the original, never over one that exists, owned by the app's
-  # user. mode replace (SERVICE-TABS-POSTGRES, after a typed name and a fresh second factor): the copy is made beside it
+  # user. mode replace (SERVICE-TABS-POSTGRES, after a typed name and a new code): the copy is made beside it
   # as <database>_restoring while the app runs; then the original's connection limit goes to 0, which refuses every role
   # but superusers without touching its grants (the app is down), a full backup of the method in use is taken, and the
   # original is renamed <database>_before_<time>, kept refusing connections, as the copy takes its name.
@@ -55,7 +55,7 @@ module Runs
 
         env = { "OP_WORKS_RESTORE_DATABASE" => database, "OP_WORKS_RESTORE_INTO" => into, "OP_WORKS_RESTORE_TIME" => time.to_s,
                 "OP_WORKS_RESTORE_MODE" => replace ? "replace" : "new", "OP_WORKS_RESTORE_KEEP" => keep.to_s }
-        env["OP_WORKS_RESTORE_DUMPS"] = fetch_dumps(log, workspace, name, [ database ]).to_s if inputs["method"] == "pg_dump"
+        env["OP_WORKS_RESTORE_DUMPS"] = fetch_dumps(log, workspace, [ database ]).to_s if inputs["method"] == "pg_dump"
         # The play's deadline is this command's: it refuses to cut the app off when the backup can't fit before it.
         env["OP_WORKS_RESTORE_DEADLINE"] = (Time.current + REPLACE_TIMEOUT).to_i.to_s if replace
         recap = playbook(log, workspace, host, env, check: false, file: "restore.yml")

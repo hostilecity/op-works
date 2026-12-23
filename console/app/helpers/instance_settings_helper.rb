@@ -2,7 +2,7 @@
 # action's button, or the short reason in its place, its one status line, and what its dialog says. Rebuild's own words
 # are RebuildsHelper's. Nothing here decides anything: the requests' refusals do, again when a form is posted.
 module InstanceSettingsHelper
-  SETTING_WORDS = { resize: "resize", rebuild: "rebuild", move: "move", retire: "retire" }.freeze
+  SETTING_WORDS = { rename: "rename", resize: "resize", rebuild: "rebuild", move: "move", retire: "retire" }.freeze
 
   def instance_settings = (@instance_settings ||= InstanceSettings.new(instance: @instance, rebuild: @rebuild))
 
@@ -11,13 +11,14 @@ module InstanceSettingsHelper
   # Where a dialog closes to, its card.
   def setting_card_path(instance, action) = instance_path(instance, tab: "settings", anchor: "#{action}_heading")
 
-  # Why the card has no button, or nil: another action under way, or its request's own reason.
+  # Why the card has no button, or nil: another action under way, its request's own reason, or a reboot (INSTANCE-REBOOT).
+  # That one is only shown: a change opened meanwhile, or approved, waits for it (Runs::ApplyJob#take_turn!).
   def setting_blocked(action, request)
     own = setting_reason(action, request)
     busy = instance_settings.under_way
-    return own if busy.nil? || busy == action || (own&.lasting && !instance_settings.removal)
+    return own || (after("reboot") if busy.nil? && instance_rebooting?) if busy.nil? || busy == action || (own&.lasting && !instance_settings.removal)
 
-    Blocked.new(message: nil, short: "After the #{SETTING_WORDS.fetch(busy)}")
+    after(SETTING_WORDS.fetch(busy))
   end
 
   # The request's own reason, or nil when nothing stops it, as a refused form's dialog says it too. Two others go first,
@@ -48,7 +49,13 @@ module InstanceSettingsHelper
 
   # A status line's words for Resize, Move and Retire while under way.
   def setting_progress(status)
-    return "#{SETTING_WORDS.fetch(status.action).capitalize} is ready for your approval" if status.state == :waiting
+    if status.state == :waiting
+      return "Part of the rename is done. The rest is ready for your approval" if status.action == :rename && !status.change.untouched?
+
+      return "#{SETTING_WORDS.fetch(status.action).capitalize} is ready for your approval"
+    end
+
+    return renaming_words(status) if status.action == :rename
 
     doing = { resize: "Resizing…", move: "Moving to #{status.change.target_label}…", retire: "Retiring…" }.fetch(status.action)
     status.state == :proposing ? "#{doing} getting ready" : doing
@@ -58,14 +65,19 @@ module InstanceSettingsHelper
   def setting_failure(instance, status)
     change = status.change
     name = instance.name
+    return "The rename didn't start. #{name} is unchanged." if status.action == :rename && (status.unchanged? || change.untouched?)
     return "The #{SETTING_WORDS.fetch(status.action)} failed. #{name} was not changed." if status.unchanged?
 
     case status.action
+    when :rename then rename_failure(change)
     when :resize then "The resize failed, and #{name} may be off."
     when :retire then "The retire failed partway, and #{name} may be gone."
     else move_failure(name, change)
     end
   end
+
+  # What a rename interrupts for a while, or nil: "app.example.net and access rules for web-1 are interrupted briefly".
+  def rename_interrupts(rename) = RenameRequest.interrupts(rename.hostnames, rules: rename.rules.any?, name: rename.instance.name)
 
   # "2 vCPU · 4 GB", or nil when it isn't known.
   def size_words(size) = size[:vcpus] && size[:memory_gb] ? "#{size[:vcpus]} vCPU · #{size[:memory_gb]} GB" : nil
@@ -125,6 +137,8 @@ module InstanceSettingsHelper
 
   private
 
+  def after(what) = Blocked.new(message: nil, short: "After the #{what}")
+
   # The tenant whose rules and egress cover it: the one whose network it is on.
   def access_tenant_name(instance) = Tenant.by_key(instance.tenant)&.network_tenant&.name || Tenants::Roots.name_of(instance.tenant)
 
@@ -132,6 +146,30 @@ module InstanceSettingsHelper
   def access_control_line(instance)
     hostnames = AccessControl.new(instance).hosts.map(&:hostname).sort
     hostnames.any? ? "Its Cloudflare Access: the sign-in for #{and_list(hostnames)}" : "Its Cloudflare Access"
+  end
+
+  # What it is at once the instance has its new name: the first that this rename has left.
+  def renaming_words(status)
+    change = status.change
+    doing = change.name_changes? ? "Renaming" : "Changing its DNS name"
+    left = if change.rename_step == "renamed" then "access rules"
+    elsif change.rename_applied? && change.left_tunnels.any? then "public hostnames"
+    elsif change.rename_applied? && change.hostname_left? then "hostname"
+    end
+    return "#{doing}… #{left}" if left
+
+    "#{doing}#{" to #{change.instance_name}" if change.name_changes?}…#{' getting ready' if status.state == :proposing}"
+  end
+
+  # A rename that stopped after its merge, by the last step done, or what is left of one that is applied.
+  def rename_failure(change)
+    done = change.name_changes? ? "Renamed" : "It has its new DNS name"
+    return "The rename stopped partway, and #{change.renamed_from} may be renamed only in part." unless change.rename_step
+    return "#{done}, but its access rules may not work." unless change.rename_left?
+
+    left = [ ("#{and_list(change.left_hostnames)} may not work" if change.left_tunnels.any?), ("its hostname is still #{change.other_hostname}" if change.other_hostname) ].compact
+    left << "its hostname isn't finished" if left.empty?
+    "#{done}, but #{left.join(' and ')}."
   end
 
   def move_failure(name, change)
@@ -161,6 +199,7 @@ module InstanceSettingsHelper
     when :disks then disks_path(instance: instance.name)
     when :images then images_path
     when :services then instance_path(instance, tab: "services")
+    when :runner then instance_path(instance, tab: ServiceCatalog::RUNNER)
     when :tunnel then instance_path(instance, tab: ServiceCatalog::TUNNEL)
     when :access_control then instance_path(instance, tab: AccessControl::SERVICE)
     when :integrations then integrations_path

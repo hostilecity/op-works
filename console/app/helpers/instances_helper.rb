@@ -61,10 +61,12 @@ module InstancesHelper
 
   # Every instance's row, its signals read for all of them at once.
   # sources: the signals' rows when the caller has read them already (the bell reads them once for its two groups).
+  # One that is rebooting says so in place of its state (INSTANCE-REBOOT), and one in maintenance has a badge under it.
   def instance_rows(instances, planning: [], sources: instance_signal_sources(instances))
+    rebooting = Reboot.on(instances.map(&:tenant).uniq).where(state: "running").map { [ _1.root, _1.parameters["instance"] ] }
     instances.map do |instance|
       signals = instance_signals(instance, planning: planning.include?(instance.tenant), sources:)
-      InstanceRow.new(instance:, state: instance_state_of(instance), chips: signals.select { _1.level.in?(%i[warn fail]) },
+      InstanceRow.new(instance:, state: rebooting.include?([ instance.tenant, instance.name ]) ? [ :off, "Rebooting" ] : instance_state_of(instance), chips: signals.select { _1.level.in?(%i[warn fail]) },
                       disk: signals.find { _1.label == "Disk" }, agent: fleet_agent_listed?(sources.services[[ instance.tenant, instance.name ]]))
     end
   end
@@ -155,7 +157,7 @@ module InstancesHelper
   # Network card, its rules its tenant's.
   INSTANCE_TABS = { "overview" => "Overview", "services" => "Services", "settings" => "Settings" }.freeze
   ACTION_TABS = { "install_service" => "services", "change_backups" => "postgres", "check_backups" => "postgres", "restore" => "postgres",
-                  "resize" => "settings", "retire" => "settings", "move" => "settings", "rebuild" => "settings" }.freeze
+                  "resize" => "settings", "retire" => "settings", "move" => "settings", "rename" => "settings", "rebuild" => "settings" }.freeze
 
   # The page's marketplace, read once per request.
   def instance_marketplace(instance = @instance) = (@instance_marketplace ||= ServiceMarketplace.new(instance, request: @services_request || ServicesRequest.new(instance:)))

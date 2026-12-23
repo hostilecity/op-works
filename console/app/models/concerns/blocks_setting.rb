@@ -34,7 +34,8 @@ module BlocksSetting
   # A move holding one of these roots (keys), but except, the move itself.
   def blocked_by_hold(keys, except: nil)
     held = ChangeRequest.hold_refusal(keys, except:) or return
-    block(held, "[Finish the move under way] first", RootHold.on(keys).change_request)
+    holder = RootHold.on(keys).change_request
+    block(held, "[Finish the #{holder.kind == 'rename' ? 'rename' : 'move'} under way] first", holder)
   end
 
   # Its rebuild's backup, which holds the instance and its volumes (VOLUME-REBUILD).
