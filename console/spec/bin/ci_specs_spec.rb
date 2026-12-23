@@ -89,16 +89,17 @@ RSpec.describe "bin/ci-specs" do
   # In a copy of its own: run clears coverage/ and tmp/ci-part/, which the suite running this writes to.
   it "fails when its part's specs fail, and leaves what they covered when they pass" do
     Dir.mktmpdir do |dir|
-      %w[bin config spec path].each { |name| FileUtils.mkdir_p("#{dir}/#{name}") }
+      %w[bin config spec].each { |name| FileUtils.mkdir_p("#{dir}/#{name}") }
       FileUtils.cp(script, "#{dir}/bin/ci-specs")
       File.write("#{dir}/config/ci_spec_seconds.yml", "{}")
       File.write("#{dir}/spec/a_spec.rb", "")
-      File.write("#{dir}/path/bundle", "#!/bin/sh\nmkdir -p coverage; echo '{}' > coverage/.resultset.json\nexit $SPECS_EXIT\n", perm: 0o755)
-      # Without RUBYOPT, by which bundler/setup would put the real bundle first in the PATH.
-      run = ->(code) { Open3.capture2e({ "PATH" => "#{dir}/path:#{ENV['PATH']}", "SPECS_EXIT" => code, "RUBYOPT" => nil }, RbConfig.ruby, "#{dir}/bin/ci-specs", "run", "1/1").then { |out, status| [ status.success?, out ] } }
-      expect(run.("1").first).to be(false)
+      # RSpec's run, in place of the script's own call of it.
+      stand_in = 'load ARGV.shift; passed = ARGV.shift == "passed"; CiSpecs.define_singleton_method(:system) { |*, **| FileUtils.mkdir_p("#{CiSpecs::ROOT}/coverage"); ' \
+                 'File.write("#{CiSpecs::ROOT}/coverage/.resultset.json", "{}"); passed }; CiSpecs.run("1/1")'
+      run = ->(specs) { Open3.capture2e(RbConfig.ruby, "-e", stand_in, "#{dir}/bin/ci-specs", specs).then { |out, status| [ status.success?, out ] } }
+      expect(run.("failed")).to eq([ false, "" ])
       expect(File).not_to exist("#{dir}/tmp/ci-part/coverage.json")
-      expect(run.("0")).to eq([ true, "" ])
+      expect(run.("passed")).to eq([ true, "" ])
       expect(File).to exist("#{dir}/tmp/ci-part/coverage.json")
     end
   end
