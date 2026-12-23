@@ -33,7 +33,7 @@ RSpec.describe Runs::VolumesJob do
     allow(VsphereGuestinfo).to receive(:new).and_return(guest)
     hostvars = { host => { "instance_tenant" => "web", "instance_name" => "web", "instance_volumes" => [ { "name" => "data", "unit" => 1 } ] } }
     fake.join("inventory.json").write({ "_meta" => { "hostvars" => hostvars } }.to_json)
-    record = %(ruby -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..] }.to_json) }' -- "$(basename "$0")" "$@")
+    record = %(ruby --disable-gems -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..] }.to_json) }' -- "$(basename "$0")" "$@")
     { "git" => <<~SH, "ansible-inventory" => %(cat "#{fake}/inventory.json"), "ansible-playbook" => %(cat "#{fake}/out") }.each do |tool, body|
       case "$1" in
         clone) mkdir -p "$8/ansible" ;;

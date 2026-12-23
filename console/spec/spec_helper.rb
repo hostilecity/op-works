@@ -1,8 +1,10 @@
-# Coverage first, before anything from app/ loads. bin/ci sets COVERAGE_MINIMUM=100 (NFR-4).
+# Coverage first, before anything from app/ loads. bin/ci sets COVERAGE_MINIMUM=100 (NFR-4); a part of the suite is named,
+# and counted with the others (bin/ci-specs).
 if ENV["COVERAGE"] || ENV["COVERAGE_MINIMUM"]
   require "simplecov"
   SimpleCov.start "rails" do
     enable_coverage :line
+    command_name ENV["COVERAGE_NAME"] if ENV["COVERAGE_NAME"]
     minimum_coverage ENV.fetch("COVERAGE_MINIMUM", 0).to_i
   end
 end
