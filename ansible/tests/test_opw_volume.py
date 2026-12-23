@@ -6,6 +6,7 @@ import json
 import os
 import stat
 import subprocess
+import sys
 import tempfile
 import textwrap
 import unittest
@@ -17,8 +18,8 @@ MIB = 1048576
 
 # One stand-in for every tool the script asks about disks, mounts and filesystems: it reads and writes the world file.
 FAKE = textwrap.dedent('''\
-    #!/usr/bin/env python3
-    import json, os, sys
+    #!PYTHON
+    import json, os, shutil, sys
     tool, args = os.path.basename(sys.argv[0]), sys.argv[1:]
     path = os.environ["OPW_FAKE_WORLD"]
     world = json.load(open(path))
@@ -44,6 +45,8 @@ FAKE = textwrap.dedent('''\
             code = 1
         elif args[0] == "-no" and args[1] == "PKNAME":
             print(device(args[2]).get("pkname", ""))
+        elif args[:2] == ["-dno", "MAJ:MIN"]:
+            print("  8:16 ")
         elif args[0] == "-dno":
             print(device(args[2]).get("kind", "disk"))
         elif args[0] == "-no" and args[1] == "NAME":
@@ -69,6 +72,15 @@ FAKE = textwrap.dedent('''\
         found = device(args[-1])
         found.update(type="ext4", label=args[args.index("-L") + 1], wipefs="ext4 sig", blocks=100)
         save()
+    elif tool == "mount" and args[0] == "--bind":  # the system disk's own folder, which the test's one folder can't be both of
+        os.makedirs(os.path.join(args[2], "data"))
+        for name in world.get("below", []):
+            open(os.path.join(args[2], "data", name), "w").close()
+        code = 1 if world.get("bind_fails") else 0
+    elif tool == "mount" and args[0] == "--make-private":
+        pass
+    elif tool == "umount" and args[0].endswith("/run/opw-volume.below"):
+        shutil.rmtree(os.path.join(args[0], "data"), ignore_errors=True)
     elif tool == "mount":
         label = next(line.split()[0][6:] for line in open(root + "/etc/fstab") if line.split()[1:2] == [args[0]])
         world["mounts"][args[0]] = next(n for n, d in devices.items() if d.get("label") == label)
@@ -88,10 +100,20 @@ FAKE = textwrap.dedent('''\
         found = device(args[-1])
         found["blocks"] = found.get("grow_to", found.get("blocks", 0))
         save()
+    elif tool == "chattr":
+        world["closed"] = args[0] == "+i"
+        code = 1 if world.get("chattr_fails") else 0
+    elif tool == "lsattr":
+        print(("----i---------e-------" if world.get("closed") else "--------------e-------") + " " + args[-1])
+    elif tool == "docker":
+        code = 0 if world.get("containers", {}).get(args[-1]) else 1
+        print("/" + world["containers"][args[-1]] if code == 0 else "")
+    elif tool == "python3":
+        code = 1 if world.get("claimed") else 0
     save()
     sys.exit(code)
-''')
-TOOLS = ["findmnt", "lsblk", "blkid", "wipefs", "blockdev", "mkfs.ext4", "mount", "umount", "dumpe2fs", "resize2fs", "udevadm", "systemctl"]
+''').replace("PYTHON", sys.executable)
+TOOLS = ["findmnt", "lsblk", "blkid", "wipefs", "blockdev", "mkfs.ext4", "mount", "umount", "dumpe2fs", "resize2fs", "udevadm", "systemctl", "chattr", "lsattr", "docker", "python3"]
 UNMOUNT = ROOT / "roles/volumes/files/opw-volume-unmount.sh"
 
 
@@ -293,12 +315,16 @@ class OpwVolumeTest(unittest.TestCase):
 
 
     # opw-volume-unmount.sh: before a volume's Delete is applied (VOLUME-DISKS part 3).
-    def unmount(self, name="data", folders=()):
+    def unmount(self, name="data", folders=(), options=()):
         (self.dir / "world.json").write_text(json.dumps(self.world))
         env = dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}", OPW_VOLUME_ROOT=str(self.root), OPW_FAKE_WORLD=str(self.dir / "world.json"))
-        result = subprocess.run(["/bin/sh", str(UNMOUNT), name, *folders], env=env, capture_output=True, text=True)
+        result = subprocess.run(["/bin/sh", str(UNMOUNT), *options, name, *folders], env=env, capture_output=True, text=True)
         self.world = json.loads((self.dir / "world.json").read_text())
         return result
+
+    # But the scripts' own look at the folder underneath.
+    def umounts(self):
+        return [c[1] for c in self.world["calls"] if c[0] == "umount" and not c[1].endswith("/run/opw-volume.below")]
 
     # VOLUME-ROLES: a service's data placed on the volume keeps it mounted, whatever the services files say now.
     def test_unmount_refuses_a_volume_whose_catalog_folders_hold_anything(self):
@@ -335,7 +361,7 @@ class OpwVolumeTest(unittest.TestCase):
                 result = self.unmount(folders=folders)
                 self.assertEqual(result.returncode, 1)
                 self.assertIn("can't check its data: opw-data isn't mounted at /srv/data: left alone", result.stderr)
-                self.assertEqual([c for c in self.world["calls"] if c[0] == "umount"], [])
+                self.assertEqual(self.umounts(), [])
                 self.assertIn("LABEL=opw-data /srv/data", (self.root / "etc/fstab").read_text())
         self.world["mounts"] = {"/": self.world["mounts"]["/"]}
         result = self.unmount()  # no folders to check: a volume not mounted only loses its fstab line
@@ -381,7 +407,7 @@ class OpwVolumeTest(unittest.TestCase):
         result = self.unmount()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(sorted(self.world["mounts"]), ["/"])
-        umounts = [c[1] for c in self.world["calls"] if c[0] == "umount"]
+        umounts = self.umounts()
         self.assertEqual(umounts, ["/srv/data", "/mnt/old copy"])
         self.assertEqual(os.stat(self.root / "etc/fstab").st_mode & 0o777, 0o644)
         self.assertIn(["systemctl", "daemon-reload"], self.world["calls"])
@@ -393,7 +419,7 @@ class OpwVolumeTest(unittest.TestCase):
         result = self.unmount()
         self.assertEqual(result.returncode, 1)
         self.assertIn("/srv/data is mounted from nas.example.net:/export, not opw-data's disk: left alone", result.stderr)
-        self.assertEqual([c for c in self.world["calls"] if c[0] == "umount"], [])
+        self.assertEqual(self.umounts(), [])
         self.assertEqual((self.root / "etc/fstab").read_text(), fstab)
         (self.root / "etc/fstab").write_text("UUID=1234 / ext4 errors=remount-ro 0 1\n")
         self.found("sdb")["label"] = ""  # no disk has the label: anything at the mount point is foreign
@@ -443,6 +469,94 @@ class OpwVolumeTest(unittest.TestCase):
         self.assertIn("LABEL=opw-data /srv/data", (self.root / "etc/fstab").read_text())
         for name in ("Data", "x-", "averylongname"):
             self.assertEqual(self.unmount(name).returncode, 2, name)
+
+    # Before a Detach (VOLUME-DELETE-ATTACHED). What real mounts do is real_volume_unmount.py's.
+    def process(self, pid, comm, mounts=True, container=None, opened=None):
+        folder = self.root / "proc" / str(pid)
+        (folder / "fd").mkdir(parents=True)
+        (folder / "comm").write_text(comm + "\n")
+        (folder / "cgroup").write_text(f"0::/system.slice/docker-{container}.scope\n" if container else "0::/init.scope\n")
+        (folder / "mountinfo").write_text("21 1 8:1 / / rw - ext4 /dev/sda1 rw\n" + ("33 21 8:16 / /var/data rw - ext4 /dev/sdb rw\n" if mounts else ""))
+        if opened:
+            (folder / "fd/3").symlink_to(opened)
+
+    def test_prove_closes_the_folder_underneath_and_the_next_mount_opens_it(self):
+        self.assertEqual(self.run_script().returncode, 0)
+        result = self.unmount(options=("--prove",))
+        self.assertEqual((result.returncode, result.stdout), (0, "changed\n"), result.stderr)
+        self.assertTrue(self.world["closed"])
+        order = [c[:2] for c in self.world["calls"]]
+        self.assertLess(order.index(["chattr", "+i"]), order.index(["umount", "/srv/data"]))  # no moment when it is open
+        self.assertFalse((self.root / "run/opw-volume.below").exists())
+        self.assertEqual(self.run_script().stdout, "changed\n")
+        self.assertFalse(self.world["closed"])
+        self.assertFalse((self.root / "run/opw-volume.below").exists())
+
+    def test_prove_stops_before_the_unmount_when_it_cant_close_the_folder(self):
+        self.assertEqual(self.run_script().returncode, 0)
+        for world, words in [({"below": ["stray"]}, "on the system disk, under the volume, isn't empty"), ({"bind_fails": True}, "couldn't look under /srv/data"),
+                             ({"chattr_fails": True}, "couldn't close /srv/data on the system disk")]:
+            self.world.update({"below": [], "bind_fails": False, "chattr_fails": False, **world})
+            result = self.unmount(options=("--prove",))
+            self.assertEqual(result.returncode, 1, words)
+            self.assertIn(words, result.stderr)
+            self.assertIn("/srv/data", self.world["mounts"])
+            self.assertIn("LABEL=opw-data /srv/data", (self.root / "etc/fstab").read_text())
+            self.assertFalse((self.root / "run/opw-volume.below").exists())
+
+    def test_prove_names_who_still_has_it_and_keeps_fstab(self):
+        web = "ab" * 32
+        self.assertEqual(self.run_script().returncode, 0)
+        self.world.update(claimed=True, containers={web: "app-web"})
+        self.process(7, "bash", mounts=False)
+        self.process(40, "ruby", container=web)
+        self.process(41, "ruby", container=web)
+        result = self.unmount(options=("--prove",))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("/srv/data was unmounted, but it is still mounted for the container app-web\n", result.stderr)
+        self.assertIn("LABEL=opw-data /srv/data", (self.root / "etc/fstab").read_text())
+        self.process(42, "sh", container="cd" * 32)  # one docker doesn't know
+        for pid in (50, 51):
+            self.process(pid, "sleep")
+        self.assertIn("still mounted for sleep (process 50), sleep (process 51), the container app-web and more\n", self.unmount(options=("--prove",)).stderr)
+        for pid in (40, 41, 42, 50, 51):
+            (self.root / f"proc/{pid}/mountinfo").write_text("")
+        self.assertIn("something still has its disk, and it couldn't be found", self.unmount(options=("--prove",)).stderr)
+
+    def test_prove_names_who_has_a_file_open(self):
+        self.assertEqual(self.run_script().returncode, 0)
+        self.world["busy"] = True
+        self.process(60, "postgres", opened="/srv/data/base/1")
+        self.process(61, "vi", opened="/srv/database/x")  # another folder, whose name starts the same
+        self.assertIn("couldn't unmount /srv/data: postgres (process 60) still uses it\n", self.unmount(options=("--prove",)).stderr)
+        (self.root / "proc/60/fd/3").unlink()
+        self.assertIn("couldn't unmount /srv/data: something still uses it\n", self.unmount(options=("--prove",)).stderr)
+
+    def test_prove_refuses_a_volume_whose_disk_isnt_there(self):
+        self.found("sdb")["label"] = ""
+        self.assertEqual(self.unmount().returncode, 0)
+        result = self.unmount(options=("--prove",))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("no disk has the label opw-data, so whether anything uses it can't be told", result.stderr)
+
+    def test_again_takes_a_volume_that_isnt_mounted_and_still_checks_one_that_is(self):
+        self.assertEqual(self.run_script().returncode, 0)
+        self.assertEqual(self.unmount(folders=("docker",), options=("--prove",)).returncode, 0)
+        self.assertIn("can't check its data", self.unmount(folders=("docker",), options=("--prove",)).stderr)
+        self.assertEqual(self.unmount(folders=("docker",), options=("--prove", "--again")).returncode, 0)
+        self.assertEqual(self.run_script().returncode, 0)
+        (self.root / "srv/data/docker").mkdir()
+        (self.root / "srv/data/docker/overlay2").write_text("")
+        self.assertIn("holds a service's data", self.unmount(folders=("docker",), options=("--prove", "--again")).stderr)
+
+    def test_a_folder_it_cant_open_again_stops_no_mount(self):
+        self.assertEqual(self.run_script().returncode, 0)
+        self.world.update(closed=True, chattr_fails=True)
+        result = self.run_script()
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("couldn't open /srv/data on the system disk again", result.stderr)
+        self.world["bind_fails"] = True
+        self.assertEqual(self.run_script().returncode, 0)
 
 
 if __name__ == "__main__":

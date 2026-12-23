@@ -2,7 +2,7 @@
 
 Implementation details for the GitHub issue with this key. Requirements: FR-7.1. Decision: [ADR 0017](../../decisions/0017-persistent-volumes.md). Builds on [VOLUME-DISKS](volume-disks.md) part 3.
 
-**Not built.** The owner approved the design on 2026-12-23. [The detach hand test](../../runbooks/volume-detach-spike.md) passed the same day, so the build can start.
+**Being built, in parts.** Built so far: the unmount's proof and the closed folder (`opw-volume-unmount --prove`, `opw-volume`), which nothing uses yet. Detach itself isn't there. The owner approved the design on 2026-12-23. [The detach hand test](../../runbooks/volume-detach-spike.md) passed the same day, so the build can start.
 
 ## Owner decisions (owner, 2026-12-22)
 

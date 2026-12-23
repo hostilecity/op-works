@@ -140,6 +140,22 @@ if ! findmnt -rn "$mount_point" > /dev/null; then
 fi
 [ "$(readlink -f "$(findmnt -no SOURCE "$mount_point")")" = "$disk" ] || fail "$mount_point is mounted from another disk than SCSI unit $unit's"
 
+# The folder underneath, which opw-volume-unmount --prove closed (chattr +i) so nothing was written there meanwhile: open
+# again, now that the volume is over it. Looked at through a mount of the system disk's /srv alone. The volume is mounted
+# and works either way, so failing at this stops nothing: the next run tries again.
+below="$root/run/opw-volume.below"
+mkdir -p "$below"
+if mount --bind "$root/srv" "$below" 2> /dev/null; then
+  mount --make-private "$below" 2> /dev/null || true
+  case $(lsattr -d "$below/$name" 2> /dev/null | cut -d' ' -f1) in
+    *i*)
+      if chattr -i "$below/$name"; then changed=yes; else echo "opw-volume: couldn't open $mount_point on the system disk again" >&2; fi
+      ;;
+  esac
+  umount "$below" || echo "opw-volume: couldn't unmount $below" >&2
+fi
+rmdir "$below" 2> /dev/null || true
+
 before=$(dumpe2fs -h "$disk" 2> /dev/null | sed -n 's/^Block count:[[:space:]]*//p')
 resize2fs "$disk" > /dev/null || fail "resize2fs couldn't grow $mount_point's filesystem"
 after=$(dumpe2fs -h "$disk" 2> /dev/null | sed -n 's/^Block count:[[:space:]]*//p')
