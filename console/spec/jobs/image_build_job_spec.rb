@@ -473,6 +473,32 @@ RSpec.describe Runs::ImageBuildJob do
       expect(tool_calls("packer")).to be_empty
     end
 
+    it "says so when the provider gave up waiting for the VM's address, in the check and in a test boot" do
+      terraform = fake.join("terraform")
+      terraform.write(terraform.read.sub("apply) ", 'apply) echo "Error: timeout waiting for an available IP address"; '))
+      FileUtils.touch(fake.join("apply_fails"))
+      described_class.perform_now(run.id)
+      expect(new.failure).to eq("A VM on network t_images got no address: see docs/runbooks/image-tenant.md. Nothing was built.")
+      allow(ENV).to receive(:[]).with("IMAGE_BUILD_NETWORK").and_return(nil)
+      described_class.perform_now(Image.build!(family: "debian13", actor: operator).id)
+      expect(Image.order(:id).last.failure).to eq("failed the Boots gate: it got no address within 5 minutes: it didn't boot, or DHCP gave it none.")
+    end
+
+    it "builds nothing when the check's VM couldn't be removed, and names it beside what else failed" do
+      left = -> { "check-#{Image.order(:id).last.version} couldn't be removed: remove it in the ESXi host client. Nothing was built." }
+      build = -> { described_class.perform_now(Image.build!(family: "debian13", actor: operator).id).then { Image.order(:id).last.failure } }
+      run.update_columns(state: "succeeded", finished_at: Time.current) # one queued build at a time
+      FileUtils.touch(fake.join("destroy_fails"))
+      reports("ok")
+      expect(build.()).to eq(left.())
+      reports("deb.debian.org:80")
+      expect(build.()).to eq("VMs on network t_images can't reach deb.debian.org:80: see docs/runbooks/image-tenant.md. #{left.()}")
+      reports("ok")
+      allow_any_instance_of(VsphereGuestinfo).to receive(:ipv4).and_raise(VsphereGuestinfo::Error, "the host answered HTTP 500")
+      expect(build.()).to eq("Network t_images couldn't be checked: couldn't read the VM over the vSphere API: the host answered HTTP 500. #{left.()}")
+      expect(tool_calls("packer")).to be_empty
+    end
+
     it "goes on without the check while there is no image to make a VM from, and refuses a name that isn't one" do
       FileUtils.rm_rf(images.join(old.version))
       described_class.perform_now(run.id)

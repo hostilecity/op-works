@@ -62,6 +62,7 @@ module Runs
     TEST_DISK_GB = 20
     TEST_TIMEOUT = 20.minutes
     TEST_POLL = 15.seconds
+    NO_ADDRESS = "it got no address within 5 minutes: it didn't boot, or DHCP gave it none".freeze
     # Read errors in a row the poll rides out (a busy host after the import), before it gives up on the VM (R108-4).
     TEST_READ_FAILURES = 5
     # The agent gate's result when the build had no release to verify (fleet-cmdb's releases couldn't be read).
@@ -343,15 +344,16 @@ module Runs
       return log.console("Network #{@network} isn't checked: there is no image yet to make a VM from.") unless from
 
       name = "check-#{image.version}"
-      address = ssh = nil
+      address = ssh = unread = nil
       found, destroyed = throwaway_vm(name, from, workspace, log, title: "Network check", agent_version: image.agent_version, vars: [ "-var=check_preseed=#{http[:ip]}:#{http[:port]}" ]) do |reader|
         address = reader.ipv4(name)
         ssh = address && ssh_opens?(address)
       rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
-        raise Runs::Failure.new("check_failed", "Network #{@network} couldn't be checked: couldn't read the VM over the vSphere API: #{e.message}. Nothing was built.")
+        unread = "couldn't read the VM over the vSphere API: #{e.message}"
       end
-      problem = network_problem(found, address, ssh) || ("#{name} couldn't be removed: remove it in the ESXi host client" unless destroyed)
-      raise Runs::Failure.new("check_failed", "#{problem}. Nothing was built.") if problem
+      problem = unread ? "Network #{@network} couldn't be checked: #{unread}" : network_problem(found, address, ssh)
+      left = "#{name} couldn't be removed: remove it in the ESXi host client" unless destroyed
+      raise Runs::Failure.new("check_failed", "#{[ problem, left ].compact.join('. ')}. Nothing was built.") if problem || left
 
       log.console("Network #{@network}: a VM there reaches what a build needs, and the worker reaches it.")
     end
@@ -367,6 +369,7 @@ module Runs
     end
 
     def network_problem(found, address, ssh)
+      return "A VM on network #{@network} got no address: see docs/runbooks/image-tenant.md" if found["boots"] == NO_ADDRESS
       return "Network #{@network} couldn't be checked: #{found['boots']}" unless found["boots"] == "ok"
       return "Network #{@network} couldn't be checked: #{found['cloud_init']}" unless found["reach"]
 
@@ -391,9 +394,12 @@ module Runs
       tool = terraform_tool(log)
       with_plugin_cache { tool.run(%w[terraform init -input=false -no-color], env:, chdir: root.to_s) }
       log.console("#{title}: creating #{name} from #{image.version}#{" on #{@network}" if @network}.")
+      before = @run.log_lines.unscope(:order).maximum(:position).to_i
       found = begin
         if tool.run([ "terraform", "apply", "-input=false", "-no-color", "-auto-approve", *vars ], env:, chdir: root.to_s, allow_failure: true).zero?
           watch(name, vsphere, log, title).tap { |report| yield guest_reader(vsphere) if block_given? && report["reach"] }
+        elsif @run.log_lines.where("position > ?", before).where("text LIKE ?", "%timeout waiting for an available IP address%").exists?
+          { "boots" => NO_ADDRESS } # the vSphere provider's words: it waits five minutes for one, then fails the create
         else
           { "boots" => "Terraform couldn't create or start #{name}: see the log above" }
         end

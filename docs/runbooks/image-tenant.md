@@ -44,8 +44,9 @@ Before each build the console makes `check-<version>` there from an image it has
 |---|---|
 | "VMs on network … can't reach" a host | That host's rule in step 2. "no address in DNS": the tenant's DNS |
 | "The console can't reach VMs … over SSH" | Step 3 |
-| "got no address" | The tenant's DHCP in OPNsense |
-| "couldn't be checked: Terraform couldn't create or start" | The port group's name, and that the console's ESXi account may use it |
+| "got no address", after about 5 minutes | The tenant's DHCP in OPNsense: **Services → Kea DHCP → Kea DHCPv4** has its subnet, and Kea runs |
+| "couldn't be checked: Terraform couldn't create or start" | The port group's name, and that the console's ESXi account may use it. The run's log has Terraform's own words: a wait for an address that timed out is DHCP, as above |
+| "couldn't be removed" | Delete `check-<version>` in the ESXi host client, then build again |
 
 If fleet-cmdb's releases can't be read, the last two rows of step 2 aren't tried, as the test boot skips them too. With no image yet, nothing is checked.
 
