@@ -21,8 +21,18 @@ module Runs
       public_key = Integrations::Checks::VmAccess.public_key(private_key)
       raise Failure.new("refused", "the Instance access key can't be read: test it in Settings, Integrations. Nothing was planned") unless public_key
 
+      refusal = Integrations::Checks::VmAccess.refusal(public_key)
+      raise Failure.new("refused", "the Instance access key can't be used: #{refusal}. Nothing was planned") if refusal
+
       @key = public_key.split(" ").first(2).join(" ")
       @fingerprint = Integrations::InstanceAccess.fingerprint(@key)
+    end
+
+    # Whether a plan's instance gets the key, from the first boot's data it would be made with (cloud-init's user data, in
+    # base64); true when the plan doesn't say. Only looked in, never shown.
+    def given?(instance)
+      data = instance.dig("change", "after").to_h["extra_config"].to_h["guestinfo.userdata"]
+      data.nil? || data.unpack1("m").include?(@key)
     end
 
     # Terraform's argument for var_files (paths, in the order Terraform reads them), or none when git lists the key

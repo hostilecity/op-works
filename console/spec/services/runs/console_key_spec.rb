@@ -35,6 +35,21 @@ RSpec.describe Runs::ConsoleKey do
     expect { described_class.new("not a key") }.to raise_error(Runs::Failure, /can't be read: test it in Settings, Integrations/)
   end
 
+  it "refuses a key the Settings test would, and output that isn't a key" do
+    weak = Dir.mktmpdir { |folder| system("ssh-keygen", "-q", "-t", "rsa", "-b", "1024", "-N", "", "-f", "#{folder}/key", exception: true).then { File.read("#{folder}/key") } }
+    expect { described_class.new(weak) }.to raise_error(Runs::Failure, "the Instance access key can't be used: A 1024-bit RSA key is too weak: use Ed25519, or RSA of 3072 bits or more. Nothing was planned")
+    allow(Integrations::Checks::VmAccess).to receive(:public_key).and_return("Warning: something")
+    expect { described_class.new("x") }.to raise_error(Runs::Failure, /Warning: keys aren't accepted/)
+  end
+
+  it "says whether an instance is made with it, from its first boot's data" do
+    made = ->(data) { { "change" => { "after" => data } } }
+    boot = ->(text) { made.("extra_config" => { "guestinfo.userdata" => [ text ].pack("m0") }) }
+    expect(key.given?(boot.("ssh_authorized_keys:\n  - #{own}\n"))).to be(true)
+    expect(key.given?(boot.("ssh_authorized_keys:\n  - #{owners}\n"))).to be(false)
+    expect([ key.given?(made.({})), key.given?(made.(nil)) ]).to eq([ true, true ])
+  end
+
   # No instance on main changes: the list goes to first boot's data alone, which Terraform ignores on one that exists. The
   # second is modules/vm's own test (tests/first_boot.tftest.hcl).
   describe "main's own files" do

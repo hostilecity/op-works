@@ -76,6 +76,17 @@ RSpec.describe Runs::ProposeJob do
       expect(tool_calls("git", "add").sole["args"]).to eq([ "add", "--", "tf-config/projects/fleet/instance_stg-fleet.tf" ])
     end
 
+    it "refuses an instance whose first boot doesn't get it" do
+      json = fleet_plan_with("stg-fleet", "create")
+      made = json["resource_changes"].find { _1["address"] == "module.stg-fleet.vsphere_virtual_machine.this" }.merge!("mode" => "managed", "type" => "vsphere_virtual_machine")
+      made["change"]["after"] = { "extra_config" => { "guestinfo.userdata" => [ "- #{owners}" ].pack("m0") } }
+      plan_json(json)
+      described_class.perform_now(run.id)
+      expect(change.reload).to have_attributes(state: "failed", failure: "the plan would make module.stg-fleet.vsphere_virtual_machine.this, which the console couldn't sign in to: its first boot doesn't get the console's " \
+                                                                         "SSH key. Nothing was changed")
+      expect(lines(run).join).not_to include([ "- #{owners}" ].pack("m0"))
+    end
+
     it "goes to Plan again of the merged change, the same" do
       described_class.perform_now(run.id)
       change.reload.update_columns(state: "proposing", merge_sha: "c" * 40, merged_at: Time.current)

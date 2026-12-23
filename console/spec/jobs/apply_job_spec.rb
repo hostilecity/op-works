@@ -584,6 +584,18 @@ RSpec.describe Runs::ApplyJob do
       expect(Instance.find_by!(name: "stg-fleet").console_key).to eq(console_key(:second))
     end
 
+    it "asks again for a replaced key even when git lists both, which leaves the plan the same: its page named the old one" do
+      change.update_columns(console_key: console_key)
+      approve
+      vm_access!(:second)
+      root = fake.join("files/tf-config/tenants/fleet").tap(&:mkpath)
+      root.join("instance_stg-fleet.services.yml").write("docker: {}\n")
+      described_class.perform_now(run.id)
+      expect(lines(run).last).to include("the console's SSH key was replaced after the approval")
+      expect(tool_calls("terraform", "apply")).to be_empty
+      expect(change.reload).to have_attributes(state: "waiting_for_approval", console_key: console_key(:second)) # which its page shows
+    end
+
     it "keeps the key an instance was made with when a later plan no longer makes it" do
       change.update_columns(console_key: console_key)
       json = requested_plan.instance_variable_get(:@plan)

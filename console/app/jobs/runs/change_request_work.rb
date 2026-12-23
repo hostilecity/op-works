@@ -48,13 +48,17 @@ module Runs
     # Whatever the change is for, an instance its plan makes, another's that is merged but not made yet included, gets the
     # console's key or isn't made.
     def refuse_keyless!(log, plan)
-      made = plan.managed_changes.find { _1["type"] == "vsphere_virtual_machine" && Array(_1.dig("change", "actions")).include?("create") } or return
-      return if console_key(log)
+      plan.managed_changes.each do |made|
+        next unless made["type"] == "vsphere_virtual_machine" && Array(made.dig("change", "actions")).include?("create")
+        next if console_key(log)&.given?(made)
 
-      raise Runs::Failure.new("refused", "the plan would make #{made['address']}, which the console couldn't sign in to: set up Instance access in Settings, Integrations. Nothing was changed", plan_again: true)
+        why = @console_key ? "its first boot doesn't get the console's SSH key" : "set up Instance access in Settings, Integrations"
+        raise Runs::Failure.new("refused", "the plan would make #{made['address']}, which the console couldn't sign in to: #{why}. Nothing was changed", plan_again: true)
+      end
     end
 
-    # Which key the change's instance gets, kept with the plan that has it, for the approval and the instance's record.
+    # Which key the change's instance gets, kept with the plan that has it, for the approval and the instance's record. One
+    # that isn't the approved one asks again even when git lists both, which leaves the plan the same: the page said another.
     # A plan that no longer makes it (Plan again, once it exists) says nothing: it has the key it was made with.
     def record_console_key(change, plan)
       return unless MAKES_INSTANCE.include?(change.kind) && plan.makes?(change.instance_name)
@@ -67,7 +71,7 @@ module Runs
     # instance and the approval didn't ask for that (ChangeRequest#needs_power_off). The last looks at the plan itself, so it
     # holds whatever the fingerprint covers.
     def unapproved(change, plan, moved)
-      why = [ moved ? "main moved after the approved plan" : (another_plan unless plan.approved_as?(change.approved_plan_hash)), unasked_power_off(change, plan) ]
+      why = [ moved ? "main moved after the approved plan" : (another_plan if @key_replaced || !plan.approved_as?(change.approved_plan_hash)), unasked_power_off(change, plan) ]
       why.compact.join(", and ").presence
     end
 

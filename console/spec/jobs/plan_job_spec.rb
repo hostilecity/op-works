@@ -116,6 +116,18 @@ RSpec.describe Runs::PlanJob do
     expect(calls.to_json).not_to include(VmAccessSupport.pair(:first).first.lines[1].strip)
   end
 
+  it "masks each line of the Instance access key, should anything print one" do
+    vm_access!
+    secret = VmAccessSupport.pair(:first).first.lines.map(&:strip).reject { _1.start_with?("-----") }.max_by(&:length)
+    fake.join("files/tf-config/projects/fleet").tap(&:mkpath).join("variables.tf").write(%(variable "admin_ssh_public_keys" {\n  type = list(string)\n}\n))
+    fake.join("terraform").write(fake.join("terraform").read.sub('echo "Plan: 2 to add', %(echo "leaked #{secret}"; echo "Plan: 2 to add)))
+    run = plan
+    described_class.perform_now(run.id)
+    expect(run.reload.state).to eq("succeeded")
+    expect(lines(run).join("\n")).to include("leaked [vm_access_key]")
+    expect(lines(run).join("\n")).not_to include(secret)
+  end
+
   it "fails closed, cloning nothing, when the GitHub App's repository was changed without its key typed again" do
     Integration.for("github_app").update_columns(settings: { "app_id" => "1048213", "repository" => "example-org/other" })
     run = plan
