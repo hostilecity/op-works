@@ -106,7 +106,11 @@ module Runs
       if change.kind == "volume_delete"
         unmount_volume!(change, run, log, workspace, merged: true) if change.attached_volume? && !@volume_unmounted
         steps.start(:delete_disk)
-        return apply.call
+        return apply.call unless @volume_gone
+
+        log.console("#{change.volume_path} was deleted already: nothing is left to delete.")
+        apply.call # so that Terraform's state says so too
+        return steps.done(note: :gone_already)
       end
 
       vm = plan.attached_instance(change.volume_path)

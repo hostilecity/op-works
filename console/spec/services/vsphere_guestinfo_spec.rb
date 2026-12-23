@@ -241,6 +241,19 @@ RSpec.describe VsphereGuestinfo do
       expect { reader.folder?("volumes/web-1") }.to raise_error(described_class::Error, "the host's task failed: said")
     end
 
+    it "says whether a disk file is there, also when its folder isn't or its size can't be read" do
+      property("browser", "ha-browser", type: "Datastore")
+      soap("SearchDatastore_Task", body: envelope(%(<SearchDatastore_TaskResponse xmlns="urn:vim25"><returnval type="Task">haTask-1</returnval></SearchDatastore_TaskResponse>)))
+      task("success") { %(<result><file><path>data.vmdk</path></file></result>) }
+      expect(reader.file?("volumes/web-1/data.vmdk")).to be(true)
+      expect(reader.file?("volumes/web-1/logs.vmdk")).to be(false)
+      failing = ->(type) { task("error") { %(<error xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><fault xsi:type="#{type}"/><localizedMessage>said</localizedMessage></error>) } }
+      failing.("FileNotFound")
+      expect(reader.file?("volumes/web-1/data.vmdk")).to be(false)
+      failing.("NoPermission")
+      expect { reader.file?("volumes/web-1/data.vmdk") }.to raise_error(described_class::Error, "the host's task failed: said")
+    end
+
     it "names the datastore modules/placement puts volumes on" do
       placement = Rails.root.join("../tf-config/modules/placement").glob("*.tf").map(&:read).join
       expect(placement).to match(/"#{described_class::DATASTORE}"/)

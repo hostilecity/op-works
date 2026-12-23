@@ -162,6 +162,27 @@ RSpec.describe "Disks: grow and delete volumes", :signed_in, type: :request do
       expect(page.at_css("#volume_#{kept_logs.id} .c-disk .pill.bad").text).to eq("Deleting")
     end
 
+    it "says it was deleted already when asked again from an old page, before the next refresh or after it" do
+      secret
+      delete(kept_logs)
+      change = ChangeRequest.order(:id).last
+      run = Run.create!(job_type: "apply", parameters: { "root" => kept_logs.tenant, "change_request" => change.id }, root: kept_logs.tenant, state: "succeeded",
+                        started_at: 1.minute.from_now, finished_at: 2.minutes.from_now, **Run.starter_columns(operator))
+      change.update!(state: "applied", apply_run: run)
+      again = lambda do
+        delete(kept_logs, name: "", code: "")
+        expect(response).to redirect_to(disks_path)
+        expect(flash[:notice]).to eq("logs was deleted already.")
+      end
+      again.()
+      kept_logs.update!(removed_at: 3.minutes.from_now)
+      again.()
+      expect(ChangeRequest.where(kind: "volume_delete").count).to eq(1)
+      kept_logs.update!(removed_at: nil, observed_at: 1.hour.from_now) # one made since at the same path
+      delete(kept_logs, name: "nope")
+      expect(response).to have_http_status(:unprocessable_content)
+    end
+
     # Terraform would delete the file before it takes it off the instance (VOLUME-DELETE-ATTACHED).
     it "offers it for no attached volume, created from an image or not, and refuses it on the server" do
       secret

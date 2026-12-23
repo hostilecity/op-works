@@ -3,7 +3,7 @@
 # them (nil for none) taken one per call.
 class FakeEsxi
   # vm_id: the VM's UUID now (a rebuild's new VM has another); address: what its guest tools report.
-  attr_accessor :state, :sizes, :boots, :shutdown_polls, :errors, :vm_id_now, :address, :folders
+  attr_accessor :gone, :state, :sizes, :boots, :shutdown_polls, :errors, :vm_id_now, :address, :folders
   attr_reader :calls
 
   def initialize
@@ -27,6 +27,8 @@ class FakeEsxi
   def ipv4(vm) = call(:ipv4, vm) { @address }
   def attached_disk_gb(vm, _path) = call(:attached_disk_gb, vm) { size }
   def file_disk_gb(path) = call(:file_disk_gb, path) { size }
+
+  def file?(path) = call(:file?, path) { !@gone }
 
   def folder?(path) = call(:folder?, path) { @folders.include?(path) }
   def make_folder(path) = call(:make_folder, path) { @folders.include?(path) ? false : (@folders << path) && true }

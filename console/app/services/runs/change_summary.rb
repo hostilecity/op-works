@@ -190,6 +190,7 @@ module Runs
     # What an empty plan's approval still does, when it isn't nothing.
     def nothing_planned
       return carries_on_growing if @change.kind == "volume_grow"
+      return carries_on_deleting if @change.kind == "volume_delete"
 
       carries_on_rebuilding if @change.kind == "rebuild"
     end

@@ -148,6 +148,15 @@ class VsphereGuestinfo
     end
   end
 
+  # Whether the datastore has the disk file. A folder that isn't there has none.
+  def file?(path)
+    connected do |content|
+      disk_file(content, datastore_browser(content), path).present?
+    rescue NotFound
+      false
+    end
+  end
+
   # Makes a folder on the datastore, with those above it (FileManager's MakeDirectory, Datastore.FileManagement, as
   # Terraform's own creation of a disk file needs). Returns true when it made it, false when it was there already.
   def make_folder(path)
@@ -182,10 +191,11 @@ class VsphereGuestinfo
     object_properties(content, "Datastore", datastore, "browser").at_xpath("//vim25:propSet/vim25:val", NS)&.text
   end
 
-  def search_disk(content, browser, path)
+  def search_disk(content, browser, path) = disk_file(content, browser, path)&.then { gb(_1.at_xpath("vim25:capacityKb", NS)&.text) }
+
+  def disk_file(content, browser, path)
     folder, file = File.split(path)
-    found = wait_task(content, search(browser, folder, file)).xpath("//vim25:file", NS).find { _1.at_xpath("vim25:path", NS)&.text == file }
-    found && gb(found.at_xpath("vim25:capacityKb", NS)&.text)
+    wait_task(content, search(browser, folder, file)).xpath("//vim25:file", NS).find { _1.at_xpath("vim25:path", NS)&.text == file }
   end
 
   # Starts a search of a folder for disk files of that name; returns the task.
