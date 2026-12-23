@@ -295,6 +295,16 @@ RSpec.describe "Rename jobs" do
       expect(change).to have_attributes(state: "applied", rename_left?: false)
     end
 
+    it "still stops at a power-off, whatever the rename check and the fingerprint say" do
+      change = proposed
+      allow_any_instance_of(Runs::RenameCheck).to receive(:check!)
+      allow_any_instance_of(Runs::CombinedPlan).to receive(:approved_as?).and_return(true)
+      change = approved(change) { plans(shop: reads.(num_cpus: 1).tap { |plan| plan.resource_changes.first["change"]["after"]["num_cpus"] = 2 }) }
+      expect(change).to have_attributes(state: "waiting_for_approval", needs_power_off: true)
+      expect(lines(change.apply_run).last).to include("the plan would power off shop-1, which the approval didn't ask about")
+      expect(applied_roots).to be_empty
+    end
+
     it "is still bound to by an approval from before that was so, which waits for another one" do
       plans(shop: reads.(change_version: "a"))
       change = proposed

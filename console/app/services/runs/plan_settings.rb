@@ -116,14 +116,15 @@ module Runs
       leaf.before.nil? || !CHOSEN.key?(leaf.key) || CHOSEN.fetch(leaf.key).include?(leaf.before)
     end
 
-    def provider_only?(type, leaf) = PROVIDER_ONLY.fetch(type, []).any? { leaf.key == _1 || leaf.key.start_with?("#{_1}.") }
+    def provider_only?(type, leaf) = within?(leaf.key, PROVIDER_ONLY.fetch(type, []))
 
-    # Whether a top-level setting only reports on the thing as it is, so it may move between two plans of one change with
+    # Whether a setting (a Leaf's key) only reports on the thing as it is, so it may move between two plans of one change with
     # nothing else done: no file can set it, and it isn't one an approval binds to. Never one of a type that isn't listed.
     def reported?(type, key)
-      leaf = PlanAction::Leaf.new(path: [ key ], before: nil, after: nil, hidden: false, unknown: false, added: false, dropped: false)
-      provider_only?(type, leaf) && key != "id" && BINDING.fetch(type, []).exclude?(key)
+      within?(key, PROVIDER_ONLY.fetch(type, [])) && !within?(key, [ "id", *BINDING.fetch(type, []) ])
     end
+
+    def within?(key, settings) = settings.any? { key == _1 || key.start_with?("#{_1}.") }
 
     # Whether a new thing's setting is what it is when nobody sets it.
     def unset?(type, leaf) = unset_value?(type, leaf.key, leaf.after)

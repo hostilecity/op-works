@@ -57,10 +57,9 @@ module Runs
       moved = moved(change, merged_now, main, log, workspace)
       plan = plan_change(log, workspace, change, lock: true)
       run.update_columns(summary: plan.summary)
-      return plan if !moved && plan.approved_as?(change.approved_plan_hash)
+      reason = unapproved(change, plan, moved) or return plan
 
       waits_for_approval!(change, run, plan, head_sha: main, base_sha: nil, workspace:)
-      reason = moved ? "main moved after the approved plan" : "the merged commit's plan isn't the approved one"
       raise Runs::Failure.new("needs_approval", "#{reason}: nothing was applied, and the new plan waits for approval")
     end
 
@@ -169,6 +168,7 @@ module Runs
           plan = terraform_plan(log, dir, root, lock: true)
           refuse_disk_changes!(plan)
           Runs::MoveCheck.new(change, first: false).check!(key => plan)
+          unasked_power_off(change, plan)&.then { raise Runs::Failure.new("refused", "#{_1}: nothing more was changed") }
           log.console("#{Tenants::Roots.label(key)}: #{plan.summary}")
         end
         terraform_apply(log, dir, root)

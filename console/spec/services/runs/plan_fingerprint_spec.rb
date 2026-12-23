@@ -13,7 +13,8 @@ RSpec.describe Runs::TerraformPlan, "#fingerprint" do
     base = print(change)
     expect(base).to match(/\A\h{64}\z/)
     expect(base).not_to eq(Digest::SHA256.hexdigest([ [ change ], [] ].to_json))
-    expect(print(change(before: { "num_cpus" => 1, "uuid" => "other" }))).to eq(base) # refreshed values
+    read = ->(ip) { change(before: { "num_cpus" => 1, "memory" => 2048, "default_ip_address" => ip }, after: { "num_cpus" => 2, "memory" => 2048, "default_ip_address" => ip }) }
+    expect(print(read.("192.0.2.1"))).to eq(print(read.("192.0.2.2"))) # refreshed values
     expect(print(change, change("module.web.data", actions: [ "read" ], mode: "data"), change("module.db.x", actions: [ "no-op" ]))).to eq(base)
     expect(print(change, outputs: { "web-ipv4" => { "actions" => [ "no-op" ], "after" => "192.0.2.1" } })).to eq(base)
   end
@@ -122,6 +123,59 @@ RSpec.describe Runs::TerraformPlan, "#fingerprint" do
       %w[create delete].permutation.each { |actions| expect(print(renamed({ "change_version" => "b" }, actions:))).not_to eq(print(renamed(actions:))) }
       dns = ->(address) { print(renamed({ "default_ip_address" => address }), planned("module.web.cloudflare_record.this[0]", "update", before: record("web-vm"), after: record("shop-vm", content: address))) }
       expect(dns.("192.0.2.10")).not_to eq(dns.("192.0.2.11"))
+    end
+  end
+
+  # What the plan says a setting becomes doesn't say what the apply does: that takes what it is now too.
+  describe "what an update changes, and what from" do
+    def grown(disk: 20, volumes: [], **was)
+      vm = ->(size, **over) { old_vm("web", disk: size, volumes:, **over) }
+      planned("module.web.vsphere_virtual_machine.this", "update", before: vm.(disk, **was), after: vm.(40))
+    end
+
+    it "is bound to: a CPU or memory changed by hand since, which the plan puts back with the VM off" do
+      expect(print(grown)).to eq(print(grown))
+      [ { cpus: 1 }, { memory: 2048 }, { enable_disk_uuid: true }, { annotation: "by hand" } ].each { |was| expect(print(grown(**was))).not_to eq(print(grown)), was.to_s }
+    end
+
+    it "is bound to with what it was: approving 20 to 40 isn't approving 30 to 40" do
+      expect(print(grown(disk: 30))).not_to eq(print(grown))
+      dns = ->(from) { print(planned("module.web.cloudflare_record.this[0]", "update", before: record("web-vm", content: from), after: record("web-vm", content: "192.0.2.9"))) }
+      expect(dns.("192.0.2.1")).not_to eq(dns.("192.0.2.2"))
+    end
+
+    it "is bound to for each disk by its file or label, and each card" do
+      path = "volumes/web/data.vmdk"
+      base = grown(volumes: [ path ])
+      by_hand = base.deep_dup.tap { _1["change"]["before"]["disk"][1]["io_share_count"] = 500 }
+      card = base.deep_dup.tap { _1["change"]["before"]["network_interface"][0]["network_id"] = "net-2" }
+      gone = base.deep_dup.tap { _1["change"]["before"]["disk"].pop }
+      expect([ base, by_hand, card, gone ].map { print(_1) }.uniq.size).to eq(4)
+      expect(described_class.new({}).send(:changed_from, by_hand)).to eq([ [ [ "disk", "disk0", "size" ], 20 ], [ [ "disk", path, "io_share_count" ], 500 ] ])
+    end
+
+    it "leaves out what only reports on it, inside a map too" do
+      path = ->(was) { grown(vmx_path: was).tap { _1["change"]["after"]["vmx_path"] = "x" } }
+      expect(print(path.("a"))).to eq(print(path.("b")))
+      dns = ->(note) { planned("module.web.cloudflare_record.this[0]", "update", before: record("web-vm", metadata: { "note" => note }), after: record("shop-vm", metadata: { "note" => "x" })) }
+      expect(print(dns.("a"))).to eq(print(dns.("b")))
+      group = ->(was) { planned("module.web.vsphere_host_port_group.this", "update", before: { "name" => "a", "computed_policy" => { "allow_promiscuous" => was } }, after: { "name" => "b", "computed_policy" => { "allow_promiscuous" => "x" } }) }
+      expect(print(group.("true"))).not_to eq(print(group.("false")))
+    end
+
+    it "is bound to for each of several roots" do
+      roots = ->(**was) { Runs::CombinedPlan.new("host" => plan_of(grown), "shop" => plan_of(grown(**was))) }
+      expect(roots.(memory: 2048).fingerprint).not_to eq(roots.().fingerprint)
+      expect(roots.(memory: 2048).approved_as?(roots.().fingerprint)).to be(false)
+      expect(roots.(memory: 2048).fingerprint(whole: true)).to eq(roots.().fingerprint(whole: true)) # what one from before was
+    end
+
+    it "keeps VMware Tools' state when the VM is powered off: without Tools its power is cut" do
+      tools = ->(state, **was) { grown(vmware_tools_status: state, **was).tap { _1["change"]["after"]["vmware_tools_status"] = state } }
+      expect(print(tools.("guestToolsRunning"))).to eq(print(tools.("guestToolsNotRunning")))
+      expect(print(tools.("guestToolsRunning", cpus: 1))).not_to eq(print(tools.("guestToolsNotRunning", cpus: 1)))
+      restart = ->(state) { tools.(state).tap { _1["change"]["after"]["reboot_required"] = true } }
+      expect(print(restart.("guestToolsRunning"))).not_to eq(print(restart.("guestToolsNotRunning")))
     end
   end
 

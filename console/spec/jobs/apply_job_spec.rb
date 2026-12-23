@@ -534,6 +534,54 @@ RSpec.describe Runs::ApplyJob do
     end
   end
 
+  # A setting changed by hand between the approval and the merged commit's plan, which then puts it back with the VM off.
+  describe "a power-off nobody was asked about" do
+    def grow(**was) = plan_of(planned("module.web.vsphere_virtual_machine.this", "update", before: old_vm("web", disk: 20, **was), after: old_vm("web", disk: 40)))
+
+    def json(plan) = plan.instance_variable_get(:@plan)
+
+    let(:plan) { grow }
+    let(:change) do
+      write = { "name" => "web", "num_cpus" => 2, "memory_mb" => 4096, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "disk_label" => "disk0" }
+      ChangeRequest.create!(root: "legacy/fleet", title: "Grow web", state: "waiting_for_approval", plan_hash: plan.fingerprint, head_sha: "b" * 40, base_sha: main_sha, pr_number: 42, branch: "console/change-1",
+                            files: [ { "write" => write } ], kind: "resize", **ChangeRequest.requested_by(operator))
+    end
+
+    def waits(why)
+      expect(tool_calls("terraform", "apply")).to be_empty
+      expect(change.reload).to have_attributes(state: "waiting_for_approval", needs_power_off: true)
+      expect(lines(run).last).to eq("Failed: #{why}: nothing was applied, and the new plan waits for approval")
+    end
+
+    it "waits for a new approval, which asks, when its CPU or memory was changed" do
+      [ { cpus: 1 }, { memory: 2048 } ].each do |was|
+        change.update!(state: "waiting_for_approval", merge_sha: nil, plan_hash: plan.fingerprint, head_sha: "b" * 40, base_sha: main_sha, needs_power_off: false)
+        plan_json(json(grow(**was)))
+        approve
+        described_class.perform_now(change.apply_run_id)
+        waits("the merged commit's plan isn't the approved one, and the plan would power off web, which the approval didn't ask about")
+      end
+      expect(change.approve!(actor: operator, plan_hash: change.plan_hash)).to be(false)
+      expect(change.approve!(actor: operator, plan_hash: change.plan_hash, power_off: true)).to be(true)
+      described_class.perform_now(change.apply_run_id)
+      expect(change.reload.state).to eq("applied")
+    end
+
+    it "waits even if the fingerprint said it was the same plan" do
+      plan_json(json(grow(cpus: 1)))
+      allow_any_instance_of(Runs::TerraformPlan).to receive(:approved_as?).and_return(true)
+      approve
+      described_class.perform_now(run.id)
+      waits("the plan would power off web, which the approval didn't ask about")
+    end
+
+    it "applies a grow alone, with nothing asked" do
+      approve
+      described_class.perform_now(run.id)
+      expect(change.reload).to have_attributes(state: "applied", needs_power_off: false)
+    end
+  end
+
   # VOLUME-DISKS: an applied Add or Attach starts the volumes step on its instance, in a run of its own.
   describe "a volume change" do
     let(:plan) { Runs::TerraformPlan.new(fleet_plan_with("stg-fleet", "update")) }

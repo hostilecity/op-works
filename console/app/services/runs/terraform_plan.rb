@@ -79,7 +79,9 @@ module Runs
     end
 
     # What the plan would do, as one SHA-256: each managed resource's address, actions and planned values (FR-S.2). An
-    # approval binds to it; the merged commit's plan must have the same. Refreshed "before" values are left out, since
+    # approval binds to it; the merged commit's plan must have the same. Refreshed "before" values are left out, but
+    # those an update changes (changed_from): approving a disk's 20 to 40 GB isn't approving 30 to 40, nor a CPU changed by
+    # hand since and put back, which takes the VM down. The rest are left out, since
     # they move between two plans minutes apart without the change being any different. So are the planned values that only
     # carry on what was read (reported).
     # whole: as it was before that (2026-12-23), with those too, for a change approved or planned then (approved_as?).
@@ -92,7 +94,8 @@ module Runs
         planned = change.fetch("change").values_at("after", "after_unknown", "after_sensitive")
         left_out = whole ? [] : reported(change)
         planned = planned.map { _1.is_a?(Hash) ? _1.except(*left_out) : _1 } if left_out.any?
-        [ change["address"], change["deposed"], change["index"], actions, *planned ].to_json
+        from = [ changed_from(change) ] if !whole && actions == %w[update]
+        [ change["address"], change["deposed"], change["index"], actions, *planned, *from ].to_json
       end
       outputs = (@plan["output_changes"] || {}).reject { |_, change| change["actions"] == %w[no-op] }.sort.map { |name, change| [ name, change["actions"], change["after"] ] }
       # Keyed: planned values hold sensitive ones in clear, and the fingerprint is stored and shown (review R88-7).
@@ -298,8 +301,9 @@ module Runs
 
     # The settings of an update that only report on the thing as it is (PlanSettings.reported?), and that the plan leaves as
     # it read them: a VM's addresses, its configuration's version. One the plan sets, doesn't know yet or hides stays, and
-    # so does every one of a type the tables don't have. VMware Tools' state stays when a network card changes: without
-    # Tools the provider restarts the VM to replace or remove one.
+    # so does every one of a type the tables don't have. VMware Tools' state stays when a network card changes, as without
+    # Tools the provider restarts the VM to replace or remove one, and when the VM is powered off: without Tools its power
+    # is cut rather than its guest shut down.
     def reported(change)
       before, after, *marks = change["change"].values_at("before", "after", "after_unknown", "after_sensitive", "before_sensitive")
       return [] unless change.dig("change", "actions") == %w[update] && before.is_a?(Hash) && after.is_a?(Hash) && marks.none?(true)
@@ -308,8 +312,14 @@ module Runs
         next false unless PlanSettings.reported?(change["type"], key) && before.key?(key) && before[key] == after[key]
         next false if marks.any? { |mark| mark.is_a?(Hash) && marked?(mark[key]) }
 
-        key != "vmware_tools_status" || before["network_interface"] == after["network_interface"]
+        key != "vmware_tools_status" || (before["network_interface"] == after["network_interface"] && after["reboot_required"] != true && powering_off.exclude?(vm_name(change)))
       end
+    end
+
+    # Each setting an update changes, and what from: its path, a disk by its volume's file or its label, and its value
+    # before. Not one that only reports on the thing, whose value may move by itself.
+    def changed_from(change)
+      PlanAction.new(change, root: nil).changed.reject { PlanSettings.reported?(change["type"], _1.key) }.map { [ _1.path, _1.before ] }.sort_by(&:to_json)
     end
 
     # Whether a mark (after_unknown, after_sensitive) says true anywhere. A list's has one for each of its items.
