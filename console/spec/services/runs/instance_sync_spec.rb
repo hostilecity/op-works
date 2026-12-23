@@ -146,6 +146,29 @@ RSpec.describe Runs::InstanceSync do
     end
   end
 
+  # A requested instance's file from before cloud-init was always given its zone stays the console's own.
+  it "records the values of a requested instance's file in the form from before cloud-init had its zone, and in today's" do
+    values = { "name" => "web", "network" => "public", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.org",
+               "image_ovf" => "/rails/storage/images/d.ova", "disk_label" => "disk0" }
+    literal = ->(value) { { "constant_value" => value } }
+    call = { "source" => "../../modules/vm",
+             "expressions" => { "name" => literal.("web"), "num_cpus" => literal.(1), "memory" => literal.(2048), "disk_gb" => literal.(40), "guest_id" => literal.("debian11_64Guest"),
+                                "dns_zone" => literal.("example.org"), "disk_label" => literal.("disk0"), "ovf_path" => literal.("/rails/storage/images/d.ova"),
+                                "network_id" => { "references" => [ "module.placement.network_ids.public", "module.placement.network_ids", "module.placement" ] } } }
+    plan = Runs::TerraformPlan.new({ "configuration" => { "root_module" => { "module_calls" => { "web" => call } } } })
+    file = Generated::InstanceFile.new(tenant: "legacy/fleet", **values.symbolize_keys)
+    Dir.mktmpdir do |repo|
+      path = Pathname(repo).join("tf-config/projects/fleet/instance_web.tf")
+      FileUtils.mkdir_p(path.dirname)
+      [ file.former_body, file.body ].each do |body|
+        path.write(Generated::Header.wrap(body))
+        described_class.new(run:, tenant: "legacy/fleet", plan:, now: Time.current, repo: Pathname(repo)).call
+        expect(Instance.find_by!(name: "web").file_values).to eq(values)
+        Instance.where(name: "web").update_all(file_values: nil)
+      end
+    end
+  end
+
   # FLEET-AGENT-SERVICE (review of #313): a VM's fleet-cmdb host goes when the VM does, so one requested again under the
   # name, which reuses the row, never takes it for its own.
   it "forgets a removed VM's fleet-cmdb host, and a row seen again keeps none" do

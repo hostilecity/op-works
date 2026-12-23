@@ -87,7 +87,7 @@ module Runs
       host = ansible_host(log, workspace, change.root, name)
       raise Runs::Failure.new("refused", "the inventory's name for #{name} (#{host}) isn't a host name") unless HOST_NAME.match?(host)
 
-      where, addresses = rebuilt_network(change, Tenant.by_key(change.root))
+      where, addresses = vm_network(change, Tenant.by_key(change.root))
       raise Runs::Failure.new("refused", "the console knows no network #{name}'s address must be on, so it can't be checked") unless addresses
 
       guest = VsphereGuestinfo.new(settings: @integrations.fetch("vsphere").settings, password: @credentials.fetch("vsphere"), beat: -> { @run.beat! || raise(Runs::Ended) })

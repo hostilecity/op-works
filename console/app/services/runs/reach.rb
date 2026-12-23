@@ -13,7 +13,10 @@ module Runs
     # "Missing sudo password" is a failed task's own message, the rest an unreachable host's: ssh's words, or the first
     # thing Ansible does there, making its folder.
     SUDO = /"msg": "(?:Task failed: )?Missing sudo password/
+    # wait_for_connection gives up as a failed task, not an unreachable host, with ssh's last words in its message.
+    WAITED = /"msg": "(?:Task failed: )?(?:Action failed: )?timed out waiting for ping module test/
     SAYS = {
+      dns: /Could not resolve hostname/i,
       sudo: /waiting for privilege escalation prompt/,
       disk: /No space left on device/,
       host_key: /HOST IDENTIFICATION HAS CHANGED|Host key verification failed/i,
@@ -21,6 +24,7 @@ module Runs
     }.freeze
     WORDS = {
       sign_in: "Can't sign in to %s: it doesn't have the console's SSH key. Add the public key that Settings › Integrations › Instance access shows.",
+      dns: "%s's name isn't in DNS yet: Retry in a few minutes.",
       reach: "Can't reach %s: check that it's on and that its address is right.",
       host_key: "%s's SSH host key changed. If you made it again, forget its old key first.",
       sudo: "%s asks for a password for sudo: let the console's user run sudo without one.",
@@ -47,7 +51,7 @@ module Runs
 
       last = lines.rindex { _1.start_with?("fatal: [#{host}]: ") }
       said = last ? lines[last, lines[last].include?('"msg": "') ? 1 : 2].join("\n") : "" # its message, or the next line's
-      if said.start_with?("fatal: [#{host}]: UNREACHABLE!") then SAYS.find { |_, pattern| pattern.match?(said) }&.first || :reach
+      if said.start_with?("fatal: [#{host}]: UNREACHABLE!") || WAITED.match?(said) then SAYS.find { |_, pattern| pattern.match?(said) }&.first || :reach
       elsif SUDO.match?(said) then :sudo
       elsif recap && recap[:unreachable] != "0" then :reach
       end

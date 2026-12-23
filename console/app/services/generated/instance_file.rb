@@ -197,10 +197,16 @@ module Generated
         @volumes.map { [ "resource", %(vsphere_virtual_disk" "#{self.class.volume_resource(_1['path'])}) ] }
     end
 
+    # An instance's full DNS name from its file's values ("write", as a change records them), or nil for a file from before
+    # VM-DNS-ZONE, which names no zone.
+    def self.full_dns_name(values)
+      values["dns_zone"] && "#{values['dns_name'] || "#{values.fetch('name')}-vm"}.#{values['dns_zone']}"
+    end
+
     def content = Header.wrap(body)
 
-    def body
-      found = [ (cloud_init_block if requested?), <<~HCL, *@volumes.map { self.class.volume_block(_1) } ].compact.join("\n")
+    def body(former: false)
+      found = [ (cloud_init_block(former:) if requested?), <<~HCL, *@volumes.map { self.class.volume_block(_1) } ].compact.join("\n")
         module "#{name}" {
           source = "../../modules/#{requested? || @disk_label ? 'vm' : 'vm/imported'}"
 
@@ -214,13 +220,17 @@ module Generated
       @moved_from ? found + Moved.block(@moved_from, name) : found
     end
 
+    # The body as the console wrote it before cloud-init was always given the zone: only beside a DNS name of its own.
+    # Such a file on main is still the console's (Runs::InstanceSync), and its next change writes the form above.
+    def former_body = body(former: true)
+
     private
 
-    def cloud_init_block
+    def cloud_init_block(former:)
       # No fleet agent at first boot (FLEET-AGENT-SERVICE): the worker's Ansible run installs it as a service.
       # Its volumes too (VOLUME-DISKS): at first boot, cloud-init formats and mounts them as the volumes step does.
-      # Its DNS name too when it isn't <name>-vm, for the full name first boot gives it (INSTANCE-RENAME).
-      dns = @dns_name && @dns_zone ? { "dns_name" => quoted(@dns_name), "domain" => quoted(@dns_zone) } : {}
+      # Its zone too, and its DNS name when it isn't <name>-vm, for the full name first boot gives it (INSTANCE-RENAME).
+      dns = @dns_zone && (@dns_name || !former) ? { "dns_name" => @dns_name && quoted(@dns_name), "domain" => quoted(@dns_zone) }.compact : {}
       arguments = { "hostname" => quoted(name), **dns, "admin_user" => "var.admin_user", "ssh_keys" => "var.admin_ssh_public_keys" }
       volumes = @volumes.empty? ? "" : "\n\n  volumes = {\n#{aligned(@volumes.to_h { [ _1['name'], _1['unit'].to_s ] }, indent: '    ')}\n  }"
       <<~HCL

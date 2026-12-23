@@ -48,6 +48,7 @@ module Runs
           check_volume_size!(change, log)
           git(log).run([ "git", "checkout", "-b", change.branch ], env: base_env(workspace), chdir: repo.to_s)
           write_files(change, repo, log)
+          refuse_recorded_name!(change, log)
           git(log).run([ "git", "add", "--", *change.paths ], env: base_env(workspace), chdir: repo.to_s)
           git(log).run([ "git", "commit", "-m", change.title, "-m", "Change ##{change.id}, from the Homelab Cloud console." ], env: committer_env(workspace), chdir: repo.to_s)
           head = rev_parse(log, workspace, "HEAD")
@@ -266,6 +267,21 @@ module Runs
       end
     rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
       log.console("Couldn't ask vSphere whether #{name} uses DHCP (#{log.mask(e.message)}): make sure it does before approving.")
+    end
+
+    # A requested instance's DNS name that Cloudflare has a record of already, made by hand or for something else: its apply
+    # would create the instance and then fail on the record. Only the worker asks, and Cloudflare itself (CloudflareRecords):
+    # the form never looks a new name up in DNS, whose "no such name" a resolver may then remember after the record is
+    # made.
+    def refuse_recorded_name!(change, log)
+      return unless change.kind == "request" && (values = change.files.first.to_h["write"])
+
+      dns_name = Generated::InstanceFile.full_dns_name(values) or return
+      if recorded_names(values.fetch("dns_zone"), [ dns_name ]).any?
+        raise Runs::Failure.new("refused", "#{dns_name} already has a DNS record in Cloudflare: remove it there, or choose another name, then request the instance again. Nothing was pushed")
+      end
+
+      log.console("No DNS record in Cloudflare for #{dns_name}.")
     end
 
     # A tenant's root folder on main already (TENANT-CREATE's edge case: left by hand, or by an earlier change): the

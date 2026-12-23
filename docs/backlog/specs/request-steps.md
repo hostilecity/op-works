@@ -61,7 +61,7 @@ In `docs/mockups/console/`, each named `request-steps-*.html`:
 - **Dependencies.** `VmRequest#locked` adds what a ticked service needs. `service_picker_controller.js` shows it at once. Without JavaScript it shows after a post.
 - **Links to the form:** three, each with only `?tenant=`: `instances/index.html.erb:17`, `tenants/show.html.erb:39`, `pages/overview.html.erb:8`. **No link prefills a volume**: Disks attaches one only to an existing instance.
 - **Fixed tenant.** A `?tenant=` that can take an instance is shown as text, with a hidden `fixed`. "Choose another tenant" is a link that loses what was typed. One that can't is explained and nothing is chosen (`VmRequest.refusal`, `tenant_choices`). With no `?tenant=`, the first tenant that can is chosen.
-- **DNS.** Zones come from Cloudflare's last passing check. One zone is chosen; with more, none is. `dns_preview_controller.js` shows `<name>-vm.<zone>`. The name is looked up in DNS, 3 seconds at most.
+- **DNS.** Zones come from Cloudflare's last passing check. One zone is chosen; with more, none is. `dns_preview_controller.js` shows `<name>-vm.<zone>`. The form doesn't look the name up in DNS: the worker asks Cloudflare when it proposes the request.
 - **Capacity.** `Capacity#check` gives fits, past 80% (needs `accept_warning`), over, or no host totals.
 - **A retired instance's name.** If its volumes were kept, the name is refused until all are attached "in step 3" (`name_is_free`). So a problem of the name is fixed on Volumes.
 - **Releases.** `VmRequest#agent_releases` reads the fleet agent's releases, the latest first. With none, the agent is refused with the reason.
