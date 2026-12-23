@@ -185,6 +185,16 @@ module Runs
       end
     end
 
+    # The clone of main, with the approved commit merged into it as GitHub would, never pushed: what main will be.
+    def merge_with_main!(change, log, workspace, head: change.approved_head_sha, again: "rename again")
+      repo = workspace.join("repo").to_s
+      remote_git(log, workspace, [ "git", "fetch", "origin", "refs/heads/#{change.branch}" ], chdir: repo)
+      raise Runs::Failure.new("refused", "#{change.branch} isn't at the commit you approved any more") unless rev_parse(log, workspace, "FETCH_HEAD") == head
+
+      merged = git(log).run([ "git", "merge", "--no-commit", "--no-ff", head ], env: committer_env(workspace), chdir: repo, allow_failure: true)
+      raise Runs::Failure.new("refused", "main changed the same files since this was opened: reject it, then #{again}") unless merged.zero?
+    end
+
     # Fails the change too, when the run fails while the change is still in from: for good on Runs::Final, so Plan again
     # isn't offered and its pull request is closed (CHANGE-PR-CLEANUP).
     def failing_change(change, from:)

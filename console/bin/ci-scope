@@ -55,6 +55,8 @@ module CiScope
     "spec/services/generated/instance_file_spec.rb" => [ "#{INSTANCES}.tf", "tf-config/modules/placement/main.tf", "tf-config/test-instance-file/**/*", ".gitignore" ],
     # The hand test's request, which the worker's is held to.
     "spec/services/vsphere_disks_spec.rb" => [ "tf-config/test-rename/detach.xml" ],
+    # The role's names for what a change's own run asks of it.
+    "spec/services/runs/volume_ansible_spec.rb" => [ "ansible/roles/volumes/tasks/main.yml" ],
     "spec/services/runs/console_key_spec.rb" => [ "#{INSTANCES}.tf", "tf-config/shared.tfvars", "tf-config/modules/vm/main.tf" ],
     "spec/jobs/backup_folder_spec.rb" => [ "ansible/roles/backup_agent/**/*" ],
     "spec/services/generated/moved_spec.rb" => [ "tf-config/test-instance-file/renamed/**/*" ],

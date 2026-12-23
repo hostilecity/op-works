@@ -80,9 +80,10 @@ RSpec.describe "Detach runs" do
   end
 
   # Try again, and the apply it goes on with when the approval stands.
-  def try_again!
+  def try_again!(main: main_sha)
     expect(change.reload.plan_again!(actor: operator)).to be(true)
-    answer("head", change.merged? ? merge_sha : approved_sha)
+    answer("head", change.merged? ? merge_sha : main)
+    answer("branch_head", approved_sha)
     Runs::ProposeJob.perform_now(Run.where(job_type: "propose").last.id)
     change.reload.applying? ? apply! : change
   end
@@ -182,7 +183,8 @@ RSpec.describe "Detach runs" do
       services = Generated::ServicesFile.new(tenant: "legacy/fleet", name: "db-1", services: { "docker" => {}, "postgres" => { "app_user" => "app", "app_databases" => %w[app], "app_password" => { "secret" => "APP_PASSWORD" }, "data_volume" => "logs" } }, catalog: ServiceCatalog.new(Rails.root.join("..")))
       FileUtils.mkdir_p(fake.join("files", services.path).dirname)
       fake.join("files", services.path).write(services.content)
-      %w[ansible].each { |folder| FileUtils.cp_r(Rails.root.join("..", folder), fake.join("files")) unless fake.join("files", folder, "roles").exist? }
+      FileUtils.mkdir_p(fake.join("files/ansible"))
+      FileUtils.cp_r(Rails.root.join("../ansible/roles"), fake.join("files/ansible"))
       apply!
       nothing_done("PostgreSQL data directory is on /srv/logs: it can't be detached while a service uses it")
     end
@@ -281,6 +283,13 @@ RSpec.describe "Detach runs" do
         expect([ guest.mounted, guest.calls.map(&:first) ]).to eq([ true, unmounted ? [ :mount ] : [] ])
         expect(change.detach_facts).to eq("vm" => "vm-1", "unit" => 2)
       end
+    end
+
+    # Its own commit's plan would undo what was applied since.
+    it "is planned merged with main as it is now when it is tried again" do
+      died
+      expect(try_again!(main: "e" * 40)).to have_attributes(state: "waiting_for_approval", head_sha: approved_sha, base_sha: "e" * 40)
+      expect(tool_calls("git").map { _1["args"].first(3) }).to include([ "checkout", "--detach", "e" * 40 ], [ "merge", "--no-commit", "--no-ff" ])
     end
 
     it "ends when its pull request was closed or can't merge, and a volumes run mounts the volume" do

@@ -148,7 +148,7 @@ module Runs
       raise Runs::Final.new("refused", "pull request ##{change.pr_number} #{PULL_GONE.fetch(status)} make a new request if it's still needed; nothing was planned") unless status == :open
 
       in_workspace(run) do |workspace|
-        main = clone(log, workspace)
+        main = clone(log, workspace, depth: (1 unless change.detach?))
         if on && main != on
           raise Runs::Final.new("refused", "main changed after this was approved, so it can't go on: the console closes pull request ##{change.pr_number}. If the volume is still there, delete it again")
         end
@@ -167,6 +167,7 @@ module Runs
         base = change.base_sha.presence || rev_parse(log, workspace, "HEAD^1")
         run.update_columns(commit_sha: head)
         refuse_taken_names!(change, log)
+        base = on_main_now(change, log, workspace, main:, head:) if change.detach?
         plan = replannable(change, head) { plan_head(change, run, log, workspace) }
         run.update_columns(summary: plan.summary)
         next if goes_on?(change, run, plan, log)
@@ -174,6 +175,14 @@ module Runs
         waits_for_approval!(change, run, plan, head_sha: head, base_sha: base, workspace:, **head_facts(change, workspace, before))
         log.console("#{plan.summary} Pull request ##{change.pr_number}'s head, planned again, waits for approval.")
       end
+    end
+
+    # A Detach is planned as its apply plans it, merged with main as it is now: its own commit's plan would undo what was
+    # applied since, and be refused every time. The main it then stands on.
+    def on_main_now(change, log, workspace, main:, head:)
+      git(log).run([ "git", "checkout", "--detach", main ], env: base_env(workspace), chdir: workspace.join("repo").to_s)
+      merge_with_main!(change, log, workspace, head:, again: "ask for it again")
+      main
     end
 
     # Its names, which it didn't hold while it was failed: another's by now, or with a record in Cloudflare. It still
