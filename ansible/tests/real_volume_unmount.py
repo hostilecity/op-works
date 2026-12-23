@@ -68,9 +68,9 @@ class RealUnmountTest(unittest.TestCase):
 
     def clean_up(self):
         self.release()
+        sh("swapoff", POINT / "swap", check=False)
         for _ in range(3):
             sh("umount", POINT, check=False)
-        sh("umount", BELOW, check=False)
         sh("chattr", "-i", POINT, check=False)
         for link in self.links:
             link.unlink(missing_ok=True)
@@ -112,7 +112,7 @@ class RealUnmountTest(unittest.TestCase):
         return "i" in sh("lsattr", "-d", POINT).stdout.split()[0]
 
     def nothing_left_behind(self):
-        self.assertFalse(BELOW.exists(), "the script left its own mount")
+        self.assertNotIn(str(BELOW), sh("findmnt", "-rn", "-o", "TARGET").stdout, "the script left its own mount")
 
     def test_proves_nothing_has_it_then_opens_the_folder_when_it_is_mounted_again(self):
         result = self.unmount("--prove")
@@ -169,6 +169,61 @@ class RealUnmountTest(unittest.TestCase):
         self.assertRegex(result.stderr, rf"couldn't unmount {POINT}: \S+ \(process {os.getpid()}\) still uses it")
         self.assertTrue(self.mounted())
         self.nothing_left_behind()
+
+    def test_names_a_loop_device_and_a_swap_file_which_no_process_has_open(self):
+        image = POINT / "disk.img"
+        with open(image, "wb") as f:
+            f.truncate(1024 * 1024)
+        self.loops.append(sh("losetup", "-f", "--show", image).stdout.strip())
+        self.assertIn(f"the loop device {self.loops[-1]} on {image} still uses it", self.unmount("--prove").stderr)
+        sh("losetup", "-d", self.loops.pop())
+        swap = POINT / "swap"
+        swap.write_bytes(b"\0" * 4 * 1024 * 1024)
+        swap.chmod(0o600)
+        sh("mkswap", swap)
+        if sh("swapon", swap, check=False).returncode != 0:
+            self.skipTest("this machine takes no swap file")
+        self.assertIn(f"the swap file {swap} still uses it", self.unmount("--prove").stderr)
+        self.assertTrue(self.mounted())
+
+    def test_refuses_one_unmounted_lazily_and_names_who_still_has_it(self):
+        with open(POINT / "kept.txt"):
+            sh("umount", "-l", POINT)
+            self.assertFalse(self.mounted())
+            result = self.unmount("--prove")
+        self.assertEqual(result.returncode, 1)
+        self.assertRegex(result.stderr, rf"{POINT} was unmounted, but \S+ \(process {os.getpid()}\) still has files open on it")
+
+    # As a unit with RequiresMountsFor=/srv/<name> does.
+    def test_refuses_when_systemd_mounts_it_back_as_the_fstab_line_goes(self):
+        self.stand_in("systemctl", f"mount -L {LABEL} {POINT}; exit 0")
+        result = self.unmount("--prove")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"{LABEL} was unmounted, but it is mounted again at {POINT}", result.stderr)
+        self.assertTrue(self.mounted())
+
+    # However it ends while it looks at the folder underneath: this machine's mounts are as they were, the volume's too.
+    def test_leaves_no_mount_of_its_own_when_it_is_stopped_or_killed_while_it_looks(self):
+        self.stand_in("chattr", 'touch "$OPW_TEST_LOOKING"; sleep 2')
+        looking = self.dir / "looking"
+        for stop in (signal.SIGTERM, signal.SIGKILL):
+            with self.subTest(stop.name):
+                script = subprocess.Popen(["/bin/sh", str(FILES / "opw-volume-unmount.sh"), "--prove", NAME], env=dict(self.env(), OPW_TEST_LOOKING=str(looking)), stderr=subprocess.DEVNULL)
+                for _ in range(200):
+                    if looking.exists():
+                        break
+                    time.sleep(0.05)
+                self.assertTrue(looking.exists(), "it never looked")
+                self.nothing_left_behind()  # nor is it seen while it looks
+                script.send_signal(stop)
+                script.wait()
+                self.nothing_left_behind()
+                self.assertTrue(self.mounted())
+                self.assertEqual((POINT / "kept.txt").read_text(), "kept")
+                looking.unlink()
+                time.sleep(2.5)  # its look ends by itself
+        (self.bin / "chattr").unlink()
+        self.assertEqual(self.unmount("--prove").returncode, 0)
 
     def test_checks_a_services_folder_again_only_while_it_is_mounted(self):
         self.assertEqual(self.unmount("--prove", folders=("postgresql",)).returncode, 0)

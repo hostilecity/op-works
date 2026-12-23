@@ -141,18 +141,20 @@ fi
 [ "$(readlink -f "$(findmnt -no SOURCE "$mount_point")")" = "$disk" ] || fail "$mount_point is mounted from another disk than SCSI unit $unit's"
 
 # The folder underneath, which opw-volume-unmount --prove closed (chattr +i) so nothing was written there meanwhile: open
-# again, now that the volume is over it. Looked at through a mount of the system disk's /srv alone. The volume is mounted
-# and works either way, so failing at this stops nothing: the next run tries again.
+# again, now that the volume is over it. Looked at through a mount of the system disk's /srv alone, in a mount namespace of
+# its own, which goes with its last process: this machine's mounts never have it. The volume is mounted and works either
+# way, so nothing here stops the run: the next one tries again.
 below="$root/run/opw-volume.below"
-mkdir -p "$below"
-if mount --bind "$root/srv" "$below" 2> /dev/null; then
-  mount --make-private "$below" 2> /dev/null || true
-  case $(lsattr -d "$below/$name" 2> /dev/null | cut -d' ' -f1) in
-    *i*)
-      if chattr -i "$below/$name"; then changed=yes; else echo "opw-volume: couldn't open $mount_point on the system disk again" >&2; fi
-      ;;
+# shellcheck disable=SC2016 # its own arguments
+if mkdir -p "$below" && opened=$(unshare --mount --propagation private /bin/sh -c '
+  mount --bind "$1" "$2" || exit 1
+  case $(lsattr -d "$2/$3" 2> /dev/null | cut -d" " -f1) in
+    *i*) chattr -i "$2/$3" && echo opened ;;
   esac
-  umount "$below" || echo "opw-volume: couldn't unmount $below" >&2
+' sh "$root/srv" "$below" "$name"); then
+  if [ -n "$opened" ]; then changed=yes; fi
+else
+  echo "opw-volume: couldn't open $mount_point on the system disk again; the volume is mounted all the same" >&2
 fi
 rmdir "$below" 2> /dev/null || true
 
