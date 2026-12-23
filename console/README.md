@@ -87,6 +87,14 @@ The first deploy warns that no console answered the pause: there is none yet. To
 
 **After a rollback past the 8-hour codes (#416).** A release from before them doesn't know the column that says until when a code counts. If an authenticator is replaced or reset while it runs, codes accepted from the old one count again once the newer release is back. So after a rollback, end every session before you deploy forward again. On the console instance: `bin/rails runner 'OperatorSession.where(revoked_at: nil).find_each(&:revoke!)'`. Everyone then signs in again.
 
+**A newer kamal-proxy.** Kamal refuses to deploy to an older kamal-proxy than it needs. So Deploy replaces one older than `version` in `config/deploy.yml` before it deploys, and the console is away for some seconds. If that is cut off, the console stays down:
+
+- **Forward:** run Deploy again. It replaces the old one whether it runs or is stopped. If it still fails, SSH to the console instance, run `docker rm -f kamal-proxy`, then run Deploy again.
+- **Back, at once:** on the console instance, `docker start kamal-proxy`, when `docker ps -a` still shows the old one there, stopped.
+- **The pause first:** with kamal-proxy down, Deploy goes on without asking the console to pause its runs. If it stops with "couldn't reach the console" instead (TLS, or no answer in time), run it by hand with "skip pause", once you know that no run is going.
+
+The certificate and key are files on the instance and the routes are in the `kamal-proxy-config` volume, so none of this loses them.
+
 **A deploy lock left behind.** Kamal holds a lock on the VM while it deploys. If a deploy is cancelled, the workflow releases the lock that run took. If that fails (its clean-up is cut off, or the runner stops), the next deploy says "Deploy lock found". Check that no Deploy run is going, then remove it on the VM: `ssh DEPLOY_USER@DEPLOY_HOST 'rm -r ~/.kamal/lock-console'`. From a computer with Kamal and the deploy settings, `kamal lock status` shows whose it is and `kamal lock release` does the same.
 
 ## CI
