@@ -77,6 +77,20 @@ RSpec.describe "bin/ci-specs" do
     end
   end
 
+  it "runs in bin/ci whole, or as the part asked for, with the checks in a part of their own" do
+    run = lambda do |part|
+      script = 'require "active_support"; CI = Class.new { def self.run(&steps) = new.instance_eval(&steps); def step(title, *command) = puts("#{title}: #{command.join(" ")}") }; load ARGV[0]'
+      out, status = Open3.capture2e({ "CI_PART" => part, "GITHUB_ACTIONS" => nil }, RbConfig.ruby, "-e", script, Rails.root.join("config/ci.rb").to_s)
+      [ status.success?, out.lines(chomp: true) ]
+    end
+    whole = run.(nil).last
+    expect(whole.map { _1[/\A[^:]+(?:: [A-Z]\w+)?/] }).to include("Setup", "Style: Ruby", "Security: Brakeman", "Tests: RSpec")
+    expect(whole.last).to eq("Tests: RSpec: CI=1 COVERAGE_MINIMUM=100 bundle exec rspec")
+    expect(run.("checks").last).to eq(whole[..-2])
+    expect(run.("2/4").last).to eq([ *whole.first(2), "Tests: RSpec, part 2/4: bin/ci-specs run 2/4" ])
+    expect(run.("x")).to eq([ false, [ "CI_PART is checks, or a part of the specs such as 2/4" ] ])
+  end
+
   it "refuses what isn't a part" do
     [ %w[list 5/4], %w[list 0/4], %w[run x], %w[merge x y], [] ].each { |args| expect(ci_specs(*args).last).not_to be_success, args.join(" ") }
   end

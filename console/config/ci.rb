@@ -1,7 +1,7 @@
 # Run using bin/ci, which runs all of it. Console CI runs it in parts, at once, so nobody waits for the whole suite in one
 # job (CI-PARALLEL): CI_PART=checks is everything but the specs, CI_PART=2/4 a part of the specs, whose coverage
 # bin/ci-specs then counts with the others'.
-part = ENV["CI_PART"].presence
+part = ENV["CI_PART"]
 abort "CI_PART is checks, or a part of the specs such as 2/4" unless part.nil? || part == "checks" || part.match?(%r{\A\d+/\d+\z})
 specs, checks = part != "checks", part.nil? || part == "checks"
 
