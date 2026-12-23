@@ -7,6 +7,11 @@ import unittest
 from pathlib import Path
 
 import yaml
+from ansible.parsing.dataloader import DataLoader
+from ansible.plugins.loader import init_plugin_loader
+from ansible.template import Templar, trust_as_template
+
+init_plugin_loader()
 
 ROOT = Path(__file__).resolve().parent.parent
 KEPT = ("docker", "postgres")
@@ -76,6 +81,34 @@ class ConsoleKeptTest(unittest.TestCase):
             for meta in (ROOT / "roles" / role).glob("meta/main.yml"):
                 self.assertFalse((yaml.safe_load(meta.read_text()) or {}).get("dependencies"), role)
         self.assertEqual(set(found), set(KNOWN), found)
+
+    def test_each_redeploy_is_stopped_first_where_postgres_must_keep_running(self):
+        role = ROOT / "roles" / "backup_agent"
+        read = lambda name: list(tasks(yaml.safe_load((role / "tasks" / name).read_text())))
+        defaults = {k: v for k, v in yaml.safe_load((role / "defaults/main.yml").read_text()).items() if k == "backup_agent_keep_postgres"}
+
+        def stops(the_task, **given):
+            self.assertNotIn("when", the_task)
+            self.assertFalse({"ignore_errors", "failed_when"} & set(the_task))
+            templar = Templar(loader=DataLoader(), variables={**defaults, **given})
+            return not all(templar.evaluate_conditional(trust_as_template(c)) for c in the_task["ansible.builtin.assert"]["that"])
+
+        def before(found, name):
+            """The one assert on backup_agent_keep_postgres, and that it comes before the task or include called name."""
+            guards = [i for i, t in enumerate(found) if "backup_agent_keep_postgres" in str(t.get("ansible.builtin.assert"))]
+            self.assertEqual(len(guards), 1, name)
+            self.assertLess(guards[0], next(i for i, t in enumerate(found) if t.get("name") == name))
+            return found[guards[0]]
+
+        dump = before(read("pg_dump.yml"), "Redeploy postgres without pgBackRest (a restart of a few seconds)")
+        rest = before(read("main.yml"), "Back up by pgBackRest")
+        self.assertIn("Redeploy postgres with pgBackRest (a restart of a few seconds)", [t.get("name") for t in read("pgbackrest.yml")])
+        for keep in (True, False):
+            for there in (True, False):
+                self.assertEqual(stops(dump, backup_agent_keep_postgres=keep, backup_agent_pgbackrest_compose={"stat": {"exists": there}}), keep and there)
+            for method in ("pgbackrest", "pg_dump"):
+                self.assertEqual(stops(rest, backup_agent_keep_postgres=keep, backup_agent_method=method), keep and method == "pgbackrest")
+        self.assertFalse(stops(dump, backup_agent_pgbackrest_compose={"stat": {"exists": True}}))  # any other instance
 
     def test_it_would_find_one(self):
         for task in ({"ansible.builtin.command": {"argv": ["docker", "restart", "postgres"]}}, {"ansible.builtin.shell": "systemctl restart docker"}, {"ansible.builtin.service": {"name": "docker", "state": "restarted"}},

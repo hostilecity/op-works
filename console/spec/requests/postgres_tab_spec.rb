@@ -476,6 +476,7 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
       dump("console-postgres-tab")
       expect(page.at_css("#pg_upgrade")).to be_nil
       expect(page.at_css("#pg_upgrade_blocked").text).to eq("Runs this console: can't be upgraded")
+      expect([ page.at_css("#postgres_kept")&.text, page.at_css("#edit_postgres"), page.at_css("#remove_postgres") ]).to eq([ "Runs this console: change it by hand", nil, nil ])
       expect(page.at_css("section#hygiene").text).not_to include("Upgrade from")
       expect(page.css("section#backups .pg-actions").first.css("button, a").map(&:text)).to eq([ "Back up now", "Test restore", "Restore…", "Check backups now", "Edit settings" ])
 

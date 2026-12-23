@@ -88,6 +88,7 @@ RSpec.describe ServicesRequest do
     allow(MoveRequest).to receive(:console_named?).and_return(true)
     Instance.create!(tenant: "legacy/shadetree", name: "stats", address: "module.stats", in_git: true, in_state: true, dns_name: "stats.example.net")
     kept = postgres.merge("kamal_network" => "kamal", "kamal_subnet" => "172.30.9.0/24")
+    recorded(services: form(inputs: { "postgres" => kept }).services.slice("docker", "postgres"))
     asked = ->(network, hostname) { form(selected: { "docker" => "1", "postgres" => "1", "plausible" => "1" }, inputs: { "postgres" => network, "plausible" => { "hostname" => hostname } }).tap(&:valid?).errors.full_messages }
     database = a_string_including("its PostgreSQL stays on the kamal network")
     expect(asked.(postgres, "stats.example.net")).to match([ database ])
@@ -104,6 +105,13 @@ RSpec.describe ServicesRequest do
     by_hand = [ "stg-shadetree runs this console: change its Docker and PostgreSQL by hand." ]
     expect(asked.("docker" => {}, "postgres" => now.merge("app_databases" => %w[shadetree_staging more]))).to eq(by_hand)
     expect(asked.("docker" => {}, "postgres" => now, "backup_agent" => { "method" => "pg_dump", "databases" => %w[shadetree_staging], "interval" => "daily", "at" => "02:00" })).to eq([])
+    # Nor removes either, or adds one: approved, that would do nothing.
+    expect(asked.("docker" => {})).to eq(by_hand)
+    expect(asked.({})).to eq(by_hand)
+    InstanceService.last.update!(services: {})
+    expect(asked.("docker" => {})).to eq(by_hand)
+    expect(asked.("docker" => {}, "postgres" => now)).to eq(by_hand)
+    InstanceService.last.update!(services: { "docker" => {}, "postgres" => now })
     allow(MoveRequest).to receive(:console_named?).and_return(false)
     expect(asked.("docker" => {}, "postgres" => now.merge("app_databases" => %w[shadetree_staging more]))).to eq([])
   end

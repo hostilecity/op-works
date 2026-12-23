@@ -114,6 +114,7 @@ RSpec.describe "Docker tab", :signed_in, type: :request do
       expect(words(page.at_css("#docker_blocked"))).to eq("Runs this console: can't restart")
       expect(page.css(".docker-act a").map(&:text).uniq).to eq([ "Logs" ])
       expect(page.at_css("#docker_images")).to be_nil
+      expect([ words(page.at_css("#docker_kept_console")), page.at_css("#remove_docker") ]).to eq([ "Runs this console: change it by hand", nil ])
       expect(page.css(".docker-trouble").map { words(_1) }).to eq([ "It can't look up names. Restart it by hand." ])
       expect(words(tab(dialog: "container", container: "kamal-proxy").at_css("#docker_dialog dl dd:last-child"))).to eq("No. Restart it by hand")
       expect { post restart_services_instance_path(web) }.not_to change(Run, :count)
