@@ -12,6 +12,8 @@ class VsphereGuestinfo
   class Fault < Error; end
   # The account lacks a privilege the request needs: it was not done.
   class Denied < Fault; end
+  # The same, said by a task that failed for it, rather than by the answer to a request.
+  class TaskDenied < Denied; end
   # A task that failed because the file or folder it names isn't there.
   class NotFound < Error; end
 
@@ -252,7 +254,7 @@ class VsphereGuestinfo
     kinds = faults(info)
     return NotFound if kinds.include?("FileNotFound")
 
-    kinds.include?("NoPermission") ? Denied : Error
+    kinds.include?("NoPermission") ? TaskDenied : Error
   end
 
   def find(search_index, inventory_path)

@@ -104,18 +104,24 @@ module Integrations
 
       # Whether a volume can be taken off its instance, by the surest way that works on this host. Kept with the result, so
       # Detach asks the same way (Integrations::RemoveDisk). A role read from an instance counts only when it agrees that the
-      # account has what this test found it to have: an answer that doesn't is no answer.
+      # account has what this test found it to have: an answer that doesn't is no answer. When the two differ on this
+      # privilege itself, neither is believed.
       def remove_disk(manager, held)
         role = instance_role(manager)
         role = nil unless role && (self.class::NEEDED & held - role).empty? && (self.class::NEEDED & held).any?
         way = role ? "instance" : @way
-        found = role ? role.include?(REMOVE_DISK) : remove_disk_in(held)
+        asked = remove_disk_in(held)
+        found = role ? role.include?(REMOVE_DISK) : asked
+        differ = !asked.nil? && found != asked
+        found = nil if differ
         fields = { "remove_disk" => { "held" => { true => "yes", false => "no" }.fetch(found, "unknown"), "way" => way } }
         said = "as #{WAYS.fetch(way)} #{way == 'instance' ? 'says' : 'say'}"
         case found
         when true then passed("Can take a volume off an instance: holds Virtual machine > Change Configuration > Remove disk (#{REMOVE_DISK}), #{said}", fields)
         when false then optional_failed("Can't take a volume off an instance: lacks Virtual machine > Change Configuration > Remove disk (#{REMOVE_DISK}), #{said}. Only Detach needs it", fields)
-        else optional_failed("Couldn't tell whether it can take a volume off an instance (#{REMOVE_DISK}): a group on the host has that privilege, and whether the account is in it can't be read", fields)
+        else
+          why = differ ? "#{WAYS.fetch('instance')} and #{WAYS.fetch(@way)} say different things" : "a group on the host has that privilege, and whether the account is in it can't be read"
+          optional_failed("Couldn't tell whether it can take a volume off an instance (#{REMOVE_DISK}): #{why}", fields)
         end
       end
 

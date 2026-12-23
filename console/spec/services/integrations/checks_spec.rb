@@ -606,6 +606,19 @@ RSpec.describe Integrations::Check do
           expect(told[2]).to eq("held" => "yes", "way" => "account")
         end
 
+        it "says it can't tell when an instance's role and the session's answer differ on it" do
+          roles(10 => [ *needed, remove ], 11 => needed)
+          words = "Couldn't tell whether it can take a volume off an instance (#{remove}): this session's own role on an instance and this session's privileges on the host say different things"
+          session!(*needed)
+          instance!(10)
+          expect(told).to eq([ false, true, { "held" => "unknown", "way" => "instance" }, words ])
+          session!(*needed, remove)
+          instance!(11)
+          expect(told).to eq([ false, true, { "held" => "unknown", "way" => "instance" }, words ])
+          instance!(10)
+          expect(told[2]).to eq("held" => "yes", "way" => "instance")
+        end
+
         it "says it can't tell when only a group has it" do
           permissions([ "svc-console", 10 ], [ "Operators", 11, true ])
           roles(10 => needed, 11 => [ remove ])

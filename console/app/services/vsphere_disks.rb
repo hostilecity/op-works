@@ -32,7 +32,7 @@ class VsphereDisks < VsphereGuestinfo
 
   # The VM called name as it is now, or nil when there is none.
   def machine(name)
-    session(name) { |content, vm| described(content, vm) }
+    session(name) { |content, vm| with_system_disk(described(content, vm)) }
   end
 
   # Every VM on the host is looked at, whatever its name: only when none has the file is the volume off.
@@ -40,8 +40,11 @@ class VsphereDisks < VsphereGuestinfo
     file = self.class.file(path)
     connected do |content|
       folder = find(text(content, "searchIndex"), "#{DATACENTER}/vm") or raise Error, "the host has no VM folder"
+      vms = references(object_properties(content, "Folder", folder, "childEntity"), "childEntity")
+      raise Error, "the host listed no VMs, so its answer can't be trusted" if vms.empty?
+
       names, unread = [], []
-      references(object_properties(content, "Folder", folder, "childEntity"), "childEntity").each do |vm|
+      vms.each do |vm|
         machine = described(content, vm)
         names << machine.name if machine.has?(file)
       rescue Error => e
@@ -56,16 +59,18 @@ class VsphereDisks < VsphereGuestinfo
   # Takes the disk with exactly this file off the VM called name, keeping the file, and reads the VM again: every other disk
   # must be as it was. id: the VM the owner approved. unit: the volume's. Returns the VM as it is now.
   #
-  # NotTaken: what is there isn't that, so nothing was sent. Denied and Fault: the host refused, and nothing was done. Any
-  # other Error, or no answer: it may have been, so the VM is to be read again.
+  # NotTaken: what is there isn't that, so nothing was sent. Denied and Fault: the host refused, and nothing was done: its
+  # answer to the request itself, or to a read before it, or its task that failed for want of the privilege. Any other
+  # Error, or no answer: it may have been done, so the VM is to be read again. So is whatever fails once it was sent.
   def take_off(name, path, id:, unit:)
     file = self.class.file(path)
     session(name) do |content, vm|
-      before = described(content, vm)
+      before = with_system_disk(described(content, vm))
       disk = removable!(before, file, id:, unit:)
-      task = soap(self.class.removal(before, disk)).at_xpath("//vim25:returnval", NS)&.text
-      wait_task(content, task)
-      after = described(content, vm)
+      after = once_sent(soap(self.class.removal(before, disk))) do |task|
+        wait_task(content, task)
+        with_system_disk(described(content, vm))
+      end
       raise Error, "#{name} still has #{file} after the host took it off" if after.has?(file)
       raise Error, "#{name}'s other disks aren't as they were after #{file} was taken off" unless after.disks == before.disks - [ disk ]
 
@@ -87,6 +92,7 @@ class VsphereDisks < VsphereGuestinfo
   # The one disk that may be taken off, or NotTaken saying why not. Also for a look before anything is touched.
   def removable!(machine, file, id:, unit:)
     name = machine.name
+    raise NotTaken, "the host didn't say which VM #{name} is, or its version" if machine.id.blank? || machine.version.blank?
     raise NotTaken, "#{name} isn't the VM it was: it was made again since" unless machine.id == id
     raise NotTaken, "#{name} has a snapshot: remove it in ESXi first" if machine.snapshots
 
@@ -97,31 +103,58 @@ class VsphereDisks < VsphereGuestinfo
     raise NotTaken, "#{file} is under another file on #{name}, as after a snapshot: remove it in ESXi first" unless disk.chain == [ file ]
     raise NotTaken, "#{file} is #{name}'s system disk" if disk.system?
     raise NotTaken, "#{file} is at SCSI unit #{disk.unit} on #{name}, not #{unit}" unless disk.unit == unit
+    raise NotTaken, "the host didn't say which device #{file} is on #{name}" if disk.key.blank? || disk.controller.blank?
 
     disk
   end
 
   private
 
+  # What follows the request, given its task: a refusal here (its task gone or not to be read, the session ended) says
+  # nothing of the request, so it is a plain Error. Only the task's own failure for want of the privilege stays Denied.
+  def once_sent(answer)
+    task = answer.at_xpath("//vim25:returnval", NS)&.text.presence or raise Error, "the host named no task for the request"
+    yield task
+  rescue TaskDenied
+    raise
+  rescue Error => e
+    raise Error, e.message
+  end
+
+  # For the VM being changed: an answer without its system disk would read as a volume that is off already. Another VM may
+  # have none, or have it at another unit.
+  def with_system_disk(machine)
+    raise Error, "the host didn't list #{machine.name}'s system disk, so its answer can't be trusted" unless machine.disks.any?(&:system?)
+
+    machine
+  end
+
   def described(content, vm)
     found = properties(content, vm, "name", "config.uuid", "config.changeVersion", "config.hardware.device", "runtime.powerState", "snapshot")
     value = ->(path) { found.at_xpath("//vim25:propSet[vim25:name='#{path}']/vim25:val", NS) }
-    disks = disks_in(value.("config.hardware.device"))
-    # An answer without them would read as a volume that is off already.
-    raise Error, "the host didn't list #{value.('name')&.text || vm}'s system disk, so its answer can't be trusted" unless disks.any?(&:system?)
+    raise Error, "the host didn't say everything asked about #{value.('name')&.text || vm}" if found.at_xpath("//vim25:missingSet", NS)
 
+    disks = disks_in(value.("config.hardware.device"))
     snapshots = value.("snapshot")
-    files = snapshots ? snapshots.xpath(".//vim25:snapshot[@type='VirtualMachineSnapshot']|.//vim25:currentSnapshot", NS).map(&:text).uniq.flat_map { snapshot_files(content, _1) } : []
+    files = snapshots ? snapshot_references(snapshots).flat_map { snapshot_files(content, _1) } : []
     Machine.new(reference: vm, name: value.("name")&.text, id: value.("config.uuid")&.text, version: value.("config.changeVersion")&.text, power: value.("runtime.powerState")&.text,
                 snapshots: !snapshots.nil?, disks:, snapshot_files: files.uniq)
+  end
+
+  def snapshot_references(snapshots)
+    found = snapshots.xpath(".//vim25:snapshot[@type='VirtualMachineSnapshot']|.//vim25:currentSnapshot", NS).map(&:text).uniq
+    raise Error, "the host didn't say which snapshots a VM has" if found.empty? || found.any?(&:blank?)
+
+    found
   end
 
   def snapshot_files(content, snapshot)
     disks_in(object_properties(content, "VirtualMachineSnapshot", snapshot, "config.hardware.device")).flat_map(&:chain)
   end
 
+  # Every VM and snapshot has devices, its controllers at least: an answer with none isn't one with no disks.
   def disks_in(node)
-    return [] unless node
+    raise Error, "the host didn't list a VM's devices" unless node&.at_xpath(".//vim25:VirtualDevice", NS)
 
     node.xpath(".//vim25:VirtualDevice[vim25:capacityInKB]", NS).map do |device|
       at = ->(path) { device.at_xpath(path, NS)&.text }

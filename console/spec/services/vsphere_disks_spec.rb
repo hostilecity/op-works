@@ -29,8 +29,10 @@ RSpec.describe VsphereDisks do
   def backing(chain, tag = "backing") = chain.empty? ? "" : %(<#{tag} xsi:type="VirtualDiskFlatVer2BackingInfo"><fileName>#{chain.first}</fileName><diskMode>persistent</diskMode>#{backing(chain.drop(1), 'parent')}</#{tag}>)
 
   def devices(disks)
+    return "" if disks.nil?
+
     %(<VirtualDevice xsi:type="ParaVirtualSCSIController"><key>1000</key><busNumber>0</busNumber></VirtualDevice>) +
-      disks.map { %(<VirtualDevice xsi:type="VirtualDisk"><key>#{_1[:key]}</key>#{backing(_1[:chain])}<controllerKey>1000</controllerKey><unitNumber>#{_1[:unit]}</unitNumber><capacityInKB>10485760</capacityInKB></VirtualDevice>) }.join
+      disks.map { %(<VirtualDevice xsi:type="VirtualDisk"><key>#{_1[:key]}</key>#{backing(_1[:chain])}<controllerKey>#{_1.fetch(:controller, 1000)}</controllerKey><unitNumber>#{_1[:unit]}</unitNumber><capacityInKB>10485760</capacityInKB></VirtualDevice>) }.join
   end
 
   # snapshots: { reference => its disks }, one under the other.
@@ -41,10 +43,10 @@ RSpec.describe VsphereDisks do
 
   def described(ref)
     vm = vms.fetch(ref)
-    return fault("inaccessible") if vm[:broken]
+    return vm[:broken].is_a?(Hash) ? vm[:broken] : fault("inaccessible") if vm[:broken]
 
-    found(ref, [ "name", vm[:name] ], [ "config.uuid", vm.fetch(:id, "uuid-#{ref}") ], [ "config.changeVersion", "2026-12-23T10:22:00.1Z" ], [ "config.hardware.device", devices(vm[:disks]) ],
-          [ "runtime.powerState", vm.fetch(:power, "poweredOn") ], *([ snapshot(vm) ] if vm[:snapshots]))
+    found(ref, [ "name", vm[:name] ], [ "config.uuid", vm.fetch(:id, "uuid-#{ref}") ], [ "config.changeVersion", vm.fetch(:version, "2026-12-23T10:22:00.1Z") ], [ "config.hardware.device", devices(vm[:disks]) ],
+          [ "runtime.powerState", vm.fetch(:power, "poweredOn") ], *([ snapshot(vm) ] if vm[:snapshots])).then { |given| vm[:missing] ? given.merge(body: given[:body].sub("</objects>", "<missingSet><path>snapshot</path></missingSet></objects>")) : given }
   end
 
   def answer(body)
@@ -63,7 +65,7 @@ RSpec.describe VsphereDisks do
       sent << body[%r{<soapenv:Body>(.*)</soapenv:Body>}m, 1]
       done = host.fetch(:reconfigure).call
       done.is_a?(Hash) ? done : ok(%(<ReconfigVM_TaskResponse xmlns="urn:vim25"><returnval>task-1</returnval></ReconfigVM_TaskResponse>))
-    when /<vim25:obj type="Task">/ then found("task-1", [ "info", host.fetch(:task, "<state>success</state>") ])
+    when /<vim25:obj type="Task">/ then host.fetch(:task, "<state>success</state>").then { _1.is_a?(Hash) ? _1 : found("task-1", [ "info", _1 ]) }
     else raise "the stand-in has no answer to #{body}"
     end
   end
@@ -111,6 +113,38 @@ RSpec.describe VsphereDisks do
     expect { take_off }.to raise_error { expect(_1).to be_instance_of(described_class::Error) }
   end
 
+  # The disk is off by then: none of these may say that nothing was done.
+  it "never says that nothing was done for a refusal after the request was sent" do
+    denied = fault("Permission to perform this operation was denied.", %(<x xsi:type="NoPermission"/>))
+    gone = fault("The object has already been deleted.", %(<x xsi:type="ManagedObjectNotFound"/>))
+    ended = fault("The session is not authenticated.", %(<x xsi:type="NotAuthenticated"/>))
+    off = host[:reconfigure]
+    [ denied, gone, ended ].each do |given|
+      vms["42"] = { name: "db-1", disks: [ root, data, logs ] }
+      host[:task] = given # reading the task
+      expect { take_off }.to raise_error { expect(_1).to be_instance_of(described_class::Error) }
+      host.delete(:task)
+      vms["42"] = { name: "db-1", disks: [ root, data, logs ] }
+      host[:reconfigure] = -> { off.call && vms["42"].store(:broken, given) && nil } # reading the VM again
+      expect { take_off }.to raise_error { expect(_1).to be_instance_of(described_class::Error) }
+      host[:reconfigure] = off
+    end
+    vms["42"] = { name: "db-1", disks: [ root, data, logs ] }
+    host[:reconfigure] = -> { off.call && ok(%(<ReconfigVM_TaskResponse xmlns="urn:vim25"/>)) }
+    expect { take_off }.to raise_error { expect([ _1.class, _1.message ]).to eq([ described_class::Error, "the host named no task for the request" ]) }
+    expect(sent.size).to eq(7)
+  end
+
+  it "sends nothing while the host leaves out what the request goes by" do
+    { { version: "" } => "the host didn't say which VM db-1 is, or its version", { id: "" } => "the host didn't say which VM db-1 is, or its version",
+      { disks: [ root, data, logs.merge(key: "") ] } => "the host didn't say which device #{file} is on db-1",
+      { disks: [ root, data, logs.merge(controller: "") ] } => "the host didn't say which device #{file} is on db-1" }.each do |changed, words|
+      vms["42"] = { name: "db-1", disks: [ root, data, logs ] }.merge(changed)
+      expect { take_off(id: changed.fetch(:id, "uuid-42")) }.to raise_error(described_class::NotTaken, words)
+    end
+    expect(sent).to be_empty
+  end
+
   it "takes no success for true: the disk is off, and every other one as it was" do
     host[:reconfigure] = -> { }
     expect { take_off }.to raise_error(described_class::Error, "db-1 still has #{file} after the host took it off")
@@ -142,6 +176,28 @@ RSpec.describe VsphereDisks do
       expect(having).to eq([ [ "web-9" ], [], false ])
       vms["43"] = { name: "web-9", disks: [ other, disk(2001, 1, "[datastore1] volumes/db-1/logs2.vmdk") ] } # a name that only starts alike
       expect(having).to eq([ [], [], true ])
+    end
+
+    it "isn't none for a VM whose devices, snapshots or snapshots' devices the host leaves out" do
+      vms["42"][:disks] = [ root, data ]
+      [ { disks: nil }, { missing: true }, { snapshots: {} }, { snapshots: { "snap-1" => nil } } ].each do |left_out|
+        vms["43"] = { name: "web-9", disks: [ other ] }.merge(left_out)
+        expect(having).to eq([ [], [ "43" ], false ]), left_out.inspect
+      end
+    end
+
+    it "can't be told from a list with no VMs" do
+      vms.clear
+      expect { having }.to raise_error(described_class::Error, "the host listed no VMs, so its answer can't be trusted")
+    end
+
+    it "reads a VM with no disk, or none at unit 0, as any other" do
+      vms["42"][:disks] = [ root, data ]
+      vms["43"] = { name: "web-9", disks: [] }
+      vms["44"] = { name: "web-8", disks: [ disk(2001, 1, "[datastore1] web-8/web-8.vmdk") ] }
+      expect(having).to eq([ [], [], true ])
+      vms["44"][:disks] << logs
+      expect(having).to eq([ [ "web-8" ], [], false ])
     end
 
     it "isn't none while the host doesn't describe one, which may have it" do

@@ -201,7 +201,7 @@ Detach has its own. Today's Try again (`plan_again!`, then `recover_merge`) ends
 
 **The Test finds the way** (2026-12-23). ESXi host's Test tries the ways of reading it, changes nothing on the host, and says which one worked and whether the privilege is held:
 
-1. This session's own role on an instance (`effectiveRole`, with what the host's `roleList` says that role holds). It counts a role given to a group. It is trusted only when it agrees that the account has what the rest of the Test found.
+1. This session's own role on an instance (`effectiveRole`, with what the host's `roleList` says that role holds). It counts a role given to a group. It is trusted only when it agrees that the account has what the rest of the Test found. When the two differ on this privilege itself, the Test can't tell.
 2. Otherwise, the way the rest of the Test was read: the account's privileges, the session's, or the roles granted to the account. The last can't tell when only a group has the privilege.
 
 A missing privilege, or no answer, doesn't fail the Test: only Detach needs it. Step 2 asks again the way the last passing Test saw work, on the instance itself (`Integrations::RemoveDisk`, `Checks::Vsphere#remove_disk?`). Whether `effectiveRole` works on the owner's host isn't known until he presses Test.
