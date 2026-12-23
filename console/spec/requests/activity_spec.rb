@@ -91,7 +91,7 @@ RSpec.describe "Activity", :signed_in, type: :request do
     end
 
     it "filters by type, every kind being of one, and a system disk's growth a disk's" do
-      kinds = { "instances" => %w[request resize rebuild retire move tidy revert], "disks" => %w[volume_add volume_attach volume_grow volume_delete], "services" => %w[services agent_version],
+      kinds = { "instances" => %w[request rename resize rebuild retire move tidy revert], "disks" => %w[volume_add volume_attach volume_grow volume_delete], "services" => %w[services agent_version],
                 "access" => %w[access access_migrate access_control access_list], "tenants" => %w[tenant tenant_root] }
       expect(kinds.values.flatten).to match_array(ChangeRequest::KINDS + ChangeRequest::LEGACY_KINDS)
       expect(ChangeList::KINDS).to eq(kinds)
@@ -118,6 +118,22 @@ RSpec.describe "Activity", :signed_in, type: :request do
         changes.each { expect_lists_to_agree(_1) }
       end
       expect(page.css("select#status option").map(&:text)).to eq([ "Any status", "Needs you", "In progress", "Needs attention", "Done", "Not done" ])
+    end
+
+    # INSTANCE-RENAME: what came before it is under the old name, which another instance may have since.
+    it "finds a renamed instance's changes under each name it had, and none of another's that took one after it" do
+      instance("legacy/fleet", "shop")
+      instance("legacy/fleet", "web")
+      before = change!("resize", "web")
+      renamed = change!("rename", "shop", renamed_from: "web", rename_step: "done")
+      after = change!("resize", "shop")
+      taken = change!("request", "web")
+      under_way = change!("rename", "store", renamed_from: "shop", state: "applying", approved_plan_hash: "f" * 64)
+      get activity_path(instance: "legacy/fleet/shop")
+      expect(links).to match_array([ before, renamed, after, under_way ].map { change_request_path(_1) })
+      get activity_path(instance: "legacy/fleet/web")
+      expect(links).to include(change_request_path(taken))
+      expect(links).not_to include(change_request_path(after))
     end
 
     it "filters by instance, its rules and its way between tenants included, and by tenant, whose instances alone it then offers" do

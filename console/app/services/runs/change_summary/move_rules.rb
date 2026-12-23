@@ -38,9 +38,9 @@ module Runs
         true
       end
 
-      # Whether a move's record is set to the address its instance's guest reports in the same plan.
+      # Whether a move's record, or a renamed instance's new one, is set to the address its guest reports in the same plan.
       def own_address?(action, address)
-        return false unless @change.kind == "move" && action.root == @change.root && own?(action, "cloudflare_record.this[0]") && address.present?
+        return false unless %w[move rename].include?(@change.kind) && action.root == @change.root && own?(action, "cloudflare_record.this[0]") && address.present?
 
         vm = "module.#{@name}.vsphere_virtual_machine.this"
         change = @actions.find { _1.root == action.root && _1.address == vm }

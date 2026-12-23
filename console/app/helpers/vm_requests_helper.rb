@@ -40,7 +40,8 @@ module VmRequestsHelper
 
   # A link leaves the request open in its own tab.
   def request_error_words(error)
-    whole = %i[volumes services capacity accept_warning image dns_zone base].include?(error.attribute) || (error.attribute == :name && error.message.start_with?(@request.name.presence || " "))
+    # A name's problem may be a sentence of its own ("web-1 is already an instance"), or go on from the field's name ("must be").
+    whole = %i[volumes services capacity accept_warning image dns_zone base].include?(error.attribute) || (error.attribute == :name && !error.message.match?(/\A(?:must|is|already) /))
     message = whole ? error.message : error.full_message
     text, path, otherwise = request_fix(error.options[:fix])
     return message unless text

@@ -16,8 +16,8 @@ module Generated
     def self.path_for(tenant, name) = "#{Tenants::Roots.path(tenant)}/instance_#{name}.tunnel.tf"
 
     # tenant: its tenant's key; name: the tunnel instance's. tunnel_name: the tunnel's name in Cloudflare. routes: the
-    # routes' hostnames, each in dns_zone.
-    def initialize(tenant:, name:, tunnel_name:, account_id:, dns_zone:, routes: [])
+    # routes' hostnames, each in dns_zone. moved_from: the instance's name before a rename (INSTANCE-RENAME, Moved).
+    def initialize(tenant:, name:, tunnel_name:, account_id:, dns_zone:, routes: [], moved_from: nil)
       raise ArgumentError, "unknown tenant #{tenant.to_s.first(64).inspect}" unless Tenants::Roots.vm.include?(tenant)
       raise ArgumentError, "name must be a lowercase DNS label" unless InstanceFile::NAME.match?(name.to_s)
       raise ArgumentError, "the tunnel's name must be a lowercase name" unless ServiceCatalog::LABEL.match?(tunnel_name.to_s)
@@ -28,8 +28,11 @@ module Generated
       outside = routes.reject { ServiceCatalog::HOSTNAME.match?(_1) && _1.end_with?(".#{dns_zone}") }
       raise ArgumentError, "#{outside.first.first(80)} isn't a hostname in #{dns_zone}" if outside.any?
 
+      raise ArgumentError, "moved_from must be another instance's name" unless moved_from.nil? || (InstanceFile::NAME.match?(moved_from.to_s) && moved_from != name)
+
       @tenant = tenant
       @name = name
+      @moved_from = moved_from
       @tunnel_name = tunnel_name
       @account_id = account_id.downcase
       @dns_zone = dns_zone
@@ -48,7 +51,7 @@ module Generated
     def content = Header.wrap(body)
 
     def body
-      <<~HCL
+      <<~HCL + (@moved_from ? Moved.block("tunnel_#{@moved_from}", module_name) : "")
         module "#{module_name}" {
           source = "../../modules/cloudflare_tunnel"
 

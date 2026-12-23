@@ -1,0 +1,66 @@
+---
+# The server's own hostname (INSTANCE-RENAME, FR-2.3), after a rename changed the instance's name everywhere else. Not in
+# the catalog: only the console's rename runs it (ansible/hostname.yml), with the names as hostname_<name>.
+- name: Check the names
+  ansible.builtin.assert:
+    that:
+      - hostname_name is match('^[a-z][a-z0-9-]{0,61}[a-z0-9]$')
+      - hostname_fqdn is match('^[a-z0-9][a-z0-9.-]{0,251}[a-z0-9]$')
+      - hostname_old_names | reject('match', '^[a-z][a-z0-9-]{0,61}[a-z0-9]$') | list | length == 0
+      - hostname_old_fqdns | reject('match', '^[a-z0-9][a-z0-9.-]{0,251}[a-z0-9]$') | list | length == 0
+    fail_msg: The names must be hostnames in lowercase.
+    quiet: true
+
+# Just after the instance was made, cloud-init may still be writing the names itself. However it ended is no matter here,
+# only that it did: 124 is the time running out.
+- name: Wait for cloud-init to finish
+  ansible.builtin.shell:
+    cmd: if command -v cloud-init > /dev/null; then timeout 600 cloud-init status --wait > /dev/null; fi
+  register: hostname_cloud_init
+  changed_when: false
+  failed_when: hostname_cloud_init.rc == 124
+
+# Copied and run, not with the script module: that one runs it on a terminal, where what it says on stderr ends up mixed
+# into its output.
+- name: Change the hostname
+  become: true
+  block:
+    - name: Copy the script
+      ansible.builtin.copy:
+        src: opw-hostname.py
+        dest: /run/opw-hostname.py
+        owner: root
+        group: root
+        mode: "0600"
+      changed_when: false
+
+    - name: Run it
+      ansible.builtin.command:
+        argv:
+          - python3
+          - /run/opw-hostname.py
+          - --name
+          - "{{ hostname_name }}"
+          - --fqdn
+          - "{{ hostname_fqdn }}"
+          - --old-names
+          - "{{ hostname_old_names | join(',') }}"
+          - --old-fqdns
+          - "{{ hostname_old_fqdns | join(',') }}"
+      register: hostname_changed
+      changed_when: hostname_changed.stdout | default('') | trim != 'unchanged'
+      failed_when: false
+  always:
+    - name: Remove the script
+      ansible.builtin.file:
+        path: /run/opw-hostname.py
+        state: absent
+      changed_when: false
+
+# In words of its own, which the console shows. An assertion, since only its result is printed a line for each value,
+# as the console reads it (Runs::AnsibleWork#play_messages). A check runs no script, so has nothing to say.
+- name: Say why it didn't work
+  ansible.builtin.assert:
+    that: hostname_changed.rc | default(1) == 0
+    fail_msg: "OP_WORKS_HOSTNAME {{ (hostname_changed.stderr | default('', true) | trim).splitlines() | last | default('the script gave no reason', true) }}"
+  when: not ansible_check_mode

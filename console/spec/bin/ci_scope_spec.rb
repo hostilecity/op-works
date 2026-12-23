@@ -230,6 +230,7 @@ RSpec.describe "bin/ci-scope" do
     "spec/bin/tf_spec.rb" => { 'Rails.root.join("../tf-config/bin")' => "tf-config/bin/*" },
     "spec/config/workflows_spec.rb" => { 'Rails.root.join("../.github/workflows", name)' => ".github/workflows/*.yml" },
     "spec/jobs/propose_job_spec.rb" => { 'Rails.root.join("../ansible/roles")' => CATALOG },
+    "spec/jobs/backup_folder_spec.rb" => { 'Rails.root.join("../ansible/roles/backup_agent")' => "ansible/roles/backup_agent/**/*" },
     "spec/jobs/service_change_jobs_spec.rb" => { 'Rails.root.join("../ansible/roles")' => CATALOG },
     "spec/jobs/volume_change_jobs_spec.rb" => { 'Rails.root.join("../ansible/roles/#{role}/meta/console.yml")' => CATALOG },
     "spec/models/image_families_spec.rb" => { 'Rails.root.join("../images", _1.template)' => "images/*.pkr.hcl" },
@@ -239,9 +240,11 @@ RSpec.describe "bin/ci-scope" do
     "spec/requests/vm_requests_spec.rb" => { 'Rails.root.join("../tf-config/projects", _1)' => "tf-config/projects/{homealert,fleet,shadetree,platform}/*.tf" },
     "spec/services/generated/access_control_file_spec.rb" => { 'Rails.root.join("../tf-config/test-access-control/example")' => "tf-config/test-access-control/example/**/*" },
     "spec/services/generated/instance_file_spec.rb" => { 'Rails.root.join("../tf-config/test-instance-file/example")' => "tf-config/test-instance-file/example/**/*" },
+    "spec/services/generated/moved_spec.rb" => { 'Rails.root.join("../tf-config/test-instance-file/renamed")' => "tf-config/test-instance-file/renamed/**/*" },
     "spec/services/generated/services_file_spec.rb" => { 'repo.join(path.sub(".services.yml", ".tf"))' => "tf-config/{projects,tenants}/*/instance_*.tf" },
     "spec/services/generated/tenant_root_spec.rb" => { 'Rails.root.join("../tf-config/test-tenant-root/example")' => "tf-config/test-tenant-root/example/**/*" },
     "spec/services/runs/services_sync_spec.rb" => { 'Rails.root.join("../ansible")' => CATALOG },
+    "spec/support/rename_runs.rb" => { 'Rails.root.join("../ansible/roles")' => CATALOG },
     "spec/tasks/console_move_tasks_spec.rb" => { "repo.join(_1)" => "tf-config/projects/platform/instance_console.*", "repo.join(source_files.last)" => "tf-config/projects/platform/instance_console.*" },
     "spec/tasks/services_tasks_spec.rb" => { 'Rails.root.join("../ansible")' => CATALOG }
   }.freeze

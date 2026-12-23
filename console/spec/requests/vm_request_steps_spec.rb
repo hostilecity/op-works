@@ -227,6 +227,65 @@ RSpec.describe "Request instance: its steps", :request_steps, :signed_in, type: 
     expect(page.at_css("#continue")).to be_nil
   end
 
+  # INSTANCE-RENAME: the names, DNS names and backup folder a rename holds. Each is said on Instance, on Review and when it
+  # is sent, and Volumes and Services never mind it.
+  describe "a name a rename holds" do
+    let!(:renamed) { rename_instance!("db-1", tenant: "shop") }
+    let(:change) { rename_change!(renamed, name: "db-2") }
+
+    before { with_services! }
+
+    def refusal = page.at_css("#vm_request_name_error, #review_instance_error")&.text&.squish
+
+    it "refuses its old and its new name, with a link to its change, and the DNS name another instance has" do
+      { "db-1" => "db-1 is already an instance in tenant shop. Open it", "db-2" => "db-2 is already part of a rename in tenant shop (change ##{change.id}). Open it" }.each do |name, words|
+        ask(name:)
+        expect([ step, refusal ]).to eq([ "instance", words ])
+      end
+      expect(page.at_css("#vm_request_name_error a")["href"]).to eq(change_request_path(change))
+      change.update_columns(state: "rejected", rename_facts: change.rename_facts.merge("pull_closed" => true))
+      renamed.update!(dns_name: "web-1-vm.example.net")
+      ask
+      expect([ step, refusal ]).to eq([ "instance", "web-1-vm.example.net is db-1's DNS name. Open it" ])
+      expect(page.at_css("#vm_request_name_error a")["href"]).to eq(instance_path(renamed))
+    end
+
+    it "refuses a DNS name a tunnel may still send traffic to, and the name another's backups are kept under" do
+      facts = change.rename_facts.merge("left" => { "tunnels" => [ [ "shop", "edge-1" ] ] }, "routed_dns" => [ "web-1-vm.example.net" ], "hostnames" => [ "app.example.net" ])
+      change.update_columns(state: "applied", rename_facts: facts)
+      ask
+      expect([ step, refusal ]).to match([ "instance", a_string_matching(/\A\S.* may still go to web-1-vm\.example\.net: .*Open it\z/) ]) # a sentence of its own, not "Name …"
+      expect(refusal).not_to start_with("Name")
+      change.update_columns(rename_facts: facts.merge("left" => {}))
+      InstanceService.create!(tenant: "shop", name: "db-1", state: "generated", services: { "backup_agent" => { "folder" => "web-1" } }, commit_sha: "a" * 40, synced_at: Time.current)
+      ask
+      expect([ step, refusal ]).to eq([ "instance", "web-1 is where db-1's backups are kept in the bucket: choose another name" ])
+    end
+
+    it "is found on Review, by the check when it is sent, and by the one under the request lock" do
+      facts = change.rename_facts.merge("left" => { "tunnels" => [ [ "shop", "edge-1" ] ] }, "routed_dns" => [ "web-1-vm.example.net" ])
+      change.update_columns(state: "applied")
+      ask(review: true)
+      seen = page.at_css("input[name=seen]")["value"]
+      change.update_columns(rename_facts: facts)
+      send_request(seen:)
+      expect([ step, refusal ]).to match([ "review", a_string_including("may still go to web-1-vm.example.net") ])
+      expect(page.at_css("#continue")).to be_nil
+
+      change.update_columns(rename_facts: facts.merge("left" => {}))
+      open_step("review")
+      expect(page.at_css("#continue")).to be_present
+      request = draft.request
+      allow(RequestLock).to receive(:take).and_wrap_original do |take|
+        take.call
+        change.update_columns(rename_facts: facts)
+      end
+      expect(request.submit!(actor: operator, draft:, seen:)).to be_nil
+      expect(request.errors[:name].sole).to include("may still go to web-1-vm.example.net")
+      expect(ChangeRequest.where(kind: "request")).to be_empty
+    end
+  end
+
   it "makes nothing when another tab saves between the first check and the lock" do
     ask(review: true)
     seen = page.at_css("input[name=seen]")["value"]

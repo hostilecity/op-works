@@ -26,6 +26,6 @@ class RootHold < ApplicationRecord
   # How a refusal names it: "tenant shadetree (Legacy) is held by move #49 (web)".
   def words
     label = Tenants::Roots.system?(key) ? "the #{key} project" : "tenant #{Tenants::Roots.label(key)}"
-    "#{label} is held by move ##{change_request_id} (#{change_request.instance_name})"
+    "#{label} is held by #{change_request.kind == 'rename' ? 'rename' : 'move'} ##{change_request_id} (#{change_request.instance_name})"
   end
 end

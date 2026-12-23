@@ -83,6 +83,15 @@ module Integrations
       end
     end
 
+    # The merge commit of the change's own pull request, merged at any head, or nil when it isn't merged.
+    def merge_of(number, branch:)
+      using(GithubApp::PULL_READ) do
+        pull = own_pull(number, branch:, what: "done")
+        sha = pull["merge_commit_sha"].to_s
+        pull["merged"] == true && sha.match?(/\A[0-9a-f]{40}\z/) ? sha : nil
+      end
+    end
+
     # The head a merged pull request was merged at, whatever it is, or nil when it isn't merged.
     def merged_head(number)
       using(GithubApp::PULL_READ) do
@@ -105,7 +114,7 @@ module Integrations
         comment!(number, comment) if comment && !commented?(number)
         closed = call(:patch, "/repos/#{@repository}/pulls/#{number}", { state: "closed" })
         refuse(closed, "close pull request ##{number}") unless closed.ok?
-        :closed
+        closed.json.is_a?(Hash) && closed.json["merged"] == true ? :merged : :closed # merged since it was read
       end
     end
 

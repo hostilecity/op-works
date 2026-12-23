@@ -60,4 +60,22 @@ RSpec.describe Runs::VolumeSync do
       expect([ after.(instance: "web-1"), after.("volumes/db-1/other.vmdk"), after.(removed_at: 1.hour.ago), after.(recorded_gb: 200) ]).to eq([ nil, nil, nil, nil ])
     end
   end
+
+  # INSTANCE-RENAME: main has the new name from the merge, the instance's row once vSphere does.
+  it "keeps a volume with the instance's name in the console while its rename is under way" do
+    Dir.mktmpdir do |repo|
+      new_tenant!("shop", root_written: true)
+      vm_access!
+      change = rename_change!(rename_instance!, state: "applied", merge_sha: "c" * 40, merged_at: Time.current)
+      change.update_columns(state: "failed")
+      seen = lambda do
+        found = volume("vsphere_virtual_disk.web-1_data", Renames::VOLUME, declared_gb: 10, recorded_gb: 10, instance: "shop-1", declared_by: "shop-1")
+        described_class.new(run:, tenant: "shop", plan: Struct.new(:volumes).new([ found ]), now: Time.current, repo: Pathname(repo)).call
+        Volume.find_by!(tenant: "shop").attributes.values_at("instance_name", "attached_to")
+      end
+      expect(seen.call).to eq(%w[web-1 web-1])
+      change.update_columns(rename_step: "renamed")
+      expect(seen.call).to eq(%w[shop-1 shop-1])
+    end
+  end
 end

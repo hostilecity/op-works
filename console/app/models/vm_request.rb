@@ -332,11 +332,13 @@ class VmRequest
   # What already holds the name when it's taken, for the form's link: an Instance, or a pending ChangeRequest. nil when free.
   attr_reader :name_holder
 
-  # Where a name is used now, in any tenant (ADR 0023 point 8): a current instance, or a pending request or move. nil
-  # when it's free. The database's unique index on current instances' names backs it against a race.
-  def self.name_holder(name)
+  # Where a name is used now, in any tenant (ADR 0023 point 8): a current instance, or a pending request, move or rename, whose
+  # old name is held too until it is done (INSTANCE-RENAME). nil when it's free. except: a change that doesn't count, by
+  # its id. The database's unique index on current instances' names backs it against a race.
+  def self.name_holder(name, except: nil)
+    changes = ChangeRequest.holding.where.not(id: except)
     Instance.current.find_by(name:) ||
-      ChangeRequest.holding.where(kind: %w[request move]).where("target_path LIKE ?", "%/#{ChangeRequest.sanitize_sql_like("instance_#{name}.tf")}").order(:id).first
+      changes.where(kind: %w[request move rename]).where("target_path LIKE ?", "%/#{ChangeRequest.sanitize_sql_like("instance_#{name}.tf")}").or(changes.where(renamed_from: name)).order(:id).first
   end
 
   private
@@ -420,13 +422,28 @@ class VmRequest
     @name_holder = self.class.name_holder(name)
     case @name_holder
     when Instance then return errors.add(:name, :taken, message: "#{name} is already an instance in tenant #{@name_holder.tenant_label}", fix: @name_holder)
-    when ChangeRequest then return errors.add(:name, :taken, message: "#{name} is already requested in tenant #{Tenants::Roots.label(@name_holder.root)} (change ##{@name_holder.id})", fix: @name_holder)
+    when ChangeRequest
+      how = @name_holder.kind == "rename" ? "part of a rename" : "requested"
+      return errors.add(:name, :taken, message: "#{name} is already #{how} in tenant #{Tenants::Roots.label(@name_holder.root)} (change ##{@name_holder.id})", fix: @name_holder)
+    end
+
+    # Its DNS name, another instance's or one a tunnel still sends traffic to since a rename (INSTANCE-RENAME).
+    if (other = Instance.current.find_by(dns_name: dns_preview))
+      return errors.add(:name, :taken, message: "#{dns_preview} is #{other.name}'s DNS name", fix: other)
+    elsif (held = ChangeRequest.holding_dns(dns_preview))
+      return errors.add(:name, :taken, message: held.dns_refusal(dns_preview), fix: held)
     end
 
     # Volumes a retired instance of the name left in another tenant, which this one can't attach (VOLUME-DISKS). Those in
     # this tenant are the Volumes step's (kept_volumes_are_taken).
     kept = Volume.unattached.where(volumes_file: name).where.not(tenant:).order(:tenant, :name).first
     return errors.add(:name, "#{name}'s volumes are still kept in tenant #{Tenants::Roots.label(kept.tenant)}: delete them, or choose another name") if kept
+
+    # A renamed instance keeps backing up to the folder of its first name (INSTANCE-RENAME, ADR 0018): a new one's backups
+    # would go there too.
+    if (other = InstanceService.backing_up_to(name).first)
+      return errors.add(:name, "#{name} is where #{other.name}'s backups are kept in the bucket: choose another name")
+    end
 
     taken = Dns.taken(name)
     errors.add(:name, "already resolves in DNS (#{taken})") if taken

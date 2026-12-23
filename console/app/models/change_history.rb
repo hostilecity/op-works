@@ -7,8 +7,9 @@ class ChangeHistory
     @changes = changes
   end
 
-  # The changes applied after change that move, rebuild or end its instance, oldest first.
-  def later_changes(change) = placing.fetch(change.instance_name, []).select { _1.id > change.id }
+  # The changes made after change that rename, move, rebuild or end an instance of its name, or of one that such an
+  # instance took later, oldest first: ChangeSteps follows its own instance through them.
+  def later_changes(change) = placing.select { _1.id > change.id }
 
   # The services changes applied to the instance, oldest first.
   def services_changes(name) = services_applied.fetch(name, [])
@@ -44,12 +45,19 @@ class ChangeHistory
   # Whether the row is the instance the change retired, not seen by a plan since: not one that was made again under the name.
   def retired_row?(instance, change)
     retired_at = change.apply_run&.finished_at if change.kind == "retire"
-    retired_at.present? && instance.tenant == change.root && later_changes(change).none? && (instance.observed_at.nil? || instance.observed_at <= retired_at)
+    retired_at.present? && instance.tenant == change.root && later_changes(change).none? { [ _1.instance_name, _1.renamed_from ].include?(change.instance_name) } && (instance.observed_at.nil? || instance.observed_at <= retired_at)
   end
 
-  def names = (@names ||= @changes.map(&:instance_name).uniq)
+  # Theirs, and those their instances took later (INSTANCE-RENAME).
+  def names = (@names ||= InstanceNames.new.later(@changes.map(&:instance_name).uniq))
 
-  def placing = (@placing ||= applied(%w[request move rebuild retire], instance_files))
+  def placing
+    @placing ||= begin
+      applied = of_files(ChangeRequest.where(kind: %w[request move rebuild retire], state: "applied"), instance_files)
+      renames = ChangeRequest.where(kind: "rename").where.not(rename_step: nil)
+      applied.or(renames.where(renamed_from: names)).or(of_files(renames, instance_files)).includes(:apply_run).order(:id).to_a
+    end
+  end
 
   def services_applied = (@services_applied ||= applied("services", names.map { "instance_#{_1}.services.yml" }))
 
@@ -60,7 +68,13 @@ class ChangeHistory
 
   def of_files(scope, files) = scope.where("regexp_replace(target_path, '^.*/', '') IN (?)", files)
 
-  def holders = (@holders ||= of_files(ChangeRequest.holding, instance_files).to_a.group_by(&:instance_name).transform_values { |changes| changes.map(&:id) })
+  # An open rename holds the name it takes and the one it leaves (INSTANCE-RENAME).
+  def holders
+    @holders ||= begin
+      open = of_files(ChangeRequest.holding, instance_files).or(ChangeRequest.holding.where(renamed_from: names)).to_a
+      open.flat_map { |change| [ change.instance_name, change.renamed_from ].compact.uniq.map { [ _1, change.id ] } }.group_by(&:first).transform_values { |held| held.map(&:last) }
+    end
+  end
 
   def current = (@current ||= Instance.current.where(name: names).to_a)
 

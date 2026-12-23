@@ -48,10 +48,11 @@ class Reboot
 
   def self.under_way?(tenant, name) = on([ tenant ]).exists?([ "parameters->>'instance' = ?", name ])
 
-  # The instance's runs since it was last made: never an earlier one's of the same name, or from before its rebuild.
+  # The instance's runs since it was last made: never an earlier one's of the same name, or from before its rebuild,
+  # or of the one that had its name before a rename gave it (INSTANCE-RENAME).
   def self.runs_of(instance)
     runs = Run.where(job_type: "reboot", root: instance.tenant).where("parameters->>'instance' = ?", instance.name).order(:id)
-    made = instance.instance_file && ChangeRequest.where(kind: %w[request rebuild], target_path: instance.instance_file).maximum(:merged_at)
+    made = instance.instance_file && ChangeRequest.where(kind: %w[request rebuild rename], target_path: instance.instance_file).maximum(:merged_at)
     made ? runs.where(created_at: made..) : runs
   end
 

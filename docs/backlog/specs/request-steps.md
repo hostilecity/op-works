@@ -114,7 +114,7 @@ One list in `VmRequest` maps each error to its step, and a spec fails if an erro
 
 | Step | Problems |
 |---|---|
-| Instance | Tenant, name, DNS zone, size, disk, over capacity, past 80%, no host totals, no image. The names a rename holds, once INSTANCE-RENAME is in: its old and new name, a DNS name still in use, and a name another instance's backups are kept under. A name whose volumes were kept in **another** tenant |
+| Instance | Tenant, name, DNS zone, size, disk, over capacity, past 80%, no host totals, no image. What a rename holds ([INSTANCE-RENAME](instance-rename.md)): its old and new name, a DNS name still in use, and a name another instance's backups are kept under. A name whose volumes were kept in **another** tenant |
 | Volumes | Rows, attached volumes. A name whose kept volumes are in **this** tenant: Instance lets it through, and Volumes offers to attach them all (`states#v-kept`) |
 | Services | On the card it is about: inputs, secrets, disk, backups, releases. Instance access not set up is above the cards |
 | Review | A move holding the tenant, no MAC address left, another change for the same file |

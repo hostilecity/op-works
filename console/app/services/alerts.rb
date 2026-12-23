@@ -23,6 +23,17 @@ module Alerts
     sent
   end
 
+  # An instance's open alerts under its new name (INSTANCE-RENAME), so that none clears and comes back as another. The keys
+  # are Alerts::CheckJob's.
+  def rename!(from, to)
+    keyed = [ "backups.#{from}", "restore_test.#{from}" ]
+    Alert.open.where(key: keyed).or(Alert.open.where("key LIKE ?", "sizes.#{Alert.sanitize_sql_like(from)}.%")).find_each do |alert|
+      key = alert.key.sub(".#{from}", ".#{to}")
+      Alert.where(key:).delete_all # one of an earlier instance's of that name, long cleared
+      alert.update!(key:, subject: alert.subject.sub(/\A#{Regexp.escape(from)}:/, "#{to}:"))
+    end
+  end
+
   # Clears the alert with this key, if raised. Returns whether it was open.
   def resolve!(key:, body:, now: Time.current)
     alert = Alert.open.find_by(key:) or return false

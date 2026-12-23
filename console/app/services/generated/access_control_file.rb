@@ -30,12 +30,16 @@ module Generated
       "A path starts with / and has no spaces or quotes." unless BYPASS.match?(path.to_s)
     end
 
-    def initialize(tenant:, name:, hostnames:)
+    # moved_from: the instance's name before a rename (INSTANCE-RENAME, Moved).
+    def initialize(tenant:, name:, hostnames:, moved_from: nil)
       raise ArgumentError, "Cloudflare Access is only in a new tenant's root" unless Tenants::Roots::NAME.match?(tenant.to_s)
       raise ArgumentError, "name must be a lowercase DNS label" unless NAME.match?(name.to_s)
 
+      raise ArgumentError, "moved_from must be another instance's name" unless moved_from.nil? || (NAME.match?(moved_from.to_s) && moved_from != name)
+
       @tenant = tenant
       @name = name
+      @moved_from = moved_from
       @hostnames = check(hostnames)
     end
 
@@ -50,7 +54,7 @@ module Generated
         "    { hostname = #{h['hostname'].to_json}, allow = #{h['allow'].to_json}, session = #{h['session'].to_json}, bypass = [#{h['bypass'].map(&:to_json).join(', ')}] },"
       end
       list = rows.empty? ? "  hostnames   = []" : "  hostnames = [\n#{rows.join("\n")}\n  ]"
-      <<~HCL
+      <<~HCL + (@moved_from ? Moved.block("access_control_#{@moved_from}", "access_control_#{name}") : "")
         # Cloudflare Access for #{name}'s hostnames (CLOUDFLARE-ACCESS-SERVICE, ADR 0025). Allow lists are named here: their
         # addresses are kept in the console and passed at plan and apply as a sensitive variable, never in git.
         module #{"access_control_#{name}".to_json} {

@@ -40,7 +40,8 @@ class ChangeRequestsController < ApplicationController
 
   def reject
     notice = if @change.reject!(actor: Current.operator)
-      @change.pr_number && !@change.merged? ? "Rejected. A worker run closes its pull request on GitHub." : "Rejected."
+      next_words = "Rejecting: a worker run closes its pull request on GitHub first." if @change.rejecting?
+      next_words || (@change.pr_number && !@change.merged? ? "Rejected. A worker run closes its pull request on GitHub." : "Rejected.")
     else
       "Only a change waiting for approval, or whose apply is waiting before the merge, can be rejected. If its apply was looking at CI just now, try again."
     end
@@ -53,6 +54,15 @@ class ChangeRequestsController < ApplicationController
   def retire_fleet_host
     notice = @change.retire_fleet_host!(actor: Current.operator, again: true) ? "Retiring the host in fleet-cmdb." : "Nothing was started: this page says where its fleet-cmdb host stands."
     redirect_to change_request_path(@change), notice:
+  end
+
+  # What is left of a rename once every plan of it is applied (RenameChange#retry_rename!), without a new
+  # approval.
+  def retry_rename
+    refusal = @change.rename_retry_refusal if @change.rename_left?
+    return redirect_to(change_request_path(@change), notice: "Trying again.") if @change.retry_rename!(actor: Current.operator)
+
+    redirect_to change_request_path(@change), alert: "Nothing was started. #{refusal || 'This page says where the rename stands.'}"
   end
 
   # A move's ways on (MoveChange): each says whether it started.
@@ -111,10 +121,10 @@ class ChangeRequestsController < ApplicationController
     redirect_to change_request_path(@change), alert: OTHER_PLAN unless @change.waiting_with?(params[:plan_hash])
   end
 
-  # What may have changed since the plan: a volume in use, what a rebuild loses, and a move's or a legacy tenant's own
+  # What may have changed since the plan: a volume in use, what a rebuild loses, and a move's, a rename's or a legacy tenant's own
   # refusals (ADR 0023 points 3 and 5). The reason, and nothing approved. approve! checks a deletion once more under the request lock.
   def refuse_rechecked
-    reason = @change.volume_in_use || @change.rebuild_unconfirmed || @change.move_refusal || (@change.root_deletion_refusal if @change.waiting_for_approval?) || @change.unreached_check or return
+    reason = @change.volume_in_use || @change.rebuild_unconfirmed || @change.move_refusal || (@change.rename_refusal if @change.waiting_for_approval?) || (@change.root_deletion_refusal if @change.waiting_for_approval?) || @change.unreached_check or return
     redirect_to change_request_path(@change), alert: "Nothing was approved: #{reason}"
   end
 
