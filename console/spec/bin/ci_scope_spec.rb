@@ -170,7 +170,7 @@ RSpec.describe "bin/ci-scope" do
 
     it "needs what its own files need, not what changed on main meanwhile, without asking GitHub" do
       pull("tf-config/tenants/web/instance_web.tf", "ansible/roles/docker/tasks/main.yml")
-      expect(scope(event: "pull_request")).to eq("console" => "false", "specs" => "spec/services/generated/services_file_spec.rb spec/services/generated/instance_file_spec.rb")
+      expect(scope(event: "pull_request")).to eq("console" => "false", "specs" => "spec/services/generated/services_file_spec.rb spec/services/generated/instance_file_spec.rb spec/services/runs/console_key_spec.rb")
       expect(dir.join("calls")).not_to exist
     end
 
@@ -183,7 +183,7 @@ RSpec.describe "bin/ci-scope" do
   end
 
   describe "Infra CI" do
-    let(:every_job) { [ "Terraform fmt and validate", "Packer validate", "ansible-lint" ] }
+    let(:every_job) { [ "Terraform fmt and validate", "Packer validate", "ansible-lint", "Volume scripts on real mounts" ] }
 
     it "runs only the jobs whose files changed, each since it last passed" do
       ran(commit("images/debian13.pkr.hcl"), *every_job)
@@ -202,7 +202,7 @@ RSpec.describe "bin/ci-scope" do
       ran(commit("README.md"), *every_job)
       commit("console/app/a.rb")
       expect(scope("infra-ci.yml").values).to all(eq("false"))
-      ran(commit("ansible/roles/volumes/files/opw-volume.sh"), every_job.last)
+      ran(commit("ansible/roles/volumes/files/opw-volume.sh"), *every_job.last(2))
       expect(scope("infra-ci.yml")).to eq("terraform" => "true", "packer" => "false", "ansible" => "false")
       ran(git("rev-parse", "HEAD"), *every_job)
       commit("images/scripts/base.sh")

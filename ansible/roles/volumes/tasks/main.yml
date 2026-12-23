@@ -4,7 +4,8 @@
 # files/opw-volume.sh does each one; it never formats a disk that has anything on it.
 #
 # With volumes_unmount (a volume's name, from the worker before a Delete is applied), it does nothing else but unmount
-# that volume and drop its fstab line (files/opw-volume-unmount.sh), failing when the unmount does.
+# that volume and drop its fstab line (files/opw-volume-unmount.sh), failing when the unmount does. volumes_unmount_options:
+# the script's --prove, and --again (VOLUME-DELETE-ATTACHED).
 
 # The inventory leaves a host's volumes out when its file's volume_units isn't as the console writes it: that host
 # fails here, and every other host is unaffected.
@@ -27,7 +28,9 @@
 
     - name: Unmount the volume and drop its fstab line
       ansible.builtin.command:
-        argv: "{{ ['/usr/local/sbin/opw-volume-unmount', volumes_unmount] + (instance_catalog_folders | default([])) }}"
+        argv: >-
+          {{ ['/usr/local/sbin/opw-volume-unmount'] + (volumes_unmount_options | default([])) + [volumes_unmount]
+          + (instance_catalog_folders | default([])) }}
       register: volumes_unmounted
       changed_when: "'changed' in volumes_unmounted.stdout_lines"
 

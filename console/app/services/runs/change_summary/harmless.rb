@@ -83,14 +83,19 @@ module Runs
           "type" => [ "what its content is, by what it is for", ->(action, leaf) { action.create? && leaf.after == alias_type(action) } ]
         },
         "opnsense_interfaces_vlan" => { "description" => [ own_words, labelled ] },
-        "opnsense_kea_subnet" => { "description" => [ own_words, labelled ] }
+        "opnsense_kea_subnet" => {
+          "description" => [ own_words, labelled ],
+          "auto_collect" => [ "off, so OPNsense adds nothing to the gateway, DNS and time server the row says", ->(action, leaf) { action.create? && leaf.after == false } ],
+          "match_client_id" => [ "off, so an instance keeps its address when it is rebuilt, as on every tenant's network", ->(action, leaf) { action.create? && leaf.after == false } ]
+        }
       }.freeze
 
       # What only its reason vouches for though the plan hides it: secrets and addresses no page shows.
       UNSEEN = [ "secret", "include[].email", *FIRST_BOOT.map { "extra_config.#{_1}" } ].freeze
 
-      # Whether the setting is known to be on, or off, on a thing of this kind: false isn't then just what nobody set.
-      def off?(action, leaf) = leaf.after == false && HARMLESS.fetch(action.type, {}).key?(leaf.key)
+      # A switch the console has one way on a thing of this kind, whatever the provider's default is: it has to pass its
+      # own test, so the default isn't then just what nobody set.
+      def switch?(action, leaf) = [ true, false ].include?(leaf.after) && HARMLESS.fetch(action.type, {}).key?(leaf.key)
 
       def harmless?(action, leaf)
         return false if leaf.hidden && !UNSEEN.include?(leaf.key)

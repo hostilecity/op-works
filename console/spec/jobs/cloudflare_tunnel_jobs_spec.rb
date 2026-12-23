@@ -186,6 +186,7 @@ RSpec.describe "Cloudflare Tunnel jobs" do
     end
 
     it "refuses a plan that changes anything outside the tunnel's module" do
+      vm_access! # else refused first, for making an instance without the console's key
       plan_json(tunnel_plan(other: [ "module.cloudflared.vsphere_virtual_machine.this" ]))
       change = propose([ services, { "tunnel" => tunnel.merge("routes" => [], "install" => true) } ])
       _run, change = proposed(change)

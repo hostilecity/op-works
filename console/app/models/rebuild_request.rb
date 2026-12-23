@@ -165,7 +165,7 @@ class RebuildRequest
 
   # Why it can't be rebuilt here, or nil: its message (refusal) for the backup run's log and anything else that tries,
   # its short reason for the Image card, in place of the button.
-  def blocked = blocked_by_instance || blocked_by_image || blocked_by_change
+  def blocked = blocked_by_instance || blocked_by_image || blocked_by_access || blocked_by_change
 
   # The services whose data a rebuild would lose: a catalog path that isn't placed on a volume, so it is on the system
   # disk, which the rebuild makes again from the image. [labels]; nil while no plan has recorded the catalog.
@@ -253,6 +253,12 @@ class RebuildRequest
 
     message = "Its file sets the MAC address #{mac}, outside ESXi's static range: ESXi wouldn't power the new instance on. Fix it in a pull request, then rebuild."
     block(message, "Its MAC address can't be used: fix it by hand first")
+  end
+
+  # Its new disk gets the console's own key (Runs::ConsoleKey): without one the console couldn't sign in to it again.
+  def blocked_by_access
+    why = Integrations::InstanceAccess.refusal or return
+    block("#{why}. Set it up in Settings, Integrations, then rebuild #{instance.name}.", "Set up [Instance access] first", :vm_access)
   end
 
   def blocked_by_change

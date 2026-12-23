@@ -208,6 +208,7 @@ module InstanceSettingsHelper
     when :tunnel then instance_path(instance, tab: ServiceCatalog::TUNNEL)
     when :access_control then instance_path(instance, tab: AccessControl::SERVICE)
     when :integrations then integrations_path
+    when :vm_access then edit_integration_path("vm_access")
     when :tenants then tenants_path
     when :new_tenant then new_tenant_path
     when Array then tenant_page_path(target.last, **(target.first == :access ? { tab: "access" } : {}))
