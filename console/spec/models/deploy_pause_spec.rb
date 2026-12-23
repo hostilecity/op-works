@@ -36,7 +36,7 @@ RSpec.describe DeployPause do
   # Every job type is in one list or the other on purpose: one that only reads and isn't in READ_ONLY_JOB_TYPES makes
   # deploys wait for nothing (postgres_read failed one, 2026-12-22), and one there that writes could be cut off.
   it "has each job type classified, as read-only or as one a deploy waits for" do
-    waited_for = %w[abandon apply backup_now fleet_retire image_build postgres_maintenance postgres_upgrade pull_close pull_reconcile restore restore_test
+    waited_for = %w[abandon apply backup_now fleet_retire image_build postgres_maintenance postgres_upgrade pull_close pull_reconcile reboot restore restore_test
                     runner_restart service_apply service_install services_restart tenant_assign tenant_unassign volumes]
     expect(described_class::READ_ONLY_JOB_TYPES & waited_for).to eq([])
     expect(described_class::READ_ONLY_JOB_TYPES + waited_for).to match_array(Runs.job_types),

@@ -530,8 +530,13 @@ class ChangeRequest < ApplicationRecord
   end
 
   # Whether its apply waits before the merge (Runs::ApplyJob#await_checks!): for CI, or for an earlier apply on its root
-  # ("behind"). The run's ci_wait says which; nil when it doesn't wait.
-  def apply_wait = (applying? && !merged? && apply_run&.running? && apply_run.ci_wait&.fetch("state")) || nil
+  # ("behind"), or for a reboot in its roots ("reboot"), merged already or not. The run's ci_wait says which; nil when it
+  # doesn't wait.
+  def apply_wait
+    return nil unless applying? && apply_run&.running?
+
+    apply_run.ci_wait&.fetch("state")&.then { _1 if !merged? || _1 == "reboot" }
+  end
 
   def waiting_for_ci? = apply_wait.present?
 
