@@ -10,6 +10,8 @@ class VsphereGuestinfo
   class Refused < Error; end
   # The host answered a request with a fault: it was not done. Any other Error, and no answer, leaves that open.
   class Fault < Error; end
+  # A task that failed because the file or folder it names isn't there.
+  class NotFound < Error; end
 
   NS = { "soapenv" => "http://schemas.xmlsoap.org/soap/envelope/", "vim25" => "urn:vim25" }.freeze
   # A standalone host's only datacenter (ADR 0005); the VM is at the top of its VM folder, as Terraform creates it.
@@ -133,8 +135,7 @@ class VsphereGuestinfo
   # its search raised, so one that fails doesn't stop the others. Raises Error when the datastore itself can't be read.
   def file_disk_gbs(paths)
     connected do |content|
-      datastore = find(text(content, "searchIndex"), "#{DATACENTER}/datastore/#{DATASTORE}") or raise Error, "the host has no datastore #{DATASTORE}"
-      browser = object_properties(content, "Datastore", datastore, "browser").at_xpath("//vim25:propSet/vim25:val", NS)&.text
+      browser = datastore_browser(content)
       paths.index_with do |path|
         search_disk(content, browser, path)
       rescue Error => e
@@ -143,21 +144,54 @@ class VsphereGuestinfo
     end
   end
 
+  # Makes a folder on the datastore, with those above it (FileManager's MakeDirectory, Datastore.FileManagement, as
+  # Terraform's own creation of a disk file needs). Returns true when it made it, false when it was there already.
+  def make_folder(path)
+    connected do |content|
+      datacenter = find(text(content, "searchIndex"), DATACENTER) or raise Error, "the host has no datacenter #{DATACENTER}"
+      response = raw_soap("<vim25:MakeDirectory><vim25:_this type=\"FileManager\">#{x(text(content, 'fileManager'))}</vim25:_this><vim25:name>#{x("[#{DATASTORE}] #{path}")}</vim25:name>" \
+                          "<vim25:datacenter type=\"Datacenter\">#{x(datacenter)}</vim25:datacenter><vim25:createParentDirectories>true</vim25:createParentDirectories></vim25:MakeDirectory>")
+      next true if response.ok?
+      next false if faults(Nokogiri::XML(response.body)).include?("FileAlreadyExists") || fault_text(response).to_s.end_with?("already exists") # as the host says it (2026-12-23)
+
+      raise (fault_text(response) ? Fault : Error), "the host answered #{fault(response)}"
+    end
+  end
+
+  # Whether the datastore has the folder.
+  def folder?(path)
+    connected do |content|
+      wait_task(content, search(datastore_browser(content), path, "*"))
+      true
+    rescue NotFound
+      false
+    end
+  end
+
   # A disk's path as modules/vm and vsphere_virtual_disk give it, from vSphere's "[datastore] folder/file.vmdk".
   DISK_PATH = ->(name) { name.to_s.sub(/\A\[[^\]]*\]\s*/, "").delete_prefix("/") }
 
   private
 
+  def datastore_browser(content)
+    datastore = find(text(content, "searchIndex"), "#{DATACENTER}/datastore/#{DATASTORE}") or raise Error, "the host has no datastore #{DATASTORE}"
+    object_properties(content, "Datastore", datastore, "browser").at_xpath("//vim25:propSet/vim25:val", NS)&.text
+  end
+
   def search_disk(content, browser, path)
     folder, file = File.split(path)
-    task = soap("<vim25:SearchDatastore_Task><vim25:_this type=\"HostDatastoreBrowser\">#{x(browser)}</vim25:_this>" \
+    found = wait_task(content, search(browser, folder, file)).xpath("//vim25:file", NS).find { _1.at_xpath("vim25:path", NS)&.text == file }
+    found && gb(found.at_xpath("vim25:capacityKb", NS)&.text)
+  end
+
+  # Starts a search of a folder for disk files of that name; returns the task.
+  def search(browser, folder, file)
+    soap("<vim25:SearchDatastore_Task><vim25:_this type=\"HostDatastoreBrowser\">#{x(browser)}</vim25:_this>" \
                 "<vim25:datastorePath>#{x("[#{DATASTORE}] #{folder}")}</vim25:datastorePath><vim25:searchSpec>" \
                 "<vim25:query xsi:type=\"vim25:VmDiskFileQuery\"><vim25:details><vim25:diskType>false</vim25:diskType><vim25:capacityKb>true</vim25:capacityKb>" \
                 "<vim25:hardwareVersion>false</vim25:hardwareVersion></vim25:details></vim25:query><vim25:details><vim25:fileType>true</vim25:fileType>" \
                 "<vim25:fileSize>false</vim25:fileSize><vim25:modification>false</vim25:modification><vim25:fileOwner>false</vim25:fileOwner></vim25:details>" \
                 "<vim25:matchPattern>#{x(file)}</vim25:matchPattern></vim25:searchSpec></vim25:SearchDatastore_Task>").at_xpath("//vim25:returnval", NS)&.text
-    found = wait_task(content, task).xpath("//vim25:file", NS).find { _1.at_xpath("vim25:path", NS)&.text == file }
-    found && gb(found.at_xpath("vim25:capacityKb", NS)&.text)
   end
 
   # A whole number of GB, from KB, or the exact figure when it isn't whole; nil for none.
@@ -203,7 +237,7 @@ class VsphereGuestinfo
       info = object_properties(content, "Task", task, "info")
       case info.at_xpath("//vim25:state", NS)&.text
       when "success" then return info
-      when "error" then raise Error, "the host's task failed: #{info.at_xpath('//vim25:localizedMessage', NS)&.text.presence || 'no reason given'}"
+      when "error" then raise (faults(info).include?("FileNotFound") ? NotFound : Error), "the host's task failed: #{info.at_xpath('//vim25:localizedMessage', NS)&.text.presence || 'no reason given'}"
       end
       raise Error, "the host's task didn't finish within #{TASK_WAIT.inspect}" if Time.current > deadline
 
@@ -249,6 +283,9 @@ class VsphereGuestinfo
   end
 
   def text(doc, name) = doc.at_xpath("//vim25:#{name}", NS)&.text
+
+  # The kinds of fault a document names, by the type of each, without its prefix.
+  def faults(doc) = doc.xpath("//@xsi:type", "xsi" => "http://www.w3.org/2001/XMLSchema-instance").map { _1.value.split(":").last }
 
   def fault_text(response) = Nokogiri::XML(response.body).at_xpath("//faultstring")&.text.presence
 

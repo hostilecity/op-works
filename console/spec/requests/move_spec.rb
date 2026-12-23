@@ -219,7 +219,7 @@ RSpec.describe "Move to another tenant", :signed_in, type: :request do
       sandbox.update!(power_state: "off")
       expect(refusal.()).to eq([ "sandbox is powered off: start it first, since the move waits for its new address.", "Powered off: start it first", nil ])
       sandbox.update!(power_state: "on", disk_count: 2)
-      expect(refusal.()).to eq([ "sandbox owns volumes, which don't move with it yet.", "Can't move with volumes", disks_path(instance: "sandbox") ])
+      expect(refusal.()).to eq([ "sandbox owns volumes, which don't move with it yet.", "Can't move with volumes", instance_path(sandbox, tab: "disks") ])
       sandbox.update!(disk_count: 1)
       InstanceService.find_by(name: "sandbox").update!(state: "edited")
       expect(refusal.()).to eq([ "sandbox's services file was edited by hand, so the console can't move it: convert it first.", "Its services are managed by hand", instance_path(sandbox, tab: "services") ])

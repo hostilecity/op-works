@@ -23,7 +23,7 @@ RSpec.describe "Network card", :signed_in, type: :request do
     exposed!(stg, "postgres", "5432")
     tenant_file!("shadetree", { "vms" => vms, "rules" => rules })
     get instance_path(stg)
-    expect(page.css("nav.tab-bar a").map(&:text)).to eq(%w[Overview Services Settings])
+    expect(page.css("nav.tab-bar a").map(&:text)).to eq(%w[Overview Services Disks Settings])
     expect(card.css("tbody tr").map { |tr| tr.css("td").first(2).map { _1.text.squish } }).to eq([ [ "https 443/tcp", "lb Tenant fleet" ], [ "postgres 5432/tcp", "Nobody outside shadetree" ] ])
     expect(card.css(".np-source").map { _1["href"] }).to eq([ tenant_path("shadetree", tab: "access", anchor: "rule-r000001"), tenant_path("shadetree", tab: "access", anchor: "rule-r000002") ])
     expect(card.at_css("#expose_port")["href"]).to eq(instance_path(stg, dialog: "expose"))

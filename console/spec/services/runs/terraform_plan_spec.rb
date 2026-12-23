@@ -253,10 +253,10 @@ RSpec.describe Runs::TerraformPlan do
                         planned: [ file("data", 12), file("logs", 5, origin: "old-web"), file("new", 2) ],
                         changes: [ grow(9, 12), disk_change("spare", %w[delete], file("spare", 3)["values"], nil), disk_change("new", %w[create], nil, file("new", 2)["values"]) ])
       expect(stale.volumes.map(&:to_h)).to eq([
-        { address: "vsphere_virtual_disk.old-web_logs", path: "volumes/old-web/logs.vmdk", recorded_gb: 5, real_gb: 10, planned_gb: 5, actions: %w[no-op], instance: "web", unit_number: 2, declared_gb: nil, declared_by: nil },
-        { address: "vsphere_virtual_disk.web_data", path: "volumes/web/data.vmdk", recorded_gb: 9, real_gb: 8, planned_gb: 12, actions: %w[update], instance: "web", unit_number: 1, declared_gb: nil, declared_by: nil },
-        { address: "vsphere_virtual_disk.web_new", path: "volumes/web/new.vmdk", recorded_gb: nil, real_gb: nil, planned_gb: 2, actions: %w[create], instance: nil, unit_number: nil, declared_gb: nil, declared_by: nil },
-        { address: "vsphere_virtual_disk.web_spare", path: "volumes/web/spare.vmdk", recorded_gb: 3, real_gb: nil, planned_gb: nil, actions: %w[delete], instance: nil, unit_number: nil, declared_gb: nil, declared_by: nil }
+        { address: "vsphere_virtual_disk.old-web_logs", path: "volumes/old-web/logs.vmdk", recorded_gb: 5, real_gb: 10, planned_gb: 5, actions: %w[no-op], instance: "web", unit_number: 2, declared_gb: nil, declared_by: nil, create_directories: nil },
+        { address: "vsphere_virtual_disk.web_data", path: "volumes/web/data.vmdk", recorded_gb: 9, real_gb: 8, planned_gb: 12, actions: %w[update], instance: "web", unit_number: 1, declared_gb: nil, declared_by: nil, create_directories: nil },
+        { address: "vsphere_virtual_disk.web_new", path: "volumes/web/new.vmdk", recorded_gb: nil, real_gb: nil, planned_gb: 2, actions: %w[create], instance: nil, unit_number: nil, declared_gb: nil, declared_by: nil, create_directories: nil },
+        { address: "vsphere_virtual_disk.web_spare", path: "volumes/web/spare.vmdk", recorded_gb: 3, real_gb: nil, planned_gb: nil, actions: %w[delete], instance: nil, unit_number: nil, declared_gb: nil, declared_by: nil, create_directories: nil }
       ])
       expect(stale.volumes.map(&:stale?)).to eq([ true, true, false, false ]) # a grow that failed on the lock left state ahead (spike quirk 1)
       expect(described_class.new({}).volumes).to eq([])
@@ -274,6 +274,26 @@ RSpec.describe Runs::TerraformPlan do
       json["prior_state"]["values"]["root_module"]["resources"] << file("kept", 4)
       found = described_class.new(json).volumes.to_h { [ _1.address, _1.to_h.slice(:declared_gb, :declared_by) ] }
       expect(found).to eq("vsphere_virtual_disk.web_data" => { declared_gb: 10, declared_by: "web" }, "vsphere_virtual_disk.web_kept" => { declared_gb: 4, declared_by: nil })
+    end
+
+    # Whether Terraform makes a volume's folder is the volume's own for good: the provider replaces the disk when it changes.
+    it "reads each volume's create_directories, and never lets a plan replace a volume for another one" do
+      json = plan_with.instance_variable_get(:@plan)
+      disk = ->(name, makes) { { "address" => "vsphere_virtual_disk.web_#{name}", "mode" => "managed", "type" => "vsphere_virtual_disk", "expressions" => { "size" => { "constant_value" => 5 }, "vmdk_path" => { "constant_value" => "volumes/web/#{name}.vmdk" }, "create_directories" => { "constant_value" => makes } } } }
+      json["configuration"] = { "root_module" => { "module_calls" => {}, "resources" => [ disk.("data", true), disk.("new", false) ] } }
+      json["planned_values"] = { "root_module" => { "resources" => [ file("data", 5), file("new", 5) ] } }
+      expect(described_class.new(json).volumes.to_h { [ _1.path, _1.create_directories ] }).to include("volumes/web/data.vmdk" => true, "volumes/web/new.vmdk" => false)
+      made = ->(name, **values) { disk_change(name, %w[create], nil, file(name, 5)["values"].merge("datastore" => "datastore1", **values.transform_keys(&:to_s))) }
+      expect(plan_with(changes: [ made.("a", create_directories: true), made.("b", create_directories: false), made.("c"), grow(1, 2) ]).new_volume_files).to eq("volumes/web/a.vmdk" => true, "volumes/web/b.vmdk" => false, "volumes/web/c.vmdk" => false)
+      # A disk written by hand: Terraform's own to make a folder for, or not.
+      elsewhere = [ "db-1/x.vmdk", "volumes/../db-1/x.vmdk", "x.vmdk", "/volumes/web/x.vmdk", "[datastore2] volumes/web/x.vmdk", "volumes/web/x/y.vmdk" ].map { |path| made.("x", vmdk_path: path) }
+      expect(plan_with(changes: [ *elsewhere, made.("y", datastore: "datastore2"), made.("z", datastore: nil) ]).new_volume_files).to be_empty
+      [ %w[delete create], %w[create delete] ].product([ true, false ]).each do |actions, was|
+        values = file("data", 5)["values"].merge("create_directories" => was)
+        plan = plan_with(changes: [ disk_change("data", actions, values, values.merge("create_directories" => !was)) ])
+        expect(plan.disk_refusals).to eq([ "The plan would replace volume volumes/web/data.vmdk, deleting its data: refused." ])
+        expect(plan.disk_refusals(rebuilding: "web", deleting: [ "volumes/web/data.vmdk" ], growing: [ "volumes/web/data.vmdk" ])).to include("The plan would replace volume volumes/web/data.vmdk, deleting its data: refused.")
+      end
     end
 
     it "needs the instance off to turn disk.EnableUUID on, and to grow a volume attached to it, but not one attached to none" do

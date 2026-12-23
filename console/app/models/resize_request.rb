@@ -48,13 +48,14 @@ class ResizeRequest
   end
 
   # Why it can't be resized (or its disk grown: verb) here at all, or nil. The Size card shows its short reason in place
-  # of Resize (SETTINGS-TAB); Disks and the volume forms, the message (refusal).
+  # of Resize (SETTINGS-TAB), and the Disks tab in place of every button; the forms, the message (refusal).
   def blocked(verb: disk_only ? "grow" : "resize")
     name = instance.name
-    return block_absent("#{name} isn't created yet: #{verb} it once main is applied.", "resized") unless instance.in_state && instance.in_git
+    done = disk_only ? "changed" : "resized"
+    return block_absent("#{name} isn't created yet: #{verb} it once main is applied.", done) unless instance.in_state && instance.in_git
     return block("Its size isn't known yet: refresh, then #{verb}.", "Refresh first: its size isn't known yet") unless current.values.all?
     unless generated_values
-      return block("Its file is hand-written: convert it to the generated form in a pull request whose plan shows no changes, then #{verb} here.", "Managed by hand: can't be resized here", lasting: true)
+      return block("Its file is hand-written: convert it to the generated form in a pull request whose plan shows no changes, then #{verb} here.", "Managed by hand: can't be #{done} here", lasting: true)
     end
     # Values from before VM-ONE-SHAPE: its file can't be written until they're backfilled or a plan reads the converted one.
     return block("Its disk label isn't known yet: refresh, then #{verb}.", "Refresh first: its disk isn't read yet") unless generated_values.key?("disk_label")
@@ -130,7 +131,7 @@ class ResizeRequest
 
   # Resize doesn't change the disk: a form that still sends one is refused, pointing to Disks (VOLUME-DISKS).
   def disk_not_here
-    errors.add(:base, "Resize doesn't change the disk: grow the system disk on Disks.") if @attributes["disk_gb"].came_from_user?
+    errors.add(:base, "Resize doesn't change the disk: grow the system disk on its Disks tab.") if @attributes["disk_gb"].came_from_user?
   end
 
   def resizable

@@ -24,19 +24,27 @@ class InstanceSettings
     @rebuild = rebuild
   end
 
-  # Rename's, Resize's, Move's or Retire's status, or nil when it is neither under way nor failed.
+  # Rename's, Resize's, Move's or Retire's status, or the system disk's Grow's (:grow, the Disks tab's); nil when it is
+  # neither under way nor failed.
   def status(action)
     @statuses ||= {}
     return @statuses[action] if @statuses.key?(action)
 
-    change = latest(action)
+    @statuses[action] = standing(action, latest(action))
+  end
+
+  # Where a change of action stands, as status says it: the Disks tab's volume changes too (InstanceDisks).
+  def standing(action, change)
     state = if change.nil? then nil
     elsif removed_unseen?(change) then :applying
     elsif change.rename_left? then :failed # applied, with something of it left
     else STATES[change.state]
     end
-    @statuses[action] = state && Status.new(action:, state:, change:)
+    state && Status.new(action:, state:, change:)
   end
+
+  # Every change since this VM got its name: none of an earlier VM's of the same name.
+  def changes = path ? ChangeRequest.where("id > ?", since) : ChangeRequest.none
 
   # The action under way, which the others wait for, or nil.
   def under_way
@@ -90,18 +98,23 @@ class InstanceSettings
     @since = named&.kind == "rename" ? named.id - 1 : named&.id.to_i
   end
 
-  # Only this VM's, never an earlier VM's of the same name. A system disk's Grow (Disks) is a resize too, but not this
-  # card's.
+  # Only this VM's, never an earlier VM's of the same name. A system disk's Grow (:grow) is a resize too, but not the
+  # Size card's.
   def latest(action)
     return nil unless path
 
-    changes = ChangeRequest.where(kind: action.to_s).where("id > ?", since).order(:id)
+    changes = self.changes.where(kind: action == :grow ? "resize" : action.to_s).order(:id)
     return changes.where(source_root: instance.tenant).where("target_path LIKE ?", "%/#{ChangeRequest.sanitize_sql_like("instance_#{instance.name}.tf")}").last if action == :move
 
     # Under the name it had until its records have the new one.
     return changes.where(root: instance.tenant).where("target_path = ? OR (renamed_from = ? AND rename_step IS NULL)", path, instance.name).last if action == :rename
 
     changes = changes.where(target_path: path)
-    action == :resize ? changes.where.not("title LIKE ?", "#{ResizeRequest::GROW_TITLE} %").last : changes.last
+    grows = [ "title LIKE ?", "#{ResizeRequest::GROW_TITLE} %" ]
+    case action
+    when :grow then changes.where(grows).last
+    when :resize then changes.where.not(grows).last
+    else changes.last
+    end
   end
 end

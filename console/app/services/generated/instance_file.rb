@@ -116,18 +116,29 @@ module Generated
       }.compact
     end
 
-    # Volumes as the file takes them, checked and in unit order: [{ "name", "size_gb", "unit", "path" }], or none.
+    # Volumes as the file takes them, checked and in unit order: [{ "name", "size_gb", "unit", "path" }], or none; with
+    # "create_directories" => false for one whose folder the worker makes (volume_values).
     def self.volumes(list)
       volumes = Array(list).map do |volume|
         raise ArgumentError, "a volume is a hash of name, size_gb, unit and path" unless volume.is_a?(Hash)
 
-        volume.to_h.stringify_keys.slice("name", "size_gb", "unit", "path").tap { check_volume(_1) }
+        volume_values(volume, "unit").tap { check_volume(_1) }
       end
       %w[name unit path].each { |key| raise ArgumentError, "two volumes share a #{key}" unless volumes.map { _1[key] }.uniq.size == volumes.size }
       volumes.sort_by { _1["unit"] }
     end
 
+    # A volume's values as its block takes them. create_directories, whether Terraform makes the volume's folder, belongs to
+    # the volume for good: a change of it would replace the disk. Every one from before 2026-12-23 has true, which is what
+    # leaving it out says, so their files stay as they are. A new one has false: the provider fails when the folder is
+    # there already (hashicorp/vsphere 2.12.0's isAlreadyExists doesn't know the host's message), as it is for an
+    # instance's second volume, so the worker makes it (Runs::VolumeFolders).
+    def self.volume_values(volume, *more)
+      volume.to_h.stringify_keys.slice("name", "size_gb", "path", *more, "create_directories").reject { |key, value| key == "create_directories" && [ nil, true ].include?(value) }
+    end
+
     def self.check_volume(volume)
+      raise ArgumentError, "a volume's create_directories is true or false" unless [ nil, false ].include?(volume["create_directories"])
       raise ArgumentError, "a volume's name is 1 to 12 lowercase letters, digits and hyphens" unless VOLUME_NAME.match?(volume["name"].to_s)
       raise ArgumentError, "a volume's size is a whole number of GB from 1 to 65536" unless volume["size_gb"].is_a?(Integer) && volume["size_gb"].between?(1, 65_536)
       raise ArgumentError, "a volume's unit is 1 to 6 or 8 to 15" unless VOLUME_UNITS.include?(volume["unit"])
@@ -140,7 +151,7 @@ module Generated
     # and in a retired instance's volumes file (VolumesFile), so it reads the same wherever it is declared.
     def self.volume_block(volume)
       arguments = { "size" => volume["size_gb"].to_s, "vmdk_path" => volume["path"].to_json, "datacenter" => "module.placement.volume_datacenter",
-                    "datastore" => "module.placement.volume_datastore", "type" => "thin".to_json, "create_directories" => "true" }
+                    "datastore" => "module.placement.volume_datastore", "type" => "thin".to_json, "create_directories" => (volume["create_directories"] != false).to_s }
       width = arguments.keys.map(&:length).max
       <<~HCL
         resource "vsphere_virtual_disk" "#{volume_resource(volume['path'])}" {

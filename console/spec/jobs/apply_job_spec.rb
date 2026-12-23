@@ -608,7 +608,7 @@ RSpec.describe Runs::ApplyJob do
     let(:plan) { Runs::TerraformPlan.new(fleet_plan_with("stg-fleet", "update")) }
     let(:change) do
       write = { "name" => "stg-fleet", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "disk_label" => "disk0",
-                "disk_uuid" => true, "volumes" => [ { "name" => "data", "size_gb" => 10, "unit" => 1, "path" => "volumes/stg-fleet/data.vmdk" } ] }
+                "disk_uuid" => true, "volumes" => [ { "name" => "data", "size_gb" => 10, "unit" => 1, "path" => "volumes/stg-fleet/data.vmdk", "create_directories" => false } ] }
       ChangeRequest.create!(root: "legacy/fleet", title: "Add volume data", state: "waiting_for_approval", plan_hash: plan.fingerprint, head_sha: "b" * 40, base_sha: main_sha,
                             pr_number: 42, branch: "console/change-1", files: [ { "write" => write } ], kind: "volume_add", needs_power_off: true, **ChangeRequest.requested_by(operator))
     end
@@ -647,7 +647,7 @@ RSpec.describe Runs::ApplyJob do
       ChangeRequest.create!(root: "legacy/fleet", title: "Request web-2", state: "waiting_for_approval", plan_hash: plan.fingerprint, head_sha: "b" * 40, base_sha: main_sha,
                             pr_number: 42, branch: "console/change-1", files: [ { "write" => values } ], kind: "request", **ChangeRequest.requested_by(operator))
     end
-    with = requested.(write.merge("volumes" => [ { "name" => "data", "size_gb" => 10, "unit" => 1, "path" => "volumes/web-2/data.vmdk" } ]))
+    with = requested.(write.merge("volumes" => [ { "name" => "data", "size_gb" => 10, "unit" => 1, "path" => "volumes/web-2/data.vmdk", "create_directories" => false } ]))
     with.approve!(actor: operator, plan_hash: with.plan_hash)
     described_class.perform_now(with.apply_run.id)
     expect(with.reload.state).to eq("applied")
