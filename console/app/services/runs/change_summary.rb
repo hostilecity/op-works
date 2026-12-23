@@ -114,7 +114,7 @@ module Runs
 
     # The settings it changes that neither the page's words nor a reason accounts for.
     def unsaid(action)
-      action.changed.reject { |leaf| (PlanSettings.nobodys?(action, leaf) && !off?(action, leaf)) || harmless?(action, leaf) || told?(action, leaf) || renamed?(action, leaf) }
+      action.changed.reject { |leaf| (PlanSettings.nobodys?(action, leaf) && !switch?(action, leaf)) || harmless?(action, leaf) || told?(action, leaf) || renamed?(action, leaf) }
     end
 
     def told?(action, leaf)
@@ -218,8 +218,8 @@ module Runs
     end
 
     # An action no rule describes, whole: every setting it changes by name, and its value where it may be shown. One
-    # that creates leaves out what nobody set, of a type whose settings are known, and one made again what only the
-    # provider keeps, which is new each time; one that only deletes says so.
+    # that creates leaves out what nobody set, of a type whose settings are known, but not a switch the console has the
+    # other way; and one made again what only the provider keeps, which is new each time; one that only deletes says so.
     # but: the only settings the page doesn't say of one a rule describes, which are then all that is listed.
     def list(action, but: nil)
       leaves = but.presence || whole(action)
@@ -229,7 +229,7 @@ module Runs
     def whole(action)
       return [] if action.delete? || action.forget?
 
-      leaves = action.changed.reject { action.create? && set_by_nobody?(action, _1) }
+      leaves = action.changed.reject { action.create? && set_by_nobody?(action, _1) && (!switch?(action, _1) || harmless?(action, _1)) }
       action.replace? ? leaves.reject { PlanSettings.provider_only?(action.type, _1) } : leaves
     end
 

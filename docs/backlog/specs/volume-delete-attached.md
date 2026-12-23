@@ -2,7 +2,7 @@
 
 Implementation details for the GitHub issue with this key. Requirements: FR-7.1. Decision: [ADR 0017](../../decisions/0017-persistent-volumes.md). Builds on [VOLUME-DISKS](volume-disks.md) part 3.
 
-**Not built.** The owner approved the design on 2026-12-23. [The detach hand test](../../runbooks/volume-detach-spike.md) passed the same day, so the build can start.
+**Being built, in parts.** Built so far: the unmount's proof and the closed folder (`opw-volume-unmount --prove`, `opw-volume`), which nothing uses yet. Detach itself isn't there. The owner approved the design on 2026-12-23. [The detach hand test](../../runbooks/volume-detach-spike.md) passed the same day, so the build can start.
 
 ## Owner decisions (owner, 2026-12-22)
 
@@ -95,9 +95,9 @@ It binds to the plan the owner saw, made while the disk is attached. That plan m
 
 So `opw-volume-unmount`:
 
-1. **Closes the folder underneath,** while the volume is still mounted over it. It bind-mounts `/srv` at a private place, where `/srv/<name>` is the folder on the system disk itself. If that folder isn't empty, it stops there, still mounted, and names the folder to empty. Otherwise it makes it unwritable (`chattr +i`). The bind mount is taken away again, whatever happens.
+1. **Closes the folder underneath,** while the volume is still mounted over it. In a mount namespace of its own, it bind-mounts `/srv`, where `/srv/<name>` is the folder on the system disk itself. If that folder isn't empty, it stops there, still mounted, and names the folder to empty. Otherwise it makes it unwritable (`chattr +i`). The bind mount goes with that namespace, however the script ends. Nothing is ever unmounted recursively: that would take the live volume too.
 2. Unmounts every mount of the label, and drops the fstab line, as today.
-3. **Opens the device exclusively** (`O_EXCL`). The kernel refuses while the filesystem is mounted in any namespace, or anything else has claimed the disk. This decides.
+3. **Lists the mounts again and opens the device exclusively** (`O_EXCL`). The kernel refuses while the filesystem is mounted in any namespace, was unmounted lazily and is still in use, or anything has claimed the disk. This decides. It is done again once the fstab line is gone and systemd has read the file: a unit with `RequiresMountsFor=/srv/<name>` can mount the volume back in between. **It doesn't show a process that has the disk itself open without claiming it.** So the page says "logs isn't mounted anywhere on db-1 any more", not that nothing on db-1 holds it, as the mockups have it.
 4. If refused, finds who holds it, by the device's `major:minor` in every `/proc/*/mountinfo`, and names the process, or its container from its cgroup. When an unmount fails, it names who has files open there. If nobody is found, it says so.
 5. On any failure, the worker mounts the volume again and checks that it is.
 

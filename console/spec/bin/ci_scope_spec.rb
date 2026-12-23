@@ -183,7 +183,7 @@ RSpec.describe "bin/ci-scope" do
   end
 
   describe "Infra CI" do
-    let(:every_job) { [ "Terraform fmt and validate", "Packer validate", "ansible-lint" ] }
+    let(:every_job) { [ "Terraform fmt and validate", "Packer validate", "ansible-lint", "Volume scripts on real mounts" ] }
 
     it "runs only the jobs whose files changed, each since it last passed" do
       ran(commit("images/debian13.pkr.hcl"), *every_job)
@@ -202,7 +202,7 @@ RSpec.describe "bin/ci-scope" do
       ran(commit("README.md"), *every_job)
       commit("console/app/a.rb")
       expect(scope("infra-ci.yml").values).to all(eq("false"))
-      ran(commit("ansible/roles/volumes/files/opw-volume.sh"), every_job.last)
+      ran(commit("ansible/roles/volumes/files/opw-volume.sh"), *every_job.last(2))
       expect(scope("infra-ci.yml")).to eq("terraform" => "true", "packer" => "false", "ansible" => "false")
       ran(git("rev-parse", "HEAD"), *every_job)
       commit("images/scripts/base.sh")

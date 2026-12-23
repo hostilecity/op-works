@@ -267,8 +267,9 @@ RSpec.describe "GitHub workflows" do
   it "is green for Infra CI only when each job it needed passed" do
     jobs = WORKFLOWS.dig("infra-ci.yml", "jobs")
     checks = %w[terraform packer ansible]
-    expect(jobs.keys).to match_array(%w[changes wording result] + checks)
-    checks.each { expect(jobs.dig(_1, "if")).to eq("needs.changes.outputs.#{_1} == 'true'") }
+    needing = checks.index_with { [ _1 ] }.merge("ansible" => %w[ansible volumes]) # each output's jobs
+    expect(jobs.keys).to match_array(%w[changes wording result] + needing.values.flatten)
+    needing.each { |output, names| names.each { expect(jobs.dig(_1, "if")).to eq("needs.changes.outputs.#{output} == 'true'") } }
     expect(jobs["wording"]).not_to include("if", "needs")
     expect(jobs.values.flat_map { [ _1, *_1["steps"] ] }.select { _1.key?("continue-on-error") }).to be_empty
     result = jobs.fetch("result")
@@ -276,17 +277,20 @@ RSpec.describe "GitHub workflows" do
     expect(result["needs"]).to match_array(jobs.keys - [ "result" ])
     expect(result["steps"].first["run"]).to eq("exit 1")
     fails = lambda do |needed: {}, **results|
-      needs = (%i[changes wording] + checks.map(&:to_sym)).to_h { |job| [ job, { result: results.fetch(job, %i[changes wording].include?(job) ? "success" : "skipped") } ] }
+      needs = (%i[changes wording] + needing.values.flatten.map(&:to_sym)).to_h { |job| [ job, { result: results.fetch(job, %i[changes wording].include?(job) ? "success" : "skipped") } ] }
       needs[:changes][:outputs] = checks.to_h { [ _1.to_sym, "false" ] }.merge(needed)
       condition(result["steps"].first["if"], needs)
     end
     expect(fails.()).to be(false) # nothing it checks changed
-    expect(fails.(needed: { terraform: "true", packer: "true", ansible: "true" }, terraform: "success", packer: "success", ansible: "success")).to be(false)
-    checks.map(&:to_sym).each do |job|
-      expect(fails.(needed: { job => "true" }, job => "success")).to be(false), job.to_s
-      expect(fails.(needed: { job => "" })).to be(true), job.to_s # no answer isn't "not needed"
-      %w[failure cancelled skipped].each { |bad| expect(fails.(needed: { job => "true" }, job => bad)).to be(true), "#{job} #{bad}" }
-      %w[failure cancelled].each { |bad| expect(fails.(job => bad)).to be(true), "#{job} #{bad}" }
+    expect(fails.(needed: { terraform: "true", packer: "true", ansible: "true" }, terraform: "success", packer: "success", ansible: "success", volumes: "success")).to be(false)
+    needing.each do |output, names|
+      passed = names.to_h { [ _1.to_sym, "success" ] }
+      expect(fails.(needed: { output.to_sym => "true" }, **passed)).to be(false), output
+      expect(fails.(needed: { output.to_sym => "" })).to be(true), output # no answer isn't "not needed"
+      passed.each_key do |job|
+        %w[failure cancelled skipped].each { |bad| expect(fails.(needed: { output.to_sym => "true" }, **passed, job => bad)).to be(true), "#{job} #{bad}" }
+        %w[failure cancelled].each { |bad| expect(fails.(job => bad)).to be(true), "#{job} #{bad}" }
+      end
     end
     %i[changes wording].product(%w[failure cancelled skipped]).each { |job, bad| expect(fails.(job => bad)).to be(true), "#{job} #{bad}" }
   end
