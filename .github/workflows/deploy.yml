@@ -378,6 +378,16 @@ jobs:
           child=""
           trap 'trap "" INT TERM; if [ -n "$child" ]; then kill "$child" || true; wait "$child" || true; fi; exit 130' INT TERM
           stoppable() { local ended=0; "$@" & child=$!; wait "$child" || ended=$?; child=""; return "$ended"; }
+          # Kamal refuses to deploy to a kamal-proxy older than it needs, a stopped one too, as a reboot cut off after its stop
+          # leaves: so its container is asked, as Kamal asks, not what runs. A newer one stays. The new one is pulled first, so
+          # a pull that fails leaves the old one running; then the console is away for some seconds. Its routes are in a volume.
+          proxy="$(sed -n 's/^    version: \(v[0-9.]*\)$/\1/p' config/deploy.yml)"
+          has="$(kamal server exec "docker inspect kamal-proxy --format '{{.Config.Image}}'" | grep -oE 'kamal-proxy:v[0-9.]+' | head -1 | cut -d: -f2 || true)"
+          if [ -n "$proxy" ] && [ -n "$has" ] && [ "$has" != "$proxy" ] && [ "$(printf '%s\n' "$has" "$proxy" | sort -V | head -1)" = "$has" ]; then
+            echo "Replacing kamal-proxy $has with $proxy."
+            stoppable kamal server exec "docker pull basecamp/kamal-proxy:$proxy"
+            stoppable kamal proxy reboot --confirmed
+          fi
           # The pre-deploy hook pauses runs again, or stops here if one that changes infrastructure is going (bin/deploy-pause).
           stoppable kamal deploy --skip-push --version "$DEPLOY_SHA"
           # The image build's preseed server (P3-BUILD): kamal deploy never starts accessories. `accessory details` lists
