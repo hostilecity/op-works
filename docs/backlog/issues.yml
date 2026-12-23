@@ -1424,17 +1424,18 @@
   blocked_by: [FLEET-AGENT-SERVICE]
 
 - key: KEA-MATCH-MAC
-  title: "FR-6.7, FR-7.2: tenant Kea subnets match on MAC address only"
+  title: "FR-6.7, FR-7.2: tenant Kea subnets match on MAC address only, and keep the options they are given"
   milestone: 9
   labels:
   - "area:network"
   - "area:terraform"
   covers: [FR-6.7, FR-7.2]
   spec: specs/kea-match-mac.md
-  goal: "Kea on tenant subnets tells clients apart by MAC address only, with client-ID matching off (owner, 2026-12-21), so a rebuilt instance, which keeps its static MAC address but has a new client ID, keeps its lease and address."
+  goal: "Kea on tenant subnets tells clients apart by MAC address only (owner, 2026-12-21), so a rebuilt instance keeps its address, and OPNsense fills in none of their options, so a new tenant's change no longer lists every other tenant's subnet."
   done:
-  - "modules/tenant's Kea subnet turns client-ID matching off (the provider's match_client_id, on by default), in a pull request of its own after VOLUME-REBUILD's; the network project's plan changes only the tenants' Kea subnets, in place."
+  - "modules/tenant's Kea subnet turns match_client_id and auto_collect off and writes out its gateway, DNS and time server; the network project's plan changes only the tenants' Kea subnets, in place."
   - "On the host, rebuilding an instance whose file already sets a static MAC address keeps its address."
+  - "On the host, once it is applied, creating another tenant lists no change of an existing tenant's subnet."
   blocked_by: [VOLUME-REBUILD]
 
 - key: TUNNEL-REBUILD
