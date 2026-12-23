@@ -178,12 +178,26 @@ class InventoryTest(unittest.TestCase):
 
     def test_no_secret_is_written(self):
         page, _ = self.build()
-        self.assertIn("https://lists.example.com/a/.../ips.txt (rest hidden)", page)
+        self.assertIn("| https://lists.example.com |", line(page, "Aliases", "| feed |"))
         for secret in SECRETS:
             self.assertNotIn(secret, page)
 
+    def test_only_a_urls_host_is_written(self):
+        shown = {
+            "https://me:pa,ss@h.example/x": "https://h.example", "https://h.example/?ids=1,2&token=T": "https://h.example", "https://h.example:8443/a#T": "https://h.example:8443",
+            "https://h.example/?ids=1, 2&token=T": "https://h.example", "https://[2001:db8::1]/T": "https://[2001:db8::1]",
+            "https://me:12/T@h.example/x": "(hidden)", "https://me:T/a": "(hidden)", "me:T@h.example": "(hidden)",
+        }
+        for url, host in shown.items():
+            self.assertEqual(host, inventory.alias_content({"type": "urltable", "content": url}), url)
+        both = {"type": "urljson", "content": "https://a.example/T,1\nhttps://b.example/T,2"}
+        self.assertEqual("https://a.example, https://b.example", inventory.cell(inventory.alias_content(both)))
+        self.assertEqual("see https://h.example, or https://i.example.", inventory.cell("see https://me:pa,ss@h.example/x?a=1,2&t=T, or https://i.example/T."))
+        self.assertEqual("10.0.1.5, 10.0.1.6", inventory.alias_content({"type": "host", "content": "10.0.1.5\n10.0.1.6"}))
+
     def test_a_file_that_isnt_a_backup_is_refused(self):
-        for content in ("<other/>", "not xml: hash-of-root"):
+        for content in ("<other/>", "not xml: hash-of-root", '<?xml version="1.0" encoding="no-such"?><opnsense>hash-of-root</opnsense>',
+                        '<?xml version="1.0" encoding="utf-7"?><opnsense>hash-of-root</opnsense>'):
             path = self.folder / "other.xml"
             path.write_text(content)
             with self.assertRaises(SystemExit) as stopped:
@@ -198,11 +212,11 @@ class ApiTest(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name)
-        cert, key = self.folder / "cert.pem", self.folder / "key.pem"
-        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=localhost", "-addext", "subjectAltName=IP:127.0.0.1",
-                        "-keyout", key, "-out", cert], check=True, capture_output=True)
+        cert, key = self.certificate("IP:127.0.0.1")
         self.requests, self.special = [], {}
         test, rows = self, answers()
+
+        self.cut_off = None
 
         class OPNsense(BaseHTTPRequestHandler):
             def handle_any(self):
@@ -210,6 +224,8 @@ class ApiTest(unittest.TestCase):
                 test.requests.append((self.command, self.path, dict(self.headers)))
                 status, body, headers = test.special.get(path, (200, {"rows": rows.get(path, []), "total": len(rows.get(path, []))}, {}))
                 self.send_response(status)
+                if path == test.cut_off:
+                    self.send_header("Content-Length", "100000")
                 for name, content in headers.items():
                     self.send_header(name, content)
                 self.end_headers()
@@ -220,7 +236,17 @@ class ApiTest(unittest.TestCase):
             def log_message(self, *args):
                 pass
 
-        server = ThreadingHTTPServer(("127.0.0.1", 0), OPNsense)
+        self.serve(OPNsense, cert, key)
+        self.handler = OPNsense
+
+    def certificate(self, name):
+        cert, key = self.folder / f"{name}.pem", self.folder / f"{name}.key"
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=localhost", "-addext", f"subjectAltName={name}",
+                        "-keyout", key, "-out", cert], check=True, capture_output=True)
+        return cert, key
+
+    def serve(self, handler, cert, key):
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(cert, key)
         server.socket = context.wrap_socket(server.socket, server_side=True)
@@ -247,6 +273,7 @@ class ApiTest(unittest.TestCase):
         self.assertEqual({f"/api/{path}?current=1&rowCount=-1" for path in inventory.READS.values()}, {path for _, path, _ in self.requests})
         self.assertEqual("Basic " + base64.b64encode(b"api-key:api-secret").decode(), self.requests[0][2]["Authorization"])
         self.assertEqual(0o600, stat.S_IMODE(file.stat().st_mode))
+        self.assertEqual(0o700, stat.S_IMODE(file.parent.stat().st_mode))
         self.assertIn(str(file), printed)
         for secret in SECRETS:
             self.assertNotIn(secret, file.read_text() + printed)
@@ -272,8 +299,35 @@ class ApiTest(unittest.TestCase):
         self.assertIn("certificate", file.read_text())
         self.assertEqual([], self.requests)
 
+    def test_a_certificate_for_another_name_gets_no_key(self):
+        self.serve(self.handler, *self.certificate("DNS:other.example"))
+        status, _, file = self.run_it()
+        self.assertEqual(1, status)
+        self.assertIn("certificate is not valid for '127.0.0.1'", file.read_text())
+        self.assertEqual([], self.requests)
+
+    def test_no_proxy_is_used(self):
+        nowhere = "http://127.0.0.1:1"
+        status, _, file = self.run_it(HTTPS_PROXY=nowhere, https_proxy=nowhere, ALL_PROXY=nowhere, all_proxy=nowhere, NO_PROXY="", no_proxy="")
+        self.assertEqual(1, status)  # there is no backup
+        self.assertNotIn("filter rules:", file.read_text())
+        self.assertEqual(len(inventory.READS), len(self.requests))
+
+    def test_an_answer_that_is_cut_off_is_said(self):
+        self.cut_off = "firewall/alias/search_item"
+        self.special = {"firewall/npt/search_rule": (200, {"rows": [], "total": "many"}, {})}
+        status, _, file = self.run_it()
+        self.assertEqual(1, status)
+        self.assertIn("- aliases: no usable answer (IncompleteRead)", file.read_text())
+        self.assertIn("- NPTv6: only 0 of many came back", file.read_text())
+
     def test_settings_are_checked_first(self):
-        for env, words in (({"OPNSENSE_API_KEY": ""}, "Set OPNSENSE_API_KEY first"), ({"OPNSENSE_URL": "http://127.0.0.1"}, "must start with https://")):
+        not_a_certificate = self.folder / "not-a-certificate.pem"
+        not_a_certificate.write_text("nothing")
+        for env, words in (({"OPNSENSE_API_KEY": ""}, "Set OPNSENSE_API_KEY first"), ({"OPNSENSE_URL": "http://127.0.0.1"}, "must start with https://"),
+                           ({"OPNSENSE_URL": "https://127.0.0.1:port"}, "must start with https://"), ({"OPNSENSE_URL": "https://127.0.0.1:99999"}, "must start with https://"),
+                           ({"OPNSENSE_URL": "https://"}, "must start with https://"), ({"OPNSENSE_CA": str(self.folder / "none.pem")}, "OPNSENSE_CA isn't a certificate file"),
+                           ({"OPNSENSE_CA": str(not_a_certificate)}, "OPNSENSE_CA isn't a certificate file")):
             with mock.patch.dict(os.environ, {**self.env, **env}), self.assertRaises(SystemExit) as stopped:
                 inventory.main([])
             self.assertIn(words, str(stopped.exception))

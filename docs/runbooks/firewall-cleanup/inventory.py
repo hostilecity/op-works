@@ -3,7 +3,7 @@
 
 Run it from your laptop, not from the console or its worker. It only reads: every request is a GET.
 
-    export OPNSENSE_URL=https://10.27.0.1
+    export OPNSENSE_URL=https://opnsense.example.net   # as your browser opens it
     export OPNSENSE_CA=~/opnsense-ca.pem         # only if your laptop doesn't trust OPNsense's certificate
     read -rs OPNSENSE_API_KEY; read -rs OPNSENSE_API_SECRET; export OPNSENSE_API_KEY OPNSENSE_API_SECRET
     python3 -I docs/runbooks/firewall-cleanup/inventory.py ~/Downloads/config-OPNsense-<date>.xml
@@ -19,6 +19,7 @@ Run it again after the console applies a change and diff the two files: only the
 """
 import base64
 import datetime
+import http.client
 import json
 import os
 import re
@@ -65,11 +66,19 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 class Api:
     def __init__(self, url, key, secret, ca=None):
-        if urllib.parse.urlsplit(url).scheme != "https":
-            raise SystemExit("OPNSENSE_URL must start with https://")
+        try:
+            parts = urllib.parse.urlsplit(url)
+            valid = parts.hostname and parts.port != 0 and not re.search(r"[\s@?#]", url)
+        except ValueError:  # a port that isn't one
+            valid = False
+        if not valid or parts.scheme != "https":
+            raise SystemExit("OPNSENSE_URL must start with https:// and be an address your browser would open, such as https://opnsense.example.net:8443")
         self.url = url.rstrip("/")
         self.auth = "Basic " + base64.b64encode(f"{key}:{secret}".encode()).decode()
-        context = ssl.create_default_context(cafile=os.path.expanduser(ca) if ca else None)
+        try:
+            context = ssl.create_default_context(cafile=os.path.expanduser(ca) if ca else None)
+        except (OSError, ValueError):  # ssl's own errors are OSErrors
+            raise SystemExit("OPNSENSE_CA isn't a certificate file that can be read (PEM)") from None
         # Python 3.13's extra checks refuse certificates that curl and browsers take. The certificate and its name are still checked.
         context.verify_flags &= ~getattr(ssl, "VERIFY_X509_STRICT", 0)
         # No proxy: the firewall is on this network.
@@ -85,7 +94,7 @@ class Api:
             raise NotRead(f"HTTP {error.code}" + (f", {why}" if why else "")) from None
         except urllib.error.URLError as error:
             raise NotRead(str(error.reason)) from None
-        except (ValueError, OSError) as error:
+        except (ValueError, LookupError, OSError, http.client.HTTPException) as error:
             raise NotRead(f"no usable answer ({type(error).__name__})") from None
 
     def rows(self, path):
@@ -93,26 +102,42 @@ class Api:
         rows = answer.get("rows") if isinstance(answer, dict) else None
         if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
             raise NotRead("the answer had no list of rows")
-        if int(answer.get("total") or 0) > len(rows):
-            raise NotRead(f"only {len(rows)} of {answer['total']} came back")
+        total = str(answer.get("total") or 0)
+        if not total.isdecimal() or int(total) > len(rows):
+            raise NotRead(f"only {len(rows)} of {total[:20]} came back")
         return rows
 
 
-def safe_url(text):
-    """A URL can carry a password or a token: keep its scheme, host and path, without long random-looking parts."""
-    def strip(match):
-        address, more = re.match(r"([^?#]*)(.*)", match.group(), re.S).groups()
-        scheme, _, rest = address.partition("://")
-        host, slash, path = rest.partition("/")
-        plain = "/".join("..." if len(part) >= 16 and re.search(r"\d", part) and "." not in part else part for part in path.split("/"))
-        hidden = more or "@" in host or plain != path
-        return f"{scheme}://{host.rpartition('@')[2]}{slash}{plain}" + (" (rest hidden)" if hidden else "")
-    return re.sub(r"[A-Za-z][A-Za-z0-9+.-]*://[^\s,]+", strip, text)
+def only_host(url):
+    """A URL's scheme and host. The rest can hold a password or a token, and so can what looks like a host when a
+    password has a / in it: anything in doubt is hidden whole."""
+    scheme, separator, rest = url.partition("://")
+    host, more = re.match(r"([^/?#]*)(.*)", rest, re.S).groups()
+    host = host.rpartition("@")[2]
+    if not separator or "@" in more or not re.fullmatch(r"([A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+\])(:[0-9]+)?", host):
+        return "(hidden)"
+    return f"{scheme}://{host}"
+
+
+def without_urls(text):
+    """Text of any kind, each URL in it cut to its scheme and host. A URL ends at a space, never at a comma."""
+    def cut(match):
+        url = match.group()
+        end = re.search(r"[,;.)]*$", url).group()
+        return only_host(url[:len(url) - len(end)]) + end
+    return re.sub(r"[A-Za-z][A-Za-z0-9+.-]*://\S*", cut, text)
+
+
+def alias_content(row):
+    """What an alias holds, an entry a line in OPNsense. One made from URLs shows only where they point."""
+    entries = [entry.strip() for entry in str(row.get("content") or "").splitlines() if entry.strip()]
+    urls = value(row, "type").startswith("url")
+    return ", ".join(only_host(entry) if urls or "://" in entry else entry for entry in entries)
 
 
 def cell(value):
-    """A Markdown table cell: one line, no secrets in URLs, and nothing a page would take for markup."""
-    value = safe_url(re.sub(r"\s+", " ", str(value)).strip())
+    """A Markdown table cell: one line, no more of a URL than its host, and nothing a page would take for markup."""
+    value = without_urls(re.sub(r"\s+", " ", str(value)).strip())
     return re.sub(r"([\\|`*<>\[\]])", r"\\\1", value).replace("@", "&#64;")
 
 
@@ -231,7 +256,7 @@ def read_backup(path, interfaces):
     """The old pages' filter and outbound rules, and the names in the old alias section. Nothing else in the file is used."""
     try:
         root = ET.parse(path).getroot()
-    except (OSError, ET.ParseError) as error:
+    except (OSError, ET.ParseError, ValueError, LookupError) as error:  # the last two: an encoding Python doesn't know
         raise SystemExit(f"The backup couldn't be read ({type(error).__name__}). An encrypted backup won't do: download it without a password.") from None
     if root.tag != "opnsense":
         raise SystemExit("That file isn't an OPNsense configuration backup.")
@@ -270,7 +295,7 @@ def alias_lines(rows, rules):
             hints.append("a spike's")
         by = ([f"{used} rule{'' if used == 1 else 's'}"] if used else []) + ["alias " + other for other in within]
         lines.append({
-            "Name": name, "On": "yes" if on(row.get("enabled")) else "no", "Type": shown(row, "type"), "Content": ", ".join(value(row, "content").split()),
+            "Name": name, "On": "yes" if on(row.get("enabled")) else "no", "Type": shown(row, "type"), "Content": alias_content(row),
             "Used by": ", ".join(by), "Description": value(row, "description"), "Hints": ", ".join(hints), "Id": value(row, "uuid"),
             # OPNsense's own (bogons, sshlockout and the like) and each interface's network.
             "automatic": value(row, "type") == "internal" or not re.fullmatch(r"[0-9a-f-]{36}", value(row, "uuid")), "managed": name.startswith("opw_"),
@@ -365,6 +390,7 @@ def main(args):
     api = Api(os.environ["OPNSENSE_URL"], os.environ["OPNSENSE_API_KEY"], os.environ["OPNSENSE_API_SECRET"], os.environ.get("OPNSENSE_CA"))
     page, complete = build(api.rows, args[0] if args else None)
     OUT.mkdir(mode=0o700, exist_ok=True)
+    OUT.chmod(0o700)
     path = OUT / f"inventory-{datetime.datetime.now():%Y-%m-%d-%H%M%S}.md"
     with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as file:
         file.write(page)
