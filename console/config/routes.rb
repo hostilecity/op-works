@@ -33,9 +33,14 @@ Rails.application.routes.draw do
 
   root "pages#overview"
   # Instances (P1-IMPORT, FR-1.2): every VM in each tenant's root, as its latest plan saw it. Refresh starts the plans.
-  # Request a VM (P2-REQUEST, mockup request.html), before instances/:id so "request" is never read as an id.
+  # Request instance (P2-REQUEST; REQUEST-STEPS, mockups request-steps-*.html), before instances/:id so "request" is never
+  # read as an id. Each request has its address, and each step a page. The first post is a page's from before the steps.
   get "instances/request" => "vm_requests#new", as: :new_vm_request
   post "instances/request" => "vm_requests#create", as: :vm_request
+  scope "instances/request/:id/:step", controller: "vm_requests", constraints: { id: /\h{8}-\h{4}-\h{4}-\h{4}-\h{12}/, step: Regexp.union(%w[instance volumes services review]) } do
+    get "", action: :show, as: :vm_request_step
+    post "", action: :update
+  end
   # Disks (VOLUME-DISKS, FR-7.1): every instance's system disk; Grow opens a resize of the disk alone.
   get "disks" => "disks#index", as: :disks
   post "disks/:id/grow" => "disks#grow", as: :grow_disk

@@ -3,6 +3,7 @@ name: plausible
 title: Plausible
 version: 1
 description: Privacy-friendly web analytics for your sites, with its own databases. Needs an instance with 2 GB of memory or more.
+summary: Web analytics for your sites.
 installed_by: ansible
 category: monitoring
 icon: monitor

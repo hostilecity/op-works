@@ -2,6 +2,12 @@
 
 Implementation details for the GitHub issue with this key. Requirements: FR-2.2, FR-4.1, FR-7.3, FR-S.6. Follows the [screen principles](../../mockups/README.md#screen-principles-owner-2026-12-21). The inventory is of main at `c17fb69a`; paths are under `console/app/` unless they say otherwise.
 
+## Status
+
+- **Built.** `InstanceDraft` keeps what the steps are given, `VmRequest` checks it (`check(step)`, `step_of`) and makes the change, `RequestReview` is what Review shows and its fingerprint, and `VmRequestsController` is the four pages.
+- **To remove in the release after:** `POST /instances/request`, `VmRequestsController#create` and `InstanceDraft.from_one_page`, for pages open during the deploy.
+- "How it works today" below is how it was before.
+
 ## What the owner asked and agreed to (2026-12-22)
 
 **His words:** "When requesting a New instance and creating a volume and picking a service does that mean that the service will run on that volume". It doesn't. Then: "Perhaps then the services should be on the next step of a multi-step request form. Does that make sense".

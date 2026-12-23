@@ -122,6 +122,7 @@ RSpec.describe ServiceCatalog do
     placed = { "label" => "Data", "type" => "volume", "fixed" => true, "default_path" => "/var/lib/x", "folder" => "x" }
     {
       "not a mapping" => "x: its catalog entry must be a mapping",
+      entry("x", "summary" => "a\nb") => "x: summary must be one line of 1 to 80 characters",
       entry("x", "extra" => 1) => "x: unknown fields extra",
       entry("y") => "x: name must be x",
       entry("x", "installed_by" => "hand") => "x: installed_by must be one of ansible, cloud-init",

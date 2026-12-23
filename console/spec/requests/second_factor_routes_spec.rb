@@ -13,7 +13,7 @@ RSpec.describe "Which routes need a second factor" do
     "opens a change, or a request for one, that waits for approval" => {
       "access_control" => %w[install protect policy add_bypass remove_bypass remove list], "disks" => %w[grow volume grow_volume],
       "instances" => %w[install_service edit_service remove_service check_approve_services change_backups tunnel_route resize retire move],
-      "change_requests" => %w[plan_again revert tidy], "legacy_tenants" => %w[destroy], "tenant_access" => %w[change migrate], "tenant_networks" => %w[create destroy root], "vm_requests" => %w[create]
+      "change_requests" => %w[plan_again revert tidy], "legacy_tenants" => %w[destroy], "tenant_access" => %w[change migrate], "tenant_networks" => %w[create destroy root], "vm_requests" => %w[create update]
     },
     "ends or notes something, and starts nothing on an instance" => { "change_requests" => %w[reject power_checked retire_fleet_host], "tenant_networks" => %w[assign unassigned] },
     "reads, checks or adds a copy" => {

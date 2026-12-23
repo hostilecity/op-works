@@ -1,0 +1,23 @@
+<%# One setting of a service, by its catalog type. A secret's is the name of a saved one, never its value. %>
+<%# locals: (entry:, input:, spec:, errors:) %>
+<% id = "vm_request_inputs_#{entry.name}_#{input}" %>
+<% name = "vm_request[inputs][#{entry.name}][#{input}]" %>
+<% value = @request.typed(entry.name, input) %>
+<% hint = spec["type"] == "secret" ? "" : service_input_hint(spec) %>
+<% shared = { id:, class: "fld font-mono", **request_field(errors, id, hint: ("#{id}_hint" if hint.present?)) } %>
+<div class="svc-f<%= " wide" if spec["type"] == "secret" %>">
+  <%= label_tag id, spec["type"] == "secret" ? "#{RequestReview.secret_label(spec)} (name of a saved secret)" : spec["label"] %>
+  <% case spec["type"] %>
+  <% when "release" %>
+    <% offer = @request.agent_releases %>
+    <%= select_tag name, options_for_select(offer.versions.map.with_index { |version, i| [ i.zero? ? "#{version} (latest)" : version, version ] }, value.presence || offer.latest), disabled: offer.versions.empty?, **shared %>
+  <% when "choice" %>
+    <%= select_tag name, options_for_select(spec["choices"], value), include_blank: !spec["required"] || value.blank?, **shared %>
+  <% when "count" %>
+    <%= number_field_tag name, value, min: 1, max: spec.fetch("max", ServiceCatalog::MAX_COUNT), step: 1, **shared %>
+  <% else %>
+    <%= text_field_tag name, value, autocomplete: "off", autocapitalize: "none", spellcheck: false, placeholder: ("HH:MM" if spec["type"] == "time"), **shared %>
+  <% end %>
+  <% if hint.present? %><span class="sr-only" id="<%= id %>_hint"><%= hint %></span><% end %>
+  <%= request_errors(errors, id: "#{id}_error") %>
+</div>

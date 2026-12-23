@@ -54,3 +54,7 @@ production:
   test_restores:
     class: RestoreTestsJob
     schedule: "40 6 * * 1 Etc/UTC"
+  # Requests for an instance left unfinished for a week (REQUEST-STEPS).
+  clear_instance_drafts:
+    class: InstanceDraftsJob
+    schedule: "25 7 * * * Etc/UTC"
