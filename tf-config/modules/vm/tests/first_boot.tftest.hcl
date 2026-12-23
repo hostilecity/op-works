@@ -12,6 +12,7 @@ variables {
   memory     = 2048
   disk_gb    = 20
   disk_label = "disk0"
+  dns_zone   = "example.net"
   dns_record = false # which would need an address the stand-in VM has not
   ovf_path   = "/images/debian.ova"
   guestinfo  = { metadata = "web", userdata = "first key" }
