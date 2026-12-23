@@ -33,7 +33,7 @@ if [ "$(date -u +%Y)" -lt 2026 ]; then
 fi
 
 tag="agent-v$version"
-raw="https://raw.githubusercontent.com/hostilecity/fleet-cmdb/refs/tags/$tag/agent"
+raw="https://raw.githubusercontent.com/hostilecity/fleet-security/refs/tags/$tag/agent"
 version_regex="$(printf '%s' "$version" | sed 's/[.]/\\./g')"
 # Every download: HTTPS only, redirects included, TLS 1.2 or later, and a size cap for each kind of file (the 0.1.1
 # binary is under 5 MB; a manifest and its signature are a few hundred bytes).
@@ -49,7 +49,7 @@ fi
 # not added to the VM's store. They protect the connection; the signature below is what proves the release.
 for root in cloudflare-origin-ecc.pem cloudflare-origin-rsa.pem; do
   if ! fetch --max-filesize 64k "$raw/trust/$root" >> fleet-server-ca.pem; then
-    echo "fleet-agent-fetch: no $tag in hostilecity/fleet-cmdb (or no agent/trust/$root there): check the release chosen at install, and the tenant's egress to raw.githubusercontent.com" >&2
+    echo "fleet-agent-fetch: no $tag in hostilecity/fleet-security (or no agent/trust/$root there): check the release chosen at install, and the tenant's egress to raw.githubusercontent.com" >&2
     exit 1
   fi
 done
@@ -63,7 +63,7 @@ fetch --max-filesize 4k --cacert fleet-server-ca.pem -o fleet-agent.manifest.jso
 # The release key, from fleet-cmdb at the release's tag (the same source as the roots above). fleet-cmdb deletes the tags
 # of releases signed with a leaked key, so such a version then fails here. A file with no key (only comments) fails too.
 if ! fetch --max-filesize 64k -o fleet-release-key.pub "$raw/release-keys/current.pub"; then
-  echo "fleet-agent-fetch: could not fetch $tag's release key (agent/release-keys/current.pub) from hostilecity/fleet-cmdb: nothing was installed" >&2
+  echo "fleet-agent-fetch: could not fetch $tag's release key (agent/release-keys/current.pub) from hostilecity/fleet-security: nothing was installed" >&2
   exit 1
 fi
 # minisign's two-line public key file, and nothing else.

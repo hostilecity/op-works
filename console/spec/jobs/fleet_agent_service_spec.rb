@@ -233,7 +233,7 @@ RSpec.describe "The fleet agent as a service" do
                                                           "remove the fleet agent and install it again. Nothing was pre-registered in fleet-cmdb")
     stub_request(:get, Integrations::FleetReleases::TAGS).to_return(status: 500, body: "{}")
     expect { env_for }.to raise_error(Runs::Failure, "fleet-cmdb's agent releases can't be read, so fleet agent 0.2.0 can't be checked: GitHub answered HTTP 500 for " \
-                                                     "hostilecity/fleet-cmdb's release tags. Apply again. Nothing was pre-registered in fleet-cmdb")
+                                                     "hostilecity/fleet-security's release tags. Apply again. Nothing was pre-registered in fleet-cmdb")
     expect(registration).not_to have_been_made
     expect(lookup).to have_been_made.times(3)
 
