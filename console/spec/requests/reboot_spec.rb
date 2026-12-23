@@ -105,7 +105,7 @@ RSpec.describe "Reboot", :signed_in, type: :request do
     end
 
     it "refuses the console's own instance on the page and on the post" do
-      vm = Rails.configuration.x.console[:console_vm]
+      vm = console_vm_in!
       console = Instance.create!(tenant: vm[:tenant], name: vm[:name], address: "module.#{vm[:name]}", in_git: true, in_state: true, power_state: "on", protected: true, observed_at: Time.current)
       show(console)
       dump("console")
