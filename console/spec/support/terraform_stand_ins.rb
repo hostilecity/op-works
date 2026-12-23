@@ -42,7 +42,7 @@ RSpec.shared_context "terraform stand-ins" do
     {
       "vsphere" => [ { server: "esxi.lan", user: "svc-console" }, "vsphere-#{'p' * 20}" ],
       "state_bucket" => [ { bucket: "tf-state-example", prefixes: "projects/, tenants/" },
-                          { type: "service_account", private_key_id: "0123456789abcdef0123456789abcdef01234567", private_key: OpenSSL::PKey::RSA.new(2048).to_pem,
+                          { type: "service_account", private_key_id: "0123456789abcdef0123456789abcdef01234567", private_key: BackupBundle.rsa("state").to_pem,
                             client_email: "state@example.iam.gserviceaccount.com" }.to_json ]
     }.each { |provider, (settings, secret)| Integration.transaction { Integration.for(provider).change!(settings:, secret:, actor: operator) } }
     cloudflare_checked!("example.net")
@@ -54,7 +54,7 @@ RSpec.shared_context "terraform stand-ins" do
     answer("head", main_sha) # what HEAD is after clone; a commit writes the next one
     answer("next_head", "b" * 40)
     answer("parent", main_sha) # the merge commit's first parent
-    record = %(ruby -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..], dir: Dir.pwd, env: ENV.to_h }.to_json) }' -- "$(basename "$0")" "$@")
+    record = %(ruby --disable-gems -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..], dir: Dir.pwd, env: ENV.to_h }.to_json) }' -- "$(basename "$0")" "$@")
     fake.join("git").write(<<~SH)
       #!/bin/sh
       FAKE_CALLS="#{fake}/calls"; export FAKE_CALLS

@@ -359,6 +359,13 @@ module Runs
       end
     end
 
+    # On the console's own instance, refuses services that would take away the database the worker uses (ServicesRequest's
+    # words), before anything runs.
+    def refuse_console_restart!(change, services)
+      refusal = ServicesRequest.console_refusal(change.root, change.instance_name, services) or return
+      raise Runs::Failure.new("refused", "#{refusal} Nothing was applied")
+    end
+
     # What a check's recap says, for a change's plan summary.
     def check_summary(recap)
       if recap&.finished?

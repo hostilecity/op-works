@@ -14,7 +14,7 @@ RSpec.describe Runs::VolumeAnsible do
     hostvars = { host => { "instance_tenant" => "legacy/fleet", "instance_name" => "db-1" } }
     fake.join("inventory.json").write({ "_meta" => { "hostvars" => hostvars } }.to_json)
     fake.join("out").write("PLAY RECAP ****\n#{host} : ok=3 changed=2 unreachable=0 failed=0\n")
-    record = %(ruby -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..] }.to_json) }' -- "$(basename "$0")" "$@")
+    record = %(ruby --disable-gems -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..] }.to_json) }' -- "$(basename "$0")" "$@")
     { "ansible-inventory" => %(cat "#{fake}/inventory.json"), "ansible-playbook" => %(cat "#{fake}/out") }.each do |tool, body|
       fake.join(tool).write("#!/bin/sh\nFAKE_CALLS=#{fake}/calls; export FAKE_CALLS\n#{record}\n#{body}\n")
       fake.join(tool).chmod(0o755)

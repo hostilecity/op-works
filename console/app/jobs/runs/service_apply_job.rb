@@ -44,6 +44,7 @@ module Runs
         raise Runs::Failure.new("refused", "the change has no approval") unless change.approved_plan_hash && change.approved_head_sha
 
         steps.start(:final_checks)
+        refuse_console_restart!(change, change.files.first.dig("services", "services").to_h)
         await_checks!(change, run, log)
         refuse_taken_names!(change, log) unless change.checks_main?
         merge!(change, log) unless change.merged? || change.checks_main?
@@ -52,6 +53,7 @@ module Runs
           run.update_columns(commit_sha: main)
           file = workspace.join("repo", change.target_path)
           content = file.file? ? file.read : ""
+          refuse_console_restart!(change, YAML.safe_load(content) || {})
           tree = ansible_tree(log, workspace)
           host = ansible_host(log, workspace, change.root, change.instance_name)
           @nothing_listed = nothing_listed?(content)

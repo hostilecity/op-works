@@ -84,6 +84,18 @@ RSpec.describe ServicesRequest do
     expect(asked.("stats.example.net").tap(&:valid?).errors.full_messages).to eq([])
   end
 
+  it "holds both on the console's own instance: its database stays as it is, and a public hostname isn't an instance's DNS name" do
+    allow(MoveRequest).to receive(:console_named?).and_return(true)
+    Instance.create!(tenant: "legacy/shadetree", name: "stats", address: "module.stats", in_git: true, in_state: true, dns_name: "stats.example.net")
+    kept = postgres.merge("kamal_network" => "kamal", "kamal_subnet" => "172.30.9.0/24")
+    asked = ->(network, hostname) { form(selected: { "docker" => "1", "postgres" => "1", "plausible" => "1" }, inputs: { "postgres" => network, "plausible" => { "hostname" => hostname } }).tap(&:valid?).errors.full_messages }
+    database = a_string_including("its PostgreSQL stays on the kamal network")
+    expect(asked.(postgres, "stats.example.net")).to match([ database ])
+    expect(asked.(postgres, "numbers.example.net")).to match([ database ])
+    expect(asked.(kept, "stats.example.net")).to eq([ "stats.example.net is stats's DNS name. Choose another hostname" ])
+    expect(asked.(kept, "numbers.example.net")).to eq([])
+  end
+
   it "refuses secret names that aren't set, or that the worker's own settings use, and a pending change of the VM (R152-5, R152-7)" do
     expect(form(inputs: { "postgres" => postgres.merge("app_password" => "UNSET_SECRET") }).tap(&:validate).errors.full_messages)
       .to eq([ "UNSET_SECRET isn't set in Settings, Service secrets: set it first" ])
