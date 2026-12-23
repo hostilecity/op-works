@@ -36,8 +36,9 @@ module CiScope
       # cloud-init's module puts the volumes role's script in user data, so terraform test reads it.
       "terraform" => Area.new([ "Terraform fmt and validate" ], [ "tf-config/**/*", "ansible/roles/volumes/files/opw-volume.sh" ]),
       "packer" => Area.new([ "Packer validate" ], [ "images/**/*", "console/config/ansible-requirements.txt" ]),
-      # The inventory reads the instance files, and tests/test_services_restart.py the image's base.sh.
-      "ansible" => Area.new([ "ansible-lint" ], [ "ansible/**/*", "tf-config/{projects,tenants}/*/instance_*", "images/ansible.cfg", "images/harden.yml", "images/roles/**/*", "images/scripts/base.sh" ])
+      # The inventory reads the instance files, tests/test_services_restart.py the image's base.sh, and
+      # tests/test_firewall_inventory.py the script it tests.
+      "ansible" => Area.new([ "ansible-lint" ], [ "ansible/**/*", "tf-config/{projects,tenants}/*/instance_*", "images/ansible.cfg", "images/harden.yml", "images/roles/**/*", "images/scripts/base.sh", "docs/runbooks/firewall-cleanup/*.py" ])
     }
   }.freeze
   # A change to how a workflow decides or runs needs all of it.

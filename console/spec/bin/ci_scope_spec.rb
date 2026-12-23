@@ -198,7 +198,7 @@ RSpec.describe "bin/ci-scope" do
       expect(scope("infra-ci.yml").values).to all(eq("true"))
     end
 
-    it "runs Terraform's for the script cloud-init embeds, Ansible's for the image script its tests read, none for the console" do
+    it "runs Terraform's for the script cloud-init embeds, Ansible's for the scripts outside ansible/ its tests read, none for the console or other docs" do
       ran(commit("README.md"), *every_job)
       commit("console/app/a.rb")
       expect(scope("infra-ci.yml").values).to all(eq("false"))
@@ -207,6 +207,11 @@ RSpec.describe "bin/ci-scope" do
       ran(git("rev-parse", "HEAD"), *every_job)
       commit("images/scripts/base.sh")
       expect(scope("infra-ci.yml")).to eq("terraform" => "false", "packer" => "true", "ansible" => "true")
+      ran(git("rev-parse", "HEAD"), *every_job)
+      commit("docs/runbooks/firewall-cleanup.md")
+      expect(scope("infra-ci.yml").values).to all(eq("false"))
+      commit("docs/runbooks/firewall-cleanup/inventory.py")
+      expect(scope("infra-ci.yml")).to eq("terraform" => "false", "packer" => "false", "ansible" => "true")
     end
   end
 

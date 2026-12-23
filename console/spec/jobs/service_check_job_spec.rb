@@ -129,6 +129,16 @@ RSpec.describe Runs::ServiceCheckJob do
       expect(log).not_to include("p" * 20)
     end
 
+    # VM names are unique across tenants, but a retired one's may be used again in another.
+    it "goes by name for an instance that another tenant's new one shares its name with" do
+      new_tenant!("lab", posture: "protected", vlan_id: 2702, subnet: "10.27.192.16/28", state: "ready", interface_identifier: "opt10", root_written: true)
+      created.update_columns(root: "lab", target_path: "tf-config/tenants/lab/instance_web.tf")
+      expect(checked.first).not_to have_key("ansible_host")
+      expect(guest).not_to have_received(:ipv4)
+      created.update_columns(root: "shop", target_path: "tf-config/tenants/shop/instance_web.tf")
+      expect(checked.first).to include("ansible_host" => "10.27.192.3")
+    end
+
     it "goes by name when the inventory's name isn't its own, once it isn't new, or without vSphere" do
       created.update!(files: [ { "write" => write.merge("dns_zone" => "example.net") } ])
       vars, log, = checked

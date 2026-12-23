@@ -146,7 +146,7 @@ RSpec.describe Runs::RootTurn do
       SolidQueue::Job.connection.execute("INSERT INTO solid_queue_failed_executions (job_id) SELECT id FROM solid_queue_jobs")
       expect(Runs.recover_interrupted!).to eq(1)
       expect(reboot.reload).to have_attributes(state: "failed", failure_reason: "not_queued")
-      expect(lines(reboot)).to eq([ "Not started: the worker stopped as it took this run's job." ])
+      expect(lines(reboot)).to eq([ "Not started: its job was lost while it waited." ])
     ensure
       SolidQueue::FailedExecution.connection.schema_cache.clear_data_source_cache!("solid_queue_failed_executions")
       SolidQueue::FailedExecution.reset_column_information
