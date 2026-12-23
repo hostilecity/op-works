@@ -133,7 +133,9 @@ module Runs
     # plan's actions on it; and the instance it is attached to, at which SCSI unit (its target, as the console numbers it). declared_gb: its size as git declares
     # it, nil when git no longer does; declared_by: the instance whose module call attaches it in git, nil for a volume
     # declared alone (unattached, in a retired instance's volumes file, VOLUME-DISKS part 2).
-    Volume = Data.define(:address, :path, :recorded_gb, :real_gb, :planned_gb, :actions, :instance, :unit_number, :declared_gb, :declared_by) do
+    Volume = Data.define(:address, :path, :recorded_gb, :real_gb, :planned_gb, :actions, :instance, :unit_number, :declared_gb, :declared_by, :create_directories) do
+      def initialize(create_directories: nil, **rest) = super
+
       # Whether state's size isn't the one vSphere has: never trusted for a grow (stale_volume_refusals).
       def stale? = !real_gb.nil? && !recorded_gb.nil? && real_gb != recorded_gb
     end
@@ -147,8 +149,14 @@ module Runs
         on = attached_volumes[path] || {}
         Volume.new(address:, path:, recorded_gb: recorded.dig(address, "size"), real_gb: on[:size], planned_gb: planned.dig(address, "size"),
                    actions: actions[address] || %w[no-op], instance: on[:instance], unit_number: on[:unit],
-                   declared_gb: configured_disks.find { _1["address"] == address }&.dig("expressions", "size", "constant_value"), declared_by: attaching_calls[address])
+                   declared_gb: declared_disk(address, "size"), declared_by: attaching_calls[address], create_directories: declared_disk(address, "create_directories"))
       end
+    end
+
+    # The disk files the plan creates, by path: whether Terraform makes each one's folder (Runs::VolumeFolders).
+    def new_volume_files
+      changes.select { _1["mode"] == "managed" && _1["type"] == "vsphere_virtual_disk" && _1.dig("change", "actions") == %w[create] }
+             .to_h { |change| change.dig("change", "after").then { [ self.class.volume_path(_1["vmdk_path"]), _1["create_directories"] == true ] } }
     end
 
     # A volume's SCSI target, as the console and the guest number it, from the provider's unit_number, which skips the
@@ -663,7 +671,8 @@ module Runs
       disks = configured_disks.select { referenced.include?(_1["address"]) }
       volumes = units.sort_by { _2.to_i }.map do |name, unit|
         disk = disks.find { File.basename(_1.dig("expressions", "vmdk_path", "constant_value").to_s) == "#{name}.vmdk" } or return :unreadable
-        { "name" => name, "size_gb" => disk.dig("expressions", "size", "constant_value"), "unit" => unit, "path" => disk.dig("expressions", "vmdk_path", "constant_value") }
+        made = { "create_directories" => false } if disk.dig("expressions", "create_directories", "constant_value") == false
+        { "name" => name, "size_gb" => disk.dig("expressions", "size", "constant_value"), "unit" => unit, "path" => disk.dig("expressions", "vmdk_path", "constant_value"), **made.to_h }
       end
       volumes.presence
     end
@@ -674,6 +683,9 @@ module Runs
         Array(call.dig("expressions", "volume_paths", "references")).grep(/\Avsphere_virtual_disk\.[^.]+\z/).each { found[_1] = name }
       end
     end
+
+    # A volume's setting as git declares it, or nil.
+    def declared_disk(address, key) = configured_disks.find { _1["address"] == address }&.dig("expressions", key, "constant_value")
 
     # The root's vsphere_virtual_disk resources as git declares them.
     def configured_disks = Array(@plan.dig("configuration", "root_module", "resources")).select { _1["mode"] == "managed" && _1["type"] == "vsphere_virtual_disk" }

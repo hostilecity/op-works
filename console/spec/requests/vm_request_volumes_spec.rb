@@ -68,7 +68,7 @@ RSpec.describe "Request instance: volumes", :request_steps, :signed_in, type: :r
     change = ChangeRequest.sole
     expect(change.title).to eq("Request web-2 in orchard and volumes data, scratch, uploads")
     expect(change.files.first["write"]).to include("disk_uuid" => true, "volumes" => [
-      { "name" => "data", "size_gb" => 100, "path" => "volumes/web-2/data.vmdk", "unit" => 1 },
+      { "name" => "data", "size_gb" => 100, "path" => "volumes/web-2/data.vmdk", "create_directories" => false, "unit" => 1 },
       { "name" => "scratch", "size_gb" => 20, "path" => "volumes/lab-3/scratch.vmdk", "unit" => 2 },
       { "name" => "uploads", "size_gb" => 20, "path" => "volumes/web-old/uploads.vmdk", "unit" => 3 }
     ])

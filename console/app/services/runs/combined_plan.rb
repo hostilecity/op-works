@@ -35,6 +35,8 @@ module Runs
       plans.values.flat_map { _1.disk_refusals(deleting:, growing:, rebuilding:, rebuilt_from:, rebuild_mac:) }
     end
 
+    def new_volume_files = plans.values.map(&:new_volume_files).reduce({}, :merge)
+
     # Named by root, since two roots may hold one address.
     def removing(pattern) = plans.flat_map { |key, plan| plan.removing(pattern).map { "#{_1} (#{key})" } }
   end

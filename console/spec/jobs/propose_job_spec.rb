@@ -254,6 +254,9 @@ RSpec.describe Runs::ProposeJob do
     resized = propose.([ requested, *leaving.() ])
     expect(resized.files.first.dig("write", "volumes").map { _1["size_gb"] }).to eq([ 20, 9 ])
     expect(lines(Run.where(job_type: "propose").last)).to include("volumes/lab-3/scratch.vmdk is 9 GB on main, not 3 GB: its size is main's.")
+    # Whether Terraform makes its folder too: another value than main's would replace it.
+    fake.join("files", lab.path).write(Generated::VolumesFile.new(tenant: "legacy/fleet", name: "lab-3", volumes: [ scratch.merge("create_directories" => false) ]).content)
+    expect(propose.([ requested, *leaving.() ]).files.first.dig("write", "volumes")).to eq([ uploads.merge("unit" => 1), scratch.merge("unit" => 2, "create_directories" => false) ])
     # Main's file holds a volume the console doesn't know of.
     unknown = propose.([ requested, *leaving.(web_left: []) ])
     expect(unknown.failure).to eq("#{web_old.path} on main holds volumes/web-old/media.vmdk, which the console doesn't know of: refresh, then request again. Nothing was pushed")

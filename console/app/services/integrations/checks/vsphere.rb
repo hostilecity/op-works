@@ -15,8 +15,10 @@ module Integrations
                   VirtualMachine.Interact.PowerOn Datastore.AllocateSpace Network.Assign Resource.AssignVMToPool VirtualMachine.Interact.Reset].freeze
       # What volumes need beyond Terraform (VOLUME-DISKS part 3, ADR 0017; owner, 2026-12-20), by the names the host
       # client shows: reading an unattached volume's size with the datastore's browser, and shutting a guest down for an
-      # attached volume's Grow (owner, 2026-12-20; powering it on again is VirtualMachine.Interact.PowerOn, in NEEDED).
-      VOLUMES = { "Datastore.Browse" => "Datastore > Browse datastore", "VirtualMachine.Interact.PowerOff" => "Virtual machine > Interaction > Power off" }.freeze
+      # attached volume's Grow (owner, 2026-12-20; powering it on again is VirtualMachine.Interact.PowerOn, in NEEDED), and
+      # making a new volume's folder (Runs::VolumeFolders), which Terraform's own creation of the disk file needs too.
+      VOLUMES = { "Datastore.Browse" => "Datastore > Browse datastore", "Datastore.FileManagement" => "Datastore > Low level file operations",
+                  "VirtualMachine.Interact.PowerOff" => "Virtual machine > Interaction > Power off" }.freeze
       FORBIDDEN = /\A(?:Host\.Config\.|Authorization\.|Global\.Settings\z|Global\.Licenses\z|Sessions\.TerminateSession\z)/
       # Forbidden privileges every host has, always asked about, whatever its own list says (review R98-2).
       KNOWN_FORBIDDEN = %w[Authorization.ModifyPermissions Authorization.ModifyRoles Host.Config.Settings Host.Config.Network Host.Config.Storage
@@ -66,9 +68,9 @@ module Integrations
 
       def volumes_held(held)
         missing = self.class::VOLUMES.except(*held)
-        return passed("Holds what volumes need: #{self.class::VOLUMES.values.join(' and ')}") if missing.empty?
+        return passed("Holds what volumes need: #{self.class::VOLUMES.values.to_sentence}") if missing.empty?
 
-        failed("Lacks what volumes need: #{missing.map { |id, name| "#{name} (#{id})" }.join(', ')}. Grow and an unattached volume's size need it")
+        failed("Lacks what volumes need: #{missing.map { |id, name| "#{name} (#{id})" }.join(', ')}. New volumes, Grow and an unattached volume's size need them")
       end
 
       # The account's privileges on the host's root folder, by the first method the host supports.
