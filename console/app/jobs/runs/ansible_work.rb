@@ -60,9 +60,9 @@ module Runs
 
     # The inventory's name for the VM called name in the tenant (its key), from the clone's inventory, or Runs::Failure.
     # The playbooks after it connect to that name, or to a new instance's address (reach_new). by_name: the caller says
-    # where itself.
-    def ansible_host(log, workspace, tenant, name, by_name: false)
-      @ansible_address = @host_key_alias = nil # an earlier host's, in the same run
+    # where itself. renaming: a rename's own run, which says itself which key it takes (Runs::RenameAnsible).
+    def ansible_host(log, workspace, tenant, name, by_name: false, renaming: false)
+      @ansible_address = @host_key_alias = @pinned_only = nil # an earlier host's, in the same run
       out = workspace.join("inventory.json")
       ansible(log).run([ "ansible-inventory", "--list" ], env: ansible_env(workspace), chdir: workspace.join("repo/ansible").to_s, stdout_to: out.to_s)
       inventory = JSON.parse(out.read)
@@ -73,9 +73,23 @@ module Runs
       steering = @hostvars.keys.grep(/\Aansible_/)
       raise Runs::Failure.new("refused", "the inventory sets #{steering.sort.join(', ')} for #{name}: where Ansible connects is the worker's to say") if steering.any?
 
-      hosts.keys.first.tap { |host| reach_new(log, host, tenant, name) unless by_name }
+      host = hosts.keys.first
+      pin_renamed!(tenant, name, host) unless renaming
+      reach_new(log, host, tenant, name) unless by_name
+      host
     rescue JSON::ParserError
       raise Runs::Failure.new("error", "ansible-inventory gave no inventory")
+    end
+
+    # A DNS rename moves the instance's pinned SSH host key to its new name, after its merge. Until it has, no other run
+    # connects: under the new name nothing is pinned, so any key would be taken, and given the run's secrets. From then on,
+    # until a rebuild gives the instance new keys, only the pinned one is taken: a key that couldn't be moved is put there by
+    # hand (docs/runbooks/console-setup.md), never taken on trust.
+    def pin_renamed!(tenant, name, host)
+      rename = ChangeRequest.latest_dns_rename(tenant, name, host) or return
+      raise Runs::Failure.new("refused", rename.host_key_refusal(host)) unless rename.host_key_settled?
+
+      @pinned_only = true
     end
 
     # The request that created the instance, while it is new (NEW_FOR), or nil.
@@ -106,9 +120,36 @@ module Runs
       log.console("#{name} is new, but its address couldn't be read over the vSphere API (#{log.mask(e.message)}): connecting by name.")
     end
 
-    # Whether the inventory's name for the VM is the DNS name the change gave it, in its own zone. A file from before
-    # VM-DNS-ZONE says no zone, so there is nothing to compare.
-    def own_name?(host, change) = (own = Generated::InstanceFile.full_dns_name(change.files.first.fetch("write"))).nil? || own == host
+    # Whether the inventory's name for the VM the change created or rebuilt is its own DNS name, in its own zone: the one
+    # main gives it now, which a rename of the DNS name alone may have changed since. A file from before VM-DNS-ZONE says no
+    # zone, so there is nothing to compare. When the last merged change deleted its file, only someone else can have put it
+    # back: its name isn't the console's to know.
+    def own_name?(host, change)
+      _, values = last_written(change)
+      return false unless values
+
+      own = Generated::InstanceFile.full_dns_name(values)
+      own.nil? || own == host
+    end
+
+    # [the last merged change of the instance's file, the values it wrote, or nil when it wrote none].
+    def last_written(change)
+      name = change.instance_name
+      last = ChangeRequest.merged_newest_first.where(target_path: Generated::Writer.path_for(change.root, name)).first || change
+      [ last, last.files.filter_map { _1["write"] }.find { _1["name"] == name } ]
+    end
+
+    # Why the inventory's name isn't taken as the instance's, and what puts it right: the inventory reads main's file, so only
+    # that file can.
+    def refuse_other_name!(host, change, name, stopped)
+      last, values = last_written(change)
+      unless values
+        raise Runs::Failure.new("refused", "#{name}'s file is on main, but its last change here (##{last.id}, #{last.title}) deleted it: #{stopped}. Remove the file from main, then request #{name} again")
+      end
+
+      own = Generated::InstanceFile.full_dns_name(values)
+      raise Runs::Failure.new("refused", "main's file calls #{name} #{host}, but change ##{last.id} named it #{own}: #{stopped}. Put that name back in the file on GitHub, then Retry")
+    end
 
     def guest_reader(settings, password) = VsphereGuestinfo.new(settings:, password:, beat: -> { @run.beat! || raise(Runs::Ended) })
 
@@ -215,9 +256,10 @@ module Runs
     end
 
     # known_hosts: the shared file, but a rebuild's first contact, which pins into a file of its own run
-    # (with_rebuilt_host_key). A merged rename takes only a key pinned already (@pinned_only, Runs::RenameAnsible).
+    # (with_rebuilt_host_key). After a DNS rename only a key pinned already is taken (@pinned_only: pin_renamed!, and the
+    # rename's own runs, Runs::RenameAnsible).
     def ssh_args(workspace)
-      "-o UserKnownHostsFile=#{@first_contact_hosts || self.class::KNOWN_HOSTS.()} -o StrictHostKeyChecking=#{@pinned_only ? 'yes' : 'accept-new'} -o IdentitiesOnly=yes -o ControlMaster=auto " \
+      "-o UserKnownHostsFile=#{@first_contact_hosts || self.class::KNOWN_HOSTS.()} -o StrictHostKeyChecking=#{@pinned_only && !@first_contact_hosts ? 'yes' : 'accept-new'} -o IdentitiesOnly=yes -o ControlMaster=auto " \
         "-o ControlPersist=60s -o ControlPath=#{workspace.join('ssh')}/cm-%C#{" -o HostKeyAlias=#{@host_key_alias}" if @host_key_alias}"
     end
 
@@ -258,7 +300,7 @@ module Runs
     # stopped: what wasn't done, for a failure's words.
     def reach_vm!(log, host, change, tenant, name, stopped:, first_contact: false)
       raise Runs::Failure.new("refused", "the inventory's name for #{name} (#{host}) isn't a host name") unless HOST_NAME.match?(host)
-      raise Runs::Failure.new("refused", "the inventory's name for #{name} is #{host}, not its own DNS name: #{stopped}") unless own_name?(host, change)
+      refuse_other_name!(host, change, name, stopped) unless own_name?(host, change)
 
       where, addresses = vm_network(change, tenant)
       raise Runs::Failure.new("refused", "the console knows no network #{name}'s address must be on, so it can't be checked: #{stopped}") unless addresses

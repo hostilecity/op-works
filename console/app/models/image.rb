@@ -28,6 +28,7 @@ class Image < ApplicationRecord
 
   scope :newest_first, -> { order(created_at: :desc, id: :desc) }
   scope :built, -> { where(state: "built") }
+  scope :failed, -> { where(state: "failed") }
   scope :current, -> { where(retired_at: nil) }
   scope :of_family, ->(family) { where(family: family.to_s) }
 
@@ -35,10 +36,12 @@ class Image < ApplicationRecord
 
   # This week's name in a family, debian13-2026-w48, with -2, -3… for more builds in one week (Build now). The weeks are ISO weeks
   # that start on Sunday, as the build does: Sunday's build names the week it starts, so the scheduled build is the
-  # week's first and a weekday Build now is the one that takes a suffix (review R93-11).
-  def self.next_version(family, now = Time.current)
+  # week's first and a weekday Build now is the one that takes a suffix (review R93-11). on_disk: the folders the worker
+  # has, whose names are taken too. A restored database may not know the newest builds (OPS-CONSOLE-RECOVERY), and a
+  # build that took one's name would fail and delete it.
+  def self.next_version(family, now = Time.current, on_disk: [])
     base = "#{ImageFamilies.fetch(family).key}-#{(now.utc + 1.day).strftime('%G-w%V')}"
-    taken = where(version: base).or(where("version LIKE ?", "#{sanitize_sql_like(base)}-%")).pluck(:version).to_set
+    taken = where(version: base).or(where("version LIKE ?", "#{sanitize_sql_like(base)}-%")).pluck(:version).to_set.merge(on_disk)
     taken.include?(base) ? "#{base}-#{(2..).find { !taken.include?("#{base}-#{_1}") }}" : base
   end
 
