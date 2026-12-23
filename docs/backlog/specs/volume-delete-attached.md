@@ -2,7 +2,7 @@
 
 Implementation details for the GitHub issue with this key. Requirements: FR-7.1. Decision: [ADR 0017](../../decisions/0017-persistent-volumes.md). Builds on [VOLUME-DISKS](volume-disks.md) part 3.
 
-**Not built.** The owner approved the design on 2026-12-23. The build waits for the results of [the detach hand test](../../runbooks/volume-detach-spike.md).
+**Not built.** The owner approved the design on 2026-12-23. [The detach hand test](../../runbooks/volume-detach-spike.md) passed the same day, so the build can start.
 
 ## Owner decisions (owner, 2026-12-22)
 
@@ -178,7 +178,8 @@ Detach has its own. Today's Try again (`plan_again!`, then `recover_merge`) ends
 | Something holds the volume again | Unmounted by this change, still on the VM | "logs is still on db-1", and who uses it | Stop that, then Try again |
 | db-1 runs, but can't be reached: SSH broken, or it hangs or won't finish starting | Still on the VM | "logs is unmounted, but still on db-1. Fix or turn off db-1, then try again." | Either one. Off, it needs no proof |
 | db-1 won't start, and is off | Still on the VM | Nothing: it doesn't stop here | The disk is taken off |
-| vSphere refuses, or can't be reached | Still on the VM | "logs is unmounted, but still on db-1", and its reason | Try again |
+| vSphere denies the permission | Still on the VM, and mounted again | See [Permission](#permission) | Add the permission, then Try again |
+| vSphere refuses for another reason, or can't be reached | Still on the VM | "logs is unmounted, but still on db-1", and its reason | Try again |
 | db-1 has a snapshot, taken before or after the merge | Still on the VM, its file now a parent in the chain | "Remove db-1's snapshot in ESXi, then try again." | Try again |
 | The worker dies during or after the detach | On or off | "logs may still be on db-1." | Try again reads it |
 | The VM is gone | No VM has the file | Nothing: it ends as done | It ends |
@@ -194,12 +195,19 @@ Detach has its own. Today's Try again (`plan_again!`, then `recover_merge`) ends
 
 `VirtualMachine.Config.RemoveDisk` (Virtual machine › Change Configuration › Remove disk), for the vSphere integration's account. **It covers every VM on the host:** a standalone ESXi host has no folders to limit it to. The integration's Test checks for it and names it. Without it in the last Test, Detach's dialog says what to add in place of its button, and the worker checks again in step 2.
 
-**What the owner's host answered** (the detach hand test, 2026-12-23):
+**The console's role has it already** (owner, 2026-12-23). The detach hand test, run as the console's own user, took the disk off. A first try had signed in as another user and was refused.
 
-- **It can't be asked for the session.** This standalone ESXi answers `HasPrivilegeOnEntity` on the root folder with HTTP 500, "The operation is not supported on the object." The integration's Test has a way round that already (`Integrations::Checks::Vsphere#role_privileges`): it reads the roles granted to the account on the root folder. So Detach's privilege joins the ones the Test asks about (`VOLUMES`) and is found by whichever way the host allows. It gets no check of its own that only asks for the session.
-- **The worker's check in step 2 meets the same answer,** so it uses the same code.
-- **To settle in the build: what step 2 does when neither way can tell.** The host's own refusal ("Permission to perform this operation was denied.") would come only at step 5, after the merge.
-- **Still open: whether the console's role has the privilege.** The test was refused, but it had signed in as the wrong user. It has to be run again as the console's own account.
+**What the owner's host answers** (ESXi 7.0.3, the detach hand test): it can't be asked for the session. `HasPrivilegeOnEntity` on the root folder gives HTTP 500, "The operation is not supported on the object." The integration's Test has a way round that already (`Integrations::Checks::Vsphere#role_privileges`): it reads the roles granted to the account on the root folder. So this privilege joins the ones the Test asks about (`VOLUMES`), and the worker's check in step 2 uses the same code.
+
+**When neither way can tell** (our proposal, not the owner's decision):
+
+- **Step 2 goes on.** The host's answer to the request itself, in step 5, is the last word.
+- **If the host denies it, nothing was taken off.** The worker mounts the volume again and opens the folder, so db-1 has its data back. The page says "logs is still attached to db-1. The console's ESXi user needs the permission to remove disks: add it, then try again." The log names it as ESXi does. It is merged by then, so the tenant stays held, and Try again unmounts the volume again, with the same proof, and goes on.
+
+**Asking before the merge, to try in the build.** Two ways could find a denial in step 2, with the disk left on. Neither has been tried on this host, and the build uses one only once it has been seen to work there:
+
+1. **Read the session's own roles on the VM:** its `effectiveRole`, then what those roles hold, from the `roleList` that the Test reads already. This only reads, and should count a role given to a group, which `role_privileges` can't. Try this first.
+2. **Send the real request with an outdated `changeVersion`,** which vSphere must refuse without changing anything. A host that checks the permission first would answer "denied" when it is missing, and "changed since" when it is there. Whether ESXi checks in that order isn't known. It leans on the host refusing it, so it is tried on a throwaway VM first, with and without the permission.
 
 ### Chosen while designing
 
@@ -258,6 +266,8 @@ An imported or moved instance isn't tried: by the source, it behaves as one with
 **The results** (owner, 2026-12-22, on [#386](https://github.com/hostilecity/op-works/issues/386), Debian 13, Terraform 1.17.3, an instance created from an image): Terraform can't detach the volume. With the disk taken off by hand in ESXi and its file kept, Terraform had nothing to do on the VM, and then deleted the file.
 
 **The second,** [the detach hand test](../../runbooks/volume-detach-spike.md), tries the detach through the API as the console's user, attaching the volume again, and a repeated delete. If it shows something else than this spec expects, the spec changes first.
+
+**Its results** (owner, 2026-12-23, on [#386](https://github.com/hostilecity/op-works/issues/386), ESXi 7.0.3, Terraform 1.17.3, Debian 13): it passed. The host took the disk off a running VM, asked as the console's user. The VM didn't restart, and its other volume stayed mounted. With the volume out of the VM's file, Terraform had nothing to do. Attached again, the volume had its data, and a second plan was empty. The file was then deleted, and deleting it again had nothing to do.
 
 **What neither covers, and how the build proves it:**
 
