@@ -91,7 +91,7 @@ RSpec.describe "Settings tab", :signed_in, type: :request do
         .to eq([ [ "Resize", "resize" ], [ "Rebuild", "rebuild" ], [ "Retire", "retire" ] ].map { |label, name| [ label, instance_path(db, tab: "settings", dialog: name) ] })
       expect(text("#rename_blocked")).to eq("Set up Instance access first")
       expect(text("#move_blocked")).to eq("Can't move with volumes") # owner, 2026-12-21
-      expect(page.at_css("#move_blocked a")["href"]).to eq(disks_path(instance: "db-1"))
+      expect(page.at_css("#move_blocked a")["href"]).to eq(instance_path(db, tab: "disks"))
       expect(page.css(".setting-foot").map { _1.text.squish }).to eq([ "Volumes and data are kept. Backed up first." ])
       expect(dialog).to be_nil
       expect(page.css("a").select { _1.text == "Resize" }.size).to eq(1)
@@ -395,7 +395,7 @@ RSpec.describe "Settings tab", :signed_in, type: :request do
         [ text("#retire_blocked"), page.at_css("#retire_blocked a")&.[]("href") ]
       end
       web.update!(disk_count: 2)
-      expect(reason.()).to eq([ "Has disks the console doesn't manage", disks_path(instance: "web-1") ])
+      expect(reason.()).to eq([ "Has disks the console doesn't manage", instance_path(web, tab: "disks") ])
       web.update!(disk_count: 1)
       change = db_change = ChangeRequest.create!(root: "network", title: "web-1's access", kind: "access", files: [ { "delete" => Generated::AccessFile.path_for("web-1") } ], **ChangeRequest.requested_by(operator))
       expect(reason.()).to eq([ "Finish the open change first", change_request_path(change) ])

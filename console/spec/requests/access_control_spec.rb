@@ -152,7 +152,7 @@ RSpec.describe "Cloudflare Access", :signed_in, type: :request do
     it "shows each hostname protected, drifted or pending, the lists, Cloudflare and About" do
       merged!(vm, [])
       get tab_path
-      expect(page.css("nav[aria-label] a.tab-link").map { _1.text.squish }).to eq([ "Overview", "Services", "Access Control", "Settings" ])
+      expect(page.css("nav[aria-label] a.tab-link").map { _1.text.squish }).to eq([ "Overview", "Services", "Access Control", "Disks", "Settings" ])
       expect(page.at_css("#access_hosts").text).to include("No hostname is protected yet")
       expect(page.at_css("#remove_access_control")["href"]).to eq(tab_path(dialog: "remove"))
 

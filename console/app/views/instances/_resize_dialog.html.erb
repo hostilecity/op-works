@@ -53,7 +53,7 @@
           <p class="svc-callout" role="alert" id="resize_past">The host would use <%= and_list(past) %>.</p>
           <label class="flex items-start gap-2 text-[13px]"><%= f.check_box :accept_warning, { class: "mt-0.5", autofocus: true, "aria-invalid": "true", "aria-describedby": "resize_past" } %> Resize anyway</label>
         <% end %>
-        <p class="text-[13px] text-muted">Need more disk? Grow it on <%= link_to "Disks", disks_path(instance: instance.name), class: "text-primary" %>.</p>
+        <p class="text-[13px] text-muted">Need more disk? Grow it on <%= link_to "Disks", disks_tab_path(instance), class: "text-primary" %>.</p>
       <% end %>
     </div>
     <div class="svc-df">

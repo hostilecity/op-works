@@ -1,0 +1,65 @@
+<%# The Disks tab's dialogs (INSTANCE-DISKS-TAB; mockup instance-disks-dialogs.html): Grow the system disk or a volume, Add a
+    volume, Attach one. Each opens a change; a refused one comes back here, saying why. %>
+<%# locals: (instance:, form:) %>
+<% at = disk_dialog(form) %>
+<% errors = form.errors %>
+<% error_for = ->(name) { form.is_a?(ResizeRequest) ? errors.full_messages_for(name).first : errors[name].first } %>
+<% told = ->(name) { error_for.(name) ? { "aria-invalid": "true", "aria-describedby": "#{at.scope}_#{name}_error", autofocus: true } : {} } %>
+<% said = ->(name) { error_for.(name) ? tag.span(error_for.(name), id: "#{at.scope}_#{name}_error", class: "text-xs text-fail") : nil } %>
+<% back = disks_tab_path(instance) %>
+<div class="svc-scrim" aria-hidden="true"></div>
+<dialog id="disk_dialog" class="svc-dialog" open aria-labelledby="disk_dialog_title" data-controller="drawer" data-drawer-close-url-value="<%= back %>"
+        data-drawer-opener-value="<%= at.opener %>" data-action="cancel->drawer#cancel">
+  <%= form_with model: form, scope: at.scope, url: at.url, method: :post, data: { turbo: false }, html: { novalidate: true } do |f| %>
+    <div class="svc-dh">
+      <h2 id="disk_dialog_title"><%= at.title %></h2>
+      <%= link_to back, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %>
+    </div>
+    <div class="svc-db">
+      <% if at.problems.any? %>
+        <div class="notice-alert" role="alert" id="disk_problems"><div><% at.problems.each do |message| %><p><%= message %></p><% end %></div></div>
+      <% end %>
+      <% if at.field %>
+        <p class="text-[13px] text-muted">Now <%= at.now ? "#{at.now} GB" : "not known" %></p>
+        <div class="svc-f">
+          <%= f.label at.field, "New size" %>
+          <span class="flex items-center gap-1.5 text-ink"><%= f.number_field at.field, min: at.floor.to_i + 1, step: 1, required: true, class: "fld w-28", **told.(at.field) %> GB</span>
+          <%= said.(at.field) %>
+        </div>
+        <% if form.is_a?(ResizeRequest) && errors[:accept_warning].any? %>
+          <label class="flex items-start gap-2 text-[13px]"><%= f.check_box :accept_warning, { class: "mt-0.5", autofocus: true, "aria-invalid": "true", "aria-describedby": "resize_request_accept_warning_error" } %> Grow anyway, past 80% of the host</label>
+          <%= said.(:accept_warning) %>
+        <% end %>
+      <% elsif form.attach? %>
+        <div class="svc-f">
+          <%= f.label :volume_id, "Volume" %>
+          <%= f.select :volume_id, instance_disks.attachable.map { [ "#{_1.name} · #{_1.size_gb} GB · from #{_1.volumes_file}, retired", _1.id ] }, { include_blank: "Choose a volume" }, class: "fld", required: true, **told.(:volume_id) %>
+          <%= said.(:volume_id) %>
+        </div>
+        <p>Everything on it is kept.</p>
+      <% else %>
+        <div class="flex flex-wrap gap-4">
+          <div class="svc-f min-w-0 flex-[1_1_180px]">
+            <%= f.label :name, "Name" %>
+            <%= f.text_field :name, class: "fld font-mono", required: true, maxlength: 12, autocomplete: "off", spellcheck: false, **told.(:name) %>
+            <%= said.(:name) || tag.span(safe_join([ "Mounted at ", tag.span("/srv/<name>", class: "font-mono") ]), class: "text-xs text-muted") %>
+          </div>
+          <div class="svc-f">
+            <%= f.label :size_gb, "Size" %>
+            <span class="flex items-center gap-1.5 text-ink"><%= f.number_field :size_gb, min: 1, max: 65_536, step: 1, required: true, class: "fld w-28", **told.(:size_gb) %> GB</span>
+            <%= said.(:size_gb) %>
+          </div>
+        </div>
+      <% end %>
+      <% if (power = disk_power_words(form)) %><p id="disk_power"><%= power %></p><% end %>
+      <% if form.is_a?(ResizeRequest) && !form.grows_in_guest? %>
+        <p id="disk_by_hand">Its filesystem needs growing by hand afterwards. <%= link_to "How", InstanceDisksHelper::BY_HAND, class: "text-primary", target: "_blank", rel: "noopener" %></p>
+      <% end %>
+    </div>
+    <div class="svc-df">
+      <span class="l">Needs approval</span>
+      <%= link_to "Cancel", back, class: "btn-outline", data: { action: "drawer#close" } %>
+      <button type="submit" class="btn"><%= at.button %></button>
+    </div>
+  <% end %>
+</dialog>

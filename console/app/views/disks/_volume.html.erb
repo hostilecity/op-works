@@ -1,5 +1,5 @@
-<%# Add a volume, or attach an unattached one (VOLUME-DISKS, FR-7.1; mockup disks-dialogs.html#add and #attach):
-    through a pull request, approved like a resize. A refusal is said beside its field. %>
+<%# Attach an unattached volume (VOLUME-DISKS, FR-7.1; mockup disks-dialogs.html#attach): approved like a resize. A refusal is
+    said beside its field. Add volume is on the instance's Disks tab (InstanceDisksController). %>
 <%# locals: (form:, filters:) %>
 <% back = disks_list_path(filters) %>
 <% errors = form.errors %>
@@ -8,56 +8,36 @@
 <% volume = form.volume %>
 <div class="svc-scrim" aria-hidden="true"></div>
 <dialog id="volume_dialog" class="svc-dialog" open aria-labelledby="volume_dialog_title" data-controller="drawer" data-drawer-close-url-value="<%= back %>"
-        data-drawer-opener-value="<%= form.attach? && volume ? "attach_#{volume.id}" : "add_volume" %>" data-action="cancel->drawer#cancel">
+        data-drawer-opener-value="attach_<%= volume&.id %>" data-action="cancel->drawer#cancel">
   <%= form_with model: form, scope: :volume_request, url: disk_volume_path, method: :post, data: { turbo: false } do |f| %>
     <%# The list's search and filters, kept on a refused change and in Cancel. %>
     <% filters.compact.each do |name, value| %><%= hidden_field_tag name, value, id: nil %><% end %>
     <%= f.hidden_field :action %>
     <div class="svc-dh">
-      <h2 id="volume_dialog_title"><%= form.attach? ? "Attach #{volume&.name}" : "Add a volume" %></h2>
+      <h2 id="volume_dialog_title">Attach <%= volume&.name %></h2>
       <%= link_to back, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %>
     </div>
     <div class="svc-db">
       <% if errors[:base].any? %>
         <div class="notice-alert" role="alert"><% errors[:base].each do |message| %><p><%= message %></p><% end %></div>
       <% end %>
-      <% if form.attach? %>
-        <%= f.hidden_field :volume_id %>
-        <% if volume %>
-          <p><strong><%= volume.name %></strong>, <%= volume.size_gb %> GB, from <%= volume.volumes_file %> (retired).</p>
-        <% end %>
-        <%= error_for.(:volume_id) %>
+      <%= f.hidden_field :volume_id %>
+      <% if volume %>
+        <p><strong><%= volume.name %></strong>, <%= volume.size_gb %> GB, from <%= volume.volumes_file %> (retired).</p>
       <% end %>
+      <%= error_for.(:volume_id) %>
       <div class="svc-f">
         <%= f.label :instance_id, "Instance" %>
-        <%= f.select :instance_id, form.instances.map { [ form.attach? ? _1.name : "#{_1.name} · #{_1.tenant_label}", _1.id ] }, { include_blank: "Choose an instance" },
+        <%= f.select :instance_id, form.instances.map { [ _1.name, _1.id ] }, { include_blank: "Choose an instance" },
                      class: "fld", required: true, **invalid.(:instance_id) %>
         <%= error_for.(:instance_id) %>
-        <% if form.attach? %><%= error_for.(:name) %><span class="text-xs text-muted font-mono"><%= form.mount %></span><% end %>
+        <%= error_for.(:name) %><span class="text-xs text-muted font-mono"><%= form.mount %></span>
       </div>
-      <% unless form.attach? %>
-        <div class="flex flex-wrap gap-4">
-          <div class="svc-f">
-            <%= f.label :name, "Name" %>
-            <%= f.text_field :name, class: "fld font-mono w-44", required: true, maxlength: 12, autocomplete: "off", spellcheck: false, **invalid.(:name) %>
-            <%= error_for.(:name) %>
-            <span class="text-xs text-muted">Mounted at <span class="font-mono">/srv/&lt;name&gt;</span></span>
-          </div>
-          <div class="svc-f">
-            <%= f.label :size_gb, "Size" %>
-            <span class="flex items-center gap-1.5 text-ink"><%= f.number_field :size_gb, min: 1, max: 65_536, step: 1, required: true, class: "fld w-28", **invalid.(:size_gb) %> GB</span>
-            <%= error_for.(:size_gb) %>
-          </div>
-        </div>
-      <% end %>
-      <% if form.powers_off? %>
-        <div class="hint space-y-1" id="volume_powers_off"><p><%= status(:warn, "Powers #{form.instance.name} off") %></p><p>Its first volume turns on disk UUIDs, which powers it off and on again during the apply. Approval asks you to confirm.</p></div>
-      <% end %>
     </div>
     <div class="svc-df">
-      <span class="l">Opens a pull request</span>
+      <span class="l">Needs approval</span>
       <%= link_to "Cancel", back, class: "btn-outline", data: { action: "drawer#close" } %>
-      <button type="submit" class="btn">Open pull request</button>
+      <button type="submit" class="btn">Attach</button>
     </div>
   <% end %>
 </dialog>

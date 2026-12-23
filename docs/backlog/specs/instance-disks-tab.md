@@ -2,7 +2,7 @@
 
 Implementation details for the GitHub issue with this key. Requirements: FR-7.1, FR-2.3, FR-S.6. Follows the [screen principles](../../mockups/README.md#screen-principles-owner-2026-12-21).
 
-The owner approved the mockups on 2026-12-23: see [Approved](#approved).
+**Built, but for Detach.** The owner approved the mockups on 2026-12-23: see [Approved](#approved).
 
 ## What the owner said (2026-12-23)
 
@@ -51,7 +51,8 @@ What the dialogs change:
 - **No Instance field.** It comes from the page's address, never from the form.
 - **Attach asks for the volume:** the tenant's unattached ones, each with its size and where it is from. On the main page it still asks for the instance.
 - **Plain words,** which are PLAIN-SCREENS' row 13: Grow, Add volume and Attach on the buttons, "Needs approval" beside them, "db-1 turns off and on again".
-- **That line shows only when it is true:** growing an attached volume of a running instance, or the first volume of a running one. An instance that is off stays off (`Runs::VolumeSequence`), and Grow says the space is there once it is on. Today's `powers_off?` doesn't look at whether it is on.
+- **That line shows only when it is true:** growing an attached volume of a running instance, or the first volume of a running one.
+- **An instance that is off** (corrected while building, 2026-12-23): growing a volume leaves it off (`Runs::VolumeSequence`), and the dialog says the new space is there once it is on. **Growing its system disk, or adding or attaching a volume, turns it on,** and the dialog says "web-1 is off. This turns it on." By the vSphere provider's source, every update of a VM ends with powering it on, whatever it was before (`resource_vsphere_virtual_machine.go`, `resourceVSphereVirtualMachineUpdate`). That hasn't been seen in a real apply. The mockups were drawn before this was found.
 
 As today and not drawn: Grow anyway, past 80% of the host.
 
@@ -73,11 +74,11 @@ The server checks everything again when a form is sent.
 
 ## Progress and failure
 
-One status line on the disk's card, as on Settings (`_setting_status`): "Growing to 200 GB…", "Grow to 200 GB is ready for your approval", "Adding…", "Attaching…", "Detaching…", with Details or Review. A volume being added or attached has a card already. The page reloads when its runs end.
+One status line on the disk's card, as on Settings (`_setting_status`): "Growing to 200 GB…", "Grow to 200 GB is ready for your approval", "Adding…", "Attaching…", "Detaching…", with Details or Review. A volume being added or attached has a card already. The page reloads as its runs go on.
 
 A failure is one sentence. Retry opens the dialog again when nothing was changed. After that, Details leads to the change's page, where it goes on. How long a failure stays follows Settings' rule (`InstanceSettings`). An Add that failed has no volume to show, so its line stands on top: "Adding uploads failed. Nothing was added."
 
-**Grown while the instance was off:** "20 GB more to use once web-1 is on", then Grow filesystem once it is on. It is today's button (`mount_volumes`).
+**Grown while the instance was off:** "More space to use once web-1 is on", then Grow filesystem once it is on. No size is given, as the mockups have it: what was there before isn't recorded. It is today's button (`mount_volumes`).
 
 **When vSphere and Terraform disagree on a volume's size,** the card keeps today's note under its size. It isn't drawn.
 
@@ -85,11 +86,11 @@ A failure is one sentence. Retry opens the dialog again when nothing was changed
 
 It stays the overview of every disk, with its search, filters, states and CSV. Attached rows lose their buttons, and "Can't delete yet: attached to db-1" goes with them. The disk's name links to the tab. A change that is open shows its state in the row, and the tab has its link. On a phone, "None" and "—" are left out.
 
-These then open the tab: the Disk signal, the Instances table's disk chip, the disk-fill alert, "Grow it on Disks" in Resize, PostgreSQL's "Resize disk", and "Can't move with volumes" in Settings. Old addresses that open a dialog for an attached disk (`?grow=`, `?grow_volume=`) redirect to it.
+These then open the tab: the Disk signal, the Instances table's disk chip, the disk-fill alert, "Grow it on Disks" in Resize, PostgreSQL's "Resize disk", and "Can't move with volumes" in Settings. Old addresses that open a dialog for an attached disk (`?grow=`, `?grow_volume=`, `?add=1` with an instance) redirect to it. **A form from a page opened before the tab** still posts to its old address, which takes it. One that is refused goes on at the tab, with what was typed and why.
 
 ## Without Detach
 
-Everything but Detach can be built first: the tab, Grow, Add volume, Attach volume and the main page. A volume then has only Grow, and no line about Delete. To delete an attached volume stays as today: retire its instance first. #413's build adds the button, its reasons and its dialog to the tab.
+Everything but Detach can be built first: the tab, Grow, Add volume, Attach volume and the main page. A volume then has only Grow, and no line about Delete. To delete an attached volume stays as today: retire its instance first. #413's build adds the button, its reasons and its dialog to the tab: one more `DiskAction` (`InstanceDisksHelper#disk_actions`), a dialog and an action of `InstanceDisksController`.
 
 ## Docs the build changes
 
