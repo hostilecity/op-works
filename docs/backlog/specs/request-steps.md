@@ -41,6 +41,8 @@ In `docs/mockups/console/`, each named `request-steps-*.html`:
 | Review with a problem on an earlier step | `review-problem` |
 | Every other state, the step indicator on a phone included | `states` |
 
+**One line differs from the approved mockups:** Plausible's card says "Web analytics for your sites. Needs 2 GB of memory." The mockups leave out the memory, which matters to the choice.
+
 ## How it works today
 
 - **One page, one form.** `views/vm_requests/new.html.erb` posts everything to `VmRequestsController#create`. "Check" validates and draws the page again. "Open pull request" calls `VmRequest#submit!`. The posted page is the only place the values are kept: a reload asks to send the form again, and following a link loses everything.
