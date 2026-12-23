@@ -169,6 +169,7 @@ RSpec.describe "Deleting a legacy tenant", :signed_in, type: :request do
     end
 
     it "keeps a deleted tenant's change, runs and history named, and its page short" do
+      allow(Rails.configuration.x).to receive(:console).and_return(Rails.configuration.x.console.merge(deleted_legacy_tenants: []))
       change = deletion!
       change.update_columns(state: "applied", merge_sha: "c" * 40, merged_at: Time.current)
       tenant.legacy_deleted!(change)

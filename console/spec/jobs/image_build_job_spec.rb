@@ -364,6 +364,36 @@ RSpec.describe Runs::ImageBuildJob do
     end
   end
 
+  # A database restored from an older backup, or made new (OPS-CONSOLE-RECOVERY), beside the images as they are.
+  describe "an image the records don't know" do
+    def folder(version, *files) = images.join(version).tap { |dir| FileUtils.mkdir_p(dir) && files.each { dir.join(_1).write("0" * 64) } }
+
+    def record(version, state) = Image.create!(family: "debian13", version:, build_run: run, state:)
+
+    it "stays when the worker starts, unless its build failed with the OVA cut off and nothing names it" do
+      unknown = folder("debian13-2026-w50", "debian13-2026-w50.ova", "debian13-2026-w50.ova.sha256")
+      by_hand = folder("debian13-2026-w49", "debian13-2026-w49.ova")
+      record("debian13-2026-w48", "failed") # building when the backup was taken, finished since
+      finished = folder("debian13-2026-w48", "debian13-2026-w48.ova", "debian13-2026-w48.ova.sha256")
+      %w[debian13-2026-w47 debian13-2026-w46].each { record(_1, "failed") }
+      cut_off = folder("debian13-2026-w47", "debian13-2026-w47.ova")
+      named = folder("debian13-2026-w46", "debian13-2026-w46.ova")
+      allow(Image).to receive(:paths_in_use).and_return(Set[named.join("debian13-2026-w46.ova").to_s])
+      partial = folder("debian13-2026-w45", "disk.vmdk")
+
+      expect(described_class.sweep!).to eq(2)
+      expect([ unknown, by_hand, finished, named ]).to all(exist)
+      expect([ cut_off, partial ].map(&:exist?)).to eq([ false, false ])
+    end
+
+    it "never gives its name to a new build, which would delete it when it failed" do
+      taken = folder(Image.next_version("debian13"), "x.ova")
+      described_class.perform_now(run.id)
+      expect(Image.sole.version).to eq("#{taken.basename}-2")
+      expect(taken.join("x.ova")).to exist
+    end
+  end
+
   describe "the test boot's gates (P3-GATES, AC-3.2)" do
     it "fails the build on a gate the VM reports, naming it, and removes the VM all the same" do
       readings.push(VsphereGuestinfo::Reading.new(tools_running: true, values: { "guestinfo.opworks.test" => %({"cloud_init":"ok","disk":"the root filesystem is 9 GB, not grown to the 20 GB disk","agent":"ok"}) }))

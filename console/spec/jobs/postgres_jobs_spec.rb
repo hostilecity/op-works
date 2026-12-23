@@ -254,6 +254,17 @@ RSpec.describe "PostgreSQL jobs" do
       expect(lines(perform("postgres_upgrade")).last).to eq("Failed: The upgrade didn't finish: 0 unreachable, 1 failed: the log says why.")
     end
 
+    it "never runs on the console's own instance, whose database the worker uses" do
+      checked("in_sync")
+      expect(described_class.refusal(Instance.current.find_by!(name: "shadetree"))).to be_nil
+      allow(MoveRequest).to receive(:console_vm?).and_return(true)
+      before = calls.size
+      run = perform("postgres_upgrade")
+      expect(run).to have_attributes(state: "failed", failure_reason: "refused")
+      expect(lines(run).last).to include("shadetree runs this console: the upgrade would restart the database it uses.")
+      expect(calls.size).to eq(before)
+    end
+
     it "refuses without a newer version, a current read, an Ansible check in step, or while a services change is open" do
       expect(lines(perform("postgres_upgrade")).last).to eq("Failed: The last Ansible check of shadetree is missing: check its services first, so the upgrade applies only the image.")
       checked("drifted")
@@ -379,6 +390,17 @@ RSpec.describe "PostgreSQL jobs" do
                                       "OP_WORKS_RESTORE_DEADLINE" => (now + Runs::RestoreJob::REPLACE_TIMEOUT).to_i.to_s)
       expect(Runs::Command).to have_received(:new).with(anything, hash_including(timeout: Runs::RestoreJob::REPLACE_TIMEOUT)).at_least(:once)
       expect(Runs::RestoreJob::REPLACE_TIMEOUT).to be > (Runs::RestoreJob::ANSIBLE_TIMEOUT + 6.hours)
+    end
+
+    it "never replaces on the console's own instance, but restores beside the original there" do
+      host("backup_agent_method" => "pgbackrest", "backup_agent_databases" => %w[shadetree_production])
+      allow(MoveRequest).to receive(:console_vm?).and_return(true)
+      run = replace
+      expect(run).to have_attributes(state: "failed", failure_reason: "refused")
+      expect(lines(run).last).to include("shadetree runs this console: replacing its database would cut the console off. Nothing was replaced")
+      expect(fake.join("calls")).not_to exist
+      play(recap: "ok=20 changed=9 unreachable=0 failed=0")
+      expect(perform("restore", database: "shadetree_production").state).to eq("succeeded")
     end
 
     it "says what was left when it stopped: nothing replaced, part-way, a name taken, or room" do

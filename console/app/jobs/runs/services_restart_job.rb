@@ -28,6 +28,9 @@ module Runs
 
     def execute(run, log)
       tenant, name = run.parameters.values_at("tenant", "instance")
+      # As the Services tab, which doesn't offer it: restarting this Docker would stop the worker doing it.
+      raise Runs::Failure.new("refused", "#{name} runs this console: nothing was restarted") if MoveRequest.console_named?(tenant, name)
+
       in_workspace(run) do |workspace|
         run.update_columns(commit_sha: clone(log, workspace))
         host = ansible_host(log, workspace, tenant, name)

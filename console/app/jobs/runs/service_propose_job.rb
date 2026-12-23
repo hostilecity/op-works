@@ -36,6 +36,7 @@ module Runs
         recover_merge(change) if !change.merged? && change.pr_number
         next check_main(change, run, log) if change.merged? || change.checks_main?
 
+        refuse_console_restart!(change, change.files.first.dig("services", "services").to_h)
         in_workspace(run) do |workspace|
           base = clone(log, workspace)
           repo = workspace.join("repo")
@@ -101,6 +102,7 @@ module Runs
     def check(change, run, log, workspace)
       path = workspace.join("repo", change.target_path)
       content = path.file? ? path.read : "" # main without the file, after a merge someone reverted
+      refuse_console_restart!(change, YAML.safe_load(content) || {})
       terraform = @terraform = change.tunnel? ? tunnel_terraform(change, log, workspace) : nil
       host = ansible_host(log, workspace, change.root, change.instance_name)
       @nothing_listed = nothing_listed?(content)

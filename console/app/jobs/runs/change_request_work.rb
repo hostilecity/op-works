@@ -133,6 +133,7 @@ module Runs
       plans = roots.to_h { |key, root| [ key, terraform_plan(log, @root_workspaces[key], root, lock:) ] }
       plan = plans.size == 1 ? plans.values.first : Runs::CombinedPlan.new(plans)
       refuse_protected!(plan, change.root) unless change.kind == "rename" # its own check refuses a destroy of any instance, and the new address isn't the protected one's
+      refuse_console_loss!(plan, change)
       refuse_disk_changes!(plan, change)
       refuse_unexpected_plan!(plan, change)
       refuse_outside_access_apps!(plans, change)
@@ -194,6 +195,20 @@ module Runs
       return if protected.empty?
 
       raise Runs::Failure.new("refused", "the plan would destroy #{protected.to_sentence}, which #{protected.one? ? 'is' : 'are'} protected: nothing was changed")
+    end
+
+    # A plan that destroys the console's own instance, protected or not, or powers it off, is refused, whatever it was for:
+    # the worker applying it would stop midway. A volume's Grow and a rebuild check the instance they shut down themselves
+    # (Runs::VolumeSequence#shut_down!); a rename's own check refuses a destroy of any instance.
+    def refuse_console_loss!(plan, change)
+      own = %w[volume_grow rebuild].include?(change.kind) ? [ change.instance_name ] : []
+      gone = change.kind == "rename" ? [] : Instance.current.where(tenant: change.root, address: plan.destroying).select { MoveRequest.console_vm?(_1) }.map(&:name) - own
+      raise Runs::Failure.new("refused", "the plan would destroy #{gone.first}, which runs this console: nothing was applied") if gone.any?
+
+      names = plan.powering_off - own
+      vm = names.find { |name| change.roots.any? { MoveRequest.console_named?(_1, name) } } or return
+
+      raise Runs::Failure.new("refused", "the plan would power off #{vm}, which runs this console: nothing was applied")
     end
 
     # A plan that changes any VM's disks beyond growing one, whatever the change's kind (VM-ONE-SHAPE): a wrong disk label
