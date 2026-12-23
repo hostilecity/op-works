@@ -224,6 +224,18 @@ RSpec.describe Runs::VolumesJob do
         expect(lines(retried).grep(/Connecting|Trusted/)).to be_empty
       end
 
+      it "takes the new key on that first contact even after a change of its DNS name, and only the pinned one from then on" do
+        change = rebuild!
+        change.update_columns(host_key_retrust_at: Time.current)
+        renamed = ChangeRequest.new(root: "web", title: "Change web's DNS name", kind: "rename", renamed_from: "web", state: "applied", rename_step: "done", target_path: change.target_path, merged_at: Time.current,
+                                    merge_sha: "d" * 40, rename_facts: { "dns" => [ "old.example.net", host ] }, files: [ { "write" => values } ], **ChangeRequest.requested_by(operator))
+        renamed.save!(validate: false)
+        expect(mount_after(change).state).to eq("succeeded")
+        expect(connection["ansible_ssh_args"]).to include("StrictHostKeyChecking=accept-new", "ssh/first_contact_known_hosts")
+        expect(mount_after(change).state).to eq("succeeded")
+        expect(connection["ansible_ssh_args"]).to include("StrictHostKeyChecking=yes", "UserKnownHostsFile=#{known} ")
+      end
+
       it "leaves the shared file and the mark when the run doesn't finish, so Retry tries again" do
         change = rebuild!
         change.update_columns(host_key_retrust_at: Time.current)

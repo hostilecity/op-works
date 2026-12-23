@@ -102,11 +102,12 @@ module RenameChange
     end
 
     # The newest change of an instance's DNS name since the request or rebuild that made it as it is, when main has it: one
-    # merged, or still open here while main's inventory gives its new name (host) already. nil when there is none.
+    # merged, or, whatever became of it here, one whose new name main's inventory gives already (host), as when it was merged
+    # by hand on GitHub. nil when there is none.
     def latest_dns_rename(tenant, name, host)
       of_file = where(root: tenant, target_path: Generated::Writer.path_for(tenant, name))
       made = of_file.where(kind: %w[request rebuild], state: "applied").maximum(:id).to_i
-      of_file.where(kind: "rename", id: (made + 1)..).order(id: :desc).find { |change| change.dns_changes? && (change.merged? || (change.open? && change.dns_to == host)) }
+      of_file.where(kind: "rename", id: (made + 1)..).order(id: :desc).find { |change| change.dns_changes? && (change.merged? || change.dns_to == host) }
     end
 
     # The rename that gave an instance of the tenant this name, once its records had it; before: only one older than that.
@@ -126,7 +127,16 @@ module RenameChange
   def dns_changes? = dns_from != dns_to
 
   # Whether it is past moving the instance's pinned SSH host key to its new DNS name (Runs::RenameWork), done or not.
-  def host_key_settled? = %w[applied superseded].include?(state) || %w[hostnames_moved done].include?(rename_step)
+  def host_key_settled? = %w[hostnames_moved done].include?(rename_step) || (merged? && %w[applied superseded].include?(state))
+
+  # Why nothing may sign in to the instance meanwhile (host: the name main gives it), and what ends that.
+  def host_key_refusal(host)
+    name = instance_name
+    return "Finish #{name}'s rename first (change ##{id}): until then the console can't tell that what answers as #{host} is #{name}" if merged? || open?
+
+    "main calls #{name} #{host} already, but change ##{id}, which gave it that name, ended here. If its pull request was merged on GitHub, the console sees it within the hour, and you finish it then. " \
+      "If not, put #{dns_from} back in #{name}'s file on GitHub"
+  end
 
   # When the console's records had its new names.
   def renamed_at = rename_facts.to_h["renamed_at"]&.then { Time.zone.parse(_1) } || merged_at || updated_at
