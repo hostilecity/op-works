@@ -120,7 +120,7 @@ RSpec.shared_context "a rename's runs" do
     fake.join("git").write(fake.join("git").read.sub("  push)", "  log) [ ! -f \"#{fake}/log_out\" ] || cat \"#{fake}/log_out\" ;;\n  merge) [ ! -f \"#{fake}/merge_fails\" ] || exit 1 ;;\n  push)"))
     answer("fetch_head", "b" * 40)
     on_github!(merged: false)
-    record = %(ruby -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..], dir: Dir.pwd, env: ENV.to_h }.to_json) }' -- "$(basename "$0")" "$@")
+    record = %(ruby --disable-gems -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..], dir: Dir.pwd, env: ENV.to_h }.to_json) }' -- "$(basename "$0")" "$@")
     host = ->(tenant, name, dns = "#{name}-vm.example.net") { { dns => { "instance_tenant" => tenant, "instance_name" => name } } }
     fake.join("inventory_old.json").write({ "_meta" => { "hostvars" => { **host.("shop", "web-1"), **host.("ci", "edge-1") } } }.to_json)
     fake.join("inventory_new.json").write({ "_meta" => { "hostvars" => { **host.("shop", "shop-1"), **host.("ci", "edge-1") } } }.to_json)

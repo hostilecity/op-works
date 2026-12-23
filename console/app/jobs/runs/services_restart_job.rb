@@ -32,12 +32,16 @@ module Runs
 
     def execute(run, log)
       tenant, name, @container = run.parameters.values_at("tenant", "instance", "container")
+      # Whoever started it: restarting this Docker would stop the worker doing it.
+      fail!(run, "refused", "#{name} runs this console: nothing was restarted.") if MoveRequest.console_named?(tenant, name)
+
       request = DockerRequest.new(instance: Instance.current.find_by(tenant:, name:), place: run)
       if run.started_by_type == "operator"
         stop = request.stop
         fail!(run, "refused", "#{stop} Nothing was restarted.") if stop
         request.take_turn!(run)
       end
+
       in_workspace(run) do |workspace|
         run.update_columns(commit_sha: clone(log, workspace))
         host = ansible_host(log, workspace, tenant, name)

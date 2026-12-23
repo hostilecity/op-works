@@ -39,6 +39,7 @@ class ServicesRequest
   validate :changeable
   validate :fixed_kept, if: -> { errors.none? && @fixed_changed }, prepend: true
   validate :services_fit_catalog, if: -> { errors.none? }
+  validate :console_database_kept, if: -> { errors.none? }
   validate :secrets_named_well, if: -> { errors.none? }
   validate :placements_fit, if: -> { errors.none? }
   validate :volumes_kept # beside the open change refusing every services change of the instance (vm_change), said for itself
@@ -124,6 +125,37 @@ class ServicesRequest
     missing = names - ServiceSecret.where(name: names).pluck(:name)
     "#{missing.join(', ')} #{missing.one? ? "isn't" : "aren't"} set in Settings, Service secrets: set #{missing.one? ? 'it' : 'them'} first" if missing.any?
   end
+
+  # The network Kamal puts the app's containers on: its own name for it, which no setting changes.
+  KAMAL_NETWORK = "kamal".freeze
+
+  # Why the console's own instance can't have these services, or nil: what applying them would do to the PostgreSQL
+  # container, whose database the worker applying them uses. By the services themselves, not by what they change: main may
+  # have what was never applied, so it doesn't say what the server runs.
+  # - With pgBackRest, Ansible recreates the container on an image of its own.
+  # - With pg_dump it recreates it only where pgBackRest ran before, which any sign of it counts as.
+  # - Off Kamal's network, it recreates it where the console can't reach it.
+  # No backups, or PostgreSQL left out of the file, leave the container alone.
+  def self.console_refusal(tenant, name, services)
+    return unless MoveRequest.console_named?(tenant, name)
+
+    method = services[BACKUP_ROLE].to_h["method"]
+    postgres = services["postgres"]
+    what = if method == "pgbackrest" then "pgBackRest would restart the database it uses."
+    elsif method && pgbackrest_ran?(name) then "it may still have pgBackRest, and leaving that would restart the database it uses."
+    elsif postgres && postgres["kamal_network"] != KAMAL_NETWORK then "its PostgreSQL stays on the #{KAMAL_NETWORK} network, where the console reaches it."
+    end
+    "#{name} runs this console: #{what}" if what
+  end
+
+  # Whether an instance of this name, in any tenant (a move keeps the server), has or had pgBackRest: on main, in a change
+  # that reached main, or found by a check of its backups.
+  def self.pgbackrest_ran?(name)
+    pgbackrest = { BACKUP_ROLE => { method: "pgbackrest" } }
+    InstanceService.where(name:).where("services @> ?", pgbackrest.to_json).exists? || BackupCheck.where(name:, backup_method: "pgbackrest").exists? ||
+      ChangeRequest.where.not(merge_sha: nil).where("files @> ?", [ { services: { name:, services: pgbackrest } } ].to_json).exists?
+  end
+  private_class_method :pgbackrest_ran?
 
   # A change's title for the operation, or nil for a change of the whole file.
   def operation_title
@@ -493,6 +525,11 @@ class ServicesRequest
       users = Volume.users(services, mount)
       errors.add(:base, "#{Volume.users_sentence(users, mount)}, which change ##{change.id} deletes") if users.any?
     end
+  end
+
+  def console_database_kept
+    problem = self.class.console_refusal(instance.tenant, instance.name, services)
+    errors.add(:base, problem) if problem
   end
 
   # A secret input names a service secret that is set, and not one the worker's own settings use (review R152-7).

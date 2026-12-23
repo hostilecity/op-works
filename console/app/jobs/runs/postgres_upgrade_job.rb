@@ -23,6 +23,8 @@ module Runs
     # Why the instance can't be upgraded now, or nil: what the tile offers and the job checks again.
     def self.refusal(instance)
       return "#{instance&.name || 'It'} isn't a current instance." unless instance
+      # Recreating the container would take away the database the worker doing it uses.
+      return "#{instance.name} runs this console: the upgrade would restart the database it uses." if MoveRequest.console_vm?(instance)
 
       read = PostgresRead.for(instance)
       return "PostgreSQL hasn't been read yet: press Refresh first." unless read

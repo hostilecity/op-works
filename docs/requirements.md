@@ -332,6 +332,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 - One apply happens outside a change: PostgreSQL's minor upgrade, from its tab with a second factor (FR-S.2), applies the postgres and backup_agent roles with variables that pull `postgres:17` again; the services file doesn't change, only the image, and it runs only while the last check is in step (SERVICE-TABS-POSTGRES, ADR 0003's amendment, for the owner's approval).
 - An instance with Docker has a Docker tab: its containers with their state and details, read hourly and by Refresh; a restart of all of them or one, confirmed, which waits its turn with whatever else works on the instance; and removing unused images, confirmed. The console's own instance can't be restarted from it. (Mockups approved by the owner, 2026-12-23; SERVICE-TABS-DOCKER)
 - A container's last log lines are read only when an operator asks, and shown only to them. Known passwords and keys are hidden; others can still show. The lines are never stored in a readable form. Who asked, for which container and how many lines are audited.
+- On the console's own instance, nothing the console does may take down the database, Docker or the instance its worker is using. So the web app and the worker both refuse there: backups with pgBackRest, or from it to pg_dump, PostgreSQL off Kamal's network, Restore with Replace, the minor upgrade, a restart of its containers, removing its unused images, a resize and a retire.
 
 ### FR-4.3 Inventory and inputs
 

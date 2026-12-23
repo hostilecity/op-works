@@ -57,6 +57,9 @@ module Runs
         raise Runs::Failure.new("refused", "the change has no approval") unless change.approved_plan_hash && change.approved_head_sha
 
         steps.start(:final_checks)
+        if change.kind == "resize" && change.needs_power_off && MoveRequest.console_named?(change.root, change.instance_name) # before the merge
+          raise Runs::Failure.new("refused", "#{change.instance_name} runs the console: a resize would power it off mid-apply. Nothing was applied")
+        end
         restore_power!(change, log) # an instance an earlier run powered off for a Grow (Runs::VolumeSequence)
         refuse_held!(change) # at once, and again once CI has passed: a move may have taken the root meanwhile
         await_checks!(change, run, log)

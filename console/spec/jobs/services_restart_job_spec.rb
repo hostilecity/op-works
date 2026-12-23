@@ -44,7 +44,7 @@ RSpec.describe Runs::ServicesRestartJob do
     allow(VsphereGuestinfo).to receive(:new).and_return(guest)
     hostvars = { host => { "instance_tenant" => "web", "instance_name" => "web" }, "web-legacy.example.net" => { "instance_tenant" => "legacy/fleet", "instance_name" => "web" } }
     fake.join("inventory.json").write({ "_meta" => { "hostvars" => hostvars } }.to_json)
-    record = %(ruby -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..] }.to_json) }' -- "$(basename "$0")" "$@")
+    record = %(ruby --disable-gems -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..] }.to_json) }' -- "$(basename "$0")" "$@")
     playbook = <<~SH
       for a; do case "$a" in @*) cp "${a#@}" "#{fake}/connection.json" ;; esac; done
       if [ "$ANSIBLE_DISPLAY_OK_HOSTS" = True ]; then cat "#{fake}/out"; else grep -v '"msg":' "#{fake}/out"; fi
@@ -69,6 +69,14 @@ RSpec.describe Runs::ServicesRestartJob do
   end
 
   after { FileUtils.rm_rf([ fake, workspaces ]) }
+
+  it "never restarts the console's own instance" do
+    allow(MoveRequest).to receive(:console_vm?).and_return(true)
+    run = restart
+    expect(run).to have_attributes(state: "failed", failure_reason: "refused")
+    expect(run.log_lines.pluck(:text).last).to include("web runs this console: nothing was restarted")
+    expect(fake.join("calls")).not_to exist
+  end
 
   it "connects at the address the guest tools report in the tenant's pool, restarts Docker and the containers, and logs each one's downtime and check" do
     answer({ "docker" => { "active" => true, "state" => "active" }, "containers" => containers })
@@ -217,7 +225,7 @@ RSpec.describe Runs::ServicesRestartJob do
       run = asked
       allow(MoveRequest).to receive(:console_vm?).and_return(true)
       described_class.perform_now(run.id)
-      expect(run.reload).to have_attributes(state: "failed", failure_reason: "refused", summary: "web runs this console: a restart would stop it. Nothing was restarted.")
+      expect(run.reload).to have_attributes(state: "failed", failure_reason: "refused", summary: "web runs this console: nothing was restarted.")
       expect(calls_made).to be_empty
     end
   end
