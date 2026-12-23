@@ -74,3 +74,12 @@ The rebuild in the decision above, as built. Each point is the owner's, 2026-12-
   - **The plan check** requires a rebuilt VM's MAC address to be the static one its file sets, in that range. A static MAC address outside the range is refused in any plan.
   - **Legacy instances** follow the same rules.
 - **No downtime estimate** is shown (owner, 2026-12-21).
+
+## Amendment: detaching a volume (VOLUME-DELETE-ATTACHED; owner, 2026-12-22)
+
+Not built yet. The owner decided the first three points, and approved the design on 2026-12-23 ([the spec](../backlog/specs/volume-delete-attached.md) says what was put to him). Whether the console's own instance can have a volume detached is still open, and the detach for its hand test.
+
+- **Detach, then Delete** (owner: "Two-step: Detach, then Delete"). Detach is a change of its own on an attached volume. It leaves the volume unattached, in the instance's volumes file, as a retired instance's is. It can then be attached again or deleted. Until now, only a retire detached a volume.
+- **The worker takes the disk off** (owner: "the console detaches for you"), through the vSphere API, keeping the file. That is an exception to [ADR 0001](0001-git-is-the-source-of-truth.md), written there.
+- **Safe and repeatable** (owner: "`umount` errors block cleanly before any destructive action; Delete is idempotent"). A volume that can't be unmounted, or that anything still holds, isn't detached. A Delete tried again ends well, a file already gone included.
+- **Why not Terraform.** On an instance created from an image it never takes the disk off (hand test, 2026-12-22, #386). On any instance, by Terraform's source, it deletes the file before it detaches the disk; that hasn't been seen in a real apply.
