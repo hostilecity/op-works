@@ -194,6 +194,12 @@ Detach has its own. Today's Try again (`plan_again!`, then `recover_merge`) ends
 
 `VirtualMachine.Config.RemoveDisk` (Virtual machine › Change Configuration › Remove disk), for the vSphere integration's account. **It covers every VM on the host:** a standalone ESXi host has no folders to limit it to. The integration's Test checks for it and names it. Without it in the last Test, Detach's dialog says what to add in place of its button, and the worker checks again in step 2.
 
+**What the owner's host answered** (the detach hand test, 2026-12-23):
+
+- **It can't be asked for the session.** This standalone ESXi answers `HasPrivilegeOnEntity` on the root folder with HTTP 500, "The operation is not supported on the object." The integration's Test has a way round that already (`Integrations::Checks::Vsphere#role_privileges`): it reads the roles granted to the account on the root folder. So Detach's privilege joins the ones the Test asks about (`VOLUMES`) and is found by whichever way the host allows. It gets no check of its own that only asks for the session.
+- **The worker's check in step 2 meets the same answer,** so it uses the same code. Where neither way can tell, it goes on, and the host's answer to the request itself decides: "Permission to perform this operation was denied." is `VirtualMachine.Config.RemoveDisk` missing, with nothing changed.
+- **Still open: whether the console's role has the privilege.** The test was refused, but it had signed in as the wrong user. It has to be run again as the console's own account.
+
 ### Chosen while designing
 
 - **Attach and Add never put a volume ahead of another** on an instance created from an image. They take the first free unit after the last one used. Today they take the lowest free one. After detaching the first of two volumes, that is ahead of the other, and the plan check refuses it (`added_ahead`), as Terraform would change the wrong disk. So a gap isn't reused while a later volume is attached. An instance has 14 units; when none is left after the last, Attach says so, and detaching the last volume frees its unit.
