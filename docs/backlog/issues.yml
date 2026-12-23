@@ -1597,3 +1597,17 @@
   - "With a volume in the request, a service that stores data, an added Docker included, is refused until its disk is chosen, on its step and at submit, and Review shows where each one's data will live."
   - "Back, a reload, a refusal and a deploy between steps keep what was saved, with JavaScript or without; submitting checks everything again under the lock and makes one change."
   blocked_by: [SERVICES-MARKETPLACE]
+
+- key: INSTANCE-DISKS-TAB
+  title: "FR-7.1, FR-S.6: a Disks tab on an instance's page"
+  milestone: 9
+  labels:
+  - "area:console"
+  covers: [FR-7.1, FR-2.3, FR-S.6]
+  spec: specs/instance-disks-tab.md
+  goal: "An instance's page has a Disks tab with its system disk and volumes, where each is grown and volumes are added, attached and, once VOLUME-DELETE-ATTACHED is built, detached."
+  done:
+  - "The owner has approved the instance-disks* mockups and confirmed the spec's choices; the built screens match them at 1400 and 390 px."
+  - "Every action opens the same change, with the same refusals and approval, as on Disks before; specs cover each reason in a button's place."
+  - "Links to an instance's disks open its tab, and the main Disks page has buttons only for unattached volumes."
+  blocked_by: [VOLUME-DISKS, SETTINGS-TAB]
