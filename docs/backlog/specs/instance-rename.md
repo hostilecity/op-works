@@ -55,7 +55,7 @@ Paths under `console/` leave out `console/app/`. **Changes**: the rename changes
 |---|---|---|
 | Hostname, `/etc/hosts` | `modules/cloud-init/templates/` (`preserve_hostname: false`, `manage_etc_hosts: true`) | **Changes**, by a new play. On each boot cloud-init leaves a hostname someone changed (`Distro.update_hostname`) but writes `/etc/hosts` again with the old name. User data wins over `/etc/cloud/cloud.cfg.d`, so a file there can't turn that off; one that sets `cloud_init_modules` without `update_hostname` and `update_etc_hosts` should. Spike 2 |
 | Services file `instance_<name>.services.yml` | `services/generated/services_file.rb` | File **changes**, contents don't, but for tunnel routes and the backup folder |
-| Inventory host name `<dns name>.<zone>` | `ansible/inventory.py` | **Changes.** It reads only `dns_name` and one fixed zone today |
+| Inventory host name `<dns name>.<zone>` | `ansible/inventory.py` | **Changes.** It reads `dns_name` and, since 2026-12-23, the file's own `dns_zone` |
 | SSH host key in the worker's `known_hosts` | `jobs/runs/ansible_work.rb` | **Changes.** The pinned key moves to the new name, under the file's lock. It is never trusted afresh |
 | Backups in the bucket: `pgdump/<period>/<name>/`, `/pgbackrest/<name>` | `roles/backup_agent/templates/`; `jobs/runs/backup_*`, `restore_*` | **Kept (Decide, question 1).** pgBackRest's stanza is `main` everywhere |
 | pgBackRest passphrase, an HMAC of the name | `services/integrations/backup_bucket.rb` | **Kept**, with the folder. With the new name the old repository can't be read |
