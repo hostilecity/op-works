@@ -577,7 +577,7 @@ RSpec.describe "Detach runs" do
       expect(off?).to be(true)
     end
 
-    it "stops quietly when its run was ended after the disk came off, and ends when it is tried again" do
+    it "stops when its run was ended after the disk came off, and ends when it is tried again" do
       ended = false
       allow_any_instance_of(Runs::ApplyJob).to receive(:terraform_apply) do # rubocop:disable RSpec/AnyInstance
         next if ended
@@ -586,8 +586,8 @@ RSpec.describe "Detach runs" do
         change.apply_run.update_columns(state: "failed", failure_reason: "interrupted", finished_at: Time.current)
         raise Runs::Ended
       end
-      expect(apply!).to have_attributes(state: "applying", detach_step: "detached")
-      change.failed!(from: "applying", message: "interrupted")
+      expect(apply!).to have_attributes(state: "failed", detach_step: "detached", plan_again?: true)
+      expect(lines(change.apply_run)).not_to include(match(/last plan couldn't be made/))
       expect(try_again!.state).to eq("applied")
       expect(host.calls.count(:take_off)).to eq(1)
     end
