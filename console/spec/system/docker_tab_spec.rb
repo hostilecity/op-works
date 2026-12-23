@@ -47,7 +47,8 @@ RSpec.describe "Docker tab", type: :system do
     select "Last 1,000 lines", from: "logs_lines" # no code again, for eight hours
     expect(page).to have_css(".docker-logs", text: "MARKER-LATER")
     expect(page).to have_select("logs_lines", selected: "Last 1,000 lines")
-    expect(Run.where(job_type: "container_logs").pluck(:state, :parameters).map { [ _1, _2["lines"] ] }).to eq([ [ "succeeded", 200 ], [ "succeeded", 1000 ] ])
+    @worker.join # the lines arrive before the run is marked finished
+    expect(Run.where(job_type: "container_logs").order(:id).pluck(:state, :parameters).map { [ _1, _2["lines"] ] }).to eq([ [ "succeeded", 200 ], [ "succeeded", 1000 ] ])
 
     page.driver.browser.keyboard.type(:Escape)
     expect(page).to have_no_css("#docker_dialog")
