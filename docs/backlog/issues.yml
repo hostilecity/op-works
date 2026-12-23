@@ -759,7 +759,7 @@
   blocked_by: []
 
 - key: VOLUME-DELETE-ATTACHED
-  title: "FR-7.1: delete a volume attached to an instance"
+  title: "FR-7.1: detach a volume from its instance, then delete it"
   milestone: 9
   labels:
   - "area:console"
@@ -768,11 +768,12 @@
   - "risk:high"
   covers: [FR-7.1]
   spec: specs/volume-delete-attached.md
-  goal: "Deleting an attached volume takes it off its instance before its file is deleted, which Terraform does in the other order today; it is refused until then."
+  goal: "An attached volume can be detached, keeping its file, and then attached again or deleted; deleting an unattached one again ends well."
   done:
-  - "The spec's hand test is recorded on the issue, and the owner has picked one of its options."
-  - "Deleting such a volume takes it off the VM, then deletes its file; every other disk stays as it was, and no step leaves a VM listing a file that is gone."
-  blocked_by: [VOLUME-DISKS]
+  - "The detach hand test's results are on the issue; the owner approved the design on 2026-12-23."
+  - "Detach takes the volume off its running instance and keeps its file; every other disk stays as it was, and a failed unmount changes nothing."
+  - "Delete stays for an unattached volume only, and trying it again ends well, a file already gone included."
+  blocked_by: [VOLUME-DISKS, INSTANCE-DISKS-TAB]
 
 - key: MOUNT-MOVE
   title: "FR-7.3: move one mount point from one disk to another"
@@ -1597,3 +1598,17 @@
   - "With a volume in the request, a service that stores data, an added Docker included, is refused until its disk is chosen, on its step and at submit, and Review shows where each one's data will live."
   - "Back, a reload, a refusal and a deploy between steps keep what was saved, with JavaScript or without; submitting checks everything again under the lock and makes one change."
   blocked_by: [SERVICES-MARKETPLACE]
+
+- key: INSTANCE-DISKS-TAB
+  title: "FR-7.1, FR-S.6: a Disks tab on an instance's page"
+  milestone: 9
+  labels:
+  - "area:console"
+  covers: [FR-7.1, FR-2.3, FR-S.6]
+  spec: specs/instance-disks-tab.md
+  goal: "An instance's page has a Disks tab with its system disk and volumes, where each is grown and volumes are added, attached and, once VOLUME-DELETE-ATTACHED is built, detached."
+  done:
+  - "The built screens match the instance-disks* mockups, which the owner approved on 2026-12-23, at 1400 and 390 px; Detach is VOLUME-DELETE-ATTACHED's."
+  - "Every action opens the same change, with the same refusals and approval, as on Disks before; specs cover each reason in a button's place."
+  - "Links to an instance's disks open its tab, and the main Disks page has buttons only for unattached volumes."
+  blocked_by: [VOLUME-DISKS, SETTINGS-TAB]

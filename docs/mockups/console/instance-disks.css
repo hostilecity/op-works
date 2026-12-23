@@ -1,0 +1,39 @@
+/* The instance's Disks tab (INSTANCE-DISKS-TAB): a card per disk, as the Settings tab has one per setting. Builds on settings-tab.css and volumes.css. */
+.ip .dw{max-width:860px}
+.ip .ds-h{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;min-height:36px;margin-bottom:12px}
+.ip .ds-t{margin-left:auto;display:flex;flex-wrap:wrap;gap:8px}
+.ip .dss{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:12px}
+.ip .ds{background:#fff;border:1px solid var(--rule);border-radius:10px;container-type:inline-size}
+.ip .ds-r{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 172px;grid-template-areas:"n u a" "s u a";gap:4px 20px;align-items:center;padding:14px 16px 14px 20px}
+.ip .ds-n{grid-area:n;display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;min-width:0}
+.ip .ds-z{font-size:14px;color:var(--muted)}
+.ip .ds-s{grid-area:s;display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;min-width:0}
+.ip .ds-u{grid-area:u;display:flex;flex-direction:column;gap:6px;min-width:0}
+.ip .ds-a{grid-area:a;display:flex;align-items:center;justify-content:flex-start;gap:8px}
+.ip .dss .why,.ip .ds-h .why{font-size:13px;color:var(--muted);line-height:1.35}
+.ip .ds .set-f .msg{flex:1 1 180px;min-width:0}
+.ip .bar.warn span{background:#d29b00}
+.ip .warn-t{color:var(--warn)}
+.ip .figs .ds-h{margin-bottom:10px}
+.w413{outline:2px dashed #e0b000;outline-offset:3px;border-radius:4px}
+td .w413{outline-offset:0}
+.set-f.w413{outline-offset:-3px}
+.dlg.w413{border-radius:12px}
+.ip .ds-r:not(:has(.ds-a)){row-gap:4px}
+/* A narrow card, on a phone or in a figure: the name and size, where it is, its use across the card, then its buttons. */
+@container (max-width:600px){
+  .ip .ds-r{grid-template-columns:minmax(0,1fr);grid-template-areas:"n" "s" "u" "a";gap:8px;padding:14px 16px}
+  .ip .ds-r:not(:has(.ds-a)){grid-template-areas:"n" "s" "u"}
+  .ip .ds-r:not(:has(.ds-s)){grid-template-areas:"n" "u" "a"}
+  .ip .ds-r:not(:has(.ds-a)):not(:has(.ds-s)){grid-template-areas:"n" "u"}
+  .ip .ds-n{justify-content:space-between}
+  .ip .ds-u{margin-top:2px}
+  .ip .ds-a{margin-top:4px}
+  .ip .ds .set-f{margin:0 16px}
+}
+@media (max-width:760px){
+  .ip table.dt td.nil{display:none}
+  .ip .ds-a .btn2,.ip .ds-t .btn2{min-height:40px}
+  .ip .ds-t:has(.btn2){flex-basis:100%}
+  .ip .ds-t .btn2{flex:1 1 0;justify-content:center}
+}

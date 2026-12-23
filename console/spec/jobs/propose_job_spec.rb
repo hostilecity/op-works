@@ -50,6 +50,20 @@ RSpec.describe Runs::ProposeJob do
     expect(workspaces.children.reject { _1.basename.to_s == "plugins" }).to be_empty
   end
 
+  # Only the worker asks, and Cloudflare's API, never DNS: the form's lookup made a resolver remember "no such name".
+  it "refuses a requested instance whose DNS name Cloudflare has a record of already, in its own zone, saying what to do" do
+    cloudflare_checked!("example.net", "example.org")
+    change.update!(files: [ { "write" => write["write"].merge("dns_zone" => "example.org") } ])
+    asked = stub_request(:get, "https://api.cloudflare.com/client/v4/zones/#{Digest::MD5.hexdigest('example.org')}/dns_records").with(query: hash_including("name" => "stg-fleet-vm.example.org"))
+                                                                                                                   .to_return(status: 200, body: { result: [ { name: "stg-fleet-vm.example.org", type: "A" } ] }.to_json, headers: { "Content-Type" => "application/json" })
+    described_class.perform_now(run.id)
+    expect(asked).to have_been_requested
+    expect(run.reload).to have_attributes(state: "failed", failure_reason: "refused")
+    expect(change.reload.failure).to include("stg-fleet-vm.example.org already has a DNS record in Cloudflare: remove it there, or choose another name, then request the instance again. Nothing was pushed")
+    expect(tool_calls("git", "push")).to be_empty
+    expect(pull).not_to have_been_made
+  end
+
   it "pushes nothing and opens no pull request when GitHub won't mint the push's token, as for an app without Contents write" do
     tokens = "https://api.github.com/app/installations/#{GithubAppSupport::INFRASTRUCTURE_INSTALLATION}/access_tokens"
     stub_request(:post, tokens).with(body: hash_including("permissions" => { "contents" => "write", "pull_requests" => "write" }))

@@ -1,6 +1,6 @@
 module Runs
   # Asks Cloudflare, read only, whether a zone has a record of a name already: before a tunnel's new route
-  # (Runs::TunnelWork) or an instance's new DNS name (Runs::RenameFiles) is pushed, and again before a rename is merged. With
+  # (Runs::TunnelWork), a new instance (Runs::ProposeJob) or an instance's new DNS name (Runs::RenameFiles) is pushed, and again before a rename is merged. With
   # the root's token, never through DNS, whose "no such name" would be remembered. The job has @credentials and @run.
   module CloudflareRecords
     CLOUDFLARE_API = "https://api.cloudflare.com/client/v4".freeze

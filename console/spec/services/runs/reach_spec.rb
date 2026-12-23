@@ -28,6 +28,17 @@ RSpec.describe Runs::Reach do
     expect(problem([ recap ], [ recap(unreachable: 1) ])).to eq(:reach) # any of a run's playbooks
   end
 
+  # first_boot.yml's wait_for_connection gives up as a failed task, not an unreachable host.
+  it "reads ssh's last words from a wait that ran out, and says when the name isn't in DNS" do
+    waited = "Task failed: Action failed: timed out waiting for ping module test: Failed to connect to the host via ssh: "
+    unknown = "ssh: Could not resolve hostname web.example.net: Name or service not known"
+    expect(problem([ fatal("FAILED!", waited + unknown), recap(failed: 1) ])).to eq(:dns)
+    expect(problem([ fatal("UNREACHABLE!", unknown), recap(unreachable: 1) ])).to eq(:dns)
+    expect(problem([ fatal("FAILED!", "#{waited}Permission denied (publickey)."), recap(failed: 1) ])).to eq(:sign_in)
+    expect(problem([ fatal("FAILED!", "#{waited}Connection timed out"), recap(failed: 1) ])).to eq(:reach)
+    expect(described_class.words(:dns, "web")).to eq("web's name isn't in DNS yet: Retry in a few minutes.")
+  end
+
   it "takes nothing from what a task printed, another host's lines, or a playbook that finished" do
     printed = %q(fatal: [web.example.net]: FAILED! => {"changed": true, "msg": "non-zero return code", "stdout": "web.example.net : ok=1 changed=0 unreachable=2 failed=0 \"msg\": \"Missing sudo password\""})
     expect(problem([ printed, recap(failed: 1) ])).to be_nil

@@ -10,7 +10,6 @@ RSpec.describe "Request instance: its steps", :request_steps, :signed_in, type: 
   before do
     allow(Rails.configuration.x.console).to receive(:[]).and_call_original
     allow(Rails.configuration.x.console).to receive(:[]).with(:default_image).and_return(image)
-    allow(VmRequest::Dns).to receive(:taken).and_return(nil)
     HostCapacity.create!(vcpus: 16, memory_gb: 32, disk_gb: 500, set_by_label: "owner@example.com")
     new_tenant!("shop", vlan_id: 2701, subnet: "10.27.192.0/28", interface_identifier: "opt9", root_written: true)
     cloudflare_checked!("example.net")

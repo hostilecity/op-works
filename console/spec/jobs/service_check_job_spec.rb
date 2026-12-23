@@ -80,6 +80,69 @@ RSpec.describe Runs::ServiceCheckJob do
     expect(workspaces.join("runs").children).to be_empty # the key went with the workspace
   end
 
+  # The runs that follow a new instance's first install, each through ansible_host: its name may not be known yet.
+  describe "a new instance, in a zone of its own" do
+    let(:host) { "web-vm.example.org" }
+    let(:hostvars) { { host => { "instance_tenant" => "shop", "instance_name" => "web" } } }
+    let(:guest) { instance_double(VsphereGuestinfo, ipv4: "10.27.192.3") }
+    let(:write) do
+      { "name" => "web", "network" => "tenant", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.org",
+        "image_ovf" => "/rails/storage/images/d.ova", "disk_label" => "disk0" }
+    end
+    let!(:created) do
+      new_tenant!("shop", posture: "protected", vlan_id: 2701, subnet: "10.27.192.0/28", state: "ready", interface_identifier: "opt9", root_written: true)
+      ChangeRequest.create!(root: "shop", title: "Request web", kind: "request", state: "applied", merged_at: 20.minutes.ago, files: [ { "write" => write } ], **ChangeRequest.requested_by(operator))
+    end
+
+    before do
+      Instance.create!(tenant: "shop", name: "web", address: "module.web", in_git: true, in_state: true)
+      save("vsphere", { server: "esxi.lan", user: "svc-console" }, "vsphere-#{'p' * 20}")
+      allow(VsphereGuestinfo).to receive(:new).and_return(guest)
+      fake.join("recap").write("#{host} : ok=9 changed=0 unreachable=0 failed=0 skipped=2")
+    end
+
+    def checked
+      run = Runs.check_services!(tenant: "shop", name: "web", actor: operator)
+      described_class.perform_now(run.id)
+      [ calls.last["vars"], lines(run).join("\n"), run.reload.state ]
+    end
+
+    it "is reached at the address its guest tools report, its key under its own name" do
+      vars, log, = checked
+      expect(vars).to include("ansible_host" => "10.27.192.3")
+      expect(vars["ansible_ssh_args"]).to include("-o HostKeyAlias=web-vm.example.org")
+      expect(log).to include("web is new: connecting to web-vm.example.org at 10.27.192.3")
+    end
+
+    it "goes by name when the address is another network's, missing or unreadable, never showing vSphere's password" do
+      [ "10.27.192.200", nil ].each do |address|
+        allow(guest).to receive(:ipv4).and_return(address)
+        vars, log, state = checked
+        expect(vars).not_to have_key("ansible_host")
+        expect(log).to include("its guest tools report no address on its tenant's network: connecting by name.")
+        expect(state).to eq("succeeded")
+      end
+      allow(guest).to receive(:ipv4).and_raise(VsphereGuestinfo::Error, "refused vsphere-#{'p' * 20}")
+      vars, log, = checked
+      expect(vars).not_to have_key("ansible_host")
+      expect(log).to include("its address couldn't be read over the vSphere API (refused [vsphere_password])")
+      expect(log).not_to include("p" * 20)
+    end
+
+    it "goes by name when the inventory's name isn't its own, once it isn't new, or without vSphere" do
+      created.update!(files: [ { "write" => write.merge("dns_zone" => "example.net") } ])
+      vars, log, = checked
+      expect(vars).not_to have_key("ansible_host")
+      expect(log).to include("the inventory's name for it (web-vm.example.org) isn't its own: connecting by that name.")
+      created.update!(files: [ { "write" => write } ], merged_at: 3.hours.ago)
+      expect(checked.first).not_to have_key("ansible_host")
+      created.update!(merged_at: 1.minute.ago)
+      Integration.where(provider: "vsphere").delete_all
+      expect(checked.first).not_to have_key("ansible_host")
+      expect(guest).not_to have_received(:ipv4)
+    end
+  end
+
   describe "a host with backup_agent (P5-AGENT, ADR 0018)" do
     def backup(method)
       vars = hostvars.deep_dup

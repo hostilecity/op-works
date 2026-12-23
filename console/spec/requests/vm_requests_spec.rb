@@ -15,7 +15,6 @@ RSpec.describe "Request instance", :request_steps, :signed_in, type: :request do
   before do
     allow(Rails.configuration.x.console).to receive(:[]).and_call_original
     allow(Rails.configuration.x.console).to receive(:[]).with(:default_image).and_return(image)
-    allow(VmRequest::Dns).to receive(:taken).and_return(nil)
     HostCapacity.create!(vcpus: 16, memory_gb: 32, disk_gb: 500, set_by_label: "owner@example.com")
     # A VM is made only in a ready new tenant whose root is written (ADR 0021, ADR 0023 point 4).
     new_tenant!("fleet", posture: "protected", vlan_id: 2701, subnet: "10.27.192.0/28", state: "ready", interface_identifier: "opt9", root_written: true)
@@ -191,19 +190,18 @@ RSpec.describe "Request instance", :request_steps, :signed_in, type: :request do
     expect(ChangeRequest.count).to eq(0)
   end
 
-  it "checks the name: a hostname, not reserved, not a VM or a request in any tenant, saying where, not in DNS (ADR 0023 point 8)" do
+  it "checks the name: a hostname, not reserved, not a VM or a request in any tenant, saying where (ADR 0023 point 8)" do
     taken = Instance.create!(tenant: "legacy/shadetree", name: "taken", address: "module.taken", in_git: true, in_state: true)
     Instance.create!(tenant: "legacy/shadetree", name: "gone", address: "module.gone", in_git: true, removed_at: 1.day.ago)
     ask(name: "other")
     other = ChangeRequest.sole
     another_request!
-    allow(VmRequest::Dns).to receive(:taken).with("resolves").and_return("resolves-vm.example.net")
     # A retired instance's kept volumes, in any root: the datastore's volumes/kept/ is theirs (VOLUME-DISKS).
     Volume.create!(tenant: "legacy/shadetree", address: "vsphere_virtual_disk.kept_data", path: "volumes/kept/data.vmdk", name: "data", volumes_file: "kept", observed_at: Time.current)
     {
       "kept" => "kept's volumes are still kept in tenant shadetree (Legacy): delete them, or choose another name",
       "-x" => "must be 2 to 63", "a" => "must be 2 to 63", "placement" => "is reserved", "taken" => "taken is already an instance in tenant shadetree (Legacy). Open it",
-      "other" => "other is already requested in tenant fleet (change ##{other.id}). Open it", "resolves" => "already resolves in DNS (resolves-vm.example.net)"
+      "other" => "other is already requested in tenant fleet (change ##{other.id}). Open it"
     }.each do |name, message|
       ask(name:)
       expect(problem("vm_request_name")).to include(message), name
