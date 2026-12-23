@@ -5,6 +5,8 @@ module Runs
   ServicesPlan = Data.define(:fingerprint, :summary) do
     def self.for(content, ansible_tree, summary) = new(fingerprint: Digest::SHA256.hexdigest("#{ansible_tree}\n#{content}"), summary:)
 
+    def approved_as?(hash) = fingerprint == hash
+
     def power_off? = false
   end
 end

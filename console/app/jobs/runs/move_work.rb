@@ -57,7 +57,7 @@ module Runs
       moved = moved(change, merged_now, main, log, workspace)
       plan = plan_change(log, workspace, change, lock: true)
       run.update_columns(summary: plan.summary)
-      return plan unless moved || plan.fingerprint != change.approved_plan_hash
+      return plan if !moved && plan.approved_as?(change.approved_plan_hash)
 
       waits_for_approval!(change, run, plan, head_sha: main, base_sha: nil, workspace:)
       reason = moved ? "main moved after the approved plan" : "the merged commit's plan isn't the approved one"

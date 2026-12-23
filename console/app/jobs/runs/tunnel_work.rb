@@ -24,11 +24,13 @@ module Runs
 
     # What a tunnel change's approval binds to: its services check (the file's bytes and the ansible/ tree) and the root's
     # Terraform plan, keyed like a plan's fingerprint, and both summaries.
-    TunnelPlan = Data.define(:fingerprint, :summary) do
+    TunnelPlan = Data.define(:fingerprint, :whole, :summary) do
       def self.for(services, terraform, summary: nil)
-        fingerprint = OpenSSL::HMAC.hexdigest("SHA256", Runs::TerraformPlan.fingerprint_key, [ services.fingerprint, terraform.fingerprint ].to_json)
-        new(fingerprint:, summary: summary || "Terraform: #{terraform.summary} #{services.summary}".strip)
+        fingerprint, whole = [ false, true ].map { |all| OpenSSL::HMAC.hexdigest("SHA256", Runs::TerraformPlan.fingerprint_key, [ services.fingerprint, terraform.fingerprint(whole: all) ].to_json) }
+        new(fingerprint:, whole:, summary: summary || "Terraform: #{terraform.summary} #{services.summary}".strip)
       end
+
+      def approved_as?(hash) = [ fingerprint, whole ].include?(hash) # as Runs::TerraformPlan's
 
       def power_off? = false
     end

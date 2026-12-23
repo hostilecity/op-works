@@ -49,6 +49,17 @@ module Runs
       "opnsense_interfaces_vlan" => %w[id], "opnsense_kea_subnet" => %w[id]
     }.freeze
 
+    # Of those, what an approval binds to all the same (TerraformPlan#fingerprint), as it shows what the apply would do:
+    # - id of anything, and a VM's uuid and moid, and its disks' and cards' own: which thing, disk or card it is done to;
+    # - reboot_required: whether the apply restarts the VM;
+    # - power_state: a running VM is shut down for some changes, and one that is off isn't;
+    # - vapp_transport: whether the provider takes a CD drive for its own;
+    # - a port group's key, and the policy in force on it, which a setting left out of the file takes from the switch.
+    BINDING = {
+      "vsphere_virtual_machine" => %w[uuid moid reboot_required power_state vapp_transport disk[].key disk[].device_address disk[].uuid network_interface[].key network_interface[].device_address],
+      "vsphere_host_port_group" => %w[key computed_policy]
+    }.freeze
+
     # Settings the provider picks when a new thing's file leaves them out, so only known after the apply.
     PICKED = {
       "vsphere_virtual_machine" => %w[annotation cpu_share_count datastore_id ept_rvi_mode guest_id hardware_version host_system_id hv_mode memory_share_count storage_policy_id
@@ -106,6 +117,13 @@ module Runs
     end
 
     def provider_only?(type, leaf) = PROVIDER_ONLY.fetch(type, []).any? { leaf.key == _1 || leaf.key.start_with?("#{_1}.") }
+
+    # Whether a top-level setting only reports on the thing as it is, so it may move between two plans of one change with
+    # nothing else done: no file can set it, and it isn't one an approval binds to. Never one of a type that isn't listed.
+    def reported?(type, key)
+      leaf = PlanAction::Leaf.new(path: [ key ], before: nil, after: nil, hidden: false, unknown: false, added: false, dropped: false)
+      provider_only?(type, leaf) && key != "id" && BINDING.fetch(type, []).exclude?(key)
+    end
 
     # Whether a new thing's setting is what it is when nobody sets it.
     def unset?(type, leaf) = unset_value?(type, leaf.key, leaf.after)

@@ -13,7 +13,9 @@ module Runs
 
     # Keyed like each root's, over the roots in order and their own fingerprints: a change to any root, or to the order,
     # is another fingerprint.
-    def fingerprint = OpenSSL::HMAC.hexdigest("SHA256", TerraformPlan.fingerprint_key, plans.map { |key, plan| [ key, plan.fingerprint ] }.to_json)
+    def fingerprint(whole: false) = OpenSSL::HMAC.hexdigest("SHA256", TerraformPlan.fingerprint_key, plans.map { |key, plan| [ key, plan.fingerprint(whole:) ] }.to_json)
+
+    def approved_as?(hash) = [ fingerprint, fingerprint(whole: true) ].include?(hash) # as TerraformPlan's
 
     def power_off? = plans.values.any?(&:power_off?)
 

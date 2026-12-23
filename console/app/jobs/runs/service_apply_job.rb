@@ -57,7 +57,7 @@ module Runs
           env = secret_env(log)
           terraform = on_main { tunnel_terraform(change, log, workspace, lock: true) } if change.tunnel?
           services = ServicesPlan.for(content, tree, nil)
-          if (terraform ? TunnelPlan.for(services, terraform) : services).fingerprint != change.approved_plan_hash
+          unless (terraform ? TunnelPlan.for(services, terraform) : services).approved_as?(change.approved_plan_hash)
             # Checked again first, so what waits for approval is a check of main as it is now.
             recap = playbook(log, workspace, host, env, check: true)
             refuse_unreached!(change.instance_name)

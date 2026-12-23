@@ -80,19 +80,28 @@ module Runs
 
     # What the plan would do, as one SHA-256: each managed resource's address, actions and planned values (FR-S.2). An
     # approval binds to it; the merged commit's plan must have the same. Refreshed "before" values are left out, since
-    # they move between two plans minutes apart without the change being any different.
-    def fingerprint
+    # they move between two plans minutes apart without the change being any different. So are the planned values that only
+    # carry on what was read (reported).
+    # whole: as it was before that (2026-12-23), with those too, for a change approved or planned then (approved_as?).
+    def fingerprint(whole: false)
       changes = Array(@plan["resource_changes"]).filter_map do |change|
         actions = change.dig("change", "actions")
         next if change["mode"] == "data" || [ %w[no-op], %w[read] ].include?(actions)
 
         # deposed and index tell apart objects sharing an address (review R88-6).
-        [ change["address"], change["deposed"], change["index"], actions, *change.fetch("change").values_at("after", "after_unknown", "after_sensitive") ].to_json
+        planned = change.fetch("change").values_at("after", "after_unknown", "after_sensitive")
+        left_out = whole ? [] : reported(change)
+        planned = planned.map { _1.is_a?(Hash) ? _1.except(*left_out) : _1 } if left_out.any?
+        [ change["address"], change["deposed"], change["index"], actions, *planned ].to_json
       end
       outputs = (@plan["output_changes"] || {}).reject { |_, change| change["actions"] == %w[no-op] }.sort.map { |name, change| [ name, change["actions"], change["after"] ] }
       # Keyed: planned values hold sensitive ones in clear, and the fingerprint is stored and shown (review R88-7).
       OpenSSL::HMAC.hexdigest("SHA256", self.class.fingerprint_key, [ changes.sort, outputs ].to_json)
     end
+
+    # Whether this is the plan an approval bound to. One from before the reported values were left out bound to them as
+    # well, so it holds only while they are the same too: never for less than was approved.
+    def approved_as?(hash) = [ fingerprint, fingerprint(whole: true) ].include?(hash)
 
     # The same on web and worker, both of which have SECRET_KEY_BASE; never a credential's key.
     def self.fingerprint_key = Rails.application.key_generator.generate_key("op-works plan fingerprint", 32)
@@ -286,6 +295,31 @@ module Runs
     end
 
     private
+
+    # The settings of an update that only report on the thing as it is (PlanSettings.reported?), and that the plan leaves as
+    # it read them: a VM's addresses, its configuration's version. One the plan sets, doesn't know yet or hides stays, and
+    # so does every one of a type the tables don't have. VMware Tools' state stays when a network card changes: without
+    # Tools the provider restarts the VM to replace or remove one.
+    def reported(change)
+      before, after, *marks = change["change"].values_at("before", "after", "after_unknown", "after_sensitive", "before_sensitive")
+      return [] unless change.dig("change", "actions") == %w[update] && before.is_a?(Hash) && after.is_a?(Hash) && marks.none?(true)
+
+      after.keys.select do |key|
+        next false unless PlanSettings.reported?(change["type"], key) && before.key?(key) && before[key] == after[key]
+        next false if marks.any? { |mark| mark.is_a?(Hash) && marked?(mark[key]) }
+
+        key != "vmware_tools_status" || before["network_interface"] == after["network_interface"]
+      end
+    end
+
+    # Whether a mark (after_unknown, after_sensitive) says true anywhere. A list's has one for each of its items.
+    def marked?(mark)
+      case mark
+      when Hash then mark.values.any? { marked?(_1) }
+      when Array then mark.any? { marked?(_1) }
+      else mark.present?
+      end
+    end
 
     # The VM updates vSphere makes only with the VM off.
     def power_changes
