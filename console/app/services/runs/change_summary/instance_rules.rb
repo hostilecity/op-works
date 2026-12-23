@@ -25,6 +25,9 @@ module Runs
         true
       end
 
+      # The key first boot lets the console in with (Runs::ConsoleKey), inside the user data the plan hides.
+      def about_console_key = row("Console's SSH key", @change.console_key)
+
       # A new instance's size, and the network it joins.
       def made_of(action)
         size = [ "#{say(action, :after, 'num_cpus') { "#{_1} vCPU" }}", say(action, :after, "memory") { "#{memory(_1)} memory" } ]

@@ -119,6 +119,9 @@ module Runs
 
     # The names of the VMs power_off? is true for, so a change's summary names each, one changed on main's behalf too
     # (CHANGE-PAGE).
+    # Whether it creates the instance called name, or makes it again.
+    def makes?(name) = resource_changes.any? { _1["address"] == "module.#{name}.vsphere_virtual_machine.this" && Array(_1.dig("change", "actions")).include?("create") }
+
     def powering_off = (power_changes.map { vm_name(_1) } + growing_attached_volumes.map(&:instance)).compact.uniq
 
     # Of those, the VMs whose power goes off only for a grow and which are off already: the worker leaves them off.

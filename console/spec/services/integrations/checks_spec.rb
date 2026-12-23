@@ -826,7 +826,7 @@ RSpec.describe Integrations::Check do
       public_key = Integrations::Checks::VmAccess.public_key(private_key)
       outcome = described_class.for(integration, credential: private_key, log: RunLog.new(run, secrets: Integrations::Checks::VmAccess.secrets(private_key, "private_key"))).call
       expect(outcome.results.map { [ _1["ok"], _1["text"] ] }).to eq([ [ true, "An unencrypted Ed25519 key, for the user engineer" ],
-                                                                       [ true, "Its public key, for admin_ssh_public_keys and each instance's authorized_keys: #{public_key.split.first(2).join(' ')} homelab-console-worker" ] ])
+                                                                       [ true, "Its public key, #{Integrations::InstanceAccess.fingerprint(public_key)}: #{public_key.split.first(2).join(' ')} homelab-console-worker" ] ])
       expect(run.log_lines.pluck(:text).join).not_to include(private_key.lines[1].strip)
     end
 
@@ -836,8 +836,24 @@ RSpec.describe Integrations::Check do
         [ key("rsa", bits: 3072), "An unencrypted RSA key, for the user engineer" ] ].each do |private_key, text|
         expect(described_class.for(integration, credential: private_key, log:).call.results.first["text"]).to eq(text)
       end
-      allow(Integrations::Checks::VmAccess).to receive(:public_key).and_return("ssh-dss AAAAB3 old")
-      expect(results).to eq([ [ false, "ssh-dss keys aren't accepted: use Ed25519" ] ])
+      { "ssh-dss AAAAB3 old" => "ssh-dss keys aren't accepted: use Ed25519", "ssh-ed25519 AAAAB3 old" => "ssh-keygen gave no Ed25519 public key: save the key again",
+        "ssh-ed25519 not/base64! old" => "ssh-keygen gave no Ed25519 public key: save the key again", "ssh-ed25519 AAA= old" => "ssh-keygen gave no Ed25519 public key: save the key again",
+        "ssh-rsa #{[ [ 7, "ssh-rsa" ].pack("Na*") ].pack("m0")}" => "A 0-bit RSA key is too weak: use Ed25519, or RSA of 3072 bits or more" }.each do |public_key, text|
+        allow(Integrations::Checks::VmAccess).to receive(:public_key).and_return(public_key)
+        expect(described_class.for(integration, credential:, log:).call.results.map { [ _1["ok"], _1["text"] ] }).to eq([ [ false, text ] ])
+      end
+    end
+
+    it "takes the key from ssh-keygen's output alone, never a warning before it" do
+      private_key = key("ed25519")
+      bin = dir.join("bin").tap(&:mkpath)
+      bin.join("ssh-keygen").write("#!/bin/sh\necho 'Warning: something' >&2\nexec #{`which ssh-keygen`.strip} \"$@\"\n")
+      bin.join("ssh-keygen").chmod(0o755)
+      path = ENV.fetch("PATH")
+      ENV["PATH"] = "#{bin}:#{path}"
+      expect(described_class.public_key(private_key)).to match(/\Assh-ed25519 AAAA\S+/)
+    ensure
+      ENV["PATH"] = path
     end
 
     describe "its key's lines in the log" do

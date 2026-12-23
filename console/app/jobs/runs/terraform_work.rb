@@ -226,6 +226,34 @@ module Runs
       [ "-var=vsphere_server=#{vsphere.fetch('server')}", "-var=vsphere_user=#{vsphere.fetch('user')}", "-var=vsphere_allow_unverified_ssl=false" ]
     end
 
+    # The console's public key (Runs::ConsoleKey), for every plan of a root whose instances take the list: one merged but not
+    # made yet is in the plans of every other change there, and each must make it the same. An instance that exists ignores
+    # it (modules/vm).
+    def console_key_vars(log, workspace, root)
+      key = root_key(workspace, root)
+      return [] if Tenants::Roots.network?(key) || Tenants::Roots.host?(key) # which have no instances, though they declare it
+      return [] unless root.glob("*.tf").any? { _1.file? && _1.read.match?(/^variable "#{Runs::ConsoleKey::VARIABLE}"/) }
+
+      console_key(log)&.arguments(var_files(workspace, root).map { _1.delete_prefix("-var-file=") }).to_a
+    end
+
+    # nil when Instance access isn't set up or can't be read: nothing is made then (ChangeRequestWork#refuse_keyless!), and a
+    # plan that makes nothing goes on.
+    def console_key(log)
+      return @console_key if defined?(@console_key)
+
+      @console_key = nil
+      access = Integration.for("vm_access")
+      return unless access.set_up?
+
+      private_key = access.credential
+      Integrations::Checks::VmAccess.secrets(private_key, "vm_access_key").each { |name, value| log.add_secret(name, value) }
+      @console_key = Runs::ConsoleKey.new(private_key)
+    rescue CredentialBox::Unreadable, CredentialBox::NoKey, Runs::Failure
+      log.console("The Instance access key can't be read, so no instance can be made: test it in Settings, Integrations.")
+      nil
+    end
+
     def terraform_tool(log) = command(log, timeout: self.class::TERRAFORM_TIMEOUT)
 
     # init, then plan to root/plan.tfplan. lock: false for a read-only plan, which must not wait on an apply's state lock.
@@ -240,7 +268,8 @@ module Runs
       tool = terraform_tool(log)
       with_plugin_cache { tool.run(%w[terraform init -input=false -no-color], env:, chdir: root.to_s) }
       status = tool.run([ "terraform", "plan", "-input=false", "-no-color", (lock ? "-lock-timeout=5m" : "-lock=false"), "-detailed-exitcode", "-out=plan.tfplan",
-                          *("-target=#{target}" if target), *var_files(workspace, root), *destination_vars(key) ], env:, chdir: root.to_s, allow_failure: true)
+                          *("-target=#{target}" if target), *var_files(workspace, root), *console_key_vars(log, workspace, root), *destination_vars(key) ],
+                        env:, chdir: root.to_s, allow_failure: true)
       raise Runs::Failure.new("exit_status", "terraform plan exited with status #{status}", exit_status: status) unless [ 0, 2 ].include?(status)
 
       json = workspace.join("plan.json")

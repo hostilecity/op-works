@@ -97,7 +97,7 @@ RSpec.describe "Services change jobs" do
       refused_key
       described_class.perform_now(Run.find_by!(job_type: "service_propose").id)
       expect(change.reload).to have_attributes(state: "failed", pr_number: 42, merge_sha: nil, replan_head_sha: "b" * 40, plan_again?: true, replan?: true, plan_hash: nil,
-                                               failure: "Can't sign in to stg-shadetree: it doesn't have the console's SSH key. Add the public key that Settings › Integrations › Instance access shows.")
+                                               failure: "Can't sign in to stg-shadetree: it doesn't have the console's SSH key, or has an earlier one. Add the key that Settings › Integrations › Instance access shows.")
       expect(change).to be_untouched
       expect(Run.where(job_type: "pull_close")).to be_empty
 
