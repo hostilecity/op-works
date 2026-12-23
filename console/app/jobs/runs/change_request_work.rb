@@ -37,8 +37,14 @@ module Runs
       why.compact.join(", and ").presence
     end
 
+    # The approval names each instance it lets the worker power off, from its plan's summary (ChangePage#power_off_names).
+    # One with no summary asked about "the instance", with no name to go by: then only whether it asked counts.
     def unasked_power_off(change, plan)
-      "the plan would power off #{plan.powering_off.to_sentence}, which the approval didn't ask about" if plan.power_off? && !change.needs_power_off
+      return unless plan.power_off?
+
+      asked = change.needs_power_off ? change.plan_facts&.fetch("power_off", nil) || plan.powering_off : []
+      unasked = plan.powering_off - asked
+      "the plan would power off #{unasked.to_sentence}, which the approval didn't ask about" if unasked.any?
     end
 
     # What a file the console can't read says is nobody's bug. Anything else is, and is reported by its class and place

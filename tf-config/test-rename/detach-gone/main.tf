@@ -43,5 +43,5 @@ resource "vsphere_virtual_disk" "spike-rename_keep" {
   datacenter         = module.placement.volume_datacenter
   datastore          = module.placement.volume_datastore
   type               = "thin"
-  create_directories = true
+  create_directories = false # as in detach/: a change of it would make the disk again
 }
