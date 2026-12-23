@@ -197,7 +197,8 @@ Detach has its own. Today's Try again (`plan_again!`, then `recover_merge`) ends
 **What the owner's host answered** (the detach hand test, 2026-12-23):
 
 - **It can't be asked for the session.** This standalone ESXi answers `HasPrivilegeOnEntity` on the root folder with HTTP 500, "The operation is not supported on the object." The integration's Test has a way round that already (`Integrations::Checks::Vsphere#role_privileges`): it reads the roles granted to the account on the root folder. So Detach's privilege joins the ones the Test asks about (`VOLUMES`) and is found by whichever way the host allows. It gets no check of its own that only asks for the session.
-- **The worker's check in step 2 meets the same answer,** so it uses the same code. Where neither way can tell, it goes on, and the host's answer to the request itself decides: "Permission to perform this operation was denied." is `VirtualMachine.Config.RemoveDisk` missing, with nothing changed.
+- **The worker's check in step 2 meets the same answer,** so it uses the same code.
+- **To settle in the build: what step 2 does when neither way can tell.** The host's own refusal ("Permission to perform this operation was denied.") would come only at step 5, after the merge.
 - **Still open: whether the console's role has the privilege.** The test was refused, but it had signed in as the wrong user. It has to be run again as the console's own account.
 
 ### Chosen while designing
