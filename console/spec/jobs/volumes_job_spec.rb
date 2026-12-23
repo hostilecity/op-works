@@ -101,7 +101,7 @@ RSpec.describe Runs::VolumesJob do
     end
 
     def rebuild!(services_plan_hash: "f" * 64)
-      id = ChangeRequest.maximum(:id).to_i + 1
+      id = next_change_id
       ChangeRequest.create!(id:, root: "web", title: "Rebuild web", kind: "rebuild", state: "applied", files: [ { "write" => values.merge("rebuild" => id.to_s) } ],
                             services_plan_hash:, **ChangeRequest.requested_by(operator))
     end
