@@ -27,6 +27,21 @@ RSpec.describe "Operator sign-in", type: :request do
     expect(Rails.public_path.join("apple-touch-icon.png").binread[25].ord).to eq(2) # PNG colour type 2: RGB, no alpha
   end
 
+  it "can be installed as an app: a manifest fetched with Cloudflare Access's cookie, its icons the right size and version" do
+    get sign_in_path
+    link = page.at_css("link[rel=manifest]")
+    expect([ link["href"], link["crossorigin"] ]).to eq([ "/manifest.json?v=#{ApplicationHelper::ICON_VERSION}", "use-credentials" ])
+    manifest = JSON.parse(Rails.public_path.join("manifest.json").read)
+    expect(manifest).to include("id" => "/", "start_url" => "/", "scope" => "/", "display" => "standalone", "name" => "Homelab Cloud")
+    manifest["icons"].each do |icon|
+      path, version = icon["src"].split("?v=")
+      expect(version).to eq(ApplicationHelper::ICON_VERSION.to_s), icon["src"]
+      width, height = Rails.public_path.join(path.delete_prefix("/")).binread[16, 8].unpack("N2")
+      expect("#{width}x#{height}").to eq(icon["sizes"]), icon["src"]
+    end
+    expect(manifest["icons"].map { _1["sizes"] }).to include("192x192", "512x512")
+  end
+
   it "signs in an allowlisted, verified Google account and shows it in the account menu" do
     sign_in_with_google
     expect(response).to redirect_to(root_path)

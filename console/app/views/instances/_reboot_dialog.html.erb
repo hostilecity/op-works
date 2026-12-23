@@ -1,0 +1,35 @@
+<%# Reboot (INSTANCE-REBOOT; mockups instance-reboot-dialog.html and instance-reboot-states.html): what goes down with it,
+    only where it applies, or why it can't be done now, when something started since. Nothing is typed: nothing is lost. %>
+<%# locals: (instance:, reboot:) %>
+<% back = instance_path(instance, tab: instance_tab) %>
+<% stopped = reboot.errors[:base].first || reboot_stop&.message %>
+<div class="svc-scrim" aria-hidden="true"></div>
+<dialog id="reboot_dialog" class="svc-dialog" open aria-labelledby="reboot_dialog_title" data-controller="drawer" data-drawer-close-url-value="<%= back %>"
+        data-drawer-opener-value="reboot_open" data-action="cancel->drawer#cancel">
+  <%= form_with url: reboot_instance_path(instance), method: :post, data: { turbo: false, second_factor: true } do %>
+    <%= hidden_field_tag :tab, instance_tab, id: nil %>
+    <div class="svc-dh">
+      <h2 id="reboot_dialog_title">Reboot <%= instance.name %>?</h2>
+      <%= link_to back, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %>
+    </div>
+    <div class="svc-db">
+      <% if stopped %>
+        <p class="svc-callout bad" role="alert"><%= stopped %></p>
+      <% else %>
+        <p><%= instance.name %> is offline until it's back.</p>
+        <% if (routed = reboot.routed_hostnames).any? %>
+          <p id="reboot_routed"><%= hostname_list(routed) %> <%= routed.one? ? "is" : "are" %> down until then.</p>
+        <% end %>
+        <% if (carried = reboot.tunnel_hostnames).any? %>
+          <p class="svc-callout" id="reboot_tunnel">Its tunnel carries <%= hostname_list(carried) %>. <%= carried.one? ? "It is" : "They are all" %> down until then.</p>
+        <% end %>
+        <% if reboot.job_running? %><p class="svc-callout" id="reboot_job">A GitHub job is running on it and will be cut off.</p><% end %>
+        <% if reboot.asked_before? %><p class="svc-callout" id="reboot_again">The first request may still restart it too.</p><% end %>
+      <% end %>
+    </div>
+    <div class="svc-df">
+      <%= link_to "Cancel", back, class: "btn-outline", data: { action: "drawer#close" } %>
+      <button type="submit" class="btn" <%= "disabled" if stopped %>>Reboot</button>
+    </div>
+  <% end %>
+</dialog>

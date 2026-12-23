@@ -5,7 +5,7 @@ require "rails_helper"
 RSpec.describe "Which routes need a second factor" do
   # restore only when it replaces a database, and rebuild only without its backup.
   gated = {
-    "change_requests" => %w[approve resume abandon], "disks" => %w[delete_volume], "images" => %w[promote], "instances" => %w[restore rebuild],
+    "change_requests" => %w[approve resume abandon], "disks" => %w[delete_volume], "images" => %w[promote], "instances" => %w[restore rebuild reboot],
     "access_control" => %w[unprotect empty_list], "postgres" => %w[upgrade], "integrations" => %w[update], "service_secrets" => %w[create destroy], "sizes" => %w[update],
     "second_factors" => %w[verify create_recovery_codes]
   }
@@ -17,7 +17,7 @@ RSpec.describe "Which routes need a second factor" do
     },
     "ends or notes something, and starts nothing on an instance" => { "change_requests" => %w[reject power_checked retire_fleet_host], "tenant_networks" => %w[assign unassigned] },
     "reads, checks or adds a copy" => {
-      "instances" => %w[refresh refresh_runner refresh_tunnel check_services check_backups test_restore sync_aliases], "postgres" => %w[refresh back_up_now], "integrations" => %w[test],
+      "instances" => %w[refresh refresh_runner refresh_tunnel check_services check_backups check_reboot test_restore sync_aliases], "postgres" => %w[refresh back_up_now], "integrations" => %w[test],
       "legacy_tenants" => %w[check], "images" => %w[create]
     },
     "runs again what was approved, or a restart or upkeep confirmed in its dialog" => { "instances" => %w[install_services rebuild_volumes restart_services restart_runner], "disks" => %w[mount], "postgres" => %w[maintain] },

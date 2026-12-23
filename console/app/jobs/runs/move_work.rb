@@ -39,7 +39,7 @@ module Runs
 
         steps.start(:final_checks)
         move_blocked!(change) unless change.merged? # at once: no use waiting for CI to be refused after it
-        await_checks!(change, run, log) # before merge_move! holds the three roots
+        await_checks!(change, run, log) # before merge_move! holds the three roots; it takes their turns too (ApplyJob#take_turn!)
         merged_now = merge_move!(change, log) unless change.merged?
         in_workspace(run) do |workspace|
           main = clone(log, workspace, depth: resume ? nil : self.class::HISTORY)

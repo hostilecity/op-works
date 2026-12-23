@@ -7,7 +7,7 @@ class InstancesController < ApplicationController
   include ShowsTenantPage
 
   before_action -> { refuse_unknown_tenant(instances_path) }
-  before_action :load_instance, only: %i[show resize retire rebuild rebuild_volumes move check_services install_service edit_service remove_service install_services check_approve_services expose unexpose change_backups sizes check_backups refresh_tunnel tunnel_route test_restore restore refresh_runner restart_runner restart_services]
+  before_action :load_instance, only: %i[show resize retire rebuild rebuild_volumes move reboot check_reboot check_services install_service edit_service remove_service install_services check_approve_services expose unexpose change_backups sizes check_backups refresh_tunnel tunnel_route test_restore restore refresh_runner restart_runner restart_services]
   before_action -> { response.headers["Cache-Control"] = "no-store" }, only: %i[show resize retire rebuild move restore]
   # Replacing a database (SERVICE-TABS-POSTGRES, FR-5.4): its name typed, checked before the code so a wrong name doesn't
   # spend one, then a new code.
@@ -18,6 +18,10 @@ class InstancesController < ApplicationController
   # Rebuild (VOLUME-REBUILD): skipping the instance's backup takes a second factor and is audited (ADR 0017).
   require_second_factor "skip_rebuild_backup", only: :rebuild, if: :skip_rebuild_backup?, words: -> { "rebuild #{@instance.name} without a backup" }, button: "Rebuild",
                         back: -> { instance_path(@instance, tab: "settings", anchor: "rebuild_heading") }, carry: [ ConfirmsName::PARAM, :skip_backup, confirmed_data: [] ]
+  # Reboot (INSTANCE-REBOOT): what stops it is said before a code is asked for, so none is spent on it, and checked again
+  # under its root's lock.
+  before_action :refuse_stopped_reboot, only: :reboot
+  require_second_factor "reboot_instance", only: :reboot, words: -> { "reboot #{@instance.name}" }, button: "Reboot", back: -> { instance_path(@instance, tab: helpers.instance_tab) }, carry: %i[tab]
 
   # The list (INSTANCES-TABLE, mockup instances-v2.html): attention first, then name, unless a header sorts it. The
   # filters are query parameters, so a filtered list can be linked; the Tenant select in the filter row scopes it.
@@ -314,6 +318,20 @@ class InstancesController < ApplicationController
     redirect_to(back, alert: "The volumes step on #{@instance.name} is already running.")
   end
 
+  # Reboot (INSTANCE-REBOOT, FR-2.5; mockups instance-reboot*.html): a clean restart of the guest by the worker, with no
+  # change. Refused when something started since the dialog was opened, which then says so.
+  def reboot
+    return show_stopped_reboot unless @reboot.submit!(actor: Current.operator)
+
+    redirect_to instance_path(@instance, tab: helpers.instance_tab)
+  end
+
+  # Check again: looks whether the last reboot is back, and restarts nothing. The page says how it goes.
+  def check_reboot
+    @reboot.check_again!(actor: Current.operator)
+    redirect_to instance_path(@instance, tab: helpers.instance_tab)
+  end
+
   # Move to another tenant (TENANT-MOVE, ADR 0023 point 5; mockup instance-move.html): one change across the target's,
   # the source's and the network project's roots, once a target is picked and the name typed (it restarts the VM and
   # changes its address).
@@ -339,6 +357,14 @@ class InstancesController < ApplicationController
   end
 
   private
+
+  def refuse_stopped_reboot = @reboot.stop && show_stopped_reboot
+
+  # The dialog again, with why.
+  def show_stopped_reboot
+    params[:dialog] = "reboot"
+    render(:show, status: :unprocessable_content)
+  end
 
   def matches?(instance)
     query = @filters[:q]&.downcase
@@ -450,6 +476,7 @@ class InstancesController < ApplicationController
     @rebuild = RebuildRequest.new(instance: @instance)
     @move = MoveRequest.new(instance: @instance, target: move_target)
     @resize = default_resize
+    @reboot = RebootRequest.new(instance: @instance)
   end
 
   # The move's target tenant (its key), from the Settings tab's select; by default the first that can be chosen.

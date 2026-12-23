@@ -235,6 +235,7 @@ RSpec.describe "bin/ci-scope" do
     "spec/jobs/volume_change_jobs_spec.rb" => { 'Rails.root.join("../ansible/roles/#{role}/meta/console.yml")' => CATALOG },
     "spec/models/image_families_spec.rb" => { 'Rails.root.join("../images", _1.template)' => "images/*.pkr.hcl" },
     "spec/models/postgres_read_spec.rb" => { 'Rails.root.join("../ansible/sql")' => "ansible/sql/*.sql" },
+    "spec/models/reboot_request_spec.rb" => { 'Rails.root.join("..", Generated::Writer.path_for(vm[:tenant], vm[:name]))' => "tf-config/{projects,tenants}/*/instance_console.tf" },
     "spec/models/service_catalog_spec.rb" => { "repo" => CATALOG },
     "spec/requests/vm_requests_spec.rb" => { 'Rails.root.join("../tf-config/projects", _1)' => "tf-config/projects/{homealert,fleet,shadetree,platform}/*.tf" },
     "spec/services/generated/access_control_file_spec.rb" => { 'Rails.root.join("../tf-config/test-access-control/example")' => "tf-config/test-access-control/example/**/*" },
