@@ -22,7 +22,7 @@ Until it runs, lb's runner carries `op-works-deploy` (#117). This runbook ends w
 
 ## 1. Create the VM
 
-**Its tenant first.** New instances go only into a tenant (ADR 0023), so the runner needs one. Which posture is still the owner's to decide: ADR 0024 section 5 proposes a public tenant of its own, in place of ADR 0021's protected `ci`. Step 2 says what each needs.
+**Its tenant first.** New instances go only into a tenant (ADR 0023), so the runner needs one of its own: public (ADR 0024 section 5). Step 2 says what it needs.
 
 On that tenant's page, **Request instance**:
 
