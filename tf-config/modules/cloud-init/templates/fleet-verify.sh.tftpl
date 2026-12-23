@@ -19,7 +19,7 @@ fi
 version='${version}'
 server='${server_url}'
 tag="agent-v$version"
-raw="https://raw.githubusercontent.com/hostilecity/fleet-cmdb/refs/tags/$tag/agent"
+raw="https://raw.githubusercontent.com/hostilecity/fleet-security/refs/tags/$tag/agent"
 
 work="$(mktemp -d /root/fleet-verify.XXXXXX)"
 trap 'rm -rf "$work"' EXIT
@@ -29,7 +29,7 @@ cd "$work"
 # is never a setting to get wrong: no other certificate is (2026-12-05, the console VM failed on the ECC default).
 for root in cloudflare-origin-ecc.pem cloudflare-origin-rsa.pem; do
   if ! curl -fsSL "$raw/trust/$root" >> fleet-server-ca.pem; then
-    echo "fleet-verify: no $tag in hostilecity/fleet-cmdb (or no agent/trust/$root there): check the release fleet-cmdb offers, and egress to raw.githubusercontent.com" >&2
+    echo "fleet-verify: no $tag in hostilecity/fleet-security (or no agent/trust/$root there): check the release fleet-cmdb offers, and egress to raw.githubusercontent.com" >&2
     exit 1
   fi
 done
