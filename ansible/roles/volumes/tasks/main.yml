@@ -28,7 +28,9 @@
 
     - name: Unmount the volume and drop its fstab line
       ansible.builtin.command:
-        argv: "{{ ['/usr/local/sbin/opw-volume-unmount'] + (volumes_unmount_options | default([])) + [volumes_unmount] + (instance_catalog_folders | default([])) }}"
+        argv: >-
+          {{ ['/usr/local/sbin/opw-volume-unmount'] + (volumes_unmount_options | default([])) + [volumes_unmount]
+          + (instance_catalog_folders | default([])) }}
       register: volumes_unmounted
       changed_when: "'changed' in volumes_unmounted.stdout_lines"
 
