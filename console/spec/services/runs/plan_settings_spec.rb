@@ -14,9 +14,13 @@ RSpec.describe Runs::PlanSettings do
   # reboot_required, and what NormalizeBus reads: a setting missing here restarts a VM with nobody asked.
   it "lists what vsphere 2.12.0 shuts a running VM down for" do
     expect(described_class::VERSIONS.fetch("hashicorp/vsphere")).to eq("2.12.0")
-    expect(described_class::RESTARTS.keys).to eq(%w[vsphere_virtual_machine])
-    settings = described_class::RESTARTS.fetch("vsphere_virtual_machine")
-    expect(settings).to eq(settings.uniq)
-    expect(settings).to include("firmware", "guest_id", "num_cores_per_socket", "cpu_hot_add_enabled", "memory_hot_add_enabled", "nested_hv_enabled", "scsi_type", "disk[].unit_number", "network_interface[].adapter_type")
+    expect(described_class::RESTARTS).to eq("vsphere_virtual_machine" => %w[
+      num_cpus num_cores_per_socket memory cpu_hot_add_enabled cpu_hot_remove_enabled memory_hot_add_enabled guest_id alternate_guest_name firmware
+      hardware_version efi_secure_boot_enabled enable_disk_uuid enable_logging hv_mode ept_rvi_mode nested_hv_enabled vbs_enabled vvtd_enabled
+      cpu_performance_counters_enabled swap_placement_policy tools_upgrade_policy run_tools_scripts_after_power_on run_tools_scripts_after_resume
+      run_tools_scripts_before_guest_standby run_tools_scripts_before_guest_shutdown run_tools_scripts_before_guest_reboot extra_config vapp pci_device_id
+      scsi_type scsi_bus_sharing scsi_controller_count sata_controller_count ide_controller_count nvme_controller_count disk[].disk_mode disk[].write_through
+      disk[].disk_sharing disk[].unit_number disk[].controller_type network_interface[].adapter_type network_interface[].physical_function
+    ])
   end
 end
