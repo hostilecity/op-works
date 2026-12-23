@@ -22,7 +22,10 @@ Every field and rule of today's form keeps its function. Only the layout and the
 
 ## Question for the owner
 
-1. **Docker is added by itself when Plausible or PostgreSQL needs it. Should it ask for a disk too?** Suggested: no. Its card says "Its files go on System disk", with Change, and Review says it again. The data of Plausible and PostgreSQL isn't in there: each has its own choice. Docker's part is mostly downloaded images and logs, which can still fill the system disk. If he picks Docker himself, it asks like any other service, because containers he runs may keep data there.
+1. **When Docker is only added because Plausible or PostgreSQL needs it, should it ask for a disk too?** It holds what Docker downloads and its logs, and **the files of any app he later runs in Docker on this instance, as with Kamal, unless that app is set up to keep them elsewhere.** On the system disk, those are lost when the instance is rebuilt or retired, and the choice can't be changed later. Plausible's and PostgreSQL's own data isn't in there.
+   - **Suggested: don't ask, but say it.** With a volume in the request, Docker's card says "Its files go on System disk", with Change, and Review says it again. That is right for an instance that only runs Plausible or PostgreSQL. If he means to run his own apps there, he has to notice the line and press Change.
+   - **The other way:** ask, as for the others. One more choice each time, and nothing to miss.
+   - Docker picked by himself is asked either way.
 
 ## Mockups
 
@@ -71,17 +74,17 @@ Each step is its own page. Continue posts that step's fields; the server saves t
 
 The cost is one table and its cleanup.
 
-**The draft** (`instance_drafts`): a random id, the operator, the values (JSON), which steps were reached and tried, a revision number, and the change it became.
+**The draft** (`instance_drafts`): a random id, the operator, the values (JSON), which steps were reached and tried, a revision number, the next row id, and the change it became.
 
 - **Only its operator can open it.** Anyone else gets a 404. The id is in the address; no value ever is, and the log filters what is posted as today.
-- **Only fields the form has are saved**, with today's limits.
-- **A pasted password isn't kept.** A `secret` field whose text isn't a valid secret name isn't saved or shown again: "Type the secret's name, not its value."
+- **Only listed keys are saved:** tenant, whether it is fixed, name, zone, size, vCPU, memory, disk, the yes past 80%; each volume row's id with its name and size, or the volume it attaches; the services ticked, the inputs the catalog gives them, their disks, and the backup choice and time. Anything else is dropped. A text is at most 1,000 characters and the whole draft 32 KB: more is refused and nothing is saved.
+- **A pasted password isn't kept** when its text can't be a secret's name (`ServiceCatalog::ENV_NAME`: capitals, digits and `_`). It isn't saved or shown again: "Type the secret's name, not its value." One made only of capitals and digits looks like a name, and would be saved as today's form shows it back.
 - **It isn't an instance, a change or a hold.** It reserves no name, address or capacity, and isn't in Activity or the audit log.
 - **Deleted a week after its last save**, by a daily job. There is no list of drafts: Request instance always starts a new one.
 
 **Addresses.** `GET /instances/request?tenant=shop` redirects to `/instances/request/<id>/instance?tenant=shop` and writes nothing: the row is made by the first post, and its values then win over `?tenant=`. The others end in `/volumes`, `/services` and `/review`. A step not reached yet, or a draft that is gone, goes to Instance. The pages stay `no-store`, out of Turbo's cache (`turbo_exempts_page_from_cache`), and post outside Turbo as today.
 
-**A deploy between steps.** The draft is read field by field: one the new release doesn't know is left out, and one it adds is empty and checked like any other. The migration only adds a table. For one release, `POST /instances/request` from a page opened before the deploy saves its values in a draft and opens Review. It never submits.
+**A deploy between steps.** The draft is read field by field: one the new release doesn't know is left out, and one it adds is empty and checked like any other. The migration only adds a table. For one release, `POST /instances/request` from a page opened before the deploy saves its values in a draft and opens Review. It never submits. Its volumes get ids by their place, and a service left on that page's quiet "System disk" counts as not chosen.
 
 ### Moving between steps
 
@@ -98,49 +101,64 @@ Tried in headless Chrome with a small test page: post, 303, `no-store` GET. Back
 
 **Signed out between steps:** the draft is still there after signing in. Only the step being posted has to be typed again.
 
+**Two tabs on one draft.** Every page carries the revision it was drawn with, and every button that saves posts it. If the draft has moved on, nothing is saved: the same page comes back (409) with what was typed, the new revision, and "This request changed in another tab. Continue saves what is on this page." It is the one page that answers a post, since a redirect would lose what was typed. A page the browser brings back whole from its memory carries an old revision, so the script loads it again.
+
 ### Which step a problem belongs to
 
 One list in `VmRequest` maps each error to its step, and a spec fails if an error has none.
 
 | Step | Problems |
 |---|---|
-| Instance | Tenant, name, DNS zone, size, disk, over capacity, past 80%, no host totals, no image. A name whose volumes were kept in **another** tenant |
+| Instance | Tenant, name, DNS zone, size, disk, over capacity, past 80%, no host totals, no image. The names a rename holds, once INSTANCE-RENAME is in: its old and new name, a DNS name still in use, and a name another instance's backups are kept under. A name whose volumes were kept in **another** tenant |
 | Volumes | Rows, attached volumes. A name whose kept volumes are in **this** tenant: Instance lets it through, and Volumes offers to attach them all (`states#v-kept`) |
 | Services | On the card it is about: inputs, secrets, disk, backups, releases. Instance access not set up is above the cards |
 | Review | A move holding the tenant, no MAC address left, another change for the same file |
 
 - **Volumes attached before the tenant was changed** stay, each with its problem, until removed.
+- **No sizes yet:** only Custom shows, with a link to add them. **Instance access not set up:** Services has no cards, only the reason, and Skip. **The Backup bucket or fleet-cmdb not set up:** on PostgreSQL's or the fleet agent's card, with a link and the way out.
 - **Past 80%:** the yes counts for the size it was given for. Another size asks again.
 - **Nothing shows when it fits.** Today's "Fits" card goes: Continue going on says it.
 
 ### The disk choice
 
-- **Asked for each placeable path of a ticked service, when the request has a volume.** Radio buttons: System disk, then each volume with its size. None is chosen. The path shows under it once one is.
-- **What is posted** is `system` or `volume:<name>`, never blank for the system disk. Blank is "not chosen", refused on Services and again at submit. The prefix keeps a volume named `system` apart. The services file doesn't change.
-- **Docker added by another service** is on the system disk unless Change is pressed (the question above). Blank then means the system disk, and only then.
-- **No volumes:** nothing is asked, and Review says "Data on System disk". A choice made earlier is dropped.
-- **A volume removed after it was chosen:** the choice is empty again, with "data was removed. Choose again". It never falls back to the system disk by itself.
-- **A volume renamed** keeps its choices: each row carries the name it was saved with.
+- **Asked for each placeable path of every service in the request, when it has a volume,** the ones added for another service too. Docker added for another is the one exception (the question above), marked in its catalog entry, so a service added later isn't quiet by accident. Radio buttons: System disk, then each volume with its size. None is chosen.
+- **Each volume row has an id**, a number the draft gives it once and never again, also after the row is removed. New rows and attached ones both have one. A choice is saved by that id, never by the name, which can be blank, repeated, swapped between rows or used again. So a renamed volume keeps its choices, and a new volume with a removed one's name doesn't get them.
+- **The saved choice is one of four:** not chosen, the system disk, a row, or a row that is gone (with the name it had, to say it).
+
+| Choice | A service that is asked | Docker, added for another |
+|---|---|---|
+| Not chosen | Refused | The system disk, said on its card and on Review |
+| System disk | Accepted | Accepted |
+| A row | Accepted | Accepted |
+| A row that is gone | **Refused:** "Volume shop-data was removed. Choose again" | **Refused**, the same |
+
+- Refused on Services, on Review and at submit. **A choice never moves to the system disk by itself,** also when the last volume goes: System disk is then the only answer, and it still has to be picked (`states#d-gone-last`).
+- **No volumes, and no choice made before:** nothing is asked, and Review says "Data on System disk".
 - **A volume added after Services was filled:** its services are asked now. Review shows the problem if Services isn't opened again.
+- **At submit** a row's id becomes its name in the services file, which doesn't change: the system disk is still left out of it. An unknown id is refused.
 - **An attached volume** can be chosen like a new one. A role still adopts or refuses data already there, as today.
 - **Installing on an existing instance** isn't changed: that dialog still starts on System disk.
 
 ### Review and submit
 
 - Review runs every check when it opens. A section with a problem says it and has Fix; a short reason takes the button's place.
-- It shows each service's disk and path, and each volume with the services on it, or "No service uses it".
-- **Request instance** posts the draft's revision and the image shown. If either changed, Review is drawn again with a short line and nothing is sent.
-- `submit!` keeps its order: check, `RequestLock`, forget, **check everything again**, `propose!`. The draft's row is locked in the same transaction and gets the change's id, so two presses or two tabs make one change. A refusal goes back to Review with the values kept.
+- It shows each service's disk, and each volume with the services on it, or "No service uses it". No paths: "Mounted at" is on Volumes, and an installed service shows its path as today.
+- **Request instance** posts the revision and a fingerprint of **everything Review shows**: tenant, name and DNS name, the size with its vCPU, memory and disk, the image, volumes, services with their settings and disks, releases and backups. It is worked out again under the lock. If any of it differs, Review is drawn again with a short line, and nothing is sent.
+- **A double press ends at the change, both times.** The draft is asked for its change (1) before the first check, (2) again if that check fails, since the first press may have just taken the name, and (3) under the lock, before anything is checked again. If it has one, the answer is that change's page, never "web-1 is already requested".
+- `submit!` otherwise keeps its order: check, `RequestLock`, forget, **check everything again**, `propose!`. The draft's row is locked in the same transaction and gets the change's id. A refusal goes back to Review with the values kept.
 - Then the change's page, as today.
 
 ### The words
 
-- **Shorter cards.** A catalog entry gets an optional one-line `summary`; the marketplace keeps `description`.
+- **Shorter cards.** A catalog entry gets an optional one-line `summary`; the marketplace keeps `description`. A service added for another says why instead: "Needed to run Plausible".
+- **Plain names.** Backups are Weekly, Daily, Monthly, Continuous (pgBackRest) and None; the values posted don't change. A secret's field is "Password (name of a saved secret)".
 - **Gone from the page:** the zones' check time, "written into the tenant's own root", volumes files, cloud-init, the fleet agent's token and pre-registration, "pull request". The image is on Review only, since it isn't a choice.
 - **Kept, because they matter to the choice:** a volume keeps its data after a rebuild or retire; where data lives can't be changed later; outbound access a service needs, now only in a protected or private tenant; the DNS zone can't be changed later, shown under the select when there is more than one.
 - "Attach them all in step 3" becomes the Volumes step's own line.
 
-**Accessibility.** The indicator is an ordered list with `aria-current="step"`; done and problem are said in words, not by colour alone. Each page's title names its step. After a refusal, focus is on the first field with a problem, tied to its message. Each disk choice is a `fieldset` whose legend names the service for a screen reader. On a phone only the current step's name is drawn; the others are still read out, and each is 44 px to tap.
+**The indicator** has names and marks, no numbers: a tick for done, a filled ring for the current step, an empty ring for to do, and ! for a problem. On a phone, only the current name and small marks.
+
+**Accessibility.** The indicator is an ordered list with `aria-current="step"`; done, to do and problem are said in words, not by colour alone. Each page's title names its step. After a refusal, focus is on the first field with a problem, tied to its message. Each disk choice is a `fieldset` whose legend names the service for a screen reader. On a phone the names not drawn are still read out, and each mark is 44 px to tap.
 
 ## Text the build changes
 
@@ -149,15 +167,19 @@ Not changed in the mockup pull request. In `docs/requirements.md`, FR-2.2 gains:
 > - The form has four steps: Instance, Volumes, Services and Review. Volumes and Services can be skipped. Going back keeps what was typed, and nothing is requested until Review is submitted. (Owner, 2026-12-22)
 > - When the request has a volume, each service picked that stores data asks which disk it goes on, with none preselected. Review shows where each service's data will live. (Owner, 2026-12-22)
 
-If he agrees with the suggestion, one more sentence: "Docker added for another service goes on the system disk unless changed." `volume-roles.md` says "System disk (the default)" for Request instance too: it then says so for the install dialog only.
+If he agrees with the suggestion, one more sentence: "Docker added for another service goes on the system disk unless changed, and the form says so." `volume-roles.md` says "System disk (the default)" for Request instance too: it then says so for the install dialog only.
 
 ## Tests
 
 - Every check in `spec/requests/vm_requests_spec.rb` and `vm_request_volumes_spec.rb` still holds, at its step and at submit.
-- The disk: with a volume, not chosen is refused at Services **and** when posted straight to submit. System disk and each volume are accepted, a volume named `system` included. No volumes: not asked. Removed, renamed, added later. Docker added and Docker picked.
+- The disk: with a volume, not chosen is refused at Services **and** when posted straight to submit. System disk and each volume are accepted. No volumes: not asked. A volume added later: asked. A service added for another, other than Docker: asked.
+- **Docker, added by Plausible, put on a volume that is then removed:** refused on Services, Review and submit, with other volumes left and with none. The same for Plausible.
+- Row ids: a rename keeps the choice; two rows swapping names keep theirs; a removed row's name used again doesn't bring its choice back; blank and repeated names don't mix up choices; an unknown id is refused.
 - Back, a step in the indicator, a refusal and a reload keep every value, an unfinished one included. A volume attached before a tenant change.
-- A name taken, a tenant filled, a volume attached elsewhere and an image promoted between Review and submit: refused, nothing made. Two submits at once make one change.
-- Another operator's draft is a 404. No value is in an address. A pasted password isn't in the draft, the page or the log.
+- A name taken, a tenant filled or a volume attached elsewhere between Review and submit: refused, nothing made. An image promoted, a size changed in Settings, or another tab's save: Review again, nothing made.
+- **Two presses at once, and one after the other: one change, and both end on its page.** Also when the second press's first check runs just after the first press took the name.
+- An old revision on each step: nothing saved, what was typed still there, and the next press saves.
+- Another operator's draft is a 404. No value is in an address. A pasted password that can't be a name isn't in the draft, the page or the log. An unlisted key isn't saved, and a draft over its size is refused.
 - A draft with a field the release doesn't know, or missing one. A form from before the deploy opens Review and submits nothing.
 - `GET` writes nothing. Drafts older than a week go.
 - Without JavaScript: the whole request, Docker added after Continue included. In a browser: Back from each step, after Add volume and after sending; Enter; Skip's word.

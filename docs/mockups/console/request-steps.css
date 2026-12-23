@@ -6,14 +6,14 @@
 .ip .stp li:not(:last-child)::after{content:"";flex:1;height:2px;margin:0 12px;background:var(--rule)}
 .ip .stp li.done::after{background:var(--accent)}
 .ip .stp .s{display:inline-flex;align-items:center;gap:8px;min-height:44px;color:var(--muted);text-decoration:none;font-size:14px;white-space:nowrap}
-.ip .stp .n{flex:none;display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;box-sizing:border-box;border-radius:50%;border:2px solid var(--rule);background:#fff;font-size:13px;font-weight:600}
+.ip .stp .n{flex:none;display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;box-sizing:border-box;border-radius:50%;border:2px solid #b7c0c9;background:#fff;font-size:12px;font-weight:700;line-height:1}
 .ip .stp a.s{color:var(--ink)}
 .ip .stp a.s:hover .l{text-decoration:underline}
 .ip .stp .done .n,.ip .stp .open .n{border-color:var(--accent);color:var(--accent)}
-.ip .stp .now .n{background:var(--accent);border-color:var(--accent);color:#fff}
+.ip .stp .now .n{border:6px solid var(--accent)}
 .ip .stp .now .l{color:var(--ink);font-weight:600}
 .ip .stp .bad .n{border-color:var(--bad);color:var(--bad)}
-.ip .stp .now.bad .n{background:var(--bad);color:#fff}
+.ip .stp .now.bad .n{border:2px solid var(--bad);background:var(--bad);color:#fff}
 .ip .rs-p > .sec:first-child{display:flex;flex-direction:column;gap:16px}
 .ip .rs-p > .sec > .sec-h{margin-bottom:0}
 .ip .rs-p > .sec + .sec{display:flex;flex-direction:column;gap:12px}
