@@ -63,7 +63,7 @@ The second makes a password for this session and puts it on the clipboard. It ne
 
 **Instances › Request instance.**
 
-1. **Instance.** Tenant `team-a`, name `trial-1`, your usual DNS zone. A size with 2 GB of memory and a 20 GB disk, or Custom with those.
+1. **Instance.** Tenant `team-a`, hostname `trial-1`, in your usual domain. A size with 2 GB of memory and a 20 GB disk, or Custom with those.
 2. **Volumes.** **Add volume**: `data`, 12 GB.
 3. **Services.** Tick **PostgreSQL**. Docker is added with it.
    - Application user: `trial`

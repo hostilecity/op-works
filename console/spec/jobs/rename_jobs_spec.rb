@@ -575,10 +575,20 @@ RSpec.describe "Rename jobs" do
     it "is refused to another instance's rename and to a request, and free once the tunnel is done" do
       expect(rename_error("web-1")).to eq([ refusal ])
       expect(rename_error("db-1", "web-1-vm")).to eq([ refusal ])
-      expect(request_error("web-1")).to eq([ refusal ])
+      expect(request_error("web-1-vm")).to eq([ "#{refusal}. Choose another name" ])
+      expect(request_error("web-1")).to be_empty # web-1.example.net, which no tunnel sends to (HOSTNAME-FIELD)
       expect(rename_error("web-1", "web-9-vm")).to be_empty # the name alone
       ChangeRequest.settle_renames!(tunnel: %w[ci edge-1])
-      expect(rename_error("web-1") + rename_error("db-1", "web-1-vm") + request_error("web-1")).to be_empty
+      expect(rename_error("web-1") + rename_error("db-1", "web-1-vm") + request_error("web-1-vm")).to be_empty
+    end
+
+    # An instance made since HOSTNAME-FIELD, whose DNS name was its name.
+    it "is refused just the same where it had no -vm" do
+      facts = change.rename_facts
+      change.update_columns(rename_facts: facts.merge("routed_dns" => facts["routed_dns"].map { _1.sub("-vm", "") }))
+      expect(request_error("web-1")).to eq([ "#{refusal.sub('web-1-vm', 'web-1')}. Choose another name" ])
+      expect(rename_error("db-1", "web-1")).to eq([ refusal.sub("web-1-vm", "web-1") ])
+      expect(request_error("web-1-vm")).to be_empty
     end
 
     it "is looked at again under the request lock" do
@@ -621,16 +631,16 @@ RSpec.describe "Rename jobs" do
 
     it "says what frees it once the renamed one is gone" do
       web.reload.update!(removed_at: Time.current)
-      expect(request_error("web-1")).to eq([ "app.example.net may still go to web-1-vm.example.net: remove that route from edge-1's Cloudflare Tunnel first" ])
+      expect(request_error("web-1-vm")).to eq([ "app.example.net may still go to web-1-vm.example.net: remove that route from edge-1's Cloudflare Tunnel first. Choose another name" ])
     end
 
     it "is also one that an open rename has or takes, or another instance's" do
       ChangeRequest.settle_renames!(tunnel: %w[ci edge-1])
       open = rename_change!(web.reload, name: "shop-1", dns_label: "store-vm")
       expect(rename_error("db-1", "store-vm")).to eq([ "store-vm.example.net is part of change ##{open.id}" ])
-      expect(request_error("store")).to eq([ "store-vm.example.net is part of change ##{open.id}" ])
+      expect(request_error("store-vm")).to eq([ "store-vm.example.net is part of change ##{open.id}. Choose another name" ])
       other.update!(dns_name: "cache-vm.example.net")
-      expect(request_error("cache")).to eq([ "cache-vm.example.net is db-1's DNS name" ])
+      expect(request_error("cache-vm")).to eq([ "cache-vm.example.net is db-1's DNS name. Choose another name" ])
     end
 
     it "keeps the instance from another tenant until it is finished" do
