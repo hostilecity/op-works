@@ -2,6 +2,12 @@
 
 Implementation details for the GitHub issue with this key. Requirements: FR-2.2, FR-4.1, FR-7.3, FR-S.6. Follows the [screen principles](../../mockups/README.md#screen-principles-owner-2026-12-21). The inventory is of main at `c17fb69a`; paths are under `console/app/` unless they say otherwise.
 
+## Status
+
+- **Built.** `InstanceDraft` keeps what the steps are given, `VmRequest` checks it (`check(step)`, `step_of`) and makes the change, `RequestReview` is what Review shows and its fingerprint, and `VmRequestsController` is the four pages.
+- **To remove in the release after:** `POST /instances/request`, `VmRequestsController#create` and `InstanceDraft.from_one_page`, for pages open during the deploy.
+- "How it works today" below is how it was before.
+
 ## What the owner asked and agreed to (2026-12-22)
 
 **His words:** "When requesting a New instance and creating a volume and picking a service does that mean that the service will run on that volume". It doesn't. Then: "Perhaps then the services should be on the next step of a multi-step request form. Does that make sense".
@@ -102,7 +108,7 @@ Tried in headless Chrome with a small test page: post, 303, `no-store` GET. Back
 
 **Signed out between steps:** the draft is still there after signing in. Only the step being posted has to be typed again.
 
-**Two tabs on one draft.** Every page carries the revision it was drawn with, and every button that saves posts it. If the draft has moved on, nothing is saved: the same page comes back (409) with what was typed, the new revision, and "This request changed in another tab. Continue saves what is on this page." It is the one page that answers a post, since a redirect would lose what was typed. A page the browser brings back whole from its memory carries an old revision, so the script loads it again.
+**Two tabs on one draft.** Every page carries the revision it was drawn with, and every button that saves posts it. If the draft has moved on, nothing is saved: the same page comes back (409) with what was typed, the new revision, row ids that no other tab can get any more, and "This request changed in another tab. Continue saves what is on this page." It is the one page that answers a post, since a redirect would lose what was typed. A page the browser brings back whole from its memory carries an old revision, so the script loads it again.
 
 ### Which step a problem belongs to
 
@@ -110,7 +116,7 @@ One list in `VmRequest` maps each error to its step, and a spec fails if an erro
 
 | Step | Problems |
 |---|---|
-| Instance | Tenant, name, DNS zone, size, disk, over capacity, past 80%, no host totals, no image. The names a rename holds, once INSTANCE-RENAME is in: its old and new name, a DNS name still in use, and a name another instance's backups are kept under. A name whose volumes were kept in **another** tenant |
+| Instance | Tenant, name, DNS zone, size, disk, over capacity, past 80%, no host totals, no image. What a rename holds ([INSTANCE-RENAME](instance-rename.md)): its old and new name, a DNS name still in use, and a name another instance's backups are kept under. A name whose volumes were kept in **another** tenant |
 | Volumes | Rows, attached volumes. A name whose kept volumes are in **this** tenant: Instance lets it through, and Volumes offers to attach them all (`states#v-kept`) |
 | Services | On the card it is about: inputs, secrets, disk, backups, releases. Instance access not set up is above the cards |
 | Review | A move holding the tenant, no MAC address left, another change for the same file |
@@ -153,7 +159,7 @@ One list in `VmRequest` maps each error to its step, and a spec fails if an erro
 
 ### The words
 
-- **Shorter cards.** A catalog entry gets an optional one-line `summary`; the marketplace keeps `description`. A service added for another says why instead: "Needed to run Plausible".
+- **Shorter cards.** A catalog entry can have a one-line `summary`; without one, the card shows its `description`, as the marketplace does. The lines come in a pull request of their own, merged once this is deployed: the releases before it refuse the field (`console/README.md`, Deploy). A service added for another says why instead: "Needed to run Plausible".
 - **Plain names.** Backups are Weekly, Daily, Monthly, Continuous (pgBackRest) and None; the values posted don't change. A secret's field is "Password (name of a saved secret)".
 - **Gone from the page:** the zones' check time, "written into the tenant's own root", volumes files, cloud-init, the fleet agent's token and pre-registration, "pull request". The image is on Review only, since it isn't a choice.
 - **Kept, because they matter to the choice:** a volume keeps its data after a rebuild or retire; where data lives can't be changed later; outbound access a service needs, now only in a protected or private tenant; the DNS zone can't be changed later, shown under the select when there is more than one.

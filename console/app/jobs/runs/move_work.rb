@@ -52,12 +52,12 @@ module Runs
     end
 
     # The approved run: the three roots planned from main, each checked (ChangeRequestWork#refuse_move_plan!), and the
-    # fingerprint the approved one, or the new plan waits for a new approval.
+    # fingerprint the approved one, or the new plan waits for a new approval. A rename's too, whose plan it returns.
     def approved_plans(change, run, log, workspace, main, merged_now)
       moved = moved(change, merged_now, main, log, workspace)
       plan = plan_change(log, workspace, change, lock: true)
       run.update_columns(summary: plan.summary)
-      return unless moved || plan.fingerprint != change.approved_plan_hash
+      return plan unless moved || plan.fingerprint != change.approved_plan_hash
 
       waits_for_approval!(change, run, plan, head_sha: main, base_sha: nil, workspace:)
       reason = moved ? "main moved after the approved plan" : "the merged commit's plan isn't the approved one"
@@ -86,19 +86,20 @@ module Runs
     def merge_move!(change, log)
       reason = begin
         ChangeRequest.transaction do
+          RequestLock.take if change.kind == "rename" # no request that would name either of its names lands in between
           change.lock!
-          blocked = move_blocked(change)
-          RootHold.take!(change, change.roots) unless blocked
+          blocked = change.kind == "rename" ? change.rename_refusal : move_blocked(change)
+          RootHold.take!(change, change.held_roots) unless blocked
           blocked
         end
       rescue ActiveRecord::RecordNotUnique
-        "another move took one of its roots just now"
+        "another #{change.kind == 'rename' ? 'change' : 'move'} took one of its roots just now"
       end
       refuse_unmerged!(change, "#{reason.delete_suffix('.')}: nothing was merged") if reason
 
       @merge_asked = false
       begin
-        merge!(change, log).tap { log.console("Holding #{change.roots.map { Tenants::Roots.path(_1) }.to_sentence} until the move is done.") }
+        merge!(change, log).tap { log.console("Holding #{change.held_roots.map { Tenants::Roots.path(_1) }.to_sentence} until the #{change.kind} is done.") }
       rescue Integrations::Github::HeadMoved
         RootHold.release!(change)
         raise

@@ -75,7 +75,7 @@ Four rules shape every screen:
 - **Everything is a run.** A request, resize or service install creates a run with a plan preview, an approval and a live log. Nothing changes without one.
 - **Sizes, not sliders.** Instances pick from a small size catalog (for example S, M and L) with a custom option, and the form shows the host's remaining capacity before it accepts the request.
 - **Safe by default.** Retiring a VM or deleting a backup means typing the resource's name. The form refuses to shrink a disk, because vSphere cannot.
-- **Names follow today's pattern.** An instance called `stg-shadetree` keeps the DNS name `stg-shadetree-vm.hostilecity.net`, so nothing that exists is renamed.
+- **Names follow today's pattern.** An instance called `stg-shadetree` keeps the DNS name `stg-shadetree-vm.hostilecity.net`, until the owner renames it.
 
 ## Architecture
 

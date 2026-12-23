@@ -30,7 +30,7 @@ module Runs
 
         report = reported(run)
         problems = unit_problems(report, inputs["method"])
-        found = inputs["method"] == "pg_dump" ? pg_dump_state(reader, name, inputs) : pgbackrest_state(report)
+        found = inputs["method"] == "pg_dump" ? pg_dump_state(reader, inputs) : pgbackrest_state(report)
         problems.concat(found[:problems])
         state = problems.any? ? "problem" : (found[:last] ? "ok" : "waiting")
         summary = summarize(state, inputs["method"], found[:last], problems)
@@ -68,8 +68,8 @@ module Runs
       end
     end
 
-    def pg_dump_state(reader, instance, inputs)
-      dumps = latest_dumps(reader, instance, inputs["databases"])
+    def pg_dump_state(reader, inputs)
+      dumps = latest_dumps(reader, inputs["databases"])
       allowed = ALLOWED_AGE.fetch(inputs["interval"].to_s, ALLOWED_AGE["daily"])
       problems = dumps.filter_map do |db, dump|
         "#{db}'s newest dump is from #{dump.updated_at.utc.to_fs(:db)} UTC: overdue for a #{inputs['interval']} backup." if dump && dump.updated_at < Time.current - allowed

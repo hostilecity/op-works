@@ -342,8 +342,9 @@ RSpec.describe "Tenants", :signed_in, type: :request do
 
     it "refuses the request form by its address, with the reason before the form" do
       get new_vm_request_path(tenant: "ci")
-      alert = page.at_css(".notice-alert[role=alert]")
-      expect(alert.text.squish).to include("ci can't take an instance now.", "isn't ready yet (creating)")
+      follow_redirect!
+      alert = page.at_css("#tenant_refused[role=alert]")
+      expect(alert.text.squish).to include("ci isn't ready yet (creating)")
       expect(alert.at_css("a")["href"]).to eq(tenant_path("ci"))
       expect(page.at_css("select#vm_request_tenant")).to be_present
     end
@@ -435,7 +436,8 @@ RSpec.describe "Tenants", :signed_in, type: :request do
 
     it "refuses the request form by its address: a legacy tenant takes no new VMs" do
       get new_vm_request_path(tenant: "legacy/platform")
-      expect(page.at_css(".notice-alert[role=alert]").text.squish).to include("platform (Legacy) Legacy can't take an instance now.", "is a legacy tenant: it takes no new instances")
+      follow_redirect!
+      expect(page.at_css("#tenant_refused[role=alert]").text.squish).to include("platform (Legacy) Legacy is a legacy tenant: it takes no new instances")
     end
 
     it "lists a VM no plan has placed as not recorded" do

@@ -165,12 +165,15 @@
 <% when "settings" %>
   <%# One line and one button per setting, the detail in the button's dialog (SETTINGS-TAB; mockups settings-tab*.html). %>
   <div class="settings">
+    <%= render "rename", instance: @instance, rename: @rename %>
     <%= render "resize", instance: @instance, resize: @resize %>
     <%= render "rebuild", instance: @instance, rebuild: @rebuild %>
     <%= render "move", instance: @instance, move: @move %>
     <%= render "retire", instance: @instance, retire: @retire %>
   </div>
   <% case params[:dialog] %>
+  <% when "rename" %>
+    <% if setting_dialog?(:rename, @rename) %><%= render "rename_dialog", instance: @instance, rename: @rename %><% end %>
   <% when "resize" %>
     <% if setting_dialog?(:resize, @resize) %><%= render "resize_dialog", instance: @instance, resize: @resize %><% end %>
   <% when "rebuild" %>

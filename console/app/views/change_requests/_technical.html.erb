@@ -31,6 +31,9 @@
           <li><span class="font-mono"><%= path %><%= "/" if change.kind == "tenant_root" %></span>
             <span class="chip"><%= if change.kind == "tenant_root" then "deleted, the whole folder" elsif file.key?("delete") then "deleted" elsif change.checks_main? then "not written" else "generated" end %></span></li>
         <% end %>
+        <% change.unmoved_files.each do |file| %>
+          <li><span class="font-mono"><%= file["path"] %></span> <span class="chip">generated</span></li>
+        <% end %>
       </ul>
       <% if change.kind == "tenant_root" && (names = Tenant.find_by(key: change.root)&.root_files).present? %>
         <p class="chg-small" id="root_deletion_files">Hand-written files included: <span class="font-mono"><%= names.join(", ") %></span></p>

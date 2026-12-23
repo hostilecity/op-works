@@ -267,6 +267,9 @@ module Runs
     # Addresses whose record moves, with nothing done to the thing itself.
     def only_moved = Array(@plan["resource_changes"]).select { _1["previous_address"].present? && _1.dig("change", "actions") == %w[no-op] && !_1.dig("change", "importing") }.map { _1["address"] }
 
+    # Every resource whose record moves, whatever else is done to it: { its address now => the one it had }.
+    def moves = Array(@plan["resource_changes"]).select { _1["previous_address"].present? }.to_h { [ _1["address"], _1["previous_address"] ] }
+
     # Each managed resource the plan changes, by address: its actions.
     def resource_actions = managed_changes.to_h { [ _1["address"], _1.dig("change", "actions") ] }
 

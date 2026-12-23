@@ -12,6 +12,7 @@ module Runs
     include TerraformWork
     include ChangeRequestWork
     include VolumeSize
+    include RenameFiles
 
     job_type "propose"
     CHANGE_STATE = "proposing"
@@ -23,6 +24,7 @@ module Runs
       failing_change(change, from: "proposing") do
         restore_power!(change, log) # an instance an earlier run powered off for a Grow, before anything is planned
         next plan_main(change, run, log) if change.of_main? # an allow list's save: main as it is (ADR 0025)
+        adopt_rename!(change, log)
         next replan_head(change, run, log) if change.replan_head_sha && !change.merged?
         next propose_joined(change, run, log) if change.joined_from && !change.merged?
 
@@ -39,6 +41,7 @@ module Runs
           refuse_root_folder!(change, repo)
           check_tenant_removable!(change, workspace, log)
           read_source!(change, workspace, log) if change.kind == "move"
+          prepare_rename!(change, workspace, log)
           refuse_imported!(change, workspace, log) if change.kind == "revert"
           retire_services_file!(change, repo)
           rebuild_volumes_file!(change, repo, log)
@@ -437,6 +440,7 @@ module Runs
     end
 
     def write_files(change, repo, log)
+      drop_moved_blocks!(change, repo, log)
       writer = Generated::Writer.new(repo)
       operations = change.file_operations
       operations.each_with_index do |(operation, target), i|
@@ -477,7 +481,9 @@ module Runs
     end
 
     def refuse_unexpected!(change, operation, target, result)
+      return if operation == :write && target.is_a?(Generated::Moved::Dropped) # read from main just now
       return refuse_unexpected_move!(change, operation, target, result) if ChangeRequest::MOVE_KINDS.include?(change.kind)
+      return refuse_unexpected_rename!(change, operation, target, result) if change.kind == "rename"
       return if EXPECTED.fetch(change.kind).include?(result)
       return if change.kind == "services" && operation == :delete && result == :deleted # Cloudflare Tunnel's Remove (CLOUDFLARE-TUNNEL-SERVICE)
       # A request's attached volumes leave their volumes files (VOLUME-DISKS part 4), which main has.
@@ -513,6 +519,28 @@ module Runs
       raise Runs::Failure.new("refused", "#{path} isn't as the #{change.kind} expects on main (#{result}): nothing was pushed")
     end
 
+    # A rename writes the instance's own files new, under its new name, and deletes the old ones; what else it writes is on
+    # main already, and so is the instance's file when only its DNS name changes.
+    def refuse_unexpected_rename!(change, operation, target, result)
+      path = operation == :write ? target.path : target
+      own = change.name_changes? && File.dirname(path) == Tenants::Roots.path(change.root) && [ Generated::Writer::PATH, Generated::ServicesFile::PATH, Generated::TunnelFile::PATH, Generated::AccessControlFile::PATH ]
+        .any? { _1.match(path)&.[](:name) == change.instance_name }
+      expected = if operation == :delete then :deleted
+      else own ? :created : :updated
+      end
+      return if result == expected
+
+      raise Runs::Failure.new("refused", "#{path} isn't as the rename expects on main (#{result}): nothing was pushed")
+    end
+
+    def rename_body(change)
+      return "" unless change.kind == "rename"
+
+      what = [ ("`#{change.renamed_from}` to `#{change.instance_name}`" if change.name_changes?), ("its DNS name `#{change.dns_from}` to `#{change.dns_to}`" if change.dns_changes?) ].compact.to_sentence
+      "Renames #{what} (INSTANCE-RENAME), planned in #{change.roots.map { "`#{Tenants::Roots.path(_1)}`" }.join(', ')} under one approval. The instance is renamed in place and keeps running, with its address, volumes and " \
+        "backups; its DNS record is replaced. Once merged, #{change.held_roots.map { "`#{Tenants::Roots.path(_1)}`" }.to_sentence} #{change.held_roots.one? ? 'is' : 'are'} held until nothing of it is left to do there.\n\n"
+    end
+
     # What a move, its tidy change or its revert does, for the pull request (TENANT-MOVE, ADR 0023 point 5).
     def move_body(change)
       return "" unless ChangeRequest::MOVE_KINDS.include?(change.kind)
@@ -545,7 +573,7 @@ module Runs
       # No operator's address: pull requests and merge commits are permanent, and the repository may be public (R88-5).
       "Change ##{change.id}, requested in the Homelab Cloud console.\n\n" \
         "#{"Planned and applied in #{change.roots.map { "`#{Tenants::Roots.path(_1)}`" }.join(', then ')} (ADR 0021#{', ADR 0023' if change.writes_root?}).#{" The tenant's own root must plan no changes; its apply writes its first, empty state." if change.writes_root?}\n\n" if change.kind == 'tenant'}" \
-        "#{move_body(change)}" \
+        "#{move_body(change)}#{rename_body(change)}" \
         "#{pull_merge_words(change)}\n\n" \
         "Generated files (FR-2.4):\n#{change.paths.map { "- `#{_1}`" }.join("\n")}"
     end

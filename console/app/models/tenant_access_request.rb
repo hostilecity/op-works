@@ -40,7 +40,7 @@ class TenantAccessRequest
   def self.held(key)
     main = ChangeRequest.tenant_access_state(key)
     change = ChangeRequest.pending_tenant_access(key)
-    Held.new(main:, after: change ? change.files.first["tenant_access"]&.fetch("state") : main, change:)
+    Held.new(main:, after: change ? change.tenant_access_for(key) : main, change:)
   end
 
   # Every rule of a tenant's file that targets a VM's port, on main or in its open change, each once: [rule].
@@ -69,7 +69,7 @@ class TenantAccessRequest
   def base
     return @base if defined?(@base)
 
-    @base = (joining? ? pending_change.files.first["tenant_access"]&.fetch("state") : held.main) || { "tenant" => tenant.key, "vms" => {}, "rules" => [], "egress" => [] }
+    @base = (joining? ? pending_change.tenant_access_for(tenant.key) : held.main) || { "tenant" => tenant.key, "vms" => {}, "rules" => [], "egress" => [] }
   end
 
   # The tenant's VMs as main has them.
@@ -99,6 +99,8 @@ class TenantAccessRequest
 
   def pending_refusal
     return "Change ##{pending_change.id} moves #{tenant.name}'s rules into its own file: change them once it's applied." if pending_change.kind == "access_migrate"
+
+    return "Change ##{pending_change.id} renames #{pending_change.renamed_from}, which #{tenant.name}'s rules name: change them once it's applied." if pending_change.kind == "rename"
 
     case pending_change.state
     when "proposing" then "Change ##{pending_change.id} for #{tenant.name}'s rules is being planned: add to it once its plan waits for approval."

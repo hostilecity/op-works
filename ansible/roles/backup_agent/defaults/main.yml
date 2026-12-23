@@ -3,3 +3,6 @@
 # image again from a freshly pulled postgres:17, without the cache, and redeploy postgres on it. Otherwise the image is
 # rebuilt only when its Dockerfile changes.
 backup_agent_rebuild: false
+# The instance's folder in the bucket (INSTANCE-RENAME, ADR 0018): its name, or, once it was renamed, the first one it had,
+# which the console writes in its services file. The worker derives pgBackRest's passphrase from the same.
+backup_agent_folder: "{{ instance_name }}"

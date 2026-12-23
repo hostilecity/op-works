@@ -90,6 +90,11 @@ RSpec.describe Runs::ChangeSummary, "every setting of what it describes" do
     change("access_control", root: "ci", files: [ file ], path: "tf-config/tenants/ci/access_control_web-1.tf")
   end
   let(:policies) { { in_access("policy", "allow", "office") => policy("office", "allow", email: [ "jane@example.com" ]), in_access("policy", "bypass") => policy("bypass", "bypass", everyone: true) } }
+  let(:renaming) do
+    rules = { "tenant" => "shop", "vms" => { "shop-1" => { "ports" => { "https" => {} } } }, "rules" => [ { "targets" => [ { "id" => "t1", "vm" => "shop-1" } ] } ] }
+    change("rename", name: "shop-1", root: "shop", path: "tf-config/tenants/shop/instance_shop-1.tf", files: [ { "write" => { "name" => "shop-1" } }, { "tenant_access" => { "tenant" => "shop", "state" => rules } } ], renamed_from: "web-1",
+                     rename_facts: { "dns" => %w[web-1-vm.example.net shop-1-vm.example.net], "hostnames" => [], "tunnels" => [] })
+  end
   let(:tunnel) { "module.tunnel_web-1" }
   let(:services) { change("services", files: [ { "services" => { "name" => "web-1" } }, { "tunnel" => { "account_id" => "acc" } } ], path: "tf-config/projects/fleet/instance_web-1.services.yml") }
   let(:new_app) { planned(in_access("application", "host", "app.example.net"), "create", after: app("app.example.net")) }
@@ -117,6 +122,15 @@ RSpec.describe Runs::ChangeSummary, "every setting of what it describes" do
       unread = record("web-1-vm").merge("content" => nil, "value" => nil, "allow_overwrite" => nil)
       own = planned(vm, "no-op", before: old_vm("web-1"), after: old_vm("web-1"), importing: { "id" => "/dc-01/vm/web-1" })
       [ change("move", root: "ci", source_root: "legacy/fleet"), [ "module.web-1.cloudflare_record.this[0]", "update", unread, record("web-1-vm"), {}, {}, { "id" => "zone/record" } ], { with: [ own ] } ]
+    when "an instance renamed" then [ renaming, [ vm("shop-1"), "update", old_vm("web-1"), old_vm("web-1").merge("name" => "shop-1") ], {} ]
+    when "its DNS name with it" then [ renaming, [ "module.shop-1.cloudflare_record.this[0]", %w[delete create], record("web-1-vm"), record("shop-1-vm").except("value"), { "id" => true, "hostname" => true, "value" => true } ], {} ]
+    when "a rule on it with it"
+      file = Generated::TenantAccessFile
+      was, now = %w[web-1 shop-1].map { firewall_rule(to: file.host_alias(_1), port: file.port_alias(_1, "https")) }
+      [ renaming, [ 'module.access_tenant_shop.opnsense_firewall_filter.targets["t1"]', "update", was, now ], { on: "network" } ]
+    when "an alias of it with it"
+      was, now = %w[web-1 shop-1].map { firewall_alias(Generated::TenantAccessFile.host_alias(_1), "#{_1}-vm.example.net") }
+      [ renaming, [ 'module.access_tenant_shop.opnsense_firewall_alias.hosts["shop-1"]', "update", was, now ], { on: "network" } ]
     when "an address read again" then [ change("resize"), [ "module.web-1.cloudflare_record.this[0]", "update", record("web-1-vm"), record("web-1-vm") ], {} ]
     when "a volume grown" then [ change("volume_grow", volume_path: volume), [ "vsphere_virtual_disk.web-1_data", "update", volume_file(volume, 20), volume_file(volume, 20) ], {} ]
     when "a volume deleted" then [ change("volume_delete", volume_path: volume), [ "vsphere_virtual_disk.web-1_data", "delete", volume_file(volume, 20), nil ], {} ]
@@ -161,7 +175,7 @@ RSpec.describe Runs::ChangeSummary, "every setting of what it describes" do
     end
   end
 
-  SCENARIOS = [ "a new instance", "a new address", "a new volume", "an instance resized", "an instance given a volume", "an instance rebuilt", "an instance created again", "a rebuild's marker", "an instance moved", "an instance's address moved with it", "an address read again",
+  SCENARIOS = [ "a new instance", "a new address", "a new volume", "an instance resized", "an instance given a volume", "an instance rebuilt", "an instance created again", "a rebuild's marker", "an instance moved", "an instance's address moved with it", "an instance renamed", "its DNS name with it", "a rule on it with it", "an alias of it with it", "an address read again",
                 "a volume grown", "a volume deleted", "a volume detached for its deletion", "a new hostname", "a hostname changed", "a path that skips sign-in", "a new allow policy", "a new bypass policy", "an allow policy changed", "an allow list's save", "a new tunnel", "a tunnel's secret",
                 "a new route", "a route put back", "a new firewall rule", "a firewall rule changed", "a new port forward", "a port forward changed", "a new alias", "an alias changed", "a new alias a rule uses", "a migrated rule",
                 "an outbound rule moved", "a tenant's port group", "a tenant's VLAN", "a tenant's addresses", "a tenant's rule" ].freeze
