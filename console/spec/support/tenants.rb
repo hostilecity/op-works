@@ -3,6 +3,12 @@
 # transaction sees them.
 # A new tenant's row for a spec, ready unless told otherwise. root_written: whether its own root is on main.
 module TenantHelpers
+  # config/console.yml's console_vm for this example, whichever tenant main's names: the console's own instance moves by
+  # hand (CONSOLE-MOVE), and no spec should fail for it. Returns it.
+  def console_vm_in!(tenant = "legacy/platform")
+    { tenant:, name: "console" }.tap { |vm| allow(Rails.configuration.x).to receive(:console).and_return(Rails.configuration.x.console.merge(console_vm: vm)) }
+  end
+
   def new_tenant!(name, posture: "protected", vlan_id: nil, subnet: nil, state: "ready", root_written: false, **attributes)
     @tenant_sequence = (@tenant_sequence || 0) + 1
     vlan_id ||= { "protected" => 2700, "public" => 2800, "private" => 2900 }.fetch(posture) + @tenant_sequence

@@ -28,6 +28,18 @@ variable "image_ovf" {
   type        = string
 }
 
+variable "image_network" {
+  description = "The port group the VM is on, as the image's build VM: the worker's IMAGE_BUILD_NETWORK. Null: the legacy protected one, beside the console host (owner, 2026-12-08)."
+  type        = string
+  default     = null
+}
+
+variable "check_preseed" {
+  description = "Set, the VM only checks what it can reach from its network, before a build: the preseed server, as <address>:<port>."
+  type        = string
+  default     = null
+}
+
 variable "disk_gb" {
   description = "Bigger than the image's 10 GB disk, so the test proves the root filesystem grows."
   type        = number

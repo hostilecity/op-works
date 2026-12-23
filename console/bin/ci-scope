@@ -56,7 +56,6 @@ module CiScope
     "spec/services/runs/console_key_spec.rb" => [ "#{INSTANCES}.tf", "tf-config/shared.tfvars", "tf-config/modules/vm/main.tf" ],
     "spec/jobs/backup_folder_spec.rb" => [ "ansible/roles/backup_agent/**/*" ],
     "spec/services/generated/moved_spec.rb" => [ "tf-config/test-instance-file/renamed/**/*" ],
-    "spec/tasks/console_move_tasks_spec.rb" => [ "tf-config/projects/platform/instance_console.*" ],
     "spec/requests/vm_requests_spec.rb" => [ "tf-config/modules/placement/main.tf", "tf-config/projects/{homealert,fleet,shadetree,platform}/*.tf" ],
     # The console's own instance, which config/console.yml names, so that Reboot never stops refusing it.
     "spec/models/reboot_request_spec.rb" => [ "tf-config/{projects,tenants}/*/instance_console.tf" ],
@@ -70,6 +69,7 @@ module CiScope
     "spec/services/runs/plan_settings_spec.rb" => [ "tf-config/**/.terraform.lock.hcl" ],
     "spec/models/tenants/roots_spec.rb" => [ "tf-config/projects/network/variables.tf" ],
     "spec/bin/tf_spec.rb" => [ "tf-config/bin/*" ],
+    "spec/config/network_check_script_spec.rb" => [ "tf-config/modules/cloud-init/templates/test-boot.sh.tftpl" ],
     "spec/models/image_families_spec.rb" => [ "images/*.pkr.hcl" ],
     "spec/models/postgres_read_spec.rb" => [ "ansible/sql/*" ],
     "spec/models/restore_copy_database_settings_spec.rb" => [ "ansible/sql/*" ]

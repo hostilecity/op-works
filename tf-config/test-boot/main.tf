@@ -34,6 +34,16 @@ provider "cloudflare" {
 
 module "placement" {
   source = "../modules/placement"
+
+  tenant_port_group = var.image_network # looked up by name, as a tenant's is
+}
+
+locals {
+  # What VMs on the network must reach, for a check of it (check_preseed): the installer's two, and the test boot's when
+  # there is a release to verify (modules/cloud-init's fleet-verify.sh). docs/runbooks/image-tenant.md lists the same.
+  fleet       = regex("^https://(?P<host>[^/:]+)(?::(?P<port>[0-9]+))?", var.fleet_server_url)
+  fleet_reach = var.fleet_agent_version == null ? [] : ["raw.githubusercontent.com:443", "${local.fleet.host}:${coalesce(local.fleet.port, "443")}"]
+  reach       = var.check_preseed == null ? [] : concat([var.check_preseed, "deb.debian.org:80"], local.fleet_reach)
 }
 
 module "cloud_init" {
@@ -45,6 +55,7 @@ module "cloud_init" {
   fleet_agent_version = var.fleet_agent_version
   fleet_server_url    = var.fleet_server_url
   test_disk_gb        = var.disk_gb
+  test_reach          = local.reach
 }
 
 module "vm" {
@@ -52,7 +63,7 @@ module "vm" {
 
   name       = var.name
   placement  = module.placement.placement
-  network_id = module.placement.network_ids.protected # beside the console host, like the build VM (owner, 2026-12-08)
+  network_id = var.image_network == null ? module.placement.network_ids.protected : module.placement.tenant_network_id # the build VM's
   num_cpus   = 1
   memory     = 2048
   disk_gb    = var.disk_gb

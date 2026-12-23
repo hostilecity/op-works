@@ -102,6 +102,7 @@ RSpec.describe LegacyTenantDeletion do
   end
 
   it "refuses the console's own tenant while config/console.yml names it" do
+    console_vm_in!
     platform = Tenant.find_by!(key: "legacy/platform")
     platform.update!(root_resources: 0, root_checked_at: Time.current, root_check_run: check_run, root_files: %w[backend.tf], root_port_groups: [])
     expect(described_class.new(tenant: platform).refusal)
