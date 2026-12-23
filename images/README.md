@@ -43,6 +43,7 @@ The console's worker runs this template every Sunday at 03:00 UTC, and on demand
 - `insecure_connection = false`: the ESXi host's certificate is checked against the vSphere integration's pin (or the system's CAs).
 - `admin_user`: the Instance access user from Settings, given passwordless sudo in the image (`roles/harden/tasks/sudo.yml`). Unset, `engineer`.
 - `preseed_url`: the build VM fetches its preseed from the console host's preseed server (the `preseed` Kamal accessory at `IMAGE_BUILD_HTTP`) instead of Packer's own HTTP server, so the worker publishes no port. The preseed holds only a crypt hash of the build user's password, on hand builds too (`bcrypt` in the template).
+- `network`: only when `IMAGE_BUILD_NETWORK` is set, for builds in a tenant of their own (`docs/runbooks/image-tenant.md`). The worker then checks that network first, from a throwaway VM `check-<image version>` made from an image it has.
 - `output_root`: the worker's volume, `/rails/storage/images`, so the OVA is `/rails/storage/images/<version>/<version>.ova`.
 - `image_version`: `debian13-<ISO year>-w<ISO week>`, with `-2`, `-3`… for more builds in one week.
 
@@ -52,7 +53,7 @@ The console records the build's facts on its Images page: the Debian release, th
 
 **A worker stopped mid-build** (killed, or the host went down) leaves its build VM on the host, named after the image version (`debian13-<year>-w<week>`). Delete it in the ESXi host client. The console fails that build's image, and removes its partial output when the worker starts again.
 
-**The test boot** (P3-GATES, ADR 0014): after the build, the worker makes a throwaway VM, `test-<image version>`, from the OVA with `tf-config/test-boot`, reads the gates it reports through guestinfo, and destroys it. A worker stopped during the test leaves that VM: delete it in the ESXi host client too. A build whose test VM couldn't be destroyed fails, saying so.
+**The test boot** (P3-GATES, ADR 0014): after the build, the worker makes a throwaway VM, `test-<image version>`, from the OVA with `tf-config/test-boot`, reads the gates it reports through guestinfo, and destroys it. A worker stopped during the test, or the network check, leaves that VM: delete it in the ESXi host client too. A build whose test VM couldn't be destroyed fails, saying so.
 
 ## Check a VM from the image (for #16)
 

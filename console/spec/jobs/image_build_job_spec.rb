@@ -120,6 +120,7 @@ RSpec.describe Runs::ImageBuildJob do
     expect(destroy["args"].grep(/\A-var/)).to eq(apply["args"].grep(/\A-var/))
     expect(apply["env"]).to include("TF_VAR_vsphere_password" => "vsphere-#{'p' * 20}", "TF_VAR_cloudflare_api_token" => "cf-token-#{'c' * 30}")
     expect(log).not_to include("cf-token-#{'c' * 30}")
+    expect((build["args"] + apply["args"]).grep(/network/)).to be_empty # the template's and the test boot's own, as before IMAGE_BUILD_NETWORK
     expect(workspaces.children.map { _1.basename.to_s }).not_to include(run.id.to_s) # the workspace is gone
   end
 
@@ -408,6 +409,79 @@ RSpec.describe Runs::ImageBuildJob do
       described_class.perform_now(run.id)
       expect(Image.sole.version).to eq("#{taken.basename}-2")
       expect(taken.join("x.ova")).to exist
+    end
+  end
+
+  # A tenant of the builds' own (docs/runbooks/image-tenant.md). Unset, nothing names a network: every spec above.
+  describe "on the network IMAGE_BUILD_NETWORK names" do
+    let(:old) do
+      FileUtils.mkdir_p(images.join("debian13-2026-w40"))
+      ova = images.join("debian13-2026-w40/debian13-2026-w40.ova").tap { _1.write("an ova") }
+      Image.create!(family: "debian13", version: "debian13-2026-w40", state: "built", build_run: run, built_at: 1.week.ago, commit_sha: "a" * 40, iso_sha256: "b" * 64, ova_sha256: "c" * 64, ova_path: ova.to_s)
+    end
+    let(:new) { Image.where.not(id: old.id).sole }
+
+    def reports(reach) = readings.unshift(VsphereGuestinfo::Reading.new(tools_running: true, values: { "guestinfo.opworks.test" => { started: "ok", cloud_init: "ok", reach: }.compact.to_json }))
+
+    before do
+      allow(ENV).to receive(:[]).with("IMAGE_BUILD_NETWORK").and_return("t_images")
+      allow_any_instance_of(VsphereGuestinfo).to receive(:ipv4).and_return("10.27.192.20")
+      allow(Socket).to receive(:tcp).with("10.27.192.20", 22, connect_timeout: 5).and_yield.and_return(true)
+      old
+    end
+
+    it "checks it from a VM made from the image there is, then builds and test-boots there" do
+      reports("ok")
+      described_class.perform_now(run.id)
+      expect(run.reload.state).to eq("succeeded")
+      check, test = tool_calls("terraform", "apply").map { _1["args"] }
+      expect(check).to include("-var=name=check-#{new.version}", "-var=image_ovf=#{old.ova_path}", "-var=image_network=t_images", "-var=check_preseed=192.168.1.10:8800", "-var=fleet_agent_version=0.4.2")
+      expect(test).to include("-var=name=test-#{new.version}", "-var=image_ovf=#{new.ova_path}", "-var=image_network=t_images")
+      expect(test.grep(/check_preseed/)).to be_empty
+      expect(tool_calls("packer", "build").sole["args"]).to include("-var=network=t_images")
+      expect(calls.map { _1.values_at("tool", "args").flatten.first(2) } & [ %w[terraform apply], %w[terraform destroy], %w[packer build] ]).to eq([ %w[terraform apply], %w[terraform destroy], %w[packer build] ])
+      expect(lines(run)).to include("Network check: check-#{new.version} removed.", "Network t_images: a VM there reaches what a build needs, and the worker reaches it.")
+    end
+
+    it "builds nothing when something can't be reached, saying what, and removes the VM" do
+      reports("deb.debian.org:80, 192.168.1.10:8800")
+      described_class.perform_now(run.id)
+      expect(new).to have_attributes(state: "failed", failure: "VMs on network t_images can't reach deb.debian.org:80, 192.168.1.10:8800: see docs/runbooks/image-tenant.md. Nothing was built.")
+      expect(tool_calls("packer")).to be_empty
+      expect(tool_calls("terraform", "destroy").size).to eq(1)
+    end
+
+    it "says when the console can't get into a VM there, when it got no address, and when that can't be told" do
+      failure = lambda do |reach = "ok"|
+        reports(reach)
+        described_class.perform_now(Image.build!(family: "debian13", actor: operator).id)
+        Image.order(:id).last.failure
+      end
+      run.update_columns(state: "succeeded", finished_at: Time.current) # one queued build at a time
+      allow(Socket).to receive(:tcp).and_raise(Errno::ETIMEDOUT)
+      expect(failure.()).to eq("The console can't reach VMs on network t_images over SSH: see docs/runbooks/image-tenant.md. Nothing was built.")
+      expect(failure.("deb.debian.org:80")).to start_with("VMs on network t_images can't reach deb.debian.org:80, and the console can't reach VMs on network t_images over SSH: see")
+      allow_any_instance_of(VsphereGuestinfo).to receive(:ipv4).and_return(nil)
+      expect(failure.()).to eq("A VM on network t_images got no address: see docs/runbooks/image-tenant.md. Nothing was built.")
+      allow_any_instance_of(VsphereGuestinfo).to receive(:ipv4).and_raise(VsphereGuestinfo::Error, "the host answered HTTP 500")
+      expect(failure.()).to eq("Network t_images couldn't be checked: couldn't read the VM over the vSphere API: the host answered HTTP 500. Nothing was built.")
+      readings.unshift(VsphereGuestinfo::Reading.new(tools_running: true, values: { "guestinfo.opworks.test" => "{" }))
+      described_class.perform_now(Image.build!(family: "debian13", actor: operator).id)
+      expect(Image.order(:id).last.failure).to eq("Network t_images couldn't be checked: the VM's report wasn't JSON. Nothing was built.")
+      FileUtils.touch(fake.join("apply_fails"))
+      expect(failure.()).to match(/\ANetwork t_images couldn't be checked: Terraform couldn't create or start check-\S+: see the log above\. Nothing was built\.\z/)
+      expect(tool_calls("packer")).to be_empty
+    end
+
+    it "goes on without the check while there is no image to make a VM from, and refuses a name that isn't one" do
+      FileUtils.rm_rf(images.join(old.version))
+      described_class.perform_now(run.id)
+      expect(new).to be_built
+      expect(lines(run)).to include("Network t_images isn't checked: there is no image yet to make a VM from.")
+      allow(ENV).to receive(:[]).with("IMAGE_BUILD_NETWORK").and_return("x\ny")
+      again = Image.build!(family: "debian13", actor: operator)
+      described_class.perform_now(again.id)
+      expect(lines(again).last).to include("IMAGE_BUILD_NETWORK isn't a port group's name")
     end
   end
 

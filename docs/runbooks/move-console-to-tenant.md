@@ -163,7 +163,7 @@ While lb, the runner and image builds' VMs are on the legacy protected /24, they
 
 - **lb's tunnel** to the console's HTTPS (kamal-proxy, 443);
 - **the deploy runner's** SSH and Kamal;
-- **image builds' preseed fetch,** from the build VM to `IMAGE_BUILD_HTTP`'s port.
+- **image builds' preseed fetch,** from the build VM to `IMAGE_BUILD_HTTP`'s port. If builds are in a tenant already (`IMAGE_BUILD_NETWORK`), this /24's rule doesn't cover them: after the move, change their rule as [image-tenant.md](image-tenant.md), step 2 says.
 
 So `platform`'s **Access** tab needs no inbound rule for the move, and the console needs no exposed port on its **Network** card.
 

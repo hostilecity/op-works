@@ -26,7 +26,7 @@
   # credentials themselves are never in the environment; they are sealed in the database (CredentialBox).
   # The worker alone sends alert mail (P1-DEPLOY, Alerts): the SMTP password is its secret, the rest plain settings.
   worker_secrets = %w[CREDENTIALS_PRIVATE_KEY SMTP_PASSWORD]
-  worker_plain = %w[SMTP_ADDRESS SMTP_PORT SMTP_USERNAME MAIL_FROM ALERT_EMAIL IMAGE_BUILD_HTTP]
+  worker_plain = %w[SMTP_ADDRESS SMTP_PORT SMTP_USERNAME MAIL_FROM ALERT_EMAIL IMAGE_BUILD_HTTP IMAGE_BUILD_NETWORK]
   # Where an image build's VM fetches its preseed (P3-BUILD): a private LAN address of the console host and a port, on
   # which the preseed accessory alone listens. Not the worker: Kamal starts a new worker before it stops the old one, so
   # a port of the worker's would clash on every deploy (review R93-1). Unset: no accessory, and builds fail saying so.
