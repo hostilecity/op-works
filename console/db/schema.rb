@@ -137,6 +137,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_23_200000) do
     t.jsonb "rename_facts"
     t.string "rename_step", limit: 16
     t.jsonb "unmoved_files", default: [], null: false
+    t.string "console_key", limit: 64
     t.index ["apply_run_id"], name: "index_change_requests_on_apply_run_id"
     t.index ["fleet_run_id"], name: "index_change_requests_on_fleet_run_id"
     t.index ["move_change_request_id"], name: "index_change_requests_on_move_change_request_id"
@@ -329,6 +330,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_23_200000) do
     t.string "fleet_liveness", limit: 16
     t.datetime "fleet_read_at"
     t.string "mac_address", limit: 17
+    t.string "console_key", limit: 64
     t.index ["last_plan_run_id"], name: "index_instances_on_last_plan_run_id"
     t.index ["name"], name: "index_instances_current_name", unique: true, where: "(removed_at IS NULL)"
     t.index ["tenant", "name"], name: "index_instances_on_tenant_and_name", unique: true

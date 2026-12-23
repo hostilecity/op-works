@@ -62,7 +62,7 @@ class VmRequest
 
   # Where a problem's attribute is put right. RequestLock's own refusals are on base.
   STEP_OF = { tenant: "instance", name: "instance", dns_zone: "instance", size: "instance", vcpus: "instance", memory_gb: "instance", disk_gb: "instance", capacity: "instance",
-              accept_warning: "instance", image: "instance", volumes: "volumes", services: "services", base: "review" }.freeze
+              accept_warning: "instance", image: "instance", access: "instance", volumes: "volumes", services: "services", base: "review" }.freeze
 
   # What Review showed isn't what would be requested now: another tab's save, a new image, a changed size.
   class Changed < StandardError; end
@@ -79,6 +79,7 @@ class VmRequest
     validate :dns_zone_is_offered
     validate :size_is_known
     validate :image_is_set
+    validate :console_can_sign_in
     validate :fits_capacity
   end
   validate :volumes_fit, :kept_volumes_are_taken, if: -> { checking?("volumes") }
@@ -469,6 +470,11 @@ class VmRequest
     return errors.add(:dns_zone, "Choose a domain") if chosen_zone.nil?
 
     errors.add(:dns_zone, "#{chosen_zone} isn't a domain the Cloudflare token reached at its last check: choose another") unless zones.include?(chosen_zone)
+  end
+
+  # The console puts its own key on the instance (Runs::ConsoleKey): without one it could never sign in.
+  def console_can_sign_in
+    why = Integrations::InstanceAccess.refusal and errors.add(:access, why, fix: :vm_access)
   end
 
   # The services chosen fit the catalog, each path's disk is chosen, their secrets are set, and the worker can reach the VM

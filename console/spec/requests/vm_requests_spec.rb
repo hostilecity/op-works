@@ -15,6 +15,7 @@ RSpec.describe "Request instance", :request_steps, :signed_in, type: :request do
   before do
     allow(Rails.configuration.x.console).to receive(:[]).and_call_original
     allow(Rails.configuration.x.console).to receive(:[]).with(:default_image).and_return(image)
+    vm_access!
     HostCapacity.create!(vcpus: 16, memory_gb: 32, disk_gb: 500, set_by_label: "owner@example.com")
     # A VM is made only in a ready new tenant whose root is written (ADR 0021, ADR 0023 point 4).
     new_tenant!("fleet", posture: "protected", vlan_id: 2701, subnet: "10.27.192.0/28", state: "ready", interface_identifier: "opt9", root_written: true)
@@ -368,8 +369,6 @@ RSpec.describe "Request instance", :request_steps, :signed_in, type: :request do
       follow
     end
 
-    def vm_access! = Integration.transaction { Integration.for("vm_access").change!(settings: { user: "engineer" }, secret: "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXk=\n-----END OPENSSH PRIVATE KEY-----", actor: operator) }
-
     def bucket! = Integration.transaction { Integration.for("backup_bucket").change!(settings: { bucket: "op-works-backups" }, secret: BackupBundle.credential, actor: operator) }
 
     it "offers no service before a plan has recorded the catalog, and Skip goes on" do
@@ -388,7 +387,6 @@ RSpec.describe "Request instance", :request_steps, :signed_in, type: :request do
 
     it "refuses services ticked on a page whose catalog can't be read any more, rather than sending the request without them" do
       StoredCatalog.record!(catalog:, commit_sha: "c" * 40)
-      vm_access!
       show_services!
       StoredCatalog.delete_all
       press("services", cards("docker", "no such/role", inputs: { postgres: { app_password: "hunter2" } }))
@@ -411,6 +409,8 @@ RSpec.describe "Request instance", :request_steps, :signed_in, type: :request do
     it "says Instance access isn't set up, in place of the cards" do
       StoredCatalog.record!(catalog:, commit_sha: "c" * 40)
       show_services!
+      Integration.for("vm_access").destroy! # since its first step
+      open_step("services")
       expect(page.at_css("#no_access").text).to include("Services can’t be installed until Instance access is set up.")
       expect(page.css(".pk")).to be_empty
       press("services", cards("docker"))
@@ -427,7 +427,6 @@ RSpec.describe "Request instance", :request_steps, :signed_in, type: :request do
 
     it "shows the catalog's cards, PostgreSQL's inputs and backups, and adds and locks what a service needs" do
       StoredCatalog.record!(catalog:, commit_sha: "c" * 40)
-      vm_access!
       show_services!
       # Not the GitHub runner (RUNNER-REGISTRATION-SCOPE): its target is chosen on the instance's Services tab.
       expect(page.css(".pk b").map(&:text)).to eq([ "Docker", "PostgreSQL", "Plausible", "Fleet agent" ])
@@ -455,7 +454,6 @@ RSpec.describe "Request instance", :request_steps, :signed_in, type: :request do
 
     it "says what outbound access a service needs in a tenant that lets nothing out, and not in a public one" do
       StoredCatalog.record!(catalog:, commit_sha: "c" * 40)
-      vm_access!
       show_services!
       expect(card("plausible").at_css(".rs-callout").text.squish).to start_with("Needs outbound access to ghcr.io and pkg-containers.githubusercontent.com and Docker Hub")
       expect(card("plausible").at_css(".rs-callout a")["href"]).to eq(tenant_path("fleet", tab: "access"))
@@ -468,7 +466,6 @@ RSpec.describe "Request instance", :request_steps, :signed_in, type: :request do
 
     it "writes the services file beside the instance's in one change, with PostgreSQL's backups, and says why it can't" do
       StoredCatalog.record!(catalog:, commit_sha: "c" * 40)
-      vm_access!
       problems = lambda do |inputs, backups = { choice: "none" }|
         ask(services: cards("postgres", inputs: { postgres: inputs }, backups:))
         page.css("#card_postgres .rs-err").map { _1.text.squish }
@@ -500,7 +497,6 @@ RSpec.describe "Request instance", :request_steps, :signed_in, type: :request do
 
     it "takes a service alone, and malformed fields as nothing" do
       StoredCatalog.record!(catalog:, commit_sha: "c" * 40)
-      vm_access!
       ask(services: { shown: "1", selected: "x", inputs: "y", backups: "z", disks: "w" })
       expect(ChangeRequest.sole.paths.size).to eq(1)
       another_request!
@@ -512,7 +508,6 @@ RSpec.describe "Request instance", :request_steps, :signed_in, type: :request do
     # apply; nothing is pre-registered and no token is held before then.
     it "writes the fleet agent to the services file like any service, once fleet-cmdb is set up" do
       StoredCatalog.record!(catalog:, commit_sha: "c" * 40)
-      vm_access!
       show_services!
       expect(page.at_css("#vm_request_services_fleet_agent")["disabled"]).to be_nil
       ask(services: cards("fleet_agent"))
@@ -533,7 +528,6 @@ RSpec.describe "Request instance", :request_steps, :signed_in, type: :request do
     # Owner, 2026-12-17: the Services step offers fleet-cmdb's releases as the install dialog does, the latest chosen.
     it "offers fleet-cmdb's releases on the fleet agent's card, the latest chosen, and refuses while they can't be read" do
       StoredCatalog.record!(catalog:, commit_sha: "c" * 40)
-      vm_access!
       Integration.transaction { Integration.for("fleet_cmdb").change!(settings: { url: "https://fleet.example.lan", dashboard_url: "https://fleet.example.com" }, secret: "svc_#{'a' * 20}.#{'s' * 43}", actor: operator) }
       stub_fleet_releases(tags: %w[0.1.1 0.2.0 0.3.0])
       show_services!
@@ -557,7 +551,6 @@ RSpec.describe "Request instance", :request_steps, :signed_in, type: :request do
 
     it "doesn't offer the fleet agent where no release supports the family (ADR 0020)" do
       StoredCatalog.record!(catalog:, commit_sha: "c" * 40)
-      vm_access!
       stub_const("VmRequest::FAMILY", "ubuntu2604")
       show_services!
       expect(page.at_css("#vm_request_services_fleet_agent")["disabled"]).to eq("disabled")

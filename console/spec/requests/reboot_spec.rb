@@ -54,6 +54,7 @@ RSpec.describe "Reboot", :signed_in, type: :request do
   def line = [ text("#reboot_line .msg"), page.css("#reboot_line .end a, #reboot_line .end button").map(&:text) ]
 
   before do
+    vm_access!
     built = Run.create!(job_type: "image_build", state: "succeeded", parameters: { "family" => "debian13" }, **Run.starter_columns(operator))
     Image.create!(family: "debian13", version: "debian13-2026-w51", state: "built", build_run: built, built_at: 1.week.ago, commit_sha: "a" * 40, iso_sha256: "b" * 64, ova_sha256: "c" * 64,
                   ova_path: "/rails/storage/images/debian13-2026-w51/debian13-2026-w51.ova", promoted_at: 1.day.ago)
