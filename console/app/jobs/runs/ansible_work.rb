@@ -11,6 +11,13 @@ module Runs
   # storage/ssh/known_hosts in the worker container forgets the old one (docs/runbooks/console-setup.md). The one
   # exception is a rebuild's own volumes run, after its apply replaced the VM (with_rebuilt_host_key), which never
   # forgets the pinned key before it has reached the new VM.
+  #
+  # A run connects to the inventory's name, but for a while after a request created the VM (NEW_FOR): a resolver asked for
+  # the name before its record was there may remember "no such name" for up to half an hour. Then it connects to the
+  # address the VM's guest tools report over the vSphere API, on its tenant's own network. What is trusted stays the same:
+  # the key is pinned and checked under the instance's own DNS name (HostKeyAlias), never the address, in the shared file,
+  # on first use for a new VM and as pinned from then on. An inventory name that isn't that name is never paired with the
+  # address (own_name?), so no key is pinned under another name.
   module AnsibleWork
     extend ActiveSupport::Concern
     include TerraformWork
@@ -30,9 +37,11 @@ module Runs
     ENV_LOOKUP = /lookup\('env',\s*'(?<name>[A-Z][A-Z0-9_]{0,62})'\)/
     # An inventory host name the worker may write into known_hosts, or pass as a host key alias.
     HOST_NAME = /\A[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?\z/i
-    # How long a rebuilt instance's guest tools may take to report its address.
+    # How long a new or rebuilt instance's guest tools may take to report its address.
     ADDRESS_WAIT = 10.minutes
     ADDRESS_POLL = 5
+    # How long after its request was merged an instance is new: its apply, its first install and Cloudflare's 30 minutes.
+    NEW_FOR = 2.hours
 
     # status: ansible-playbook's exit status, which is not 0 when a host failed or was unreachable, or the play stopped.
     Recap = Data.define(:ok, :changed, :unreachable, :failed, :status) do
@@ -50,7 +59,10 @@ module Runs
     private
 
     # The inventory's name for the VM called name in the tenant (its key), from the clone's inventory, or Runs::Failure.
-    def ansible_host(log, workspace, tenant, name)
+    # The playbooks after it connect to that name, or to a new instance's address (reach_new). by_name: the caller says
+    # where itself. renaming: a rename's own run, which says itself which key it takes (Runs::RenameAnsible).
+    def ansible_host(log, workspace, tenant, name, by_name: false, renaming: false)
+      @ansible_address = @host_key_alias = @pinned_only = nil # an earlier host's, in the same run
       out = workspace.join("inventory.json")
       ansible(log).run([ "ansible-inventory", "--list" ], env: ansible_env(workspace), chdir: workspace.join("repo/ansible").to_s, stdout_to: out.to_s)
       inventory = JSON.parse(out.read)
@@ -61,10 +73,85 @@ module Runs
       steering = @hostvars.keys.grep(/\Aansible_/)
       raise Runs::Failure.new("refused", "the inventory sets #{steering.sort.join(', ')} for #{name}: where Ansible connects is the worker's to say") if steering.any?
 
-      hosts.keys.first
+      host = hosts.keys.first
+      pin_renamed!(tenant, name, host) unless renaming
+      reach_new(log, host, tenant, name) unless by_name
+      host
     rescue JSON::ParserError
       raise Runs::Failure.new("error", "ansible-inventory gave no inventory")
     end
+
+    # A DNS rename moves the instance's pinned SSH host key to its new name, after its merge. Until it has, no other run
+    # connects: under the new name nothing is pinned, so any key would be taken, and given the run's secrets. From then on,
+    # until a rebuild gives the instance new keys, only the pinned one is taken: a key that couldn't be moved is put there by
+    # hand (docs/runbooks/console-setup.md), never taken on trust.
+    def pin_renamed!(tenant, name, host)
+      rename = ChangeRequest.latest_dns_rename(tenant, name, host) or return
+      raise Runs::Failure.new("refused", rename.host_key_refusal(host)) unless rename.host_key_settled?
+
+      @pinned_only = true
+    end
+
+    # The request that created the instance, while it is new (NEW_FOR), or nil.
+    def creating_request(tenant, name)
+      ChangeRequest.where(kind: "request", state: "applied", root: tenant, target_path: Generated::Writer.path_for(tenant, name)).where(merged_at: NEW_FOR.ago..).order(:id).last
+    end
+
+    # A new instance's address for the runs that follow its first install (its check, its tunnel's, runner's and
+    # PostgreSQL's reads, disk sizes), whose name may not be known yet. One that can't be read, or isn't on its tenant's
+    # network, is never used: those runs go by name, as they do for any other instance.
+    def reach_new(log, host, tenant, name)
+      change = creating_request(tenant, name) or return
+      return log.console("#{name} is new, but the inventory's name for it (#{host}) isn't its own: connecting by that name.") unless own_name?(host, change)
+
+      vsphere = Integration.for("vsphere")
+      return unless vsphere.set_up? && HOST_NAME.match?(host)
+
+      password = vsphere.credential
+      log.add_secret("vsphere_password", password)
+      address = guest_reader(vsphere.settings, password).ipv4(name)
+      _, addresses = vm_network(change, Tenant.by_key(tenant))
+      return log.console("#{name} is new, but its guest tools report no address on its tenant's network: connecting by name.") unless address && addresses&.cover?(IPAddr.new(address).to_i)
+
+      @ansible_address = address
+      @host_key_alias = host
+      log.console("#{name} is new: connecting to #{host} at #{address}, the address its guest tools report.")
+    rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable, CredentialBox::Unreadable, CredentialBox::NoKey => e
+      log.console("#{name} is new, but its address couldn't be read over the vSphere API (#{log.mask(e.message)}): connecting by name.")
+    end
+
+    # Whether the inventory's name for the VM the change created or rebuilt is its own DNS name, in its own zone: the one
+    # main gives it now, which a rename of the DNS name alone may have changed since. A file from before VM-DNS-ZONE says no
+    # zone, so there is nothing to compare. When the last merged change deleted its file, only someone else can have put it
+    # back: its name isn't the console's to know.
+    def own_name?(host, change)
+      _, values = last_written(change)
+      return false unless values
+
+      own = Generated::InstanceFile.full_dns_name(values)
+      own.nil? || own == host
+    end
+
+    # [the last merged change of the instance's file, the values it wrote, or nil when it wrote none].
+    def last_written(change)
+      name = change.instance_name
+      last = ChangeRequest.merged_newest_first.where(target_path: Generated::Writer.path_for(change.root, name)).first || change
+      [ last, last.files.filter_map { _1["write"] }.find { _1["name"] == name } ]
+    end
+
+    # Why the inventory's name isn't taken as the instance's, and what puts it right: the inventory reads main's file, so only
+    # that file can.
+    def refuse_other_name!(host, change, name, stopped)
+      last, values = last_written(change)
+      unless values
+        raise Runs::Failure.new("refused", "#{name}'s file is on main, but its last change here (##{last.id}, #{last.title}) deleted it: #{stopped}. Remove the file from main, then request #{name} again")
+      end
+
+      own = Generated::InstanceFile.full_dns_name(values)
+      raise Runs::Failure.new("refused", "main's file calls #{name} #{host}, but change ##{last.id} named it #{own}: #{stopped}. Put that name back in the file on GitHub, then Retry")
+    end
+
+    def guest_reader(settings, password) = VsphereGuestinfo.new(settings:, password:, beat: -> { @run.beat! || raise(Runs::Ended) })
 
     # The service secrets the host's inputs name, as environment variables, each masked in the log first. Refuses when
     # one isn't set in Settings, Service secrets: Ansible would set an empty password.
@@ -107,12 +194,15 @@ module Runs
               "OP_WORKS_AGE_RECIPIENT" => Integrations::BackupBucket.recipient(bundle["age_identity"]) }
       return env.merge("OP_WORKS_BACKUP_WRITER_KEY" => bundle["writer"].to_json) unless method == "pgbackrest"
 
-      passphrase = Integrations::BackupBucket.passphrase(bundle["age_identity"], @hostvars.fetch("instance_name"))
+      passphrase = Integrations::BackupBucket.passphrase(bundle["age_identity"], backup_folder)
       log.add_secret("pgbackrest_passphrase", passphrase)
       env.merge("OP_WORKS_BACKUP_PGBACKREST_KEY" => bundle["pgbackrest"].to_json, "OP_WORKS_PGBACKREST_PASSPHRASE" => passphrase)
     rescue Integrations::BackupBucket::Unreadable => e
       raise Runs::Failure.new("error", "the Backup bucket can't be used: #{e.message}. Test it in Settings, Integrations")
     end
+
+    # The host's folder in the Backup bucket: its instance's name, or its first one once it was renamed (INSTANCE-RENAME).
+    def backup_folder = @hostvars["backup_agent_folder"] || @hostvars.fetch("instance_name")
 
     # ansible-playbook for one host: --check changes nothing. No --diff: it prints rendered templates, which can hold a
     # secret in a form the log can't mask. The service secrets come first, so none can replace the worker's own settings.
@@ -121,7 +211,11 @@ module Runs
     #
     # tags: only these roles' plays. extra_vars: role variables this run alone sets (a minor upgrade's postgres_pull),
     # given before the connection, which still beats them.
+    #
+    # An instance with Cloudflare Tunnel is given who is in maintenance too (INSTANCE-MAINTENANCE), in a check as well: its
+    # role uses it only for an instance's first route there, or with no record of its own.
     def playbook(log, workspace, host, env, check:, file: "playbook.yml", tags: nil, extra_vars: nil)
+      extra_vars = Maintenance.playbook_vars.merge(extra_vars.to_h) if file == "playbook.yml" && @hostvars.to_h.key?("cloudflare_tunnel_tunnel_name")
       argv = [ "ansible-playbook", file, "--limit", host, *([ "--tags", tags.join(",") ] if tags), *([ "--extra-vars", extra_vars.to_json ] if extra_vars),
                "--extra-vars", "@#{connection_vars(workspace)}", *("--check" if check) ]
       after = @run.log_lines.maximum(:position) || 0
@@ -148,7 +242,7 @@ module Runs
     end
 
     # The connection, as extra variables (the highest precedence): user, key, port and SSH options. A run that read the
-    # VM's address itself (@ansible_address, Runs::ServicesRestartJob) connects there, with the inventory's name as the
+    # VM's address itself (@ansible_address: reach_vm!, reach_new, Runs::ServicesRestartJob) connects there, with the inventory's name as the
     # host key alias, so the key pinned for that name still applies.
     def connection_vars(workspace)
       path = workspace.join("ssh/connection.json")
@@ -162,9 +256,10 @@ module Runs
     end
 
     # known_hosts: the shared file, but a rebuild's first contact, which pins into a file of its own run
-    # (with_rebuilt_host_key).
+    # (with_rebuilt_host_key). After a DNS rename only a key pinned already is taken (@pinned_only: pin_renamed!, and the
+    # rename's own runs, Runs::RenameAnsible).
     def ssh_args(workspace)
-      "-o UserKnownHostsFile=#{@first_contact_hosts || self.class::KNOWN_HOSTS.()} -o StrictHostKeyChecking=accept-new -o IdentitiesOnly=yes -o ControlMaster=auto " \
+      "-o UserKnownHostsFile=#{@first_contact_hosts || self.class::KNOWN_HOSTS.()} -o StrictHostKeyChecking=#{@pinned_only && !@first_contact_hosts ? 'yes' : 'accept-new'} -o IdentitiesOnly=yes -o ControlMaster=auto " \
         "-o ControlPersist=60s -o ControlPath=#{workspace.join('ssh')}/cm-%C#{" -o HostKeyAlias=#{@host_key_alias}" if @host_key_alias}"
     end
 
@@ -180,7 +275,7 @@ module Runs
     def with_rebuilt_host_key(change, log, workspace, host, tenant:, name:)
       return yield unless change&.kind == "rebuild" && change.applied? && change.host_key_retrust_at
 
-      reach_rebuilt!(log, host, change, Tenant.by_key(tenant), name)
+      reach_vm!(log, host, change, Tenant.by_key(tenant), name, stopped: "its new SSH host key isn't trusted", first_contact: true)
       ansible_env(workspace) # makes ssh/
       first = workspace.join("ssh/first_contact_known_hosts")
       FileUtils.touch(first)
@@ -194,20 +289,23 @@ module Runs
       result
     end
 
-    # Where the rebuilt VM is: what its guest tools report, waited for, and only on the network its file puts it on: its
-    # tenant's pool, or a legacy tenant's network's /24 (Tenants.legacy_subnet). Any other address, such as a second
+    # Where a VM the change created or rebuilt is: what its guest tools report, waited for, and only on the network its
+    # file puts it on: its tenant's pool, or a legacy tenant's network's /24 (Tenants.legacy_subnet). Any other address, such as a second
     # card's, is refused, and so is a tenant or a network the console doesn't know (review of #359). The play connects
-    # there, with the inventory's name as the host key alias. first_contact: the volumes run's, which trusts the new SSH host key; else the services install
-    # after it, as the rebuild may have changed the address (its first rebuild gives an instance a MAC address of its
-    # own; owner, 2026-12-21) and its DNS record, which the inventory's name resolves, may still give the old one.
-    def reach_rebuilt!(log, host, change, tenant, name, first_contact: true)
+    # there, with the inventory's name as the host key alias, so its key is pinned or checked under that name.
+    # - A request's volumes run and first install: the worker's resolver may not know the new name yet.
+    # - A rebuild's volumes run (first_contact), which trusts the new SSH host key, and the services install after it: the
+    #   rebuild may have changed the address (its first rebuild gives an instance a MAC address of its own; owner,
+    #   2026-12-21), and its DNS record may still give the old one.
+    # stopped: what wasn't done, for a failure's words.
+    def reach_vm!(log, host, change, tenant, name, stopped:, first_contact: false)
       raise Runs::Failure.new("refused", "the inventory's name for #{name} (#{host}) isn't a host name") unless HOST_NAME.match?(host)
+      refuse_other_name!(host, change, name, stopped) unless own_name?(host, change)
 
-      stopped = first_contact ? "its new SSH host key isn't trusted" : "nothing was installed"
-      where, addresses = rebuilt_network(change, tenant)
+      where, addresses = vm_network(change, tenant)
       raise Runs::Failure.new("refused", "the console knows no network #{name}'s address must be on, so it can't be checked: #{stopped}") unless addresses
 
-      guest = VsphereGuestinfo.new(settings: @integrations.fetch("vsphere").settings, password: @credentials.fetch("vsphere"), beat: -> { @run.beat! || raise(Runs::Ended) })
+      guest = guest_reader(@integrations.fetch("vsphere").settings, @credentials.fetch("vsphere"))
       deadline = Time.current + ADDRESS_WAIT
       address = nil
       until (address = guest.ipv4(name)) || Time.current > deadline
@@ -226,9 +324,9 @@ module Runs
       raise Runs::Failure.new("error", "the worker couldn't read #{name}'s address over the vSphere API (#{log.mask(e.message)}): #{stopped}. Retry once it can")
     end
 
-    # The network a rebuilt VM's address must be on, in words, and its addresses as a range of integers; nil when there
-    # is none to check against.
-    def rebuilt_network(change, tenant)
+    # The network a new or rebuilt VM's address must be on, in words, and its addresses as a range of integers; nil when
+    # there is none to check against.
+    def vm_network(change, tenant)
       return nil unless tenant
 
       unless tenant.legacy?
@@ -301,6 +399,13 @@ module Runs
         end
         Runs::ChangeSummary::ServiceRules::Facts.new(before: was, after:, catalog:, recaps:)
       end
+    end
+
+    # On the console's own instance, refuses services that would take away the database the worker uses (ServicesRequest's
+    # words), before anything runs.
+    def refuse_console_restart!(change, services)
+      refusal = ServicesRequest.console_refusal(change.root, change.instance_name, services) or return
+      raise Runs::Failure.new("refused", "#{refusal} Nothing was applied")
     end
 
     # What a check's recap says, for a change's plan summary.

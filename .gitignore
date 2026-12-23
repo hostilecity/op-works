@@ -22,6 +22,10 @@ tf-config/test-moves/spike.tfvars
 tf-config/test-moves/out/
 # The rename and volume-delete spike (docs/runbooks/rename-and-volume-delete-spike.md): its values, state and answers.
 tf-config/test-rename/out/
+# The acceptance session (docs/runbooks/acceptance-session.md): its answers, and the trial password until clean.
+docs/runbooks/acceptance-session/out/
+# The firewall inventory (docs/runbooks/firewall-cleanup/inventory.py): it shows how the network is protected.
+docs/runbooks/firewall-cleanup/out/
 ansible/.secrets
 # Packer templates are committed; variable files (which may hold credentials) are not.
 !images/*.pkr.hcl

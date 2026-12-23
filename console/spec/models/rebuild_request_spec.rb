@@ -36,7 +36,10 @@ RSpec.describe RebuildRequest do
 
   def refusal = described_class.new(instance: instance.reload).refusal
 
-  before { image!("debian13-2026-w51") }
+  before do
+    image!("debian13-2026-w51")
+    vm_access!
+  end
 
   it "opens a change that writes its file again with the current image and its marker set to the change's own id, volumes as they are" do
     expect(described_class.new(instance:).new_mac?).to be(true)
@@ -91,6 +94,9 @@ RSpec.describe RebuildRequest do
     instance.update!(protected: false, disk_count: 3)
     expect(refusal).to eq("db-1 has disks its file doesn't declare: rebuild it in a pull request.")
     instance.update!(disk_count: 2)
+    vm_access!(state: "failed") # its new disk would let the console in with this key alone
+    expect(refusal).to eq("Instance access failed its last test, so the console couldn't sign in to the instance. Set it up in Settings, Integrations, then rebuild db-1.")
+    vm_access!
     # A static MAC address outside ESXi's range, which ESXi refuses at power-on (owner, 2026-12-21).
     requested.update_columns(files: [ { "write" => values.merge("mac_address" => mac) } ])
     expect(refusal).to eq("Its file sets the MAC address #{mac}, outside ESXi's static range: ESXi wouldn't power the new instance on. Fix it in a pull request, then rebuild.")
@@ -112,7 +118,7 @@ RSpec.describe RebuildRequest do
                                      files: [ { "services" => { "name" => "db-1", "services" => { "docker" => {} } } } ], **ChangeRequest.requested_by(operator))
     expect(refusal).to eq("Change ##{services.id} for db-1's services is still open: finish it first.")
     services.update!(state: "rejected")
-    move = instance_double(ChangeRequest, id: 7)
+    move = instance_double(ChangeRequest, id: 7, kind: "move")
     allow(ChangeRequest).to receive(:untidy_move_of).with("db-1").and_return(move)
     expect(refusal).to start_with("db-1's move (#7) still has its import and removed files on main")
     allow(ChangeRequest).to receive(:pending_tidy_for).with("db-1").and_return(move)
@@ -162,7 +168,7 @@ RSpec.describe RebuildRequest do
     end
 
     def integrations!
-      Integration.transaction { Integration.for("vm_access").change!(settings: { user: "opsuser" }, secret: "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXk=\n-----END OPENSSH PRIVATE KEY-----", actor: operator) }
+      vm_access!(user: "opsuser")
       Integration.transaction { Integration.for("backup_bucket").change!(settings: { bucket: "backups-example" }, secret: BackupBundle.credential, actor: operator) }
     end
 
@@ -321,6 +327,18 @@ RSpec.describe RebuildRequest do
       expect(described_class.busy_refusal(instance)).to eq("db-1 is being rebuilt: run it once its services are applied again.")
       Run.update_all(state: "succeeded")
       expect(described_class.busy_refusal(instance)).to be_nil
+    end
+
+    it "refuses while maintenance is switched on its tunnel, but not for a switch that waits its turn" do
+      switch = Run.create!(job_type: "maintenance", state: "queued", root: "legacy/fleet", parameters: { "tenant" => "legacy/fleet", "instance" => "db-1", "app" => "web-1", "turn" => "on" },
+                           **Run.starter_columns(operator))
+      expect(described_class.busy_refusal(instance)).to be_nil
+      switch.update_columns(state: "running")
+      expect(described_class.busy_refusal(instance)).to eq("maintenance is being switched on db-1's tunnel (run ##{switch.id}): run it once that's done.")
+      switch.update_columns(parameters: switch.parameters.merge("instance" => "tunnel-1", "app" => "db-1"))
+      expect(described_class.busy_refusal(instance)).to be_nil # on another's tunnel, which leaves this one alone
+      switch.update_columns(root: "shop", parameters: switch.parameters.merge("tenant" => "shop", "instance" => "db-1"))
+      expect(described_class.busy_refusal(instance)).to be_nil # nor on one of its name in another tenant
     end
   end
 end

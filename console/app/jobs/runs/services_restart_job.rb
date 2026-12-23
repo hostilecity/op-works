@@ -28,12 +28,15 @@ module Runs
 
     def execute(run, log)
       tenant, name = run.parameters.values_at("tenant", "instance")
+      # As the Services tab, which doesn't offer it: restarting this Docker would stop the worker doing it.
+      raise Runs::Failure.new("refused", "#{name} runs this console: nothing was restarted") if MoveRequest.console_named?(tenant, name)
+
       in_workspace(run) do |workspace|
         run.update_columns(commit_sha: clone(log, workspace))
         host = ansible_host(log, workspace, tenant, name)
         reach!(log, host, Tenant.by_key(tenant), name)
         recap = playbook(log, workspace, host, {}, check: false, file: "services_restart.yml")
-        fail!(run, "check_failed", "The restart didn't finish#{": #{recap.unreachable} unreachable, #{recap.failed} failed" if recap}: Retry.") unless recap&.finished?
+        fail!(run, "check_failed", "The restart didn't finish#{": #{recap.unreachable} unreachable, #{recap.failed} failed" if recap}: try again.") unless recap&.finished?
 
         finished(run, log, name, reported(run))
       end
@@ -52,18 +55,18 @@ module Runs
       first, last = tenant.pool_range
       unless address && (first.to_i..last.to_i).cover?(IPAddr.new(address).to_i)
         raise Runs::Failure.new("refused", "#{name}'s guest tools report #{address || 'no address'}, not one in tenant #{tenant.name}'s #{tenant.cidr}: nothing was restarted. " \
-                                           "Retry once it has its address there")
+                                           "Try again once it has its address there")
       end
 
       @ansible_address = address
       @host_key_alias = host
       log.console("Connecting to #{host} at #{address}, the address its guest tools report on #{tenant.cidr}, with its pinned host key.")
     rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
-      raise Runs::Failure.new("error", "the worker couldn't read #{name}'s address over the vSphere API (#{log.mask(e.message)}): nothing was restarted. Retry once it can")
+      raise Runs::Failure.new("error", "the worker couldn't read #{name}'s address over the vSphere API (#{log.mask(e.message)}): nothing was restarted. Try again once it can")
     end
 
     def finished(run, log, name, report)
-      fail!(run, "refused", "A runner job was still running after 30 minutes, so nothing was restarted. Retry once it ends.") if report["busy"]
+      fail!(run, "refused", "A runner job was still running after 30 minutes, so nothing was restarted. Try again once it ends.") if report["busy"]
       fail!(run, "error", report["error"].to_s.first(300)) if report["error"].present?
 
       docker = report["docker"].is_a?(Hash) ? report["docker"] : {}
@@ -71,13 +74,13 @@ module Runs
       unless docker["active"]
         Array(docker["journal"]).last(20).each { log.console("  journal: #{_1.to_s.first(300)}") }
         fail!(run, "check_failed", "Docker on #{name} isn't active after its restart (docker.service is #{docker['state'].to_s.first(20).presence || 'in an unknown state'}): " \
-                                   "#{containers.size} containers stopped and none started. Its last journal lines are in the log. Retry once Docker runs.")
+                                   "#{containers.size} containers stopped and none started. Its last journal lines are in the log. Try again once Docker runs.")
       end
 
       containers.each { log.console(line(_1)) }
       bad = containers.select { _1["problem"].present? }
       if bad.any?
-        fail!(run, "check_failed", "Docker on #{name} restarted, but #{bad.map { "#{_1['name']}: #{_1['problem']}" }.join('; ').first(400)}. Retry.")
+        fail!(run, "check_failed", "Docker on #{name} restarted, but #{bad.map { "#{_1['name']}: #{_1['problem']}" }.join('; ').first(400)}. Try again.")
       end
 
       summary = containers.empty? ? "Restarted Docker on #{name}; it has no long-lived containers." :

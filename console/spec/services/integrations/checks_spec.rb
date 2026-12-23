@@ -67,6 +67,15 @@ RSpec.describe Integrations::Check do
       expect(a_request(:get, "#{api}/zones?name=hostilecity.com").with(headers: { "Authorization" => "Bearer #{credential}" })).to have_been_made.at_least_once
     end
 
+    it "records which zones have a wildcard record, in the read that proves it reads DNS there (HOSTNAME-FIELD)" do
+      zones("homealert.app", "hostilecity.com")
+      wildcard = stub_request(:get, "#{api}/zones/id-homealert.app/dns_records?name=*.homealert.app").to_return(json({ result: [ { name: "*.homealert.app", type: "CNAME" } ] }))
+      stub_request(:get, "#{api}/zones/id-hostilecity.com/dns_records?name=*.hostilecity.com").to_return(json({ result: [ { name: "*.hostilecity.com", type: "MX" }, { name: "a.hostilecity.com", type: "A" } ] }))
+      expect(outcome.results.filter_map { _1["zone"] }.to_h { _1.values_at("name", "wildcard") }).to eq("homealert.app" => "yes", "hostilecity.com" => nil)
+      expect(wildcard).to have_been_requested.once
+      expect(a_request(:get, %r{/dns_records})).to have_been_made.twice
+    end
+
     it "fails a zone it can't look up by name: the token lacks Zone Read, which every plan needs" do
       zones("homealert.app", "hostilecity.com")
       stub_request(:get, "#{api}/zones?name=homealert.app").to_return(json({ errors: [ { message: "Forbidden" } ] }, status: 403))
@@ -79,7 +88,7 @@ RSpec.describe Integrations::Check do
 
     it "fails a missing zone, a zone without DNS access, and every extra zone" do
       zones("homealert.app", "example.org")
-      stub_request(:get, "#{api}/zones/id-homealert.app/dns_records?per_page=1").to_return(json({ errors: [ { message: "Authentication error" } ] }, status: 403))
+      stub_request(:get, "#{api}/zones/id-homealert.app/dns_records?name=*.homealert.app").to_return(json({ errors: [ { message: "Authentication error" } ] }, status: 403))
       expect(results.drop(1)).to eq([ [ false, "Can't read DNS in homealert.app: HTTP 403: Authentication error" ], [ false, "Can't see the zone hostilecity.com" ],
                                       [ false, "Can also see example.org: limit the token to the instances' zones (NFR-1)" ], *ACCESS_PASSED, [ true, "Lists Cloudflare Tunnels in the zones' account" ] ])
     end
@@ -216,7 +225,7 @@ RSpec.describe Integrations::Check do
   describe Integrations::Checks::StateBucket do
     let(:provider) { "state_bucket" }
     let(:settings) { { "bucket" => "tf-state-example", "prefix" => "projects/" } }
-    let(:rsa) { OpenSSL::PKey::RSA.new(2048) }
+    let(:rsa) { BackupBundle.rsa("state") }
     let(:key) { { type: "service_account", private_key_id: "0123456789abcdef0123456789abcdef01234567", private_key: rsa.to_pem, client_email: "state@example.iam.gserviceaccount.com", token_uri: "https://oauth2.googleapis.com/token" } }
     let(:credential) { key.to_json }
     let(:log) { RunLog.new(run, secrets: described_class.secrets(credential, "service_account_key")) }
@@ -417,7 +426,7 @@ RSpec.describe Integrations::Check do
     it "passes a dedicated account with what Terraform needs and nothing more, escaping what it sends, and signs out" do
       soap("FetchUserPrivilegeOnEntities", body: privileges(*described_class::NEEDED, *described_class::VOLUMES.keys, "System.Read"))
       expect(results).to eq([ [ true, "Reached esxi.lan (VMware ESXi 8.0.3)" ], [ true, "Signed in as svc-console" ],
-                              [ true, "Holds the privileges Terraform needs to manage VMs" ], [ true, "Holds what volumes need: Datastore > Browse datastore and Virtual machine > Interaction > Power off" ],
+                              [ true, "Holds the privileges Terraform needs to manage VMs" ], [ true, "Holds what volumes need: Datastore > Browse datastore, Datastore > Low level file operations, and Virtual machine > Interaction > Power off" ],
                               [ true, "Can't change the host's configuration or its permissions" ] ])
       expect(a_request(:post, sdk).with(body: %r{<vim25:password>esxi-pass-&lt;&amp;&gt;-1234</vim25:password>})).to have_been_made
       expect(a_request(:post, sdk).with(body: /FetchUserPrivilegeOnEntities/, headers: { "Cookie" => 'vmware_soap_session="52a1"' })).to have_been_made
@@ -433,7 +442,8 @@ RSpec.describe Integrations::Check do
 
     it "names what volumes need when the account lacks it (VOLUME-DISKS; owner, 2026-12-20)" do
       soap("FetchUserPrivilegeOnEntities", body: privileges(*described_class::NEEDED, "VirtualMachine.Interact.PowerOff"))
-      expect(results[-2]).to eq([ false, "Lacks what volumes need: Datastore > Browse datastore (Datastore.Browse). Grow and an unattached volume's size need it" ])
+      expect(results[-2]).to eq([ false, "Lacks what volumes need: Datastore > Browse datastore (Datastore.Browse), Datastore > Low level file operations (Datastore.FileManagement). " \
+                                         "New volumes, Grow and an unattached volume's size need them" ])
     end
 
     it "stops at root, a refused sign-in, an error answer, and an untrusted certificate, and says when one is accepted as set" do
@@ -488,7 +498,7 @@ RSpec.describe Integrations::Check do
       it "asks this session about what Terraform needs, the forbidden privileges every host has, and those this one lists" do
         has = soap("HasPrivilegeOnEntity", body: answers(*asked.map { (described_class::NEEDED + described_class::VOLUMES.keys).include?(_1) }))
         expect(results.last(4)).to eq([ [ true, "Read this session's privileges on the host's root folder (it doesn't support FetchUserPrivilegeOnEntities)" ],
-                                        [ true, "Holds the privileges Terraform needs to manage VMs" ], [ true, "Holds what volumes need: Datastore > Browse datastore and Virtual machine > Interaction > Power off" ],
+                                        [ true, "Holds the privileges Terraform needs to manage VMs" ], [ true, "Holds what volumes need: Datastore > Browse datastore, Datastore > Low level file operations, and Virtual machine > Interaction > Power off" ],
                                         [ true, "Can't change the host's configuration or its permissions" ] ])
         expect(has).to have_been_requested
         expect(a_request(:post, sdk).with(body: %r{<vim25:sessionId>52a1-session-key</vim25:sessionId>#{asked.map { "<vim25:privId>#{Regexp.escape(_1)}</vim25:privId>" }.join}})).to have_been_made
@@ -498,7 +508,7 @@ RSpec.describe Integrations::Check do
       it "fails what it lacks and what it shouldn't have" do
         held = [ *described_class::NEEDED.first(6), *described_class::VOLUMES.keys, "Host.Config.Network", "Global.Licenses" ]
         soap("HasPrivilegeOnEntity", body: answers(*asked.map { held.include?(_1) }))
-        expect(results.last(3)).to eq([ [ false, "Lacks privileges Terraform needs: Resource.AssignVMToPool, VirtualMachine.Interact.Reset" ], [ true, "Holds what volumes need: Datastore > Browse datastore and Virtual machine > Interaction > Power off" ],
+        expect(results.last(3)).to eq([ [ false, "Lacks privileges Terraform needs: Resource.AssignVMToPool, VirtualMachine.Interact.Reset" ], [ true, "Holds what volumes need: Datastore > Browse datastore, Datastore > Low level file operations, and Virtual machine > Interaction > Power off" ],
                                         [ false, "Has more access than it needs: Host.Config.Network, Global.Licenses (NFR-1)" ] ])
       end
 
@@ -517,7 +527,7 @@ RSpec.describe Integrations::Check do
           permissions([ "SVC-CONSOLE", 10 ], [ "root", -1 ], [ "EXAMPLE\\svc-console", 11 ], [ "svc-console@example", 11 ], [ "svc-consoles", -1 ])
           roles(10 => described_class::NEEDED.first(4), 11 => described_class::NEEDED.drop(4) + described_class::VOLUMES.keys + [ "System.Read" ], -1 => [ "Host.Config.Network", "Authorization.ModifyPermissions" ])
           expect(results.last(4)).to eq([ [ true, "Read the roles granted to svc-console directly on the host's root folder (it can't answer for a session)" ],
-                                          [ true, "Holds the privileges Terraform needs to manage VMs" ], [ true, "Holds what volumes need: Datastore > Browse datastore and Virtual machine > Interaction > Power off" ],
+                                          [ true, "Holds the privileges Terraform needs to manage VMs" ], [ true, "Holds what volumes need: Datastore > Browse datastore, Datastore > Low level file operations, and Virtual machine > Interaction > Power off" ],
                                           [ true, "Can't change the host's configuration or its permissions" ] ])
           settings["user"] = "OTHER\\svc-console" # another domain's account of the same name isn't this one
           expect(results.last(2).map(&:first)).to eq([ false, true ])
@@ -716,7 +726,7 @@ RSpec.describe Integrations::Check do
       public_key = Integrations::Checks::VmAccess.public_key(private_key)
       outcome = described_class.for(integration, credential: private_key, log: RunLog.new(run, secrets: Integrations::Checks::VmAccess.secrets(private_key, "private_key"))).call
       expect(outcome.results.map { [ _1["ok"], _1["text"] ] }).to eq([ [ true, "An unencrypted Ed25519 key, for the user engineer" ],
-                                                                       [ true, "Its public key, for admin_ssh_public_keys and each instance's authorized_keys: #{public_key.split.first(2).join(' ')} homelab-console-worker" ] ])
+                                                                       [ true, "Its public key, #{Integrations::InstanceAccess.fingerprint(public_key)}: #{public_key.split.first(2).join(' ')} homelab-console-worker" ] ])
       expect(run.log_lines.pluck(:text).join).not_to include(private_key.lines[1].strip)
     end
 
@@ -726,8 +736,24 @@ RSpec.describe Integrations::Check do
         [ key("rsa", bits: 3072), "An unencrypted RSA key, for the user engineer" ] ].each do |private_key, text|
         expect(described_class.for(integration, credential: private_key, log:).call.results.first["text"]).to eq(text)
       end
-      allow(Integrations::Checks::VmAccess).to receive(:public_key).and_return("ssh-dss AAAAB3 old")
-      expect(results).to eq([ [ false, "ssh-dss keys aren't accepted: use Ed25519" ] ])
+      { "ssh-dss AAAAB3 old" => "ssh-dss keys aren't accepted: use Ed25519", "ssh-ed25519 AAAAB3 old" => "ssh-keygen gave no Ed25519 public key: save the key again",
+        "ssh-ed25519 not/base64! old" => "ssh-keygen gave no Ed25519 public key: save the key again", "ssh-ed25519 AAA= old" => "ssh-keygen gave no Ed25519 public key: save the key again",
+        "ssh-rsa #{[ [ 7, "ssh-rsa" ].pack("Na*") ].pack("m0")}" => "A 0-bit RSA key is too weak: use Ed25519, or RSA of 3072 bits or more" }.each do |public_key, text|
+        allow(Integrations::Checks::VmAccess).to receive(:public_key).and_return(public_key)
+        expect(described_class.for(integration, credential:, log:).call.results.map { [ _1["ok"], _1["text"] ] }).to eq([ [ false, text ] ])
+      end
+    end
+
+    it "takes the key from ssh-keygen's output alone, never a warning before it" do
+      private_key = key("ed25519")
+      bin = dir.join("bin").tap(&:mkpath)
+      bin.join("ssh-keygen").write("#!/bin/sh\necho 'Warning: something' >&2\nexec #{`which ssh-keygen`.strip} \"$@\"\n")
+      bin.join("ssh-keygen").chmod(0o755)
+      path = ENV.fetch("PATH")
+      ENV["PATH"] = "#{bin}:#{path}"
+      expect(described_class.public_key(private_key)).to match(/\Assh-ed25519 AAAA\S+/)
+    ensure
+      ENV["PATH"] = path
     end
 
     describe "its key's lines in the log" do

@@ -68,7 +68,9 @@ RSpec.describe VsphereGuestinfo do
     expect(reader.reboot("sandbox")).to be(true)
     expect(reboot.with(body: %r{<vim25:_this type="VirtualMachine">42</vim25:_this>})).to have_been_made
     soap("RebootGuest", status: 500, body: envelope("<soapenv:Fault><faultstring>Permission to perform this operation was denied.</faultstring></soapenv:Fault>"))
-    expect { reader.reboot("sandbox") }.to raise_error(described_class::Error, /Permission to perform this operation was denied/)
+    expect { reader.reboot("sandbox") }.to raise_error(described_class::Fault, /Permission to perform this operation was denied/)
+    soap("RebootGuest", status: 503, body: "busy") # no fault: whether the guest was asked isn't known
+    expect { reader.reboot("sandbox") }.to raise_error { |error| expect(error).to be_instance_of(described_class::Error) }
     soap("FindByInventoryPath", body: envelope(%(<FindByInventoryPathResponse xmlns="urn:vim25"/>)))
     expect(reader.reboot("gone")).to be(false)
     expect(reader.ipv4("gone")).to be_nil
@@ -203,6 +205,40 @@ RSpec.describe VsphereGuestinfo do
       expect { reader.file_disk_gb("volumes/web-old/data.vmdk") }.to raise_error(described_class::Error, "the host's task failed: NoPermission")
       no_vm
       expect { reader.file_disk_gb("volumes/web-old/data.vmdk") }.to raise_error(described_class::Error, "the host has no datastore datastore1")
+    end
+
+    it "makes a folder with those above it, and takes one that is there for made" do
+      soap("RetrieveServiceContent", body: envelope(%(<RetrieveServiceContentResponse xmlns="urn:vim25"><returnval><propertyCollector>pc</propertyCollector><searchIndex>si</searchIndex><sessionManager>sm</sessionManager><fileManager>ha-nfc-file-manager</fileManager></returnval></RetrieveServiceContentResponse>)))
+      soap("FindByInventoryPath", body: envelope(%(<FindByInventoryPathResponse xmlns="urn:vim25"><returnval type="Datacenter">ha-dc</returnval></FindByInventoryPathResponse>)))
+      soap("MakeDirectory", body: envelope(%(<MakeDirectoryResponse xmlns="urn:vim25"/>)))
+      expect(reader.make_folder("volumes/web-1")).to be(true)
+      asked = %(<vim25:MakeDirectory><vim25:_this type="FileManager">ha-nfc-file-manager</vim25:_this><vim25:name>[datastore1] volumes/web-1</vim25:name>) +
+              %(<vim25:datacenter type="Datacenter">ha-dc</vim25:datacenter><vim25:createParentDirectories>true</vim25:createParentDirectories></vim25:MakeDirectory>)
+      expect(a_request(:post, sdk).with(body: /#{Regexp.escape(asked)}/)).to have_been_made
+      failed = ->(text, type = nil) { soap("MakeDirectory", status: 500, body: envelope(%(<soapenv:Fault><faultcode>ServerFaultCode</faultcode><faultstring>#{text}</faultstring><detail>#{%(<XFault xmlns="urn:vim25" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="#{type}"/>) if type}</detail></soapenv:Fault>))) }
+      # What the owner's host said on 2026-12-23, which the provider doesn't take for it.
+      failed.("Cannot complete the operation because the file or folder [datastore1] volumes/web-1 already exists")
+      expect(reader.make_folder("volumes/web-1")).to be(false)
+      failed.("In another language", "FileAlreadyExists")
+      expect(reader.make_folder("volumes/web-1")).to be(false)
+      failed.("Permission to perform this operation was denied.", "NoPermission")
+      expect { reader.make_folder("volumes/web-1") }.to raise_error(described_class::Fault, "the host answered HTTP 500: Permission to perform this operation was denied.")
+      no_vm
+      expect { reader.make_folder("volumes/web-1") }.to raise_error(described_class::Error, "the host has no datacenter ha-datacenter")
+    end
+
+    it "says whether the datastore has a folder" do
+      soap("FindByInventoryPath", body: envelope(%(<FindByInventoryPathResponse xmlns="urn:vim25"><returnval type="Datastore">ds-1</returnval></FindByInventoryPathResponse>)))
+      property("browser", "ha-browser", type: "Datastore")
+      soap("SearchDatastore_Task", body: envelope(%(<SearchDatastore_TaskResponse xmlns="urn:vim25"><returnval type="Task">haTask-1</returnval></SearchDatastore_TaskResponse>)))
+      task("success")
+      expect(reader.folder?("volumes/web-1")).to be(true)
+      expect(a_request(:post, sdk).with(body: %r{<vim25:datastorePath>\[datastore1\] volumes/web-1</vim25:datastorePath>})).to have_been_made
+      failing = ->(type) { task("error") { %(<error xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><fault xsi:type="#{type}"/><localizedMessage>said</localizedMessage></error>) } }
+      failing.("FileNotFound")
+      expect(reader.folder?("volumes/web-1")).to be(false)
+      failing.("NoPermission")
+      expect { reader.folder?("volumes/web-1") }.to raise_error(described_class::Error, "the host's task failed: said")
     end
 
     it "names the datastore modules/placement puts volumes on" do

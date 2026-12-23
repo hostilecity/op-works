@@ -1,7 +1,8 @@
 require "rails_helper"
 
-# Grow and Delete a volume on the Disks screen (VOLUME-DISKS part 3, FR-7.1, ADR 0017; mockup disks-dialogs.html#grow
-# and #delete, disks-states.html "Changes waiting").
+# Grow and Delete an unattached volume on the Disks screen (VOLUME-DISKS part 3, FR-7.1, ADR 0017; mockup
+# disks-dialogs.html#grow and #delete, disks-states.html "Changes waiting"), the requests' own refusals, and an attached
+# volume's Grow posted by a page from before the tab (INSTANCE-DISKS-TAB; instance_disks_spec.rb has the tab's).
 RSpec.describe "Disks: grow and delete volumes", :signed_in, type: :request do
   let(:values) do
     { "name" => "db-1", "num_cpus" => 2, "memory_mb" => 4096, "disk_gb" => 60, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "disk_label" => "disk0",
@@ -36,15 +37,15 @@ RSpec.describe "Disks: grow and delete volumes", :signed_in, type: :request do
   def delete(volume, name: volume.name, code: totp_code(secret)) = post delete_volume_path(volume), params: { confirm_name: name, second_factor_code: code }
 
   describe "Grow" do
-    it "opens over the list, saying an attached volume's instance is powered off for it, an unattached one's isn't" do
-      get disks_path(grow_volume: db_data.id, instance: "db-1")
+    it "opens over the list for an unattached volume, and at its instance's tab for an attached one" do
+      get disks_path(grow_volume: kept.id, q: "web-old")
       expect(dialog.at_css("h2").text).to eq("Grow data")
-      expect(dialog.text).to include("data on db-1, /srv/data, now 100 GB.", "Powers db-1 off", "Approval asks you to confirm.")
-      expect(dialog.at_css("input#volume_change_request_size_gb")["min"]).to eq("101")
-      expect(dialog["data-drawer-close-url-value"]).to eq(disks_path(instance: "db-1"))
-      get disks_path(grow_volume: kept.id)
-      expect(dialog.text).to include("data, unattached, volumes/web-old/data.vmdk, now 50 GB.")
-      expect(dialog.at_css("#volume_change_powers_off")).to be_nil
+      expect(dialog.text).to include("data, unattached, volumes/web-old/data.vmdk, now 50 GB.", "Needs approval")
+      expect(dialog["data-drawer-close-url-value"]).to eq(disks_path(q: "web-old"))
+      get disks_path(grow_volume: db_data.id, instance: "db-1")
+      expect(response).to redirect_to(instance_path(db, tab: "disks", dialog: "grow", volume: db_data.id))
+      get disks_path(grow_volume: db_data.id, show: "unattached") # whatever the list is narrowed to
+      expect(response).to redirect_to(instance_path(db, tab: "disks", dialog: "grow", volume: db_data.id))
       get disks_path(grow_volume: 0)
       expect(dialog).to be_nil
     end
@@ -59,7 +60,6 @@ RSpec.describe "Disks: grow and delete volumes", :signed_in, type: :request do
       get disks_path
       expect(page.at_css("#volume_#{db_data.id} .c-disk").text).to include("Growing")
       expect(page.at_css("#volume_#{db_data.id} .c-size").text.squish).to eq("100 → 200 GB")
-      expect(page.at_css("#volume_#{db_data.id} .c-act a")["href"]).to eq(change_request_path(change))
     end
 
     it "grows an unattached volume in its volumes file" do
@@ -70,12 +70,10 @@ RSpec.describe "Disks: grow and delete volumes", :signed_in, type: :request do
     end
 
     it "takes only more than both vSphere's size and state's, and refuses a size it doesn't know" do
-      db_data.update!(real_gb: 90, recorded_gb: 120) # a grow that failed on the lock left state ahead
-      {
-        "120" => "More than 120 GB: a disk can grow, never shrink", "100" => "More than 120 GB: a disk can grow, never shrink",
-        "" => "Use a whole number of GB", "70000" => "Use a whole number of GB up to 65,536"
-      }.each do |size, words|
-        grow(db_data, size, q: "data")
+      kept.update!(real_gb: 40, recorded_gb: 60) # a grow that failed on the lock left state ahead
+      { "60" => "More than 60 GB: a disk can grow, never shrink", "50" => "More than 60 GB: a disk can grow, never shrink", "" => "Use a whole number of GB",
+        "70000" => "Use a whole number of GB up to 65,536" }.each do |size, words|
+        grow(kept, size, q: "data")
         expect(response).to have_http_status(:unprocessable_content), size
         expect(dialog.at_css("#volume_change_request_size_gb_error").text).to eq(words), size
         expect(dialog.css("input[type=hidden]").to_h { [ _1["name"], _1["value"] ] }).to include("q" => "data")
@@ -86,28 +84,23 @@ RSpec.describe "Disks: grow and delete volumes", :signed_in, type: :request do
       expect(ChangeRequest.where(kind: "volume_grow")).to be_empty
     end
 
-    it "grows an attached volume whose size vSphere didn't give, beyond the size shown and state's: the worker reads the true one" do
-      db_data.update!(real_gb: 0, recorded_gb: 90)
-      get disks_path(grow_volume: db_data.id)
-      expect(dialog.text).to include("now 100 GB.")
-      expect(dialog.at_css("input#volume_change_request_size_gb")["min"]).to eq("101")
-      grow(db_data, "100")
-      expect(dialog.at_css("#volume_change_request_size_gb_error").text).to eq("More than 100 GB: a disk can grow, never shrink")
-      grow(db_data, "200")
-      expect(ChangeRequest.order(:id).last).to have_attributes(kind: "volume_grow", grown_to: 200)
+    it "goes on at the tab when an attached volume's is refused, with the size typed and why" do
+      grow(db_data, "80")
+      expect(response).to redirect_to(instance_path(db, tab: "disks", dialog: "grow", volume: db_data.id, size_gb: 80))
+      expect(flash[:alert]).to eq("Nothing was done. More than 100 GB: a disk can grow, never shrink.")
+      follow_redirect!
+      expect(page.at_css("dialog#disk_dialog input#volume_change_request_size_gb")["value"]).to eq("80")
     end
 
     it "refuses the console's own instance, an instance with a change waiting, and a volume its file doesn't declare" do
       allow(Rails.configuration.x).to receive(:console).and_return(Rails.configuration.x.console.merge(console_vm: { tenant: "legacy/fleet", name: "db-1" }))
-      get disks_path(grow_volume: db_data.id)
-      expect(dialog.at_css("#volume_change_refused").text).to eq("db-1 runs the console: growing its volume would power it off mid-apply.")
-      expect(dialog.at_css("button[type=submit]")).to be_nil
+      expect(VolumeChangeRequest.new(action: "grow", volume_id: db_data.id).refusal).to eq("db-1 runs the console: growing its volume would power it off mid-apply.")
       # A Delete doesn't power it off: it is refused for being attached only.
       expect(VolumeChangeRequest.new(action: "delete", volume_id: db_data.id).refusal).to start_with("Can't delete yet")
       allow(Rails.configuration.x).to receive(:console).and_call_original
       open = ChangeRequest.propose!(root: "legacy/fleet", title: "Resize", kind: "resize", actor: operator, files: [ { "write" => values.merge("num_cpus" => 4, "volumes" => [ data, logs ]) } ])
       grow(db_data, "200")
-      expect(dialog.at_css("#volume_change_refused").text).to include("already has a change waiting (##{open.id})")
+      expect(flash[:alert]).to include("already has a change waiting (##{open.id})")
       open.update!(state: "rejected")
       extra = volume!("extra", path: "volumes/db-1/extra.vmdk", instance: "db-1")
       expect(VolumeChangeRequest.new(action: "grow", volume_id: extra.id).refusal).to eq("db-1's file on main doesn't declare extra: refresh, then grow it.")
@@ -138,22 +131,28 @@ RSpec.describe "Disks: grow and delete volumes", :signed_in, type: :request do
   end
 
   describe "Delete" do
-    it "opens over the list with the name to type and a fresh code" do
+    it "opens over the list with the name to type, and asks for a new code even within the 8 hours" do
       secret
       get disks_path(delete_volume: kept_logs.id)
       expect(dialog.at_css("h2").text).to eq("Delete logs?")
-      expect(dialog.text).to include("The apply deletes volumes/web-old/logs.vmdk and everything on it. This can't be undone.", "Type logs to confirm", "Authenticator code")
+      expect(dialog.text).to include("This deletes logs and everything on it, volumes/web-old/logs.vmdk. It can't be undone.", "Type logs to confirm")
       expect(dialog.at_css("form")["action"]).to eq(delete_volume_path(kept_logs))
+      SecondFactors.step_up(operator_session: OperatorSession.sole, code: totp_code(secret), purpose: "approve")
+      get disks_path(delete_volume: kept_logs.id, q: "logs")
+      expect_second_factor_form(dialog.at_css("form"), "delete volume logs from web-old", fill: { "confirm_name" => "logs" })
+      expect(page.at_css("main form a")["href"]).to eq(disks_path(delete_volume: kept_logs.id, q: "logs"))
+      get disks_path(grow_volume: kept_logs.id)
+      expect(dialog.at_css("form")["data-second-factor"]).to be_nil # a request like any other
     end
 
-    it "takes the name typed and a fresh code, then writes its volumes file without the volume" do
+    it "takes the name typed and a new code, then writes its volumes file without the volume" do
       secret
       delete(kept_logs, name: "nope")
       expect(response).to have_http_status(:unprocessable_content)
       expect(dialog.text).to include("Nothing was done: type logs exactly to confirm.")
       delete(kept_logs, code: "000000")
       expect(response).to have_http_status(:forbidden)
-      expect(dialog.text).to include("That code didn't match.")
+      expect(page.at_css("main").text).to include("That code didn't match.")
       expect(ChangeRequest.where(kind: "volume_delete")).to be_empty
       delete(kept_logs)
       change = ChangeRequest.order(:id).last
@@ -164,14 +163,12 @@ RSpec.describe "Disks: grow and delete volumes", :signed_in, type: :request do
     end
 
     # Terraform would delete the file before it takes it off the instance (VOLUME-DELETE-ATTACHED).
-    it "gives the reason in place of the button for any attached volume, created from an image or not, and refuses it on the server" do
+    it "offers it for no attached volume, created from an image or not, and refuses it on the server" do
       secret
       [ values, values.except("image_ovf").merge("disk_label" => "Hard disk 1") ].each_with_index do |file, i|
         ChangeRequest.where(target_path: db.instance_file).update_all(files: [ { "write" => file.merge("volumes" => [ data, logs ]) } ])
         get disks_path
-        expect(page.at_css("#volume_#{db_logs.id}_cant_delete").text).to eq("Can't delete yet: attached to db-1")
         expect(page.at_css("#delete_volume_#{db_logs.id}")).to be_nil
-        expect(page.at_css("#grow_volume_#{db_logs.id}")).to be_present
         expect(page.at_css("#delete_volume_#{kept.id}")).to be_present # attached to nothing
         delete(db_logs, code: totp_code(secret, offset: i))
         expect(response).to have_http_status(:unprocessable_content)

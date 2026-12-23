@@ -7,8 +7,9 @@ module Runs
   #
   # - described: a rule for this kind of change and this resource takes it, and each setting it changes is really in the
   #   rows and effects, before and after (vouched?), or is on the short list of harmless ones (Harmless);
-  # - anything else: listed whole in "also", by address, action and each changed setting. A setting, a resource type, an
-  #   action or an address no rule knows lands here, so nothing is ever left out. complete ("Nothing else changes") is
+  # - anything else: listed in "also", by address and action. One a rule describes but for a setting or two is listed with
+  #   those only, as its rows say the rest; any other is listed whole, with each changed setting. A setting, a resource
+  #   type, an action or an address no rule knows lands here, so nothing is ever left out. complete ("Nothing else changes") is
   #   true only when also is empty, and never for a services change, whose check can't prove it.
   #
   # Values Terraform marks sensitive are never read (Runs::PlanAction), and one without a rule is shown only when its
@@ -26,6 +27,7 @@ module Runs
     include CloudflareRules
     include FirewallRules
     include MoveRules
+    include RenameRules
     include TenantRules
     include ServiceRules
 
@@ -57,10 +59,16 @@ module Runs
       outputs = @plans.flat_map { |root, plan| plan.output_changes.map { |name, change| [ root, name, change ] } }
       about
       ruled = @actions.select { |action| action.managed? && !action.deposed? && by_rule?(action) }
+      about_console_key if @change.console_key && ruled.any? { own?(_1, "vsphere_virtual_machine.this") }
       about_services if @change.kind == "request" # after the instance they go on
       nothing_planned
       # Only once every rule has written, since one thing's setting may be said in another's row.
-      @actions.each { |action| list(action) unless ruled.any? { _1.equal?(action) } && vouched?(action) }
+      @actions.each do |action|
+        described = ruled.any? { _1.equal?(action) }
+        next if described && vouched?(action)
+
+        list(action, but: (unsaid(action) if described && said?(action) && !action.delete? && !action.forget?))
+      end
       outputs.each { |root, name, change| list_output(root, name, change) unless output_described?(root, name, change) }
       @plans.each { |root, plan| around(root, plan) }
       marked
@@ -73,11 +81,11 @@ module Runs
     private
 
     # Each kind's rules, by the module that has them. A kind that isn't here describes nothing.
-    ABOUT = { "services" => :about_services, "move" => :about_move, "tenant" => :about_tenant, "tenant_root" => :about_tenant_root,
+    ABOUT = { "services" => :about_services, "move" => :about_move, "rename" => :about_rename, "tenant" => :about_tenant, "tenant_root" => :about_tenant_root,
               "access_migrate" => :about_migration }.freeze
     RULES = { "request" => :request?, "resize" => :resize?, "retire" => :retire?, "volume_add" => :volume_added?, "volume_attach" => :volume_added?, "volume_grow" => :volume_grown?,
               "volume_delete" => :volume_deleted?, "services" => :tunnel?, "access" => :access?, "access_migrate" => :migrated?, "access_control" => :access_control?,
-              "access_list" => :access_list?, "tenant" => :tenant?, "move" => :move?, "rebuild" => :rebuild? }.freeze
+              "access_list" => :access_list?, "tenant" => :tenant?, "move" => :move?, "rename" => :rename?, "rebuild" => :rebuild? }.freeze
 
     # What the change is about besides its plan's actions.
     def about = ABOUT.key?(@change.kind) && send(ABOUT.fetch(@change.kind))
@@ -94,12 +102,19 @@ module Runs
     # differ and that a row or an effect really has. The one way past that is HARMLESS, a short list with a reason each.
     # So a rule that takes an action and leaves a setting out can't make the summary say nothing else changes.
     def vouched?(action)
-      told = @parts.key?(action) || @texts[action].any?
-      return told if action.delete? || action.forget?
-      return false if action.create? && !told
+      return said?(action) if action.delete? || action.forget?
+      return false if action.create? && !said?(action)
       return false if action.update? && action.changed.all? { PlanSettings.provider_only?(action.type, _1) }
 
-      action.changed.all? { |leaf| (PlanSettings.nobodys?(action, leaf) && !switch?(action, leaf)) || harmless?(action, leaf) || told?(action, leaf) }
+      unsaid(action).empty?
+    end
+
+    # Whether a row or an effect is about the action.
+    def said?(action) = @parts.key?(action) || @texts[action].any?
+
+    # The settings it changes that neither the page's words nor a reason accounts for.
+    def unsaid(action)
+      action.changed.reject { |leaf| (PlanSettings.nobodys?(action, leaf) && !switch?(action, leaf)) || harmless?(action, leaf) || told?(action, leaf) || renamed?(action, leaf) }
     end
 
     def told?(action, leaf)
@@ -186,7 +201,7 @@ module Runs
       @also << { "address" => "The plan", "root" => label, "action" => "isn't complete: #{plan.unfinished}", "changes" => [] } if plan.unfinished
       plan.unread_changes.each { |section, address| @also << { "address" => address.to_s, "root" => label, "action" => section.humanize(capitalize: false), "changes" => [] } }
       plan.acted_on_drift.each { |change| list_drift(PlanAction.new(change, root:)) }
-      moved = plan.only_moved.size
+      moved = @change.kind == "rename" ? 0 : plan.only_moved.size # which is what a rename does, and its check held each to it
       effect("note", "#{moved} #{'record'.pluralize(moved)} in Terraform's state #{moved == 1 ? 'is' : 'are'} renamed, which changes nothing else") if moved.positive?
     end
 
@@ -202,14 +217,19 @@ module Runs
     end
 
     # An action no rule describes, whole: every setting it changes by name, and its value where it may be shown. One
-    # that creates leaves out what nobody set, of a type whose settings are known, but not a switch the
-    # console has the other way. One made again leaves out what only the provider keeps, which is new each time; one that
-    # only deletes says so.
-    def list(action)
-      leaves = action.delete? || action.forget? ? [] : action.changed
-      leaves = leaves.reject { action.create? && set_by_nobody?(action, _1) && (!switch?(action, _1) || harmless?(action, _1)) }
-      leaves = leaves.reject { PlanSettings.provider_only?(action.type, _1) } if action.replace?
+    # that creates leaves out what nobody set, of a type whose settings are known, but not a switch the console has the
+    # other way; and one made again what only the provider keeps, which is new each time; one that only deletes says so.
+    # but: the only settings the page doesn't say of one a rule describes, which are then all that is listed.
+    def list(action, but: nil)
+      leaves = but.presence || whole(action)
       @also << { "address" => action.address, "root" => Tenants::Roots.label(action.root), "action" => action.words, "own" => own_thing?(action.address), "changes" => leaves.map { listed(action, _1) } }.compact
+    end
+
+    def whole(action)
+      return [] if action.delete? || action.forget?
+
+      leaves = action.changed.reject { action.create? && set_by_nobody?(action, _1) && (!switch?(action, _1) || harmless?(action, _1)) }
+      action.replace? ? leaves.reject { PlanSettings.provider_only?(action.type, _1) } : leaves
     end
 
     def set_by_nobody?(action, leaf)
@@ -253,17 +273,19 @@ module Runs
       actions = Array(change["actions"])
       return name == "port_groups" && Tenants::Roots.host?(root) if @change.kind == "tenant"
       return false unless root == @change.root || root == @change.source_root
+      return renamed_output?(name, actions) if @change.kind == "rename"
       return actions == %w[create] || actions == %w[delete] if name == "tunnel_#{@name}_credential" && %w[services retire].include?(@change.kind)
 
       name == "#{@name}-ipv4"
     end
 
     # The instances the plan powers off, by the same facts as the approval's confirmation (TerraformPlan#power_off?), so
-    # one changed on main's behalf is named too. One that is off already stays off.
+    # one changed on main's behalf is named too. One that is off already
+    # stays off, unless it is turned on before the worker gets to it.
     def restarts
       on = @power_off - @off_already
       effect("warn", "#{on.to_sentence} #{on.one? ? 'restarts' : 'restart'}") if on.any?
-      @off_already.each { effect("note", "#{_1} is off and stays off") }
+      @off_already.each { effect("note", "#{_1} is off. If it's turned on before this, it restarts") }
       @effects.sort_by!.with_index { |found, i| [ %w[warn bad note].index(found["level"]), i ] }
     end
 

@@ -1,0 +1,9 @@
+<%# A list's filter bar: one select each, sent as the page's address, with Clear when one is in use. %>
+<%# locals: (url:, selects:, filtered:) %>
+<%= form_with url:, method: :get, id: "activity_filters", class: "acts-filter", data: { turbo_action: "replace" } do %>
+  <% selects.each do |name, label, options| %>
+    <label><span class="sr-only"><%= label %></span><%= select_tag name, options, class: "field-input" %></label>
+  <% end %>
+  <button type="submit" class="btn-outline">Filter</button>
+  <% if filtered %><%= link_to "Clear", url, class: "text-action" %><% end %>
+<% end %>

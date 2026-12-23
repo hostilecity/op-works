@@ -76,7 +76,7 @@ RSpec.describe "GitHub runner tab", :signed_in, type: :request do
     read = read!("busy")
     get instance_path(vm, tab: "github_runner")
     dump("runner-registered")
-    expect(page.css("nav[aria-label] a.tab-link").map { _1.text.squish }).to eq([ "Overview", "Services", "Docker", "GitHub Actions runner", "Settings" ])
+    expect(page.css("nav[aria-label] a.tab-link").map { _1.text.squish }).to eq([ "Overview", "Services", "Docker", "GitHub Actions runner", "Disks", "Settings" ])
     expect(page.at_css("#runner_asof").text.squish).to eq("As of 16 Dec 14:01 UTC: status from the instance, jobs from GitHub, read by run ##{read.run_id}. Read every 5 minutes. Refresh")
     expect(tiles).to eq([ [ "Runners", "3", "2 busy, 1 online" ], [ "Running jobs", "2", "Longest 3 min 5 s" ], [ "Jobs, last 7 days", "5", "1 failed, 1 cancelled" ],
                           [ "Work folders", "31 GB", "39% of the disk; cleaned at 80%" ] ])
@@ -98,7 +98,7 @@ RSpec.describe "GitHub runner tab", :signed_in, type: :request do
     expect(page.at_css("#edit_github_runner")["href"]).to eq(instance_path(vm, tab: "github_runner", edit: "github_runner"))
     expect(page.at_css("#restart_runner")).to have_attributes(text: "Restart runners").and(satisfy { _1["href"] == instance_path(vm, tab: "github_runner", restart: "runner") })
     expect(page.at_css("#remove_github_runner")).to have_attributes(text: "Remove GitHub runner")
-    expect(page.css("h2").map(&:text).uniq).to eq([ "Needs you", "Runners", "Last jobs", "Registration", "About" ])
+    expect(page.css("h2:not(#second_factor_dialog_title)").map(&:text).uniq).to eq([ "Needs you", "Runners", "Last jobs", "Registration", "About" ])
     expect(page.text).not_to include("VM")
   end
 
@@ -203,7 +203,7 @@ RSpec.describe "GitHub runner tab", :signed_in, type: :request do
     expect(dialog.at_css("form")["action"]).to eq(restart_runner_instance_path(vm))
     RunnerRead.update_all(vm: vm_read.merge("runners" => [ runner("runner-1", worker: 5) ]))
     get instance_path(vm, tab: "github_runner", restart: "runner")
-    expect(page.at_css("dialog .svc-db").text.squish).to end_with("runner-1 is running one now.")
+    expect(page.at_css("main dialog .svc-db").text.squish).to end_with("runner-1 is running one now.")
 
     expect { post restart_runner_instance_path(vm) }.to change(Run, :count).by(1)
     expect(flash[:notice]).to eq("Restarting runner's runners, each once its job ends.")
@@ -225,7 +225,7 @@ RSpec.describe "GitHub runner tab", :signed_in, type: :request do
     expect(page.at_css("#runner_restart_failed").text).to include(restart.failure_text)
     RunnerRead.delete_all
     get instance_path(vm, tab: "github_runner", restart: "runner")
-    expect(page.at_css("dialog .svc-db").text.squish).to eq("Each runner restarts after its running job, up to 30 minutes.")
+    expect(page.at_css("main dialog .svc-db").text.squish).to eq("Each runner restarts after its running job, up to 30 minutes.")
 
     InstanceService.update_all(services: { "docker" => {} })
     post restart_runner_instance_path(vm)

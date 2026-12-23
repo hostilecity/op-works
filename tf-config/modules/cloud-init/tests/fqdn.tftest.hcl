@@ -1,0 +1,30 @@
+# The full name first boot gives a VM (INSTANCE-RENAME): its DNS name in its zone, <hostname>-vm unless the instance file
+# says another.
+
+run "follows_the_hostname" {
+  command = plan
+
+  variables {
+    hostname = "shop-1"
+  }
+
+  assert {
+    condition     = strcontains(nonsensitive(output.guestinfo.userdata), "\nhostname: shop-1\nfqdn: shop-1-vm.hostilecity.net\n")
+    error_message = "Without a DNS name, the full name is <hostname>-vm in the default zone."
+  }
+}
+
+run "takes_the_dns_name" {
+  command = plan
+
+  variables {
+    hostname = "shop-1"
+    dns_name = "store"
+    domain   = "example.net"
+  }
+
+  assert {
+    condition     = strcontains(nonsensitive(output.guestinfo.userdata), "\nhostname: shop-1\nfqdn: store.example.net\n")
+    error_message = "With a DNS name, the full name is that name in its zone."
+  }
+}

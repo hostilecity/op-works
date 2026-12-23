@@ -1,8 +1,8 @@
 # Cloudflare Access's changes (CLOUDFLARE-ACCESS-SERVICE, FR-6.9, ADR 0025; mockups services-v3-cf-access*.html): Install
 # from the Services tab, and from the Access Control tab Protect a hostname, Edit policy, Add and Remove a bypass path,
 # Remove protection and Remove, each opening a change of the instance's generated file (AccessControlRequest); and the
-# allow lists (AccessListRequest). Removing protection, and a list's last address, ask for the name typed and a fresh
-# second factor before the change opens; the change's approval asks again, as every approval does. A refused form shows
+# allow lists (AccessListRequest). Removing protection, and a list's last address, ask for the name typed and a new
+# code before the change opens; the change's approval is like any other. A refused form shows
 # its dialog again, saying why.
 class AccessControlController < ApplicationController
   include ConfirmsName
@@ -11,7 +11,10 @@ class AccessControlController < ApplicationController
   before_action -> { response.headers["Cache-Control"] = "no-store" }
   before_action :confirm_hostname, only: :unprotect
   before_action :confirm_list_name, only: :empty_list
-  require_second_factor "remove_access_protection", fresh: true, only: %i[unprotect empty_list]
+  require_second_factor "remove_access_protection", only: :unprotect, words: -> { "remove protection from #{host}" }, button: "Remove protection",
+                        back: -> { instance_path(@instance, tab: AccessControl::SERVICE, hostname: host) }, carry: [ ConfirmsName::PARAM, access_control: %i[hostname] ]
+  require_second_factor "remove_access_protection", only: :empty_list, words: -> { "remove the last address from #{list_name}" }, button: "Remove",
+                        back: -> { instance_path(@instance, tab: AccessControl::SERVICE, dialog: "list", list: list_name) }, carry: [ ConfirmsName::PARAM, access_list: %i[name] ]
 
   # Its refusals show the instance's page again: its partials are the instances' (instances/show).
   def self.local_prefixes = [ controller_path, "instances" ]

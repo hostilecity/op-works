@@ -61,21 +61,18 @@ module InstancesHelper
 
   # Every instance's row, its signals read for all of them at once.
   # sources: the signals' rows when the caller has read them already (the bell reads them once for its two groups).
+  # One that is rebooting says so in place of its state (INSTANCE-REBOOT), and one in maintenance has a badge under it.
   def instance_rows(instances, planning: [], sources: instance_signal_sources(instances))
+    rebooting = Reboot.on(instances.map(&:tenant).uniq).where(state: "running").map { [ _1.root, _1.parameters["instance"] ] }
     instances.map do |instance|
       signals = instance_signals(instance, planning: planning.include?(instance.tenant), sources:)
-      InstanceRow.new(instance:, state: instance_state_of(instance), chips: signals.select { _1.level.in?(%i[warn fail]) },
+      InstanceRow.new(instance:, state: rebooting.include?([ instance.tenant, instance.name ]) ? [ :off, "Rebooting" ] : instance_state_of(instance), chips: signals.select { _1.level.in?(%i[warn fail]) },
                       disk: signals.find { _1.label == "Disk" }, agent: fleet_agent_listed?(sources.services[[ instance.tenant, instance.name ]]))
     end
   end
 
-  # Where a rail signal links: the tab where it is acted on, or for the Disk signal, in every state, Disks filtered to the
-  # instance (VOLUME-DISKS).
-  def instance_signal_path(instance, signal)
-    return disks_path(instance: instance.name) if signal.disks
-
-    instance_path(instance, tab: signal.tab, anchor: signal.anchor)
-  end
+  # Where a rail signal links: the tab where it is acted on.
+  def instance_signal_path(instance, signal) = instance_path(instance, tab: signal.tab, anchor: signal.anchor)
 
   # A Needs attention chip: the rail's label and value, linking to where it is explained, its level said in words.
   def instance_chip(instance, signal)
@@ -153,9 +150,9 @@ module InstancesHelper
   # Between Services and Settings, a tab per service that is on main and applied (SERVICES-MARKETPLACE), keyed by its
   # role; the Backups tab is PostgreSQL's now. No Access tab (ACCESS-PORTS): a VM's exposed ports are on the Overview's
   # Network card, its rules its tenant's.
-  INSTANCE_TABS = { "overview" => "Overview", "services" => "Services", "settings" => "Settings" }.freeze
+  INSTANCE_TABS = { "overview" => "Overview", "services" => "Services", "disks" => "Disks", "settings" => "Settings" }.freeze
   ACTION_TABS = { "install_service" => "services", "change_backups" => "postgres", "check_backups" => "postgres", "restore" => "postgres",
-                  "resize" => "settings", "retire" => "settings", "move" => "settings", "rebuild" => "settings" }.freeze
+                  "resize" => "settings", "retire" => "settings", "move" => "settings", "rename" => "settings", "rebuild" => "settings" }.freeze
 
   # The page's marketplace, read once per request.
   def instance_marketplace(instance = @instance) = (@instance_marketplace ||= ServiceMarketplace.new(instance, request: @services_request || ServicesRequest.new(instance:)))
@@ -184,14 +181,13 @@ module InstancesHelper
     safe_join([ "Not recorded", tag.span(": created before the console", class: "hint") ])
   end
 
-  # One signal on the page's health rail: a one-line state, a level for its mark, and the tab where it is acted on, or
-  # for the Disk signal (disks), Disks filtered to the instance (instance_signal_path). The
-  # Disk signal also names the filesystem it read (subject). A Services signal at warning or failure is one of its
+  # One signal on the page's health rail: a one-line state, a level for its mark, and the tab where it is acted on
+  # (instance_signal_path). The Disk signal also names the filesystem it read (subject). A Services signal at warning or failure is one of its
   # reasons (cause: :check, :backups or :agent) and keeps them all (reasons), so the bell can leave out the one its
   # Backups group lists already and still show the rest (service_summary). A detail that says when the services check ran
   # keeps that time (at), for the exact time on hover.
-  InstanceSignal = Data.define(:label, :value, :detail, :level, :tab, :anchor, :subject, :cause, :reasons, :at, :disks) do
-    def initialize(anchor: nil, subject: nil, cause: nil, reasons: [], at: nil, disks: false, **rest) = super
+  InstanceSignal = Data.define(:label, :value, :detail, :level, :tab, :anchor, :subject, :cause, :reasons, :at) do
+    def initialize(anchor: nil, subject: nil, cause: nil, reasons: [], at: nil, **rest) = super
   end
 
   # The Services signal's words and levels for a backup check and a fleet agent's liveness that need attention.
@@ -334,7 +330,7 @@ module InstancesHelper
   # The system disk's root filesystem and the instance's volumes at /srv/<name>: only the disks that can be resized and
   # monitored count, and other filesystems (/boot/efi, a separate /var, tmpfs) are ignored (SizeSample.monitored; owner,
   # 2026-12-19). The worst of them speaks for the instance (disk_rank). Only one measured within
-  # STALE_AFTER is current. It links to Disks (instance_signal_path), so it has no tab.
+  # STALE_AFTER is current.
   # Worst first: by level (filling within SizeSample::ALERT_WITHIN, then 80% used or more, then the rest), then current
   # before stale (STALE_AFTER), then the first to fill, then the fullest. A full filesystem that isn't growing still
   # outranks one that is growing slowly.
@@ -351,12 +347,12 @@ module InstancesHelper
   def disk_signal(series, volume_mounts = [])
     watched = series.select { _1.kind == "filesystem" && _1.subject.in?(SizeSample.monitored(volume_mounts)) && _1.latest.capacity.to_i.positive? }
     disk = watched.min_by { disk_rank(_1) }
-    return InstanceSignal.new(label: "Disk", value: "Not measured", detail: "Read daily over SSH", level: :none, tab: nil, disks: true) unless disk
+    return InstanceSignal.new(label: "Disk", value: "Not measured", detail: "Read daily over SSH", level: :none, tab: "disks") unless disk
 
     percent = (disk.latest.bytes * 100.0 / disk.latest.capacity).round
     if disk.latest.taken_at < Time.current - SizeSample::STALE_AFTER
       return InstanceSignal.new(label: "Disk", value: "#{percent}% used", detail: "Last read #{time_ago_in_words(disk.latest.taken_at)} ago", level: :none,
-                                tab: nil, subject: disk.subject, disks: true)
+                                tab: "disks", subject: disk.subject)
     end
 
     level = if disk.full_at && disk.full_at < Time.current + SizeSample::ALERT_WITHIN then :fail
@@ -364,6 +360,6 @@ module InstancesHelper
     else :ok
     end
     detail = level == :fail ? "Fills by #{disk.full_at.utc.to_date.to_fs(:long)}" : "#{number_to_human_size(disk.latest.bytes)} of #{number_to_human_size(disk.latest.capacity)}"
-    InstanceSignal.new(label: "Disk", value: "#{percent}% used", detail:, level:, tab: nil, subject: disk.subject, disks: true)
+    InstanceSignal.new(label: "Disk", value: "#{percent}% used", detail:, level:, tab: "disks", subject: disk.subject)
   end
 end

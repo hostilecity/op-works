@@ -12,6 +12,7 @@ module Runs
     include TerraformWork
     include ChangeRequestWork
     include VolumeSize
+    include RenameFiles
 
     job_type "propose"
     CHANGE_STATE = "proposing"
@@ -23,6 +24,7 @@ module Runs
       failing_change(change, from: "proposing") do
         restore_power!(change, log) # an instance an earlier run powered off for a Grow, before anything is planned
         next plan_main(change, run, log) if change.of_main? # an allow list's save: main as it is (ADR 0025)
+        adopt_rename!(change, log)
         next replan_head(change, run, log) if change.replan_head_sha && !change.merged?
         next propose_joined(change, run, log) if change.joined_from && !change.merged?
 
@@ -39,12 +41,14 @@ module Runs
           refuse_root_folder!(change, repo)
           check_tenant_removable!(change, workspace, log)
           read_source!(change, workspace, log) if change.kind == "move"
+          prepare_rename!(change, workspace, log)
           refuse_imported!(change, workspace, log) if change.kind == "revert"
           retire_services_file!(change, repo)
           rebuild_volumes_file!(change, repo, log)
           check_volume_size!(change, log)
           git(log).run([ "git", "checkout", "-b", change.branch ], env: base_env(workspace), chdir: repo.to_s)
           write_files(change, repo, log)
+          refuse_recorded_name!(change, log)
           git(log).run([ "git", "add", "--", *change.paths ], env: base_env(workspace), chdir: repo.to_s)
           git(log).run([ "git", "commit", "-m", change.title, "-m", "Change ##{change.id}, from the Homelab Cloud console." ], env: committer_env(workspace), chdir: repo.to_s)
           head = rev_parse(log, workspace, "HEAD")
@@ -111,11 +115,21 @@ module Runs
         # commit under it, never main, so HEAD^1 is only the base of a single-commit branch.
         base = change.base_sha.presence || rev_parse(log, workspace, "HEAD^1")
         run.update_columns(commit_sha: head)
+        refuse_taken_names!(change, log)
         plan = replannable(change, head) { plan_head(change, run, log, workspace) }
         run.update_columns(summary: plan.summary)
         waits_for_approval!(change, run, plan, head_sha: head, base_sha: base, workspace:, **head_facts(change, workspace, before))
         log.console("#{plan.summary} Pull request ##{change.pr_number}'s head, planned again, waits for approval.")
       end
+    end
+
+    # Its names, which it didn't hold while it was failed: another's by now, or with a record in Cloudflare. It still
+    # offers Plan again, for once the name is free.
+    def refuse_taken_names!(change, log)
+      taken = HostnameUse.refusal(change)
+      raise Runs::Failure.new("refused", "#{taken}: reject this change, then ask for it with another name. Nothing was planned") if taken
+
+      refuse_recorded_name!(change, log, nothing: "nothing was planned", again: "try again")
     end
 
     # What replan_head plans, and what its summary needs besides: a services change's differ (Runs::ServiceProposeJob).
@@ -195,6 +209,7 @@ module Runs
         main = clone(log, workspace)
         run.update_columns(commit_sha: main)
         plan = on_main { plan_change(log, workspace, change) }
+        refuse_stuck_volumes!(change, plan.new_volume_files)
         run.update_columns(summary: plan.summary)
         waits_for_approval!(change, run, plan, head_sha: main, base_sha: nil, workspace:)
         log.console("#{plan.summary} #{change.of_main? ? "Main as it is, with allow list #{change.access_list['name']}'s new addresses," : 'Main, with the change merged,'} waits for approval.")
@@ -357,6 +372,9 @@ module Runs
         taken = Array(change.files.first.dig("write", "volumes")).map { _1["path"] }
         raise Runs::Failure.new("refused", "#{path} on main doesn't hold the volume this change attaches: nothing was pushed") if held.none? { taken.include?(_1["path"]) }
 
+        attached = held.index_by { _1["path"] }
+        write = change.files.first["write"]
+        change.files = [ { "write" => write.merge("volumes" => write["volumes"].map { folder_as_on_main(_1, attached[_1["path"]]) }) }, *change.files.drop(1) ]
         held.reject { taken.include?(_1["path"]) }
       else
         own = main_volumes(repo, change.files.first["delete"]).reject { |volume| held.any? { _1["path"] == volume["path"] } }
@@ -368,11 +386,14 @@ module Runs
       else
         files[entry || files.size] = { "volumes" => { "name" => name, "volumes" => kept } }
       end
-      return if files == change.files
+      return if files == change.files && !change.files_changed?
 
       change.update!(files:)
       log.console("#{path} is written from main's files: #{kept.map { _1['path'] }.to_sentence.presence || 'no volume'}.")
     end
+
+    # A volume with its create_directories as main has it (Generated::InstanceFile.volume_values), when main has the volume.
+    def folder_as_on_main(volume, held) = held ? volume.except("create_directories").merge(held.slice("create_directories")) : volume
 
     # A retired instance's services file goes with its instance file, right after it: left behind, it would configure an
     # instance that doesn't exist, and Console CI refuses it. Main decides, whatever the console last recorded: one that
@@ -393,7 +414,7 @@ module Runs
     def rebuild_request_volumes_files!(change, repo, log)
       return unless change.files.any? { _1.key?("volumes") }
 
-      sizes = {}
+      held_now = {}
       files = change.files.map do |file|
         next file unless file.key?("volumes")
 
@@ -408,16 +429,16 @@ module Runs
           raise Runs::Failure.new("refused", "#{path} on main holds #{unknown.to_sentence}, which the console doesn't know of: refresh, then request again. Nothing was pushed")
         end
 
-        held.each { sizes[_1["path"]] = _1["size_gb"] if entry["attaches"].include?(_1["path"]) }
+        held.each { held_now[_1["path"]] = _1 if entry["attaches"].include?(_1["path"]) }
         kept = held.reject { entry["attaches"].include?(_1["path"]) }.sort_by { _1["path"] }
         log.console("#{path} is written from main's files: #{kept.map { _1['path'] }.to_sentence.presence || 'no volume'}.")
         { "volumes" => entry.merge("volumes" => kept) }
       end
       write = files.first["write"]
       volumes = write["volumes"].map do |volume|
-        size = sizes.fetch(volume["path"], volume["size_gb"])
+        size = held_now.dig(volume["path"], "size_gb") || volume["size_gb"]
         log.console("#{volume['path']} is #{size} GB on main, not #{volume['size_gb']} GB: its size is main's.") if size != volume["size_gb"]
-        volume.merge("size_gb" => size)
+        folder_as_on_main(volume, held_now[volume["path"]]).merge("size_gb" => size)
       end
       files[0] = { "write" => write.merge("volumes" => volumes) }
       change.update!(files:) unless files == change.files
@@ -437,6 +458,7 @@ module Runs
     end
 
     def write_files(change, repo, log)
+      drop_moved_blocks!(change, repo, log)
       writer = Generated::Writer.new(repo)
       operations = change.file_operations
       operations.each_with_index do |(operation, target), i|
@@ -477,7 +499,9 @@ module Runs
     end
 
     def refuse_unexpected!(change, operation, target, result)
+      return if operation == :write && target.is_a?(Generated::Moved::Dropped) # read from main just now
       return refuse_unexpected_move!(change, operation, target, result) if ChangeRequest::MOVE_KINDS.include?(change.kind)
+      return refuse_unexpected_rename!(change, operation, target, result) if change.kind == "rename"
       return if EXPECTED.fetch(change.kind).include?(result)
       return if change.kind == "services" && operation == :delete && result == :deleted # Cloudflare Tunnel's Remove (CLOUDFLARE-TUNNEL-SERVICE)
       # A request's attached volumes leave their volumes files (VOLUME-DISKS part 4), which main has.
@@ -513,6 +537,28 @@ module Runs
       raise Runs::Failure.new("refused", "#{path} isn't as the #{change.kind} expects on main (#{result}): nothing was pushed")
     end
 
+    # A rename writes the instance's own files new, under its new name, and deletes the old ones; what else it writes is on
+    # main already, and so is the instance's file when only its DNS name changes.
+    def refuse_unexpected_rename!(change, operation, target, result)
+      path = operation == :write ? target.path : target
+      own = change.name_changes? && File.dirname(path) == Tenants::Roots.path(change.root) && [ Generated::Writer::PATH, Generated::ServicesFile::PATH, Generated::TunnelFile::PATH, Generated::AccessControlFile::PATH ]
+        .any? { _1.match(path)&.[](:name) == change.instance_name }
+      expected = if operation == :delete then :deleted
+      else own ? :created : :updated
+      end
+      return if result == expected
+
+      raise Runs::Failure.new("refused", "#{path} isn't as the rename expects on main (#{result}): nothing was pushed")
+    end
+
+    def rename_body(change)
+      return "" unless change.kind == "rename"
+
+      what = [ ("`#{change.renamed_from}` to `#{change.instance_name}`" if change.name_changes?), ("its DNS name `#{change.dns_from}` to `#{change.dns_to}`" if change.dns_changes?) ].compact.to_sentence
+      "Renames #{what} (INSTANCE-RENAME), planned in #{change.roots.map { "`#{Tenants::Roots.path(_1)}`" }.join(', ')} under one approval. The instance is renamed in place and keeps running, with its address, volumes and " \
+        "backups; its DNS record is replaced. Once merged, #{change.held_roots.map { "`#{Tenants::Roots.path(_1)}`" }.to_sentence} #{change.held_roots.one? ? 'is' : 'are'} held until nothing of it is left to do there.\n\n"
+    end
+
     # What a move, its tidy change or its revert does, for the pull request (TENANT-MOVE, ADR 0023 point 5).
     def move_body(change)
       return "" unless ChangeRequest::MOVE_KINDS.include?(change.kind)
@@ -545,7 +591,7 @@ module Runs
       # No operator's address: pull requests and merge commits are permanent, and the repository may be public (R88-5).
       "Change ##{change.id}, requested in the Homelab Cloud console.\n\n" \
         "#{"Planned and applied in #{change.roots.map { "`#{Tenants::Roots.path(_1)}`" }.join(', then ')} (ADR 0021#{', ADR 0023' if change.writes_root?}).#{" The tenant's own root must plan no changes; its apply writes its first, empty state." if change.writes_root?}\n\n" if change.kind == 'tenant'}" \
-        "#{move_body(change)}" \
+        "#{move_body(change)}#{rename_body(change)}" \
         "#{pull_merge_words(change)}\n\n" \
         "Generated files (FR-2.4):\n#{change.paths.map { "- `#{_1}`" }.join("\n")}"
     end

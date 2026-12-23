@@ -14,7 +14,7 @@
   <% else %>
     <p><%= status(:warn, "No host totals yet") %> <span class="text-ink-soft">: requests are refused until they are set.</span></p>
   <% end %>
-  <%= form_with model: host, url: host_capacity_path, method: :patch, scope: :host_capacity, class: "flex flex-wrap items-end gap-4 border-t border-line-soft pt-3", data: { turbo: false } do |f| %>
+  <%= form_with model: host, url: host_capacity_path, method: :patch, scope: :host_capacity, class: "flex flex-wrap items-end gap-4 border-t border-line-soft pt-3", data: { turbo: false, second_factor: true } do |f| %>
     <% if host_errors.any? %><div class="notice-alert w-full" role="alert">Nothing was saved. <%= pluralize(host_errors.attribute_names.size, "field") %> to fix below.</div><% end %>
     <% [ [ :vcpus, "vCPU you allow to be reserved", "vCPU", "More than the host's threads overcommits." ], [ :memory_gb, "Memory", "GB", nil ], [ :disk_gb, "Disk (datastore)", "GB", nil ] ].each do |field, label, unit, hint| %>
       <div class="flex flex-col gap-1 text-xs text-muted">
@@ -23,9 +23,7 @@
         <span id="host_capacity_<%= field %>_hint"><%= host_errors[field].any? ? status(:fail, "#{label} #{host_errors[field].first}") : hint %></span>
       </div>
     <% end %>
-    <div class="min-w-56"><%= render "second_factors/prompt", result: second_factor_result, label: "Code from your authenticator app" %></div>
     <button type="submit" class="btn">Save totals</button>
-    <p class="hint w-full">Changing a total needs a code from your authenticator app, since it decides what requests may reserve. Recorded in the audit log with the old and new values.</p>
   <% end %>
 </section>
 
@@ -57,7 +55,7 @@
   </div>
   <p class="hint">What Request an instance offers, beside a custom size. A size is a starting point: an instance keeps its own vCPU, memory and disk, so editing or removing a size changes no instance. Each change is recorded in the audit log.</p>
   <% if @types.empty? %><p>No sizes yet. Add the sizes requests offer; a request can always use a custom size.</p><% end %>
-  <div class="overflow-x-auto">
+  <div class="relative overflow-x-auto">
     <table class="data-table min-w-[640px]">
       <thead><tr><th scope="col">Size</th><th scope="col">vCPU</th><th scope="col">Memory</th><th scope="col">Default disk</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
       <tbody>

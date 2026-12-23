@@ -18,9 +18,12 @@ module Runs
 
     def call
       files = volumes_files
+      # A merged rename whose records aren't changed yet: a volume stays with the name its instance's row has (InstanceSync).
+      @renaming = ChangeRequest.renaming(@tenant).to_h(&:reverse)
       seen = @plan.volumes.select { _1.declared_gb || _1.recorded_gb }
+      unsettled = ChangeRequest.renames_unsettled(@tenant, seen: seen.flat_map { [ _1.declared_by, _1.instance ] }.compact, since: @run.started_at)
       Volume.transaction do
-        seen.each { record(_1, files) }
+        seen.each { |found| record(found, files) unless ([ found.declared_by, found.instance ] & unsettled).any? }
         Volume.current.where(tenant: @tenant).where.not(address: seen.map(&:address)).update_all(removed_at: @now, updated_at: @now)
       end
       seen.size
@@ -32,15 +35,18 @@ module Runs
       volume = Volume.find_or_initialize_by(tenant: @tenant, address: found.address)
       name = File.basename(found.path, ".vmdk")
       volume.update!(path: found.path, name:, declared_gb: found.declared_gb, recorded_gb: found.recorded_gb, real_gb: found.real_gb || known_gb(volume, found),
-                     instance_name: found.declared_by, attached_to: found.instance, unit_number: found.unit_number,
-                     volumes_file: (files[found.path] unless found.declared_by), last_plan_run: @run, observed_at: @now, removed_at: nil)
+                     instance_name: known_as(found.declared_by), attached_to: known_as(found.instance), unit_number: found.unit_number,
+                     volumes_file: (files[found.path] unless found.declared_by), last_plan_run: @run, observed_at: @now, removed_at: nil,
+                     **{ create_directories: found.create_directories }.compact)
     end
 
     # The last size read, while it is still of this file where it was: not once it is on another instance, nor for a
     # volume that was gone. Nor once state records another size: a Grow since then would look like one that failed.
     def known_gb(volume, found)
-      volume.real_gb if volume.removed_at.nil? && volume.path == found.path && volume.recorded_gb == found.recorded_gb && [ nil, volume.attached_to ].include?(found.instance)
+      volume.real_gb if volume.removed_at.nil? && volume.path == found.path && volume.recorded_gb == found.recorded_gb && [ nil, volume.attached_to ].include?(known_as(found.instance))
     end
+
+    def known_as(name) = @renaming.fetch(name, name)
 
     # disk path => the instance a volumes_<instance>.tf on main is named for, from files in the console's form.
     def volumes_files

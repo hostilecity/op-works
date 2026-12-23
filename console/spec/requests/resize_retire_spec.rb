@@ -19,7 +19,7 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
 
   def page = Nokogiri::HTML(response.body)
 
-  def dialog = page.at_css("dialog.svc-dialog")
+  def dialog = page.at_css("main dialog.svc-dialog")
 
   def resize(**form) = post(resize_instance_path(instance), params: { resize_request: { size: medium.id.to_s }.merge(form) })
 
@@ -38,7 +38,7 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
     expect(response.headers["Cache-Control"]).to include("no-store")
     expect(page.at_css("input[name='resize_request[size]'][checked]")["value"]).to eq(small.id.to_s)
     expect(page.at_css("input#resize_request_disk_gb")).to be_nil # the disk grows on Disks (VOLUME-DISKS)
-    expect(dialog.at_css("a[href='#{disks_path(instance: 'sandbox')}']").text).to eq("Disks")
+    expect(dialog.at_css("a[href='#{instance_path(instance, tab: 'disks')}']").text).to eq("Disks")
     expect(dialog.at_css("button[name=check]")).to be_nil # Resize runs the check
     get instance_path(instance, tab: "settings", dialog: "retire")
     expect(dialog.text.squish).to include("Removes sandbox and its system disk. This can't be undone.", "Type sandbox to confirm")
@@ -58,7 +58,7 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
   it "refuses a resize that still sends a disk, pointing to Disks (VOLUME-DISKS)" do
     resize(disk_gb: "60")
     expect(response).to have_http_status(:unprocessable_content)
-    expect(dialog.at_css("[role=alert]").text).to include("Resize doesn't change the disk: grow the system disk on Disks.")
+    expect(dialog.at_css("[role=alert]").text).to include("Resize doesn't change the disk: grow the system disk on its Disks tab.")
     resize(disk_gb: "")
     expect(response).to have_http_status(:unprocessable_content)
     expect(ChangeRequest.count).to eq(1)
@@ -160,13 +160,27 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
     expect(retire_refusal).to eq("sandbox is no longer in git: its file was already removed.")
   end
 
-  it "grows an imported VM's disk from Disks like any other's, in the one VM shape, pointing to the runbook for its filesystem (VM-ONE-SHAPE)" do
+  it "never resizes or retires the console's own instance, but still grows its disk" do
+    allow(MoveRequest).to receive(:console_vm?).and_return(true)
+    get instance_path(instance, tab: "settings")
+    page = Nokogiri::HTML(response.body)
+    File.write(File.join(ENV["RUN_DUMPS"], "console-settings.html"), response.body) if ENV["RUN_DUMPS"]
+    expect(page.at_css("#resize_blocked").text).to eq("Runs this console: can't be resized")
+    expect(page.at_css("#retire_blocked").text).to eq("Runs this console: can't be retired")
+    expect(page.css("#resize_open, #retire_open")).to be_empty
+    expect { post resize_instance_path(instance), params: { resize: { size: medium.id } } }.not_to change(ChangeRequest, :count)
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(ResizeRequest.new(instance:).refusal).to eq("sandbox runs the console: a resize would power it off mid-apply.")
+    expect(ResizeRequest.new(instance:, disk_only: true).refusal).to be_nil
+  end
+
+  it "grows an imported VM's disk from its Disks tab like any other's, in the one VM shape, pointing to the runbook for its filesystem (VM-ONE-SHAPE)" do
     requested.update!(state: "rejected", merge_sha: nil, merged_at: nil) # no request: the VM was imported (#102)
     imported = values.except("image_ovf").merge("network" => "public", "disk_label" => "Hard disk 1")
     instance.update!(guest_grows_disk: false, file_values: imported, observed_at: Time.current)
-    get disks_path(grow: "sandbox")
-    expect(page.at_css("dialog").text).to include("follow the README's disk-resize runbook")
-    post grow_disk_path(instance), params: { resize_request: { disk_gb: "60" } }
+    get instance_path(instance, tab: "disks", dialog: "grow")
+    expect(page.at_css("#disk_by_hand a")["href"]).to eq("https://github.com/hostilecity/op-works#resize-a-vm-disk")
+    post grow_disk_instance_path(instance), params: { resize_request: { disk_gb: "60" } }
     change = ChangeRequest.order(:id).last
     expect(change).to have_attributes(kind: "resize", title: "Grow sandbox's system disk in fleet (Legacy) to 60 GB")
     expect(change.files).to eq([ { "write" => imported.merge("disk_gb" => 60) } ])

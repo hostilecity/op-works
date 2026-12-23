@@ -1,0 +1,29 @@
+<%# The Disks tab (INSTANCE-DISKS-TAB, FR-7.1, FR-2.3; mockups instance-disks*.html): a card per disk of the instance, with
+    its use, its buttons or why not, and one status line. What stops them all is said once, where Add volume is. %>
+<%# locals: (instance:) %>
+<div class="disk-cards">
+  <div class="disk-cards-head">
+    <span class="text-xs text-muted"><%= instance_disks.measured_at ? "Measured #{clock(instance_disks.measured_at)}" : "Not measured yet" %></span>
+    <% if (blocked = disks_blocked || volumes_blocked) %>
+      <span class="act-why" id="disks_blocked"><%= blocked_why(instance, blocked) %></span>
+    <% else %>
+      <div class="disk-cards-add">
+        <% if instance_disks.attachable.any? %><%= link_to "Attach volume", disks_tab_path(instance, dialog: "attach"), id: "attach_volume", class: "btn-outline" %><% end %>
+        <%= link_to disks_tab_path(instance, dialog: "add"), id: "add_volume", class: "btn-outline gap-2" do %><%= icon(:plus, size: 16) %>Add volume<% end %>
+      </div>
+    <% end %>
+  </div>
+  <% if (failed = instance_disks.failed_add) %>
+    <div class="act-line fail" role="alert" id="add_failed">
+      <%= status(:fail, "") %>
+      <span class="msg"><%= failed_add_words(failed) %> <%= link_to "Details", change_request_path(failed.change) %></span>
+      <% unless blocked || (failed.action == :attach && instance_disks.attachable.empty?) %>
+        <%= link_to "Retry", disks_tab_path(instance, dialog: failed.action), id: "retry_add", class: "btn-outline btn-sm2" %>
+      <% end %>
+    </div>
+  <% end %>
+  <ul class="contents" aria-label="Disks">
+    <% instance_disks.rows.each do |row| %><%= render "disk", instance:, row: %><% end %>
+  </ul>
+</div>
+<% if disk_form %><%= render "disk_dialog", instance:, form: disk_form %><% end %>

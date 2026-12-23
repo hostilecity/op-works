@@ -1,37 +1,128 @@
-# SERVICE-TABS-DOCKER: a Docker tab with containers, logs, restarts, DNS checks and disk use
+# SERVICE-TABS-DOCKER: a Docker tab with containers, logs, restarts and disk use
 
-Implementation details for the GitHub issue with this key. Goal, requirement IDs, acceptance criteria and blockers live in [`../issues.yml`](../issues.yml). Requirements: [`requirements.md`](../../requirements.md) (FR-4.2, FR-6.7). Decisions: [ADR 0003](../../decisions/0003-web-and-worker-split.md). Related: [MOVE-RESTARTS-SERVICES](move-restarts-services.md) (#275). Mockups: [`services-v3-docker.html`](../../mockups/console/services-v3-docker.html), [`services-v3-docker-actions.html`](../../mockups/console/services-v3-docker-actions.html).
+Implementation details for the GitHub issue with this key. Goal, requirement IDs, acceptance criteria and blockers live in [`../issues.yml`](../issues.yml). Requirements: [`requirements.md`](../../requirements.md) (FR-4.2, FR-6.7, FR-S.1, FR-S.4, FR-S.6). Decisions: [ADR 0003](../../decisions/0003-web-and-worker-split.md), [ADR 0010](../../decisions/0010-one-terraform-root-per-project.md) (an app's secrets are its own repository's). Related: [MOVE-RESTARTS-SERVICES](move-restarts-services.md) (#275, built).
 
-## What it shows, and where it comes from
+**Waiting for the owner:** the redrawn mockups, and the question [below](#question-for-the-owner). Nothing is built.
 
-One read-only run, `docker_read`, over SSH with Ansible one-shot commands: `docker ps -a --format json`, `docker inspect` (state, health, start time, restart policy, published ports, labels, `ResolvConfPath`), `docker system df -v`, and the engine and compose versions. Stored as one JSON row per instance with its time; shown as "As of <time>", refreshed hourly and by Refresh.
+## What the owner said
 
-- **Containers:** name and role (postgres service, Kamal app, Kamal proxy, old release kept for rollback, one-off), image and tag, state and health, uptime, restart policy, ports, DNS check and an image hint.
-- **DNS check:** #275's check (each container's upstream resolvers from its resolv.conf, read on the host), run with every read. A failing one says "Restart it to fix".
-- **Image hints:** the local image's age, and whether the tag's digest in its registry differs (`docker buildx imagetools inspect` from the worker, anonymous, public registries only). Kamal-deployed images say they are updated by the app's own deploy; the console never pulls them.
-- **Disk used by Docker:** images, build cache, volumes and containers, with what can be freed.
+- **2026-12-16:** the first mockups were merged (#285). Each action appears once, in the section it acts on.
+- **2026-12-23:** asked "Let the planned Docker tab show container logs? Secrets would be hidden as well as we can, and nothing would be stored.", he answered yes.
 
-## Actions
+## Mockups
 
-Each action appears once, in the section it acts on (owner, 2026-12-16): Restart all and Check DNS in the Containers header, Restart and Logs on a container's row, Remove unused images under Disk. There is no Actions card and no Run/Confirm tags; confirmation is in each dialog. Each is a worker run, audited with who started it, with typed parameters checked against the last read:
+In `docs/mockups/console/`: `services-v3-docker.html` (the tab), `services-v3-docker-logs.html` (Logs, open), `services-v3-docker-actions.html` (every dialog), `services-v3-docker-states.html` (every state).
 
-- **Restart all containers** is #275's `services_restart` run (its button moves from the Services tab, MOVE-RESTARTS-SERVICES item 5, to this tab; that spec is amended to say so): long-lived containers only, dependencies first, kamal-proxy last, waiting for a runner job, each container's downtime logged, DNS checked after. Confirm.
-- **Restart a container:** the same run limited to one container (and its DNS check). Confirm, saying what drops (kamal-proxy drops every open connection).
-- **Logs:** `docker logs --tail N --timestamps` (200 or 1,000 lines). Read-only, no confirmation.
-- **Check DNS:** the check alone. Read-only.
-- **Remove unused images:** `docker image prune -a` with no filter that would remove an image a container uses; stopped containers (Kamal's rollback) keep theirs. Build cache is left. Confirm, listing the images and the size freed.
+**Redrawn on 2026-12-23,** since the first drawings came before the [screen principles](../../mockups/README.md#screen-principles-owner-2026-12-21):
 
-## Logs, secrets and personal data (decision for the owner)
+| Before | Now | Why |
+|---|---|---|
+| A table of eight columns | A line per container: name, state, Logs, Restart. The rest is in its details, from its name | On a phone the state, Logs and Restart were out of sight |
+| Four tiles above it | None | Each said again what a section says |
+| Check DNS, and a DNS column | A line on a container that can't look up names. Refresh checks it | Mechanics |
+| Logs in a panel on the page | A dialog. Lines wrap | Nothing is read until someone asks |
+| "The VM's secret values … become [redacted]" | "Passwords and keys the console recognises are hidden. Others can still show, and so can personal details." | The first wasn't true: the console doesn't know an app's own secrets |
+| A result dialog with a table | One status line. The table is in the run | One line of progress |
+| "6.4 GB can be freed" | 4.1 GB, what the button frees | The build cache stays |
+| Unused images' "Last used" | Not shown | Docker doesn't record it |
+| "v0.9.2 is out" | "Newer build: yes", in the details | Only a changed digest can be seen, not a version |
+| Recent runs, data root, service version | Gone | They are in Activity, or nobody needs them |
+| Order of restart, downtime in seconds | What is down meanwhile | As Reboot, no duration is promised |
 
-Logs can hold secrets and personal data (customers' emails, IP addresses). Proposed: **redact on the worker, show once, never store.**
+## What it reads
 
-- **Redaction, best effort:** `RunLog::Masker` with the run's own secret values (those it injected for the VM's services), plus patterns (`password=`, `token`, `secret`, `Authorization:`/`Bearer`, `postgres://user:pass@`, private key blocks, long base64 or hex runs after a key name) replaced with `[redacted]`. Emails and IP addresses are not redacted (the app's own logs need them to be useful); the tab says logs may carry them and that redaction is best effort.
-- **Not the run log.** A run's output today goes through `RunLog`, which stores every line as a `RunLogLine` row and broadcasts it. `container_logs` must not: the job writes only its own notes (what it read, how many lines, how it ended) through `RunLog`, and sends the container's lines over a separate Turbo Stream for that one run and user, with no row written and nothing cached. A page opened later shows "Read 200 lines at 14:02; read again to see them".
-- **Tests:** a job spec feeds lines holding a known secret and an email and proves `run_log_lines` holds only the job's notes (no container line), the stream carries `[redacted]` for the secret, and Activity has "Read 200 lines of shadetree-web-4f1c2a9" and who.
+`docker_read`: one read-only run, hourly for each instance with docker, and from Refresh. A row per instance with the last read (as `RunnerRead`).
 
-Alternative: no log viewer, only a copyable `ssh … docker logs` command.
+- **A script on the instance picks the fields.** `docker inspect` also has each container's environment, command and labels, which can hold secrets, so its output never leaves the instance.
+- **Per container:** name, kind (PostgreSQL, app, proxy, kept for rollback, other), state, health, since when, restarts, image and tag, published ports, whether it starts by itself, and whether it can look up names (`services_restart.py`'s check of its resolvers).
+- **Of Docker:** its version, disk use by kind, and the unused images with their sizes.
+- **Newer build:** the tag's digest in its registry isn't the one here. Asked by the worker, without signing in, so only for public registries. Not known shows nothing. The console never pulls an app's image.
 
-## ADRs to amend (for the owner)
+## Restarts
 
-- ADR 0003: new job types `docker_read`, `container_logs` (with its unstored stream), `docker_prune`, and `services_restart` taking one container.
-- [MOVE-RESTARTS-SERVICES](move-restarts-services.md) item 5: Restart services is on the Docker tab, not the Services tab.
+The `services_restart` run, with an optional container. Its button moves here from the Services tab.
+
+- **Restart all** is today's run: Docker itself, then the long-lived containers in order. Restarting Docker also stops any container that doesn't start by itself, so the dialog names those.
+- **Restart one** restarts that container alone, then checks it. It doesn't restart Docker.
+- **The container** is checked against the last read and `[a-zA-Z0-9][a-zA-Z0-9_.-]*`, and looked up again on the instance.
+- **Confirmed and audited, with no code,** as the runner's restart is.
+- **It takes turns** on the instance's Ansible key, with services runs, maintenance switches and reads. Reboot already waits for it (`RebootBoard::WRITERS`). A restart waits for a reboot, and for a rename, a move, a resize or a rebuild that is under way. A press stands for 15 minutes, as Reboot's.
+- **Never on the console's own instance.**
+- **A run that stopped midway** isn't known until the next read, which follows every restart.
+
+## Remove unused images
+
+`docker_prune`: `docker image prune --all --force`. Images that a container uses stay, stopped ones too. The build cache stays. Confirmed and audited.
+
+**Risk:** an image that a deploy has just pulled, and no container uses yet, is unused too. That deploy fails and must be run again. It is refused while a GitHub job runs on the instance; a deploy from elsewhere can't be seen.
+
+## Logs
+
+**On demand only.** Logs opens the dialog and starts one `container_logs` run. Nothing reads logs on a schedule or follows them.
+
+**Who sees them:** the operator who pressed, in that one page. Every operator on the allowlist may press; the console has no roles. Another page, tab or operator gets nothing, and neither does the run's own page.
+
+**How much:** the last 200 or 1,000 lines, each cut at 4,000 characters, at most 512 KB in all. The newest are kept, and the dialog says when older ones are missing.
+
+### Hidden, as well as we can
+
+1. **On the instance,** before anything leaves it: the values in that container's own environment, of 8 characters or more, whose name looks like a secret (`PASSWORD`, `SECRET`, `TOKEN`, `KEY`, `DSN`, `CREDENTIAL`, `_URL` with a password in it). These are the app's own secrets, which the console doesn't know and must not learn.
+2. **On the worker:** every service secret the console has (`RunLog::Masker`, with its encoded forms).
+3. **On the worker, by shape:** `Authorization` and `Bearer`, cookies, `password=` and the like, a URL's user and password, JSON web tokens, private keys, and long random strings, as `TunnelReadJob.redact` does.
+
+**What is true to say:** those are hidden. A secret in any other form isn't: split over lines, shorter than 8 characters, or encoded in a way we don't know. Emails, addresses and names aren't hidden at all. The dialog says so in two sentences. No text may say that logs are safe to share.
+
+### Never stored
+
+**The first spec was wrong here.** It sent the lines as a Turbo Stream "with no row written". In production Action Cable is `solid_cable`: every message is a row in the cable database, kept for a day.
+
+So the lines don't use Action Cable. The request that opened the dialog stays open and waits for them:
+
+1. It makes a key pair in memory and starts the run with the public key.
+2. The worker reads the lines over SSH into memory, hides what it can, and seals them to that key, as `CredentialBox` seals a credential.
+3. It hands them over with PostgreSQL's `NOTIFY`, in pieces. `NOTIFY` writes no table row, no WAL and no backup. Its queue can touch the server's disk, which is why the pieces are sealed.
+4. The request opens them and answers with `Cache-Control: no-store`. The key is gone with it. If nobody is listening any more, the lines are lost.
+
+**Try this first in the build,** with two containers as in production. If it doesn't hold, stop and ask. Don't fall back to storing.
+
+They must not reach, each with a spec that puts a known marker in a container's log and looks for it:
+
+| Where | How |
+|---|---|
+| `run_log_lines` and the run's page | The command's output isn't given to `RunLog`. The log says "Read 200 lines" |
+| The database: runs, audit, cable, cache and queue tables | Every table of every database is searched for the marker |
+| A file on the worker or the instance | Output is read from a pipe. `Runs::Command#run` writes to a file with `stdout_to`, so it gains a way to keep it in memory |
+| Rails' log and PostgreSQL's | Not in a parameter or an error's text. A failed `NOTIFY` can log its text, which is sealed |
+| Sentry | Messages are withheld already. No error carries the lines |
+| The browser's caches | `no-store`, and left out of Turbo's page snapshot. Closing the dialog removes them |
+
+**Audited:** who, which container and instance, when, and how many lines. Never a line.
+
+## Question for the owner
+
+**Ask for a code before showing logs?** They can hold secrets and customers' details. Suggested: yes, under the 8-hour rule, as Reboot. Restarts and removing images ask for none, as the runner's restart.
+
+## Docs the build changes
+
+Proposed, not approved, and not changed by the mockup pull request:
+
+- **ADR 0003:** the job types `docker_read`, `docker_prune` and `container_logs`, and `services_restart`'s container. `container_logs` is the first whose result is in no log: "What it reads goes, sealed, to the one request that asked, and is kept nowhere."
+- **FR-S.1** says a run records its full log. It gains: "but for a container's logs, which the run never records."
+- **FR-4.2:** what the Docker tab shows and does.
+- **[MOVE-RESTARTS-SERVICES](move-restarts-services.md) item 6:** Restart services is on the Docker tab.
+
+## Acceptance criteria
+
+- [ ] The owner has approved the mockups and answered the question.
+- [ ] The built screens match at 1400 and 390 px.
+- [ ] A read stores no environment, command or label of a container.
+- [ ] Restarting one container leaves Docker and the others running. Restart all says what is down and what doesn't come back.
+- [ ] Restarts wait their turn with reboots, services runs, renames and maintenance switches, in both orders, and never run on the console's own instance.
+- [ ] A marker in a container's log is found in the asking page and nowhere else above, also when the worker is killed, the page is closed, or the run fails midway.
+- [ ] Each kind of secret in the three lists is hidden, on one line and at a cut line's edge.
+- [ ] Remove unused images keeps every image that a container uses, stopped ones too.
+- [ ] Every action is in Activity with who started it.
+
+## Out of scope
+
+Following logs live, searching or downloading them, starting or stopping a container, a shell in one, removing volumes, containers or the build cache, and updating an app's image.

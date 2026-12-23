@@ -41,6 +41,7 @@ RSpec.describe Image do
     expect(other.parameters).to eq("image" => "ubuntu2604")
     expect { described_class.build!(family: "nope", actor: Audit::SYSTEM) }.to raise_error(ArgumentError, /unknown image family/)
     expect(described_class.next_version("ubuntu2604", Time.utc(2026, 12, 6, 3))).to eq("ubuntu2604-2026-w50")
+    expect(described_class.next_version("ubuntu2604", Time.utc(2026, 12, 6, 3), on_disk: %w[ubuntu2604-2026-w50 ubuntu2604-2026-w50-2 x.ova])).to eq("ubuntu2604-2026-w50-3")
   end
 
   it "keeps each family's default, newest build and retention apart (AC-8.4)" do

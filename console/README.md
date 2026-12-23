@@ -29,7 +29,7 @@ bin/ci             # rubocop, bundler-audit, importmap audit, brakeman, RSpec at
 
 ## Sign-in and the second factor (P1-ACCESS)
 
-Operators sign in with Google against an allowlist; there are no passwords or sign-up. Every route needs a signed-in operator except sign-in, the OAuth callback and `/up` (`spec/requests/access_spec.rb`). Approvals will need a fresh code from an authenticator app, checked on the server (`require_second_factor`). It works as in fleet-cmdb: sessions end after 2 hours idle or 12 hours, a code opens a 5-minute window, and 5 wrong codes lock approvals for 15 minutes.
+Operators sign in with Google against an allowlist; there are no passwords or sign-up. Every route needs a signed-in operator except sign-in, the OAuth callback and `/up` (`spec/requests/access_spec.rb`). Approvals and a few other actions need a code from an authenticator app, checked on the server in the action's own request (`require_second_factor`). One accepted code lasts 8 hours in that session; the actions in `SecondFactors::ALWAYS_ASKED` need a new one every time. A form that needs one is marked `second_factor: true` and has no code box: the dialog in the layout asks (`second_factor_controller.js`), and without JavaScript the refused page does. Sessions end after 2 hours idle, which a page refreshing itself doesn't prevent, or 12 hours. 5 wrong codes lock approvals for 15 minutes.
 
 On the console VM:
 
@@ -72,7 +72,7 @@ The worker pre-registers a host when it installs the fleet agent, and retires it
 
 One-time setup, in this order:
 
-1. Create the VM: set `console_image_ovf` (and `console_fleet_token` to enroll its agent) and apply `tf-config/projects/platform` by hand.
+1. Create the VM by hand, with `tf-config/bin/tf`: in its `instance_console.tf`, give `modules/vm` an image (`ovf_path`) and `modules/cloud-init`'s `guestinfo` for this first apply only: the worker can't see an image on your laptop. Any instance file the console wrote from an image shows the lines.
 2. Run the Ansible playbook with `CONSOLE_DB_PASSWORD` set. It installs Docker and PostgreSQL, and creates the `kamal` network with the subnet `172.30.9.0/24`.
 3. In GitHub, create the protected environment `console`. Its deployment branches must be `main` only, so a manual run from another branch can't use a changed copy of the workflow. Give it:
    - **variables:** `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_KNOWN_HOSTS`, `APP_HOST`, `ORIGIN_HOST`, `TRUSTED_PROXIES` (`172.30.9.0/24` plus lb's LAN address), `GOOGLE_CLIENT_ID`, `CREDENTIALS_PUBLIC_KEY`, and for alerts `SMTP_ADDRESS`, `SMTP_USERNAME`, `MAIL_FROM` and `ALERT_EMAIL`. Optional: `WORKER_STOP_TIMEOUT` (seconds, 3 hours by default), `DB_HOST`, `DB_NAME`, `DB_USER`. For image builds (P3-BUILD): `IMAGE_BUILD_HTTP`, a private LAN address of the console host and a free port of 1024 or above (for example `192.168.1.10:8800`). The ESXi network must be able to reach it. It turns on the `preseed` accessory (busybox httpd), which serves only the `console_preseed` volume, read-only, on that address alone. The Deploy workflow starts it when it isn't up on that address, so setting the variable and deploying is all it takes; a running one is left alone. The worker writes each build's preseed there under a random name and removes it when the build ends. It holds only a crypt hash of the build user's password.
@@ -83,10 +83,24 @@ The first deploy warns that no console answered the pause: there is none yet. To
 
 **A run that never ends.** If the worker is down while web is up, a run it was doing can stay "running", and every deploy waits and is refused. Cancel any deploy that is waiting, then choose Run workflow with "skip pause".
 
+**Before a rollback past Request instance's steps (#443).** The releases before it refuse a catalog entry with a `summary`: once a plan has recorded one, they have no service catalog at all, and can't record it again while the lines are on main. Revert the pull request that adds the `summary` lines to `ansible/roles/*/meta/console.yml` first, and let a plan of main record the catalog without them, then roll back. If the rollback can't wait, do the same right after it: Refresh on Instances records the catalog again.
+
+**After a rollback past the 8-hour codes (#416).** A release from before them doesn't know the column that says until when a code counts. If an authenticator is replaced or reset while it runs, codes accepted from the old one count again once the newer release is back. So after a rollback, end every session before you deploy forward again. On the console instance: `bin/rails runner 'OperatorSession.where(revoked_at: nil).find_each(&:revoke!)'`. Everyone then signs in again.
+
+**A newer kamal-proxy.** Kamal refuses to deploy to an older kamal-proxy than it needs. So Deploy replaces one older than `version` in `config/deploy.yml` before it deploys, and the console is away for some seconds. If that is cut off, the console stays down:
+
+- **Forward:** run Deploy again. It replaces the old one whether it runs or is stopped. If it still fails, SSH to the console instance, run `docker rm -f kamal-proxy`, then run Deploy again.
+- **Back, at once:** on the console instance, `docker start kamal-proxy`, when `docker ps -a` still shows the old one there, stopped.
+- **The pause first:** with kamal-proxy down, Deploy goes on without asking the console to pause its runs. If it stops with "couldn't reach the console" instead (TLS, or no answer in time), run it by hand with "skip pause", once you know that no run is going.
+
+The certificate and key are files on the instance and the routes are in the `kamal-proxy-config` volume, so none of this loses them.
+
 **A deploy lock left behind.** Kamal holds a lock on the VM while it deploys. If a deploy is cancelled, the workflow releases the lock that run took. If that fails (its clean-up is cut off, or the runner stops), the next deploy says "Deploy lock found". Check that no Deploy run is going, then remove it on the VM: `ssh DEPLOY_USER@DEPLOY_HOST 'rm -r ~/.kamal/lock-console'`. From a computer with Kamal and the deploy settings, `kamal lock status` shows whose it is and `kamal lock release` does the same.
 
 ## CI
 
 `.github/workflows/console-ci.yml` runs `bin/ci` against PostgreSQL on GitHub-hosted runners for every change that touches `console/`, renders `config/deploy.yml` with dummy settings (`kamal config`), builds the image, and runs the web and worker containers with the options Kamal renders for each role (`bin/kamal-docker-flags`) to check `/up`, host checks, HSTS and that the worker stays up. `spec/config/deploy_spec.rb` checks the roles themselves: hardening, the proxy, volumes, the origin and secrets. Actions are pinned to commit SHAs and updated by Dependabot. Require its "Console CI" job in branch protection: it always reports, and passes when `console/` did not change.
+
+The specs run in four jobs at once: `CI_PART=2/4 bin/ci` runs a part, and `bin/ci` alone still runs everything. `bin/ci-specs` splits the files by how long they take (`config/ci_spec_seconds.yml`), then checks that the parts ran every spec file and, together, every line. When one part takes much longer than the others, paste the list that the "bin/ci" job prints into that file.
 
 `bin/ci-scope` decides what each run needs. A Terraform or Ansible change doesn't run the full suite, on a pull request or on main (owner, 2026-12-22). On main it compares with the last commit whose full suite passed, so a console change whose run failed or was superseded is still tested before anything deploys. A change to a file outside `console/` that a few specs read (instance files, Terraform fixtures, SQL) runs just those specs: `SPECS` there lists them, and `spec/bin/ci_scope_spec.rb` fails when a spec's source reads a file there that nothing watches, or reads one in a way it can't follow until its `READS` says what. It checks the specs' source, not what `app/` or `lib/` reads outside `console/` while they run.

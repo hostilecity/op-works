@@ -95,7 +95,7 @@ RSpec.describe "Volume Grow and Delete runs" do
       expect(apply!(change)).to have_attributes(state: "applied", volume_powered_off_at: nil)
       expect(esxi.called).not_to include(:shutdown_guest, :power_on)
       expect(lines(change.apply_run)).to include("db-1 was off before the grow and stays off.",
-                                                 "db-1 is off, so no volumes run was started: the first plan that sees it running starts one, and Disks offers Grow filesystem.")
+                                                 "db-1 is off, so no volumes run was started: the first plan that sees it running starts one, and its Disks tab offers Grow filesystem.")
       expect(Run.where(job_type: "volumes")).to be_empty
       expect(change.reload.filesystem_ungrown_at).to be_present # its filesystem waits for db-1 (owner, 2026-12-21)
     end
@@ -215,7 +215,7 @@ RSpec.describe "Volume Grow and Delete runs" do
       Run.where(job_type: "volumes").delete_all
       esxi.state = "poweredOff"
       expect(again!(change).state).to eq("applied")
-      expect(lines(change.apply_run)).to include("db-1 is off, so no volumes run was started: the first plan that sees it running starts one, and Disks offers Grow filesystem.")
+      expect(lines(change.apply_run)).to include("db-1 is off, so no volumes run was started: the first plan that sees it running starts one, and its Disks tab offers Grow filesystem.")
       esxi.errors[:power_state] = VsphereGuestinfo::Error.new("busy")
       expect(again!(change).state).to eq("applied")
       expect(Run.where(job_type: "volumes")).to be_empty
@@ -284,6 +284,17 @@ RSpec.describe "Volume Grow and Delete runs" do
       allow(MoveRequest).to receive(:console_vm?).and_return(true)
       expect(again!(change).failure).to eq("db-1 runs the console: the grow would power it off mid-apply. Nothing was applied")
       expect(change).to be_untouched
+      expect(esxi.called).not_to include(:shutdown_guest)
+      expect(tool_calls("terraform", "apply")).to be_empty
+    end
+
+    # Its own instance is checked when it is shut down (above); any other that its plan would power off, before it is applied.
+    it "applies nothing when the grow's plan would also power off the console's own instance" do
+      allow(Rails.configuration.x).to receive(:console).and_return(Rails.configuration.x.console.merge(console_vm: { tenant: "legacy/fleet", name: "console" }))
+      other = { "address" => "module.console.vsphere_virtual_machine.this", "module_address" => "module.console", "mode" => "managed", "type" => "vsphere_virtual_machine",
+                "change" => { "actions" => %w[update], "before" => { "name" => "console", "num_cpus" => 2, "memory" => 4096 }, "after" => { "name" => "console", "num_cpus" => 4, "memory" => 4096 } } }
+      esxi.sizes = [ 100 ]
+      expect(apply!(grow_attached(plan(%w[update], extra: [ other ]))).failure).to eq("the plan would power off console, which runs this console: nothing was applied")
       expect(esxi.called).not_to include(:shutdown_guest)
       expect(tool_calls("terraform", "apply")).to be_empty
     end
@@ -679,6 +690,138 @@ RSpec.describe "Volume Grow and Delete runs" do
       expect { job.send(:refuse_disk_changes!, Runs::TerraformPlan.new(plan(%w[update])), resize) }.to raise_error(Runs::Failure, /isn't powered off/)
       unattached = ChangeRequest.new(root: "legacy/fleet", kind: "volume_grow", volume_path: path, files: [ { "volumes" => { "name" => "db-1", "volumes" => [ data.merge("size_gb" => 200) ] } } ])
       expect { job.send(:refuse_disk_changes!, Runs::TerraformPlan.new(plan(%w[update])), unattached) }.to raise_error(Runs::Failure, /isn't powered off/)
+    end
+  end
+
+  # A new volume's folder (Runs::VolumeFolders): the provider fails when it is there already, so the worker makes it.
+  describe "a new volume's folder" do
+    let(:folder) { "volumes/db-1" }
+    let(:logs) { { "name" => "logs", "size_gb" => 5, "unit" => 2, "path" => "volumes/db-1/logs.vmdk", "create_directories" => false } }
+
+    # An Add of the volume, whose plan makes its file and attaches it.
+    def adding(volume = logs, makes: false)
+      disks = [ { "label" => "disk0", "size" => 60 }, { "label" => "volume-data", "attach" => true, "path" => path, "unit_number" => 1 } ]
+      vm = detach({}, disks: [ *disks, { "label" => "volume-logs", "attach" => true, "path" => volume["path"], "unit_number" => 2 } ])
+      json = plan(%w[create])
+      disk = { "address" => "vsphere_virtual_disk.db-1_logs", "mode" => "managed", "type" => "vsphere_virtual_disk",
+               "change" => { "actions" => %w[create], "before" => nil, "after" => { "vmdk_path" => volume["path"], "size" => 5, "type" => "thin", "datastore" => "datastore1", "create_directories" => makes }, "after_unknown" => {} } }
+      vm["change"]["after_unknown"] = { "disk" => [ {}, {}, {} ] }
+      json.merge("resource_changes" => [ disk, vm ])
+    end
+
+    def add(volume = logs, **) = approved("volume_add", [ { "write" => values.merge("volumes" => [ data, volume ]) } ], adding(volume, **), volume: nil)
+
+    # What was called when terraform apply ran: the folder is there by then.
+    def folders_at_apply
+      at = nil
+      allow_any_instance_of(Runs::ApplyJob).to receive(:terraform_apply).and_wrap_original { |original, *args| (at = esxi.folders.dup) && original.call(*args) }
+      yield
+      at
+    end
+
+    it "is made just before the apply, the same when another volume is in it already" do
+      expect(folders_at_apply { expect(apply!(add)).to have_attributes(state: "applied", failure: nil) }).to eq([ folder ])
+      expect(lines(ChangeRequest.last.apply_run)).to include("Made the folder volumes/db-1 on the datastore.")
+      ChangeRequest.delete_all
+      expect(folders_at_apply { expect(apply!(add).state).to eq("applied") }).to eq([ folder ])
+      expect(lines(ChangeRequest.last.apply_run)).to include("The folder volumes/db-1 is on the datastore already.")
+      expect(esxi.called).to eq(%i[make_folder make_folder])
+    end
+
+    it "stops the apply when the host refuses it, and Try again goes on" do
+      esxi.errors = { make_folder: [ VsphereGuestinfo::Fault.new("the host answered HTTP 500: Permission to perform this operation was denied.") ] }
+      change = apply!(add)
+      expect(change).to have_attributes(state: "failed", plan_again?: true)
+      expect(change.failure).to eq("couldn't make the folder for volumes/db-1/logs.vmdk on the datastore (the host answered HTTP 500: Permission to perform this operation was denied.): nothing was applied. " \
+                                   "The vSphere account needs Datastore > Low level file operations")
+      expect(tool_calls("terraform", "apply")).to be_empty
+      expect(again!(change).state).to eq("applied")
+    end
+
+    # One opened before the console wrote false: main's file would say true.
+    describe "that Terraform would make" do
+      let(:former) { logs.except("create_directories") }
+      let(:words) { "logs can't be made: this was written before the console could add a volume to a folder that is there." }
+
+      it "is left to it when it isn't there, and refused before the merge when it is" do
+        change = apply!(add(former, makes: true))
+        expect(change).to have_attributes(state: "applied")
+        expect(esxi.called.uniq).to eq(%i[folder?])
+        ChangeRequest.delete_all
+        WebMock.reset_executed_requests!
+        esxi.folders = [ folder ]
+        change = apply!(add(former, makes: true))
+        expect(change).to have_attributes(state: "waiting_for_approval", merge_sha: nil, failure: "#{words} Reject this change, then ask for it again. Nothing was merged")
+        expect(merge).not_to have_been_requested
+        expect(change.reject!(actor: operator)).to be_truthy
+      end
+
+      it "waits for approval again when vSphere can't be asked before the merge" do
+        esxi.errors = { folder?: [ Integrations::Http::Unreachable.new("esxi.lan didn't answer") ] }
+        change = apply!(add(former, makes: true))
+        expect(change).to have_attributes(state: "waiting_for_approval", merge_sha: nil, approved_plan_hash: nil,
+                                          failure: "couldn't look for a volume's folder on the datastore (esxi.lan didn't answer): nothing was merged. Approve it again once vSphere answers")
+        expect(merge).not_to have_been_requested
+        expect(change.approve!(actor: operator, plan_hash: change.plan_hash, power_off: true)).to be_truthy
+        expect(apply!(change.reload).state).to eq("applied")
+      end
+
+      it "is refused at Try again too, once merged, before anything waits for approval" do
+        esxi.folders = [ folder ]
+        change = add(former, makes: true)
+        change.update_columns(state: "failed", merge_sha:, merged_at: 1.hour.ago)
+        expect(change.plan_again!(actor: operator)).to be(true)
+        Runs::ProposeJob.perform_now(Run.where(job_type: "propose").last.id)
+        expect(change.reload).to have_attributes(state: "failed", failure: "#{words} Revert pull request #42 on GitHub, then refresh, reject this change and ask for it again. Nothing was applied")
+        esxi.folders = []
+        change.plan_again!(actor: operator)
+        Runs::ProposeJob.perform_now(Run.where(job_type: "propose").last.id)
+        expect(change.reload).to have_attributes(state: "waiting_for_approval", failure: nil)
+      end
+
+      it "is refused for a request with two, one of which would find the other's" do
+        change = ChangeRequest.new(kind: "request", root: "legacy/fleet", target_path: "tf-config/projects/fleet/instance_db-1.tf",
+                                   files: [ { "write" => values.merge("volumes" => [ data, former, { "name" => "old", "path" => "volumes/db-1/old.vmdk" } ]) }, { "volumes" => { "name" => "db-1", "volumes" => [], "attaches" => [ "volumes/db-1/old.vmdk" ] } } ])
+        expect(change.new_volumes).to eq([ data, former ]) # not the one its name's retired instance kept
+        job = Runs::ApplyJob.new
+        allow(job).to receive(:volume_guest).and_return(esxi)
+        expect(job.send(:stuck_volumes, change.new_volumes.to_h { [ _1["path"], true ] })).to eq([ path, former["path"] ])
+        expect(job.send(:stuck_volumes, { path => true })).to be_empty
+        esxi.errors = { folder?: VsphereGuestinfo::Error.new("no answer") }
+        expect { job.send(:stuck_volumes, { path => true }) }.to raise_error(Runs::Failure, "couldn't look for a volume's folder on the datastore (no answer): nothing was changed")
+      end
+
+      it "is merged already: nothing is applied, and once it is reverted on GitHub it can be rejected" do
+        esxi.folders = [ folder ]
+        change = add(former, makes: true)
+        change.update_columns(merge_sha:, merged_at: 1.hour.ago, approved_head_sha: merge_sha)
+        expect(apply!(change)).to have_attributes(state: "failed", plan_again?: true, put_back?: false,
+                                                  failure: "#{words} Revert pull request #42 on GitHub, then refresh, reject this change and ask for it again. Nothing was applied")
+        expect(tool_calls("terraform", "apply")).to be_empty
+        expect(change.reject!(actor: operator)).to be(false)
+
+        volume = Volume.create!(tenant: "legacy/fleet", address: "vsphere_virtual_disk.db-1_logs", path: former["path"], name: "logs", declared_gb: 5, instance_name: "db-1", observed_at: Time.current)
+        Run.create!(job_type: "plan", parameters: { "root" => "legacy/fleet" }, root: "legacy/fleet", state: "succeeded", started_at: Time.current, **Run.starter_columns(operator))
+        expect(change.reload.put_back?).to be(false) # main still has it
+        volume.update!(removed_at: Time.current)
+        expect(change).to have_attributes(put_back?: true, undone_add?: true)
+        page = ChangePage.new(change)
+        expect([ page.notice.now, page.reject_words, page.try_again? ]).to eq([ "It was reverted, so there's nothing left of it. Reject this change.", "It was reverted already.", false ])
+        expect(change.plan_again!(actor: operator)).to be(false)
+        expect(change.reject!(actor: operator)).to be_truthy
+        expect(ChangeRequest.pending).to be_empty
+      end
+
+      it "of a request that is merged waits for its instance to be gone too" do
+        change = ChangeRequest.new(kind: "request", root: "legacy/fleet", state: "failed", merge_sha:, merged_at: 1.hour.ago, target_path: "tf-config/projects/fleet/instance_db-1.tf", files: [ { "write" => values.merge("volumes" => [ data ]) } ])
+        Run.create!(job_type: "plan", parameters: { "root" => "legacy/fleet" }, root: "legacy/fleet", state: "succeeded", started_at: Time.current, **Run.starter_columns(operator))
+        instance = Instance.create!(tenant: "legacy/fleet", name: "db-1", address: "module.db-1")
+        expect(change.undone_add?).to be(false)
+        instance.update!(removed_at: Time.current)
+        expect(change.undone_add?).to be(true)
+        change.files = [ { "write" => values } ] # with no volume, never
+        expect([ change.undone_add?, change.new_volumes ]).to eq([ false, [] ])
+      end
     end
   end
 

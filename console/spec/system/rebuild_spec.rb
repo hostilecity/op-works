@@ -13,6 +13,7 @@ RSpec.describe "Rebuild", type: :system do
   end
 
   before do
+    vm_access!
     build = Run.create!(job_type: "image_build", state: "succeeded", parameters: { "family" => "debian13" }, started_by_type: "system", started_by_label: "system")
     Image.create!(family: "debian13", version: "debian13-2026-w51", state: "built", build_run: build, built_at: 1.week.ago, commit_sha: "a" * 40, iso_sha256: "b" * 64, ova_sha256: "c" * 64,
                   ova_path: "/rails/storage/images/debian13-2026-w51/debian13-2026-w51.ova", promoted_at: 1.day.ago)
@@ -39,9 +40,14 @@ RSpec.describe "Rebuild", type: :system do
     click_on "Skip the backup"
     within("#rebuild_dialog") do
       expect(page).to have_text("No backup is taken first.")
-      expect(page).to have_text("You have no second factor.")
-      click_on "Back up first instead"
+      fill_in "Type db-1 to confirm", with: "db-1"
+      click_on "Rebuild"
     end
+    within("#second_factor_dialog") do # over it
+      expect(page).to have_text("You need an authenticator app to rebuild db-1 without a backup.")
+      click_on "Cancel"
+    end
+    within("#rebuild_dialog") { click_on "Back up first instead" }
     expect(page).to have_css("#rebuild_skip")
   end
 end

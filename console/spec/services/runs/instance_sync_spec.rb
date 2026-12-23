@@ -42,12 +42,12 @@ RSpec.describe Runs::InstanceSync do
   end
 
   it "records its disks as state holds them, and whether a VM it first sees grows its disk by itself, from its creating request (VM-ONE-SHAPE)" do
-    request = ChangeRequest.create!(root: "legacy/fleet", title: "Request newbox", kind: "request", state: "applied", merge_sha: "c" * 40, merged_at: 1.hour.ago, guest_grows_disk: true,
+    request = ChangeRequest.create!(root: "legacy/fleet", title: "Request newbox", kind: "request", state: "applied", merge_sha: "c" * 40, merged_at: 1.hour.ago, guest_grows_disk: true, console_key:,
                                     files: [ { "write" => { "name" => "newbox", "num_cpus" => 2, "memory_mb" => 4096, "disk_gb" => 40, "guest_id" => "otherLinux64Guest", "dns_zone" => "example.net",
                                                             "disk_label" => "disk0", "image_ovf" => "/rails/storage/images/d.ova" } } ], **ChangeRequest.requested_by(operator))
     sync
     expect(Instance.find_by!(name: "fleet")).to have_attributes(disk_label: "disk0", disk_count: 1, guest_grows_disk: false)
-    expect(Instance.find_by!(name: "newbox")).to have_attributes(guest_grows_disk: true)
+    expect(Instance.find_by!(name: "newbox")).to have_attributes(guest_grows_disk: true, console_key:)
     request.update_columns(guest_grows_disk: false)
     sync
     expect(Instance.find_by!(name: "newbox").guest_grows_disk).to be(true) # kept: only a VM it first sees takes it
@@ -88,6 +88,10 @@ RSpec.describe Runs::InstanceSync do
       described_class.new(run:, tenant: "legacy/fleet", plan: Runs::TerraformPlan.new(json), now: Time.current, repo: Pathname(repo)).call
       expect(Instance.find_by!(name: "fleet")).to have_attributes(network: "public", file_values: values)
       expect(Instance.find_by!(name: "sandbox")).to have_attributes(network: nil, file_values: nil)
+
+      path.write(Generated::InstanceFile.new(tenant: "legacy/fleet", **values.symbolize_keys, moved_from: "web-1").content) # renamed (INSTANCE-RENAME)
+      described_class.new(run:, tenant: "legacy/fleet", plan: Runs::TerraformPlan.new(json), now: Time.current, repo: Pathname(repo)).call
+      expect(Instance.find_by!(name: "fleet").file_values).to eq(values)
 
       path.write(path.read.sub("Don't edit", "Do not edit")) # the header changed: not the console's form
       described_class.new(run:, tenant: "legacy/fleet", plan: Runs::TerraformPlan.new(json), now: Time.current, repo: Pathname(repo)).call
@@ -139,6 +143,55 @@ RSpec.describe Runs::InstanceSync do
       path.write(Generated::InstanceFile.new(tenant: "legacy/fleet", **values.symbolize_keys).content)
       described_class.new(run:, tenant: "legacy/fleet", plan: Runs::TerraformPlan.new(json), now: Time.current, repo: Pathname(repo)).call
       expect(Instance.find_by!(name: "fleet").file_values).to eq(values)
+    end
+  end
+
+  # Read back from main's file, so the next change writes each volume as it is: another value would replace its disk.
+  it "records whether Terraform makes each volume's folder, for one from before and a new one" do
+    volumes = [ { "name" => "data", "size_gb" => 10, "unit" => 1, "path" => "volumes/fleet/data.vmdk" }, { "name" => "logs", "size_gb" => 5, "unit" => 2, "path" => "volumes/fleet/logs.vmdk", "create_directories" => false } ]
+    values = { "name" => "fleet", "network" => "public", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 20, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "disk_label" => "disk0", "disk_uuid" => true, "volumes" => volumes }
+    literal = ->(value) { { "constant_value" => value } }
+    call = { "source" => "../../modules/vm",
+             "expressions" => { **{ "name" => "fleet", "num_cpus" => 1, "memory" => 2048, "disk_gb" => 20, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "disk_label" => "disk0", "enable_disk_uuid" => true,
+                                    "volume_units" => { "data" => 1, "logs" => 2 } }.transform_values(&literal), "network_id" => { "references" => [ "module.placement.network_ids.public" ] },
+                                "volume_paths" => { "references" => %w[vsphere_virtual_disk.fleet_data vsphere_virtual_disk.fleet_logs] } } }
+    disks = { "data" => [ 10, true ], "logs" => [ 5, false ] }.map do |name, (size, makes)|
+      { "address" => "vsphere_virtual_disk.fleet_#{name}", "mode" => "managed", "type" => "vsphere_virtual_disk",
+        "expressions" => { "vmdk_path" => "volumes/fleet/#{name}.vmdk", "size" => size, "create_directories" => makes }.transform_values(&literal) }
+    end
+    file = Generated::InstanceFile.new(tenant: "legacy/fleet", **values.symbolize_keys)
+    Dir.mktmpdir do |repo|
+      path = Pathname(repo).join(file.path)
+      FileUtils.mkdir_p(path.dirname)
+      path.write(file.content)
+      plan = Runs::TerraformPlan.new({ "configuration" => { "root_module" => { "module_calls" => { "fleet" => call }, "resources" => disks } } })
+      described_class.new(run:, tenant: "legacy/fleet", plan:, now: Time.current, repo: Pathname(repo)).call
+      found = Instance.find_by!(name: "fleet").file_values
+      expect(found).to eq(values)
+      expect(Generated::InstanceFile.new(tenant: "legacy/fleet", **found.symbolize_keys).content).to eq(file.content)
+    end
+  end
+
+  # A requested instance's file from before cloud-init was always given its zone stays the console's own.
+  it "records the values of a requested instance's file in the form from before cloud-init had its zone, and in today's" do
+    values = { "name" => "web", "network" => "public", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.org",
+               "image_ovf" => "/rails/storage/images/d.ova", "disk_label" => "disk0" }
+    literal = ->(value) { { "constant_value" => value } }
+    call = { "source" => "../../modules/vm",
+             "expressions" => { "name" => literal.("web"), "num_cpus" => literal.(1), "memory" => literal.(2048), "disk_gb" => literal.(40), "guest_id" => literal.("debian11_64Guest"),
+                                "dns_zone" => literal.("example.org"), "disk_label" => literal.("disk0"), "ovf_path" => literal.("/rails/storage/images/d.ova"),
+                                "network_id" => { "references" => [ "module.placement.network_ids.public", "module.placement.network_ids", "module.placement" ] } } }
+    plan = Runs::TerraformPlan.new({ "configuration" => { "root_module" => { "module_calls" => { "web" => call } } } })
+    file = Generated::InstanceFile.new(tenant: "legacy/fleet", **values.symbolize_keys)
+    Dir.mktmpdir do |repo|
+      path = Pathname(repo).join("tf-config/projects/fleet/instance_web.tf")
+      FileUtils.mkdir_p(path.dirname)
+      [ file.former_body, file.body ].each do |body|
+        path.write(Generated::Header.wrap(body))
+        described_class.new(run:, tenant: "legacy/fleet", plan:, now: Time.current, repo: Pathname(repo)).call
+        expect(Instance.find_by!(name: "web").file_values).to eq(values)
+        Instance.where(name: "web").update_all(file_values: nil)
+      end
     end
   end
 

@@ -13,7 +13,9 @@ module Runs
 
     # Keyed like each root's, over the roots in order and their own fingerprints: a change to any root, or to the order,
     # is another fingerprint.
-    def fingerprint = OpenSSL::HMAC.hexdigest("SHA256", TerraformPlan.fingerprint_key, plans.map { |key, plan| [ key, plan.fingerprint ] }.to_json)
+    def fingerprint(whole: false) = OpenSSL::HMAC.hexdigest("SHA256", TerraformPlan.fingerprint_key, plans.map { |key, plan| [ key, plan.fingerprint(whole:) ] }.to_json)
+
+    def approved_as?(hash) = [ fingerprint, fingerprint(whole: true) ].include?(hash) # as TerraformPlan's
 
     def power_off? = plans.values.any?(&:power_off?)
 
@@ -32,6 +34,8 @@ module Runs
     def disk_refusals(deleting: [], growing: [], rebuilding: nil, rebuilt_from: nil, rebuild_mac: nil)
       plans.values.flat_map { _1.disk_refusals(deleting:, growing:, rebuilding:, rebuilt_from:, rebuild_mac:) }
     end
+
+    def new_volume_files = plans.values.map(&:new_volume_files).reduce({}, :merge)
 
     # Named by root, since two roots may hold one address.
     def removing(pattern) = plans.flat_map { |key, plan| plan.removing(pattern).map { "#{_1} (#{key})" } }

@@ -79,25 +79,38 @@ module Runs
     end
 
     # What the plan would do, as one SHA-256: each managed resource's address, actions and planned values (FR-S.2). An
-    # approval binds to it; the merged commit's plan must have the same. Refreshed "before" values are left out, since
-    # they move between two plans minutes apart without the change being any different.
-    def fingerprint
+    # approval binds to it; the merged commit's plan must have the same. Refreshed "before" values are left out, but
+    # those an update changes (changed_from): approving a disk's 20 to 40 GB isn't approving 30 to 40, nor a CPU changed by
+    # hand since and put back, which takes the VM down. The rest are left out, since
+    # they move between two plans minutes apart without the change being any different. So are the planned values that only
+    # carry on what was read (reported).
+    # whole: as it was before that (2026-12-23), with those too, for a change approved or planned then (approved_as?).
+    def fingerprint(whole: false)
       changes = Array(@plan["resource_changes"]).filter_map do |change|
         actions = change.dig("change", "actions")
         next if change["mode"] == "data" || [ %w[no-op], %w[read] ].include?(actions)
 
         # deposed and index tell apart objects sharing an address (review R88-6).
-        [ change["address"], change["deposed"], change["index"], actions, *change.fetch("change").values_at("after", "after_unknown", "after_sensitive") ].to_json
+        planned = change.fetch("change").values_at("after", "after_unknown", "after_sensitive")
+        left_out = whole ? [] : reported(change)
+        planned = planned.map { _1.is_a?(Hash) ? _1.except(*left_out) : _1 } if left_out.any?
+        from = [ changed_from(change) ] if !whole && actions == %w[update]
+        [ change["address"], change["deposed"], change["index"], actions, *planned, *from ].to_json
       end
       outputs = (@plan["output_changes"] || {}).reject { |_, change| change["actions"] == %w[no-op] }.sort.map { |name, change| [ name, change["actions"], change["after"] ] }
       # Keyed: planned values hold sensitive ones in clear, and the fingerprint is stored and shown (review R88-7).
       OpenSSL::HMAC.hexdigest("SHA256", self.class.fingerprint_key, [ changes.sort, outputs ].to_json)
     end
 
+    # Whether this is the plan an approval bound to. One from before the reported values were left out bound to them as
+    # well, so it holds only while they are the same too: never for less than was approved.
+    def approved_as?(hash) = [ fingerprint, fingerprint(whole: true) ].include?(hash)
+
     # The same on web and worker, both of which have SECRET_KEY_BASE; never a credential's key.
     def self.fingerprint_key = Rails.application.key_generator.generate_key("op-works plan fingerprint", 32)
 
-    # Whether the plan powers a VM off, so approval needs a confirmation: a change of its vCPU, memory or disk.EnableUUID,
+    # Whether the plan powers a VM off, so approval needs a confirmation: a change of its vCPU, memory, disk.EnableUUID or
+    # another setting of PlanSettings::RESTARTS,
     # which vSphere makes only with the VM off, so the provider shuts it down and starts it again (FR-2.3; ADR 0017's
     # amendment: the first volume change on an existing instance turns disk.EnableUUID on); or a grow of a volume attached
     # to a VM, which ESXi refuses while the VM runs (VOLUMES-SPIKE, #142), so the worker powers it off for the grow and
@@ -106,6 +119,9 @@ module Runs
 
     # The names of the VMs power_off? is true for, so a change's summary names each, one changed on main's behalf too
     # (CHANGE-PAGE).
+    # Whether it creates the instance called name, or makes it again.
+    def makes?(name) = resource_changes.any? { _1["address"] == "module.#{name}.vsphere_virtual_machine.this" && Array(_1.dig("change", "actions")).include?("create") }
+
     def powering_off = (power_changes.map { vm_name(_1) } + growing_attached_volumes.map(&:instance)).compact.uniq
 
     # Of those, the VMs whose power goes off only for a grow and which are off already: the worker leaves them off.
@@ -121,7 +137,9 @@ module Runs
     # plan's actions on it; and the instance it is attached to, at which SCSI unit (its target, as the console numbers it). declared_gb: its size as git declares
     # it, nil when git no longer does; declared_by: the instance whose module call attaches it in git, nil for a volume
     # declared alone (unattached, in a retired instance's volumes file, VOLUME-DISKS part 2).
-    Volume = Data.define(:address, :path, :recorded_gb, :real_gb, :planned_gb, :actions, :instance, :unit_number, :declared_gb, :declared_by) do
+    Volume = Data.define(:address, :path, :recorded_gb, :real_gb, :planned_gb, :actions, :instance, :unit_number, :declared_gb, :declared_by, :create_directories) do
+      def initialize(create_directories: nil, **rest) = super
+
       # Whether state's size isn't the one vSphere has: never trusted for a grow (stale_volume_refusals).
       def stale? = !real_gb.nil? && !recorded_gb.nil? && real_gb != recorded_gb
     end
@@ -135,8 +153,17 @@ module Runs
         on = attached_volumes[path] || {}
         Volume.new(address:, path:, recorded_gb: recorded.dig(address, "size"), real_gb: on[:size], planned_gb: planned.dig(address, "size"),
                    actions: actions[address] || %w[no-op], instance: on[:instance], unit_number: on[:unit],
-                   declared_gb: configured_disks.find { _1["address"] == address }&.dig("expressions", "size", "constant_value"), declared_by: attaching_calls[address])
+                   declared_gb: declared_disk(address, "size"), declared_by: attaching_calls[address], create_directories: declared_disk(address, "create_directories"))
       end
+    end
+
+    # The volumes' files the plan creates, by path: whether Terraform makes each one's folder (Runs::VolumeFolders). Only a
+    # path as the console writes it (InstanceFile::VOLUME_PATH), on the volumes' own datastore: a disk written by hand may
+    # be anywhere, and its folder is Terraform's to see to.
+    def new_volume_files
+      changes.select { _1["mode"] == "managed" && _1["type"] == "vsphere_virtual_disk" && _1.dig("change", "actions") == %w[create] }.map { _1.dig("change", "after").to_h }
+             .select { Generated::InstanceFile::VOLUME_PATH.match?(_1["vmdk_path"].to_s) && _1["datastore"] == VsphereGuestinfo::DATASTORE }
+             .to_h { [ _1["vmdk_path"], _1["create_directories"] == true ] }
     end
 
     # A volume's SCSI target, as the console and the guest number it, from the provider's unit_number, which skips the
@@ -267,6 +294,9 @@ module Runs
     # Addresses whose record moves, with nothing done to the thing itself.
     def only_moved = Array(@plan["resource_changes"]).select { _1["previous_address"].present? && _1.dig("change", "actions") == %w[no-op] && !_1.dig("change", "importing") }.map { _1["address"] }
 
+    # Every resource whose record moves, whatever else is done to it: { its address now => the one it had }.
+    def moves = Array(@plan["resource_changes"]).select { _1["previous_address"].present? }.to_h { [ _1["address"], _1["previous_address"] ] }
+
     # Each managed resource the plan changes, by address: its actions.
     def resource_actions = managed_changes.to_h { [ _1["address"], _1.dig("change", "actions") ] }
 
@@ -284,13 +314,45 @@ module Runs
 
     private
 
-    # The VM updates vSphere makes only with the VM off.
+    # The settings of an update that only report on the thing as it is (PlanSettings.reported?), and that the plan leaves as
+    # it read them: a VM's addresses, its configuration's version. One the plan sets, doesn't know yet or hides stays, and
+    # so does every one of a type the tables don't have. VMware Tools' state stays when a network card changes, as without
+    # Tools the provider restarts the VM to replace or remove one, and when the VM is powered off: without Tools its power
+    # is cut rather than its guest shut down.
+    def reported(change)
+      before, after, *marks = change["change"].values_at("before", "after", "after_unknown", "after_sensitive", "before_sensitive")
+      return [] unless change.dig("change", "actions") == %w[update] && before.is_a?(Hash) && after.is_a?(Hash) && marks.none?(true)
+
+      after.keys.select do |key|
+        next false unless PlanSettings.reported?(change["type"], key) && before.key?(key) && before[key] == after[key]
+        next false if marks.any? { |mark| mark.is_a?(Hash) && marked?(mark[key]) }
+
+        key != "vmware_tools_status" || (before["network_interface"] == after["network_interface"] && after["reboot_required"] != true && powering_off.exclude?(vm_name(change)))
+      end
+    end
+
+    # Each setting an update changes, and what from: its path, a disk by its volume's file or its label, and its value
+    # before. Not one that only reports on the thing, whose value may move by itself.
+    def changed_from(change)
+      PlanAction.new(change, root: nil).changed.reject { PlanSettings.reported?(change["type"], _1.key) }.map { [ _1.path, _1.before ] }.sort_by(&:to_json)
+    end
+
+    # Whether a mark (after_unknown, after_sensitive) says true anywhere. A list's has one for each of its items.
+    def marked?(mark)
+      case mark
+      when Hash then mark.values.any? { marked?(_1) }
+      when Array then mark.any? { marked?(_1) }
+      else mark.present?
+      end
+    end
+
+    # The VM updates vSphere makes only with the VM off (PlanSettings::RESTARTS), or that the plan itself says restart it.
     def power_changes
-      Array(@plan["resource_changes"]).select do |change|
+      @power_changes ||= Array(@plan["resource_changes"]).select do |change|
         next false unless change["type"] == "vsphere_virtual_machine" && change.dig("change", "actions") == %w[update]
 
-        before, after = change.fetch("change").values_at("before", "after").map(&:to_h)
-        %w[num_cpus memory].any? { before[_1] != after[_1] } || before["enable_disk_uuid"].present? != after["enable_disk_uuid"].present?
+        action = PlanAction.new(change, root: nil)
+        change.dig("change", "after").to_h["reboot_required"] == true || action.changed.any? { PlanSettings.restarts?(action.type, _1) }
       end
     end
 
@@ -616,7 +678,8 @@ module Runs
       disks = configured_disks.select { referenced.include?(_1["address"]) }
       volumes = units.sort_by { _2.to_i }.map do |name, unit|
         disk = disks.find { File.basename(_1.dig("expressions", "vmdk_path", "constant_value").to_s) == "#{name}.vmdk" } or return :unreadable
-        { "name" => name, "size_gb" => disk.dig("expressions", "size", "constant_value"), "unit" => unit, "path" => disk.dig("expressions", "vmdk_path", "constant_value") }
+        made = { "create_directories" => false } if disk.dig("expressions", "create_directories", "constant_value") == false
+        { "name" => name, "size_gb" => disk.dig("expressions", "size", "constant_value"), "unit" => unit, "path" => disk.dig("expressions", "vmdk_path", "constant_value"), **made.to_h }
       end
       volumes.presence
     end
@@ -627,6 +690,9 @@ module Runs
         Array(call.dig("expressions", "volume_paths", "references")).grep(/\Avsphere_virtual_disk\.[^.]+\z/).each { found[_1] = name }
       end
     end
+
+    # A volume's setting as git declares it, or nil.
+    def declared_disk(address, key) = configured_disks.find { _1["address"] == address }&.dig("expressions", key, "constant_value")
 
     # The root's vsphere_virtual_disk resources as git declares them.
     def configured_disks = Array(@plan.dig("configuration", "root_module", "resources")).select { _1["mode"] == "managed" && _1["type"] == "vsphere_virtual_disk" }

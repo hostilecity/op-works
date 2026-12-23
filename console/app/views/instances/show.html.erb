@@ -9,18 +9,30 @@
 <%# While a plan reads it again, runs too: a plan that fails changes no instance, and the notice below must still go. So
     too while a services check is on its way: the rail and the Services tab show its result when it ends. %>
 <% checking = service_check_run(@instance) %>
-<%# And while a setting's change is on its way, whose status line follows its runs (SETTINGS-TAB). %>
-<%= turbo_stream_from :runs if request.get? && (@planning_run || checking || (instance_tab == "settings" && instance_settings.under_way)) %>
+<%# And while a setting's change is on its way, or a disk's, whose status line follows its runs (SETTINGS-TAB, INSTANCE-DISKS-TAB). %>
+<%= turbo_stream_from :runs if request.get? && (@planning_run || checking || (instance_tab == "settings" && instance_settings.under_way) || (instance_tab == "disks" && instance_disks.under_way?)) %>
 <% content_for :breadcrumb do %>
   <%= link_to "Instances", instances_path, class: "text-muted no-underline hover:text-ink" %><span class="text-muted">›</span>
 <% end %>
 <% tab = instance_tab %>
 <% content_for :actions do %>
-  <%= instance_state(@instance) %>
+  <%= instance_header_state(@instance) %>
+  <%= maintenance_badge(instance_maintenance) %>
   <% if @instance.protected %><span class="chip">Protected</span><% end %>
   <span class="grow"></span>
-  <%= button_to refresh_instances_path(tenant: @instance.tenant, instance_id: @instance.id, tab:), class: "text-action", form_class: "inline" do %>
-    <%= icon(:refresh, size: 18) %>Refresh
+  <%= button_to refresh_instances_path(tenant: @instance.tenant, instance_id: @instance.id, tab:), class: "btn-outline btn-sm2 gap-1.5", form_class: "inline" do %>
+    <%= icon(:refresh, size: 16) %>Refresh
+  <% end %>
+  <%# Reboot, on every tab (INSTANCE-REBOOT; mockup instance-reboot.html), or the short reason in its place. %>
+  <% if reboot_in_header? %>
+    <% if reboot_stop %><span class="act-why" id="reboot_blocked"><%= blocked_why(@instance, reboot_stop) %></span>
+    <% else %><%= link_to "Reboot", reboot_dialog_path(@instance, tab:), id: "reboot_open", class: "btn-outline btn-sm2" %><% end %>
+  <% end %>
+  <%# Maintenance beside it, only where a tunnel routes here or it is on (INSTANCE-MAINTENANCE; mockup instance-maintenance.html). %>
+  <% if (turn = maintenance_offered) %>
+    <% stop = maintenance_stop(turn) %>
+    <% if stop.nil? %><%= link_to turn == "on" ? "Maintenance" : "Turn off maintenance", maintenance_dialog_path(@instance, turn, tab:), id: "maintenance_open", class: "btn-outline btn-sm2" %>
+    <% elsif stop.short %><span class="act-why" id="maintenance_blocked"><%= blocked_why(@instance, stop) %></span><% end %>
   <% end %>
 <% end %>
 <% values = ChangeRequest.generated_values(@instance) %>
@@ -31,6 +43,8 @@
   <div class="flex flex-col"><dt class="hint text-xs">Operating system</dt><dd><%= @instance.os || "Not known" %></dd></div>
   <div class="flex flex-col"><dt class="hint text-xs">Network</dt><dd><%= instance_network(@instance, values) %></dd></div>
 </dl>
+<% if instance_reboot %><%= render "reboot_line", instance: @instance, reboot: instance_reboot %><% end %>
+<% if instance_maintenance.state %><%= render "maintenance_line", instance: @instance, status: instance_maintenance %><% end %>
 <% if @planning_run %>
   <p id="updating" class="notice-info text-sm" role="status">Updating from vSphere: <%= link_to "#{@planning_run.job_type.humanize} ##{@planning_run.id}", run_path(@planning_run), class: "text-primary" %> is reading <%= @instance.name %> again. This page updates when it ends.</p>
 <% end %>
@@ -45,13 +59,12 @@
     </li>
   <% end %>
 </ul>
-<nav class="tab-bar" aria-label="<%= @instance.name %>">
+<nav class="tab-bar" aria-label="<%= @instance.name %>" data-controller="tab-bar">
   <%# A tab per service that is on main and applied, after Services (SERVICES-MARKETPLACE). %>
   <% service_tabs = instance_service_tabs %>
   <% InstancesHelper::INSTANCE_TABS.each do |key, label| %>
     <%= link_to label, instance_path(@instance, tab: key), class: "tab-link", "aria-current": ("page" if key == tab) %>
     <% if key == "services" && service_tabs.any? %>
-      <span class="tab-sep" aria-hidden="true"></span>
       <% service_tabs.each do |entry| %>
         <%= link_to instance_path(@instance, tab: entry.name), class: "tab-link", "aria-current": ("page" if entry.name == tab) do %>
           <span class="tab-ico"><%= service_icon(entry, size: 15, tile: false) %></span><%= entry.tab_title %>
@@ -157,15 +170,20 @@
   <div class="flex flex-col gap-5">
     <%= render "services", instance: @instance, marketplace: instance_marketplace %>
   </div>
+<% when "disks" %>
+  <%= render "disks", instance: @instance %>
 <% when "settings" %>
   <%# One line and one button per setting, the detail in the button's dialog (SETTINGS-TAB; mockups settings-tab*.html). %>
   <div class="settings">
+    <%= render "rename", instance: @instance, rename: @rename %>
     <%= render "resize", instance: @instance, resize: @resize %>
     <%= render "rebuild", instance: @instance, rebuild: @rebuild %>
     <%= render "move", instance: @instance, move: @move %>
     <%= render "retire", instance: @instance, retire: @retire %>
   </div>
   <% case params[:dialog] %>
+  <% when "rename" %>
+    <% if setting_dialog?(:rename, @rename) %><%= render "rename_dialog", instance: @instance, rename: @rename %><% end %>
   <% when "resize" %>
     <% if setting_dialog?(:resize, @resize) %><%= render "resize_dialog", instance: @instance, resize: @resize %><% end %>
   <% when "rebuild" %>
@@ -178,3 +196,5 @@
 <% else %>
   <%= render "service_tab", instance: @instance, marketplace: instance_marketplace, entry: instance_marketplace.entry(tab) %>
 <% end %>
+<% if params[:dialog] == "maintenance" %><%= render "maintenance_dialog", instance: @instance, maintenance: maintenance_request %><% end %>
+<% if params[:dialog] == "reboot" %><%= render "reboot_dialog", instance: @instance, reboot: reboot_request %><% end %>

@@ -7,7 +7,7 @@ RSpec.describe Runs::ServiceInstallJob do
   let(:fake) { Pathname(Dir.mktmpdir) }
   let(:workspaces) { Pathname(Dir.mktmpdir) }
   let(:ssh_key) { "-----BEGIN OPENSSH PRIVATE KEY-----\n#{'b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW' * 3}\n-----END OPENSSH PRIVATE KEY-----" }
-  let(:host) { "web-vm.hostilecity.net" }
+  let(:host) { "web-vm.example.net" }
   let(:vsphere_password) { "vsphere-#{'p' * 20}" }
   let(:guest) { instance_double(VsphereGuestinfo, ipv4: "10.27.192.3") }
 
@@ -38,7 +38,7 @@ RSpec.describe Runs::ServiceInstallJob do
     allow(VsphereGuestinfo).to receive(:new).and_return(guest)
     fake.join("inventory.json").write({ "_meta" => { "hostvars" => { host => { "instance_tenant" => "fleet", "instance_name" => "web" } } } }.to_json)
     recaps({}, { changed: 12 })
-    record = %(ruby -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..] }.to_json) }' -- "$(basename "$0")" "$@")
+    record = %(ruby --disable-gems -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..] }.to_json) }' -- "$(basename "$0")" "$@")
     { "git" => <<~SH, "ansible-inventory" => %(cat "#{fake}/inventory.json"), "ansible-playbook" => <<~PLAY }.each do |tool, body|
       case "$1" in
         clone) mkdir -p "$8/ansible" && echo "Cloning into '$8'..." ;;
@@ -72,16 +72,106 @@ RSpec.describe Runs::ServiceInstallJob do
     expect(second["args"]).not_to include("--check")
     expect(run.log_lines.pluck(:text)).to include("Installed web's services from aaaaaaa: 12 tasks changed.")
     expect(Run.last).to have_attributes(job_type: "service_check", parameters: { "tenant" => "fleet", "instance" => "web" })
-    # A request's install connects by the inventory's name: its DNS record is new.
-    expect(VsphereGuestinfo).not_to have_received(:new)
-    expect(connection).not_to have_key("ansible_host")
+    # At the address its guest tools report, as its name may not be known yet, with its key pinned under its name.
+    expect(connection).to include("ansible_host" => "10.27.192.3")
+    expect(connection["ansible_ssh_args"]).to include("-o HostKeyAlias=#{host}", "-o StrictHostKeyChecking=accept-new", "-o UserKnownHostsFile=#{workspaces.join('ssh/known_hosts')}")
+    expect(run.log_lines.pluck(:text)).to include("Connecting to #{host} at 10.27.192.3, the address its guest tools report.")
+  end
+
+  # The Services tab still offers Retry after its DNS name alone was changed: the install is the same one (review of #452).
+  it "is tried again under the DNS name main gives the instance now, a request's and a rebuild's" do
+    id = next_change_id
+    rebuild = ChangeRequest.create!(id:, root: "fleet", title: "Rebuild web", kind: "rebuild", state: "applied", services_plan_hash: approved, merged_at: 2.hours.ago, merge_sha: "c" * 40,
+                                    files: [ { "write" => change.files.first["write"].merge("rebuild" => id.to_s) } ], **ChangeRequest.requested_by(operator))
+    change.update!(merged_at: 3.hours.ago, merge_sha: "b" * 40)
+    renamed = ChangeRequest.new(root: "fleet", title: "Change web's DNS name", kind: "rename", renamed_from: "web", state: "applied", target_path: change.target_path, merged_at: 1.hour.ago, merge_sha: "d" * 40,
+                                rename_facts: { "dns" => [ host, "store.example.net" ] }, files: [ { "write" => change.files.first["write"].merge("dns_name" => "store") } ], **ChangeRequest.requested_by(operator))
+    renamed.save!(validate: false) # only its file and names count here
+    fake.join("inventory.json").write({ "_meta" => { "hostvars" => { "store.example.net" => { "instance_tenant" => "fleet", "instance_name" => "web" } } } }.to_json)
+    [ change, rebuild ].each do |of|
+      fake.join("count").write("0")
+      2.times { |i| fake.join("recap#{i}").write("store.example.net : ok=3    changed=0    unreachable=0    failed=0    skipped=0") }
+      run = Runs.install_services!(change: of, actor: operator).tap { described_class.perform_now(_1.id) }.reload
+      expect(run.state).to eq("succeeded"), run.log_lines.pluck(:text).last
+      expect(connection["ansible_ssh_args"]).to include("-o HostKeyAlias=store.example.net", "-o StrictHostKeyChecking=yes") # its key moved there, or nothing gets in
+    end
+    # The name it had is no longer its own.
+    fake.join("inventory.json").write({ "_meta" => { "hostvars" => { host => { "instance_tenant" => "fleet", "instance_name" => "web" } } } }.to_json)
+    expect(install.log_lines.pluck(:text)).to include("Failed: main's file calls web #{host}, but change ##{renamed.id} named it store.example.net: nothing was installed. Put that name back in the file on GitHub, then Retry")
+  end
+
+  # Merged, its key not moved yet: under the new name nothing is pinned, so any key would be taken, and the secrets sent.
+  it "connects to nothing while a change of its DNS name is unfinished, though its key is pinned under the old one" do
+    workspaces.join("ssh").mkpath
+    known = workspaces.join("ssh/known_hosts").tap { _1.write("#{host} ssh-ed25519 AAAAC3Nzold\n") }
+    renamed = ChangeRequest.new(root: "fleet", title: "Change web's DNS name", kind: "rename", renamed_from: "web", state: "failed", target_path: change.target_path, merged_at: 1.minute.ago, merge_sha: "d" * 40,
+                                rename_facts: { "dns" => [ host, "store.example.net" ] }, files: [ { "write" => change.files.first["write"].merge("dns_name" => "store") } ], **ChangeRequest.requested_by(operator))
+    renamed.save!(validate: false)
+    fake.join("inventory.json").write({ "_meta" => { "hostvars" => { "store.example.net" => { "instance_tenant" => "fleet", "instance_name" => "web" } } } }.to_json)
+    said = "Failed: Finish web's rename first (change ##{renamed.id}): until then the console can't tell that what answers as store.example.net is web"
+    [ [ nil, "failed" ], [ "renamed", "applying" ], [ "rules_updated", "failed" ] ].each do |rename_step, state|
+      renamed.update_columns(rename_step:, state:, approved_plan_hash: "f" * 64, approved_head_sha: "b" * 40)
+      expect(install.log_lines.pluck(:text).last).to eq(said), rename_step.to_s
+    end
+    renamed.update_columns(merge_sha: nil, merged_at: nil, rename_step: nil, state: "waiting_for_approval") # merged on GitHub, which the console hasn't seen
+    expect(install.log_lines.pluck(:text).last).to eq(said)
+    # Ended here, and merged on GitHub all the same, or its name written in the file by hand.
+    %w[rejected failed superseded].each do |state|
+      renamed.update_columns(state:)
+      expect(install.log_lines.pluck(:text).last).to(start_with("Failed: main calls web store.example.net already, but change ##{renamed.id}, which gave it that name, ended here.").and(end_with("put #{host} back in web's file on GitHub")), state)
+    end
+    expect(calls.map { _1["tool"] }).not_to include("ansible-playbook")
+    expect(known.read).to eq("#{host} ssh-ed25519 AAAAC3Nzold\n")
+  end
+
+  it "says so when its last change deleted its file, which someone put back" do
+    change.update!(merged_at: 3.hours.ago, merge_sha: "b" * 40)
+    retired = ChangeRequest.create!(root: "fleet", title: "Retire web", kind: "retire", state: "rejected", files: [ { "delete" => change.target_path } ], merged_at: 1.hour.ago, merge_sha: "d" * 40, **ChangeRequest.requested_by(operator))
+    expect(install.log_lines.pluck(:text).last).to eq("Failed: web's file is on main, but its last change here (##{retired.id}, Retire web) deleted it: nothing was installed. " \
+                                                      "Remove the file from main, then request web again")
+  end
+
+  describe "an instance in a second zone" do
+    let(:host) { "web-vm.example.org" }
+
+    before { change.update!(files: [ { "write" => change.files.first["write"].merge("dns_zone" => "example.org") }, change.files.second ]) }
+
+    it "is installed, and its key pinned, under its name in its own zone" do
+      expect(install.state).to eq("succeeded")
+      expect(connection["ansible_ssh_args"]).to include("-o HostKeyAlias=web-vm.example.org")
+    end
+
+    it "is never reached, nor its key pinned, under a name in another zone" do
+      fake.join("inventory.json").write({ "_meta" => { "hostvars" => { "web-vm.example.net" => { "instance_tenant" => "fleet", "instance_name" => "web" } } } }.to_json)
+      run = install
+      expect(run).to have_attributes(state: "failed", failure_reason: "refused")
+      expect(run.log_lines.pluck(:text)).to include("Failed: main's file calls web web-vm.example.net, but change ##{change.id} named it web-vm.example.org: nothing was installed. Put that name back in the file on GitHub, then Retry")
+      expect(calls.map { _1["tool"] }).not_to include("ansible-playbook")
+    end
+  end
+
+  it "installs nothing at an address outside the tenant's network, or when it can't be read" do
+    allow(guest).to receive(:ipv4).and_return("10.27.192.200")
+    expect(install.log_lines.pluck(:text)).to include(a_string_including("web's guest tools report 10.27.192.200, not one in tenant fleet's 10.27.192.0/28: nothing was installed."))
+    allow(guest).to receive(:ipv4).and_raise(VsphereGuestinfo::Error, "no session")
+    expect(install.log_lines.pluck(:text)).to include(a_string_including("the worker couldn't read web's address over the vSphere API (no session): nothing was installed."))
+    expect(calls.map { _1["tool"] }).not_to include("ansible-playbook")
+  end
+
+  it "says plainly when the instance's name can't be found in DNS, and what to check" do
+    recaps({ failed: 1 })
+    said = "Task failed: Action failed: timed out waiting for ping module test: Failed to connect to the host via ssh: ssh: Could not resolve hostname #{host}: Name or service not known"
+    fake.join("recap0").write(%(fatal: [#{host}]: FAILED! => {"changed": false, "elapsed": 900, "msg": "#{said}"}\n#{fake.join('recap0').read}))
+    run = install
+    expect(run).to have_attributes(state: "failed", failure_reason: "check_failed")
+    expect(run.log_lines.pluck(:text)).to include(a_string_starting_with("Failed: web's name can't be found in DNS. Check that Cloudflare has its record, and that your DNS server allows private addresses in its zone, then try again."))
   end
 
   it "fails when the VM doesn't come up, or a service's install doesn't finish, and logs a check it couldn't start" do
     recaps({ unreachable: 1 })
     run = install
-    expect(run).to have_attributes(state: "failed", failure_reason: "exit_status")
-    expect(run.log_lines.pluck(:text)).to include("Failed: web didn't come up for Ansible: 1 unreachable, 0 failed")
+    expect(run).to have_attributes(state: "failed", failure_reason: "check_failed")
+    expect(run.log_lines.pluck(:text)).to include("Failed: Can't reach web: check that it's on and that its address is right.")
     expect(calls.count { _1["tool"] == "ansible-playbook" }).to eq(1)
 
     fake.join("count").delete
@@ -129,7 +219,7 @@ RSpec.describe Runs::ServiceInstallJob do
   end
 
   it "takes a rebuild whose apply recorded main's services, as it took a request's (VOLUME-REBUILD)" do
-    id = ChangeRequest.maximum(:id).to_i + 1
+    id = next_change_id
     rebuild = ChangeRequest.create!(id:, root: "fleet", title: "Rebuild web", kind: "rebuild", state: "applied", **ChangeRequest.requested_by(operator),
                                     files: [ { "write" => change.files.first["write"].merge("rebuild" => id.to_s) } ])
     expect { Runs.start!(job_type: "service_install", parameters: { tenant: "fleet", change_request: rebuild.id }, actor: Audit::SYSTEM) }.to raise_error(Runs::Refused)
@@ -144,7 +234,7 @@ RSpec.describe Runs::ServiceInstallJob do
     known = workspaces.join("ssh/known_hosts")
     FileUtils.mkdir_p(known.dirname)
     known.write("#{host} ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOld\n")
-    id = ChangeRequest.maximum(:id).to_i + 1
+    id = next_change_id
     rebuild = ChangeRequest.create!(id:, root: "fleet", title: "Rebuild web", kind: "rebuild", state: "applied", services_plan_hash: approved, host_key_retrust_at: Time.current,
                                     files: [ { "write" => change.files.first["write"].merge("rebuild" => id.to_s) } ], **ChangeRequest.requested_by(operator))
     run = Runs.install_services!(change: rebuild, actor: Audit::SYSTEM).tap { described_class.perform_now(_1.id) }.reload

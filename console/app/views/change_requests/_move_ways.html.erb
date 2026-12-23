@@ -1,5 +1,5 @@
-<%# A stopped move's ways on, each as it is offered (MoveChange): Resume (a code), Undo the move (a revert) or Abandon (a
-    code and the name typed). What Abandon removes is in Technical details. %>
+<%# A stopped move's ways on, each as it is offered (MoveChange): Resume, Undo the move (a revert) or Abandon (the
+    name typed). What Abandon removes is in Technical details. %>
 <%# locals: (change:, page:) %>
 <% name = page.name %>
 <% undo = change.revert_change %>
@@ -9,8 +9,7 @@
   <p id="move_abandoning" role="status">Abandoning…</p>
 <% else %>
   <div class="chg-line">
-    <%= form_with url: resume_change_request_path(change), method: :post, class: "chg-line", id: "resume_move", data: { turbo: false } do %>
-      <%= render "second_factors/prompt", result: second_factor_result, ask: true, label: "Authenticator code", id: "resume_code", inline: true %>
+    <%= form_with url: resume_change_request_path(change), method: :post, class: "chg-line", id: "resume_move", data: { turbo: false, second_factor: true } do %>
       <button type="submit" class="btn">Resume</button>
     <% end %>
     <% if change.revert? %><%= button_to "Undo the move", revert_change_request_path(change), class: "btn-outline" %><% end %>
@@ -18,9 +17,8 @@
   </div>
 <% end %>
 <% if change.abandon? && !undo&.pending? %>
-  <%= form_with url: abandon_change_request_path(change), method: :post, class: "chg-abandon", id: "abandon_move", data: { turbo: false } do %>
+  <%= form_with url: abandon_change_request_path(change), method: :post, class: "chg-abandon", id: "abandon_move", data: { turbo: false, second_factor: true } do %>
     <h2>Or abandon the move</h2>
-    <%= render "second_factors/prompt", result: second_factor_result, ask: true, label: "Authenticator code", id: "abandon_code", inline: true %>
     <%= render "shared/confirm_name", name:, button: "Abandon", id: "confirm_abandon_name", action: "abandon" %>
   <% end %>
 <% elsif change.move_step_number.to_i >= 2 %>

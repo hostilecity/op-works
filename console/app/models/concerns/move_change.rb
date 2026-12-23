@@ -37,7 +37,9 @@ module MoveChange
       keys = Array(keys)
       scope = pending.where(root: keys).or(pending.where(source_root: keys))
       scope = scope.or(pending.where(kind: "tenant").where("files -> 0 -> 'tenants' ->> 'tenant' IN (?) OR files -> 0 -> 'tenant_root' ->> 'tenant' IN (?)", keys, keys))
-      scope = scope.or(pending.where(kind: %w[move revert])) if keys.include?(Tenants::Roots::NETWORK) # a move plans the network project too
+      if keys.include?(Tenants::Roots::NETWORK) # a move plans the network project too, and so does a rename whose instance has rules
+        scope = scope.or(pending.where(kind: %w[move revert])).or(pending.where(kind: "rename").where("files @> ?", [ { tenant_access: {} } ].to_json))
+      end
       scope = scope.where.not(id: except) if except
       scope.order(:id)
     end
@@ -48,10 +50,11 @@ module MoveChange
       pending.where(kind: "tidy").find_by("target_path LIKE ?", "%/#{sanitize_sql_like("import_#{name}.tf")}")
     end
 
-    # Names of VMs a merged move not done yet moves out of or into this root: instance and services sync leave them as
-    # they are, until step 5 moves the rows (ADR 0023 point 5, "Holds").
+    # Names of VMs a merged move not done yet moves out of or into this root, and both names of a merged rename whose
+    # records aren't changed yet: instance and services sync leave them as they are, until step 5 moves the rows (ADR 0023
+    # point 5, "Holds"), or the rename changes its own (INSTANCE-RENAME).
     def moving_names(key)
-      where(kind: "move").where.not(merge_sha: nil).where.not(state: %w[applied superseded]).where("root = :key OR source_root = :key", key:).map(&:instance_name)
+      renaming(key).flatten + where(kind: "move").where.not(merge_sha: nil).where.not(state: %w[applied superseded]).where("root = :key OR source_root = :key", key:).map(&:instance_name)
     end
 
     # The newest applied move of a VM's name whose tidy change was never opened or was closed unapplied, or nil: its
@@ -129,7 +132,7 @@ module MoveChange
     end
   end
 
-  # Starts the abandon run (ADR 0001's one exception): the caller has checked a fresh second factor and the typed name.
+  # Starts the abandon run (ADR 0001's one exception): the caller has checked a second factor and the typed name.
   def abandon!(actor:)
     self.class.transaction do
       lock!

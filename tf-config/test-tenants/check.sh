@@ -12,7 +12,11 @@ a1=${1:?a1 address} m1=${2:?m1 address} b1=${3:?b1 address} granted=${4:-}
 user=${SPIKE_USER:-engineer}
 failed=0
 
-on() { ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new -J "$JUMP" "$user@$1" "$2" > /dev/null 2>&1; }
+# KNOWN_HOSTS, when set, is a file of its own for the VMs' host keys, so scratch VMs' leave nothing in yours.
+known=()
+[ -z "${KNOWN_HOSTS:-}" ] || known=(-o "UserKnownHostsFile=\"$KNOWN_HOSTS\"")
+
+on() { ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new ${known[@]+"${known[@]}"} -J "$JUMP" "$user@$1" "$2" > /dev/null 2>&1; }
 reach() { on "$1" "timeout 5 bash -c '</dev/tcp/$2/$3'"; }
 
 expect() { # want(yes|no) description command…

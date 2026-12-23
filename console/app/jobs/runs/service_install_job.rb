@@ -9,12 +9,15 @@ module Runs
   # first. A failure leaves the VM created: its Services tab shows Install failed, with Retry, which runs this again.
   # The fleet agent picked at request installs here like any service, with a one-time token the worker gets from
   # fleet-cmdb first (FLEET-AGENT-SERVICE, Runs::FleetEnrollment).
+  # A rebuilt instance with Cloudflare Tunnel gets its credential back here, as its new system disk has none
+  # (TUNNEL-REBUILD, Runs::TunnelCredential).
   class ServiceInstallJob < RunJob
     include AnsibleWork
     include FleetEnrollment
+    include TunnelCredential
 
     job_type "service_install"
-    # vsphere: a rebuild's install connects at the address the new VM's guest tools report (AnsibleWork#reach_rebuilt!).
+    # vsphere: it connects at the address the new VM's guest tools report (AnsibleWork#reach_vm!).
     NEEDED = %w[github_app vm_access vsphere].freeze
     # The fleet agent role's report that it found an agent enrolled already (Runs::FleetEnrollment#drop_unused_host).
     READS_REPORTS = true
@@ -32,7 +35,10 @@ module Runs
     # One Ansible run per instance at a time, as the checks and services applies (their key).
     limits_concurrency to: 1, key: ->(run_id) { Runs::ServiceProposeJob.ansible_key(run_id) }, duration: 2.hours
 
-    def secrets_for(run) = super.merge(fleet_secrets, "vsphere_password" => @credentials["vsphere"])
+    def secrets_for(run)
+      change = ChangeRequest.find(run.parameters.fetch("change_request"))
+      super.merge(fleet_secrets, tunnel_secrets(change.root, change.instance_name), "vsphere_password" => @credentials["vsphere"])
+    end
 
     def execute(run, log)
       change = ChangeRequest.find(run.parameters.fetch("change_request"))
@@ -47,19 +53,23 @@ module Runs
                                                     "Check and approve, on its Services tab, checks main as it is now and installs them once approved")
         end
 
-        host = ansible_host(log, workspace, change.root, name)
-        # A rebuild's (VOLUME-REBUILD): at the new VM's own address, which its DNS record may not give yet.
-        reach_rebuilt!(log, host, change, Tenant.by_key(change.root), name, first_contact: false) if change.kind == "rebuild"
-        env = secret_env(log)
+        host = ansible_host(log, workspace, change.root, name, by_name: true)
+        # At the new VM's own address: the worker's resolver may not know a requested one's name yet, and a rebuilt one's
+        # (VOLUME-REBUILD) may still give the old address.
+        reach_vm!(log, host, change, Tenant.by_key(change.root), name, stopped: "nothing was installed")
+        env = secret_env(log).merge(tunnel_env(log, workspace, change.root, name, content))
         booted = playbook(log, workspace, host, env, check: false, file: "first_boot.yml")
+        refuse_unreached!(name)
         raise Runs::Failure.new("exit_status", "#{name} didn't come up for Ansible: #{unfinished(booted)}") unless booted&.finished?
 
         recap = playbook(log, workspace, host, env.merge(fleet_env(log, change.root, name, content, rebuilt: (change if change.kind == "rebuild"))), check: false)
         drop_unused_host(run, log, change.root, name)
+        refuse_unreached!(name)
         raise Runs::Failure.new("exit_status", "Ansible didn't finish installing #{name}'s services: #{unfinished(recap)}") unless recap&.finished?
 
         read_liveness(log, change.root, name) if listed?(content)
         run.update_columns(summary: "Installed: #{recap.changed} tasks changed.")
+        @content = content
         log.console("Installed #{name}'s services from #{commit[0, 7]}: #{recap.changed} tasks changed.")
       end
       follow_up(change, log)
@@ -76,6 +86,7 @@ module Runs
     # A check then shows the instance in sync. It can't undo the install, so a failure to start it is only logged.
     def follow_up(change, log)
       Runs.check_services!(tenant: change.root, name: change.instance_name, actor: Audit::SYSTEM)
+      read_tunnel_next(change.root, change.instance_name, @content)
     rescue StandardError => e
       log.console("Couldn't start the check that follows an install (#{e.class.name.demodulize}); Check now, on the Services tab, starts it.")
     end

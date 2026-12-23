@@ -121,7 +121,7 @@ RSpec.describe "Tunnel tab", :signed_in, type: :request do
                                     **ChangeRequest.requested_by(operator))
     get instance_path(vm, tab:)
     dump("tunnel-tab")
-    expect(page.css("nav[aria-label] a.tab-link").map { _1.text.squish }).to eq(%w[Overview Services Tunnel Settings])
+    expect(page.css("nav[aria-label] a.tab-link").map { _1.text.squish }).to eq(%w[Overview Services Tunnel Disks Settings])
     expect(page.at_css("#tunnel_asof").text.squish).to eq("As of 17 Dec 14:03 UTC: connections and version from the instance, read by run ##{read.run_id}, DNS from plan ##{read.dns_run_id}. Refreshed every 5 min. Refresh")
     expect(tiles).to eq([ [ "Connections", "4 of 4", "QUIC, to ewr08 and iad03" ], [ "Routes", "4", "3 in place, 1 pending" ], [ "Requests, last hour", "18.2 k", "0.3% errors at the origin" ],
                           [ "cloudflared", "2026.11.1", "Version pinned on main · up 6 days" ] ])
@@ -209,7 +209,7 @@ RSpec.describe "Tunnel tab", :signed_in, type: :request do
     ChangeRequest.delete_all
     InstanceService.delete_all
     get instance_path(vm, tab: "services")
-    expect(page.css("nav[aria-label] a.tab-link").map { _1.text.squish }).to eq(%w[Overview Services Settings])
+    expect(page.css("nav[aria-label] a.tab-link").map { _1.text.squish }).to eq(%w[Overview Services Disks Settings])
   end
 
   it "reads the tunnel again on Refresh, once, with instance access and GitHub and the tunnel on main" do
@@ -273,6 +273,11 @@ RSpec.describe "Tunnel tab", :signed_in, type: :request do
     post tunnel_route_instance_path(vm), params: { tunnel_route: { operation: "add", hostname: "shadetree", zone: "hostilecity.net", vm: "prod-shadetree", port: "443" } }
     expect(response).to redirect_to(instance_path(vm, tab:, route: "edit", hostname: "shadetree.hostilecity.net"))
     expect(flash[:alert]).to eq("shadetree.hostilecity.net is already a route: edit it instead.")
+    # HOSTNAME-FIELD: an instance's DNS name is its own address, never a public hostname.
+    Instance.create!(tenant: "apps", name: "blog", address: "module.blog", in_git: true, in_state: true, dns_name: "blog.hostilecity.net")
+    post tunnel_route_instance_path(vm), params: { tunnel_route: { operation: "add", hostname: "blog", zone: "hostilecity.net", vm: "prod-shadetree", port: "443" } }
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(page.at_css("#service_dialog, dialog").text).to include("blog.hostilecity.net is blog's DNS name. Choose another")
     post tunnel_route_instance_path(vm), params: { tunnel_route: { operation: "add", hostname: "shop", zone: "hostilecity.net", vm: "prod-shadetree", port: "99999" } }
     expect(response).to have_http_status(:unprocessable_content)
     expect(page.at_css("#service_dialog_title").text).to eq("Add a route to apps")

@@ -6,7 +6,7 @@ Implementation details for the GitHub issue with this key. Requirements: FR-2.2,
 
 "I'd like the ability to rename an instance and update its DNS record as well."
 
-1. **DNS name:** it follows the new name, but can be edited. The form suggests `<new name>-vm`.
+1. **DNS name:** it follows the new name, but can be edited. The form suggests `<new name>-vm`, or since HOSTNAME-FIELD the new name alone when it has no `-vm` now.
 2. **Old DNS name:** removed right away. Nothing keeps it working.
 3. **Hostname:** the rename also changes the server's own hostname. The name is the same in the console, vSphere, DNS and on the server.
 
@@ -55,7 +55,7 @@ Paths under `console/` leave out `console/app/`. **Changes**: the rename changes
 |---|---|---|
 | Hostname, `/etc/hosts` | `modules/cloud-init/templates/` (`preserve_hostname: false`, `manage_etc_hosts: true`) | **Changes**, by a new play. On each boot cloud-init leaves a hostname someone changed (`Distro.update_hostname`) but writes `/etc/hosts` again with the old name. User data wins over `/etc/cloud/cloud.cfg.d`, so a file there can't turn that off; one that sets `cloud_init_modules` without `update_hostname` and `update_etc_hosts` should. Spike 2 |
 | Services file `instance_<name>.services.yml` | `services/generated/services_file.rb` | File **changes**, contents don't, but for tunnel routes and the backup folder |
-| Inventory host name `<dns name>.<zone>` | `ansible/inventory.py` | **Changes.** It reads only `dns_name` and one fixed zone today |
+| Inventory host name `<dns name>.<zone>` | `ansible/inventory.py` | **Changes.** It reads `dns_name` and, since 2026-12-23, the file's own `dns_zone` |
 | SSH host key in the worker's `known_hosts` | `jobs/runs/ansible_work.rb` | **Changes.** The pinned key moves to the new name, under the file's lock. It is never trusted afresh |
 | Backups in the bucket: `pgdump/<period>/<name>/`, `/pgbackrest/<name>` | `roles/backup_agent/templates/`; `jobs/runs/backup_*`, `restore_*` | **Kept (Decide, question 1).** pgBackRest's stanza is `main` everywhere |
 | pgBackRest passphrase, an HMAC of the name | `services/integrations/backup_bucket.rb` | **Kept**, with the folder. With the new name the old repository can't be read |
@@ -105,7 +105,7 @@ The server checks at the request, again under the request lock, at approval and 
 
 `VmRequest` gains the backup folder check too: a new instance under the old name would write into the renamed one's backups.
 
-No name is typed. FR-S.3 asks for it on destructive actions; a rename loses no data and can be renamed back. Approval with a second factor stays.
+No name is typed. FR-S.3 asks for it on destructive actions; a rename loses no data and can be renamed back. It is approved like every change, with a code at most once in 8 hours ([CODE-DIALOG](code-dialog.md)). Trying again what is left asks for none.
 
 ## The order, and what is true if it stops
 
@@ -117,11 +117,11 @@ One change, kind `rename`, one approval of every plan. It takes holds, as a move
 | Change its name and DNS name | Applies the tenant's root, then, in one transaction, renames the console's records; then moves the host key | vSphere, DNS or neither may be renamed; the old DNS name may be gone with no new one yet. The next plan shows what is left |
 | Update access rules | Applies the network root. Skipped when no rule names it | Rules still follow the old DNS name, so they stop matching once OPNsense looks again |
 | Point its hostnames at the new name | The tunnel role alone, on each tunnel that routes to it. Skipped when none does | Those public hostnames are down |
-| Change its hostname | The new play. The holds go | Renamed everywhere else; the prompt still says the old name |
+| Change its hostname | The new play. The holds are gone by then | Renamed everywhere else; the prompt still says the old name |
 
 The server is reached by its address, with its inventory name as the host key alias, as a rebuild's first contact is, so no step waits for DNS.
 
-**Try again** in the first three steps plans again and asks for a new approval. In the last two nothing is left to plan, so it is a Retry without one. There is no undo: finish it, then rename it back.
+**Try again** in the first three steps plans again and asks for a new approval. In the last two nothing is left to plan: the rename is applied, holds nothing, and Try again does only what is left, without an approval. There is no undo: finish it, then rename it back.
 
 The `moved` blocks go with the file's next write. Until then Terraform refuses a new `module.<old>` in that root, so a request for the old name writes the renamed instance's file without them in the same change.
 
@@ -147,6 +147,16 @@ The `moved` blocks go with the file's next write. Until then Terraform refuses a
 2. **Hostname.** `hostnamectl set-hostname`, change `/etc/hosts`, add the `cloud.cfg.d` file. Restart **twice**. *Each time:* `hostname` and `getent hosts "$(hostname)"` give the new name, `sudo true` prints no warning, the SSH host keys are the same, and `cloud-init status` has no errors. Do it on Debian 13 and on Ubuntu 26.04.
 3. **OPNsense.** Rename a host alias and a port alias that a rule uses, through Terraform. *Plan:* updates only. *Then:* the rule still names both. Time how long until the alias has the new name's address. The runbook's rule is off, so no traffic is sent through it: the first rename of a real instance with a rule shows that.
 
+### Results (owner, 2026-12-22, Debian 13, Terraform 1.17.3)
+
+All three passed. The spike's log is on [#401](https://github.com/hostilecity/op-works/issues/401).
+
+- **vSphere, Terraform and DNS:** only the VM's name changed, in place. It didn't restart, the volume stayed mounted and a second plan was empty. The new DNS name had the VM's address and the old one was gone. A rebuild under the new name brought the volume back with its data.
+- **Hostname:** right before a restart and after two, with `/etc/hosts`, sudo, cloud-init and the SSH host keys as they should be. The build uses the same method (`tf-config/test-rename/guest.sh`).
+- **OPNsense:** the aliases and the rule were renamed in place, and a second plan was empty.
+
+**Not tried:** Ubuntu 26.04; traffic through a renamed rule, and how long OPNsense takes to resolve the new name; an imported or moved instance.
+
 ## Answered
 
 The owner approved the suggested answer to each (2026-12-22).
@@ -165,15 +175,53 @@ The owner approved the suggested answer to each (2026-12-22).
 - `modules/cloud-init` makes the FQDN `<hostname>-vm.<domain>`, wrong after a rebuild with an edited DNS name: it takes the real one.
 - [CHANGE-PAGE](change-page.md) and [CHANGE-STEPS](change-steps.md) gain a `rename` row each.
 
+## Chosen while building
+
+Where the code left a choice, the smallest safe one. The owner may change any of them.
+
+- **`allow_overwrite`** may go to false with the record's replacement: Terraform doesn't read it back for an imported record.
+- **The plan check allows the rebuild marker's create** (`terraform_data.rebuild`), as every other plan check does: it changes nothing in vSphere.
+- **Another root's or instance's change on main that wasn't applied refuses the plan,** with Try again once it is applied. A changed output of another instance does too.
+- **A new instance may not take the name of a folder another one backs up to, with backups or without,** so turning them on later can't mix the two.
+- **What a rename would write is worked out again at approval and before the merge.** If a rule or a route that names the instance came or went meanwhile, it is refused, and is made again.
+- **An instance that another one's older access file (`access_<name>.tf`) grants from** is refused like one with such a file of its own.
+- **`modules/cloud-init` takes the DNS name and zone only when the DNS name isn't `<name>-vm`,** so no file on main changes.
+- **What could stop it is looked at before the merge,** after CI passed: the console logs in to the server by the SSH host key it has pinned, runs the tunnel role's check on each tunnel, and plans the pull request merged with main as it is then. It asks Cloudflare about the new DNS name again, and looks on main for any other file that names the instance. If anything is wrong, nothing is merged.
+- **A server the console never logged in to is refused,** since no key is pinned. The rename then starts its disk check, which logs in and pins the key on first use as every day's does, and says to approve again once that is done. A new instance's disks are measured right after it is made (2026-12-23), so one with no services and no volumes has its key pinned too.
+- **Once merged, the server's SSH key is never trusted afresh:** only the key pinned before counts, and it moves to the new name. Until it has moved, no other run connects to the server: checks, installs and Retry say to finish the rename first. After it, until a rebuild, every run takes only the pinned key. One that couldn't be moved is pinned by hand (`docs/runbooks/console-setup.md`, Host keys).
+- **A rename ends once its plans are applied.** The tunnels and the hostname are tried after that, each whatever became of the other. One that doesn't work is recorded on the change with its own Try again, which plans nothing and needs no approval. The change is applied and holds nothing, so a broken tunnel or SSH login never blocks a rebuild, a retire or any other change.
+- **What is left is settled elsewhere too:** a tunnel by any services change applied to it, or when it no longer routes to the instance; the hostname by a rebuild; and the next rename takes over whatever is left.
+- **The tunnel step applies main's whole tunnel role** on each tunnel, not just the one route: a cloudflared version or another route that main has and the tunnel doesn't yet goes with it.
+- **Something changed by hand after the merge** stops the plan. The message names it, says to put it back in ESXi, OPNsense or Cloudflare, and never to apply main, which would apply the rename unchecked.
+- **A pull request merged by hand on GitHub** is taken as merged when the rename is approved, and goes on from there. Merged at another commit than the approved one, it stops, and Try again plans main as it is and asks for a new approval.
+- **Reject asks GitHub first,** which only the worker can. The rename waits, and can't be approved, until its pull request is closed. If it was merged, it isn't rejected, and Try again finishes it. If GitHub can't say, it waits as before.
+- **A rename that failed or was rejected still counts as maybe merged** until GitHub said its pull request is closed, so no plan of main records its new name as another instance. The hourly sweep of pull requests asks again.
+- **An old DNS name isn't free while a tunnel may still send traffic to it.** Requests and renames of other instances are refused it, with the change to finish first. After several renames, each earlier DNS name counts. The instance itself may take it back.
+- **An instance can't move to another tenant while its rename has something left.**
+- **A tunnel whose services file is missing on main stays left,** unless its tunnel file is gone too.
+- **A plan of main that started before the rename's records changed** doesn't record either name, or the tunnels' services.
+- **fleet-cmdb keeps the old host name,** so a new instance with that name and the fleet agent is told to rename the old host there, not to retire it.
+- **The tunnels are skipped when the DNS name doesn't change,** and the hostname step when the name doesn't. After a change of the DNS name alone, `/etc/hosts` on the server still has the old one beside its hostname; nothing on it uses that. The next hostname step takes out every name the server had since the last one that worked.
+- **A merged rename can't be rejected.** It is finished, then renamed back.
+- **The change that uses the old name again writes the renamed instance's file without its `moved` block,** whatever kind of change it is.
+- **Another Ansible run on the same instance, such as a backup check, isn't kept waiting** by the hostname step. The play changes only the hostname and `/etc/hosts`.
+- **Retiring a renamed instance retires its fleet-cmdb host under the name fleet-cmdb has for it,** as the owner may or may not have renamed it there.
+- **The hostname play checks its own result** and fails with the reason, on Ubuntu too: the hostname, `/etc/hosts`, sudo, that the server resolves its own name, and that cloud-init won't put the old one back.
+- **Retry on the Name card** after a stop past the merge does what Try again on the change's page does: it asks for a new approval only when something is left to plan.
+- **What failed before a rename still needs its owner after it:** it stays in the bell, and Try again goes to the instance under its new name. Another instance that has the old name since is never taken for it.
+- **A resize or other change that failed under the old name** is no longer shown on the renamed instance's Settings tab. It stays in Activity.
+- **Activity's Instance filters find a renamed instance's changes and runs under each name it had,** and a link with an old name leads to them. A new instance with that name has only its own. A rename is under Instances.
+- **Without JavaScript** the DNS name still follows the name when it is left as it was.
+
 ## Out of scope
 
 Changing the DNS zone, keeping the old DNS name, undo, renaming the console's own instance, a tenant or a volume.
 
 ## Acceptance criteria
 
-- [ ] The owner has approved the mockups and answered the questions, and the three spikes are recorded.
+- [x] The owner has approved the mockups and answered the questions, and the three spikes are recorded. Ubuntu 26.04 is not tried.
 - [ ] A rename changes the name in the console, vSphere, DNS and on the server, and survives a restart; the instance doesn't restart and keeps its address, volumes and backups.
-- [ ] Specs show that any plan which deletes or replaces the VM or a volume is refused, for a protected instance too.
-- [ ] Rules in every tenant and routes on every tunnel follow the new name.
-- [ ] Each step that can stop says what is true, and Try again finishes it.
-- [ ] Past changes, runs and audit entries are unchanged.
+- [x] Specs show that any plan which deletes or replaces the VM or a volume is refused, for a protected instance too.
+- [x] Rules in every tenant and routes on every tunnel follow the new name.
+- [x] Each step that can stop says what is true, and Try again finishes it.
+- [x] Past changes, runs and audit entries are unchanged.

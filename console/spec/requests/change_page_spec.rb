@@ -44,6 +44,8 @@ RSpec.describe "A change's page", :signed_in, type: :request do
   def show(change)
     get change_request_path(change)
     expect(response).to have_http_status(:ok)
+    expect_lists_to_agree(change)
+    expect_the_bell_to_agree(change)
     page
   end
 
@@ -322,6 +324,28 @@ RSpec.describe "A change's page", :signed_in, type: :request do
       expect(text("#change_notice .now")).to eq("It failed partway, so db-1 may be partly changed.")
     end
 
+    # After a restore from a backup (OPS-CONSOLE-RECOVERY) a run that was queued then may have run since.
+    it "doesn't say nothing was done of one whose run was lost, also once it was tried again" do
+      said = "The console lost track of this change: it may be done already. Check main before you try again."
+      change.update!(state: "failed", failure: "Not started: its job was lost while it waited.")
+      lost = run!(change, "apply", state: "failed", failure_reason: "not_queued")
+      show(change)
+      expect(text("#change_notice .now")).to eq(said)
+      change.update!(merge_sha: "c" * 40, apply_run: lost)
+      show(change)
+      expect(text("#change_notice .now")).to eq(said)
+      run!(change, state: "failed", failure_reason: "refused")
+      show(change)
+      expect(text("#change_notice .now")).to eq(said)
+      change.touched!
+      show(change)
+      expect(text("#change_notice .now")).to eq("It failed partway, so db-1 may be partly changed.")
+      change.update_columns(touched_at: nil, merge_sha: nil)
+      waits!(change, grown)
+      show(change)
+      expect(page.at_css("form#reject_change")["data-turbo-confirm"]).to eq("Reject this change? The rest isn't carried out. Anything done already stays done.")
+    end
+
     it "never says a change from before that record was untouched, once an apply of it ran" do
       change.update_columns(state: "failed", merge_sha: "c" * 40, failure: "held", touch_recorded: false)
       show(change)
@@ -468,8 +492,8 @@ RSpec.describe "A change's page", :signed_in, type: :request do
       create = change!("tenant", root: "network", files: [ { "tenants" => { "tenant" => "shop", "step" => "create", "entries" => [] } } ], state: "superseded", merge_sha: "c" * 40, failure: "x")
       show(create)
       expect(text("#change_replaced")).to eq("Its tenant's deletion took its place. x")
-      get run_path(run!(create)) # its runs' pages keep their own words until ACTIVITY-CHANGES
-      expect(text("#run_change")).to include("Superseded by its tenant's deletion")
+      get run_path(run!(create))
+      expect(text("#run_change")).to eq("Part of Create tenant shop Replaced")
       tenant.update!(delete_change_request: change)
       show(create)
       expect(page.at_css("#change_replaced a")["href"]).to eq(change_request_path(change))

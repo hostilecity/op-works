@@ -18,9 +18,10 @@ module Runs
 
     # A VM a move holds (TENANT-MOVE) is neither recorded in the target nor marked removed from the source until the
     # move's step 5 moves its row.
+    # Nor is one that a rename renamed since this plan's run started, or that was merged by hand (ChangeRequest.renames_unsettled).
     def call
-      moving = ChangeRequest.moving_names(@tenant)
       seen = @plan.instances
+      moving = ChangeRequest.moving_names(@tenant) | ChangeRequest.renames_unsettled(@tenant, seen: seen.map(&:name), since: @run.started_at)
       @image_families = Image.where(ova_path: seen.filter_map(&:ovf_path)).pluck(:ova_path, :family).to_h
       Instance.transaction do
         seen.reject { moving.include?(_1.name) }.each { record(_1) }
@@ -46,8 +47,12 @@ module Runs
       instance.os ||= console.fetch(:imported_os) if instance.new_record? && imported?(found.name)
       instance.family ||= family_of(instance)
       # A VM first seen here, or seen again under a retired one's name: whether it grows its disk by itself, from the
-      # request that created it, when the console did (ApplyJob records it too, on a row that exists by then).
-      instance.guest_grows_disk = ChangeRequest.creating_request(instance)&.guest_grows_disk || false if appears
+      # request that created it, when the console did, and with which of the console's keys (ApplyJob records them too, on a
+      # row that exists by then).
+      if appears
+        request = ChangeRequest.creating_request(instance)
+        instance.assign_attributes(guest_grows_disk: request&.guest_grows_disk || false, console_key: request&.console_key)
+      end
       instance.protected = true if instance.new_record? && console_vm?(found.name) # its own VM (FR-1.2), as console.yml's console_vm names it
       instance.save!
     end
@@ -71,8 +76,10 @@ module Runs
       path = @repo.join(Generated::Writer.path_for(@tenant, found.name))
       return nil unless path.file? && !path.symlink?
 
-      body = Generated::InstanceFile.new(tenant: @tenant, **found.declared.symbolize_keys).body
-      Generated::Header.wraps?(path.read, body) ? found.declared : nil
+      text = path.read
+      # A renamed one's file ends with its moved block, which its plan doesn't show (INSTANCE-RENAME).
+      file = Generated::InstanceFile.new(tenant: @tenant, **found.declared.symbolize_keys, moved_from: Generated::Moved.from(text, found.name))
+      [ file.body, file.former_body ].any? { Generated::Header.wraps?(text, _1) } ? found.declared : nil
     rescue ArgumentError
       nil
     end

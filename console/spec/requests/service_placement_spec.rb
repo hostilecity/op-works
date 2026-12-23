@@ -92,7 +92,7 @@ RSpec.describe "Service placement on volumes", :signed_in, type: :request do
   it "refuses removing a service whose data is on a volume, and removes one whose data is on the system disk" do
     record("db-1", "docker" => { "data_root_volume" => "data" }, "postgres" => postgres.merge("data_volume" => "logs"))
     post remove_service_instance_path(db), params: { services_request: { service: "postgres" }, confirm_name: "db-1" }
-    expect(page.at_css("dialog [role=alert]").text).to include("PostgreSQL can't be removed: its data directory is on logs, and nothing ever moves.")
+    expect(page.at_css("main dialog [role=alert]").text).to include("PostgreSQL can't be removed: its data directory is on logs, and nothing ever moves.")
     request = ServicesRequest.new(instance: db, services: {})
     expect(request).not_to be_valid
     expect(request.errors[:base]).to include("Docker can't be removed: its data root is on data, and nothing ever moves.",
@@ -109,7 +109,7 @@ RSpec.describe "Service placement on volumes", :signed_in, type: :request do
     expect(ChangeRequest.last.files.sole.dig("services", "services", "postgres", "data_volume")).to eq("data")
   end
 
-  it "shows each disk's service data on Disks, and refuses a volume's Delete while a placed path is on it" do
+  it "shows each disk's service data on Disks, and what uses each volume" do
     record("db-1", "docker" => {}, "postgres" => postgres.merge("data_volume" => "data"))
     get disks_path
     dump("placement-disks")
@@ -117,7 +117,6 @@ RSpec.describe "Service placement on volumes", :signed_in, type: :request do
     expect(system.at_css(".c-data").text.squish).to eq("Docker data root")
     data = page.at_css("#volume_#{Volume.find_by!(name: 'data').id}")
     expect(data.at_css(".c-data").text.squish).to eq("PostgreSQL data directory")
-    expect(data.at_css(".c-act").text).to include("Can't delete yet: attached to db-1")
     expect(page.at_css("#volume_#{Volume.find_by!(name: 'logs').id} .c-data").text.squish).to eq("None")
     users = VolumeChangeRequest.new(action: "delete", volume_id: Volume.find_by!(name: "data").id).users
     expect(Volume.users_sentence(users, "/srv/data")).to eq("PostgreSQL data directory is on /srv/data")
@@ -128,5 +127,19 @@ RSpec.describe "Service placement on volumes", :signed_in, type: :request do
     allow(StoredCatalog).to receive(:catalog).and_raise(ServiceCatalog::Invalid, "bad")
     expect(Volume.recorded_catalog).to be_nil
     expect(Volume.placements({ "postgres" => {} }, nil)).to eq([])
+  end
+
+  # PLAUSIBLE-SERVICE: a service with a hostname input, drawn and installed from its catalog entry alone.
+  it "installs Plausible with its hostname and its data on a volume, and says when the hostname isn't one" do
+    record("db-1", {})
+    get instance_path(db, tab: "services", install: "plausible")
+    dump("plausible-install")
+    expect(dialog.at_css("label[for=services_request_inputs_plausible_hostname]").text).to eq("Public hostname (required)")
+    expect(dialog.text.squish).to include("the first person there makes the first account")
+
+    install_plausible = ->(hostname) { post install_service_instance_path(db), params: { services_request: { service: "plausible", inputs: { plausible: { hostname:, data_volume: "data" } } } } }
+    install_plausible.("https://stats.example.com")
+    expect(page.at_css("dialog#service_dialog [role=alert]").text).to include("hostname isn't a valid hostname")
+    expect { install_plausible.("stats.example.com") }.to change(ChangeRequest, :count).by(1)
   end
 end

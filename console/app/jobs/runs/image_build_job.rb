@@ -15,7 +15,7 @@ module Runs
   # - **Output.** The OVA lands on the worker's volume (storage/images/<version>/), and its SHA-256 is checked again
   #   after packing. A failed build removes its partial output, and Packer removes the build VM (-on-error=cleanup).
   #   A worker killed mid-build leaves both: the run's recovery fails its Image, and sweep! removes partial output when
-  #   the worker starts (R93-4); the README says how to find a build VM left on the host.
+  #   the worker starts (R93-4), never an OVA it can't tell is partial; the README says how to find a build VM left on the host.
   # - **Gates** (P3-GATES, FR-3.2, ADR 0014). The OVA is then test-booted on a throwaway VM, test-<version>, created with
   #   Terraform from tf-config/test-boot in this run's workspace, with local state, and destroyed whatever the result.
   #   It must boot, finish cloud-init, grow its root filesystem to the test disk, and download and verify the latest
@@ -85,7 +85,8 @@ module Runs
 
       http = preseed_address
       enough_space!
-      image = Image.create!(version: Image.next_version(family.key), family: family.key, build_run: run)
+      named = nil
+      image = Image.create!(version: Image.next_version(family.key, on_disk: IMAGES.().glob("*").map { _1.basename.to_s }), family: family.key, build_run: run)
       log.console("Building #{image.version}.")
       recording_failure(image) do
         iso = latest_iso
@@ -95,6 +96,7 @@ module Runs
         agent_release!(image, log)
         in_workspace(run) do |workspace|
           commit = clone(log, workspace)
+          named = images_named(workspace)
           image.update!(commit_sha: commit)
           run.update_columns(commit_sha: commit)
           dir = images_dir(workspace, family)
@@ -108,18 +110,29 @@ module Runs
           log.console("Built #{image.version}: it passed every gate.")
         end
       end
-      retire_unused(log) # after the build is recorded: a retirement error never fails it (R114-5)
+      retire_unused(log, named) # after the build is recorded: a retirement error never fails it (R114-5)
     end
 
     # When the worker starts: removes what builds a stopped worker left on the volume, an image folder no built Image
     # owns and a preseed no running build serves (review R93-4). A build another worker is still running keeps its own.
+    # A folder with an OVA stays, whatever the records say: after a restore from a backup (OPS-CONSOLE-RECOVERY) they may
+    # not know an image instances are made from, and without its file no plan of their tenant works. Only an OVA cut off
+    # as it was packed goes: its build failed, it has no checksum beside it, and nothing names it. Retiring an image
+    # (retire_unused) is what deletes a finished one.
     def self.sweep!
       building = Image.where(state: "building").joins(:build_run).where(runs: { state: %w[queued running] }).pluck(:version)
       keep = Image.built.pluck(:version) + building
-      removed = IMAGES.().glob("*").select(&:directory?).reject { keep.include?(_1.basename.to_s) }.each { FileUtils.rm_rf(_1) }
+      removed = IMAGES.().glob("*").select(&:directory?).reject { keep.include?(_1.basename.to_s) || ova_to_keep?(_1) }.each { FileUtils.rm_rf(_1) }
       removed += PRESEEDS.().glob("*.cfg").each { FileUtils.rm_f(_1) } if building.empty? && PRESEEDS.().directory?
       removed.size
     end
+
+    def self.ova_to_keep?(folder)
+      ovas = folder.glob("*.ova")
+      cut_off = ->(ova) { !Pathname("#{ova}.sha256").size? && Image.failed.exists?(version: folder.basename.to_s) && Image.paths_in_use.exclude?(ova.to_s) }
+      ovas.any? && !ovas.all?(&cut_off)
+    end
+    private_class_method :ova_to_keep?
 
     private
 
@@ -405,8 +418,12 @@ module Runs
     # Deletes the OVAs of builds nothing uses, older than the retention (P3-PROMOTE, FR-3.3). The default and the newest
     # build are always kept. Each is re-checked and marked retired under the lock before its folder goes (R114-6); an
     # error is logged and leaves the build that just passed alone (R114-5).
-    def retire_unused(log)
+    # named: the OVAs main's files name (images_named). After a restore from a backup (OPS-CONSOLE-RECOVERY) the records
+    # may not know an instance that runs from one yet, and without its file no plan of its tenant works.
+    def retire_unused(log, named)
       Image.retirable.each do |old|
+        next log.console("Kept #{old.version}: a file on main names it.") if named.include?(old.ova_path)
+
         folder = self.class::IMAGES.().join(old.version)
         next unless old.retire!
 
@@ -418,6 +435,9 @@ module Runs
     rescue StandardError => e
       log.console("Skipped retiring old images: #{e.class.name.demodulize}: #{e.message}.")
     end
+
+    # Every OVA a file of an instance names, on main as cloned.
+    def images_named(workspace) = workspace.glob("repo/tf-config/{projects,tenants}/*/*.tf").flat_map { _1.read.scan(/^\s*ovf_path\s*=\s*"([^"]+)"/) }.flatten.to_set
 
     def monotonic = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 

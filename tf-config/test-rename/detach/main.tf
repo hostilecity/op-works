@@ -74,5 +74,9 @@ resource "vsphere_virtual_disk" "spike-rename_keep" {
   datacenter         = module.placement.volume_datacenter
   datastore          = module.placement.volume_datastore
   type               = "thin"
-  create_directories = true
+  create_directories = false
+
+  # data's makes the folder they share. The provider (2.12.0) fails when it is there already: it looks for "already
+  # exists" at the start of the host's answer, which starts with "ServerFaultCode:".
+  depends_on = [vsphere_virtual_disk.spike-rename_data]
 }

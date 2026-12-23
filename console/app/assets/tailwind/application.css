@@ -51,10 +51,12 @@
   .signal-warn .signal-value { @apply text-warn-text; }
   .signal-fail .signal-value { @apply text-fail; }
   /* Scrolls sideways on a phone and never up and down. The line under the tabs is an inset shadow, which a tab's
-     underline covers, so no tab hangs below the bar (a -1px margin did, and showed a vertical scrollbar). */
-  .tab-bar { @apply flex gap-x-1 overflow-x-auto overflow-y-hidden shadow-[inset_0_-1px_0_var(--color-line)]; }
+     underline covers, so no tab hangs below the bar (a -1px margin did, and showed a vertical scrollbar). A thin line
+     stands between each two tabs, in the middle of the gap (owner, 2026-12-22). */
+  .tab-bar { @apply flex gap-x-[17px] max-sm:gap-x-[9px] overflow-x-auto overflow-y-hidden shadow-[inset_0_-1px_0_var(--color-line)]; }
   .tab-link { @apply border-b-2 border-transparent px-3 py-2.5 font-medium whitespace-nowrap text-muted no-underline hover:text-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary; }
   .tab-link[aria-current] { @apply border-primary text-primary; }
+  .tab-link + .tab-link { @apply relative before:absolute before:inset-y-2 before:-left-[9px] before:w-px before:bg-line max-sm:before:-left-[5px]; }
   /* The top bar's bell (TOPBAR-BELL; mockups topbar-bell.html, topbar-bell-empty.html with topbar.css): a count badge,
      and a panel listing what needs the owner. On a phone the panel is a full-width sheet under the top bar, over a dimmed
      page, scrolling with it. */
@@ -112,6 +114,7 @@
     .disk-table .c-use { @apply min-w-0 basis-full; }
     .disk-table .c-data { @apply basis-full; }
     .disk-table .c-act { @apply text-left; }
+    .disk-table .none, .disk-table .c-act:not(:has(a)) { @apply hidden; }
   }
   /* Instances (INSTANCES-TABLE; mockup instances-v2.html with instances-table.css). On a phone each row is a card. */
   .list-filters { @apply flex flex-wrap items-center gap-2; }
@@ -409,7 +412,6 @@
   /* A VM's Services tab as a marketplace, its install and remove dialogs, and Request VM's Services step
      (SERVICES-MARKETPLACE; mockups services-v3-*.html with services-v3.css). */
   .tab-link .tab-ico { @apply mr-1.5 inline-flex align-[-3px]; }
-  .tab-sep { @apply mx-1 my-2 w-px flex-none bg-line max-sm:hidden; }
   .mk-head { @apply flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1; }
   .mk-head h2 { @apply text-base font-medium; }
   .mk-head .aside { @apply flex flex-wrap items-center gap-x-1.5 text-[12.5px] text-muted; }
@@ -503,6 +505,34 @@
     .setting.gone .setting-act { @apply row-span-1; }
     .setting-foot { @apply mx-4; }
   }
+  /* An instance's Disks tab (INSTANCE-DISKS-TAB; mockups instance-disks*.html): a card per disk, on one line where it is wide
+     enough; on a phone, its name and size, where it is, its use across the card, then its buttons. */
+  .disk-cards { @apply flex max-w-[860px] flex-col gap-3; }
+  .disk-cards-head { @apply flex min-h-9 flex-wrap items-center gap-x-4 gap-y-2; }
+  .disk-cards-head > :last-child:not(:first-child) { @apply ml-auto; }
+  .disk-cards-add { @apply flex flex-wrap gap-2 max-sm:basis-full; }
+  .disk-cards-add > * { @apply max-sm:min-h-10 max-sm:flex-1 max-sm:justify-center; }
+  .disk-card { @apply @container list-none rounded-lg border border-line bg-white; }
+  .disk-card-row { @apply flex flex-col gap-2 px-4 py-3.5 @min-[600px]:grid @min-[600px]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_172px] @min-[600px]:items-center @min-[600px]:gap-x-5 @min-[600px]:gap-y-1 @min-[600px]:pl-5; }
+  .disk-card-name { @apply flex min-w-0 flex-wrap items-baseline justify-between gap-x-2.5 @min-[600px]:justify-start; }
+  .disk-card-name:not(:has(+ .disk-card-where)) { @apply @min-[600px]:row-span-2; }
+  .disk-card-name h2 { @apply font-semibold; }
+  .disk-card-where { @apply flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 @min-[600px]:col-start-1; }
+  .disk-card-use { @apply min-w-0 @min-[600px]:col-start-2 @min-[600px]:row-span-2 @min-[600px]:row-start-1; }
+  .disk-card-use .disk-bar { @apply max-w-none; }
+  .disk-card-act { @apply mt-1 flex flex-wrap items-center gap-2 @min-[600px]:col-start-3 @min-[600px]:row-span-2 @min-[600px]:row-start-1 @min-[600px]:mt-0; }
+  .disk-card-act .btn-sm2 { @apply max-sm:min-h-10; }
+  /* An instance's quick actions (INSTANCE-REBOOT; mockups instance-actions.css): one status line under its header. */
+  .act-why { @apply text-[13px] leading-[1.4] text-muted; }
+  .act-why a { @apply text-primary underline underline-offset-2; }
+  .act-line { @apply flex flex-wrap items-center gap-x-3 gap-y-2 rounded-[10px] border border-line bg-white px-4 py-[11px] leading-[1.45]; }
+  .act-line .msg { @apply min-w-0 flex-[1_1_150px] [overflow-wrap:anywhere]; }
+  .act-line .end { @apply ml-auto flex items-center gap-3; }
+  .act-line a:not([class]) { @apply font-medium text-primary no-underline; }
+  .act-line.fail { @apply border-[#f0c2c2] text-[#a50e0e]; }
+  .act-line.warn { @apply border-[#ecd28a]; }
+  .state-busy { @apply inline-flex items-center gap-1.5 rounded-full bg-primary-soft py-[3px] pr-2.5 pl-2 text-[13px] font-medium text-primary-dark; }
+  .state-busy::before { content: ""; @apply size-2 rounded-full bg-current; }
   .btn-sm2 { @apply px-3 py-1.5 text-[13px]; }
   .svc-dl { @apply grid grid-cols-[minmax(0,40%)_minmax(0,1fr)] gap-x-3.5 gap-y-1.5 text-[13.5px]; }
   .svc-dl dt { @apply text-muted; }
@@ -543,6 +573,19 @@
   .svc-dialog:modal { @apply fixed max-h-[calc(100dvh-110px)] overflow-y-auto; }
   .svc-dialog:not([open]) { @apply hidden; }
   .svc-dialog::backdrop { background: rgba(27, 31, 36, .42); }
+  /* The dialog that asks for a code (CODE-DIALOG): narrower, and lower, so a dialog under it still shows. */
+  .code-dialog { @apply w-[400px]; }
+  .code-dialog:modal { @apply top-[132px] max-h-[calc(100dvh-140px)] max-sm:top-[112px]; }
+  .code-dialog h2 { @apply text-balance wrap-anywhere; }
+  .code-field { @apply box-border h-13 w-full rounded-md border border-line bg-white px-2.5 text-2xl tracking-[.22em] text-ink tabular-nums read-only:bg-[#f6f8fa] read-only:text-muted focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary aria-[invalid=true]:border-fail; }
+  .code-field.recovery { @apply text-[19px] tracking-[.08em]; }
+  .code-problem { @apply flex items-start gap-1 text-[13.5px] text-fail; }
+  .code-status { @apply text-[13.5px] text-muted; }
+  .code-status:has(> [hidden]) { @apply -mt-3.5; }
+  .code-checking::before, [data-busy]::before { content: ""; @apply mr-2 inline-block size-3.5 flex-none animate-spin rounded-full border-2 border-current border-r-transparent align-[-2px] motion-reduce:animate-none; }
+  .code-switch { @apply mr-auto cursor-pointer text-[13px] text-muted underline underline-offset-2 hover:text-ink disabled:cursor-not-allowed disabled:opacity-50; }
+  .code-dialog .btn-outline { @apply disabled:cursor-not-allowed disabled:opacity-45; }
+  [data-busy] { @apply cursor-progress opacity-60; }
   .svc-dh { @apply flex items-start gap-3 px-5 pt-[18px] pb-1.5; }
   .svc-dh h2 { @apply text-[17px] leading-[1.35] font-semibold; }
   .svc-dh .x { @apply -mt-1 ml-auto inline-flex size-8 flex-none items-center justify-center rounded-full text-muted hover:bg-hover; }
@@ -565,6 +608,8 @@
   .svc-opt { @apply relative flex cursor-pointer flex-col gap-0.5 rounded-lg border border-line py-2.5 pr-3 pl-9 text-[13.5px] has-checked:border-2 has-checked:border-primary has-checked:py-[9px] has-checked:pr-[11px] has-checked:pl-[35px]; }
   .svc-opt input { @apply absolute top-3 left-3 m-0 accent-primary; }
   .svc-opt span { @apply text-[12.5px] text-muted; }
+  .svc-opt:has(input:disabled) { @apply cursor-default bg-[#fafbfc]; }
+  .svc-opt:has(input:disabled) b { @apply text-muted; }
 
   .pks { @apply grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] items-start gap-2.5 max-sm:grid-cols-1; }
   .pk { @apply flex flex-col gap-1.5 rounded-[10px] border border-line bg-white px-3.5 py-3 has-[.pk-top_input:checked]:border-[#b9d3f7] has-[.pk-top_input:checked]:bg-[#f8fbff]; }
@@ -580,6 +625,126 @@
   .pk-x { @apply mt-0.5 hidden flex-col gap-2 border-t border-[#eceff2] pt-2.5; }
   .pk:has(.pk-top input:checked) .pk-x { @apply flex; }
   .pk-x .svc-f { @apply text-xs; }
+
+  /* Request instance's steps (REQUEST-STEPS; mockups request-steps-*.html with request-steps.css). */
+  .rs { @apply flex max-w-[820px] flex-col gap-5; }
+  .rs-steps { @apply flex; }
+  .rs-steps li { @apply relative flex min-w-0 flex-1 items-center last:flex-none; }
+  .rs-steps li:not(:last-child)::after { content: ""; @apply mx-3 h-0.5 flex-1 bg-line; }
+  .rs-steps li.done::after { @apply bg-primary; }
+  .rs-steps .s { @apply inline-flex min-h-11 items-center gap-2 whitespace-nowrap text-muted; }
+  .rs-steps button.s { @apply cursor-pointer rounded text-ink hover:[&_.l]:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary; }
+  .rs-steps .n { @apply box-border inline-flex size-5 flex-none items-center justify-center rounded-full border-2 border-[#b7c0c9] bg-white text-xs leading-none font-bold; }
+  .rs-steps .done .n, .rs-steps .open .n { @apply border-primary text-primary [&_svg]:stroke-[3.4]; }
+  .rs-steps .now .n { @apply border-[6px] border-primary; }
+  .rs-steps .now .l { @apply font-semibold text-ink; }
+  .rs-steps .bad .n { @apply border-fail text-fail; }
+  .rs-steps .now.bad .n { @apply border-2 border-fail bg-fail text-white; }
+  .rs-panel { @apply rounded-[10px] border border-line bg-white; }
+  .rs-sec { @apply flex flex-col gap-4 px-5 py-[18px]; }
+  .rs-sec + .rs-sec { @apply border-t border-line; }
+  .rs-panel:has(> .rs-sec + .rs-sec) .rs-sec { @apply gap-3; }
+  .rs-sec.bad { @apply shadow-[inset_3px_0_0_var(--color-fail)]; }
+  .rs-sec h2 { @apply text-base font-semibold; }
+  .rs-sub { @apply -mt-2.5 text-[13.5px] text-muted; }
+  .rs-field { @apply flex max-w-[420px] flex-col gap-[5px]; }
+  .rs-field label, .rs-field .lb, .rs-num label, .rs-set legend { @apply text-[13px] font-medium; }
+  .rs .field-input { @apply h-10; }
+  /* The hostname (HOSTNAME-FIELD): the name and its domain in one box, whose list opens inside it. */
+  .hn-box { @apply overflow-hidden rounded-lg border border-line bg-white focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/25; }
+  .hn-box.bad { @apply border-fail; }
+  .hn-name { @apply box-border block w-full border-0 bg-transparent px-3 pt-2.5 pb-2 text-[18px] font-medium text-ink outline-none placeholder:font-normal placeholder:text-muted; }
+  .hn-row { @apply box-border flex min-h-10 w-full items-center gap-2 border-0 border-t border-line-soft bg-[#f6f8fa] px-3 py-2 text-left text-[15px] break-all text-ink; }
+  .hn-row[hidden] { @apply hidden; }
+  .hn-row svg { @apply ml-auto flex-none text-muted; }
+  button.hn-row, select.hn-row { @apply cursor-pointer outline-none hover:bg-[#eef1f4] focus-visible:bg-[#e8f0fe]; }
+  .hn.open .hn-row svg { @apply rotate-180; }
+  .hn-row.unset, select.hn-row:has(option[value=""]:checked) { @apply text-muted; }
+  .hn-list { @apply border-t border-line-soft; }
+  .hn-search { @apply flex items-center gap-2 border-b border-line-soft px-3 text-muted; }
+  .hn-search input { @apply h-10 min-w-0 flex-1 border-0 bg-transparent text-[14px] text-ink outline-none placeholder:text-muted; }
+  .hn-options { @apply max-h-[296px] overflow-y-auto pb-1 outline-none; }
+  .hn-head { @apply px-3 pt-2.5 pb-1 text-[12px] font-medium text-muted; }
+  .hn-option { @apply flex min-h-9 cursor-pointer items-center gap-2 px-3 py-1.5 text-[14px] hover:bg-[#f6f8fa]; }
+  .hn-option[hidden], .hn-list [role="group"][hidden], .hn-more[hidden] { @apply hidden; }
+  .hn-option.on { @apply bg-[#e8f0fe]; }
+  .hn-option[aria-selected="true"] { @apply font-medium; }
+  .hn-option svg { @apply flex-none text-primary; }
+  .hn-option[aria-selected="false"] svg { @apply hidden; }
+  .hn-option mark { @apply bg-transparent font-semibold text-primary; }
+  .hn-more { @apply w-full cursor-pointer border-t border-line-soft px-3 py-2.5 text-left text-[13px] font-medium text-primary outline-none hover:bg-[#f6f8fa] focus-visible:bg-[#e8f0fe]; }
+  .hn-none { @apply px-3 py-2.5 text-[14px] text-muted empty:hidden; }
+  /* Said once it matters: while the list is open, or with a domain chosen. */
+  .hn:not(.open):has(select option[value=""]:checked) .hn-fixed { @apply hidden; }
+  .rs-set { @apply flex min-w-0 flex-col gap-1.5; }
+  .rs-set legend { @apply mb-1.5; }
+  .rs-sizes { @apply grid grid-cols-4 gap-2.5; }
+  .rs-sizes b { @apply font-semibold; }
+  .rs-nums { @apply flex flex-wrap gap-4; }
+  .rs-num { @apply flex flex-col gap-[5px]; }
+  .rs-num .field-input { @apply w-24; }
+  .rs:not(:has(.rs-sizes input[value=custom]:checked)) .rs-nums { @apply hidden; }
+  .rs-err { @apply flex items-start gap-[7px] text-[13px] leading-[1.4] text-[#a50e0e]; }
+  .rs-err svg { @apply flex-none; }
+  .rs-err > span { @apply min-w-0 wrap-anywhere; }
+  .rs-callout { @apply flex gap-3 rounded-lg bg-[#fff4d6] px-3.5 py-3 text-[13.5px] text-[#3d2c00]; }
+  .rs-link { @apply cursor-pointer font-medium text-primary hover:underline; }
+  .rs-foot { @apply flex items-center gap-3 border-t border-line px-5 py-3.5; }
+  .rs-foot .say { @apply ml-auto text-right text-[13px] text-muted; }
+  .rs-foot .btn, .rs-foot .btn-outline, .rs-add .btn-outline { @apply h-10; }
+  .rs-rows { @apply -mt-2 flex flex-col gap-2; }
+  .rs-row { @apply grid max-w-[640px] grid-cols-[minmax(0,1fr)_150px_minmax(0,1fr)_44px] items-center gap-2; }
+  .rs-row.hd { @apply text-[12.5px] text-muted; }
+  .rs-row.att { @apply py-1.5 text-[13.5px]; }
+  .rs-row .f label { @apply sr-only; }
+  .rs-row .f input[type=number] { @apply w-[90px]; }
+  .rs-row .mount { @apply font-mono text-[12.5px] text-muted; }
+  .rs-row .x { @apply inline-flex size-11 cursor-pointer items-center justify-center rounded-full text-muted hover:bg-hover; }
+  .rs-row > div { @apply col-span-full; }
+  .rs-add { @apply flex flex-wrap gap-3; }
+  .rs-add .att { @apply flex min-w-0 gap-2; }
+  .rs-g2 { @apply grid grid-cols-2 gap-2; }
+  .rs-g2 > :only-child, .rs-g2 > .wide { @apply col-span-full; }
+  .rs .pk-x .fld { @apply rounded-md border border-line bg-white px-2 py-1.5 text-[13px] text-ink aria-invalid:border-fail; }
+  .rs-disk { @apply flex min-w-0 flex-col gap-1 text-[13px]; }
+  .rs-disk legend { @apply mb-1 text-xs text-muted; }
+  .rs-disk .o { @apply flex flex-col divide-y divide-[#eceff2] rounded-md border border-line bg-white; }
+  .rs-disk .o label { @apply flex min-h-9 cursor-pointer items-center gap-2 px-2.5; }
+  .rs-disk .o input { @apply m-0 accent-primary; }
+  .rs-disk .o .hint { @apply ml-auto; }
+  .rs-disk.bad .o { @apply border-fail shadow-[0_0_0_1px_var(--color-fail)]; }
+  .rs-kv { @apply grid grid-cols-[120px_1fr] gap-x-4 gap-y-2.5 text-[13.5px]; }
+  .rs-kv dt { @apply min-w-0 wrap-anywhere text-muted; }
+  .rs-kv dd { @apply min-w-0 wrap-anywhere; }
+  .rs-services li { @apply grid grid-cols-[28px_minmax(0,1fr)_minmax(0,1fr)] gap-x-3 gap-y-1 border-t border-[#eceff2] py-3 text-[13.5px] first:border-t-0 first:pt-0 last:pb-0; }
+  .rs-services .t, .rs-services .w { @apply flex min-w-0 flex-col gap-0.5 wrap-anywhere; }
+  @media (width < 760px) {
+    .rs-steps li:not(.now) .l { @apply sr-only; }
+    .rs-steps li:not(.now) .s { @apply min-w-11 justify-center; }
+    .rs-steps li:not(:last-child)::after { @apply mx-1; }
+    .rs-steps li.now:not(:last-child) { @apply grow-[2.2]; }
+    .rs-field { @apply max-w-none; }
+    .rs-sizes { @apply grid-cols-2; }
+    .rs .field-input, .rs .pk-x .fld, .rs .mk-search input, .hn-search input { @apply text-base; }
+    .hn-row, .hn-option { @apply min-h-11; }
+    .hn-options { @apply max-h-[344px]; }
+    .rs .pk-x .fld { @apply h-10; }
+    .rs-sec { @apply p-4; }
+    .rs-foot { @apply flex-wrap px-4 py-3; }
+    .rs-foot .btn { @apply ml-auto; }
+    .rs-foot .say:not(:empty) { @apply -order-1 basis-full text-left; }
+    .rs-row { @apply grid-cols-[minmax(0,1fr)_120px_44px] border-b border-[#eceff2] pb-2; }
+    .rs-row.hd { @apply hidden; }
+    .rs-row .f label { @apply not-sr-only text-xs text-muted; }
+    .rs-row .mount { @apply col-span-2 row-start-2; }
+    .rs-row .x { @apply col-start-3 row-start-1 self-end; }
+    .rs-add .att { @apply basis-full; }
+    .rs-g2 { @apply grid-cols-1; }
+    .rs-disk .o label { @apply min-h-11; }
+    .rs-kv { @apply grid-cols-[96px_1fr]; }
+    .rs-services li { @apply grid-cols-[28px_minmax(0,1fr)]; }
+    .rs-services .w { @apply col-start-2; }
+  }
 
   /* The PostgreSQL tab (SERVICE-TABS-POSTGRES; mockups services-v3-postgres*.html). */
   .pg-asof { @apply flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[12.5px] text-muted; }
@@ -695,9 +860,7 @@
   .chg-act .ck input { @apply size-[17px] flex-none accent-primary; }
   .chg-line { @apply flex flex-wrap items-end gap-x-3.5 gap-y-3; }
   .chg-line > a, .chg-line > .chg-small { @apply self-center; }
-  .chg-line label, .chg-abandon label { @apply text-[13.5px] font-medium; }
-  .chg-line label small { @apply text-[12.5px]; }
-  .chg-line .field-input { @apply h-10 w-[260px] text-base tracking-[.06em]; }
+  .chg-abandon label { @apply text-[13.5px] font-medium; }
   .chg-line .btn, .chg-line .btn-danger, .chg-line .btn-outline { @apply h-10 rounded-md; }
   .chg-quiet { @apply h-10 cursor-pointer rounded-md px-3 font-medium text-muted hover:text-[#c62828] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary; }
   .chg-small { @apply text-[13px] text-muted; }
@@ -757,6 +920,47 @@
   .chg-run .chg-step-log { @apply mr-7 mb-4 ml-[66px]; }
   .chg-step-log ol { @apply m-0 list-none rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary; }
   .chg-step-log ol:empty { display: none; }
+  /* Activity's lists (ACTIVITY-CHANGES; mockups activity-v2*.html with changes.css) and a run's page (run-v2.html). */
+  .acts-page { @apply flex flex-col gap-4; }
+  main:has(.acts-page:not(.flat)) { @apply bg-[#f5f7f9]; }
+  .acts-filter { @apply flex flex-wrap items-center gap-2; }
+  .acts-filter label { @apply min-w-0; }
+  .acts-filter .field-input { @apply h-9 w-auto max-w-[220px] py-0; }
+  .acts-filter .btn-outline { @apply h-9; }
+  .acts { @apply m-0 list-none p-0; }
+  .acts li { @apply border-t border-[#eceff2] first:border-t-0; }
+  .acts a { @apply grid grid-cols-[minmax(0,1fr)_230px_190px_110px] items-center gap-x-5 gap-y-1 px-5 py-3.5 text-[#1b1f24] no-underline hover:bg-[#f8fafb] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary; }
+  .acts.quiet a { @apply grid-cols-[minmax(0,1fr)_130px_150px_80px_110px] py-2.5; }
+  .acts .ti { @apply text-[15px] font-semibold [overflow-wrap:anywhere]; }
+  .acts.quiet .ti { @apply text-sm font-medium; }
+  .acts .ti small { @apply mt-0.5 block text-[13px] font-normal text-muted empty:hidden; }
+  .acts .who, .acts .wh { @apply overflow-hidden text-[13.5px] text-ellipsis whitespace-nowrap text-muted; }
+  .acts .wh { @apply text-right; }
+  .acts .chg-pill { @apply flex-initial px-2.5 py-[3px] whitespace-normal; }
+  .acts .chg-pill::before { @apply flex-none; }
+  .acts-end { @apply inline-flex items-center gap-[7px] text-[13.5px] text-muted; }
+  .acts-end::before { content: ""; @apply size-2 flex-none rounded-full bg-[#1a7f37]; }
+  .acts-end.off::before { @apply bg-[#b7c0c9]; }
+  .acts-end.bad { @apply text-[#c62828]; }
+  .acts-end.bad::before { @apply bg-[#c62828]; }
+  .acts-none { @apply m-0 px-5 py-4; }
+  .acts-foot { @apply flex flex-wrap justify-between gap-x-3.5 gap-y-1.5 text-[13.5px] text-muted; }
+  .acts-foot a { @apply text-primary; }
+  .acts-pager { @apply flex gap-3.5; }
+  .acts-pager span { @apply opacity-45; }
+  .acts-head { @apply mb-2 flex flex-wrap items-baseline justify-between gap-2; }
+  .acts-head h2 { @apply text-base font-medium; }
+  .acts-head a { @apply text-xs text-primary; }
+  .card .acts a { @apply grid-cols-[minmax(0,1fr)_auto] px-0; }
+  .card .acts .who { @apply hidden; }
+  .card .acts .ti { @apply font-medium; }
+  .card .acts .wh { @apply col-start-2; }
+  .card .acts .st { @apply text-right; }
+  .run-why { @apply text-[15px] text-[#c62828] [overflow-wrap:anywhere]; }
+  .run-said { @apply text-[15px] whitespace-pre-wrap [overflow-wrap:anywhere]; }
+  .run-part { @apply flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-7 py-4 text-[15px]; }
+  .run-log { @apply overflow-hidden; }
+
   @media (width < 760px) {
     .chg { @apply -mx-3 w-auto; }
     .chg-run .rw { @apply grid-cols-[22px_minmax(0,1fr)_auto] gap-3 px-[18px]; }
@@ -766,7 +970,6 @@
     .chg-title h1 { @apply text-2xl; }
     .chg-story, .chg-alert, .chg-say { @apply px-[18px] py-5; }
     .chg-act { @apply px-[18px] py-4; }
-    .chg-act .chg-line > div:first-child, .chg-act .field-input { @apply w-full; }
     .chg-act .btn, .chg-act .btn-danger { @apply flex-1; }
     .chg-diff .big { @apply text-3xl; }
     .chg-rows > div { @apply grid-cols-1; }
@@ -775,5 +978,13 @@
     .chg-tech .kv { @apply grid-cols-1 gap-y-0.5; }
     .chg-tech .kv dd { @apply mb-2; }
     .chg-tech .runs { @apply gap-x-3; }
+    .acts-page:not(.flat) { @apply -mx-3; }
+    .acts-filter label { @apply flex-[1_1_45%]; }
+    .acts-filter .field-input { @apply w-full max-w-none; }
+    .acts-filter .btn-outline { @apply flex-[1_1_45%] justify-center; }
+    .acts a, .acts.quiet a { @apply grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-2 px-4 py-3.5; }
+    .acts .ti { @apply col-span-full; }
+    .acts .who { @apply hidden; }
+    .run-part { @apply px-[18px]; }
   }
 }

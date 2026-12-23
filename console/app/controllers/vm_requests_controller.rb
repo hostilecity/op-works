@@ -1,71 +1,142 @@
-# Request a VM (P2-REQUEST, FR-2.2; mockup request.html). Check shows the capacity check and any problem without
-# requesting anything; Open pull request creates the change and its first run (VmRequest#submit!). The fleet agent is a
-# service like the others, installed after the VM is created (FLEET-AGENT-SERVICE).
+# Request instance in four steps (P2-REQUEST, FR-2.2; REQUEST-STEPS, mockups request-steps-*.html). Each step is a page,
+# read with GET and saved with POST, which then redirects: a reload or the browser's Back never sends anything again, and
+# it all works without JavaScript. What was typed is in the request's draft (InstanceDraft), its address holds only a
+# random id, and a GET writes nothing. Nothing is requested before Review is sent (VmRequest#submit!).
+#
+# Every page posts the revision of the draft it was drawn from. If another tab has changed the draft since, and what the
+# page holds differs, nothing is saved: the same page answers, with what was typed (409), and its next press saves that.
 class VmRequestsController < ApplicationController
   before_action -> { response.headers["Cache-Control"] = "no-store" }
 
-  # The tenant comes from the link that opened the form (a tenant's page, or a list filtered to one tenant), and is then
-  # fixed; else the form's own Tenant select, which lists every new tenant and names why each that can't take a VM can't
-  # (PROJECT-PAGES, TENANT-RENAME). A tenant that can't take a VM is never chosen for the operator: one the link names
-  # (a legacy tenant too) says why before the form is filled, and nothing else yet.
-  def new
-    choices = VmRequest.tenant_choices
-    asked = params[:tenant].presence_in(Tenants::Roots.tenants)
-    open = choices.filter_map { |key, reason| key unless reason }
-    @request = VmRequest.new(tenant: asked || open.first)
-    @fixed = open.include?(asked)
-    @refused = asked unless @fixed || asked.nil?
-    @request.errors.add(:tenant, "#{Tenants::Roots.label(asked)} #{VmRequest.refusal(Tenant.by_key(asked))}") if @refused
+  # tenant: the link's that opened the form (a tenant's page, or a list filtered to one tenant).
+  def new = redirect_to(vm_request_step_path(SecureRandom.uuid, "instance", tenant: params[:tenant].presence))
+
+  # The one page the form was, posted from a browser that had it open during the deploy that brought the steps: kept, and
+  # shown on Review. It never requests anything. To be removed with InstanceDraft.from_one_page.
+  def create
+    draft = InstanceDraft.from_one_page(given.merge("fixed" => params[:fixed].to_s), operator: current_operator)
+    redirect_to vm_request_step_path(draft, "review")
+  rescue InstanceDraft::TooLarge
+    redirect_to new_vm_request_path, alert: TOO_LARGE
   end
 
-  def create
-    @request = VmRequest.new(request_params)
-    # Fixed stays fixed while the tenant can still take a VM; once it can't, the select comes back with the reason.
-    @fixed = params[:fixed].present? && VmRequest.tenant_choices.include?([ @request.tenant, nil ])
-    # The Volumes step's buttons (VOLUME-DISKS part 4) change the form, and nothing is checked or requested yet.
-    return render(:new) if volume_step
+  def show
+    @draft = InstanceDraft.open(id: params[:id], operator: current_operator)
+    @step = params[:step]
+    return render(:sent) if @draft.change_request
+    return redirect_to(vm_request_step_path(@draft, "instance")) unless @draft.reached?(@step)
 
-    if params[:check].present?
-      @request.validate
-      return render(:new, status: (@request.errors.any? ? :unprocessable_content : :ok))
+    start if @draft.new_record?
+    draw
+  end
+
+  def update
+    @step = params[:step]
+    saved = InstanceDraft.with_lock_on(id: params[:id], operator: current_operator) do |draft|
+      @draft = draft
+      save_step
     end
-
-    change = @request.submit!(actor: Current.operator)
-    return render(:new, status: :unprocessable_content) unless change
-
-    redirect_to change_request_path(change), notice: "Creating #{@request.name}. It needs your approval once it is ready.#{' Its services are installed once it is created.' if @request.services.any?}"
+    case saved
+    when :sent then redirect_to change_request_path(@draft.change_request)
+    when :gone then redirect_to vm_request_step_path(@draft, "instance"), alert: "That request was left for over a week, so it's gone. Start again here."
+    when :changed then draw(status: :conflict)
+    else go_on
+    end
+  rescue InstanceDraft::TooLarge
+    redirect_to vm_request_step_path(params[:id], @step), alert: TOO_LARGE
   end
 
   private
 
-  # Add volume (an empty row), Remove (a row, by its place), Attach (the unattached volume picked) or Detach (an attached
-  # one, by id). True when the form asked one of them.
-  def volume_step
-    rows = @request.volume_rows
-    ids = Array(@request.attach_ids).map(&:to_s)
-    if params[:add_volume].present? then rows << { "name" => "", "size_gb" => "" } if rows.size < VmRequest::MAX_VOLUMES
-    elsif params[:remove_volume].present? then rows.delete_at(params[:remove_volume].to_i) if params[:remove_volume].to_s.match?(/\A\d+\z/) && params[:remove_volume].to_i < rows.size
-    elsif params[:attach_volume].present? then ids |= [ params[:attach_pick].to_s ].compact_blank
-    elsif params[:detach_volume].present? then ids -= [ params[:detach_volume].to_s ]
-    else return false
+  TOO_LARGE = "That is more text than a request can hold. Nothing was saved.".freeze
+  private_constant :TOO_LARGE
+
+  # The tenant of a request nobody has saved yet: the link's, which is then fixed, else none, for the person to choose
+  # (owner, 2026-12-23). One the link names that can't take one (a legacy tenant too) says why, and none is chosen.
+  def start
+    asked = params[:tenant].presence_in(Tenants::Roots.tenants)
+    @refused = asked unless asked.nil? || VmRequest.tenant_choices.include?([ asked, nil ])
+    @draft.form = { "tenant" => (asked unless @refused), "fixed" => (asked.present? && !@refused) }
+  end
+
+  def draw(status: :ok)
+    @request = @draft.request
+    @stale = status == :conflict
+    if @step == "review" then @request.check(*InstanceDraft::STEPS)
+    elsif @draft.tried?(@step) then @request.check(@step)
     end
-    @request = VmRequest.new(request_params.to_h.merge("volumes" => rows, "attach_ids" => ids))
-    true
+    Array(flash[:request_refused]).each { @request.errors.add(:base, _1) }
+    render :show, status:
   end
 
-  def request_params
-    form = params[:vm_request].is_a?(ActionController::Parameters) ? params[:vm_request] : ActionController::Parameters.new
-    values = form.permit(:tenant, :name, :dns_zone, :size, :vcpus, :memory_gb, :disk_gb, :accept_warning, attach_ids: [])
-    # The Volumes step (VOLUME-DISKS part 4): its rows, by their place, and the unattached volumes it attaches.
-    rows = form[:volumes].is_a?(ActionController::Parameters) ? form[:volumes].permit!.to_h.sort_by { _1.first.to_i }.first(VmRequest::MAX_VOLUMES).map { |_, row| row.is_a?(Hash) ? row.slice("name", "size_gb") : {} } : []
-    values = values.merge(volumes: rows)
-    # The Services step (SERVICES-MARKETPLACE): which services, and their inputs, keyed by the catalog's roles.
-    services = form[:services].is_a?(ActionController::Parameters) ? form[:services] : nil
-    return values unless services
+  # What the page was sent, kept: :sent, :gone, :changed (by another tab, so nothing is), or :kept.
+  def save_step
+    return :sent if @draft.change_request
+    return :gone if @draft.new_record? && @step != "instance"
+    return :kept if @step == "review"
 
-    values.to_h.merge("services" => { "selected" => hash_param(services[:selected]), "inputs" => hash_param(services[:inputs]),
-                                      "backups" => services[:backups].is_a?(ActionController::Parameters) ? services[:backups].permit(:choice, :method, :interval, :at).to_h : {} })
+    @draft.take(@step, given)
+    press
+    if @draft.persisted? && params[:revision].to_i != @draft.revision && @draft.form_changed?
+      @draft.burn_row_ids!
+      return :changed
+    end
+
+    @draft.keep!
+    :kept
   end
 
-  def hash_param(value) = value.is_a?(ActionController::Parameters) ? value.permit!.to_h : {}
+  # The buttons that change the page itself, whose answer is the same page.
+  def press
+    @pressed = true
+    if params[:free_tenant] then @draft.free_tenant
+    elsif params[:add_volume] then @draft.add_row
+    elsif params[:remove_volume] then @draft.remove_row(params[:remove_volume])
+    elsif params[:attach_volume] then @draft.attach(@draft.request.attachable.select { _1.id.to_s == params[:attach_pick].to_s })
+    elsif params[:attach_kept] then @draft.attach(@draft.request.kept_here)
+    else @pressed = false
+    end
+  end
+
+  def go_on
+    return redirect_to(vm_request_step_path(@draft, @step)) if @pressed
+    return go_to(params[:go]) if InstanceDraft::STEPS.include?(params[:go]) && @draft.reached?(params[:go])
+    return send_request if @step == "review"
+
+    @draft.drop_services && @draft.keep! if @step == "services" && given.dig("shown") != "1"
+    return refuse(@step) unless @draft.request.check(@step)
+
+    @draft.pass!(@step)
+    redirect_to vm_request_step_path(@draft, InstanceDraft::STEPS[InstanceDraft::STEPS.index(@step) + 1])
+  end
+
+  # Back, or a step in the indicator: no check, but on the way to Review a step with a problem is opened first.
+  def go_to(step)
+    problem = @draft.request.first_problem(InstanceDraft::STEPS - [ "review" ]) if step == "review" && @step != "review"
+    problem ? refuse(problem) : redirect_to(vm_request_step_path(@draft, step))
+  end
+
+  def refuse(step)
+    @draft.try!(step)
+    redirect_to vm_request_step_path(@draft, step)
+  end
+
+  def send_request
+    request = @draft.request
+    change = request.submit!(actor: current_operator, draft: @draft, seen: params[:seen].to_s)
+    if change
+      redirect_to change_request_path(change), notice: "Creating #{request.name}. It needs your approval once it is ready.#{' Its services are installed once it is created.' if request.services.any?}"
+    else
+      # What Review finds by itself it says again; what only the lock found is carried there.
+      redirect_to vm_request_step_path(@draft, "review"), flash: { request_refused: request.errors[:base].presence }.compact
+    end
+  rescue VmRequest::Changed
+    redirect_to vm_request_step_path(@draft, "review"), flash: { request_changed: true }
+  end
+
+  # The form's fields as posted, plain: InstanceDraft takes only the keys it knows.
+  def given
+    form = params[:vm_request]
+    form.is_a?(ActionController::Parameters) ? form.to_unsafe_h : {}
+  end
 end

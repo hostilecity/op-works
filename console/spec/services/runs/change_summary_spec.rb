@@ -40,11 +40,11 @@ RSpec.describe Runs::ChangeSummary do
       expect(facts["power_off"]).to eq(%w[web-1 cache-1])
     end
 
-    it "lists its own action whole when one of its settings has no rule, beside the rows it does have" do
+    it "lists only the settings its rows don't say, of its own action" do
       facts = summary(resize, plan_of(resize_of("web-1", num_cpus: 4, cpu_hot_add_enabled: true, brand_new_setting: "x")))
       expect(rows(facts)).to eq([ [ "web-1's vCPU", "2", "4" ] ])
       expect(facts["complete"]).to be(false)
-      expect(facts["also"].sole["changes"]).to eq([ { "name" => "num_cpus", "was" => "2", "value" => "4" }, { "name" => "cpu_hot_add_enabled", "was" => "none", "value" => "true" },
+      expect(facts["also"].sole["changes"]).to eq([ { "name" => "cpu_hot_add_enabled", "was" => "none", "value" => "true" },
                                                     { "name" => "brand_new_setting", "note" => "a value not shown here" } ])
     end
 
@@ -210,9 +210,17 @@ RSpec.describe Runs::ChangeSummary do
       expect(facts.to_json).not_to include("c2VjcmV0")
     end
 
+    it "has nothing left to list for a new instance without a volume, whose disk IDs are on from the start as every one's" do
+      create = ->(**over) { summary(request, plan_of(planned(vm("web-1"), "create", after: new_vm("web-1", **over), unknown: ChangePlans::NEW_VM_LATER), create_record)) }
+      expect(create.call).to include("complete" => true, "also" => [])
+      expect(create.call(enable_disk_uuid: false)).to include("complete" => true, "also" => [])
+      off = summary(request, plan_of(planned(vm("web-1"), "create", after: new_vm("web-1", volumes: %w[volumes/web-1/data.vmdk], enable_disk_uuid: false), unknown: ChangePlans::NEW_VM_LATER), create_volume))
+      expect(off["also"].sole["changes"]).to eq([ { "name" => "enable_disk_uuid", "value" => "false" } ])
+    end
+
     it "lists a new instance with a setting nobody chose, one in another module, and says what it can of an unknown image" do
       odd = planned(vm("web-1"), "create", after: new_vm("web-1", wait_for_guest_net_routable: false, image: nil), unknown: ChangePlans::NEW_VM_LATER)
-      expect(summary(request, plan_of(odd))["also"].sole["changes"]).to include("name" => "wait_for_guest_net_routable", "value" => "false")
+      expect(summary(request, plan_of(odd))["also"].sole["changes"]).to eq([ { "name" => "wait_for_guest_net_routable", "value" => "false" } ]) # its rows say the rest
       expect(rows(summary(request, plan_of(planned(vm("web-1"), "create", after: new_vm("web-1", image: nil), unknown: ChangePlans::NEW_VM_LATER)))).last).to eq([ "System", "Not known" ])
       two = planned(vm("web-1"), "create", after: new_vm("web-1", "disk" => [ vm_disk("a", 1), vm_disk("b", 1) ]))
       expect(summary(request, plan_of(two, planned(record_of("db-1"), "create", after: record("db-1-vm")), planned(record_of("web-1"), "create", after: record("web-1-vm", type: "CNAME")),
@@ -386,7 +394,7 @@ RSpec.describe Runs::ChangeSummary do
       expect(off["also"].size).to eq(3)
     end
 
-    it "describes a Grow, naming the instance that restarts, or saying one that is off stays off" do
+    it "describes a Grow, naming the instance that restarts, or saying when one that is off does" do
       grow = planned("vsphere_virtual_disk.db-1_data", "update", before: volume_file(path, 20), after: volume_file(path, 40))
       at = ->(power) { { vm("db-1") => with_disks(vm_volume(path, 1, size: 20), power_state: power) } }
       facts = summary(volume_change("volume_grow"), plan_of(grow, held: at.("on")))
@@ -394,7 +402,7 @@ RSpec.describe Runs::ChangeSummary do
       expect(facts).to include("complete" => true, "power_off" => [ "db-1" ])
       expect(effects(facts)).to eq([ "db-1 restarts" ])
       off = summary(volume_change("volume_grow"), plan_of(grow, held: at.("off")))
-      expect(effects(off)).to eq([ "db-1 is off and stays off" ])
+      expect(effects(off)).to eq([ "db-1 is off. If it's turned on before this, it restarts" ])
       expect(off["power_off"]).to eq([ "db-1" ]) # still confirmed, as before
       unattached = summary(volume_change("volume_grow", attached: false), plan_of(grow))
       expect(rows(unattached)).to eq([ [ "Volume data", "20 GB", "40 GB" ] ])

@@ -51,12 +51,14 @@ TF_CONFIG = ANSIBLE.parent / "tf-config"
 # The roots under tf-config/projects/ that aren't tenants: OPNsense's rules and the tenants' port groups, no VMs.
 SYSTEM_ROOTS = {"network", "host"}
 ROLES = ANSIBLE / "roles"
-# The hostilecity.net zone (tf-config/shared.tfvars): each VM's record is <dns_name>.<DOMAIN>, modules/vm's default
-# dns_name being <name>-vm.
+# Each VM's record is <dns_name>.<dns_zone>, modules/vm's default dns_name being <name>-vm. DOMAIN is the zone of a file
+# that names none (from before VM-DNS-ZONE).
 DOMAIN = "hostilecity.net"
 
 INSTANCE = re.compile(r"\Ainstance_(?P<name>[a-z][a-z0-9-]{0,61}[a-z0-9])\.tf\Z")
 DNS_NAME = re.compile(r'^\s*dns_name\s*=\s*"(?P<dns>[a-z][a-z0-9-]{0,61}[a-z0-9])"\s*$', re.MULTILINE)
+DNS_ZONE = re.compile(r"^\s*dns_zone\s*=\s*(?P<given>.*?)\s*$", re.MULTILINE)
+ZONE = re.compile(r'\A"(?P<zone>(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63})"\Z')
 # An instance's volumes (VOLUME-DISKS, ADR 0017): its module call's volume_units, name = SCSI unit, as the console writes it.
 VOLUME_UNITS = re.compile(r"^\s*volume_units\s*=\s*\{\n(?P<body>(?:[^\n}]*\n)*?)\s*\}\s*$", re.MULTILINE)
 VOLUME_UNIT = re.compile(r"\A\s*(?P<name>[a-z](?:[a-z0-9-]{0,10}[a-z0-9])?)\s*=\s*(?P<unit>[0-9]{1,2})\s*\Z")
@@ -83,9 +85,10 @@ UNIX_USER = re.compile(r"\A[a-z_][a-z0-9_-]{0,31}\Z")
 TIME = re.compile(r"\A(?:[01]\d|2[0-3]):[0-5]\d\Z")
 # A fleet agent release (the fleet_agent role's version input, chosen at install): X.Y.Z, as the role checks it.
 RELEASE = re.compile(r"\A\d{1,4}\.\d{1,4}\.\d{1,4}\Z")
-# A tunnel route's hostname (CLOUDFLARE-TUNNEL-SERVICE): lowercase labels and a top-level domain, no wildcard. Its target
-# is an instance's name, as instance files are named (Generated::InstanceFile::NAME).
+# A hostname input (PLAUSIBLE-SERVICE) and a tunnel route's hostname (CLOUDFLARE-TUNNEL-SERVICE): lowercase labels and a
+# top-level domain, no wildcard.
 HOSTNAME = re.compile(r"\A(?=.{1,253}\Z)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\Z")
+# A route's target: an instance's name, as instance files are named (Generated::InstanceFile::NAME).
 VM_NAME = re.compile(r"\A[a-z][a-z0-9-]{0,61}[a-z0-9]\Z")
 SCHEMES = ("https", "http")
 # RFC 1918, as Ruby's IPAddr#private? (ServiceCatalog) has it: not loopback, link-local or documentation ranges (R116-8).
@@ -165,6 +168,8 @@ def value(path, role, key, spec, given, volumes=()):
             return given
         raise Refused(f"{path}: {role}.{key} isn't one of the instance's volumes")
     if kind == "label" and isinstance(given, str) and LABEL.match(given):
+        return given
+    if kind == "hostname" and isinstance(given, str) and HOSTNAME.match(given):
         return given
     if kind == "routes" and isinstance(given, list) and given and len({r.get("hostname") if isinstance(r, dict) else None for r in given}) == len(given):
         routes = [route(item) for item in given]
@@ -258,6 +263,18 @@ def volumes(tf, text):
     return sorted(found, key=lambda v: v["unit"])
 
 
+def zone(tf, text):
+    """The DNS zone the instance file names, or DOMAIN for a file that names none. One that isn't a plain name is refused:
+    guessed, the run would look for the VM under a name that isn't its own."""
+    line = DNS_ZONE.search(text)
+    if not line:
+        return DOMAIN
+    match = ZONE.match(line["given"])
+    if not match:
+        raise Refused(f"{tf}: dns_zone isn't a zone's name")
+    return match["zone"]
+
+
 def instance_files():
     """[(tenant key, group, instance file)]: new tenants' roots, then legacy tenants', each in name order."""
     found = []
@@ -287,9 +304,11 @@ def inventory():
         name = match["name"]
         text = tf.read_text()
         dns = DNS_NAME.search(text)
-        host = f"{dns['dns'] if dns else name + '-vm'}.{DOMAIN}"
-        if host in hostvars:  # VM names are unique across tenants (ADR 0023 point 8): two files of one name is a mistake
-            raise Refused(f"{tf}: {host} is already {hostvars[host]['instance_tenant']}'s")
+        host = f"{dns['dns'] if dns else name + '-vm'}.{zone(tf, text)}"
+        # VM names are unique across tenants, whatever their zones (ADR 0023 point 8): two files of one name is a mistake
+        other = next((v for h, v in hostvars.items() if h == host or v["instance_name"] == name), None)
+        if other:
+            raise Refused(f"{tf}: {host} is already {other['instance_tenant']}'s")
         groups.setdefault(group, []).append(host)
         services = tf.with_name(f"instance_{name}.services.yml")
         try:
@@ -310,7 +329,8 @@ def inventory():
 
 def origins(hostvars, entries):
     """Each tunnel route's origin (CLOUDFLARE-TUNNEL-SERVICE): the name this inventory gives its instance, as Ansible
-    reaches it, or <vm>-vm.<DOMAIN> for one that isn't here (retired since: cloudflared then fails that route alone)."""
+    reaches it, in its own zone, or <vm>-vm.<DOMAIN> for one that isn't here (retired since: cloudflared then fails that
+    route alone)."""
     hosts = {vars_["instance_name"]: host for host, vars_ in hostvars.items()}
     names = [f"{role}_{key}" for role, entry in entries.items() for key, spec in (entry.get("inputs") or {}).items() if spec.get("type") == "routes"]
     for vars_ in hostvars.values():

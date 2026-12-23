@@ -1,7 +1,7 @@
 require "rails_helper"
 
 # The Settings tab's Image card and its Rebuild dialog (VOLUME-REBUILD, FR-7.2, ADR 0017; mockups settings-tab*.html;
-# owner, 2026-12-21): the backup first when PostgreSQL's backup is on, skipped only with a fresh second factor; data on
+# owner, 2026-12-21): the backup first when PostgreSQL's backup is on, skipped only with a second factor; data on
 # the system disk said and confirmed by typing the name; and the card's states, each one line. The change page re-checks
 # that confirmation at approval.
 #
@@ -52,7 +52,7 @@ RSpec.describe "Rebuild", :signed_in, type: :request do
   end
 
   def integrations!
-    Integration.transaction { Integration.for("vm_access").change!(settings: { user: "opsuser" }, secret: "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXk=\n-----END OPENSSH PRIVATE KEY-----", actor: operator) }
+    vm_access!(user: "opsuser")
     Integration.transaction { Integration.for("backup_bucket").change!(settings: { bucket: "backups-example" }, secret: BackupBundle.credential, actor: operator) }
   end
 
@@ -66,6 +66,7 @@ RSpec.describe "Rebuild", :signed_in, type: :request do
     StoredCatalog.record!(catalog: ServiceCatalog.new(Rails.root.join("..")), commit_sha: "a" * 40)
     image!("debian13-2026-w47")
     image!("debian13-2026-w51")
+    vm_access!
   end
 
   describe "with PostgreSQL's backup on" do
@@ -115,8 +116,10 @@ RSpec.describe "Rebuild", :signed_in, type: :request do
       expect(kept).to eq([ "Volumes: data", "Name and DNS", "Services and their settings" ])
       expect(text("#rebuild_skipped")).to eq("No backup is taken first.")
       expect(dialog.at_css("input[name=skip_backup]")["value"]).to eq("1")
-      expect(dialog.at_css("input[name=second_factor_code]")).to be_present
       expect(dialog.at_css("a.quiet-link")["href"]).to eq(instance_path(instance, tab: "settings", dialog: "rebuild"))
+      expect_second_factor_form(dialog.at_css("form"), "rebuild db-1 without a backup")
+      open_dialog
+      expect(dialog.at_css("form")["data-second-factor"]).to be_nil # with the backup, none is needed
     end
 
     it "starts the backup, which holds the instance, and shows it backing up" do
@@ -158,7 +161,7 @@ RSpec.describe "Rebuild", :signed_in, type: :request do
       expect(dialog.at_css("[role=alert]").text).to include("A backup of db-1 is running already: rebuild once it ends.")
     end
 
-    it "skips the backup only with a fresh second factor, audited, opening the change at once" do
+    it "skips the backup only with a second factor, audited, opening the change at once" do
       rebuild(skip_backup: "1")
       expect(response).to have_http_status(:forbidden)
       expect(ChangeRequest.where(kind: "rebuild")).to be_empty
@@ -251,6 +254,9 @@ RSpec.describe "Rebuild", :signed_in, type: :request do
         text("#rebuild_state")
       end
       expect(said.()).to eq("The rebuild failed. db-1 was not changed. Details")
+      lost = Run.create!(job_type: "propose", state: "failed", failure_reason: "not_queued", root: change.root, parameters: { "root" => change.root, "change_request" => change.id }, **Run.starter_columns(operator))
+      expect([ said.(), said.(rebuild_identity: nil) ]).to all(eq("The console lost track of the rebuild: it may be done already. Details"))
+      lost.destroy!
       expect(said.(volume_powered_off_at: Time.current)).to eq("The rebuild failed, and db-1 may be off. Details")
       expect(said.(failure: "db-1 may be powered off: the apply didn't finish", host_key_retrust_at: Time.current)).to eq("The rebuild failed, and db-1 may be off. Details")
       expect(said.(host_key_retrust_at: Time.current)).to eq("The rebuild failed partway. db-1 may be down until it is finished. Details")
@@ -286,7 +292,7 @@ RSpec.describe "Rebuild", :signed_in, type: :request do
       change.update_columns(state: "applied", services_plan_hash: "f" * 64)
       Runs.install_services!(change:, actor: operator)
       post mount_volumes_path(instance)
-      expect(response).to redirect_to(disks_path(instance: "db-1"))
+      expect(response).to redirect_to(instance_path(instance, tab: "disks"))
       expect(flash[:alert]).to eq("The volumes step wasn't started: db-1 is being rebuilt: run it once its services are applied again.")
       expect(Run.where(job_type: "volumes")).to be_empty
     end
@@ -325,8 +331,14 @@ RSpec.describe "Rebuild", :signed_in, type: :request do
 
       instance.update!(protected: false, disk_count: 3)
       settings
-      expect(card.at_css("#rebuild_blocked a")["href"]).to eq(disks_path(instance: "db-1"))
-      instance.update!(disk_count: 2, guest_id: "otherGuest", ovf_path: nil)
+      expect(card.at_css("#rebuild_blocked a")["href"]).to eq(instance_path(instance, tab: "disks"))
+      instance.update!(disk_count: 2)
+      Integration.for("vm_access").destroy!
+      settings
+      expect(text("#rebuild_blocked")).to eq("Set up Instance access first")
+      expect(card.at_css("#rebuild_blocked a")["href"]).to eq(edit_integration_path("vm_access"))
+      vm_access!
+      instance.update!(guest_id: "otherGuest", ovf_path: nil)
       settings
       expect(text("#rebuild")).to eq("Image Not known No image for its operating system")
       Image.update_all(promoted_at: nil)

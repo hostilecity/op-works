@@ -11,7 +11,8 @@ module Runs
     include AnsibleWork
 
     job_type "volumes"
-    # vsphere: a rebuild's run reads its new VM's address there for its first contact (AnsibleWork#with_rebuilt_host_key).
+    # vsphere: a new instance's run reads its address there (AnsibleWork#reach_vm!), and a rebuild's for its first contact
+    # with its new VM (with_rebuilt_host_key).
     NEEDED = %w[github_app vm_access vsphere].freeze
     parameter :tenant, :tenant
     parameter :instance, :name
@@ -21,7 +22,7 @@ module Runs
       next nil unless values["change_request"]
 
       change = ChangeRequest.find(values["change_request"])
-      { "change_request" => "isn't a rebuild of this instance" } unless change.kind == "rebuild" && change.root == values["tenant"] && change.instance_name == values["instance"]
+      { "change_request" => "isn't a rebuild of this instance" } unless change.kind == "rebuild" && change.root == values["tenant"] && InstanceNames.new.now(change.root, change.instance_name, since: change.created_at) == values["instance"]
     end
     limits_concurrency to: 1, key: ->(run_id) { "ansible:#{Run.find(run_id).parameters['instance']}" }, duration: 1.hour
 
@@ -32,8 +33,11 @@ module Runs
       in_workspace(run) do |workspace|
         commit = clone(log, workspace)
         run.update_columns(commit_sha: commit)
-        host = ansible_host(log, workspace, tenant, name)
+        host = ansible_host(log, workspace, tenant, name, by_name: true)
         rebuild = run.parameters["change_request"]&.then { ChangeRequest.find(_1) }
+        created = creating_request(tenant, name) unless rebuild
+        # But one the inventory has another name for goes by that name, as any other instance.
+        reach_vm!(log, host, created, Tenant.by_key(tenant), name, stopped: "its volumes weren't checked") if created && own_name?(host, created)
         recap = with_rebuilt_host_key(rebuild, log, workspace, host, tenant:, name:) { playbook(log, workspace, host, {}, check: false, file: "volumes.yml") }
         unless recap&.finished?
           summary = "#{name}'s volumes aren't all mounted#{": #{recap.unreachable} unreachable, #{recap.failed} failed" if recap}. Read the log, then try again."

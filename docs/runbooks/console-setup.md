@@ -9,13 +9,12 @@ Each step links to its section below or to its own runbook.
 1. **Deploy settings.** In the `console` environment's variables (console/README.md), set `IMAGE_BUILD_HTTP` to the console VM's **private IP** and a port of 1024 or above, such as `192.168.1.10:8800`: Deploy refuses anything else, and starts the preseed accessory itself.
 2. **Lock down Actions (#150).** Follow `docs/backlog/specs/ops-actions-lockdown.md` (summarised at the top of `docs/runbooks/runner-vms.md`): fork pull requests wait for approval, the runner group allows only `deploy.yml` on `main` (with "Allow public repositories" on), and a ruleset on `main`; a ruleset on `.github/workflows/**` too, if your plan offers it.
 3. **Services (Phase 4).** [Services](#services-phase-4): the worker's SSH key, its public key on the VMs, and service secrets. Then press Check now on an instance.
-3a. **Fleet agent (FLEET-AGENT-SERVICE).** [Fleet agent](#fleet-agent-fleet-agent-service): the fleet-cmdb integration, with its public dashboard address. Nothing else: the release is chosen when the agent is installed.
+3a. **Fleet agent (FLEET-AGENT-SERVICE).** [Fleet agent](#fleet-agent-fleet-agent-service): the fleet-cmdb integration, with its public dashboard address, and a rule for each tenant whose instances run the agent. The release is chosen when the agent is installed.
 4. **Network access (ACCESS-POLICIES).** [Network access policies](#network-access-policies-access-policies): the OPNsense integration and `network_interfaces`.
-5. **Database backups (Phase 5).** [Database backups](#database-backups-phase-5-p5-agent): the bucket, its accounts, lifecycle rules and the age identity kept offline; the Backup bucket integration; then a policy per instance with postgres, a check, a restore test, and a restore.
+5. **Database backups (Phase 5).** [Database backups](#database-backups-phase-5-p5-agent): the bucket, its accounts, lifecycle rules and the age identity kept offline; the Backup bucket integration; then a policy per instance with postgres, a check, a restore test, and a restore. **Include the console's own instance:** without a backup of it, [console-recovery.md](console-recovery.md) can't bring its records back.
 6. **Acceptance evidence.** P4-ACCEPT (#41) and P5-ACCEPT (#45) list what to try and record on the real VMs; the console's run logs are the evidence.
-7. **Move Deploy's runner off lb (#50), when you're ready.** `docs/runbooks/runner-vms.md` has the steps; it asks for the VM through the console, so it comes after the phases above are accepted. Until then lb keeps the `op-works-deploy` label.
-8. **Volumes spike (#142).** `docs/runbooks/volumes-spike.md`, about 30 minutes on the ESXi host. Persistent volumes (#144 to #146) are built once its answers are in the issue and the volume mockups (#143) are approved.
-9. **Default deny on protected and private (#140)** isn't built yet: it follows egress to OPNsense aliases (#139) and comes after tenants (ACCESS-SEGMENTS, ADR 0021): each tenant gets its own VLAN, OPNsense enforces everything, and access policies become the only allow between tenants. Your current rules keep working until then.
+7. **Move Deploy's runner off lb (#50), when you're ready.** `docs/runbooks/runner-vms.md` has the steps; it asks for the instance through the console, in a tenant. Until then lb keeps the `op-works-deploy` label.
+8. **Tenants (ACCESS-SEGMENTS).** [Tenants](#tenants-access-segments): new instances go only into a tenant, so do this before you request the first one.
 
 ## Services (Phase 4)
 
@@ -27,18 +26,37 @@ The console checks and applies Ansible roles on VMs over SSH from its worker.
    - **Private key:** the contents of `console-worker`.
 
    Save, and the test shows the public key.
-3. **Put the public key on the VMs.**
-   - **New VMs:** add the key to `admin_ssh_public_keys` in `tf-config/shared.tfvars` through a pull request.
-   - **VMs that exist already:** append the key to `~engineer/.ssh/authorized_keys` on each one, for example with `ssh-copy-id -f -i console-worker.pub engineer@<vm>`.
+3. **Put the public key on the VMs that exist already.** The console puts it on each instance it makes or rebuilds by itself. `tf-config/shared.tfvars` doesn't need it. Listed there, it isn't added twice, but remove it when you replace the key: new instances get every key listed. A VM you make yourself with `tf-config/bin/tf` gets only the keys listed there.
+   - Append the key to `~engineer/.ssh/authorized_keys` on each one, for example with `ssh-copy-id -f -i console-worker.pub engineer@<vm>`.
    - **VMs not made by the console** (imported, such as `shadetree`): the user also needs passwordless sudo, or Ansible stops with "Missing sudo password". On the VM: `echo 'engineer ALL=(ALL) NOPASSWD:ALL' | sudo tee /etc/sudoers.d/90-op-works >/dev/null && sudo chmod 0440 /etc/sudoers.d/90-op-works && sudo visudo -cf /etc/sudoers.d/90-op-works`.
 4. **Settings → Service secrets.** Set each name the page lists as "Not set", such as `SHADETREE_DB_PASSWORD`, to the value the service uses today. Values must be 8 characters or more, on one line. They're sealed to the worker and never shown again.
 5. **Check.** On an instance with services, press **Check now**. The run should end "In sync" or "Drifted". "Drifted" means Ansible would change something, and nothing was changed.
 
+**Replacing the key.** Add the new public key to each instance before you save the new private key, then remove the old one from them once Settings, Instance access lists none with an earlier key. The daily size check updates that list. New and rebuilt instances get the new key. A change waiting for approval is planned again with it, and asks for approval again.
+
 **Host keys.** The worker trusts each VM's SSH host key the first time it connects, and refuses a different key later. If a VM is created again under the same name, forget its old key in the worker container:
 
 ```
-docker exec -it $(docker ps -qf label=role=worker | head -1) ssh-keygen -R <name>-vm.hostilecity.net -f storage/ssh/known_hosts
+docker exec -it $(docker ps -qf label=role=worker | head -1) ssh-keygen -R <its DNS name> -f storage/ssh/known_hosts
 ```
+
+The DNS name is on the instance's page: it isn't always made from the instance's name. A **Rebuild** or a **Rename** from the console needs none of this.
+
+After a change of an instance's DNS name, the worker takes no new key: it moves the old one to the new name. If a run says that no key is pinned under the new name, pin it by hand:
+
+1. On the instance, from ESXi's own console, read its key's fingerprint: `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`.
+2. In the worker container, read the key that answers at its address, into a file of its own, and its fingerprint:
+
+   ```
+   docker exec -it $(docker ps -qf label=role=worker | head -1) sh -c 'ssh-keyscan -t ed25519 <address> 2>/dev/null | sed "s/^[^ ]*/<dns name>/" > /tmp/scanned && ssh-keygen -lf /tmp/scanned'
+   ```
+
+3. **Compare the two.** If they differ, stop: something else answers at that address. Add nothing, delete `/tmp/scanned`, and check the address, and what else has it, before you try again.
+4. If they are the same, add it:
+
+   ```
+   docker exec -it $(docker ps -qf label=role=worker | head -1) sh -c 'cat /tmp/scanned >> storage/ssh/known_hosts && rm /tmp/scanned'
+   ```
 
 ## Fleet agent (FLEET-AGENT-SERVICE)
 
@@ -48,10 +66,11 @@ The fleet agent is a service like the others: Install on an instance's Services 
    - **API address:** fleet-cmdb's private agent hostname, `https://`, such as `https://fleet-vm.hostilecity.net`.
    - **Public dashboard address:** fleet-cmdb's public dashboard name, `https://` with no path. "Open in fleet-cmdb" links go there, and saving refuses an API address with this name, so the credential never goes through the tunnel. (Owner, 2026-12-17: this was `fleet_cmdb_dashboard_url` in `config/console.yml`.)
    - **Certificate fingerprint:** for a Cloudflare Origin certificate, which the console doesn't trust: the test of an untrusted host shows it.
-   - **Service credential:** from fleet-cmdb's Settings, Service credentials, with `hosts:read`, `hosts:preregister` and `hosts:retire` only.
+   - **Service credential:** from fleet-cmdb's Settings, Service credentials, with `hosts:read`, `hosts:preregister`, `hosts:retire` and `hosts:reenroll` only.
 
    Save, and the test should pass every line. An integration saved before the public dashboard address existed shows "Not set up" until you add it; the saved credential is kept, and saving the address alone doesn't ask for it again.
-2. **Releases.** Nothing to set. The install dialog offers the releases fleet-cmdb serves (its `agent-v` tags on GitHub that it has imported), the latest chosen; pick another only to hold one back. fleet-cmdb's rollouts upgrade and roll back the agent after that. To offer a new release, import it on fleet-cmdb's Agents page.
+2. **Reaching fleet-cmdb.** An instance in another tenant needs a rule to fleet-cmdb's private address: on that tenant's **Access** tab, **Add outbound rule**, **An instance's exposed port**, and fleet-cmdb's HTTPS. In a protected or private tenant it also needs one to an alias that holds `raw.githubusercontent.com`, 443, for the install.
+3. **Releases.** Nothing to set. The install dialog offers the releases fleet-cmdb serves (its `agent-v` tags on GitHub that it has imported), the latest chosen; pick another only to hold one back. fleet-cmdb's rollouts upgrade and roll back the agent after that. To offer a new release, import it on fleet-cmdb's Agents page.
 
 ## Network access policies (ACCESS-POLICIES)
 
@@ -71,9 +90,9 @@ The console writes OPNsense rules through Terraform's network project (ADR 0016)
      ```
    - Until a network is listed here, any plan that uses it fails with a message saying so.
 3. **Rule order.** The console's rules live in OPNsense's automation filter (Firewall → Automation → Filter), with sequence 5000. OPNsense evaluates automation rules before the rules on each interface's tab, so a console grant applies even where a hand-made interface rule would block. Within the automation filter, rules run in sequence order, so add any automation rules of your own with a lower sequence to run first. Confirm this on your OPNsense version after the first grant: the rule shows in Firewall → Diagnostics, and the traffic passes. Port forwards (internet grants) need OPNsense 26.1 or later.
-4. **Use it.** An instance's page now has an **Access** card. "Expose ports" names a port or range. "Grant access" allows an instance, a whole network, or the internet (a port forward on a WAN port). Each opens a pull request of the network project, which you approve on its page. Retiring an instance opens the removal of its access file beside the retire.
-5. **Check.** After the first applied grant, OPNsense lists aliases named `opw_<instance>_<hash>` and rules described `opw <instance> grant ...` under **Firewall → Automation → Filter**. A hand-made rule is unchanged after any number of applies (AC-6.2).
-6. **Egress to your own aliases (ACCESS-EGRESS).** Make the alias in OPNsense (Firewall → Aliases), for example a URL table in JSON of `https://api.fastly.com/public-ip-list` with the path `.addresses`. Then press **Sync now** on any instance's Access card, or wait for the daily read. It then appears under "Allow egress to". The console never creates, edits or deletes your aliases. If you delete one that a grant uses, the grant is flagged, and the network project's plan fails until you restore the alias or stop the grant.
+4. **Use it** (ACCESS-PORTS). An instance's **Network** card has **Expose port**, which saves at once and opens nothing by itself. Its tenant's **Access** tab has the rules: **Add inbound rule** lets a tenant, a legacy network, an instance on one, or the internet (a port forward on a WAN port, public tenants only) reach exposed ports you tick. Each opens a change of the network project, which you approve on its page. An instance still on a legacy /24 is read-only here. Retiring an instance opens a change that takes it out of its tenant's rules.
+5. **Check.** After the first applied rule, OPNsense lists aliases named `opw_<instance>_<hash>` and rules described `opw <tenant> rule ...` under **Firewall → Automation → Filter**. A hand-made rule is unchanged after any number of applies (AC-6.2).
+6. **Outbound to your own aliases (ACCESS-EGRESS).** Make the alias in OPNsense (Firewall → Aliases), for example a URL table in JSON of `https://api.fastly.com/public-ip-list` with the path `.addresses`. Then press **Sync now** on the tenant's **Access** tab, or wait for the daily read, and choose it under **Add outbound rule**, **OPNsense alias**. The rule is for every instance of the tenant. The console never creates, edits or deletes your aliases. If you delete one that a rule uses, the rule is flagged, and the network project's plan fails until you restore the alias or remove the rule.
 
 ## Tenants (ACCESS-SEGMENTS)
 
@@ -117,7 +136,7 @@ Each new tenant has its own VLAN and /28 (ADR 0021, ADR 0023). Before the first 
 
    When it has the same role as the new one, `--all` would remove the new binding too: write the old condition to its own file, as above, and pass it with `--condition-from-file` instead. Run `get-iam-policy` again: the account must hold one binding, `roles/storage.objectUser` with the `op-works-state` condition. Then in **Settings → Integrations → State bucket**, set the prefixes to `projects/, tenants/` and test it: it must list under each and be refused a listing of the whole bucket.
 6. **The switch** must carry each posture's VLAN range on the ports between ESXi and OPNsense: protected's 2701–2799 is done. Public and private are direct cables and need nothing.
-7. **The VM account's role also needs VirtualMachine.Interact.Reset** (owner, 2026-12-12): after moving a VM into its tenant, the worker restarts its guest so it asks the tenant's DHCP for an address. In ESXi's host client, go to **Host → Manage → Security & users → Roles**, edit the VM account's role, and tick **Virtual machine → Interaction → Reset**. The ESXi host integration's test lists it among what the account needs. Without it, a move asks you to restart the VM by hand and waits.
+7. **The VM account's role also needs VirtualMachine.Interact.Reset** (owner, 2026-12-12): after moving a VM into its tenant, the worker restarts its guest so it asks the tenant's DHCP for an address. In ESXi's host client, go to **Host → Manage → Security & users → Roles**, edit the VM account's role, and tick **Virtual machine → Interaction → Reset**. The ESXi host integration's test lists it among what the account needs. Without it, a move asks you to restart the VM by hand and waits. **Reboot** on an instance's page uses it too (INSTANCE-REBOOT).
 8. **Convert the hand-written instance files** before moving their VMs: the conversion pull request rewrites them in the generated form, and each plans no change. A hand-written file's move is refused until then.
 9. **The console's own VM** moves last, by hand: `docs/runbooks/move-console-to-tenant.md`.
 
@@ -158,7 +177,7 @@ The `backup_agent` service backs up an instance's databases to a Cloud Storage b
      '{writer: $w[0], pgbackrest: $p[0], reader: $r[0], age_identity: $a}' > bundle.json
    ```
 6. **Settings → Integrations → Backup bucket.** Bucket: `BUCKET`. Keys and age identity: the contents of `bundle.json`. Save, then **Test**. Every line should pass: the writer uploads and is refused reading and deleting, the reader reads and is refused deleting, pgBackRest's key lists `pgbackrest/` and is refused `pgdump/`. The test also shows the age recipient. Then delete `bundle.json` and the three key files.
-7. **Turn backups on for an instance.** On its page, **Change services**, tick **Database backups**, and choose:
+7. **Turn backups on for an instance.** They're part of PostgreSQL: choose them when you install it, or on its **PostgreSQL** tab, **Backups**, **Edit settings**:
    - **Method:** `pg_dump` for small databases; `pgbackrest` for large ones or point-in-time restores. pgBackRest restarts postgres once, on a postgres image with pgBackRest in it.
    - **Databases:** the app's own, not `*_queue`, `*_cache` or `*_cable`.
    - **How often** (pg_dump only) and **At (UTC)**. pgBackRest runs a full backup on Sundays and a differential on other days, at that time.
@@ -170,7 +189,7 @@ The `backup_agent` service backs up an instance's databases to a Cloud Storage b
 
 9. **Restore.** In Backups, **Restore…** restores into a new database beside the original (`<database>_restored` by default), from the newest backup, or for pgBackRest from a moment you give in UTC (`YYYY-MM-DD HH:MM:SS`, no later than the newest archived WAL the last check saw). Nothing that exists is changed; the copy does add to the next pgBackRest backup's size until you drop it. Extensions the source has are made by the superuser first. The run checks free disk on both the backup folder's and postgres's filesystems. If a run is stopped part-way (the worker restarted), its message says so: drop the half-made database with `docker exec -u postgres postgres dropdb <name>`, and the next restore or restore test removes the scratch server and folder.
 
-   **Replace** (the second choice under Into) does the swap for you, in two steps: the database's name typed and a fresh authenticator code. It is refused while a backup runs, or when the restore took so long that the full backup wouldn't fit before the run's deadline (the copy is then kept). The copy is made as `<database>_restoring` while the app runs, keeping its objects' grants, and given the original's owner, connection limit, database grants and settings (every object belongs to the app's user, as in any console restore; comments on the database aren't copied); then the original's connection limit goes to 0, refusing every role but superusers, and its sessions are ended (the app is down from here; its grants are left as they are; the app's role owns the database and could lift the limit with `ALTER DATABASE ... CONNECTION LIMIT -1`, which the app itself never runs), a full backup of the method in use is taken, and the original is renamed `<database>_before_<YYYYMMDDHHMM>`, refusing connections, as the copy takes its name. Check the app, then drop the old one: `docker exec -u postgres postgres dropdb <database>_before_<time>`. A failure before the swap sets the original's connection limit back and keeps the copy as `<database>_restoring` (drop it before trying again). If a replace stops part-way after the original refused connections (the worker restarted), finish or undo it by hand:
+   **Replace** (the second choice under Into) does the swap for you, in two steps: the database's name typed and a new authenticator code. It is refused while a backup runs, or when the restore took so long that the full backup wouldn't fit before the run's deadline (the copy is then kept). The copy is made as `<database>_restoring` while the app runs, keeping its objects' grants, and given the original's owner, connection limit, database grants and settings (every object belongs to the app's user, as in any console restore; comments on the database aren't copied); then the original's connection limit goes to 0, refusing every role but superusers, and its sessions are ended (the app is down from here; its grants are left as they are; the app's role owns the database and could lift the limit with `ALTER DATABASE ... CONNECTION LIMIT -1`, which the app itself never runs), a full backup of the method in use is taken, and the original is renamed `<database>_before_<YYYYMMDDHHMM>`, refusing connections, as the copy takes its name. Check the app, then drop the old one: `docker exec -u postgres postgres dropdb <database>_before_<time>`. A failure before the swap sets the original's connection limit back and keeps the copy as `<database>_restoring` (drop it before trying again). If a replace stops part-way after the original refused connections (the worker restarted), finish or undo it by hand:
    ```
    # on the VM: see which names exist
    docker exec -u postgres postgres psql -c '\l shadetree_production*'
@@ -184,6 +203,8 @@ The `backup_agent` service backs up an instance's databases to a Cloud Storage b
 
    Object grants are restored as the app's user (`pg_restore --role`). A grant the app's user couldn't make itself fails the restore, and nothing is replaced: one made by another role (a non-owner grantor), or on an extension's member objects (`GRANT ... ON FUNCTION pg_stat_statements(...)`, say). Then either restore into a new database and replace by hand, as above, with the grants made by their own roles afterwards; or move those grants into the app's own migrations, so the app's user grants them, and replace again.
 
-10. **Maintenance and the minor upgrade.** The PostgreSQL tab is read hourly (Refresh reads it now). Its Hygiene items offer VACUUM ANALYZE, Reindex concurrently and End session, each a confirmed run in Activity that names only what the last read listed, from a read under two hours old (End session names the session by pid, database and start, so a reused pid is never ended). When the registry's `postgres:17` is a newer minor version than the server, the Version tile offers **Upgrade**: with a fresh authenticator code, Ansible applies the postgres and backup_agent roles with `postgres_pull` and `backup_agent_rebuild`, pulling the image again (and rebuilding pgBackRest's on it) and recreating the container, about 30 seconds without the database. It runs only while the last Ansible check of the VM is in step, under a day old and newer than the apply of the last services change to it, and no services change is open. Its read uses `docker buildx imagetools inspect postgres:17`, which needs the Docker buildx plugin (Docker's apt packages install it) and the registry reachable from the VM; without them the tile says it couldn't ask.
+10. **Maintenance and the minor upgrade.** The PostgreSQL tab is read hourly (Refresh reads it now). Its Hygiene items offer VACUUM ANALYZE, Reindex concurrently and End session, each a confirmed run in Activity that names only what the last read listed, from a read under two hours old (End session names the session by pid, database and start, so a reused pid is never ended). When the registry's `postgres:17` is a newer minor version than the server, the Version tile offers **Upgrade**: with a second factor (FR-S.2), Ansible applies the postgres and backup_agent roles with `postgres_pull` and `backup_agent_rebuild`, pulling the image again (and rebuilding pgBackRest's on it) and recreating the container, about 30 seconds without the database. It runs only while the last Ansible check of the VM is in step, under a day old and newer than the apply of the last services change to it, and no services change is open. Its read uses `docker buildx imagetools inspect postgres:17`, which needs the Docker buildx plugin (Docker's apt packages install it) and the registry reachable from the VM; without them the tile says it couldn't ask.
 
-**Restoring by hand, without the console.** A pg_dump: `gcloud storage cp gs://BUCKET/pgdump/<period>/<instance>/<db>/<time>.dump.age .`, then `age -d -i op-works-backups.age <time>.dump.age > db.dump` and `pg_restore --dbname=<new database> db.dump`. A pgBackRest repository's passphrase is `printf 'pgbackrest:%s' <instance> | openssl dgst -sha256 -hmac "$(grep AGE-SECRET-KEY op-works-backups.age)" | awk '{print $NF}'`; put it in `repo1-cipher-pass` with the repository settings from `/etc/op-works-backup/pgbackrest/pgbackrest.conf`, and run `pgbackrest --stanza=main restore` into an empty data folder.
+**Restoring by hand, without the console.** `<instance>` below is the folder the PostgreSQL tab shows: a renamed instance's is its first name. A pg_dump: `gcloud storage cp gs://BUCKET/pgdump/<period>/<instance>/<db>/<time>.dump.age .`, then `age -d -i op-works-backups.age <time>.dump.age > db.dump` and `pg_restore --dbname=<new database> db.dump`. A pgBackRest repository's passphrase is `printf 'pgbackrest:%s' <instance> | openssl dgst -sha256 -hmac "$(grep AGE-SECRET-KEY op-works-backups.age)" | awk '{print $NF}'`; put it in `repo1-cipher-pass` with the repository settings from `/etc/op-works-backup/pgbackrest/pgbackrest.conf`, and run `pgbackrest --stanza=main restore` into an empty data folder.
+
+**The console's own database,** or its whole instance: follow [console-recovery.md](console-recovery.md). After restoring it, check what each instance in maintenance shows before you apply services to a tunnel. If an instance was renamed after that backup, the console no longer knows, and applying the tunnel's services can bring its app back.

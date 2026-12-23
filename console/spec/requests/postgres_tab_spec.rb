@@ -173,7 +173,7 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
     dump("postgres-restore-test-refused")
     expect(dialog.text.squish).to include("Test restore failed", "Not enough free disk for a restore test", "Free disk space on the instance")
     expect(dialog.css(".svc-df a").map(&:text)).to eq([ "Resize disk", "Done" ])
-    expect(dialog.at_css(".svc-df a")["href"]).to eq(disks_path(instance: vm.name, grow: vm.name)) # the disk grows on Disks
+    expect(dialog.at_css(".svc-df a")["href"]).to eq(instance_path(vm, tab: "disks", dialog: "grow")) # the disk grows on the Disks tab
 
     PostgresRead.sole.update!(data: PostgresRead.sole.data.merge("latest_version" => "17.6", "dead" => [], "bloat" => [], "unused" => [], "sessions" => [
       { "pid" => 9, "database" => "shadetree_production", "application" => "", "state" => "active", "seconds" => 400, "statement" => "SELECT pg_sleep($1)" }
@@ -325,13 +325,13 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
       ServiceCheck.create!(tenant: "shadetree", name: "shadetree", run: run!("service_check", "succeeded"), state: "in_sync", checked_at: now)
     end
 
-    it "asks for a fresh authenticator code, refuses what can't be upgraded, and starts the run" do
+    it "asks for a second factor, refuses what can't be upgraded, and starts the run" do
       get instance_path(vm, tab: "postgres", dialog: "upgrade")
       dump("postgres-upgrade")
       expect(dialog.at_css("h2").text).to eq("Upgrade PostgreSQL to 17.7?")
       expect(dialog.text.squish).to include("Pulls postgres:17, rebuilds op-works/postgres-pgbackrest:17, and recreates the container.", "about 30 s",
-                                            "An Ansible apply outside a change", "Authenticator code")
-      expect(dialog.at_css("form")["action"]).to eq(upgrade_postgres_instance_path(vm))
+                                            "An Ansible apply outside a change")
+      expect_second_factor_form(dialog.at_css("form"), "upgrade PostgreSQL on shadetree")
 
       post upgrade_postgres_instance_path(vm), params: { second_factor_code: "000000" }
       expect(response).to have_http_status(:forbidden)
@@ -343,6 +343,17 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
       run = Run.last
       expect(run).to have_attributes(job_type: "postgres_upgrade", parameters: { "tenant" => "shadetree", "instance" => "shadetree" }, started_by_id: operator.id)
       expect(response).to redirect_to(instance_path(vm, tab: "postgres", run: run.id))
+
+      # Once a session is enough for it, so pressing it again must not queue another.
+      %w[queued running].each do |state|
+        run.update_columns(state:)
+        post upgrade_postgres_instance_path(vm)
+        expect(flash[:alert]).to eq("An upgrade of shadetree's PostgreSQL is already on its way.")
+      end
+      expect(Run.where(job_type: "postgres_upgrade").count).to eq(1)
+      run.update_columns(state: "succeeded", finished_at: Time.current)
+      post upgrade_postgres_instance_path(vm)
+      expect(Run.where(job_type: "postgres_upgrade").count).to eq(2)
 
       PostgresRead.sole.update!(data: PostgresRead.sole.data.merge("latest_version" => "17.6"))
       travel_to now + 2.minutes
@@ -362,7 +373,7 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
       backup_checks!
     end
 
-    it "offers a new database by default, and for Replace what it overwrites, the backup first, the downtime, then the typed name and a fresh code" do
+    it "offers a new database by default, and for Replace what it overwrites, the backup first, the downtime, then the typed name and a new code" do
       get instance_path(vm, tab: "postgres", dialog: "restore")
       dump("postgres-restore-step1")
       form = dialog.at_css("form")
@@ -382,11 +393,13 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
       dump("postgres-restore-step2")
       expect(Run.where(job_type: "restore")).to be_empty
       expect(dialog.at_css("h2").text).to eq("Replace shadetree_production?")
-      expect(words(dialog)).to include("Restored to 2026-12-16 13:50:00 UTC", "Downtime About 43 min", "Type shadetree_production to confirm", "Authenticator code")
+      expect(words(dialog)).to include("Restored to 2026-12-16 13:50:00 UTC", "Downtime About 43 min", "Type shadetree_production to confirm")
       expect(dialog.at_css("form")["data-confirm-name-expected-value"]).to eq("shadetree_production")
       expect(dialog.at_css(".svc-df a")["href"]).to eq(instance_path(vm, tab: "postgres", dialog: "restore", database: "shadetree_production", restore_mode: "replace", restore_time: "2026-12-16 13:50:00"))
 
       confirm = { restore: { database: "shadetree_production", time: "2026-12-16 13:50:00", mode: "replace", step: "confirm" } }
+      SecondFactors.step_up(operator_session: OperatorSession.sole, code: totp_code(totp_secret, offset: -1), purpose: "approve") # which doesn't count for this
+      expect_second_factor_form(dialog.at_css("form"), "replace database shadetree_production on shadetree", fill: { "confirm_name" => "shadetree_production" })
       post restore_instance_path(vm), params: confirm.merge(confirm_name: "shadetree", second_factor_code: totp_code(totp_secret))
       expect(response).to have_http_status(:unprocessable_content)
       expect(dialog.at_css("[role=alert]").text).to include("Nothing was done: type shadetree_production exactly to confirm.")
@@ -400,6 +413,9 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
                                                                         "time" => "2026-12-16 13:50:00", "mode" => "replace" })
       expect(response).to redirect_to(run_path(run))
       expect(flash[:notice]).to eq("Replacing shadetree_production on shadetree with its backup.")
+      post restore_instance_path(vm), params: confirm.merge(confirm_name: "shadetree_production", second_factor_code: totp_code(totp_secret, offset: 1))
+      expect(flash[:alert]).to eq("Nothing was replaced: a restore on shadetree is already on its way.")
+      expect(Run.where(job_type: "restore").count).to eq(1)
     end
 
     # VOLUME-REBUILD (review of #359): a rebuild holds the instance from its backup until its services are applied again.
@@ -446,6 +462,51 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
       BackupCheck.delete_all
       get instance_path(vm, tab: "postgres", dialog: "restore_test")
       expect(dialog.text).to include("No restore test has run yet.")
+    end
+
+    # The console's own instance: what would take down the database its worker uses is refused; the rest stays.
+    it "keeps the console's own database up: no upgrade, Replace or pgBackRest, and the reason in their place" do
+      vm_access!
+      bucket!
+      InstanceService.sole.update!(services: InstanceService.sole.services.merge("backup_agent" => { "method" => "pg_dump", "databases" => %w[shadetree_production], "interval" => "daily", "at" => "03:00" }))
+      BackupCheck.update_all(backup_method: "pg_dump") # it never had pgBackRest
+      ServiceCheck.create!(tenant: "shadetree", name: "shadetree", run: run!("service_check", "succeeded"), state: "in_sync", checked_at: now)
+      allow(MoveRequest).to receive(:console_vm?).and_return(true)
+      get instance_path(vm, tab: "postgres")
+      dump("console-postgres-tab")
+      expect(page.at_css("#pg_upgrade")).to be_nil
+      expect(page.at_css("#pg_upgrade_blocked").text).to eq("Runs this console: can't be upgraded")
+      expect(page.at_css("section#hygiene").text).not_to include("Upgrade from")
+      expect(page.css("section#backups .pg-actions").first.css("button, a").map(&:text)).to eq([ "Back up now", "Test restore", "Restore…", "Check backups now", "Edit settings" ])
+
+      get instance_path(vm, tab: "postgres", dialog: "restore", restore_mode: "replace")
+      dump("console-restore")
+      expect(dialog.at_css("#restore_mode_replace")).to have_attributes(attributes: include("disabled"))
+      expect([ dialog.at_css("#restore_mode_replace")["checked"], dialog.at_css("#restore_mode_new")["checked"] ]).to eq([ nil, "checked" ])
+      expect(dialog.at_css("label:has(#restore_mode_replace)").text.squish).to eq("Replace shadetree_productionRuns this console: can't be replaced")
+
+      expect(dialog.text).not_to include("What it overwrites")
+
+      get instance_path(vm, tab: "postgres", dialog: "backup_settings")
+      dump("console-backup-settings")
+      expect(dialog.css("input[type=radio][disabled]").map { _1["value"] }).to eq(%w[pgbackrest])
+      expect(dialog.at_css("label:has(#backup_policy_backup_method_pgbackrest)").text.squish).to eq("pgBackRestRuns this console: can't be chosen")
+
+      # Refused on the server too, before a name or a code is asked for.
+      post upgrade_postgres_instance_path(vm)
+      expect(flash[:alert]).to eq("Nothing was upgraded: shadetree runs this console: the upgrade would restart the database it uses.")
+      [ {}, { step: "confirm" } ].each do |step|
+        post restore_instance_path(vm), params: { restore: { database: "shadetree_production", mode: "replace", **step } }
+        expect(response).to have_http_status(:redirect)
+        expect(flash[:alert]).to eq("Nothing was replaced: shadetree runs this console: replacing its database would cut the console off.")
+      end
+      post change_backups_instance_path(vm), params: { backup_policy: { backup_method: "pgbackrest", databases: "shadetree_production", at: "02:00" } }
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(dialog.text).to include("pgBackRest would restart the database it uses")
+      expect(Run.where(job_type: %w[restore postgres_upgrade service_propose])).to be_empty
+
+      post restore_instance_path(vm), params: { restore: { database: "shadetree_production", mode: "new" } }
+      expect(Run.last.job_type).to eq("restore")
     end
 
     it "edits the backup settings in a dialog that opens a change" do

@@ -92,6 +92,17 @@ RSpec.describe Runs::FleetRetireJob do
     expect(lines.join).not_to include(credential)
   end
 
+  # INSTANCE-RENAME: the console doesn't rename fleet-cmdb's host, so it still has the instance's first name, or the owner's.
+  it "retires a renamed instance's host under the name fleet-cmdb has for it" do
+    path = ->(name) { "tf-config/projects/fleet/instance_#{name}.tf" }
+    ChangeRequest.new(root: "legacy/fleet", title: "Rename web-1 to sandbox", kind: "rename", state: "applied", renamed_from: "web-1", rename_step: "done", target_path: path.("sandbox"), files: [], **ChangeRequest.requested_by(operator)).save!(validate: false)
+    stub_request(:get, "#{api}/hosts/245").to_return(json({ host: host(245, managed: true).merge(hostname: "web-1") }))
+    stub = stub_request(:post, "#{api}/hosts/245/retire").with(body: { hostname: "web-1" }.to_json).to_return(json({ host: host(245, managed: true, state: "retired") }))
+    described_class.perform_now(run.id)
+    expect(stub).to have_been_made.once
+    expect(change.reload).to have_attributes(fleet_state: "retired", fleet_note: "Retired web-1 in fleet-cmdb (#245); its agent credential is revoked.")
+  end
+
   it "counts a host retired meanwhile as retired, and leaves one that isn't the console's any more, or was renamed, to the operator" do
     retiring(245).to_return(json({ error: { code: "host_retired" } }, status: 409))
     described_class.perform_now(run.id)

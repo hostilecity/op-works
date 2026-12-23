@@ -26,24 +26,40 @@ Rails.application.routes.draw do
     get "second-factor/setup", action: :setup, as: :setup_second_factor
     post "second-factor/setup", action: :enrol
     post "second-factor/verify", action: :verify, as: :verify_second_factor
+    post "second-factor/ask-again", action: :ask_again, as: :ask_again_second_factor
     get "recovery-codes/new", action: :new_recovery_codes, as: :new_recovery_codes
     post "recovery-codes", action: :create_recovery_codes, as: :recovery_codes
   end
 
   root "pages#overview"
   # Instances (P1-IMPORT, FR-1.2): every VM in each tenant's root, as its latest plan saw it. Refresh starts the plans.
-  # Request a VM (P2-REQUEST, mockup request.html), before instances/:id so "request" is never read as an id.
+  # Request instance (P2-REQUEST; REQUEST-STEPS, mockups request-steps-*.html), before instances/:id so "request" is never
+  # read as an id. Each request has its address, and each step a page. The first post is a page's from before the steps.
   get "instances/request" => "vm_requests#new", as: :new_vm_request
   post "instances/request" => "vm_requests#create", as: :vm_request
-  # Disks (VOLUME-DISKS, FR-7.1): every instance's system disk; Grow opens a resize of the disk alone.
+  scope "instances/request/:id/:step", controller: "vm_requests", constraints: { id: /\h{8}-\h{4}-\h{4}-\h{4}-\h{12}/, step: Regexp.union(%w[instance volumes services review]) } do
+    get "", action: :show, as: :vm_request_step
+    post "", action: :update
+  end
+  # Disks (VOLUME-DISKS, FR-7.1): every disk, and what unattached volumes can have done. An attached disk's changes are on
+  # its instance's Disks tab (INSTANCE-DISKS-TAB); its addresses from before still take a form opened then.
   get "disks" => "disks#index", as: :disks
-  post "disks/:id/grow" => "disks#grow", as: :grow_disk
+  post "disks/:id/grow" => "instance_disks#grow"
   post "disks/volumes" => "disks#volume", as: :disk_volume
   post "disks/volumes/:id/grow" => "disks#grow_volume", as: :grow_volume
   post "disks/volumes/:id/delete" => "disks#delete_volume", as: :delete_volume
   post "disks/:id/mount" => "disks#mount", as: :mount_volumes
   resources :instances, only: %i[index show] do
     post :refresh, on: :collection
+    # Its name and DNS name (INSTANCE-RENAME): opens a change request.
+    post :rename, on: :member
+    # The Disks tab (INSTANCE-DISKS-TAB): each opens a change request.
+    member do
+      post "disks/grow" => "instance_disks#grow", as: :grow_disk
+      post "disks/add" => "instance_disks#add", as: :add_volume
+      post "disks/attach" => "instance_disks#attach", as: :attach_volume
+      post "disks/:volume_id/grow" => "instance_disks#grow_volume", as: :grow_attached_volume
+    end
     # Resize and Retire (P2-RESIZE-RETIRE): each opens a change request.
     post :resize, on: :member
     post :retire, on: :member
@@ -52,6 +68,9 @@ Rails.application.routes.draw do
     # Its volumes run again, carrying the rebuild (the run page's Retry, or the card's).
     post :rebuild_volumes, on: :member
     post :move, on: :member
+    # Reboot (INSTANCE-REBOOT), a worker run with no change; and Check again, which only looks.
+    post :reboot, on: :member
+    post :check_reboot, on: :member
     post :check_services, on: :member
     # The Services tab's marketplace (SERVICES-MARKETPLACE): each opens a change of the VM's services file; install_services
     # retries a requested VM's first install.
@@ -97,6 +116,7 @@ Rails.application.routes.draw do
     # The Tunnel tab (CLOUDFLARE-TUNNEL-SERVICE): Refresh reads it; a route's add, edit or remove opens a change.
     post :refresh_tunnel, on: :member
     post :tunnel_route, on: :member
+    post :maintenance, on: :member
   end
   # Tenants (PROJECT-PAGES, TENANT-RENAME, FR-6.7, FR-S.7; mockups tenants.html, tenant*.html): every tenant, new and
   # legacy, and a page per tenant, with tabs, where a VM request starts. A new tenant's page is /tenants/<name>, a legacy
@@ -144,10 +164,12 @@ Rails.application.routes.draw do
   end
   # Sync now (ACCESS-EGRESS): a read of OPNsense's aliases on the worker.
   post "access/aliases/sync" => "instances#sync_aliases", as: :sync_aliases
-  # Activity: runs, newest first (P1-RUNS; filters arrive with P1-OVERVIEW), and each run's page with its live log.
-  get "activity" => "runs#index"
+  # Activity (ACTIVITY-CHANGES): changes, newest first; the runs that belong to none, or every run; and each run's page
+  # with its live log.
+  get "activity" => "activity#changes"
+  get "activity/other" => "activity#other", as: :other_activity
   resources :runs, only: :show
-  # A change's plan and approval (P2-APPROVE-APPLY, mockup run.html): approve needs a fresh second factor.
+  # A change's plan and approval (P2-APPROVE-APPLY, mockup run.html): approve needs a second factor.
   resources :change_requests, only: :show, path: "changes" do
     member do
       post :approve
@@ -157,6 +179,8 @@ Rails.application.routes.draw do
       post :power_checked
       # fleet-cmdb (ADR 0015): retiring a retired VM's host again, or the fleet agent's after its Remove (FLEET-AGENT-SERVICE).
       post :retire_fleet_host
+      # A rename's last steps again (INSTANCE-RENAME): nothing is left to plan or approve.
+      post :retry_rename
       # A move's ways on (TENANT-MOVE): Resume and Abandon need a second factor; Revert and the tidy change open changes.
       post :resume
       post :revert

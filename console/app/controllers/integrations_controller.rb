@@ -1,13 +1,11 @@
 # Settings → Integrations (P1-INTEGRATIONS, FR-S.5; mockup integrations.html). The web app saves what an operator
 # types, sealing the credential to the worker (CredentialBox), and never sends a credential back: the form shows only
-# its age. Saving needs a recent second factor and is audited with the secret by name only. Each save, and the Test
+# its age. Saving needs a new code each time and is audited with the secret by name only. Each save, and the Test
 # button, starts a connection test on the worker (Runs::IntegrationCheckJob).
 class IntegrationsController < ApplicationController
-  require_second_factor "change_integration", only: :update, unless: :github_app?
-  # The GitHub App's key reaches every account the app is installed on: a code typed for this save (RUNNER-REGISTRATION-SCOPE).
-  require_second_factor "change_integration", fresh: true, only: :update, if: :github_app?
-
   before_action :set_integration, except: :index
+  require_second_factor "change_integration", only: :update, words: -> { "change #{@integration.label}" }, button: "Save and test", back: -> { edit_integration_path(@integration) },
+                        carry: -> { [ integration: { settings: @integration.catalog.fields.map { _1.name.to_sym } } ] }, secrets: -> { @integration.catalog.secret.inputs }
   before_action -> { response.headers["Cache-Control"] = "no-store" }, only: %i[edit update]
 
   def index
@@ -40,8 +38,6 @@ class IntegrationsController < ApplicationController
   end
 
   private
-
-  def github_app? = params[:id] == Integrations::GithubApp::KEY
 
   def set_integration
     @integration = Integration.for(params[:id])

@@ -70,7 +70,7 @@ RSpec.describe "The GitHub runner's registration at apply" do
     FileUtils.mkdir_p(fake.join("files/ansible"))
     answer("inventory.json", { "_meta" => { "hostvars" => { host_name => { "instance_tenant" => "legacy/shadetree", "instance_name" => "stg-shadetree" } } } }.to_json)
     answer("recap", "#{host_name} : ok=9 changed=0 unreachable=0 failed=0 skipped=0")
-    record = %(ruby -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..], dir: Dir.pwd, env: ENV.to_h }.to_json) }' -- "$(basename "$0")" "$@")
+    record = %(ruby --disable-gems -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..], dir: Dir.pwd, env: ENV.to_h }.to_json) }' -- "$(basename "$0")" "$@")
     { "ansible-inventory" => %(cat "#{fake}/inventory.json"),
       "ansible-playbook" => %(echo "PLAY RECAP ****"; if [ "$1" = playbook.yml ] && [ -f "#{fake}/recap_main" ]; then cat "#{fake}/recap_main"; else cat "#{fake}/recap"; fi; echo) }.each do |tool, body|
       fake.join(tool).write("#!/bin/sh\nFAKE_CALLS=#{fake}/calls; export FAKE_CALLS\n#{record}\n#{body}\n")

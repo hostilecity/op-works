@@ -11,7 +11,7 @@ RSpec.describe Runs do
   def available(job_class) = allow(job_class).to receive(:arrives_in).and_return(nil)
 
   it "has exactly the job types of FR-S.1, each its own job class with a parameter schema, and nothing else" do
-    expect(described_class.job_types).to eq(%w[plan propose apply image_build service_check service_propose service_apply service_install restore_test size_check backup_check restore integration_check fleet_retire alias_sync tenant_assign tenant_unassign pull_close abandon pull_reconcile postgres_read postgres_maintenance postgres_upgrade backup_now runner_read runner_restart services_restart tunnel_read volumes])
+    expect(described_class.job_types).to eq(%w[plan propose apply image_build service_check service_propose service_apply service_install restore_test size_check backup_check restore integration_check fleet_retire alias_sync tenant_assign tenant_unassign pull_close abandon pull_reconcile postgres_read postgres_maintenance postgres_upgrade backup_now runner_read runner_restart services_restart tunnel_read volumes reboot maintenance])
     expect(described_class.job_classes.values.map(&:job_type)).to eq(described_class.job_types)
     expect(described_class.job_classes.values).to all(be < RunJob)
     expect(RunJob.descendants.map(&:job_type).compact.sort).to eq(described_class.job_types.sort) # no stray job class
@@ -124,6 +124,44 @@ RSpec.describe Runs do
       expect(lost.log_lines.sole.text).to start_with("Not queued:")
       expect(AuditEvent.where(action: "run.finished").sole.changeset).to eq("state" => %w[queued failed], "reason" => "not_queued")
       expect([ waiting.reload.state, recent.reload.state ]).to eq(%w[queued queued])
+    end
+
+    # A restored database (OPS-CONSOLE-RECOVERY): its queued runs' jobs were in a queue that's gone.
+    it "ends a queued run of any type whose job the queue lost, so the next one like it can start, and leaves one whose job waits" do
+      solid_queue_jobs_table
+      SolidQueue::Job.connection.create_table(:solid_queue_failed_executions) { |t| t.bigint :job_id }
+      SolidQueue::FailedExecution.reset_column_information
+      change = ChangeRequest.create!(root: "legacy/fleet", title: "Retire web-1", kind: "retire", state: "proposing", files: [ { "delete" => "tf-config/projects/fleet/instance_web-1.tf" } ],
+                                     **ChangeRequest.requested_by(operator))
+      propose = Run.create!(job_type: "propose", parameters: { "root" => "legacy/fleet", "change_request" => change.id }, root: "legacy/fleet", queued_job_id: SecureRandom.uuid, **Run.starter_columns(operator))
+      sweep = Run.create!(job_type: "pull_reconcile", parameters: {}, queued_job_id: SecureRandom.uuid, **Run.starter_columns(operator))
+      waiting = queued(queued_job_id: SecureRandom.uuid)
+      solid_queue_job(waiting)
+      expect(described_class.reconcile_pulls!(actor: operator)).to be_nil
+
+      expect(described_class.recover_interrupted!(now:)).to eq(2)
+      expect([ propose, sweep ].map { _1.reload.failure_reason }).to eq(%w[not_queued not_queued])
+      expect(sweep.log_lines.sole.text).to eq("Not started: its job was lost while it waited.")
+      expect(change.reload).to have_attributes(state: "failed")
+      expect(waiting.reload).to be_queued
+      expect(described_class.reconcile_pulls!(actor: operator)).to be_queued
+    ensure
+      SolidQueue::FailedExecution.reset_column_information
+    end
+
+    it "leaves one the worker took as it was being ended" do
+      solid_queue_jobs_table
+      SolidQueue::Job.connection.create_table(:solid_queue_failed_executions) { |t| t.bigint :job_id }
+      SolidQueue::FailedExecution.reset_column_information
+      taken = queued(queued_job_id: SecureRandom.uuid)
+      allow(Run).to receive(:lock).and_wrap_original do |original|
+        Run.where(id: taken.id).update_all(state: "running", heartbeat_at: now)
+        original.call
+      end
+      expect(described_class.recover_interrupted!(now:)).to eq(0)
+      expect(taken.reload).to be_running
+    ensure
+      SolidQueue::FailedExecution.reset_column_information
     end
 
     it "never flips a run that already ended: finish! applies only from the state it expects (review R71-2)" do

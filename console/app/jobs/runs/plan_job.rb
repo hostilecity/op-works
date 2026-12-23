@@ -28,9 +28,9 @@ module Runs
           read_volume_sizes(run, log)
           grow_filesystems(run, log)
           # What main says about the tenant's services, for the web app, which has no checkout (P4-INSTALL).
-          Runs::ServicesSync.new(repo: workspace.join("repo"), tenant: run.root, names: plan.instances.map(&:name), commit_sha: commit, log:).call
+          Runs::ServicesSync.new(repo: workspace.join("repo"), tenant: run.root, names: plan.instances.map(&:name), commit_sha: commit, log:, since: run.started_at).call
           # Each tunnel's route records as main's plan finds them, for the Tunnel tab (CLOUDFLARE-TUNNEL-SERVICE).
-          TunnelRead.record_dns!(tenant: run.root, records: plan.tunnel_records, run:)
+          TunnelRead.record_dns!(tenant: run.root, records: plan.tunnel_records, run:, except: ChangeRequest.renames_unsettled(run.root, seen: plan.instances.map(&:name), since: run.started_at))
         end
         run.update_columns(summary: plan.summary)
         log.console(plan.summary)
@@ -42,7 +42,7 @@ module Runs
 
     # A volume's Grow left its filesystem as it was, its instance off (owner, 2026-12-21): the first plan that sees the
     # instance the volume is attached to now running starts the volumes run on it, once, which grows the filesystem
-    # online. Its success clears the change's mark (Runs::VolumesJob); a failure leaves Disks' Grow filesystem. Marks are
+    # online. Its success clears the change's mark (Runs::VolumesJob); a failure leaves the Disks tab's Grow filesystem. Marks are
     # matched by the volume's path, which is one file on the shared datastore whatever root declares it, so a tenant move
     # or rename keeps them (review of #358). A mark whose volume is gone or no longer attached is cleared: an Attach's own
     # volumes run grows the filesystem.
@@ -75,16 +75,16 @@ module Runs
         return log.console("#{name} is running again, but change ##{open.id} (#{open.title}) is open on it: a plan once it is done starts the volumes step, which grows #{change.volume_path}'s filesystem.")
       end
 
-      # Nor while a rebuild holds it: its own volumes run comes first (VOLUME-REBUILD; review of #359).
+      # Nor while a rebuild holds it: its own volumes run comes first (VOLUME-REBUILD; review of #359). Or a switch of maintenance.
       if RebuildRequest.busy_refusal(instance)
-        return log.console("#{name} is running again, but a rebuild holds it: a plan once it is done starts the volumes step, which grows #{change.volume_path}'s filesystem.")
+        return log.console("#{name} is running again, but #{RebuildRequest.switch_refusal(instance) ? 'a switch of maintenance' : 'a rebuild'} holds it: a plan once it is done starts the volumes step, which grows #{change.volume_path}'s filesystem.")
       end
 
       started = Runs.mount_volumes!(tenant: volume.tenant, name:, actor: Audit::SYSTEM)
       change.update_columns(filesystem_auto_started_at: Time.current)
       log.console("#{name} is running again: #{started ? 'started' : 'a volumes run is already on its way for'} the volumes step, which grows #{change.volume_path}'s filesystem.")
     rescue StandardError => e
-      log.console("Couldn't start the volumes step on #{name} (#{e.class.name.demodulize}): the next plan tries again, or Grow filesystem on Disks starts it.")
+      log.console("Couldn't start the volumes step on #{name} (#{e.class.name.demodulize}): the next plan tries again, or Grow filesystem on its Disks tab starts it.")
       Rails.error.report(e, handled: true, source: "runs")
     end
 

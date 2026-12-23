@@ -27,7 +27,7 @@
     <div class="pg-tiles" aria-label="Overview">
       <div class="pg-tile"><span class="l">Version</span><span class="v"><%= read.version || "Not known" %></span>
         <span class="s">
-          <% if (newer = read.newer_version) %><%= newer %> is out · <%= link_to "Upgrade", instance_path(instance, tab: "postgres", dialog: "upgrade"), id: "pg_upgrade", class: "text-primary" %>
+          <% if (newer = read.newer_version) %><%= newer %> is out · <% if MoveRequest.console_vm?(instance) %><span id="pg_upgrade_blocked">Runs this console: can't be upgraded</span><% else %><%= link_to "Upgrade", instance_path(instance, tab: "postgres", dialog: "upgrade"), id: "pg_upgrade", class: "text-primary" %><% end %>
           <% elsif read.data["latest_version"] %>The newest 17 minor<% else %>Couldn't ask the registry<% end %>
         </span></div>
       <div class="pg-tile"><span class="l">Up for</span><span class="v"><%= read.started_at ? distance_of_time_in_words(read.started_at, read.read_at) : "Not known" %></span><span class="s"><%= "Since #{read.started_at.utc.strftime('%-d %b %H:%M UTC')}" if read.started_at %></span></div>
@@ -124,7 +124,7 @@
     </div>
     <div class="flex min-w-0 flex-col gap-4">
       <section class="card flex flex-col gap-2" aria-labelledby="pg_runs_heading">
-        <div class="flex items-baseline justify-between gap-2"><h2 id="pg_runs_heading" class="text-base font-medium">Recent runs</h2><%= link_to "All", activity_path, class: "text-[12.5px] text-primary" %></div>
+        <div class="flex items-baseline justify-between gap-2"><h2 id="pg_runs_heading" class="text-base font-medium">Recent runs</h2><%= link_to "All", instance_runs_path(instance), class: "text-[12.5px] text-primary" %></div>
         <% runs = pg_recent_runs(instance) %>
         <% if runs.empty? %>
           <p class="pg-small">None yet.</p>

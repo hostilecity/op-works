@@ -3,19 +3,21 @@ module Runs
   # the catalog, and each of the tenant's instances' services file. A catalog that doesn't check is left as it was,
   # and the plan says why; an instance's services file that doesn't check is recorded as edited, with the reason.
   class ServicesSync
-    def initialize(repo:, tenant:, names:, commit_sha:, log:, now: Time.current)
+    def initialize(repo:, tenant:, names:, commit_sha:, log:, now: Time.current, since: nil)
       @repo = Pathname(repo)
       @tenant = tenant
       @names = names
       @commit_sha = commit_sha
       @log = log
       @now = now
+      @since = since # when the plan's run started
     end
 
     def call
       catalog = ServiceCatalog.new(@repo)
       StoredCatalog.record!(catalog:, commit_sha: @commit_sha, now: @now)
-      moving = ChangeRequest.moving_names(@tenant) # as Runs::InstanceSync: a move's step 5 moves the row
+      # As Runs::InstanceSync: a move's step 5 moves the row, and a rename changes its own and its tunnels'.
+      moving = ChangeRequest.moving_names(@tenant) | ChangeRequest.services_unsettled(@tenant, seen: @names, since: @since)
       InstanceService.transaction do
         (@names - moving).each { record(_1, catalog) }
         InstanceService.where(tenant: @tenant).where.not(name: @names + moving).delete_all

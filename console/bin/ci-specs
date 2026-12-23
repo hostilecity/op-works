@@ -1,0 +1,133 @@
+#!/usr/bin/env ruby
+# The suite in parts, for Console CI, which runs them at once (CI-PARALLEL). bin/ci alone runs it whole.
+#
+#   bin/ci-specs list 2/4          the spec files of part 2 of 4
+#   bin/ci-specs run 2/4           runs them, and leaves what they covered and ran in tmp/ci-part/
+#   bin/ci-specs merge 4 FOLDER    checks that the parts ran every spec file, each once, and that together they ran every
+#                                  line of app/ and lib/ (NFR-4). FOLDER has each part's folder, as run left it.
+#
+# The parts are the same for everyone who asks, from the files there are and config/ci_spec_seconds.yml, which says how
+# long the slow ones take. A file it doesn't name still runs, in the part with the least to do; when a part takes much
+# longer than the others, paste merge's list there.
+require "fileutils"
+require "json"
+require "yaml"
+
+module CiSpecs
+  ROOT = File.expand_path("..", __dir__)
+  OUT = "tmp/ci-part".freeze
+  # What a file the list doesn't name counts as, and from which time merge's list names one.
+  USUAL = 2
+  SLOW = 5
+
+  module_function
+
+  def files = Dir.glob("spec/**/*_spec.rb", base: ROOT).sort
+
+  def seconds = YAML.safe_load_file(File.join(ROOT, "config/ci_spec_seconds.yml")) || {}
+
+  # [ part, of ] from "2/4".
+  def part(text)
+    part, of = text.to_s.match(%r{\A([1-9]\d?)/([1-9]\d?)\z})&.captures&.map(&:to_i)
+    abort "bin/ci-specs: a part is written 2/4, not #{text.inspect}" unless part && part <= of
+
+    [ part, of ]
+  end
+
+  # The longest first, each to the part with the least so far.
+  def split(of, files: self.files, seconds: self.seconds)
+    parts = Array.new(of) { [] }
+    totals = Array.new(of, 0)
+    files.sort_by { |file| [ -seconds.fetch(file, USUAL), file ] }.each do |file|
+      least = totals.index(totals.min)
+      parts[least] << file
+      totals[least] += seconds.fetch(file, USUAL)
+    end
+    parts.map(&:sort)
+  end
+
+  def run(text)
+    part, of = part(text)
+    out = File.join(ROOT, OUT)
+    FileUtils.rm_rf([ out, File.join(ROOT, "coverage") ])
+    FileUtils.mkdir_p(out)
+    env = { "CI" => "1", "COVERAGE" => "1", "COVERAGE_NAME" => "part #{part}" }
+    exit(1) unless system(env, "bundle", "exec", "rspec", "--format", "progress", "--format", "json", "--out", "#{OUT}/specs.json", *split(of)[part - 1], chdir: ROOT)
+
+    FileUtils.cp(File.join(ROOT, "coverage/.resultset.json"), File.join(out, "coverage.json"))
+  end
+
+  def merge(of, folder)
+    folders = Dir.glob("*/", base: folder).sort.map { |name| File.expand_path(name, folder) }
+    abort "bin/ci-specs: #{folders.size} parts are here, not #{of}" unless folders.size == Integer(of)
+
+    reports = folders.map { |path| JSON.parse(File.read(File.join(path, "specs.json"))) }
+    problem = problem_with(reports) and abort "bin/ci-specs: #{problem}"
+
+    covered = folders.map { |path| File.join(path, "coverage.json") }
+    problem = covered.filter_map { |path| coverage_problem(path) }.first and abort "bin/ci-specs: #{problem}"
+
+    print_times(reports)
+    coverage(covered, File.expand_path(".report", folder))
+  end
+
+  # Why the parts together aren't a passed suite, or nil.
+  def problem_with(reports, files: self.files)
+    failed = reports.sum { |report| report.fetch("summary").values_at("failure_count", "errors_outside_of_examples_count").sum }
+    return "#{failed} failed" if failed.positive?
+
+    ran = reports.map { |report| report.fetch("examples").map { |example| file_of(example) }.uniq }
+    twice = ran.flatten.tally.select { |_, times| times > 1 }.keys
+    return "more than one part ran #{twice.join(', ')}" if twice.any?
+
+    missed = files - ran.flatten
+    "no part ran #{missed.join(', ')}" if missed.any?
+  end
+
+  # Why a part's coverage can't be counted, or nil. SimpleCov passes with none at all, and leaves out files that aren't here.
+  def coverage_problem(path)
+    name = path.split("/").last(2).join("/")
+    return "#{name} is missing" unless File.file?(path)
+
+    covered = JSON.parse(File.read(path)).values.flat_map { |result| result.fetch("coverage").keys }
+    return "#{name} covers no file" if covered.empty?
+
+    gone = covered.reject { |file| file.start_with?("#{ROOT}/") && File.file?(file) }
+    "#{name} covers #{gone.first}, which isn't here" if gone.any?
+  rescue JSON::ParserError, KeyError, NoMethodError
+    "#{name} can't be read"
+  end
+
+  # From its id, "./spec/a_spec.rb[1:2]": an example shared by files says where it is written, not where it ran.
+  def file_of(example) = example.fetch("id")[%r{\A\./(.+)\[}, 1]
+
+  def print_times(reports)
+    reports.each_with_index { |report, i| puts format("Part %d: %d examples in %d s", i + 1, *report.fetch("summary").values_at("example_count", "duration")) }
+    times = Hash.new(0)
+    reports.flat_map { |report| report.fetch("examples") }.each { |example| times[file_of(example)] += example.fetch("run_time") }
+    puts "", "The slow files, for config/ci_spec_seconds.yml:"
+    times.select { |_, time| time >= SLOW }.sort_by { |file, time| [ -time.round, file ] }.each { |file, time| puts "#{file}: #{time.round}" }
+    puts
+  end
+
+  # Ends with SimpleCov's own failure under 100% of the lines. report: where it writes, never coverage/, which a run of the
+  # suite adds to.
+  def coverage(results, report)
+    require "simplecov"
+    Dir.chdir(ROOT)
+    SimpleCov.collate(results, "rails") do
+      enable_coverage :line
+      coverage_dir report
+      minimum_coverage 100
+    end
+  end
+end
+
+if $PROGRAM_NAME == __FILE__
+  case ARGV
+  in [ "list", part ] then CiSpecs.part(part).then { |n, of| puts CiSpecs.split(of)[n - 1] }
+  in [ "run", part ] then CiSpecs.run(part)
+  in [ "merge", /\A[1-9]\d?\z/ => of, folder ] then CiSpecs.merge(of, folder)
+  else abort "usage: bin/ci-specs list|run PART/PARTS, or merge PARTS FOLDER"
+  end
+end

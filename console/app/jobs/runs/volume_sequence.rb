@@ -32,21 +32,21 @@ module Runs
     BOOT_WAIT = 10.minutes
     POLL = 5
 
-    # The VM access credential, for a Delete of an attached volume, which unmounts it first. A failure here fails the
-    # change too, as ChangeRequestWork's does.
+    # The VM access credential, for a Delete of an attached volume, which unmounts it first, and a rename, which changes the
+    # instance's hostname (Runs::RenameWork). A failure here fails the change too, as ChangeRequestWork's does.
     def secrets_for(run)
       found = super
       change = change_request(run)
-      return found unless change.kind == "volume_delete" && change.attached_volume?
+      return found unless change.kind == "rename" || (change.kind == "volume_delete" && change.attached_volume?)
 
-      failing_change(change, from: self.class::CHANGE_STATE) { found.merge(vm_access_secrets) }
+      failing_change(change, from: self.class::CHANGE_STATE) { found.merge(vm_access_secrets(change.kind == "rename" ? "a rename changes the instance's hostname" : "a volume's Delete unmounts it first")) }
     end
 
     private
 
-    def vm_access_secrets
+    def vm_access_secrets(why)
       access = Integration.for("vm_access")
-      raise Runs::Failure.new("error", "Instance access is not set up in Settings, Integrations: a volume's Delete unmounts it first") unless access.set_up?
+      raise Runs::Failure.new("error", "Instance access is not set up in Settings, Integrations: #{why}") unless access.set_up?
 
       @ssh_user = access.settings.fetch("user")
       @credentials["vm_access"] = access.credential
@@ -348,7 +348,7 @@ module Runs
       raise Runs::Failure.new("error", "couldn't read #{vm}'s power state (#{e.message.first(200)}): nothing was applied")
     end
 
-    def console_vm?(change, vm) = MoveRequest.console_vm?(Instance.current.find_by(tenant: change.root, name: vm) || Instance.new(tenant: change.root, name: vm))
+    def console_vm?(change, vm) = MoveRequest.console_named?(change.root, vm)
 
     # The shutdown was asked, but the instance isn't known to be off: on again if it is off now, else the change keeps
     # its record, so its next run powers it on if the guest goes down after all.

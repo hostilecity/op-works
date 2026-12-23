@@ -7,8 +7,24 @@ RSpec.describe "Integrations", :signed_in, type: :request do
   let(:token) { "cf-token-#{'f' * 40}" }
   let!(:totp_secret) { enrol_second_factor(operator).first }
 
-  def save(provider = "cloudflare", settings: { zones: "example.net" }, secret: token, code: totp_code(totp_secret))
+  # Each save needs a new code (owner, 2026-12-22), and a code works once.
+  def save(provider = "cloudflare", settings: { zones: "example.net" }, secret: token, code: nil)
+    travel 30.seconds unless code
+    code ||= totp_code(totp_secret)
     patch integration_path(provider), params: { integration: { settings:, secret: }, second_factor_code: code }
+  end
+
+  it "names the instances with an earlier key on Instance access, and says nothing while there are none" do
+    vm_access!
+    get edit_integration_path("vm_access")
+    expect(page.at_css("#earlier_key")).to be_nil
+    made = %w[db-1 web-1].map { Instance.create!(tenant: "legacy/fleet", name: _1, address: "module.#{_1}", in_git: true, in_state: true, console_key: console_key(:second)) }
+    get edit_integration_path("vm_access")
+    expect(page.at_css("#earlier_key").text.squish).to eq("db-1, web-1 have an earlier key. The console can’t sign in to them until this one is added there.")
+    expect(page.css("#earlier_key a").map { _1["href"] }).to eq(made.map { instance_path(_1) })
+    made.last.destroy!
+    get edit_integration_path("vm_access")
+    expect(page.at_css("#earlier_key").text.squish).to eq("db-1 has an earlier key. The console can’t sign in to it until this one is added there.")
   end
 
   it "lists every provider with its status, last successful check and credential age, under Settings" do
@@ -56,7 +72,8 @@ RSpec.describe "Integrations", :signed_in, type: :request do
     expect(secret.attributes.transform_values(&:value)).to include("type" => "password", "autocomplete" => "new-password").and(satisfy { !_1.key?("value") })
     expect(secret["placeholder"]).to start_with("Saved less than a minute ago. Leave blank to keep it.")
     expect(response.body).not_to include(token)
-    expect(page.at_css("#second_factor_code")).to be_present
+    expect(page.at_css("form[data-second-factor]")["action"]).to eq(integration_path("cloudflare"))
+    expect(page.at_css('meta[name="turbo-cache-control"]')["content"]).to eq("no-cache") # what is typed there is in no cache
     expect(page.css("section[aria-labelledby=checks_heading] li").map(&:text)).to eq(Integrations::Catalog.fetch("cloudflare").checks)
     expect(page.text).to include("Not tested yet.")
     expect(page.at_css("form[action='#{test_integration_path('cloudflare')}']")).to be_present
@@ -209,6 +226,7 @@ RSpec.describe "Integrations", :signed_in, type: :request do
     expect(response).to have_http_status(:unprocessable_content)
     patch integration_path("cloudflare"), params: { integration: { settings: "x", secret: token }, second_factor_code: totp_code(totp_secret, offset: 1) }
     expect(response).to have_http_status(:unprocessable_content)
+    travel 30.seconds
     save(secret: [ token ])
     expect(response).to have_http_status(:unprocessable_content)
     expect(page.text).to include("API token must be text")
@@ -264,7 +282,7 @@ RSpec.describe "Integrations", :signed_in, type: :request do
     expect(page.at_css("#integration_note").text).to eq("Permissions: Contents, Pull requests, Self-hosted runners, Administration (read/write); Actions, Metadata (read)")
     expect(page.at_css("section[aria-labelledby=checks_heading]")).to be_nil # help kept to a minimum (owner, 2026-12-19)
     expect(page.text).not_to include("write-only", "audit log")
-    expect(page.at_css("#second_factor_code")).to be_present
+    expect(page.at_css("form[data-second-factor]")["action"]).to eq(integration_path("github_app"))
 
     save("github_app", settings: { app_id: "12x", repository: "example-org/infra" }, secret: "-----BEGIN OPENSSH PRIVATE KEY-----
 x
@@ -272,10 +290,8 @@ x
     expect(response).to have_http_status(:unprocessable_content)
     expect(page.at_css("#integration_settings_app_id_hint").text).to include("App ID must be the app's ID, a number")
     expect(page.at_css("#integration_secret_hint").text).to include("Private key must be the app's private key (-----BEGIN RSA PRIVATE KEY-----)")
-    travel 31.seconds # each code once
     save("github_app", settings: { app_id: "1048213", repository: "example-org/infra" }, secret: GithubAppSupport.pem, code: "000000")
     expect(Integration.for("github_app")).not_to be_persisted # a code typed for this save, even within the window an earlier one opened
-    travel 31.seconds
     save("github_app", settings: { app_id: "1048213", repository: "example-org/infra" }, secret: GithubAppSupport.pem)
     expect(flash[:notice]).to eq("Saved GitHub. Testing it now.")
     integration = Integration.for("github_app")
@@ -300,8 +316,27 @@ x
     get edit_integration_path("github_app")
     dump("integrations-github-app-edit")
     expect(page.at_css("#integration_settings_app_id")["value"]).to eq("1048213")
-    expect(page.at_css("label[for=second_factor_code]").text).to eq("Code from your authenticator app") # asked again, though a code opened a window
     expect(page.css("#check_heading + * li, section[aria-labelledby=check_heading] li").map { _1.text.squish }).to include("Installed on example-org and jane-doe")
+  end
+
+  # Without the dialog's script (CODE-DIALOG): a credential typed is typed again, and a blank one isn't "keep the saved one".
+  it "needs a new code for each save, and asks for the credential again on the page without a script" do
+    save
+    saved = Integration.for("cloudflare").credential_box
+    get edit_integration_path("cloudflare")
+    expect_second_factor_form(page.at_css("form[data-second-factor]"), "change Cloudflare", secrets: { "integration[secret]" => "a-new-token-#{'n' * 40}" })
+    save(secret: "") # none typed, so the saved one is kept
+    expect(Integration.for("cloudflare").credential_box).to eq(saved)
+    patch integration_path("cloudflare"), params: { integration: { settings: { zones: "example.net" }, secret: "" }, second_factor_retyped: [ "integration[secret]" ], second_factor_code: totp_code(totp_secret, offset: 1) }
+    expect(response).to have_http_status(:forbidden)
+    expect(page.text).to include("Type the credential again")
+
+    get edit_integration_path("opnsense")
+    expect_second_factor_form(page.at_css("form[data-second-factor]"), "change OPNsense", fill: { "integration[settings][url]" => "https://opnsense.lan" },
+                              secrets: { "integration[secret][key]" => "k" * 80, "integration[secret][secret]" => "s" * 80 })
+    get edit_integration_path("github_app")
+    expect_second_factor_form(page.at_css("form[data-second-factor]"), "change GitHub", fill: { "integration[settings][app_id]" => "1048213" }, secrets: { "integration[secret]" => GithubAppSupport.pem })
+    expect(page.at_css("textarea[name='integration[secret]']")).to be_present
   end
 
   it "has no route for an unknown provider" do

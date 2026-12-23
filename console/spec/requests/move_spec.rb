@@ -137,6 +137,9 @@ RSpec.describe "Move to another tenant", :signed_in, type: :request do
         card.at_css("#move_state").text.squish
       end
       expect(said.(nil, [])).to eq("The move to ci failed. sandbox was not changed. Details")
+      lost = Run.create!(job_type: "apply", state: "failed", failure_reason: "not_queued", root: change.root, parameters: { "root" => change.root, "change_request" => change.id }, **Run.starter_columns(operator))
+      expect(said.(nil, [])).to eq("The console lost track of the move: it may be done already. Details")
+      lost.destroy!
       expect(said.(nil, nil)).to eq("The move to ci stopped partway, and sandbox may be unreachable. Details")
       expect(said.("restarted", nil)).to eq("The move to ci stopped partway, and sandbox may be unreachable. Details")
       expect(said.("dns", nil)).to eq("sandbox is in ci, but the move did not finish. Details")
@@ -219,7 +222,7 @@ RSpec.describe "Move to another tenant", :signed_in, type: :request do
       sandbox.update!(power_state: "off")
       expect(refusal.()).to eq([ "sandbox is powered off: start it first, since the move waits for its new address.", "Powered off: start it first", nil ])
       sandbox.update!(power_state: "on", disk_count: 2)
-      expect(refusal.()).to eq([ "sandbox owns volumes, which don't move with it yet.", "Can't move with volumes", disks_path(instance: "sandbox") ])
+      expect(refusal.()).to eq([ "sandbox owns volumes, which don't move with it yet.", "Can't move with volumes", instance_path(sandbox, tab: "disks") ])
       sandbox.update!(disk_count: 1)
       InstanceService.find_by(name: "sandbox").update!(state: "edited")
       expect(refusal.()).to eq([ "sandbox's services file was edited by hand, so the console can't move it: convert it first.", "Its services are managed by hand", instance_path(sandbox, tab: "services") ])
@@ -323,10 +326,11 @@ RSpec.describe "Move to another tenant", :signed_in, type: :request do
       expect(page.text.squish).to include("sandbox has no new address", "Needs attention", "terraform exited with status 1", "4. Restart, address, DNS · failed", "✓ Restarted, unless already on its /28",
                                           "· An address in 10.27.192.0/28", "fleet (Legacy) takes no instances back.")
       expect(page.css("form[action='#{revert_change_request_path(change)}'], #abandon_move")).to be_empty
-      expect(page.at_css("label[for=resume_code]").text).to eq("Authenticator code or a recovery code")
-      expect(page.css("turbo-cable-stream-source")).to be_empty # never refreshes while a code may be being typed
+      expect(page.css("turbo-cable-stream-source")).to be_empty # never refreshes while it waits for the operator
+      expect_second_factor_form(page.at_css("#resume_move"), "resume the move of sandbox")
       get run_path(change.apply_run) # the failed step's run names the move's ways on, and links back to them
-      expect(page.at_css("#run_change").text.squish).to include("Failed at step 4", "terraform exited with status 1", "Resume, revert or abandon on change ##{change.id} →")
+      expect(page.at_css("#run_change").text.squish).to eq("Part of Move sandbox to ci sandbox has no new address")
+      expect(page.at_css("#run_change a")["href"]).to eq(change_request_path(change))
 
       post resume_change_request_path(change), params: { second_factor_code: "000000" }
       expect(response).to have_http_status(:forbidden)
@@ -387,8 +391,8 @@ RSpec.describe "Move to another tenant", :signed_in, type: :request do
       change = move!(state: "failed", merged: true, target_state: [ "module.sandbox.vsphere_virtual_machine.this" ])
       get change_request_path(change)
       dump("move-run-failed-abandon")
-      expect(page.at_css("label[for=abandon_code]").text).to eq("Authenticator code or a recovery code")
       expect(page.text.squish).to include("sandbox is recorded in both fleet (Legacy) and ci.", "Or abandon the move", "module.sandbox.vsphere_virtual_machine.this. Abandon removes exactly these.")
+      expect_second_factor_form(page.at_css("#abandon_move"), "abandon the move of sandbox", fill: { "confirm_name" => "sandbox" })
       post abandon_change_request_path(change), params: { confirm_name: "nope", second_factor_code: totp_code(totp_secret) }
       expect(response).to have_http_status(:unprocessable_content)
       expect(page.at_css("#confirm_abandon_name_error").text).to include("Nothing was done: type sandbox exactly to confirm.")
@@ -451,7 +455,7 @@ RSpec.describe "Move to another tenant", :signed_in, type: :request do
       get root_path
       expect(page.css(".bell-item").map(&:text).join).to include("Resume")
       get legacy_tenant_path("fleet", tab: "activity")
-      expect(page.text).to include("Failed at step 3: resume")
+      expect(page.at_css("ol.acts li").text.squish).to include("Move sandbox to ci fleet (Legacy) → ci Couldn't move sandbox's outbound rules")
       expect(change.reject!(actor: operator)).to be(false)
     end
   end

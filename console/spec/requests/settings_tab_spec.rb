@@ -20,7 +20,7 @@ RSpec.describe "Settings tab", :signed_in, type: :request do
 
   def page = Nokogiri::HTML(response.body)
 
-  def dialog = page.at_css("dialog.svc-dialog")
+  def dialog = page.at_css("main dialog.svc-dialog")
 
   def text(css) = page.at_css(css)&.text&.squish
 
@@ -65,6 +65,7 @@ RSpec.describe "Settings tab", :signed_in, type: :request do
   end
 
   before do
+    vm_access!
     HostCapacity.create!(vcpus: 32, memory_gb: 64, disk_gb: 1000, set_by_label: "owner@example.com")
     StoredCatalog.record!(catalog: ServiceCatalog.new(Rails.root.join("..")), commit_sha: "a" * 40)
     run = Run.create!(job_type: "image_build", state: "succeeded", parameters: { "family" => "debian13" }, **Run.starter_columns(operator))
@@ -82,18 +83,21 @@ RSpec.describe "Settings tab", :signed_in, type: :request do
     it "has one row per setting, in order, each opening its dialog, and no Resize in the header" do
       settings
       dump("tab")
-      expect(page.css(".settings > section h2").map(&:text)).to eq([ "Size", "Image", "Tenant", "Retire instance" ])
-      expect(page.css(".settings > section h2").map { _1["id"] }).to eq(%w[resize_heading rebuild_heading move_heading retire_heading])
+      expect(page.css(".settings > section h2").map(&:text)).to eq([ "Name", "Size", "Image", "Tenant", "Retire instance" ])
+      expect(page.css(".settings > section h2").map { _1["id"] }).to eq(%w[rename_heading resize_heading rebuild_heading move_heading retire_heading])
       expect(text("#resize .setting-state")).to eq("2 vCPU · 4 GB")
       expect(text("#move .setting-state")).to eq("fleet")
       expect(text("#retire")).to eq("Retire instance Removes db-1 and its system disk Retire")
       expect(page.css(".settings a.setting-act").map { [ _1.text, _1["href"] ] })
-        .to eq([ [ "Resize", "resize" ], [ "Rebuild", "rebuild" ], [ "Retire", "retire" ] ].map { |label, name| [ label, instance_path(db, tab: "settings", dialog: name) ] })
+        .to eq([ [ "Rename", "rename" ], [ "Resize", "resize" ], [ "Rebuild", "rebuild" ], [ "Retire", "retire" ] ].map { |label, name| [ label, instance_path(db, tab: "settings", dialog: name) ] })
       expect(text("#move_blocked")).to eq("Can't move with volumes") # owner, 2026-12-21
-      expect(page.at_css("#move_blocked a")["href"]).to eq(disks_path(instance: "db-1"))
+      expect(page.at_css("#move_blocked a")["href"]).to eq(instance_path(db, tab: "disks"))
       expect(page.css(".setting-foot").map { _1.text.squish }).to eq([ "Volumes and data are kept. Backed up first." ])
       expect(dialog).to be_nil
       expect(page.css("a").select { _1.text == "Resize" }.size).to eq(1)
+      Integration.for("vm_access").destroy!
+      settings
+      expect([ text("#rename_blocked"), text("#rebuild_blocked") ]).to eq([ "Set up Instance access first", "Set up Instance access first" ])
     end
 
     it "says a protected instance can't be rebuilt or retired, and still resizes it" do
@@ -148,6 +152,10 @@ RSpec.describe "Settings tab", :signed_in, type: :request do
       settings
       expect(text("#retire_state")).to eq("The retire failed. db-1 was not changed. Details Retry")
       expect(page.at_css("#retire_open")["href"]).to eq(instance_path(db, tab: "settings", dialog: "retire"))
+      lost = Run.create!(job_type: "propose", state: "failed", failure_reason: "not_queued", root: change.root, parameters: { "root" => change.root, "change_request" => change.id }, **Run.starter_columns(operator))
+      settings
+      expect(text("#retire_state")).to eq("The console lost track of the retire: it may be done already. Details Retry")
+      lost.destroy!
       change.update_columns(merge_sha: "e" * 40, merged_at: Time.current)
       settings
       dump("retire-failed")
@@ -179,7 +187,7 @@ RSpec.describe "Settings tab", :signed_in, type: :request do
       db.update!(in_git: false, observed_at: 1.minute.from_now)
       settings
       expect(page.at_css("#retire_state")).to be_nil
-      expect(page.css(".setting-why").map(&:text)).to eq([ "Already being removed" ] * 4)
+      expect(page.css(".setting-why").map(&:text)).to eq([ "Already being removed" ] * 5)
       expect(page.css(".setting-why a")).to be_empty # it may be an earlier instance's retire
     end
 
@@ -199,7 +207,7 @@ RSpec.describe "Settings tab", :signed_in, type: :request do
     it "says an instance declared by hand without a file of its own is managed by hand" do
       web.update!(address: 'module.nodes["web-1"]')
       settings(web)
-      expect(page.css(".setting-why").map(&:text)).to eq(%w[resized rebuilt moved retired].map { "Managed by hand: can't be #{_1} here" })
+      expect(page.css(".setting-why").map(&:text)).to eq(%w[renamed resized rebuilt moved retired].map { "Managed by hand: can't be #{_1} here" })
     end
 
     it "asks again for the size a failed resize wanted, and goes on at its change once it is merged" do
@@ -394,7 +402,7 @@ RSpec.describe "Settings tab", :signed_in, type: :request do
         [ text("#retire_blocked"), page.at_css("#retire_blocked a")&.[]("href") ]
       end
       web.update!(disk_count: 2)
-      expect(reason.()).to eq([ "Has disks the console doesn't manage", disks_path(instance: "web-1") ])
+      expect(reason.()).to eq([ "Has disks the console doesn't manage", instance_path(web, tab: "disks") ])
       web.update!(disk_count: 1)
       change = db_change = ChangeRequest.create!(root: "network", title: "web-1's access", kind: "access", files: [ { "delete" => Generated::AccessFile.path_for("web-1") } ], **ChangeRequest.requested_by(operator))
       expect(reason.()).to eq([ "Finish the open change first", change_request_path(change) ])

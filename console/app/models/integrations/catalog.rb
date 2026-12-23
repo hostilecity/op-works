@@ -17,6 +17,13 @@ module Integrations
     end
     Secret = Data.define(:name, :label, :kind, :hint) do
       def initialize(name:, label:, kind: :password, hint: nil) = super
+
+      # Its form fields, as the page without a script asks for them again (SecondFactorRequired).
+      def inputs
+        return KEY_SECRET.map { |part, (label, _)| { name: "integration[secret][#{part}]", label:, area: false } } if kind == :key_secret
+
+        [ { name: "integration[secret]", label:, area: kind != :password } ]
+      end
     end
     # note: one line under the credential (the GitHub App's permissions). compact: its page shows only its fields and its
     # last test, as its mockup has it (integrations-github-app.html, owner 2026-12-19: help text kept to a minimum).
@@ -148,7 +155,7 @@ module Integrations
         fields: [ Field.new(name: "user", label: "User", kind: :unix_user, hint: "The admin user cloud-init creates on every instance (admin_user in tf-config/shared.tfvars). New images give it passwordless sudo; after changing it, build a new image") ],
         secret: Secret.new(name: "private_key", label: "Private key", kind: :ssh_private_key,
                            hint: "An unencrypted OpenSSH private key used only by the console's worker, such as one from ssh-keygen -t ed25519 -N ''. " \
-                                 "Its public key goes in admin_ssh_public_keys and in authorized_keys on the instances that were created before it."),
+                                 "Every new or rebuilt instance gets its public key. One made before the key needs it added to its authorized_keys."),
         checks: [ "An unencrypted Ed25519, ECDSA or RSA (3072 bits or more) key", "Shows the public key to put on the instances" ]
       ),
       Provider.new(

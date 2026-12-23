@@ -76,12 +76,12 @@ module TunnelHelper
 
   # The change that created the tunnel: the oldest merged change of the instance's tunnel file since it was last deleted.
   def tunnel_created_by(instance)
-    path = Generated::ServicesFile.path_for(instance.tenant, instance.name)
-    ChangeRequest.where(kind: "services", target_path: path).merged_newest_first.select(&:tunnel?).take_while(&:tunnel_values).last
+    services_changes_of(instance).merged_newest_first.select(&:tunnel?).take_while(&:tunnel_values).last
   end
 
   # The latest runs of the instance's services changes and reads, for Recent runs.
-  def tunnel_changes(instance)
-    ChangeRequest.where(kind: "services", target_path: Generated::ServicesFile.path_for(instance.tenant, instance.name)).order(id: :desc).limit(3)
-  end
+  def tunnel_changes(instance) = services_changes_of(instance).order(id: :desc).limit(3)
+
+  # Its services changes, those from before a rename included.
+  def services_changes_of(instance) = ChangeRequest.through_renames(instance) { |name| Generated::ServicesFile.path_for(instance.tenant, name) }.where(kind: "services")
 end

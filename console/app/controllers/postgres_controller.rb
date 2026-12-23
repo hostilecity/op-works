@@ -1,11 +1,13 @@
 # The PostgreSQL tab's runs (SERVICE-TABS-POSTGRES; mockups services-v3-postgres*.html). Each is a worker run with typed
 # parameters, in Activity with who started it (ADR 0003): Refresh reads the server again (read-only, no confirmation);
 # Back up now starts the method's backup unit once (no confirmation: it only adds a backup); VACUUM ANALYZE, reindex and
-# end session are confirmed in their dialogs and name only what the last read listed; the minor upgrade asks for a
-# fresh authenticator code. Each lands back on the tab, with a dialog saying which run it started.
+# end session are confirmed in their dialogs and name only what the last read listed; the minor upgrade needs a
+# second factor (FR-S.2). Each lands back on the tab, with a dialog saying which run it started.
 class PostgresController < ApplicationController
   before_action :load_instance
-  require_second_factor "upgrade_postgres", fresh: true, only: :upgrade
+  before_action :refuse_console_upgrade, only: :upgrade # before it asks for a code
+  require_second_factor "upgrade_postgres", only: :upgrade, words: -> { "upgrade PostgreSQL on #{@instance.name}" }, button: "Upgrade",
+                        back: -> { instance_path(@instance, tab: "postgres", dialog: "upgrade") }
 
   def refresh
     return back(alert: "Set up Instance access in Settings, Integrations first.") unless Integration.for("vm_access").set_up?
@@ -25,6 +27,8 @@ class PostgresController < ApplicationController
     return back(dialog: "backup_busy", anchor: "backups") unless run
 
     back(dialog: "backup_started", run: run.id, anchor: "backups")
+  rescue Runs::Rebooting => e
+    back(alert: e.message, anchor: "backups")
   end
 
   def maintain
@@ -48,13 +52,19 @@ class PostgresController < ApplicationController
     refusal = Runs::PostgresUpgradeJob.refusal(@instance)
     return back(alert: "Nothing was upgraded: #{refusal}") if refusal
 
-    run = Runs.start!(job_type: "postgres_upgrade", parameters: { tenant: @instance.tenant, instance: @instance.name }, actor: Current.operator)
+    run = Runs.upgrade_postgres!(tenant: @instance.tenant, name: @instance.name, actor: Current.operator)
+    return back(alert: "An upgrade of #{@instance.name}'s PostgreSQL is already on its way.") unless run
+
     back(run: run.id)
   end
 
   private
 
   def load_instance = @instance = Instance.current.find(params[:id])
+
+  def refuse_console_upgrade
+    back(alert: "Nothing was upgraded: #{Runs::PostgresUpgradeJob.refusal(@instance)}") if MoveRequest.console_vm?(@instance)
+  end
 
   def postgres? = InstanceService.for(@instance)&.services.to_h.key?("postgres")
 

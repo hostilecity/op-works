@@ -169,6 +169,7 @@ RSpec.describe "Deleting a legacy tenant", :signed_in, type: :request do
     end
 
     it "keeps a deleted tenant's change, runs and history named, and its page short" do
+      allow(Rails.configuration.x).to receive(:console).and_return(Rails.configuration.x.console.merge(deleted_legacy_tenants: []))
       change = deletion!
       change.update_columns(state: "applied", merge_sha: "c" * 40, merged_at: Time.current)
       tenant.legacy_deleted!(change)
@@ -189,7 +190,8 @@ RSpec.describe "Deleting a legacy tenant", :signed_in, type: :request do
       get legacy_tenant_path("fleet")
       dump("legacy-delete-deleted-page")
       expect(response).to have_http_status(:ok)
-      expect(page.text.squish).to include("fleet (Legacy) is deleted", "You may delete it by hand.", "they're in Activity, unfiltered, since its Tenant filter lists current tenants only.")
+      expect(page.text.squish).to include("fleet (Legacy) is deleted", "You may delete it by hand.", "they're in Activity, its changes under Changes and its runs under Other activity, unfiltered, since its Tenant filter lists current tenants only.")
+      expect(page.at_css("main a[href='/activity/other?show=every']")).to be_present
       expect(page.at_css("a[href='#{activity_path}']")).to be_present
       expect(page.at_css("#deleted_config_step").text.squish).to eq("One step left for you: add fleet to deleted_legacy_tenants in console/config/console.yml in a pull request, " \
                                                                     "so a console database made from scratch never seeds it again.")

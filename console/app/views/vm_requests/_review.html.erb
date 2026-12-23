@@ -1,0 +1,54 @@
+<%# Review: the whole request, and where each service's data will live, before it is sent (mockups request-steps-review*.html).
+    seen: what this page shows, so nothing else is requested. %>
+<% review = @request.review %>
+<% bad = InstanceDraft::STEPS.select { @request.problems_on(_1).any? } %>
+<%= hidden_field_tag :seen, review.fingerprint, id: nil %>
+<% head = lambda do |step| %>
+  <% words = VmRequestsHelper::STEP_WORDS.fetch(step) %>
+  <div class="flex items-baseline gap-3"><h2><%= words %></h2><button type="submit" name="go" value="<%= step %>" class="rs-link ml-auto" formnovalidate aria-label="<%= bad.include?(step) ? "Fix" : "Edit" %> <%= words %>"><%= bad.include?(step) ? "Fix" : "Edit" %></button></div>
+  <%= request_errors(@request.problems_on(step), id: "review_#{step}_error") %>
+<% end %>
+<% unset = tag.span("Not chosen", class: "hint") %>
+<%= request_errors(@request.problems_on("review"), id: "review_error") %>
+<div class="rs-panel">
+  <section class="rs-sec<%= " bad" if bad.include?("instance") %>" id="review_instance" aria-label="Instance">
+    <% head.("instance") %>
+    <dl class="rs-kv">
+      <dt>Hostname</dt><dd class="break-all"><b><%= review.facts[:hostname] || review.facts[:name].presence || unset %></b><% if review.facts[:wildcard] %><br><span class="hint text-[12.5px]" id="review_wildcard">This domain has a wildcard record, <%= review.facts[:wildcard] %>. This name gets its own.</span><% end %></dd>
+      <dt>Tenant</dt><dd><%= @request.tenant.present? ? tenant_label(@request.tenant) : unset %></dd>
+      <dt>Size</dt><dd><%= review.facts[:size] || unset %></dd>
+      <dt>System disk</dt><dd><%= review.facts[:disk_gb] ? "#{review.facts[:disk_gb]} GB" : unset %></dd>
+      <dt>Image</dt><dd><%= review.facts[:system] %> <span class="hint"><%= review.facts[:image] %></span></dd>
+    </dl>
+  </section>
+  <section class="rs-sec<%= " bad" if bad.include?("volumes") %>" id="review_volumes" aria-label="Volumes">
+    <% head.("volumes") %>
+    <% if review.volumes.empty? %><p class="hint">None</p><% else %>
+      <dl class="rs-kv">
+        <% review.volumes.each do |volume| %>
+          <dt><b class="font-semibold text-ink"><%= volume.name.presence || "Unnamed" %></b></dt>
+          <dd><%= [ ("#{volume.gb} GB" if volume.gb), volume.from ? "from #{volume.from}" : "new" ].compact.join(", ") %><br><span class="hint text-[12.5px]"><%= volume.services.any? ? volume.services.join(", ") : "No service uses it" %></span></dd>
+        <% end %>
+      </dl>
+    <% end %>
+  </section>
+  <section class="rs-sec<%= " bad" if bad.include?("services") %>" id="review_services" aria-label="Services">
+    <% head.("services") %>
+    <% if review.services.empty? %><p class="hint">None</p><% else %>
+      <ul class="rs-services">
+        <% review.services.each do |service| %>
+          <li id="review_<%= service.role %>">
+            <%= service_icon(@request.catalog.fetch(service.role), size: 18, small: true) %>
+            <div class="t"><b class="font-semibold"><%= service.title %></b><% service.lines.each do |line| %><span class="hint text-[12.5px]"><%= line %></span><% end %></div>
+            <% if service.disks.any? %>
+              <div class="w"><% service.disks.each do |disk| %><span><% case disk.on %><% when "volume" %><%= disk.kept %> on volume <b><%= disk.volume %></b><% when "system" %><%= disk.kept %> on <b>System disk</b><% else %><%= unset %><% end %></span><% end %></div>
+            <% end %>
+          </li>
+        <% end %>
+      </ul>
+    <% end %>
+  </section>
+  <% steps = bad - [ "review" ] %>
+  <% say = steps.any? ? capture { %>Fix <%= safe_join(steps.map { |step| tag.button(VmRequestsHelper::STEP_WORDS.fetch(step), type: "submit", name: "go", value: step, class: "rs-link", formnovalidate: true) }, " and ") %> to send this<% } : "Nothing is created until you approve it." %>
+  <%= render "foot", back: "services", forward: ("Request instance" if steps.empty?), say: %>
+</div>

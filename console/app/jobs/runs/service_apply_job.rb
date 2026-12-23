@@ -12,7 +12,8 @@ module Runs
   #
   # Cloudflare Tunnel (CLOUDFLARE-TUNNEL-SERVICE, Runs::TunnelWork): a change that writes or deletes its tunnel file binds
   # its approval to the root's plan too, and applies Terraform, then Ansible, with the tunnel's credential in the
-  # play's environment; its Remove stops cloudflared first, then Terraform destroys the tunnel.
+  # play's environment; its Remove stops cloudflared first, then Terraform destroys the tunnel. Any other change's apply on
+  # an instance with the tunnel passes the credential too (Runs::TunnelCredential), so one that lost it gets it back.
   #
   # The GitHub runner (RUNNER-REGISTRATION-SCOPE, Runs::RunnerRegistration): a change of the runner (or Check and
   # approve's apply) gets a registration token for each of its runners and, best effort, removal tokens for the target
@@ -23,6 +24,7 @@ module Runs
     include AnsibleWork
     include FleetEnrollment
     include TunnelWork
+    include TunnelCredential
     include RunnerRegistration
 
     job_type "service_apply"
@@ -34,7 +36,7 @@ module Runs
     validate_parameters { |values| { "change_request" => "is for another tenant" } unless ChangeRequest.find(values["change_request"]).root == values["tenant"] }
     limits_concurrency to: 1, key: ->(run_id) { Runs::ServiceProposeJob.ansible_key(run_id) }, duration: 8.hours # longer than its commands' timeouts together
 
-    def secrets_for(run) = failing_change(change_request(run), from: CHANGE_STATE) { super.merge(fleet_secrets) }
+    def secrets_for(run) = failing_change(change_request(run), from: CHANGE_STATE) { super.merge(fleet_secrets, tunnel_secrets(change_request(run).root, change_request(run).instance_name)) }
 
     def execute(run, log)
       change = change_request(run)
@@ -42,20 +44,23 @@ module Runs
         raise Runs::Failure.new("refused", "the change has no approval") unless change.approved_plan_hash && change.approved_head_sha
 
         steps.start(:final_checks)
+        refuse_console_restart!(change, change.files.first.dig("services", "services").to_h)
         await_checks!(change, run, log)
+        refuse_taken_names!(change, log) unless change.checks_main?
         merge!(change, log) unless change.merged? || change.checks_main?
         in_workspace(run) do |workspace|
           main = clone(log, workspace)
           run.update_columns(commit_sha: main)
           file = workspace.join("repo", change.target_path)
           content = file.file? ? file.read : ""
+          refuse_console_restart!(change, YAML.safe_load(content) || {})
           tree = ansible_tree(log, workspace)
           host = ansible_host(log, workspace, change.root, change.instance_name)
           @nothing_listed = nothing_listed?(content)
           env = secret_env(log)
           terraform = on_main { tunnel_terraform(change, log, workspace, lock: true) } if change.tunnel?
           services = ServicesPlan.for(content, tree, nil)
-          if (terraform ? TunnelPlan.for(services, terraform) : services).fingerprint != change.approved_plan_hash
+          unless (terraform ? TunnelPlan.for(services, terraform) : services).approved_as?(change.approved_plan_hash)
             # Checked again first, so what waits for approval is a check of main as it is now.
             recap = playbook(log, workspace, host, env, check: true)
             refuse_unreached!(change.instance_name)
@@ -67,18 +72,23 @@ module Runs
             raise Runs::Failure.new("needs_approval", "main's services file#{', Terraform plan' if terraform} or Ansible roles aren't the ones approved: nothing was applied, and a new check waits for approval")
           end
 
+          # Before any play too: a tunnel change's own is read once its Terraform is applied, below.
+          env = env.merge(tunnel_env(log, workspace, change.root, change.instance_name, content)) unless terraform
           # The runner's tokens first, before any play that removes something: a Remove's deregistration needs them.
           runner = runner_inputs(content)
           env = env.merge(runner_env(log, change, runner))
           begin
             remove_agent!(log, workspace, host, env, change, run) if change.removes_agent?
-            remove_tunnel!(log, workspace, host, env, change) if change.removes_tunnel?
+            if change.removes_tunnel?
+              remove_tunnel!(log, workspace, host, env, change)
+              Instance.current.find_by(tenant: change.root, name: change.instance_name)&.then { Maintenance.tunnel_gone!(_1) } # its page is gone too
+            end
             @runner_next = true
             remove_runner!(log, workspace, host, env, change) if change.removes_runner?
             steps.start(change.removes_tunnel? ? :delete_tunnel : :update_tunnel) if terraform
             apply_tunnel(change, log, workspace) if terraform
             steps.start(:update_services)
-            env = env.merge(tunnel_credential(change, log, workspace)) if change.tunnel_values
+            env = env.merge(tunnel_credential(log, workspace, change.root, change.instance_name)) if change.tunnel_values
             recap = playbook(log, workspace, host, env.merge(fleet_env(log, change.root, change.instance_name, content)), check: false)
             drop_unused_host(run, log, change.root, change.instance_name)
             unless recap&.finished?
@@ -92,7 +102,9 @@ module Runs
           end
 
           change.update!(state: "applied")
+          ChangeRequest.settle_renames!(tunnel: [ change.root, change.instance_name ]) # its routes were applied with it
           steps.done
+          @content = content
           read_liveness(log, change.root, change.instance_name) if listed?(content)
           run.update_columns(summary: "Applied: #{recap.changed} tasks changed.")
           log.console("Applied #{main[0, 7]} to #{change.instance_name}: #{recap.changed} tasks changed.")
@@ -196,6 +208,7 @@ module Runs
     def follow_up(change, log)
       Runs.refresh_plans!(roots: [ change.root ], actor: Audit::SYSTEM)
       Runs.check_services!(tenant: change.root, name: change.instance_name, actor: Audit::SYSTEM) unless @nothing_listed
+      read_tunnel_next(change.root, change.instance_name, @content)
     rescue StandardError => e
       log.console("Couldn't start the plan and check that follow an apply (#{e.class.name.demodulize}); Refresh on Instances, and Check now, start them.")
     end

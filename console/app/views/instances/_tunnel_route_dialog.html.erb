@@ -44,6 +44,13 @@
           <div class="svc-f"><label for="tunnel_route_port">Port</label><%= text_field_tag "tunnel_route[port]", form.port || "443", id: "tunnel_route_port", class: "fld font-mono", inputmode: "numeric", autocomplete: "off" %></div>
         </div>
         <div class="svc-f"><label for="tunnel_route_scheme">Origin</label><%= select_tag "tunnel_route[scheme]", options_for_select([ [ "HTTPS, verifying the origin's certificate", "https" ], [ "HTTP", "http" ] ], form.scheme), id: "tunnel_route_scheme", class: "fld" %></div>
+        <%# Where the owner learns of maintenance (INSTANCE-MAINTENANCE): an instance no tunnel routes to says nothing of it. %>
+        <% paused = Maintenance.names & form.targets %>
+        <% if paused.any? %>
+          <p class="svc-callout" id="route_maintenance"><%= and_list(paused) %> <%= paused.one? ? "is" : "are" %> in maintenance, so a hostname sent there shows the maintenance page at first.</p>
+        <% elsif operation == "add" %>
+          <p id="route_maintenance">You can put <%= form.vm.presence || "the instance" %> in maintenance from its page once this is live.</p>
+        <% end %>
         <% if operation == "edit" %><p class="text-[12.5px] text-muted">To change the hostname, add a new route and remove this one.</p><% end %>
         <% if operation == "add" %><p class="text-[12.5px] text-muted">Refused: a hostname that already has a DNS record in Cloudflare, one another route has, and a zone the token can't edit.</p><% end %>
       <% end %>

@@ -125,6 +125,7 @@ RSpec.describe Generated::InstanceFile do
           source = "../../modules/cloud-init"
 
           hostname   = "stg-fleet"
+          domain     = "hostilecity.net"
           admin_user = var.admin_user
           ssh_keys   = var.admin_ssh_public_keys
         }
@@ -187,12 +188,25 @@ RSpec.describe Generated::InstanceFile do
       expect(described_class.volume_resource("elsewhere/data.vmdk")).to be_nil
     end
 
+    # Without it, first boot names an instance in modules/cloud-init's default zone, whatever its own.
+    it "gives cloud-init the instance's zone, so first boot gives it its own full name, and knows the form from before" do
+      file = web(dns_zone: "example.org")
+      expect(file.body).to include(%(  hostname   = "web"\n  domain     = "example.org"\n  admin_user))
+      expect(file.former_body).to eq(file.body.sub(%(  domain     = "example.org"\n), ""))
+      named = web(dns_zone: "example.org", dns_name: "shop")
+      expect(named.body).to include(%(  dns_name   = "shop"\n  domain     = "example.org"\n))
+      expect(named.former_body).to eq(named.body)
+      expect([ { "name" => "web", "dns_zone" => "example.org" }, { "name" => "web", "dns_zone" => "example.org", "dns_name" => "shop" }, { "name" => "web" } ]
+               .map { described_class.full_dns_name(_1) }).to eq([ "web-vm.example.org", "shop.example.org", nil ])
+    end
+
     it "gives a requested instance's volumes to cloud-init, which formats and mounts them at first boot (part 2)" do
       expect(web.body).to start_with(<<~HCL)
         module "web_cloud_init" {
           source = "../../modules/cloud-init"
 
           hostname   = "web"
+          domain     = "example.net"
           admin_user = var.admin_user
           ssh_keys   = var.admin_ssh_public_keys
 
@@ -247,7 +261,7 @@ RSpec.describe Generated::InstanceFile do
       expect(fixture.children.map { _1.basename.to_s }.sort).to eq((Generated::TenantRoot::FILES + [ "instance_web.tf", "volumes_old-web.tf" ]).sort)
       # Rebuilt once, so Infra CI validates the marker and the static MAC address too.
       expect(fixture.join("instance_web.tf").read).to eq(web(rebuild: "42", mac_address: "00:50:56:00:00:01").content)
-      kept = Generated::VolumesFile.new(tenant: "example", name: "old-web", volumes: [ { "name" => "logs", "size_gb" => 3, "path" => "volumes/old-web/logs.vmdk" } ])
+      kept = Generated::VolumesFile.new(tenant: "example", name: "old-web", volumes: [ { "name" => "logs", "size_gb" => 3, "path" => "volumes/old-web/logs.vmdk", "create_directories" => false } ]) # as a new volume has it
       expect(fixture.join("volumes_old-web.tf").read).to eq(kept.content)
       Generated::TenantRoot.files(tenant: "example", bucket: "tf-state-example").each { expect(fixture.join(_1.file).read).to eq(_1.content), _1.file }
       expect(Rails.root.join("../.github/workflows/infra-ci.yml").read).to include("tf-config/test-instance-file/*/")

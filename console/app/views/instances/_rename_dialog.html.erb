@@ -1,0 +1,57 @@
+<%# Rename (INSTANCE-RENAME, FR-2.3; mockup settings-rename-dialogs.html): its name, and its DNS name, which follows it until
+    it is edited (rename_controller). What it interrupts shows once something changes. The server checks both again. %>
+<%# locals: (instance:, rename:) %>
+<% back = setting_card_path(instance, :rename) %>
+<% errors = rename.errors %>
+<% blocked = setting_reason(:rename, rename) %>
+<% problems = errors[:base] unless blocked %>
+<% invalid = %i[name dns_label].find { errors[_1].any? } %>
+<div class="svc-scrim" aria-hidden="true"></div>
+<dialog id="rename_dialog" class="svc-dialog" open aria-labelledby="rename_dialog_title" data-controller="drawer<%= " rename" unless blocked %>" data-drawer-close-url-value="<%= back %>"
+        data-drawer-opener-value="rename_open" data-action="cancel->drawer#cancel"<% unless blocked %> data-rename-name-value="<%= instance.name %>" data-rename-label-value="<%= rename.old_label %>" data-rename-suffix-value="<%= rename.suffix %>"<% end %>>
+  <%= form_with model: rename, scope: :rename_request, url: rename_instance_path(instance), method: :post, data: { turbo: false }, html: { novalidate: true } do |f| %>
+    <div class="svc-dh">
+      <h2 id="rename_dialog_title">Rename <%= instance.name %></h2>
+      <%= link_to back, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %>
+    </div>
+    <div class="svc-db">
+      <% if blocked %>
+        <div class="notice-alert" role="alert"><p>Nothing was done. <%= blocked_why(instance, blocked) %>.</p></div>
+      <% else %>
+        <% if problems.any? %>
+          <div class="notice-alert" role="alert" id="rename_problems"><div><% problems.each do |message| %><p><%= message %></p><% end %></div></div>
+        <% end %>
+        <%# Whether the DNS name was edited, as the script says, and the one shown here: without the script, one left as it is follows the name. %>
+        <%= hidden_field_tag "rename_request[dns_shown]", rename.dns_label, id: nil %>
+        <%= f.hidden_field :dns_edited, value: ("1" if rename.dns_edited?), id: "rename_request_dns_edited", data: { rename_target: "edited" } %>
+        <% { name: "Name", dns_label: "DNS name" }.each do |field, label| %>
+          <% error = errors[field].first %>
+          <div class="svc-f">
+            <%= f.label field, label %>
+            <div class="flex items-center gap-2">
+              <%# Its own box, so that the one Rails puts around a field with an error is as wide. %>
+              <div class="min-w-0 flex-1"><%= f.text_field field, class: "fld font-mono", autocomplete: "off", autocapitalize: "none", spellcheck: false, autofocus: (true if field == (invalid || :name)), "aria-invalid": ("true" if error),
+                    "aria-describedby": ("rename_request_#{field}_error" if error), data: { rename_target: field == :name ? "name" : "label", action: "input->rename##{field == :name ? 'follow' : 'edited'}" } %></div>
+              <% if field == :dns_label %><span class="flex-none font-mono text-[13px]">.<%= rename.zone %></span><% end %>
+            </div>
+            <% if error %><span id="rename_request_<%= field %>_error" class="text-fail"><%= error %></span><% end %>
+          </div>
+        <% end %>
+        <p id="rename_keeps" data-rename-target="changed"<%= " hidden" unless rename.name_changes? || rename.dns_changes? %>><%= instance.name %> keeps running, with the same address, data and backups.</p>
+        <% if (interrupted = rename_interrupts(rename)) %>
+          <p id="rename_interrupts" data-rename-target="dns"<%= " hidden" unless rename.dns_changes? %>><%= interrupted %>.</p>
+        <% end %>
+        <div class="svc-callout" id="rename_stops" data-rename-target="dns"<%= " hidden" unless rename.dns_changes? %>>
+          <div class="flex gap-2.5">
+            <%= tag.svg(status_mark(:warn), width: 18, height: 18, viewBox: "0 0 24 24", class: "flex-none", "aria-hidden": "true") %>
+            <div class="min-w-0"><strong><span class="font-mono break-all"><%= rename.old_dns %></span> stops working right away.</strong> Update anything that uses it, such as deploy settings and GitHub variables.</div>
+          </div>
+        </div>
+      <% end %>
+    </div>
+    <div class="svc-df">
+      <%= link_to blocked ? "Close" : "Cancel", back, class: "btn-outline", data: { action: "drawer#close" } %>
+      <% unless blocked %><button type="submit" class="btn" data-rename-target="button">Rename</button><% end %>
+    </div>
+  <% end %>
+</dialog>

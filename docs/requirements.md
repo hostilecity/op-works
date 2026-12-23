@@ -37,7 +37,7 @@ Git is the system of record for infrastructure (DEC-01). The console writes gene
 - **Fix it once, in the image.** Disk layout, machine identity, hardening and agent pins are properties of the image, not of each VM. (DEC-05)
 - **Break-glass by hand.** Everything the console does is plain Terraform, Packer and Ansible in git, runnable from a laptop if the console is down.
 - **Same stack, same workflow.** The console is built like fleet-cmdb and Shadetree: Rails, ADRs, mockups before views. (DEC-02)
-- **Names follow today's pattern.** An instance `stg-shadetree` has the DNS name `stg-shadetree-vm.hostilecity.net`; nothing that exists is renamed.
+- **Names follow today's pattern.** An instance `stg-shadetree` has the DNS name `stg-shadetree-vm.hostilecity.net`; an instance keeps it until the owner renames it (FR-2.3). One requested since 2026-12-23 has no `-vm`: `web-1` is `web-1.example.net` (owner, HOSTNAME-FIELD), so a public app can't have an instance's name in the same domain.
 
 ## 3. Architecture
 
@@ -107,7 +107,10 @@ docs/
 ### FR-S.2 Approvals
 
 - A run that changes infrastructure (`apply`, image promotion, `service_apply`, `backup_apply`, retiring an instance) waits for an approval.
-- An approval needs a fresh second factor (TOTP) on the server, as in fleet-cmdb. (DEC-06)
+- An approval needs a second factor (TOTP, or a recovery code), checked on the server. One accepted code lasts for the working session: 8 hours from the last code, for that signed-in session only. Signing out, 2 hours idle or 12 hours signed in end it, and a page refreshing itself isn't activity. (DEC-06; owner, 2026-12-22)
+- A fresh second factor is a new code given for that action. It is always needed to request deleting a volume, replace a database, request removing Cloudflare Access protection, change an integration, or change the authenticator (a new phone, new recovery codes). No approval needs one. (Owner, 2026-12-22)
+- The console asks for a code in one dialog, when an action needs it. Pages and forms have no code box (owner, 2026-12-22), but for setting up a new authenticator and without JavaScript.
+- The audit log records which code an action relied on. (Owner, 2026-12-22)
 - An apply runs only from a merged commit on `main`, and only if that commit's plan is the one that was approved. If `main` moved, the plan is re-run and approved again.
 
 ### FR-S.3 Operator access
@@ -138,7 +141,7 @@ Renamed from Projects (owner, 2026-12-13, DEC-23): "project" becomes "tenant" in
 - **New tenants** are created from the console with a name and a posture (FR-6.7). Each gets a generated root at `tf-config/tenants/<name>/` with state prefix `tenants/<name>`. Tenants are database rows, so creating one needs no restart.
 - **Names.** A new tenant may share a legacy tenant's name: internally a legacy tenant's key is `legacy/<name>` and a new one's the plain name. Both show the name, and a legacy one carries a Legacy tag. Their pages are `/tenants/<name>` and `/tenants/legacy/<name>`. VM names are unique across all tenants.
 - Instances, service inputs and their secrets, backup policies, alerts and the overview are scoped to a tenant, and every list filters by it in its own filters (a Tenant select whose value is a query parameter, never carried to other pages), and each tenant has its own page (PROJECT-PAGES, owner, 2026-12-12). Images, the service catalog, integrations, sign-in and the audit log are shared; audit entries record the tenant.
-- The DNS zone is chosen per VM, independent of its tenant: each instance file names its zone, and the A record is `<name>-vm.<zone>` unless the instance sets another name. A move between tenants doesn't change it. The Cloudflare token covers every zone in use (NFR-1, DEC-23).
+- The DNS zone is chosen per VM, independent of its tenant: each instance file names its zone, and the A record is `<name>.<zone>`, or `<name>-vm.<zone>` for an instance made before HOSTNAME-FIELD, unless it was renamed to another. A move between tenants doesn't change it. The Cloudflare token covers every zone in use (NFR-1, DEC-23).
 - Plans and applies run per tenant root, so a plan for one tenant cannot change another's resources; a move between two tenants is one reviewed change that plans each root with its own credentials.
 
 ### FR-S.6 Look and feel
@@ -168,7 +171,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 
 ### FR-0.3 VM module
 
-- `tf-config/modules/vm/` creates one VM and its `<name>-vm` Cloudflare A record from a name, size, disk, image and network. (DEC-04)
+- `tf-config/modules/vm/` creates one VM and its Cloudflare A record from a name, size, disk, image and network. The record is the VM's name, or `<name>-vm` for one made before HOSTNAME-FIELD (2026-12-23). (DEC-04)
 - One existing VM (`sandbox`) is moved into the module with `moved` blocks and a plan that shows no changes.
 
 ### FR-0.4 One state per project
@@ -217,8 +220,8 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 
 - The overview shows instance count by state, the newest image, last night's backups, and what is waiting for approval.
 - Activity lists every change first, with one status each, filterable by tenant, type, instance and status. Every run stays reachable under Other activity, with the same filters and its log: runs that belong to no change by default, or every run. (Owner, 2026-12-21; ACTIVITY-CHANGES)
-- Except the system's scheduled reads for a VM's service tabs (the GitHub runner's every 5 minutes, PostgreSQL's hourly): while queued, running or once succeeded they're left out of Activity, Overview and a tenant's Activity tab; a failed or cancelled one is listed, a read someone started (Refresh) is listed like any run, and every read keeps its run page, linked from its VM's tab. (Owner, 2026-12-17)
-- The bell lists what waits on the owner on every page: approvals, failed applies, failed runs not superseded, backup problems and instances needing attention. It's read from the console's own records on each page load, with nothing stored or marked read, and an item goes once it's dealt with. (TOPBAR-BELL, owner, 2026-12-12)
+- Except the system's scheduled reads for a VM's service tabs (the GitHub runner's every 5 minutes, PostgreSQL's hourly): while queued, running or once succeeded they're left out of Activity and a tenant's Activity tab; a failed or cancelled one is listed, a read someone started (Refresh) is listed like any run, and every read keeps its run page, linked from its VM's tab. (Owner, 2026-12-17)
+- The bell lists what waits on the owner on every page: approvals, every change that needs attention, each once (owner, 2026-12-22), failed runs that belong to none of those and weren't run again, backup problems and instances needing attention. It's read from the console's own records on each page load, with nothing stored or marked read, and an item goes once it's dealt with. An empty bell means nothing needs the owner. (TOPBAR-BELL, owner, 2026-12-12)
 
 ### FR-1.5 Fleet agent version
 
@@ -244,18 +247,21 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 
 ### FR-2.2 Request a VM
 
-- The form takes name, DNS zone, size, disk, image, services and backup policy. The fleet agent is one of the services, **opt-in**, not offered where the image family has no agent release (FLEET-AGENT-SERVICE). It starts on a ready tenant's page and the VM goes into that tenant, on its VLAN; there is no network to choose (FR-6.7). Legacy tenants take no new VM. The DNS zone is one of those the Cloudflare token reached at its last passing check; with more than one, none is preselected and a request without one is refused (DEC-23).
+- The form takes hostname (name and domain), size, disk, image, services and backup policy. The fleet agent is one of the services, **opt-in**, not offered where the image family has no agent release (FLEET-AGENT-SERVICE). It starts on a ready tenant's page and the VM goes into that tenant, on its VLAN; there is no network to choose (FR-6.7). Legacy tenants take no new VM. The DNS zone is one of those the Cloudflare token reached at its last passing check; with more than one, none is preselected and a request without one is refused (DEC-23).
+- The form has four steps: Instance, Volumes, Services and Review. Volumes and Services can be skipped. Going back keeps what was typed, and nothing is requested until Review is submitted. (Owner, 2026-12-22; REQUEST-STEPS)
+- When the request has a volume, each service that stores data, one added because another needs it included, asks which disk it goes on, with none preselected. Review shows where each service's data will live. (Owner, 2026-12-22; REQUEST-STEPS)
 - When the agent is picked, the worker **pre-registers the host in fleet-cmdb** through its operator API when it installs the VM's services after the apply, and gets its one-time token; nothing is pasted. Picking it needs the fleet-cmdb integration set up. A host fleet-cmdb already has under that name is reused only if the console pre-registered it and it has never enrolled; otherwise the install fails and says why. (DEC-08, ADR 0015 as amended)
-- The name must be a valid hostname, unique across all tenants (a duplicate is refused with the tenant the existing VM is in), and not already in DNS. A VM's name is its vSphere name, hostname, fleet-cmdb host and access file name (DEC-23).
+- The name must be a valid hostname, unique across all tenants (a duplicate is refused with the tenant the existing VM is in), and without a DNS record in its zone already. The worker asks Cloudflare's API when it proposes the request; the console never looks a new name up in DNS. A VM's name is its vSphere name, hostname, fleet-cmdb host and access file name (DEC-23). A rename changes all but the fleet-cmdb host's, which the owner changes there (FR-2.3). A new VM can't take a name that another instance's backups are kept under.
 - Submitting writes `tf-config/tenants/<tenant>/instance_<name>.tf` (and its services file, FR-4.2), opens a pull request, runs the plan on it, and shows a plain summary made from that plan, with the plan and the changed files in Technical details (owner, 2026-12-21; CHANGE-PAGE).
 - On approval the console merges the pull request and the worker applies it (FR-S.2).
 - The token is never shown or stored: the worker gets it when it installs the agent and passes it to that Ansible run's environment only, from where the role hands it to the agent's installer on stdin. It never appears in git, a services file, the plan output, logs, Activity, a command line or the browser. A pre-registration that fails (fleet-cmdb down or refusing) fails that install, says why, and can be tried again.
 
-### FR-2.3 Resize and retire
+### FR-2.3 Rename, resize and retire
 
+- Rename changes an instance's name, its DNS name or both, through the same pull-request path and one approval: in the console, vSphere, DNS, access rules, tunnels and the server's own hostname. The DNS name follows the new name, with `-vm` only if it has that now, but can be edited; the old one stops working at once. The instance isn't restarted and keeps its address, volumes and backups. A plan that would delete or replace an instance, a volume or a disk is refused, whether the instance is protected or not. Each step that stops says what is true, and Try again finishes it. (owner, 2026-12-22; INSTANCE-RENAME)
 - Resize changes vCPU, memory or disk through the same pull-request path. A smaller disk is refused. A change that needs the VM off is shown in the plan and needs a confirmation.
 - Every VM, whether the console created it, it was imported or it moved between tenants, is written in one VM module shape, so Resize changes CPU, memory and disk the same way for each (owner, 2026-12-13, DEC-23).
-- The system disk grows from the Disks screen (FR-7.1), not Resize, with the same rules: it grows, never shrinks, and the guest grows its filesystem (owner, 2026-12-19, ADR 0017 amendment).
+- The system disk grows from the instance's Disks tab (FR-7.1), not Resize, with the same rules: it grows, never shrinks, and the guest grows its filesystem (owner, 2026-12-19, ADR 0017 amendment).
 - Retire removes the generated file, and its services file if it has one, through the same path, requires typing the instance's name, and is refused for a protected instance. Backups of a retired instance are kept until their policy expires them.
 - Once a retire is applied, the console retires the VM's host in fleet-cmdb, passing its hostname, if the console pre-registered it: that host, by the id fleet-cmdb gave it, and no other. A host enrolled by hand is left to the operator, with a link to it in fleet-cmdb. fleet-cmdb being down or refusing never blocks or undoes the retire: the change shows where the host stands and can try again. (ADR 0015)
 
@@ -264,9 +270,14 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 - Generated files carry a header saying so and a checksum of their content. If a generated file was edited by hand, the console refuses to overwrite it and shows the difference.
 - The console never edits a file it did not generate. Besides instance files, it generates a new tenant's `backend.tf`, `providers.tf` and `variables.tf`, and a move's `import_<name>.tf` and `removed_<name>.tf`. It deletes an emptied legacy tenant's whole root, hand-written files included, only when that root's state is empty and through a pull request the owner approves, and nothing else it didn't write (DEC-23).
 
+### FR-2.5 Reboot
+
+- An operator can reboot an instance from its page: a clean restart of its guest, confirmed in a dialog, with a second factor (FR-S.2), no pull request and no approval. It is refused while a change or a backup runs on it, and for the console's own instance. The page shows when it is back. (Owner, 2026-12-22)
+- A reboot and an apply on the same tenant's root never overlap: the earlier one goes first.
+
 ### Phase 2 acceptance criteria
 
-- [ ] **AC-2.1** Requesting a VM from the form produces one pull request with one new file, a plan of one VM and one DNS record, and after approval a running VM that resolves as `<name>-vm.hostilecity.net`
+- [ ] **AC-2.1** Requesting a VM from the form produces one pull request with one new file, a plan of one VM and one DNS record, and after approval a running VM that resolves as `<name>.<domain>` (`<name>-vm` before HOSTNAME-FIELD)
 - [ ] **AC-2.2** Growing a disk from 40 to 60 GB through the form ends with a root filesystem of about 60 GB inside the guest, with no shell session
 - [ ] **AC-2.3** A request that exceeds host capacity, a disk shrink, and a retire of a protected instance are each refused with the reason
 - [ ] **AC-2.4** An apply cannot run from an unmerged branch, and an approval without a valid second factor is refused
@@ -311,13 +322,15 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 - The first entries come from today's task files: Docker, Postgres container. The fleet agent and the backup agent are services too.
 - The GitHub Actions runner registers to one target per install, an organization or one repository, picked from the GitHub App's installations, with a count of runners for parallel jobs; target and count can be changed at any time, and Remove deregisters every runner (owner, 2026-12-19; RUNNER-REGISTRATION-SCOPE).
 - The fleet agent is added and removed at any time from a VM's Services tab (FLEET-AGENT-SERVICE): installing it gets a one-time token from fleet-cmdb and Ansible installs the pinned release, its signature checked against fleet-cmdb's release key at that release's tag, and enrolls it; a rerun changes nothing. Removing it, after the VM's name is typed, really uninstalls it and retires its host in fleet-cmdb. It isn't offered on an image family no agent release supports.
+- Plausible, web analytics for the owner's sites, runs on an instance with its own databases, and is opened at the hostname given at install (owner, 2026-12-22; PLAUSIBLE-SERVICE).
 
 ### FR-4.2 Install and drift
 
 - An instance's desired services and their non-secret inputs live in git beside its Terraform file (`tf-config/tenants/<tenant>/instance_<name>.services.yml`, or a legacy tenant's `tf-config/projects/<name>/`), so the pull request shows them. Secrets are referenced by name and injected by the worker.
 - Installing a service writes that file through a pull request; after merge the worker runs the role with `--limit <host> --tags <service>`.
 - A **Check** run uses `--check --diff` and changes nothing. The services page shows each install as in sync, drifted or failed, with the diff.
-- One apply happens outside a change: PostgreSQL's minor upgrade, from its tab with a fresh second factor, applies the postgres and backup_agent roles with variables that pull `postgres:17` again; the services file doesn't change, only the image, and it runs only while the last check is in step (SERVICE-TABS-POSTGRES, ADR 0003's amendment, for the owner's approval).
+- One apply happens outside a change: PostgreSQL's minor upgrade, from its tab with a second factor (FR-S.2), applies the postgres and backup_agent roles with variables that pull `postgres:17` again; the services file doesn't change, only the image, and it runs only while the last check is in step (SERVICE-TABS-POSTGRES, ADR 0003's amendment, for the owner's approval).
+- On the console's own instance, nothing the console does may take down the database, Docker or the instance its worker is using. So the web app and the worker both refuse there: backups with pgBackRest, or from it to pg_dump, PostgreSQL off Kamal's network, Restore with Replace, the minor upgrade, Restart services, a resize and a retire.
 
 ### FR-4.3 Inventory and inputs
 
@@ -392,7 +405,7 @@ The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 
 
 - Access to an exposure is requested for one of three sources: another instance, a whole network (public, protected or private), or the internet. An internet source is a port forward from OPNsense's WAN address to the exposure.
 - With tenants (FR-6.7, ADR 0021), the sources are a tenant, a legacy network or the internet. An instance source stays only for VMs still on a legacy network (proposed). A VM in a tenant takes them as its tenant's posture allows ([ADR 0024](decisions/0024-tenant-postures-explicit-egress.md), owner, 2026-12-15): public all of them; protected no internet; private only protected tenants, never a public or private tenant, a legacy network, a VM on one or the internet. Only public takes the internet (a port forward). A grant from its own tenant is refused as already allowed, and a grant the posture refuses is refused by the console, the generated access file and the network project's plan, never silently dropped.
-- A grant is a change request: a plan of the rules it adds, approval with a fresh second factor, and an apply from main. Revoking a grant is a change request too.
+- A grant is a change request: a plan of the rules it adds, approval with a second factor (FR-S.2), and an apply from main. Revoking a grant is a change request too.
 - An instance's page lists what it exposes and who may reach it; retiring an instance removes its exposures and grants in the same change.
 - Since ACCESS-PORTS (owner, 2026-12-16; approved and merged in pull requests #299 and #302): grants become **rules per tenant**. A rule is a source and the VM ports picked for it (its targets: explicit VM ports, never every VM or a port name), one rule per source; all of a tenant's rules and its outbound rules are one generated file, `tf-config/projects/network/access_tenant_<name>.tf`, changed only through a change request. A VM's page lists its exposed ports and the sources that reach each; retiring a VM takes it out of its tenant's rules in a change opened beside the retire, removing a rule left with no target. Today's per-VM files of a tenant's VMs move into its file in one change whose plan only moves and updates in place.
 
@@ -428,11 +441,13 @@ The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 
 
 - Cloudflare Tunnel (cloudflared) is a marketplace app installed on a VM in any tenant, one tunnel per install. Its routes, each a hostname to a VM and port, live in that VM's services file; Ansible renders cloudflared's local configuration from them, and the VM holds only the tunnel's credential (CLOUDFLARE-TUNNEL-SERVICE).
 - A route never creates, changes or removes an access rule or exposure: access is managed on the Access tabs as for any VM (owner, 2026-12-17). The tunnel and each route's DNS record are Terraform, generated by the console in the VM's tenant root and changed through a change like any other (owner, 2026-12-17: Terraform is the pattern); the root's Cloudflare token gains Cloudflare Tunnel Edit ([ADR 0003](decisions/0003-web-and-worker-split.md)'s amendment). A hostname that already has a record outside the root is refused until it is removed in Cloudflare.
+- An instance can be put in maintenance only while a console tunnel routes to it: its hostnames show a static page with a 503, served on the tunnel's instance. It is a button, with no pull request, and is audited. Services runs never turn the app back on. (Owner, 2026-12-22)
+- All of the instance's hostnames switch together, to one page kept in the repository. It needs a second factor (FR-S.2) and no approval. (Owner, 2026-12-22) It stays on until it is turned off.
 
 ### FR-6.9 Cloudflare Access
 
 - **Cloudflare Access** is a marketplace service, installed on the VM whose app the hostnames serve; it installs nothing on the VM and needs no other service. It is generated Terraform in the VM's tenant root (`access_control_<vm>.tf`, through `modules/access_control`), on the Cloudflare provider and token every root already uses, the token gaining **Account › Access: Apps and Policies › Edit** and **Access: Identity Providers › Read** ([ADR 0025](decisions/0025-cloudflare-access-allow-lists.md), approved by the owner on 2026-12-17). It is offered on an instance in a new tenant's root, whose generated `variables.tf` declares the variables it reads. Changes go through the usual pull request, plan, approval and apply.
-- A protected hostname has an allow list, the One-time PIN login method (looked up by the worker, never asked) and a session duration; bypass paths are Access applications on more specific paths with a Bypass policy for everyone. A bypass of the whole site (`/`, `/*`, `*`, or any path made only of `/` and `*`) is refused. An allow list's addresses live only in the console's database (ADR 0025, an exception to ADR 0001) and reach Terraform as a sensitive variable at plan and apply, so they are in Terraform state but never in git; saving a list is a plan of main with the new addresses, approved with a fresh second factor.
+- A protected hostname has an allow list, the One-time PIN login method (looked up by the worker, never asked) and a session duration; bypass paths are Access applications on more specific paths with a Bypass policy for everyone. A bypass of the whole site (`/`, `/*`, `*`, or any path made only of `/` and `*`) is refused. An allow list's addresses live only in the console's database (ADR 0025, an exception to ADR 0001) and reach Terraform as a sensitive variable at plan and apply, so they are in Terraform state but never in git; saving a list is a plan of main with the new addresses, approved with a second factor (FR-S.2).
 - Protecting a hostname that already has an Access application made outside op-works is refused until it is removed in Cloudflare. Drift is the hourly plan's, shown like any drift. Removing protection or a list's last address names what opens to the internet and needs the name typed and a fresh second factor (CLOUDFLARE-ACCESS-SERVICE).
 
 ### Access policy acceptance criteria
@@ -452,12 +467,13 @@ The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 
 - An instance can have volumes: virtual disks of their own, each with a name and a size in GB, declared in its generated instance file and attached to its VM. Each mounts at `/srv/<name>` by its filesystem label, formatted ext4 only the first time.
 - Adding and growing a volume are change requests. A volume is never shrunk. Deleting one is its own change request, with its name typed and a fresh second factor.
 - Growing a volume attached to an instance powers the instance off for the grow, which the plan shows and approval confirms; it starts again straight after, and the filesystem grows online. An unattached volume grows with no downtime (owner, 2026-12-20).
-- All disk management is on one Disks screen in the main navigation: every instance's system disk and every volume, attached or not, with their use and fill dates. Growing a system disk, and adding, growing, deleting and attaching a volume, happen there (owner, 2026-12-19, ADR 0017 amendment).
+- **An instance's disks are changed on its page's Disks tab** (owner, 2026-12-23): its system disk and each volume, with their use, fill dates and the services with data on them, and Grow, Add volume and Attach volume. Detach comes with VOLUME-DELETE-ATTACHED.
+- **The Disks screen** in the main navigation is the overview: every instance's system disk and every volume, attached or not, with their use and fill dates. An attached disk opens its instance's tab. Only an unattached volume is changed there: attached, grown or deleted (owner, 2026-12-19, ADR 0017 amendment; amended 2026-12-23).
 
 ### FR-7.2 Rebuild
 
 - An instance can be rebuilt on the current image: its VM and root disk are replaced, and its volumes, name, size, network, DNS record, grants and services are kept. The services are applied again after first boot.
-- A rebuild is a change request whose plan shows the VM replaced and each volume kept. If the instance has a database backup policy, the rebuild takes a backup first and stops if it fails; skipping it takes a fresh second factor and is audited.
+- A rebuild is a change request whose plan shows the VM replaced and each volume kept. If the instance has a database backup policy, the rebuild takes a backup first and stops if it fails; skipping it takes a second factor (FR-S.2) and is audited.
 - The backup is the instance's PostgreSQL backup (pg_dump or pgBackRest); the worker opens the change once it succeeds, holding the instance meanwhile. Data a service keeps on the system disk is listed, and the instance's name typed to confirm losing it. The worker shuts the instance down cleanly before the apply (owner, 2026-12-21, ADR 0017 amendment).
 - Each instance has a static MAC address the console assigns, at its request or, for an existing instance, at its first rebuild (when its address may change, that one time), and every rebuild keeps it. Its fleet agent keeps its fleet-cmdb host, re-enrolled (owner, 2026-12-21, ADR 0017 and ADR 0015 amendments).
 

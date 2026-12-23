@@ -15,7 +15,7 @@ module Runs
     # not set up, a box that won't open) fails the change too, as one in the work does.
     def secrets_for(run)
       change = change_request(run)
-      failing_change(change, from: self.class::CHANGE_STATE) { super }
+      failing_change(change, from: self.class::CHANGE_STATE) { super.merge(console_key_secrets(change)) }
     end
 
     private
@@ -27,6 +27,64 @@ module Runs
     # the plan's counts, with its technical details open.
     def waits_for_approval!(change, run, plan, head_sha:, base_sha:, workspace:, terraform: plan, services: nil)
       change.waiting_on!(plan_run: run, plan:, head_sha:, base_sha:, summary: change_summary(change, terraform, services || requested_services(change, workspace)))
+    end
+
+    MAKES_INSTANCE = %w[request rebuild].freeze
+
+    # The Instance access key, for a change that makes or rebuilds an instance: its public half goes on it
+    # (Runs::ConsoleKey). Refused without one: the console couldn't sign in to what it made.
+    def console_key_secrets(change)
+      return {} unless MAKES_INSTANCE.include?(change.kind)
+
+      access = Integration.for("vm_access")
+      raise Runs::Failure.new("refused", "#{Integrations::InstanceAccess.refusal(access)}: set it up in Settings, Integrations. Nothing was planned") unless access.set_up?
+
+      @console_key = Runs::ConsoleKey.new(access.credential)
+      Integrations::Checks::VmAccess.secrets(access.credential, "vm_access_key")
+    rescue CredentialBox::Unreadable, CredentialBox::NoKey
+      raise Runs::Failure.new("error", "a saved credential can't be opened by this worker: test the integrations in Settings")
+    end
+
+    # Whatever the change is for, an instance its plan makes, another's that is merged but not made yet included, gets the
+    # console's key or isn't made.
+    def refuse_keyless!(log, plan)
+      plan.managed_changes.each do |made|
+        next unless made["type"] == "vsphere_virtual_machine" && Array(made.dig("change", "actions")).include?("create")
+        next if console_key(log)&.given?(made)
+
+        why = @console_key ? "its first boot doesn't get the console's SSH key" : "set up Instance access in Settings, Integrations"
+        raise Runs::Failure.new("refused", "the plan would make #{made['address']}, which the console couldn't sign in to: #{why}. Nothing was changed", plan_again: true)
+      end
+    end
+
+    # Which key the change's instance gets, kept with the plan that has it, for the approval and the instance's record. One
+    # that isn't the approved one asks again even when git lists both, which leaves the plan the same: the page said another.
+    # A plan that no longer makes it (Plan again, once it exists) says nothing: it has the key it was made with.
+    def record_console_key(change, plan)
+      return unless MAKES_INSTANCE.include?(change.kind) && plan.makes?(change.instance_name)
+
+      @key_replaced = change.approved_plan_hash.present? && change.console_key.present? && change.console_key != @console_key.fingerprint
+      change.update_columns(console_key: @console_key.fingerprint)
+    end
+
+    # Why the merged commit's plan needs a new approval, or nil: main moved, it isn't the plan approved, or it powers off an
+    # instance and the approval didn't ask for that (ChangeRequest#needs_power_off). The last looks at the plan itself, so it
+    # holds whatever the fingerprint covers.
+    def unapproved(change, plan, moved)
+      why = [ moved ? "main moved after the approved plan" : (another_plan if @key_replaced || !plan.approved_as?(change.approved_plan_hash)), unasked_power_off(change, plan) ]
+      why.compact.join(", and ").presence
+    end
+
+    def another_plan = @key_replaced ? "the console's SSH key was replaced after the approval" : "the merged commit's plan isn't the approved one"
+
+    # The approval names each instance it lets the worker power off, from its plan's summary (ChangePage#power_off_names).
+    # One with no summary asked about "the instance", with no name to go by: then only whether it asked counts.
+    def unasked_power_off(change, plan)
+      return unless plan.power_off?
+
+      asked = change.needs_power_off ? change.plan_facts&.fetch("power_off", nil) || plan.powering_off : []
+      unasked = plan.powering_off - asked
+      "the plan would power off #{unasked.to_sentence}, which the approval didn't ask about" if unasked.any?
     end
 
     # What a file the console can't read says is nobody's bug. Anything else is, and is reported by its class and place
@@ -78,10 +136,13 @@ module Runs
       roots.each { |key, root| refuse_bound_values!(@root_workspaces[key], root) }
       plans = roots.to_h { |key, root| [ key, terraform_plan(log, @root_workspaces[key], root, lock:) ] }
       plan = plans.size == 1 ? plans.values.first : Runs::CombinedPlan.new(plans)
-      refuse_protected!(plan, change.root)
+      refuse_protected!(plan, change.root) unless change.kind == "rename" # its own check refuses a destroy of any instance, and the new address isn't the protected one's
+      refuse_console_loss!(plan, change)
       refuse_disk_changes!(plan, change)
       refuse_unexpected_plan!(plan, change)
       refuse_outside_access_apps!(plans, change)
+      refuse_keyless!(log, plan)
+      record_console_key(change, plan)
       plan
     end
 
@@ -140,6 +201,20 @@ module Runs
       raise Runs::Failure.new("refused", "the plan would destroy #{protected.to_sentence}, which #{protected.one? ? 'is' : 'are'} protected: nothing was changed")
     end
 
+    # A plan that destroys the console's own instance, protected or not, or powers it off, is refused, whatever it was for:
+    # the worker applying it would stop midway. A volume's Grow and a rebuild check the instance they shut down themselves
+    # (Runs::VolumeSequence#shut_down!); a rename's own check refuses a destroy of any instance.
+    def refuse_console_loss!(plan, change)
+      own = %w[volume_grow rebuild].include?(change.kind) ? [ change.instance_name ] : []
+      gone = change.kind == "rename" ? [] : Instance.current.where(tenant: change.root, address: plan.destroying).select { MoveRequest.console_vm?(_1) }.map(&:name) - own
+      raise Runs::Failure.new("refused", "the plan would destroy #{gone.first}, which runs this console: nothing was applied") if gone.any?
+
+      names = plan.powering_off - own
+      vm = names.find { |name| change.roots.any? { MoveRequest.console_named?(_1, name) } } or return
+
+      raise Runs::Failure.new("refused", "the plan would power off #{vm}, which runs this console: nothing was applied")
+    end
+
     # A plan that changes any VM's disks beyond growing one, whatever the change's kind (VM-ONE-SHAPE): a wrong disk label
     # would delete a disk, and the provider doesn't stop it (TerraformPlan#disk_refusals).
     # A volume's Delete may delete that one volume while no VM has it; an attached volume's Grow may grow it while its instance runs, as the
@@ -176,6 +251,7 @@ module Runs
       return if change.kind == "services" # Cloudflare Tunnel's: only its own module may change (Runs::TunnelWork#tunnel_terraform)
       return refuse_volume_plan!(plan, change) if ChangeRequest::VOLUME_CHANGE_KINDS.include?(change.kind)
       return refuse_rebuild_plan!(plan, change) if change.kind == "rebuild"
+      return refuse_rename_plan!(plan, change) if change.kind == "rename"
 
       address = "module.#{change.instance_name}"
       action = plan.instances.find { _1.address == address }&.planned_action
@@ -317,6 +393,10 @@ module Runs
     # A move's three plans (TENANT-MOVE): the move check (Runs::MoveCheck) on each root's, all imports due, as the approval
     # binds them. A resume checks each root's re-plan itself (Runs::MoveWork).
     def refuse_move_plan!(plan, change) = Runs::MoveCheck.new(change, first: true).check!(plan.plans)
+
+    # A rename's plans (INSTANCE-RENAME): the rename check (Runs::RenameCheck) on every root's. The first one must rename
+    # everything; once an apply of it was started, what is left may be less.
+    def refuse_rename_plan!(plan, change) = Runs::RenameCheck.new(change, first: change.untouched?).check!(plan)
 
     # A move's tidy change and its revert change nothing: each root's plan must show no changes (ADR 0023 point 5).
     def refuse_unless_empty!(plan, change)

@@ -28,9 +28,58 @@ class ChangeSteps
   FLEET_STATES = { "retired" => :done, "absent" => :done, "by_hand" => :done, "retire_failed" => :failed, "unchecked" => :failed }.freeze
   SHOWN = %w[applying applied failed].freeze
 
-  def initialize(change)
+  # Applied changes that may be other than done, for all that columns say: a run that follows one hasn't succeeded, its
+  # own apply still goes on, its host or its filesystem waits. Every other applied change is done, so a list needs no
+  # steps for it (ChangePage.for). It may name too many, never too few.
+  UNDECIDED = <<~SQL.squish.freeze
+    change_requests.filesystem_ungrown_at IS NOT NULL OR change_requests.fleet_state IN ('unchecked', 'retire_failed', 'retiring')
+    OR EXISTS (SELECT 1 FROM runs WHERE runs.id = change_requests.apply_run_id AND runs.state NOT IN ('succeeded', 'failed', 'cancelled'))
+    OR EXISTS (SELECT 1 FROM change_steps LEFT JOIN runs ON runs.id = change_steps.run_id
+               WHERE change_steps.change_request_id = change_requests.id AND change_steps.apply_run_id = change_requests.apply_run_id
+               AND (change_steps.state = 'failed' OR (change_steps.state = 'follows' AND runs.state IS DISTINCT FROM 'succeeded')))
+    OR (change_requests.kind = 'rename' AND change_requests.rename_facts->'left' <> '{}')
+    OR (change_requests.kind = 'volume_grow'
+        AND EXISTS (SELECT 1 FROM change_steps WHERE change_steps.change_request_id = change_requests.id AND change_steps.apply_run_id = change_requests.apply_run_id)
+        AND NOT EXISTS (SELECT 1 FROM change_steps WHERE change_steps.change_request_id = change_requests.id AND change_steps.apply_run_id = change_requests.apply_run_id
+                        AND change_steps.name = 'grow_filesystem'))
+  SQL
+
+  def self.undecided = ChangeRequest.where(state: "applied").where.not(kind: ChangeRequest::LEGACY_KINDS).where(UNDECIDED)
+
+  # The applied change each of these failed follow-up runs may be of, by run id: the one that recorded it as a step or whose
+  # tenant it is for (Run.parts), else, as a retry names no change of its own, the last whose step of that kind the
+  # instance had before it. stands says whether it is.
+  def self.changes_of(runs)
+    found = Run.parts(runs)
+    retries = runs.reject { found[_1.id] }
+    return found if retries.empty?
+
+    names = ChangeStep::FOLLOWS.select { |_, type| retries.map(&:job_type).include?(type) }.keys
+    rows = ChangeStep.where(state: "follows", name: names).joins(:change_request).includes(:change_request)
+                     .where(change_requests: { state: "applied", root: retries.map(&:root).uniq }).order(id: :desc).to_a
+    known = InstanceNames.new
+    retries.each do |run|
+      row = rows.find do |step|
+        change = step.change_request
+        ChangeStep::FOLLOWS[step.name] == run.job_type && step.created_at <= run.created_at && change.root == run.root && known.now(change.root, change.instance_name, since: change.created_at, at: run.created_at) == run.parameters["instance"]
+      end
+      found[run.id] = row.change_request if row
+    end
+    found
+  end
+
+  # history: shared by the changes of a list (ChangePage.for).
+  def initialize(change, history: ChangeHistory.new([ change ]))
     @change = change
+    @history = history
     @name = change.instance_name
+  end
+
+  # Whether a failed run of a follow-up's work came after this change's step was done, or did other work than its: then it
+  # is a failure of its own. Otherwise the step is what it, or a run after it, came to.
+  def apart?(run)
+    of_step = to_a.find { ChangeStep::FOLLOWS[_1.name] == run.job_type }&.run
+    of_step.nil? || of_step.id < run.id
   end
 
   def to_a = (@to_a ||= build)
@@ -47,6 +96,12 @@ class ChangeSteps
 
   # Whether the worker still has some of an applied change to do.
   def unfinished? = any? && (applying_still? || to_a.any?(&:unfinished?))
+
+  # The step the worker is on or that is due next, as what is happening: "Growing the disk"; nil for none.
+  def doing
+    step = to_a.find(&:unfinished?) or return
+    step.name == "final_checks" ? step.label : Wording.doing(step.failing.upcase_first)
+  end
 
   def finished_at = to_a.filter_map(&:finished_at).max
 
@@ -66,17 +121,29 @@ class ChangeSteps
 
   def moved? = place.tenants.many?
 
+  # The name it has now, where a later rename may have changed it.
+  def name_now = place.names.last.first
+
   # Why nothing is left to do about what this change didn't finish, or nil: what it is about is gone since (:gone, the
   # instance or a tenant change's tenant); a later rebuild made the instance again, volumes and services included
-  # (:rebuilt); or it is a rebuild whose instance moved, which can't be tried again (RebuildRequest.retry_change), with
-  # its services applied since or none to apply (:moved).
+  # (:rebuilt); or it is a rebuild whose instance moved, which can't be tried again (RebuildRequest.retry_change), with its services applied since
+  # or none to apply (:moved); or its containers were to be restarted, and its services have no Docker any more (:no_docker).
   def over
-    return (:gone unless Tenant.current.exists?(key: @change.tenant_key)) if @change.kind == "tenant"
+    return (:gone unless @history.tenant?(@change.tenant_key)) if @change.kind == "tenant"
     return :gone if place.gone_at
+    return (:moved if stopped && moved?) if @change.kind == "rename"
     return unless stopped && (@change.kind == "rebuild" || REMADE.include?(stopped.name))
-    return :rebuilt if place.rebuilt
+    return :rebuilt if place.rebuilt_at
+    return (:no_docker if no_docker?) if stopped.name == "restart_containers"
 
     :moved if @change.kind == "rebuild" && moved? && (@change.services_plan_hash.nil? || services_changed_since(rows.fetch([ stopped.name, nil ])))
+  end
+
+  # Whether main's services of the instance are known, and Docker isn't one: none at all counts, a file that can't be read
+  # doesn't, nor an instance no plan has read yet.
+  def no_docker?
+    recorded = @history.services([ tenant ], name_now)
+    recorded.present? && recorded.problem.blank? && !recorded.services.key?("docker")
   end
 
   # What a rebuild does over for any change before it: the services and their containers. A volumes run says for itself.
@@ -98,7 +165,7 @@ class ChangeSteps
 
   private
 
-  def records = (@records ||= @change.steps.includes(:run, :apply_run).group_by(&:apply_run_id))
+  def records = (@records ||= (@change.steps.loaded? ? @change.steps : @change.steps.includes(:run, :apply_run)).group_by(&:apply_run_id))
 
   # The latest of each, where the first was: a rebuild's volumes run, tried again, starts its services' install again.
   def rows = (@rows ||= records.fetch(@change.apply_run_id, []).index_by { [ _1.name, _1.subject ] })
@@ -107,49 +174,56 @@ class ChangeSteps
 
   def apply_run = @change.apply_run
 
-  # tenants: those the instance has been in since, oldest first. gone_at: when it went, or nil. rebuilt: made again since.
-  Place = Data.define(:tenants, :gone_at, :rebuilt)
+  # tenants: those the instance has been in since, oldest first. names: [each name it had since, when it took it], the same
+  # way. gone_at and rebuilt_at: when it went, and when it was last made again, or nil.
+  Place = Data.define(:tenants, :names, :gone_at, :rebuilt_at) do
+    def name_at(time) = names.reverse_each.find { |_, from| from.nil? || from <= time }.first
+  end
 
-  # Followed through the changes applied since. A request for the name ends the old instance, whatever became of it.
+  # Followed through the changes since, a rename to another name included (INSTANCE-RENAME). A request for its name ends the
+  # old instance, whatever became of it, and so does another's rename to it.
   def place
     @place ||= begin
       tenants = [ @change.root ]
-      rebuilt = false
-      gone_at = nil
-      later_changes.each do |later|
-        break gone_at = later.apply_run&.started_at || later.updated_at if later.kind == "request" || (later.kind == "retire" && later.root == tenants.last)
+      names = [ [ @name, nil ] ]
+      rebuilt_at = gone_at = nil
+      @history.later_changes(@change).each do |later|
+        here = later.root == tenants.last
+        if later.kind == "rename"
+          next unless later.name_changes?
+          next names << [ later.instance_name, later.renamed_at ] if here && later.renamed_from == names.last.first
+        end
+        next unless later.instance_name == names.last.first
+
+        at = later.apply_run&.started_at || later.updated_at
+        break gone_at = at if %w[request rename].include?(later.kind) || (later.kind == "retire" && here)
 
         tenants << later.root if later.kind == "move" && later.source_root == tenants.last
-        rebuilt ||= later.kind == "rebuild" && later.root == tenants.last
+        rebuilt_at = at if later.kind == "rebuild" && here
       end
-      Place.new(tenants:, gone_at: gone_at || removed_at(tenants.last), rebuilt:)
+      Place.new(tenants:, names:, gone_at: gone_at || removed_at(tenants.last, names.last.first), rebuilt_at:)
     end
   end
 
-  def later_changes
-    file = ChangeRequest.sanitize_sql_like("instance_#{@name}.tf")
-    ChangeRequest.where(kind: %w[request move rebuild retire], state: "applied", id: (@change.id + 1)..).where("target_path LIKE ?", "%/#{file}").order(:id)
-  end
-
   # Gone from git and vSphere without the console. One not listed yet, as after a request, isn't.
-  def removed_at(tenant)
-    Instance.where(tenant:, name: @name).where(removed_at: @change.created_at..).pick(:removed_at)
-  end
+  def removed_at(tenant, name) = @history.removed_at(tenant, name)&.then { _1 if _1 >= @change.created_at }
 
   # Applied, and its run still has what follows it to start.
   def applying_still? = @change.applied? && !apply_run.finished?
 
   def build
     return [] unless SHOWN.include?(@change.state) && apply_run
-    return [] if (rows.empty? && !apply_run.queued?) || (@change.failed? && checked_since?)
+    left = @change.rename_left? # shown even when its last try ended before its first step
+    return [] if (rows.empty? && !apply_run.queued? && !left) || (@change.failed? && checked_since?)
 
     taken = rows.values.map { own(_1) }
     taken.insert(1, *before_resume) if taken.any?
+    taken = renamed(taken) if @change.kind == "rename" && (taken.any? || left)
     with_fleet(taken) + ahead(taken)
   end
 
   # Tried again since: what failed is its new check, not this apply.
-  def checked_since? = Run.where(job_type: %w[propose service_propose], id: (@change.apply_run_id..)).where("parameters->>'change_request' = ?", @change.id.to_s).exists?
+  def checked_since? = @history.last_check(@change).to_i >= @change.apply_run_id
 
   def own(row)
     return following(row) if row.follows?
@@ -159,6 +233,7 @@ class ChangeSteps
     state = ended ? ended_as(row) : row.state.to_sym
     by_hand = row.note == "restart_by_hand" && RESTARTING.include?(@change.move_step)
     state = :waiting if by_hand
+    state = rename_left?(row.name) ? :failed : :done if @change.kind == "rename" && carried_out?(row) # whatever its run came to
     step(row.name, row.subject, state:, note: by_hand ? "vSphere wouldn't restart it. Restart it yourself now, if you haven't already." : note(row.note), run:, started_at: row.started_at,
                                 finished_at: ended ? run.finished_at : row.finished_at, lines: row.first_line..row.last_line)
   end
@@ -198,25 +273,32 @@ class ChangeSteps
   # rebuild's volumes run must be its own (Runs::ApplyJob#rebuilt). After the instance went, a run is another's.
   def tried_again(row)
     type = ChangeStep::FOLLOWS.fetch(row.name)
-    runs = Run.where(job_type: type, created_at: row.created_at..place.gone_at)
-    runs = runs.where("id > ?", row.run_id) if row.run_id
+    runs = @history.runs(type).select { since?(_1, row) && (row.run_id.nil? || _1.id > row.run_id) }
     runs = case type
-    when "service_install" then of_change(runs)
-    when "volumes", "services_restart" then of_instance(@change.kind == "rebuild" ? of_change(runs) : runs)
-    else runs.where(root: @change.tenant_key).where.not(id: ChangeStep.where.not(change_request_id: @change.id).where.not(run_id: nil).select(:run_id))
+    when "service_install" then runs.select { of_change?(_1) }
+    when "volumes", "services_restart" then runs.select { of_instance?(_1) && (@change.kind != "rebuild" || of_change?(_1)) }
+    else runs.select { _1.root == @change.tenant_key && !@history.of_another?(_1, @change) }
     end
-    done = runs.where(state: "succeeded").order(:id).last
-    done || (services_changed_since(row) if type == "service_install") || runs.order(:id).last
+    runs.reverse_each.find(&:succeeded?) || (services_changed_since(row) if type == "service_install") || runs.last
   end
 
-  def of_change(runs) = runs.where("parameters->>'change_request' = ?", @change.id.to_s)
+  # After the step was due, and before the instance went or a rebuild did the step's work over.
+  def since?(record, row)
+    ends = place.gone_at || (place.rebuilt_at if REMADE.include?(row.name))
+    record.created_at >= row.created_at && (ends.nil? || record.created_at <= ends)
+  end
 
-  def of_instance(runs) = runs.where(root: place.tenants).where("parameters->>'instance' = ?", @name)
+  def of_change?(run) = run.parameters["change_request"].to_s == @change.id.to_s
+
+  def of_instance?(run) = place.tenants.include?(run.root) && run.parameters["instance"] == place.name_at(run.created_at)
 
   # A services change of the instance applied since: it installed them, as Check and approve does.
   def services_changed_since(row)
-    ChangeRequest.where(kind: "services", state: "applied", root: place.tenants, created_at: row.created_at..place.gone_at).order(:id).reverse_each.find { _1.instance_name == @name }&.apply_run
+    applied = place.names.flat_map { |name, _| @history.services_changes(name) }.uniq.sort_by(&:id)
+    applied.reverse_each.find { |change| place.tenants.include?(change.root) && change.instance_name == place.name_at(change.created_at) && change.created_at >= row.created_at && before_gone?(change) }&.apply_run
   end
+
+  def before_gone?(record) = place.gone_at.nil? || record.created_at <= place.gone_at
 
   # A resumed move goes on where it stopped: what it did before that is done, in the attempt that did it.
   def before_resume
@@ -235,6 +317,20 @@ class ChangeSteps
   MOVED = { "target_applied" => "release", "forgotten" => "outbound_rules", "network_applied" => "restart_instance", "restarted" => "new_address", "addressed" => "dns_name", "dns" => "move_records" }.freeze
 
   def moved_to(order) = order.index(MOVED[@change.move_step]) || 1
+
+  # Whether a step of a rename is left (RenameChange#rename_left).
+  def rename_left?(name) = (name == "rename_hostnames" && @change.left_tunnels.any?) || (name == "rename_hostname" && @change.hostname_left?)
+
+  # A rename's steps in its own order, with those that an earlier attempt did, or that what came later settled.
+  def renamed(taken)
+    order = plan.map(&:first)
+    before = records.values.flatten.select(&:done?).index_by(&:name)
+    did = if @change.rename_applied? then order.reject { rename_left?(_1) }
+    else @change.rename_step ? %w[rename_instance] : []
+    end
+    missing = did - taken.map(&:name)
+    (taken + missing.map { |name| before[name] ? own(before[name]) : step(name, nil, state: :done, note: "Done earlier") }).sort_by { order.index(_1.name) || order.size }
+  end
 
   # fleet-cmdb's step comes right after what removed the agent.
   def with_fleet(taken)
@@ -264,6 +360,7 @@ class ChangeSteps
   end
 
   def ahead_step(name, subject)
+    return step(name, subject, state: :unstarted) if rename_left?(name) && @change.applied?
     return step(name, subject, state: :next) unless name == "grow_filesystem" && @change.applied?
 
     run = grown_since
@@ -276,6 +373,7 @@ class ChangeSteps
   def left_of_applied?(name, taken)
     case name
     when "grow_filesystem" then @change.filesystem_ungrown_at.present? || grown_since.present? || place.gone_at.present?
+    when "rename_hostnames", "rename_hostname" then rename_left?(name)
     when "install_services" then @change.kind == "rebuild" && @change.services_plan_hash.present? && taken.any? { _1.name == "check_volumes" && _1.state != :done }
     end
   end
@@ -284,7 +382,7 @@ class ChangeSteps
   def grown_since
     return @grown_since if defined?(@grown_since)
 
-    @grown_since = of_instance(Run.where(job_type: "volumes", state: "succeeded", id: (@change.apply_run_id..), created_at: ..place.gone_at)).order(:id).first
+    @grown_since = @history.runs("volumes").find { _1.succeeded? && _1.id >= @change.apply_run_id && of_instance?(_1) && before_gone?(_1) }
   end
 
   # Every step of the change's kind, in the order its job takes them (the spec's table).
@@ -311,8 +409,14 @@ class ChangeSteps
     when "access_list" then [ *@change.roots.map { [ "update_access", _1 ] }, "save_list" ]
     when "tenant" then TENANT_PLANS.fetch(@change.tenant_step)
     when "move" then [ *MOVE_PLAN, ("restart_containers" if services&.services.to_h.key?("docker")) ].compact
+    when "rename" then rename_plan
     else PLANS.fetch(@change.kind, [])
     end
+  end
+
+  # Only the steps it has something to do in (Runs::RenameWork).
+  def rename_plan
+    [ "rename_instance", ("rename_rules" if @change.renames_rules?), ("rename_hostnames" if (@change.dns_changes? && @change.rename_tunnels.any?) || @change.left_tunnels.any?), ("rename_hostname" if @change.name_changes? || @change.hostname_left?) ].compact
   end
 
   # An instance that is off isn't shut down or started, and one grown by an earlier run isn't either.
@@ -330,7 +434,7 @@ class ChangeSteps
   end
 
   # The instance's services as main has them: in the source until a move's records have moved.
-  def services = (@services ||= InstanceService.where(tenant: [ @change.root, @change.source_root ].compact, name: @name).first)
+  def services = @history.services([ @change.root, @change.source_root ].compact, @name)
 
   # Whether a rebuild installs services: known once applied (Runs::ApplyJob#request_services_plan), else by main's.
   def services? = @change.applied? ? @change.services_plan_hash.present? : services.present?
@@ -370,13 +474,26 @@ class ChangeSteps
     when "move_records" then [ "Move its services, backups and history", "move #{@name}'s services, backups and history" ]
     when "connect" then [ "Connect #{@name} to #{@change.target_label}'s network" ]
     when "release" then [ "Release it from #{@change.source_label}", "release #{@name} from #{@change.source_label}" ]
+    when "rename_instance", "rename_hostnames" then rename_words(name)
+    when "rename_hostname" then [ "Change its hostname", "change #{@name}'s hostname" ]
     when "put_files_back" then [ "Put its files back", "put #{@name}'s files back" ]
     when "update_access" then [ @change.roots.size > 1 ? "Update Cloudflare Access for #{Tenants::Roots.label(subject)}" : "Update Cloudflare Access", "update Cloudflare Access" ]
     else tenant_words(name)
     end
   end
 
+  def rename_words(step)
+    if step == "rename_hostnames"
+      hosts = @change.rename_hostnames
+      return [ "Point #{hosts.one? ? hosts.first : 'its hostnames'} at its new name", "point #{hosts.one? ? hosts.first : "#{@name}'s hostnames"} at its new name" ]
+    end
+
+    what = [ ("name" if @change.name_changes?), ("DNS name" if @change.dns_changes?) ].compact.to_sentence
+    [ "Change its #{what}", "change #{@change.renamed_from}'s #{what}" ]
+  end
+
   WORDS = {
+    "rename_rules" => [ "Update access rules" ],
     "final_checks" => [ "Final checks", "finish the final checks" ], "grow_disk" => [ "Grow the disk" ], "grow_filesystem" => [ "Grow the filesystem" ], "delete_disk" => [ "Delete the disk" ],
     "uninstall_agent" => [ "Uninstall the agent" ], "stop_tunnel" => [ "Stop the tunnel" ], "remove_runner" => [ "Remove the runner" ], "update_tunnel" => [ "Update the tunnel in Cloudflare" ],
     "delete_tunnel" => [ "Delete it in Cloudflare", "delete the tunnel in Cloudflare" ], "update_firewall" => [ "Update the firewall" ], "save_list" => [ "Save the list" ],

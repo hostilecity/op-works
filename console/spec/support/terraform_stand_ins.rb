@@ -41,18 +41,21 @@ RSpec.shared_context "terraform stand-ins" do
   before do
     {
       "vsphere" => [ { server: "esxi.lan", user: "svc-console" }, "vsphere-#{'p' * 20}" ],
-      "cloudflare" => [ { zones: "example.net" }, "cf-token-#{'c' * 30}" ],
       "state_bucket" => [ { bucket: "tf-state-example", prefixes: "projects/, tenants/" },
-                          { type: "service_account", private_key_id: "0123456789abcdef0123456789abcdef01234567", private_key: OpenSSL::PKey::RSA.new(2048).to_pem,
+                          { type: "service_account", private_key_id: "0123456789abcdef0123456789abcdef01234567", private_key: BackupBundle.rsa("state").to_pem,
                             client_email: "state@example.iam.gserviceaccount.com" }.to_json ]
     }.each { |provider, (settings, secret)| Integration.transaction { Integration.for(provider).change!(settings:, secret:, actor: operator) } }
+    cloudflare_checked!("example.net")
+    vm_access!
+    # Cloudflare has no record of a requested instance's name, unless an example says so (Runs::CloudflareRecords).
+    stub_request(:get, %r{\Ahttps://api\.cloudflare\.com/client/v4/zones/\h{32}/dns_records\?name=}).to_return(status: 200, body: { result: [] }.to_json, headers: { "Content-Type" => "application/json" })
     infrastructure_app!(actor: operator)
     FileUtils.cp(file_fixture("plan_fleet.json"), fake.join("plan.json"))
     answer("plan_exit", "2")
     answer("head", main_sha) # what HEAD is after clone; a commit writes the next one
     answer("next_head", "b" * 40)
     answer("parent", main_sha) # the merge commit's first parent
-    record = %(ruby -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..], dir: Dir.pwd, env: ENV.to_h }.to_json) }' -- "$(basename "$0")" "$@")
+    record = %(ruby --disable-gems -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..], dir: Dir.pwd, env: ENV.to_h }.to_json) }' -- "$(basename "$0")" "$@")
     fake.join("git").write(<<~SH)
       #!/bin/sh
       FAKE_CALLS="#{fake}/calls"; export FAKE_CALLS

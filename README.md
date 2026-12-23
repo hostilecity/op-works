@@ -6,14 +6,11 @@ A Rails console, in [`console/`](console/README.md), that will turn the manual s
 
 ## Running Terraform
 
-VMs live in one Terraform root per tenant, each with its own state (ADR 0010, ADR 0023). The legacy tenants' roots are the former projects', `tf-config/projects/<name>/`; `ls tf-config/projects` shows those still on main, beside the two system roots, `network` and `host`. As of 2026-12-14:
+VMs live in one Terraform root per tenant, each with its own state (ADR 0010, ADR 0023). The legacy tenants' roots are the former projects', `tf-config/projects/<name>/`; `ls tf-config/projects` shows those still on main, beside the two system roots, `network` and `host`. As of 2026-12-23:
 
 | Legacy tenant | Root | VMs |
 |---|---|---|
-| homealert | `tf-config/projects/homealert/` | `security` |
-| fleet | `tf-config/projects/fleet/` | `fleet`, `sandbox` |
-| shadetree | `tf-config/projects/shadetree/` | `shadetree`, `stg-shadetree` |
-| platform | `tf-config/projects/platform/` | `lb`, and the Phase 0 spike VMs when switched on |
+| platform | `tf-config/projects/platform/` | `console`, `lb`, and the Phase 0 spike VMs when switched on |
 
 Each one's VMs move out into new tenants from the console, and once its state is empty the console deletes the whole root folder in one reviewed pull request (LEGACY-TENANT-DELETE). Its row then goes from this table, and its commands from those below, by hand, and its name goes into `deleted_legacy_tenants` in `console/config/console.yml`, so a console database made from scratch never seeds it again; its state object, `projects/<name>/default.tfstate`, stays in the bucket, empty, for you to delete with `gsutil rm` if you want.
 
@@ -30,9 +27,9 @@ gcloud auth login
 - Variable values are split in two (ADR 0012). Non-secret values are committed: those every project shares in `tf-config/shared.tfvars`, such as the SSH public keys and the fleet agent settings, and a project's own in its `terraform.auto.tfvars`. The console's plans read them from git. Credentials (vSphere, Cloudflare) stay in `tf-config/terraform.tfvars`, ignored by git. `tf-config/bin/tf` runs a project with both files:
 
 ```
-tf-config/bin/tf fleet init          # a legacy tenant's root, while it's on main; again after adding or changing a module
-tf-config/bin/tf fleet plan
-tf-config/bin/tf fleet apply
+tf-config/bin/tf platform init       # a legacy tenant's root, while it's on main; again after adding or changing a module
+tf-config/bin/tf platform plan
+tf-config/bin/tf platform apply
 tf-config/bin/tf tenants/web plan    # a new tenant's root, tf-config/tenants/web
 ```
 
@@ -107,7 +104,7 @@ Notes:
 
 ### Services: Docker and PostgreSQL
 
-Docker and the PostgreSQL container are Ansible roles in [`ansible/roles/`](ansible/roles), each with a catalog entry (`meta/console.yml`, ADR 0009). Which VM runs which service, and with what inputs, is in each instance's `tf-config/projects/<project>/instance_<name>.services.yml`. The console generates these files; don't edit them by hand. The inventory is generated from those files by [`ansible/inventory.py`](ansible/inventory.py), so there is no `hosts` file to keep. A secret input, such as a database password, names an environment variable; set it when you run.
+Docker and the PostgreSQL container are Ansible roles in [`ansible/roles/`](ansible/roles), each with a catalog entry (`meta/console.yml`, ADR 0009). Which VM runs which service, and with what inputs, is in each instance's `tf-config/projects/<project>/instance_<name>.services.yml`. The console generates these files; don't edit them by hand. The inventory is generated from those files by [`ansible/inventory.py`](ansible/inventory.py), so there is no `hosts` file to keep. Plausible (web analytics, [spec](docs/backlog/specs/plausible-service.md)) is a role of the same kind. A secret input, such as a database password, names an environment variable; set it when you run.
 
 Break-glass runs from a laptop, in `ansible/` (`ansible.cfg` points at the inventory):
 
@@ -143,5 +140,5 @@ In the Shadetree repository's GitHub environments, set `TRUSTED_PROXIES` to `172
 
 ### Shadetree email (moved)
 
-Shadetree's SES sending, Email Routing, the support-email Worker and their getshadetree.com DNS records moved to the Shadetree repository's `infra/` directory (its ADR 0026; op-works ADR 0010, #54). Their setup docs are in Shadetree's `infra/README.md`. op-works keeps only the Shadetree VMs (`tf-config/projects/shadetree/`).
+Shadetree's SES sending, Email Routing, the support-email Worker and their getshadetree.com DNS records moved to the Shadetree repository's `infra/` directory (its ADR 0026; op-works ADR 0010, #54). Their setup docs are in Shadetree's `infra/README.md`. op-works keeps only the Shadetree VMs (`tf-config/tenants/shadetree/`).
 

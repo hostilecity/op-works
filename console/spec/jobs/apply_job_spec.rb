@@ -66,6 +66,31 @@ RSpec.describe Runs::ApplyJob do
     expect(change.steps.first.started_at).to eq(started)
   end
 
+  # HOSTNAME-FIELD: days may have passed since its pull request opened.
+  it "looks for a requested instance's names once more before the merge, and merges nothing when one is taken or Cloudflare can't say" do
+    created = Runs::TerraformPlan.new(fleet_plan_with("stg-fleet", "create"))
+    plan_json(created.instance_variable_get(:@plan))
+    write = { "name" => "stg-fleet", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "dns_name" => "stg-fleet", "disk_label" => "disk0",
+              "image_ovf" => "/rails/storage/images/d.ova" }
+    change.update!(kind: "request", files: [ { "write" => write } ], plan_hash: created.fingerprint)
+    apply = lambda do
+      expect(approve).to be(true)
+      described_class.perform_now(change.reload.apply_run_id)
+      change.reload
+    end
+    lookup = %r{/dns_records\?name=stg-fleet\.example\.net\z}
+    stub_request(:get, lookup).to_return({ status: 200, body: { result: [ { name: "stg-fleet.example.net", type: "A" } ] }.to_json, headers: { "Content-Type" => "application/json" } }, { status: 502 })
+    expect(apply.()).to have_attributes(state: "waiting_for_approval", approved_at: nil, failure: "stg-fleet.example.net already has a DNS record in Cloudflare: remove it there, then approve it again, " \
+                                                                                                 "or reject this change and choose another name. Nothing was merged")
+    expect(apply.()).to have_attributes(state: "waiting_for_approval", failure: "Cloudflare didn't answer the record lookup for stg-fleet.example.net (HTTP 502): nothing was merged. Wait a moment, then approve it again")
+    stub_request(:get, lookup).to_return(status: 200, body: { result: [] }.to_json, headers: { "Content-Type" => "application/json" })
+    web = Instance.create!(tenant: "legacy/fleet", name: "web", address: "module.web", in_git: true, in_state: true, dns_name: "stg-fleet.example.net")
+    expect(apply.()).to have_attributes(state: "waiting_for_approval", failure: "stg-fleet.example.net is web's DNS name: nothing was merged. Reject this change, then ask for it with another name")
+    expect(merge).not_to have_been_made
+    web.update!(dns_name: "web.example.net")
+    expect(apply.()).to have_attributes(merge_sha:)
+  end
+
   it "merges nothing when GitHub won't mint CI's token, as for an app without Actions, and says why" do
     tokens = "https://api.github.com/app/installations/#{GithubAppSupport::INFRASTRUCTURE_INSTALLATION}/access_tokens"
     stub_request(:post, tokens).with(body: hash_including("permissions" => { "actions" => "read", "metadata" => "read" }))
@@ -446,6 +471,16 @@ RSpec.describe Runs::ApplyJob do
     expect(lines(run)).to include("Tenant fleet loses egress to smtp_relay on 587/tcp when old's access file is removed: add it on another of its instances once that's applied.")
   end
 
+  it "ends maintenance on a retired instance's own tunnel (INSTANCE-MAINTENANCE)" do
+    old = Instance.create!(tenant: "legacy/fleet", name: "old", address: "module.old", in_git: true, in_state: true)
+    web = Instance.create!(tenant: "legacy/fleet", name: "web-1", address: "module.web-1", in_git: true, in_state: true)
+    Maintenance.create!(instance: web, on: true, tunnels: [ old.id ])
+    approve
+    described_class.perform_now(run.id)
+    expect(Maintenance.sole).to have_attributes(on: false, tunnels: [])
+    expect(AuditEvent.where(action: "maintenance.ended").sole).to have_attributes(target_id: web.id, changeset: { "tunnel" => "old", "why" => "the tunnel was removed" })
+  end
+
   it "keeps a successful retire applied when its fleet-cmdb run can't start" do
     allow_any_instance_of(ChangeRequest).to receive(:retire_fleet_host!).and_raise(ActiveRecord::ConnectionTimeoutError)
     approve
@@ -463,11 +498,26 @@ RSpec.describe Runs::ApplyJob do
     change.update!(plan_hash: Runs::TerraformPlan.new(requested).fingerprint)
     # A retired VM's row, of the same name: the new VM's now, so it takes whether the new one grows its disk (VM-ONE-SHAPE).
     old = Instance.create!(tenant: "legacy/fleet", name: "stg-fleet", address: "module.stg-fleet", removed_at: 1.day.ago, guest_grows_disk: true)
+    # And it never starts in the maintenance that one was in (INSTANCE-MAINTENANCE).
+    tunnel = Instance.create!(tenant: "legacy/fleet", name: "tunnel-1", address: "module.tunnel-1", in_git: true, in_state: true)
+    InstanceService.create!(tenant: "legacy/fleet", name: "tunnel-1", state: "generated", commit_sha: "a" * 40, synced_at: Time.current, services: { "cloudflare_tunnel" => { "routes" => [] } })
+    Maintenance.create!(instance: old, on: true, tunnels: [ tunnel.id ])
     travel_to(25.hours.from_now) { approve } # no token, so no deadline
     described_class.perform_now(run.id)
+    expect(Run.where(job_type: "maintenance").sole).to have_attributes(started_by_type: "system", parameters: { "tenant" => "legacy/fleet", "instance" => "tunnel-1", "app" => "stg-fleet", "turn" => "off" })
+    expect(lines(run)).to include("Turning off maintenance for stg-fleet, which an earlier instance of the name was in.")
     expect(change.reload).to have_attributes(state: "applied", guest_grows_disk: false)
     expect(old.reload.guest_grows_disk).to be(false)
     expect(tool_calls("terraform", "apply").sole["env"].keys.grep(/fleet/i)).to be_empty
+  end
+
+  it "keeps an apply applied when what it does about maintenance fails" do
+    allow(Maintenance).to receive(:tunnel_gone!).and_raise(ActiveRecord::ConnectionTimeoutError)
+    Instance.create!(tenant: "legacy/fleet", name: "old", address: "module.old", in_git: true, in_state: true)
+    approve
+    described_class.perform_now(run.id)
+    expect(change.reload.state).to eq("applied")
+    expect(lines(run)).to include("Couldn't end maintenance for old (ConnectionTimeoutError): its page says what its tunnels show.")
   end
 
   # SERVICES-MARKETPLACE: a request with services records what its approval covers of them (its services file and the
@@ -486,6 +536,103 @@ RSpec.describe Runs::ApplyJob do
       StoredCatalog.record!(catalog: ServiceCatalog.new(Rails.root.join("..")), commit_sha: "a" * 40)
       new_tenant!("fleet", posture: "protected", vlan_id: 2701, subnet: "10.27.192.0/28", state: "ready", interface_identifier: "opt9", root_written: true)
       plan_json(requested_plan.instance_variable_get(:@plan))
+    end
+
+    # Nothing else logs in to an instance with no volumes and no services that day (the owner's first rename, 2026-12-23).
+    it "measures the new instance's disks after its other runs, with or without services, and keeps the apply when it can't" do
+      change.update_columns(files: [ change.files.first ]) # no services, and no volumes
+      approve
+      fake.join("files/tf-config/tenants/fleet").mkpath
+      described_class.perform_now(run.id)
+      expect(run.reload.state).to eq("succeeded")
+      check = Run.find_by!(job_type: "size_check")
+      expect(check).to have_attributes(parameters: { "tenant" => "fleet", "instance" => "stg-fleet" }, started_by_type: "system")
+      expect(Run.where(job_type: %w[service_install volumes])).to be_empty
+      expect(lines(run)).to include("Measuring stg-fleet's disks, in a run of its own.")
+
+      check.update_columns(state: "succeeded")
+      allow(Runs).to receive(:check_sizes!).and_raise(ActiveRecord::ConnectionTimeoutError)
+      change.update_columns(state: "applying", merge_sha: nil)
+      run.update_columns(state: "queued")
+      described_class.perform_now(run.id)
+      expect(run.reload.state).to eq("succeeded")
+      expect(lines(run)).to include("Couldn't start the measuring of stg-fleet's disks (ConnectionTimeoutError): the daily check does it.")
+    end
+
+    it "measures for a request alone: every other change's instance was there before, and has its daily check" do
+      started = ChangeRequest::KINDS.select do |kind|
+        change.assign_attributes(kind:, state: "applied")
+        described_class.new.send(:measure_disks, change, instance_double(RunLog, console: nil))
+        Run.where(job_type: "size_check").delete_all.positive?
+      end
+      expect(started).to eq([ "request" ])
+      change.assign_attributes(kind: "request", state: "failed")
+      described_class.new.send(:measure_disks, change, nil)
+      expect(Run.where(job_type: "size_check")).to be_empty
+    end
+
+    it "takes its turn after the services install" do
+      approve
+      fake.join("files/tf-config/tenants/fleet").mkpath
+      described_class.perform_now(run.id)
+      install, check = %w[service_install size_check].map { Run.find_by!(job_type: _1) }
+      expect(check.id).to be > install.id
+      keys = [ [ Runs::ServiceInstallJob, install ], [ Runs::SizeCheckJob, check ] ].map { |job, of| job.new(of.id).concurrency_key.split("/").last }
+      expect(keys.uniq.size).to eq(1)
+    end
+
+    # CONSOLE-SSH-KEY: it is in the user data, so the plan made with another isn't the one approved.
+    it "makes nothing with a key replaced after the approval: the plan with the new one waits for a new approval" do
+      change.update_columns(console_key: console_key)
+      Instance.create!(tenant: "fleet", name: "stg-fleet", address: "module.stg-fleet", in_git: true, in_state: true, removed_at: 1.day.ago)
+      approve
+      vm_access!(:second)
+      root = fake.join("files/tf-config/tenants/fleet").tap(&:mkpath)
+      root.join("variables.tf").write("variable \"admin_ssh_public_keys\" {\n  type = list(string)\n}\n")
+      json = requested_plan.instance_variable_get(:@plan)
+      made = json["resource_changes"].find { _1["address"] == "module.stg-fleet.vsphere_virtual_machine.this" }
+      made["change"]["after"] = made.dig("change", "after").to_h.merge("extra_config" => { "guestinfo.userdata" => "another" })
+      plan_json(json)
+      root.join("instance_stg-fleet.services.yml").write("docker: {}\n")
+      described_class.perform_now(run.id)
+      expect(run.reload).to have_attributes(state: "failed", failure_reason: "needs_approval")
+      expect(lines(run).last).to include("the console's SSH key was replaced after the approval: nothing was applied, and the new plan waits for approval")
+      expect(tool_calls("terraform", "apply")).to be_empty
+      expect(tool_calls("terraform", "plan").sole["args"].join).to include(public_key(:second))
+      expect(change.reload).to have_attributes(state: "waiting_for_approval", console_key: console_key(:second))
+
+      change.approve!(actor: operator, plan_hash: change.plan_hash)
+      described_class.perform_now(change.reload.apply_run.id)
+      expect(change.reload.state).to eq("applied")
+      # The plan that was approved and the one applied, with the same list.
+      expect(tool_calls("terraform", "plan").map { _1["args"].grep(/admin_ssh_public_keys/) }.uniq.sole.sole).to include(public_key(:second))
+      expect(Instance.find_by!(name: "stg-fleet").console_key).to eq(console_key(:second))
+    end
+
+    it "asks again for a replaced key even when git lists both, which leaves the plan the same: its page named the old one" do
+      change.update_columns(console_key: console_key)
+      approve
+      vm_access!(:second)
+      root = fake.join("files/tf-config/tenants/fleet").tap(&:mkpath)
+      root.join("instance_stg-fleet.services.yml").write("docker: {}\n")
+      described_class.perform_now(run.id)
+      expect(lines(run).last).to include("the console's SSH key was replaced after the approval")
+      expect(tool_calls("terraform", "apply")).to be_empty
+      expect(change.reload).to have_attributes(state: "waiting_for_approval", console_key: console_key(:second)) # which its page shows
+    end
+
+    it "keeps the key an instance was made with when a later plan no longer makes it" do
+      change.update_columns(console_key: console_key)
+      json = requested_plan.instance_variable_get(:@plan)
+      json["resource_changes"].find { _1["address"] == "module.stg-fleet.vsphere_virtual_machine.this" }["change"]["actions"] = [ "no-op" ]
+      plan_json(json)
+      change.update_columns(plan_hash: Runs::TerraformPlan.new(json).fingerprint)
+      vm_access!(:second)
+      approve
+      fake.join("files/tf-config/tenants/fleet").mkpath
+      described_class.perform_now(run.id)
+      expect(change.reload.state).to eq("applied"), lines(run).last
+      expect(change.console_key).to eq(console_key)
     end
 
     it "records the approved services file and roles, starts their install once applied, and keeps the apply when it can't" do
@@ -509,12 +656,91 @@ RSpec.describe Runs::ApplyJob do
     end
   end
 
+  # A setting changed by hand between the approval and the merged commit's plan, which then puts it back with the VM off.
+  describe "a power-off nobody was asked about" do
+    def grow(**was) = plan_of(planned("module.web.vsphere_virtual_machine.this", "update", before: old_vm("web", disk: 20, **was), after: old_vm("web", disk: 40)))
+
+    def json(plan) = plan.instance_variable_get(:@plan)
+
+    let(:plan) { grow }
+    let(:change) do
+      write = { "name" => "web", "num_cpus" => 2, "memory_mb" => 4096, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "disk_label" => "disk0" }
+      ChangeRequest.create!(root: "legacy/fleet", title: "Grow web", state: "waiting_for_approval", plan_hash: plan.fingerprint, head_sha: "b" * 40, base_sha: main_sha, pr_number: 42, branch: "console/change-1",
+                            files: [ { "write" => write } ], kind: "resize", **ChangeRequest.requested_by(operator))
+    end
+
+    def waits(why)
+      expect(tool_calls("terraform", "apply")).to be_empty
+      expect(change.reload).to have_attributes(state: "waiting_for_approval", needs_power_off: true)
+      expect(lines(run).last).to eq("Failed: #{why}: nothing was applied, and the new plan waits for approval")
+    end
+
+    it "waits for a new approval, which asks, when its CPU or memory was changed" do
+      [ { cpus: 1 }, { memory: 2048 } ].each do |was|
+        change.update!(state: "waiting_for_approval", merge_sha: nil, plan_hash: plan.fingerprint, head_sha: "b" * 40, base_sha: main_sha, needs_power_off: false)
+        plan_json(json(grow(**was)))
+        approve
+        described_class.perform_now(change.apply_run_id)
+        waits("the merged commit's plan isn't the approved one, and the plan would power off web, which the approval didn't ask about")
+      end
+      expect(change.approve!(actor: operator, plan_hash: change.plan_hash)).to be(false)
+      expect(change.approve!(actor: operator, plan_hash: change.plan_hash, power_off: true)).to be(true)
+      described_class.perform_now(change.apply_run_id)
+      expect(change.reload.state).to eq("applied")
+    end
+
+    it "waits even if the fingerprint said it was the same plan" do
+      plan_json(json(grow(cpus: 1)))
+      allow_any_instance_of(Runs::TerraformPlan).to receive(:approved_as?).and_return(true)
+      approve
+      described_class.perform_now(run.id)
+      waits("the plan would power off web, which the approval didn't ask about")
+    end
+
+    # One approved before the console refused it.
+    it "neither merges nor applies a resize of the console's own instance" do
+      change.update!(needs_power_off: true)
+      expect(change.approve!(actor: operator, plan_hash: change.plan_hash, power_off: true)).to be(true)
+      allow(MoveRequest).to receive(:console_vm?).and_return(true)
+      described_class.perform_now(run.id)
+      expect(change.reload).to have_attributes(state: "failed", merge_sha: nil, failure: "web runs the console: a resize would power it off mid-apply. Nothing was applied")
+      expect(fake.join("calls")).not_to exist
+    end
+
+    it "waits for a setting only the provider's source says restarts it" do
+      plan_json(json(grow(firmware: "efi")))
+      approve
+      described_class.perform_now(run.id)
+      waits("the merged commit's plan isn't the approved one, and the plan would power off web, which the approval didn't ask about")
+    end
+
+    it "counts only for the instances the approval named" do
+      both = ->(memory) { plan_of(*{ "web" => 2048, "db" => memory }.map { |name, was| planned("module.#{name}.vsphere_virtual_machine.this", "update", before: old_vm(name, memory: was), after: old_vm(name)) }) }
+      asked = both.(4096)
+      change.update!(plan_hash: asked.fingerprint, needs_power_off: true, plan_summary: { "plan_hash" => asked.fingerprint, "power_off" => %w[web] })
+      allow_any_instance_of(Runs::TerraformPlan).to receive(:approved_as?).and_return(true)
+      yes = -> { change.approve!(actor: operator, plan_hash: change.plan_hash, power_off: true) && described_class.perform_now(change.apply_run_id) }
+      plan_json(json(both.(2048)))
+      yes.call
+      waits("the plan would power off db, which the approval didn't ask about")
+      expect(ChangePage.new(change).power_off_names).to eq(%w[web db]) # what it asks now
+      yes.call
+      expect(change.reload.state).to eq("applied")
+    end
+
+    it "applies a grow alone, with nothing asked" do
+      approve
+      described_class.perform_now(run.id)
+      expect(change.reload).to have_attributes(state: "applied", needs_power_off: false)
+    end
+  end
+
   # VOLUME-DISKS: an applied Add or Attach starts the volumes step on its instance, in a run of its own.
   describe "a volume change" do
     let(:plan) { Runs::TerraformPlan.new(fleet_plan_with("stg-fleet", "update")) }
     let(:change) do
       write = { "name" => "stg-fleet", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "disk_label" => "disk0",
-                "disk_uuid" => true, "volumes" => [ { "name" => "data", "size_gb" => 10, "unit" => 1, "path" => "volumes/stg-fleet/data.vmdk" } ] }
+                "disk_uuid" => true, "volumes" => [ { "name" => "data", "size_gb" => 10, "unit" => 1, "path" => "volumes/stg-fleet/data.vmdk", "create_directories" => false } ] }
       ChangeRequest.create!(root: "legacy/fleet", title: "Add volume data", state: "waiting_for_approval", plan_hash: plan.fingerprint, head_sha: "b" * 40, base_sha: main_sha,
                             pr_number: 42, branch: "console/change-1", files: [ { "write" => write } ], kind: "volume_add", needs_power_off: true, **ChangeRequest.requested_by(operator))
     end
@@ -553,7 +779,7 @@ RSpec.describe Runs::ApplyJob do
       ChangeRequest.create!(root: "legacy/fleet", title: "Request web-2", state: "waiting_for_approval", plan_hash: plan.fingerprint, head_sha: "b" * 40, base_sha: main_sha,
                             pr_number: 42, branch: "console/change-1", files: [ { "write" => values } ], kind: "request", **ChangeRequest.requested_by(operator))
     end
-    with = requested.(write.merge("volumes" => [ { "name" => "data", "size_gb" => 10, "unit" => 1, "path" => "volumes/web-2/data.vmdk" } ]))
+    with = requested.(write.merge("volumes" => [ { "name" => "data", "size_gb" => 10, "unit" => 1, "path" => "volumes/web-2/data.vmdk", "create_directories" => false } ]))
     with.approve!(actor: operator, plan_hash: with.plan_hash)
     described_class.perform_now(with.apply_run.id)
     expect(with.reload.state).to eq("applied")

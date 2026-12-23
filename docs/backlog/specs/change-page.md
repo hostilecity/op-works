@@ -20,7 +20,7 @@ The screens follow the [Screen principles](../../mockups/README.md) (owner, 2026
 - **Function is unchanged:** approvals bound to the plan's fingerprint, the fresh second factor, plan checks, the power-off confirmation, Plan again, Reject, retries, holds, audit entries, and no live refresh while a change waits for approval.
 - **The summary comes from the checked plan**, never from the request alone.
 - **"Nothing else changes"** shows only when every action of that plan is described in the summary.
-- **What the summary can't describe is shown in full** under "Also changes, from outside this request", or "Also changes" for a setting of the change's own instance: address, action and changed values. Nothing is hidden or counted as "and 3 more".
+- **What the summary can't describe is shown in full** under "Also changes, from outside this request", or "Also changes" for a setting of the change's own instance: address, action and changed values. For something the rows above describe, only the settings they don't say (2026-12-23); for anything else, every one. Nothing is hidden or counted as "and 3 more".
 - Mechanics (the plan, pull request, files, commits) are in Technical details only, except inside an undescribed action or a message shown as it came. No paragraphs on how approval works.
 - Elapsed times only, never estimates.
 
@@ -32,7 +32,7 @@ Today a run keeps only the plan's counts (`Runs::TerraformPlan#summary`) and its
 - **Output:** differences (label, before, after), effects, and undescribed actions. An action is described only when a rule for that kind and resource type takes it and each setting it changes is really on the page: its value before and after, in words that a row or an effect has and that differ (`ChangeSummary#vouched?`). A rule can't claim a setting it doesn't show. The one exception is a short list of harmless settings, each with its reason and its test (`Runs::ChangeSummary::Harmless`); `change_settings_spec.rb` changes every setting of every described type in turn and holds the same exceptions.
 - **The plan as a whole:** one Terraform marks errored or incomplete is never complete. What changed outside Terraform on something the plan acts on is listed. A record that only moves is mentioned.
 - **An empty plan** whose approval still does something says what: a grow whose disk grew already grows its filesystem, and a rebuild whose instance is made already sets up its volumes and services.
-- **Restarts** come from the same facts as `power_off?`, per instance, so an instance named on main's behalf is named too.
+- **Restarts** come from the same facts as `power_off?`, per instance, so an instance named on main's behalf is named too. One that is off for a volume's grow restarts only if it is turned on before the apply, and the page says so.
 - **Services** have no Terraform plan. Their differences are the services file at the approved commit against main's; the approval binds to that file. Ansible's check only counts tasks, so a services change says "N things to change on db-1", over all its checks, a removal's own included, and never "Nothing else changes". A check that didn't finish says to read the log first, with View log.
 - **A request's services** come from the services file in its approved commit; the rest from the plan.
 - **An allow list's addresses** come from the console, as today: the plan hides them.
@@ -79,6 +79,7 @@ Restarts apply only when the plan shows them. Steps are in [CHANGE-STEPS](change
 | `tenant`, drop | Remove shop's rules and addresses | Each removed | shop's network stops working |
 | `tenant`, remove | Delete tenant shop | shop → Deleted; its range is free again | None left |
 | `tenant_root` | Delete tenant lab (Legacy) | lab → Deleted | "It holds nothing" (checked) |
+| `rename` | Rename web-1 to shop-1; Change web-1's DNS name to store.example.net | Name web-1 → shop-1; DNS name, old → new | The old DNS name stops working right away; public hostnames and access rules that reach it are interrupted briefly |
 | `move` | Move app-1 to shop | Tenant lab → shop; address → a new one in shop's range; its DNS name, which points to the new address once it has moved | app-1 restarts, unless it's already on shop's range |
 | `tidy` | Tidy up after moving app-1 | "Nothing changes" (checked) | None |
 | `revert` | Undo moving app-1 | "Nothing changes": app-1 stays in lab (checked) | None |

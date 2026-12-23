@@ -45,7 +45,7 @@ RSpec.describe Runs::TunnelReadJob do
     infrastructure_app!("hostilecity/op-works", actor: operator)
     save("vm_access", { user: "engineer" }, ssh_key)
     fake.join("inventory.json").write({ "_meta" => { "hostvars" => { "cloudflared-vm.hostilecity.net" => { "instance_tenant" => "apps", "instance_name" => "cloudflared" } } } }.to_json)
-    record = %(ruby -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..], env: ENV.to_h }.to_json) }' -- "$(basename "$0")" "$@")
+    record = %(ruby --disable-gems -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..], env: ENV.to_h }.to_json) }' -- "$(basename "$0")" "$@")
     { "git" => <<~SH, "ansible-inventory" => %(cat "#{fake}/inventory.json"),
       case "$1" in
         clone) mkdir -p "$8/ansible" ;;
@@ -140,5 +140,22 @@ RSpec.describe Runs::TunnelReadJob do
       Run.update_all(state: "succeeded")
       expect { described_class.perform_now }.not_to(change { Run.count })
     end
+  end
+
+  # INSTANCE-MAINTENANCE: the instance's own account of who is in maintenance, which settles what a switch left open.
+  it "keeps who is in maintenance and what holds, taking nothing else from the report, and settles an unsure switch by it" do
+    tunnel = Instance.create!(tenant: "apps", name: "cloudflared", address: "module.cloudflared", in_git: true, in_state: true)
+    web = Instance.create!(tenant: "apps", name: "web-1", address: "module.web-1", in_git: true, in_state: true)
+    switch = Run.create!(job_type: "maintenance", root: "apps", state: "failed", failure_reason: "interrupted", finished_at: 1.minute.ago, maintenance: { "press" => "p", "began" => true },
+                         parameters: { "tenant" => "apps", "instance" => "cloudflared", "app" => "web-1", "turn" => "on" }, **Run.starter_columns(operator))
+    answer(report.merge("maintenance" => { "file" => "there", "names" => [ "web-1", "No Name", 7 ], "renamed" => "2026-12-17T13:00:00.123456Z", "matches" => true, "loaded" => true, "ready" => true, "page" => "yes", "routes" => [ "secret" ] }))
+    read
+    found = TunnelRead.for(tunnel).vm["maintenance"]
+    expect(found).to eq("file" => "there", "names" => [ "web-1" ], "renamed" => "2026-12-17T13:00:00.123456Z", "at" => now.utc.iso8601(6), "matches" => true, "loaded" => true, "ready" => true, "page" => false)
+    expect(MaintenanceSwitch.new(switch.reload).outcome).to eq("switched")
+    answer(report.merge("maintenance" => { "file" => "there", "names" => [], "renamed" => "<b>yesterday</b>" }))
+    read
+    expect(TunnelRead.for(tunnel).vm["maintenance"]["renamed"]).to eq("")
+    expect(Maintenance.sole).to have_attributes(instance: web, on: true, tunnels: [ tunnel.id ])
   end
 end

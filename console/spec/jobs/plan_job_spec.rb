@@ -9,7 +9,7 @@ RSpec.describe Runs::PlanJob do
   let(:token) { infrastructure_token("clone") }
   let(:vsphere_password) { "vsphere-#{'p' * 20}" }
   let(:cloudflare_token) { "cf-token-#{'c' * 30}" }
-  let(:key) { { type: "service_account", private_key_id: "0123456789abcdef0123456789abcdef01234567", private_key: OpenSSL::PKey::RSA.new(2048).to_pem, client_email: "state@example.iam.gserviceaccount.com" }.to_json }
+  let(:key) { { type: "service_account", private_key_id: "0123456789abcdef0123456789abcdef01234567", private_key: BackupBundle.rsa("state").to_pem, client_email: "state@example.iam.gserviceaccount.com" }.to_json }
 
   def save(provider, settings, secret)
     Integration.transaction { Integration.for(provider).change!(settings:, secret:, actor: operator) }
@@ -27,7 +27,7 @@ RSpec.describe Runs::PlanJob do
     FileUtils.cp(file_fixture("plan_fleet.json"), fake.join("plan.json"))
     fake.join("plan_exit").write("2")
     # Each stand-in records its arguments, working directory and environment as one JSON line.
-    record = %(ruby -rjson -e 'File.open(File.join(File.dirname($0 == "-e" ? ENV["FAKE"] : $0), "calls"), "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..], dir: Dir.pwd, env: ENV.to_h }.to_json) }' -- "$(basename "$0")" "$@")
+    record = %(ruby --disable-gems -rjson -e 'File.open(File.join(File.dirname($0 == "-e" ? ENV["FAKE"] : $0), "calls"), "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..], dir: Dir.pwd, env: ENV.to_h }.to_json) }' -- "$(basename "$0")" "$@")
     fake.join("git").write(<<~SH)
       #!/bin/sh
       FAKE="#{fake}/x"; export FAKE
@@ -98,6 +98,34 @@ RSpec.describe Runs::PlanJob do
     # The clone's token: the GitHub App's, minted for it alone, for the infrastructure repository and Contents, read only.
     expect(infrastructure_token_request("op-works", "contents" => "read")).to have_been_made.once
     expect(a_request(:post, %r{/access_tokens})).to have_been_made.once
+  end
+
+  # A refresh sees an instance that isn't made yet as its change's own plan does (Runs::ConsoleKey).
+  it "gives the console's own public key to a root whose instances take the list, and to no other" do
+    vm_access!
+    declared = %(variable "admin_ssh_public_keys" {\n  type = list(string)\n}\n)
+    %w[fleet homealert host].each { |root| fake.join("files/tf-config/projects/#{root}").tap(&:mkpath).join("variables.tf").write(root == "homealert" ? "" : declared) }
+    given = lambda do |root|
+      described_class.perform_now(plan(root).id)
+      calls.reverse.find { _1["tool"] == "terraform" && _1["args"].first == "plan" }.then { [ _1["dir"][%r{projects/\w+}], _1["args"].grep(/admin_ssh_public_keys/) ] }
+    end
+    expect(given.("legacy/fleet")).to eq([ "projects/fleet", [ "-var=admin_ssh_public_keys=#{[ "#{public_key} homelab-console-worker" ].to_json}" ] ])
+    expect(given.("legacy/homealert")).to eq([ "projects/homealert", [] ])
+    save("vsphere_network", { server: "esxi.lan", user: "svc-network" }, vsphere_password)
+    expect(given.("host")).to eq([ "projects/host", [] ])
+    expect(calls.to_json).not_to include(VmAccessSupport.pair(:first).first.lines[1].strip)
+  end
+
+  it "masks each line of the Instance access key, should anything print one" do
+    vm_access!
+    secret = VmAccessSupport.pair(:first).first.lines.map(&:strip).reject { _1.start_with?("-----") }.max_by(&:length)
+    fake.join("files/tf-config/projects/fleet").tap(&:mkpath).join("variables.tf").write(%(variable "admin_ssh_public_keys" {\n  type = list(string)\n}\n))
+    fake.join("terraform").write(fake.join("terraform").read.sub('echo "Plan: 2 to add', %(echo "leaked #{secret}"; echo "Plan: 2 to add)))
+    run = plan
+    described_class.perform_now(run.id)
+    expect(run.reload.state).to eq("succeeded")
+    expect(lines(run).join("\n")).to include("leaked [vm_access_key]")
+    expect(lines(run).join("\n")).not_to include(secret)
   end
 
   it "fails closed, cloning nothing, when the GitHub App's repository was changed without its key typed again" do
@@ -503,10 +531,17 @@ RSpec.describe Runs::PlanJob do
       expect([ Run.where(job_type: "volumes").count, data.reload.filesystem_auto_started_at ]).to eq([ 0, nil ])
     end
 
+    it "waits while maintenance is switched on the instance's tunnel, too" do
+      ungrown("fleet", "data")
+      Run.create!(job_type: "maintenance", state: "running", root: "legacy/fleet", parameters: { "tenant" => "legacy/fleet", "instance" => "fleet", "app" => "web-1", "turn" => "on" }, **Run.starter_columns(operator))
+      expect(lines(plan!)).to include(start_with("fleet is running again, but a switch of maintenance holds it: a plan once it is done starts the volumes step"))
+      expect(Run.where(job_type: "volumes")).to be_empty
+    end
+
     it "starts nothing, and leaves the once unspent, when the volumes run can't be started" do
       data = ungrown("fleet", "data")
       allow(Runs).to receive(:mount_volumes!).and_raise(ActiveRecord::ConnectionTimeoutError)
-      expect(lines(plan!)).to include("Couldn't start the volumes step on fleet (ConnectionTimeoutError): the next plan tries again, or Grow filesystem on Disks starts it.")
+      expect(lines(plan!)).to include("Couldn't start the volumes step on fleet (ConnectionTimeoutError): the next plan tries again, or Grow filesystem on its Disks tab starts it.")
       expect(data.reload.filesystem_auto_started_at).to be_nil
     end
 
