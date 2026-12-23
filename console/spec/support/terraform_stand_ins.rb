@@ -41,11 +41,13 @@ RSpec.shared_context "terraform stand-ins" do
   before do
     {
       "vsphere" => [ { server: "esxi.lan", user: "svc-console" }, "vsphere-#{'p' * 20}" ],
-      "cloudflare" => [ { zones: "example.net" }, "cf-token-#{'c' * 30}" ],
       "state_bucket" => [ { bucket: "tf-state-example", prefixes: "projects/, tenants/" },
                           { type: "service_account", private_key_id: "0123456789abcdef0123456789abcdef01234567", private_key: OpenSSL::PKey::RSA.new(2048).to_pem,
                             client_email: "state@example.iam.gserviceaccount.com" }.to_json ]
     }.each { |provider, (settings, secret)| Integration.transaction { Integration.for(provider).change!(settings:, secret:, actor: operator) } }
+    cloudflare_checked!("example.net")
+    # Cloudflare has no record of a requested instance's name, unless an example says so (Runs::CloudflareRecords).
+    stub_request(:get, %r{\Ahttps://api\.cloudflare\.com/client/v4/zones/\h{32}/dns_records\?name=}).to_return(status: 200, body: { result: [] }.to_json, headers: { "Content-Type" => "application/json" })
     infrastructure_app!(actor: operator)
     FileUtils.cp(file_fixture("plan_fleet.json"), fake.join("plan.json"))
     answer("plan_exit", "2")

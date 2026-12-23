@@ -60,6 +60,33 @@ RSpec.describe Runs::VolumesJob do
 
   # A Grow that left its instance off marked its filesystem as not grown (owner, 2026-12-21): this step grows it. Only a
   # volume this run mounted, by its path (review of #358).
+  # A new instance's volumes are checked before its first install (Runs::ApplyJob), when its name may not be known yet.
+  describe "a new instance" do
+    let(:write) do
+      { "name" => "web", "network" => "tenant", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net",
+        "image_ovf" => "/rails/storage/images/d.ova", "disk_label" => "disk0" }
+    end
+    let!(:created) do
+      ChangeRequest.create!(root: "web", title: "Request web", kind: "request", state: "applied", merged_at: 5.minutes.ago, files: [ { "write" => write } ], **ChangeRequest.requested_by(operator))
+    end
+
+    before { answer("ok=3 changed=1 unreachable=0 failed=0") }
+
+    it "is reached at the address its guest tools report" do
+      expect(lines(mount)).to include("Connecting to #{host} at 10.27.192.3, the address its guest tools report.")
+      allow(guest).to receive(:ipv4).and_return("10.27.192.200")
+      expect(lines(mount)).to include(a_string_including("not one in tenant web's 10.27.192.0/28: its volumes weren't checked"))
+    end
+
+    it "goes by name once it isn't new, or its DNS name was changed since" do
+      created.update!(files: [ { "write" => write.merge("dns_name" => "shop") } ])
+      expect(mount.state).to eq("succeeded")
+      created.update!(files: [ { "write" => write } ], merged_at: 3.hours.ago)
+      expect(mount.state).to eq("succeeded")
+      expect(guest).not_to have_received(:ipv4)
+    end
+  end
+
   it "clears the mark of each Grow of a volume attached to the instance now, once it succeeds, and no other" do
     ungrown = lambda do |instance, path, attached_to: instance, root: "web"|
       Volume.create!(tenant: "web", address: "vsphere_virtual_disk.#{File.basename(path, '.vmdk')}", path:, name: File.basename(path, ".vmdk"), instance_name: attached_to, observed_at: Time.current) unless attached_to == :gone

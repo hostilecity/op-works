@@ -24,7 +24,6 @@ RSpec.describe "Request instance: volumes", :request_steps, :signed_in, type: :r
   before do
     allow(Rails.configuration.x.console).to receive(:[]).and_call_original
     allow(Rails.configuration.x.console).to receive(:[]).with(:default_image).and_return(image)
-    allow(VmRequest::Dns).to receive(:taken).and_return(nil)
     HostCapacity.create!(vcpus: 16, memory_gb: 32, disk_gb: 500, set_by_label: "owner@example.com")
     new_tenant!("orchard", posture: "protected", vlan_id: 2701, subnet: "10.27.192.0/28", state: "ready", interface_identifier: "opt9", root_written: true)
     new_tenant!("quarry", posture: "public", vlan_id: 2801, subnet: "10.28.192.0/28", state: "ready", interface_identifier: "opt10", root_written: true)

@@ -442,11 +442,8 @@ class VmRequest
     # A renamed instance keeps backing up to the folder of its first name (INSTANCE-RENAME, ADR 0018): a new one's backups
     # would go there too.
     if (other = InstanceService.backing_up_to(name).first)
-      return errors.add(:name, "#{name} is where #{other.name}'s backups are kept in the bucket: choose another name")
+      errors.add(:name, "#{name} is where #{other.name}'s backups are kept in the bucket: choose another name")
     end
-
-    taken = Dns.taken(name)
-    errors.add(:name, "already resolves in DNS (#{taken})") if taken
   end
 
   # One of the zones Cloudflare's last passing check reached: the module looks it up by name, which that check proved.
@@ -551,29 +548,4 @@ class VmRequest
 
   # A catalog size's disk when none is typed.
   def default_disk_gb(type) = type&.disk_gb
-
-  # Whether <name>-vm already resolves in one of the zones (P2-REQUEST): a record Terraform doesn't manage
-  # would make the apply fail, or worse, shadow it.
-  module Dns
-    TIMEOUT = 1 # per query
-    BUDGET = 3 # for the whole check, however many zones (review R89-7)
-
-    module_function
-
-    def taken(name)
-      zones = Array(Integration.for("cloudflare").settings["zones"]).grep(/\A[a-z0-9.-]+\z/)
-      Timeout.timeout(BUDGET) do
-        Resolv::DNS.open do |dns|
-          dns.timeouts = TIMEOUT
-          zones.each do |zone|
-            host = "#{name}-vm.#{zone}"
-            return host if dns.getresources(host, Resolv::DNS::Resource::IN::A).any? || dns.getresources(host, Resolv::DNS::Resource::IN::CNAME).any?
-          end
-        end
-      end
-      nil
-    rescue Resolv::ResolvError, SocketError, SystemCallError, Timeout::Error
-      nil # DNS that can't be asked doesn't block a request; Terraform refuses a record that exists
-    end
-  end
 end

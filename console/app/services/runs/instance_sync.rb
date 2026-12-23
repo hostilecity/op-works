@@ -74,8 +74,8 @@ module Runs
 
       text = path.read
       # A renamed one's file ends with its moved block, which its plan doesn't show (INSTANCE-RENAME).
-      body = Generated::InstanceFile.new(tenant: @tenant, **found.declared.symbolize_keys, moved_from: Generated::Moved.from(text, found.name)).body
-      Generated::Header.wraps?(text, body) ? found.declared : nil
+      file = Generated::InstanceFile.new(tenant: @tenant, **found.declared.symbolize_keys, moved_from: Generated::Moved.from(text, found.name))
+      [ file.body, file.former_body ].any? { Generated::Header.wraps?(text, _1) } ? found.declared : nil
     rescue ArgumentError
       nil
     end

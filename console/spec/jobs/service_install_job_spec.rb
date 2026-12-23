@@ -7,7 +7,7 @@ RSpec.describe Runs::ServiceInstallJob do
   let(:fake) { Pathname(Dir.mktmpdir) }
   let(:workspaces) { Pathname(Dir.mktmpdir) }
   let(:ssh_key) { "-----BEGIN OPENSSH PRIVATE KEY-----\n#{'b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW' * 3}\n-----END OPENSSH PRIVATE KEY-----" }
-  let(:host) { "web-vm.hostilecity.net" }
+  let(:host) { "web-vm.example.net" }
   let(:vsphere_password) { "vsphere-#{'p' * 20}" }
   let(:guest) { instance_double(VsphereGuestinfo, ipv4: "10.27.192.3") }
 
@@ -72,16 +72,53 @@ RSpec.describe Runs::ServiceInstallJob do
     expect(second["args"]).not_to include("--check")
     expect(run.log_lines.pluck(:text)).to include("Installed web's services from aaaaaaa: 12 tasks changed.")
     expect(Run.last).to have_attributes(job_type: "service_check", parameters: { "tenant" => "fleet", "instance" => "web" })
-    # A request's install connects by the inventory's name: its DNS record is new.
-    expect(VsphereGuestinfo).not_to have_received(:new)
-    expect(connection).not_to have_key("ansible_host")
+    # At the address its guest tools report, as its name may not be known yet, with its key pinned under its name.
+    expect(connection).to include("ansible_host" => "10.27.192.3")
+    expect(connection["ansible_ssh_args"]).to include("-o HostKeyAlias=#{host}", "-o StrictHostKeyChecking=accept-new", "-o UserKnownHostsFile=#{workspaces.join('ssh/known_hosts')}")
+    expect(run.log_lines.pluck(:text)).to include("Connecting to #{host} at 10.27.192.3, the address its guest tools report.")
+  end
+
+  describe "an instance in a second zone" do
+    let(:host) { "web-vm.example.org" }
+
+    before { change.update!(files: [ { "write" => change.files.first["write"].merge("dns_zone" => "example.org") }, change.files.second ]) }
+
+    it "is installed, and its key pinned, under its name in its own zone" do
+      expect(install.state).to eq("succeeded")
+      expect(connection["ansible_ssh_args"]).to include("-o HostKeyAlias=web-vm.example.org")
+    end
+
+    it "is never reached, nor its key pinned, under a name in another zone" do
+      fake.join("inventory.json").write({ "_meta" => { "hostvars" => { "web-vm.example.net" => { "instance_tenant" => "fleet", "instance_name" => "web" } } } }.to_json)
+      run = install
+      expect(run).to have_attributes(state: "failed", failure_reason: "refused")
+      expect(run.log_lines.pluck(:text)).to include("Failed: the inventory's name for web is web-vm.example.net, not its own DNS name: nothing was installed")
+      expect(calls.map { _1["tool"] }).not_to include("ansible-playbook")
+    end
+  end
+
+  it "installs nothing at an address outside the tenant's network, or when it can't be read" do
+    allow(guest).to receive(:ipv4).and_return("10.27.192.200")
+    expect(install.log_lines.pluck(:text)).to include(a_string_including("web's guest tools report 10.27.192.200, not one in tenant fleet's 10.27.192.0/28: nothing was installed."))
+    allow(guest).to receive(:ipv4).and_raise(VsphereGuestinfo::Error, "no session")
+    expect(install.log_lines.pluck(:text)).to include(a_string_including("the worker couldn't read web's address over the vSphere API (no session): nothing was installed."))
+    expect(calls.map { _1["tool"] }).not_to include("ansible-playbook")
+  end
+
+  it "says plainly when the instance's name isn't in DNS yet, and what to do" do
+    recaps({ failed: 1 })
+    said = "Task failed: Action failed: timed out waiting for ping module test: Failed to connect to the host via ssh: ssh: Could not resolve hostname #{host}: Name or service not known"
+    fake.join("recap0").write(%(fatal: [#{host}]: FAILED! => {"changed": false, "elapsed": 900, "msg": "#{said}"}\n#{fake.join('recap0').read}))
+    run = install
+    expect(run).to have_attributes(state: "failed", failure_reason: "check_failed")
+    expect(run.log_lines.pluck(:text)).to include("Failed: web's name isn't in DNS yet: Retry in a few minutes.")
   end
 
   it "fails when the VM doesn't come up, or a service's install doesn't finish, and logs a check it couldn't start" do
     recaps({ unreachable: 1 })
     run = install
-    expect(run).to have_attributes(state: "failed", failure_reason: "exit_status")
-    expect(run.log_lines.pluck(:text)).to include("Failed: web didn't come up for Ansible: 1 unreachable, 0 failed")
+    expect(run).to have_attributes(state: "failed", failure_reason: "check_failed")
+    expect(run.log_lines.pluck(:text)).to include("Failed: Can't reach web: check that it's on and that its address is right.")
     expect(calls.count { _1["tool"] == "ansible-playbook" }).to eq(1)
 
     fake.join("count").delete

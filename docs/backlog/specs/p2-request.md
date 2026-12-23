@@ -8,7 +8,7 @@ Implementation details for the GitHub issue with this key. The issue states only
 
 ## Scope
 
-- Validate the name as a hostname, unique, not in DNS.
+- Validate the name as a hostname, unique. The worker refuses one whose DNS name has a record in Cloudflare already.
 - The fleet agent is opt-in. Opting in makes the worker pre-register the host in fleet-cmdb through its operator API before the pull request opens (ADR 0015, owner 2026-12-05); it replaced the pasted "fleet-cmdb token" field. Opting in needs the fleet-cmdb integration set up.
 - The token is stored encrypted until the apply, passed to the worker as a sensitive Terraform variable (for example `TF_VAR_fleet_tokens` as JSON keyed by instance name), and deleted after the apply. The generated instance file references `var.fleet_tokens["<name>"]`, never the value. Because the `vm` module ignores later `extra_config` changes, later applies without the token show no diff.
 - If the token has expired before approval, the console asks fleet-cmdb for a new one (merged change) or the request is made again (unmerged change).
@@ -27,7 +27,7 @@ Implementation details for the GitHub issue with this key. The issue states only
   - **Environment** was dropped from the form: the project says where a VM goes.
 - **The form** (`VmRequest`, mockup `request.html`) takes a name, project, a size from the catalog or a custom one, an optional bigger disk, and the fleet agent. "Check" shows the capacity check without requesting anything. Past 80% needs a "go ahead" box; over a total, or with no totals, the request is refused with the numbers (P2-SIZES).
 - **Requests are create-only.** Two at once are serialised and checked again under a lock, and the propose run refuses a requested file that's already on main. The DNS check has a 3-second budget.
-- **Name checks:** a hostname as `modules/vm` validates it, not reserved, not a current instance, not in an open change, and `<name>-vm` not already resolving in the Cloudflare integration's zones. A DNS server that can't be reached doesn't block a request; Terraform refuses an existing record.
+- **Name checks:** a hostname as `modules/vm` validates it, not reserved, not a current instance, not in an open change. The form never looks the name up in DNS: a resolver may remember "no such name" after the record is made. Before it pushes, the worker asks Cloudflare's API whether the zone has a record of the name, and refuses one that does (`Runs::ProposeJob#refuse_recorded_name!`).
 - **The generated file** for a requested VM calls `modules/cloud-init` (admin user, SSH keys, fleet agent version and address) and gives the VM its guestinfo. The variables `modules/cloud-init` needs are now declared in every project's `variables.tf`, as platform's already were, with their values in `shared.tfvars` (ADR 0012).
 - **Pre-registration (ADR 0015, 2026-12-05).** It replaced the pasted token:
   - Opting in needs the fleet-cmdb integration and `fleet_cmdb_dashboard_url` in `config/console.yml`, which the public-name guard needs (R107-N3). *(Owner, 2026-12-17: the integration alone, whose required "Public dashboard address" the guard reads.)*

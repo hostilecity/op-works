@@ -9,7 +9,6 @@ RSpec.describe "Request instance's steps", type: :system do
   before do
     allow(Rails.configuration.x.console).to receive(:[]).and_call_original
     allow(Rails.configuration.x.console).to receive(:[]).with(:default_image).and_return(image)
-    allow(VmRequest::Dns).to receive(:taken).and_return(nil)
     HostCapacity.create!(vcpus: 16, memory_gb: 64, disk_gb: 1000, set_by_label: "owner@example.com")
     { "S" => [ 1, 2, 40 ], "M" => [ 2, 4, 40 ], "L" => [ 4, 8, 80 ] }.each { |name, (vcpus, memory_gb, disk_gb)| InstanceType.create!(name:, vcpus:, memory_gb:, disk_gb:) }
     new_tenant!("shop", posture: "public", vlan_id: 2801, subnet: "10.28.192.0/28", interface_identifier: "opt9", root_written: true)
