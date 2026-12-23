@@ -59,10 +59,9 @@ RSpec.describe "Docker tab", type: :system do
     expect(page.html).not_to include("MARKER")
   end
 
-  it "says so when the worker doesn't answer, and can be asked again" do
+  it "says so when the instance doesn't answer, and can be asked again" do
     totp_secret
     allow(ContainerLogs).to receive(:asks_code?).and_return(false)
-    stub_const("SealedHandover::WAIT", 1)
     fake.join("ssh").write("#!/bin/sh\nexit 255\n")
     visit instance_path(web, tab: "docker", dialog: "logs", container: "postgres")
     expect(page).to have_css("#logs_problem", text: "web-1 can't be reached.")

@@ -3,6 +3,7 @@
 #
 # - The request (ask) makes a key pair for this one read, whose private half never leaves its memory, and starts the run
 #   with the public one. It listens on a PostgreSQL channel of its own, on a connection of its own.
+#   It listens before it starts the run, so nothing sent can be missed.
 # - The worker (deliver) seals the text to that key (CredentialBox) and sends it with NOTIFY, in pieces, since one carries
 #   8,000 bytes. NOTIFY writes no row, no WAL and no backup, but its queue is files on the database's disk, which keep the
 #   sealed pieces until PostgreSQL reuses them. The key they need is gone by then.
@@ -16,6 +17,8 @@ module SealedHandover
   # Below kamal-proxy's 30 seconds for a request.
   WAIT = 25
   LOOK_EVERY = 1
+  # How long what a run sent may still take to arrive once the run has ended: next to nothing, but on a busy machine.
+  LATE = 5
   MAX = 2.megabytes
   PIECE = 7_900
   # Of the queue's 8 GB.
@@ -79,7 +82,7 @@ module SealedHandover
 
   def receive(connection, deadline, answering)
     pieces = {}
-    last = false
+    ended = nil
     loop do
       left = deadline - clock
       return nil if left <= 0
@@ -89,8 +92,8 @@ module SealedHandover
         index, count, piece = payload.split(":", 3)
         pieces[index.to_i] = piece
         return pieces.sort.map(&:last).join if pieces.size == count.to_i
-      elsif last then return nil
-      else last = !answering.call # one more look: what it sent may have come as it ended
+      elsif ended then return nil if clock > ended + LATE
+      elsif !answering.call then ended = clock
       end
     end
   end

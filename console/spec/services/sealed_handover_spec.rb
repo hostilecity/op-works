@@ -36,8 +36,14 @@ RSpec.describe SealedHandover do
   end
 
   it "gives nothing when the run ended without an answer, or none came in time" do
+    stub_const("SealedHandover::LATE", 0.1)
     expect(described_class.ask { -> { false } }).to be_nil
     expect(described_class.ask(wait: 0.2) { -> { true } }).to be_nil
+  end
+
+  it "takes what comes a little after the run ended" do
+    late = ->(ask) { Thread.new { sleep 2.2; described_class.deliver(ask, marker) } }
+    expect(described_class.ask { |ask| late.(ask); -> { false } }).to eq(marker)
   end
 
   it "takes what came just as the run ended" do
