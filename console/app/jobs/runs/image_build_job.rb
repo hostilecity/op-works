@@ -12,6 +12,10 @@ module Runs
   #   accessory's volume under a random name for this build alone, and removes it when the build ends (review R93-1).
   #   The preseed holds only a SHA-512 crypt hash of the build user's password, which is new for each build, masked in
   #   the log, and never stored (R93-3).
+  # - **Network.** The build VM and the test boot's are on the legacy protected port group, or the one IMAGE_BUILD_NETWORK
+  #   names: a tenant of their own (docs/runbooks/image-tenant.md). A named one is checked before each build, from a
+  #   throwaway VM made from an image there is already: a build that can't reach its preseed or Debian's mirror would
+  #   otherwise only stop when Packer has waited half an hour for it.
   # - **Output.** The OVA lands on the worker's volume (storage/images/<version>/), and its SHA-256 is checked again
   #   after packing. A failed build removes its partial output, and Packer removes the build VM (-on-error=cleanup).
   #   A worker killed mid-build leaves both: the run's recovery fails its Image, and sweep! removes partial output when
@@ -47,6 +51,7 @@ module Runs
     SUMS_URL = "https://cdimage.debian.org/cdimage/release/current/amd64/iso-cd/SHA256SUMS".freeze
     NETINST = /^(?<sha256>[0-9a-f]{64}) [ *]debian-(?<version>13\.\d{1,3}\.\d{1,3})-amd64-netinst\.iso$/
     HTTP = /\A(?<ip>(?:\d{1,3}\.){3}\d{1,3}):(?<port>\d{4,5})\z/
+    NETWORK = /\A[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}\z/ # a port group's name in ESXi
     PRIVATE = [ IPAddr.new("10.0.0.0/8"), IPAddr.new("172.16.0.0/12"), IPAddr.new("192.168.0.0/16") ].freeze
     # Packer's own line for the ISO check (from its download step), and the step that starts after the OS is installed:
     # a mismatch counts only when no provisioning ran, so a guest's output can't pass for one (review R93-5).
@@ -57,6 +62,7 @@ module Runs
     TEST_DISK_GB = 20
     TEST_TIMEOUT = 20.minutes
     TEST_POLL = 15.seconds
+    NO_ADDRESS = "it got no address within 5 minutes: it didn't boot, or DHCP gave it none".freeze
     # Read errors in a row the poll rides out (a busy host after the import), before it gives up on the VM (R108-4).
     TEST_READ_FAILURES = 5
     # The agent gate's result when the build had no release to verify (fleet-cmdb's releases couldn't be read).
@@ -84,6 +90,7 @@ module Runs
       raise Runs::Failure.new("refused", "#{family.label} builds arrive with UBI-TEMPLATE: only Debian images build so far") unless ImageFamilies::BUILDS.include?(family.os)
 
       http = preseed_address
+      @network = image_network
       enough_space!
       named = nil
       image = Image.create!(version: Image.next_version(family.key, on_disk: IMAGES.().glob("*").map { _1.basename.to_s }), family: family.key, build_run: run)
@@ -100,6 +107,7 @@ module Runs
           image.update!(commit_sha: commit)
           run.update_columns(commit_sha: commit)
           dir = images_dir(workspace, family)
+          check_network!(image, http, workspace, log) if @network
           with_preseed(dir, http) { packer(log, workspace, dir, image, iso, _1) }
           record!(image, dir, workspace)
           log.console("Packed #{image.version}: #{image.ova_path} (SHA-256 #{image.ova_sha256}), #{image.package_count} packages.")
@@ -142,6 +150,14 @@ module Runs
       return match if ip && PRIVATE.any? { _1.include?(ip) } && (1024..65_535).cover?(match[:port].to_i)
 
       raise Runs::Failure.new("error", "IMAGE_BUILD_HTTP isn't set as <private LAN address>:<port>: the build VM can't fetch its preseed (console/README.md, Deploy)")
+    end
+
+    # The port group builds and test boots go on, or nil for the template's and the test boot's own default.
+    def image_network
+      name = ENV["IMAGE_BUILD_NETWORK"].presence or return
+      return name if NETWORK.match?(name)
+
+      raise Runs::Failure.new("error", "IMAGE_BUILD_NETWORK isn't a port group's name (console/README.md, Deploy)")
     end
 
     def enough_space!
@@ -218,7 +234,7 @@ module Runs
       status = tool.run([ "packer", "build", "-color=false", "-on-error=cleanup", "-var=image_version=#{image.version}", "-var=debian_version=#{iso[:version]}",
                           "-var=iso_checksum=#{iso[:sha256]}", "-var=output_root=#{self.class::IMAGES.()}", "-var=insecure_connection=false",
                           "-var=vsphere_server=#{vsphere.fetch('server')}", "-var=vsphere_user=#{vsphere.fetch('user')}",
-                          "-var=preseed_url=#{preseed_url}", *admin_user_var, "." ], env:, chdir: dir.to_s, allow_failure: true)
+                          "-var=preseed_url=#{preseed_url}", *("-var=network=#{@network}" if @network), *admin_user_var, "." ], env:, chdir: dir.to_s, allow_failure: true)
       return if status.zero?
 
       if checksum_mismatch?(started_after)
@@ -315,47 +331,102 @@ module Runs
     # The gates (P3-GATES, ADR 0014): a throwaway VM from the OVA, its report read through guestinfo, and the VM destroyed
     # whatever happened. Records each gate on the image; a failed one fails the build, naming it.
     def test_boot!(image, workspace, log)
+      name = "test-#{image.version}"
+      gates, destroyed = throwaway_vm(name, image, workspace, log, title: "Test boot")
+      record_gates!(image, gates.merge("cleanup" => destroyed ? "ok" : "#{name} couldn't be removed: remove it in the ESXi host client"))
+    end
+
+    # What a build on IMAGE_BUILD_NETWORK needs, tried from a VM there and to it, and said plainly before Packer starts.
+    # Made from an image that was built already, the default first; with none there is nothing to try it with.
+    def check_network!(image, http, workspace, log)
+      built = Image.built.current.of_family(image.family)
+      from = [ Image.default(image.family), *built.order(built_at: :desc) ].compact.find { File.file?(_1.ova_path) }
+      return log.console("Network #{@network} isn't checked: there is no image yet to make a VM from.") unless from
+
+      name = "check-#{image.version}"
+      address = ssh = unread = nil
+      found, destroyed = throwaway_vm(name, from, workspace, log, title: "Network check", agent_version: image.agent_version, vars: [ "-var=check_preseed=#{http[:ip]}:#{http[:port]}" ]) do |reader|
+        address = reader.ipv4(name)
+        ssh = address && ssh_opens?(address)
+      rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
+        unread = "couldn't read the VM over the vSphere API: #{e.message}"
+      end
+      problem = unread ? "Network #{@network} couldn't be checked: #{unread}" : network_problem(found, address, ssh)
+      left = "#{name} couldn't be removed: remove it in the ESXi host client" unless destroyed
+      raise Runs::Failure.new("check_failed", "#{[ problem, left ].compact.join('. ')}. Nothing was built.") if problem || left
+
+      log.console("Network #{@network}: a VM there reaches what a build needs, and the worker reaches it.")
+    end
+
+    # Whether the worker reaches the VM's SSH, as Packer must: a few tries, since sshd may still be starting.
+    def ssh_opens?(address)
+      3.times.any? do |try|
+        pause(5) if try.positive?
+        Socket.tcp(address, 22, connect_timeout: 5) { true }
+      rescue SystemCallError, IO::TimeoutError
+        false
+      end
+    end
+
+    def network_problem(found, address, ssh)
+      return "A VM on network #{@network} got no address: see docs/runbooks/image-tenant.md" if found["boots"] == NO_ADDRESS
+      return "Network #{@network} couldn't be checked: #{found['boots']}" unless found["boots"] == "ok"
+      return "Network #{@network} couldn't be checked: #{found['cloud_init']}" unless found["reach"]
+
+      return "A VM on network #{@network} got no address: see docs/runbooks/image-tenant.md" unless address
+
+      [ ("VMs on network #{@network} can't reach #{found['reach']}" unless found["reach"] == "ok"),
+        ("the console can't reach VMs on network #{@network} over SSH" unless ssh) ].compact.join(", and ").presence&.then { "#{_1.upcase_first}: see docs/runbooks/image-tenant.md" }
+    end
+
+    # Makes a VM from the image with tf-config/test-boot, reads its report and destroys it, whatever happened. Returns
+    # [ what it reported, whether it is gone ]. The block runs once it has reported, while it is there.
+    def throwaway_vm(name, image, workspace, log, title:, agent_version: image.agent_version, vars: [])
       root = workspace.join(TEST_ROOT)
       raise Runs::Failure.new("error", "the repository has no tf-config/test-boot: the image can't be test-booted") unless root.join("main.tf").file?
 
       refuse_bound_values!(workspace, root)
-      name = "test-#{image.version}"
       vsphere = @integrations["vsphere"].settings
       vars = [ *var_files(workspace, root), "-var=name=#{name}", "-var=image_ovf=#{image.ova_path}", "-var=disk_gb=#{self.class::TEST_DISK_GB}",
-               *("-var=fleet_agent_version=#{image.agent_version}" if image.agent_version),
+               *("-var=fleet_agent_version=#{agent_version}" if agent_version), *("-var=image_network=#{@network}" if @network), *vars,
                "-var=vsphere_server=#{vsphere.fetch('server')}", "-var=vsphere_user=#{vsphere.fetch('user')}" ]
       env = terraform_env(workspace).compact # local state: no state bucket credential
       tool = terraform_tool(log)
       with_plugin_cache { tool.run(%w[terraform init -input=false -no-color], env:, chdir: root.to_s) }
-      log.console("Test boot: creating #{name} from #{image.version}.")
-      gates = begin
+      log.console("#{title}: creating #{name} from #{image.version}#{" on #{@network}" if @network}.")
+      before = @run.log_lines.unscope(:order).maximum(:position).to_i
+      found = begin
         if tool.run([ "terraform", "apply", "-input=false", "-no-color", "-auto-approve", *vars ], env:, chdir: root.to_s, allow_failure: true).zero?
-          watch(name, vsphere, log)
+          watch(name, vsphere, log, title).tap { |report| yield guest_reader(vsphere) if block_given? && report["reach"] }
+        elsif @run.log_lines.where("position > ?", before).where("text LIKE ?", "%timeout waiting for an available IP address%").exists?
+          { "boots" => NO_ADDRESS } # the vSphere provider's words: it waits five minutes for one, then fails the create
         else
           { "boots" => "Terraform couldn't create or start #{name}: see the log above" }
         end
       ensure
         # Whatever happened, and even when the run was ended meanwhile: the VM must not be left (R108-5).
-        destroyed = destroy_test_vm(log, env, root, vars)
-        log.console(destroyed ? "Test boot: #{name} removed." : "Test boot: #{name} couldn't be removed: remove it in the ESXi host client.")
+        destroyed = destroy_test_vm(log, env, root, vars, title)
+        log.console(destroyed ? "#{title}: #{name} removed." : "#{title}: #{name} couldn't be removed: remove it in the ESXi host client.")
       end
-      record_gates!(image, gates.merge("cleanup" => destroyed ? "ok" : "#{name} couldn't be removed: remove it in the ESXi host client"))
+      [ found, destroyed ]
     end
+
+    def guest_reader(vsphere) = VsphereGuestinfo.new(settings: vsphere, password: @credentials["vsphere"], beat: -> { @run.beat! || raise(Runs::Ended) })
 
     # A command that keeps the heartbeat but is never stopped because the run ended, so the destroy runs to its end. Its
     # own failure, or timeout, means the VM may be left.
-    def destroy_test_vm(log, env, root, vars)
+    def destroy_test_vm(log, env, root, vars, title)
       tool = Runs::Command.new(log, on_tick: -> { @run.beat! || true }, timeout: self.class::TERRAFORM_TIMEOUT)
       tool.run([ "terraform", "destroy", "-input=false", "-no-color", "-auto-approve", *vars ], env:, chdir: root.to_s, allow_failure: true).zero?
     rescue StandardError => e
-      log.console("Test boot: terraform destroy stopped (#{e.class.name.demodulize}).")
+      log.console("#{title}: terraform destroy stopped (#{e.class.name.demodulize}).")
       false
     end
 
     # Polls the VM's guest tools and its report until the report is complete, or TEST_TIMEOUT passes. Each gate is "ok"
     # or why not. A few read errors in a row are ridden out; a refused sign-in, or the run ending, stops at once.
-    def watch(name, vsphere, log)
-      reader = VsphereGuestinfo.new(settings: vsphere, password: @credentials["vsphere"], beat: -> { @run.beat! || raise(Runs::Ended) })
+    def watch(name, vsphere, log, title)
+      reader = guest_reader(vsphere)
       deadline = monotonic + self.class::TEST_TIMEOUT.to_i
       booted = started = false
       failures = 0
@@ -367,7 +438,7 @@ module Runs
           raise
         rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
           failures += 1
-          log.console("Test boot: couldn't read #{name} (#{e.message}).")
+          log.console("#{title}: couldn't read #{name} (#{e.message}).")
           raise if failures >= self.class::TEST_READ_FAILURES
         end
         booted ||= reading&.tools_running
@@ -399,7 +470,7 @@ module Runs
       raise JSON::ParserError unless report.is_a?(Hash)
       return { "started" => "ok" } unless report.key?("cloud_init") || report.keys.intersect?(GATES.keys)
 
-      %w[cloud_init disk agent].index_with { report[_1].is_a?(String) ? report[_1].first(200) : "not reported" }
+      [ "cloud_init", "disk", "agent", *("reach" if report.key?("reach")) ].index_with { report[_1].is_a?(String) ? report[_1].first(200) : "not reported" }
     rescue JSON::ParserError
       { "cloud_init" => "the VM's report wasn't JSON" }
     end

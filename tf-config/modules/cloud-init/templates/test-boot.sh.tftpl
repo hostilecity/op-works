@@ -13,6 +13,28 @@ clean() { printf '%s' "$1" | tr -d '"\\' | tr -c '[:print:]' ' ' | cut -c1-200; 
 
 report '{"started":"ok"}'
 
+# A check of the network before a build (test_reach): what can't be reached over IPv4, which is all the build uses, each
+# tried three times. No gate is checked, so an unreachable release can't hold the answer up.
+reach="${reach}"
+if [ -n "$reach" ]; then
+  blocked=""
+  for target in $reach; do
+    host="$${target%:*}"
+    why=" (no address in DNS)"
+    for try in 1 2 3; do
+      address="$(getent ahostsv4 "$host" | awk 'NR == 1 { print $1 }')"
+      if [ -n "$address" ]; then
+        why=""
+        timeout 5 bash -c "</dev/tcp/$address/$${target##*:}" 2>/dev/null && continue 2
+      fi
+      sleep 2
+    done
+    blocked="$${blocked:+$blocked, }$target$why"
+  done
+  report "{\"started\":\"ok\",\"cloud_init\":\"ok\",\"reach\":\"$(clean "$${blocked:-ok}")\"}"
+  exit 0
+fi
+
 # 0: done; 2: done with recoverable errors (warnings), which pass; 1: an error, with cloud-init's own words.
 cloud_init=ok
 cloud-init status --wait >/dev/null 2>&1
