@@ -658,8 +658,10 @@ RSpec.describe "Volume Grow and Delete runs" do
       change.reload
     end
 
-    def at_branch
-      answer("head", "b" * 40)
+    # The pushed branch, checked out over main.
+    def at_branch(main: main_sha, branch: "b" * 40)
+      answer("head", main)
+      answer("branch_head", branch)
       yield
       answer("head", merge_sha)
     end
@@ -695,6 +697,49 @@ RSpec.describe "Volume Grow and Delete runs" do
       died
       pull(state: "closed")
       expect(try_again!).to have_attributes(state: "failed", plan_again?: false, failure: start_with("pull request #42 was closed on GitHub"))
+    end
+
+    # Its head's plan would undo what was applied since, and be refused each time.
+    it "ends when main moved since the approval, rather than be tried again for nothing" do
+      died
+      pull
+      at_branch(main: "e" * 40) do
+        expect(try_again!).to have_attributes(state: "failed", plan_again?: false, approved_plan_hash: nil,
+                                              failure: "main changed after this was approved, so it can't go on: the console closes pull request #42. If the volume is still there, delete it again")
+      end
+      expect(tool_calls("terraform")).to be_empty
+      expect(Run.where(job_type: "pull_close").count).to eq(1)
+      expect(ChangeRequest.pending).to be_empty # so it can be deleted again
+    end
+
+    it "ends when its branch isn't at the commit that was approved" do
+      died
+      pull
+      at_branch(branch: "d" * 40) { expect(try_again!).to have_attributes(state: "failed", plan_again?: false, failure: start_with("console/change-1 is at ddddddd, not the bbbbbbb the console pushed")) }
+      expect(Run.where(job_type: "apply").count).to eq(1)
+    end
+
+    it "waits for a new approval when the volume is gone but the head's plan does something else" do
+      died
+      pull
+      plan_json(nothing_left.merge("output_changes" => { "address" => { "actions" => %w[update] } }))
+      at_branch { expect(try_again!).to have_attributes(state: "waiting_for_approval", approved_plan_hash: nil) }
+      expect(Run.where(job_type: "apply").count).to eq(1)
+    end
+
+    # One of an attached volume, from before that was refused, has its own ways (VolumeSequence): none of these.
+    it "is never one of an attached volume's" do
+      attached = change
+      attached.update_columns(files: [ { "write" => values.merge("volumes" => []) } ], target_path: "tf-config/projects/fleet/instance_db-1.tf")
+      allow(job).to receive(:volume_guest).and_return(esxi)
+      expect(job.send(:gone_already?, attached, Runs::TerraformPlan.new(nothing_left))).to be(false)
+      propose = Runs::ProposeJob.new
+      expect(propose.send(:approved_delete?, attached)).to be(false)
+      propose.instance_variable_set(:@volume_gone, true)
+      expect(propose.send(:goes_on?, attached, nil, Runs::TerraformPlan.new(nothing_left), nil)).to be(false)
+      died
+      pull
+      expect(try_again!).to have_attributes(state: "failed", plan_again?: false, failure: "pull request #42 wasn't merged: the console closes it; make a new request")
     end
 
     it "plans main when it turns out to be merged, or was merged and not applied" do

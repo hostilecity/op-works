@@ -148,10 +148,17 @@ class VsphereGuestinfo
     end
   end
 
-  # Whether the datastore has the disk file. A folder that isn't there has none.
+  # Whether the datastore has anything of the disk: its file, or the one with its data (<name>-flat.vmdk), which a damaged or
+  # missing first one leaves behind. By name, as a search for disks leaves out one that isn't whole. Not there only when the
+  # host says what it found in that very folder, or that there is no such folder; any other answer raises Error.
   def file?(path)
+    folder, file = File.split(path)
+    names = [ file, "#{file.delete_suffix('.vmdk')}-flat.vmdk" ]
     connected do |content|
-      disk_file(content, datastore_browser(content), path).present?
+      result = wait_task(content, search_names(datastore_browser(content), folder, names)).at_xpath("//vim25:result", NS)
+      raise Error, "the host didn't say what it found in #{folder}" unless result&.at_xpath("vim25:folderPath", NS)&.text.to_s.chomp("/") == "[#{DATASTORE}] #{folder}"
+
+      result.xpath("vim25:file/vim25:path", NS).any? { names.include?(_1.text) }
     rescue NotFound
       false
     end
@@ -191,11 +198,18 @@ class VsphereGuestinfo
     object_properties(content, "Datastore", datastore, "browser").at_xpath("//vim25:propSet/vim25:val", NS)&.text
   end
 
-  def search_disk(content, browser, path) = disk_file(content, browser, path)&.then { gb(_1.at_xpath("vim25:capacityKb", NS)&.text) }
-
-  def disk_file(content, browser, path)
+  def search_disk(content, browser, path)
     folder, file = File.split(path)
-    wait_task(content, search(browser, folder, file)).xpath("//vim25:file", NS).find { _1.at_xpath("vim25:path", NS)&.text == file }
+    found = wait_task(content, search(browser, folder, file)).xpath("//vim25:file", NS).find { _1.at_xpath("vim25:path", NS)&.text == file }
+    found && gb(found.at_xpath("vim25:capacityKb", NS)&.text)
+  end
+
+  # Starts a search of a folder for files of any kind with these names; returns the task.
+  def search_names(browser, folder, names)
+    soap("<vim25:SearchDatastore_Task><vim25:_this type=\"HostDatastoreBrowser\">#{x(browser)}</vim25:_this>" \
+         "<vim25:datastorePath>#{x("[#{DATASTORE}] #{folder}")}</vim25:datastorePath><vim25:searchSpec>" \
+         "<vim25:details><vim25:fileType>true</vim25:fileType><vim25:fileSize>false</vim25:fileSize><vim25:modification>false</vim25:modification><vim25:fileOwner>false</vim25:fileOwner></vim25:details>" \
+         "#{names.map { "<vim25:matchPattern>#{x(_1)}</vim25:matchPattern>" }.join}</vim25:searchSpec></vim25:SearchDatastore_Task>").at_xpath("//vim25:returnval", NS)&.text
   end
 
   # Starts a search of a folder for disk files of that name; returns the task.

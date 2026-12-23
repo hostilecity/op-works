@@ -32,7 +32,7 @@ module Runs
         next propose_joined(change, run, log) if change.joined_from && !change.merged?
 
         recover_merge(change) if !change.merged? && change.pr_number
-        next replan_head(change, run, log, pushed: change.approved_head_sha) if !change.merged? && change.pr_number # an approved Delete's
+        next replan_head(change, run, log, pushed: change.approved_head_sha, on: change.approved_base_sha) if !change.merged? && change.pr_number # an approved Delete's
         next settle_merged_deletion(change, run, log) if change.merged? && change.kind == "tenant_root"
         next plan_main(change, run, log) if change.merged?
         next propose_root_deletion(change, run, log) if change.kind == "tenant_root"
@@ -141,13 +141,18 @@ module Runs
     # and mergeable, and its branch's head the one pushed, then that head is planned again in a clone of main with the
     # branch fetched. The plan binds to that head and its parent, the main it was made from, as the first plan did: if
     # main moved since, the apply finds it so after the merge and asks again (Runs::ApplyJob#moved). Anything else ends
-    # the change for good, and its pull request is closed.
-    def replan_head(change, run, log, pushed: change.replan_head_sha)
+    # the change for good, and its pull request is closed. on: the main an approved Delete was approved on. Once main has
+    # moved, that head's plan would undo what was applied since, and be refused every time, with no way to reject it.
+    def replan_head(change, run, log, pushed: change.replan_head_sha, on: nil)
       status = github.pull_status(change.pr_number, branch: change.branch)
       raise Runs::Final.new("refused", "pull request ##{change.pr_number} #{PULL_GONE.fetch(status)} make a new request if it's still needed; nothing was planned") unless status == :open
 
       in_workspace(run) do |workspace|
-        clone(log, workspace)
+        main = clone(log, workspace)
+        if on && main != on
+          raise Runs::Final.new("refused", "main changed after this was approved, so it can't go on: the console closes pull request ##{change.pr_number}. If the volume is still there, delete it again")
+        end
+
         repo = workspace.join("repo")
         before = main_file(change, repo)
         remote_git(log, workspace, [ "git", "fetch", "--depth", "2", "origin", "refs/heads/#{change.branch}" ], chdir: repo.to_s)
