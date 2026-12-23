@@ -192,11 +192,11 @@ RSpec.describe "Disks tab", :signed_in, type: :request do
       expect(page.css("#volume_#{db_data.id} a.btn-outline").map(&:text)).to eq([ "Retry" ]) # in Grow's place
       tab(volume: db_data.id, dialog: "grow")
       expect(dialog.at_css("#volume_change_request_size_gb")["value"]).to eq("200")
-      change.update!(merge_sha: "d" * 40, merged_at: Time.current, needs_power_off: true)
+      change.update!(merge_sha: "d" * 40, merged_at: Time.current, needs_power_off: true, volume_powered_off_at: Time.current)
       tab
       expect(text("#volume_#{db_data.id}_state")).to eq("The grow failed, and db-1 may be off. Details")
       expect(text("#disks_blocked")).to eq("Finish the open change first")
-      change.update!(needs_power_off: false)
+      change.update!(volume_powered_off_at: nil) # the worker turned it on again
       tab
       expect(text("#volume_#{db_data.id}_state")).to eq("The grow didn't finish. Details")
       change.update!(state: "applied")
@@ -208,6 +208,33 @@ RSpec.describe "Disks tab", :signed_in, type: :request do
       expect(text("#system_disk_state")).to eq("The grow failed. The disk was not changed. Details Retry")
       tab(web, dialog: "grow")
       expect(dialog.at_css("#resize_request_disk_gb")["value"]).to eq("60")
+    end
+
+    it "leaves out a failed Grow of an earlier instance's of the same name" do
+      grow!(200, state: "failed", failure: "no")
+      tab
+      expect(page.at_css("#volume_#{db_data.id}_state")).to be_present
+      open!("request", db, db_values, state: "applied", merge_sha: "d" * 40, merged_at: Time.current)
+      tab
+      expect(page.at_css("#volume_#{db_data.id}_state")).to be_nil
+      expect(buttons).to include("grow_volume_#{db_data.id}")
+    end
+
+    it "offers Grow filesystem while anything but a volume's change or a rebuild is open, as the worker takes it" do
+      grow!(100, state: "applied", merge_sha: "d" * 40, merged_at: Time.current, filesystem_ungrown_at: Time.current)
+      button = -> { tab.then { page.at_css("#grow_filesystem_#{db_data.id}") } }
+      resize = open!("resize", db, db_values.merge("num_cpus" => 4), title: "Resize db-1")
+      expect(button.()).to be_present
+      expect(text("#disks_blocked")).to eq("Finish the open change first")
+      resize.update!(state: "rejected")
+      { "volume_add" => db_values, "rebuild" => db_values.merge("rebuild" => "900001") }.each.with_index(900_000) do |(kind, write), id|
+        change = open!(kind, db, write, id:)
+        expect(button.()).to be_nil, kind
+        post mount_volumes_path(db)
+        expect(flash[:alert]).to include("Change ##{change.id}"), kind
+        change.update!(state: "rejected")
+      end
+      expect(button.()).to be_present
     end
 
     it "says an Add or an Attach failed above the cards, where there is no disk to say it on" do
@@ -343,6 +370,7 @@ RSpec.describe "Disks tab", :signed_in, type: :request do
       post grow_attached_volume_instance_path(db, volume_id: db_data.id), params: { volume_change_request: { size_gb: "100" } }
       expect(response).to have_http_status(:unprocessable_content)
       expect(text("#volume_change_request_size_gb_error")).to eq("More than 100 GB: a disk can grow, never shrink")
+      expect(response.headers["Cache-Control"]).to eq("no-store")
       post grow_attached_volume_instance_path(db, volume_id: db_data.id), params: { volume_change_request: { size_gb: "200" } }
       expect(ChangeRequest.order(:id).last).to have_attributes(kind: "volume_grow", volume_path: data["path"], grown_to: 200)
       expect(flash[:notice]).to start_with("Growing data.")
@@ -358,6 +386,7 @@ RSpec.describe "Disks tab", :signed_in, type: :request do
       dump("dialog-add-first")
       expect(dialog.at_css("h2").text).to eq("Add a volume to web-1")
       expect(dialog.at_css("select")).to be_nil
+      expect(text("#mount_path")).to eq("Mounted at /srv/<name>")
       expect(text("#disk_power")).to eq("web-1 turns off and on again.")
       web.update!(power_state: "off")
       tab(web, dialog: "add")
@@ -369,6 +398,7 @@ RSpec.describe "Disks tab", :signed_in, type: :request do
       post add_volume_instance_path(db), params: { volume_request: { name: "data", size_gb: "" } }
       expect(response).to have_http_status(:unprocessable_content)
       expect(text("#volume_request_name_error")).to eq("db-1 already has a volume named data")
+      expect(text("#mount_path")).to eq("Mounted at /srv/data")
       post add_volume_instance_path(db), params: { volume_request: { name: "more", size_gb: "" } }
       expect(text("#volume_request_size_gb_error")).to include("whole number")
       post add_volume_instance_path(db), params: { volume_request: { name: "uploads", size_gb: "20", instance_id: web.id, action: "attach" } }
@@ -386,9 +416,11 @@ RSpec.describe "Disks tab", :signed_in, type: :request do
       dump("dialog-attach")
       expect(dialog.css("option").map(&:text)).to eq([ "Choose a volume", "cache · 20 GB · from web-old, retired" ])
       expect(dialog.at_css("option[selected]")["value"]).to eq(cache.id.to_s)
+      expect(text("#mount_path")).to eq("Mounted at /srv/cache")
       kept = volume!("data", "volumes/web-old/data.vmdk", file: "web-old")
       tab(web, dialog: "attach")
       expect(dialog.at_css("option[selected]")).to be_nil
+      expect(text("#mount_path")).to eq("Mounted at /srv/<name>")
       tab(web, dialog: "attach", volume: kept.id)
       expect(dialog.at_css("option[selected]")["value"]).to eq(kept.id.to_s)
 

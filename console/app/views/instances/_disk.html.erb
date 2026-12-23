@@ -46,7 +46,7 @@
     <div class="setting-foot" id="<%= key %>_ungrown">
       <% if instance.running? %>
         <span class="msg">More space to use since it grew</span>
-        <% unless disks_blocked %>
+        <% unless volumes_run_refused? %>
           <%= button_to "Grow filesystem", mount_volumes_path(instance), id: "grow_filesystem_#{row.volume.id}", class: "btn-outline btn-sm2", form_class: "end", "aria-label": "Grow #{row.name}'s filesystem" %>
         <% end %>
       <% else %>

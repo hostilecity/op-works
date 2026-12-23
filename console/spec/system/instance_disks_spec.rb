@@ -47,6 +47,21 @@ RSpec.describe "Disks tab", type: :system do
     expect(page).to have_current_path(change_request_path(ChangeRequest.find_by!(kind: "volume_grow")))
   end
 
+  it "says where a volume will be mounted, as its name is typed or it is chosen" do
+    visit instance_path(instance, tab: "disks", dialog: "add")
+    expect(page).to have_css("#mount_path", text: "Mounted at /srv/<name>", exact_text: true)
+    fill_in "Name", with: "uploads"
+    expect(page).to have_css("#mount_path", text: "Mounted at /srv/uploads", exact_text: true)
+    %w[cache logs].each do |name|
+      Volume.create!(tenant: "legacy/fleet", address: "vsphere_virtual_disk.web-old_#{name}", path: "volumes/web-old/#{name}.vmdk", name:, volumes_file: "web-old", observed_at: Time.current,
+                     declared_gb: 20, recorded_gb: 20, real_gb: 20)
+    end
+    visit instance_path(instance, tab: "disks", dialog: "attach")
+    expect(page).to have_css("#mount_path", text: "Mounted at /srv/<name>", exact_text: true)
+    select "logs · 20 GB · from web-old, retired", from: "Volume"
+    expect(page).to have_css("#mount_path", text: "Mounted at /srv/logs", exact_text: true)
+  end
+
   it "adds a volume with JavaScript off, refused and then taken" do
     script_off!
     visit instance_path(instance, tab: "disks")

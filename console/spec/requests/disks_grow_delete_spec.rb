@@ -44,6 +44,8 @@ RSpec.describe "Disks: grow and delete volumes", :signed_in, type: :request do
       expect(dialog["data-drawer-close-url-value"]).to eq(disks_path(q: "web-old"))
       get disks_path(grow_volume: db_data.id, instance: "db-1")
       expect(response).to redirect_to(instance_path(db, tab: "disks", dialog: "grow", volume: db_data.id))
+      get disks_path(grow_volume: db_data.id, show: "unattached") # whatever the list is narrowed to
+      expect(response).to redirect_to(instance_path(db, tab: "disks", dialog: "grow", volume: db_data.id))
       get disks_path(grow_volume: 0)
       expect(dialog).to be_nil
     end

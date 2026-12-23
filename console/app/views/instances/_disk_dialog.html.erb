@@ -31,18 +31,21 @@
           <%= said.(:accept_warning) %>
         <% end %>
       <% elsif form.attach? %>
-        <div class="svc-f">
+        <div class="svc-f" data-controller="mount-path">
           <%= f.label :volume_id, "Volume" %>
-          <%= f.select :volume_id, instance_disks.attachable.map { [ "#{_1.name} · #{_1.size_gb} GB · from #{_1.volumes_file}, retired", _1.id ] }, { include_blank: "Choose a volume" }, class: "fld", required: true, **told.(:volume_id) %>
+          <%= f.select :volume_id, instance_disks.attachable.map { [ "#{_1.name} · #{_1.size_gb} GB · from #{_1.volumes_file}, retired", _1.id, { data: { name: _1.name } } ] }, { include_blank: "Choose a volume" },
+                class: "fld", required: true, data: { mount_path_target: "from", action: "mount-path#show" }, **told.(:volume_id) %>
           <%= said.(:volume_id) %>
+          <span class="text-xs text-muted" id="mount_path"><%= mount_words(instance_disks.attachable.find { _1.id.to_s == form.volume_id.to_s }&.name) %></span>
         </div>
         <p>Everything on it is kept.</p>
       <% else %>
         <div class="flex flex-wrap gap-4">
-          <div class="svc-f min-w-0 flex-[1_1_180px]">
+          <div class="svc-f min-w-0 flex-[1_1_180px]" data-controller="mount-path">
             <%= f.label :name, "Name" %>
-            <%= f.text_field :name, class: "fld font-mono", required: true, maxlength: 12, autocomplete: "off", spellcheck: false, **told.(:name) %>
-            <%= said.(:name) || tag.span(safe_join([ "Mounted at ", tag.span("/srv/<name>", class: "font-mono") ]), class: "text-xs text-muted") %>
+            <%= f.text_field :name, class: "fld font-mono", required: true, maxlength: 12, autocomplete: "off", spellcheck: false, data: { mount_path_target: "from", action: "mount-path#show" }, **told.(:name) %>
+            <%= said.(:name) %>
+            <span class="text-xs text-muted" id="mount_path"><%= mount_words(form.name) %></span>
           </div>
           <div class="svc-f">
             <%= f.label :size_gb, "Size" %>

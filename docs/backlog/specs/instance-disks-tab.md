@@ -78,7 +78,7 @@ One status line on the disk's card, as on Settings (`_setting_status`): "Growing
 
 A failure is one sentence. Retry opens the dialog again when nothing was changed. After that, Details leads to the change's page, where it goes on. How long a failure stays follows Settings' rule (`InstanceSettings`). An Add that failed has no volume to show, so its line stands on top: "Adding uploads failed. Nothing was added."
 
-**Grown while the instance was off:** "More space to use once web-1 is on", then Grow filesystem once it is on. No size is given, as the mockups have it: what was there before isn't recorded. It is today's button (`mount_volumes`).
+**Grown while the instance was off:** "More space to use once web-1 is on", then Grow filesystem once it is on. No size is given, as the mockups have it: what was there before isn't recorded. It is today's button (`mount_volumes`). It is hidden only while the volumes step would be refused: a volume's change or a rebuild is open.
 
 **When vSphere and Terraform disagree on a volume's size,** the card keeps today's note under its size. It isn't drawn.
 

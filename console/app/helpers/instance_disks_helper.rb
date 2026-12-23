@@ -40,6 +40,16 @@ module InstanceDisksHelper
     @disk_form = (asked_disk_form unless disks_blocked)
   end
 
+  # Whether the volumes step can't run now, as DisksController#mount refuses it.
+  def volumes_run_refused?
+    return @volumes_run_refused if defined?(@volumes_run_refused)
+
+    @volumes_run_refused = ChangeRequest.open_volume_change(@instance.tenant, @instance.name).present? || RebuildRequest.busy_refusal(@instance).present?
+  end
+
+  # Where a volume of this name is mounted, for an Add's or an Attach's dialog, which its script keeps up to date.
+  def mount_words(name) = safe_join([ "Mounted at ", tag.span("/srv/#{name.presence || '<name>'}", class: "font-mono", data: { mount_path_target: "path" }) ])
+
   # A disk's id on the page, which its button's and its dialog's are named after.
   def disk_key(row) = row.system? ? "system_disk" : "volume_#{row.volume&.id || "new_#{row.name}"}"
 
@@ -75,12 +85,14 @@ module InstanceDisksHelper
     "#{{ grow: 'Growing', add: 'Adding', attach: 'Attaching', delete: 'Deleting' }.fetch(status.action)}#{grown}…#{' getting ready' if status.state == :proposing}"
   end
 
-  # A failed one in one sentence: what state it left the disk, or the instance, in.
+  # A failed one in one sentence: what state it left the disk, or the instance, in. A volume's Grow has the worker's own
+  # record of an instance it shut down and hasn't turned on again; any other change says only that it was to turn it off.
   def disk_failure(row, status)
     what = { grow: "grow", add: "add", attach: "attach", delete: "delete" }.fetch(status.action)
     return "The #{what} failed. #{row.system? ? 'The disk' : row.name} was not changed." if status.unchanged?
 
-    status.change.needs_power_off ? "The #{what} failed, and #{@instance.name} may be off." : "The #{what} didn't finish."
+    off = status.change.kind == "volume_grow" ? status.change.volume_powered_off_at : status.change.needs_power_off
+    off ? "The #{what} failed, and #{@instance.name} may be off." : "The #{what} didn't finish."
   end
 
   def failed_add_words(status)

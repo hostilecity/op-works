@@ -117,6 +117,8 @@ RSpec.describe "Disks", :signed_in, type: :request do
   it "sends an address that opened an attached disk's dialog to its instance's tab" do
     get disks_path(instance: "web-1", grow: "web-1")
     expect(response).to redirect_to(instance_path(web, tab: "disks", dialog: "grow"))
+    get disks_path(grow: "web-1", q: "nothing like it")
+    expect(response).to redirect_to(instance_path(web, tab: "disks", dialog: "grow"))
     get disks_path(add: 1, instance: "web-1")
     expect(response).to redirect_to(instance_path(web, tab: "disks", dialog: "add"))
     get disks_path(add: 1)

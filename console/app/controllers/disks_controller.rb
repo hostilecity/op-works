@@ -108,14 +108,14 @@ class DisksController < ApplicationController
   # A refused form's reasons, as sentences.
   def refused_words(form) = "Nothing was done. #{form.errors.map(&:message).uniq.map { "#{_1.delete_suffix('.')}." }.join(' ')}"
 
-  # Addresses from before the tab: a dialog of an attached disk's opens there.
+  # Addresses from before the tab: a dialog of an attached disk's opens there, whatever the list is narrowed to.
   def to_instance_tab
     if params[:grow].present?
-      instance = @rows.find { _1.system? && _1.instance.name == params[:grow] }&.instance
+      instance = Instance.current.find_by(name: params[:grow].to_s)
       dialog = { dialog: "grow" }
     elsif params[:grow_volume].present?
-      row = @rows.find { !_1.system? && _1.volume&.id.to_s == params[:grow_volume] }
-      instance = row&.instance
+      volume = Volume.current.find_by(id: params[:grow_volume].to_s)
+      instance = Instance.current.find_by(tenant: volume.tenant, name: volume.instance_name) if volume&.instance_name
       dialog = { dialog: "grow", volume: params[:grow_volume] }
     elsif params[:add].present?
       instance = Instance.current.find_by(name: @filters[:instance]) if @filters[:instance]
