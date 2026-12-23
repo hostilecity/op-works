@@ -58,6 +58,12 @@ After a change of an instance's DNS name, the worker takes no new key: it moves 
    docker exec -it $(docker ps -qf label=role=worker | head -1) sh -c 'cat /tmp/scanned >> storage/ssh/known_hosts && rm /tmp/scanned'
    ```
 
+**A folder that refuses even root.** Before a volume is taken off an instance, its empty folder `/srv/<name>` is made unwritable, so nothing fills the system disk unseen. Attaching the volume again undoes that. If it never comes back and you want to use or remove the folder ("Operation not permitted"), check on the instance that nothing is mounted there, then open it:
+
+```
+findmnt /srv/<name> || sudo chattr -i /srv/<name>
+```
+
 ## Fleet agent (FLEET-AGENT-SERVICE)
 
 The fleet agent is a service like the others: Install on an instance's Services tab, or tick it in Request instance's Services step. The worker pre-registers the host in fleet-cmdb when it installs it (ADR 0015).
