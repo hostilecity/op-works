@@ -137,6 +137,9 @@ RSpec.describe "Move to another tenant", :signed_in, type: :request do
         card.at_css("#move_state").text.squish
       end
       expect(said.(nil, [])).to eq("The move to ci failed. sandbox was not changed. Details")
+      lost = Run.create!(job_type: "apply", state: "failed", failure_reason: "not_queued", root: change.root, parameters: { "root" => change.root, "change_request" => change.id }, **Run.starter_columns(operator))
+      expect(said.(nil, [])).to eq("The console lost track of the move: it may be done already. Details")
+      lost.destroy!
       expect(said.(nil, nil)).to eq("The move to ci stopped partway, and sandbox may be unreachable. Details")
       expect(said.("restarted", nil)).to eq("The move to ci stopped partway, and sandbox may be unreachable. Details")
       expect(said.("dns", nil)).to eq("sandbox is in ci, but the move did not finish. Details")

@@ -937,6 +937,13 @@ class ChangeRequest < ApplicationRecord
     touched_at.nil? && Run.where("parameters->>'change_request' = ?", id.to_s).where("job_type LIKE '%apply'").none?
   end
 
+  # Whether a run of it was lost before it started, as far as the records say (Runs.recover_interrupted!). After a restore
+  # from a backup (OPS-CONSOLE-RECOVERY) it may have run all the same, after the backup was taken, so no page says that
+  # nothing was done, even once it was tried again.
+  def start_lost?
+    Run.where(job_type: %w[propose apply service_propose service_apply], failure_reason: "not_queued").exists?([ "parameters->>'change_request' = ?", id.to_s ])
+  end
+
   APPROVAL_CLEARED = { approved_plan_hash: nil, approved_head_sha: nil, approved_base_sha: nil, approved_by_label: nil, approved_at: nil, replan_head_sha: nil }.freeze
 
   # Ends the change as failed, unless it already moved on (a run that failed after setting a new plan to wait).

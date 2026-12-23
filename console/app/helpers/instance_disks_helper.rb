@@ -89,6 +89,7 @@ module InstanceDisksHelper
   # record of an instance it shut down and hasn't turned on again; any other change says only that it was to turn it off.
   def disk_failure(row, status)
     what = { grow: "grow", add: "add", attach: "attach", delete: "delete" }.fetch(status.action)
+    return lost_words("the #{what}") if status.unchanged? && status.change.start_lost?
     return "The #{what} failed. #{row.system? ? 'The disk' : row.name} was not changed." if status.unchanged?
 
     off = status.change.kind == "volume_grow" ? status.change.volume_powered_off_at : status.change.needs_power_off
@@ -97,6 +98,8 @@ module InstanceDisksHelper
 
   def failed_add_words(status)
     name = added_volume(status.change).fetch("name")
+    return lost_words("#{status.action == :attach ? 'attaching' : 'adding'} #{name}") if status.change.start_lost?
+
     status.action == :attach ? "Attaching #{name} failed. Nothing was attached." : "Adding #{name} failed. Nothing was added."
   end
 
