@@ -212,8 +212,14 @@ RSpec.describe "Rename jobs" do
     it "says the console never logged in to it, rather than trust the key it offers" do
       change = proposed
       known_hosts.write("")
-      unmerged(approved(change), "The console hasn't logged in to web-1 before, so it can't tell that it is web-1. Its daily disk check does that, or Check now on its Services tab. Nothing was merged")
+      change = approved(change)
+      check = Run.where(job_type: "size_check").sole # what logs in to it: started here, whatever it has installed
+      expect(check).to have_attributes(state: "queued", root: "shop", parameters: { "tenant" => "shop", "instance" => "web-1" }, started_by_type: "system")
+      said = "The console hasn't logged in to web-1 before, so it can't tell that it is web-1. It is doing that now, by measuring its disks (run ##{check.id}): approve again once that is done. Nothing was merged"
+      unmerged(change, said)
       expect(playbooks).to be_empty
+      unmerged(approved(change), said) # still queued: no second one
+      expect(Run.where(job_type: "size_check").count).to eq(1)
     end
 
     it "says a tunnel that routes to it can't be updated" do

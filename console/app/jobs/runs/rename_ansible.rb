@@ -23,12 +23,18 @@ module Runs
     def reach(change, log, workspace)
       name = change.renamed_from
       host = connect!(change, log, workspace, name, vsphere_names: [ name ], pinned: true)
-      if pinned(log, workspace, host).empty?
-        return "The console hasn't logged in to #{name} before, so it can't tell that it is #{name}. Its daily disk check does that, or Check now on its Services tab"
-      end
+      return log_in_first(change.root, name) if pinned(log, workspace, host).empty?
 
       recap = playbook(log, workspace, host, {}, check: false, file: "hostname.yml", tags: %w[reach])
       reason(recap, name) unless recap&.finished?
+    end
+
+    # No key is pinned: nothing has logged in to it yet. Its disk check does, taking its key on first use as every day's
+    # does, so it is started here rather than left to the day's, or to a button that only an instance with services has.
+    def log_in_first(tenant, name)
+      Runs.check_sizes!(tenant:, name:, actor: Audit::SYSTEM)
+      check = Run.where(job_type: "size_check", root: tenant).where("parameters->>'instance' = ?", name).order(:id).last
+      "The console hasn't logged in to #{name} before, so it can't tell that it is #{name}. It is doing that now, by measuring its disks (run ##{check.id}): approve again once that is done"
     end
 
     # Its new hostname. Returns why it couldn't be changed, in the play's own words when it gave some, or nil.

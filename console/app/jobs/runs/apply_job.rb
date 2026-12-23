@@ -95,6 +95,7 @@ module Runs
       refresh(change, log) unless change.kind == "tenant"
       install_services(change, log)
       mount_volumes(change, log)
+      measure_disks(change, log)
       retire_fleet_host(change, run, log)
       tenant_next(change, run, log)
       tenant_egress_lost(change, log)
@@ -381,6 +382,18 @@ module Runs
       log.console("Mounting #{change.instance_name}'s volumes with Ansible, in a run of its own.")
     rescue StandardError => e
       log.console("Couldn't start the volumes step on #{change.instance_name} (#{e.class.name.demodulize}); retry it from its run.")
+    end
+
+    # A request's instance (Runs::SizeCheckJob): its use shows on Disks at once, and the console has logged in to it, which a
+    # rename needs. It takes its turn after its volumes and services runs, on the same key, and isn't a step of the change:
+    # the instance is made, whatever it finds.
+    def measure_disks(change, log)
+      return unless change.kind == "request" && change.applied? && Integration.for("vm_access").set_up?
+
+      Runs.check_sizes!(tenant: change.root, name: change.instance_name, actor: Audit::SYSTEM)
+      log.console("Measuring #{change.instance_name}'s disks, in a run of its own.")
+    rescue StandardError => e
+      log.console("Couldn't start the measuring of #{change.instance_name}'s disks (#{e.class.name.demodulize}): the daily check does it.")
     end
 
     # What the volumes run is for, as a step of each kind's change.
