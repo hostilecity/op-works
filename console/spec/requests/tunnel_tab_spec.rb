@@ -273,6 +273,11 @@ RSpec.describe "Tunnel tab", :signed_in, type: :request do
     post tunnel_route_instance_path(vm), params: { tunnel_route: { operation: "add", hostname: "shadetree", zone: "hostilecity.net", vm: "prod-shadetree", port: "443" } }
     expect(response).to redirect_to(instance_path(vm, tab:, route: "edit", hostname: "shadetree.hostilecity.net"))
     expect(flash[:alert]).to eq("shadetree.hostilecity.net is already a route: edit it instead.")
+    # HOSTNAME-FIELD: an instance's DNS name is its own address, never a public hostname.
+    Instance.create!(tenant: "apps", name: "blog", address: "module.blog", in_git: true, in_state: true, dns_name: "blog.hostilecity.net")
+    post tunnel_route_instance_path(vm), params: { tunnel_route: { operation: "add", hostname: "blog", zone: "hostilecity.net", vm: "prod-shadetree", port: "443" } }
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(page.at_css("#service_dialog, dialog").text).to include("blog.hostilecity.net is blog's DNS name. Choose another")
     post tunnel_route_instance_path(vm), params: { tunnel_route: { operation: "add", hostname: "shop", zone: "hostilecity.net", vm: "prod-shadetree", port: "99999" } }
     expect(response).to have_http_status(:unprocessable_content)
     expect(page.at_css("#service_dialog_title").text).to eq("Add a route to apps")

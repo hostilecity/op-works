@@ -80,7 +80,7 @@ variable "dns_zone" {
 }
 
 variable "dns_name" {
-  description = "Record name if it is not <name>-vm (the load balancer is \"lb\")."
+  description = "Record name if it is not <name>-vm: every VM requested since HOSTNAME-FIELD gives its own name (the load balancer is \"lb\")."
   type        = string
   default     = null
 }

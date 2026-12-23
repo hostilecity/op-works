@@ -11,7 +11,11 @@
 # tenant must be ready, its root written, and an address left in its /28; there's no network to choose. No new VM goes
 # into a legacy tenant or onto a legacy /24. Its name is unique across every tenant (ADR 0023 point 8).
 #
-# Its record's DNS zone is chosen per VM (VM-DNS-ZONE, ADR 0023 point 6) from the zones the Cloudflare integration's last
+# Its DNS name is its name in the domain chosen (HOSTNAME-FIELD; owner, 2026-12-23), written in its file as dns_name: an
+# instance made before is <name>-vm there, which its file leaves out, and keeps it. So it can't have the name of a public
+# app in that domain (HostnameUse), nor an app the instance's.
+#
+# Its record's domain, a DNS zone, is chosen per VM (VM-DNS-ZONE, ADR 0023 point 6) from the zones the Cloudflare integration's last
 # passing check reached (Integrations::Cloudflare), and kept for the VM's life: resizes and moves never offer it.
 #
 # Its Services step (SERVICES-MARKETPLACE) picks any catalog service Ansible installs, with its inputs, and adds what each
@@ -39,6 +43,10 @@ class VmRequest
   FAMILY = "debian13".freeze
   # The most volumes an instance takes: one per SCSI unit a volume can have.
   MAX_VOLUMES = Generated::InstanceFile::VOLUME_UNITS.size
+
+  # The domains the list shows before Show more, and the most it has without a search.
+  FIRST_ZONES = 4
+  ZONES_UNSEARCHED = 5
 
   attribute :tenant, :string # the new tenant's key, which is its name
   attribute :name, :string
@@ -256,8 +264,14 @@ class VmRequest
   # The zone the form shows chosen: the one asked for, else the only one offered. With more, none is.
   def chosen_zone = dns_zone.presence || (zones.first if zones&.one?)
 
-  # The VM's DNS name as the form previews it.
-  def dns_preview = "#{name.presence || '<name>'}-vm.#{chosen_zone || '<zone>'}"
+  # The zones as the form lists them: [those instances' names are in already, the most used first, and the others].
+  def zones_by_use
+    used = Instance.current.where.not(dns_name: [ nil, "" ]).pluck(:dns_name).map { _1.split(".", 2).last }.tally
+    zones.partition { used.key?(_1) }.then { |here, others| [ here.sort_by { [ -used[_1], _1 ] }, others ] }
+  end
+
+  # The VM's full DNS name, or nil until it has both parts.
+  def hostname = ("#{name}.#{chosen_zone}" if name.present? && chosen_zone)
 
   def capacity = (@capacity ||= Capacity.new)
 
@@ -287,7 +301,7 @@ class VmRequest
       raise Changed unless review.fingerprint == seen && draft.request.review.fingerprint == seen
 
       values = { "name" => name, "network" => Generated::InstanceFile::TENANT, "num_cpus" => resources[:vcpus], "memory_mb" => resources[:memory_gb] * 1024, "disk_gb" => resources[:disk_gb],
-                 "guest_id" => ImageFamilies.fetch(FAMILY).guest_id, "dns_zone" => chosen_zone, "image_ovf" => self.class.image[:ovf_path],
+                 "guest_id" => ImageFamilies.fetch(FAMILY).guest_id, "dns_zone" => chosen_zone, "dns_name" => name, "image_ovf" => self.class.image[:ovf_path],
                  "disk_label" => Generated::InstanceFile::CREATED_DISK_LABEL, # created from the image (VM-ONE-SHAPE)
                  "disk_uuid" => true, # disk.EnableUUID from the start, so a first volume needn't power it off (ADR 0017)
                  # A static MAC address of its own, which every rebuild keeps (VOLUME-REBUILD; owner, 2026-12-21).
@@ -417,7 +431,7 @@ class VmRequest
 
   def name_is_free
     return errors.add(:name, "must be 2 to 63 lowercase letters, digits and hyphens, starting with a letter and not ending with a hyphen") unless Generated::InstanceFile::NAME.match?(name)
-    return errors.add(:name, "is reserved") if Generated::InstanceFile::RESERVED.include?(name)
+    return errors.add(:name, "is reserved") if [ *Generated::InstanceFile::RESERVED, *HostnameUse::SPECIAL ].include?(name)
 
     @name_holder = self.class.name_holder(name)
     case @name_holder
@@ -427,12 +441,9 @@ class VmRequest
       return errors.add(:name, :taken, message: "#{name} is already #{how} in tenant #{Tenants::Roots.label(@name_holder.root)} (change ##{@name_holder.id})", fix: @name_holder)
     end
 
-    # Its DNS name, another instance's or one a tunnel still sends traffic to since a rename (INSTANCE-RENAME).
-    if (other = Instance.current.find_by(dns_name: dns_preview))
-      return errors.add(:name, :taken, message: "#{dns_preview} is #{other.name}'s DNS name", fix: other)
-    elsif (held = ChangeRequest.holding_dns(dns_preview))
-      return errors.add(:name, :taken, message: held.dns_refusal(dns_preview), fix: held)
-    end
+    # Its DNS name: another instance's, one a rename still holds (INSTANCE-RENAME), or a public hostname.
+    use = HostnameUse.of_instance(hostname) || HostnameUse.published(hostname) if hostname
+    return errors.add(:name, :taken, message: "#{use.words}. Choose another name", fix: use.fix) if use
 
     # Volumes a retired instance of the name left in another tenant, which this one can't attach (VOLUME-DISKS). Those in
     # this tenant are the Volumes step's (kept_volumes_are_taken), so with no tenant chosen yet it can't be told.
@@ -449,9 +460,9 @@ class VmRequest
   # One of the zones Cloudflare's last passing check reached: the module looks it up by name, which that check proved.
   def dns_zone_is_offered
     return errors.add(:dns_zone, Integrations::Cloudflare.refusal, fix: :cloudflare) unless zones
-    return errors.add(:dns_zone, "Choose a DNS zone") if chosen_zone.nil?
+    return errors.add(:dns_zone, "Choose a domain") if chosen_zone.nil?
 
-    errors.add(:dns_zone, "#{chosen_zone} isn't a zone the Cloudflare token reached at its last check: choose another") unless zones.include?(chosen_zone)
+    errors.add(:dns_zone, "#{chosen_zone} isn't a domain the Cloudflare token reached at its last check: choose another") unless zones.include?(chosen_zone)
   end
 
   # The services chosen fit the catalog, each path's disk is chosen, their secrets are set, and the worker can reach the VM
@@ -479,9 +490,20 @@ class VmRequest
     pasted.each { service_problem(role, "Type the secret's name, not its value", input: _1) }
     # A volume's own name is the Volumes step's to check.
     catalog.check_inputs(role, inputs.except(*catalog.fetch(role).placements.keys)) if pasted.empty?
+    hostnames_fit(role, inputs)
   rescue ServiceCatalog::Invalid => e
     input, words = input_problem(role, e.message)
     service_problem(role, words, input:)
+  end
+
+  # What a service is opened at can't be an instance's DNS name, this one's either.
+  def hostnames_fit(role, inputs)
+    HostnameUse.published_in(role => inputs).each do |taken|
+      input = inputs.key(taken)
+      next service_problem(role, "#{taken} is this instance's own hostname. Choose another here, or another name for it", input:) if taken == hostname
+
+      use = HostnameUse.of_instance(taken) and service_problem(role, "#{use.words}. Choose another", input:, fix: use.fix)
+    end
   end
 
   # The catalog's refusal of an input, as the card says it: [input, words].

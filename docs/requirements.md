@@ -37,7 +37,7 @@ Git is the system of record for infrastructure (DEC-01). The console writes gene
 - **Fix it once, in the image.** Disk layout, machine identity, hardening and agent pins are properties of the image, not of each VM. (DEC-05)
 - **Break-glass by hand.** Everything the console does is plain Terraform, Packer and Ansible in git, runnable from a laptop if the console is down.
 - **Same stack, same workflow.** The console is built like fleet-cmdb and Shadetree: Rails, ADRs, mockups before views. (DEC-02)
-- **Names follow today's pattern.** An instance `stg-shadetree` has the DNS name `stg-shadetree-vm.hostilecity.net`; an instance keeps it until the owner renames it (FR-2.3).
+- **Names follow today's pattern.** An instance `stg-shadetree` has the DNS name `stg-shadetree-vm.hostilecity.net`; an instance keeps it until the owner renames it (FR-2.3). One requested since 2026-12-23 has no `-vm`: `web-1` is `web-1.example.net` (owner, HOSTNAME-FIELD), so a public app can't have an instance's name in the same domain.
 
 ## 3. Architecture
 
@@ -141,7 +141,7 @@ Renamed from Projects (owner, 2026-12-13, DEC-23): "project" becomes "tenant" in
 - **New tenants** are created from the console with a name and a posture (FR-6.7). Each gets a generated root at `tf-config/tenants/<name>/` with state prefix `tenants/<name>`. Tenants are database rows, so creating one needs no restart.
 - **Names.** A new tenant may share a legacy tenant's name: internally a legacy tenant's key is `legacy/<name>` and a new one's the plain name. Both show the name, and a legacy one carries a Legacy tag. Their pages are `/tenants/<name>` and `/tenants/legacy/<name>`. VM names are unique across all tenants.
 - Instances, service inputs and their secrets, backup policies, alerts and the overview are scoped to a tenant, and every list filters by it in its own filters (a Tenant select whose value is a query parameter, never carried to other pages), and each tenant has its own page (PROJECT-PAGES, owner, 2026-12-12). Images, the service catalog, integrations, sign-in and the audit log are shared; audit entries record the tenant.
-- The DNS zone is chosen per VM, independent of its tenant: each instance file names its zone, and the A record is `<name>-vm.<zone>` unless the instance sets another name. A move between tenants doesn't change it. The Cloudflare token covers every zone in use (NFR-1, DEC-23).
+- The DNS zone is chosen per VM, independent of its tenant: each instance file names its zone, and the A record is `<name>.<zone>`, or `<name>-vm.<zone>` for an instance made before HOSTNAME-FIELD, unless it was renamed to another. A move between tenants doesn't change it. The Cloudflare token covers every zone in use (NFR-1, DEC-23).
 - Plans and applies run per tenant root, so a plan for one tenant cannot change another's resources; a move between two tenants is one reviewed change that plans each root with its own credentials.
 
 ### FR-S.6 Look and feel
@@ -247,7 +247,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 
 ### FR-2.2 Request a VM
 
-- The form takes name, DNS zone, size, disk, image, services and backup policy. The fleet agent is one of the services, **opt-in**, not offered where the image family has no agent release (FLEET-AGENT-SERVICE). It starts on a ready tenant's page and the VM goes into that tenant, on its VLAN; there is no network to choose (FR-6.7). Legacy tenants take no new VM. The DNS zone is one of those the Cloudflare token reached at its last passing check; with more than one, none is preselected and a request without one is refused (DEC-23).
+- The form takes hostname (name and domain), size, disk, image, services and backup policy. The fleet agent is one of the services, **opt-in**, not offered where the image family has no agent release (FLEET-AGENT-SERVICE). It starts on a ready tenant's page and the VM goes into that tenant, on its VLAN; there is no network to choose (FR-6.7). Legacy tenants take no new VM. The DNS zone is one of those the Cloudflare token reached at its last passing check; with more than one, none is preselected and a request without one is refused (DEC-23).
 - The form has four steps: Instance, Volumes, Services and Review. Volumes and Services can be skipped. Going back keeps what was typed, and nothing is requested until Review is submitted. (Owner, 2026-12-22; REQUEST-STEPS)
 - When the request has a volume, each service that stores data, one added because another needs it included, asks which disk it goes on, with none preselected. Review shows where each service's data will live. (Owner, 2026-12-22; REQUEST-STEPS)
 - When the agent is picked, the worker **pre-registers the host in fleet-cmdb** through its operator API when it installs the VM's services after the apply, and gets its one-time token; nothing is pasted. Picking it needs the fleet-cmdb integration set up. A host fleet-cmdb already has under that name is reused only if the console pre-registered it and it has never enrolled; otherwise the install fails and says why. (DEC-08, ADR 0015 as amended)
@@ -258,7 +258,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 
 ### FR-2.3 Rename, resize and retire
 
-- Rename changes an instance's name, its DNS name or both, through the same pull-request path and one approval: in the console, vSphere, DNS, access rules, tunnels and the server's own hostname. The DNS name follows the new name but can be edited; the old one stops working at once. The instance isn't restarted and keeps its address, volumes and backups. A plan that would delete or replace an instance, a volume or a disk is refused, whether the instance is protected or not. Each step that stops says what is true, and Try again finishes it. (owner, 2026-12-22; INSTANCE-RENAME)
+- Rename changes an instance's name, its DNS name or both, through the same pull-request path and one approval: in the console, vSphere, DNS, access rules, tunnels and the server's own hostname. The DNS name follows the new name, with `-vm` only if it has that now, but can be edited; the old one stops working at once. The instance isn't restarted and keeps its address, volumes and backups. A plan that would delete or replace an instance, a volume or a disk is refused, whether the instance is protected or not. Each step that stops says what is true, and Try again finishes it. (owner, 2026-12-22; INSTANCE-RENAME)
 - Resize changes vCPU, memory or disk through the same pull-request path. A smaller disk is refused. A change that needs the VM off is shown in the plan and needs a confirmation.
 - Every VM, whether the console created it, it was imported or it moved between tenants, is written in one VM module shape, so Resize changes CPU, memory and disk the same way for each (owner, 2026-12-13, DEC-23).
 - The system disk grows from the Disks screen (FR-7.1), not Resize, with the same rules: it grows, never shrinks, and the guest grows its filesystem (owner, 2026-12-19, ADR 0017 amendment).
@@ -277,7 +277,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 
 ### Phase 2 acceptance criteria
 
-- [ ] **AC-2.1** Requesting a VM from the form produces one pull request with one new file, a plan of one VM and one DNS record, and after approval a running VM that resolves as `<name>-vm.hostilecity.net`
+- [ ] **AC-2.1** Requesting a VM from the form produces one pull request with one new file, a plan of one VM and one DNS record, and after approval a running VM that resolves as `<name>.<domain>` (`<name>-vm` before HOSTNAME-FIELD)
 - [ ] **AC-2.2** Growing a disk from 40 to 60 GB through the form ends with a root filesystem of about 60 GB inside the guest, with no shell session
 - [ ] **AC-2.3** A request that exceeds host capacity, a disk shrink, and a retire of a protected instance are each refused with the reason
 - [ ] **AC-2.4** An apply cannot run from an unmerged branch, and an approval without a valid second factor is refused

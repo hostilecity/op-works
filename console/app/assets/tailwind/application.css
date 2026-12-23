@@ -630,6 +630,32 @@
   .rs-field { @apply flex max-w-[420px] flex-col gap-[5px]; }
   .rs-field label, .rs-field .lb, .rs-num label, .rs-set legend { @apply text-[13px] font-medium; }
   .rs .field-input { @apply h-10; }
+  /* The hostname (HOSTNAME-FIELD): the name and its domain in one box, whose list opens inside it. */
+  .hn-box { @apply overflow-hidden rounded-lg border border-line bg-white focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/25; }
+  .hn-box.bad { @apply border-fail; }
+  .hn-name { @apply box-border block w-full border-0 bg-transparent px-3 pt-2.5 pb-2 text-[18px] font-medium text-ink outline-none placeholder:font-normal placeholder:text-muted; }
+  .hn-row { @apply box-border flex min-h-10 w-full items-center gap-2 border-0 border-t border-line-soft bg-[#f6f8fa] px-3 py-2 text-left text-[15px] break-all text-ink; }
+  .hn-row[hidden] { @apply hidden; }
+  .hn-row svg { @apply ml-auto flex-none text-muted; }
+  button.hn-row, select.hn-row { @apply cursor-pointer outline-none hover:bg-[#eef1f4] focus-visible:bg-[#e8f0fe]; }
+  .hn.open .hn-row svg { @apply rotate-180; }
+  .hn-row.unset, select.hn-row:has(option[value=""]:checked) { @apply text-muted; }
+  .hn-list { @apply border-t border-line-soft; }
+  .hn-search { @apply flex items-center gap-2 border-b border-line-soft px-3 text-muted; }
+  .hn-search input { @apply h-10 min-w-0 flex-1 border-0 bg-transparent text-[14px] text-ink outline-none placeholder:text-muted; }
+  .hn-options { @apply max-h-[296px] overflow-y-auto pb-1 outline-none; }
+  .hn-head { @apply px-3 pt-2.5 pb-1 text-[12px] font-medium text-muted; }
+  .hn-option { @apply flex min-h-9 cursor-pointer items-center gap-2 px-3 py-1.5 text-[14px] hover:bg-[#f6f8fa]; }
+  .hn-option[hidden], .hn-list [role="group"][hidden], .hn-more[hidden] { @apply hidden; }
+  .hn-option.on { @apply bg-[#e8f0fe]; }
+  .hn-option[aria-selected="true"] { @apply font-medium; }
+  .hn-option svg { @apply flex-none text-primary; }
+  .hn-option[aria-selected="false"] svg { @apply hidden; }
+  .hn-option mark { @apply bg-transparent font-semibold text-primary; }
+  .hn-more { @apply w-full cursor-pointer border-t border-line-soft px-3 py-2.5 text-left text-[13px] font-medium text-primary outline-none hover:bg-[#f6f8fa] focus-visible:bg-[#e8f0fe]; }
+  .hn-none { @apply px-3 py-2.5 text-[14px] text-muted empty:hidden; }
+  /* Said once it matters: while the list is open, or with a domain chosen. */
+  .hn:not(.open):has(select option[value=""]:checked) .hn-fixed { @apply hidden; }
   .rs-set { @apply flex min-w-0 flex-col gap-1.5; }
   .rs-set legend { @apply mb-1.5; }
   .rs-sizes { @apply grid grid-cols-4 gap-2.5; }
@@ -679,7 +705,9 @@
     .rs-steps li.now:not(:last-child) { @apply grow-[2.2]; }
     .rs-field { @apply max-w-none; }
     .rs-sizes { @apply grid-cols-2; }
-    .rs .field-input, .rs .pk-x .fld, .rs .mk-search input { @apply text-base; }
+    .rs .field-input, .rs .pk-x .fld, .rs .mk-search input, .hn-search input { @apply text-base; }
+    .hn-row, .hn-option { @apply min-h-11; }
+    .hn-options { @apply max-h-[344px]; }
     .rs .pk-x .fld { @apply h-10; }
     .rs-sec { @apply p-4; }
     .rs-foot { @apply flex-wrap px-4 py-3; }

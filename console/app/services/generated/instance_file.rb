@@ -47,7 +47,7 @@ module Generated
     # guest_id: as vSphere knows the OS. dns_zone: the Cloudflare zone of its record, by name, which modules/vm looks up
     # (VM-DNS-ZONE, ADR 0023 point 6); nil only to read a change recorded before it again (its file had
     # zone_id = var.cloudflare_zone_id), and such a file is never written (writable?, Writer). dns_name: the record's name
-    # when it isn't <name>-vm. fleet_agent: true or false only for a file written before FLEET-AGENT-SERVICE, which kept
+    # when it isn't <name>-vm, so of every VM requested since HOSTNAME-FIELD, whose record is its name. fleet_agent: true or false only for a file written before FLEET-AGENT-SERVICE, which kept
     # the line (modules/vm ignores it now), so its file renders byte for byte as main has it; nil, and no line, for every
     # other. Whether a VM has the agent is whether its services file lists it.
     # image_ovf: for a VM the console requests (P2-REQUEST), the image it is created from, kept as a literal so a later

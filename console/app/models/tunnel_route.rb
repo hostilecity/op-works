@@ -85,6 +85,9 @@ class TunnelRoute
       return errors.add(:hostname, "must be a name such as shadetree, or app.staging, without the zone") unless LABEL.match?(label)
       return errors.add(:zone, "#{zone} isn't a zone the Cloudflare token can edit: the tunnel's routes go in #{dns_zone || 'its zone'}") unless zones.include?(zone)
       return errors.add(:hostname, "#{hostname} isn't a valid hostname") unless ServiceCatalog::HOSTNAME.match?(hostname)
+
+      use = HostnameUse.of_instance(hostname)
+      return errors.add(:hostname, "#{use.words}. Choose another") if use
     end
     errors.add(:vm, "must be a current instance") unless targets.include?(vm)
     errors.add(:port, "must be a port from 1 to 65535") unless port.to_s.match?(/\A\d{1,5}\z/) && (1..65_535).cover?(port.to_i)

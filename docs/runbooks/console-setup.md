@@ -37,7 +37,7 @@ The console checks and applies Ansible roles on VMs over SSH from its worker.
 **Host keys.** The worker trusts each VM's SSH host key the first time it connects, and refuses a different key later. If a VM is created again under the same name, forget its old key in the worker container:
 
 ```
-docker exec -it $(docker ps -qf label=role=worker | head -1) ssh-keygen -R <name>-vm.<zone> -f storage/ssh/known_hosts
+docker exec -it $(docker ps -qf label=role=worker | head -1) ssh-keygen -R <its DNS name> -f storage/ssh/known_hosts
 ```
 
 ## Fleet agent (FLEET-AGENT-SERVICE)

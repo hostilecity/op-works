@@ -1,18 +1,18 @@
-<%# Instance: tenant, name and size (mockups request-steps-instance*.html). %>
+<%# Instance: tenant, hostname and size (mockups request-steps-instance*.html). %>
 <% choices = VmRequest.tenant_choices %>
 <% closed = choices.select(&:last).map(&:first) %>
 <% open = choices.map(&:first) - closed %>
 <% chosen = @request.tenant if open.include?(@request.tenant) %>
 <% on = ->(field) { @request.errors.where(field) } %>
 <% zones = @request.zones %>
-<section class="rs-panel" aria-labelledby="step_heading" data-controller="dns-preview">
+<section class="rs-panel" aria-labelledby="step_heading">
   <div class="rs-sec">
     <h2 id="step_heading">Instance</h2>
     <% if @refused %>
       <div class="act-line fail" role="alert" id="tenant_refused"><%= status(:fail, "") %><span class="msg"><%= link_to tenant_label(@refused), tenant_page_path(@refused), class: "underline" %> <%= VmRequest.refusal(Tenant.by_key(@refused)) %></span></div>
     <% end %>
     <% if zones.nil? %>
-      <div class="act-line fail" role="alert" id="no_zone"><%= status(:fail, "") %><span class="msg">There’s no DNS zone to use. <%= Integrations::Cloudflare.refusal %></span><span class="end"><%= link_to "Open Cloudflare", edit_integration_path("cloudflare") %></span></div>
+      <div class="act-line fail" role="alert" id="no_zone"><%= status(:fail, "") %><span class="msg">There’s no domain to use. <%= Integrations::Cloudflare.refusal %></span><span class="end"><%= link_to "Open Cloudflare", edit_integration_path("cloudflare") %></span></div>
     <% end %>
     <% unless VmRequest.image_set? %>
       <div class="act-line fail" role="alert" id="no_image"><%= status(:fail, "") %><span class="msg">No image is set up to make an instance from.</span><span class="end"><%= link_to "Open Images", images_path %></span></div>
@@ -31,22 +31,7 @@
         <%= request_errors(on.(:tenant), id: "vm_request_tenant_error") %>
       </div>
     <% end %>
-    <div class="rs-field">
-      <%= label_tag :vm_request_name, "Name" %>
-      <%= text_field_tag "vm_request[name]", @request.name, id: "vm_request_name", class: "field-input", maxlength: 63, autocomplete: "off", autocapitalize: "none", spellcheck: false,
-                         data: { dns_preview_target: "name", action: "dns-preview#update" }, **request_field(on.(:name), "vm_request_name", hint: "vm_request_dns_preview") %>
-      <%= request_errors(on.(:name), id: "vm_request_name_error") %>
-      <span class="hint font-mono text-[12.5px] break-all" id="vm_request_dns_preview" data-dns-preview-target="preview"><%= @request.dns_preview %></span>
-    </div>
-    <% if zones %>
-      <div class="rs-field">
-        <%= label_tag :vm_request_dns_zone, "DNS zone" %>
-        <%= select_tag "vm_request[dns_zone]", options_for_select([ *([ [ "Choose a DNS zone", "" ] ] unless zones.one?), *zones ], @request.chosen_zone.to_s), id: "vm_request_dns_zone", class: "field-input",
-                       data: { dns_preview_target: "zone", action: "dns-preview#update" }, **request_field(on.(:dns_zone), "vm_request_dns_zone", hint: ("vm_request_dns_zone_hint" if zones.many?)) %>
-        <%= request_errors(on.(:dns_zone), id: "vm_request_dns_zone_error") %>
-        <% if zones.many? %><span class="hint text-[12.5px]" id="vm_request_dns_zone_hint">Can’t be changed later</span><% end %>
-      </div>
-    <% end %>
+    <%= render "hostname", request: @request, name_errors: on.(:name), domain_errors: on.(:dns_zone) %>
     <% types = InstanceType.by_size.to_a %>
     <% size = types.empty? ? VmRequest::CUSTOM : @request.size.to_s %>
     <% bad_size = on.(:size).any? %>

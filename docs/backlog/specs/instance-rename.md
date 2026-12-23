@@ -6,7 +6,7 @@ Implementation details for the GitHub issue with this key. Requirements: FR-2.2,
 
 "I'd like the ability to rename an instance and update its DNS record as well."
 
-1. **DNS name:** it follows the new name, but can be edited. The form suggests `<new name>-vm`.
+1. **DNS name:** it follows the new name, but can be edited. The form suggests `<new name>-vm`, or since HOSTNAME-FIELD the new name alone when it has no `-vm` now.
 2. **Old DNS name:** removed right away. Nothing keeps it working.
 3. **Hostname:** the rename also changes the server's own hostname. The name is the same in the console, vSphere, DNS and on the server.
 

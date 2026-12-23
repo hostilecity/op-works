@@ -2,9 +2,9 @@ en:
   activemodel:
     attributes:
       vm_request:
-        name: "Name"
+        name: "Hostname"
         tenant: "Tenant"
-        dns_zone: "DNS zone"
+        dns_zone: "Domain"
         size: "Size"
         vcpus: "vCPU"
         memory_gb: "Memory"

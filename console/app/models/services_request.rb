@@ -39,6 +39,7 @@ class ServicesRequest
   validate :changeable
   validate :fixed_kept, if: -> { errors.none? && @fixed_changed }, prepend: true
   validate :services_fit_catalog, if: -> { errors.none? }
+  validate :public_hostnames_free, if: -> { errors.none? }
   validate :secrets_named_well, if: -> { errors.none? }
   validate :placements_fit, if: -> { errors.none? }
   validate :volumes_kept # beside the open change refusing every services change of the instance (vm_change), said for itself
@@ -459,6 +460,13 @@ class ServicesRequest
     @file = Generated::ServicesFile.new(tenant: instance.tenant, name: instance.name, services:, catalog:)
   rescue ServiceCatalog::Invalid, ArgumentError => e
     errors.add(:base, e.message.upcase_first)
+  end
+
+  # A new route, or a new public hostname of a service, that is an instance's DNS name (HOSTNAME-FIELD).
+  def public_hostnames_free
+    (HostnameUse.published_in(services) - HostnameUse.published_in(current)).each do |name|
+      use = HostnameUse.of_instance(name) and errors.add(:base, "#{use.words}. Choose another hostname")
+    end
   end
 
   # Placeable paths (VOLUME-ROLES): set at install only, on one of the instance's volumes or left on the system disk; an
