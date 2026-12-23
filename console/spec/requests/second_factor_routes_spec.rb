@@ -11,7 +11,7 @@ RSpec.describe "Which routes need a second factor" do
   }
   open = {
     "opens a change, or a request for one, that waits for approval" => {
-      "access_control" => %w[install protect policy add_bypass remove_bypass remove list], "disks" => %w[grow volume grow_volume],
+      "access_control" => %w[install protect policy add_bypass remove_bypass remove list], "disks" => %w[volume grow_volume], "instance_disks" => %w[grow grow_volume add attach],
       "instances" => %w[install_service edit_service remove_service check_approve_services change_backups tunnel_route rename resize retire move],
       "change_requests" => %w[plan_again revert tidy], "legacy_tenants" => %w[destroy], "tenant_access" => %w[change migrate], "tenant_networks" => %w[create destroy root], "vm_requests" => %w[create update]
     },

@@ -9,8 +9,8 @@
 <%# While a plan reads it again, runs too: a plan that fails changes no instance, and the notice below must still go. So
     too while a services check is on its way: the rail and the Services tab show its result when it ends. %>
 <% checking = service_check_run(@instance) %>
-<%# And while a setting's change is on its way, whose status line follows its runs (SETTINGS-TAB). %>
-<%= turbo_stream_from :runs if request.get? && (@planning_run || checking || (instance_tab == "settings" && instance_settings.under_way)) %>
+<%# And while a setting's change is on its way, or a disk's, whose status line follows its runs (SETTINGS-TAB, INSTANCE-DISKS-TAB). %>
+<%= turbo_stream_from :runs if request.get? && (@planning_run || checking || (instance_tab == "settings" && instance_settings.under_way) || (instance_tab == "disks" && instance_disks.under_way?)) %>
 <% content_for :breadcrumb do %>
   <%= link_to "Instances", instances_path, class: "text-muted no-underline hover:text-ink" %><span class="text-muted">›</span>
 <% end %>
@@ -59,7 +59,7 @@
     </li>
   <% end %>
 </ul>
-<nav class="tab-bar" aria-label="<%= @instance.name %>">
+<nav class="tab-bar" aria-label="<%= @instance.name %>" data-controller="tab-bar">
   <%# A tab per service that is on main and applied, after Services (SERVICES-MARKETPLACE). %>
   <% service_tabs = instance_service_tabs %>
   <% InstancesHelper::INSTANCE_TABS.each do |key, label| %>
@@ -170,6 +170,8 @@
   <div class="flex flex-col gap-5">
     <%= render "services", instance: @instance, marketplace: instance_marketplace %>
   </div>
+<% when "disks" %>
+  <%= render "disks", instance: @instance %>
 <% when "settings" %>
   <%# One line and one button per setting, the detail in the button's dialog (SETTINGS-TAB; mockups settings-tab*.html). %>
   <div class="settings">

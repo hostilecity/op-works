@@ -50,10 +50,10 @@
       <% end %>
     <% else %>
       <div class="pg-callout bad"><%= status(:fail, "") %><div><%= test.summary.presence || "The restore test stopped on an error." %></div></div>
-      <% if test.summary.to_s.include?("free disk") %><p class="pg-small">Free disk space on the instance, or grow its disk on Disks, then test again.</p><% end %>
+      <% if test.summary.to_s.include?("free disk") %><p class="pg-small">Free disk space on the instance, or grow its disk on the Disks tab, then test again.</p><% end %>
     <% end %>
   <% end %>
-  <% foot = safe_join([ (link_to("Resize disk", disks_path(instance: instance.name, grow: instance.name), class: "btn-outline") if test && test.state != "ok" && test.summary.to_s.include?("free disk")),
+  <% foot = safe_join([ (link_to("Resize disk", disks_tab_path(instance, dialog: "grow"), class: "btn-outline") if test && test.state != "ok" && test.summary.to_s.include?("free disk")),
                         (link_to("Open run ##{test.run_id}", run_path(test.run), class: "btn-outline") if test&.run), link_to("Done", back, class: "btn", data: { action: "drawer#close" }) ].compact) %>
 <% when "restore" %>
   <% databases = Array(inputs&.dig("databases")) %>

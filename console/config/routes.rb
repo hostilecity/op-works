@@ -41,9 +41,10 @@ Rails.application.routes.draw do
     get "", action: :show, as: :vm_request_step
     post "", action: :update
   end
-  # Disks (VOLUME-DISKS, FR-7.1): every instance's system disk; Grow opens a resize of the disk alone.
+  # Disks (VOLUME-DISKS, FR-7.1): every disk, and what unattached volumes can have done. An attached disk's changes are on
+  # its instance's Disks tab (INSTANCE-DISKS-TAB); its addresses from before still take a form opened then.
   get "disks" => "disks#index", as: :disks
-  post "disks/:id/grow" => "disks#grow", as: :grow_disk
+  post "disks/:id/grow" => "instance_disks#grow"
   post "disks/volumes" => "disks#volume", as: :disk_volume
   post "disks/volumes/:id/grow" => "disks#grow_volume", as: :grow_volume
   post "disks/volumes/:id/delete" => "disks#delete_volume", as: :delete_volume
@@ -52,6 +53,13 @@ Rails.application.routes.draw do
     post :refresh, on: :collection
     # Its name and DNS name (INSTANCE-RENAME): opens a change request.
     post :rename, on: :member
+    # The Disks tab (INSTANCE-DISKS-TAB): each opens a change request.
+    member do
+      post "disks/grow" => "instance_disks#grow", as: :grow_disk
+      post "disks/add" => "instance_disks#add", as: :add_volume
+      post "disks/attach" => "instance_disks#attach", as: :attach_volume
+      post "disks/:volume_id/grow" => "instance_disks#grow_volume", as: :grow_attached_volume
+    end
     # Resize and Retire (P2-RESIZE-RETIRE): each opens a change request.
     post :resize, on: :member
     post :retire, on: :member

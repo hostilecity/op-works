@@ -1,7 +1,8 @@
 require "rails_helper"
 
-# The Disks screen (VOLUME-DISKS, FR-7.1, FR-2.3; mockups disks.html, disks-dialogs.html, disks-states.html): every
-# current instance's system disk with its use and fill date, its samples as CSV, and Grow, a resize of the disk alone.
+# The Disks screen (VOLUME-DISKS, INSTANCE-DISKS-TAB, FR-7.1, FR-2.3; mockup instance-disks-overview.html): every
+# current instance's system disk with its use and fill date, its samples as CSV, the addresses from before the tab, and
+# what a Grow of the disk alone checks. The tab's own Grow is instance_disks_spec.rb's.
 RSpec.describe "Disks", :signed_in, type: :request do
   let(:values) do
     { "name" => "web-1", "num_cpus" => 2, "memory_mb" => 4096, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "disk_label" => "disk0",
@@ -25,13 +26,13 @@ RSpec.describe "Disks", :signed_in, type: :request do
 
   def rows = page.css(".disk-table tbody tr")
 
-  def row(name) = rows.find { _1.at_css(".c-inst")&.text == name }
+  def row(name) = rows.find { _1.at_css(".c-inst")&.text&.squish == name }
 
   def sample(name, subject, bytes, days_ago, kind: "filesystem", capacity: 100_000_000_000, tenant: "legacy/fleet")
     SizeSample.create!(tenant:, name:, kind:, subject:, bytes:, capacity: (capacity if kind == "filesystem"), taken_at: days_ago.days.ago)
   end
 
-  def grow(disk_gb, **form) = post grow_disk_path(web), params: { resize_request: { disk_gb: }.merge(form) }
+  def grow(disk_gb, **form) = post grow_disk_instance_path(web), params: { resize_request: { disk_gb: }.merge(form) }
 
   it "is in the main navigation, below Instances" do
     get disks_path
@@ -45,12 +46,12 @@ RSpec.describe "Disks", :signed_in, type: :request do
     sample("web-1", "/boot/efi", 1, 0) # neither a system disk nor a volume: only in the CSV
     get disks_path
     expect(response.headers["Cache-Control"]).to include("no-store")
-    expect(rows.map { _1.at_css(".c-inst").text }).to eq(%w[db-1 web-1])
+    expect(rows.map { _1.at_css(".c-inst").text.squish }).to eq(%w[db-1 web-1])
     expect(row("web-1").css("td").map { _1.text.squish }.first(4)).to eq([ "System disk, System", "web-1", "40 GB", "/" ])
     expect(row("web-1").at_css(".disk-bar")["aria-label"]).to eq("85% used")
     expect(row("web-1").at_css(".disk-bar rect.fill-fail")["width"]).to eq("85%")
     expect(row("web-1").at_css(".c-use").text).to include("85% · Fills by #{20.days.from_now.utc.to_date.to_fs(:long)}")
-    expect(row("db-1").at_css(".c-use").text).to eq("Not measured yet")
+    expect(row("db-1").at_css(".c-use").text.squish).to eq("Not measured yet")
     expect(page.text).not_to include("/boot/efi")
     expect(page.text).to include("Measured #{Time.current.utc.strftime('%-d %b %H:%M UTC')}")
   end
@@ -63,14 +64,17 @@ RSpec.describe "Disks", :signed_in, type: :request do
     get disks_path
     expect(row("db-1").at_css(".c-use").text).to include("45% · 16.8 GB of 37.3 GB")
     expect(row("db-1").at_css(".disk-bar rect.fill-primary")["width"]).to eq("45%")
+    SizeSample.update_all(bytes: 32_000_000_000) # amber from 80%, as the Disk signal
+    get disks_path
+    expect(row("db-1").at_css(".disk-bar rect.fill-warn")["width"]).to eq("80%")
   end
 
-  it "narrows by a search and by instance, as the Disk signal links it" do
+  it "narrows by a search and by instance" do
     get disks_path(instance: "web-1")
-    expect(rows.map { _1.at_css(".c-inst").text }).to eq(%w[web-1])
+    expect(rows.map { _1.at_css(".c-inst").text.squish }).to eq(%w[web-1])
     expect(page.at_css("#disk_instance option[selected]")["value"]).to eq("web-1")
     get disks_path(q: "DB")
-    expect(rows.map { _1.at_css(".c-inst").text }).to eq(%w[db-1])
+    expect(rows.map { _1.at_css(".c-inst").text.squish }).to eq(%w[db-1])
     get disks_path(q: "system disk")
     expect(rows.size).to eq(2)
     get disks_path(q: "nothing-like-it", instance: "gone")
@@ -103,14 +107,25 @@ RSpec.describe "Disks", :signed_in, type: :request do
     expect(response.body.lines.size).to eq(2)
   end
 
-  it "opens Grow's dialog over the list, keeping the filters to close back to" do
+  it "opens an instance's Disks tab from each of its disks, and has no buttons for them" do
+    get disks_path
+    expect(row("web-1").at_css(".c-disk a").then { [ _1["href"], _1["aria-label"] ] }).to eq([ instance_path(web, tab: "disks"), "System disk on web-1" ])
+    expect(page.css(".disk-table .c-act a, .disk-table button, #add_volume")).to be_empty
+  end
+
+  # Bookmarks, and links in emails and notes, from before the tab.
+  it "sends an address that opened an attached disk's dialog to its instance's tab" do
     get disks_path(instance: "web-1", grow: "web-1")
-    dialog = page.at_css("dialog#grow_dialog")
-    expect(dialog.at_css("h2").text).to eq("Grow web-1's system disk")
-    expect(dialog.text).to include("web-1's system disk, now 40 GB.", "Opens a pull request", "The guest grows its filesystem by itself")
-    expect(dialog.at_css("input#resize_request_disk_gb")["min"]).to eq("41")
-    expect(dialog["data-drawer-close-url-value"]).to eq(disks_path(instance: "web-1"))
+    expect(response).to redirect_to(instance_path(web, tab: "disks", dialog: "grow"))
+    get disks_path(grow: "web-1", q: "nothing like it")
+    expect(response).to redirect_to(instance_path(web, tab: "disks", dialog: "grow"))
+    get disks_path(add: 1, instance: "web-1")
+    expect(response).to redirect_to(instance_path(web, tab: "disks", dialog: "add"))
+    get disks_path(add: 1)
+    expect(response).to redirect_to(disks_path)
+    expect(flash[:notice]).to eq("Choose an instance: a volume is added on its Disks tab.")
     get disks_path(grow: "nobody")
+    expect(response).to have_http_status(:ok)
     expect(page.at_css("main dialog")).to be_nil
   end
 
@@ -149,51 +164,14 @@ RSpec.describe "Disks", :signed_in, type: :request do
     expect(form.errors[:base]).to eq([ "The host's capacity couldn't be checked: refresh, then grow." ])
   end
 
-  it "refuses a size that isn't larger, a bad number, and one past the host's capacity, showing the dialog again" do
-    post grow_disk_path(web), params: { resize_request: { disk_gb: "40" }, q: "web", instance: "web-1" }
-    expect(response).to have_http_status(:unprocessable_content)
-    expect(rows.map { _1.at_css(".c-inst").text }).to eq(%w[web-1]) # the list's filters kept
-    expect(page.css("dialog#grow_dialog input[type=hidden]").to_h { [ _1["name"], _1["value"] ] }).to include("q" => "web", "instance" => "web-1")
-    expect(page.at_css("dialog#grow_dialog a.btn-outline")["href"]).to eq(disks_path(q: "web", instance: "web-1"))
-    expect(page.at_css("dialog#grow_dialog #resize_request_disk_gb_error").text).to eq("Disk must be more than 40 GB: a disk can grow, never shrink")
-    expect(page.at_css("input#resize_request_disk_gb")["aria-invalid"]).to eq("true")
-    grow("")
-    expect(page.text).to include("Disk is required")
-    grow("1.5")
-    expect(page.text).to include("Disk must be a whole number")
-    grow("600")
-    expect(page.text).to include("Disk would need")
-    grow("440")
-    expect(page.text).to include("Grow anyway, past 80% of the host")
-    expect(ChangeRequest.count).to eq(1)
-    grow("440", accept_warning: "1")
-    expect(ChangeRequest.order(:id).last.title).to include("to 440 GB")
-  end
-
-  it "says why it can't grow in place of the field, and points an image that doesn't grow its filesystem to the runbook" do
-    open = ChangeRequest.propose!(root: "legacy/fleet", title: "Resize", files: [ { "write" => values.merge("num_cpus" => 4) } ], actor: operator, kind: "resize")
-    get disks_path(grow: "web-1")
-    expect(page.at_css("main dialog").text).to include("Can't grow it here", "already has a change waiting (##{open.id})")
-    db.update!(memory_mb: nil)
-    expect(ResizeRequest.new(instance: db, disk_only: true).refusal).to eq("Its size isn't known yet: refresh, then grow.") # grow, not resize
-    expect(page.at_css("main dialog button[type=submit]")).to be_nil
-    grow("60")
-    expect(response).to have_http_status(:unprocessable_content)
-    expect(page.at_css("main dialog").text).to include("Can't grow it here")
-    open.update!(state: "rejected")
-    web.update!(guest_grows_disk: false)
-    get disks_path(grow: "web-1")
-    expect(page.at_css("main dialog").text).to include("follow the README's disk-resize runbook")
-  end
-
-  it "links each instance's Disk signal, disk chip and bell item to Disks filtered to it, in every state" do
+  it "links each instance's Disk signal and disk chip to its Disks tab, in every state" do
     get instance_path(web)
-    expect(page.css(".signal-rail a").last["href"]).to eq(disks_path(instance: "web-1"))
+    expect(page.css(".signal-rail a").last["href"]).to eq(instance_path(web, tab: "disks"))
     sample("web-1", "/", 99_000_000_000, 0)
     get instances_path
-    expect(page.css("a.attention-chip").map { _1["href"] }).to eq([ disks_path(instance: "web-1") ])
+    expect(page.css("a.attention-chip").map { _1["href"] }).to eq([ instance_path(web, tab: "disks") ])
     get instance_path(web)
-    expect(page.css(".signal-rail a").last["href"]).to eq(disks_path(instance: "web-1"))
+    expect(page.css(".signal-rail a").last["href"]).to eq(instance_path(web, tab: "disks"))
   end
 
   it "gives no chip for a filesystem other than the root, however full (owner, 2026-12-19)" do
