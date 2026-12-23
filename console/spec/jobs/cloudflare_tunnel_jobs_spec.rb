@@ -356,6 +356,31 @@ RSpec.describe "Cloudflare Tunnel jobs" do
       expect(tool_calls("terraform", "plan").sole["args"]).to include("-lock-timeout=5m")
     end
 
+    it "merges nothing when a new route has a record in Cloudflare by now, or Cloudflare can't be asked, and waits again" do
+      merge = a_request(:put, "https://api.github.com/repos/hostilecity/op-works/pulls/42/merge")
+      old = route.merge("hostname" => "old.hostilecity.net")
+      main_has("#{root}/instance_cloudflared.services.yml", services_file([ old ]).content)
+      content = services_file([ old, route ]).content
+      change = approved([ services([ old, route ]), { "tunnel" => tunnel.merge("routes" => %w[old.hostilecity.net shadetree.hostilecity.net]) } ], content:, plan: tunnel_plan)
+      again = -> { change.approve!(actor: operator, plan_hash: change.plan_hash) && change.reload }
+      records!("shadetree.hostilecity.net", found: [ { id: "r1" } ])
+      run, change = applied(change)
+      expect(run.failure_reason).to eq("refused")
+      expect(change).to have_attributes(state: "waiting_for_approval", approved_at: nil, failure: "shadetree.hostilecity.net already has a DNS record that doesn't point at this tunnel. " \
+                                                                                              "Remove it in Cloudflare first, then approve it again. Nothing was merged.")
+      stub_request(:get, %r{/dns_records}).to_raise(Errno::ECONNREFUSED)
+      _run, change = applied(again.())
+      expect(change).to have_attributes(state: "waiting_for_approval", failure: "couldn't reach api.cloudflare.com (ECONNREFUSED): nothing was merged. Wait a moment, then approve it again")
+      expect(merge).not_to have_been_made
+      expect(tool_calls("terraform") + tool_calls("ansible-playbook")).to be_empty
+
+      WebMock.reset_executed_requests!
+      lookup = records!("shadetree.hostilecity.net") # and not the one main has, whose record is the tunnel's own
+      applied(again.())
+      expect(lookup).to have_been_made.once
+      expect(merge).to have_been_made
+    end
+
     # INSTANCE-MAINTENANCE: the role uses them only for an instance's first route here, or with no record of its own.
     it "gives the role who is in maintenance, in the check and in the apply, and reads the tunnel again after it" do
       Instance.create!(tenant: "legacy/shadetree", name: "prod-shadetree", address: "module.x", in_git: true, in_state: true).then { Maintenance.create!(instance: _1, on: true) }

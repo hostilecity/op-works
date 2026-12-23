@@ -65,7 +65,7 @@ module CiSpecs
     problem = problem_with(reports) and abort "bin/ci-specs: #{problem}"
 
     covered = folders.map { |path| File.join(path, "coverage.json") }
-    problem = covered.filter_map { |path| coverage_problem(path) }.first and abort "bin/ci-specs: #{problem}"
+    problem = covered.filter_map { |path| coverage_problem(path) }.first || uncovered_problem(covered) and abort "bin/ci-specs: #{problem}"
 
     print_times(reports)
     coverage(covered, File.expand_path(".report", folder))
@@ -96,6 +96,13 @@ module CiSpecs
     "#{name} covers #{gone.first}, which isn't here" if gone.any?
   rescue JSON::ParserError, KeyError, NoMethodError
     "#{name} can't be read"
+  end
+
+  # Whether the parts together leave out a file: SimpleCov counts only the ones they name, so the rest would pass unseen.
+  def uncovered_problem(paths, files: Dir.glob("{app,lib}/**/*.rb", base: ROOT).sort)
+    covered = paths.flat_map { |path| JSON.parse(File.read(path)).values.flat_map { |result| result.fetch("coverage").keys } }
+    left = files - covered.map { |file| file.delete_prefix("#{ROOT}/") }
+    "no part's coverage has #{left.first(3).join(', ')}#{" and #{left.size - 3} more" if left.size > 3}" if left.any?
   end
 
   # From its id, "./spec/a_spec.rb[1:2]": an example shared by files says where it is written, not where it ran.

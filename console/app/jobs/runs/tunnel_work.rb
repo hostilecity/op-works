@@ -54,13 +54,14 @@ module Runs
     private
 
     # A hostname the change adds that already has a DNS record in Cloudflare refuses it, before anything is pushed: a
-    # record in this root's state is never new, so any record found isn't this tunnel's.
-    def refuse_existing_records!(change, workspace, log)
+    # record in this root's state is never new, so any record found isn't this tunnel's. Asked again before the merge
+    # (Runs::ServiceApplyJob), which may be days later.
+    def refuse_existing_records!(change, workspace, log, nothing: "nothing was pushed", again: "try again")
       added = Array(change.tunnel_values&.fetch("routes", nil)) - main_hostnames(change, workspace)
       return if added.empty?
 
-      taken = recorded_names(change.tunnel_values.fetch("dns_zone"), added).first
-      raise Runs::Failure.new("refused", "#{taken} already has a DNS record that doesn't point at this tunnel. Remove it in Cloudflare first.") if taken
+      taken = recorded_names(change.tunnel_values.fetch("dns_zone"), added, nothing:, again:).first
+      raise Runs::Failure.new("refused", "#{taken} already has a DNS record that doesn't point at this tunnel. Remove it in Cloudflare first#{", then #{again}. #{nothing.upcase_first}" if change.pr_number}.") if taken
 
       log.console("No DNS record in Cloudflare for #{added.to_sentence}.")
     end
