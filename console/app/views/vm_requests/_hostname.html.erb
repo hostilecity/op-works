@@ -1,0 +1,56 @@
+<%# The hostname (HOSTNAME-FIELD; mockups request-steps-hostname.html): the name, and under it in the same box the domain it is
+    in. The domains are a select, which hostname_controller hides behind a row that opens the list in place. %>
+<%# locals: (request:, name_errors:, domain_errors:) %>
+<% zones = request.zones %>
+<% chosen = request.chosen_zone.presence_in(zones.to_a) %>
+<% many = zones.to_a.many? %>
+<div class="rs-field hn" role="group" aria-labelledby="vm_request_hostname_label"<% if many %> data-controller="hostname" data-action="focusout->hostname#left"<% end %>>
+  <%= label_tag :vm_request_name, "Hostname", id: "vm_request_hostname_label" %>
+  <div class="hn-box<%= " bad" if name_errors.any? || domain_errors.any? %>">
+    <%= text_field_tag "vm_request[name]", request.name, id: "vm_request_name", class: "hn-name", maxlength: 63, placeholder: "name", autocomplete: "off", autocapitalize: "none", spellcheck: false,
+                       **request_field(name_errors, "vm_request_name", hint: ("vm_request_domain" if zones&.one?)) %>
+    <% if zones&.one? %>
+      <div class="hn-row" id="vm_request_domain">.<%= zones.first %></div>
+      <%= hidden_field_tag "vm_request[dns_zone]", zones.first, id: "vm_request_dns_zone" %>
+    <% elsif many %>
+      <%= select_tag "vm_request[dns_zone]", options_for_select([ [ "Choose a domain", "" ], *zones.map { [ ".#{_1}", _1 ] } ], chosen.to_s), id: "vm_request_dns_zone", class: "hn-row", "aria-label": "Domain",
+                     data: { hostname_target: "select" }, **request_field(domain_errors, "vm_request_dns_zone", hint: "vm_request_domain_fixed") %>
+      <button type="button" class="hn-row" id="vm_request_domain" hidden aria-expanded="false" aria-controls="vm_request_domains" data-hostname-target="row" data-action="hostname#toggle"
+              aria-describedby="<%= [ ("vm_request_dns_zone_error" if domain_errors.any?), "vm_request_domain_fixed" ].compact.join(" ") %>">
+        <span class="sr-only">Domain</span><span class="min-w-0 break-all" data-hostname-target="shown"></span>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+      </button>
+      <% used, others = request.zones_by_use %>
+      <% first = others.size > VmRequest::FIRST_ZONES + 1 ? VmRequest::FIRST_ZONES : others.size %>
+      <div class="hn-list" id="vm_request_domains" hidden data-hostname-target="panel" data-action="keydown->hostname#key">
+        <% if zones.size > VmRequest::ZONES_UNSEARCHED %>
+          <div class="hn-search">
+            <%= icon(:search, size: 18) %>
+            <%# No name: it isn't sent. %>
+            <input type="text" role="combobox" placeholder="Search <%= zones.size %> domains" aria-label="Search <%= zones.size %> domains" aria-expanded="true" aria-controls="vm_request_domain_options" aria-autocomplete="list"
+                   autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="done" data-hostname-target="search" data-action="hostname#filter">
+          </div>
+        <% end %>
+        <div class="hn-options" role="listbox" id="vm_request_domain_options" aria-label="Domains" tabindex="-1" data-hostname-target="list">
+          <% [ [ "used", "Used here", used ], [ "all", "All domains", others ] ].each do |id, heading, domains| %>
+            <% next if domains.empty? %>
+            <div role="group" aria-labelledby="vm_request_domains_<%= id %>" data-hostname-target="group">
+              <div class="hn-head" id="vm_request_domains_<%= id %>" role="presentation"><%= heading %></div>
+              <% domains.each_with_index do |domain, i| %>
+                <div class="hn-option" role="option" id="vm_request_domain_<%= domain.tr(".", "_") %>" aria-selected="<%= domain == chosen %>" data-value="<%= domain %>"<%= " data-later" if id == "all" && i >= first %>
+                     data-hostname-target="option" data-action="mousedown->hostname#keep click->hostname#pick"><span class="min-w-0 flex-1 break-all"><%= domain %></span><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
+              <% end %>
+            </div>
+          <% end %>
+        </div>
+        <% if others.size > first %>
+          <button type="button" class="hn-more" data-hostname-target="more" data-action="hostname#more">Show <%= others.size - first %> more</button>
+        <% end %>
+        <p class="hn-none" role="status" data-hostname-target="none"></p>
+      </div>
+    <% end %>
+  </div>
+  <%= request_errors(name_errors, id: "vm_request_name_error") %>
+  <%= request_errors(domain_errors, id: "vm_request_dns_zone_error") %>
+  <% if many %><span class="hint hn-fixed text-[12.5px]" id="vm_request_domain_fixed">The domain can’t be changed later</span><% end %>
+</div>

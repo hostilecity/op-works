@@ -38,6 +38,17 @@ RSpec.describe RenameRequest do
       expect(content).to include(%(  dns_name         = "store"\n), %(  hostname   = "shop-1"\n  dns_name   = "store"\n  domain     = "example.net"\n))
     end
 
+    # HOSTNAME-FIELD: named today as every instance is since, or by a name of its own.
+    it "follows the name as the DNS name does today: with no -vm where it has none" do
+      { "web-1" => "shop-1.example.net", "store" => "shop-1.example.net", "old-vm" => "shop-1-vm.example.net" }.each do |label, new|
+        instance.update!(file_values: rename_values("web-1", dns_name: label), dns_name: "#{label}.example.net")
+        expect(form.new_dns).to eq(new)
+        expect(form("web-1", nil).then { [ _1.old_dns, _1.suggested_label ] }).to eq([ "#{label}.example.net", label ])
+      end
+      instance.update!(file_values: rename_values("web-1", dns_name: "web-1"), dns_name: "web-1.example.net")
+      expect(form.submit!(actor: operator).files.first["write"]).to eq(rename_values("shop-1", dns_name: "shop-1"))
+    end
+
     it "drops a DNS name that is <name>-vm again" do
       instance.update!(file_values: rename_values("web-1", dns_name: "shop-1-vm"), dns_name: "shop-1-vm.example.net")
       change = form.submit!(actor: operator)
@@ -219,6 +230,16 @@ RSpec.describe RenameRequest do
       expect(said(form("shop-1", "db-1-vm"))).to eq(dns_label: [ "db-1-vm.example.net already exists" ])
       services!("shop", "db-1", tunnel_services(route("www.example.net", "db-1")))
       expect(said(form("shop-1", "www"))).to eq(dns_label: [ "www.example.net already exists" ])
+    end
+
+    it "isn't a name every machine reads as something else, a requested instance's, or a public hostname of a service or an open change" do
+      expect(said(form("shop-1", "wpad"))).to eq(dns_label: [ "wpad is reserved" ])
+      expect(said(form("localhost", "shop-1"))).to eq(name: [ "localhost is reserved" ])
+      services!("shop", "stats-1", { "plausible" => { "hostname" => "stats.example.net" } })
+      expect(said(form("shop-1", "stats"))).to eq(dns_label: [ "stats.example.net is plausible's public hostname on stats-1. Choose another" ])
+      new_tenant!("app", vlan_id: 2790, subnet: "10.27.193.0/28", root_written: true)
+      asked = ChangeRequest.create!(root: "app", kind: "request", title: "Request app-1", files: [ { "write" => rename_values("app-1", dns_name: "app-1") } ], **ChangeRequest.requested_by(operator))
+      expect(said(form("shop-1", "app-1"))).to eq(dns_label: [ "app-1.example.net is app-1's DNS name, in change ##{asked.id}. Choose another" ])
     end
 
     it "keeps the DNS name an address in Settings uses, and lets the name change" do

@@ -102,35 +102,91 @@ RSpec.describe "Request instance", :request_steps, :signed_in, type: :request do
     end
   end
 
-  describe "the DNS zone (VM-DNS-ZONE, mockup tenant-request.html)" do
-    def zone_options = page.css("select#vm_request_dns_zone option").map { [ _1["value"], _1.text, _1["selected"].present? ] }
+  describe "the hostname (HOSTNAME-FIELD, VM-DNS-ZONE)" do
+    def domains = page.css("select#vm_request_dns_zone option").map { [ _1["value"], _1.text, _1["selected"].present? ] }
 
-    it "chooses the one zone Cloudflare's last check reached, and shows the name the instance will have" do
+    # The list the script opens, by its headings: { heading => [domain, or [domain] for one behind Show more] }.
+    def listed = page.css("#vm_request_domains [role=group]").to_h { |group| [ group.at_css(".hn-head").text, group.css("[role=option]").map { _1.key?("data-later") ? [ _1.text ] : _1.text } ] }
+
+    it "has the one domain Cloudflare's last check reached chosen, with nothing to open" do
       open_step("instance", tenant: "fleet")
-      expect(zone_options).to eq([ [ "example.net", "example.net", true ] ])
-      expect(page.at_css("#vm_request_dns_preview").text).to eq("<name>-vm.example.net")
-      # It follows the name and zone as they change (dns_preview_controller.js), and the server renders the same text.
-      expect([ page.at_css("#vm_request_name"), page.at_css("#vm_request_dns_zone") ].map { [ _1["data-dns-preview-target"], _1["data-action"] ] })
-        .to eq([ %w[name dns-preview#update], %w[zone dns-preview#update] ])
-      press("instance", defaults)
-      open_step("instance")
-      expect(page.at_css("#vm_request_dns_preview").text).to eq("stg-fleet-vm.example.net")
+      expect(page.at_css("label[for=vm_request_name]").text).to eq("Hostname")
+      expect(page.at_css("#vm_request_domain").then { [ _1.name, _1.text ] }).to eq(%w[div .example.net])
+      expect(page.at_css("input[type=hidden]#vm_request_dns_zone")["value"]).to eq("example.net")
+      expect(page.css("select#vm_request_dns_zone, #vm_request_domain_fixed, [data-controller=hostname]")).to be_empty
+      ask(review: true)
+      expect(page.css("#review_instance dd").first.text).to eq("stg-fleet.example.net")
     end
 
     it "chooses none of several, refuses a request without one or with one the check didn't reach, and writes the one chosen" do
-      cloudflare_checked!("example.net", "getshadetree.com")
+      cloudflare_checked!("example.net", "example.org")
       open_step("instance", tenant: "fleet")
-      expect(zone_options).to eq([ [ "", "Choose a DNS zone", true ], [ "example.net", "example.net", false ], [ "getshadetree.com", "getshadetree.com", false ] ])
-      expect(page.at_css("#vm_request_dns_preview").text).to eq("<name>-vm.<zone>")
-      expect(page.at_css("#vm_request_dns_zone_hint").text).to eq("Can’t be changed later")
+      expect(domains).to eq([ [ "", "Choose a domain", true ], [ "example.net", ".example.net", false ], [ "example.org", ".example.org", false ] ])
+      expect(page.at_css("#vm_request_domain_fixed").text).to eq("The domain can’t be changed later")
       ask
-      expect(problem("vm_request_dns_zone")).to eq("Choose a DNS zone")
-      expect(page.at_css("#vm_request_dns_zone").then { [ _1["aria-invalid"], _1["autofocus"] ] }).to eq(%w[true autofocus])
-      ask(dns_zone: "elsewhere.org")
-      expect(problem("vm_request_dns_zone")).to eq("elsewhere.org isn't a zone the Cloudflare token reached at its last check: choose another")
+      expect(problem("vm_request_dns_zone")).to eq("Choose a domain")
+      expect(problem("vm_request_name")).to be_nil
+      expect(page.at_css("#vm_request_dns_zone").then { [ _1["aria-invalid"], _1["autofocus"], _1["aria-describedby"] ] }).to eq([ "true", "autofocus", "vm_request_dns_zone_error vm_request_domain_fixed" ])
+      expect(page.at_css("button#vm_request_domain")["aria-describedby"]).to eq("vm_request_dns_zone_error vm_request_domain_fixed")
+      ask(name: "9", dns_zone: "elsewhere.org")
+      expect(problem("vm_request_name")).to start_with("Hostname must be 2 to 63")
+      expect(problem("vm_request_dns_zone")).to eq("elsewhere.org isn't a domain the Cloudflare token reached at its last check: choose another")
+      expect(domains.find(&:last)).to be_nil.or eq([ "", "Choose a domain", true ])
       expect(ChangeRequest.count).to eq(0)
-      ask(dns_zone: "getshadetree.com")
-      expect(ChangeRequest.sole.file_operations.sole.last.body).to include(%(dns_zone         = "getshadetree.com"))
+      ask(dns_zone: "example.org")
+      expect(ChangeRequest.sole.file_operations.sole.last.body).to include(%(dns_zone         = "example.org"))
+    end
+
+    it "lists the domains instances use first, the most used one at the top, then a few of the others, with a search from six" do
+      cloudflare_checked!(*%w[a b c d e].map { "#{_1}.example" })
+      open_step("instance", tenant: "fleet")
+      expect(listed).to eq("All domains" => %w[a.example b.example c.example d.example e.example])
+      expect(page.css("#vm_request_domains input, #vm_request_domains button")).to be_empty
+
+      cloudflare_checked!(*("a".."l").map { "#{_1}.example" })
+      { "one" => "k.example", "two" => "c.example", "three" => "k.example", "four" => "gone.example" }.each { |name, domain| Instance.create!(tenant: "fleet", name:, address: "module.#{name}", dns_name: "#{name}.#{domain}") }
+      open_step("instance", tenant: "fleet")
+      expect(listed).to eq("Used here" => %w[k.example c.example], "All domains" => [ "a.example", "b.example", "d.example", "e.example", *%w[f g h i j l].map { [ "#{_1}.example" ] } ])
+      expect(page.at_css("#vm_request_domains input").then { [ _1["placeholder"], _1["name"] ] }).to eq([ "Search 12 domains", nil ])
+      expect(page.at_css("#vm_request_domains button").text).to eq("Show 6 more")
+    end
+
+    # An instance made before is <name>-vm, and keeps it: only new ones are their name.
+    it "names the instance <name>.<domain>, in DNS and in what first boot gives it" do
+      ask
+      expect(ChangeRequest.sole.files.first["write"]).to include("name" => "stg-fleet", "dns_name" => "stg-fleet")
+      expect(ChangeRequest.sole.file_operations.sole.last.body).to include(%(  dns_name         = "stg-fleet"\n), %(  hostname   = "stg-fleet"\n  dns_name   = "stg-fleet"\n  domain     = "example.net"\n))
+      expect(Generated::InstanceFile.full_dns_name(ChangeRequest.sole.files.first["write"])).to eq("stg-fleet.example.net")
+    end
+
+    it "refuses a name every machine reads as something else, and one that is a public app's in the same domain only" do
+      %w[localhost wpad isatap placement].each do |name|
+        ask(name:)
+        expect(problem("vm_request_name")).to eq("Hostname is reserved")
+      end
+      cloudflare_checked!("example.net", "example.org")
+      services!("fleet", "edge", tunnel_services(route("shop.example.net", "web")))
+      ask(name: "shop", dns_zone: "example.net")
+      expect(problem("vm_request_name")).to eq("shop.example.net is a public hostname on edge. Choose another name")
+      ask(name: "shop", dns_zone: "example.org")
+      expect(ChangeRequest.sole.instance_name).to eq("shop")
+    end
+
+    it "refuses a service here a public hostname that is an instance's, this one's too" do
+      StoredCatalog.record!(catalog: ServiceCatalog.new(Rails.root.join("..")), commit_sha: "c" * 40)
+      vm_access!
+      Instance.create!(tenant: "fleet", name: "web", address: "module.web", in_git: true, in_state: true, dns_name: "web.example.net")
+      { "stg-fleet.example.net" => "stg-fleet.example.net is this instance's own hostname. Choose another here, or another name for it",
+        "web.example.net" => "web.example.net is web's DNS name. Choose another. Open it" }.each do |hostname, words|
+        ask(services: cards("plausible", inputs: { plausible: { hostname: } }))
+        expect(page.css("#card_plausible .rs-err").map { _1.text.squish }).to eq([ words ])
+      end
+      ask(services: cards("plausible", inputs: { plausible: { hostname: "stats.example.net" } }))
+      expect(ChangeRequest.sole.files.last.dig("services", "services", "plausible", "hostname")).to eq("stats.example.net")
+      # Which the next instance can't be called then.
+      another_request!
+      ask(name: "stats")
+      expect(problem("vm_request_name")).to eq("stats.example.net is a public hostname in change ##{ChangeRequest.sole.id}. Choose another name. Open it")
     end
 
     it "offers no Continue, with a link to the integration, until Cloudflare passes a check" do

@@ -11,7 +11,7 @@ It's the move the console runs for any other instance, across Terraform states, 
   - `tf-config/tenants/platform/instance_console.services.yml`, moved unchanged;
   - `tf-config/projects/platform/removed_console.tf`: forget `module.console`, destroying nothing.
 
-  The console has no access file of its own (the only access file on main is `access_tenant_shadetree.tf`), so the move writes none, and the network project's plan shows "No changes." Its outbound rules are `platform`'s, made on the tenant's **Access** tab before the move (step 1), since outbound rules are tenant-wide (ACCESS-PORTS).
+  The console has no access file of its own (the access files on main are tenants', `access_tenant_<name>.tf`), so the move writes none, and the network project's plan shows "No changes." Its outbound rules are `platform`'s, made on the tenant's **Access** tab before the move (step 1), since outbound rules are tenant-wide (ACCESS-PORTS).
 - **The same applies, in the same order,** each from a saved plan you read first: the target (the import and the card), the source (the forget), the network project (nothing to do), then the restart, the address and the DNS record.
 - **The same records.** `bin/rails tenants:move_records` moves the console's instance row (its exposed ports with it), services, backup policy and history, service checks, sizes and PostgreSQL reads to the tenant, as a move's step 5 does, and proposes the tidy change.
 - **A tenant of its own.** `platform` holds the console alone, so the worker's outbound reach (ESXi, OPNsense's API, SSH into every network) is nobody else's. A tenant's outbound rules are one set for all its instances.
@@ -56,7 +56,7 @@ The console's pages come through the Cloudflare tunnel (cloudflared on lb). They
 ### What must be true
 
 - **lb, and the deploy runner if it's a VM of its own, are still on the legacy protected /24** (on main today: `tf-config/projects/platform/instance_lb.tf`, `network_id = module.placement.network_ids.protected`). The tunnel then reaches the console in `platform` through the LAN rule, with no rule of `platform`'s. **If lb has already left that /24, stop:** lb's tunnel would need an inbound rule into `platform` that targets the console's HTTPS, which can only be added once the console is in `platform`, through the console's pages, which come through that tunnel. This runbook doesn't cover that order.
-- **Instances still on legacy /24s** (fleet, sandbox and security on the legacy public /24 today, and `legacy/platform`'s `spike` VM) stay where they are. Step 1 gives the worker SSH to them.
+- **Instances still on legacy /24s** stay where they are, and step 1 gives the worker SSH to them. On main (2026-12-23) that's lb alone, on the protected /24: the others are in tenants, reached through `tenant_management` (step 3). `legacy/platform`'s spike VMs, on the public /24, exist only while they're switched on.
 - **The target tenant exists and holds nothing.** Make it from **Tenants → Create tenant**, posture **Protected** (below), and press **Write its root** on its page once it offers it. Its page must show it ready, with its VLAN, its /28 and its OPNsense interface (`optN`), and no instances; `tf-config/tenants/platform/` must be on main with `backend.tf`, `providers.tf`, `variables.tf` and its provider lock.
 - **The console's instance file is in the generated form and the one VM shape:** `tf-config/projects/platform/instance_console.tf` has the generated header, `source = "../../modules/vm"`, `disk_label = "Hard disk 1"` and `dns_zone = "hostilecity.net"`. `legacy/platform`'s state holds the VM at `module.console.vsphere_virtual_machine.this` and its record at `module.console.cloudflare_record.this[0]` (step 5.1 checks).
 - **The console's guest takes its address from DHCP.** On the console VM, `ip -4 addr show` lists its address as `dynamic`, and its network configuration (`/etc/network/interfaces`, netplan or systemd-networkd) says `dhcp`. If it's static, switch it to DHCP and reboot before the window, while it's still on the protected /24. Its Kea reservation on the protected /24 (from the DHCP move) keeps its address there. It doesn't follow it into the tenant, and it's what a rollback comes back to: note it in OPNsense, **Services → Kea DHCP → Kea DHCPv4**, Reservations.
@@ -121,8 +121,8 @@ Each row is an outbound rule on `platform`'s **Access** tab, to an OPNsense alia
 |---|---|---|---|
 | ESXi's management address | 443/TCP | Terraform, guest restarts and addresses, OVA uploads for new instances, Packer's builds, test boots | New, for example `homelab_mgmt`, with OPNsense's address |
 | OPNsense's API: the address the OPNsense integration uses | 443/TCP, or the GUI's port | The network project's plans and applies, alias sync, interface assignments | The same `homelab_mgmt` |
-| fleet-cmdb: the address of its private name (the fleet-cmdb integration's URL), on the legacy public /24 | 443/TCP | Its operator API: pre-registering and retiring hosts, its test, release manifests; and the console VM's own fleet agent (`fleet_agent = true`; `tenant_baseline` has no fleet entry today) | New, for example `fleet_cmdb` |
-| The legacy public /24, `10.28.0.0/24` | 22/TCP | Services, **Check now**, PostgreSQL reads and backups, sizes on the instances still there (fleet, sandbox, security, spike) | New network alias, for example `legacy_public` |
+| fleet-cmdb, by its private name (the fleet-cmdb integration's URL), in its own tenant | 443/TCP | Its operator API: pre-registering and retiring hosts, its test, release manifests; and the console VM's own fleet agent (`tenant_baseline` has no fleet entry today) | Not an alias: **An instance's exposed port**, fleet-cmdb's HTTPS. The rule is written in that tenant's file, as its inbound rule from `platform` |
+| The legacy public /24, `10.28.0.0/24` | 22/TCP | Services, **Check now**, PostgreSQL reads and backups, sizes, only if an instance is still on it (none on main today) | New network alias, if needed, for example `legacy_public` |
 | The legacy protected /24, `10.27.0.0/24` | 22/TCP | Packer's SSH into each build VM and the test boot's checks (both boot on Protected Network: `images/debian13.pkr.hcl`, `tf-config/test-boot`); services and checks on lb and the runner | New network alias, for example `legacy_protected` |
 | The legacy private /24, `10.29.0.0/24` | 22/TCP | The same, only if an instance is still on it | New network alias, if needed |
 | Every tenant's /28 | 22/TCP | Ansible and checks on instances in tenants | Not an outbound rule: `tenant_management` (step 3) |
@@ -139,8 +139,8 @@ ESXi's address is the **ESXi host** integration's server (**Settings → Integra
 
 1. **Make the aliases** in OPNsense (**Firewall → Aliases**). Don't start their names with `opw_`. A URL Table alias fills only once OPNsense has fetched it: check each lists addresses (**Firewall → Diagnostics → Aliases**). Check also that OPNsense's GUI listens on the address in `homelab_mgmt` (**System → Settings → Administration → Listen interfaces**: "All", or one that includes that address's interface), since the console now reaches it across interfaces.
 2. On `platform`'s page, open the **Access** tab and press **Sync now** (beside "Aliases synced from OPNsense … ago"), so the new aliases are listed.
-3. Under **Outbound rules**, press **Add outbound rule** for each row: destination type **OPNsense alias**, the alias, its port, **TCP**, and a note such as "the console's worker". The first opens a change (**Open change**); each next one says **Add to change #N**. On the change's page, approve it (**Approve and apply**) once its plan only adds `opw platform egress …` filter rules.
-4. **Check:** OPNsense's **Firewall → Automation → Filter** lists one `opw platform egress <id> to <alias>` rule per row, on `platform`'s interface, sequence 5000. `tf-config/projects/network/access_tenant_platform.tf` is on main.
+3. Under **Outbound rules**, press **Add outbound rule** for each row: destination type **OPNsense alias**, the alias, its port, **TCP**, and a note such as "the console's worker" (for fleet-cmdb, **An instance's exposed port**). The first opens a change (**Open change**); each next one says **Add to change #N**. On the change's page, approve it (**Approve and apply**) once its plan only adds `opw platform egress …` filter rules, and fleet-cmdb's rule.
+4. **Check:** OPNsense's **Firewall → Automation → Filter** lists one `opw platform egress <id> to <alias>` rule per row, on `platform`'s interface, sequence 5000, and one `opw <fleet-cmdb's tenant> rule …` for fleet-cmdb. `tf-config/projects/network/access_tenant_platform.tf` is on main.
 
 They change nothing anyone reaches today: `platform` holds no instance yet.
 
@@ -150,7 +150,7 @@ They change nothing anyone reaches today: `platform` holds no instance yet.
 for t in storage.googleapis.com:443 oauth2.googleapis.com:443 www.googleapis.com:443 api.github.com:443 github.com:443 ghcr.io:443 \
          pkg-containers.githubusercontent.com:443 raw.githubusercontent.com:443 api.cloudflare.com:443 deb.debian.org:80 download.docker.com:443 \
          registry-1.docker.io:443 cdimage.debian.org:443 <SMTP_ADDRESS>:<SMTP_PORT> <ESXi address>:443 <OPNsense address>:443 <fleet-cmdb name>:443 \
-         <an instance on the legacy public /24>:22 <lb's address>:22; do
+         <lb's address>:22; do
   timeout 5 bash -c "</dev/tcp/${t%:*}/${t##*:}" 2>/dev/null && echo "ok   $t" || echo "FAIL $t"
 done
 ```
@@ -435,7 +435,7 @@ The worker is still stopped, so no plan has seen the move. Move the records firs
    - **fleet-cmdb**: its operator API, by its private name
    - **Instance access (SSH)**
 4. Press **Refresh** on **Instances**. `platform`'s plan and `legacy/platform`'s must both end "No changes." That shows the worker cloned from GitHub, read both states from the bucket, and refreshed ESXi and Cloudflare. `console` is listed in `platform` with its new address.
-5. On an instance's **Services** tab, press **Check now**: on one in another tenant (shadetree, through `tenant_management`), and on one still on the legacy public /24 (fleet, for example). The worker reaches both over SSH.
+5. On an instance's **Services** tab, press **Check now**: on one in another tenant (shadetree, through `tenant_management`), and on lb, still on the legacy protected /24. The worker reaches both over SSH.
 6. **Alert mail.** The worker alone holds the SMTP password. Check `ALERT_EMAIL` is set on the worker (`docker exec $(docker ps -qf label=role=worker | head -1) printenv ALERT_EMAIL` prints your address), then send a test, and check it arrives:
    ```sh
    docker exec $(docker ps -qf label=role=worker | head -1) bin/rails runner 'p Alerts.deliver(subject: "Test after the console moved", body: "SMTP works from tenant platform.")'
@@ -477,7 +477,7 @@ If it was closed without being applied, propose it again (once `console_vm` name
 docker exec $(docker ps -qf label=role=web | head -1) bin/rails runner 'p ConsoleMove.new(name: "console", target: "platform").propose_tidy!(actor: ConsoleMove.actor(ENV["ACTOR"])).id'
 ```
 
-Then move the console's notes from `tf-config/projects/platform/README.md` to `platform`'s tenant page. `legacy/platform` still holds lb and the spike, so it stays.
+Then move the console's notes from `tf-config/projects/platform/README.md` to `platform`'s tenant page. `legacy/platform` still holds lb, so it stays.
 
 ## What's manual today
 
@@ -572,4 +572,3 @@ Not decided here; listed so they're seen:
 - **The legacy protected /24's allow-all rule** is what lets lb, the runner and build VMs reach the console after the move. If it's removed, the console needs exposed ports (HTTPS 443, the preseed port, SSH) and inbound rules into `platform` from wherever lb, the runner and build VMs are then. It also means any VM on that /24 reaches every tenant today, whatever the tenants' rules.
 - **lb leaving the protected /24 before the console** (ADR 0024 section 5's public tenant for lb) isn't covered: the inbound rule its tunnel would need can only target the console once the console is in `platform`.
 - **`RunnerRead` rows** (the GitHub runner tab's reads) are keyed by tenant and aren't moved by a move's step 5 or by `tenants:move_records`. The console VM runs no GitHub runner, so nothing is lost here.
-- **`docs/runbooks/console-setup.md` step 6** still says "Sync now on any instance's Access card"; since ACCESS-PORTS it's on a tenant's **Access** tab.

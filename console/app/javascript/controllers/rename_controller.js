@@ -1,11 +1,11 @@
 import { Controller } from "@hotwired/stimulus"
 
-// Rename's dialog (INSTANCE-RENAME, mockup settings-rename-dialogs.html): the DNS name follows the name, as <name>-vm, until
-// it is edited; what the rename does shows once something changes, and Rename stays off until then. The server renders the
+// Rename's dialog (INSTANCE-RENAME, mockup settings-rename-dialogs.html): the DNS name follows the name, with -vm after it if
+// it has that now, until it is edited; what the rename does shows once something changes, and Rename stays off until then. The server renders the
 // same lines for the values it has, and checks both fields.
 export default class extends Controller {
   static targets = ["name", "label", "edited", "changed", "dns", "button"]
-  static values = { name: String, label: String }
+  static values = { name: String, label: String, suffix: String }
 
   connect() {
     this.own = this.editedTarget.value === "1" || this.typed(this.labelTarget) !== this.suggested()
@@ -30,7 +30,7 @@ export default class extends Controller {
   }
 
   show() {
-    const label = this.typed(this.labelTarget) || `${this.typed(this.nameTarget)}-vm`
+    const label = this.typed(this.labelTarget) || `${this.typed(this.nameTarget)}${this.suffixValue}`
     const dns = label !== this.labelValue
     const changed = dns || this.typed(this.nameTarget) !== this.nameValue
     this.changedTargets.forEach((line) => { line.hidden = !changed })
@@ -38,10 +38,10 @@ export default class extends Controller {
     this.buttonTarget.disabled = !changed || this.typed(this.nameTarget) === ""
   }
 
-  // The DNS name it has while its name is its own, else <name>-vm.
+  // The DNS name it has while its name is its own, else the name and its suffix.
   suggested() {
     const name = this.typed(this.nameTarget)
-    return name === this.nameValue ? this.labelValue : `${name}-vm`
+    return name === this.nameValue ? this.labelValue : `${name}${this.suffixValue}`
   }
 
   typed(field) {

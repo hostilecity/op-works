@@ -28,7 +28,7 @@ RSpec.describe "Request instance's steps", type: :system do
   def fill_instance
     visit new_vm_request_path(tenant: "shop")
     at "Instance"
-    fill_in "Name", with: "web-1"
+    fill_in "Hostname", with: "web-1"
     choose "Custom"
     fill_in "System disk", with: "500"
     choose "M" # which brings its own disk
@@ -96,7 +96,7 @@ RSpec.describe "Request instance's steps", type: :system do
     expect(page).to have_css(".rs-row .f", count: 2)
     page.go_back
     at "Instance"
-    expect(page).to have_field("Name", with: "web-1")
+    expect(page).to have_field("Hostname", with: "web-1")
     expect(page).to have_checked_field("M")
     page.go_forward
     at "Volumes"
@@ -119,8 +119,8 @@ RSpec.describe "Request instance's steps", type: :system do
     visit new_vm_request_path
     select "shop", from: "Tenant"
     choose "S"
-    fill_in "Name", with: "web-1"
-    find_field("Name").send_keys(:enter)
+    fill_in "Hostname", with: "web-1"
+    find_field("Hostname").send_keys(:enter)
     at "Volumes"
     click_on "Add volume"
     find_by_id("volume_1_name").send_keys("data", :enter)
@@ -136,7 +136,7 @@ RSpec.describe "Request instance's steps", type: :system do
     click_on "Add volume"
     at "Instance"
     select "shop", from: "Tenant"
-    fill_in "Name", with: "web-1"
+    fill_in "Hostname", with: "web-1"
     choose "M"
     go_on
     at "Volumes"
@@ -150,7 +150,7 @@ RSpec.describe "Request instance's steps", type: :system do
     visit new_vm_request_path(tenant: "shop")
     click_on "Change" # the tenant's list, by a post
     select "shop", from: "Tenant"
-    fill_in "Name", with: "web-1"
+    fill_in "Hostname", with: "web-1"
     choose "M"
     expect(page).to have_no_field("System disk")
     choose "Custom"
