@@ -94,6 +94,7 @@ module Runs
       tenant_next(change, run, log)
       tenant_egress_lost(change, log)
       exposures_retired(change, log)
+      maintenance_ended(change, log)
     end
 
     # A change's step once Final checks is done (CHANGE-STEPS), for a kind with one apply. A volume's Grow and Delete and a
@@ -273,6 +274,22 @@ module Runs
 
       log.console("Warning: change ##{companion.id}, which takes #{instance.name} out of its tenant's rules, isn't applied yet (#{companion.state.humanize(capitalize: false)}): " \
                   "until it is, those rules still name #{instance.name}. Approve it, or Plan again it from its page.")
+    end
+
+    # Maintenance (INSTANCE-MAINTENANCE): a retired tunnel's page went with it, and an instance made under a name that is still
+    # in maintenance somewhere, a retired one's, never starts in it. A failure is only logged: the instance's page says what
+    # its tunnels show, and turns it off.
+    def maintenance_ended(change, log)
+      return unless change.applied? && %w[retire request].include?(change.kind)
+
+      if change.kind == "retire"
+        Instance.where(tenant: change.root, name: change.instance_name).find_each { Maintenance.tunnel_gone!(_1) }
+      elsif Maintenance.end_for_new!(change.instance_name).any?
+        log.console("Turning off maintenance for #{change.instance_name}, which an earlier instance of the name was in.")
+      end
+    rescue StandardError => e
+      log.console("Couldn't end maintenance for #{change.instance_name} (#{e.class.name.demodulize}): its page says what its tunnels show.")
+      Rails.error.report(e, handled: true, source: "runs")
     end
 
     # After a tenant's change: its first starts the interface's assignment, its second makes it ready (ADR 0021

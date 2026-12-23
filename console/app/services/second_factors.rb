@@ -29,13 +29,14 @@ module SecondFactors
     "remove_access_protection" => "removing Cloudflare Access protection",
     "delete_volume" => "deleting a volume",
     "skip_rebuild_backup" => "rebuilding an instance without its backup",
-    "reboot_instance" => "rebooting an instance"
+    "reboot_instance" => "rebooting an instance",
+    "change_maintenance" => "turning maintenance on or off"
   }.freeze
 
   # Whether an accepted code covers a purpose for the working session, or it needs a new code every time (CODE-DIALOG,
   # FR-S.2; owner, 2026-12-22). Every purpose is on one of the two: one on neither stops the app here, as it loads.
   ALWAYS_ASKED = %w[delete_volume replace_database remove_access_protection change_integration replace_second_factor replace_recovery_codes].freeze
-  ONCE_A_SESSION = %w[approve resume_move abandon_move change_service_secret upgrade_postgres promote_image change_host_capacity skip_rebuild_backup reboot_instance].freeze
+  ONCE_A_SESSION = %w[approve resume_move abandon_move change_service_secret upgrade_postgres promote_image change_host_capacity skip_rebuild_backup reboot_instance change_maintenance].freeze
 
   # The purposes that aren't on exactly one list.
   def self.unlisted(purposes) = purposes.reject { ALWAYS_ASKED.include?(_1) ^ ONCE_A_SESSION.include?(_1) }

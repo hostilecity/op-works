@@ -1,0 +1,64 @@
+# One run of a switch (INSTANCE-MAINTENANCE): one instance turned on or off on one tunnel. runs.maintenance: press (the runs
+# of one press share it), hostnames (those it was about), began (saved before the play), outcome with why, and settled, what a
+# later read found when the run itself couldn't say.
+class MaintenanceSwitch
+  SWITCHED = "switched".freeze
+  # Nothing changed for visitors, each with its own words.
+  NOT_SWITCHED = %w[unreachable no_route put_back unreadable].freeze
+  TUNNEL_DOWN = "tunnel_down".freeze
+  UNKNOWN = "unknown".freeze
+
+  attr_reader :run
+
+  def initialize(run) = @run = run
+
+  def facts = run.maintenance.to_h
+
+  def note!(**facts) = run.update_columns(maintenance: self.facts.merge(facts.stringify_keys).compact)
+
+  def app = run.parameters["app"]
+
+  def turn = run.parameters["turn"]
+
+  def tunnel = run.parameters["instance"]
+
+  def press = facts["press"]
+
+  def hostnames = Array(facts["hostnames"])
+
+  def under_way? = !run.finished?
+
+  # How it ended, or nil while it goes on. A run that ended without saying (its worker stopped) changed nothing when its play
+  # hadn't begun, and otherwise isn't known, until a read settles it.
+  def outcome
+    return nil if under_way?
+    return facts["settled"] == turn ? SWITCHED : "put_back" if facts["settled"]
+
+    facts["outcome"] || (facts["began"] ? UNKNOWN : "put_back")
+  end
+
+  # Until a read says so: nothing is taken for granted of a run that didn't say how it ended.
+  def unknown? = !under_way? && facts["settled"].nil? && (facts["outcome"].nil? || [ UNKNOWN, TUNNEL_DOWN ].include?(facts["outcome"]))
+
+  def failed? = NOT_SWITCHED.include?(outcome)
+
+  # One sentence, as the page, the run and its log say it.
+  def words(outcome = self.outcome)
+    now = turn == "on" ? "Visitors still get the app." : "Visitors still see the maintenance page."
+    case outcome
+    when SWITCHED then turn == "on" ? "#{app} is in maintenance on #{tunnel}'s tunnel." : "#{app} is out of maintenance on #{tunnel}'s tunnel."
+    when "unreachable" then "Maintenance didn't turn #{turn}: #{tunnel} can't be reached."
+    when "no_route" then turn == "on" ? "Maintenance didn't turn on: its route isn't live yet." : "Maintenance didn't turn off: #{tunnel}'s services must be applied again first."
+    when "unreadable" then "Maintenance didn't turn #{turn}: #{tunnel}'s own record of it can't be read. #{now}"
+    when TUNNEL_DOWN then "#{tunnel}'s tunnel is down, and every site on it."
+    when UNKNOWN then "The console can't tell what visitors see now."
+    else "Maintenance didn't turn #{turn}. #{now}"
+    end
+  end
+
+  # Who turned it, once it is so.
+  def audit!
+    action = turn == "on" ? Audit::Actions::MAINTENANCE_TURNED_ON : Audit::Actions::MAINTENANCE_TURNED_OFF
+    Audit.record(actor: run.starter, action:, target: Maintenance.instance_of(app), changes: { "tunnel" => tunnel, "hostnames" => hostnames, "run" => run.id })
+  end
+end

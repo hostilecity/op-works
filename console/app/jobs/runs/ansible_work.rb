@@ -121,7 +121,11 @@ module Runs
     #
     # tags: only these roles' plays. extra_vars: role variables this run alone sets (a minor upgrade's postgres_pull),
     # given before the connection, which still beats them.
+    #
+    # An instance with Cloudflare Tunnel is given who is in maintenance too (INSTANCE-MAINTENANCE), in a check as well: its
+    # role uses it only for an instance's first route there, or with no record of its own.
     def playbook(log, workspace, host, env, check:, file: "playbook.yml", tags: nil, extra_vars: nil)
+      extra_vars = Maintenance.playbook_vars.merge(extra_vars.to_h) if file == "playbook.yml" && @hostvars.to_h.key?("cloudflare_tunnel_tunnel_name")
       argv = [ "ansible-playbook", file, "--limit", host, *([ "--tags", tags.join(",") ] if tags), *([ "--extra-vars", extra_vars.to_json ] if extra_vars),
                "--extra-vars", "@#{connection_vars(workspace)}", *("--check" if check) ]
       after = @run.log_lines.maximum(:position) || 0

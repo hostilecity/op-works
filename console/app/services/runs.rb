@@ -79,7 +79,7 @@ module Runs
       "runner_read" => Runs::RunnerReadJob, "runner_restart" => Runs::RunnerRestartJob,
       "services_restart" => Runs::ServicesRestartJob,
       "tunnel_read" => Runs::TunnelReadJob, "volumes" => Runs::VolumesJob,
-      "reboot" => Runs::RebootJob
+      "reboot" => Runs::RebootJob, "maintenance" => Runs::MaintenanceJob
     }
   end
 
@@ -214,8 +214,8 @@ module Runs
   # at worker start and every minute (config/recurring.yml). Another worker's live run keeps its heartbeat and is left
   # alone, so a deploy that starts the new worker before the old one finishes does not end the old one's run.
   #
-  # Also ends a queued run that never got its job (review R71-13), and a queued reboot whose job the queue lost, or
-  # that waited too long (Reboot.expire!), which every apply on its root would wait for (INSTANCE-REBOOT). Returns how many runs it ended.
+  # Also ends a queued run that never got its job (review R71-13), and a queued reboot or switch of maintenance whose
+  # job the queue lost, or a reboot that waited too long (Reboot.expire!), which every apply on its root would wait for (INSTANCE-REBOOT). Returns how many runs it ended.
   def recover_interrupted!(now: Time.current)
     stale = Run.where(state: "running").where("heartbeat_at IS NULL OR heartbeat_at < ?", now - STALE_AFTER).pluck(:id)
     unqueued = Run.where(state: "queued", queued_job_id: nil).where(created_at: ...(now - UNQUEUED_AFTER)).pluck(:id)
@@ -230,7 +230,7 @@ module Runs
         run.queued? && run.queued_job_id.nil?
       end
     end
-    lost = Run.where(job_type: "reboot", state: "queued").where.not(queued_job_id: nil).to_a.count do |waiting|
+    lost = Run.where(job_type: %w[reboot maintenance], state: "queued").where.not(queued_job_id: nil).to_a.count do |waiting|
       job_lost?(waiting.queued_job_id) && end_run(waiting.id, now:, reason: "not_queued", note: ->(_) { "Not started: the worker stopped as it took this run's job." }, &:queued?)
     end
     ended + unqueued + lost + Reboot.expire!(now:)

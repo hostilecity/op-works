@@ -18,7 +18,11 @@ class Run < ApplicationRecord
     "no_sign_in" => "The instance restarted, but the console can't sign in to it",
     "not_known" => "Whether the instance restarted isn't known",
     "not_back" => "The instance didn't come back in time",
-    "lost" => "Whether the instance is back isn't known"
+    "lost" => "Whether the instance is back isn't known",
+    # How a switch of maintenance ended, when it didn't switch (MaintenanceSwitch).
+    "not_switched" => "Maintenance wasn't switched",
+    "switch_not_known" => "What visitors see now isn't known",
+    "tunnel_down" => "The tunnel didn't connect again"
   }.freeze
 
   has_many :log_lines, -> { order(:position) }, class_name: "RunLogLine", dependent: :delete_all, inverse_of: :run
@@ -181,9 +185,9 @@ class Run < ApplicationRecord
 
   private
 
-  # Instances and an instance's page too, for a reboot, which they show (INSTANCE-REBOOT).
+  # Instances and an instance's page too, for a reboot and a switch of maintenance, which they show.
   def refresh_lists
     Turbo::StreamsChannel.broadcast_refresh_later_to(:runs)
-    Turbo::StreamsChannel.broadcast_refresh_later_to(:instances) if job_type == "reboot"
+    Turbo::StreamsChannel.broadcast_refresh_later_to(:instances) if %w[reboot maintenance].include?(job_type)
   end
 end
