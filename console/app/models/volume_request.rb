@@ -84,8 +84,8 @@ class VolumeRequest
   def current_volumes = Array(generated_values["volumes"])
 
   def files
-    path = attach? ? volume.path : "volumes/#{instance.name}/#{volume_name}.vmdk"
-    added = { "name" => volume_name, "size_gb" => attach? ? volume.declared_gb : size_gb, "unit" => next_unit, "path" => path }
+    path = "volumes/#{instance.name}/#{volume_name}.vmdk"
+    added = (attach? ? volume.file_values : { "name" => volume_name, "size_gb" => size_gb, "path" => path, "create_directories" => false }).merge("unit" => next_unit)
     write = { "write" => generated_values.merge("disk_uuid" => true, "volumes" => current_volumes + [ added ]) }
     return [ write ] unless attach?
 

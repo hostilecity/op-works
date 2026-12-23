@@ -245,7 +245,7 @@ class VmRequest
 
   # Every volume the instance gets, at its SCSI unit, as its file declares it: the new ones, then the attached ones.
   def volume_values
-    values = new_rows.map { { "name" => row_name(_1), "size_gb" => _1["size_gb"].to_i, "path" => "volumes/#{name}/#{row_name(_1)}.vmdk" } }
+    values = new_rows.map { { "name" => row_name(_1), "size_gb" => _1["size_gb"].to_i, "path" => "volumes/#{name}/#{row_name(_1)}.vmdk", "create_directories" => false } }
     values += attached.map(&:file_values)
     values.zip(Generated::InstanceFile::VOLUME_UNITS).map { |row, unit| row.merge("unit" => unit) }
   end

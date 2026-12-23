@@ -42,6 +42,10 @@ RSpec.describe Runs::VolumeSync do
       expect(Volume.find_by(address: "vsphere_virtual_disk.db-1_data")).to have_attributes(last_plan_run: run, stale?: true, size_gb: 100, mount: "/srv/data")
       expect(Volume.find_by(address: "vsphere_virtual_disk.web-old_data")).to have_attributes(stale?: false, size_gb: 50, file_values: { "name" => "data", "size_gb" => 50, "path" => "volumes/web-old/data.vmdk" })
 
+      # Its create_directories as its file on main has it, kept when no file declares it.
+      made = ->(**found) { sync(volume("vsphere_virtual_disk.web_new", "volumes/web/new.vmdk", recorded_gb: 5, **found), repo:) && Volume.find_by(address: "vsphere_virtual_disk.web_new").create_directories }
+      expect([ made.(declared_gb: 5, create_directories: false), made.(), made.(declared_gb: 5, create_directories: true) ]).to eq([ false, false, true ])
+
       sync(volume("vsphere_virtual_disk.x_gone", "volumes/x/gone.vmdk", recorded_gb: 3), repo:)
       expect(gone.reload).to have_attributes(removed_at: nil, recorded_gb: 3, size_gb: 3)
     end

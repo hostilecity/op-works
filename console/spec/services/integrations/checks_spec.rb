@@ -417,7 +417,7 @@ RSpec.describe Integrations::Check do
     it "passes a dedicated account with what Terraform needs and nothing more, escaping what it sends, and signs out" do
       soap("FetchUserPrivilegeOnEntities", body: privileges(*described_class::NEEDED, *described_class::VOLUMES.keys, "System.Read"))
       expect(results).to eq([ [ true, "Reached esxi.lan (VMware ESXi 8.0.3)" ], [ true, "Signed in as svc-console" ],
-                              [ true, "Holds the privileges Terraform needs to manage VMs" ], [ true, "Holds what volumes need: Datastore > Browse datastore and Virtual machine > Interaction > Power off" ],
+                              [ true, "Holds the privileges Terraform needs to manage VMs" ], [ true, "Holds what volumes need: Datastore > Browse datastore, Datastore > Low level file operations, and Virtual machine > Interaction > Power off" ],
                               [ true, "Can't change the host's configuration or its permissions" ] ])
       expect(a_request(:post, sdk).with(body: %r{<vim25:password>esxi-pass-&lt;&amp;&gt;-1234</vim25:password>})).to have_been_made
       expect(a_request(:post, sdk).with(body: /FetchUserPrivilegeOnEntities/, headers: { "Cookie" => 'vmware_soap_session="52a1"' })).to have_been_made
@@ -433,7 +433,8 @@ RSpec.describe Integrations::Check do
 
     it "names what volumes need when the account lacks it (VOLUME-DISKS; owner, 2026-12-20)" do
       soap("FetchUserPrivilegeOnEntities", body: privileges(*described_class::NEEDED, "VirtualMachine.Interact.PowerOff"))
-      expect(results[-2]).to eq([ false, "Lacks what volumes need: Datastore > Browse datastore (Datastore.Browse). Grow and an unattached volume's size need it" ])
+      expect(results[-2]).to eq([ false, "Lacks what volumes need: Datastore > Browse datastore (Datastore.Browse), Datastore > Low level file operations (Datastore.FileManagement). " \
+                                         "New volumes, Grow and an unattached volume's size need them" ])
     end
 
     it "stops at root, a refused sign-in, an error answer, and an untrusted certificate, and says when one is accepted as set" do
@@ -488,7 +489,7 @@ RSpec.describe Integrations::Check do
       it "asks this session about what Terraform needs, the forbidden privileges every host has, and those this one lists" do
         has = soap("HasPrivilegeOnEntity", body: answers(*asked.map { (described_class::NEEDED + described_class::VOLUMES.keys).include?(_1) }))
         expect(results.last(4)).to eq([ [ true, "Read this session's privileges on the host's root folder (it doesn't support FetchUserPrivilegeOnEntities)" ],
-                                        [ true, "Holds the privileges Terraform needs to manage VMs" ], [ true, "Holds what volumes need: Datastore > Browse datastore and Virtual machine > Interaction > Power off" ],
+                                        [ true, "Holds the privileges Terraform needs to manage VMs" ], [ true, "Holds what volumes need: Datastore > Browse datastore, Datastore > Low level file operations, and Virtual machine > Interaction > Power off" ],
                                         [ true, "Can't change the host's configuration or its permissions" ] ])
         expect(has).to have_been_requested
         expect(a_request(:post, sdk).with(body: %r{<vim25:sessionId>52a1-session-key</vim25:sessionId>#{asked.map { "<vim25:privId>#{Regexp.escape(_1)}</vim25:privId>" }.join}})).to have_been_made
@@ -498,7 +499,7 @@ RSpec.describe Integrations::Check do
       it "fails what it lacks and what it shouldn't have" do
         held = [ *described_class::NEEDED.first(6), *described_class::VOLUMES.keys, "Host.Config.Network", "Global.Licenses" ]
         soap("HasPrivilegeOnEntity", body: answers(*asked.map { held.include?(_1) }))
-        expect(results.last(3)).to eq([ [ false, "Lacks privileges Terraform needs: Resource.AssignVMToPool, VirtualMachine.Interact.Reset" ], [ true, "Holds what volumes need: Datastore > Browse datastore and Virtual machine > Interaction > Power off" ],
+        expect(results.last(3)).to eq([ [ false, "Lacks privileges Terraform needs: Resource.AssignVMToPool, VirtualMachine.Interact.Reset" ], [ true, "Holds what volumes need: Datastore > Browse datastore, Datastore > Low level file operations, and Virtual machine > Interaction > Power off" ],
                                         [ false, "Has more access than it needs: Host.Config.Network, Global.Licenses (NFR-1)" ] ])
       end
 
@@ -517,7 +518,7 @@ RSpec.describe Integrations::Check do
           permissions([ "SVC-CONSOLE", 10 ], [ "root", -1 ], [ "EXAMPLE\\svc-console", 11 ], [ "svc-console@example", 11 ], [ "svc-consoles", -1 ])
           roles(10 => described_class::NEEDED.first(4), 11 => described_class::NEEDED.drop(4) + described_class::VOLUMES.keys + [ "System.Read" ], -1 => [ "Host.Config.Network", "Authorization.ModifyPermissions" ])
           expect(results.last(4)).to eq([ [ true, "Read the roles granted to svc-console directly on the host's root folder (it can't answer for a session)" ],
-                                          [ true, "Holds the privileges Terraform needs to manage VMs" ], [ true, "Holds what volumes need: Datastore > Browse datastore and Virtual machine > Interaction > Power off" ],
+                                          [ true, "Holds the privileges Terraform needs to manage VMs" ], [ true, "Holds what volumes need: Datastore > Browse datastore, Datastore > Low level file operations, and Virtual machine > Interaction > Power off" ],
                                           [ true, "Can't change the host's configuration or its permissions" ] ])
           settings["user"] = "OTHER\\svc-console" # another domain's account of the same name isn't this one
           expect(results.last(2).map(&:first)).to eq([ false, true ])

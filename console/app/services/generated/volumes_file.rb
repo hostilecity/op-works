@@ -18,16 +18,21 @@ module Generated
       @volumes = Array(volumes).map do |volume|
         raise ArgumentError, "a volume is a hash of name, size_gb and path" unless volume.is_a?(Hash)
 
-        volume.stringify_keys.slice("name", "size_gb", "path").tap { InstanceFile.check_volume(_1.merge("unit" => 1)) }
+        InstanceFile.volume_values(volume).tap { InstanceFile.check_volume(_1.merge("unit" => 1)) }
       end.sort_by { _1["path"] }
       raise ArgumentError, "a volumes file holds at least one volume" if @volumes.empty?
       raise ArgumentError, "two volumes share a path" unless @volumes.map { _1["path"] }.uniq.size == @volumes.size
     end
 
-    # The volumes a file in the console's form declares (this one, or an instance file): [{ "name", "size_gb", "path" }].
-    DECLARED = /^resource "vsphere_virtual_disk" "[^"]+" \{\n\s+size\s+= (?<size>\d+)\n\s+vmdk_path\s+= "(?<path>[^"]+)"$/
+    # The volumes a file in the console's form declares (this one, or an instance file): [{ "name", "size_gb", "path" }],
+    # with "create_directories" => false for one that has it so.
+    DECLARED = /^resource "vsphere_virtual_disk" "[^"]+" \{\n\s+size\s+= (?<size>\d+)\n\s+vmdk_path\s+= "(?<path>[^"]+)"\n[^{}]*?^\s+create_directories\s+= (?<makes>true|false)$/
 
-    def self.parse(text) = text.to_enum(:scan, DECLARED).map { Regexp.last_match }.map { { "name" => File.basename(_1[:path], ".vmdk"), "size_gb" => _1[:size].to_i, "path" => _1[:path] } }
+    def self.parse(text)
+      text.to_enum(:scan, DECLARED).map { Regexp.last_match }.map do |block|
+        InstanceFile.volume_values("name" => File.basename(block[:path], ".vmdk"), "size_gb" => block[:size].to_i, "path" => block[:path], "create_directories" => block[:makes] == "true")
+      end
+    end
 
     def self.path_for(tenant, name) = "#{Tenants::Roots.path(tenant)}/volumes_#{name}.tf"
 
