@@ -7,7 +7,7 @@ module ChangePlans
   def new_vm(name, cpus: 2, memory: 4096, disk: 40, image: "/rails/storage/images/debian13-1.0.0.ova", volumes: [], **over)
     defaults = Runs::PlanSettings::DEFAULTS.fetch("vsphere_virtual_machine").reject { |key, _| key.include?("[]") }
     { **defaults, "name" => name, "num_cpus" => cpus, "memory" => memory, "guest_id" => "debian11_64Guest", "datacenter_id" => "dc", "resource_pool_id" => "pool", "datastore_id" => "ds",
-      "host_system_id" => "host", "enable_disk_uuid" => volumes.any?, "folder" => nil, "tags" => nil, "clone" => [], "vapp" => [], "cdrom" => [], "nested_hv_enabled" => false, "boot_delay" => 0,
+      "host_system_id" => "host", "enable_disk_uuid" => true, "folder" => nil, "tags" => nil, "clone" => [], "vapp" => [], "cdrom" => [], "nested_hv_enabled" => false, "boot_delay" => 0,
       "ovf_deploy" => [ { "local_ovf_path" => image, "disk_provisioning" => "thin", "allow_unverified_ssl_cert" => false, "enable_hidden_properties" => false, "remote_ovf_url" => nil } ],
       "extra_config" => { "guestinfo.metadata" => "bWV0YQ==", "guestinfo.metadata.encoding" => "base64", "guestinfo.userdata" => "c2VjcmV0", "guestinfo.userdata.encoding" => "base64" },
       "network_interface" => [ { **Runs::PlanSettings::CARD, "network_id" => "net-1", "use_static_mac" => true, "mac_address" => "00:50:56:00:00:01", "bandwidth_reservation" => 0, "ovf_mapping" => nil } ],

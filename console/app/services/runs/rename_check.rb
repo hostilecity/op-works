@@ -147,8 +147,12 @@ module Runs
       # What the provider calls it: by its label, or whole for one it imported.
       return "replace the DNS name #{action.before('name')} with #{action.after('name')}" unless [ @old_label, @old_dns ].include?(action.before("name")) && action.after("name") == @new_label
 
-      beyond(action, action.changed.reject { PlanSettings.provider_only?(action.type, _1) || _1.key == "name" || same_content?(action, _1) || (_1.key == "allow_overwrite" && _1.after == false) })
+      beyond(action, action.changed.reject { PlanSettings.provider_only?(action.type, _1) || _1.key == "name" || same_content?(action, _1) || unset_both?(action, _1) || (_1.key == "allow_overwrite" && _1.after == false) })
     end
+
+    # What the file leaves out, before and after: Cloudflare's read of a record says "", false or [] for its comment,
+    # proxy and tags, where a plan of a new one says nothing (#401, the first rename on a real server).
+    def unset_both?(action, leaf) = !leaf.unknown && !leaf.hidden && leaf.after.nil? && PlanSettings.unset_value?(action.type, leaf.key, leaf.before)
 
     # value is content's old name: the provider fills it in from it.
     def same_content?(action, leaf) = leaf.key == "value" && (leaf.unknown || leaf.after == action.after("content"))

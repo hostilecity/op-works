@@ -118,6 +118,15 @@ RSpec.describe Runs::RenameCheck do
       expect(refusals(rename_plan(record: { before: record_of("db-1-vm") }))).to eq([ "replace the DNS name db-1-vm with shop-1-vm" ])
     end
 
+    # As change #72 planned it: what the file leaves out reads back as "", false and [] (held_record), and is null on the new one.
+    it "takes what its file leaves out for the same, but not a comment, a tag or the proxy that someone set" do
+      expect(refusals(rename_plan)).to eq([])
+      { "comment" => "By hand", "tags" => [ "owner:jane" ], "proxied" => true }.each do |setting, set|
+        expect(refusals(rename_plan(record: { before: held_record("web-1-vm").merge(setting => set) })).sole).to start_with("change module.shop-1.cloudflare_record.this[0]'s #{setting}")
+      end
+      expect(refusals(rename_plan(record: { after: record_of("shop-1-vm").merge("comment" => "New") })).sole).to include("comment")
+    end
+
     # An imported or moved instance's, whose record the provider may name whole and whose allow_overwrite it didn't read.
     it "takes an imported record by its full name" do
       before = record_of("web-1-vm.example.net").merge("allow_overwrite" => nil)

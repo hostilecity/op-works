@@ -40,11 +40,11 @@ RSpec.describe Runs::ChangeSummary do
       expect(facts["power_off"]).to eq(%w[web-1 cache-1])
     end
 
-    it "lists its own action whole when one of its settings has no rule, beside the rows it does have" do
+    it "lists only the settings its rows don't say, of its own action" do
       facts = summary(resize, plan_of(resize_of("web-1", num_cpus: 4, cpu_hot_add_enabled: true, brand_new_setting: "x")))
       expect(rows(facts)).to eq([ [ "web-1's vCPU", "2", "4" ] ])
       expect(facts["complete"]).to be(false)
-      expect(facts["also"].sole["changes"]).to eq([ { "name" => "num_cpus", "was" => "2", "value" => "4" }, { "name" => "cpu_hot_add_enabled", "was" => "none", "value" => "true" },
+      expect(facts["also"].sole["changes"]).to eq([ { "name" => "cpu_hot_add_enabled", "was" => "none", "value" => "true" },
                                                     { "name" => "brand_new_setting", "note" => "a value not shown here" } ])
     end
 
@@ -210,9 +210,17 @@ RSpec.describe Runs::ChangeSummary do
       expect(facts.to_json).not_to include("c2VjcmV0")
     end
 
+    it "has nothing left to list for a new instance without a volume, whose disk IDs are on from the start as every one's" do
+      create = ->(**over) { summary(request, plan_of(planned(vm("web-1"), "create", after: new_vm("web-1", **over), unknown: ChangePlans::NEW_VM_LATER), create_record)) }
+      expect(create.call).to include("complete" => true, "also" => [])
+      expect(create.call(enable_disk_uuid: false)).to include("complete" => true, "also" => [])
+      off = summary(request, plan_of(planned(vm("web-1"), "create", after: new_vm("web-1", volumes: %w[volumes/web-1/data.vmdk], enable_disk_uuid: false), unknown: ChangePlans::NEW_VM_LATER), create_volume))
+      expect(off["also"].sole["changes"]).to eq([ { "name" => "enable_disk_uuid", "value" => "false" } ])
+    end
+
     it "lists a new instance with a setting nobody chose, one in another module, and says what it can of an unknown image" do
       odd = planned(vm("web-1"), "create", after: new_vm("web-1", wait_for_guest_net_routable: false, image: nil), unknown: ChangePlans::NEW_VM_LATER)
-      expect(summary(request, plan_of(odd))["also"].sole["changes"]).to include("name" => "wait_for_guest_net_routable", "value" => "false")
+      expect(summary(request, plan_of(odd))["also"].sole["changes"]).to eq([ { "name" => "wait_for_guest_net_routable", "value" => "false" } ]) # its rows say the rest
       expect(rows(summary(request, plan_of(planned(vm("web-1"), "create", after: new_vm("web-1", image: nil), unknown: ChangePlans::NEW_VM_LATER)))).last).to eq([ "System", "Not known" ])
       two = planned(vm("web-1"), "create", after: new_vm("web-1", "disk" => [ vm_disk("a", 1), vm_disk("b", 1) ]))
       expect(summary(request, plan_of(two, planned(record_of("db-1"), "create", after: record("db-1-vm")), planned(record_of("web-1"), "create", after: record("web-1-vm", type: "CNAME")),

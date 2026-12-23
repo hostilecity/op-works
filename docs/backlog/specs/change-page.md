@@ -20,7 +20,7 @@ The screens follow the [Screen principles](../../mockups/README.md) (owner, 2026
 - **Function is unchanged:** approvals bound to the plan's fingerprint, the fresh second factor, plan checks, the power-off confirmation, Plan again, Reject, retries, holds, audit entries, and no live refresh while a change waits for approval.
 - **The summary comes from the checked plan**, never from the request alone.
 - **"Nothing else changes"** shows only when every action of that plan is described in the summary.
-- **What the summary can't describe is shown in full** under "Also changes, from outside this request", or "Also changes" for a setting of the change's own instance: address, action and changed values. Nothing is hidden or counted as "and 3 more".
+- **What the summary can't describe is shown in full** under "Also changes, from outside this request", or "Also changes" for a setting of the change's own instance: address, action and changed values. For something the rows above describe, only the settings they don't say (2026-12-23); for anything else, every one. Nothing is hidden or counted as "and 3 more".
 - Mechanics (the plan, pull request, files, commits) are in Technical details only, except inside an undescribed action or a message shown as it came. No paragraphs on how approval works.
 - Elapsed times only, never estimates.
 
