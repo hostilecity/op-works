@@ -106,7 +106,7 @@ Tried in headless Chrome with a small test page: post, 303, `no-store` GET. Back
 
 **Signed out between steps:** the draft is still there after signing in. Only the step being posted has to be typed again.
 
-**Two tabs on one draft.** Every page carries the revision it was drawn with, and every button that saves posts it. If the draft has moved on, nothing is saved: the same page comes back (409) with what was typed, the new revision, and "This request changed in another tab. Continue saves what is on this page." It is the one page that answers a post, since a redirect would lose what was typed. A page the browser brings back whole from its memory carries an old revision, so the script loads it again.
+**Two tabs on one draft.** Every page carries the revision it was drawn with, and every button that saves posts it. If the draft has moved on, nothing is saved: the same page comes back (409) with what was typed, the new revision, row ids that no other tab can get any more, and "This request changed in another tab. Continue saves what is on this page." It is the one page that answers a post, since a redirect would lose what was typed. A page the browser brings back whole from its memory carries an old revision, so the script loads it again.
 
 ### Which step a problem belongs to
 
@@ -157,7 +157,7 @@ One list in `VmRequest` maps each error to its step, and a spec fails if an erro
 
 ### The words
 
-- **Shorter cards.** A catalog entry gets an optional one-line `summary`; the marketplace keeps `description`. A service added for another says why instead: "Needed to run Plausible".
+- **Shorter cards.** A catalog entry can have a one-line `summary`; without one, the card shows its `description`, as the marketplace does. The lines come in a pull request of their own, merged once this is deployed: the releases before it refuse the field (`console/README.md`, Deploy). A service added for another says why instead: "Needed to run Plausible".
 - **Plain names.** Backups are Weekly, Daily, Monthly, Continuous (pgBackRest) and None; the values posted don't change. A secret's field is "Password (name of a saved secret)".
 - **Gone from the page:** the zones' check time, "written into the tenant's own root", volumes files, cloud-init, the fleet agent's token and pre-registration, "pull request". The image is on Review only, since it isn't a choice.
 - **Kept, because they matter to the choice:** a volume keeps its data after a rebuild or retire; where data lives can't be changed later; outbound access a service needs, now only in a protected or private tenant; the DNS zone can't be changed later, shown under the select when there is more than one.

@@ -91,6 +91,10 @@ class InstanceDraft < ApplicationRecord
   # No service at all: Skip, on a page that couldn't show any.
   def drop_services = self.form = form.merge("selected" => [])
 
+  # The row ids given while taking a page that isn't saved (another tab changed the draft): the page shows them, so no
+  # other row may ever get them. Nothing else is saved, and the revision stays.
+  def burn_row_ids! = update_columns(next_row:)
+
   def rows = Array(form["rows"])
 
   # The form as the checks read it.
@@ -160,11 +164,16 @@ class InstanceDraft < ApplicationRecord
   end
 
   def take_services(given)
-    return {} unless given["shown"] == "1" && (catalog = VmRequest.new.catalog)
+    return {} unless given["shown"] == "1"
 
-    entries = catalog.entries
+    entries = VmRequest.new.catalog&.entries
+    ticked = self.class.hash_of(given["selected"]).select { |_, on| on == "1" }.keys
+    # The catalog can't be read since the page was drawn: what was ticked is kept, so the step is refused rather than sent
+    # without it. Its settings aren't, since which of them is a secret isn't known.
+    return { "selected" => ticked.grep(ServiceCatalog::NAME) } unless entries
+
     inputs, not_names = take_inputs(entries, self.class.hash_of(given["inputs"]))
-    { "selected" => self.class.hash_of(given["selected"]).select { |role, on| on == "1" && entries.key?(role) }.keys, "inputs" => inputs, "not_names" => not_names,
+    { "selected" => ticked & entries.keys, "inputs" => inputs, "not_names" => not_names,
       "disks" => take_disks(entries, self.class.hash_of(given["disks"])), "backups" => self.class.hash_of(given["backups"]).slice("choice", "at").transform_values { text(_1) } }
   end
 

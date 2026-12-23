@@ -316,6 +316,28 @@ RSpec.describe "Request instance", :request_steps, :signed_in, type: :request do
       expect(ChangeRequest.sole.paths.size).to eq(1)
     end
 
+    it "refuses services ticked on a page whose catalog can't be read any more, rather than sending the request without them" do
+      StoredCatalog.record!(catalog:, commit_sha: "c" * 40)
+      vm_access!
+      show_services!
+      StoredCatalog.delete_all
+      press("services", cards("docker", "no such/role", inputs: { postgres: { app_password: "hunter2" } }))
+      follow
+      expect(response.request.path).to end_with("/services")
+      expect(problem("vm_request_services")).to eq("No services can be chosen until a plan has recorded them. Refresh on Instances")
+      expect(draft.form.to_json).not_to include("hunter2")
+      open_step("instance")
+      StoredCatalog.record!(catalog:, commit_sha: "c" * 40)
+      open_step("services")
+      expect(page.at_css("#vm_request_services_docker")["checked"]).to be_present # still ticked once it is back
+      StoredCatalog.delete_all
+      open_step("services")
+      expect(page.at_css("#continue").text).to eq("Skip") # pressed knowingly, it goes on with none
+      press("services")
+      follow
+      expect(response.request.path).to end_with("/review")
+    end
+
     it "says Instance access isn't set up, in place of the cards" do
       StoredCatalog.record!(catalog:, commit_sha: "c" * 40)
       show_services!
@@ -344,7 +366,7 @@ RSpec.describe "Request instance", :request_steps, :signed_in, type: :request do
       expect(page.css("#vm_request_backups_choice option").map(&:text)).to eq([ "Weekly", "Daily", "Monthly", "Continuous (pgBackRest)", "None" ])
       expect(page.at_css("#vm_request_backups_choice option[selected]")["value"]).to eq("pg_dump:weekly")
       expect(page.at_css("#vm_request_backups_at")["value"]).to eq("03:00")
-      expect(card("docker").at_css(".pk-d").text).to eq("For apps you run in containers.")
+      expect(card("docker").at_css(".pk-d").text).to eq(catalog.fetch("docker").short)
       expect(page.css(".rs-disk")).to be_empty # no volume: nothing to choose
 
       ask(services: cards("postgres", "plausible", inputs: { postgres: }, backups: { choice: "pg_dump:daily", at: "01:30" }))
@@ -389,6 +411,7 @@ RSpec.describe "Request instance", :request_steps, :signed_in, type: :request do
       expect(page.at_css("#card_postgres details")["open"]).not_to be_nil
       bucket!
       expect(problems.(postgres, { choice: "pg_dump:daily", at: "soon" })).to eq([ "Type the backups' time as HH:MM" ])
+      %w[pg_dump:hourly tape pg_dump].each { |choice| expect(problems.(postgres, { choice:, at: "03:00" })).to eq([ "Choose how often to back up" ]) }
       expect(ChangeRequest.count).to eq(0)
 
       ask(services: cards("postgres", inputs: { postgres: }, backups: { choice: "pgbackrest", at: "04:00" }))

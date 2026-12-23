@@ -78,7 +78,10 @@ class VmRequestsController < ApplicationController
 
     @draft.take(@step, given)
     press
-    return :changed if @draft.persisted? && params[:revision].to_i != @draft.revision && @draft.form_changed?
+    if @draft.persisted? && params[:revision].to_i != @draft.revision && @draft.form_changed?
+      @draft.burn_row_ids!
+      return :changed
+    end
 
     @draft.keep!
     :kept

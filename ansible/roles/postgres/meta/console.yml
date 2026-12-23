@@ -8,7 +8,6 @@ version: 1
 description: >-
   A PostgreSQL 17 container with the app's user and databases, and their backups. Its data is in /opt/postgres/data on
   the system disk, or on a volume chosen at install.
-summary: A PostgreSQL 17 database, with backups.
 installed_by: ansible
 category: databases
 icon: database

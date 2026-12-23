@@ -227,6 +227,41 @@ RSpec.describe "Request instance: its steps", :request_steps, :signed_in, type: 
     expect(page.at_css("#continue")).to be_nil
   end
 
+  it "makes nothing when another tab saves between the first check and the lock" do
+    ask(review: true)
+    seen = page.at_css("input[name=seen]")["value"]
+    sending = draft
+    request = sending.request
+    first = true
+    allow(request).to receive(:valid?).and_wrap_original do |check|
+      check.call.tap do
+        InstanceDraft.find(request_id).then { _1.update!(form: _1.form.merge("name" => "web-2"), revision: _1.revision + 1) } if first
+        first = false
+      end
+    end
+    expect { request.submit!(actor: operator, draft: sending, seen:) }.to raise_error(VmRequest::Changed)
+    expect(ChangeRequest.count).to eq(0)
+    expect(draft.change_request).to be_nil
+  end
+
+  it "never gives a volume's id shown on a page that wasn't saved to another tab's volume, so no disk choice changes hands" do
+    with_services!
+    ask(services: cards("docker"), review: true)
+    old = draft.revision
+    press("instance", { **defaults, name: "web-2" }) # the other tab, B, moves the request on
+    press("volumes", volume_rows({ name: "small-a", size_gb: "1" }), revision: old) # A's page, not saved
+    shown = page.at_css("li.rs-row")["id"].delete_prefix("volume_")
+    expect(draft.rows).to be_empty
+    press("volumes", volume_rows({ name: "big-b", size_gb: "500" }))
+    big = draft.rows.sole["id"]
+    expect(big.to_s).not_to eq(shown)
+    press("services", cards("docker", disks: { docker: { data_root_volume: "row:#{big}" } }))
+    press("volumes", { rows: { shown => { name: "small-a", size_gb: "1" } } }) # A saves its own, in place of B's
+    expect(draft.rows.map { _1["name"] }).to eq([ "small-a" ])
+    expect([ shown, big.to_s ]).not_to include(draft.rows.sole["id"].to_s)
+    expect(draft.request.placed("docker", "data_root_volume")).to have_attributes(state: :gone, name: "big-b")
+  end
+
   describe "pressed twice" do
     it "makes one change, both presses ending on its page, and the browser's Back says it was requested" do
       ask(review: true)

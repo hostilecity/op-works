@@ -504,6 +504,7 @@ class VmRequest
   def backups_fit(given)
     role = catalog.fetch(ServicesRequest::BACKUP_ROLE).part_of
     return service_problem(role, "Backups need the Backup bucket", input: "backups", fix: :backup_bucket) unless Integration.for("backup_bucket").set_up?
+    return service_problem(role, "Choose how often to back up", input: "backups") unless @backup_choice.blank? || BACKUP_CHOICES.key?(@backup_choice)
     return if errors.any? { _1.options[:service] == role }
 
     catalog.check_inputs(ServicesRequest::BACKUP_ROLE, given.fetch(ServicesRequest::BACKUP_ROLE))
