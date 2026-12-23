@@ -209,6 +209,7 @@ RSpec.describe "Disks: volumes", :signed_in, type: :request do
       expect(dialog.text).to include("data, 50 GB, from web-old (retired).", "/srv/data")
       expect(dialog.css("select#volume_request_instance_id option").map(&:text)).to eq([ "Choose an instance", "db-1", "web-1" ])
       expect(dialog["data-drawer-opener-value"]).to eq("attach_#{kept.id}")
+      expect(dialog.at_css("#volume_powers_off").text).to eq("An instance's first volume turns it off and on again, and one that is off is turned on.")
       get disks_path(attach: db_data.id)
       expect(page.at_css("main dialog")).to be_nil # attached already
     end
