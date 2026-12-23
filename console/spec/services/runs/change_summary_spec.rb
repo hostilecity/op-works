@@ -588,7 +588,8 @@ RSpec.describe Runs::ChangeSummary do
 
     let(:vlan) { { "tag" => 2702, "parent" => "igb1", "description" => "opw t_shop", "priority" => 0, "device" => "" } }
     let(:group) { { "name" => "t_shop", "vlan_id" => 2702, "virtual_switch_name" => "vSwitch0", "host_system_id" => "host", "allow_promiscuous" => false, "active_nics" => nil } }
-    let(:kea) { { "subnet" => "198.51.100.0/28", "pools" => [ "198.51.100.2-198.51.100.14" ], "routers" => [ "198.51.100.1" ], "dns_servers" => [ "198.51.100.1" ], "match_client_id" => true, "auto_collect" => true, "description" => "opw" } }
+    let(:kea) { { "subnet" => "198.51.100.0/28", "pools" => [ "198.51.100.2-198.51.100.14" ], "routers" => [ "198.51.100.1" ], "dns_servers" => [ "198.51.100.1" ], "ntp_servers" => [ "198.51.100.1" ], "match_client_id" => false, "auto_collect" => false,
+                    "domain_name" => "", "description" => "opw" } }
     let(:net) { firewall_alias("opw_t_shop", "198.51.100.0/28", type: "network") }
 
     it "describes its creation: its name, posture and range from the plan's own settings, and its network" do
@@ -615,7 +616,7 @@ RSpec.describe Runs::ChangeSummary do
           planned('module.tenant["shop"].opnsense_firewall_filter.last[0]', actions, side => firewall_rule(source: "opw_t_shop", protocol: "any", on: "opt7", action: "block", sequence: 9000)) ]
       end
       facts = summary(tenant_change("assign"), plan_of(*objects.("create")))
-      expect(rows(facts)).to eq([ [ "Address range", "198.51.100.0/28", "Gives out 198.51.100.2-198.51.100.14, gateway and DNS 198.51.100.1" ],
+      expect(rows(facts)).to eq([ [ "Address range", "198.51.100.0/28", "Gives out 198.51.100.2-198.51.100.14, gateway, DNS and time server 198.51.100.1" ],
                                   [ "Starting rules", "2 rules", "tenant shop (198.51.100.0/28) → 198.51.100.1, TCP/UDP 53", "Block tenant shop (198.51.100.0/28) → anywhere, Everything" ] ])
       expect(facts["complete"]).to be(true)
       dropped = summary(tenant_change("drop"), plan_of(*objects.("delete")))
@@ -623,6 +624,24 @@ RSpec.describe Runs::ChangeSummary do
       expect(effects(dropped)).to include("shop's network stops working")
       expect(dropped).to include("complete" => true, "destroys" => true)
       expect(summary(tenant_change("assign"), plan_of(planned('module.tenant["shop"].opnsense_kea_subnet.this[0]', "create", after: kea.merge("next_server" => "x"))))["complete"]).to be(false)
+    end
+
+    it "says each address a network tells its instances to use, and lists a switch the console has the other way" do
+      subnet = ->(**over) { summary(tenant_change("assign"), plan_of(planned('module.tenant["shop"].opnsense_kea_subnet.this[0]', "create", after: kea.merge(over.transform_keys(&:to_s))))) }
+      expect(rows(subnet.(dns_servers: [ "198.51.100.9" ], ntp_servers: []))).to eq([ [ "Address range", "198.51.100.0/28", "Gives out 198.51.100.2-198.51.100.14, gateway 198.51.100.1, DNS 198.51.100.9, no time server" ] ])
+      expect(rows(subnet.(routers: [], dns_servers: nil)).sole.last).to end_with(".14, no gateway, no DNS, time server 198.51.100.1")
+      %w[auto_collect match_client_id].each do |switch|
+        facts = subnet.(switch => true)
+        expect(facts["complete"]).to be(false)
+        expect(facts["also"].sole["changes"]).to include("name" => switch, "value" => "true")
+      end
+    end
+
+    it "lists what a new tenant's plan puts back on another tenant's network as from outside the request" do
+      theirs = planned('module.tenant["lab"].opnsense_kea_subnet.this[0]', "update", before: kea.merge("domain_name" => "example.net", "auto_collect" => true, "match_client_id" => true), after: kea)
+      facts = summary(tenant_change("assign"), plan_of(planned('module.tenant["shop"].opnsense_kea_subnet.this[0]', "create", after: kea), theirs))
+      expect(facts["also"].sole).to eq("address" => 'module.tenant["lab"].opnsense_kea_subnet.this[0]', "root" => "network", "action" => "updated in place",
+                                       "changes" => [ { "name" => "match_client_id", "was" => "true", "value" => "false" }, { "name" => "auto_collect", "was" => "true", "value" => "false" }, { "name" => "domain_name", "was" => "example.net", "value" => "none" } ])
     end
 
     it "describes writing its root, its removal, and an emptied legacy tenant's" do
