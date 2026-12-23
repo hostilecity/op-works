@@ -13,7 +13,7 @@ module Integrations
   # tags are public, read within GitHub's unauthenticated limit of 60 an hour per address. A reading that worked is kept
   # for KEPT; why one didn't is kept for FAILED_KEPT, so a page drawn again meanwhile doesn't ask GitHub again.
   class FleetReleases
-    REPOSITORY = "hostilecity/fleet-cmdb".freeze
+    REPOSITORY = "hostilecity/fleet-security".freeze
     TAGS = "https://api.github.com/repos/#{REPOSITORY}/git/matching-refs/tags/agent-v".freeze
     TAG = %r{\Arefs/tags/agent-v(\d{1,4}\.\d{1,4}\.\d{1,4})\z}
     OFFERED = 5
