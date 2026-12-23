@@ -44,6 +44,7 @@ module Runs
       @reboot = Reboot.new(run)
       @log = log
       @name = @reboot.name
+      known_key!
       with_key do
         if @reboot.look_only?
           raise_ended(Reboot::NOT_REBOOTED) unless @reboot.asked?
@@ -72,6 +73,17 @@ module Runs
     def guest = @guest ||= VsphereGuestinfo.new(settings: @vsphere.first, password: @vsphere.last, beat: -> { beat! })
 
     def beat! = @run.beat! || raise(Runs::Ended)
+
+    # The same rule as every Ansible run's (AnsibleWork#pin_renamed!): no look while the instance's pinned key isn't under
+    # its new DNS name yet, which would pin whatever answers there, and after a rename only the pinned one is taken.
+    def known_key!
+      host = @access && Instance.current.find_by(tenant: @run.root, name: @name)&.dns_name or return
+      rename = ChangeRequest.latest_dns_rename(@run.root, @name, host) or return
+      return @pinned_only = true if rename.host_key_settled?
+
+      @access = nil
+      @unfinished = rename
+    end
 
     # Step 1. The console's own instance is among what stops it (RebootRequest#stop).
     def ready!
@@ -105,6 +117,7 @@ module Runs
     # Why it wasn't looked at over SSH before the restart.
     def no_look
       return "No answer over SSH" if @access
+      return "Its DNS name is being changed (change ##{@unfinished.id}), so the console doesn't sign in to it" if @unfinished
 
       Array(@unopened).include?("vm_access") ? "The Instance access key can't be opened by this worker (test it in Settings, Integrations)" : "Instance access isn't set up"
     end
@@ -223,7 +236,7 @@ module Runs
     def ssh
       known = AnsibleWork::KNOWN_HOSTS.()
       FileUtils.mkdir_p(known.dirname, mode: 0o700)
-      options = { "UserKnownHostsFile" => known, "StrictHostKeyChecking" => "accept-new", "IdentitiesOnly" => "yes", "BatchMode" => "yes", "ControlPath" => "none",
+      options = { "UserKnownHostsFile" => known, "StrictHostKeyChecking" => (@pinned_only ? "yes" : "accept-new"), "IdentitiesOnly" => "yes", "BatchMode" => "yes", "ControlPath" => "none",
                   "ConnectTimeout" => 3, "ServerAliveInterval" => 2, "ServerAliveCountMax" => 2 }
       [ "ssh", "-F", "/dev/null", "-T", "-p", "22", "-i", File.join(@dir, "key"), "-l", @access.first.fetch("user"), *options.flat_map { |name, value| [ "-o", "#{name}=#{value}" ] }, "--" ]
     end

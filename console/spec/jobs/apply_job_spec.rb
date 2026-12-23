@@ -80,9 +80,9 @@ RSpec.describe Runs::ApplyJob do
     end
     lookup = %r{/dns_records\?name=stg-fleet\.example\.net\z}
     stub_request(:get, lookup).to_return({ status: 200, body: { result: [ { name: "stg-fleet.example.net", type: "A" } ] }.to_json, headers: { "Content-Type" => "application/json" } }, { status: 502 })
-    expect(apply.()).to have_attributes(state: "waiting_for_approval", approved_at: nil, failure: "stg-fleet.example.net already has a DNS record in Cloudflare: remove it there, or choose another name, " \
-                                                                                                 "then request the instance again. Nothing was merged. The change waits for your approval again")
-    expect(apply.()).to have_attributes(state: "waiting_for_approval", failure: "Cloudflare didn't answer the record lookup for stg-fleet.example.net (HTTP 502): nothing was merged. The change waits for your approval again")
+    expect(apply.()).to have_attributes(state: "waiting_for_approval", approved_at: nil, failure: "stg-fleet.example.net already has a DNS record in Cloudflare: remove it there, then approve it again, " \
+                                                                                                 "or reject this change and choose another name. Nothing was merged")
+    expect(apply.()).to have_attributes(state: "waiting_for_approval", failure: "Cloudflare didn't answer the record lookup for stg-fleet.example.net (HTTP 502): nothing was merged. Wait a moment, then approve it again")
     stub_request(:get, lookup).to_return(status: 200, body: { result: [] }.to_json, headers: { "Content-Type" => "application/json" })
     web = Instance.create!(tenant: "legacy/fleet", name: "web", address: "module.web", in_git: true, in_state: true, dns_name: "stg-fleet.example.net")
     expect(apply.()).to have_attributes(state: "waiting_for_approval", failure: "stg-fleet.example.net is web's DNS name: nothing was merged. Reject this change, then ask for it with another name")
@@ -536,6 +536,57 @@ RSpec.describe Runs::ApplyJob do
       StoredCatalog.record!(catalog: ServiceCatalog.new(Rails.root.join("..")), commit_sha: "a" * 40)
       new_tenant!("fleet", posture: "protected", vlan_id: 2701, subnet: "10.27.192.0/28", state: "ready", interface_identifier: "opt9", root_written: true)
       plan_json(requested_plan.instance_variable_get(:@plan))
+    end
+
+    # Nothing else logs in to an instance with no volumes and no services that day (the owner's first rename, 2026-12-23).
+    it "measures the new instance's disks after its other runs, with or without services, and keeps the apply when it can't" do
+      Integration.transaction { Integration.for("vm_access").change!(settings: { user: "engineer" }, secret: "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXk=\n-----END OPENSSH PRIVATE KEY-----", actor: operator) }
+      change.update_columns(files: [ change.files.first ]) # no services, and no volumes
+      approve
+      fake.join("files/tf-config/tenants/fleet").mkpath
+      described_class.perform_now(run.id)
+      expect(run.reload.state).to eq("succeeded")
+      check = Run.find_by!(job_type: "size_check")
+      expect(check).to have_attributes(parameters: { "tenant" => "fleet", "instance" => "stg-fleet" }, started_by_type: "system")
+      expect(Run.where(job_type: %w[service_install volumes])).to be_empty
+      expect(lines(run)).to include("Measuring stg-fleet's disks, in a run of its own.")
+
+      check.update_columns(state: "succeeded")
+      allow(Runs).to receive(:check_sizes!).and_raise(ActiveRecord::ConnectionTimeoutError)
+      change.update_columns(state: "applying", merge_sha: nil)
+      run.update_columns(state: "queued")
+      described_class.perform_now(run.id)
+      expect(run.reload.state).to eq("succeeded")
+      expect(lines(run)).to include("Couldn't start the measuring of stg-fleet's disks (ConnectionTimeoutError): the daily check does it.")
+    end
+
+    it "measures for a request alone: every other change's instance was there before, and has its daily check" do
+      Integration.transaction { Integration.for("vm_access").change!(settings: { user: "engineer" }, secret: "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXk=\n-----END OPENSSH PRIVATE KEY-----", actor: operator) }
+      started = ChangeRequest::KINDS.select do |kind|
+        change.assign_attributes(kind:, state: "applied")
+        described_class.new.send(:measure_disks, change, instance_double(RunLog, console: nil))
+        Run.where(job_type: "size_check").delete_all.positive?
+      end
+      expect(started).to eq([ "request" ])
+      change.assign_attributes(kind: "request", state: "failed")
+      described_class.new.send(:measure_disks, change, nil)
+      expect(Run.where(job_type: "size_check")).to be_empty
+    end
+
+    it "takes its turn after the services install, and measures nothing without Instance access" do
+      approve
+      fake.join("files/tf-config/tenants/fleet").mkpath
+      described_class.perform_now(run.id)
+      expect(Run.where(job_type: "size_check")).to be_empty
+      Integration.transaction { Integration.for("vm_access").change!(settings: { user: "engineer" }, secret: "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXk=\n-----END OPENSSH PRIVATE KEY-----", actor: operator) }
+      Run.where(job_type: "service_install").delete_all
+      change.update_columns(state: "applying", merge_sha: nil)
+      run.update_columns(state: "queued")
+      described_class.perform_now(run.id)
+      install, check = %w[service_install size_check].map { Run.find_by!(job_type: _1) }
+      expect(check.id).to be > install.id
+      keys = [ [ Runs::ServiceInstallJob, install ], [ Runs::SizeCheckJob, check ] ].map { |job, of| job.new(of.id).concurrency_key.split("/").last }
+      expect(keys.uniq.size).to eq(1)
     end
 
     it "records the approved services file and roles, starts their install once applied, and keeps the apply when it can't" do

@@ -129,7 +129,7 @@ module Runs
       taken = HostnameUse.refusal(change)
       raise Runs::Failure.new("refused", "#{taken}: reject this change, then ask for it with another name. Nothing was planned") if taken
 
-      refuse_recorded_name!(change, log, nothing: "nothing was planned")
+      refuse_recorded_name!(change, log, nothing: "nothing was planned", again: "try again")
     end
 
     # What replan_head plans, and what its summary needs besides: a services change's differ (Runs::ServiceProposeJob).

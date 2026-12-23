@@ -36,7 +36,7 @@ module Runs
         host = ansible_host(log, workspace, tenant, name, by_name: true)
         rebuild = run.parameters["change_request"]&.then { ChangeRequest.find(_1) }
         created = creating_request(tenant, name) unless rebuild
-        # But one whose DNS name was changed since goes by name, as any other instance.
+        # But one the inventory has another name for goes by that name, as any other instance.
         reach_vm!(log, host, created, Tenant.by_key(tenant), name, stopped: "its volumes weren't checked") if created && own_name?(host, created)
         recap = with_rebuilt_host_key(rebuild, log, workspace, host, tenant:, name:) { playbook(log, workspace, host, {}, check: false, file: "volumes.yml") }
         unless recap&.finished?
