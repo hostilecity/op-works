@@ -192,6 +192,20 @@ jobs:
           ansible-lint --profile production harden.yml roles/harden
           ANSIBLE_CONFIG=ansible.cfg ansible-playbook --syntax-check -i localhost, harden.yml
 
+  # The volume scripts as root on real mounts (VOLUME-DELETE-ATTACHED): on the runner itself, not in a container, whose own
+  # mount namespace is what the test is about.
+  volumes:
+    name: Volume scripts on real mounts
+    needs: changes
+    if: needs.changes.outputs.ansible == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sudo python3 ansible/tests/real_volume_unmount.py
+
   # The wording rule (FR-3.4, fleet-cmdb ADR 0010): hardening is CIS-aligned, never "compliant". On every run, over
   # everything that describes the image (review R94-8).
 
@@ -211,7 +225,7 @@ jobs:
 
   result:
     name: Infra CI
-    needs: [changes, terraform, packer, ansible, wording]
+    needs: [changes, terraform, packer, ansible, volumes, wording]
     if: always()
     runs-on: ubuntu-24.04
     steps:
@@ -221,7 +235,7 @@ jobs:
           needs.changes.result != 'success' || needs.wording.result != 'success' ||
           (needs.changes.outputs.terraform != 'false' && needs.terraform.result != 'success') ||
           (needs.changes.outputs.packer != 'false' && needs.packer.result != 'success') ||
-          (needs.changes.outputs.ansible != 'false' && needs.ansible.result != 'success') ||
+          (needs.changes.outputs.ansible != 'false' && (needs.ansible.result != 'success' || needs.volumes.result != 'success')) ||
           contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
         run: exit 1
       - run: echo "Infra CI passed (or nothing it checks changed)."
