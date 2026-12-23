@@ -365,11 +365,11 @@ module Runs
       requested = change.kind == "request" && Array(change.files.first.dig("write", "volumes")).any?
       return unless (ChangeRequest::VOLUME_KINDS.include?(change.kind) || (change.kind == "volume_grow" && change.attached_volume?) || requested) && change.applied?
       # An instance a Grow found off and left off (Runs::VolumeSequence): Ansible can't reach it. The change says its
-      # filesystem isn't grown (owner, 2026-12-21): Disks shows it with Grow filesystem, and the first plan that sees the
+      # filesystem isn't grown (owner, 2026-12-21): its Disks tab shows it with Grow filesystem, and the first plan that sees the
       # instance running starts the volumes run once (Runs::PlanJob#grow_filesystems).
       if @volume_left_off
         filesystem_ungrown!(change)
-        return log.console("#{@volume_left_off} is off, so no volumes run was started: the first plan that sees it running starts one, and Disks offers Grow filesystem.")
+        return log.console("#{@volume_left_off} is off, so no volumes run was started: the first plan that sees it running starts one, and its Disks tab offers Grow filesystem.")
       end
 
       follow = VOLUMES_STEP.fetch(change.kind)
