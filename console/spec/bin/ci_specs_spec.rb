@@ -94,10 +94,11 @@ RSpec.describe "bin/ci-specs" do
       File.write("#{dir}/config/ci_spec_seconds.yml", "{}")
       File.write("#{dir}/spec/a_spec.rb", "")
       File.write("#{dir}/path/bundle", "#!/bin/sh\nmkdir -p coverage; echo '{}' > coverage/.resultset.json\nexit $SPECS_EXIT\n", perm: 0o755)
-      run = ->(code) { Open3.capture2e({ "PATH" => "#{dir}/path:#{ENV['PATH']}", "SPECS_EXIT" => code }, RbConfig.ruby, "#{dir}/bin/ci-specs", "run", "1/1").last.success? }
-      expect(run.("1")).to be(false)
+      # Without RUBYOPT, by which bundler/setup would put the real bundle first in the PATH.
+      run = ->(code) { Open3.capture2e({ "PATH" => "#{dir}/path:#{ENV['PATH']}", "SPECS_EXIT" => code, "RUBYOPT" => nil }, RbConfig.ruby, "#{dir}/bin/ci-specs", "run", "1/1").then { |out, status| [ status.success?, out ] } }
+      expect(run.("1").first).to be(false)
       expect(File).not_to exist("#{dir}/tmp/ci-part/coverage.json")
-      expect(run.("0")).to be(true)
+      expect(run.("0")).to eq([ true, "" ])
       expect(File).to exist("#{dir}/tmp/ci-part/coverage.json")
     end
   end
