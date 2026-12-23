@@ -6,6 +6,8 @@
 # Who may SSH in as admin_user on VMs created from now on (cloud-init). Existing VMs keep the keys they were made with.
 admin_ssh_public_keys = [
   "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICsm881UmEuQzfqYGMH66uBO7CpvxLk/85M0ltx2FEF6 op-works-admin",
+  # The console's own key (Settings, Integrations, Instance access): its worker signs in with it.
+  "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPSvj3lPQC9QkDPBE9knHoUesDChT9ALbuefU4NKqALE homelab-console-worker",
 ]
 
 # The Cloudflare account Cloudflare Access's applications and policies are in (CLOUDFLARE-ACCESS-SERVICE, ADR 0025): read
