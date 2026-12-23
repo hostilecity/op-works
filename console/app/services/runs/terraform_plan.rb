@@ -109,7 +109,8 @@ module Runs
     # The same on web and worker, both of which have SECRET_KEY_BASE; never a credential's key.
     def self.fingerprint_key = Rails.application.key_generator.generate_key("op-works plan fingerprint", 32)
 
-    # Whether the plan powers a VM off, so approval needs a confirmation: a change of its vCPU, memory or disk.EnableUUID,
+    # Whether the plan powers a VM off, so approval needs a confirmation: a change of its vCPU, memory, disk.EnableUUID or
+    # another setting of PlanSettings::RESTARTS,
     # which vSphere makes only with the VM off, so the provider shuts it down and starts it again (FR-2.3; ADR 0017's
     # amendment: the first volume change on an existing instance turns disk.EnableUUID on); or a grow of a volume attached
     # to a VM, which ESXi refuses while the VM runs (VOLUMES-SPIKE, #142), so the worker powers it off for the grow and
@@ -331,13 +332,13 @@ module Runs
       end
     end
 
-    # The VM updates vSphere makes only with the VM off.
+    # The VM updates vSphere makes only with the VM off (PlanSettings::RESTARTS), or that the plan itself says restart it.
     def power_changes
-      Array(@plan["resource_changes"]).select do |change|
+      @power_changes ||= Array(@plan["resource_changes"]).select do |change|
         next false unless change["type"] == "vsphere_virtual_machine" && change.dig("change", "actions") == %w[update]
 
-        before, after = change.fetch("change").values_at("before", "after").map(&:to_h)
-        %w[num_cpus memory].any? { before[_1] != after[_1] } || before["enable_disk_uuid"].present? != after["enable_disk_uuid"].present?
+        action = PlanAction.new(change, root: nil)
+        change.dig("change", "after").to_h["reboot_required"] == true || action.changed.any? { PlanSettings.restarts?(action.type, _1) }
       end
     end
 

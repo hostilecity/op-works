@@ -430,7 +430,7 @@ RSpec.describe "The bell", :signed_in, type: :request do
     end
     load
     expect(groups).to eq("Instances needing attention (1)" => [ "Failure: data · fleet (Legacy) Legacy Failure: Disk: 89% used Open →" ])
-    expect(item("data")["href"]).to eq(disks_path(instance: vm.name))
+    expect(item("data")["href"]).to eq(instance_path(vm, tab: "disks"))
     get instances_path
     expect(page.css("tbody a.attention-chip").map { _1.text.squish }).to eq([ "Failure: Disk: 89% used" ])
   end

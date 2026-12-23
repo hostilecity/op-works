@@ -1,5 +1,5 @@
-# Add a volume, or attach an unattached one, from the Disks screen (VOLUME-DISKS, FR-7.1, ADR 0017; mockup
-# disks-dialogs.html#add and #attach). Each is a change that writes the instance's generated file again with the
+# Add a volume, or attach an unattached one, from an instance's Disks tab, or attach it from the Disks screen (VOLUME-DISKS,
+# INSTANCE-DISKS-TAB, FR-7.1, ADR 0017; mockups instance-disks-dialogs.html, disks-dialogs.html#attach). Each is a change that writes the instance's generated file again with the
 # console's last values and one more volume, at the next free SCSI unit, fixed from then on. An Add makes a new disk
 # file, volumes/<instance>/<name>.vmdk; an Attach takes an unattached volume, in the same tenant's root only (owner,
 # 2026-12-20), out of its volumes file. A name already used on the instance is refused. The instance's first volume
@@ -38,6 +38,23 @@ class VolumeRequest
 
   # Whether the change turns disk.EnableUUID on, which powers the instance off for the apply.
   def powers_off? = instance.present? && generated_values.present? && generated_values["disk_uuid"] != true
+
+  # Why the instance can take no volume at all, or nil, once nothing else holds it (ResizeRequest#blocked): the Disks tab
+  # shows its short reason in place of Add volume and Attach volume.
+  def blocked
+    name = instance.name
+    return Blocked.new(message: "#{name} has no free SCSI unit for another volume", short: "No room for another volume") unless next_unit
+    if instance.disk_count.nil?
+      return Blocked.new(message: "#{name}'s disks haven't been read yet: refresh, then #{attach? ? 'attach' : 'add'} a volume", short: "Refresh first: its disks aren't read yet")
+    end
+    if instance.disk_count > 1 + current_volumes.size
+      return Blocked.new(message: "#{name} has disks its file doesn't declare: add volumes once its file declares them", short: "Has disks the console doesn't manage")
+    end
+    # The console's own instance: its first volume powers it off, stopping the console in the middle of the apply.
+    return unless MoveRequest.console_vm?(instance) && powers_off?
+
+    Blocked.new(message: "#{name} runs the console: its first volume would power it off mid-apply", short: "Runs the console")
+  end
 
   def generated_values
     return @generated_values if defined?(@generated_values)
@@ -83,16 +100,12 @@ class VolumeRequest
     return errors.add(:instance_id, "Choose an instance") unless instance
     return errors.add(:instance_id, "#{instance.name} is in another tenant: a volume is attached only within its own") if attach? && volume && volume.tenant != instance.tenant
 
-    refusal = ResizeRequest.new(instance:).refusal(verb: attach? ? "attach a volume" : "add a volume")
-    return errors.add(:instance_id, refusal) if refusal
-    return errors.add(:instance_id, "#{instance.name} has no free SCSI unit for another volume") unless next_unit
-    return errors.add(:instance_id, "#{instance.name}'s disks haven't been read yet: refresh, then #{attach? ? 'attach' : 'add'} a volume") if instance.disk_count.nil?
-    return errors.add(:instance_id, "#{instance.name} has disks its file doesn't declare: add volumes once its file declares them") if instance.disk_count.to_i > 1 + current_volumes.size
-    # The console's own instance: its first volume powers it off, stopping the console in the middle of the apply.
-    errors.add(:instance_id, "#{instance.name} runs the console: its first volume would power it off mid-apply") if MoveRequest.console_vm?(instance) && powers_off?
+    refusal = ResizeRequest.new(instance:).refusal(verb: attach? ? "attach a volume" : "add a volume") || blocked&.message
+    errors.add(:instance_id, refusal) if refusal
   end
 
   def volume_allowed
+    return errors.add(:volume_id, "Choose a volume") unless volume_id
     return errors.add(:volume_id, "That volume isn't unattached any more") unless volume
     return errors.add(:volume_id, "Its volumes file isn't on main yet: refresh, then attach it") if volume.volumes_file.blank?
     return errors.add(:volume_id, "Its size isn't known yet: refresh, then attach it") unless volume.declared_gb

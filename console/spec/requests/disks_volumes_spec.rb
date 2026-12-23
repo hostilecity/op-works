@@ -1,8 +1,8 @@
 require "rails_helper"
 
-# Volumes on the Disks screen (VOLUME-DISKS part 2, FR-7.1, ADR 0017; mockups disks.html, disks-dialogs.html,
-# disks-states.html): attached and unattached volume rows, All / Attached / Unattached, the waiting states, Add volume
-# and Attach, and the volumes step's Retry.
+# Volumes on the Disks screen (VOLUME-DISKS part 2, FR-7.1, ADR 0017; INSTANCE-DISKS-TAB; mockups
+# instance-disks-overview.html, disks-dialogs.html#attach, disks-states.html): attached and unattached volume rows, All /
+# Attached / Unattached, the waiting states, Attach, an Add posted by a page from before the tab, and the volumes step's Retry.
 RSpec.describe "Disks: volumes", :signed_in, type: :request do
   let(:values) do
     { "name" => "web-1", "num_cpus" => 2, "memory_mb" => 4096, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "disk_label" => "disk0",
@@ -52,13 +52,13 @@ RSpec.describe "Disks: volumes", :signed_in, type: :request do
                                                      [ "System disk, System", "web-1" ], [ "data, Volume", "Unattached, From web-old, retired" ] ])
     attached = page.at_css("#volume_#{db_data.id}")
     expect(cells(attached)[2..4]).to eq([ "100 GB", "/srv/data", "71% · 71 Bytes of 100 Bytes" ])
-    expect(attached.css(".c-act a").map { [ _1.text, _1["href"] ] }).to eq([ [ "Grow", disks_path(grow_volume: db_data.id) ] ])
-    expect(attached.at_css(".c-act").text).to include("Can't delete yet: attached to db-1")
+    expect(attached.css(".c-act a")).to be_empty # its buttons are on db-1's Disks tab
+    expect(attached.at_css(".c-disk a")["href"]).to eq(instance_path(db, tab: "disks"))
     unattached = page.at_css("#volume_#{kept.id}")
     expect(cells(unattached)[2..4]).to eq([ "50 GB", "—", "Not mounted" ])
     expect(unattached.at_css("a#attach_#{kept.id}")["href"]).to eq(disks_path(attach: kept.id))
     expect(page.css("nav[aria-label=Show] a").map { _1.text.squish }).to eq([ "All 5", "Attached 4", "Unattached 1" ])
-    expect(page.at_css("a#add_volume")["href"]).to eq(disks_path(add: 1))
+    expect(unattached.css(".c-act a").map(&:text)).to eq(%w[Attach Grow Delete])
 
     get disks_path(show: "unattached")
     expect(rows.map { _1["id"] }).to eq([ "volume_#{kept.id}" ])
@@ -113,29 +113,16 @@ RSpec.describe "Disks: volumes", :signed_in, type: :request do
     other.update!(removed_at: Time.current)
     get disks_path
     logs = page.at_css("#change_#{adding.id}_logs")
-    expect(cells(logs)).to eq([ "logs Adding, Volume", "db-1", "10 GB", "/srv/logs", "Not applied yet", "None", "Change ##{adding.id}" ])
-    expect(logs.at_css(".c-act a")["href"]).to eq(change_request_path(adding))
+    expect(cells(logs)).to eq([ "logs Adding, Volume", "db-1", "10 GB", "/srv/logs", "Not there yet", "None", "" ])
+    expect(logs.at_css(".c-disk a")["href"]).to eq(instance_path(db, tab: "disks"))
     taking = page.at_css("#change_#{attaching.id}_data")
-    expect(cells(taking)).to eq([ "data Attaching, Volume", "web-1", "50 GB", "/srv/data", "Not applied yet", "None", "Pull request #55" ])
+    expect(cells(taking)).to eq([ "data Attaching, Volume", "web-1", "50 GB", "/srv/data", "Not there yet", "None", "" ])
     expect(page.at_css("#volume_#{kept.id}")).to be_nil
     expect(page.css("nav[aria-label=Show] a").map { _1.text.squish }).to eq([ "All 5", "Attached 5", "Unattached 0" ])
   end
 
-  describe "Add volume" do
-    it "opens over the list, for the instance filtered to, and says when its first volume powers it off" do
-      get disks_path(add: 1, instance: "web-1")
-      dialog = page.at_css("dialog#volume_dialog")
-      expect(dialog.at_css("h2").text).to eq("Add a volume")
-      expect(dialog.at_css("select#volume_request_instance_id option[selected]").text).to eq("web-1 · fleet (Legacy)")
-      expect(dialog.css("select#volume_request_instance_id option").map(&:text)).to include("app-1 · homealert (Legacy)", "db-1 · fleet (Legacy)")
-      expect(dialog.at_css("#volume_powers_off").text).to include("Powers web-1 off", "Approval asks you to confirm.")
-      expect(dialog["data-drawer-close-url-value"]).to eq(disks_path(instance: "web-1"))
-      get disks_path(add: 1, instance: "db-1")
-      expect(page.at_css("#volume_powers_off")).to be_nil # disk.EnableUUID is on already
-      get disks_path(add: 1)
-      expect(page.at_css("select#volume_request_instance_id option[selected]")).to be_nil
-    end
-
+  # An Add from a page open since before the tab (instance_disks_spec.rb has the tab's).
+  describe "Add volume, posted to its old address" do
     it "writes the instance's file with the volume at the next free unit, and disk.EnableUUID on" do
       add(instance_id: db.id, name: "logs", size_gb: "10")
       change = ChangeRequest.order(:id).last
@@ -148,7 +135,7 @@ RSpec.describe "Disks: volumes", :signed_in, type: :request do
       expect(ChangeRequest.order(:id).last.files.sole["write"]).to include("disk_uuid" => true, "volumes" => [ { "name" => "uploads", "size_gb" => 5, "unit" => 1, "path" => "volumes/web-1/uploads.vmdk" } ])
     end
 
-    it "refuses a name already on the instance or already a file, a bad name or size, and an instance it can't change, beside each field" do
+    it "goes on at the tab when refused, with what was typed and why: a name taken, a bad name or size, or an instance it can't change" do
       volume!("cache", path: "volumes/web-1/cache.vmdk", file: "web-1") # a web-1 retired before kept it
       volume!("shared", path: "volumes/web-1/shared.vmdk", instance: "web-1", tenant: "legacy/homealert")
       {
@@ -162,13 +149,19 @@ RSpec.describe "Disks: volumes", :signed_in, type: :request do
         { instance_id: "", name: "logs", size_gb: "1" } => [ :instance_id, "Choose an instance" ]
       }.each do |form, (field, words)|
         add(**form)
-        expect(response).to have_http_status(:unprocessable_content), form.inspect
-        expect(page.at_css("#volume_request_#{field}_error").text).to eq(words), form.inspect
+        expect(flash[:alert]).to start_with("Nothing was done. #{words}."), form.inspect
+        next expect(response).to redirect_to(disks_path) if field == :instance_id
+
+        on = form[:instance_id] == db.id ? db : web
+        expect(response).to redirect_to(instance_path(on, tab: "disks", dialog: "add", name: form[:name], size_gb: form[:size_gb].presence)), form.inspect
       end
+      add(instance_id: db.id, name: "data", size_gb: "10")
+      follow_redirect!
+      expect(page.at_css("dialog#disk_dialog input#volume_request_name")["value"]).to eq("data")
+      expect(page.at_css("dialog#disk_dialog input#volume_request_size_gb")["value"]).to eq("10")
       ChangeRequest.propose!(root: "legacy/fleet", title: "Resize", kind: "resize", actor: operator, files: [ { "write" => values.merge("num_cpus" => 4) } ])
       add(instance_id: web.id, name: "logs", size_gb: "10")
-      expect(page.at_css("#volume_request_instance_id_error").text).to include("already has a change waiting")
-      expect(page.at_css("select#volume_request_instance_id")["aria-invalid"]).to eq("true")
+      expect(flash[:alert]).to include("already has a change waiting")
       expect(ChangeRequest.where(kind: "volume_add")).to be_empty
     end
 
@@ -216,6 +209,7 @@ RSpec.describe "Disks: volumes", :signed_in, type: :request do
       expect(dialog.text).to include("data, 50 GB, from web-old (retired).", "/srv/data")
       expect(dialog.css("select#volume_request_instance_id option").map(&:text)).to eq([ "Choose an instance", "db-1", "web-1" ])
       expect(dialog["data-drawer-opener-value"]).to eq("attach_#{kept.id}")
+      expect(dialog.at_css("#volume_powers_off").text).to eq("An instance's first volume turns it off and on again, and one that is off is turned on.")
       get disks_path(attach: db_data.id)
       expect(page.at_css("main dialog")).to be_nil # attached already
     end
@@ -276,10 +270,12 @@ RSpec.describe "Disks: volumes", :signed_in, type: :request do
     get disks_path
     ENV["RUN_DUMPS"] && File.write(File.join(ENV["RUN_DUMPS"], "disks-ungrown.html"), response.body)
     expect(page.at_css("#volume_#{db_data.id}_ungrown").text).to eq("Filesystem not grown: db-1 was off")
+    expect(page.at_css("#volume_#{kept.id}_ungrown")).to be_nil
+    get instance_path(db, tab: "disks")
+    expect(page.at_css("#volume_#{db_data.id}_ungrown").text.squish).to eq("More space to use since it grew Grow filesystem")
     button = page.at_css("#grow_filesystem_#{db_data.id}")
-    expect(button["aria-label"]).to eq("Grow data's filesystem on db-1")
+    expect(button["aria-label"]).to eq("Grow data's filesystem")
     expect(button.ancestors("form").first["action"]).to eq(mount_volumes_path(db))
-    expect(page.at_css("#volume_#{kept.id}_ungrown, #grow_filesystem_#{kept.id}")).to be_nil
     post mount_volumes_path(db)
     expect(Run.order(:id).last).to have_attributes(job_type: "volumes", parameters: { "tenant" => "legacy/fleet", "instance" => "db-1" })
 
@@ -287,12 +283,15 @@ RSpec.describe "Disks: volumes", :signed_in, type: :request do
     get disks_path
     ENV["RUN_DUMPS"] && File.write(File.join(ENV["RUN_DUMPS"], "disks-ungrown-off.html"), response.body)
     expect(page.at_css("#volume_#{db_data.id}_ungrown").text).to eq("Filesystem not grown: db-1 was off")
+    get instance_path(db, tab: "disks")
+    expect(page.at_css("#volume_#{db_data.id}_ungrown").text.squish).to eq("More space to use once db-1 is on")
     expect(page.at_css("#grow_filesystem_#{db_data.id}")).to be_nil
-    expect(page.at_css("#volume_#{db_data.id}_grows_later").text).to eq("Grows when db-1 is on")
 
     ChangeRequest.where(volume_path: db_data.path).update_all(filesystem_ungrown_at: nil) # its success clears the mark (Runs::VolumesJob)
-    get disks_path
-    expect(page.at_css("#volume_#{db_data.id}_ungrown, #grow_filesystem_#{db_data.id}, #volume_#{db_data.id}_grows_later")).to be_nil
+    [ disks_path, instance_path(db, tab: "disks") ].each do |at|
+      get at
+      expect(page.at_css("#volume_#{db_data.id}_ungrown, #grow_filesystem_#{db_data.id}")).to be_nil
+    end
   end
 
   # Review of #358: a second Grow, or any volume change, open on the instance holds the volumes step back.
@@ -303,12 +302,11 @@ RSpec.describe "Disks: volumes", :signed_in, type: :request do
                           filesystem_ungrown_at: 1.hour.ago, **ChangeRequest.requested_by(operator))
     second = ChangeRequest.create!(root: "legacy/fleet", title: "Grow volume data on db-1 again", state: "waiting_for_approval", kind: "volume_grow", volume_path: db_data.path,
                                    files: [ { "write" => db_values.merge("volumes" => [ data.merge("size_gb" => 300) ]) } ], **ChangeRequest.requested_by(operator))
-    get disks_path
-    expect(page.at_css("#volume_#{db_data.id}_ungrown").text).to eq("Filesystem not grown: db-1 was off")
-    expect(page.at_css("#grow_filesystem_#{db_data.id}")).to be_nil
-    expect(page.at_css("#volume_#{db_data.id} .c-act a")["href"]).to eq(change_request_path(second))
+    get instance_path(db, tab: "disks")
+    expect(page.at_css("#volume_#{db_data.id}_ungrown, #grow_filesystem_#{db_data.id}")).to be_nil
+    expect(page.at_css("#volume_#{db_data.id}_state a")["href"]).to eq(change_request_path(second))
     expect { post mount_volumes_path(db) }.not_to(change { Run.where(job_type: "volumes").count })
-    expect(response).to redirect_to(disks_path(instance: "db-1"))
+    expect(response).to redirect_to(instance_path(db, tab: "disks"))
     expect(flash[:alert]).to eq("Change ##{second.id} (Grow volume data on db-1 again) is open on db-1: run the volumes step once it is done.")
   end
 
@@ -322,7 +320,7 @@ RSpec.describe "Disks: volumes", :signed_in, type: :request do
     expect(started).to have_attributes(job_type: "volumes", parameters: { "tenant" => "legacy/fleet", "instance" => "db-1" })
     expect(response).to redirect_to(run_path(started))
     post mount_volumes_path(db)
-    expect(response).to redirect_to(disks_path(instance: "db-1"))
+    expect(response).to redirect_to(instance_path(db, tab: "disks"))
     expect(flash[:alert]).to eq("The volumes step on db-1 is already running.")
     get run_path(started)
     expect(page.at_css("#retry_volumes")).to be_nil

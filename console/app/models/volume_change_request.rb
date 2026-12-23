@@ -1,5 +1,5 @@
-# Grow or Delete a volume from the Disks screen (VOLUME-DISKS part 3, FR-7.1, ADR 0017; mockup disks-dialogs.html#grow
-# and #delete). Each is a change of the one file that declares the volume: its instance's file, written again with the
+# Grow or Delete a volume from its instance's Disks tab, or an unattached one from the Disks screen (VOLUME-DISKS part 3,
+# INSTANCE-DISKS-TAB, FR-7.1, ADR 0017; mockups instance-disks-dialogs.html, disks-dialogs.html#grow and #delete). Each is a change of the one file that declares the volume: its instance's file, written again with the
 # console's last values, or for an unattached volume its volumes file.
 #
 # Grow takes a larger size only: more than both the size vSphere has and the size Terraform's state records, as the
@@ -39,7 +39,13 @@ class VolumeChangeRequest
   # it proposes and again before it applies, and refuses a grow to no more than that (Runs::VolumeSize).
   def floor_gb = [ volume&.real_gb, volume&.recorded_gb, (volume&.size_gb if volume&.real_gb.nil?) ].compact.max
 
-  def powers_off? = grow? && instance.present?
+  # Why the volume alone can't be grown, in the few words its card shows in place of Grow (INSTANCE-DISKS-TAB), or nil.
+  # What holds its whole instance is said once, above the cards.
+  def short_refusal
+    return unless refusal
+
+    instance && MoveRequest.console_vm?(instance) ? "Runs the console" : "Refresh first"
+  end
 
   # Services whose inputs on main name a path on the volume: [role, input] pairs (Volume.users). services: the instance's
   # recorded services, when the caller read them already (the Disks screen, for every row at once).

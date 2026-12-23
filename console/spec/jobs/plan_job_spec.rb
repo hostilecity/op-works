@@ -513,7 +513,7 @@ RSpec.describe Runs::PlanJob do
     it "starts nothing, and leaves the once unspent, when the volumes run can't be started" do
       data = ungrown("fleet", "data")
       allow(Runs).to receive(:mount_volumes!).and_raise(ActiveRecord::ConnectionTimeoutError)
-      expect(lines(plan!)).to include("Couldn't start the volumes step on fleet (ConnectionTimeoutError): the next plan tries again, or Grow filesystem on Disks starts it.")
+      expect(lines(plan!)).to include("Couldn't start the volumes step on fleet (ConnectionTimeoutError): the next plan tries again, or Grow filesystem on its Disks tab starts it.")
       expect(data.reload.filesystem_auto_started_at).to be_nil
     end
 

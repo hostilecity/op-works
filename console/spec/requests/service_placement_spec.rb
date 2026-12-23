@@ -109,7 +109,7 @@ RSpec.describe "Service placement on volumes", :signed_in, type: :request do
     expect(ChangeRequest.last.files.sole.dig("services", "services", "postgres", "data_volume")).to eq("data")
   end
 
-  it "shows each disk's service data on Disks, and refuses a volume's Delete while a placed path is on it" do
+  it "shows each disk's service data on Disks, and what uses each volume" do
     record("db-1", "docker" => {}, "postgres" => postgres.merge("data_volume" => "data"))
     get disks_path
     dump("placement-disks")
@@ -117,7 +117,6 @@ RSpec.describe "Service placement on volumes", :signed_in, type: :request do
     expect(system.at_css(".c-data").text.squish).to eq("Docker data root")
     data = page.at_css("#volume_#{Volume.find_by!(name: 'data').id}")
     expect(data.at_css(".c-data").text.squish).to eq("PostgreSQL data directory")
-    expect(data.at_css(".c-act").text).to include("Can't delete yet: attached to db-1")
     expect(page.at_css("#volume_#{Volume.find_by!(name: 'logs').id} .c-data").text.squish).to eq("None")
     users = VolumeChangeRequest.new(action: "delete", volume_id: Volume.find_by!(name: "data").id).users
     expect(Volume.users_sentence(users, "/srv/data")).to eq("PostgreSQL data directory is on /srv/data")
