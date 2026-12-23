@@ -94,42 +94,47 @@ RSpec.describe SealedHandover do
     # A marker the worker makes: this process learns it from the hand-over alone.
     let(:worker) { 'ask = $stdin.gets.chomp; SealedHandover.deliver(ask, "MARK" + "ER" + "x" * 20_000 + SecureRandom.hex(12) + "y" * 20_000)' }
 
-    # Empty where there is no pg_dump, as in CI, or it is older than the server.
-    def dump
-      IO.popen([ "pg_dump", "--dbname", ENV["DATABASE_URL"] || ApplicationRecord.connection.current_database ], err: File::NULL, &:read).b
-    rescue Errno::ENOENT
-      ""
-    end
-
-    it "leaves the text in no table, dump, log or file of PostgreSQL's" do
+    # [ what only the worker knew, a stretch of what was sent, what this side logged ]
+    def handed_over
       logged = StringIO.new
       allow(Rails).to receive(:logger).and_return(ActiveSupport::Logger.new(logged))
-      text = nil
       sealed = nil
-      seal = CredentialBox.method(:open)
-      allow(CredentialBox).to receive(:open) { |box, **rest| sealed = Base64.strict_encode64(box); seal.call(box, **rest) }
-      process(worker).tap do |other|
-        text = described_class.ask { |ask| other.puts(ask); other.flush; -> { true } }
-        other.close
-      end
-      secret = text[/\h{24}/]
+      open = CredentialBox.method(:open)
+      allow(CredentialBox).to receive(:open) { |box, **rest| sealed = Base64.strict_encode64(box); open.call(box, **rest) }
+      other = process(worker)
+      text = described_class.ask { |ask| other.puts(ask); other.flush; -> { true } }
+      other.close
       expect(text).to start_with("MARKER")
-      expect(secret).to be_present
+      [ text[/\h{24}/], sealed[200, 60], logged.string ]
+    end
 
-      [ secret, sealed[200, 60] ].each { |words| expect(tables_with(words)).to be_empty }
-      found = dump
-      expect(found).not_to include(secret)
-      expect(found).not_to include(sealed[200, 60])
-      expect(logged.string).not_to include(secret)
+    it "leaves the text in no table and no log" do
+      secret, sealed, logged = handed_over
+      [ secret, sealed ].each { |words| expect(tables_with(words)).to be_empty }
+      expect(logged).not_to include(secret)
+    end
 
+    it "leaves it in no dump" do
+      secret, sealed, = handed_over
+      dump = begin
+        IO.popen([ "pg_dump", "--dbname", ENV["DATABASE_URL"] || ApplicationRecord.connection.current_database ], err: File::NULL, &:read).b
+      rescue Errno::ENOENT
+        ""
+      end
+      skip "no pg_dump here that can read this server" unless dump.include?("PostgreSQL database dump complete")
+      expect(dump).not_to include(secret)
+      expect(dump).not_to include(sealed)
+    end
+
+    it "leaves it in no file of PostgreSQL's, and what was sent only in its queue" do
       folder = ApplicationRecord.connection.select_value("SELECT setting FROM pg_settings WHERE name = 'data_directory'")
-      next unless folder && File.readable?(File.join(folder, "PG_VERSION")) # a server elsewhere, as in CI
-
+      skip "PostgreSQL's files can't be read from here" unless folder && File.readable?(File.join(folder, "PG_VERSION"))
+      secret, sealed, = handed_over
       ApplicationRecord.connection.execute("CHECKPOINT")
       files = Dir.glob("#{folder}/**/*").select { File.file?(_1) && File.readable?(_1) }
       holding = ->(words) { files.select { |file| File.binread(file).include?(words) rescue false }.map { _1.delete_prefix("#{folder}/") } }
       expect(holding.(secret)).to be_empty
-      expect(holding.(sealed[200, 60]).map { File.dirname(_1) }.uniq - [ "pg_notify" ]).to be_empty
+      expect(holding.(sealed).map { File.dirname(_1) }.uniq - [ "pg_notify" ]).to be_empty # which may not have been written out yet
     end
   end
 end

@@ -81,15 +81,14 @@ module Runs
       raise Runs::Failure.new("error", "ansible-inventory gave no inventory")
     end
 
-    # A DNS rename moves the instance's pinned SSH host key to its new name, after its merge. Until it has, no other run
-    # connects: under the new name nothing is pinned, so any key would be taken, and given the run's secrets. From then on,
-    # until a rebuild gives the instance new keys, only the pinned one is taken: a key that couldn't be moved is put there by
-    # hand (docs/runbooks/console-setup.md), never taken on trust.
+    # After a DNS rename (HostKeyRule): no run but its own connects until the pinned key has moved to the new name, and then
+    # only that key is taken: one that couldn't be moved is put there by hand (docs/runbooks/console-setup.md), never taken
+    # on trust.
     def pin_renamed!(tenant, name, host)
-      rename = ChangeRequest.latest_dns_rename(tenant, name, host) or return
-      raise Runs::Failure.new("refused", rename.host_key_refusal(host)) unless rename.host_key_settled?
+      rule = HostKeyRule.for(tenant, name, host)
+      raise Runs::Failure.new("refused", rule.unfinished.host_key_refusal(host)) if rule.unfinished
 
-      @pinned_only = true
+      @pinned_only = true if rule.pinned
     end
 
     # The request that created the instance, while it is new (NEW_FOR), or nil.
@@ -259,7 +258,7 @@ module Runs
     # (with_rebuilt_host_key). After a DNS rename only a key pinned already is taken (@pinned_only: pin_renamed!, and the
     # rename's own runs, Runs::RenameAnsible).
     def ssh_args(workspace)
-      "-o UserKnownHostsFile=#{@first_contact_hosts || self.class::KNOWN_HOSTS.()} -o StrictHostKeyChecking=#{@pinned_only && !@first_contact_hosts ? 'yes' : 'accept-new'} -o IdentitiesOnly=yes -o ControlMaster=auto " \
+      "-o UserKnownHostsFile=#{@first_contact_hosts || self.class::KNOWN_HOSTS.()} -o StrictHostKeyChecking=#{HostKeyRule.checking(@pinned_only && !@first_contact_hosts)} -o IdentitiesOnly=yes -o ControlMaster=auto " \
         "-o ControlPersist=60s -o ControlPath=#{workspace.join('ssh')}/cm-%C#{" -o HostKeyAlias=#{@host_key_alias}" if @host_key_alias}"
     end
 

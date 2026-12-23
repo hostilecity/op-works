@@ -4,7 +4,10 @@
 Run as root by services_restart.yml, once no runner job runs:
 
     services_restart.py <name>                 Docker and every long-lived container, as below
-    services_restart.py <name> <container>     that container alone, then its check; Docker isn't restarted
+    services_restart.py <name> <container> [retry]
+                                               that container alone, then its check; Docker isn't restarted. One that isn't
+                                               running is refused, since docker restart would start it: an old release's,
+                                               say, beside the new one. retry: the restart before this one left it so
     services_restart.py --read                 what the Docker tab shows (SERVICE-TABS-DOCKER), changing nothing
     services_restart.py --prune                removes the images no container uses
 
@@ -228,13 +231,15 @@ def host_resolv():
         return ""
 
 
-def restart_one(name, wanted):
+def restart_one(name, wanted, retry=False):
     """One container, by its name: looked up here again, since it may have gone since the tab was read."""
     if not docker_active()[1]:
         return {"docker": {"active": False}, "containers": [], "error": "Docker isn't running"}
     found = [c for c in inspect_one(wanted) if name_of(c) == wanted]
     if not found:
         return {"docker": {"active": True}, "containers": [], "error": wanted + " isn't there any more"}
+    if not retry and (found[0].get("State") or {}).get("Status") not in ("running", "restarting"):
+        return {"docker": {"active": True}, "containers": [], "error": wanted + " isn't running, so it wasn't restarted"}
     entry = {"name": wanted, "tier": tier(found[0]), "action": "restarted"}
     before = time.monotonic()
     done = sh(["docker", "restart", "--time", str(STOP_SECONDS), found[0]["Id"]], timeout=STOP_SECONDS + 120)
@@ -363,7 +368,7 @@ def main(argv):
     if argv[1] == "--prune":
         return prune()
     if len(argv) > 2 and argv[2]:
-        return restart_one(argv[1], argv[2])
+        return restart_one(argv[1], argv[2], argv[3:] == ["retry"])
     name = argv[1]
     saved = load_state()
     running = sh(["docker", "ps", "--quiet", "--no-trunc"])

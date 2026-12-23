@@ -362,6 +362,20 @@ class TabTest(unittest.TestCase):
         self.assertEqual([c for c in calls if "restart" in c or "stop" in c], [["docker", "restart", "--time", "10", "w" * 64]])
         self.assertEqual([(c["name"], c["problem"]) for c in report["containers"]], [("shop-web-1", None)])
 
+    def test_one_that_isnt_running_is_started_only_by_a_retry(self):
+        for status in ("exited", "created", "paused", "dead"):
+            web = self.web()
+            web["State"].update(Status=status, Running=False)
+            answer, calls = self.docker([web])
+            self.assertEqual(self.run_with(answer, "x", "shop-web-1")["error"], "shop-web-1 isn't running, so it wasn't restarted")
+            self.assertFalse([c for c in calls if "restart" in c])
+            self.run_with(answer, "x", "shop-web-1", "retry")
+            self.assertTrue([c for c in calls if "restart" in c])
+        web["State"].update(Status="restarting")
+        answer, calls = self.docker([web])
+        self.run_with(answer, "x", "shop-web-1")
+        self.assertTrue([c for c in calls if "restart" in c])
+
     def test_one_that_is_gone_or_only_an_id_restarts_nothing(self):
         answer, calls = self.docker([self.web()])
         for wanted in ("shop-web-2", "w" * 64):

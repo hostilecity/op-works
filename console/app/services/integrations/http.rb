@@ -37,6 +37,8 @@ module Integrations
 
     def get(url, headers: {}) = request(Net::HTTP::Get, url, headers:)
 
+    def head(url, headers: {}) = request(Net::HTTP::Head, url, headers:)
+
     def post(url, body:, headers: {}) = request(Net::HTTP::Post, url, headers:, body:)
 
     def put(url, body:, headers: {}) = request(Net::HTTP::Put, url, headers:, body:)

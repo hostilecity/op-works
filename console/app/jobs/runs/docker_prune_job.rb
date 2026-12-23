@@ -18,7 +18,7 @@ module Runs
     def execute(run, log)
       tenant, name = run.parameters.values_at("tenant", "instance")
       request = DockerRequest.new(instance: Instance.current.find_by(tenant:, name:), place: run)
-      stop = request.stop
+      stop = request.stop(prune: true)
       stopped!(run, "refused", "#{stop} Nothing was removed.") if stop
       request.take_turn!(run)
 

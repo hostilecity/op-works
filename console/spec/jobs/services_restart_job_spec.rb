@@ -172,13 +172,27 @@ RSpec.describe Runs::ServicesRestartJob do
     run = Runs.restart_services!(tenant: "web", name: "web", actor: operator, container: "kamal-proxy")
     described_class.perform_now(run.id)
     expect(run.reload).to have_attributes(state: "succeeded", summary: "kamal-proxy restarted. Down for 12 seconds.")
-    expect(calls.last["args"]).to include({ services_restart_container: "kamal-proxy" }.to_json)
+    expect(calls.last["args"]).to include({ services_restart_container: "kamal-proxy", services_restart_retry: false }.to_json)
     expect(Run.where(job_type: "docker_read", root: "web").count).to eq(1) # what it left is read next
 
     answer({ "docker" => { "active" => true }, "containers" => [ *containers.first(2), containers.last.merge("problem" => "docker start failed: no") ] })
     expect(restart.summary).to eq("kamal-proxy didn't start again. The other 2 did.")
     answer({ "docker" => { "active" => true }, "containers" => [], "error" => "kamal-proxy isn't there any more" })
     expect(restart).to have_attributes(failure_reason: "error", summary: "kamal-proxy isn't there any more.")
+  end
+
+  it "lets only the Retry of a restart that left its container down start it" do
+    again = lambda do |name|
+      run = Runs.restart_services!(tenant: "web", name: "web", actor: operator, container: name)
+      described_class.perform_now(run.id)
+      JSON.parse(calls.last["args"].find { _1.include?("services_restart_retry") })["services_restart_retry"]
+    end
+    answer({ "docker" => { "active" => true }, "containers" => [ containers.last.merge("problem" => "it didn't start again") ] })
+    expect(again.("kamal-proxy")).to be(false)
+    expect(Run.where(job_type: "services_restart").last.summary).to eq("kamal-proxy didn't start again.")
+    expect(again.("kamal-proxy")).to be(true)
+    expect(again.("postgres")).to be(false)
+    expect(again.("kamal-proxy")).to be(false) # another was restarted since
   end
 
   describe "its turn" do
@@ -202,7 +216,7 @@ RSpec.describe Runs::ServicesRestartJob do
     it "is refused once it waited too long, and one that never started is ended, so that no change waits for it" do
       run = asked
       travel 16.minutes
-      expect(DockerRequest.expire!).to eq(1)
+      Runs.recover_interrupted!
       expect(run.reload).to have_attributes(state: "failed", failure_reason: "refused", summary: "It waited too long. Nothing was changed.")
       late = asked
       travel 16.minutes

@@ -28,6 +28,9 @@ module Runs
     NAMES = /resolv|getent/
     HOST = /\A[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?\z/i
 
+    # Whether a failed restart may have stopped what it didn't start again.
+    def self.left_down?(run) = run.failure_reason == "interrupted" || run.summary == UNKNOWN || run.summary.to_s.include?("didn't start again")
+
     def secrets_for(run) = super.merge("vsphere_password" => @credentials["vsphere"])
 
     def execute(run, log)
@@ -42,11 +45,13 @@ module Runs
         request.take_turn!(run)
       end
 
+      # A container that isn't running is only started where the last restart, of it, left it so.
+      extra_vars = { services_restart_container: @container, services_restart_retry: request.retries?(@container, before: run) } if @container
       in_workspace(run) do |workspace|
         run.update_columns(commit_sha: clone(log, workspace))
         host = ansible_host(log, workspace, tenant, name)
         reach!(log, host, Tenant.by_key(tenant), name)
-        recap = @recap = playbook(log, workspace, host, {}, check: false, file: "services_restart.yml", extra_vars: ({ services_restart_container: @container } if @container))
+        recap = @recap = playbook(log, workspace, host, {}, check: false, file: "services_restart.yml", extra_vars:)
         fail!(run, "check_failed", "#{name} can't be reached. Nothing was restarted.") if recap&.unreachable&.positive?
         fail!(run, "check_failed", UNKNOWN) unless recap&.finished?
 

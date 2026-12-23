@@ -25,9 +25,13 @@ module Runs
     TIMEOUT = 20.seconds
     LONGEST = 4_000
     MOST = 512.kilobytes
+    # A line the instance had to cut may end in part of a secret, which nothing recognises. Hiding what is before it can
+    # bring that end into what is shown, so it goes, after the hiding: as much as the longest secret, and no less than this.
+    EDGE = 512
     # What the page says instead of lines, and the run.
     WORDS = {
       "unreached" => "%{instance} can't be reached.",
+      "renaming" => "Finish %{instance}'s rename first.",
       "access" => "Set up Instance access first.",
       "gone" => "%{container} isn't on %{instance} now.",
       "docker" => "Docker isn't running on %{instance}.",
@@ -40,7 +44,7 @@ module Runs
       raise Runs::Failure.new("refused", "Nobody waited for them any more: nothing was read.") unless SealedHandover.waiting?(ask)
 
       answer = read(run)
-      SealedHandover.deliver(ask, answer.to_json)
+      SealedHandover.deliver(ask, JSON.generate(answer)) # to_json makes < > & six bytes each
       if (problem = answer["error"])
         words = self.class.words(problem, run)
         run.update_columns(summary: words)
@@ -86,7 +90,8 @@ module Runs
 
     def hidden(given, masker)
       rows = given["lines"].grep(Array).last(LINES.max)
-      texts = LogRedaction.lines(rows.map { |_, text| masker.call(text.to_s.scrub) }).map { _1.first(LONGEST) }
+      texts = LogRedaction.lines(rows.map { |_, text| masker.call(text.to_s.scrub) })
+      texts = rows.zip(texts).map { |(_, _, cut), text| (cut ? text[0...-[ masker.longest, EDGE ].max].to_s : text).first(LONGEST) }
       room = MOST
       kept = rows.zip(texts).reverse.take_while { |_, text| (room -= text.bytesize + 32) >= 0 }.reverse
       { "lines" => kept.map { |(time, _), text| [ time.to_s[/\A\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\z/], text ] }, "more" => given["more"] == true || kept.size < rows.size }

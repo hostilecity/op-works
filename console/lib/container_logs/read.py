@@ -2,7 +2,7 @@
 
     read.py <container> <lines>
 
-Run as root over SSH by the console's container_logs run. Prints one JSON object: {"lines": [[time, text], ...],
+Run as root over SSH by the console's container_logs run. Prints one JSON object: {"lines": [[time, text, whether its end was cut off], ...],
 "more": whether older ones of those asked for were left out}, or {"error": "docker" | "gone" | "logs"}. Writes no file.
 
 Hidden here, since only the instance knows them: the values in the container's own environment whose names look like a
@@ -75,11 +75,15 @@ def main(name, count):
         if not raw:
             break
         rest = raw
+        short = len(raw) >= LINE_READ and not raw.endswith(b"\n")
         while rest and not rest.endswith(b"\n"):  # a longer line: its end is never shown
             rest = logs.stdout.readline(LINE_READ)
         time, _, text = raw.decode("utf-8", "replace").rstrip("\r\n").partition(" ")
-        text = hide(ESCAPES.sub("", text), pattern)[:LINE_SENT]
-        kept.append([time[:19], text])
+        text = hide(ESCAPES.sub("", text), pattern)
+        if short and pattern:  # its last characters may be part of a secret
+            text = text[:-len(pattern[0])]
+        kept.append([time[:19], text[:LINE_SENT], short or len(text) > LINE_SENT])
+        text = text[:LINE_SENT]
         size += len(json.dumps(text)) + 32
         while size > TOTAL_SENT:
             size -= len(json.dumps(kept.popleft()[1])) + 32

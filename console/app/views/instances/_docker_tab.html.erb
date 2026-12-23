@@ -20,7 +20,7 @@
         <span class="ml-auto">
           <% if docker_request.console? %><span class="act-why" id="docker_blocked">Runs this console: can't restart</span>
           <% elsif blocked %><span class="act-why" id="docker_blocked"><%= blocked %></span>
-          <% elsif !restarting && read.restarted.any? %><%= link_to "Restart all", instance_path(instance, tab: "docker", dialog: "restart"), id: "docker_restart_all", class: "btn-outline btn-sm2" %><% end %>
+          <% elsif !restarting && read.restarted.any? %><%= link_to "Restart all", instance_path(instance, tab: "docker", dialog: "restart"), id: "docker_restart_all", class: "btn-outline px-3.5! py-1.5!" %><% end %>
         </span>
       </div>
       <% if read&.found_at && read.containers.empty? %><p class="px-5 pb-4 text-muted">None yet.</p><% end %>
@@ -55,7 +55,8 @@
         <% elsif read.unused_count.zero? %><span class="act-why">No unused images</span>
         <% else %>
           <span><%= docker_size(read.freed) %> is in <%= pluralize(read.unused_count, "unused image") %></span>
-          <% unless blocked %><%= link_to "Remove unused images", instance_path(instance, tab: "docker", dialog: "images"), id: "docker_images", class: "btn-outline btn-sm2" %><% end %>
+          <% if docker_request.console? %><span class="act-why ml-auto" id="docker_images_blocked">Runs this console: can't remove them</span>
+          <% elsif !blocked %><%= link_to "Remove unused images", instance_path(instance, tab: "docker", dialog: "images"), id: "docker_images", class: "btn-outline btn-sm2" %><% end %>
         <% end %>
       </div>
     </section>
@@ -74,7 +75,7 @@
 </div>
 <% container = read&.container(params[:container].to_s) %>
 <% case params[:dialog] %>
-<% when "restart" %><% if blocked.nil? && !restarting && (params[:container].blank? || container&.running?) %><%= render "docker_restart", instance:, read:, container: %><% end %>
+<% when "restart" %><% if blocked.nil? && !restarting && (params[:container].blank? || (container && docker_request.restarts?(container))) %><%= render "docker_restart", instance:, read:, container: %><% end %>
 <% when "images" %><% if blocked.nil? && read&.unused_count.to_i.positive? %><%= render "docker_images", instance:, read: %><% end %>
 <% when "container" %><% if container %><%= render "docker_container", instance:, container: %><% end %>
 <% when "logs" %><% if container %><%= render "docker_logs", instance:, container:, logs: @container_logs %><% end %>

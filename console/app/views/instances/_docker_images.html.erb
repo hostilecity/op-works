@@ -10,6 +10,7 @@
     <div class="svc-dh"><h2 id="docker_dialog_title">Remove <%= pluralize(read.unused_count, "unused image") %>?</h2><%= link_to back, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %></div>
     <div class="svc-db">
       <p>Frees about <%= docker_size(read.freed) %>. Images that a container uses stay, stopped ones too, so you can still roll back.</p>
+      <p>A deploy that has pulled its image but not started it fails.</p>
       <ul class="docker-images">
         <% shown.each do |image| %><li><span class="font-mono wrap-anywhere"><%= image["name"] %></span><span class="whitespace-nowrap"><%= docker_size(image["bytes"]) if image["bytes"] %></span></li><% end %>
         <% if more.positive? %><li class="text-muted"><span><%= more %> more</span></li><% end %>

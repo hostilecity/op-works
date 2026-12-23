@@ -80,6 +80,20 @@ RSpec.describe "Docker tab", :signed_in, type: :request do
       expect(flash[:alert]).to eq("That container isn't on web-1 now.")
     end
 
+    it "never starts one that is stopped, but by Retry of the restart that left it so" do
+      ask = -> { post(restart_services_instance_path(web), params: { container: "shop-web-9b0e771" }) }
+      expect(tab(dialog: "restart", container: "shop-web-9b0e771").at_css("#docker_dialog")).to be_nil
+      expect { ask.call }.not_to change(Run, :count)
+      expect(flash[:alert]).to eq("shop-web-9b0e771 isn't running: a restart would start it.")
+
+      failed = run!("services_restart", state: "failed", failure_reason: "check_failed", summary: "web-1 can't be reached. Nothing was restarted.", finished_at: Time.current, parameters: { container: "shop-web-9b0e771" })
+      expect { ask.call }.not_to change(Run, :count) # that one touched nothing
+      failed.update_columns(summary: "shop-web-9b0e771 didn't start again.")
+      expect(words(tab(dialog: "restart", container: "shop-web-9b0e771").at_css("#docker_dialog h2"))).to eq("Restart shop-web-9b0e771?")
+      expect(tab(dialog: "restart", container: "shop-web-other").at_css("#docker_dialog")).to be_nil
+      expect { ask.call }.to change(Run, :count).by(1)
+    end
+
     it "says what won't come back, and that a GitHub job is waited for" do
       docker_read!(containers: [ docker_container("postgres"), docker_container("import-1", long_lived: false, starts_itself: false) ])
       RunnerRead.record!(tenant: "legacy/fleet", name: "web-1", run: nil, state: "busy", vm: { "runners" => [] })
@@ -96,7 +110,8 @@ RSpec.describe "Docker tab", :signed_in, type: :request do
       expect(page.at_css("#docker_images")).to be_nil
       expect { post restart_services_instance_path(web) }.not_to change(Run, :count)
       expect { post prune_docker_instance_path(web) }.not_to change(Run, :count)
-      expect(flash[:alert]).to eq("web-1 runs this console: a restart would stop it.")
+      expect(flash[:alert]).to eq("web-1 runs this console: removing images could break its deploy.")
+      expect(words(page.at_css("#docker_images_blocked"))).to eq("Runs this console: can't remove them")
       expect { post refresh_docker_instance_path(web) }.to change { Run.where(job_type: "docker_read").count }.by(1)
     end
 
@@ -126,6 +141,7 @@ RSpec.describe "Docker tab", :signed_in, type: :request do
       dialog = tab(dialog: "images").at_css("#docker_dialog")
       expect(words(dialog.at_css("h2"))).to eq("Remove 9 unused images?")
       expect(words(dialog.at_css("p"))).to eq("Frees about 4.1 GB. Images that a container uses stay, stopped ones too, so you can still roll back.")
+      expect(words(dialog.css("p").last)).to eq("A deploy that has pulled its image but not started it fails.")
       expect(dialog.css("li").map { words(_1) }).to eq([ "ghcr.io/example/shop:1c77d021.1 GB", "ghcr.io/example/shop:e04a3b91.1 GB", "postgres:17, older438 MB", "6 more" ])
       2.times { post prune_docker_instance_path(web) }
       expect(Run.where(job_type: "docker_prune").count).to eq(1)
@@ -195,6 +211,14 @@ RSpec.describe "Docker tab", :signed_in, type: :request do
       ask
       expect(words(Nokogiri::HTML(response.body).at_css("#logs_empty"))).to eq("It hasn't logged anything.")
     end
+  end
+
+  it "keeps who asked for logs, a public key, off the run's page" do
+    ask = "#{'a' * 32}:#{Base64.strict_encode64('k' * 32)}"
+    get run_path(run!("container_logs", parameters: { container: "postgres", lines: 200, ask: }))
+    expect(response.body).to include("postgres")
+    expect(response.body).not_to include("a" * 32)
+    expect(Nokogiri::HTML(response.body).css("#run_details dt").map(&:text)).not_to include("Ask")
   end
 
   it "says so when other logs are being read just then, and starts nothing" do

@@ -216,11 +216,14 @@ class InstancesController < ApplicationController
     container = params[:container].presence
     return redirect_to(docker_tab, alert: "Set up vSphere in Settings, Integrations first.") unless Integration.for("vsphere").set_up?
 
-    known = container.nil? || DockerRead.for(@instance)&.container(container)
-    start_docker_run(known ? nil : "That container isn't on #{@instance.name} now.", "A restart on #{@instance.name} is already on its way.") { _1.restart!(actor: Current.operator, container:) }
+    found = DockerRead.for(@instance)&.container(container) if container
+    problem = if container && found.nil? then "That container isn't on #{@instance.name} now."
+    elsif found && !DockerRequest.new(instance: @instance).restarts?(found) then "#{container} isn't running: a restart would start it."
+    end
+    start_docker_run(problem, "A restart on #{@instance.name} is already on its way.") { _1.restart!(actor: Current.operator, container:) }
   end
 
-  def prune_docker = start_docker_run(nil, "A clean-up of #{@instance.name}'s images is already on its way.") { _1.prune!(actor: Current.operator) }
+  def prune_docker = start_docker_run(nil, "A clean-up of #{@instance.name}'s images is already on its way.", prune: true) { _1.prune!(actor: Current.operator) }
 
   # A read, which changes nothing: the console's own instance too.
   def refresh_docker
@@ -496,9 +499,9 @@ class InstancesController < ApplicationController
 
   def docker_tab = instance_path(@instance, tab: "docker")
 
-  def start_docker_run(problem, busy)
+  def start_docker_run(problem, busy, prune: false)
     request = DockerRequest.new(instance: @instance)
-    problem = request.stop || problem
+    problem = request.stop(prune:) || problem
     return redirect_to(docker_tab, alert: problem) if problem
 
     redirect_to docker_tab, notice: (yield(request) ? nil : busy)

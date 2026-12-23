@@ -13,6 +13,7 @@
 # every connection through kamal-proxy. Prints one line the worker reads back: OP_WORKS_SERVICES_RESTART {...}.
 #
 # services_restart_container: only that one is restarted (SERVICE-TABS-DOCKER), and not Docker, so no job is waited for.
+# services_restart_retry: also when it isn't running, since the restart before this one left it so.
 - name: Restart Docker and its long-lived containers
   hosts: docker
   remote_user: engineer
@@ -20,6 +21,7 @@
   become: true
   vars:
     services_restart_container: ""
+    services_restart_retry: false
   tasks:
     - name: Wait for a runner job to end
       ansible.builtin.command:
@@ -44,7 +46,7 @@
 
     - name: Restart Docker and the containers, or the one, and check their resolvers
       ansible.builtin.script:
-        cmd: roles/docker/files/services_restart.py {{ inventory_hostname | quote }} {{ services_restart_container | quote }}
+        cmd: roles/docker/files/services_restart.py {{ inventory_hostname | quote }} {{ services_restart_container | quote }}{{ ' retry' if services_restart_retry | bool }}
         executable: python3
       register: services_restart
       changed_when: true

@@ -21,10 +21,11 @@ class DockerRequest
   end
 
   # Why not, in a sentence, or nil.
-  def stop
+  # prune: for removing images.
+  def stop(prune: false)
     return "The instance isn't there now." unless instance
     return "Set up Instance access and GitHub in Settings, Integrations first." unless Integration.for("vm_access").set_up? && Integrations::GithubApp.integration.set_up?
-    return "#{instance.name} runs this console: a restart would stop it." if console?
+    return "#{instance.name} runs this console: #{prune ? 'removing images could break its deploy' : 'a restart would stop it'}." if console?
     return "#{instance.name} has no Docker on main." unless docker?
     return "#{instance.name} is being removed." unless instance.in_git
 
@@ -34,6 +35,18 @@ class DockerRequest
   def docker? = InstanceService.for(instance)&.services.to_h.key?("docker") || false
 
   def console? = MoveRequest.console_vm?(instance)
+
+  # Whether this container may be restarted: it runs, as far as the last read knows, or the last restart was of it and may have
+  # left it down. One that failed before it touched anything didn't.
+  def restarts?(container) = container.restartable? || retries?(container.name)
+
+  # before: a run's own place, on the worker.
+  def retries?(name, before: nil)
+    runs = Run.where(job_type: "services_restart", root: instance.tenant).where("parameters->>'instance' = ?", instance.name)
+    runs = runs.where(id: ...before.id) if before
+    last = runs.order(:id).last
+    last.present? && last.failed? && last.parameters["container"] == name && Runs::ServicesRestartJob.left_down?(last)
+  end
 
   # The change on the instance that has its turn already, or nil.
   def waits_for

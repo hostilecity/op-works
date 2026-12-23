@@ -93,7 +93,7 @@ module DockerHelper
     container.ports.map { "#{_1['port']}#{', from the instance only' if _1['local']}" }.to_sentence.presence || "None"
   end
 
-  def docker_restarts?(container) = container.running? && docker_request.stop.nil? && !docker_working?("services_restart")
+  def docker_restarts?(container) = container.restartable? && docker_request.stop.nil? && !docker_working?("services_restart")
 
   def docker_size(bytes) = DockerRead.size(bytes)
 

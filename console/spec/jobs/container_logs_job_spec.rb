@@ -38,7 +38,7 @@ RSpec.describe Runs::ContainerLogsJob do
     access!
     stub_const("Runs::AnsibleWork::KNOWN_HOSTS", -> { fake.join("known/hosts") })
     stub_const("Runs::Command::BASE_ENV", Runs::Command::BASE_ENV.merge("PATH" => "#{fake}:/usr/local/bin:/usr/bin:/bin"))
-    tool("ssh", %(for last; do :; done\n[ -f "#{fake}/down" ] && exit 255\nprintf '%s\\n' "$last" > "#{fake}/asked"\neval "$last"))
+    tool("ssh", %(printf '%s\\n' "$@" > "#{fake}/ssh-args"\nfor last; do :; done\n[ -f "#{fake}/down" ] && exit 255\nprintf '%s\\n' "$last" > "#{fake}/asked"\neval "$last"))
     tool("sudo", %([ "$1" = -n ] && shift\nexec "$@"))
     tool("docker", <<~SH)
       echo "$@" >> "#{fake}/docker-calls"
@@ -90,6 +90,27 @@ RSpec.describe Runs::ContainerLogsJob do
       expect([ first, second, third ].map(&:length)).to all(be <= 4_000)
       expect(first).to end_with("a [hidden]").or end_with("a [hidden")
       expect("#{first}#{second}#{third}").not_to match(/plain|own-sec|abcd/)
+    end
+
+    it "hides the end of a line that was cut in the middle of one, which hiding what is before it brings into view" do
+      long = "k3y-" + "q" * 296 # each of the 18 before it leaves 8 characters of its 300, so what was at 8,000 is at 2,744
+      ServiceSecret.put!(name: "SMTP_LOGIN", value: long, actor: operator)
+      ServiceSecret.put!(name: "OTHER_LOGIN", value: "plainwords9 with an end", actor: operator)
+      container(log: [ "#{"#{long} " * 18}#{'a ' * 1284}plainwords9 with an end" ])
+      line = texts.sole
+      expect(line).to start_with("[hidden] [hidden]").and end_with("a a ")
+      expect(line.length).to eq(2_744 - 512)
+      expect(line).not_to match(/plain|k3y|qqq/)
+      own = "own-secret-value-#{'z' * 200}"
+      container(env: [ "APP_SECRET=#{own}" ], log: [ "#{"#{own} " * 301}#{'b ' * 90}#{own} end" ])
+      expect(texts.sole).not_to match(/own-|zzz/)
+    end
+
+    it "carries a full 512 KB of what JSON would write longest" do
+      container(log: Array.new(1_000) { "<&>" * 170 })
+      answer, run = read(lines: 1_000)
+      expect(answer["lines"].size).to be > 900
+      expect(run.state).to eq("succeeded")
     end
 
     it "finds one that colour codes would split" do
@@ -150,6 +171,31 @@ RSpec.describe Runs::ContainerLogsJob do
     expect(Run.last.log_lines.last.text).to eq("Failed: PostgreSQL's notifications are backed up: try again later.")
     allow_any_instance_of(Runs::Command).to receive(:run).and_raise(Runs::Failure.new("interrupted", "the worker stopped ssh"))
     expect(read.last).to have_attributes(state: "failed", failure_reason: "interrupted")
+  end
+
+  it "names the instance to ssh after its options, and takes a new key on trust only where none was pinned" do
+    container(log: [ "a" ])
+    read
+    args = fake.join("ssh-args").read.lines(chomp: true)
+    expect(args[args.index("--") + 1]).to eq("web-1.example.net")
+    expect(args.index("--")).to be > args.rindex("-o")
+    expect(args).to include("StrictHostKeyChecking=accept-new")
+  end
+
+  # The same rule as every sign-in's (Runs::HostKeyRule).
+  it "doesn't sign in while a change of its DNS name is unfinished, and takes only the pinned key after one" do
+    container(log: [ "a" ])
+    renamed = ChangeRequest.new(root: "legacy/fleet", title: "Change web-1's DNS name", kind: "rename", renamed_from: "web-1", state: "rejected", target_path: Generated::Writer.path_for("legacy/fleet", "web-1"),
+                                rename_facts: { "dns" => [ "old.example.net", "web-1.example.net" ] }, files: [ { "write" => { "name" => "web-1" } } ], **ChangeRequest.requested_by(Audit::SYSTEM))
+    renamed.save!(validate: false) # merged by hand on GitHub, which the console hasn't seen
+    answer, run = read
+    expect(answer).to eq("error" => "renaming")
+    expect(run.summary).to eq("Finish web-1's rename first.")
+    expect(fake.join("ssh-args")).not_to exist
+
+    renamed.update_columns(state: "applied", rename_step: "done", merge_sha: "d" * 40, merged_at: Time.current)
+    expect(texts).to eq([ "a" ])
+    expect(fake.join("ssh-args").read).to include("StrictHostKeyChecking=yes")
   end
 
   it "reads nothing for a page that no longer waits" do

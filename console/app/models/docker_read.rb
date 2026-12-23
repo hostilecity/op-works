@@ -38,6 +38,9 @@ class DockerRead < ApplicationRecord
 
     def running? = state == "running" || restarting? || state == "paused"
 
+    # Docker's restart would start any other: an old release's, say, beside the new one.
+    def restartable? = %w[running restarting].include?(state)
+
     def restarting? = state == "restarting"
 
     def rollback? = kind == "app" && !running?

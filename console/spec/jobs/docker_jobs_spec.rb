@@ -87,19 +87,22 @@ RSpec.describe "Docker runs" do # rubocop:disable RSpec/DescribeClass
   end
 
   describe Runs::ImageTags do
-    let(:manifest) { '{"schemaVersion":2}' }
-    let(:there) { "sha256:#{OpenSSL::Digest::SHA256.hexdigest(manifest)}" }
+    let(:there) { "sha256:#{'b' * 64}" }
+    let(:store) { ActiveSupport::Cache::MemoryStore.new }
 
     before do
+      allow(Rails).to receive(:cache).and_return(store)
       stub_request(:get, "https://auth.docker.io/token?service=registry.docker.io&scope=repository:library/postgres:pull").to_return(body: { token: "anonymous" }.to_json)
-      stub_request(:get, "https://registry-1.docker.io/v2/library/postgres/manifests/17").with(headers: { "Authorization" => "Bearer anonymous" }).to_return(body: manifest)
+      stub_request(:head, "https://registry-1.docker.io/v2/library/postgres/manifests/17").with(headers: { "Authorization" => "Bearer anonymous" }).to_return(headers: { "Docker-Content-Digest" => there })
     end
 
-    it "compares the tag's digest with the instance's, asking once for each image" do
-      tags = described_class.new
-      expect(tags.newer?("postgres:17", [ digest ])).to be(true)
-      expect(tags.newer?("postgres:17", [ digest, there ])).to be(false)
-      expect(a_request(:get, /registry-1/)).to have_been_made.once
+    it "compares the tag's digest with the instance's, by a HEAD, which is no pull, once a day for each image" do
+      expect(described_class.new.newer?("postgres:17", [ digest ])).to be(true)
+      expect(described_class.new.newer?("postgres:17", [ digest, there ])).to be(false) # another instance
+      expect(a_request(:head, /registry-1/)).to have_been_made.once
+      expect(a_request(:get, /registry-1/)).not_to have_been_made
+      travel(25.hours) { described_class.new.newer?("postgres:17", [ digest ]) }
+      expect(a_request(:head, /registry-1/)).to have_been_made.twice
     end
 
     it "says nothing when it can't know, and never asks a host that an image's name chooses" do
@@ -108,7 +111,8 @@ RSpec.describe "Docker runs" do # rubocop:disable RSpec/DescribeClass
       stub_request(:get, "https://ghcr.io/token?service=ghcr.io&scope=repository:example/private:pull").to_return(status: 403, body: "{}")
       expect(tags.newer?("ghcr.io/example/private:1", [ digest ])).to be_nil
       stub_request(:get, "https://auth.docker.io/token?service=registry.docker.io&scope=repository:library/redis:pull").to_timeout
-      expect(tags.newer?("redis:7", [ digest ])).to be_nil
+      2.times { expect(tags.newer?("redis:7", [ digest ])).to be_nil } # nor is it asked again the same day
+      expect(a_request(:get, /redis/)).to have_been_made.once
     end
   end
 
@@ -128,7 +132,7 @@ RSpec.describe "Docker runs" do # rubocop:disable RSpec/DescribeClass
       expect(perform("docker_prune").summary).to eq("Docker isn't running.")
       fake.join("plays").delete
       allow(MoveRequest).to receive(:console_vm?).and_return(true)
-      expect(perform("docker_prune")).to have_attributes(state: "failed", summary: "web-1 runs this console: a restart would stop it. Nothing was removed.")
+      expect(perform("docker_prune")).to have_attributes(state: "failed", summary: "web-1 runs this console: removing images could break its deploy. Nothing was removed.")
       expect(fake.join("plays")).not_to exist
     end
   end

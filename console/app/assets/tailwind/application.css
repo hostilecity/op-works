@@ -542,7 +542,9 @@
   .docker-tab { @apply flex max-w-[860px] flex-col gap-3; }
   .docker-tab > .setting { @apply mt-0; }
   .docker-asof { @apply flex min-h-[30px] flex-wrap items-center justify-between gap-x-4 gap-y-2 text-[13px] text-muted; }
-  .docker-asof button { @apply inline-flex items-center; }
+  .docker-asof button { @apply inline-flex items-center max-sm:min-h-10; }
+  .docker-head a { @apply max-sm:min-h-10; }
+  #docker_dialog .svc-df > * { @apply max-sm:min-h-10 max-sm:flex-1; }
   .docker-card { @apply @container rounded-lg border border-line bg-white; }
   .docker-card h2 { @apply text-[15px] font-semibold; }
   .docker-head { @apply flex flex-wrap items-center gap-x-3 gap-y-2 py-3.5 pr-4 pl-5 max-sm:pl-4; }
