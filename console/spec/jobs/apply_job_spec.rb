@@ -575,6 +575,16 @@ RSpec.describe Runs::ApplyJob do
       waits("the plan would power off web, which the approval didn't ask about")
     end
 
+    # One approved before the console refused it.
+    it "neither merges nor applies a resize of the console's own instance" do
+      change.update!(needs_power_off: true)
+      expect(change.approve!(actor: operator, plan_hash: change.plan_hash, power_off: true)).to be(true)
+      allow(MoveRequest).to receive(:console_vm?).and_return(true)
+      described_class.perform_now(run.id)
+      expect(change.reload).to have_attributes(state: "failed", merge_sha: nil, failure: "web runs the console: a resize would power it off mid-apply. Nothing was applied")
+      expect(fake.join("calls")).not_to exist
+    end
+
     it "applies a grow alone, with nothing asked" do
       approve
       described_class.perform_now(run.id)

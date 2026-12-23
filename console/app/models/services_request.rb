@@ -39,6 +39,7 @@ class ServicesRequest
   validate :changeable
   validate :fixed_kept, if: -> { errors.none? && @fixed_changed }, prepend: true
   validate :services_fit_catalog, if: -> { errors.none? }
+  validate :console_database_kept, if: -> { errors.none? }
   validate :secrets_named_well, if: -> { errors.none? }
   validate :placements_fit, if: -> { errors.none? }
   validate :volumes_kept # beside the open change refusing every services change of the instance (vm_change), said for itself
@@ -123,6 +124,21 @@ class ServicesRequest
 
     missing = names - ServiceSecret.where(name: names).pluck(:name)
     "#{missing.join(', ')} #{missing.one? ? "isn't" : "aren't"} set in Settings, Service secrets: set #{missing.one? ? 'it' : 'them'} first" if missing.any?
+  end
+
+  # Why services can't go from before to after on the console's own instance, or nil: Ansible recreates PostgreSQL's
+  # container when its backups change to or from pgBackRest (the postgres and backup_agent roles' compose files) or its
+  # Kamal network changes, and the worker applying it uses that database. None leaves the container as it is.
+  # before: {} when it isn't known what the instance runs.
+  def self.console_refusal(tenant, name, before:, after:)
+    return unless MoveRequest.console_named?(tenant, name)
+
+    was, now = [ before, after ].map { _1[BACKUP_ROLE].to_h["method"] }
+    networks = [ before, after ].filter_map { |services| services["postgres"].to_h["kamal_network"].to_s if services.key?("postgres") }
+    what = if now && now != was && [ was, now ].include?("pgbackrest") then "changing to or from pgBackRest"
+    elsif networks.uniq.many? then "changing PostgreSQL's Kamal network"
+    end
+    "#{name} runs this console: #{what} would restart the database it uses." if what
   end
 
   # A change's title for the operation, or nil for a change of the whole file.
@@ -493,6 +509,11 @@ class ServicesRequest
       users = Volume.users(services, mount)
       errors.add(:base, "#{Volume.users_sentence(users, mount)}, which change ##{change.id} deletes") if users.any?
     end
+  end
+
+  def console_database_kept
+    problem = self.class.console_refusal(instance.tenant, instance.name, before: current, after: services)
+    errors.add(:base, problem) if problem
   end
 
   # A secret input names a service secret that is set, and not one the worker's own settings use (review R152-7).

@@ -98,6 +98,28 @@ RSpec.describe Runs::ProposeJob do
     expect(change.reload).to have_attributes(state: "failed", failure: "the plan would destroy sandbox, which is protected: nothing was changed", plan_hash: nil)
   end
 
+  it "refuses a plan that destroys the console's own instance, though someone took its protection off" do
+    Instance.create!(tenant: "legacy/fleet", name: "sandbox", address: "module.sandbox", in_git: true, in_state: true, protected: false)
+    json = fleet_plan_with("stg-fleet", "create")
+    json["resource_changes"] << { "address" => "module.sandbox.vsphere_virtual_machine.this", "module_address" => "module.sandbox", "mode" => "managed",
+                                  "type" => "vsphere_virtual_machine", "change" => { "actions" => %w[delete], "before" => {}, "after" => nil } }
+    plan_json(json)
+    allow(Rails.configuration.x).to receive(:console).and_return(Rails.configuration.x.console.merge(console_vm: { tenant: "legacy/fleet", name: "sandbox" }))
+    described_class.perform_now(run.id)
+    expect(change.reload).to have_attributes(state: "failed", failure: "the plan would destroy sandbox, which is protected: nothing was changed", plan_hash: nil)
+  end
+
+  it "refuses a plan that powers off the console's own instance, whatever the change is for" do
+    json = fleet_plan_with("stg-fleet", "create")
+    json["resource_changes"] << { "address" => "module.sandbox.vsphere_virtual_machine.this", "module_address" => "module.sandbox", "mode" => "managed",
+                                  "type" => "vsphere_virtual_machine", "change" => { "actions" => %w[update], "before" => { "name" => "sandbox", "num_cpus" => 1 }, "after" => { "name" => "sandbox", "num_cpus" => 2 } } }
+    plan_json(json)
+    allow(Rails.configuration.x).to receive(:console).and_return(Rails.configuration.x.console.merge(console_vm: { tenant: "legacy/fleet", name: "sandbox" }))
+    described_class.perform_now(run.id)
+    expect(run.reload.failure_reason).to eq("refused")
+    expect(change.reload).to have_attributes(state: "failed", failure: "the plan would power off sandbox, which runs this console: nothing was applied", plan_hash: nil)
+  end
+
   it "refuses a plan that changes any VM's disks beyond growing one, whatever the change is for (VM-ONE-SHAPE)" do
     json = fleet_plan_with("stg-fleet", "create")
     json["resource_changes"] << { "address" => "module.sandbox.vsphere_virtual_machine.this", "module_address" => "module.sandbox", "mode" => "managed",

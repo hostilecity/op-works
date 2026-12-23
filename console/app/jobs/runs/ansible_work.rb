@@ -359,6 +359,18 @@ module Runs
       end
     end
 
+    # On the console's own instance, refuses services that would restart the database the worker uses (ServicesRequest's
+    # words), before anything runs. Against main's before the merge, or what it was before the change once merged. Check
+    # and approve applies main as it is, so what the instance runs isn't known.
+    def refuse_console_restart!(change, after)
+      before = if change.checks_main? then {}
+      elsif change.merged? then change.plan_summary.to_h["services_before"].to_h
+      else InstanceService.find_by(tenant: change.root, name: change.instance_name)&.services.to_h
+      end
+      refusal = ServicesRequest.console_refusal(change.root, change.instance_name, before:, after:)
+      raise Runs::Failure.new("refused", "#{refusal} Nothing was applied") if refusal
+    end
+
     # What a check's recap says, for a change's plan summary.
     def check_summary(recap)
       if recap&.finished?

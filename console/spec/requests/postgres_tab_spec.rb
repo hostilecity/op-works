@@ -464,6 +464,50 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
       expect(dialog.text).to include("No restore test has run yet.")
     end
 
+    # The console's own instance: what would take down the database its worker uses is refused; the rest stays.
+    it "keeps the console's own database up: no upgrade, Replace or pgBackRest, and the reason in their place" do
+      vm_access!
+      bucket!
+      InstanceService.sole.update!(services: InstanceService.sole.services.merge("backup_agent" => { "method" => "pg_dump", "databases" => %w[shadetree_production], "interval" => "daily", "at" => "03:00" }))
+      ServiceCheck.create!(tenant: "shadetree", name: "shadetree", run: run!("service_check", "succeeded"), state: "in_sync", checked_at: now)
+      allow(MoveRequest).to receive(:console_vm?).and_return(true)
+      get instance_path(vm, tab: "postgres")
+      dump("console-postgres-tab")
+      expect(page.at_css("#pg_upgrade")).to be_nil
+      expect(page.at_css("#pg_upgrade_blocked").text).to eq("Runs this console: can't be upgraded")
+      expect(page.at_css("section#hygiene").text).not_to include("Upgrade from")
+      expect(page.css("section#backups .pg-actions").first.css("button, a").map(&:text)).to eq([ "Back up now", "Test restore", "Restore…", "Check backups now", "Edit settings" ])
+
+      get instance_path(vm, tab: "postgres", dialog: "restore", restore_mode: "replace")
+      dump("console-restore")
+      expect(dialog.at_css("#restore_mode_replace")).to have_attributes(attributes: include("disabled"))
+      expect([ dialog.at_css("#restore_mode_replace")["checked"], dialog.at_css("#restore_mode_new")["checked"] ]).to eq([ nil, "checked" ])
+      expect(dialog.at_css("label:has(#restore_mode_replace)").text.squish).to eq("Replace shadetree_productionRuns this console: can't be replaced")
+
+      expect(dialog.text).not_to include("What it overwrites")
+
+      get instance_path(vm, tab: "postgres", dialog: "backup_settings")
+      dump("console-backup-settings")
+      expect(dialog.css("input[type=radio][disabled]").map { _1["value"] }).to eq(%w[pgbackrest])
+      expect(dialog.at_css("label:has(#backup_policy_backup_method_pgbackrest)").text.squish).to eq("pgBackRestRuns this console: can't be chosen")
+
+      # Refused on the server too, before a name or a code is asked for.
+      post upgrade_postgres_instance_path(vm)
+      expect(flash[:alert]).to eq("Nothing was upgraded: shadetree runs this console: the upgrade would restart the database it uses.")
+      [ {}, { step: "confirm" } ].each do |step|
+        post restore_instance_path(vm), params: { restore: { database: "shadetree_production", mode: "replace", **step } }
+        expect(response).to have_http_status(:redirect)
+        expect(flash[:alert]).to eq("Nothing was replaced: shadetree runs this console: replacing its database would cut the console off.")
+      end
+      post change_backups_instance_path(vm), params: { backup_policy: { backup_method: "pgbackrest", databases: "shadetree_production", at: "02:00" } }
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(dialog.text).to include("changing to or from pgBackRest would restart the database it uses")
+      expect(Run.where(job_type: %w[restore postgres_upgrade service_propose])).to be_empty
+
+      post restore_instance_path(vm), params: { restore: { database: "shadetree_production", mode: "new" } }
+      expect(Run.last.job_type).to eq("restore")
+    end
+
     it "edits the backup settings in a dialog that opens a change" do
       get instance_path(vm, tab: "postgres", dialog: "backup_settings")
       dump("postgres-backup-settings")

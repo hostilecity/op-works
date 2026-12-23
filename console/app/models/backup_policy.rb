@@ -64,6 +64,12 @@ class BackupPolicy
     change
   end
 
+  # Whether this method can't be chosen: on the console's own instance, one that would restart its database.
+  def method_blocked?(method)
+    after = method == "none" ? current.except("backup_agent") : current.merge("backup_agent" => { "method" => method })
+    ServicesRequest.console_refusal(instance.tenant, instance.name, before: current, after:).present?
+  end
+
   def summary = self.class.describe("method" => backup_method, "interval" => interval, "at" => at)
 
   # A policy's inputs in words, for the card and the pull request's title.

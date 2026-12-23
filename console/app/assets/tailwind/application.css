@@ -590,6 +590,8 @@
   .svc-opt { @apply relative flex cursor-pointer flex-col gap-0.5 rounded-lg border border-line py-2.5 pr-3 pl-9 text-[13.5px] has-checked:border-2 has-checked:border-primary has-checked:py-[9px] has-checked:pr-[11px] has-checked:pl-[35px]; }
   .svc-opt input { @apply absolute top-3 left-3 m-0 accent-primary; }
   .svc-opt span { @apply text-[12.5px] text-muted; }
+  .svc-opt:has(input:disabled) { @apply cursor-default bg-[#fafbfc]; }
+  .svc-opt:has(input:disabled) b { @apply text-muted; }
 
   .pks { @apply grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] items-start gap-2.5 max-sm:grid-cols-1; }
   .pk { @apply flex flex-col gap-1.5 rounded-[10px] border border-line bg-white px-3.5 py-3 has-[.pk-top_input:checked]:border-[#b9d3f7] has-[.pk-top_input:checked]:bg-[#f8fbff]; }

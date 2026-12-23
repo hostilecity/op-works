@@ -237,6 +237,24 @@ RSpec.describe "Services change jobs" do
       expect(main.reload.plan_facts).to include("rows" => [], "effects" => [ { "level" => "note", "text" => "2 things to change on stg-shadetree" } ])
     end
 
+    # One opened before the console refused it, or a file that main got another way.
+    it "opens nothing that would restart the console's own database, and checks main's file for it too" do
+      services["backup_agent"] = { "method" => "pgbackrest", "databases" => %w[shadetree_staging], "at" => "02:00" }
+      change = propose
+      allow(MoveRequest).to receive(:console_vm?).and_return(true)
+      words = "stg-shadetree runs this console: changing to or from pgBackRest would restart the database it uses. Nothing was applied"
+      described_class.perform_now(Run.find_by!(job_type: "service_propose").id)
+      expect(change.reload).to have_attributes(state: "failed", failure: words, pr_number: nil)
+      expect(fake.join("calls")).not_to exist
+
+      FileUtils.mkdir_p(fake.join("files/tf-config/projects/shadetree"))
+      fake.join("files", file.path).write(file.content)
+      main = ChangeRequest.propose!(root: "legacy/shadetree", title: "Check and approve", kind: "services", actor: operator, files: [ { "services" => { "name" => "stg-shadetree", "services" => services, "main" => true } } ])
+      described_class.perform_now(Run.where(job_type: "service_propose").last.id)
+      expect(main.reload).to have_attributes(state: "failed", failure: words)
+      expect(tool_calls("ansible-playbook")).to be_empty
+    end
+
     it "runs one Ansible run per instance at a time, whichever job runs it" do
       propose
       expect(described_class.ansible_key(Run.find_by!(job_type: "service_propose").id)).to eq("ansible:stg-shadetree")
@@ -292,6 +310,44 @@ RSpec.describe "Services change jobs" do
       expect(playbook["args"]).not_to include("--check")
       expect(Run.where(job_type: "plan", root: "legacy/shadetree")).to exist
       expect(Run.where(job_type: "service_check", root: "legacy/shadetree").sole.parameters).to eq("tenant" => "legacy/shadetree", "instance" => "stg-shadetree")
+    end
+
+    it "neither merges nor applies what would restart the console's own database, and applies the rest there" do
+      services["backup_agent"] = { "method" => "pgbackrest", "databases" => %w[shadetree_staging], "at" => "02:00" }
+      change = waiting_change
+      main_has(file.content)
+      change.approve!(actor: operator, plan_hash: change.plan_hash)
+      allow(MoveRequest).to receive(:console_vm?).and_return(true)
+      described_class.perform_now(change.reload.apply_run_id)
+      expect(change.reload).to have_attributes(state: "failed", merge_sha: nil, failure: "stg-shadetree runs this console: changing to or from pgBackRest would restart the database it uses. Nothing was applied")
+      expect(merge).not_to have_been_made
+      expect(fake.join("calls")).not_to exist
+
+      # Merged already: against what main had before it. PostgreSQL's network is the container's too.
+      services.delete("backup_agent")
+      services["postgres"] = services["postgres"].merge("kamal_network" => "kamal", "kamal_subnet" => "172.30.9.0/24")
+      merged = waiting_change
+      merged.update!(merge_sha: "c" * 40, plan_summary: { "services_before" => services.merge("postgres" => services["postgres"].except("kamal_network", "kamal_subnet")) })
+      main_has(Generated::ServicesFile.new(tenant: "legacy/shadetree", name: "stg-shadetree", services:, catalog:).content)
+      merged.approve!(actor: operator, plan_hash: merged.plan_hash)
+      described_class.perform_now(merged.reload.apply_run_id)
+      expect(merged.reload.failure).to eq("stg-shadetree runs this console: changing PostgreSQL's Kamal network would restart the database it uses. Nothing was applied")
+
+      # And by what main's file says, whatever the change does.
+      before = { "services_before" => services.except("docker") }
+      main_has(Generated::ServicesFile.new(tenant: "legacy/shadetree", name: "stg-shadetree", services: services.merge("backup_agent" => { "method" => "pgbackrest", "databases" => %w[shadetree_staging], "at" => "02:00" }), catalog:).content)
+      merged.update!(state: "waiting_for_approval", failure: nil, plan_summary: before, plan_hash: fingerprint(fake.join("files", file.path).read))
+      merged.approve!(actor: operator, plan_hash: merged.plan_hash)
+      described_class.perform_now(merged.reload.apply_run_id)
+      expect(merged.reload.failure).to include("changing to or from pgBackRest")
+      expect(tool_calls("ansible-playbook")).to be_empty
+
+      main_has(Generated::ServicesFile.new(tenant: "legacy/shadetree", name: "stg-shadetree", services:, catalog:).content)
+      merged.update!(state: "waiting_for_approval", failure: nil, plan_summary: before, plan_hash: fingerprint(fake.join("files", file.path).read))
+      recap(changed: 1)
+      merged.approve!(actor: operator, plan_hash: merged.plan_hash)
+      described_class.perform_now(merged.reload.apply_run_id)
+      expect(merged.reload.state).to eq("applied")
     end
 
     it "waits for CI, parked, before the merge, and refuses one that failed (review of #253)" do

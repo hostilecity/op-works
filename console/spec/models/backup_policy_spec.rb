@@ -28,6 +28,27 @@ RSpec.describe BackupPolicy do
     expect(policy).to have_attributes(backup_method: "pgbackrest", databases: "shadetree_production", at: "03:15", keep_full: "6", applied: recorded_policy)
   end
 
+  # Switching to or from pgBackRest recreates PostgreSQL's container, which on the console's own instance is the worker's database.
+  it "keeps the console's own instance off pgBackRest, or on it, and lets everything else change" do
+    recorded("docker" => {}, "postgres" => postgres)
+    allow(MoveRequest).to receive(:console_vm?).and_return(true)
+    refused = policy(backup_method: "pgbackrest", databases: "shadetree_production", at: "02:00")
+    expect(refused.submit!(actor: operator)).to be_nil
+    expect(refused.errors.full_messages).to eq([ "shadetree runs this console: changing to or from pgBackRest would restart the database it uses." ])
+    expect(described_class::METHODS.select { refused.method_blocked?(_1) }).to eq(%w[pgbackrest])
+    expect(policy(backup_method: "pg_dump", databases: "shadetree_production", interval: "daily", at: "02:00").submit!(actor: operator)).to be_present
+
+    ChangeRequest.delete_all
+    on_it = { "method" => "pgbackrest", "databases" => %w[shadetree_production], "at" => "02:00" }
+    InstanceService.last.update!(services: { "docker" => {}, "postgres" => postgres, "backup_agent" => on_it })
+    expect(described_class::METHODS.select { policy.method_blocked?(_1) }).to eq(%w[pg_dump])
+    expect(policy(backup_method: "pgbackrest", databases: "shadetree_production", at: "04:00")).to be_valid
+    expect(policy(backup_method: "none")).to be_valid
+    allow(MoveRequest).to receive(:console_vm?).and_call_original
+    expect(described_class::METHODS.select { policy.method_blocked?(_1) }).to be_empty
+    expect(policy(backup_method: "pg_dump", databases: "shadetree_production", interval: "daily", at: "02:00")).to be_valid
+  end
+
   it "applies pg_dump as a services change that keeps the other services" do
     recorded("docker" => {}, "postgres" => postgres)
     change = policy(backup_method: "pg_dump", databases: "shadetree_production", interval: "weekly", at: "02:30").submit!(actor: operator)

@@ -91,6 +91,7 @@ module Runs
       plans = roots.to_h { |key, root| [ key, terraform_plan(log, @root_workspaces[key], root, lock:) ] }
       plan = plans.size == 1 ? plans.values.first : Runs::CombinedPlan.new(plans)
       refuse_protected!(plan, change.root) unless change.kind == "rename" # its own check refuses a destroy of any instance, and the new address isn't the protected one's
+      refuse_console_power_off!(plan, change)
       refuse_disk_changes!(plan, change)
       refuse_unexpected_plan!(plan, change)
       refuse_outside_access_apps!(plans, change)
@@ -144,12 +145,22 @@ module Runs
       raise
     end
 
-    # A plan that destroys a protected instance is refused, alone or by replacing it (FR-1.2, ADR 0004).
+    # A plan that destroys a protected instance is refused, alone or by replacing it (FR-1.2, ADR 0004), and so is one that
+    # destroys the console's own, protected or not.
     def refuse_protected!(plan, key)
-      protected = Instance.current.where(tenant: key, protected: true, address: plan.destroying).pluck(:name)
+      protected = Instance.current.where(tenant: key, address: plan.destroying).select { _1.protected || MoveRequest.console_vm?(_1) }.map(&:name)
       return if protected.empty?
 
       raise Runs::Failure.new("refused", "the plan would destroy #{protected.to_sentence}, which #{protected.one? ? 'is' : 'are'} protected: nothing was changed")
+    end
+
+    # A plan that powers off the console's own instance is refused, whatever it was for: the worker applying it would stop
+    # midway. A volume's Grow has its own check (Runs::VolumeSequence#shut_down!), as its instance may be off already.
+    def refuse_console_power_off!(plan, change)
+      names = plan.powering_off - (change.kind == "volume_grow" ? [ change.instance_name ] : [])
+      vm = names.find { |name| change.roots.any? { MoveRequest.console_named?(_1, name) } } or return
+
+      raise Runs::Failure.new("refused", "the plan would power off #{vm}, which runs this console: nothing was applied")
     end
 
     # A plan that changes any VM's disks beyond growing one, whatever the change's kind (VM-ONE-SHAPE): a wrong disk label

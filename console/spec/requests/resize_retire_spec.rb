@@ -160,6 +160,20 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
     expect(retire_refusal).to eq("sandbox is no longer in git: its file was already removed.")
   end
 
+  it "never resizes or retires the console's own instance, but still grows its disk" do
+    allow(MoveRequest).to receive(:console_vm?).and_return(true)
+    get instance_path(instance, tab: "settings")
+    page = Nokogiri::HTML(response.body)
+    File.write(File.join(ENV["RUN_DUMPS"], "console-settings.html"), response.body) if ENV["RUN_DUMPS"]
+    expect(page.at_css("#resize_blocked").text).to eq("Runs this console: can't be resized")
+    expect(page.at_css("#retire_blocked").text).to eq("Runs this console: can't be retired")
+    expect(page.css("#resize_open, #retire_open")).to be_empty
+    expect { post resize_instance_path(instance), params: { resize: { size: medium.id } } }.not_to change(ChangeRequest, :count)
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(ResizeRequest.new(instance:).refusal).to eq("sandbox runs the console: a resize would power it off mid-apply.")
+    expect(ResizeRequest.new(instance:, disk_only: true).refusal).to be_nil
+  end
+
   it "grows an imported VM's disk from Disks like any other's, in the one VM shape, pointing to the runbook for its filesystem (VM-ONE-SHAPE)" do
     requested.update!(state: "rejected", merge_sha: nil, merged_at: nil) # no request: the VM was imported (#102)
     imported = values.except("image_ovf").merge("network" => "public", "disk_label" => "Hard disk 1")

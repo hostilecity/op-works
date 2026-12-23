@@ -73,6 +73,7 @@ class RetireRequest
   def blocked_by_instance
     name = instance.name
     return block("#{name} is protected: it can't be retired. Unprotect it first (an audited change).", "Protected: can't be retired", lasting: true) if instance.protected
+    return block("#{name} runs the console: retiring it would delete the console and its database.", "Runs this console: can't be retired", lasting: true) if MoveRequest.console_vm?(instance)
     return block_absent("#{name} is no longer in git: its file was already removed.", "retired") unless instance.in_git && instance.instance_file
     return block("Its file is hand-written: retire it in a pull request that removes #{instance.instance_file}.", "Managed by hand: can't be retired here", lasting: true) unless generated?
     # VOLUME-DISKS: its volumes are kept, in its volumes file; a disk its file doesn't declare would be deleted with it.
