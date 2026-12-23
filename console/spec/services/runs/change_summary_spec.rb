@@ -394,7 +394,7 @@ RSpec.describe Runs::ChangeSummary do
       expect(off["also"].size).to eq(3)
     end
 
-    it "describes a Grow, naming the instance that restarts, or saying one that is off stays off" do
+    it "describes a Grow, naming the instance that restarts, or saying when one that is off does" do
       grow = planned("vsphere_virtual_disk.db-1_data", "update", before: volume_file(path, 20), after: volume_file(path, 40))
       at = ->(power) { { vm("db-1") => with_disks(vm_volume(path, 1, size: 20), power_state: power) } }
       facts = summary(volume_change("volume_grow"), plan_of(grow, held: at.("on")))
@@ -402,7 +402,7 @@ RSpec.describe Runs::ChangeSummary do
       expect(facts).to include("complete" => true, "power_off" => [ "db-1" ])
       expect(effects(facts)).to eq([ "db-1 restarts" ])
       off = summary(volume_change("volume_grow"), plan_of(grow, held: at.("off")))
-      expect(effects(off)).to eq([ "db-1 is off and stays off" ])
+      expect(effects(off)).to eq([ "db-1 is off. If it's turned on before this, it restarts" ])
       expect(off["power_off"]).to eq([ "db-1" ]) # still confirmed, as before
       unattached = summary(volume_change("volume_grow", attached: false), plan_of(grow))
       expect(rows(unattached)).to eq([ [ "Volume data", "20 GB", "40 GB" ] ])

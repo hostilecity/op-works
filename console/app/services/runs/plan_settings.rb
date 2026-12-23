@@ -60,6 +60,23 @@ module Runs
       "vsphere_host_port_group" => %w[key computed_policy]
     }.freeze
 
+    # What the provider shuts a running VM down for, when an update changes it (its reboot_required, set as it applies, so a
+    # plan rarely shows it): everything read with getWithRestart, getBoolWithRestart or GetWithRestart, or that calls
+    # SetRestart or sets reboot_required, and the controllers NormalizeBus makes or swaps. Some only sometimes: more CPUs or
+    # memory with hot-add on, a card with VMware Tools running, extra_config with extra_config_reboot_required off, a lower
+    # hardware_version. They count all the same: a question too many is better than a restart nobody was asked about.
+    # One that no plan shows: the provider doesn't read back how many controllers there are, so a SATA, IDE or NVMe one
+    # removed by hand in ESXi is made again at the VM's next update, with a restart.
+    RESTARTS = {
+      "vsphere_virtual_machine" => %w[num_cpus num_cores_per_socket memory cpu_hot_add_enabled cpu_hot_remove_enabled memory_hot_add_enabled guest_id alternate_guest_name firmware hardware_version
+                                      efi_secure_boot_enabled enable_disk_uuid enable_logging hv_mode ept_rvi_mode nested_hv_enabled vbs_enabled vvtd_enabled cpu_performance_counters_enabled
+                                      swap_placement_policy tools_upgrade_policy run_tools_scripts_after_power_on run_tools_scripts_after_resume run_tools_scripts_before_guest_standby
+                                      run_tools_scripts_before_guest_shutdown run_tools_scripts_before_guest_reboot extra_config vapp pci_device_id
+                                      scsi_type scsi_bus_sharing scsi_controller_count sata_controller_count ide_controller_count nvme_controller_count
+                                      disk[].disk_mode disk[].write_through disk[].disk_sharing disk[].unit_number disk[].controller_type
+                                      network_interface[].adapter_type network_interface[].physical_function]
+    }.freeze
+
     # Settings the provider picks when a new thing's file leaves them out, so only known after the apply.
     PICKED = {
       "vsphere_virtual_machine" => %w[annotation cpu_share_count datastore_id ept_rvi_mode guest_id hardware_version host_system_id hv_mode memory_share_count storage_policy_id
@@ -122,6 +139,14 @@ module Runs
     # nothing else done: no file can set it, and it isn't one an approval binds to. Never one of a type that isn't listed.
     def reported?(type, key)
       within?(key, PROVIDER_ONLY.fetch(type, [])) && !within?(key, [ "id", *BINDING.fetch(type, []) ])
+    end
+
+    # Whether the VM is shut down for a setting that an update changes. A disk added or taken off isn't: that is done with
+    # the VM on. A card that comes or goes counts by its adapter_type. Unset and zero or off are the same to the provider.
+    def restarts?(type, leaf)
+      return false if leaf.added || leaf.dropped || (!leaf.unknown && [ leaf.before, leaf.after ].all? { _1.blank? || _1 == 0 })
+
+      RESTARTS.fetch(type, []).any? { |setting| setting.include?("[]") ? leaf.key == setting : leaf.top == setting }
     end
 
     def within?(key, settings) = settings.any? { key == _1 || key.start_with?("#{_1}.") }

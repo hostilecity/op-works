@@ -33,7 +33,7 @@ VMs on the old image do not grow their filesystem by themselves; the README's di
   - **Size rules.** The disk can't shrink. A protected instance can't lose vCPU or memory either. A size equal to the current one is refused. Capacity is checked net of the current size (`releasing:`), with the same 80% warning and over-total refusal as a request.
   - **Old token variable.** A requested VM's file keeps its token variable, which defaults to null, so a resize plans without a token. `modules/vm` ignores later `extra_config`, so the VM's user data doesn't change.
 - **Power-off (FR-2.3).**
-  - The plan flags a `vsphere_virtual_machine` update that changes `num_cpus` or `memory` (`TerraformPlan#power_off?`), and the change stores it as `needs_power_off`.
+  - The plan flags a `vsphere_virtual_machine` update that changes `num_cpus`, `memory` or another setting the provider shuts the VM down for (`TerraformPlan#power_off?`; `PlanSettings::RESTARTS`, from its source at the pinned version, 2026-12-23), and the change stores it as `needs_power_off`. The apply stops for a new approval when its plan would power off an instance the approval didn't name.
   - The approval form then shows "Needs the VM off" and a required confirmation box. Approval without it is refused, by both the controller and `approve!`. The controller checks the box before the second factor, so a missed box doesn't use up the code (review R91-6).
   - The resize form says so ahead of time when vCPU or memory changes. A disk-only resize doesn't need the VM off.
 - **Disk growth in the guest (AC-2.2).**
