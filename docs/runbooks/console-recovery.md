@@ -159,7 +159,7 @@ The order matters. If Deploy runs first, it fills the database with empty tables
 **Check:** the restore printed no error, and this shows the time of the backup:
 
 ```sh
-ssh engineer@$HOST 'docker exec -u postgres postgres psql -d console_production -Atc "select count(*), max(created_at) from audit_events"'
+ssh engineer@$HOST 'docker exec -u postgres postgres psql -d console_production -Atc "select count(*), max(occurred_at) from audit_events"'
 ```
 
 ### 7. Deploy
@@ -210,7 +210,7 @@ Go on to [After either part](#after-either-part).
 4. **Part A only: the images.** Instances made from an image name its file on the console's disk, and each plan of their tenant fails until a file is there. Terraform only checks that it exists, so put your image at each path:
 
    ```sh
-   grep -hoE '/rails/storage/images/[^"]+\.ova' tf-config/*/*/instance_*.tf | sort -u | while read -r p; do
+   grep -hoE '/rails/storage/images/[^"]+\.ova' tf-config/projects/*/instance_*.tf tf-config/tenants/*/instance_*.tf | sort -u | while read -r p; do
      ssh engineer@$HOST "docker exec -i \$(docker ps -qf label=role=worker | head -1) sh -c 'mkdir -p ${p%/*} && cat > $p'" < /absolute/path/VERSION.ova
    done
    ```
