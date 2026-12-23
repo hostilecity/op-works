@@ -107,12 +107,15 @@ module Runs
               "OP_WORKS_AGE_RECIPIENT" => Integrations::BackupBucket.recipient(bundle["age_identity"]) }
       return env.merge("OP_WORKS_BACKUP_WRITER_KEY" => bundle["writer"].to_json) unless method == "pgbackrest"
 
-      passphrase = Integrations::BackupBucket.passphrase(bundle["age_identity"], @hostvars.fetch("instance_name"))
+      passphrase = Integrations::BackupBucket.passphrase(bundle["age_identity"], backup_folder)
       log.add_secret("pgbackrest_passphrase", passphrase)
       env.merge("OP_WORKS_BACKUP_PGBACKREST_KEY" => bundle["pgbackrest"].to_json, "OP_WORKS_PGBACKREST_PASSPHRASE" => passphrase)
     rescue Integrations::BackupBucket::Unreadable => e
       raise Runs::Failure.new("error", "the Backup bucket can't be used: #{e.message}. Test it in Settings, Integrations")
     end
+
+    # The host's folder in the Backup bucket: its instance's name, or its first one once it was renamed (INSTANCE-RENAME).
+    def backup_folder = @hostvars["backup_agent_folder"] || @hostvars.fetch("instance_name")
 
     # ansible-playbook for one host: --check changes nothing. No --diff: it prints rendered templates, which can hold a
     # secret in a form the log can't mask. The service secrets come first, so none can replace the worker's own settings.

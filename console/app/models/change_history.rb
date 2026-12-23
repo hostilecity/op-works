@@ -60,7 +60,13 @@ class ChangeHistory
 
   def of_files(scope, files) = scope.where("regexp_replace(target_path, '^.*/', '') IN (?)", files)
 
-  def holders = (@holders ||= of_files(ChangeRequest.holding, instance_files).to_a.group_by(&:instance_name).transform_values { |changes| changes.map(&:id) })
+  # An open rename holds the name it takes and the one it leaves (INSTANCE-RENAME).
+  def holders
+    @holders ||= begin
+      open = of_files(ChangeRequest.holding, instance_files).or(ChangeRequest.holding.where(renamed_from: names)).to_a
+      open.flat_map { |change| [ change.instance_name, change.renamed_from ].compact.uniq.map { [ _1, change.id ] } }.group_by(&:first).transform_values { |held| held.map(&:last) }
+    end
+  end
 
   def current = (@current ||= Instance.current.where(name: names).to_a)
 

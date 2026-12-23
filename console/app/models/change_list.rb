@@ -10,7 +10,7 @@ class ChangeList
   # What a change is about. Growing a system disk is a resize by kind and a disk to who asks for it.
   TYPES = { "instances" => "Instances", "disks" => "Disks", "services" => "Services", "access" => "Access", "tenants" => "Tenants" }.freeze
   KINDS = {
-    "instances" => %w[request resize rebuild retire move tidy revert], "disks" => %w[volume_add volume_attach volume_grow volume_delete], "services" => %w[services agent_version],
+    "instances" => %w[request rename resize rebuild retire move tidy revert], "disks" => %w[volume_add volume_attach volume_grow volume_delete], "services" => %w[services agent_version],
     "access" => %w[access access_migrate access_control access_list], "tenants" => %w[tenant tenant_root]
   }.freeze
   SYSTEM_DISK = "kind = 'resize' AND title LIKE 'Grow %'".freeze
@@ -56,9 +56,14 @@ class ChangeList
   end
 
   # The changes of its files, in its tenant or on the way in or out of it, and its rules, which the network project has.
+  # Under each name it had before a rename too, until that rename (INSTANCE-RENAME), and a rename under way from its name.
   def of_instance(scope)
     key, name = instance_key
     scope.where("root = :key OR source_root = :key OR root = :network", key:, network: Tenants::Roots::NETWORK)
-         .where("target_path ~ ?", "/(instance|access|access_control|import|removed)_#{Regexp.escape(name)}\\.(services\\.yml|tf)$")
+         .merge(ChangeRequest.names_of(key, name).map { |known, until_id| of_name(known, until_id) }.reduce(:or).or(ChangeRequest.where(kind: "rename", root: key, renamed_from: name)))
+  end
+
+  def of_name(name, until_id)
+    ChangeRequest.where("target_path ~ ?", "/(instance|access|access_control|import|removed)_#{Regexp.escape(name)}\\.(services\\.yml|tf)$").where(id: ...until_id)
   end
 end

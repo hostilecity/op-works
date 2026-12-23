@@ -4,7 +4,7 @@
 repo1-type=gcs
 repo1-gcs-bucket={{ lookup('env', 'OP_WORKS_BACKUP_BUCKET') }}
 repo1-gcs-key=/etc/pgbackrest/gcs.json
-repo1-path=/pgbackrest/{{ instance_name }}
+repo1-path=/pgbackrest/{{ backup_agent_folder }}
 repo1-cipher-type=aes-256-cbc
 repo1-cipher-pass={{ lookup('env', 'OP_WORKS_PGBACKREST_PASSPHRASE') }}
 repo1-retention-full={{ backup_agent_keep_full | default(4) }}
