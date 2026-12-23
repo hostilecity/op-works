@@ -148,6 +148,23 @@ RSpec.describe Runs::ImageBuildJob do
     expect(lines(run).join("\n")).to include("Retired debian13-2026-w32: nothing uses it, and it is older than 8 weeks.")
   end
 
+  # After a restore from a backup (OPS-CONSOLE-RECOVERY) the records don't know the newest instances.
+  it "keeps an old image that an instance's file on main names, though no instance it knows uses it" do
+    old = %w[debian13-2026-w31 debian13-2026-w32 debian13-2026-w33].map do |version|
+      FileUtils.mkdir_p(images.join(version))
+      Image.create!(family: "debian13", version:, state: "built", build_run: run, built_at: 20.weeks.ago, commit_sha: "a" * 40, iso_sha256: "b" * 64, ova_sha256: "c" * 64, ova_path: images.join(version, "#{version}.ova").to_s)
+    end
+    { "tenants/shop" => old.first, "projects/fleet" => old.second }.each do |folder, image|
+      FileUtils.mkdir_p(fake.join("files/tf-config", folder))
+      fake.join("files/tf-config", folder, "instance_web-1.tf").write(%(module "web-1" {\n  ovf_path         = "#{image.ova_path}"\n}\n))
+    end
+    travel_to(Time.utc(2026, 11, 22, 3)) { described_class.perform_now(run.id) }
+    expect(run.reload.state).to eq("succeeded")
+    expect(old.map { _1.reload.retired? }).to eq([ false, false, true ])
+    expect(images.children.map { _1.basename.to_s }).to contain_exactly("debian13-2026-w31", "debian13-2026-w32", "debian13-2026-w48")
+    expect(lines(run).join("\n")).to include("Kept debian13-2026-w31: a file on main names it.", "Retired debian13-2026-w33")
+  end
+
   it "keeps a passed build when retiring fails, and logs a folder it couldn't delete (R114-5, R114-7)" do
     stale = %w[debian13-2026-w31 debian13-2026-w32].map do |version|
       FileUtils.mkdir_p(images.join(version))

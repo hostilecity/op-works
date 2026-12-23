@@ -74,6 +74,33 @@ RSpec.describe "bin/ci-specs" do
       put.(1, files.first(1), leave: "app/models/tenant.rb")
       expect(Dir.glob("#{dir}/.report/*")).to be_present # and not in coverage/, where it would count for the suite running this
       expect(merge.()).to match([ false, /Line coverage \(99\.\d+%\) is below/ ])
+
+      # SimpleCov alone passes each of these.
+      { "{}" => "covers no file", { a: { coverage: {}, timestamp: 1 } }.to_json => "covers no file", "" => "can't be read", "[]" => "can't be read", '{"a": 1}' => "can't be read",
+        { a: { coverage: { "/elsewhere/app/a.rb" => { lines: [ 1 ] } }, timestamp: 1 } }.to_json => "covers /elsewhere/app/a.rb, which isn't here" }.each do |left, problem|
+        File.write("#{dir}/specs-1/coverage.json", left)
+        expect(merge.()).to eq([ false, "bin/ci-specs: specs-1/coverage.json #{problem}\n" ])
+      end
+      FileUtils.rm("#{dir}/specs-1/coverage.json")
+      expect(merge.()).to eq([ false, "bin/ci-specs: specs-1/coverage.json is missing\n" ])
+    end
+  end
+
+  # In a copy of its own: run clears coverage/ and tmp/ci-part/, which the suite running this writes to.
+  it "fails when its part's specs fail, and leaves what they covered when they pass" do
+    Dir.mktmpdir do |dir|
+      %w[bin config spec].each { |name| FileUtils.mkdir_p("#{dir}/#{name}") }
+      FileUtils.cp(script, "#{dir}/bin/ci-specs")
+      File.write("#{dir}/config/ci_spec_seconds.yml", "{}")
+      File.write("#{dir}/spec/a_spec.rb", "")
+      # RSpec's run, in place of the script's own call of it.
+      stand_in = 'load ARGV.shift; passed = ARGV.shift == "passed"; CiSpecs.define_singleton_method(:system) { |*, **| FileUtils.mkdir_p("#{CiSpecs::ROOT}/coverage"); ' \
+                 'File.write("#{CiSpecs::ROOT}/coverage/.resultset.json", "{}"); passed }; CiSpecs.run("1/1")'
+      run = ->(specs) { Open3.capture2e(RbConfig.ruby, "-e", stand_in, "#{dir}/bin/ci-specs", specs).then { |out, status| [ status.success?, out ] } }
+      expect(run.("failed")).to eq([ false, "" ])
+      expect(File).not_to exist("#{dir}/tmp/ci-part/coverage.json")
+      expect(run.("passed")).to eq([ true, "" ])
+      expect(File).to exist("#{dir}/tmp/ci-part/coverage.json")
     end
   end
 

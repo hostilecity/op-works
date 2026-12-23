@@ -253,6 +253,9 @@ RSpec.describe "Rebuild", :signed_in, type: :request do
         text("#rebuild_state")
       end
       expect(said.()).to eq("The rebuild failed. db-1 was not changed. Details")
+      lost = Run.create!(job_type: "propose", state: "failed", failure_reason: "not_queued", root: change.root, parameters: { "root" => change.root, "change_request" => change.id }, **Run.starter_columns(operator))
+      expect([ said.(), said.(rebuild_identity: nil) ]).to all(eq("The console lost track of the rebuild: it may be done already. Details"))
+      lost.destroy!
       expect(said.(volume_powered_off_at: Time.current)).to eq("The rebuild failed, and db-1 may be off. Details")
       expect(said.(failure: "db-1 may be powered off: the apply didn't finish", host_key_retrust_at: Time.current)).to eq("The rebuild failed, and db-1 may be off. Details")
       expect(said.(host_key_retrust_at: Time.current)).to eq("The rebuild failed partway. db-1 may be down until it is finished. Details")
