@@ -2,7 +2,8 @@
 # the console, and the server's own hostname. One change of kind rename, in one commit, with every file that names it
 # (RenameChange has the list). The instance keeps running, with its address, volumes and backups.
 #
-# The DNS name follows the new name (<name>-vm) unless another is typed, and may change alone. The old one goes at once.
+# The DNS name follows the new name unless another is typed, and may change alone: as <name>-vm for an instance whose DNS
+# name ends so today, and as the name itself for any other (HOSTNAME-FIELD). The old one goes at once.
 #
 # Its backups keep their folder in the bucket, named for the instance's first name, and so their passphrase: the services
 # file says it from the rename on (backup_agent's folder), and no other instance may take that name meanwhile.
@@ -31,7 +32,7 @@ class RenameRequest
   def initialize(instance:, name: nil, dns_label: nil, change: nil, dns_shown: nil)
     @instance = instance
     @name = name.nil? ? instance.name : name.to_s.strip.downcase
-    @dns_label = dns_label.nil? && name.nil? ? old_label : (dns_label.to_s.strip.downcase.presence || "#{@name}-vm")
+    @dns_label = dns_label.nil? && name.nil? ? old_label : (dns_label.to_s.strip.downcase.presence || "#{@name}#{suffix}")
     @dns_label = suggested_label if dns_shown.present? && dns_shown == @dns_label
     @change = change
     super()
@@ -57,7 +58,10 @@ class RenameRequest
   def old_label = generated_values.to_h["dns_name"] || "#{instance.name}-vm"
 
   # The DNS name that goes with the name: the one it has while its name is its own.
-  def suggested_label = name_changes? ? "#{name}-vm" : old_label
+  def suggested_label = name_changes? ? "#{name}#{suffix}" : old_label
+
+  # What its DNS name adds to its name: -vm, as every instance's did once, or nothing.
+  def suffix = old_label != instance.name && old_label.end_with?("-vm") ? "-vm" : ""
 
   # Whether the DNS name is one of its own choosing, which no longer follows the name.
   def dns_edited? = dns_label != suggested_label
@@ -235,7 +239,7 @@ class RenameRequest
 
   def name_fits
     return errors.add(:name, "Use 2 to 63 lowercase letters, digits and hyphens, starting with a letter and not ending with a hyphen") unless Generated::InstanceFile::NAME.match?(name)
-    return errors.add(:name, "#{name} is reserved") if Generated::InstanceFile::RESERVED.include?(name)
+    return errors.add(:name, "#{name} is reserved") if [ *Generated::InstanceFile::RESERVED, *HostnameUse::SPECIAL ].include?(name)
 
     taken = name_taken and errors.add(:name, taken)
   end
@@ -264,9 +268,11 @@ class RenameRequest
   def dns_label_fits
     return errors.add(:dns_label, "Use at most #{LABEL_MAX} characters") if dns_label.length > LABEL_MAX
     return errors.add(:dns_label, "Use lowercase letters, digits and hyphens, starting with a letter and not ending with a hyphen") unless Generated::InstanceFile::NAME.match?(dns_label)
+    return errors.add(:dns_label, "#{dns_label} is reserved") if HostnameUse::SPECIAL.include?(dns_label)
     return errors.add(:dns_label, "#{new_dns} already exists") if Instance.current.where.not(id: instance.id).exists?(dns_name: new_dns) || InstanceService.routing(new_dns).exists?
 
     held = errors.none? && ChangeRequest.where.not(id: @change&.id).holding_dns(new_dns, except: instance) and return errors.add(:dns_label, held.dns_refusal(new_dns))
+    use = HostnameUse.requested(new_dns) || HostnameUse.published(new_dns, except: @change&.id) and return errors.add(:dns_label, "#{use.words}. Choose another")
 
     used = integration_refusal and errors.add(:dns_label, used)
   end

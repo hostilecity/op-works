@@ -14,7 +14,7 @@
   <section class="rs-sec<%= " bad" if bad.include?("instance") %>" id="review_instance" aria-label="Instance">
     <% head.("instance") %>
     <dl class="rs-kv">
-      <dt>Name</dt><dd><b><%= review.facts[:name].presence || unset %></b><br><span class="hint font-mono text-[12.5px]"><%= review.facts[:dns_name] %></span></dd>
+      <dt>Hostname</dt><dd class="break-all"><b><%= review.facts[:hostname] || review.facts[:name].presence || unset %></b></dd>
       <dt>Tenant</dt><dd><%= @request.tenant.present? ? tenant_label(@request.tenant) : unset %></dd>
       <dt>Size</dt><dd><%= review.facts[:size] || unset %></dd>
       <dt>System disk</dt><dd><%= review.facts[:disk_gb] ? "#{review.facts[:disk_gb]} GB" : unset %></dd>

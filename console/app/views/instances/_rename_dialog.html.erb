@@ -8,7 +8,7 @@
 <% invalid = %i[name dns_label].find { errors[_1].any? } %>
 <div class="svc-scrim" aria-hidden="true"></div>
 <dialog id="rename_dialog" class="svc-dialog" open aria-labelledby="rename_dialog_title" data-controller="drawer<%= " rename" unless blocked %>" data-drawer-close-url-value="<%= back %>"
-        data-drawer-opener-value="rename_open" data-action="cancel->drawer#cancel"<% unless blocked %> data-rename-name-value="<%= instance.name %>" data-rename-label-value="<%= rename.old_label %>"<% end %>>
+        data-drawer-opener-value="rename_open" data-action="cancel->drawer#cancel"<% unless blocked %> data-rename-name-value="<%= instance.name %>" data-rename-label-value="<%= rename.old_label %>" data-rename-suffix-value="<%= rename.suffix %>"<% end %>>
   <%= form_with model: rename, scope: :rename_request, url: rename_instance_path(instance), method: :post, data: { turbo: false }, html: { novalidate: true } do |f| %>
     <div class="svc-dh">
       <h2 id="rename_dialog_title">Rename <%= instance.name %></h2>
