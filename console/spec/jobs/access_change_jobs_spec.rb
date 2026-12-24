@@ -188,12 +188,11 @@ RSpec.describe "Access change jobs" do
       change = ChangeRequest.propose!(root: "network", title: "Allow fleet out to Sentry", kind: "access", actor: operator, files: [ { "tenant_access" => { "tenant" => "fleet", "state" => tenant_state } } ])
       Runs::ProposeJob.perform_now(Run.where(job_type: "propose").order(:id).last.id)
       expect(change.reload).to have_attributes(state: "waiting_for_approval", head_sha: "b" * 40, base_sha: main_sha, joined_from: nil)
-      @before = change.attributes.slice("files", "title", "plan_run_id", "plan_hash", "head_sha", "base_sha")
       stub_request(:get, "https://api.github.com/repos/hostilecity/op-works/pulls/42").to_return(status: 200, body: pull.deep_merge(head: { ref: change.branch }).to_json)
       form = TenantAccessRequest.new(tenant: fleet, operation: "egress", params: { aliases: [ "Stripe" ], ports: "443", protocol: "TCP" })
       expect(form.submit!(actor: operator)).to eq(change), form.errors.full_messages.to_sentence
       expect(change.reload).to have_attributes(state: "proposing", title: "Allow fleet out to Sentry; allow fleet out to Stripe")
-      expect(change.joined_from).to include("title" => "Allow fleet out to Sentry", "head_sha" => "b" * 40, "operation_title" => "Allow fleet out to Stripe")
+      expect(change.joined_from).to eq("operations" => [ "Allow fleet out to Stripe" ])
       expect(aliases_of(change)).to contain_exactly("Sentry", "Stripe")
       expect(AuditEvent.where(action: Audit::Actions::CHANGE_JOINED).sole.changeset).to include("operation" => "egress")
       FileUtils.rm_f(fake.join("calls"))
@@ -216,15 +215,23 @@ RSpec.describe "Access change jobs" do
       expect(tool_calls("git", "commit").sole["args"][2]).to eq("Allow fleet out to Stripe")
     end
 
-    it "puts the change back as it was, waiting for approval, when nothing was pushed" do
+    it "keeps the rule when nothing was pushed, for Try again to write first, and never waits without it" do
       change = joined
       answer("fetch_head", "f" * 40)
       propose
-      expect(change.reload).to have_attributes(state: "waiting_for_approval", joined_from: nil, **@before,
-                                               failure: "Allow fleet out to Stripe wasn't added: #{change.branch} isn't at the commit its last plan was made from (bbbbbbb): " \
-                                                        "nothing was pushed. The change waits for approval as it was.")
+      expect(change.reload).to have_attributes(state: "failed", replan?: true, plan_again?: true, replan_head_sha: nil, joined_from: { "operations" => [ "Allow fleet out to Stripe" ] },
+                                               failure: "#{change.branch} isn't at the commit the console last pushed (bbbbbbb): nothing was pushed")
+      expect(aliases_of(change)).to eq(%w[Sentry Stripe])
       expect(tool_calls("git", "push")).to be_empty
-      expect(Run.where(job_type: "propose").order(:id).last).to have_attributes(state: "failed")
+      expect(Run.where(job_type: "pull_close")).to be_empty
+
+      answer("fetch_head", "b" * 40)
+      answer("next_head", "e" * 40)
+      stub_request(:patch, "https://api.github.com/repos/hostilecity/op-works/pulls/42").to_return(status: 200, body: "{}")
+      expect(change.plan_again!(actor: operator)).to be(true)
+      propose
+      expect(change.reload).to have_attributes(state: "waiting_for_approval", head_sha: "e" * 40, base_sha: main_sha, joined_from: nil, failure: nil)
+      expect(tool_calls("git", "commit").sole["args"][2]).to eq("Allow fleet out to Stripe")
     end
 
     it "keeps the pushed head for Plan again when the change fails after the push, and ends it for good when its pull request was closed" do
@@ -275,6 +282,118 @@ RSpec.describe "Access change jobs" do
       Runs::ApplyJob.perform_now(change.reload.apply_run.id)
       expect(change.reload).to have_attributes(state: "applied", merge_sha: "c" * 40)
       expect(tool_calls("terraform", "apply")).to be_one
+    end
+
+    # Owner, 2026-12-23: "Add outbound rule" was off for the minute the change was being planned.
+    describe "while its run prepares it" do
+      let(:path) { "tf-config/projects/network/access_tenant_fleet.tf" }
+
+      before do
+        # The branch as it was last pushed.
+        git = fake.join("git")
+        git.write(git.read.sub('echo "pushed" ;;', %(cp "#{fake}/head" "#{fake}/fetch_head"; echo "pushed" ;;)))
+      end
+
+      def add(name, **) = TenantAccessRequest.new(tenant: fleet, operation: "egress", params: { alias: name, ports: "443", protocol: "TCP", ** }).then { |form| form.submit!(actor: operator) || raise(form.errors.full_messages.to_sentence) }
+
+      def opened
+        change = add("Stripe")
+        stub_request(:get, "https://api.github.com/repos/hostilecity/op-works/pulls/42").to_return(status: 200, body: pull.deep_merge(head: { ref: change.branch }).to_json)
+        @updates = stub_request(:patch, "https://api.github.com/repos/hostilecity/op-works/pulls/42").to_return(status: 200, body: "{}")
+        change
+      end
+
+      # Runs each block once, at the plan it is the turn of, as rules that join while Terraform plans.
+      def during_plans(*blocks)
+        allow_any_instance_of(Runs::ProposeJob).to receive(:plan_change).and_wrap_original do |plan, *args, **options|
+          plan.call(*args, **options).tap { blocks.shift&.call }
+        end
+      end
+
+      it "takes every rule that joins meanwhile, all in one more plan of the same run, and waits only with them all" do
+        change = opened
+        states = []
+        during_plans(lambda do
+          add("Github")
+          5.times { |i| add("Github", ports: (9000 + i).to_s) }
+          states << change.reload.state
+          answer("next_head", "c" * 40)
+        end, -> { states << change.reload.state })
+        propose
+        expect(states).to eq(%w[proposing proposing])
+        expect(change.reload).to have_attributes(state: "waiting_for_approval", head_sha: "c" * 40, base_sha: main_sha, pr_number: 42, joined_from: nil, failure: nil)
+        expect(aliases_of(change)).to eq([ "Stripe", *[ "Github" ] * 6 ])
+        expect(tool_calls("terraform", "plan").size).to eq(2)
+        expect(tool_calls("git", "push").size).to eq(2)
+        expect(Run.where(job_type: "propose").sole).to have_attributes(state: "succeeded", commit_sha: "c" * 40)
+        expect(@updates).to have_been_made.once # the first opened it
+        expect(lines(Run.where(job_type: "propose").sole)).to include("Rules were added meanwhile: preparing them all.")
+      end
+
+      it "skips the plan of a file that is behind already when it is pushed" do
+        change = opened
+        opening = stub_request(:post, "https://api.github.com/repos/hostilecity/op-works/pulls").to_return do
+          add("Github") unless aliases_of(change.reload).include?("Github")
+          { status: 201, body: { number: 42, html_url: "https://github.com/hostilecity/op-works/pull/42" }.to_json, headers: { "Content-Type" => "application/json" } }
+        end
+        propose
+        expect(opening).to have_been_made.once
+        expect(change.reload).to have_attributes(state: "waiting_for_approval", joined_from: nil)
+        expect(tool_calls("terraform", "plan").size).to eq(1)
+      end
+
+      it "keeps a rule that joined as its plan failed, to be written first" do
+        change = opened
+        during_plans(-> { add("Github") && raise(Runs::Failure.new("exit_status", "terraform plan exited with status 1")) })
+        propose
+        expect(change.reload).to have_attributes(state: "failed", replan?: true, replan_head_sha: nil, joined_from: { "operations" => [ "Allow fleet out to Github" ] })
+        expect(aliases_of(change)).to eq(%w[Stripe Github])
+        change.plan_again!(actor: operator)
+        propose
+        expect(change.reload).to have_attributes(state: "waiting_for_approval", pr_number: 42)
+        expect(tool_calls("git", "commit").map { _1["args"][2] }).to eq([ "Allow fleet out to Stripe", "Allow fleet out to Github" ])
+      end
+
+      it "goes on from a first push whose answer never came, made or not, and from a pull request that wasn't opened" do
+        change = opened
+        FileUtils.touch(fake.join("push_fails"))
+        propose
+        expect(change.reload).to have_attributes(state: "failed", head_sha: nil, replan?: true, joined_from: { "operations" => [ "Allow fleet out to Stripe" ], "pushing" => "b" * 40, "base" => main_sha })
+        FileUtils.rm(fake.join("push_fails"))
+        answer("head", main_sha) # a new clone's
+        change.plan_again!(actor: operator) # GitHub has no such branch: made from main again
+        stub_request(:post, "https://api.github.com/repos/hostilecity/op-works/pulls").to_return(status: 502, body: "{}")
+        propose
+        expect(change.reload).to have_attributes(state: "failed", head_sha: "b" * 40, base_sha: main_sha, pr_number: nil, replan?: true)
+        change.update!(head_sha: nil, base_sha: nil, joined_from: { "operations" => [ "Allow fleet out to Stripe" ], "pushing" => "b" * 40, "base" => main_sha }) # as if that push's answer was lost
+
+        git = fake.join("git")
+        git.write(git.read.sub("  push)", "  ls-remote) echo '#{'b' * 40} refs/heads/x' ;;\n  push)"))
+        FileUtils.mkdir_p(fake.join("files", File.dirname(path)))
+        fake.join("files", path).write(change.file_operations.sole.last.content) # the branch has it
+        stub_request(:post, "https://api.github.com/repos/hostilecity/op-works/pulls").to_return(status: 201, body: { number: 42, html_url: "https://github.com/hostilecity/op-works/pull/42" }.to_json, headers: { "Content-Type" => "application/json" })
+        pushes = tool_calls("git", "push").size
+        change.plan_again!(actor: operator)
+        propose
+        expect(change.reload).to have_attributes(state: "waiting_for_approval", head_sha: "b" * 40, base_sha: main_sha, pr_number: 42)
+        expect(tool_calls("git", "push").size).to eq(pushes)
+      end
+
+      it "ends a change whose rules were all taken out before anything was pushed" do
+        change = opened
+        TenantAccessRequest.new(tenant: fleet, operation: "unegress", params: { id: change.files.first.dig("tenant_access", "state", "egress", 0, "id") }).submit!(actor: operator)
+        propose
+        expect(change.reload).to have_attributes(state: "failed", failure: "every rule in it was taken out again, so there's nothing to change", plan_again?: false, joined_from: nil)
+        expect(tool_calls("git", "push")).to be_empty
+        expect(add("Stripe")).not_to eq(change)
+      end
+
+      it "puts no plan up for a change that ended meanwhile" do
+        change = opened
+        during_plans(-> { change.reload.failed!(from: "proposing", message: "Interrupted") })
+        propose
+        expect(change.reload).to have_attributes(state: "failed", failure: "Interrupted", plan_hash: nil, replan?: true)
+      end
     end
 
     def joined_again(change)

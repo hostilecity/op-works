@@ -49,6 +49,7 @@ RSpec.describe TenantAccessRequest do
     ChangeRequest.where(kind: "access").delete_all
 
     change = request("add_rule", source: "tenant:fleet", targets: [ "stg-shadetree/https" ]).submit!(actor: operator)
+    change.update!(joined_from: nil) # one a worker from before 2026-12-23 is preparing, which wouldn't look for more
     expect(request("note").refusal).to eq("Change ##{change.id} for shadetree's rules is being planned: add to it once its plan waits for approval.")
     change.update!(state: "applying", approved_plan_hash: "p" * 64)
     expect(request("note").refusal).to eq("Change ##{change.id} for shadetree's rules is being applied: change them again once it's done.")
@@ -167,12 +168,64 @@ RSpec.describe TenantAccessRequest do
       expect(form.submit!(actor: operator)).to eq(change)
       expect(change.reload).to have_attributes(state: "proposing", title: "Edit a note in shadetree's rules; edit lb's rule in shadetree")
       expect(state_of(change)["egress"].sole["reason"]).to eq("Errors") # the change's file, not main's
-      expect(change.joined_from).to include("operation_title" => "Edit lb's rule in shadetree")
+      expect(change.joined_from).to eq("operations" => [ "Edit a note in shadetree's rules", "Edit lb's rule in shadetree" ])
       expect(AuditEvent.where(action: Audit::Actions::CHANGE_JOINED).count).to eq(1)
-      expect(request("note").submit_label).to eq("Open change") # proposing again: not joinable
+      expect(request("note").submit_label).to eq("Add to change ##{change.id}") # and while it is prepared again
 
       change.update!(state: "waiting_for_approval", joined_from: nil, title: "y" * 110)
       expect(request("note", id: "r000001", reason: "z").submit!(actor: operator).title).to eq("Change tenant shadetree's rules")
+    end
+
+    it "joins the change while it is being prepared, starting no run of its own, by two operators at once and a dozen times" do
+      change = request("note", id: "e000001", reason: "Errors").submit!(actor: operator)
+      expect(change).to be_proposing
+      other = create(:operator, email: "other@example.com")
+      %w[One Two Three].each { OpnsenseAlias.create!(name: _1, alias_type: "host", seen_at: Time.current) }
+      first, second = %w[One Two].map { |name| request("egress", alias: name, ports: "443", protocol: "TCP").tap(&:valid?) } # both looked before either sent
+      expect([ first.submit!(actor: operator), second.submit!(actor: other) ]).to eq([ change, change ])
+      9.times { |i| request("egress", alias: "Three", ports: (8000 + i).to_s, protocol: "TCP").submit!(actor: operator) }
+      expect(state_of(change.reload)["egress"].map { _1["alias"] }).to eq([ "Sentry", "One", "Two", *[ "Three" ] * 9 ])
+      expect(state_of(change)["egress"].first["reason"]).to eq("Errors")
+      gone = state_of(change)["egress"].last["id"]
+      expect(request("unegress", id: gone).submit!(actor: operator)).to eq(change)
+      expect(state_of(change.reload)["egress"].map { _1["id"] }).not_to include(gone)
+      expect(Run.where(job_type: "propose").count).to eq(1)
+      expect(change.approve!(actor: operator, plan_hash: "p" * 64)).to be(false)
+      expect(ChangeRequest.pending).to eq([ change ])
+    end
+
+    it "takes back the approval of a plan without the rule: whichever of the two comes first, none is approved unseen" do
+      change = request("note", id: "e000001", reason: "Errors").submit!(actor: operator)
+      change.update!(state: "waiting_for_approval", pr_number: 74, head_sha: "a" * 40, base_sha: "b" * 40, plan_hash: "p" * 64, joined_from: nil)
+      page = ChangeRequest.find(change.id) # as the approver's page has it
+      form = request("note", id: "r000001", reason: "z")
+      form.submit!(actor: operator)
+      expect(page.approve!(actor: operator, plan_hash: "p" * 64)).to be(false)
+
+      change.reload.update!(state: "waiting_for_approval", joined_from: nil)
+      late = request("note", id: "e000001", reason: "later").tap(&:valid?)
+      expect(change.approve!(actor: operator, plan_hash: "p" * 64)).to be(true)
+      expect(late.submit!(actor: operator)).to be_nil
+      expect(late.errors.full_messages).to eq([ "Change ##{change.id} for shadetree's rules is being applied: change them again once it's done." ])
+    end
+
+    it "joins one that couldn't be prepared, whose rules a new change would leave behind, and tries it again" do
+      change = request("note", id: "e000001", reason: "Errors").submit!(actor: operator)
+      change.failed!(from: "proposing", message: "git clone exited with status 128")
+      expect(change.reload).to have_attributes(state: "failed", plan_again?: true, replan?: true)
+      expect(ChangeRequest.plan_again).to eq([ change ])
+      expect(request("note", id: "r000001", reason: "z").submit!(actor: operator)).to eq(change)
+      expect(change.reload).to have_attributes(state: "proposing", failure: nil)
+      expect(state_of(change)["egress"].sole["reason"]).to eq("Errors")
+      expect(Run.where(job_type: "propose").count).to eq(2)
+
+      change.update!(state: "failed", pr_number: 74, head_sha: "a" * 40, replan_head_sha: "a" * 40, joined_from: nil) # pushed, and its plan refused
+      expect(request("note", id: "r000001", reason: "y").submit!(actor: operator)).to eq(change)
+      expect(change.reload).to have_attributes(state: "proposing", replan_head_sha: nil, joined_from: { "operations" => [ "Edit a note in shadetree's rules" ] })
+      change.update!(state: "failed")
+      expect(change.reject!(actor: operator)).to be(true)
+      expect(change.reload.joined_from).to be_nil
+      expect(request("note").held.change).to be_nil
     end
 
     it "refuses a join the open change moved on from in between" do

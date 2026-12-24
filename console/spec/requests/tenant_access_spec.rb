@@ -97,6 +97,31 @@ RSpec.describe "Tenant access", :signed_in, type: :request do
     expect(rows("outbound_heading").first).to eq([ "Sentry alias", "443/tcp https", "Errors and traces", "Active" ])
   end
 
+  # Owner, 2026-12-23: the button was off for a minute after each rule, while the change was being planned.
+  it "goes on taking rules while the change is prepared, and once it couldn't be" do
+    tenant_file!("shadetree", { "vms" => vms, "rules" => [ lb_rule ], "egress" => egress })
+    post change_tenant_access_path("shadetree"), params: { origin: "shadetree", tenant_access_request: { operation: "unegress", id: "e000001" } }
+    change = ChangeRequest.order(:id).last
+    tab
+    expect(page.at_css("#add_outbound")).to have_attributes(name: "a")
+    expect(page.at_css("#add_outbound_refused")).to be_nil
+    expect(page.at_css(".pend-bar").text.squish).to start_with("Change ##{change.id} is being planned")
+    expect(page.css("#rule-r000001 .row-menu-button")).to be_present
+    tab(drawer: "outbound")
+    expect(page.at_css("#add_outbound_drawer button[type=submit]").text.squish).to eq("Add to change ##{change.id}")
+    post change_tenant_access_path("shadetree"), params: { origin: "shadetree", tenant_access_request: { operation: "note", id: "r000001", reason: "Tunnel" } }
+    expect(response).to redirect_to(change_request_path(change))
+
+    change.reload.failed!(from: "proposing", message: "git clone exited with status 128")
+    tab
+    expect(page.at_css(".pend-bar").text.squish).to start_with("Change ##{change.id} couldn't be checked").and include("git clone exited with status 128")
+    expect(page.at_css("#add_outbound")).to have_attributes(name: "a")
+    get change_request_path(change)
+    expect(page.css("#change_notice button").map(&:text)).to eq([ "Try again", "Reject" ])
+    post plan_again_change_request_path(change)
+    expect(flash[:notice]).to eq("Planning the change again. The new plan will wait for your approval.")
+  end
+
   it "says why there's no rule yet: nothing exposed, or no rules" do
     PortExposure.delete_all
     tab
