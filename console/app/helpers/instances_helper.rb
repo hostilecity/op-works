@@ -188,6 +188,9 @@ module InstancesHelper
   # keeps that time (at), for the exact time on hover.
   InstanceSignal = Data.define(:label, :value, :detail, :level, :tab, :anchor, :subject, :cause, :reasons, :at) do
     def initialize(anchor: nil, subject: nil, cause: nil, reasons: [], at: nil, **rest) = super
+
+    # What is wrong, alone: a Services reason about backups or the agent says so in its value, the rest need their label.
+    def words = cause.in?([ nil, :check ]) ? "#{label} #{value.downcase_first}" : value
   end
 
   # The Services signal's words and levels for a backup check and a fleet agent's liveness that need attention.

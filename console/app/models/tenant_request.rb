@@ -44,6 +44,14 @@ class TenantRequest
     state_bucket_refusal
   end
 
+  # The same in the button's place on the list, or nil.
+  def self.short_refusal
+    if (busy = Tenant.networked.where.not(state: "ready").order(:id).first) then "Finish #{busy.state == 'deleting' ? 'deleting' : 'creating'} #{busy.name} first"
+    elsif (open = ChangeRequest.pending.find_by(target_path: Generated::TenantsFile::PATH)) then "Finish change ##{open.id} first"
+    elsif state_bucket_refusal then "Set up the state bucket first"
+    end
+  end
+
   # A new tenant's state goes under tenants/<name>, so the state bucket integration must list tenants/ among its prefixes
   # (the owner widened the account's access to it, 2026-12-13), and name the bucket backend.tf writes. Write its root
   # (TenantRootRequest) is refused the same way.
