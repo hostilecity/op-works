@@ -71,7 +71,7 @@ module Runs
       @integrations = @integrations.merge("vsphere" => vsphere)
       @credentials = @credentials.merge("vsphere" => password)
     rescue CredentialBox::Unreadable, CredentialBox::NoKey
-      raise Runs::Failure.new("error", "the vSphere credential can't be opened by this worker: test it in Settings. Nothing was measured")
+      raise Runs::Failure.new("error", "the ESXi host's credential can't be opened by this worker: test it in Settings. Nothing was measured")
     end
 
     # The play's reports, one debug line per subject ("msg": "OP_WORKS_SIZE [kind, subject, bytes, capacity]"), each

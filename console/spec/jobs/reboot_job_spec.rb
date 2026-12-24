@@ -134,7 +134,7 @@ RSpec.describe Runs::RebootJob do
       not_rebooted("vSphere didn't answer")
       expect(lines(Run.last)).to eq([ "vSphere: esxi.lan didn't answer [vsphere_password]", "Failed: web-1 was not rebooted: vSphere didn't answer." ])
       allow_any_instance_of(Integration).to receive(:credential).and_raise(CredentialBox::Unreadable)
-      not_rebooted("the vSphere credential can't be opened: test it in Settings")
+      not_rebooted("the ESXi host's credential can't be opened: test it in Settings")
     end
 
     it "was not rebooted when the host refused the restart, which asked for nothing" do

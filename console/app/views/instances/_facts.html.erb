@@ -7,7 +7,7 @@
       <% if instance.dns_name %><small><%= instance.ipv4 || (instance.power_state == "off" ? "No IP while stopped" : "No IP known") %></small><% end %>
     <% else %>None yet<% end %>
   </dd></div>
-  <div><dt>Size</dt><dd><% if instance.size %><%= instance.num_cpus %> vCPU, <%= instance.memory_gb %> GB<small><%= [ instance_disks_words, ("as the plan declares" unless instance.in_state) ].compact.join(", ") %></small><% else %>Not known<% end %></dd></div>
+  <div><dt>Size</dt><dd><% if instance.size %><%= instance.num_cpus %> vCPU, <%= instance.memory_gb %> GB<small><%= [ instance_disks_words, ("as the plan declares" unless instance.in_state) ].compact.join(", ") %></small><% else %>Unknown<% end %></dd></div>
   <div><dt>System</dt><dd><%= instance_system_fact %></dd></div>
   <div><dt>Tenant</dt><dd><%= tenant_label(instance.tenant, link: true) %><small><%= instance_network_fact(instance) %></small></dd></div>
 </dl>

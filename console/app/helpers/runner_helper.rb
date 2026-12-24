@@ -45,9 +45,9 @@ module RunnerHelper
   # [words, pill class] for a job's Result.
   def runner_result(job)
     return [ "Running", "info" ] if job["status"] == "in_progress"
-    return [ job["status"].to_s.humanize.presence || "Not known", "off" ] unless job["status"] == "completed"
+    return [ job["status"].to_s.humanize.presence || "Unknown", "off" ] unless job["status"] == "completed"
 
-    RESULTS.fetch(job["conclusion"].to_s) { [ job["conclusion"].to_s.humanize.presence || "Not known", "off" ] }
+    RESULTS.fetch(job["conclusion"].to_s) { [ job["conclusion"].to_s.humanize.presence || "Unknown", "off" ] }
   end
 
   def runner_took(job, now: Time.current)
@@ -68,7 +68,7 @@ module RunnerHelper
   RUNNER_DOCKER = { "active" => "Available to jobs", "inactive" => "Installed, not running", "not_for_jobs" => "Installed, not available to jobs",
                     "not_installed" => "Not installed" }.freeze
 
-  def runner_docker(vm) = RUNNER_DOCKER.fetch(vm["docker"].to_s, "Not known")
+  def runner_docker(vm) = RUNNER_DOCKER.fetch(vm["docker"].to_s, "Unknown")
 
   # "31% of the disk; cleaned at 80%", as far as the read has it.
   def runner_disk(vm)

@@ -146,7 +146,7 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
 
     instance.update!(memory_mb: nil)
     expect(reasons).to eq([ "Refresh first: its size isn't known yet" ])
-    expect(page.at_css("#resize .setting-state").text).to eq("Not known")
+    expect(page.at_css("#resize .setting-state").text).to eq("Unknown")
     instance.update!(in_state: false, memory_mb: 2048)
     expect(reasons.first).to eq("Not created yet")
     instance.update!(in_state: true, protected: true)

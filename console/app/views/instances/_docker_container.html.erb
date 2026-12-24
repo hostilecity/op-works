@@ -9,7 +9,7 @@
     <dl class="svc-dl">
       <dt>State</dt><dd><%= [ docker_state(container).first, docker_since(container)&.downcase_first ].compact.join(", ") %></dd>
       <dt>Health check</dt><dd><%= container.health ? container.health.capitalize : "None" %></dd>
-      <dt>Image</dt><dd class="font-mono text-xs wrap-anywhere"><%= container.image || "Not known" %></dd>
+      <dt>Image</dt><dd class="font-mono text-xs wrap-anywhere"><%= container.image || "Unknown" %></dd>
       <% unless container.newer.nil? %><dt>Newer build</dt><dd><%= container.newer ? "Yes" : "No" %></dd><% end %>
       <dt>Ports</dt><dd><%= docker_ports(container) %></dd>
       <dt>After a restart</dt><dd><%= container.starts_itself ? "Starts by itself" : "Stays stopped" %></dd>

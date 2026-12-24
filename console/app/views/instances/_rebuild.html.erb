@@ -14,7 +14,7 @@
   <div class="setting-row">
     <h3 id="rebuild_heading">Image</h3>
     <div class="setting-state">
-      <% if running %><span class="font-mono text-[13px] break-all"><%= running %></span><% else %><span class="text-muted">Not known</span><% end %>
+      <% if running %><span class="font-mono text-[13px] break-all"><%= running %></span><% else %><span class="text-muted">Unknown</span><% end %>
       <% unless current.nil? %><span id="rebuild_image_state" class="<%= current ? "pill-ok" : "pill-new" %>"><%= current ? "Up to date" : "Update available" %></span><% end %>
     </div>
     <%# A failed rebuild's own change stops another one: its page, linked below, is where it goes on. %>

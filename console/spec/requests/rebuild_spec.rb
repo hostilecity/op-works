@@ -340,7 +340,7 @@ RSpec.describe "Rebuild", :signed_in, type: :request do
       vm_access!
       instance.update!(guest_id: "otherGuest", ovf_path: nil)
       settings
-      expect(text("#rebuild")).to eq("Image Not known No image for its operating system")
+      expect(text("#rebuild")).to eq("Image Unknown No image for its operating system")
       Image.update_all(promoted_at: nil)
       allow(VmRequest).to receive(:image).and_return({ label: "x", ovf_path: "relative.ova" })
       instance.update!(guest_id: "debian11_64Guest", ovf_path: old_image)
