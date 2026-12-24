@@ -129,8 +129,10 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       fleet_tenant.update!(state: "deleting")
       get legacy_tenant_path("fleet")
       expect(page.at_css("#move_refused").text).to include("No new tenant can take its instances yet: create one on Tenants, and move them once it's ready with its root written.")
+      expect(page.at_css("#legacy_network_empty")).to be_nil
       Instance.where(tenant: "legacy/fleet").update_all(removed_at: Time.current)
       get legacy_tenant_path("fleet")
+      expect(page.at_css("#legacy_network_empty").text).to eq("An empty legacy network can be retired in OPNsense.")
       expect(page.at_css("#move_refused").text).to include("fleet (Legacy) has no instances left to move.")
     end
 

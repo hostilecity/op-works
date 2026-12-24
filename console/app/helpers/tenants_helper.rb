@@ -66,9 +66,6 @@ module TenantsHelper
       TenantSignal.new(label: "Access", value: "#{pluralize(page.access.grants_in, 'rule')} in, #{page.access.grants_out} out", detail: "Enforced by OPNsense", level: :none, tab: "access") ]
   end
 
-  # A tenant deletion's hand step (ACCESS-SEGMENTS part 5): OPNsense refused the unassignment, and the owner makes it.
-  def unassign_by_hand?(tenant) = tenant.state == "deleting" && tenant.deletion_step == :unassign && tenant.note.present? && !tenant.unassigning?
-
   def unchecked_hand_step?(tenant) = tenant.note.to_s.start_with?(Runs::TenantUnassignJob::UNCHECKED)
 
   # The list with these filters and changes.
@@ -126,7 +123,7 @@ module TenantsHelper
     case (target = row.status.target)
     when ChangeRequest then change_request_path(target)
     when :changes then tenant_page_path(row.tenant, tab: "activity")
-    when :assign then tenant_page_path(row.tenant, anchor: "assign")
+    when :assign, :delete then tenant_page_path(row.tenant, anchor: target.to_s)
     when :root then tenant_page_path(row.tenant, anchor: "root_heading")
     when Array then target.last ? instance_signal_path(*target) : instance_path(target.first)
     end
