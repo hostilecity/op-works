@@ -1,7 +1,7 @@
-<%# A VM's Services tab as a marketplace (SERVICES-MARKETPLACE, FR-4.1, FR-4.2; mockups services-v3-marketplace.html,
-    services-v3-empty.html, services-v3-scale.html): a card per catalog service, installed first, with search, an
-    Installed / Available filter and category chips, all query parameters so a filtered tab can be linked. Install opens
-    a dialog; Remove is on each service's own tab. %>
+<%# A VM's Services tab as a marketplace (SERVICES-MARKETPLACE, FR-4.1, FR-4.2) in the approved look (NEW-LOOK; mockup
+    instance-page-v3.html): the Ansible check of them all, then a row per catalog service, installed first, with search, an
+    Installed / Available filter and a category, all query parameters so a filtered tab can be linked. Install opens a
+    dialog; Remove is on each service's own tab. %>
 <%# locals: (instance:, marketplace:) %>
 <% row = InstanceService.for(instance) %>
 <% check = ServiceCheck.latest_for(instance) %>
@@ -11,87 +11,69 @@
 <% searched = marketplace.filtered(q: filters[:q]) %>
 <% in_category = marketplace.filtered(q: filters[:q], category: filters[:category]) %>
 <% shown = marketplace.filtered(**filters) %>
-<section class="flex flex-col gap-4" aria-labelledby="services_heading">
-  <div class="mk-head">
-    <h2 id="services_heading">Services on <%= instance.name %></h2>
-    <% if row&.any? %>
-      <span class="aside">
-        <%# While a check is on its way, its run and Checking, not the result it replaces; the page refreshes when it ends. %>
-        <% if (running = service_check_run(instance)) %>
-          <span><%= link_to run_path(running), class: "text-primary", id: "services_check_run" do %>Ansible check started <%= time_ago(running.started_at || running.created_at) %><% end %>:</span>
-        <% elsif check %>
-          <span><%= link_to run_path(check.run), class: "text-primary", id: "services_check_run" do %>Ansible check <%= time_ago(check.checked_at) %><% end %>:</span>
-        <% end %>
-        <%= service_check_status(check, running:) %> ·
-        <%= button_to "Check now", check_services_instance_path(instance), method: :post, class: "cursor-pointer font-medium text-primary", form: { class: "inline" } %>
-        <%# SERVICES-CHECK-APPROVE: drift, or an apply that stopped outside any service; a failed card offers it itself. %>
-        <% if marketplace.check_and_approve? && marketplace.cards.none? { _1.state == :failed } %>
-          · <%= button_to "Check and approve", check_approve_services_instance_path(instance), method: :post, class: "cursor-pointer font-medium text-primary", form: { class: "inline" } %>
-        <% end %>
-      </span>
-    <% end %>
-  </div>
+<section class="tl in" aria-labelledby="services_heading">
+  <h2 id="services_heading" class="sr-only">Services on <%= instance.name %></h2>
   <% refused = @services_request %>
   <% if refused&.errors&.any? && !(refused.operation == "install" && params[:install].present? && marketplace.card(refused.service)&.entry&.ansible?) %>
-    <div class="notice-alert" role="alert"><div>Nothing was opened. <%= refused.errors.full_messages.to_sentence %></div></div>
+    <div class="notice-alert mb-5" role="alert"><div>Nothing was opened. <%= refused.errors.full_messages.to_sentence %></div></div>
   <% end %>
   <% if marketplace.catalog.nil? %>
-    <p class="hint">Services can be added once a plan has recorded the catalog from main: Refresh on Instances.</p>
+    <div class="blank"><strong>No services to add yet</strong><small>Services can be added once a plan has recorded the catalog from main: Refresh on Instances.</small></div>
   <% elsif row.nil? %>
-    <p class="hint">Not recorded yet: the next plan of <%= instance.tenant_label %> records what main says.</p>
+    <%= render "shared/banner", kind: :warn, title: "Not recorded yet", detail: "The next plan of #{instance.tenant_label} records what main says." %>
   <% elsif row.state == "edited" %>
-    <p><%= status(:warn, "Its services file isn't the console's, or was edited since") %></p>
-    <p class="hint font-mono text-xs break-all"><%= row.path %>: <%= row.problem %></p>
+    <%= render "shared/banner", kind: :warn, title: "Its services file isn't the console's, or was edited since", detail: "#{row.path}: #{row.problem}" %>
   <% end %>
   <% if row&.any? && !Integration.for("vm_access").set_up? %>
-    <p class="hint">Checks and installs need Instance access: set it up in <%= link_to "Settings, Integrations", edit_integration_path("vm_access"), class: "text-primary" %>.</p>
+    <%= render "shared/banner", kind: :warn, title: "Checks and installs need Instance access", path: edit_integration_path("vm_access"), go: "Set it up" %>
   <% end %>
   <% if (failure = marketplace.failure) && failure.role.nil? && failure.run.job_type == "service_apply" && marketplace.request.pending_change.nil? %>
-    <p class="notice-alert" role="status">The last apply of <%= instance.name %>'s services didn't finish<%= ", at \"#{failure.task}\"" if failure.task %>: <%= failure.message&.delete_suffix(".") || "see the run" %>. <%= link_to "Open run ##{failure.run.id}", run_path(failure.run), class: "underline" %></p>
+    <%= render "shared/banner", kind: :bad, title: "The last apply of #{instance.name}'s services didn't finish", path: run_path(failure.run), go: "Open run",
+          detail: [ ("Stopped at \"#{failure.task}\"" if failure.task), failure.message&.delete_suffix(".") || "See the run" ].compact.join(": ") %>
   <% end %>
-  <% if marketplace.cards.any? %>
-    <div class="flex flex-col gap-2.5">
-      <div class="mk-top">
-        <%= form_with url: instance_path(instance), method: :get, class: "mk-search", role: "search" do %>
-          <%= hidden_field_tag :tab, "services", id: nil %>
-          <% if filters[:show] %><%= hidden_field_tag :show, filters[:show], id: nil %><% end %>
-          <% if filters[:category] %><%= hidden_field_tag :category, filters[:category], id: nil %><% end %>
-          <%= icon(:search, size: 16) %>
-          <label for="services_q" class="sr-only">Search services</label>
-          <%= search_field_tag :q, filters[:q], id: "services_q", placeholder: "Search services", autocomplete: "off" %>
-        <% end %>
-        <div class="mk-seg" role="group" aria-label="Show">
-          <% [ [ nil, "All", in_category.size ], [ "installed", "Installed", in_category.count(&:installed_group?) ], [ "available", "Available", in_category.count { !_1.installed_group? } ] ].each do |key, label, count| %>
-            <%= link_to "#{label} #{count}", link.(show: key), "aria-current": ("true" if filters[:show] == key) %>
-          <% end %>
-        </div>
+  <% if row&.any? %>
+    <%# While a check is on its way, its run and Checking, not the result it replaces; the page refreshes when it ends. %>
+    <% running = service_check_run(instance) %>
+    <% icon_name, color, words = service_check_row(check, running:) %>
+    <div class="card checked" id="services_check">
+      <div class="who">
+        <%= list_tile(icon_name, color) %>
+        <span><strong><%= words %></strong>
+          <% if running %><small><%= link_to run_path(running), class: "lk", id: "services_check_run" do %>Started <%= time_ago(running.started_at || running.created_at) %><% end %></small>
+          <% elsif check %><small><%= link_to run_path(check.run), class: "lk", id: "services_check_run" do %>Checked <%= time_ago(check.checked_at) %><% end %></small><% end %></span>
       </div>
-      <div class="mk-cats" role="group" aria-label="Category">
-        <%= link_to link.(category: nil), class: "mk-cat", "aria-current": ("true" unless filters[:category]) do %>All <span class="c"><%= searched.size %></span><% end %>
-        <% marketplace.categories(searched).each do |key, count| %>
-          <%= link_to link.(category: key), class: "mk-cat", "aria-current": ("true" if filters[:category] == key) do %><%= ServiceCatalog::CATEGORIES.fetch(key) %> <span class="c"><%= count %></span><% end %>
+      <div class="do">
+        <%= button_to "Check now", check_services_instance_path(instance), method: :post, class: "bs" %>
+        <%# SERVICES-CHECK-APPROVE: drift, or an apply that stopped outside any service; a failed row offers it itself. %>
+        <% if marketplace.check_and_approve? && marketplace.cards.none? { _1.state == :failed } %>
+          <%= button_to "Check and approve", check_approve_services_instance_path(instance), method: :post, class: "bs" %>
         <% end %>
       </div>
     </div>
+  <% end %>
+  <% if marketplace.cards.any? %>
+    <%= render "shared/filter_row", url: instance_path(instance), id: "service_filters", keep: { tab: "services", show: filters[:show] },
+          search: { value: filters[:q], placeholder: "Find a service", id: "services_q" },
+          segments: { label: "Show", items: [ [ nil, "All", in_category.size ], [ "installed", "Installed", in_category.count(&:installed_group?) ], [ "available", "Available", in_category.count { !_1.installed_group? } ] ]
+                                              .map { |key, label, count| [ label, link.(show: key), count, filters[:show] == key ] } },
+          selects: [ { name: :category, label: "Category", id: "services_category",
+                       options: options_for_select([ [ "Any category", "" ], *service_categories(marketplace, searched, filters[:category]).map { |key, count| [ "#{ServiceCatalog::CATEGORIES.fetch(key)} (#{count})", key ] } ], filters[:category]) } ],
+          clear: (link.(q: nil, show: nil, category: nil) if filters.compact.any?) %>
     <% if shown.empty? %>
-      <p class="hint"><%= filters[:q] ? "No service matches \"#{filters[:q]}\"." : "No service here." %> Services are Ansible roles added by a reviewed pull request (ADR 0009).</p>
-    <% elsif filters[:q] %>
-      <section class="mk-grp" aria-labelledby="services_found">
-        <div class="mk-grp-h"><h2 id="services_found">Searching "<%= filters[:q] %>"</h2><span><%= pluralize(shown.size, "result") %>, across names, descriptions and categories</span></div>
-        <div class="mk-cards"><% shown.sort_by { _1.installed_group? ? 0 : 1 }.each do |card| %><%= render "service_card", instance:, marketplace:, card: %><% end %></div>
-      </section>
+      <div class="blank" id="no_services"><strong><%= filters[:q] ? "No service matches \"#{filters[:q]}\"." : "No service here." %></strong><small>Services are Ansible roles added by a reviewed pull request (ADR 0009).</small></div>
     <% else %>
-      <% [ [ "services_installed", "Installed", shown.select(&:installed_group?), ("each has its own tab" if shown.select(&:installed_group?).all? { _1.entry.tab? && _1.state == :installed }) ], [ "services_available", "Available", shown.reject(&:installed_group?), nil ] ].each do |id, title, cards, aside| %>
+      <% groups = filters[:q] ? [ [ "services_found", "Searching \"#{filters[:q]}\"", shown.sort_by { _1.installed_group? ? 0 : 1 } ] ]
+                             : [ [ "services_installed", "Installed", shown.select(&:installed_group?) ], [ "services_available", "Available", shown.reject(&:installed_group?) ] ] %>
+      <% groups.each do |id, title, cards| %>
         <% next if cards.empty? %>
-        <section class="mk-grp" aria-labelledby="<%= id %>">
-          <div class="mk-grp-h"><h2 id="<%= id %>"><%= title %></h2><span><%= [ cards.size, aside ].compact.join(" · ") %></span></div>
-          <div class="mk-cards"><% cards.each do |card| %><%= render "service_card", instance:, marketplace:, card: %><% end %></div>
-        </section>
+        <h3 class="sh" id="<%= id %>"><%= title %></h3>
+        <ul class="list" role="list" aria-labelledby="<%= id %>"><% cards.each do |card| %><%= render "service_card", instance:, marketplace:, card: %><% end %></ul>
       <% end %>
     <% end %>
-    <p class="text-[12.5px] hint">Installing or removing a service opens a change for you to approve. Database backups are part of PostgreSQL: set them on its tab. To remove a service, open its tab and use Remove.</p>
+    <p class="more note">Installing or removing a service opens a change for you to approve.</p>
   <% end %>
 </section>
+<% content_for :dialogs do %>
 <% if (name = params[:install].presence) && (dialog_entry = marketplace.card(name.to_s)&.entry) && dialog_entry.ansible? %>
   <%= render dialog_entry.runner? ? "runner_dialog" : "service_dialog", instance:, marketplace:, entry: dialog_entry, operation: "install" %>
 <% elsif params[:install] == AccessControl::SERVICE && marketplace.card(AccessControl::SERVICE)&.state == :available %>
@@ -100,4 +82,5 @@
 <%# The fleet agent's Remove (FLEET-AGENT-SERVICE): it has no tab, so its dialog opens here. %>
 <% if (name = params[:remove].presence) && (remove_entry = marketplace.card(name.to_s)&.entry) && !remove_entry.tab? && marketplace.current.key?(remove_entry.name) %>
   <%= render "service_remove", instance:, marketplace:, entry: remove_entry %>
+<% end %>
 <% end %>

@@ -67,6 +67,18 @@ module DockerHelper
 
   def docker_kind(container) = container.rollback? ? "App, kept for rollback" : KINDS[container.kind]
 
+  # A container's row: [its tile's colour, its status's kind, the status].
+  def docker_row(container)
+    words, dot = docker_state(container)
+    color, kind = if dot == "bad" then %i[red bad]
+    elsif container.trouble then %i[amb warn]
+    elsif dot == "off" then %i[gry off]
+    elsif words == "Starting" then %i[blu run]
+    else %i[grn ok]
+    end
+    [ color, kind, words ]
+  end
+
   # [words, the dot's class]
   def docker_state(container)
     return [ "Restarting", "bad" ] if container.restarting?

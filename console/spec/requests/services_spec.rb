@@ -33,7 +33,7 @@ RSpec.describe "Services", :signed_in, type: :request do
       section = page.at_css("section[aria-labelledby=services_heading]").text
       expect(section).to include("Check failed", "Checks and installs need Instance access")
       expect(page.at_css("a[href='#{run_path(check.run)}']")).to be_present
-      expect(page.css("article.svc-card").map { [ _1.at_css("b").text, _1.at_css(".svc-pill").text ] })
+      expect(page.css("li.c-sv").map { [ _1.at_css("strong").text, _1.at_css(".stt > span:last-child").children.first.text.strip ] })
         .to eq([ %w[Docker Installed], %w[PostgreSQL Installed], [ "Cloudflare Access", "Not offered" ], [ "GitHub Actions runner", "Not offered" ], [ "Cloudflare Tunnel", "Available" ],
                  %w[Plausible Available], [ "Fleet agent", "Available" ] ])
       get instance_path(fleet, tab: "postgres")
@@ -46,7 +46,7 @@ RSpec.describe "Services", :signed_in, type: :request do
       expect(page.text).to include("Services can be added once a plan has recorded the catalog from main")
       StoredCatalog.record!(catalog:, commit_sha: "c" * 40)
       get instance_path(fleet, tab: "services")
-      expect(page.text).to include("Not recorded yet: the next plan of fleet (Legacy) records what main says.")
+      expect(page.text).to include("Not recorded yet", "The next plan of fleet (Legacy) records what main says.")
       record("fleet", state: "edited", problem: "not a file the console generated, or edited since")
       get instance_path(fleet, tab: "services")
       expect(page.text).to include("Its services file isn't the console's", "instance_fleet.services.yml: not a file the console generated")
@@ -75,7 +75,7 @@ RSpec.describe "Services", :signed_in, type: :request do
   # Check now's feedback (owner, 2026-12-17): when the check ran, as "N ago" with the exact time on hover; while a check
   # is on its way, Checking and its run instead of the result it replaces, until it ends and the page shows the new one.
   describe "Check now feedback" do
-    def head = page.at_css(".mk-head .aside")
+    def head = page.at_css("#services_check")
 
     # What the Overview's Health card says of its services.
     def health
@@ -93,10 +93,10 @@ RSpec.describe "Services", :signed_in, type: :request do
       check = travel_to(Time.utc(2026, 12, 17, 10, 0)) { checked("fleet", "in_sync") }
       travel_to(Time.utc(2026, 12, 17, 12, 5)) { get instance_path(fleet, tab: "services") }
       link = head.at_css("#services_check_run")
-      expect(link.text.squish).to eq("Ansible check about 2 hours ago")
+      expect(link.text.squish).to eq("Checked about 2 hours ago")
       expect(link["href"]).to eq(run_path(check.run))
       expect(link.at_css("time").to_h).to include("datetime" => "2026-12-17T10:00:00Z", "title" => "17 Dec 10:00 UTC")
-      expect(head.text).to include("In sync")
+      expect(head.text).to include("As they should be")
       travel_to(Time.utc(2026, 12, 17, 12, 5)) { expect(health.text).to eq("As they should be, checked about 2 hours ago") }
       expect(health.at_css("time").to_h).to include("datetime" => "2026-12-17T10:00:00Z", "title" => "17 Dec 10:00 UTC")
     end
@@ -112,26 +112,23 @@ RSpec.describe "Services", :signed_in, type: :request do
       post check_services_instance_path(fleet)
       run = Run.last
       follow_redirect!
-      expect(head.text.squish).to include("Ansible check started less than a minute ago: Checking")
+      expect(head.text.squish).to include("Checking Started less than a minute ago")
       expect(head.text).not_to include("Check failed")
       expect(head.at_css("#services_check_run")["href"]).to eq(run_path(run))
-      expect(head.at_css(".chip").text).to eq("Checking")
-      expect(page.at_css("article.svc-card").text).to include("Checking")
+      expect(head.at_css("strong").text).to eq("Checking")
       # The page listens for runs, so the worker's claim and finish refresh it (Run#broadcast_state).
       expect(page.css("turbo-cable-stream-source").map { Turbo::StreamsChannel.verified_stream_name(_1["signed-stream-name"]) }).to include("runs")
 
       run.claim!(worker: "w1")
       get instance_path(fleet, tab: "services")
-      expect(head.at_css(".chip").text).to eq("Checking")
+      expect(head.at_css("strong").text).to eq("Checking")
       ServiceCheck.create!(tenant: "legacy/fleet", name: "fleet", run:, state: "in_sync", changed_tasks: 0, checked_at: Time.current)
       allow(Turbo::StreamsChannel).to receive(:broadcast_refresh_later_to).and_call_original
       run.finish!("succeeded")
       expect(Turbo::StreamsChannel).to have_received(:broadcast_refresh_later_to).with(:runs)
       get instance_path(fleet, tab: "services")
-      expect(head.text.squish).to include("Ansible check less than a minute ago: In sync")
+      expect(head.text.squish).to include("As they should be Checked less than a minute ago")
       expect(head.at_css("#services_check_run")["href"]).to eq(run_path(run))
-      expect(head.at_css(".chip")).to be_nil
-      expect(page.at_css("article.svc-card").text).to include("In step")
       expect(page.css("turbo-cable-stream-source").map { Turbo::StreamsChannel.verified_stream_name(_1["signed-stream-name"]) }).not_to include("runs")
       expect(health.text).to eq("As they should be, checked less than a minute ago")
     end
@@ -142,7 +139,7 @@ RSpec.describe "Services", :signed_in, type: :request do
       post check_services_instance_path(fleet)
       run = Run.last
       about = -> { get(instance_path(fleet, tab: "plausible")).then { page.at_css("section[aria-labelledby=about_heading]") } }
-      expect(about.call.at_css("#about_check_run").ancestors("dd").first.text.squish).to eq("Checking · started less than a minute ago")
+      expect(about.call.at_css("#about_check_run").ancestors("dd").first.text.squish).to eq("Checkingstarted less than a minute ago")
       expect(about.call.text).not_to include("Check failed")
       expect(about.call.at_css("#about_check_run")["href"]).to eq(run_path(run))
       ServiceCheck.create!(tenant: "legacy/fleet", name: "fleet", run:, state: "in_sync", changed_tasks: 0, checked_at: Time.current)
@@ -257,7 +254,7 @@ RSpec.describe "Services", :signed_in, type: :request do
     it "shows a policy that is applied, and why nothing was opened" do
       record("fleet", services: { "docker" => {}, "postgres" => postgres, "backup_agent" => { "method" => "pgbackrest", "databases" => %w[cmdb_production], "at" => "03:00" } })
       get instance_path(fleet, tab: "postgres")
-      expect(page.at_css("section[aria-labelledby=backups_heading]").text.squish).to include("pgBackRestFull on Sundays, differential other days, WAL continuously", "At03:00 UTC", "cmdb_production")
+      expect(page.at_css("section[aria-labelledby=backups_heading]").text.squish).to include("pgBackRestFull on Sundays, differential other days, WAL continuously", "Daily at 03:00 UTC, full on Sundays, kept about 4 weeks", "cmdb_production")
 
       bucket!
       post change_backups_instance_path(fleet), params: { backup_policy: { backup_method: "pg_dump", databases: "cmdb_production, cmdb_other", interval: "daily", at: "9am" } }

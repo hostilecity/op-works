@@ -1,73 +1,61 @@
-<%# Hygiene (SERVICE-TABS-POSTGRES; mockup services-v3-postgres.html), from the last read: tables over 20% dead rows
-    (VACUUM ANALYZE), bloated indexes (reindex concurrently), sessions idle in a transaction (End session) and queries
-    running over 5 minutes, unused indexes (dropped in the app's migrations, never by the console), and a newer minor
-    version (upgraded from the Version tile). A statement shows with every literal as $n: values never reach a page. %>
+<%# Hygiene (SERVICE-TABS-POSTGRES, NEW-LOOK), from the last read, a row each: tables over 20% dead rows (VACUUM ANALYZE),
+    bloated indexes (reindex concurrently), sessions idle in a transaction (End session) and queries running over 5
+    minutes, unused indexes (dropped in the app's migrations, never by the console), and a newer minor version (upgraded
+    from Version above). A statement shows with every literal as $n: values never reach a page. %>
 <%# locals: (instance:, read:) %>
 <% newer = read.newer_version %>
+<% console = MoveRequest.console_vm?(instance) %>
 <% count = read.dead.size + read.bloat.size + read.sessions.size + read.unused.size + (newer ? 1 : 0) %>
-<section class="pg-sec scroll-mt-4" id="hygiene" aria-labelledby="pg_hygiene_heading">
-  <div class="pg-sec-h"><h2 id="pg_hygiene_heading">Hygiene</h2><span class="aside"><%= count.zero? ? "Nothing to look at" : "#{count} to look at" %></span></div>
+<% act = ->(text, dialog, **params) { link_to text, instance_path(instance, tab: "postgres", dialog:, **params, anchor: "hygiene"), class: "bs" } %>
+<section class="card scroll-mt-4" id="hygiene" aria-labelledby="pg_hygiene_heading">
+  <div class="ch"><h2 id="pg_hygiene_heading">Hygiene</h2><span><%= count.zero? ? "Nothing to look at" : "#{count} to look at" %></span></div>
   <ul>
     <% read.dead.each do |t| %>
-      <li class="pg-row">
-        <%= status(:warn, "") %>
-        <div class="t">
-          <b><span class="font-mono"><%= t["table"] %></span> is <%= pg_pct(pg_dead_pct(t["live"], t["dead"])) %> dead rows</b>
-          <p class="pg-small"><%= t["database"] %> · autovacuum last finished <%= pg_when(t["autovacuum"]).then { _1 == "Never" ? "never, since the statistics began" : _1.downcase_first } %>.</p>
-          <div class="al"><%= link_to "VACUUM ANALYZE", instance_path(instance, tab: "postgres", dialog: "vacuum", database: t["database"], schema: t["schema"], table: t["table"], anchor: "hygiene"), class: "btn-outline btn-sm2" %></div>
-        </div>
+      <li class="it">
+        <%= list_tile(:warning, :amb) %>
+        <div><strong><span class="mono"><%= t["table"] %></span> is <%= pg_pct(pg_dead_pct(t["live"], t["dead"])) %> dead rows</strong>
+          <small><%= t["database"] %> · autovacuum last finished <%= pg_when(t["autovacuum"]).then { _1 == "Never" ? "never, since the statistics began" : _1.downcase_first } %>.</small></div>
+        <%= act.("VACUUM ANALYZE", "vacuum", database: t["database"], schema: t["schema"], table: t["table"]) %>
       </li>
     <% end %>
     <% read.bloat.each do |i| %>
-      <li class="pg-row">
-        <%= status(:warn, "") %>
-        <div class="t">
-          <b><span class="font-mono"><%= i["index"] %></span> is about <%= pg_pct(i["bloat_pct"]) %> bloat (<%= pg_bytes(i["bloat_bytes"]) %>)</b>
-          <p class="pg-small">On <span class="font-mono"><%= i["table"] %></span> in <%= i["database"] %>. Estimated from the catalog's statistics, not measured.</p>
-          <div class="al"><%= link_to "Reindex concurrently", instance_path(instance, tab: "postgres", dialog: "reindex", database: i["database"], schema: i["schema"], index: i["index"], anchor: "hygiene"), class: "btn-outline btn-sm2" %></div>
-        </div>
+      <li class="it">
+        <%= list_tile(:warning, :amb) %>
+        <div><strong><span class="mono"><%= i["index"] %></span> is about <%= pg_pct(i["bloat_pct"]) %> bloat (<%= pg_bytes(i["bloat_bytes"]) %>)</strong>
+          <small>On <span class="mono"><%= i["table"] %></span> in <%= i["database"] %>. Estimated from the catalog's statistics, not measured.</small></div>
+        <%= act.("Reindex concurrently", "reindex", database: i["database"], schema: i["schema"], index: i["index"]) %>
       </li>
     <% end %>
     <% read.idle_sessions.each do |s| %>
-      <li class="pg-row">
-        <%= status(:warn, "") %>
-        <div class="t">
-          <b>A session idle in a transaction for <%= pg_duration(s["seconds"]) %></b>
-          <p class="pg-small"><span class="font-mono"><%= s["application"].presence || "no application name" %></span> · pid <%= s["pid"] %> · <%= s["database"] %> · <span class="font-mono break-all"><%= s["statement"] %></span> (values hidden)</p>
-          <% if s["database"].to_s.match?(Runs::Parameters::IDENTIFIER) %>
-            <div class="al"><%= link_to "End session", instance_path(instance, tab: "postgres", dialog: "terminate", pid: s["pid"], started: s["started"], database: s["database"], anchor: "hygiene"), class: "btn-outline btn-sm2" %></div>
-          <% else %>
-            <p class="pg-small mt-1.5"><%= Runs::PostgresMaintenanceJob.unquotable(s) %></p>
-          <% end %>
-        </div>
+      <% named = s["database"].to_s.match?(Runs::Parameters::IDENTIFIER) %>
+      <li class="it">
+        <%= list_tile(:clock, :amb) %>
+        <div><strong>A session idle in a transaction for <%= pg_duration(s["seconds"]) %></strong>
+          <small><span class="mono"><%= s["application"].presence || "no application name" %></span> · pid <%= s["pid"] %> · <%= s["database"] %> · <span class="mono"><%= s["statement"] %></span> (values hidden)</small>
+          <% unless named %><small><%= Runs::PostgresMaintenanceJob.unquotable(s) %></small><% end %></div>
+        <% if named %><%= act.("End session", "terminate", pid: s["pid"], started: s["started"], database: s["database"]) %><% end %>
       </li>
     <% end %>
     <% read.long_queries.each do |s| %>
-      <li class="pg-row">
-        <%= status(:warn, "") %>
-        <div class="t">
-          <b>A query running for <%= pg_duration(s["seconds"]) %></b>
-          <p class="pg-small"><span class="font-mono"><%= s["application"].presence || "no application name" %></span> · pid <%= s["pid"] %> · <%= s["database"] %> · <span class="font-mono break-all"><%= s["statement"] %></span> (values hidden)</p>
-        </div>
+      <li class="it">
+        <%= list_tile(:clock, :amb) %>
+        <div><strong>A query running for <%= pg_duration(s["seconds"]) %></strong>
+          <small><span class="mono"><%= s["application"].presence || "no application name" %></span> · pid <%= s["pid"] %> · <%= s["database"] %> · <span class="mono"><%= s["statement"] %></span> (values hidden)</small></div>
       </li>
     <% end %>
     <% if read.long_queries.empty? %>
-      <li class="pg-row"><%= status(:ok, "") %><div class="t"><b>No long-running queries</b><p class="pg-small">None over 5 min at the last read.</p></div></li>
+      <li class="it"><%= list_tile(:check, :grn) %><div><strong>No long-running queries</strong> <small>None over 5 min at the last read.</small></div></li>
     <% end %>
     <% read.unused.each do |i| %>
-      <li class="pg-row">
-        <span class="ico-info"><%= icon(:info, size: 16) %></span>
-        <div class="t">
-          <b><span class="font-mono"><%= i["index"] %></span>: <%= pg_bytes(i["bytes"]) %>, no scans<%= " in #{time_ago_in_words(Time.zone.at(i['since']))}" if i["since"] %></b>
-          <p class="pg-small">On <span class="font-mono"><%= i["table"] %></span> in <%= i["database"] %>, since the statistics were reset. Drop it in the app's migrations; the console doesn't drop indexes.</p>
-        </div>
+      <li class="it">
+        <%= list_tile(:info, :gry) %>
+        <div><strong><span class="mono"><%= i["index"] %></span>: <%= pg_bytes(i["bytes"]) %>, no scans<%= " in #{time_ago_in_words(Time.zone.at(i['since']))}" if i["since"] %></strong>
+          <small>On <span class="mono"><%= i["table"] %></span> in <%= i["database"] %>, since the statistics were reset. Drop it in the app's migrations; the console doesn't drop indexes.</small></div>
       </li>
     <% end %>
     <% if newer %>
-      <li class="pg-row">
-        <span class="ico-info"><%= icon(:info, size: 16) %></span>
-        <div class="t"><b>PostgreSQL <%= newer %> is out</b><p class="pg-small"><%= read.version %> runs now. <%= "Upgrade from the Version tile above; " unless MoveRequest.console_vm?(instance) %><%= MoveRequest.console_vm?(instance) ? "The" : "the" %> registry's postgres:17 is <%= newer %>.</p></div>
-      </li>
+      <li class="it"><%= list_tile(:info, :gry) %>
+        <div><strong>PostgreSQL <%= newer %> is out</strong> <small><%= read.version %> runs now. <%= "Upgrade from Version above." unless console %></small></div></li>
     <% end %>
   </ul>
 </section>

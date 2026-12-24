@@ -1,5 +1,5 @@
 # Services (P4-INSTALL, ADR 0009): how a check reads, and an input's value as the page may show it. The marketplace
-# (SERVICES-MARKETPLACE): a service's glyph, its card's state, and an input's field.
+# (SERVICES-MARKETPLACE, NEW-LOOK): a service's glyph, its row's state, and an input's field.
 module ServicesHelper
   # The catalog's closed list of glyphs (ServiceCatalog::ICONS), drawn inline: no vendor logos (FR-S.6).
   SERVICE_GLYPHS = {
@@ -56,15 +56,68 @@ module ServicesHelper
     end
   end
 
-  # A card's pill and its words: [pill class, pill, note].
-  def service_card_state(card, marketplace)
-    case card.state
-    when :installed then [ "", "Installed", if card.entry.agent? then fleet_liveness_words(marketplace.instance) elsif card.entry.terraform? then "Applied by Terraform" else service_card_check(marketplace) end ]
-    when :installing then [ "warn", "Installing", card.change ? "Change ##{card.change.id} #{service_change_words(card.change)}" : "Ansible is installing it" ]
-    when :removing then [ "warn", "Removing", "Change ##{card.change.id} #{service_change_words(card.change)}" ]
-    when :failed then [ "bad", "Install failed", service_failure_words(card, marketplace) ]
-    when :not_offered then [ "off", "Not offered", service_not_offered_words(card) ]
-    else [ "off", "Available", nil ]
+  # The service's glyph as a row's tile (NEW-LOOK), whose colour is its state.
+  def service_tile(entry, color) = tag.span(service_icon(entry, size: 21, tile: false), class: "ico #{color}")
+
+  # What a service is, in one line: the first sentence of the catalog's description. The install dialog has all of it.
+  def service_summary_line(entry) = entry.description.to_s[/\A.+?[.!?](?=\s|\z)/m] || entry.description
+
+  # A service's row: [its tile's colour, its status's kind, the status, a detail]. What the Ansible check found is said once,
+  # above the list, as it is of all of them; the fleet agent's detail is its host's in fleet-cmdb.
+  SERVICE_ROWS = { installed: %i[grn ok], installing: %i[blu run], removing: %i[blu run], failed: %i[red bad], not_offered: %i[gry idle], available: %i[gry off] }.freeze
+  SERVICE_WORDS = { installed: "Installed", installing: "Installing", removing: "Removing", failed: "Install failed", not_offered: "Not offered", available: "Available" }.freeze
+  AGENT_ROWS = { "online" => %i[grn ok], "stale" => [ :amb, :warn, "Stale" ], "offline" => [ :red, :bad, "Offline" ] }.freeze
+
+  def service_row(card, marketplace)
+    color, kind = SERVICE_ROWS.fetch(card.state)
+    words = SERVICE_WORDS.fetch(card.state)
+    detail = case card.state
+    when :installed
+      if card.entry.agent?
+        color, kind, away = AGENT_ROWS[marketplace.instance.fleet_liveness] || [ color, kind ]
+        words = away || words
+        away ? "In fleet-cmdb" : fleet_liveness_words(marketplace.instance)
+      elsif card.entry.terraform? then "Applied by Terraform"
+      end
+    when :installing then card.change ? "Change ##{card.change.id} #{service_change_words(card.change)}" : "Ansible is installing it"
+    when :removing then "Change ##{card.change.id} #{service_change_words(card.change)}"
+    when :not_offered then service_not_offered_words(card)
+    end
+    [ color, kind, words, detail ]
+  end
+
+  # { category => count } for the select: those the search leaves, and the chosen one even when it leaves none of it.
+  def service_categories(marketplace, cards, chosen)
+    counts = marketplace.categories(cards)
+    chosen ? ServiceCatalog::CATEGORIES.keys.index_with { counts[_1] || (0 if _1 == chosen) }.compact : counts
+  end
+
+  # A run's tile where a service's tab lists its latest ones: it went well, is on its way, failed, or was stopped.
+  RUN_TILES = { "succeeded" => %i[check grn], "queued" => %i[clock blu], "running" => %i[refresh blu], "failed" => %i[alert red] }.freeze
+
+  def service_run_tile(run) = list_tile(*RUN_TILES.fetch(run.state, %i[minus gry]), size: 16)
+
+  # A change's, where a service's tab lists its latest ones: done, wrong, stopped, or still open.
+  CHANGE_TILES = { "applied" => %i[check grn], "failed" => %i[alert red], "rejected" => %i[minus gry], "superseded" => %i[minus gry] }.freeze
+
+  def service_change_tile(change) = list_tile(*CHANGE_TILES.fetch(change.state, %i[up blu]), size: 16)
+
+  # A status a tab's helper gives as [words, the dot's class], as a row's: its status, and its tile's colour.
+  DOTS = { "warn" => %i[warn amb], "bad" => %i[bad red], "off" => %i[off gry], "busy" => %i[run blu], "info" => %i[run blu] }.freeze
+
+  def service_dot(words, dot, **) = list_status(DOTS.fetch(dot, %i[ok grn]).first, words, **)
+  def service_dot_color(dot) = DOTS.fetch(dot, %i[ok grn]).last
+
+  # The latest Ansible check of all the services, as the row above the list: [icon, tile colour, words]. While another is on
+  # its way (running), that one, as the result it replaces is about to go.
+  def service_check_row(check, running:)
+    return [ :refresh, :blu, "Checking" ] if running
+    return [ :clock, :gry, "Not checked yet" ] unless check
+
+    case check.state
+    when "in_sync" then [ :check, :grn, "As they should be" ]
+    when "drifted" then [ :warning, :amb, "Drifted: #{pluralize(check.changed_tasks, 'task')} would change" ]
+    else [ :alert, :red, "Check failed" ]
     end
   end
 
@@ -119,15 +172,6 @@ module ServicesHelper
     return "Not read from fleet-cmdb yet" unless instance.fleet_read_at
 
     FLEET_LIVENESS.fetch(instance.fleet_liveness, "Unknown in fleet-cmdb")
-  end
-
-  def service_card_check(marketplace)
-    return "Checking" if service_check_run(marketplace.instance)
-
-    check = ServiceCheck.latest_for(marketplace.instance)
-    return "Not checked yet" unless check
-
-    { "in_sync" => "In step", "drifted" => "Drifted" }.fetch(check.state, "Check failed")
   end
 
   # The services check on its way for the instance (ServiceCheck.run_in_progress), read once a page.

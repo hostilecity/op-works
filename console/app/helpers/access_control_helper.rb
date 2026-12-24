@@ -1,13 +1,9 @@
 # Cloudflare Access's tab and dialogs (CLOUDFLARE-ACCESS-SERVICE; mockups services-v3-cf-access*.html).
 module AccessControlHelper
-  # A hostname's state on the Hostnames card, as a status and its words.
-  def access_row_state(row)
-    case row.state
-    when :pending then status(:warn, "Pending")
-    when :drifted then status(:warn, "Drifted")
-    else status(:ok, "Protected")
-    end
-  end
+  # A hostname's row (NEW-LOOK): [its tile's colour, its status's kind, the status].
+  ROWS = { pending: [ :blu, :wait, "Pending" ], drifted: [ :amb, :warn, "Drifted" ] }.freeze
+
+  def access_row(row) = ROWS.fetch(row.state, [ :grn, :ok, "Protected" ])
 
   # The sessions a policy offers, the default first.
   def access_session_options(selected)
