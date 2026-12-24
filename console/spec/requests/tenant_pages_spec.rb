@@ -212,7 +212,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       expect(page.at_css("#request_refused")).to be_nil
       expect(page.at_css(".callout-note")).to be_nil # no legacy namesake
       expect(rail).to eq([ [ "Instances", "2 of 13", "All in the tenant" ],
-                           [ "Needs attention", "1 instance (needs attention)", "db: services check failed" ],
+                           [ "Needs attention", "1 instance (needs attention)", "db: services couldn't be checked" ],
                            [ "Changes", "None waiting", "Nothing needs you" ],
                            [ "Access", "0 rules in, 0 out", "Enforced by OPNsense" ] ])
       expect(page.css("ul[aria-label='Tenant health'] a").pluck("href")).to eq(%w[vms vms activity access].map { tenant_path("web", tab: _1) })

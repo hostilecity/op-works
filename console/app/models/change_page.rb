@@ -137,6 +137,9 @@ class ChangePage
 
   def past? = past.present?
 
+  # A Detach's own words for where it stands.
+  def detach = (@detach ||= DetachPage.new(change) if change.detach?)
+
   def headline
     return title.now if change.legacy?
     return failed_headline if change.failed?
@@ -160,6 +163,7 @@ class ChangePage
 
     if change.waiting_for_approval? then waiting_notice
     elsif change.failed? then failed_notice
+    elsif detach&.file_gone then Notice.new(tone: "warn", now: detach.file_gone, why: nil)
     elsif past? then past_notice
     elsif stopped then stopped_notice
     elsif power_off_at && !change.applying? then power_notice
@@ -179,7 +183,7 @@ class ChangePage
   # be refused until then).
   def confirm_power_first? = power_off_at.present? && power_off_at <= RESTORES.ago
 
-  def try_again? = (change.plan_again? || unreached.present?) && !confirm_power_first? && !change.put_back?
+  def try_again? = !change.rejecting? && (change.plan_again? || unreached.present?) && !confirm_power_first? && !change.put_back?
 
   # Its check never got into the instance: it is checked again, not approved.
   def unreached
@@ -206,6 +210,9 @@ class ChangePage
     change.tenant_key || change.tenant_access_entries.keys.first || change.files.first.to_h.dig("access", "state", "tenant")
   end
 
+  # Every tenant it is about: the one it is in, those whose roots it changes, and the one it moves from.
+  def tenants = [ tenant, change.source_root, *change.roots ].compact.uniq
+
   def undone? = change.superseded? && change.superseded_by_id.nil? && change.kind == "move"
 
   # The change an apply waits for, from the run its wait names.
@@ -218,7 +225,7 @@ class ChangePage
   # What the worker is doing, in one line.
   def progress
     return "Waiting for an earlier change to finish." if change.apply_wait == "behind"
-    return change.apply_run.ci_wait["said"] if %w[reboot switch docker].include?(change.apply_wait)
+    return change.apply_run.ci_wait["said"] if %w[reboot switch docker runs].include?(change.apply_wait)
     return "Waiting for tests to pass.#{' Nothing has been done yet.' if untouched?}" if change.apply_wait
     return "Checking once more before anything is touched." if !change.merged? && !change.of_main? && untouched?
     return MOVE_DOING.fetch(change.move_step.to_s).call(self) if change.kind == "move"
@@ -232,6 +239,7 @@ class ChangePage
 
   # What rejecting it means for what was done already.
   def reject_words
+    return "#{change.volume_name} stays attached to #{@name}." if detach
     return "Nothing will be done." if untouched? && !change.merged?
     return "It was reverted already." if change.undone_add?
     return "Volume #{volume} stays as it is." if change.put_back?
@@ -241,6 +249,7 @@ class ChangePage
   end
 
   def rejected_words
+    return detach.rejected if detach
     return "Nothing was done." if untouched? && !change.merged?
     return "It wasn't carried out." if untouched? && change.attached_delete # its merge may have been reverted since
     return "The change stays saved but isn't carried out." if untouched?
@@ -343,6 +352,7 @@ class ChangePage
   end
 
   def failed_now
+    return detach.now if detach && attention?
     return "It was reverted, so there's nothing left of it. Reject this change." if change.undone_add?
     return "Volume #{volume} is on #{@name} on main again. Reject this change." if change.put_back?
     return "The rebuild stopped after the old instance was removed. Its volumes are kept. Try again creates the new one." if instance_gone?
@@ -454,7 +464,7 @@ class ChangePage
 
     if change.failure.present?
       plain = REFUSALS.find { |pattern, _| change.failure.match?(pattern) }&.last&.then { "#{_1}, so nothing#{' more' unless untouched?} was done." }
-      return Notice.new(tone: "warn", now: plain || change.failure.upcase_first, why: (change.failure if plain))
+      return Notice.new(tone: "warn", now: plain || (detach ? change.failure : change.failure.upcase_first), why: (change.failure if plain))
     end
     # The plan that waits is an apply's own: something moved since the approval.
     return unless change.plan_run&.job_type.to_s.end_with?("apply")

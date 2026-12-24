@@ -1,0 +1,7 @@
+<%# One setting in a card (NEW-LOOK; screen principles: one line and one button per setting): its name, its state or what it
+    is for under it, and, as the block, its one action, or the short reason why there is none. %>
+<%# locals: (title:, state: nil, id: nil) %>
+<div class="set">
+  <div><%= tag.strong title, id: %><% if state %> <small><%= state %></small><% end %></div>
+  <div class="do"><%= yield %></div>
+</div>
