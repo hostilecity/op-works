@@ -59,6 +59,17 @@ variable "test_disk_gb" {
   default     = null
 }
 
+variable "test_reach" {
+  description = "For the image build's network check only: hosts, as <name or IPv4 address>:<port>, that the VM tries to reach over TCP. It reports the ones it can't, and leaves the agent release alone."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for target in var.test_reach : can(regex("^[a-z0-9][a-z0-9.-]*:[0-9]{1,5}$", target))])
+    error_message = "Each of test_reach is <name or IPv4 address>:<port>."
+  }
+}
+
 variable "volumes" {
   description = "The instance's volumes at creation, by name, each with its SCSI unit (VOLUME-DISKS, ADR 0017): at first boot each is formatted only when blank, mounted by label at /srv/<name> with nofail, and grown to its disk, by the script the volumes Ansible step runs later."
   type        = map(number)
@@ -100,6 +111,7 @@ output "guestinfo" {
       test_script_b64 = local.test ? base64encode(templatefile("${path.module}/templates/test-boot.sh.tftpl", {
         disk_gb       = coalesce(var.test_disk_gb, 0)
         agent_version = var.fleet_agent_version == null ? "" : var.fleet_agent_version
+        reach         = join(" ", var.test_reach)
       })) : ""
     })
   }

@@ -32,6 +32,15 @@
     path: /home/{{ ansible_facts['user_id'] }}/docker-compose/postgres.pgbackrest.yml
   register: backup_agent_pgbackrest_compose
 
+- name: Stop where that would restart the console's own database
+  ansible.builtin.assert:
+    that:
+      - not (backup_agent_keep_postgres | bool and backup_agent_pgbackrest_compose.stat.exists)
+    fail_msg: >-
+      PostgreSQL here runs with pgBackRest, and leaving it restarts the database this console uses. Nothing was restarted:
+      redeploy it by hand first.
+    quiet: true
+
 - name: Redeploy postgres without pgBackRest (a restart of a few seconds)
   community.docker.docker_compose_v2:
     project_name: postgres

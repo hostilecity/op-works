@@ -539,12 +539,12 @@ module Runs
     # then on (runs.turn_roots) no instance in them is rebooted until this run ends. While a reboot is there first, it
     # parks and looks again, as for CI: an instance that is booting can fail this apply or show as drift. A rename waits the
     # same for a switch of maintenance on the instance or a tunnel of its (INSTANCE-MAINTENANCE), which waits for it from
-    # then on (Runs::MaintenanceJob).
+    # then on (Runs::MaintenanceJob). A change of an instance waits the same for a restart of its containers (DockerRequest).
     def take_turn!(change, run, log)
       roots = turn_roots(change)
       first = Run.transaction do
         Runs::RootTurn.take(roots)
-        first = Reboot.on(roots).first || (Maintenance.switches_of(change).first if change.kind == "rename")
+        first = Reboot.on(roots).first || (Maintenance.switches_of(change).first if change.kind == "rename") || DockerRequest.at_work(change)
         next first if first
 
         raise Runs::Ended if Run.where(id: run.id, state: "running").update_all(turn_roots: roots.presence).zero?
@@ -552,6 +552,8 @@ module Runs
       case first
       when nil then ci_waited(run)
       when MaintenanceSwitch then ci_wait!(run, log, { "state" => "switch", "said" => "Waiting for #{first.app}'s maintenance to be turned #{first.turn} first." })
+      when ->(run) { DockerRequest::JOBS.include?(run.job_type) }
+        ci_wait!(run, log, { "state" => "docker", "said" => "Waiting for the #{first.job_type == 'docker_prune' ? 'image clean-up' : 'container restart'} on #{first.parameters['instance']} to end first." })
       else ci_wait!(run, log, { "state" => "reboot", "said" => "Waiting for #{first.parameters['instance']}'s reboot to end first." })
       end
     end

@@ -169,7 +169,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     record("fleet", "docker" => {}, "postgres" => postgres)
     get instance_path(fleet, tab: "docker")
     expect(page.at_css("#edit_docker")).to be_nil # no inputs, nothing to edit
-    expect(page.at_css("#remove_docker")["href"]).to eq(instance_path(fleet, tab: "docker", remove: "docker"))
+    expect(page.at_css("#docker_kept").text.squish).to eq("Can't remove: PostgreSQL needs it")
     get instance_path(fleet, tab: "postgres", edit: "postgres")
     dump("services-edit")
     dialog = page.at_css("dialog#service_dialog")
@@ -362,7 +362,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     expect(card("Docker")).to eq([ "Docker", "Install failed", "Nothing was installed: main's services file or Ansible roles changed after its request was approved. " \
                                                                "Check and approve checks main as it is now and applies it once you approve." ])
     expect(page.at_css("article[aria-labelledby=service_docker_title] form button").text).to eq("Check and approve")
-    expect(page.css(".mk-head form").map { _1.at_css("button").text }).to eq([ "Check now", "Restart services" ]) # offered once, on the card
+    expect(page.css(".mk-head form").map { _1.at_css("button").text }).to eq([ "Check now" ]) # offered once, on the card
 
     post check_approve_services_instance_path(fleet)
     expect(flash[:alert]).to eq("Nothing was opened. Set up Instance access in Settings, Integrations first.")
@@ -420,34 +420,28 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     get instance_path(fleet, tab: "services")
     dump("services-check-approve-drift")
     expect(card("Docker")[1]).to eq("Installed")
-    expect(page.css(".mk-head form").map { _1.at_css("button").text }).to eq([ "Check now", "Restart services", "Check and approve" ])
+    expect(page.css(".mk-head form").map { _1.at_css("button").text }).to eq([ "Check now", "Check and approve" ])
     # In sync: nothing to offer.
     ServiceCheck.update_all(state: "in_sync", changed_tasks: 0)
     get instance_path(fleet, tab: "services")
-    expect(page.css(".mk-head form").map { _1.at_css("button").text }).to eq([ "Check now", "Restart services" ])
+    expect(page.css(".mk-head form").map { _1.at_css("button").text }).to eq([ "Check now" ])
     expect(ServiceMarketplace.new(sandbox).check_and_approve?).to be(false) # no services on main
     expect { post check_approve_services_instance_path(fleet) }.not_to change(ChangeRequest, :count) # not offered: refused
     expect(flash[:alert]).to start_with("Nothing was opened. Check and approve is for a failed install Retry can't run")
   end
 
-  # MOVE-RESTARTS-SERVICES: Restart services, on the Services tab of an instance whose services file lists docker,
-  # confirmed, starts the services_restart run and opens its page; a failed one offers Retry there.
-  it "offers Restart services only with docker, starts the run once, and offers Retry on a failed run's page" do
+  # MOVE-RESTARTS-SERVICES: the services_restart run, started from the Docker tab (SERVICE-TABS-DOCKER), not from here; a
+  # failed one offers Retry on its page.
+  it "restarts containers only with docker, once, and offers Retry on a failed run's page" do
     record("fleet", "docker" => {}, "postgres" => postgres)
     record("sandbox", "postgres" => postgres)
-    get instance_path(sandbox, tab: "services")
-    expect(page.at_css("#restart_services")).to be_nil
     get instance_path(fleet, tab: "services")
-    dump("services-restart")
-    button = page.at_css("#restart_services")
-    expect(button.text).to eq("Restart services")
-    expect(button.ancestors("form").first["action"]).to eq(restart_services_instance_path(fleet))
-    expect(button.ancestors("form").first["data-turbo-confirm"]).to eq("Restart Docker and the long-lived containers on fleet? Each container is down briefly, " \
-                                                                       "and so is every connection through kamal-proxy.")
+    expect(page.at_css("#restart_services")).to be_nil
 
-    post restart_services_instance_path(fleet)
-    expect(flash[:alert]).to eq("Set up Instance access (SSH) and ESXi host in Settings, Integrations first.")
     vm_access!
+    infrastructure_app!("hostilecity/op-works", actor: operator)
+    post restart_services_instance_path(fleet)
+    expect(flash[:alert]).to eq("Set up vSphere in Settings, Integrations first.")
     Integration.transaction { Integration.for("vsphere").change!(settings: { server: "esxi.lan", user: "svc-console" }, secret: "p" * 20, actor: operator) }
     post restart_services_instance_path(sandbox)
     expect(flash[:alert]).to eq("sandbox has no Docker on main.")
@@ -457,11 +451,9 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     restart = Run.last
     expect(restart).to have_attributes(job_type: "services_restart", root: "fleet", parameters: { "tenant" => "fleet", "instance" => "fleet" },
                                        started_by_type: "operator", started_by_id: operator.id)
-    expect(response).to redirect_to(run_path(restart))
-    expect(flash[:notice]).to eq("Restarting fleet's Docker and its long-lived containers.")
+    expect(response).to redirect_to(instance_path(fleet, tab: "docker"))
     expect { post restart_services_instance_path(fleet) }.not_to change(Run, :count)
-    expect(response).to redirect_to(instance_path(fleet, tab: "services"))
-    expect(flash[:notice]).to eq("A restart of fleet's services is already on its way.")
+    expect(flash[:notice]).to eq("A restart on fleet is already on its way.")
 
     get run_path(restart)
     expect(page.at_css("#retry_services_restart")).to be_nil
@@ -475,17 +467,15 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     expect(retry_button.ancestors("form").first["data-turbo-confirm"]).to start_with("Restart Docker and the long-lived containers on fleet?")
     expect(page.text.squish).to include("Restarts them again. A move it followed stays done.")
     expect { post restart_services_instance_path(fleet) }.to change(Run, :count).by(1)
-    expect(response).to redirect_to(run_path(Run.last))
+    expect(response).to redirect_to(instance_path(fleet, tab: "docker"))
 
     # Not offered for a run of another type, or once the instance has no docker.
     get run_path(run!("service_check", "failed", { "tenant" => "fleet", "instance" => "fleet" }))
     expect(page.at_css("#retry_services_restart")).to be_nil
     # The console's own instance: its Docker runs the worker, so it's restarted by hand.
     allow(MoveRequest).to receive(:console_vm?).and_return(true)
-    get instance_path(fleet, tab: "services")
-    expect(page.at_css("#restart_services")).to be_nil
     expect { post restart_services_instance_path(fleet) }.not_to change(Run, :count)
-    expect(flash[:alert]).to eq("fleet runs the console: restarting its Docker would stop the worker doing it. Restart it by hand, as the console's move runbook says.")
+    expect(flash[:alert]).to eq("fleet runs this console: a restart would stop it.")
     get run_path(restart)
     expect(page.at_css("#retry_services_restart")).to be_nil
     allow(MoveRequest).to receive(:console_vm?).and_call_original

@@ -84,10 +84,15 @@ module Runs
     # for reading, and may hold values the log must not (terraform show -json, P1-IMPORT). Errors still reach the log.
     #
     # quiet: nothing of it reaches the log, for a look repeated every few seconds whose failure is an answer too.
-    def run(argv, env: {}, chdir:, allow_failure: false, stdout_to: nil, quiet: false)
+    #
+    # into: a String its standard output is added to, for output that may be kept nowhere (a container's logs): not in the
+    # log, and in no file. Its errors are dropped. Past INTO_MAX the tool is stopped.
+    INTO_MAX = 8.megabytes
+    def run(argv, env: {}, chdir:, allow_failure: false, stdout_to: nil, quiet: false, into: nil)
+      quiet ||= !into.nil?
       check!(argv, env)
       @log.console("$ #{argv.join(' ')}#{' (output kept for the run, not shown)' if stdout_to}") unless quiet
-      status = spawn(argv, BASE_ENV.merge("HOME" => chdir).merge(env), chdir, stdout_to, quiet)
+      status = spawn(argv, BASE_ENV.merge("HOME" => chdir).merge(env), chdir, stdout_to, quiet, into)
       @log.console(status.zero? ? "Finished." : "Exited with status #{status}.") unless quiet
       raise Runs::Failure.new("interrupted", "the worker stopped #{argv.first}", exit_status: status) if @interrupted
       raise Runs::Failure.new("exit_status", "#{argv.first} exited with status #{status}", exit_status: status) unless status.zero? || allow_failure
@@ -104,7 +109,7 @@ module Runs
       raise ArgumentError, "the environment is a hash of strings" unless env.is_a?(Hash) && env.all? { |k, v| k.is_a?(String) && v.is_a?(String) }
     end
 
-    def spawn(argv, env, chdir, stdout_to, quiet)
+    def spawn(argv, env, chdir, stdout_to, quiet, into)
       output, writer = IO.pipe
       out = stdout_to ? [ stdout_to, File::WRONLY | File::CREAT | File::TRUNC, 0o600 ] : writer
       begin
@@ -118,7 +123,7 @@ module Runs
       waiter = Process.detach(pid)
       self.class.track(pid, self)
       begin
-        follow(argv.first, output, waiter, pid)
+        follow(argv.first, output, waiter, pid, into)
       ensure
         self.class.signal("KILL", pid) # nothing the tool started outlives the run
         self.class.untrack(pid)
@@ -127,10 +132,10 @@ module Runs
     end
 
     # The run's own thread: writes output, beats, enforces the deadline, and ends the group once the tool has exited.
-    def follow(tool, output, waiter, pgid)
+    def follow(tool, output, waiter, pgid, into)
       lines = Queue.new
       reader = Thread.new do
-        output.each_line { |line| lines << line.chomp }
+        into ? loop { lines << output.readpartial(64.kilobytes) } : output.each_line { |line| lines << line.chomp }
       rescue IOError
         nil # closed below: a child kept the output open after the tool exited
       ensure
@@ -140,13 +145,21 @@ module Runs
       deadline = clock.() + @timeout
       next_tick = clock.() + @tick_every
       exited_at = nil
+      eof = false
 
       loop do
-        batch, eof = drain(lines)
-        @log.out_lines(batch) if batch.any?
-        break if eof
+        # The output can end long before the tool does: at once, when it all goes to a file or nowhere. The clock and the
+        # run are watched until the tool has exited too.
+        waiter.join(POLL) if eof
+        batch, eof = eof ? [ [], true ] : drain(lines)
+        into ? batch.each { into << _1 } : (@log.out_lines(batch) if batch.any?)
+        break if eof && !waiter.alive?
 
         now = clock.()
+        if into && into.bytesize > INTO_MAX
+          stop!(pgid, waiter, reader, output)
+          raise Runs::Failure.new("error", "#{tool} gave more than #{INTO_MAX / 1.megabyte} MB and was stopped")
+        end
         if now >= next_tick
           next_tick = now + @tick_every
           stop!(pgid, waiter, reader, output) && raise(Runs::Ended) if @on_tick && !@on_tick.call
@@ -155,7 +168,7 @@ module Runs
           stop!(pgid, waiter, reader, output)
           raise Runs::Failure.new("error", "#{tool} ran longer than #{@timeout.inspect} and was stopped")
         end
-        next if waiter.alive?
+        next if waiter.alive? || eof
 
         # The tool exited but its output is still open: a child holds it. End the group, then stop waiting.
         exited_at ||= (self.class.signal("TERM", pgid) && now) || now

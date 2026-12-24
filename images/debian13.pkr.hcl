@@ -64,7 +64,7 @@ variable "datastore" {
 }
 
 variable "network" {
-  description = "The build VM's port group: protected, beside the console host, so the installer reaches the preseed server without crossing OPNsense (owner, 2026-12-08). With tenants it stays the legacy protected port group until an images tenant exists (ADR 0021 section 4)."
+  description = "The build VM's port group: protected, beside the console host, so the installer reaches the preseed server without crossing OPNsense (owner, 2026-12-08). The console's worker passes its IMAGE_BUILD_NETWORK when that is set, for a tenant of the builds' own (docs/runbooks/image-tenant.md)."
   type        = string
   default     = "Protected Network"
 }

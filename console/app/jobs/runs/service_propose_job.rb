@@ -43,6 +43,7 @@ module Runs
           refuse_existing_records!(change, workspace, log) if change.tunnel?
           git(log).run([ "git", "checkout", "-b", change.branch ], env: base_env(workspace), chdir: repo.to_s)
           before = main_file(change, repo) # before the change writes over it
+          refuse_console_restart!(change, change.files.first.dig("services", "services").to_h, before: YAML.safe_load(before) || {})
           write_files(change, repo, log)
           locked = change.tunnel_values ? lock_providers!(change, workspace, log) : []
           git(log).run([ "git", "add", "--", *change.paths, *locked ], env: base_env(workspace), chdir: repo.to_s)

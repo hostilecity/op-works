@@ -7,7 +7,7 @@ class InstancesController < ApplicationController
   include ShowsTenantPage
 
   before_action -> { refuse_unknown_tenant(instances_path) }
-  before_action :load_instance, only: %i[show rename resize retire rebuild rebuild_volumes move reboot check_reboot check_services install_service edit_service remove_service install_services check_approve_services expose unexpose change_backups sizes check_backups refresh_tunnel tunnel_route maintenance test_restore restore refresh_runner restart_runner restart_services]
+  before_action :load_instance, only: %i[show rename resize retire rebuild rebuild_volumes move reboot check_reboot check_services install_service edit_service remove_service install_services check_approve_services expose unexpose change_backups sizes check_backups refresh_tunnel tunnel_route maintenance test_restore restore refresh_runner restart_runner restart_services refresh_docker prune_docker container_logs]
   before_action -> { response.headers["Cache-Control"] = "no-store" }, only: %i[show rename resize retire rebuild move restore]
   before_action :refuse_console_replace, only: :restore # before it asks for a name or a code
   # Replacing a database (SERVICE-TABS-POSTGRES, FR-5.4): its name typed, checked before the code so a wrong name doesn't
@@ -38,6 +38,10 @@ class InstancesController < ApplicationController
     # An instance without a known size sorts as smallest, as a whole (its cell shows "—").
     "size" => ->(row) { row.instance.size ? [ row.instance.num_cpus.to_i, row.instance.memory_mb.to_i, row.instance.disk_gb.to_i ] : [ -1, -1, -1 ] }
   }.freeze
+
+  # A container's logs (SERVICE-TABS-DOCKER): whether they ask for a code is config/console.yml's container_logs_code.
+  require_second_factor "show_container_logs", only: :container_logs, if: -> { ContainerLogs.asks_code? }, words: -> { "see #{params[:container].to_s.first(128)}'s logs on #{@instance.name}" },
+                        button: "Show logs", back: -> { instance_path(@instance, tab: "docker") }, carry: %i[container lines]
 
   def index
     tenant = helpers.tenant_filter
@@ -206,22 +210,38 @@ class InstancesController < ApplicationController
     redirect_to instance_path(@instance, tab: "services"), notice: run ? "Checking #{@instance.name}'s services." : "A check of #{@instance.name}'s services is already on its way."
   end
 
-  # Restart services (MOVE-RESTARTS-SERVICES, FR-6.7), on the Services tab of an instance with docker and as Retry on a
-  # failed restart's page: its Docker daemon and long-lived containers restarted so they take its current network
-  # settings, after a change of its tenant's DNS, gateway or DHCP. A worker run; its page shows how it goes.
+  # Restart (MOVE-RESTARTS-SERVICES, FR-6.7; SERVICE-TABS-DOCKER), confirmed on the Docker tab, and as Retry on a failed
+  # restart's page: Docker and its long-lived containers, or the one named. A worker run; the tab shows how it goes.
   def restart_services
-    back = instance_path(@instance, tab: "services")
-    missing = %w[vm_access vsphere].map { Integration.for(_1) }.reject(&:set_up?).map(&:label)
-    return redirect_to(back, alert: "Set up #{missing.to_sentence} in Settings, Integrations first.") if missing.any?
-    if MoveRequest.console_vm?(@instance)
-      return redirect_to(back, alert: "#{@instance.name} runs the console: restarting its Docker would stop the worker doing it. Restart it by hand, as the console's move runbook says.")
+    container = params[:container].presence
+    return redirect_to(docker_tab, alert: "Set up vSphere in Settings, Integrations first.") unless Integration.for("vsphere").set_up?
+
+    found = DockerRead.for(@instance)&.container(container) if container
+    problem = if container && found.nil? then "That container isn't on #{@instance.name} now."
+    elsif found && !DockerRequest.new(instance: @instance).restarts?(found) then "#{container} isn't running: a restart would start it."
     end
-    return redirect_to(back, alert: "#{@instance.name} has no Docker on main.") unless helpers.restarts_services?(@instance)
+    start_docker_run(problem, "A restart on #{@instance.name} is already on its way.") { _1.restart!(actor: Current.operator, container:) }
+  end
 
-    run = Runs.restart_services!(tenant: @instance.tenant, name: @instance.name, actor: Current.operator)
-    return redirect_to(back, notice: "A restart of #{@instance.name}'s services is already on its way.") unless run
+  def prune_docker = start_docker_run(nil, "A clean-up of #{@instance.name}'s images is already on its way.", prune: true) { _1.prune!(actor: Current.operator) }
 
-    redirect_to run_path(run), notice: "Restarting #{@instance.name}'s Docker and its long-lived containers."
+  # A read, which changes nothing: the console's own instance too.
+  def refresh_docker
+    request = DockerRequest.new(instance: @instance)
+    return redirect_to(docker_tab, alert: request.stop) if request.stop && !(request.console? && request.docker?)
+
+    run = Runs.read_docker!(tenant: @instance.tenant, name: @instance.name, actor: Current.operator)
+    redirect_to docker_tab, notice: (run ? nil : "#{@instance.name}'s Docker is already being read.")
+  end
+
+  # A container's last lines, in the answer to this post alone (ContainerLogs): never cached, here or by the browser.
+  def container_logs
+    container = DockerRead.for(@instance)&.container(params[:container].to_s)
+    return redirect_to(docker_tab, alert: "That container isn't on #{@instance.name} now.") unless container && DockerRequest.new(instance: @instance).docker?
+
+    response.headers["Cache-Control"] = "no-store"
+    @container_logs = ContainerLogs.read(instance: @instance, container: container.name, lines: ContainerLogs.lines(params[:lines]), actor: Current.operator)
+    show_docker_logs
   end
 
   # The GitHub runner tab's Refresh and Restart runner (SERVICE-TABS-RUNNER, FR-4.2): a read of the runner, which changes
@@ -470,6 +490,23 @@ class InstancesController < ApplicationController
   end
 
   # The dialog's fields: the service, its inputs and each dependency's ({ role => { input => text } }), and backups.
+  # The logs dialog again, with what was read.
+  def show_docker_logs
+    params[:tab] = "docker"
+    params[:dialog] = "logs"
+    render(:show)
+  end
+
+  def docker_tab = instance_path(@instance, tab: "docker")
+
+  def start_docker_run(problem, busy, prune: false)
+    request = DockerRequest.new(instance: @instance)
+    problem = request.stop(prune:) || problem
+    return redirect_to(docker_tab, alert: problem) if problem
+
+    redirect_to docker_tab, notice: (yield(request) ? nil : busy)
+  end
+
   def start_runner_run(starter, started, busy)
     back = instance_path(@instance, tab: "github_runner")
     return redirect_to(back, alert: "Set up Instance access and GitHub in Settings, Integrations first.") unless Integration.for("vm_access").set_up? && Integrations::GithubApp.integration.set_up?

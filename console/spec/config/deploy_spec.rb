@@ -164,6 +164,8 @@ RSpec.describe "config/deploy.yml" do
     worker = Shellwords.split(config.role("worker").option_args.join(" "))
     expect(worker).not_to include("--publish") # Kamal starts the new worker before stopping the old: a port would clash
     expect(config.role("worker").env("console.lan").clear).to include("IMAGE_BUILD_HTTP" => "192.168.1.10:8800")
+    expect(config.role("worker").env("console.lan").clear).not_to have_key("IMAGE_BUILD_NETWORK") # today's network
+    expect(rendered("IMAGE_BUILD_NETWORK" => "t_images").role("worker").env("console.lan").clear).to include("IMAGE_BUILD_NETWORK" => "t_images")
     preseed = config.accessory("preseed")
     expect(preseed.port).to eq("192.168.1.10:8800:8080")
     expect(preseed.volume_args).to eq([ "--volume", "console_preseed:/srv:ro" ])

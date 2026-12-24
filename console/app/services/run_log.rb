@@ -45,6 +45,9 @@ class RunLog
       self
     end
 
+    # The length of the longest form it looks for.
+    def longest = @pieces.map { |piece, _| piece.length }.max.to_i
+
     def call(text)
       return text if @pieces.empty?
 

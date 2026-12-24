@@ -69,6 +69,7 @@ RSpec.describe Runs::InstanceSync do
   end
 
   it "protects the console's own VM when it first sees it" do
+    console_vm_in!
     json = { "configuration" => { "root_module" => { "module_calls" => { "console" => { "source" => "../../modules/vm" }, "lb" => { "source" => "../../modules/vm" } } } } }
     sync(tenant: "legacy/platform", with: Runs::TerraformPlan.new(json))
     expect(Instance.where(tenant: "legacy/platform").pluck(:name, :protected).to_h).to eq("console" => true, "lb" => false)

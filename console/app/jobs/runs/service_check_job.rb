@@ -29,7 +29,7 @@ module Runs
         raise Runs::Failure.new("check_failed", unfinished(recap)) unless recap&.finished?
 
         state = recap.changed.zero? ? "in_sync" : "drifted"
-        summary = format(SUMMARIES.fetch(state), changed: recap.changed)
+        summary = "#{format(SUMMARIES.fetch(state), changed: recap.changed)}#{kept_note(log, workspace, host)}"
         record!(run, state, changed_tasks: recap.changed, commit_sha: commit)
         run.update_columns(summary:)
         log.console(summary)
@@ -41,6 +41,17 @@ module Runs
     end
 
     private
+
+    # On the console's own instance, what no apply of the console's changes (AnsibleWork#playbook): said, and not counted as
+    # drift, which Check and approve would offer to put right.
+    def kept_note(log, workspace, host)
+      return unless console_host?
+
+      recap = playbook(log, workspace, host, secret_env(log), check: true, kept: true)
+      return " Its Docker and PostgreSQL couldn't be checked." unless recap&.finished?
+
+      " Its Docker and PostgreSQL differ from main in #{recap.changed} #{'task'.pluralize(recap.changed)}: change them by hand." if recap.changed.positive?
+    end
 
     def unfinished(recap)
       recap ? "The check didn't finish: #{recap.unreachable} unreachable, #{recap.failed} failed." : "The check didn't finish: Ansible left no recap in the log."

@@ -28,6 +28,10 @@ module ServicesHelper
   # stop the worker running the restart, part way (docs/runbooks/move-console-to-tenant.md restarts it by hand).
   def restarts_services?(instance) = InstanceService.for(instance)&.services.to_h.key?("docker") && !MoveRequest.console_vm?(instance)
 
+  # Whether a service is one the worker never touches on this instance, as it is the console's own (Runs::AnsibleWork#playbook):
+  # its tab offers neither its settings nor Remove, which would be approved and do nothing.
+  def kept_on_console?(instance, name) = Runs::AnsibleWork::KEPT_ON_CONSOLE.include?(name) && MoveRequest.console_vm?(instance)
+
   # The instance a services_restart run restarted, while it's current and still has docker, for its page's Retry.
   def services_restart_retry(run)
     return unless run.job_type == "services_restart" && run.failed?

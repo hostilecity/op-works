@@ -54,25 +54,32 @@ module Runs
     private
 
     # A hostname the change adds that already has a DNS record in Cloudflare refuses it, before anything is pushed: a
-    # record in this root's state is never new, so any record found isn't this tunnel's.
-    def refuse_existing_records!(change, workspace, log)
-      added = Array(change.tunnel_values&.fetch("routes", nil)) - main_hostnames(change, workspace)
+    # record in this root's state is never new, so any record found isn't this tunnel's. Asked again before the merge
+    # (Runs::ServiceApplyJob), which may be days later.
+    def refuse_existing_records!(change, workspace, log, nothing: "nothing was pushed", again: "try again")
+      routes = Array(change.tunnel_values&.fetch("routes", nil))
+      return if routes.empty?
+
+      added = routes - main_hostnames(change, workspace, nothing:)
       return if added.empty?
 
-      taken = recorded_names(change.tunnel_values.fetch("dns_zone"), added).first
-      raise Runs::Failure.new("refused", "#{taken} already has a DNS record that doesn't point at this tunnel. Remove it in Cloudflare first.") if taken
+      taken = recorded_names(change.tunnel_values.fetch("dns_zone"), added, nothing:, again:).first
+      raise Runs::Failure.new("refused", "#{taken} already has a DNS record that doesn't point at this tunnel. Remove it in Cloudflare first#{", then #{again}. #{nothing.upcase_first}" if change.pr_number}.") if taken
 
       log.console("No DNS record in Cloudflare for #{added.to_sentence}.")
     end
 
-    # The routes' hostnames main's services file has for the instance.
-    def main_hostnames(change, workspace)
+    # The routes' hostnames main's services file has for the instance: none without the file. One that is there and can't
+    # be read refuses the change, with Cloudflare not asked: its routes' own records, which are live, would look like
+    # someone else's, and the operator would be told to remove them.
+    def main_hostnames(change, workspace, nothing:)
       file = workspace.join("repo", change.target_path)
-      return [] unless file.file? && !file.symlink?
+      return [] unless file.exist? || file.symlink?
+      raise ServiceCatalog::Invalid, "not a file" unless file.file? && !file.symlink?
 
       ServicesRequest.route_hostnames(Generated::ServicesFile.read(file.read, catalog: change.services_catalog)[ServiceCatalog::TUNNEL])
-    rescue ServiceCatalog::Invalid
-      []
+    rescue ServiceCatalog::Invalid, Psych::Exception
+      raise Runs::Failure.new("refused", "main's services file can't be read, so its routes can't be told: #{nothing}")
     end
 
     # The root's lock file with hashicorp/random, which the tunnel's module adds: terraform init (no backend, no

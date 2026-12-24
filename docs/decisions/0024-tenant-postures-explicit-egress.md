@@ -1,10 +1,10 @@
 # ADR 0024: Tenant postures: web egress for public only, private takes protected tenants
 
-- Status: Accepted, except section 5, which is still proposed. The owner decided the posture rules on 2026-12-15 (ACCESS-V3) and approved this ADR with the pull request that carries them out, #279 (ACCESS-V3 part 2), merged by the owner on 2026-12-16 and applied: tenant shadetree, protected, has no web egress and reaches out only through its rules (#139's audit, 2026-12-21). Section 5 (lb and the runner in public tenants of their own) is not built and still awaits the owner's decision (LEGACY-TENANT-MOVES).
+- Status: Accepted (for section 5, see the end of this line). The owner decided the posture rules on 2026-12-15 (ACCESS-V3) and approved this ADR with the pull request that carries them out, #279 (ACCESS-V3 part 2), merged by the owner on 2026-12-16 and applied: tenant shadetree, protected, has no web egress and reaches out only through its rules (#139's audit, 2026-12-21). Section 5 (lb and the runner in public tenants of their own): the owner, 2026-12-23, offered these tenants: "ill do that". LEGACY-TENANT-MOVES (#357) has what is left.
 - Decision issue: ACCESS-V3 (#270)
 - Requirements: `FR-6.3`, `FR-6.6`, `FR-6.7`, `AC-6.5`
 - Amends: [ADR 0021](0021-tenants-one-vlan-each.md) section 2 ("Grant sources by posture") and the HTTP-and-HTTPS rule of its section 5 (change 2's rules)
-- Proposes (section 5, still proposed): replacing ADR 0021's proposed `ci` tenant on protected for the runner with a public tenant of its own (section 5; proposed, not built here, and ADR 0021 is not marked superseded for it)
+- Section 5 would replace ADR 0021's proposed `ci` tenant on protected for the runner with a public tenant of its own (not built here)
 
 ## Context
 
@@ -52,7 +52,9 @@ In three places that say the same, changed together:
 
 A grant that a posture refuses is refused, never dropped: the console won't write it, the generated access file's check raises, and the network project's plan fails with the posture's message until the grant is revoked.
 
-### 5. lb and the runner (proposed, not built here)
+### 5. lb and the runner (not built here)
+
+The owner, 2026-12-23, offered a public tenant each for lb and the runner and a protected one for image builds: "ill do that". Their names, and when each moves, are still his to choose.
 
 cloudflared (lb) and the GitHub runner each go into a public tenant of their own: lb takes no internet inbound (the tunnel is outbound) and reaches protected tenants by grant; the runner reaches what it deploys by grant and SSH, through `tenant_management`. This replaces ADR 0021's protected `ci` tenant. Moving them is separate work.
 

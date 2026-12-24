@@ -112,8 +112,12 @@ Rails.application.routes.draw do
     # The GitHub runner tab (SERVICE-TABS-RUNNER): Refresh reads it; Restart runner restarts it once its job ends.
     post :refresh_runner, on: :member
     post :restart_runner, on: :member
-    # Restart services (MOVE-RESTARTS-SERVICES): Docker and its long-lived containers, on the Services tab.
+    # The Docker tab (MOVE-RESTARTS-SERVICES, SERVICE-TABS-DOCKER): Docker and its long-lived containers restarted, or one of
+    # them; its unused images removed; what it has read again; and a container's logs, in the answer alone.
     post :restart_services, on: :member
+    post :prune_docker, on: :member
+    post :refresh_docker, on: :member
+    post :container_logs, on: :member
     # The Tunnel tab (CLOUDFLARE-TUNNEL-SERVICE): Refresh reads it; a route's add, edit or remove opens a change.
     post :refresh_tunnel, on: :member
     post :tunnel_route, on: :member

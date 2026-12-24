@@ -136,19 +136,23 @@ RSpec.describe RebootRequest do
   end
 
   it "never reboots the console's own instance, which config/console.yml names" do
-    vm = Rails.configuration.x.console[:console_vm]
+    vm = console_vm_in!
     console = instance!(vm[:name], tenant: vm[:tenant])
     words = "Runs this console: reboot it in ESXi"
     expect_stop(words, nil, "#{console.name} runs this console: reboot it in ESXi.", "it runs this console", instance: console)
     expect(stop(console, place: run!("reboot", instance: vm[:name], root: vm[:tenant])).short).to eq(words) # on the worker too
   end
 
-  # So that the refusal can't quietly stop matching: the instance config/console.yml names is in the repository.
+  # So that the refusal can't quietly stop matching: the instance config/console.yml names is in the repository. In the
+  # tenant it names, or, between its move by hand and the change of config/console.yml that follows, in another.
   it "names a console instance that exists in the repository" do
     vm = Rails.configuration.x.console[:console_vm]
-    path = Rails.root.join("..", Generated::Writer.path_for(vm[:tenant], vm[:name]))
-    expect(path).to exist
-    expect(path.read).to match(/^module "#{Regexp.escape(vm[:name])}" \{/)
+    files = Rails.root.join("..").glob("tf-config/{projects,tenants}/*/instance_console.tf")
+    expect(vm[:name]).to eq("console")
+    expect(files.size).to eq(1)
+    expect(files.sole.read).to match(/^module "console" \{/)
+    moved = files.sole.dirname.join("import_console.tf")
+    expect(files.sole.to_s).to end_with(Generated::Writer.path_for(vm[:tenant], vm[:name])) unless moved.exist?
   end
 
   it "needs an instance that is there: created, and not being removed, as the Settings cards say it" do

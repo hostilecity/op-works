@@ -1259,7 +1259,7 @@
   goal: "An instance with docker has a Docker tab: its containers with their state and details, their logs on demand, restarts, and removing unused images, each action an audited run."
   done:
   - "One read-only docker_read run fills the tab, hourly and by Refresh, and keeps no container's environment, command or labels; restarts are the services_restart run, for all or one, and wait their turn."
-  - "Logs are read only when asked for, hidden as well as we can, shown only to who asked and stored nowhere: a marker in a container's log is found in no table, file, log or error report."
+  - "Logs are read only when asked for, hidden as well as we can, shown only to who asked and never stored in a readable form: a marker in a container's log is found in no table, file, log or error report."
   - "Remove unused images keeps every image a container uses, stopped ones too, and asks first; each action is in Activity with who started it. The built screens match the mockups redrawn on 2026-12-23."
   blocked_by: [SERVICES-MARKETPLACE, MOVE-RESTARTS-SERVICES]
 
@@ -1328,7 +1328,7 @@
   blocked_by: [CONSOLE-MOVE-RUNBOOK]
 
 - key: LEGACY-TENANT-MOVES
-  title: "FR-6.7: move fleet, sandbox, security and lb into tenants and empty the legacy roots"
+  title: "FR-6.7: move lb, the runner and image builds into tenants and delete the last legacy tenant"
   milestone: 8
   labels:
   - "area:network"
@@ -1336,11 +1336,11 @@
   - "risk:high"
   covers: [FR-6.7, FR-S.7]
   spec: specs/legacy-tenant-moves.md
-  goal: "The remaining legacy instances move into tenants the owner chooses with the console's Move, and the fleet, homealert and platform legacy tenants are deleted, so LEGACY-REMOVAL can start."
+  goal: "lb, the deploy runner and image builds leave the legacy protected /24 for tenants the owner makes, and legacy/platform is deleted, so LEGACY-REMOVAL can start."
   done:
-  - "The owner has decided the spec's open questions: each VM's tenant and posture, an images tenant (ADR 0021 section 4), and public tenants for lb and the runner (ADR 0024 section 5)."
-  - "fleet, sandbox, security and lb (after CONSOLE-MOVE) are moved with the console's Move, each keeping its vSphere UUID and DNS name, its outbound rules applied first."
-  - "The fleet, homealert and platform legacy tenants are deleted with their roots, and tenant_management and the network project no longer name a legacy VM or the legacy protected /24."
+  - "The owner has made a public tenant each for lb and the runner and a protected one for image builds, and has settled the spec's open questions."
+  - "After CONSOLE-MOVE, lb is in its tenant and every app behind its tunnel loads; Deploy runs on the runner's own instance; an image build passes in its tenant."
+  - "legacy/platform is deleted with its root, and tenant_management and the network project no longer name a legacy VM or the legacy protected /24."
   blocked_by: [LEGACY-TENANT-DELETE]
 
 - key: LEGACY-REMOVAL
