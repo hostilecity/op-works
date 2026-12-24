@@ -127,8 +127,6 @@
   .inst-grid { @apply overflow-x-auto rounded-lg border border-line bg-white; }
   .inst-table { @apply w-full min-w-[980px] border-separate border-spacing-0; }
   .inst-table thead th { @apply border-b border-line bg-row px-2.5 py-2.5 text-left text-xs font-medium whitespace-nowrap text-muted; }
-  .inst-table th a { @apply text-muted no-underline hover:text-ink; }
-  .inst-table th[aria-sort] a { @apply text-ink; }
   .inst-table td { @apply border-b border-line-soft px-2.5 py-3 align-middle text-ink; }
   .inst-table tbody tr:last-child td { @apply border-b-0; }
   .inst-table tbody tr:hover td { @apply bg-row; }
@@ -157,7 +155,7 @@
   @media (width < 760px) {
     .inst-grid { @apply overflow-visible border-0 bg-transparent; }
     .inst-table { @apply block min-w-0; }
-    .inst-table thead, .inst-table .c-os, .inst-table .c-agent, .inst-table .c-act, .inst-table .c-empty { @apply hidden; }
+    .inst-table thead, .inst-table .c-os, .inst-table .c-act, .inst-table .c-empty { @apply hidden; }
     .inst-table tbody { @apply block; }
     .inst-table tbody tr { @apply mb-2.5 grid grid-cols-[1fr_auto] gap-x-3 gap-y-1.5 rounded-lg border border-line bg-white px-3.5 py-3; }
     .inst-table tbody tr:hover td { @apply bg-transparent; }
@@ -372,6 +370,23 @@
     .tl .tn .pubs:has(.none) { display: none; }
     .tl .tn.c-tn .use { display: flex; }
     .tl .slots i { max-width: none; height: 18px; }
+  }
+
+  /* Instances (NEW-LOOK; mockup instances-v3.html). Beside the menu, the system goes first, then the size. */
+  .tl .c-in { grid-template-columns: minmax(170px,1.15fr) 210px minmax(105px,.6fr) minmax(130px,.75fr) minmax(165px,.95fr) 30px; }
+  .tl .ce small.bad { color: #c5221f; }
+  @media (max-width: 1300px) {
+    .tl .c-in { grid-template-columns: minmax(170px,1.15fr) 210px minmax(105px,.6fr) minmax(165px,.95fr) 30px; }
+    .tl .cols.c-in span:nth-child(4), .tl .tn.c-in .ce:not(.mono) { display: none; }
+  }
+  @media (max-width: 1160px) {
+    .tl .c-in { grid-template-columns: minmax(170px,1.15fr) minmax(105px,.6fr) minmax(165px,.95fr) 30px; }
+    .tl .cols.c-in span:nth-child(2), .tl .tn.c-in .use { display: none; }
+  }
+  @media (max-width: 960px) {
+    .tl .tn.c-in .ce:not(.mono) { display: block; }
+    .tl .tn.c-in .ce.mono { display: none; }
+    .tl .tn.c-in .use { display: flex; }
   }
 
   /* Overview (OVERVIEW-V2; mockups overview-v2*.html with overview-v2.css), under .ov. */

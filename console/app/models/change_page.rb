@@ -203,6 +203,9 @@ class ChangePage
     change.tenant_key || change.tenant_access_entries.keys.first || change.files.first.to_h.dig("access", "state", "tenant")
   end
 
+  # Every tenant it is about: the one it is in, those whose roots it changes, and the one it moves from.
+  def tenants = [ tenant, change.source_root, *change.roots ].compact.uniq
+
   def undone? = change.superseded? && change.superseded_by_id.nil? && change.kind == "move"
 
   # The change an apply waits for, from the run its wait names.
