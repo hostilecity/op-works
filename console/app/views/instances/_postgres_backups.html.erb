@@ -54,7 +54,7 @@
     <% kept = (inputs["keep_full"].presence || 4).to_i %>
     <%= render layout: "shared/setting", locals: { title: "Schedule",
           state: pgbackrest ? "Daily at #{inputs['at']} UTC, full on Sundays, kept about #{pluralize(kept, 'week')}" : "#{(inputs['interval'] || 'daily').capitalize} at #{inputs['at']} UTC" } do %>
-      <%= link_to "Edit settings", settings, id: "pg_backup_settings", class: "bs" %>
+      <%= link_to "Edit schedule", settings, id: "pg_backup_settings", class: "bs" %>
     <% end %>
     <%= render layout: "shared/setting", locals: { title: "Restore", state: "To a new database, or over one that is there" } do %>
       <%= link_to "Restore…", instance_path(instance, tab: "postgres", dialog: "restore", anchor: "backups"), id: "pg_restore", class: "bs bad" %>
@@ -71,7 +71,7 @@
   <% end %>
   <% if known %>
     <%= render layout: "shared/details", locals: { id: "backup_details" } do %>
-      <dl class="fa">
+      <dl class="kvs">
         <dt>Method</dt><dd><%= pgbackrest ? "pgBackRest" : "pg_dump" %><small><%= pgbackrest ? "Full on Sundays, differential other days, WAL continuously" : "A full dump #{inputs['interval'] || 'daily'}" %></small></dd>
         <dt>Kept</dt><dd><%= pgbackrest ? "#{pluralize(kept, 'full backup')}, about #{pluralize(kept, 'week')}" : "By the bucket's lifecycle rules" %></dd>
         <dt>Databases</dt><dd class="mono"><%= Array(inputs["databases"]).join(", ") %></dd>

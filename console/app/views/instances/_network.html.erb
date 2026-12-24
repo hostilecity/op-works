@@ -5,7 +5,7 @@
 <% card = NetworkCard.new(instance:) %>
 <% refusal = card.refusal %>
 <% ports = card.ports %>
-<%= render layout: "shared/card", locals: { title: "Who can reach it", id: "network_heading", aside: (link_to("Expose a port", instance_path(instance, dialog: "expose"), id: "expose_port") unless refusal) } do %>
+<%= render layout: "shared/card", locals: { title: "Who can reach it", id: "network_heading", css: ("stack" if refusal), aside: (link_to("Expose a port", instance_path(instance, dialog: "expose"), id: "expose_port") unless refusal) } do %>
   <% if refusal %><p class="legacy-note"><%= icon(:info, size: 16) %><span><%= refusal %></span></p><% end %>
   <% if ports.empty? %>
     <p class="none">No exposed ports.</p>

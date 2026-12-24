@@ -1,0 +1,13 @@
+<%# What the console's records call an instance, on the Settings tab's closed Details (NEW-LOOK). %>
+<%# locals: (instance:) %>
+<dl class="kv">
+  <%# Which image it was created from and how old that is (FR-3.3, AC-3.3), from the OVA its state records. %>
+  <dt>Image</dt>
+  <dd>
+    <% if (image = instance.image) %><%= link_to image.version, image_path(image), class: "lk mono" %> <span class="hint">built <%= time_ago_in_words(image.built_at) %> ago<%= ", the default" if image.default? %></span>
+    <% elsif instance.ovf_path %><span class="mono"><%= instance.ovf_path %></span> <span class="hint">not a console build</span>
+    <% else %><span class="hint">None recorded: created before the console, or not created yet</span><% end %>
+  </dd>
+  <% if instance.guest_id %><dt>vSphere guest ID</dt><dd class="mono"><%= instance.guest_id %></dd><% end %>
+  <dt>File</dt><dd class="mono"><%= instance.instance_file || instance.address %></dd>
+</dl>

@@ -166,12 +166,12 @@ RSpec.describe "Disks", :signed_in, type: :request do
 
   it "links each instance's Disk signal and its status on Instances to its Disks tab, in every state" do
     get instance_path(web)
-    expect(page.css(".signal-rail a").last["href"]).to eq(instance_path(web, tab: "disks"))
+    expect(page.at_css("#health_disks .hit")["href"]).to eq(instance_path(web, tab: "disks"))
     sample("web-1", "/", 99_000_000_000, 0)
     get instances_path
     expect(page.css("a.stt").map { _1["href"] }).to eq([ instance_path(web, tab: "disks") ])
     get instance_path(web)
-    expect(page.css(".signal-rail a").last["href"]).to eq(instance_path(web, tab: "disks"))
+    expect(page.at_css("#health_disks .hit")["href"]).to eq(instance_path(web, tab: "disks"))
   end
 
   it "says nothing of a filesystem other than the root, however full (owner, 2026-12-19)" do

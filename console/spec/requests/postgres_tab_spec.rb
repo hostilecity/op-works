@@ -122,7 +122,7 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
     expect(page.css("section#backups .nt i").map { _1["class"] }).to eq(([ nil ] * 13) + [ "ok" ])
     expect(page.at_css("section#backups .nt")["aria-label"]).to eq("Last 14 nights: 1 with a backup, 13 with nothing recorded")
     # Each action once, in its section; no Actions card and no Run or Confirm tags.
-    expect(page.css("section#backups .bs").map(&:text)).to eq([ "Back up now", "Test restore", "Check backups now", "Edit settings", "Restore…" ])
+    expect(page.css("section#backups .bs").map(&:text)).to eq([ "Back up now", "Test restore", "Check backups now", "Edit schedule", "Restore…" ])
     expect(page.css("section#hygiene .it > a").map(&:text)).to eq([ "VACUUM ANALYZE", "Reindex concurrently", "End session" ])
     expect(page.text).not_to include("Actions")
     expect(page.css("section#hygiene li strong").map { _1.text.squish }).to eq([
@@ -480,7 +480,7 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
       expect(page.at_css("#pg_upgrade_blocked").text).to eq("Runs this console: can't be upgraded")
       expect([ page.at_css("#postgres_kept")&.text, page.at_css("#edit_postgres"), page.at_css("#remove_postgres") ]).to eq([ "Runs this console: change it by hand", nil, nil ])
       expect(page.at_css("section#hygiene").text).not_to include("Upgrade from")
-      expect(page.css("section#backups .bs").map(&:text)).to eq([ "Back up now", "Test restore", "Check backups now", "Edit settings", "Restore…" ])
+      expect(page.css("section#backups .bs").map(&:text)).to eq([ "Back up now", "Test restore", "Check backups now", "Edit schedule", "Restore…" ])
 
       get instance_path(vm, tab: "postgres", dialog: "restore", restore_mode: "replace")
       dump("console-restore")

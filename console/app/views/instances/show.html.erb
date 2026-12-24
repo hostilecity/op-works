@@ -38,14 +38,7 @@
   <% when "disks" %>
     <%= render "disks", instance: @instance %>
   <% when "settings" %>
-    <%# One line and one button per setting, the detail in the button's dialog (SETTINGS-TAB; mockups settings-tab*.html). %>
-    <div class="settings">
-      <%= render "rename", instance: @instance, rename: @rename %>
-      <%= render "resize", instance: @instance, resize: @resize %>
-      <%= render "rebuild", instance: @instance, rebuild: @rebuild %>
-      <%= render "move", instance: @instance, move: @move %>
-      <%= render "retire", instance: @instance, retire: @retire %>
-    </div>
+    <%= render "settings", instance: @instance %>
   <% else %>
     <%= render "service_tab", instance: @instance, marketplace: instance_marketplace, entry: instance_marketplace.entry(tab) %>
   <% end %>

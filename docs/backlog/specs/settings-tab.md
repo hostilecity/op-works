@@ -2,6 +2,8 @@
 
 Implementation details for the GitHub issue with this key. Requirements: FR-2.3, FR-7.2, FR-S.6. Follows the [screen principles](../../mockups/README.md#screen-principles-owner-2026-12-21).
 
+**Laid out anew by NEW-LOOK (owner, 2026-12-24):** Name, Size and Tenant in a card, Reboot and Image in another, Retire apart at the foot, and the image, guest ID and file in closed Details. The dialogs, words, states and refusals below are as they were.
+
 ## Context
 
 The owner found the Settings tab's cards too verbose (2026-12-21): "abstract away some of the complexity and make this look and feel like a product and not a process". The mockups redraw the tab. This is presentation only: every refusal, confirmation, plan check, approval and audit entry stays.

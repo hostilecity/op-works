@@ -33,7 +33,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
 
   def card(title) = cards.find { _1.first == title }
 
-  def tabs = page.css("nav[aria-label] a.tab-link").map { _1.text.squish }
+  def tabs = page.css("nav.tabs a").map { _1.text.squish }
 
   def bucket! = Integration.transaction { Integration.for("backup_bucket").change!(settings: { bucket: "op-works-backups" }, secret: BackupBundle.credential, actor: operator) }
 
@@ -82,6 +82,8 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     expect(page.css("#services_category option[selected]").map(&:text)).to eq([ "CI/CD (1)" ])
     get instance_path(fleet, tab: "services", show: "installed", category: "ci")
     expect(page.text).to include("No service here.")
+    get instance_path(fleet, tab: "services", q: "Postgre", category: "ci") # the chosen one stays chosen
+    expect(page.css("#services_category option").map { [ _1.text, _1["selected"] ] }).to eq([ [ "Any category", nil ], [ "Databases (1)", nil ], [ "CI/CD (0)", "selected" ] ])
     get instance_path(fleet, tab: "services", q: "kafka")
     expect(page.text).to include('No service matches "kafka".', "Services are Ansible roles added by a reviewed pull request")
   end
@@ -204,7 +206,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
 
     post edit_service_instance_path(fleet), params: { services_request: { service: "postgres", inputs: { postgres: { app_user: "Bad User" } } } }
     expect(response).to have_http_status(:unprocessable_content)
-    expect(tabs).to include("PostgreSQL")
+    expect(tabs).to include(start_with("PostgreSQL"))
     expect(page.at_css("dialog#service_dialog [role=alert]").text).to include("Nothing was opened.")
     post edit_service_instance_path(fleet), params: { services_request: { service: "github_runner" } }
     expect(page.text).to include("GitHub Actions runner isn't on fleet.")
@@ -605,6 +607,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
         get instance_path(fleet, tab: "services")
         expect([ agent_card.at_css(".ico.#{color}"), agent_card.at_css(".stt.#{kind}") ]).to all(be_present)
       end
+      expect(card("Fleet agent")).to eq([ "Fleet agent", "Offline", "In fleet-cmdb" ])
       fleet.update!(fleet_liveness: nil, fleet_read_at: nil)
       get instance_path(fleet, tab: "services")
       expect(card("Fleet agent").last).to eq("Not read from fleet-cmdb yet")

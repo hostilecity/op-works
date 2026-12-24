@@ -40,4 +40,16 @@ RSpec.describe "Instances list", type: :system do
     page.send_keys(:escape)
     expect(page).to have_no_css(".mr[open]")
   end
+
+  it "opens and closes a row's menu by keyboard alone, and gives the focus back" do
+    focused = -> { page.evaluate_script("document.activeElement.getAttribute('aria-label') || document.activeElement.textContent") }
+    find("summary[aria-label='Actions for web-1']").evaluate_script("this.focus()")
+    page.send_keys(:enter)
+    expect(page).to have_css(".mr[open]", count: 1)
+    page.send_keys(:tab)
+    expect(focused.call).to eq("Resize")
+    page.send_keys(:escape)
+    expect(page).to have_no_css(".mr[open]")
+    expect(focused.call).to eq("Actions for web-1")
+  end
 end
