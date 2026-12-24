@@ -97,6 +97,10 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     dump("services-install")
     dialog = page.at_css("dialog#service_dialog")
     expect(dialog.at_css("#service_dialog_title").text).to eq("Install PostgreSQL on sandbox")
+    whole = catalog.fetch("postgres").description # the row has its first sentence, the dialog all of it
+    expect(dialog.at_css("#service_dialog_what").text).to eq(whole)
+    expect(page.at_css("#service_postgres .desc").text).to eq("#{whole.split('. ').first}.")
+    expect(whole).not_to eq(page.at_css("#service_postgres .desc").text)
     expect(dialog.at_css(".svc-dep").text.squish).to include("Docker is needed and isn't on sandbox.", "It is added in the same change and installed first.")
     expect(dialog.css("input[type=text], select").map { _1["name"] }).to include("services_request[inputs][postgres][app_user]", "services_request[inputs][postgres][kamal_subnet]",
                                                                                      "services_request[backups][at]", "services_request[backups][interval]")

@@ -91,7 +91,7 @@ RSpec.describe "Services", :signed_in, type: :request do
       check = travel_to(Time.utc(2026, 12, 17, 10, 0)) { checked("fleet", "in_sync") }
       travel_to(Time.utc(2026, 12, 17, 12, 5)) { get instance_path(fleet, tab: "services") }
       link = head.at_css("#services_check_run")
-      expect(link.text.squish).to eq("Ansible check about 2 hours ago")
+      expect(link.text.squish).to eq("Checked about 2 hours ago")
       expect(link["href"]).to eq(run_path(check.run))
       expect(link.at_css("time").to_h).to include("datetime" => "2026-12-17T10:00:00Z", "title" => "17 Dec 10:00 UTC")
       expect(head.text).to include("As they should be")
@@ -110,7 +110,7 @@ RSpec.describe "Services", :signed_in, type: :request do
       post check_services_instance_path(fleet)
       run = Run.last
       follow_redirect!
-      expect(head.text.squish).to include("Checking Ansible check started less than a minute ago")
+      expect(head.text.squish).to include("Checking Started less than a minute ago")
       expect(head.text).not_to include("Check failed")
       expect(head.at_css("#services_check_run")["href"]).to eq(run_path(run))
       expect(head.at_css("strong").text).to eq("Checking")
@@ -128,7 +128,7 @@ RSpec.describe "Services", :signed_in, type: :request do
       run.finish!("succeeded")
       expect(Turbo::StreamsChannel).to have_received(:broadcast_refresh_later_to).with(:runs)
       get instance_path(fleet, tab: "services")
-      expect(head.text.squish).to include("As they should be Ansible check less than a minute ago")
+      expect(head.text.squish).to include("As they should be Checked less than a minute ago")
       expect(head.at_css("#services_check_run")["href"]).to eq(run_path(run))
       expect(page.at_css("#services_check").text).to include("As they should be")
       expect(rail_services).to eq("Services | 1 service, in sync | Checked less than a minute ago")

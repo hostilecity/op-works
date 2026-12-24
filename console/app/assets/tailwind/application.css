@@ -770,9 +770,13 @@
   .tl .card > .det { border-top: 1px solid #e9edf1; margin-top: 14px; padding-top: 14px; }
   .tl .checked { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin-bottom: 20px; }
   .tl .checked .do { margin-left: auto; display: flex; flex-wrap: wrap; gap: 10px; }
-  .tl .c-sv { grid-template-columns: minmax(0, 1.9fr) minmax(130px, .8fr) minmax(170px, 1fr) 152px; }
+  .tl .c-sv { grid-template-columns: minmax(0, 2.6fr) minmax(130px, .8fr) minmax(170px, .9fr) 124px; }
   .tl .c-sv .act { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
   .tl .c-sv .why { grid-column: 1 / -1; margin: 12px 0 0 56px; color: #3c4043; font-size: 13px; }
+  @media (min-width: 961px) {
+    .tl .c-sv .who > span:last-child { min-width: 0; }
+    .tl .c-sv .desc { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  }
   @media (max-width: 960px) {
     .tl .c-sv .act { justify-content: flex-start; }
     .tl .c-sv .why { order: 2; margin: 0; }
