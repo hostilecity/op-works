@@ -161,7 +161,7 @@ jobs:
         run: test "ruby-$(ruby -e 'print RUBY_VERSION')" = "$(cat .ruby-version)"
 
       # age-keygen, which the Backup bucket's code runs as the worker image does (ADR 0018), and Chromium for the system
-      # specs (TOPBAR-BELL), which Cuprite drives headless.
+      # specs (TOPBAR-BELL), which Cuprite drives headless. gpgv checks the lists in the image build's spec (UBI-TEMPLATE).
       - name: Install age, Chromium and gpgv
         run: apt-get update -qq && apt-get install --no-install-recommends -y age chromium gpgv
 
@@ -253,8 +253,8 @@ jobs:
 
       # age-keygen, as in bin/ci: spec/requests/vm_requests_spec.rb needs it (main's first short run failed without it,
       # 2026-12-22). No system spec runs here, so no Chromium.
-      - name: Install age
-        run: apt-get update -qq && apt-get install --no-install-recommends -y age
+      - name: Install age and gpgv
+        run: apt-get update -qq && apt-get install --no-install-recommends -y age gpgv
 
       - name: Install the gems
         run: bundle install --jobs 4
