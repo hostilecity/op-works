@@ -41,7 +41,7 @@ Mockups: [`disks.html`](../../mockups/console/disks.html), [`disks-dialogs.html`
 
 - A top-level **Disks** entry in the main navigation, below Instances. It lists every instance's system disk and every volume, attached or not. Each row shows the disk, its instance (or Unattached, with the instance it came from), size, mount point (`/` or `/srv/<name>`), used % and fill date, and the services with paths on it. Search, an Instance filter and All / Attached / Unattached narrow it. Download CSV and when it was last measured are in its header.
 - **Every disk action is here**, and each opens a pull request approved like a resize:
-  - **Grow a system disk**, which leaves Resize: Resize keeps vCPU and memory only. The same rules apply: grow only, and the guest grows its filesystem.
+  - **Grow a system disk**, which leaves Resize: Resize keeps vCPU and memory only. The same rules apply: grow only. The console grows its filesystem ([SYSTEM-DISK-GROW](system-disk-grow.md)).
   - **Add volume:** an instance, a name and a size. The mount point is `/srv/<name>`. A name already used on that instance is refused.
   - **Grow a volume:** a larger size only.
   - **Delete a volume:** ADR 0017's own change, with the name typed and a fresh second factor. It is **refused while any service in main's services file has a path on the volume**; the button is disabled and says why.

@@ -1,0 +1,9 @@
+---
+# The image's hardening role on the spike's clone, past every failure, to list what UBI-HARDEN must change.
+- name: Try the hardening role on Ubuntu
+  hosts: all
+  become: true
+  gather_facts: true
+  ignore_errors: true # each failure is an answer, and the clone is thrown away
+  roles:
+    - harden

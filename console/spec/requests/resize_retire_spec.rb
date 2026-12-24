@@ -174,12 +174,12 @@ RSpec.describe "Resize and retire", :signed_in, type: :request do
     expect(ResizeRequest.new(instance:, disk_only: true).refusal).to be_nil
   end
 
-  it "grows an imported VM's disk from its Disks tab like any other's, in the one VM shape, pointing to the runbook for its filesystem (VM-ONE-SHAPE)" do
+  it "grows an imported VM's disk from its Disks tab like any other's, in the one VM shape (VM-ONE-SHAPE)" do
     requested.update!(state: "rejected", merge_sha: nil, merged_at: nil) # no request: the VM was imported (#102)
     imported = values.except("image_ovf").merge("network" => "public", "disk_label" => "Hard disk 1")
     instance.update!(guest_grows_disk: false, file_values: imported, observed_at: Time.current)
     get instance_path(instance, tab: "disks", dialog: "grow")
-    expect(page.at_css("#disk_by_hand a")["href"]).to eq("https://github.com/hostilecity/op-works#resize-a-vm-disk")
+    expect(page.at_css("dialog").text).not_to include("by hand")
     post grow_disk_instance_path(instance), params: { resize_request: { disk_gb: "60" } }
     change = ChangeRequest.order(:id).last
     expect(change).to have_attributes(kind: "resize", title: "Grow sandbox's system disk in fleet (Legacy) to 60 GB")

@@ -76,7 +76,7 @@ RSpec.describe "A change's steps", :signed_in, type: :request do
       services = { "services" => { "name" => "web-1" } }
       expect(planned("request", files: [ { "write" => write }, services ])).to eq([ "Create db-1", "Install its services", "Check its volumes" ])
       expect(planned("resize")).to eq([ "Resize db-1" ])
-      expect(planned("resize", title: "Grow the system disk")).to eq([ "Grow the system disk" ])
+      expect(planned("resize", title: "Grow the system disk")).to eq([ "Grow the system disk", "Grow the filesystem" ])
       expect(planned("retire")).to eq([ "Delete db-1", "Retire its host in fleet-cmdb" ])
       expect(planned("rebuild")).to eq([ "Shut down db-1", "Replace db-1", "Check its volumes" ])
       InstanceService.create!(tenant: "legacy/fleet", name: "db-1", state: "generated", services: { "docker" => {} }, commit_sha: "a" * 40, synced_at: Time.current)
@@ -305,6 +305,49 @@ RSpec.describe "A change's steps", :signed_in, type: :request do
     expect(page.at_css("#follow_up form")["action"]).to eq(mount_volumes_path(Instance.last))
     volumes!(grow, "succeeded")
     expect(listed(grow).last).to eq("Done: Grow the filesystem")
+  end
+
+  # SYSTEM-DISK-GROW (owner, 2026-12-23).
+  describe "a system disk's Grow" do
+    let(:disk) { applying!("resize", title: "Grow db-1's system disk", files: [ { "write" => write.merge("disk_gb" => 60) } ]) }
+    let(:follow) { root_run!("failed") }
+
+    def root_run!(state) = run!(disk, "system_disk", state:, parameters: { "change_request" => nil, "instance" => "db-1" })
+
+    before do
+      %w[final_checks resize_instance].each { step!(disk, _1) }
+      step!(disk, "grow_root", "follows", run: follow)
+      ends!(disk, "applied")
+    end
+
+    it "isn't done until its filesystem is, and offers that again" do
+      RunLogLine.create!(run: follow, position: 1, stream: "console", text: "Failed: db-1's filesystem wasn't grown: partition sda2 is in the way.")
+      instance = Instance.create!(tenant: "legacy/fleet", name: "db-1", address: "module.db-1", in_git: true, in_state: true)
+      expect(listed(disk).last).to eq("Failed: Grow the filesystem")
+      expect([ text("h1"), text("#change_status") ]).to eq([ "Couldn't grow the filesystem", "Needs attention" ])
+      expect(text("#change_notice")).to eq("The disk grew to 60 GB, but its filesystem didn't. db-1's filesystem wasn't grown: partition sda2 is in the way. Try again")
+      expect(page.at_css("#follow_up form")["action"]).to eq(grow_filesystem_instance_path(instance))
+      expect(page.at_css("#follow_up").text).not_to include(SystemDisk::MOVES_SWAP)
+      instance.update!(system_disk: { "layout" => "swap", "unused" => 1, "why" => nil })
+      show(disk)
+      expect(page.at_css("#follow_up").text).to include(SystemDisk::MOVES_SWAP)
+      root_run!("succeeded")
+      show(disk)
+      expect([ text("h1"), text("#change_status") ]).to eq([ "Grew db-1's system disk", "Done" ])
+    end
+
+    it "asks for nothing once a rebuild made the instance again" do
+      later!("rebuild")
+      show(disk)
+      expect(page.at_css("#follow_up form")).to be_nil
+      expect(text("#change_status")).not_to eq("Needs attention")
+    end
+
+    it "from before the console did it, has no such step" do
+      disk.steps.where(name: "grow_root").delete_all
+      expect(listed(disk)).to eq([ "Done: Final checks", "Done: Grow the system disk" ])
+      expect(text("#change_status")).to eq("Done")
+    end
   end
 
   describe "a run that follows, failed, once its instance" do

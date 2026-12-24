@@ -76,6 +76,16 @@ RSpec.describe Runs::SizeCheckJob do
     expect(box.reload.console_key).to eq(console_key)
   end
 
+  # SYSTEM-DISK-GROW: what is behind the root filesystem, best effort.
+  it "keeps what the play says of the system disk, and what it had when that isn't a reading" do
+    box = Instance.create!(tenant: "legacy/shadetree", name: "shadetree", address: "module.shadetree", in_git: true, in_state: true)
+    disk = ->(text) { answer([ *report, "OP_WORKS_DISK #{text}" ]) && check && box.reload.system_disk }
+    expect(disk.({ layout: "swap", disk: "sda", unused: 21_474_836_480, why: nil }.to_json)).to include("layout" => "swap", "unused" => 21_474_836_480, "why" => nil)
+    [ "not json", "[]", '{"unused":-1}', '{"unused":"1"}', '{"unused":1,"why":2}' ].each { |bad| expect(disk.(bad)).to include("unused" => 21_474_836_480) }
+    expect(Run.last.state).to eq("succeeded")
+    expect(disk.({ layout: nil, disk: nil, unused: 0, why: "partition sda2 is in the way" }.to_json)).to include("layout" => nil, "unused" => 0, "why" => "partition sda2 is in the way")
+  end
+
   it "fails on an unfinished play, no report, or a report of the wrong shape, keeping nothing" do
     answer(report, recap: "ok=1 changed=0 unreachable=1 failed=0")
     expect(lines(check).last).to eq("Failed: The size check didn't finish: 1 unreachable, 0 failed.")

@@ -1,0 +1,9 @@
+---
+# What differs on Debian (UBI-HARDEN, ADR 0020 section 4). vars/Ubuntu.yml has the same names.
+
+# The lists unattended-upgrades takes origins from, which its own settings fill: cleared first.
+harden_update_lists:
+  - Origins-Pattern
+# Its security archive. unattended-upgrades fills in the release's codename.
+harden_update_origins:
+  - origin=Debian,codename=${distro_codename}-security,label=Debian-Security

@@ -146,8 +146,8 @@ class ChangeSteps
     recorded.present? && recorded.problem.blank? && !recorded.services.key?("docker")
   end
 
-  # What a rebuild does over for any change before it: the services and their containers. A volumes run says for itself.
-  REMADE = %w[install_services restart_containers].freeze
+  # What a rebuild does over for any change before it: the services, their containers and the root filesystem. A volumes run says for itself.
+  REMADE = %w[install_services restart_containers grow_root].freeze
 
   # Whether its filesystem's growth was left for later, and nothing recorded it since.
   def filesystem_left? = to_a.any? { _1.name == "grow_filesystem" && %i[next waiting].include?(_1.state) }
@@ -276,7 +276,7 @@ class ChangeSteps
     runs = @history.runs(type).select { since?(_1, row) && (row.run_id.nil? || _1.id > row.run_id) }
     runs = case type
     when "service_install" then runs.select { of_change?(_1) }
-    when "volumes", "services_restart" then runs.select { of_instance?(_1) && (@change.kind != "rebuild" || of_change?(_1)) }
+    when "volumes", "services_restart", "system_disk" then runs.select { of_instance?(_1) && (@change.kind != "rebuild" || of_change?(_1)) }
     else runs.select { _1.root == @change.tenant_key && !@history.of_another?(_1, @change) }
     end
     runs.reverse_each.find(&:succeeded?) || (services_changed_since(row) if type == "service_install") || runs.last
@@ -391,7 +391,7 @@ class ChangeSteps
   end
 
   PLANS = {
-    "resize" => %w[resize_instance], "retire" => [ "delete_instance", FLEET ], "volume_add" => %w[attach_volume set_up_volume], "volume_attach" => %w[attach_volume set_up_volume],
+    "retire" => [ "delete_instance", FLEET ], "volume_add" => %w[attach_volume set_up_volume], "volume_attach" => %w[attach_volume set_up_volume],
     "access" => %w[update_firewall], "access_migrate" => %w[update_firewall], "tenant_root" => %w[delete_tenant], "tidy" => %w[tidy_up], "revert" => %w[put_files_back release_hold]
   }.freeze
   TENANT_PLANS = { "create" => %w[prepare_tenant host_network firewall_network assign_interface], "assign" => %w[tenant_rules], "root" => %w[prepare_tenant], "drop" => %w[remove_tenant_rules unassign_interface],
@@ -402,6 +402,7 @@ class ChangeSteps
     case @change.kind
     when "request" then [ "create_instance", ("install_services" if @change.services_file), ("check_volumes" if Array(@change.files.first.dig("write", "volumes")).any?) ].compact
     when "rebuild" then [ "shut_down", "replace_instance", "check_volumes", ("install_services" if services?) ].compact
+    when "resize" then [ "resize_instance", ("grow_root" if @change.grows_system_disk?) ].compact
     when "volume_grow" then grow_plan
     when "volume_delete" then [ ("unmount_volume" if @change.attached_volume?), "delete_disk" ].compact
     when "services" then services_plan
@@ -455,7 +456,7 @@ class ChangeSteps
 
     case name
     when "create_instance" then [ "Create #{@name}" ]
-    when "resize_instance" then @change.title.to_s.start_with?("Grow ") ? [ "Grow the system disk", "grow #{@name}'s system disk" ] : [ "Resize #{@name}" ]
+    when "resize_instance" then @change.grows_system_disk? ? [ "Grow the system disk", "grow #{@name}'s system disk" ] : [ "Resize #{@name}" ]
     when "delete_instance" then [ "Delete #{@name}" ]
     when "attach_volume" then [ "Attach #{volume}" ]
     when "set_up_volume" then [ "Set it up", "set up #{volume}" ]
@@ -494,7 +495,7 @@ class ChangeSteps
 
   WORDS = {
     "rename_rules" => [ "Update access rules" ],
-    "final_checks" => [ "Final checks", "finish the final checks" ], "grow_disk" => [ "Grow the disk" ], "grow_filesystem" => [ "Grow the filesystem" ], "delete_disk" => [ "Delete the disk" ],
+    "final_checks" => [ "Final checks", "finish the final checks" ], "grow_disk" => [ "Grow the disk" ], "grow_filesystem" => [ "Grow the filesystem" ], "grow_root" => [ "Grow the filesystem" ], "delete_disk" => [ "Delete the disk" ],
     "uninstall_agent" => [ "Uninstall the agent" ], "stop_tunnel" => [ "Stop the tunnel" ], "remove_runner" => [ "Remove the runner" ], "update_tunnel" => [ "Update the tunnel in Cloudflare" ],
     "delete_tunnel" => [ "Delete it in Cloudflare", "delete the tunnel in Cloudflare" ], "update_firewall" => [ "Update the firewall" ], "save_list" => [ "Save the list" ],
     FLEET => [ "Retire its host in fleet-cmdb" ], "delete_tenant" => [ "Delete the tenant" ], "tidy_up" => [ "Finish tidying up" ], "release_hold" => [ "Release the hold" ]
