@@ -22,7 +22,7 @@ SPEC = importlib.util.spec_from_file_location("ubuntu_spike", KIT / "spike.py")
 spike = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(spike)
 
-PASSWORD = "p&ss<word>-of-the-host"
+PASSWORD = "p&ss<word>/of the-host"
 OTHERS = {"shop", "spike-ubuntu2604-ffffff"}  # VMs that aren't this run's
 
 # Each stand-in writes its arguments, and what it was given in the environment, to calls.
@@ -49,7 +49,7 @@ esac""",
     "terraform": """
 case "$*" in
   version) echo "Terraform v1.17.3" ;;
-  *" init "*) for each; do case $each in -backend-config=path=*) echo "${each#-backend-config=path=}" > "$HOST/state" ;; esac; done ;;
+  *" init "*) for each; do case $each in -backend-config=path=*) echo "${each#-backend-config=path=}" > "$HOST/state" ;; esac; done; touch "$HOST/../lock.hcl" ;;
   *" apply "*) touch "$HOST/vm/$TF_VAR_name" "$(cat "$HOST/state")" ;;
   *" output "*) printf 10.27.0.77 ;;
   *" destroy "*) [ -n "${DESTROY_FAILS:-}" ] && exit 1; rm "$HOST/vm/$TF_VAR_name" ;;
@@ -60,7 +60,7 @@ case "$*" in
   *"systemctl reboot"*) echo again >> "$HOST/boots" ;;
   *"sh -s clone"*) cat > /dev/null; cat "$FIXTURES/clone.txt" ;;
   *"sh -s 30"*) cat > /dev/null; echo "FAIL  expected one partition on sda, found 2"; exit 1 ;;
-  *archive.ubuntu.com*) cat "$FIXTURES/reach.txt" ;;
+  *archive.ubuntu.com*) [ -z "${SSH_FAILS:-}" ] || { echo "Permission denied (publickey)."; exit 255; }; cat "$FIXTURES/reach.txt" ;;
 esac""",
     "ansible-playbook": """printf 'TASK [harden : Good one] ***\\nok: [10.27.0.77]\\n\\nTASK [harden : Set the audit rules] ***\\nfatal: [10.27.0.77]: FAILED! => {}\\n...ignoring\\n'""",
     "curl": """
@@ -74,6 +74,7 @@ esac""",
     "gpg": """case "$*" in *--verify*) echo "[GNUPG:] ${GPG_SAYS:-VALIDSIG 843938DF228D22F7B3742BC0D94AA3F0EFE21092 2026-08-26}" ;; esac""",
     "gpgconf": "",
     "hdiutil": "",
+    "xorriso": "",
 }
 
 
@@ -104,7 +105,7 @@ class Host(BaseHTTPRequestHandler):
         if asked == "RetrieveServiceContent":
             self.answer("<sessionManager>sm</sessionManager><searchIndex>si</searchIndex><propertyCollector>pc</propertyCollector><fileManager>fm</fileManager><about><version>7.0.3</version><build>1</build></about>")
         elif asked == "Login":
-            ok = "<password>p&amp;ss&lt;word&gt;-of-the-host</password>" in body
+            ok = "<password>p&amp;ss&lt;word&gt;/of the-host</password>" in body
             self.answer("" if ok else "<faultstring>Cannot complete login due to an incorrect user name or password.</faultstring>", 200 if ok else 500)
         elif asked == "FindByInventoryPath":
             kind, _, name = inside("inventoryPath").removeprefix("ha-datacenter").strip("/").partition("/")
@@ -174,7 +175,7 @@ class SpikeTest(unittest.TestCase):
         self.tfvars('vsphere_allow_unverified_ssl = true\n')
         environment = {**{key: value for key, value in os.environ.items() if not key.startswith(("TF_", "PKR_"))}, "PATH": f"{self.top / 'bin'}:{os.environ['PATH']}",
                        "CALLS": str(self.top / "calls"), "HOST": str(self.top / "host"), "FIXTURES": str(self.top / "fixtures")}
-        for patch in (mock.patch.object(spike, "OUT", self.out), mock.patch.object(spike, "TFVARS", self.top / "terraform.tfvars"), mock.patch.dict(os.environ, environment, clear=True),
+        for patch in (mock.patch.object(spike, "OUT", self.out), mock.patch.object(spike, "LOCK", self.top / "lock.hcl"), mock.patch.object(spike, "TFVARS", self.top / "terraform.tfvars"), mock.patch.dict(os.environ, environment, clear=True),
                       mock.patch.object(spike.time, "sleep"), mock.patch.object(spike, "NEED_HERE_GB", 0)):
             patch.start()
             self.addCleanup(patch.stop)
@@ -190,7 +191,7 @@ class SpikeTest(unittest.TestCase):
         with contextlib.redirect_stdout(said):
             returned = spike.main(list(arguments))
         self.assertEqual(returned, code, said.getvalue())
-        for secret in (PASSWORD, "p&amp;ss"):
+        for secret in spike.forms(PASSWORD):
             self.assertNotIn(secret, said.getvalue())
         return said.getvalue()
 
@@ -229,6 +230,22 @@ class SpikeTest(unittest.TestCase):
         self.fixture("reach.txt", "10.27.0.9\nok archive.ubuntu.com:80\nFAIL security.ubuntu.com:80\n")
         self.assertIn("MISSING  Protected Network doesn't reach security.ubuntu.com:80", self.step("preflight", code=1))
 
+    def test_preflight_needs_ssh_into_the_network(self):
+        with mock.patch.dict(os.environ, SSH_FAILS="1"):
+            self.assertIn("MISSING  SSH to engineer@lb.hostilecity.net, on Protected Network, where the build's VMs will be: Permission denied (publickey).", self.step("preflight", code=1))
+            self.assertIn("not sure whether Elsewhere reaches", self.step("clean") + self.step("preflight", "--network", "Elsewhere", code=1))
+
+    def test_preflight_would_rather_have_xorriso(self):
+        which = spike.shutil.which
+        with mock.patch.object(spike.shutil, "which", lambda name: None if name in ("xorriso", "mkisofs") else which(name)):
+            self.assertIn("not sure whether Ubuntu's installer finds its answers on a CD that hdiutil makes", self.step("preflight"))
+
+    def test_an_iso_that_is_not_the_one_the_checksum_is_for_is_never_used(self):
+        self.fixture("SHA256SUMS", f"{'1' * 64} *ubuntu-26.04.1-live-server-amd64.iso\n")
+        self.assertIn("isn't the one Ubuntu's checksum is for, so it was deleted", self.step("build", code=1))
+        self.assertNotIn("packer build", self.calls())
+        self.assertEqual([path.name for path in self.out.iterdir() if path.suffix in (".iso", ".part")], [])
+
     def test_preflight_is_not_sure_from_a_vm_elsewhere(self):
         self.fixture("reach.txt", "10.99.0.9\nok archive.ubuntu.com:80\nok security.ubuntu.com:80\n")
         self.assertIn("isn't known to be on it", self.step("preflight"))
@@ -262,8 +279,10 @@ class SpikeTest(unittest.TestCase):
         for line in ("ubuntu64Guest works", "component-minisign: universe", "password-hash: bcrypt", "1 tasks failed: harden : Set the audit rules", "it came back with the same address",
                      "the clone's machine-id is its own", "the clone's host-key is the SAME", "expected one partition on sda, found 2", "Got as far as: check"):
             self.assertIn(line, answers)
+        self.assertTrue(spike.LOCK.exists())
         said = self.step("clean")
         self.assertIn("Terraform removed the clone.", said)
+        self.assertFalse(spike.LOCK.exists())
         self.assertEqual(self.names("vm"), OTHERS)
         self.assertEqual(self.names("packer_cache"), {"debian.iso"})
         self.assertEqual({path.name for path in self.out.iterdir()}, {"answers.txt", "lock"})
@@ -290,6 +309,19 @@ class SpikeTest(unittest.TestCase):
         self.assertLess(len(answers), 65536)
         self.assertTrue(answers.startswith("```text\n") and answers.endswith("\n```\n"))
         self.assertEqual(answers.count("```"), 2)
+
+    def test_the_password_is_hidden_however_it_is_written(self):
+        self.step("build")
+        written = [PASSWORD, "p&amp;ss&lt;word&gt;/of the-host", r"p\u0026ss\u003cword\u003e/of the-host", "p%26ss%3Cword%3E%2Fof%20the-host", "p%26ss%3Cword%3E/of%20the-host", "p%26ss%3Cword%3E%2Fof+the-host"]
+        content = spike.scrub("\n".join([*written, "at 10.27.0.77.example.net", "vm-10.27.0.78_x", "host.10.27.0.79"]), spike.Settings())
+        self.assertEqual(content.splitlines(), ["***"] * len(written) + ["at <address>.example.net", "vm-<address>_x", "host.<address>"])
+
+    def test_nothing_is_written_when_something_private_is_left(self):
+        self.step("build")
+        for left in (PASSWORD, "10.27.0.77", "00:0c:29:ab:cd:ef"):
+            with mock.patch.object(spike, "scrub", lambda content, settings, left=left: f"{content.splitlines()[0]} {left}"):
+                self.assertIn("so none were written", self.step("collect", code=1))
+            self.assertFalse((self.out / "answers.txt").exists())
 
     def test_long_output_is_cut_to_what_a_comment_holds(self):
         self.fixture("findings.txt", "".join(f"### part {n}\n" + "x" * 290 + "\n" + ("y" * 290 + "\n") * 100 for n in range(20)))

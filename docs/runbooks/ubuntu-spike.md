@@ -10,7 +10,9 @@ About 1.5 to 2.5 hours, nearly all of it waiting. Your VPN's upload speed decide
 
 On your Mac, on the VPN:
 
-- Packer 1.10 or newer, Terraform 1.9 or newer, and Ansible. `gpg` if you have it: it checks Ubuntu's signature.
+- Packer 1.10 or newer, Terraform 1.9 or newer, and Ansible.
+- `brew install xorriso gnupg`. The first makes the installer's small CD, more surely than macOS itself does. The second checks Ubuntu's signature.
+- Your SSH key loaded: `ssh engineer@lb.hostilecity.net` signs in.
 - Your usual clone of op-works, on `main`, up to date. Its `tf-config/terraform.tfvars` holds the vSphere login.
 - 15 GB free on the Mac.
 
@@ -26,7 +28,7 @@ cd images/spike-ubuntu2604
 **Expect:** `Ready.` It changes nothing on the ESXi host. Fix each `MISSING` line and run it again. `not sure` doesn't stop you.
 
 - **"doesn't trust the ESXi host's certificate":** if you expect that, add `--insecure` to `preflight`, `build`, `clone` and `clean`.
-- **"not sure whether Protected Network reaches":** it looks from lb, the load balancer. Name another VM on that network with `--from user@host`.
+- **"SSH to engineer@lb.hostilecity.net":** it looks at the network from lb, the last instance still on it. The build needs the same way in, so this must work. To look from another VM there, add `--from user@host`.
 
 Then one after the other:
 
@@ -59,4 +61,6 @@ Read it through once, then paste all of it as a comment on #163. Passwords, addr
 ./spike.py clean
 ```
 
-**Expect:** `Everything the spike made is gone.` It keeps `answers.txt`. Run it again if it stops, for example when the VPN dropped.
+Save anything you want from `out/screens/` first: this deletes it.
+
+**Expect:** `Everything the spike made is gone.` If you closed the window during a build, also look in ESXi's datastore browser, `packer_cache`, for a small `packer….iso` from today, and delete it. It keeps `answers.txt`. Run it again if it stops, for example when the VPN dropped.

@@ -33,11 +33,13 @@ import tempfile
 import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from urllib.parse import quote, quote_plus
 from xml.sax.saxutils import escape
 
 KIT = Path(__file__).resolve().parent
 REPO = KIT.parents[1]
 OUT = KIT / "out"
+LOCK = KIT / "clone" / ".terraform.lock.hcl"  # terraform init writes it there
 TFVARS = REPO / "tf-config" / "terraform.tfvars"
 RELEASES = "https://releases.ubuntu.com/26.04"
 # "Ubuntu CD Image Automatic Signing Key (2012)", as Ubuntu's page on verifying a download gives it.
@@ -402,7 +404,9 @@ def check_tools(found):
         if not shutil.which(tool):
             found.bad(f"{tool} isn't installed")
     if not any(map(shutil.which, ("xorriso", "mkisofs", "hdiutil"))):
-        found.bad("nothing here makes a CD image: hdiutil comes with macOS, or install xorriso")
+        found.bad("nothing here makes a CD image: brew install xorriso")
+    elif not any(map(shutil.which, ("xorriso", "mkisofs"))):
+        found.unsure("whether Ubuntu's installer finds its answers on a CD that hdiutil makes, a mix of two formats that may hide its label: brew install xorriso")
     if shutil.which("ansible-playbook"):
         found.ok("ansible-playbook")
     else:
@@ -439,7 +443,7 @@ def find_iso(found, run):
     run.save(version=version, sha256=sha256, signature=signature)
     found.ok(f"Ubuntu {version}, its checksum {signature}")
     if signature == "not checked":
-        found.unsure("the checksum's signature: gpg isn't installed or got no key, so it is trusted for coming from releases.ubuntu.com over HTTPS")
+        found.unsure("the checksum's signature: gpg isn't installed (brew install gnupg) or got no key, so it is trusted for coming from releases.ubuntu.com over HTTPS")
 
 
 REACH = """hostname -I
@@ -452,10 +456,14 @@ done"""
 
 
 def check_reach(found, network, beside):
-    """What VMs on the build's network reach, tried from one that is there already. It only opens and closes connections."""
+    """What VMs on the build's network reach, tried from one that is there already. It only opens and closes connections.
+    Signing in there also proves that this machine reaches the network over SSH, which build and check need."""
     code, said = output("ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", beside, REACH, timeout=90)
     addresses, _, tried = said.partition("\n")
     if code or "ubuntu.com" not in tried:
+        if network == NETWORK:
+            why = said.strip().splitlines()[-1][:200] if said.strip() else "no answer"
+            return found.bad(f"SSH to {beside}, on {network}, where the build's VMs will be: {why}. Is the VPN on, and is your key loaded? Another VM there: --from user@host")
         return found.unsure(f"whether {network} reaches Ubuntu's servers: couldn't look from {beside}. Name another VM there with --from user@host")
     if network != NETWORK or not any(address.startswith(NETWORK_ADDRESSES) for address in addresses.split()):
         return found.unsure(f"whether {network} reaches Ubuntu's servers: {beside} isn't known to be on it. Name a VM that is with --from user@host")
@@ -675,7 +683,14 @@ def hidden_values(settings, *more):
     """What is replaced wherever it appears. The user only when it isn't a common word: 'root' is in half of all lines."""
     values = [settings.password, settings.server, *more]
     values += [settings.user] if settings.user not in ("root", "") and len(settings.user) > 3 else []
-    return sorted({form for value in values if value for form in (value, escape(value))}, key=len, reverse=True)
+    return sorted({form for value in values if value for form in forms(value)}, key=len, reverse=True)
+
+
+def forms(value):
+    """A value as it is, and as XML, JSON (Python's and Go's) and URLs write it."""
+    quoted = json.dumps(value)[1:-1]
+    go = quoted.replace("&", "\\u0026").replace("<", "\\u003c").replace(">", "\\u003e")
+    return {value, escape(value), escape(value, {'"': "&quot;", "'": "&#39;"}), quoted, json.dumps(value, ensure_ascii=False)[1:-1], go, quote(value), quote(value, safe=""), quote_plus(value)}
 
 
 PRIVATE = [
@@ -686,7 +701,7 @@ PRIVATE = [
     (r"\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b", "<mac>"),
     (r"\b[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\b", "<id>"),
     (r"\b[0-9a-f]{32}\b", "<id>"),
-    (r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.]*\w)", "<address>"),
+    (r"(?<!\d)(?:\d{1,3}\.){3}\d{1,3}", "<address>"),  # also inside a longer name
     (r"(?<![\w:])(?:[0-9a-fA-F]{1,4}:){3,7}[0-9a-fA-F]{1,4}(?![\w:])", "<address>"),
     (r"(?<![\w:])[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4})*::(?:[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4})*)?(?![\w:])", "<address>"),
 ]
@@ -783,6 +798,7 @@ def clean(run, settings, options):
     for path in OUT.iterdir():
         if path.name not in ("answers.txt", "lock"):
             shutil.rmtree(path) if path.is_dir() else path.unlink()
+    LOCK.unlink(missing_ok=True)
     say("Everything the spike made is gone. Its answers, if collected, are still in out/answers.txt.")
 
 
