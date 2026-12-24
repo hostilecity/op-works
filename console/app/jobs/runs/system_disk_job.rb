@@ -11,6 +11,8 @@ module Runs
     READS_REPORTS = true
     parameter :tenant, :tenant
     parameter :instance, :name
+    # The apply that started it couldn't say that a swap partition moves (the instance was off, say): it stops before that.
+    parameter :keep_swap, :choice, in: [ true ], optional: true
     limits_concurrency to: 1, key: ->(run_id) { "ansible:#{Run.find(run_id).parameters['instance']}" }, duration: 1.hour
 
     def execute(run, log)
@@ -18,7 +20,7 @@ module Runs
       in_workspace(run) do |workspace|
         run.update_columns(commit_sha: clone(log, workspace))
         host = ansible_host(log, workspace, tenant, name)
-        recap = playbook(log, workspace, host, {}, check: false, file: "system_disk.yml")
+        recap = playbook(log, workspace, host, {}, check: false, file: "system_disk.yml", extra_vars: ({ "system_disk_keep_swap" => true } if run.parameters["keep_swap"]))
         reading = play_messages(run, SystemDisk::MARKER).filter_map { SystemDisk.parse(_1) }.last
         SystemDisk.record!(tenant:, name:, reading:) if reading
         refuse_unreached!(name)

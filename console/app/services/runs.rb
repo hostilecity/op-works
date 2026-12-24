@@ -187,7 +187,8 @@ module Runs
   def mount_volumes!(tenant:, name:, actor:, change: nil) = start_once!("volumes", tenant:, name:, actor:, **({ change_request: change.id } if change).to_h)
 
   # The system disk's step (SYSTEM-DISK-GROW) on one instance, unless one is already queued or running.
-  def grow_system_disk!(tenant:, name:, actor:) = start_once!("system_disk", tenant:, name:, actor:)
+  # keep_swap: it stops before it moves a swap partition, as nobody was told that it would.
+  def grow_system_disk!(tenant:, name:, actor:, keep_swap: false) = start_once!("system_disk", tenant:, name:, actor:, **(keep_swap ? { keep_swap: true } : {}))
 
   # The Tunnel tab's read (CLOUDFLARE-TUNNEL-SERVICE) of one instance, unless one is already queued or running.
   def read_tunnel!(tenant:, name:, actor:) = start_once!("tunnel_read", tenant:, name:, actor:)

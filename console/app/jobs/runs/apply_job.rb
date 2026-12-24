@@ -395,7 +395,7 @@ module Runs
 
     # A system disk's Grow, before its merge (SYSTEM-DISK-GROW): what is behind its root filesystem now, as the daily check
     # may not have looked yet. One that couldn't be grown stops here, with nothing done. An instance that is off or can't be
-    # asked goes on: its filesystem's own run says what became of it.
+    # asked goes on: its filesystem's own run says what became of it, and leaves swap alone unless the approval said it moves.
     def refuse_stuck_disk!(change, run, log)
       return unless change.grows_system_disk? && @credentials["vm_access"]
 
@@ -428,7 +428,7 @@ module Runs
       return unless change.grows_system_disk? && change.applied?
 
       steps.follows(:grow_root)
-      started = Runs.grow_system_disk!(tenant: change.root, name: change.instance_name, actor: Audit::SYSTEM)
+      started = Runs.grow_system_disk!(tenant: change.root, name: change.instance_name, actor: Audit::SYSTEM, keep_swap: !change.moves_swap)
       steps.following(:grow_root, started, root: change.root, instance: change.instance_name)
       log.console(started ? "Growing #{change.instance_name}'s filesystem with Ansible, in a run of its own." : "#{change.instance_name}'s filesystem is already being grown, in a run from before this: try it again once that ends.")
     rescue StandardError => e

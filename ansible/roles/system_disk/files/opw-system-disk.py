@@ -2,6 +2,7 @@
 """Grows an instance's root filesystem to its system disk, online, after vSphere made the disk bigger (SYSTEM-DISK-GROW).
 
     opw-system-disk          grows it; prints "changed" when it changed anything
+    opw-system-disk --keep-swap  the same, but stops before it moves a swap partition: nobody was told that it would be
     opw-system-disk --read   changes nothing; prints what it found as JSON:
                              {"layout", "disk", "unused": bytes behind root it would take, "why": why it can't, or null}
     opw-system-disk --table  changes nothing; prints the disk's partition table (sfdisk --dump), as it was before a run that
@@ -34,7 +35,8 @@ machine starts with is right at every point:
 
 From before the first of them until after the last, it holds the locks that apt and dpkg take, and stops with nothing done
 while they have them: a kernel update at the same moment would write the same boot files. Every boot file must be readable
-before the table is written.
+before the first of them, and again before the table is written. The making of boot files goes on when this is killed: it holds
+this script's own lock too, so the next run waits for it.
 
 Until the table is written, whatever fails is put back: only what this changed, as someone else may have changed the same
 files since. When the disk is too full for the swap file, it is made
@@ -78,8 +80,13 @@ class Refused(Exception):
     pass
 
 
-def run(*argv, check=True, stdin=None):
-    done = subprocess.run([str(a) for a in argv], input=stdin, capture_output=True, text=True, timeout=1800)
+LOCK = "/run/opw-system-disk.lock"
+OWN = []  # its file, open and locked for as long as this runs
+
+
+def run(*argv, check=True, stdin=None, holds=()):
+    """holds: files the program keeps open, so that a lock on one lasts until it ends, whatever becomes of this."""
+    done = subprocess.run([str(a) for a in argv], input=stdin, capture_output=True, text=True, timeout=1800, pass_fds=[f.fileno() for f in holds])
     if check and done.returncode != 0:
         said = (done.stderr or done.stdout).strip().splitlines()
         raise Refused(f"{argv[0]} failed: {said[-1] if said else done.returncode}")
@@ -424,6 +431,32 @@ def lock_apt():
     HELD.extend(taken)
 
 
+def boot_file_refusal():
+    """Before the first change, with apt's locks held: one that can't be read already, such as a leftover, would stop every run
+    halfway. A swap partition isn't moved beside it."""
+    broken = unreadable_boot_file()
+    return broken and f"swap is in the way, and the boot file {broken} can't be read: remove it if it is a leftover, or make it again"
+
+
+def boot_file_refusal_now():
+    """The same for a read, which leaves apt alone: while it is at work, a boot file may be half written."""
+    if boot_file_refusal() is None:
+        return None
+    try:
+        lock_apt()
+    except Refused:
+        return None
+    try:
+        return boot_file_refusal()
+    finally:
+        while HELD:
+            HELD.pop().close()
+
+
+def make_boot_files(check=True):
+    return run("update-initramfs", "-u", "-k", "all", check=check, holds=OWN)
+
+
 def unreadable_boot_file():
     for path in sorted((ROOT / "boot").glob("initrd.img-*")):
         found = run("lsinitramfs", path, check=False)
@@ -492,7 +525,7 @@ def put_back(journal, disk):
     if resume_lines() == [NO_RESUME] and journal["resume"] != [NO_RESUME]:
         replace_lines(RESUME, [NO_RESUME], journal["resume"])
     if journal["first"]:  # it may have got as far as the boot files
-        run("update-initramfs", "-u", "-k", "all", check=False)
+        make_boot_files(check=False)
         broken = unreadable_boot_file()
         if broken:
             raise Refused(f"the boot file {broken} can't be read: don't restart the instance before update-initramfs -u -k all works there")
@@ -531,14 +564,14 @@ def swap_to_file(journal):
 def forget_resume():
     replace_lines(RESUME, resume_lines(), [NO_RESUME])
     step("resume")
-    run("update-initramfs", "-u", "-k", "all")
+    make_boot_files()
     broken = unreadable_boot_file()
     if broken:
         raise Refused(f"the boot file {broken} can't be read after update-initramfs")
     step("initramfs")
 
 
-def grow():
+def grow(keep_swap=False):
     journal = json.loads(JOURNAL.read_text()) if JOURNAL.exists() else None
     try:
         disk = Layout(journal).disk
@@ -549,6 +582,8 @@ def grow():
         layout = Layout(journal)  # as it is now that nothing else changes it
         if journal is None and layout.to_take() == 0:
             return False
+        if keep_swap and journal is None and layout.swaps:
+            raise Refused("swap is in the way, and nobody was told that it moves: start it again with Grow filesystem on its Disks tab")
         moving = grow_partition(layout)
     settle()
     if layout.lv:
@@ -589,6 +624,9 @@ def grow_partition(layout):
             give_up(journal)
             raise Refused(why)
         lock_apt()
+        why = boot_file_refusal() if journal is None else None
+        if why:
+            raise Refused(why)
         move_swap(layout)
         layout_gone = layout.journal["gone"]
     else:
@@ -619,7 +657,7 @@ def read():
         layout = Layout(journal)
         found.update(layout=layout.layout, disk=layout.disk, unused=layout.to_take())
         if layout.swaps:
-            found["why"] = layout.swap_refusal()
+            found["why"] = layout.swap_refusal() or (boot_file_refusal_now() if journal is None else None)
         if journal is not None:  # a run that stopped halfway: there is something to finish
             found["unused"] = max(found["unused"], SPARE)
     except Refused as why:
@@ -646,12 +684,12 @@ def main():
     if sys.argv[1:] == ["--table"]:
         print(table())
         return
-    if sys.argv[1:]:
-        sys.exit("opw-system-disk: takes --read, --table or nothing")
-    lock = open("/run/opw-system-disk.lock", "w")
-    fcntl.flock(lock, fcntl.LOCK_EX)
+    if sys.argv[1:] not in ([], ["--keep-swap"]):
+        sys.exit("opw-system-disk: takes --read, --table, --keep-swap or nothing")
+    OWN.append(open(LOCK, "w"))
+    fcntl.flock(OWN[0], fcntl.LOCK_EX)
     try:
-        if grow():
+        if grow(keep_swap="--keep-swap" in sys.argv):
             print("changed")
     except (Refused, OSError) as why:
         sys.exit(f"opw-system-disk: {why}")

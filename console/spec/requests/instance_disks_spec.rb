@@ -455,6 +455,9 @@ RSpec.describe "Disks tab", :signed_in, type: :request do
       get run_path(run)
       expect(text("h1")).to eq("Couldn't grow db-1's filesystem")
       expect(page.at_css("#retry_system_disk").ancestors("form").first["action"]).to eq(grow_filesystem_instance_path(db))
+      db.update!(system_disk: { "layout" => "swap", "unused" => 1, "why" => nil })
+      get run_path(run)
+      expect(page.at_css("#retry_system_disk").ancestors(".chg-line").first.text).to include(SystemDisk::MOVES_SWAP)
       run.update!(state: "succeeded", failure_reason: nil)
       get run_path(run)
       expect(page.at_css("#retry_system_disk")).to be_nil

@@ -748,7 +748,7 @@ RSpec.describe Runs::ApplyJob do
         expect(apply!.state).to eq("applied")
         expect(disk).to have_received(:read).with(anything, anything, "legacy/fleet", "web").once
         follow = Run.find_by!(job_type: "system_disk")
-        expect(follow).to have_attributes(parameters: { "tenant" => "legacy/fleet", "instance" => "web" }, started_by_type: "system")
+        expect(follow).to have_attributes(parameters: { "tenant" => "legacy/fleet", "instance" => "web", "keep_swap" => true }, started_by_type: "system")
         expect(steps_of(change)).to eq([ "final_checks done", "resize_instance done", "grow_root follows" ])
         expect(change.steps.last.run).to eq(follow)
         expect(lines(run)).to include("Growing web's filesystem with Ansible, in a run of its own.")
@@ -767,13 +767,16 @@ RSpec.describe Runs::ApplyJob do
         allow(disk).to receive(:read).and_return(reading(layout: "swap"))
         expect(apply!).to have_attributes(state: "waiting_for_approval", merge_sha: nil, moves_swap: true, approved_at: nil, failure: "Its swap partition becomes a swap file. Nothing was changed yet: approve it to go on")
         expect(merge).not_to have_been_requested
+        expect(Run.where(job_type: "system_disk")).to be_empty
         expect(apply!.state).to eq("applied")
+        expect(Run.find_by!(job_type: "system_disk").parameters).not_to have_key("keep_swap") # said, and approved
       end
 
       it "doesn't stop it when the instance can't be asked, or is off" do
         allow(disk).to receive(:read).and_raise(Runs::Failure.new("error", "web isn't in main's inventory"))
         expect(apply!.state).to eq("applied")
         expect(lines(run)).to include("Web isn't in main's inventory.", "Couldn't read what is on web's disk: it grows, and its filesystem's own run says whether that did.")
+        expect(Run.find_by!(job_type: "system_disk").parameters).to include("keep_swap" => true) # so swap isn't moved unsaid
         web.update!(power_state: "off")
         change.update_columns(state: "applying", merge_sha: nil)
         run.update_columns(state: "queued")

@@ -4,6 +4,7 @@
 # and running it again changes nothing. What it found is reported for the worker: OP_WORKS_DISK {"layout", "disk", "unused",
 # "why"}, and OP_WORKS_DISK_FAILED with the reason when it couldn't.
 #
+# With system_disk_keep_swap, it stops before a swap partition is moved: the approval of its Grow didn't say so.
 # With system_disk_read, nothing is changed: it is only read, as the worker does before a Grow is merged.
 
 - name: Install the script
@@ -32,7 +33,7 @@
 - name: Grow the root filesystem to its disk
   become: true
   ansible.builtin.command:
-    argv: [/usr/local/sbin/opw-system-disk]
+    argv: "{{ ['/usr/local/sbin/opw-system-disk'] + (['--keep-swap'] if system_disk_keep_swap | default(false) else []) }}"
   register: system_disk_grown
   changed_when: "'changed' in system_disk_grown.stdout_lines"
   failed_when: false # reported below, after what it left is read

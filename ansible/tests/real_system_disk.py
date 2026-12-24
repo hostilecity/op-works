@@ -336,6 +336,67 @@ class RealSystemDiskTest(unittest.TestCase):
         self.assertEqual({f.read_text() for f in (ROOT / "boot").iterdir()}, {"good\n"})
         self.grown(self.script(), FLEET_GB)
 
+    def untouched(self, table):
+        self.assertEqual((self.swaps(), (ROOT / "etc/fstab").read_text(), sh("sfdisk", "--dump", self.device).stdout), ([self.part(5)], self.fstab, table))
+        self.assertFalse(SWAPFILE.exists() or (ROOT / "var/lib/opw").exists() or (self.dir / "initramfs").exists())
+
+    def test_leaves_swap_alone_when_nobody_was_told(self):
+        self.lay_out(FLEET)
+        self.bigger()
+        table = sh("sfdisk", "--dump", self.device).stdout
+        done = self.script("--keep-swap")
+        self.assertEqual((done.returncode, done.stderr), (1, "opw-system-disk: swap is in the way, and nobody was told that it moves: start it again with Grow filesystem on its Disks tab\n"))
+        self.untouched(table)
+        self.killed("journal")  # one that was told, and stopped: whoever comes next finishes it
+        self.grown(self.script("--keep-swap"), FLEET_GB)
+        self.swap_moved()
+        self.stop()
+        self.lay_out(GPT_LAST)  # with no swap in the way it changes nothing
+        self.bigger()
+        self.grown(self.script("--keep-swap"), 600)
+
+    def test_stops_with_nothing_done_beside_a_boot_file_it_cant_read(self):
+        self.lay_out(FLEET)
+        self.bigger()
+        table = sh("sfdisk", "--dump", self.device).stdout
+        stray = ROOT / "boot/initrd.img-old.new"
+        stray.write_text("half\n")
+        words = "swap is in the way, and the boot file initrd.img-old.new can't be read: remove it if it is a leftover, or make it again"
+        self.assertEqual(self.read()["why"], words)
+        done = self.script()
+        self.assertEqual((done.returncode, done.stderr), (1, f"opw-system-disk: {words}\n"))
+        self.untouched(table)
+        name = "lock-frontend"
+        with open(ROOT / "var/lib/dpkg" / name, "a") as lock:  # apt may be writing it right now: a read doesn't say so
+            fcntl.lockf(lock, fcntl.LOCK_EX)
+            self.assertIsNone(self.read()["why"])
+        stray.unlink()
+        self.grown(self.script(), FLEET_GB)
+
+    def test_the_next_run_waits_for_boot_files_a_killed_one_left_being_made(self):
+        self.lay_out(FLEET)
+        self.bigger()
+        made = (self.bin / "update-initramfs").read_text()
+        started, ended = self.dir / "started", self.dir / "ended"
+        self.stand_in("update-initramfs", f"touch {started}; sleep 3; touch {ended}")
+        env = {**os.environ, "OPW_SYSTEM_ROOT": str(ROOT), "PATH": f"{self.bin}:{os.environ['PATH']}"}
+        first = subprocess.Popen(["python3", str(SCRIPT)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for _ in range(100):
+            if started.exists():
+                break
+            time.sleep(0.1)
+        self.assertTrue(started.exists())
+        first.kill()
+        first.wait()
+        self.assertFalse(ended.exists())
+        (self.bin / "next").write_text(made)
+        (self.bin / "next").chmod(0o755)
+        os.replace(self.bin / "next", self.bin / "update-initramfs")  # the one at work keeps its own
+        self.stand_in("lsinitramfs", f'[ -e {ended} ] || touch {self.dir}/together; grep -q "^good" "$1" || exit 2; printf "init\\n"')
+        self.grown(self.script(), FLEET_GB)
+        self.assertFalse((self.dir / "together").exists())
+        self.swap_moved()
+
     def test_stops_with_nothing_done_while_apt_is_at_work(self):
         self.lay_out(FLEET)
         self.bigger()
