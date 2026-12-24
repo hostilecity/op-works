@@ -33,6 +33,12 @@ RSpec.describe "Moving a service's data" do
 
   def plays = tool_calls("ansible-playbook").map { |call| (vars = call["args"].find { _1.include?("postgres_move_step") }) ? JSON.parse(vars)["postgres_move_step"] : call["args"].first }
 
+  # Its pull request, for a check of it again.
+  def still_open(change)
+    stub_request(:get, "https://api.github.com/repos/hostilecity/op-works/pulls/42")
+      .to_return(status: 200, body: { merged: false, state: "open", mergeable: true, mergeable_state: "clean", head: { ref: change.branch, repo: { full_name: "hostilecity/op-works" } }, base: { ref: "main" } }.to_json)
+  end
+
   def request(to: "data", **) = MountMoveRequest.new(instance: db, to:, **)
 
   def proposed(change)
@@ -180,7 +186,7 @@ RSpec.describe "Moving a service's data" do
       expect(JSON.parse(call.find { _1.include?("postgres_move_step") })).to eq("postgres_move_step" => "check", "postgres_move_id" => change.id, "postgres_move_from_volume" => "", "postgres_move_to_volume" => "data")
       expect(change.plan_run.summary).to eq("612 MB to move to volume data.")
       facts = change.plan_facts
-      expect(facts["rows"]).to eq([ { "label" => "PostgreSQL data directory", "was" => "System disk", "value" => "Volume data" } ])
+      expect(facts["rows"]).to eq([ { "label" => "PostgreSQL's data, 612 MB", "was" => "System disk", "value" => "data" } ])
       expect(facts["effects"].map { _1["text"] }).to eq([ "PostgreSQL and web stop while the last changes are copied", "db-1 has no backup", "612 MB is copied while PostgreSQL runs", "The old copy stays on the system disk until you remove it" ])
     end
 
@@ -202,20 +208,72 @@ RSpec.describe "Moving a service's data" do
       expect(plays).to eq(%w[copy move playbook.yml])
       expect(tool_calls("ansible-playbook").last["args"]).to include("--tags", "postgres")
       expect(steps_of(change)).to eq([ "final_checks done", "copy_data done", "stop_service done", "copy_changes done", "start_moved done" ])
-      expect(ChangeSteps.new(change).to_a.map(&:label)).to eq([ "Final checks", "Copy the data", "Stop PostgreSQL", "Copy the last changes", "Start it from volume data" ])
+      expect(ChangeSteps.new(change).to_a.map(&:label)).to eq([ "Final checks", "Copy the data", "Stop PostgreSQL", "Copy the last changes", "Start PostgreSQL from data" ])
       expect(change.data_move["kept"]).to eq("path" => "/opt/postgres/data.moved-1", "bytes" => 642_000_000)
+      expect(change.data_move["moved"]).to include("seconds" => 8, "at" => be_present)
+      expect(change.data_move).not_to have_key("copying")
       expect(Runs::DataMove.progress(change.apply_run)).to eq("copied" => 642_000_000, "of" => 642_000_000)
       expect(Runs::DataMove.progress(change.plan_run)).to be_nil
     end
 
-    it "merges nothing when the first copy fails, and the change waits again" do
+    it "merges nothing when the first copy fails, drops what there is of it, and is tried again" do
       answers("copy", { "state" => "refused", "why" => "the copy failed (No space left on device)" })
       change = applied(opened)
-      expect(change).to have_attributes(state: "waiting_for_approval", merge_sha: nil, failure: "the copy failed (No space left on device). Nothing was merged")
+      expect(change).to have_attributes(state: "failed", merge_sha: nil, failure: "The copy failed (No space left on device).", approved_at: nil, replan?: true, plan_again?: true, stopped_data_move?: false)
       expect(change).to be_untouched
+      expect(plays).to eq(%w[copy cancel])
+      expect(change.data_move).not_to have_key("copying")
+      expect(Run.where(job_type: "pull_close")).to be_empty
+
+      still_open(change)
+      main_has(services) # nothing was merged
+      answer("head", main_sha)
+      answer("branch_head", change.replan_head_sha)
+      expect(change.plan_again!(actor: operator)).to be(true)
+      expect(proposed(change)).to have_attributes(state: "waiting_for_approval", failure: nil, pr_number: 42)
       answers("copy", nil, failed: 1)
-      expect(applied(change).failure).to eq("The data couldn't be copied: read the log. Nothing was merged")
+      expect(applied(change).failure).to eq("The data couldn't be copied: read the log.")
       expect(merge).not_to have_been_made
+    end
+
+    it "drops the copy it couldn't reach once the change is rejected" do
+      answers("copy", nil, failed: 1)
+      answers("cancel", nil, failed: 1)
+      change = applied(opened)
+      expect(change.data_move).to include("copying" => true)
+      expect(change.reject!(actor: operator)).to be(true)
+      run = Run.find_by!(job_type: "old_copy")
+      Runs::OldCopyJob.perform_now(run.id)
+      expect(lines(run.reload).last).to eq("Failed: The unfinished copy wasn't removed from db-1.")
+      run.update_columns(state: "queued", failure_reason: nil, finished_at: nil)
+      answers("cancel", { "state" => "cancelled" })
+      Runs::OldCopyJob.perform_now(run.id)
+      expect(run.reload).to have_attributes(state: "succeeded", summary: "Removed the unfinished copy from db-1.")
+      expect(change.reload.data_move).not_to have_key("copying")
+    end
+
+    it "says so when the room isn't what was last measured" do
+      SizeSample.create!(tenant: "shop", name: "db-1", kind: "filesystem", subject: "/srv/data", bytes: 1.gigabyte, capacity: 40.gigabytes, taken_at: Time.current)
+      answers("copy", { "state" => "refused", "why" => "Not enough free disk on data: it has 0.5 GB" })
+      expect(applied(opened).failure).to eq("Not enough free disk on data: it has 0.5 GB. When it was last measured it had 39 GB.")
+    end
+
+    it "has its turn with the changes that turn its instance off: one waits for the other" do
+      change = opened
+      grow = ChangeRequest.new(kind: "resize", root: "shop", target_path: db.instance_file, files: [ { "write" => { "name" => "db-1" } } ], state: "applying", title: "Resize db-1", approved_plan_hash: "f" * 64, **ChangeRequest.requested_by(operator))
+      grow.save!(validate: false)
+      run = Run.create!(job_type: "apply", state: "running", root: "shop", turn_roots: [ "shop" ], started_at: Time.current, parameters: { "tenant" => "shop", "change_request" => grow.id }, **Run.starter_columns(operator))
+      grow.update_columns(apply_run_id: run.id)
+      expect(applied(change)).to have_attributes(state: "applying", merge_sha: nil)
+      expect(change.apply_run.reload.ci_wait).to include("said" => "Waiting for change ##{grow.id} on db-1 to end first.")
+      expect(fake.join("calls")).not_to exist
+
+      run.update_columns(state: "succeeded", turn_roots: nil)
+      expect(DataMoveHold.at_work(change)).to be_nil
+      expect(DataMoveHold.at_work(grow)).to be_nil # it waits itself, and has had no turn
+      change.note_data_move!(turn: change.apply_run_id)
+      expect(DataMoveHold.at_work(grow)).to eq(change)
+      expect(DataMoveHold.at_work(ChangeRequest.new(kind: "access", root: "shop"))).to be_nil
     end
 
     it "drops the first copy when GitHub doesn't merge, and lets a stopping worker leave it" do
@@ -282,6 +340,36 @@ RSpec.describe "Moving a service's data" do
       allow(job).to receive_messages(playbook: nil, steps: nil)
       allow(job).to receive(:follow_move) { run.log_lines.create!(position: 2, stream: "out", text: %(    "msg": "OP_WORKS_POSTGRES_MOVE {oops")) }
       expect { job.send(:move_play, opened, nil, nil, host, "move") }.to raise_error(Runs::Failure, "A line the play printed isn't the shape it prints.")
+    end
+  end
+
+  describe "while it applies" do
+    let!(:change) { opened.tap { _1.update_columns(state: "applying", approved_plan_hash: _1.plan_hash, approved_head_sha: _1.head_sha, apply_run_id: Run.last.id) } }
+    let(:why) { "PostgreSQL's data is moving to another disk on db-1 (change ##{change.id}): try again once that's done." }
+
+    def refused(job, type, **more)
+      run = Run.create!(job_type: type, state: "queued", root: "shop", parameters: { "tenant" => "shop", "instance" => "db-1", **more.stringify_keys }, **Run.starter_columns(operator))
+      FileUtils.rm_f(fake.join("calls"))
+      job.perform_now(run.id)
+      [ run.reload.failure_reason, lines(run).last ]
+    end
+
+    before do
+      [ Runs::BackupNowJob, Runs::RestoreJob, Runs::PostgresMaintenanceJob ].each do |job|
+        stub_const("#{job}::WORKSPACES", -> { workspaces })
+        allow(job).to receive(:perform_later)
+      end
+      Integration.transaction { Integration.for("backup_bucket").change!(settings: { bucket: "example-backups" }, secret: BackupBundle.credential, actor: operator) }
+    end
+
+    it "is asked again as each run starts, but by its own backup" do
+      expect(refused(Runs::BackupNowJob, "backup_now")).to eq([ "refused", "Failed: #{why}" ])
+      expect(refused(Runs::RestoreJob, "restore", database: "shop")).to eq([ "refused", "Failed: #{why}" ])
+      expect(refused(Runs::PostgresMaintenanceJob, "postgres_maintenance", action: "vacuum", database: "shop")).to eq([ "refused", "Failed: #{why}" ])
+      expect(refused(Runs::BackupNowJob, "backup_now", move_to: "data").last).not_to include(why)
+      change.update_columns(state: "failed", merge_sha: "c" * 40)
+      expect(refused(Runs::BackupNowJob, "backup_now").last).not_to include("PostgreSQL's data")
+      expect(refused(Runs::RestoreJob, "restore", database: "shop").last).to eq("Failed: The move of PostgreSQL's data on db-1 stopped (change ##{change.id}): finish it first.")
     end
   end
 

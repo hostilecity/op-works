@@ -412,9 +412,16 @@ class ChangeRequest < ApplicationRecord
   # A move on main whose data hasn't moved, or whose apply stopped after it had.
   def stopped_data_move? = failed? && merged? && moves_data?
 
+  # What the worker notes of a move, gone again once nil. (from, to and backup are nil for a place or a backup it hasn't.)
+  NOTED = %w[found kept copying moved turn].freeze
+
   def note_data_move!(**values)
-    update!(files: files.each_with_index.map { |file, i| i.zero? ? { "services" => file["services"].merge("move" => data_move.merge(values.deep_stringify_keys)) } : file })
+    update!(files: files.each_with_index.map { |file, i| i.zero? ? { "services" => file["services"].merge("move" => data_move.merge(values.deep_stringify_keys).reject { |key, value| value.nil? && NOTED.include?(key) }) } : file })
   end
+
+  # A first copy that its worker couldn't drop (the instance stopped answering) goes once the change does, so that it
+  # doesn't fill the disk it was for.
+  def drop_first_copy!(actor:) = (Runs.remove_old_copy!(change: self, actor:) if !merged? && Runs::DataMove.left_copy?(self))
 
   # The moves of an instance that kept an old copy nobody has removed, under each name it had. A copy on the system disk goes
   # with it at a rebuild.
@@ -621,6 +628,7 @@ class ChangeRequest < ApplicationRecord
       Tenant.release!(self)
       Audit.record(actor:, action: Audit::Actions::CHANGE_REJECTED, target: self, changes: { "pull_request" => pr_number })
       close_pull!(actor:)
+      drop_first_copy!(actor:)
       true
     end
   end
@@ -1039,6 +1047,7 @@ class ChangeRequest < ApplicationRecord
       Tenant.release!(self) # closed unmerged: its tenant's VLAN and /28 are free again
       RootHold.release!(self) unless merged? # a move closed unmerged holds nothing
       close_pull!(actor: Audit::SYSTEM)
+      drop_first_copy!(actor: Audit::SYSTEM)
     end
     failed
   end

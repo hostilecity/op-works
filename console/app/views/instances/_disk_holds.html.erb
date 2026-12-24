@@ -1,0 +1,42 @@
+<%# What a disk holds (MOUNT-MOVE; mockups mount-move*.html): each service's data, PostgreSQL's with Move or why not, and the
+    old copies that moves kept, with Remove. %>
+<%# locals: (instance:, row:) %>
+<% held = instance_disks.held(row).partition { movable?(_1) }.flatten(1) %>
+<% copies = instance_disks.old_copies(row) %>
+<% move = instance_disks.data_move %>
+<% if held.any? || copies.any? %>
+  <div class="holds-all">
+    <% held.each do |data| %>
+      <% ours = movable?(data) %>
+      <div class="holds"<% if ours %> id="postgres_data"<% end %>>
+        <%= icon(held_icon(data), size: 16) %>
+        <span class="hn"><strong><%= data.name %></strong><% if (size = held_size(data)) %> <small><%= size %></small><% end %></span>
+        <% if ours && move&.under_way? %>
+          <% ready = move.state == :waiting %>
+          <span class="mv" role="status"><% if ready %><%= status(:warn, "") %><% else %><span class="setting-spin" aria-hidden="true"></span><% end %><span><%= data_move_words(move) %></span></span>
+          <%= link_to ready ? "Review" : "Details", move.change ? change_request_path(move.change) : run_path(move.run), class: "lk", "aria-label": "#{ready ? 'Review' : 'Details of'} the move" %>
+        <% elsif ours && mount_move_blocked %><span class="act-why" id="move_postgres_blocked"><%= blocked_why(instance, mount_move_blocked) %></span>
+        <% elsif ours %><%= link_to "Move", disks_tab_path(instance, dialog: "move"), id: "move_postgres", class: "bs", "aria-label": "Move #{data.name}" %>
+        <% end %>
+      </div>
+      <% if ours && move&.failed? %>
+        <div class="holds-said" role="alert" id="data_move_failed"><%= status(:fail, "") %>
+          <span class="msg"><%= data_move_failure(move) %> <%= link_to "Details", move.change ? change_request_path(move.change) : run_path(move.run), class: "lk", "aria-label": "Details of the move" %></span></div>
+      <% end %>
+    <% end %>
+    <% copies.each do |copy| %>
+      <div class="holds old" id="old_copy_<%= copy.change.id %>">
+        <%= icon(:copy, size: 16) %>
+        <span class="hn"><strong><%= copy.name %></strong><% if copy.bytes %> <small><%= DataMovePage.size(copy.bytes) %></small><% end %></span>
+        <% if copy.removing? %>
+          <span class="mv" role="status"><span class="setting-spin" aria-hidden="true"></span><span>Removing</span></span> <%= link_to "Details", run_path(copy.run), class: "lk", "aria-label": "Details of the removal" %>
+        <% elsif data_moving %>
+        <% elsif !instance.running? %><span class="act-why">Start <%= instance.name %> first</span>
+        <% else %><%= link_to "Remove", disks_tab_path(instance, dialog: "remove_copy", copy: copy.change.id), id: "remove_copy_#{copy.change.id}", class: "bs bad", "aria-label": "Remove the old copy of #{copy.name.delete_prefix('Old copy of ')}" %><% end %>
+      </div>
+      <% if copy.failed? %>
+        <div class="holds-said" role="alert"><%= status(:fail, "") %><span class="msg">It wasn't removed. <%= link_to "Details", run_path(copy.run), class: "lk", "aria-label": "Details of the removal" %></span></div>
+      <% end %>
+    <% end %>
+  </div>
+<% end %>

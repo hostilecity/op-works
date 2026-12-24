@@ -5,9 +5,10 @@
 <% check = ServiceCheck.latest_for(instance) %>
 <% refusal = marketplace.request.refusal %>
 <% kept = kept_on_console?(instance, entry.name) %>
-<% edit = (link_to("Edit settings", instance_path(instance, tab: entry.name, edit: entry.name), id: "edit_#{entry.name}", class: "bs") if entry.settings.any? && !kept) %>
+<% moving = data_moving && entry.name == "postgres" %>
+<% edit = (link_to("Edit settings", instance_path(instance, tab: entry.name, edit: entry.name), id: "edit_#{entry.name}", class: "bs") if entry.settings.any? && !kept && !moving) %>
 <%= render layout: "shared/card", locals: { title: entry.settings.any? ? "Settings" : entry.title, id: "about_heading", aside: edit } do %>
-  <% if refusal %>
+  <% if refusal && !moving %>
     <p class="note"><%= refusal %><% if (pending = marketplace.request.pending_change) %> <%= link_to "Open change ##{pending.id}", change_request_path(pending), class: "lk" %><% end %></p>
   <% end %>
   <% shown = entry.settings.select { |input, _| inputs.key?(input) } %>
@@ -21,7 +22,8 @@
     </dl>
   <% end %>
   <%= render layout: "shared/setting", locals: { title: "Remove #{entry.title}", state: ("The console stops managing it" unless entry.uninstalls?) } do %>
-    <% if kept %><span class="act-why" id="<%= entry.name %>_kept">Runs this console: change it by hand</span>
+    <% if moving %>
+    <% elsif kept %><span class="act-why" id="<%= entry.name %>_kept">Runs this console: change it by hand</span>
     <% else %><%= link_to "Remove", instance_path(instance, tab: entry.name, remove: entry.name), id: "remove_#{entry.name}", class: "bs bad", "aria-label": "Remove #{entry.title}" %><% end %>
   <% end %>
   <%= render layout: "shared/details", locals: { id: "about_details" } do %>

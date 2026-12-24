@@ -46,6 +46,7 @@ module Runs
 
     def execute(run, log)
       tenant, name, database, into, time, mode = run.parameters.values_at("tenant", "instance", "database", "into", "time", "mode")
+      DataMoveHold.refusal(tenant, name, stopped: true)&.then { raise Runs::Failure.new("refused", _1) }
       replace = mode == "replace"
       refusal = self.class.replace_refusal(tenant, name) if replace
       raise Runs::Failure.new("refused", "#{refusal} Nothing was replaced") if refusal

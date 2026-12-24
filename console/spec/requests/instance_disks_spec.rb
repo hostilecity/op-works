@@ -89,11 +89,11 @@ RSpec.describe "Disks tab", :signed_in, type: :request do
       expect(page.css(".tabs a").map(&:text).last(2)).to eq([ "Disks1, 1 needs you", "Settings" ])
       expect(page.at_css(".tabs [aria-current=page]").text).to start_with("Disks")
       expect(page.css(".disk-card h2").map(&:text)).to eq([ "System disk", "data", "logs" ])
-      expect(text("#system_disk")).to eq("System disk 40 GB, at / Holds Docker data root 18 of 40 GB Grow")
-      expect(text("#volume_#{db_data.id}")).to start_with("data 100 GB, at /srv/data Holds PostgreSQL data directory 85 of 100 GB Fills by ")
+      expect(text("#system_disk")).to eq("System disk 40 GB, at / 18 of 40 GB Grow Docker's data")
+      expect(text("#volume_#{db_data.id}")).to start_with("data 100 GB, at /srv/data 85 of 100 GB Fills by ")
       expect(page.at_css("#volume_#{db_data.id} rect.hot")).to be_present
       expect(text("#volume_#{db_logs.id}")).to eq("logs 10 GB, at /srv/logs 307 MB of 10 GB Grow Detach")
-      expect(buttons).to eq([ "add_volume", "grow_system_disk", "grow_volume_#{db_data.id}", "grow_volume_#{db_logs.id}", "detach_volume_#{db_logs.id}" ])
+      expect(buttons).to eq([ "add_volume", "grow_system_disk", "grow_volume_#{db_data.id}", "move_postgres", "grow_volume_#{db_logs.id}", "detach_volume_#{db_logs.id}" ])
       expect(page.at_css("#grow_volume_#{db_logs.id}").then { [ _1["href"], _1["aria-label"] ] }).to eq([ instance_path(db, tab: "disks", dialog: "grow", volume: db_logs.id), "Grow logs" ])
       expect(text(".disk-cards-head")).to start_with("Measured ")
       expect(response.headers["Cache-Control"]).to include("no-store")
@@ -147,7 +147,7 @@ RSpec.describe "Disks tab", :signed_in, type: :request do
       dump("growing")
       expect(page.at_css("#volume_#{db_data.id}_state a")["href"]).to eq(change_request_path(change))
       expect(buttons).to be_empty
-      expect(page.css(".disk-cards .act-why").map(&:text)).to eq([ "Finish the open change first" ])
+      expect(page.css(".disk-cards .act-why").map { [ _1["id"], _1.text ] }).to eq([ [ "disks_blocked", "Finish the open change first" ], [ "move_postgres_blocked", "Finish the open change first" ] ])
       expect(page.at_css("#disks_blocked a")["href"]).to eq(change_request_path(change))
       change.update!(state: "waiting_for_approval")
       expect(state.()).to eq("Grow to 200 GB is ready for your approval Review")
@@ -189,7 +189,7 @@ RSpec.describe "Disks tab", :signed_in, type: :request do
       tab
       dump("failed")
       expect(text("#volume_#{db_data.id}_state")).to eq("The grow failed. data was not changed. Details Retry")
-      expect(page.css("#volume_#{db_data.id} a.bs").map(&:text)).to eq([ "Retry" ]) # in Grow's place
+      expect(page.css("#volume_#{db_data.id} a.bs:not(#move_postgres)").map(&:text)).to eq([ "Retry" ]) # in Grow's place
       lost = Run.create!(job_type: "propose", state: "failed", failure_reason: "not_queued", root: change.root, parameters: { "root" => change.root, "change_request" => change.id }, **Run.starter_columns(operator))
       tab
       expect(text("#volume_#{db_data.id}_state")).to eq("The console lost track of the grow: it may be done already. Details Retry")

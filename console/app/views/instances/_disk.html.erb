@@ -2,7 +2,6 @@
 <%# locals: (instance:, row:) %>
 <% key = disk_key(row) %>
 <% size = row.system? ? instance.disk_gb : row.size_gb %>
-<% data = instance_disks.data(row) %>
 <% progress = instance_disks.status(row) %>
 <% actions = disk_actions(row) %>
 <% shown = progress&.failed? ? actions.reject { _1.key == progress.action } : actions %>
@@ -12,7 +11,6 @@
     <div class="disk-card-name">
       <h2 id="<%= key %>_heading"><%= row.system? ? "System disk" : row.name %></h2>
       <small><%= size ? "#{size} GB" : "Size unknown" %>, at <%= row.mount %></small>
-      <% if data.any? %><small class="disk-card-data">Holds <%= data.to_sentence %></small><% end %>
       <% if !row.system? && row.stale? %><small class="amb" id="<%= key %>_stale">State says <%= row.volume.recorded_gb %> GB</small><% end %>
     </div>
     <div class="disk-card-use"><%= disk_bar(row) %><% if row.nearly_full? && row.filling? %> <small class="hot">Fills by <%= fills_on(row.filesystem.full_at) %></small><% end %></div>
@@ -25,6 +23,7 @@
       </div>
     <% end %>
   </div>
+  <%= render "disk_holds", instance:, row: %>
   <% if progress&.under_way? %>
     <% ready = progress.state == :waiting %>
     <div class="setting-foot now" role="status" id="<%= key %>_state">

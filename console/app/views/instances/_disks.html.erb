@@ -4,7 +4,9 @@
 <div class="disk-cards">
   <div class="disk-cards-head">
     <small><%= instance_disks.measured_at ? "Measured #{clock(instance_disks.measured_at)}" : "Not measured yet" %></small>
-    <% if (blocked = disks_blocked || volumes_blocked) %>
+    <%# A move of its data says so on the data's own line. %>
+    <% if data_moving %>
+    <% elsif (blocked = disks_blocked || volumes_blocked) %>
       <span class="act-why" id="disks_blocked"><%= blocked_why(instance, blocked) %></span>
     <% else %>
       <div class="disk-cards-add">
@@ -26,4 +28,5 @@
     <% instance_disks.rows.each do |row| %><%= render "disk", instance:, row: %><% end %>
   </ul>
 </div>
-<% if disk_form %><% content_for :dialogs do %><%= render disk_form.try(:detach?) ? "detach_dialog" : "disk_dialog", instance:, form: disk_form %><% end %><% end %>
+<% if disk_form %><% content_for :dialogs do %><%= render disk_form.is_a?(MountMoveRequest) ? "data_move_dialog" : disk_form.try(:detach?) ? "detach_dialog" : "disk_dialog", instance:, form: disk_form %><% end %><% end %>
+<% if (copy = asked_old_copy) %><% content_for :dialogs do %><%= render "old_copy_dialog", instance:, copy: %><% end %><% end %>

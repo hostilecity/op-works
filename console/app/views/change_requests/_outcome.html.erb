@@ -46,5 +46,10 @@
 <% elsif change.kind == "move" && change.applied? %>
   <%= render "move_done", change:, page: %>
 <% end %>
+<% if (kept_on = page.old_copy_on) %>
+  <%# The old copy that a move of service data keeps (MOUNT-MOVE). %>
+  <% size = change.data_move.dig("kept", "bytes") %>
+  <section class="chg-card chg-say" id="old_copy"><p>The old copy is still on <%= page.data_move.from %><%= ", #{DataMovePage.size(size)}" if size %>. <%= link_to "Remove it", disks_tab_path(kept_on, dialog: "remove_copy", copy: change.id) %> once you no longer need it.</p></section>
+<% end %>
 <% if change.kind == "rename" && change.applied? && !change.rename_left? %><%= render "rename_done", change: %><% end %>
 <% if change.fleet_state %><%= render "fleet_cmdb", change: %><% end %>

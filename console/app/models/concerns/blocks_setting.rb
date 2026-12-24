@@ -38,6 +38,12 @@ module BlocksSetting
     block(held, "[Finish the #{{ 'rename' => 'rename', 'volume_detach' => 'detach' }.fetch(holder.kind, 'move')} under way] first", holder)
   end
 
+  # A move of its service data under way (MOUNT-MOVE).
+  def blocked_by_data_move
+    held = DataMoveHold.refusal(instance.tenant, instance.name) or return
+    block_open(held, DataMoveHold.applying(instance.tenant, instance.name))
+  end
+
   # Its rebuild's backup, which holds the instance and its volumes (VOLUME-REBUILD).
   def blocked_by_backup
     held = RebuildRequest.hold_refusal(instance) or return

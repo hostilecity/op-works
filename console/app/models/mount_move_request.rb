@@ -10,18 +10,34 @@
 # Its backup is taken before the change opens (back_up!, Runs::BackupNowJob#open_move), when the instance has one.
 class MountMoveRequest
   include ActiveModel::Model
+  include BlocksSetting
 
   # The paths a move can take, by service.
   MOVABLE = { "postgres" => %w[data_volume] }.freeze
   # An instance without a backup may move: the old copy is kept. True would refuse it.
   NEEDS_BACKUP = false
   SYSTEM_DISK = "system".freeze
+  # In to's place, before a disk is chosen: what stops any move. (nil is the system disk, which a stopped move may go back to.)
+  ANYWHERE = "-".freeze
   NOT_OPENED = "The backup succeeded, but the move wasn't opened".freeze
 
   attr_reader :instance, :service, :input, :to
 
   validate :movable
   validate :placement_fits, if: -> { errors.none? }
+  validate :has_room, if: -> { errors.none? }
+
+  # A disk it can go to: its volume's name, or nil for the system disk. free: the bytes left there when it was last
+  # measured, lately, or nil. room: whether that is enough, or nil while it isn't known: then the instance's own check decides.
+  Target = Data.define(:volume, :size_gb, :free, :room) do
+    def name = volume || "System disk"
+
+    def choice = volume || SYSTEM_DISK
+  end
+
+  # What a move needs free on the disk it goes to: the script's own rule (Machine#look in
+  # ansible/roles/postgres/files/opw-postgres-move.py), which decides.
+  def self.needed(bytes) = bytes + (bytes / 10) + 1.gigabyte
 
   # to: the volume's name, or nil for the system disk. backup_run: the backup it was opened after, or nil.
   def initialize(instance:, to:, service: "postgres", input: "data_volume", backup_run: nil)
@@ -37,16 +53,35 @@ class MountMoveRequest
 
   def backup? = RebuildRequest.backup?(instance)
 
-  # Why nothing can be moved here at all, or nil.
-  def refusal
-    return "Only PostgreSQL's data can be moved to another disk so far." unless MOVABLE.fetch(service, []).include?(input)
-    return "#{instance.name} runs this console: its database can't be moved from here." if MoveRequest.console_vm?(instance)
-    return placement.refusal if placement.refusal
-    return "PostgreSQL isn't on #{instance.name}." unless placement.current.key?(service)
-    return "Start #{instance.name} first: its data is copied there." unless instance.running?
+  # Why nothing can be moved here at all, or nil: its message, and the few words in Move's place (BlocksSetting).
+  def blocked
+    name = instance.name
+    return block("Only PostgreSQL's data can be moved to another disk so far.", "Can't be moved", lasting: true) unless MOVABLE.fetch(service, []).include?(input)
+    return block("#{name} runs this console: its database can't be moved from here.", "Runs this console: can't be moved", lasting: true) if MoveRequest.console_vm?(instance)
+    return blocked_by_services if placement.refusal
+    return block("PostgreSQL isn't on #{name}.", "Not on main yet") unless placement.current.key?(service)
+    return block("Start #{name} first: its data is copied there.", "Start #{name} first") unless instance.running?
+    return block("#{name} has no backup: set one up first.", "Set up a backup first") if NEEDS_BACKUP && !backup?
 
-    "#{instance.name} has no backup: set one up first." if NEEDS_BACKUP && !backup?
+    block("#{name} has no other disk: add a volume first.", "No other disk to move to") if targets.empty?
   end
+
+  # The instance's other disks, as Disks lists them, those with too little room last.
+  def targets
+    return @targets if @targets
+
+    found = DiskList.new([ instance ]).rows.reject { (_1.system? ? nil : _1.name) == from || (!_1.system? && _1.change) }.map do |row|
+      free = row.filesystem.latest.then { _1.capacity - _1.bytes } if row.current?
+      Target.new(volume: (row.name unless row.system?), size_gb: row.system? ? instance.disk_gb : row.size_gb, free:, room: (free >= self.class.needed(bytes) if free && bytes))
+    end
+    @targets = found.partition { _1.room != false }.flatten(1)
+  end
+
+  # The one asked for, or nil.
+  def target = targets.find { _1.volume == to }
+
+  # How much there is to move, by PostgreSQL's last read, or nil. The check on the instance measures the folder itself.
+  def bytes = PostgresRead.for(instance)&.total_bytes&.nonzero?
 
   # The change, or nil with errors.
   def submit!(actor:)
@@ -79,6 +114,22 @@ class MountMoveRequest
   end
 
   def placement = (@placement ||= Placement.new(instance:, service:, input:, to:, backup_run: @backup_run))
+
+  # What stops every services change, in few words (ServicesRequest#refusal).
+  def blocked_by_services
+    open = placement.pending_change || placement.vm_change
+    return block_open(placement.refusal, open) if open
+
+    blocked_by_hold([ instance.tenant ]) || blocked_by_backup || block(placement.refusal, "Can't be moved now: [see Services]", :services)
+  end
+
+  # By the last measurement; the check on the instance looks again.
+  def has_room
+    return if placement.taken_back # it is there
+
+    found = target
+    errors.add(:to, "#{found.name} is too small: it has #{DataMovePage.size(found.free)} free, and this needs #{DataMovePage.size(self.class.needed(bytes))}") if found && found.room == false
+  end
 
   def movable = refusal&.then { errors.add(:base, _1) }
 

@@ -31,6 +31,9 @@ module Runs
     # What a line of the play's says after marker.
     def self.said(text, marker) = JSON.parse(JSON.parse("{#{text.strip.delete_suffix(',')}}").fetch("msg").delete_prefix(marker))
 
+    # Its first copy went with a change that was rejected, or closed unmerged: dropped by a run of its own (Runs::OldCopyJob).
+    def self.left_copy?(change) = change.data_move.to_h["copying"].present?
+
     private
 
     def ansible_timeout = @moving ? MOVE_TIMEOUT : super
@@ -48,6 +51,8 @@ module Runs
         @followed = position
         STEPS[DataMove.said(text, MOVING)["doing"]]&.then { steps.start(_1) }
       end
+      # How far it is, on open pages.
+      Turbo::StreamsChannel.broadcast_refresh_later_to("change", @run.parameters["change_request"], :steps) if lines.any?
       true
     end
 
@@ -74,7 +79,7 @@ module Runs
     def check_move!(change, log, workspace, host)
       said, recap = move_play(change, log, workspace, host, "check")
       refuse_unreached!(change.instance_name, plan_again: true)
-      raise Runs::Failure.new("refused", said["why"] || "Whether its data can move couldn't be checked: read the log", plan_again: true) unless recap&.finished? && %w[ready moved].include?(said["state"])
+      raise Runs::Failure.new("refused", refused_words(said, change) || "Whether its data can move couldn't be checked: read the log", plan_again: true) unless recap&.finished? && %w[ready moved].include?(said["state"])
 
       change.note_data_move!(found: said.slice("bytes", "stops")) if said["state"] == "ready"
       disk = MountMoveRequest.disk(change.data_move["to"])
@@ -87,13 +92,33 @@ module Runs
       return if change.merged?
 
       steps.start(:copy_data)
+      change.note_data_move!(copying: true) # until it is dropped, or has become the data
       on_the_instance(change, run, log) do |workspace, host|
         said, recap = move_play(change, log, workspace, host, "copy")
         next if recap&.finished? && %w[copied moved].include?(said["state"])
 
-        why = said["why"] || (Runs::Reach.words(@reach_problem, change.instance_name) if @reach_problem) || "The data couldn't be copied: read the log"
-        refuse_unmerged!(change, "#{why.delete_suffix('.')}. Nothing was merged")
+        why = refused_words(said, change) || (Runs::Reach.words(@reach_problem, change.instance_name) if @reach_problem) || "The data couldn't be copied: read the log"
+        drop_first_copy(change, log, workspace, host)
+        copy_failed!(change, "#{why.upcase_first.delete_suffix('.')}.")
       end
+    end
+
+    # Nothing is merged, and its pull request stays open: Try again checks the same head again and asks for a new approval, or
+    # the change is rejected (ChangeRequest#replan?). With its approval kept, it would only close (ProposeJob#recover_merge).
+    def copy_failed!(change, why)
+      change.update!(state: "failed", failure: why.first(1000), **ChangeRequest::APPROVAL_CLEARED, replan_head_sha: change.approved_head_sha)
+      raise Runs::Failure.new("refused", why)
+    end
+
+    # The script's own words. The dialog goes by the last measurement, and the script decides: when that is what differs,
+    # it says so.
+    def refused_words(said, change)
+      why = said["why"] or return
+      return why unless why.start_with?("Not enough free disk")
+
+      instance = Instance.current.find_by(tenant: change.root, name: change.instance_name)
+      free = instance && MountMoveRequest.new(instance:, to: change.data_move["to"]).target&.free
+      free ? "#{why}. When it was last measured it had #{ActiveSupport::NumberHelper.number_to_human_size(free)}" : why
     end
 
     # The merge, whose failure leaves no copy behind that nobody will use.
@@ -108,7 +133,8 @@ module Runs
 
     # Best effort: the next move drops it too.
     def drop_first_copy(change, log, workspace, host)
-      move_play(change, log, workspace, host, "cancel")
+      said, = move_play(change, log, workspace, host, "cancel")
+      change.note_data_move!(copying: nil) if said["state"] == "cancelled"
     rescue Runs::Failure => e
       log.console("The first copy wasn't removed (#{e.message}): the next move does it.")
     end
@@ -124,6 +150,7 @@ module Runs
     def move_data!(change, log, workspace, host)
       said, recap = move_play(change, log, workspace, host, "move")
       if said["state"] == "moved"
+        change.note_data_move!(copying: nil, moved: { at: Time.current.iso8601, seconds: said["seconds"] }.compact)
         change.note_data_move!(kept: { path: said["old"], bytes: said["bytes"] }.compact) if said["old"] && change.data_move["kept"].nil?
         log.console("#{said['not_started'].to_sentence} didn't start again: start #{said['not_started'].one? ? 'it' : 'them'} by hand.") if said["not_started"].present?
         return if recap&.finished?

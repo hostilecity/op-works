@@ -80,6 +80,75 @@ module InstanceDisksHelper
     end
   end
 
+  # A move of service data (MOUNT-MOVE; mockups mount-move*.html) -------------------------------------------------------
+
+  # The move that applies now, which every other action waits for, or nil. (InstanceDisks reads the instance's disks; this
+  # is asked on every tab.)
+  def data_moving = defined?(@data_moving) ? @data_moving : (@data_moving = DataMoveHold.applying(@instance.tenant, @instance.name))
+
+  # Its move's words, on PostgreSQL's tab.
+  def data_moving_page = (@data_moving_page ||= DataMovePage.new(data_moving, ChangeSteps.new(data_moving).to_a))
+
+  # In place of what would replace or change PostgreSQL's data after a move stopped, or nil (DataMoveHold).
+  def data_move_stopped
+    return if DataMoveHold.refusal(@instance.tenant, @instance.name, stopped: true).nil? || data_moving
+
+    tag.span(safe_join([ link_to("Finish the move", change_request_path(DataMoveHold.open_on(@instance.tenant, @instance.name))), " first" ]), class: "act-why")
+  end
+
+  def mount_move = (@mount_move ||= MountMoveRequest.new(instance: @instance, to: MountMoveRequest::ANYWHERE))
+
+  # Whether this is data that Move is for: another service's is listed without it.
+  def movable?(held) = held.placed && MountMoveRequest::MOVABLE.fetch(held.role, []).include?(held.input)
+
+  # Why Move isn't there, as Blocked, or nil.
+  def mount_move_blocked
+    return @mount_move_blocked if defined?(@mount_move_blocked)
+
+    @mount_move_blocked = mount_move.blocked
+  end
+
+  # Whether there is a dialog: not while the line says how a move goes.
+  def data_move_offered? = mount_move_blocked.nil? && !instance_disks.data_move&.under_way?
+
+  # "41 GB", as PostgreSQL's own is read, or nil for another's.
+  def held_size(held) = (DataMovePage.size(mount_move.bytes) if movable?(held) && mount_move.bytes)
+
+  def held_icon(held) = held.role == "postgres" ? :database : :services
+
+  # A data line's words while its move is under way.
+  def data_move_words(move)
+    case move.state
+    when :backing_up then "Backing up before it moves to #{move.to}"
+    when :proposing then "Moving to #{move.to}, getting ready"
+    when :waiting then "The move to #{move.to} is ready for your approval"
+    else "Moving to #{move.to}, #{move.down? ? "#{move.page.service} is stopped" : (move.page.copied ? "#{move.page.copied} copied" : 'starting')}"
+    end
+  end
+
+  def data_move_failure(move)
+    return move.run.failure_said.to_s.include?(MountMoveRequest::NOT_OPENED) ? "The backup succeeded, but the move to #{move.to} wasn't opened." : "The backup failed, so nothing moved." unless move.change
+    return lost_words("the move") if move.change.start_lost?
+
+    "The move to #{move.to} failed. #{move.page.now}"
+  end
+
+  # Why an old copy can't be removed now, in a sentence, or nil.
+  def old_copy_blocked
+    DataMoveHold.refusal(@instance.tenant, @instance.name) || ("Start #{@instance.name} first." unless @instance.running?)
+  end
+
+  # The old copy whose Remove was asked for (?dialog=remove_copy&copy=<change>), or nil.
+  def asked_old_copy = (instance_disks.all_old_copies.find { _1.change.id.to_s == params[:copy].to_s && !_1.removing? } if params[:dialog] == "remove_copy" && old_copy_blocked.nil?)
+
+  # "the system disk, from before the move on 24 December".
+  def old_copy_place(copy) = "#{DataMovePage.disk(copy.change.data_move['from'])}, from before the move on #{old_copy_date(copy)}"
+
+  def old_copy_date(copy)
+    at = copy.change.data_move.dig("moved", "at")&.then { Time.iso8601(_1) } || copy.change.updated_at
+    at.utc.strftime("%-d %B")
+  end
+
   # A status line's words while a disk's change is under way.
   def disk_progress(status)
     grown = grown_words(status) if status.action == :grow
@@ -143,6 +212,7 @@ module InstanceDisksHelper
     case params[:dialog]
     when "grow" then params[:volume].present? ? asked_volume_grow : asked_system_grow
     when "detach" then asked_detach
+    when "move" then (mount_move if data_move_offered?)
     when "add" then (asked_add unless volumes_blocked)
     when "attach" then (asked_attach unless volumes_blocked)
     end

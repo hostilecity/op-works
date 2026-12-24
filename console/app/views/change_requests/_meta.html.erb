@@ -12,6 +12,8 @@
 <% parts << "finished #{clock(finished)}" if finished %>
 <% if change.kind == "move" %>
   <% parts << safe_join([ "from tenant ", tenant_label(change.source_root, link: true), " to ", tenant_label(change.root, link: true) ]) %>
+<% elsif change.moves_data? %>
+  <% parts << safe_join([ "#{change.instance_name} in ", tenant_label(change.root, link: true) ]) %>
 <% elsif (tenant = page.tenant) && !change.legacy? %>
   <% parts << safe_join([ "tenant ", tenant_label(tenant, link: Tenant.current.exists?(key: tenant)) ]) %>
 <% end %>

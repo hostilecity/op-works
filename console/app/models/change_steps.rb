@@ -219,7 +219,9 @@ class ChangeSteps
     taken = rows.values.map { own(_1) }
     taken.insert(1, *before_resume) if taken.any?
     taken = renamed(taken) if @change.kind == "rename" && (taken.any? || left)
-    with_fleet(taken) + ahead(taken)
+    taken = with_fleet(taken)
+    taken = taken.map { _1.with(note: DataMovePage.new(@change, taken).note(_1) || _1.note) } if @change.moves_data?
+    taken + ahead(taken)
   end
 
   # Tried again since: what failed is its new check, not this apply.
@@ -452,15 +454,17 @@ class ChangeSteps
       "restart_by_hand" => "vSphere wouldn't restart it", "another_going" => "Another run was already going" }[name]
   end
 
-  def moved_service = Volume.recorded_catalog&.entries&.dig(@change.data_move["service"])&.title || @change.data_move["service"]
+  # What moves and where to, in words.
+  def data_move = (@data_move ||= DataMovePage.new(@change, []))
 
   # [the step's name on the page, and after "Couldn't" where that needs more than it].
   def words(name, subject)
     fixed = WORDS[name] and return fixed
 
     case name
-    when "stop_service" then [ "Stop #{moved_service}" ]
-    when "start_moved" then [ "Start it from #{MountMoveRequest.disk(@change.data_move['to'])}", "start #{moved_service} from #{MountMoveRequest.disk(@change.data_move['to'])}" ]
+    when "copy_data" then [ "Copy the data", "copy #{data_move.data}" ]
+    when "stop_service" then [ "Stop #{data_move.service}" ]
+    when "start_moved" then [ "Start #{data_move.service} from #{data_move.to}" ]
     when "create_instance" then [ "Create #{@name}" ]
     when "resize_instance" then @change.grows_system_disk? ? [ "Grow the system disk", "grow #{@name}'s system disk" ] : [ "Resize #{@name}" ]
     when "delete_instance" then [ "Delete #{@name}" ]
@@ -501,7 +505,7 @@ class ChangeSteps
   end
 
   WORDS = {
-    "copy_data" => [ "Copy the data" ], "copy_changes" => [ "Copy the last changes" ],
+    "copy_changes" => [ "Copy the last changes" ],
     "rename_rules" => [ "Update access rules" ],
     "final_checks" => [ "Final checks", "finish the final checks" ], "grow_disk" => [ "Grow the disk" ], "grow_filesystem" => [ "Grow the filesystem" ], "grow_root" => [ "Grow the filesystem" ], "delete_disk" => [ "Delete the disk" ],
     "uninstall_agent" => [ "Uninstall the agent" ], "stop_tunnel" => [ "Stop the tunnel" ], "remove_runner" => [ "Remove the runner" ], "update_tunnel" => [ "Update the tunnel in Cloudflare" ],

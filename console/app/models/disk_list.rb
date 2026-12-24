@@ -57,13 +57,36 @@ class DiskList
   end
 
   # The services with data on a row's disk, by the catalog's names (VOLUME-ROLES).
-  def data(row)
-    return [] unless row.instance
+  def data(row) = held(row).map(&:title).uniq
 
-    services = services_of[[ row.instance.tenant, row.instance.name ]]&.services
-    return Volume.placements(services, catalog).filter_map { |volume, label| label if volume.nil? } if row.system?
+  # A service's data on a disk (MOUNT-MOVE): a path its catalog entry can place, or an input that names a path on the
+  # volume, from before placement (input's name is then all there is to say). title: "PostgreSQL".
+  Held = Data.define(:role, :input, :title, :placed) do
+    def name = placed ? "#{title}'s data" : title
+  end
 
-    row.volume ? Volume.user_labels(Volume.users(services, row.mount, catalog), catalog) : []
+  def held(row)
+    return [] unless row.instance && (row.system? || row.volume)
+
+    move = moves[[ row.instance.tenant, row.instance.name ]] or return recorded(row)
+    page = DataMovePage.new(move, [])
+    moved = Held.new(role: move.data_move["service"], input: move.data_move["input"], title: page.service, placed: true)
+    here = move.data_move[page.moved? ? "to" : "from"] == (row.name unless row.system?)
+    others = recorded(row).reject { [ _1.role, _1.input ] == [ moved.role, moved.input ] }
+    here ? [ moved, *others ] : others
+  end
+
+  # As main's services files, which the last plan read, have it.
+  def recorded(row)
+    services = services_of[[ row.instance.tenant, row.instance.name ]]&.services.to_h
+    found = if row.system?
+      services.flat_map { |role, inputs| placements(role).reject { inputs.to_h[_1].present? }.map { [ role, _1 ] } }
+    else Volume.users(services, row.mount, catalog)
+    end
+    found.map do |role, input|
+      placed = placements(role).include?(input)
+      Held.new(role:, input:, placed:, title: placed ? catalog.fetch(role).title : "#{role}'s #{input}")
+    end
   end
 
   # A Grow on an instance that was off left the volume's filesystem as it was (owner, 2026-12-21): said while the volume
@@ -71,6 +94,17 @@ class DiskList
   def ungrown?(row) = row.instance.present? && !row.system? && row.volume.present? && ungrown.include?(row.volume.path)
 
   private
+
+  def placements(role) = catalog&.entries&.dig(role)&.placements.to_h.keys
+
+  # The moves of service data that say better than main's file where it is: merged, and stopped or still at work, or done
+  # and not read by a plan since. By instance.
+  def moves
+    @moves ||= ChangeRequest.where(kind: "services", root: @instances.map(&:tenant).uniq).where("files #> '{0,services,move}' IS NOT NULL").where(state: %w[proposing waiting_for_approval applying failed applied])
+                            .where.not(merge_sha: nil).includes(:apply_run).order(:id).index_by { [ _1.root, _1.instance_name ] }.reject { |key, change| change.applied? && read_since?(key, change) }
+  end
+
+  def read_since?(key, change) = change.apply_run&.finished_at && services_of[key]&.synced_at&.after?(change.apply_run.finished_at)
 
   def volumes
     @volumes ||= begin

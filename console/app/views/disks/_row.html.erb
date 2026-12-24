@@ -1,7 +1,7 @@
 <%# One disk on Disks (NEW-LOOK; mockup disks-v3.html). Its one button is what it needs: Grow when it is nearly full, Attach
     when no instance has it, or the change open on it. The rest is in its menu. Everything of an attached one happens on
     its instance's Disks tab, which says why something can't be done. %>
-<%# locals: (row:, css:, filters:, data:, ungrown:) %>
+<%# locals: (row:, css:, filters:, data:, ungrown:, holds_postgres: false) %>
 <% instance, volume = row.instance, (row.volume unless row.system?) %>
 <% state, change = [ row.state, row.change ] unless row.system? %>
 <% key = row.system? ? "system_#{instance.id}" : (volume ? "volume_#{volume.id}" : "change_#{change.id}_#{row.name}") %>
@@ -29,6 +29,7 @@
     <%= row_menu(instance ? "#{name} on #{instance.name}" : name) do %>
       <% if instance %>
         <li><%= link_to "Grow", disks_tab_path(instance, dialog: "grow", volume: volume&.id) %></li>
+        <% if holds_postgres %><li><%= link_to "Move PostgreSQL's data", disks_tab_path(instance, dialog: "move") %></li><% end %>
         <% unless row.system? %><li><%= link_to "Detach", disks_tab_path(instance, dialog: "detach", volume: volume.id) %></li><% end %>
         <li><%= link_to "Open #{instance.name}", instance_path(instance) %></li>
       <% else %>

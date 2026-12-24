@@ -1,6 +1,6 @@
 # MOUNT-MOVE: move one mount point from one disk to another
 
-Implementation details for the GitHub issue with this key. Requirements: FR-7.3. Decision: [ADR 0017](../../decisions/0017-persistent-volumes.md) and its 2026-12-19 amendment. Builds on [VOLUME-DISKS](volume-disks.md) and [VOLUME-ROLES](volume-roles.md). Mockups, for the owner's review: [`mount-move.html`](../../mockups/console/mount-move.html) and the pages it leads to (`mount-move-*.html`). No view is built before he approves them.
+Implementation details for the GitHub issue with this key. Requirements: FR-7.3. Decision: [ADR 0017](../../decisions/0017-persistent-volumes.md) and its 2026-12-19 amendment. Builds on [VOLUME-DISKS](volume-disks.md) and [VOLUME-ROLES](volume-roles.md). Mockups, approved by the owner on 2026-12-24: [`mount-move.html`](../../mockups/console/mount-move.html) and the pages it leads to (`mount-move-*.html`).
 
 ## Goal
 
@@ -15,12 +15,13 @@ A service path placed at install can later move to another disk, in any directio
   3. Stop the service (and what depends on it), then run a final `rsync --delete` pass.
   4. Swap the path: apply the role with the new path recorded in the services file, then start the service.
   5. Keep the old copy, renamed, until the owner removes it from the Disks screen.
-- A failure before the swap leaves the service on its old path and starts it again. Stopping is downtime: the change says how much was copied and asks for a confirmation.
-- A database follows the service's backup policy first, as a rebuild does (ADR 0017).
+- A failure before the swap leaves the service on its old path and starts it again. Stopping is downtime: approving the change covers it, with no second question (owner, 2026-12-24).
+- A database follows the service's backup policy first, as a rebuild does (ADR 0017). An instance without a backup may move anyway, and the dialog says that it has none (owner, 2026-12-24).
+- Removing the old copy takes one confirmation: no approval and no name to type (owner, 2026-12-24).
 
 ## The worker's part
 
-Built for PostgreSQL's data directory, with no button yet: the screens wait for the mockups.
+Built for PostgreSQL's data directory.
 
 - **The change** (`MountMoveRequest`) is a services change that places one path elsewhere. It is the only one that may: "set at install" stands for every other. Its backup runs before it opens, when the instance has one (`Runs::BackupNowJob`).
 - **The play** is `ansible/postgres_move.yml`. `roles/postgres/files/opw-postgres-move.py` does the work on the instance.
@@ -29,7 +30,7 @@ Built for PostgreSQL's data directory, with no button yet: the screens wait for 
 ### Steps on the instance
 
 1. **Check:** the volume is mounted by its label, PostgreSQL answers, and the target has room for the data, 10% and 1 GB.
-2. **First copy,** while it runs, to `<place>.moving-<change>`. If it fails, nothing is merged.
+2. **First copy,** while it runs, to `<place>.moving-<change>`. If it fails, nothing is merged, and the copy is dropped. The change can then be tried again or rejected. A copy that couldn't be dropped goes with the next try, or in a run of its own once the change is rejected.
 3. **Stop:** the backups' timers, the running containers on PostgreSQL's networks (not kamal-proxy), then PostgreSQL, which must shut down cleanly.
 4. **Last copy.** Then every byte of both is compared, and PostgreSQL is started on the copy, with no network, to answer for each database.
 5. **Switch:** the old folder is renamed, the copy takes its place, and the container is made again. PostgreSQL answers for each database from there: the new place is **accepted**. Only then does what uses it start.
@@ -54,6 +55,25 @@ If the data is still in the old place after the merge, main names a place it isn
 - It is kept as `<place>.moved-<change>`, which the role doesn't take for a live cluster. No move deletes it.
 - `Runs::OldCopyJob` removes it, only when it is asked for. Until then its volume can't be deleted or detached.
 - A copy on the system disk goes with a rebuild.
+
+### Room
+
+One rule, the script's: the data, 10% and 1 GB. The dialog uses it with the last measurement, so that a disk that is too small isn't offered. The check on the instance decides. When it refuses a disk that measured large enough, it gives both figures.
+
+### What waits
+
+| | While it is applied | After it stopped, merged |
+|---|---|---|
+| Grow, Resize, Add and Attach volume | Refused | Allowed |
+| Back up now | Refused | Allowed |
+| Restore, restore test, upgrade, maintenance | Refused | Refused |
+| Reboot | Refused | Allowed |
+| Try again, the move back, and the move's own backup | | Allowed |
+
+- One that waits for approval holds nothing.
+- `DataMoveHold` decides, for the buttons, for their addresses, and again as a backup, a restore, an upgrade or maintenance starts.
+- A change that is approved already, and turns the instance off or changes its disks, waits for the move, and the move for it.
+- **Backups on their schedule** need nothing here. The script stops their timers before PostgreSQL, waits up to 30 minutes for one that runs, and starts them again at the end. They are persistent, so one that was due meanwhile runs then.
 
 ### What needs no change
 

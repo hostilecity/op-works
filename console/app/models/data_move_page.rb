@@ -1,0 +1,90 @@
+# What a move of a service's data (MOUNT-MOVE; mockups mount-move-*.html) says of where it stands: on its change's page, on
+# the Disks tab and on PostgreSQL's. From what the worker recorded, never a guess: when that doesn't say where the data
+# is, neither does this. steps: the change's (ChangeSteps::Step), those its latest apply took.
+class DataMovePage
+  # The steps in which the service is down.
+  DOWN = %w[stop_service copy_changes start_moved].freeze
+
+  attr_reader :change
+
+  def initialize(change, steps)
+    @change = change
+    @move = change.data_move
+    @steps = steps
+  end
+
+  def service = (@service ||= Volume.recorded_catalog&.entries&.dig(@move["service"])&.title || @move["service"])
+
+  def data = "#{service}'s data"
+
+  # "orders", or "the system disk".
+  def from = self.class.disk(@move["from"])
+
+  def to = self.class.disk(@move["to"])
+
+  def self.disk(volume) = volume || "the system disk"
+
+  # How much there is, as the instance measured it, or nil before its check.
+  def bytes = @move.dig("kept", "bytes") || @move.dig("found", "bytes")
+
+  # "18 of 41 GB" while the first copy goes on, or where it stopped; nil when that isn't known.
+  def copied
+    return @copied if defined?(@copied)
+
+    @copied = @change.apply_run && Runs::DataMove.progress(@change.apply_run)&.then { self.class.part(_1["copied"], _1["of"]) }
+  end
+
+  # "18 of 41 GB", or "900 MB of 41 GB".
+  def self.part(some, all)
+    some, all = [ some, all ].map { size(_1) }
+    some.split.last == all.split.last ? "#{some.split.first} of #{all}" : "#{some} of #{all}"
+  end
+
+  def self.size(bytes) = ActiveSupport::NumberHelper.number_to_human_size(bytes)
+
+  # It answered from its new place, and runs there whatever became of the rest.
+  def moved? = @move["moved"].present?
+
+  # Whether the service is down for the last changes now.
+  def down? = @change.applying? && !moved? && @steps.any? { DOWN.include?(_1.name) && _1.state == :running }
+
+  # What a step adds to its name, or nil.
+  def note(step)
+    case [ step.name, step.state ]
+    in [ "final_checks", :done ] then "#{@move['to'] || 'The system disk'} has room" if bytes
+    in [ "copy_data", :running ] then [ copied, "#{service} is running" ].compact.join(". ")
+    in [ "copy_data", :done ] then bytes && self.class.size(bytes)
+    in [ "copy_data", :failed ] then copied
+    in [ "start_moved", :done ] then @move.dig("moved", "seconds")&.then { "It was stopped for #{lasted(_1)}" }
+    in [ name, :failed ] if DOWN.include?(name) && !moved? && back? && stopped_seconds then "#{service} was stopped for #{lasted(stopped_seconds)}"
+    else nil
+    end
+  end
+
+  # Where the data is, now that it stopped.
+  def now
+    return "#{data} moved: it runs from #{to}. The rest didn't finish." if moved?
+    return "It isn't known yet how it ended. #{service} runs from #{from} or #{to}." if @change.failure.to_s.include?(LOST)
+    return "Nothing moved. #{service} still runs from #{from}." unless @steps.any? { DOWN.include?(_1.name) && _1.state != :next }
+    return "Nothing moved. #{service} runs from #{from} again." if back?
+
+    "#{service} may be stopped. Its data is on #{from}."
+  end
+
+  # As the worker's failure says it (Runs::DataMove, ansible/roles/postgres/files/opw-postgres-move.py).
+  LOST = "stopped answering during the move".freeze
+  BACK = /again, as before\b|and its data is where it was\b/
+
+  def back? = @change.failure.to_s.match?(BACK)
+
+  private
+
+  # From when it was about to stop until the step that failed had ended, by which it had been started again.
+  def stopped_seconds
+    from = @steps.find { _1.name == "stop_service" }&.started_at
+    till = @steps.find { _1.state == :failed }&.finished_at
+    (till - from).round if from && till
+  end
+
+  def lasted(seconds) = seconds < 60 ? "#{seconds} #{'second'.pluralize(seconds)}" : "#{seconds / 60}m #{seconds % 60}s"
+end

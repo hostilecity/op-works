@@ -65,7 +65,7 @@ RSpec.describe "Disks", :signed_in, type: :request do
     end
     get disks_path
     dump("list")
-    expect(rows.map { _1.at_css(".c-data").text.squish }).to eq([ "Docker data root", "Docker data root", "PostgreSQL data directory", "—", "PostgreSQL data directory", "—" ])
+    expect(rows.map { _1.at_css(".c-data").text.squish }).to eq([ "Docker", "Docker", "PostgreSQL", "—", "PostgreSQL", "—" ])
     expect(page.css(".cols span").map(&:text)).to eq([ "Disk", "Instance", "Use", "Full by", "Holds" ])
     said = rows.map { |row| %w[.c-disk .c-inst .c-use .c-full .c-act].map { row.at_css(_1).text.squish } }
     expect(said).to eq([

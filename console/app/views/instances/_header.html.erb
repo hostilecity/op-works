@@ -4,7 +4,8 @@
 <% fleet_url = (fleet_cmdb_host_url(instance) if fleet_agent_listed?(instance_sources.services[instance_key])) %>
 <%= render layout: "shared/page_top", locals: { title: instance.name, facts: instance_place, back: [ "Instances", instances_path ], tile: page_tile(:instances, instance_tile_color(instance)) } do %>
   <%# Reboot (INSTANCE-REBOOT; mockup instance-reboot.html), or the short reason in its place. %>
-  <% if reboot_in_header? %>
+  <%# While its data moves (MOUNT-MOVE), Settings alone says why there is none. %>
+  <% if reboot_in_header? && !data_moving %>
     <% if reboot_stop %><span class="act-why" id="reboot_blocked"><%= blocked_why(instance, reboot_stop) %></span>
     <% else %><%= link_to reboot_dialog_path(instance, tab:), id: "reboot_open", class: "bo" do %><%= icon(:power, size: 18) %>Reboot<% end %><% end %>
   <% end %>

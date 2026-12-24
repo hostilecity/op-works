@@ -35,6 +35,7 @@ module Runs
 
     def execute(run, log)
       tenant, name = run.parameters.values_at("tenant", "instance")
+      DataMoveHold.refusal(tenant, name)&.then { raise Runs::Failure.new("refused", _1) } unless run.parameters["move_to"]
       in_workspace(run) do |workspace|
         run.update_columns(commit_sha: clone(log, workspace))
         host = ansible_host(log, workspace, tenant, name)

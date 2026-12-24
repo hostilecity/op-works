@@ -10,16 +10,19 @@ module Runs
     READS_REPORTS = true
     parameter :tenant, :tenant
     parameter :instance, :name
-    parameter :change_request, :change_request, state: %w[applied failed superseded] # it may have moved the data and stopped after
+    parameter :change_request, :change_request, state: %w[applied failed superseded rejected] # it may have moved the data and stopped after
     validate_parameters do |values|
-      kept = ChangeRequest.find(values["change_request"]).data_move.to_h["kept"]
-      { "change_request" => "kept no copy" } if kept.nil? || kept["removed_at"]
+      change = ChangeRequest.find(values["change_request"])
+      kept = change.data_move.to_h["kept"]
+      { "change_request" => "kept no copy" } if (kept.nil? || kept["removed_at"]) && !Runs::DataMove.left_copy?(change)
     end
     limits_concurrency to: 1, key: ->(run_id) { "ansible:#{Run.find(run_id).parameters['instance']}" }, duration: 9.hours
 
     def execute(run, log)
       tenant, name = run.parameters.values_at("tenant", "instance")
       change = ChangeRequest.find(run.parameters.fetch("change_request"))
+      return drop_unused(change, run, log) if DataMove.left_copy?(change)
+
       in_workspace(run) do |workspace|
         run.update_columns(commit_sha: clone(log, workspace))
         host = ansible_host(log, workspace, tenant, name)
@@ -33,6 +36,20 @@ module Runs
     end
 
     private
+
+    # The first copy of a change that ended unmerged, which nothing will use.
+    def drop_unused(change, run, log)
+      name = run.parameters["instance"]
+      in_workspace(run) do |workspace|
+        run.update_columns(commit_sha: clone(log, workspace))
+        host = ansible_host(log, workspace, run.root, name)
+        drop_first_copy(change, log, workspace, host)
+        refuse_unreached!(name)
+        raise Runs::Failure.new("check_failed", "The unfinished copy wasn't removed from #{name}.") if DataMove.left_copy?(change.reload)
+      end
+      run.update_columns(summary: "Removed the unfinished copy from #{name}.")
+      log.console(run.summary)
+    end
 
     def steps = nil
   end

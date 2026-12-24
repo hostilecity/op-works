@@ -87,7 +87,7 @@ The owner decided the first three points, and approved the design on 2026-12-23 
 
 ## Proposed amendment: moving a service's data to another disk (MOUNT-MOVE) — awaits the owner
 
-Not decided yet. It would replace "Neither install nor edit moves anything already on an instance" for one kind of change only.
+The owner decided three points with the mockups on 2026-12-24: approving the move covers the short stop, an instance without a backup may move and is told so, and removing the old copy takes one confirmation, with no approval and no name to type. The rest isn't decided yet. It would replace "Neither install nor edit moves anything already on an instance" for one kind of change only.
 
 - **A placed path can move** between the system disk and the instance's volumes, in a change that does nothing else. Every other change still leaves it where it is. PostgreSQL's data directory is the first.
 - **It is copied while the service runs,** then the service and what uses it stop for the last changes. Approving the change covers that stop.

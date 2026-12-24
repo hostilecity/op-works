@@ -1,0 +1,24 @@
+<%# Remove the old copy that a move kept (MOUNT-MOVE; mockup mount-move-remove.html): one confirmation, no approval and no
+    name to type (owner, 2026-12-24). %>
+<%# locals: (instance:, copy:) %>
+<% back = disks_tab_path(instance) %>
+<% page = DataMovePage.new(copy.change, []) %>
+<div class="svc-scrim" aria-hidden="true"></div>
+<dialog id="disk_dialog" class="svc-dialog" open aria-labelledby="disk_dialog_title" data-controller="drawer" data-drawer-close-url-value="<%= back %>"
+        data-drawer-opener-value="remove_copy_<%= copy.change.id %>" data-action="cancel->drawer#cancel">
+  <%= form_with url: remove_old_copy_instance_path(instance, change_id: copy.change.id), method: :post, data: { turbo: false } do %>
+    <div class="svc-dh">
+      <h2 id="disk_dialog_title">Remove the old copy?</h2>
+      <%= link_to back, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %>
+    </div>
+    <div class="svc-db">
+      <p><%= [ (DataMovePage.size(copy.bytes) if copy.bytes), "on #{old_copy_place(copy)}" ].compact.join(" ").upcase_first %>. It can't be brought back.</p>
+      <p><%= page.service %> runs from <%= page.to %> and keeps running.</p>
+    </div>
+    <div class="svc-df">
+      <span class="l"></span>
+      <%= link_to "Cancel", back, class: "btn-outline", data: { action: "drawer#close" } %>
+      <button type="submit" class="btn-danger">Remove</button>
+    </div>
+  <% end %>
+</dialog>

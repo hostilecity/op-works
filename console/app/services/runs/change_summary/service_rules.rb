@@ -28,6 +28,8 @@ module Runs
       # What a move does (MOUNT-MOVE), from what its check found on the instance.
       def moved
         move = @change.data_move
+        page = DataMovePage.new(@change, [])
+        row([ page.data, (DataMovePage.size(page.bytes) if page.bytes) ].compact.join(", "), move["to"] || "System disk", was: move["from"] || "System disk")
         title = @services.catalog.fetch(move["service"]).title
         found = move["found"].to_h
         effect("note", "#{ActiveSupport::NumberHelper.number_to_human_size(found['bytes'])} is copied while #{title} runs") if found["bytes"]
@@ -72,7 +74,7 @@ module Runs
         (was.keys | now.keys).each do |key|
           next if was[key] == now[key]
           next routes(Array(was[key]), Array(now[key])) if key == "routes"
-          next row(entry.placement_label(key), disk_words(now[key]), was: disk_words(was[key])) if entry.placements.key?(key)
+          next if entry.placements.key?(key) && @change.moves_data? # said as one, below
 
           row("#{entry.title}: #{input_label(entry, key)}", input_words(now[key]), was: input_words(was[key]))
         end
@@ -92,8 +94,6 @@ module Runs
       end
 
       def route_words(route) = "#{route['vm']}, port #{route['port']}#{" (#{route['scheme'].upcase})" if route['scheme'] == 'https'}"
-
-      def disk_words(volume) = MountMoveRequest.disk(volume).delete_prefix("the ").upcase_first
 
       # A folder placed on a volume says so: "Data directory on volume data".
       def input_line(entry, key, value)
