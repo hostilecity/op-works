@@ -19,7 +19,7 @@
   remote_user: engineer
   gather_subset:
     - min
-  become: true
+  # Not as root yet: whose home the compose files are in is asked first.
   vars:
     postgres_move_from_volume: ""
     postgres_move_to_volume: ""
@@ -65,6 +65,7 @@
         quiet: true
 
     - name: Look whether it can move
+      become: true
       ansible.builtin.script:
         cmd: "roles/postgres/files/opw-postgres-move.py check {{ postgres_move_plan | to_json | quote }}"
         executable: python3
@@ -73,6 +74,7 @@
       when: postgres_move_step == 'check'
 
     - name: Do it
+      become: true
       when: postgres_move_step != 'check'
       block:
         - name: Install rsync
