@@ -183,6 +183,9 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     expect(settings.at_css("#edit_plausible")["href"]).to eq(instance_path(fleet, tab: "plausible", edit: "plausible"))
     expect(settings.at_css("#remove_plausible.bad")["href"]).to eq(instance_path(fleet, tab: "plausible", remove: "plausible"))
     expect(settings.at_css("details:not([open]) dl").text.squish).to include("plausible, version", "Docker", "Not checked yet")
+    ServiceCheck.create!(tenant: "fleet", name: "fleet", run: run!("service_check", "succeeded", { "tenant" => "fleet", "instance" => "fleet" }), state: "drifted", changed_tasks: 2, checked_at: Time.current)
+    get instance_path(fleet, tab: "plausible")
+    expect(page.at_css("#about_details").text).to include("Drifted: 2 tasks would change")
   end
 
   it "edits a service's settings from its tab, keeping the others" do
