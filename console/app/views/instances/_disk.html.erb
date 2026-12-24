@@ -15,7 +15,7 @@
       <% if data.any? %><small class="disk-card-data">Holds <%= data.to_sentence %></small><% end %>
       <% if !row.system? && row.stale? %><small class="amb" id="<%= key %>_stale">State says <%= row.volume.recorded_gb %> GB</small><% end %>
     </div>
-    <div class="disk-card-use"><%= disk_bar(row) %><% if row.nearly_full? && row.filling? && (by = disk_full_by(row)) %> <small class="hot">Full by <%= by %></small><% end %></div>
+    <div class="disk-card-use"><%= disk_bar(row) %><% if row.nearly_full? && row.filling? %> <small class="hot">Fills by <%= fills_on(row.filesystem.full_at) %></small><% end %></div>
     <% if shown.any? %>
       <div class="disk-card-act">
         <% shown.each do |action| %>

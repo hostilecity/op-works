@@ -97,7 +97,7 @@ RSpec.describe "Disks tab", type: :system do
     long = "customer-uploads-of-every-year"
     volume.update!(name: long, path: "volumes/db-1/#{long}.vmdk")
     ChangeRequest.create!(root: "legacy/fleet", title: "Grow", kind: "volume_grow", state: "failed", failure: "no", volume_path: volume.path,
-                          files: [ { "write" => values.merge("volumes" => [ data.merge("name" => long, "path" => volume.path, "size_gb" => 200) ]) } ], **ChangeRequest.requested_by(User.first))
+                          files: [ { "write" => values.merge("volumes" => [ data.merge("name" => long, "path" => volume.path, "size_gb" => 200) ]) } ], **ChangeRequest.requested_by(Operator.find_by!(email: "operator@example.com")))
     visit instance_path(instance, tab: "disks")
     expect(page).to have_css(".disk-card", count: 2)
     expect(page).to have_css(".setting-foot.bad", text: "The grow failed.")

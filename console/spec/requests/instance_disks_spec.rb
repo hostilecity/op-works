@@ -90,7 +90,7 @@ RSpec.describe "Disks tab", :signed_in, type: :request do
       expect(page.at_css(".tabs [aria-current=page]").text).to start_with("Disks")
       expect(page.css(".disk-card h2").map(&:text)).to eq([ "System disk", "data", "logs" ])
       expect(text("#system_disk")).to eq("System disk 40 GB, at / Holds Docker data root 18 of 40 GB Grow")
-      expect(text("#volume_#{db_data.id}")).to start_with("data 100 GB, at /srv/data Holds PostgreSQL data directory 85 of 100 GB Full by ")
+      expect(text("#volume_#{db_data.id}")).to start_with("data 100 GB, at /srv/data Holds PostgreSQL data directory 85 of 100 GB Fills by ")
       expect(page.at_css("#volume_#{db_data.id} rect.hot")).to be_present
       expect(text("#volume_#{db_logs.id}")).to eq("logs 10 GB, at /srv/logs 307 MB of 10 GB Grow Detach")
       expect(buttons).to eq([ "add_volume", "grow_system_disk", "grow_volume_#{db_data.id}", "grow_volume_#{db_logs.id}", "detach_volume_#{db_logs.id}" ])
