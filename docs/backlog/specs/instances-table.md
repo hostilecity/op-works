@@ -1,5 +1,7 @@
 # INSTANCES-TABLE: a clearer Instances list
 
+**The list is NEW-LOOK's since 2026-12-24 (owner):** a row with one status and no Agent column. [`new-look.md`](new-look.md) has it. The table below is still a tenant's page's.
+
 Implementation details for the GitHub issue with this key. Requirements: FR-1.2, FR-1.3. Mockup: `docs/mockups/console/instances-v2.html`, with `instances-table.css`. The owner asked for a more professional table (2026-12-11) and chose option A, attention first, over grouping by project (2026-12-12).
 
 ## Scope

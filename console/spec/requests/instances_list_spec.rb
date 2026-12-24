@@ -83,6 +83,7 @@ RSpec.describe "Instances list", :signed_in, type: :request do
     expect(item("stats-db").css(".who small, .u b, .ce").map { _1.text.squish }).to eq([ "analytics", "2", "8 GB", "160 GB", "10.28.192.19", "Debian 13 This week's image" ])
     expect(item("stats-1").css(".ce").last.text.squish).to eq("Debian 13 3 weeks old")
     expect(item("cdn-1").at_css(".ce.mono").text).to eq("—")
+    expect(item("stats-db").at_css(".ce.mono")["title"]).to eq("stats-db-vm.example.net")
     expect(item("ledger-db").at_css("strong").text.squish).to eq("ledger-db Protected: can't be retired or shrunk")
     expect(segments).to eq([ [ "All7", "true" ], [ "Running5", nil ], [ "Off1", nil ] ])
     expect(text("#needs_attention")).to eq("Needs attention3")

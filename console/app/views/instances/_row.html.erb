@@ -10,7 +10,7 @@
     </span>
   </div>
   <div class="use"><% if (reserved = instance_reserved(instance)) %><% reserved.each do |value, label| %><span class="u"><b><%= value %></b><small><%= label %></small></span><% end %><% else %><span class="none">Not read yet</span><% end %></div>
-  <div class="ce mono"><%= instance.ipv4 || tag.span("—", class: "none") %></div>
+  <%= tag.div instance.ipv4 || tag.span("—", class: "none"), class: "ce mono", title: instance.dns_name %>
   <div class="ce"><%= instance_system(instance, images) %></div>
   <div class="sta"><%= instance_list_status(row) %></div>
   <%= row_menu(instance.name) do %>
