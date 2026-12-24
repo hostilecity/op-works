@@ -43,7 +43,7 @@ class TenantsList
 
   # A step of the tenant's own that goes on only once the owner takes it, as its page offers it: [ words, where, why ]. The
   # bell and the Overview have it too (NeedsYouHelper). why: what comes first, when he can't take it yet; where is :other
-  # when that is only another tenant being made or deleted, which isn't his to deal with here.
+  # when that is only another tenant being made or deleted, which goes on without him.
   def self.by_hand(tenant)
     if tenant.state == "awaiting_assignment" then ([ "Assign its interface", :assign ] unless tenant.assigning?)
     elsif tenant.unassign_by_hand? then [ "Unassign its interface", :delete ]
@@ -55,7 +55,7 @@ class TenantsList
   def self.deletion_step(tenant, words)
     deletion = TenantDeletion.new(tenant:)
     waits, why = deletion.waits
-    waits ? [ waits, deletion.waits_for_other? ? :other : :delete, why ] : [ words, :delete ]
+    waits ? [ waits, deletion.other_goes_on? ? :other : :delete, why ] : [ words, :delete ]
   end
   private_class_method :deletion_step
 

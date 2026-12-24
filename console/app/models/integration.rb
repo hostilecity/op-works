@@ -117,10 +117,12 @@ class Integration < ApplicationRecord
     "backup_bucket" => ->(runs) { runs.where(job_type: "backup_check") }
   }.freeze
 
-  # Whether it has done its work since its last test, so that a failed test says nothing any more: nothing tests one on a
-  # schedule.
+  # Whether what its last test failed on is over: it got no answer then, and has done its work since. Nothing tests one on a
+  # schedule. A permission that the test found missing, or too much, stays until the next test: work that needs less says
+  # nothing about it. So does a test from before its results said which it was.
   def worked_since_test?
-    return false unless last_checked_at
+    failures = check_results.reject { _1["ok"] || _1["optional"] }
+    return false unless last_checked_at && failures.any? && failures.all? { _1["unreachable"] }
     return Instance.current.exists?(fleet_read_at: last_checked_at..) if provider == "fleet_cmdb"
 
     WORK.fetch(provider).call(Run.where(state: "succeeded", created_at: last_checked_at..)).exists?
