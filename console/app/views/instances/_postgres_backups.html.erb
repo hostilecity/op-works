@@ -6,7 +6,7 @@
 <% known = inputs && inputs["method"].in?(%w[pg_dump pgbackrest]) %>
 <% settings = instance_path(instance, tab: "postgres", dialog: "backup_settings", anchor: "backups") %>
 <section class="card scroll-mt-4" id="backups" aria-labelledby="backups_heading">
-  <div class="ch"><h2 id="backups_heading">Backups</h2><% if known %><span><%= button_to "Back up now", back_up_now_instance_path(instance), class: "bs" %></span><% end %></div>
+  <div class="ch"><h2 id="backups_heading">Backups</h2><% if known && !data_moving %><span><%= button_to "Back up now", back_up_now_instance_path(instance), class: "bs" %></span><% end %></div>
   <% if known %>
     <% check = BackupCheck.latest(instance.tenant, instance.name, "status") %>
     <% test = BackupCheck.latest(instance.tenant, instance.name, "restore_test") %>
@@ -48,25 +48,25 @@
       <div><dt>Next</dt><dd><%= pg_day(next_at).upcase_first %> <small><%= next_what.sub(/\A(?!pg_)./, &:upcase) %></small></dd></div>
     </dl>
     <% tested = capture do %><% if test %><%= test.state == "ok" ? "Passed" : tag.b("Failed", class: "bad") %> <%= test.checked_at.utc.strftime("%a %-d %b %H:%M") %><%= ", #{Array(inputs["restore_tables"]).join(', ')} counted" if test.state == "ok" && Array(inputs["restore_tables"]).any? %> · <%= link_to "result", instance_path(instance, tab: "postgres", dialog: "restore_test", anchor: "backups"), class: "lk" %><% else %>None yet: one runs weekly<% end %><% end %>
-    <%= render layout: "shared/setting", locals: { title: "Restore test", state: tested } do %><%= button_to "Test restore", test_restore_instance_path(instance), class: "bs" %><% end %>
+    <%= render layout: "shared/setting", locals: { title: "Restore test", state: tested } do %><%= data_move_stopped || button_to("Test restore", test_restore_instance_path(instance), class: "bs") unless data_moving %><% end %>
     <% checked = capture do %><% if check&.run %><%= link_to "#{time_ago_in_words(check.checked_at)} ago", run_path(check.run), class: "lk" %><% else %>Not yet<% end %><% end %>
-    <%= render layout: "shared/setting", locals: { title: "Checked", state: checked } do %><%= button_to "Check backups now", check_backups_instance_path(instance), class: "bs" %><% end %>
+    <%= render layout: "shared/setting", locals: { title: "Checked", state: checked } do %><%= button_to "Check backups now", check_backups_instance_path(instance), class: "bs" unless data_moving %><% end %>
     <% kept = (inputs["keep_full"].presence || 4).to_i %>
     <%= render layout: "shared/setting", locals: { title: "Schedule",
           state: pgbackrest ? "Daily at #{inputs['at']} UTC, full on Sundays, kept about #{pluralize(kept, 'week')}" : "#{(inputs['interval'] || 'daily').capitalize} at #{inputs['at']} UTC" } do %>
-      <%= link_to "Edit schedule", settings, id: "pg_backup_settings", class: "bs" %>
+      <%= link_to "Edit schedule", settings, id: "pg_backup_settings", class: "bs" unless data_moving %>
     <% end %>
     <%= render layout: "shared/setting", locals: { title: "Restore", state: "To a new database, or over one that is there" } do %>
-      <%= link_to "Restore…", instance_path(instance, tab: "postgres", dialog: "restore", anchor: "backups"), id: "pg_restore", class: "bs bad" %>
+      <%= data_move_stopped || link_to("Restore…", instance_path(instance, tab: "postgres", dialog: "restore", anchor: "backups"), id: "pg_restore", class: "bs bad") unless data_moving %>
     <% end %>
   <% else %>
     <div class="it"><%= list_tile(:warning, :amb) %><strong><%= inputs ? "backup_agent's method #{inputs['method'].inspect} isn't one the console knows" : "No backup policy on main" %></strong>
-      <%= link_to "Edit settings", settings, id: "pg_backup_settings", class: "bs" %></div>
+      <%= link_to "Edit settings", settings, id: "pg_backup_settings", class: "bs" unless data_moving %></div>
   <% end %>
   <% unless policy.bucket.set_up? %>
     <p class="note">Backups need the Backup bucket: <%= link_to "set it up in Settings, Integrations", integrations_path, class: "lk" %> before applying a policy.</p>
   <% end %>
-  <% if (reason = policy.refusal) %>
+  <% if !data_moving && (reason = policy.refusal) %>
     <p class="note"><%= reason %><% if policy.pending_change %> <%= link_to "Open change ##{policy.pending_change.id}", change_request_path(policy.pending_change), class: "lk" %><% end %></p>
   <% end %>
   <% if known %>

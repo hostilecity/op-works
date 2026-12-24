@@ -65,7 +65,7 @@ class ResizeRequest
     return block("Its disk label isn't known yet: refresh, then #{verb}.", "Refresh first: its disk isn't read yet") unless generated_values.key?("disk_label")
     return block_open("#{name} already has a change waiting (##{pending_change.id}): finish it first.", pending_change) if pending_change
 
-    blocked_by_tidy || blocked_by_hold([ instance.tenant ]) || blocked_by_backup
+    blocked_by_tidy || blocked_by_hold([ instance.tenant ]) || blocked_by_backup || blocked_by_data_move
   end
 
   # A disk grow keeps the vCPU and memory it has; a resize, the disk.

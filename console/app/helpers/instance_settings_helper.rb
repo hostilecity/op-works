@@ -101,6 +101,13 @@ module InstanceSettingsHelper
     InstanceType.by_size.find { _1.vcpus == current[:vcpus] && _1.memory_gb == current[:memory_gb] }&.id&.to_s || SizeFields::CUSTOM
   end
 
+  # Where PostgreSQL's data may be on an instance that can't be reached to finish its move (MOUNT-MOVE), and what the retire
+  # does to each disk: "on the system disk, which is deleted, or on orders, which is kept".
+  def unfinished_move_words(move)
+    disks = move.data_move.values_at("from", "to").map { "on #{DataMovePage.disk(_1)}, which is #{_1 ? 'kept' : 'deleted'}" }
+    "The move of PostgreSQL's data didn't finish. The data may be #{disks.join(', or ')}."
+  end
+
   # "a, b and c", as the dialogs' lines join names.
   def and_list(items) = items.to_sentence(last_word_connector: " and ")
 

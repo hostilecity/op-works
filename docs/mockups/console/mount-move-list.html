@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Disks list: Move in a disk's menu</title><link rel="stylesheet" href="mount-move.css"></head><body class="bg-white font-sans text-sm text-ink">
+<div class="flex min-h-screen flex-col">
+<header class="relative flex min-h-14 flex-wrap items-center gap-3 border-b border-line px-3 py-2">
+<a class="flex items-center gap-2.5 pr-2 pl-1 text-lg text-muted no-underline" href="overview-v2.html">
+<svg aria-hidden="true" class="shrink-0" height="32" viewBox="0 0 64 64" width="32"><rect fill="#1967d2" height="64" rx="14" width="64"></rect><path d="M14 30 32 15l18 15" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="5"></path><rect fill="#fff" height="7" rx="2" width="26" x="19" y="34"></rect><rect fill="#fff" height="7" rx="2" width="26" x="19" y="44"></rect><circle cx="40" cy="37.5" fill="#1967d2" r="1.8"></circle><circle cx="40" cy="47.5" fill="#1967d2" r="1.8"></circle></svg>
+Homelab Cloud
+</a>
+<div class="ml-auto flex items-center gap-1">
+<details class="bell"><summary aria-label="Needs you: nothing">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="20"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"></path><path d="M10 21h4"></path></svg>
+</summary></details>
+<details class="relative ml-1.5"><summary aria-label="Account: jane@example.com" class="flex size-8 cursor-pointer list-none items-center justify-center rounded-full bg-primary font-medium text-white">J</summary></details>
+</div>
+</header>
+<div class="flex flex-1 flex-wrap content-start md:flex-nowrap md:content-stretch">
+<nav aria-label="Main" class="flex w-full flex-row gap-0.5 overflow-x-auto border-b border-line px-2 py-1 md:w-64 md:flex-none md:flex-col md:border-r md:border-b-0 md:px-0 md:py-2">
+<a class="nav-link" href="overview-v2.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="20"><rect height="7" rx="1" width="7" x="3" y="3"></rect><rect height="7" rx="1" width="7" x="14" y="3"></rect><rect height="7" rx="1" width="7" x="3" y="14"></rect><rect height="7" rx="1" width="7" x="14" y="14"></rect></svg>Overview
+</a> <a class="nav-link" href="instances-v3.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="20"><rect height="7" rx="1.5" width="18" x="3" y="4"></rect><rect height="7" rx="1.5" width="18" x="3" y="13"></rect><path d="M7 7.5h.01M7 16.5h.01"></path></svg>Instances
+</a> <a aria-current="page" class="nav-link" href="mount-move-list.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="20"><rect height="14" rx="2" width="18" x="3" y="5"></rect><path d="M3 14h18"></path><path d="M17 17h.01"></path></svg>Disks
+</a> <a class="nav-link" href="tenants-v2.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="20"><rect height="6" rx="1.5" width="18" x="3" y="3"></rect><rect height="6" rx="1.5" width="7" x="3" y="15"></rect><rect height="6" rx="1.5" width="7" x="14" y="15"></rect><path d="M12 9v3M6.5 15v-3h11v3"></path></svg>Tenants
+</a> <a class="nav-link" href="images-v3.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="20"><path d="M12 3l9 5-9 5-9-5 9-5z"></path><path d="M3 13l9 5 9-5"></path></svg>Images
+</a> <a class="nav-link" href="activity-v3.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="20"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"></path></svg>Activity
+</a> <a class="nav-link" href="#">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="20"><circle cx="12" cy="12" r="3"></circle><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"></path></svg>Settings
+</a></nav>
+<main class="flex min-w-0 flex-[999_1_560px] flex-col gap-5 px-6 pt-4 pb-7">
+<div class="tl">
+<div class="top">
+<div>
+<h1>Disks</h1>
+<p id="disks_total">400 GB on 8 disks, 153 GB of it used. Measured 24 Dec 14:02 UTC</p>
+</div>
+<div class="ax">
+<a class="bo" href="#"><svg aria-hidden="true" fill="none" height="17" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="17"><path d="M12 4v11M7.5 11l4.5 4.5 4.5-4.5M5 20h14"></path></svg>Download CSV</a>
+</div>
+</div>
+<form action="#" class="tools" id="disk_filters" method="get">
+<label class="find"><svg aria-hidden="true" fill="none" height="18" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="18"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg><input aria-label="Find a disk or instance" id="disk_search" name="q" placeholder="Find a disk or instance" type="search"/></label>
+<nav aria-label="Show" class="segs">
+<a aria-current="true" href="mount-move-list.html">All<b>8</b></a>
+<a href="mount-move-list.html">System<b>6</b></a>
+<a href="mount-move-list.html">Volumes<b>2</b></a>
+</nav>
+<label class="sel"><span class="sr-only">Instance</span><select id="disk_instance" name="instance"><option selected="selected" value="">Any instance</option>
+<option value="cache-1">cache-1</option>
+<option value="db-1">db-1</option>
+<option value="ledger-1">ledger-1</option>
+<option value="ledger-db">ledger-db</option>
+<option value="web-1">web-1</option>
+<option value="web-2">web-2</option></select><svg aria-hidden="true" fill="none" height="16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="16"><path d="M6 9l6 6 6-6"></path></svg></label>
+<noscript><input class="bo" type="submit" value="Filter"/></noscript>
+<a class="need" href="mount-move-list.html" id="show_full"><span aria-hidden="true" class="d"></span>Nearly full<b>0</b></a>
+<a class="need" href="mount-move-list.html" id="show_unattached"><span aria-hidden="true" class="d off"></span>Not attached<b>0</b></a>
+</form>
+<div aria-hidden="true" class="cols c-dk"><span>Disk</span><span>Instance</span><span>Use</span><span>Full by</span><span>Holds</span></div>
+<ul class="list" role="list"><li class="tn c-dk" id="system_7">
+<a aria-label="System disk on db-1" class="hit" href="mount-move.html"></a>
+<div class="who c-disk">
+<span class="ico blu"><svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="20"><rect height="14" rx="2" width="18" x="3" y="5"></rect><path d="M3 14h18"></path><path d="M17 17h.01"></path></svg></span>
+<span>
+<strong>System disk</strong>
+<small>System, <span class="c-size">80 GB</span>, at /</small>
+</span>
+</div>
+<div class="ce c-inst"><a href="#">db-1</a> <small>shop</small></div>
+<div class="c-use"><svg aria-label="System disk: 65% used" class="ub" role="img"><rect height="100%" width="100%"></rect><rect class="on" height="100%" rx="4" width="65.0%"></rect></svg><small>52 of 80 GB</small></div>
+<div class="ce c-full"><span class="none">—</span></div>
+<div class="ce c-data">Docker, PostgreSQL</div>
+<div class="act c-act"></div>
+<details class="mr" open=""><summary aria-label="Actions for System disk on db-1"><svg aria-hidden="true" fill="none" height="18" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="18"><circle cx="12" cy="5" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="12" cy="19" r="1"></circle></svg></summary><ul>
+<li><a href="#">Grow</a></li><li><a href="mount-move-dialog.html">Move PostgreSQL's data</a></li>
+<li><a href="#">Open db-1</a></li>
+</ul></details>
+</li>
+<li class="tn c-dk" id="system_10">
+<a aria-label="System disk on cache-1" class="hit" href="#"></a>
+<div class="who c-disk">
+<span class="ico blu"><svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="20"><rect height="14" rx="2" width="18" x="3" y="5"></rect><path d="M3 14h18"></path><path d="M17 17h.01"></path></svg></span>
+<span>
+<strong>System disk</strong>
+<small>System, <span class="c-size">40 GB</span>, at /</small>
+</span>
+</div>
+<div class="ce c-inst"><a href="#">cache-1</a> <small>shop</small></div>
+<div class="c-use"><svg aria-label="System disk: 40% used" class="ub" role="img"><rect height="100%" width="100%"></rect><rect class="on" height="100%" rx="4" width="40.0%"></rect></svg><small>16 of 40 GB</small></div>
+<div class="ce c-full"><span class="none">—</span></div>
+<div class="ce c-data"><span class="none">—</span></div>
+<div class="act c-act"></div>
+<details class="mr"><summary aria-label="Actions for System disk on cache-1"><svg aria-hidden="true" fill="none" height="18" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="18"><circle cx="12" cy="5" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="12" cy="19" r="1"></circle></svg></summary><ul>
+<li><a href="#">Grow</a></li>
+<li><a href="#">Open cache-1</a></li>
+</ul></details>
+</li><li class="tn c-dk" id="volume_4">
+<a aria-label="logs on db-1" class="hit" href="#"></a>
+<div class="who c-disk">
+<span class="ico blu"><svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="20"><ellipse cx="12" cy="6" rx="8" ry="3"></ellipse><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"></path></svg></span>
+<span>
+<strong>logs</strong>
+<small>Volume, <span class="c-size">20 GB</span>, at /srv/logs</small>
+</span>
+</div>
+<div class="ce c-inst"><a href="#">db-1</a> <small>shop</small></div>
+<div class="c-use"><svg aria-label="logs: 45% used" class="ub" role="img"><rect height="100%" width="100%"></rect><rect class="on" height="100%" rx="4" width="45.0%"></rect></svg><small>9 of 20 GB</small></div>
+<div class="ce c-full"><span class="none">—</span></div>
+<div class="ce c-data"><span class="none">—</span></div>
+<div class="act c-act"></div>
+<details class="mr"><summary aria-label="Actions for logs on db-1"><svg aria-hidden="true" fill="none" height="18" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="18"><circle cx="12" cy="5" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="12" cy="19" r="1"></circle></svg></summary><ul>
+<li><a href="#">Grow</a></li>
+<li><a href="#">Detach</a></li>
+<li><a href="#">Open db-1</a></li>
+</ul></details>
+</li><li class="tn c-dk" id="volume_3">
+<a aria-label="orders on db-1" class="hit" href="#"></a>
+<div class="who c-disk">
+<span class="ico blu"><svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="20"><ellipse cx="12" cy="6" rx="8" ry="3"></ellipse><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"></path></svg></span>
+<span>
+<strong>orders</strong>
+<small>Volume, <span class="c-size">100 GB</span>, at /srv/orders</small>
+</span>
+</div>
+<div class="ce c-inst"><a href="#">db-1</a> <small>shop</small></div>
+<div class="c-use"><svg aria-label="orders: 12% used" class="ub" role="img"><rect height="100%" width="100%"></rect><rect class="on" height="100%" rx="4" width="12.0%"></rect></svg><small>12 of 100 GB</small></div>
+<div class="ce c-full"><span class="none">—</span></div>
+<div class="ce c-data"><span class="none">—</span></div>
+<div class="act c-act"></div>
+<details class="mr"><summary aria-label="Actions for orders on db-1"><svg aria-hidden="true" fill="none" height="18" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="18"><circle cx="12" cy="5" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="12" cy="19" r="1"></circle></svg></summary><ul>
+<li><a href="#">Grow</a></li>
+<li><a href="#">Detach</a></li>
+<li><a href="#">Open db-1</a></li>
+</ul></details>
+</li><li class="tn c-dk" id="system_11">
+<a aria-label="System disk on ledger-1" class="hit" href="#"></a>
+<div class="who c-disk">
+<span class="ico blu"><svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="20"><rect height="14" rx="2" width="18" x="3" y="5"></rect><path d="M3 14h18"></path><path d="M17 17h.01"></path></svg></span>
+<span>
+<strong>System disk</strong>
+<small>System, <span class="c-size">40 GB</span>, at /</small>
+</span>
+</div>
+<div class="ce c-inst"><a href="#">ledger-1</a> <small>payments</small></div>
+<div class="c-use"><svg aria-label="System disk: 40% used" class="ub" role="img"><rect height="100%" width="100%"></rect><rect class="on" height="100%" rx="4" width="40.0%"></rect></svg><small>16 of 40 GB</small></div>
+<div class="ce c-full"><span class="none">—</span></div>
+<div class="ce c-data"><span class="none">—</span></div>
+<div class="act c-act"></div>
+<details class="mr"><summary aria-label="Actions for System disk on ledger-1"><svg aria-hidden="true" fill="none" height="18" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="18"><circle cx="12" cy="5" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="12" cy="19" r="1"></circle></svg></summary><ul>
+<li><a href="#">Grow</a></li>
+<li><a href="#">Open ledger-1</a></li>
+</ul></details>
+</li><li class="tn c-dk" id="system_12">
+<a aria-label="System disk on ledger-db" class="hit" href="#"></a>
+<div class="who c-disk">
+<span class="ico blu"><svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="20"><rect height="14" rx="2" width="18" x="3" y="5"></rect><path d="M3 14h18"></path><path d="M17 17h.01"></path></svg></span>
+<span>
+<strong>System disk</strong>
+<small>System, <span class="c-size">40 GB</span>, at /</small>
+</span>
+</div>
+<div class="ce c-inst"><a href="#">ledger-db</a> <small>payments</small></div>
+<div class="c-use"><svg aria-label="System disk: 40% used" class="ub" role="img"><rect height="100%" width="100%"></rect><rect class="on" height="100%" rx="4" width="40.0%"></rect></svg><small>16 of 40 GB</small></div>
+<div class="ce c-full"><span class="none">—</span></div>
+<div class="ce c-data"><span class="none">—</span></div>
+<div class="act c-act"></div>
+<details class="mr"><summary aria-label="Actions for System disk on ledger-db"><svg aria-hidden="true" fill="none" height="18" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="18"><circle cx="12" cy="5" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="12" cy="19" r="1"></circle></svg></summary><ul>
+<li><a href="#">Grow</a></li>
+<li><a href="#">Open ledger-db</a></li>
+</ul></details>
+</li><li class="tn c-dk" id="system_8">
+<a aria-label="System disk on web-1" class="hit" href="#"></a>
+<div class="who c-disk">
+<span class="ico blu"><svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="20"><rect height="14" rx="2" width="18" x="3" y="5"></rect><path d="M3 14h18"></path><path d="M17 17h.01"></path></svg></span>
+<span>
+<strong>System disk</strong>
+<small>System, <span class="c-size">40 GB</span>, at /</small>
+</span>
+</div>
+<div class="ce c-inst"><a href="#">web-1</a> <small>shop</small></div>
+<div class="c-use"><svg aria-label="System disk: 40% used" class="ub" role="img"><rect height="100%" width="100%"></rect><rect class="on" height="100%" rx="4" width="40.0%"></rect></svg><small>16 of 40 GB</small></div>
+<div class="ce c-full"><span class="none">—</span></div>
+<div class="ce c-data"><span class="none">—</span></div>
+<div class="act c-act"></div>
+<details class="mr"><summary aria-label="Actions for System disk on web-1"><svg aria-hidden="true" fill="none" height="18" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="18"><circle cx="12" cy="5" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="12" cy="19" r="1"></circle></svg></summary><ul>
+<li><a href="#">Grow</a></li>
+<li><a href="#">Open web-1</a></li>
+</ul></details>
+</li><li class="tn c-dk" id="system_9">
+<a aria-label="System disk on web-2" class="hit" href="#"></a>
+<div class="who c-disk">
+<span class="ico blu"><svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="20"><rect height="14" rx="2" width="18" x="3" y="5"></rect><path d="M3 14h18"></path><path d="M17 17h.01"></path></svg></span>
+<span>
+<strong>System disk</strong>
+<small>System, <span class="c-size">40 GB</span>, at /</small>
+</span>
+</div>
+<div class="ce c-inst"><a href="#">web-2</a> <small>shop</small></div>
+<div class="c-use"><svg aria-label="System disk: 40% used" class="ub" role="img"><rect height="100%" width="100%"></rect><rect class="on" height="100%" rx="4" width="40.0%"></rect></svg><small>16 of 40 GB</small></div>
+<div class="ce c-full"><span class="none">—</span></div>
+<div class="ce c-data"><span class="none">—</span></div>
+<div class="act c-act"></div>
+<details class="mr"><summary aria-label="Actions for System disk on web-2"><svg aria-hidden="true" fill="none" height="18" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="18"><circle cx="12" cy="5" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="12" cy="19" r="1"></circle></svg></summary><ul>
+<li><a href="#">Grow</a></li>
+<li><a href="#">Open web-2</a></li>
+</ul></details>
+</li>
+</ul>
+</div>
+</main>
+</div>
+</div>
+</body></html>

@@ -23,6 +23,8 @@ class PostgresController < ApplicationController
     end
     return back(alert: "#{@instance.name} has no backup policy on main.", anchor: "backups") unless InstanceService.for(@instance)&.backup_policy?
 
+    held = DataMoveHold.refusal(@instance.tenant, @instance.name) and return back(alert: "Nothing was backed up: #{held}", anchor: "backups")
+
     run = Runs.back_up_now!(tenant: @instance.tenant, name: @instance.name, actor: Current.operator)
     return back(dialog: "backup_busy", anchor: "backups") unless run
 
@@ -37,7 +39,7 @@ class PostgresController < ApplicationController
     form = params[:maintenance].is_a?(ActionController::Parameters) ? params[:maintenance].permit(:action, :database, :schema, :table, :index, :pid, :started, :scope).to_h : {}
     parameters = maintenance_parameters(form)
     return back(alert: "Nothing was run: #{RebuildRequest.busy_refusal(@instance)}") if RebuildRequest.busy_refusal(@instance) # VOLUME-REBUILD
-    refusal = Runs::PostgresMaintenanceJob.refusal(PostgresRead.for(@instance), parameters.transform_keys(&:to_s).merge("pid" => parameters[:pid].to_i, "started" => parameters[:started].to_i))
+    refusal = DataMoveHold.refusal(@instance.tenant, @instance.name, stopped: true) || Runs::PostgresMaintenanceJob.refusal(PostgresRead.for(@instance), parameters.transform_keys(&:to_s).merge("pid" => parameters[:pid].to_i, "started" => parameters[:started].to_i))
     return back(alert: "Nothing was run: #{refusal}") if refusal
 
     run = Runs.start!(job_type: "postgres_maintenance", parameters:, actor: Current.operator)

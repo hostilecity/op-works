@@ -103,7 +103,9 @@ class PostgresTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:  # the script itself, its /srv under a folder of the test's own
             script = argv[2].replace("/srv/", f"{folder}/srv/")
             # Any major version's folder counts, so a cluster of one the catalog had before stays seen.
-            for cluster in ("opt/postgres/data", "srv/data/postgresql/17", "srv/old/postgresql/16"):
+            for cluster in ("opt/postgres/data", "srv/data/postgresql/17", "srv/old/postgresql/16",
+                            # What a move kept or was copying (MOUNT-MOVE), and a copy put aside by hand: none is a live cluster's place.
+                            "srv/old/postgresql/17.moved-812", "srv/data/postgresql/17.moving-9", "opt/postgres/data.moved-7", "opt/postgres/data.before-volume"):
                 (Path(folder) / cluster / "pgdata").mkdir(parents=True)
                 (Path(folder) / cluster / "pgdata/PG_VERSION").write_text("17\n")
 
@@ -116,10 +118,15 @@ class PostgresTest(unittest.TestCase):
 
     def test_docker_starts_only_once_its_volume_is_mounted(self):
         dropin = task("postgres", "Start Docker only once PostgreSQL's volume is mounted")
-        self.assertEqual(dropin["ansible.builtin.copy"]["dest"], "/etc/systemd/system/docker.service.d/opw-postgres-volume.conf")
-        self.assertIn("RequiresMountsFor=/srv/data\n", templar("postgres", **PLACED).template(trust_as_template(dropin["ansible.builtin.copy"]["content"])))
+        self.assertEqual(dropin["ansible.builtin.template"]["dest"], "/etc/systemd/system/docker.service.d/opw-postgres-volume.conf")
+        text = (ROOT / "roles/postgres/templates" / dropin["ansible.builtin.template"]["src"]).read_text()
+        self.assertIn("RequiresMountsFor=/srv/data\n", templar("postgres", **PLACED).template(trust_as_template(text)))
         self.assertEqual(dropin["when"], "postgres_data_volume is defined")
         self.assertEqual(dropin["notify"], "Read Docker's unit again")
+        # On the system disk it waits for none (MOUNT-MOVE).
+        gone = task("postgres", "Don't have Docker wait for a volume PostgreSQL's data isn't on")
+        self.assertEqual(gone["ansible.builtin.file"], {"path": dropin["ansible.builtin.template"]["dest"], "state": "absent"})
+        self.assertEqual((gone["when"], gone["notify"]), ("postgres_data_volume is not defined", "Read Docker's unit again"))
         handler = yaml.safe_load((ROOT / "roles/postgres/handlers/main.yml").read_text())[0]
         self.assertEqual((handler["name"], handler["ansible.builtin.systemd_service"]), ("Read Docker's unit again", {"daemon_reload": True}))
 

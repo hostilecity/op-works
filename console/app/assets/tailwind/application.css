@@ -716,8 +716,20 @@
   .tl .disk-cards .setting-foot { margin: 0 20px 14px; padding: 10px 14px; border: 0; border-radius: 10px; background: #f5f7f9; }
   .tl .disk-cards .setting-foot.now { background: #eef4fe; }
   .tl .disk-cards .setting-foot.bad { background: #fdf0ef; }
+  /* What a disk holds (MOUNT-MOVE): a line each under the disk, with its own action. */
+  .tl .holds-all { margin: 0 20px 4px 76px; border-top: 1px solid #e9edf1; }
+  .tl .holds { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-height: 44px; padding: 5px 0; }
+  .tl .holds + .holds { border-top: 1px solid #f1f3f6; }
+  .tl .holds > svg { flex: none; color: #5f6368; }
+  .tl .holds .hn { flex: 1 1 150px; min-width: 0; overflow-wrap: anywhere; }
+  .tl .holds strong { font-weight: 400; }
+  .tl .holds small { display: inline; margin-left: 6px; color: #5f6368; white-space: nowrap; }
+  .tl .holds .mv { display: inline-flex; align-items: center; gap: 8px; }
+  .tl .holds.old strong { color: #5f6368; }
+  .tl .holds-said { display: flex; gap: 8px; padding: 2px 0 10px; font-size: 13px; color: #a50e0e; }
   @media (max-width: 960px) {
     .tl .disk-card-row { grid-template-columns: 42px minmax(0, 1fr); padding: 14px 16px; }
+    .tl .holds-all { margin: 0 16px 4px; }
     .tl .disk-card-use, .tl .disk-card-act { grid-column: 1 / -1; }
     .tl .disk-card-act { justify-content: flex-start; }
     .tl .disk-cards .setting-foot { margin: 0 16px 14px; }
@@ -1187,6 +1199,17 @@
   .svc-df .l { @apply mr-auto text-[12.5px] text-muted; }
   .svc-dep { @apply flex items-center gap-2.5 rounded-lg border border-line px-3 py-2.5 text-[13px]; }
   .svc-dep .t { @apply min-w-0 flex-1; }
+  /* The Move dialog's disks: where it can go, and the room there. */
+  .mm-tos { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; min-width: 0; }
+  .mm-tos legend { margin-bottom: 6px; padding: 0; font-size: 13px; color: #5f6368; }
+  .mm-to { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 11px 14px; border: 1px solid #dde2e8; border-radius: 10px; }
+  .mm-to > span:nth-child(2) { flex: 1 1 130px; }
+  .mm-to strong { font-weight: 500; }
+  .mm-tos .mm-to small { display: inline; margin-left: 6px; font-size: 13px; color: #5f6368; }
+  .mm-to .rm { font-size: 13px; color: #3c4043; }
+  .mm-to:has(:checked) { border-color: #1967d2; background: #f5f9ff; box-shadow: inset 0 0 0 1px #1967d2; }
+  .mm-to.off { background: #fafbfc; color: #5f6368; }
+  .mm-to.off .rm { color: #5f6368; }
   .svc-callout { @apply rounded-lg bg-[#fff4d6] px-3 py-2.5 text-[13px] text-[#3d2c00]; }
   .svc-callout.bad { @apply bg-[#fdecec] text-[#5a1414]; }
   .svc-callout ul { @apply mt-1 flex list-disc flex-col gap-1 pl-[18px]; }

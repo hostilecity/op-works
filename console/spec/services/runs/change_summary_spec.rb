@@ -863,9 +863,15 @@ RSpec.describe Runs::ChangeSummary do
     it "describes each input changed, a secret by its name, and never says nothing else changes" do
       postgres = { "app_user" => "app", "app_databases" => [ "app" ], "app_password" => { "secret" => "OLD" } }
       facts = summary(services, nil, services: facts_of({ "docker" => {}, "postgres" => postgres }, { "docker" => {}, "postgres" => postgres.merge("app_databases" => %w[app jobs], "app_password" => { "secret" => "NEW" }, "data_volume" => "data") }))
-      expect(rows(facts)).to eq([ [ "PostgreSQL: Databases", "app", "app, jobs" ], [ "PostgreSQL: Application user's password", "secret OLD", "secret NEW" ], [ "PostgreSQL: Data directory", "Not set", "data" ] ])
+      expect(rows(facts)).to eq([ [ "PostgreSQL: Databases", "app", "app, jobs" ], [ "PostgreSQL: Application user's password", "secret OLD", "secret NEW" ], [ "PostgreSQL data directory", "System disk", "Volume data" ] ])
       expect(effects(facts)).to eq([ "3 things to change on db-1" ])
       expect(facts).to include("complete" => false, "nothing" => false, "log" => false, "services_before" => include("docker" => {}))
+    end
+
+    it "says that an input had no value before" do
+      policy = { "method" => "pg_dump", "databases" => [ "app" ], "interval" => "daily", "at" => "03:00" }
+      facts = summary(services, nil, services: facts_of({ "backup_agent" => policy }, { "backup_agent" => policy.merge("keep_full" => 4) }))
+      expect(rows(facts).map { _1.drop(1) }).to eq([ [ "Not set", "4" ] ])
     end
 
     it "describes what a removal stops, by what each service does when it goes" do

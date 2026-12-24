@@ -271,13 +271,13 @@ class ChangeRequest < ApplicationRecord
   # is attached at all (attached_delete). A Detach's the same, which leaves the service without its data.
   def volume_in_use
     if detach?
-      refusal = Volume.use_refusal(Volume.instance_services(root, instance_name), "/srv/#{volume_name}", done: "detached")
+      refusal = Volume.move_refusal(root, instance_name, done: "detached") || Volume.use_refusal(Volume.instance_services(root, instance_name), "/srv/#{volume_name}", done: "detached") || Volume.kept_refusal(root, instance_name, volume_name, done: "detached")
       return refusal && "#{refusal}.#{' Reject this change.' unless merged?}"
     end
     return nil unless kind == "volume_delete" && attached_volume?
 
     mount = "/srv/#{File.basename(volume_path, '.vmdk')}"
-    refusal = Volume.use_refusal(Volume.instance_services(root, instance_name), mount) || attached_delete
+    refusal = Volume.move_refusal(root, instance_name) || Volume.use_refusal(Volume.instance_services(root, instance_name), mount) || attached_delete
     "#{refusal}. #{put_back_words || 'Reject this change.'}" if refusal
   end
 
@@ -401,6 +401,87 @@ class ChangeRequest < ApplicationRecord
 
   # Whether it is a services change that removes the fleet agent, whose apply retires the host in fleet-cmdb.
   def removes_agent? = uninstalls.include?(ServiceCatalog::FLEET_AGENT)
+
+  # The data a services change moves to another disk (MOUNT-MOVE, MountMoveRequest), or nil: { "service", "input", "from" and
+  # "to", a volume's name or nil for the system disk, "backup", the run before it }, and what the worker found: "found"
+  # { "bytes", "stops" }, and once moved "kept" { "path", "bytes" }, the old copy, with "removed_at" once it is gone.
+  def data_move = kind == "services" ? files.first.to_h.dig("services", "move") : nil
+
+  def moves_data? = data_move.present?
+
+  # A move on main whose data hasn't moved, or whose apply stopped after it had.
+  def stopped_data_move? = failed? && merged? && moves_data?
+
+  # Main names the new disk and the move isn't done: it is tried again, or moved back (MountMoveRequest).
+  def move_to_take_back? = merged? && moves_data? && (failed? || waiting_for_approval?)
+
+  # What the worker notes of a move, gone again once nil. (from, to and backup are nil for a place or a backup it hasn't.)
+  NOTED = %w[found kept copying moved turn trying seen].freeze
+
+  def note_data_move!(**values)
+    update!(files: files.each_with_index.map { |file, i| i.zero? ? { "services" => file["services"].merge("move" => data_move.merge(values.deep_stringify_keys).reject { |key, value| value.nil? && NOTED.include?(key) }) } : file })
+  end
+
+  # A first copy that its worker couldn't drop (the instance stopped answering) goes once the change does, so that it
+  # doesn't fill the disk it was for.
+  def drop_first_copy!(actor:) = (Runs.remove_old_copy!(change: self, actor:) if !merged? && Runs::DataMove.left_copy?(self))
+
+  # The stopped move that this one takes back: its place is taken for good only once this one is on main. One change of a
+  # file is open at a time, so while this one is, that one isn't.
+  def takes_back = (self.class.find_by(id: data_move["takes_back"]) if moves_data? && data_move["takes_back"])
+
+  # Tried again, it is taken again. False when that isn't possible: it is running itself.
+  def take_back_again!(actor:)
+    move = takes_back&.lock!
+    return true if move.nil? || merged? || move.superseded? || move.applied?
+    return false unless move.move_to_take_back?
+
+    move.superseded!(by: self, actor:)
+    true
+  end
+
+  # The stopped move that this one was to take back is open again once this one failed or ended unmerged, whatever may
+  # still become of this one: main names its disk, and the data may be on the other.
+  def reopen_taken_back!
+    return if merged? || !moves_data? || self.class.pending.exists?(target_path:)
+
+    move = self.class.where(superseded_by_id: id, state: "superseded").where.not(merge_sha: nil).find(&:moves_data?) or return
+    move.update!(state: "failed", superseded_by: nil, failure: move.failure.to_s.delete_suffix("Superseded by change ##{id}.").strip)
+  end
+
+  # An instance's changes that move a service's data, under each name it had: none of an earlier instance's, retired since.
+  def self.data_moves(instance)
+    retired = through_renames(instance) { |name| Generated::Writer.path_for(instance.tenant, name) }.where(kind: "retire", state: "applied").maximum(:id).to_i
+    through_renames(instance) { |name| Generated::ServicesFile.path_for(instance.tenant, name) }.where(kind: "services", id: (retired + 1)..).where("files #> '{0,services,move}' IS NOT NULL")
+  end
+
+  # The move that main has and the instance hasn't, or not all of it, or nil. Main then says that data is on a volume that
+  # may still be on the system disk, whatever became of the change: nothing may delete that disk until it is done.
+  # A retire ends it (end_moves_of!).
+  def self.unfinished_move(instance)
+    data_moves(instance).where.not(merge_sha: nil).order(:merged_at, :id).last&.then { _1 unless _1.applied? }
+  end
+
+  # An instance's moves that aren't done end with it, once its retire is applied: another may be made under its name. Their
+  # files aren't checked against today's catalog again, as a save would: the instance is gone, whatever they say.
+  def self.end_moves_of!(retire, actor:)
+    where(root: retire.root, kind: "services", target_path: Generated::ServicesFile.path_for(retire.root, retire.instance_name), state: %w[failed waiting_for_approval superseded])
+      .where("files #> '{0,services,move}' IS NOT NULL").where(id: ...retire.id).order(:id).lock.select { |move| !move.superseded? || (move.merged? && move.superseded_by&.kind != "retire" && !move.superseded_by&.applied?) }
+      .each do |move|
+        said = move.state
+        move.update_columns(state: "superseded", superseded_by_id: retire.id, replan_head_sha: nil, failure: "#{move.failure} Superseded by change ##{retire.id}.".strip.first(1000), updated_at: Time.current)
+        Audit.record(actor:, action: Audit::Actions::CHANGE_SUPERSEDED, target: move, changes: { "state" => [ said, "superseded" ], "superseded_by" => retire.id })
+        move.close_pull!(actor:)
+      end
+  end
+
+  # The moves of an instance that kept an old copy nobody has removed, under each name it had, and then the copies on its
+  # disks that no change made (FoundCopy). A copy on the system disk goes with it at a rebuild.
+  def self.kept_copies(instance)
+    changes = data_moves(instance).where("files #> '{0,services,move,kept}' IS NOT NULL").order(:id)
+    rebuilt = through_renames(instance) { |name| Generated::Writer.path_for(instance.tenant, name) }.where(kind: "rebuild", state: "applied").maximum(:id).to_i
+    changes.reject { |change| change.data_move.dig("kept", "removed_at") || (change.data_move["from"].nil? && change.id < rebuilt) } + FoundCopy.on(instance)
+  end
 
   # Cloudflare Tunnel (CLOUDFLARE-TUNNEL-SERVICE): a services change that also writes the instance's tunnel file, or
   # deletes it, which Terraform plans and applies beside Ansible (Runs::TunnelWork).
@@ -586,6 +667,7 @@ class ChangeRequest < ApplicationRecord
     self.class.transaction do
       lock!
       next false if %w[move rename].include?(kind) && merged? # main holds it: only its own ways out (Resume, Revert, Abandon; a rename is finished, then renamed back)
+      next false if moves_data? && merged? # main names the new disk: tried again, or moved back (MountMoveRequest)
       next false if unfinished_save? # some root may have its addresses: approve it, or save the list again (ADR 0025)
       next false if rejecting?
       next reject_detach!(actor) if detach? && pr_number
@@ -599,6 +681,8 @@ class ChangeRequest < ApplicationRecord
       Tenant.release!(self)
       Audit.record(actor:, action: Audit::Actions::CHANGE_REJECTED, target: self, changes: { "pull_request" => pr_number })
       close_pull!(actor:)
+      drop_first_copy!(actor:)
+      reopen_taken_back!
       true
     end
   end
@@ -931,6 +1015,7 @@ class ChangeRequest < ApplicationRecord
       next false if put_back? || !(plan_again? || again) || rejecting?
       # Unmerged, a later change of its file may be pending meanwhile (an approved change whose merge is unknown isn't
       # superseded by it): that one goes first.
+      next false unless take_back_again!(actor:)
       next false if !merged? && self.class.pending.where(target_path:).where.not(id:).exists?
       next false if replan? && HostnameUse.refusal(self)
 
@@ -1017,7 +1102,9 @@ class ChangeRequest < ApplicationRecord
       Tenant.release!(self) # closed unmerged: its tenant's VLAN and /28 are free again
       RootHold.release!(self) unless merged? # a move closed unmerged holds nothing
       close_pull!(actor: Audit::SYSTEM)
+      drop_first_copy!(actor: Audit::SYSTEM)
     end
+    reopen_taken_back! if failed
     failed
   end
 

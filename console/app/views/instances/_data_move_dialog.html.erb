@@ -1,0 +1,53 @@
+<%# Move PostgreSQL's data to another disk (MOUNT-MOVE; mockups mount-move-dialog.html, mount-move-no-backup.html and
+    mount-move-refusals.html): the disks it can go to with the room each had when last measured. It opens a change, after a
+    backup where one is set up. Move's label names the disk once only one can be meant, which the script keeps up to date. %>
+<%# locals: (instance:, form:) %>
+<% back = disks_tab_path(instance) %>
+<% open = form.targets.reject { _1.room == false } %>
+<% chosen = open.find { form.errors.any? && _1.choice == params.dig(:mount_move_request, :to) } || (open.sole if open.one?) || open.max_by { _1.free.to_i } %>
+<% needs = form.bytes && DataMovePage.size(MountMoveRequest.needed(form.bytes)) %>
+<div class="svc-scrim" aria-hidden="true"></div>
+<dialog id="disk_dialog" class="svc-dialog" open aria-labelledby="disk_dialog_title" data-controller="drawer" data-drawer-close-url-value="<%= back %>"
+        data-drawer-opener-value="move_postgres" data-action="cancel->drawer#cancel">
+  <%= form_with url: move_data_instance_path(instance), method: :post, data: { turbo: false, controller: "move-target" } do %>
+    <div class="svc-dh">
+      <h2 id="disk_dialog_title">Move PostgreSQL's data</h2>
+      <%= link_to back, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %>
+    </div>
+    <div class="svc-db">
+      <% if form.errors.any? %>
+        <div class="notice-alert" role="alert" id="disk_problems"><div><% form.errors.each do |error| %><p><%= error.message %></p><% end %></div></div>
+      <% end %>
+      <p><%= [ (DataMovePage.size(form.bytes) if form.bytes), "on #{DataMovePage.disk(form.from)}" ].compact.join(", ").upcase_first %>.</p>
+      <fieldset class="mm-tos">
+        <legend>To</legend>
+        <% form.targets.each do |target| %>
+          <% small = target.room == false %>
+          <label class="mm-to<%= " off" if small %>">
+            <%= radio_button_tag "mount_move_request[to]", target.choice, target == chosen, id: "move_to_#{target.choice}", disabled: small, required: true,
+                  data: { move_target_target: "choice", action: "move-target#show", label: "Move to #{DataMovePage.disk(target.volume)}" } %>
+            <span><strong><%= target.name %></strong> <small><%= [ ("Volume" if target.volume), ("#{target.size_gb} GB" if target.size_gb) ].compact.join(", ") %></small></span>
+            <span class="rm"><%= target.free ? "#{DataMovePage.size(target.free)} free#{', too small' if small}" : "Not measured yet" %></span>
+          </label>
+        <% end %>
+      </fieldset>
+      <% if open.empty? %>
+        <% largest = instance_disks.rows.reject { (_1.system? ? nil : _1.name) == form.from }.max_by { (_1.system? ? instance.disk_gb : _1.size_gb).to_i } %>
+        <p id="move_no_room">It needs <%= needs %> free. <%= link_to "Grow #{largest.system? ? 'the system disk' : largest.name}", disks_tab_path(instance, dialog: "grow", volume: (largest.volume.id unless largest.system?)), class: "text-primary" %> or <%= link_to "add a volume", disks_tab_path(instance, dialog: "add"), class: "text-primary" %> first.</p>
+      <% else %>
+        <p class="svc-callout">PostgreSQL stops briefly at the end, for the last changes.</p>
+        <% unless form.backup? %><p class="svc-callout" id="move_no_backup"><%= instance.name %> has no backup.</p><% end %>
+        <ul class="kept-list">
+          <% [ ("A backup is taken first. If it fails, nothing moves" if form.backup?), "PostgreSQL keeps running while its data is copied", "The old copy stays until you remove it" ].compact.each do |kept| %>
+            <li><%= icon(:check, size: 18) %><span><%= kept %></span></li>
+          <% end %>
+        </ul>
+      <% end %>
+    </div>
+    <div class="svc-df">
+      <span class="l"><%= "Needs approval" if open.any? %></span>
+      <%= link_to "Cancel", back, class: "btn-outline", data: { action: "drawer#close" } %>
+      <button type="submit" class="btn" data-move-target-target="button"<% if open.empty? %> disabled<% end %>><%= open.one? ? "Move to #{DataMovePage.disk(open.sole.volume)}" : "Move" %></button>
+    </div>
+  <% end %>
+</dialog>

@@ -84,3 +84,13 @@ The owner decided the first three points, and approved the design on 2026-12-23 
 - **The worker takes the disk off** (owner: "the console detaches for you"), through the vSphere API, keeping the file. That is an exception to [ADR 0001](0001-git-is-the-source-of-truth.md), written there.
 - **Safe and repeatable** (owner: "`umount` errors block cleanly before any destructive action; Delete is idempotent"). A volume that can't be unmounted, or that anything still holds, isn't detached. A Delete tried again ends well, a file already gone included.
 - **Why not Terraform.** On an instance created from an image it never takes the disk off (hand test, 2026-12-22, #386). On any instance, by Terraform's source, it deletes the file before it detaches the disk; that hasn't been seen in a real apply.
+
+## Proposed amendment: moving a service's data to another disk (MOUNT-MOVE) — awaits the owner
+
+The owner decided three points with the mockups on 2026-12-24: approving the move covers the short stop, an instance without a backup may move and is told so, and removing the old copy takes one confirmation, with no approval and no name to type. The rest isn't decided yet. It would replace "Neither install nor edit moves anything already on an instance" for one kind of change only.
+
+- **A placed path can move** between the system disk and the instance's volumes, in a change that does nothing else. Every other change still leaves it where it is. PostgreSQL's data directory is the first.
+- **It is copied while the service runs,** then the service and what uses it stop for the last changes. Approving the change covers that stop.
+- **Until the service has answered from the new place, any failure goes back to the old one.** What uses it starts only after that, and from then on it goes forward.
+- **The old copy is kept** until the owner removes it, in a run of its own. Its volume counts as in use until then.
+- **The backup policy runs first,** as before a rebuild. An instance without a backup may move, since the old copy stays, and the change says that it has none.

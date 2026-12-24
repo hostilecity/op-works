@@ -145,6 +145,26 @@ class ChangePage
   # A Detach's own words for where it stands.
   def detach = (@detach ||= DetachPage.new(change) if change.detach?)
 
+  # A move of a service's data, the same.
+  def data_move = (@data_move ||= DataMovePage.new(change, steps.to_a) if change.moves_data?)
+
+  # Its first copy failed, before anything was merged.
+  def copy_stopped? = !change.merged? && data_move.present? && steps.stopped&.name == "copy_data"
+
+  # The instance whose stopped move can be ended beside Try again, with the data on the disk it was on: cancelled while it is
+  # still there, as far as is known, or moved back once it isn't.
+  def move_back_on = (Instance.current.find_by(tenant: change.root, name: change.instance_name) if change.move_to_take_back? && !data_move.cancel?)
+
+  def move_back_words = data_move.there? ? "Move back" : "Cancel the move"
+
+  # The instance whose disk still has the old copy that this move kept, or nil once that is gone.
+  def old_copy_on
+    return unless change.moves_data? && change.data_move["kept"]
+
+    instance = Instance.current.find_by(tenant: change.root, name: InstanceNames.new.now(change.root, change.instance_name, since: change.created_at))
+    instance if instance && ChangeRequest.kept_copies(instance).include?(change)
+  end
+
   def headline
     return title.now if change.legacy?
     return failed_headline if change.failed?
@@ -168,6 +188,7 @@ class ChangePage
 
     if change.waiting_for_approval? then waiting_notice
     elsif change.failed? then failed_notice
+    elsif data_move&.down? then Notice.new(tone: "warn", now: "#{data_move.service} is stopped for the last changes.", why: nil)
     elsif detach&.file_gone then Notice.new(tone: "warn", now: detach.file_gone, why: nil)
     elsif past? then past_notice
     elsif stopped then stopped_notice
@@ -337,8 +358,10 @@ class ChangePage
     return MOVE_FAILED.fetch(change.move_step.to_s).call(self) if change.resume?
     return title.now if change.checks_main? && !change.plan_again?
     return "#{title.now} can't go ahead" unless attention?
+    return "Couldn't #{steps.stopped.failing}" if copy_stopped?
     return "Couldn't check this change" if change.replan?
     return "Allow list #{change.access_list['name']} is half saved" if change.unfinished_save?
+    return "#{title.now} didn't finish" if data_move&.moved? || (data_move&.cancel? && change.merged?)
     return "Couldn't #{steps.stopped.failing}" if steps.stopped && !UNNAMED.include?(steps.stopped.name)
 
     change.merged? ? "#{title.now} didn't finish" : "#{title.now} stopped"
@@ -363,6 +386,7 @@ class ChangePage
     return "The rebuild stopped after the old instance was removed. Its volumes are kept. Try again creates the new one." if instance_gone?
     return "The rest didn't finish." if agent_gone?
     return "The console lost track of this change: it may be done already. Check main before you try again." if lost? && change.touched_at.nil?
+    return data_move.now if copy_stopped? || (data_move && attention? && change.merged?)
     return "Nothing was changed on #{@name}." if untouched? && Runs::Reach.said(change.failure)
     return nothing_done if change.replan?
     return "#{nothing_done}#{' Check and approve again from its Services tab.' unless untouched?}" if change.checks_main?

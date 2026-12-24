@@ -43,6 +43,19 @@ class Volume < ApplicationRecord
     "#{users_sentence(found, mount, catalog)}: it can't be #{done} while a service uses it" if found.any?
   end
 
+  # Why none of an instance's volumes can be deleted or detached while a move of its data isn't finished (MOUNT-MOVE), or nil:
+  # main may name one disk while the data is on another.
+  def self.move_refusal(tenant, name, done: "deleted")
+    move = DataMoveHold.unfinished(tenant, name) and "The move of PostgreSQL's data on #{name} isn't finished (change ##{move.id}): no volume of its can be #{done} until it is"
+  end
+
+  # Why a volume can't be deleted or detached while an old copy of a service's data is on it (MOUNT-MOVE), or nil.
+  def self.kept_refusal(tenant, name, volume, done: "deleted")
+    instance = Instance.find_by(tenant:, name:) or return
+    kept = ChangeRequest.kept_copies(instance).find { _1.data_move["from"] == volume } or return
+    "The copy of its data that #{kept.is_a?(FoundCopy) ? 'a move' : "change ##{kept.id}"} kept is on /srv/#{volume}: it can't be #{done} until that is removed"
+  end
+
   # An instance's services as main has them, as the worker last recorded them, and as an open services change of it
   # writes them, so that a placement and a Delete can't pass each other (review of #354).
   def self.instance_services(tenant, name)
@@ -68,16 +81,6 @@ class Volume < ApplicationRecord
 
   # Why the volume name can't be deleted while it is attached to the instance on (VOLUME-DELETE-ATTACHED).
   def self.attached_words(name, on) = "Can't delete yet: volume #{name} is attached to #{on}"
-
-  # Where each of an instance's services' placeable paths is (VOLUME-ROLES), for the Disks screen's Service data column:
-  # [[the volume's name, or nil for the system disk, its label]], from its services and the catalog.
-  def self.placements(services, catalog = recorded_catalog)
-    return [] unless catalog
-
-    services.to_h.flat_map do |role, inputs|
-      catalog.entries[role]&.placements.to_h.keys.map { |input| [ inputs.to_h[input].presence, catalog.fetch(role).placement_label(input) ] }
-    end
-  end
 
   # Where it mounts on the instance it is attached to (ADR 0017).
   def mount = "/srv/#{name}"

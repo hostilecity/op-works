@@ -29,7 +29,7 @@
 <% elsif change.superseded? %>
   <section class="chg-card chg-say" id="change_replaced">
     <% if (later = change.superseded_by) %>
-      <p><%= "Nothing was done. " if page.untouched? %><%= link_to "#{ChangeTitle.new(later).now}, change ##{later.id}", change_request_path(later) %>, took its place.</p>
+      <p><%= "Nothing was done. " if page.untouched? %><%= link_to "#{ChangeTitle.new(later).now}, change ##{later.id}", change_request_path(later) %>, <%= change.moves_data? && change.merged? && !later.merged? ? "takes its place once it is applied" : "took its place" %>.</p>
     <% elsif page.undone? %>
       <% undo = change.revert_change %>
       <p><%= page.name %> stays in <%= change.source_label %>.<% if undo %> <%= link_to "#{ChangeTitle.new(undo).now}, change ##{undo.id}", change_request_path(undo) %>, put everything back.<% end %></p>
@@ -45,6 +45,11 @@
   <section class="chg-card chg-say"><p><%= page.name %> is off. The filesystem grows once it's running.</p></section>
 <% elsif change.kind == "move" && change.applied? %>
   <%= render "move_done", change:, page: %>
+<% end %>
+<% if (kept_on = page.old_copy_on) %>
+  <%# The old copy that a move of service data keeps (MOUNT-MOVE). %>
+  <% size = change.data_move.dig("kept", "bytes") %>
+  <section class="chg-card chg-say" id="old_copy"><p>The old copy is still on <%= page.data_move.from %><%= ", #{DataMovePage.size(size)}" if size %>. <%= link_to "Remove it", disks_tab_path(kept_on, dialog: "remove_copy", copy: change.id) %> once you no longer need it.</p></section>
 <% end %>
 <% if change.kind == "rename" && change.applied? && !change.rename_left? %><%= render "rename_done", change: %><% end %>
 <% if change.fleet_state %><%= render "fleet_cmdb", change: %><% end %>

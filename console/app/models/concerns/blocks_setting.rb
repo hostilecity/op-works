@@ -31,11 +31,25 @@ module BlocksSetting
     block("#{name}'s move (##{move.id}) still has its import and removed files on main: open its tidy change from the move's page and apply it first.", "[Finish its move] first", move)
   end
 
+  # A move of its service data that main has and the instance hasn't (MOUNT-MOVE): that data may still be on the disk that
+  # goes, whatever main says.
+  def blocked_by_unfinished_move
+    move = ChangeRequest.unfinished_move(instance) or return
+    open = move.superseded_by || move
+    block("The move of PostgreSQL's data on #{instance.name} isn't finished (change ##{open.id}): finish it, or move it back, first.", "[Finish the move of its data] first", open)
+  end
+
   # A move holding one of these roots (keys), but except, the move itself.
   def blocked_by_hold(keys, except: nil)
     held = ChangeRequest.hold_refusal(keys, except:) or return
     holder = RootHold.on(keys).change_request
     block(held, "[Finish the #{{ 'rename' => 'rename', 'volume_detach' => 'detach' }.fetch(holder.kind, 'move')} under way] first", holder)
+  end
+
+  # A move of its service data under way (MOUNT-MOVE).
+  def blocked_by_data_move
+    held = DataMoveHold.refusal(instance.tenant, instance.name) or return
+    block_open(held, DataMoveHold.applying(instance.tenant, instance.name))
   end
 
   # Its rebuild's backup, which holds the instance and its volumes (VOLUME-REBUILD).

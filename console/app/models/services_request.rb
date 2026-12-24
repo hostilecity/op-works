@@ -208,6 +208,7 @@ class ServicesRequest
     return "#{instance.name} isn't in git and created: change its services once main is applied." unless instance.in_git && instance.in_state
     return "#{recorded.path} isn't the console's, or was edited by hand: convert it in a pull request first." if recorded&.state == "edited"
     return "Change ##{pending_change.id} for #{instance.name}'s services is still open." if pending_change
+    return "The move of PostgreSQL's data on #{instance.name} isn't finished (change ##{unfinished_move.id}): finish it, or cancel it, first." if unfinished_move
     # Ansible beside a resize's power cycle or a retire would act on a VM that is going away or off (review R152-5).
     return "Change ##{vm_change.id} for #{instance.name} is still open: change its services once it is applied or ended." if vm_change
     return ChangeRequest.hold_refusal([ instance.tenant ]) if ChangeRequest.hold_refusal([ instance.tenant ]) # TENANT-MOVE
@@ -221,6 +222,10 @@ class ServicesRequest
     # Or the rename of an instance its tunnel routes to, which writes the file too (INSTANCE-RENAME).
     @pending_change = ChangeRequest.pending.find_by(target_path: Generated::ServicesFile.path_for(instance.tenant, instance.name)) || ChangeRequest.pending_services_rename(instance.tenant, instance.name)
   end
+
+  # A move of its data that main has and the instance hasn't (MOUNT-MOVE), or the change that ends it: main may name one
+  # disk while the data is on another.
+  def unfinished_move = DataMoveHold.unfinished(instance.tenant, instance.name)
 
   def vm_change
     return @vm_change if defined?(@vm_change)
@@ -519,7 +524,7 @@ class ServicesRequest
       found = catalog.entries[role] or next
       found.placements.each_key do |input|
         placed = inputs.to_h[input]
-        if current.key?(role)
+        if current.key?(role) && !moves?(role, input)
           next if placed == current[role].to_h[input]
 
           errors.add(:base, "#{found.placement_label(input)} is set at install: it stays on #{current[role].to_h[input] || 'the system disk'}. Nothing ever moves.")
@@ -529,6 +534,9 @@ class ServicesRequest
       end
     end
   end
+
+  # Whether the change moves this path's data (MountMoveRequest::Placement): no other may change where it is.
+  def moves?(_role, _input) = false
 
   # No input on a volume an open change deletes (VOLUME-DISKS part 3): its data would go with the volume. While one is being
   # detached no change of the instance's services at all: its containers could take the volume again (VOLUME-DELETE-ATTACHED).

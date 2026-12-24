@@ -219,7 +219,19 @@ class ChangeSteps
     taken = rows.values.map { own(_1) }
     taken.insert(1, *before_resume) if taken.any?
     taken = renamed(taken) if @change.kind == "rename" && (taken.any? || left)
-    with_fleet(taken) + ahead(taken)
+    taken = with_fleet(taken)
+    taken = moving_data(taken) if @change.moves_data?
+    taken + ahead(taken)
+  end
+
+  # A data move's steps, always in the one order, each with what it says of itself. One that this attempt didn't record,
+  # before one that it did, was passed: tried again, a move goes on from a copy it has.
+  def moving_data(taken)
+    order = plan.map(&:first)
+    last = taken.filter_map { order.index(_1.name) }.max or return taken
+    passed = (order.first(last) - taken.map(&:name)).map { step(_1, nil, state: :done, note: "Done earlier") }
+    page = DataMovePage.new(@change, taken)
+    (taken.map { _1.with(note: page.note(_1) || _1.note) } + passed).sort_by { order.index(_1.name) || order.size }
   end
 
   # Tried again since: what failed is its new check, not this apply.
@@ -430,6 +442,8 @@ class ChangeSteps
   end
 
   def services_plan
+    return data_move.cancel? ? %w[update_services] : %w[copy_data stop_service copy_changes start_moved] if @change.moves_data?
+
     [ *([ "uninstall_agent", FLEET ] if @change.removes_agent?), ("stop_tunnel" if @change.removes_tunnel?), ("remove_runner" if @change.removes_runner?),
       ((@change.removes_tunnel? ? "delete_tunnel" : "update_tunnel") if @change.tunnel?), "update_services" ].compact
   end
@@ -450,11 +464,17 @@ class ChangeSteps
       "restart_by_hand" => "vSphere wouldn't restart it", "another_going" => "Another run was already going" }[name]
   end
 
+  # What moves and where to, in words.
+  def data_move = (@data_move ||= DataMovePage.new(@change, []))
+
   # [the step's name on the page, and after "Couldn't" where that needs more than it].
   def words(name, subject)
     fixed = WORDS[name] and return fixed
 
     case name
+    when "copy_data" then [ "Copy the data", "copy #{data_move.data}" ]
+    when "stop_service" then [ "Stop #{data_move.service}" ]
+    when "start_moved" then [ "Start #{data_move.service} from #{data_move.to}" ]
     when "create_instance" then [ "Create #{@name}" ]
     when "resize_instance" then @change.grows_system_disk? ? [ "Grow the system disk", "grow #{@name}'s system disk" ] : [ "Resize #{@name}" ]
     when "delete_instance" then [ "Delete #{@name}" ]
@@ -495,6 +515,7 @@ class ChangeSteps
   end
 
   WORDS = {
+    "copy_changes" => [ "Copy the last changes" ],
     "rename_rules" => [ "Update access rules" ],
     "final_checks" => [ "Final checks", "finish the final checks" ], "grow_disk" => [ "Grow the disk" ], "grow_filesystem" => [ "Grow the filesystem" ], "grow_root" => [ "Grow the filesystem" ], "delete_disk" => [ "Delete the disk" ],
     "uninstall_agent" => [ "Uninstall the agent" ], "stop_tunnel" => [ "Stop the tunnel" ], "remove_runner" => [ "Remove the runner" ], "update_tunnel" => [ "Update the tunnel in Cloudflare" ],

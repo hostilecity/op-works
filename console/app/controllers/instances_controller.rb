@@ -155,7 +155,7 @@ class InstancesController < ApplicationController
     policy = row&.services&.dig("backup_agent") if row&.backup_policy?
     return redirect_to(instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "#{@instance.name} has no backup policy on main.") unless policy.is_a?(Hash)
     # VOLUME-REBUILD: not while a rebuild holds the instance, which would back it up, shut it down or replace it.
-    if (busy = RebuildRequest.busy_refusal(@instance))
+    if (busy = RebuildRequest.busy_refusal(@instance) || DataMoveHold.refusal(@instance.tenant, @instance.name, stopped: true))
       return redirect_to(instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "Nothing was restored: #{busy}")
     end
     unless Array(policy["databases"]).include?(parameters[:database])
@@ -482,6 +482,11 @@ class InstancesController < ApplicationController
       return redirect_to(instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "Set up Instance access and the Backup bucket in Settings, Integrations first.")
     end
     return redirect_to(instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "#{@instance.name} has no backup policy on main.") unless InstanceService.for(@instance)&.backup_policy?
+
+    # The check only reads.
+    if starter != :check_backups! && (held = DataMoveHold.refusal(@instance.tenant, @instance.name, stopped: true))
+      return redirect_to(instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "Nothing was started: #{held}")
+    end
 
     run = Runs.public_send(starter, tenant: @instance.tenant, name: @instance.name, actor: Current.operator)
     redirect_to instance_path(@instance, tab: "postgres", anchor: "backups"), notice: run ? started : busy

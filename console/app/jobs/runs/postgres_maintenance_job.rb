@@ -83,7 +83,7 @@ module Runs
     def execute(run, log)
       values = run.parameters
       tenant, name = values.values_at("tenant", "instance")
-      refusal = self.class.refusal(PostgresRead.find_by(tenant:, name:), values)
+      refusal = DataMoveHold.refusal(tenant, name, stopped: true) || self.class.refusal(PostgresRead.find_by(tenant:, name:), values)
       raise Runs::Failure.new("refused", refusal) if refusal
 
       in_workspace(run) do |workspace|

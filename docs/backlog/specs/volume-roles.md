@@ -35,4 +35,4 @@ Mockups: [`services-v3-install-volumes.html`](../../mockups/console/services-v3-
 
 - **An instance with no volumes** shows no Storage section: every path stays on the system disk (owner, 2026-12-19).
 - **Removing a service whose data is placed on a volume is refused** (owner, 2026-12-21). Its placement is what keeps the volume's Delete refused, and installing it again could start empty elsewhere while its data stays on the volume. A service on the system disk is removed as before.
-- Moving a placed path later is MOUNT-MOVE, not this issue.
+- Moving a placed path later is [MOUNT-MOVE](mount-move.md), not this issue.

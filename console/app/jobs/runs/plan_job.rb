@@ -76,8 +76,10 @@ module Runs
       end
 
       # Nor while a rebuild holds it: its own volumes run comes first (VOLUME-REBUILD; review of #359). Or a switch of maintenance.
-      if RebuildRequest.busy_refusal(instance)
-        return log.console("#{name} is running again, but #{RebuildRequest.switch_refusal(instance) ? 'a switch of maintenance' : 'a rebuild'} holds it: a plan once it is done starts the volumes step, which grows #{change.volume_path}'s filesystem.")
+      moving = DataMoveHold.refusal(instance.tenant, instance.name)
+      if moving || RebuildRequest.busy_refusal(instance)
+        holder = if moving then "a move of its data" else RebuildRequest.switch_refusal(instance) ? "a switch of maintenance" : "a rebuild" end
+        return log.console("#{name} is running again, but #{holder} holds it: a plan once it is done starts the volumes step, which grows #{change.volume_path}'s filesystem.")
       end
 
       started = Runs.mount_volumes!(tenant: volume.tenant, name:, actor: Audit::SYSTEM)

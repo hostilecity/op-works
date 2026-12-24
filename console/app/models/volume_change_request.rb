@@ -62,6 +62,8 @@ class VolumeChangeRequest
     return "Finish the open change first" if services_change || pending_file_refusal(instance.name)
     return "Start #{instance.name} first" unless instance.running?
 
+    return "Finish the move of its data first" if DataMoveHold.unfinished(instance.tenant, instance.name)
+
     use_refusal ? "In use: can't detach" : "Refresh first"
   end
 
@@ -129,7 +131,10 @@ class VolumeChangeRequest
 
   def services_change = ChangeRequest.pending.find_by(target_path: Generated::ServicesFile.path_for(instance.tenant, instance.name))
 
-  def use_refusal = Volume.use_refusal(Volume.instance_services(instance.tenant, instance.name), volume.mount, done: detach? ? "detached" : "deleted")
+  def use_refusal
+    done = detach? ? "detached" : "deleted"
+    Volume.move_refusal(instance.tenant, instance.name, done:) || Volume.use_refusal(Volume.instance_services(instance.tenant, instance.name), volume.mount, done:) || Volume.kept_refusal(instance.tenant, instance.name, volume.name, done:)
+  end
 
   def detach_refusal
     return "#{instance.name} runs the console: a volume can't be detached from it." if MoveRequest.console_vm?(instance)
