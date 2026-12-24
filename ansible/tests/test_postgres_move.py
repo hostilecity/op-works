@@ -253,6 +253,7 @@ class Stand(script.Machine):
             now = self.containers["postgres"]
             held = [json.loads(Path(a).read_text())["services"]["postgres"] for a in argv if a.endswith("/hold.json")]
             made = held[0] if held else {"command": COMMAND, "restart": "unless-stopped"}
+            assert not held or "listen_addresses=" in made["command"], "something could write to it before it is accepted"
             if self.data_of("postgres") != self.root + wants or now["HostConfig"]["RestartPolicy"]["Name"] != made["restart"]:
                 now["Mounts"][0]["Source"] = self.root + wants
                 now["HostConfig"]["RestartPolicy"]["Name"] = made["restart"]

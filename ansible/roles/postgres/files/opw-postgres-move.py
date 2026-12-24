@@ -21,7 +21,8 @@ when the move that was cut off has ended by itself since, copy and move do nothi
 
 The rule: until the new place is accepted, everything goes back to the old one; from then on, everything goes forward.
 Accepted means that PostgreSQL answered for every database from there, before anything that uses it was started, so nothing
-has been written only there. Until then it runs held (HOLD): it archives no WAL, as the old place would then archive other WAL
+has been written only there. Until then it runs held (HOLD): it takes no connections over the network, so that nothing that
+starts meanwhile, as a deploy does, can write what going back would lose; it archives no WAL, as the old place would then archive other WAL
 under the same names, which pgBackRest refuses from there on, and it never starts by itself. The journal says which side of that a move is on, and is on disk before each thing it is about.
 
 What a move keeps: the old data directory, as <from>.moved-<id>. It never deletes it. What it is copying is <to>.moving-<id>
@@ -646,7 +647,7 @@ class Move:
         self.on.rename(source, self.at(journal["old"]))
         self.on.rename(self.at(journal["staging"]), target)
         self.on.write(self.compose_path(journal), text)
-        held = [part.replace("$", "$$") for part in [*journal["command"], "-c", "archive_command="]]  # compose reads a $ as a variable
+        held = [part.replace("$", "$$") for part in [*journal["command"], "-c", "archive_command=", "-c", "listen_addresses="]]  # compose reads a $ as a variable
         self.on.write(self.at(HOLD), json.dumps({"services": {CONTAINER: {"command": held, "restart": "no"}}}))
         started = self.compose(journal, "up", "--detach", CONTAINER, held=True)
         if started.returncode != 0:

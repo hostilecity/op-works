@@ -317,17 +317,22 @@ class RealMoveTest(unittest.TestCase):
         self.killed("switching", boot=True)
         self.archived()
 
-    def test_5b_docker_may_list_a_container_whose_stop_has_returned(self):
-        """Why the script asks for each container's own state: its list alone took the app that it had stopped for a new one."""
-        sh("docker", "run", "--detach", "--name", "brief", "postgres:17", "sleep", "infinity")
-        listed = 0
-        for _ in range(100):
+    def test_5b_whether_a_stopped_app_shows_as_running(self):
+        """The move once found the app running that it had just stopped. Says how: only listed so, or started again."""
+        sh("docker", "run", "--detach", "--name", "brief", "--network", "postgres_postgres_net", "--restart", "always", "--env", f"PGPASSWORD={PASSWORD}", "postgres:17", "sh", "-c", WRITER.replace("INSERT INTO rows DEFAULT VALUES RETURNING n", "SELECT 1"))
+        listed = running = 0
+        for _ in range(150):
             sh("docker", "start", "brief")
-            sh("docker", "stop", "--time", "0", "brief")
-            listed += "brief" in sh("docker", "ps", "--format", "{{.Names}}").stdout.split()
-            self.assertEqual(sh("docker", "inspect", "--format", "{{.State.Running}}", "brief").stdout.strip(), "false")
+            time.sleep(0.2)
+            sh("docker", "stop", "--time", "30", "brief")
+            seen = sh("docker", "ps", "--quiet", "--no-trunc", "--filter", "name=brief").stdout.split()
+            now = json.loads(sh("docker", "inspect", "brief").stdout)[0]
+            listed += now["Id"] in seen
+            running += now["State"]["Running"]
+        time.sleep(3)
+        later = json.loads(sh("docker", "inspect", "brief").stdout)[0]["State"]["Running"]
         sh("docker", "rm", "--force", "brief")
-        print(f"docker ps listed a stopped container {listed} times in 100")
+        print(f"of 150 stops: listed after it {listed} times, running after it {running} times, running 3 s after the last: {later}")
 
     def test_5c_a_new_move_waits_for_the_last_ones_recovery(self):
         """Try again at once, as the last move is killed and still being recovered: never refused for what that does."""
