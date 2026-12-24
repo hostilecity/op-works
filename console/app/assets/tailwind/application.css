@@ -770,6 +770,47 @@
   .tl .card > .det { border-top: 1px solid #e9edf1; margin-top: 14px; padding-top: 14px; }
   .tl .checked { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin-bottom: 20px; }
   .tl .checked .do { margin-left: auto; display: flex; flex-wrap: wrap; gap: 10px; }
+  .tl.tab, .tl .col { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; align-content: start; }
+  .tl.tab > .ask { margin: 0; }
+  .tl .ask.ok { background: #eaf6ef; }
+  .tl .ask.ok .q { background: #137a4a; }
+  .tl .q .spin { margin: 0; border-color: rgba(255,255,255,.45); border-top-color: #fff; }
+  .tl .duo { display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(280px, 1fr); gap: 20px; align-items: start; }
+  .tl .asof { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; color: #5f6368; font-size: 13px; }
+  .tl .asof > span { flex: 1 1 200px; }
+  .tl .asof .bs { display: inline-flex; align-items: center; gap: 7px; font-size: 14px; }
+  .tl .bs:disabled { cursor: not-allowed; opacity: .55; }
+  .tl .hd { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-bottom: 10px; min-height: 32px; }
+  .tl .hd h2 { font-size: 15.5px; font-weight: 500; }
+  .tl .hd > :last-child:not(small, h2) { margin-left: auto; }
+  /* A few figures side by side, each with its name over it and a line under it. */
+  .tl .figs { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); border: 1px solid #dde2e8; border-radius: 12px; }
+  .tl .figs > div { padding: 14px 20px; }
+  .tl .figs > div + div { border-left: 1px solid #e9edf1; }
+  .tl .figs dt { font-size: 12.5px; color: #5f6368; margin-bottom: 3px; }
+  .tl .figs dd { font-weight: 500; overflow-wrap: anywhere; }
+  .tl .figs small { font-weight: 400; }
+  .tl .figs.in-card { margin-top: 2px; border-width: 1px 0; border-color: #e9edf1; border-radius: 0; }
+  .tl .figs.in-card > div:first-child { padding-left: 0; }
+  /* A line in a card: its tile, what it is, and its one action. */
+  .tl .it { display: grid; grid-template-columns: 42px minmax(0, 1fr) auto; gap: 8px 14px; align-items: center; padding: 12px 0; border-top: 1px solid #e9edf1; }
+  .tl .it strong { font-weight: 500; overflow-wrap: anywhere; }
+  .tl .it small { overflow-wrap: anywhere; }
+  .tl .it:last-child { padding-bottom: 0; }
+  .tl .it.wide { grid-template-columns: 42px minmax(0, 1fr) minmax(0, 234px); }
+  .tl .it .nt { justify-content: flex-end; }
+  .tl .say { margin: 4px 0 0; padding-left: 18px; list-style: disc; font-size: 13px; color: #3c4043; }
+  .tl b.bad { color: #c5221f; font-weight: 500; }
+  .tl .figs.in-card + .set { border-top: 0; }
+  .tl .card > .set:only-child { padding: 0; }
+  .tl .ch > span { color: #5f6368; }
+  .tl .pg-table { font-size: 14px; }
+  .tl .pg-table th { border-color: #e9edf1; font-weight: 400; }
+  .tl .pg-table td { border-color: #e9edf1; padding: 10px 12px 10px 0; vertical-align: middle; }
+  .tl .c-dk { grid-template-columns: minmax(0, 1.7fr) minmax(150px, 1fr) 112px; }
+  .tl .c-dk .act { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+  .tl .c-dk .why { grid-column: 1 / -1; margin: 8px 0 0 56px; color: #3c4043; font-size: 13px; }
+  .tl .docker-key { margin: 12px 0 14px; }
   .tl .c-sv { grid-template-columns: minmax(0, 1.9fr) minmax(130px, .8fr) minmax(170px, 1fr) 152px; }
   .tl .c-sv .act { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
   .tl .c-sv .why { grid-column: 1 / -1; margin: 12px 0 0 56px; color: #3c4043; font-size: 13px; }
@@ -777,6 +818,22 @@
     .tl .c-sv .act { justify-content: flex-start; }
     .tl .c-sv .why { order: 2; margin: 0; }
     .tl .checked .do { margin-left: 0; }
+    .tl .duo { grid-template-columns: minmax(0, 1fr); }
+    .tl .c-dk .act { justify-content: flex-start; }
+    .tl .c-dk .why { order: 2; margin: 0; }
+  }
+  @media (max-width: 760px) {
+    .tl .figs { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .tl .figs > div { padding: 12px 14px; }
+    .tl .figs > div:nth-child(odd) { border-left: 0; }
+    .tl .figs > div:nth-child(odd):last-child { grid-column: 1 / -1; }
+    .tl .figs > div:nth-child(n+3) { border-top: 1px solid #e9edf1; }
+    .tl .figs.in-card > div:nth-child(odd) { padding-left: 0; }
+    .tl .it.wide { grid-template-columns: 42px minmax(0, 1fr); }
+    .tl .it.wide .nt { grid-column: 1 / -1; justify-content: flex-start; }
+  }
+  @media (max-width: 480px) {
+    .tl .it > :nth-child(3):not(.nt) { grid-column: 2; justify-self: start; }
   }
   /* The Settings tab's cards (mockups settings-tab*.html): a setting's name, its state and its action on one line, and
      under a hairline what else to know, or its progress or failure. On a phone, the name is above the state. */
@@ -853,24 +910,7 @@
   .svc-dl dd { @apply min-w-0 break-words; }
   /* The Docker tab (SERVICE-TABS-DOCKER; mockups services-v3-docker*.html): a line per container; on a phone its name and
      state side by side, and its buttons under them. */
-  .docker-tab { @apply flex max-w-[860px] flex-col gap-3; }
-  .docker-tab > .setting { @apply mt-0; }
-  .docker-asof { @apply flex min-h-[30px] flex-wrap items-center justify-between gap-x-4 gap-y-2 text-[13px] text-muted; }
-  .docker-asof button { @apply inline-flex items-center max-sm:min-h-10; }
-  .docker-head a { @apply max-sm:min-h-10; }
   #docker_dialog .svc-df > * { @apply max-sm:min-h-10 max-sm:flex-1; }
-  .docker-card { @apply @container rounded-lg border border-line bg-white; }
-  .docker-card h2 { @apply text-[15px] font-semibold; }
-  .docker-head { @apply flex flex-wrap items-center gap-x-3 gap-y-2 py-3.5 pr-4 pl-5 max-sm:pl-4; }
-  .docker-row { @apply grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 border-t border-line-soft px-4 py-3 @min-[560px]:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_150px] @min-[560px]:pl-5; }
-  .docker-row h3 { @apply font-semibold wrap-anywhere; }
-  .docker-row h3 a { @apply text-ink no-underline hover:text-primary hover:underline; }
-  .docker-state { @apply flex flex-col items-end gap-0.5 text-right @min-[560px]:items-start @min-[560px]:text-left; }
-  .docker-act { @apply col-span-full row-start-3 flex gap-2 empty:hidden @min-[560px]:col-span-1 @min-[560px]:col-start-3 @min-[560px]:row-start-1; }
-  .docker-act > * { @apply max-sm:min-h-10 max-sm:flex-1 max-sm:justify-center; }
-  .docker-trouble { @apply col-span-full row-start-2 text-[13px] text-warn-text; }
-  .docker-trouble.bad { @apply text-fail; }
-  .docker-disk { @apply flex flex-col gap-2.5 py-3.5 pr-4 pl-5 max-sm:pl-4; }
   .docker-bar { @apply flex h-2.5 gap-px overflow-hidden rounded-full bg-[#eef1f4]; }
   .docker-bar svg { @apply block flex-none; }
   .docker-bar .images { @apply text-[#1a73e8]; }
@@ -883,8 +923,6 @@
   .docker-key .cache { @apply bg-[#8ab4f8]; }
   .docker-key .volumes { @apply bg-[#5d3a9b]; }
   .docker-key .containers { @apply bg-[#80868b]; }
-  .docker-free { @apply flex min-h-[30px] flex-wrap items-center gap-x-3 gap-y-2; }
-  .docker-free > a { @apply ml-auto max-sm:min-h-10 max-sm:basis-full max-sm:justify-center; }
   .docker-images { @apply text-[13.5px]; }
   .docker-images li { @apply flex justify-between gap-4 border-t border-line-soft py-[7px]; }
   .svc-dialog.wide { @apply w-[860px]; }
@@ -898,7 +936,6 @@
   .docker-logs-note { @apply flex items-center gap-2.5 py-4; }
   .docker-logs-note.reading { @apply hidden; }
   .docker-logs-top select { @apply rounded-md border border-line bg-white px-2 py-1.5 text-[13px] text-ink; }
-  .docker-asof turbo-cable-stream-source { @apply hidden; }
   .svc-df [data-busy] svg { @apply hidden; }
   form:has([data-busy]) .docker-logs-note.reading { @apply flex; }
   form:has([data-busy]) .docker-logs-note:not(.reading) { @apply hidden; }
@@ -1132,13 +1169,6 @@
   }
 
   /* The PostgreSQL tab (SERVICE-TABS-POSTGRES; mockups services-v3-postgres*.html). */
-  .pg-asof { @apply flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[12.5px] text-muted; }
-  .pg-asof form { @apply ml-auto max-sm:ml-0; }
-  .pg-tiles { @apply grid grid-cols-5 overflow-hidden rounded-[10px] border border-line bg-white max-lg:grid-cols-2; }
-  .pg-tile { @apply flex min-w-0 flex-col gap-[3px] border-l border-line px-4 py-3 first:border-l-0 max-lg:border-t max-lg:border-l-0 max-lg:nth-[-n+2]:border-t-0 max-lg:even:border-l max-lg:last:col-span-2; }
-  .pg-tile .l { @apply text-[12.5px] text-muted; }
-  .pg-tile .v { @apply text-[17px] font-semibold; }
-  .pg-tile .s { @apply text-[12.5px] text-muted; }
   .pg-cols { @apply grid items-start gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(280px,1fr)]; }
   .pg-panel { @apply min-w-0 rounded-[10px] border border-line bg-white; }
   .pg-sec { @apply border-t border-line px-5 py-[18px] first:border-t-0 max-sm:px-4; }
@@ -1150,7 +1180,6 @@
   .pg-kv dt { @apply text-muted; }
   .pg-kv dd { @apply m-0 min-w-0 break-words; }
   .pg-small { @apply text-[12.5px] text-muted; }
-  .pg-bk2 { @apply grid gap-6 sm:grid-cols-2 max-sm:gap-4; }
   .pg-actions { @apply mt-3.5 flex flex-wrap gap-2; }
   .pg-callout { @apply mb-3.5 flex gap-3 rounded-lg bg-[#fff4d6] px-3.5 py-3 text-[13.5px] text-[#3d2c00]; }
   .pg-callout.ok { @apply bg-[#e9f6ec] text-[#0f3d1c]; }

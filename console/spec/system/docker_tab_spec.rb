@@ -56,7 +56,7 @@ RSpec.describe "Docker tab", type: :system do
     within(".tab-bar") { click_on "Settings" }
     expect(page).to have_css(".settings")
     page.go_back
-    expect(page).to have_css(".docker-tab")
+    expect(page).to have_css("#docker_tab")
     expect(page.html).not_to include("MARKER")
   end
 
@@ -71,6 +71,13 @@ RSpec.describe "Docker tab", type: :system do
 
   it "restarts one from its dialog" do
     visit instance_path(web, tab: "docker")
+    find("[aria-label='Actions for kamal-proxy']").click
+    find_by_id("container_kamal-proxy_restart").click
+    expect(page).to have_css("#docker_dialog:modal")
+    page.driver.browser.keyboard.type(:Escape)
+    expect(page).to have_no_css("#docker_dialog")
+    expect(page.evaluate_script("document.activeElement.getAttribute('aria-label')")).to eq("Actions for kamal-proxy") # closed again, so its button has the focus
+    find("[aria-label='Actions for kamal-proxy']").click
     find_by_id("container_kamal-proxy_restart").click
     within("#docker_dialog") { click_on "Restart" }
     expect(page).to have_css("#docker_restart_line", text: "Restarting kamal-proxy…")

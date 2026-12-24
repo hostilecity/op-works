@@ -81,6 +81,11 @@ module ServicesHelper
     [ color, kind, SERVICE_WORDS.fetch(card.state), detail ]
   end
 
+  # A run's tile where a service's tab lists its latest ones: it went well, is on its way, failed, or was stopped.
+  RUN_TILES = { "succeeded" => %i[check grn], "queued" => %i[clock blu], "running" => %i[refresh blu], "failed" => %i[alert red] }.freeze
+
+  def service_run_tile(run) = list_tile(*RUN_TILES.fetch(run.state, %i[minus gry]), size: 16)
+
   # The latest Ansible check of all the services, as the row above the list: [icon, tile colour, words]. While another is on
   # its way (running), that one, as the result it replaces is about to go.
   def service_check_row(check, running:)

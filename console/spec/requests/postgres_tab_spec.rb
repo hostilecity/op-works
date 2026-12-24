@@ -109,21 +109,23 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
     get instance_path(vm, tab: "postgres")
     dump("postgres-tab")
     expect(response).to have_http_status(:ok)
-    expect(page.at_css(".pg-asof").text.squish).to include("As of 14:02 UTC, read by run ##{PostgresRead.sole.run_id}. Refreshed hourly; sizes daily.")
-    expect(page.at_css(".pg-asof form")["action"]).to eq(refresh_postgres_instance_path(vm))
-    expect(page.css(".pg-tile").map { words(_1) }).to eq([ "Version 17.6 17.7 is out · Upgrade", "Up for 9 days Since 7 Dec 10:02 UTC", "Connections 23 of 100 At the last read",
+    expect(page.at_css("#pg_asof").text.squish).to include("As of 14:02 UTC, read by run ##{PostgresRead.sole.run_id}. Refreshed hourly; sizes daily.")
+    expect(page.at_css("#pg_asof form")["action"]).to eq(refresh_postgres_instance_path(vm))
+    expect(page.css(".tab > .figs > div").map { words(_1) }).to eq([ "Version 17.6 17.7 is out · Upgrade", "Up for 9 days Since 7 Dec 10:02 UTC", "Connections 23 of 100 At the last read",
                                                          "Size 19.9 GB 4 databases · +1.93 GB in 90 days", "Data checksums Off Set when the cluster was made" ])
 
     backups = words(page.at_css("section#backups"))
     expect(backups).to include("Up to date. Can restore to any moment since Sun 22 Nov 02:00 UTC.", "WAL last archived about 8 hours ago.", "Last backup Differential, today 02:06 UTC 1.68 GB, took 6 min 12 s",
-                               "Last full Sun 13 Dec 02:41 UTC 16.7 GB, took 41 min", "Next Tomorrow 02:00 UTC, differential", "Restore test Passed Mon 14 Dec 06:52",
+                               "Last full Sun 13 Dec 02:41 UTC 16.7 GB, took 41 min", "Next Tomorrow 02:00 UTC Differential", "Restore test Passed Mon 14 Dec 06:52",
                                "jobs, invoices, users counted", "Method pgBackRest", "Kept 4 full backups, about 4 weeks", "gs://hostilecity-backups/pgbackrest/shadetree",
                                "Encryption Encrypted (AES-256, pgBackRest)")
+    expect(page.css("section#backups .nt i").map { _1["class"] }).to eq(([ nil ] * 13) + [ "ok" ])
+    expect(page.at_css("section#backups .nt")["aria-label"]).to eq("The last 14 days' checks: 1 fine, 0 with a problem")
     # Each action once, in its section; no Actions card and no Run or Confirm tags.
-    expect(page.css("section#backups .pg-actions").first.css("button, a").map(&:text)).to eq([ "Back up now", "Test restore", "Restore…", "Check backups now", "Edit settings" ])
-    expect(page.css("section#hygiene .al a").map(&:text)).to eq([ "VACUUM ANALYZE", "Reindex concurrently", "End session" ])
+    expect(page.css("section#backups .bs").map(&:text)).to eq([ "Back up now", "Test restore", "Check backups now", "Edit settings", "Restore…" ])
+    expect(page.css("section#hygiene .it > a").map(&:text)).to eq([ "VACUUM ANALYZE", "Reindex concurrently", "End session" ])
     expect(page.text).not_to include("Actions")
-    expect(page.css("section#hygiene li b").map { _1.text.squish }).to eq([
+    expect(page.css("section#hygiene li strong").map { _1.text.squish }).to eq([
       "solid_queue_jobs is 31% dead rows", "index_jobs_on_status is about 38% bloat (391 MB)", "A session idle in a transaction for 14 min",
       "No long-running queries", "index_invoices_on_legacy_number: 267 MB, no scans in about 1 month", "PostgreSQL 17.7 is out"
     ])
@@ -151,10 +153,10 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
     services!("method" => "pg_dump", "databases" => %w[shadetree_production], "interval" => "weekly", "at" => "03:00")
     reading = run!("postgres_read", "running")
     get instance_path(vm, tab: "postgres")
-    expect(page.at_css(".pg-asof").text.squish).to include("Not read yet", "Reading now: run ##{reading.id}.")
-    expect(page.at_css(".pg-tiles")).to be_nil
+    expect(page.at_css("#pg_asof").text.squish).to include("Not read yet", "Reading now: run ##{reading.id}.")
+    expect(page.at_css(".tab > .figs")).to be_nil
     expect(page.at_css("section[aria-labelledby=pg_databases_heading]").text.squish).to include("No databases read yet.", "Sizes aren't measured yet")
-    expect(words(page.at_css("section#backups"))).to include("Not checked yet.", "Last backup None yet", "Next Sun 20 Dec 03:00 UTC, pg_dump", "Restore test None yet",
+    expect(words(page.at_css("section#backups"))).to include("Not checked yet.", "Last backup None yet", "Next Sun 20 Dec 03:00 UTC pg_dump", "Restore test None yet",
                                                                   "Kept By the bucket's lifecycle rules", "gs://BUCKET/pgdump/weekly/shadetree/", "Encrypted (age)")
 
     BackupCheck.create!(tenant: "shadetree", name: "shadetree", kind: "status", state: "problem", backup_method: "pg_dump", checked_at: now, summary: "1 problem (pg_dump). op-works-backup.timer isn't running.",
@@ -164,9 +166,9 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
     SizeSample.create!(tenant: "shadetree", name: "shadetree", kind: "database", subject: "shadetree_production", bytes: 5, taken_at: now)
     read!("latest_version" => nil, "largest" => [], "errors" => { "shadetree_production_queue" => "too many connections" }).update!(read_at: now - 3.hours)
     get instance_path(vm, tab: "postgres")
-    expect(page.at_css(".pg-asof").text.squish).to include("Older than two hours")
-    expect(words(page.at_css(".pg-tile"))).to eq("Version 17.6 Couldn't ask the registry")
-    expect(words(page.at_css("section#backups"))).to include("1 problem (pg_dump).", "op-works-backup.timer isn't running.", "Last backup pg_dump, Sun 13 Dec 03:00 UTC 584 MB, 1 database",
+    expect(page.at_css("#pg_asof").text.squish).to include("Older than two hours")
+    expect(words(page.at_css(".tab > .figs > div"))).to eq("Version 17.6 Couldn't ask the registry")
+    expect(words(page.at_css("section#backups"))).to include("1 problem (pg_dump).", "op-works-backup.timer isn't running.", "Last backup Sun 13 Dec 03:00 UTC pg_dump, 584 MB, 1 database",
                                                                   "Restore test Failed")
     expect(page.text.squish).to include("No tables yet.", "Not read: shadetree_production_queue (too many connections)", "Not enough samples")
     get instance_path(vm, tab: "postgres", dialog: "restore_test")
@@ -179,8 +181,8 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
       { "pid" => 9, "database" => "shadetree_production", "application" => "", "state" => "active", "seconds" => 400, "statement" => "SELECT pg_sleep($1)" }
     ]))
     get instance_path(vm, tab: "postgres")
-    expect(words(page.at_css(".pg-tile"))).to eq("Version 17.6 The newest 17 minor")
-    expect(page.css("section#hygiene li b").map(&:text)).to eq([ "A query running for 6 min 40 s" ])
+    expect(words(page.at_css(".tab > .figs > div"))).to eq("Version 17.6 The newest 17 minor")
+    expect(page.css("section#hygiene li strong").map(&:text)).to eq([ "A query running for 6 min 40 s" ])
 
     InstanceService.sole.update!(services: InstanceService.sole.services.except("backup_agent"))
     get instance_path(vm, tab: "postgres")
@@ -280,7 +282,7 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
       expect(Run.last.parameters).not_to have_key("index")
 
       get instance_path(vm, tab: "postgres")
-      get page.css("section#hygiene .al a").find { _1.text == "End session" }["href"] # it names the session by pid, start and database
+      get page.css("section#hygiene .it > a").find { _1.text == "End session" }["href"] # it names the session by pid, start and database
       dump("postgres-terminate")
       expect(dialog.at_css("h2").text).to eq("End session 48211?")
       expect(dialog.text.squish).to include("shadetree-job has been idle in a transaction for 14 min", "pg_terminate_backend(48211)")
@@ -306,7 +308,7 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
       odd = data["sessions"].first.merge("pid" => 48_400, "database" => "Odd DB")
       PostgresRead.sole.update!(data: PostgresRead.sole.data.merge("sessions" => [ odd ]))
       get instance_path(vm, tab: "postgres")
-      expect(page.css("section#hygiene .al a").map(&:text)).not_to include("End session")
+      expect(page.css("section#hygiene .it > a").map(&:text)).not_to include("End session")
       expect(page.at_css("section#hygiene").text).to include("Session 48400 is in \"Odd DB\", a database name the console can't check and quote", "WHERE pid = 48400 AND extract(epoch FROM backend_start)::bigint = #{odd['started']}")
       get instance_path(vm, tab: "postgres", dialog: "terminate", pid: 48_400, started: odd["started"], database: "Odd DB")
       expect(dialog.at_css(".svc-callout").text).to include("can't check and quote")
@@ -478,7 +480,7 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
       expect(page.at_css("#pg_upgrade_blocked").text).to eq("Runs this console: can't be upgraded")
       expect([ page.at_css("#postgres_kept")&.text, page.at_css("#edit_postgres"), page.at_css("#remove_postgres") ]).to eq([ "Runs this console: change it by hand", nil, nil ])
       expect(page.at_css("section#hygiene").text).not_to include("Upgrade from")
-      expect(page.css("section#backups .pg-actions").first.css("button, a").map(&:text)).to eq([ "Back up now", "Test restore", "Restore…", "Check backups now", "Edit settings" ])
+      expect(page.css("section#backups .bs").map(&:text)).to eq([ "Back up now", "Test restore", "Check backups now", "Edit settings", "Restore…" ])
 
       get instance_path(vm, tab: "postgres", dialog: "restore", restore_mode: "replace")
       dump("console-restore")

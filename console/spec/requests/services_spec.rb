@@ -256,7 +256,7 @@ RSpec.describe "Services", :signed_in, type: :request do
     it "shows a policy that is applied, and why nothing was opened" do
       record("fleet", services: { "docker" => {}, "postgres" => postgres, "backup_agent" => { "method" => "pgbackrest", "databases" => %w[cmdb_production], "at" => "03:00" } })
       get instance_path(fleet, tab: "postgres")
-      expect(page.at_css("section[aria-labelledby=backups_heading]").text.squish).to include("pgBackRestFull on Sundays, differential other days, WAL continuously", "At03:00 UTC", "cmdb_production")
+      expect(page.at_css("section[aria-labelledby=backups_heading]").text.squish).to include("pgBackRestFull on Sundays, differential other days, WAL continuously", "Daily at 03:00 UTC, full on Sundays, kept about 4 weeks", "cmdb_production")
 
       bucket!
       post change_backups_instance_path(fleet), params: { backup_policy: { backup_method: "pg_dump", databases: "cmdb_production, cmdb_other", interval: "daily", at: "9am" } }
