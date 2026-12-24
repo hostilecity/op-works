@@ -23,6 +23,7 @@
   vars:
     postgres_move_from_volume: ""
     postgres_move_to_volume: ""
+    postgres_move_stays: false # a cancel's: nothing is copied or stopped
     postgres_move_data: "{{ (lookup('ansible.builtin.file', 'roles/postgres/meta/console.yml') | from_yaml).inputs.data_volume }}"
     postgres_move_from: >-
       {{ ('/srv/' ~ postgres_move_from_volume ~ '/' ~ postgres_move_data.folder) if postgres_move_from_volume
@@ -41,6 +42,7 @@
       to_volume: "{{ postgres_move_to_volume or none }}"
       compose: "/home/{{ ansible_facts['user_id'] }}/docker-compose"
       unit: "{{ postgres_move_unit if postgres_move_to_volume else none }}"
+      stays: "{{ postgres_move_stays | bool }}"
     postgres_move_script: /usr/local/sbin/opw-postgres-move
     # In a unit of its own, the move goes on when this connection dies, and what is cut off is ended by `recover`.
     postgres_move_in_unit:

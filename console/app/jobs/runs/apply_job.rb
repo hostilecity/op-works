@@ -96,6 +96,7 @@ module Runs
           ChangeRequest.transaction do # a revert's holds and its move go with it, all or none
             change.update!(state: "applied", guest_grows_disk: grows_disk?(change, workspace), services_plan_hash:)
             reverted(change, log) if change.kind == "revert"
+            ChangeRequest.end_moves_of!(change, actor: Audit::SYSTEM) if change.kind == "retire"
             ChangeRequest.settle_renames!(rebuilt: [ change.root, change.instance_name ]) if change.kind == "rebuild" # it starts with its own name
             list_saved(change, run, log)
           end

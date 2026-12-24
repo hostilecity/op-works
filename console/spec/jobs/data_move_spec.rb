@@ -183,7 +183,7 @@ RSpec.describe "Moving a service's data" do
       expect(plays).to eq(%w[check])
       call = tool_calls("ansible-playbook").sole["args"]
       expect(call).to include("postgres_move.yml", "--check", "--limit", host)
-      expect(JSON.parse(call.find { _1.include?("postgres_move_step") })).to eq("postgres_move_step" => "check", "postgres_move_id" => change.id, "postgres_move_from_volume" => "", "postgres_move_to_volume" => "data")
+      expect(JSON.parse(call.find { _1.include?("postgres_move_step") })).to eq("postgres_move_stays" => false, "postgres_move_step" => "check", "postgres_move_id" => change.id, "postgres_move_from_volume" => "", "postgres_move_to_volume" => "data")
       expect(change.plan_run.summary).to eq("612 MB to move to volume data.")
       facts = change.plan_facts
       expect(facts["rows"]).to eq([ { "label" => "PostgreSQL's data, 612 MB", "was" => "System disk", "value" => "data" } ])
@@ -452,6 +452,73 @@ RSpec.describe "Moving a service's data" do
       again = request(to: nil).submit!(actor: operator)
       again.failed!(from: "proposing", message: "It broke.", final: true)
       expect(stopped.reload).to be_failed
+    end
+
+    describe "and cancelled, when it had ended by itself after all" do
+      let(:cancel) do
+        stopped
+        answers("check", { "state" => "moved", "old" => nil })
+        answer("head", main_sha)
+        proposed(request(to: nil).submit!(actor: operator))
+      end
+      let(:elsewhere) { { "state" => "elsewhere", "bytes" => 9, "why" => "PostgreSQL's data is in /srv/data/postgresql/17, as the move that was cut off has ended by itself" } }
+
+      def asked_as_move_back(change)
+        expect(change).to have_attributes(state: "proposing", approved_at: nil, approved_plan_hash: nil)
+        expect(lines(change.apply_run).last).to start_with("Failed: The move had ended by itself: PostgreSQL runs from data.")
+        answers("check", stops)
+        answer("head", change.merged? ? "c" * 40 : main_sha)
+        answer("branch_head", change.head_sha)
+        proposed(change)
+        expect(change).to have_attributes(state: "waiting_for_approval", failure: nil)
+        expect(ChangeTitle.new(change).now).to eq("Move PostgreSQL's data to the system disk")
+        expect(change.plan_facts["effects"].map { _1["text"] }).to include("PostgreSQL and web stop while the last changes are copied", "The move to data had ended by itself, so this one takes the data back", "No backup is taken first")
+      end
+
+      { "says so" => {}, "copied it" => { "state" => "copied", "why" => nil } }.each do |what, said|
+        it "merges nothing and is asked for again as the move back it is, when the copy step #{what}" do
+          change = cancel
+          still_open(change)
+          answers("copy", elsewhere.merge(said).compact, failed: said.empty? ? 1 : 0)
+          applied(change)
+          expect(plays).to eq(%w[copy cancel])
+          call = tool_calls("ansible-playbook").first["args"].find { _1.include?("postgres_move_step") }
+          expect(JSON.parse(call)).to include("postgres_move_stays" => true)
+          expect(merge).to have_been_made.once # the first move's
+          expect(change.merge_sha).to be_nil
+          expect(stopped.reload).to have_attributes(state: "superseded", superseded_by: change)
+          still_open(change)
+          asked_as_move_back(change)
+        end
+      end
+
+      it "stops nothing when only the move step finds it" do
+        change = cancel
+        answers("copy", { "state" => "moved", "old" => nil })
+        answers("move", elsewhere, failed: 1)
+        applied(change, main: services)
+        expect(plays).to eq(%w[copy move cancel])
+        expect(change).to be_merged
+        asked_as_move_back(change)
+      end
+    end
+
+    it "is open again when the cancel's check fails, though that can be tried again" do
+      stopped
+      answers("check", { "state" => "refused", "why" => "the move is still at work on the instance: try again once it has ended there" }, failed: 1)
+      answer("head", main_sha)
+      cancel = proposed(request(to: nil).submit!(actor: operator))
+      expect(cancel).to have_attributes(state: "failed", plan_again?: true)
+      expect(stopped.reload).to have_attributes(state: "failed", superseded_by: nil, move_to_take_back?: true)
+    end
+
+    it "isn't known to have ended while the worker stopped after the merge" do
+      answers("move", nil, failed: 1)
+      allow_any_instance_of(Runs::ServiceApplyJob).to receive(:move_data!).and_raise(Runs::Failure.new("interrupted", "the worker stopped")) # rubocop:disable RSpec/AnyInstance
+      change = applied(opened)
+      expect(change).to have_attributes(state: "failed", merged?: true)
+      expect(change.data_move["trying"]).to be(true)
+      expect(ChangePage.new(change).notice.now).to eq("It isn't known yet how it ended. PostgreSQL runs from the system disk or data.")
     end
 
     it "lets go once a move back is applied" do

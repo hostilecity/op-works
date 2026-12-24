@@ -70,7 +70,8 @@ module Runs
       @only_copies = %w[copy cancel].include?(step)
       @followed = @run.log_lines.maximum(:position)
       move = change.data_move
-      vars = { "postgres_move_step" => step, "postgres_move_id" => change.id, "postgres_move_from_volume" => move["from"].to_s, "postgres_move_to_volume" => move["to"].to_s }
+      # A cancel copies and stops nothing, whatever it finds: that was approved.
+      vars = { "postgres_move_stays" => DataMovePage.new(change, []).cancel?, "postgres_move_step" => step, "postgres_move_id" => change.id, "postgres_move_from_volume" => move["from"].to_s, "postgres_move_to_volume" => move["to"].to_s }
       before = @followed.to_i
       recap = playbook(log, workspace, host, {}, check: step == "check", file: "postgres_move.yml", extra_vars: vars)
       follow_move unless step == "check"
@@ -100,6 +101,7 @@ module Runs
       raise Runs::Failure.new("refused", refused_words(said, change) || "Whether its data can move couldn't be checked: read the log", plan_again: true) unless recap&.finished? && %w[ready moved].include?(said["state"])
 
       change.note_data_move!(found: said.slice("bytes", "stops", "waits_for")) if said["state"] == "ready"
+      change.note_data_move!(seen: true) if said["state"] == "moved" # it runs from there
       disk = MountMoveRequest.disk(change.data_move["to"])
       @move_summary = said["state"] == "moved" ? "The data is on #{disk} already." : "#{ActiveSupport::NumberHelper.number_to_human_size(said['bytes'])} to move to #{disk}."
       recap
@@ -113,18 +115,32 @@ module Runs
       change.note_data_move!(copying: true) # until it is dropped, or has become the data
       on_the_instance(change, run, log) do |workspace, host|
         said, recap = move_play(change, log, workspace, host, "copy")
-        next if recap&.finished? && %w[copied moved].include?(said["state"])
+        cancel = DataMovePage.new(change, []).cancel?
+        next if recap&.finished? && (cancel ? %w[moved] : %w[copied moved]).include?(said["state"])
 
+        ask_as_move_back!(change, run, log, workspace, host, said) if cancel && %w[copied elsewhere].include?(said["state"])
         why = refused_words(said, change) || (Runs::Reach.words(@reach_problem, change.instance_name) if @reach_problem) || "The data couldn't be copied: read the log"
         drop_first_copy(change, log, workspace, host)
         copy_failed!(change, "#{why.upcase_first.delete_suffix('.')}.")
       end
     end
 
+    # The move a cancel was to end has ended by itself, and the data is on the disk it went to. Taking it back copies it and
+    # stops the service, which nobody approved: nothing is done, and the change is checked again, as the move back it now is.
+    def ask_as_move_back!(change, run, log, workspace, host, said)
+      drop_first_copy(change, log, workspace, host)
+      why = "The move had ended by itself: PostgreSQL runs from #{DataMovePage.disk(change.data_move['from'])}. This is checked again, to be approved as a move back."
+      change.note_data_move!(copying: nil, trying: nil)
+      change.update!(state: "failed", failure: why, **ChangeRequest::APPROVAL_CLEARED, replan_head_sha: (change.approved_head_sha unless change.merged?))
+      change.plan_again!(actor: run.starter)
+      raise Runs::Failure.new("needs_approval", why)
+    end
+
     # Nothing is merged, and its pull request stays open: Try again checks the same head again and asks for a new approval, or
     # the change is rejected (ChangeRequest#replan?). With its approval kept, it would only close (ProposeJob#recover_merge).
     def copy_failed!(change, why)
       change.update!(state: "failed", failure: why.first(1000), **ChangeRequest::APPROVAL_CLEARED, replan_head_sha: change.approved_head_sha)
+      change.reopen_taken_back!
       raise Runs::Failure.new("refused", why)
     end
 
@@ -141,6 +157,8 @@ module Runs
 
     # The merge, whose failure leaves no copy behind that nobody will use.
     def with_first_copy(change, run, log)
+      # From the merge on, a worker that stops leaves it unknown how far the instance came, until the script has said.
+      change.note_data_move!(trying: true) if change.moves_data?
       yield
     rescue Runs::Failure, Integrations::Github::HeadMoved => e
       raise if !change.moves_data? || change.reload.merged? || (e.is_a?(Runs::Failure) && e.reason == "interrupted")
@@ -152,7 +170,7 @@ module Runs
     # Best effort: the next move drops it too.
     def drop_first_copy(change, log, workspace, host)
       said, = move_play(change, log, workspace, host, "cancel")
-      change.note_data_move!(copying: nil) if said["state"] == "cancelled"
+      change.note_data_move!(copying: nil, trying: nil) if said["state"] == "cancelled"
     rescue Runs::Failure => e
       log.console("The first copy wasn't removed (#{e.message}): the next move does it.")
     end
@@ -166,7 +184,10 @@ module Runs
 
     # The move itself. What it kept is on the change before the role is applied, which may still fail.
     def move_data!(change, log, workspace, host)
+      change.note_data_move!(trying: true)
       said, recap = move_play(change, log, workspace, host, "move")
+      ask_as_move_back!(change, @run, log, workspace, host, said) if said["state"] == "elsewhere"
+      change.note_data_move!(trying: nil) if said["state"]
       if said["state"] == "moved"
         change.note_data_move!(copying: nil, moved: { at: Time.current.iso8601, seconds: said["seconds"] }.compact)
         change.note_data_move!(kept: { path: said["old"], bytes: said["bytes"] }.compact) if said["old"] && change.data_move["kept"].nil?

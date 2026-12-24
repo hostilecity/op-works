@@ -81,15 +81,18 @@ class DataMovePage
 
   # Where the data is, now that it stopped.
   def now
-    return "#{service} runs from #{to}, as before." if cancel?
-    return "#{data} moved: it runs from #{to}. The rest didn't finish." if moved?
-    return "It isn't known yet how it ended. #{service} runs from #{from} or #{to}." if @change.failure.to_s.include?(LOST)
+    return "#{service} runs from #{to}, as before." if cancel? && @move["seen"] && !unknown?
+    return "#{data} moved: it runs from #{to}. The rest didn't finish." if moved? && !cancel?
+    return "It isn't known yet how it ended. #{service} runs from #{from} or #{to}." if unknown? || cancel?
     return "Nothing moved. #{service} still runs from #{from}." unless @steps.any? { DOWN.include?(_1.name) && _1.state != :next }
     return "Nothing moved. #{service} runs from #{from} again." if back?
 
     where = if there? then to elsif @change.failure.to_s.include?(NOT_BACK) then from end
     "#{service} may be stopped. Its data is on #{where ? "#{where}, whole" : "#{from} or #{to}"}."
   end
+
+  # Its worker stopped before the script had said how it ended, after the merge.
+  def unknown? = @change.failure.to_s.include?(LOST) || (@change.merged? && @move["trying"].present?)
 
   # As the worker's failure says it (Runs::DataMove, ansible/roles/postgres/files/opw-postgres-move.py).
   LOST = "stopped answering during the move".freeze

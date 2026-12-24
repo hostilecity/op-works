@@ -38,7 +38,8 @@ module Runs
         effect("warn", "#{[ title, *found['stops'] ].to_sentence} #{found['stops'].present? ? 'stop' : 'stops'} while the last changes are copied")
         effect("note", "It waits for #{found['waits_for'].to_sentence} to end first") if found["waits_for"].present?
         effect("note", "The old copy stays on #{MountMoveRequest.disk(move['from'])} until you remove it")
-        effect("warn", "#{@name} has no backup") unless move["backup"]
+        effect("note", "The move to #{page.from} had ended by itself, so this one takes the data back") if move["cancels"]
+        effect("warn", move["cancels"] ? "No backup is taken first" : "#{@name} has no backup") unless move["backup"]
       end
 
       # What main had before this change was merged, kept for its next check, when main has the change itself.

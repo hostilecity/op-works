@@ -62,6 +62,8 @@ class VolumeChangeRequest
     return "Finish the open change first" if services_change || pending_file_refusal(instance.name)
     return "Start #{instance.name} first" unless instance.running?
 
+    return "Finish the move of its data first" if DataMoveHold.unfinished(instance.tenant, instance.name)
+
     use_refusal ? "In use: can't detach" : "Refresh first"
   end
 
@@ -131,7 +133,7 @@ class VolumeChangeRequest
 
   def use_refusal
     done = detach? ? "detached" : "deleted"
-    Volume.use_refusal(Volume.instance_services(instance.tenant, instance.name), volume.mount, done:) || Volume.kept_refusal(instance.tenant, instance.name, volume.name, done:)
+    Volume.move_refusal(instance.tenant, instance.name, done:) || Volume.use_refusal(Volume.instance_services(instance.tenant, instance.name), volume.mount, done:) || Volume.kept_refusal(instance.tenant, instance.name, volume.name, done:)
   end
 
   def detach_refusal

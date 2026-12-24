@@ -121,7 +121,7 @@ class MountMoveRequest
 
   # What stops every services change, in few words (ServicesRequest#refusal).
   def blocked_by_services
-    open = placement.pending_change || placement.vm_change
+    open = placement.pending_change || placement.unfinished_move || placement.vm_change
     return block_open(placement.refusal, open) if open
 
     blocked_by_hold([ instance.tenant ]) || blocked_by_backup || block(placement.refusal, "Can't be moved now: [see Services]", :services)
@@ -166,6 +166,8 @@ class MountMoveRequest
 
     def pending_change = (open_change unless taken_back)
 
+    def unfinished_move = (super unless taken_back)
+
     def submit!(actor:, title: nil)
       return nil unless valid?
 
@@ -176,6 +178,7 @@ class MountMoveRequest
           raise ActiveRecord::Rollback
         end
         move = { "service" => @service_moved, "input" => @input, "from" => current.dig(@service_moved, @input), "to" => @to, "backup" => @backup_run&.id }
+        move["takes_back"] = stopped.id if stopped
         move["cancels"] = stopped.id if stopped && !DataMovePage.new(stopped, []).there?
         file = { "name" => instance.name, "services" => services, "move" => move }
         names = services.keys

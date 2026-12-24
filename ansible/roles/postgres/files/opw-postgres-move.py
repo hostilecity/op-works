@@ -14,7 +14,10 @@ Run as root by postgres_move.yml:
 
 <json>: {"id": the change's number, "from" and "to": data directories, "from_volume" and "to_volume": the volume each is on,
 or null for the system disk, "compose": the folder of PostgreSQL's compose files, "unit": Docker's drop-in while the data is
-on "to", or null}. discard takes those of the move that kept it.
+on "to", or null, "stays": whether nothing is to be copied or stopped}. discard takes those of the move that kept it.
+
+"stays" is a cancel's: the data is in "to" already, as far as is known, and only main is to be put right. When it isn't, as
+when the move that was cut off has ended by itself since, copy and move do nothing and say "elsewhere".
 
 The rule: until the new place is accepted, everything goes back to the old one; from then on, everything goes forward.
 Accepted means that PostgreSQL answered for every database from there, before anything that uses it was started, so nothing
@@ -50,6 +53,7 @@ FOLDER = "/var/lib/op-works/postgres-move"
 SELF = "/usr/local/sbin/opw-postgres-move"
 HOLD = f"{FOLDER}/hold.json"
 CHANGED = f"{FOLDER}/changed"
+UNIT = "opw-postgres-move.service"
 BOOT_UNIT = "opw-postgres-move-recover.service"
 DROPIN = "/etc/systemd/system/docker.service.d/opw-postgres-volume.conf"
 CONTAINER = "postgres"
@@ -489,6 +493,8 @@ class Move:
         found = self.look(plan)
         if found["state"] == "moved":
             return found
+        if plan.get("stays"):
+            return self.elsewhere(plan, found)
         self.leftovers(plan)
         self.note(dict(plan), phase="copying")
         try:
@@ -501,6 +507,10 @@ class Move:
             raise
         self.note(dict(plan), phase="copied", compared=compared)
         return dict(found, state="copied")
+
+    @staticmethod
+    def elsewhere(plan, found):
+        return dict(found, state="elsewhere", why=f"PostgreSQL's data is in {plan['from']}, as the move that was cut off has ended by itself")
 
     def cancel(self, plan=None):
         """Drops the first copy, or only that of plan's move. PostgreSQL never stopped for it."""
@@ -520,8 +530,10 @@ class Move:
         journal = self.journal()
         mine = journal and all(journal.get(key) == plan[key] for key in ("id", "from", "to"))
         found = self.look(plan) if mine else self.copy(plan)
-        if found["state"] == "moved":
+        if found["state"] in ("moved", "elsewhere"):
             return found
+        if plan.get("stays"):
+            return self.elsewhere(plan, found)
         if mine:  # what changed since the first copy, so that less is left for the stop
             self.progress("comparing")
             self.rsync(plan, "--delete", gently=True, fine=(0, 24))
@@ -809,6 +821,8 @@ def doing(move, command, plan):
         journal = move.journal()
         if journal and journal["phase"] not in ("copying", "copied"):
             raise Refused("an earlier move isn't finished on the instance: it is tried again every 30 seconds until it is. Wait a minute")
+        if plan.get("stays") and move.on.run(["systemctl", "show", "--property=ActiveState", "--value", UNIT]).stdout.strip() not in ("inactive", "failed"):
+            raise Refused("the move is still at work on the instance: try again once it has ended there")
         return dict(move.look(move.checked(plan)), copies=move.kept())
     if command == "copies":
         return {"state": "listed", "copies": move.kept()}

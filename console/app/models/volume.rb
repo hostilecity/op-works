@@ -43,6 +43,12 @@ class Volume < ApplicationRecord
     "#{users_sentence(found, mount, catalog)}: it can't be #{done} while a service uses it" if found.any?
   end
 
+  # Why none of an instance's volumes can be deleted or detached while a move of its data isn't finished (MOUNT-MOVE), or nil:
+  # main may name one disk while the data is on another.
+  def self.move_refusal(tenant, name, done: "deleted")
+    move = DataMoveHold.unfinished(tenant, name) and "The move of PostgreSQL's data on #{name} isn't finished (change ##{move.id}): no volume of its can be #{done} until it is"
+  end
+
   # Why a volume can't be deleted or detached while an old copy of a service's data is on it (MOUNT-MOVE), or nil.
   def self.kept_refusal(tenant, name, volume, done: "deleted")
     instance = Instance.find_by(tenant:, name:) or return

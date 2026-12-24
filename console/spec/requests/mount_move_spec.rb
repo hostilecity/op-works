@@ -539,6 +539,8 @@ RSpec.describe "Moving PostgreSQL's data", :signed_in, type: :request do
       serving(backups, volume: "orders")
       cancel = MountMoveRequest.new(instance: db, to: nil).submit!(actor: operator)
       expect(cancel.data_move["cancels"]).to eq(change.id)
+      get change_request_path(change)
+      expect(text("#change_replaced")).to include("Cancel moving PostgreSQL's data to orders, change ##{cancel.id}, takes its place once it is applied.")
       get change_request_path(cancel)
       expect(text("h1")).to eq("Cancel moving PostgreSQL's data to orders")
       get activity_path
@@ -567,10 +569,66 @@ RSpec.describe "Moving PostgreSQL's data", :signed_in, type: :request do
       run.update_columns(state: "failed", failure_reason: "exit_status", finished_at: Time.current)
       cancel.update_columns(state: "failed", failure: "Ansible didn't finish on db-1")
       get change_request_path(cancel)
+      expect(text("#change_notice .now")).to eq("It isn't known yet how it ended. PostgreSQL runs from orders or the system disk.")
+      cancel.note_data_move!(seen: true) # its check found it there
+      get change_request_path(cancel)
       expect(text("#change_notice .now")).to eq("PostgreSQL runs from the system disk, as before.")
       expect(page.css("#change_notice button").map(&:text)).to eq([ "Try again" ])
       tab
       expect(text("#data_move_failed")).to eq("Cancelling the move to orders failed. PostgreSQL runs from the system disk, as before. Details")
+    end
+
+    it "says that it isn't known how it ended when the worker stopped after the merge, before the first step" do
+      change.steps.each(&:destroy!)
+      change.update!(failure: "The worker stopped before this finished")
+      change.note_data_move!(trying: true)
+      get change_request_path(change)
+      expect(text("#change_notice .now")).to eq("It isn't known yet how it ended. PostgreSQL runs from the system disk or orders.")
+    end
+
+    it "holds every volume and every other services change, whatever became of its cancel" do
+      serving(backups, volume: "orders")
+      detach = -> { VolumeChangeRequest.new(action: "detach", volume_id: volume("logs").id) }
+      edit = -> { ServicesRequest.new(instance: db, services: { "docker" => {} }).refusal }
+      cancel = MountMoveRequest.new(instance: db, to: nil).submit!(actor: operator)
+      cancel.update_columns(state: "waiting_for_approval")
+      cancel.failed!(from: "waiting_for_approval", message: "its check broke") # as one that can be tried again
+      cancel.update_columns(pr_number: 43, replan_head_sha: "d" * 40)
+      expect(change.reload).to have_attributes(state: "failed", superseded_by: nil)
+      expect(detach.().refusal).to be_present
+      tab
+      expect(text("#volume_#{volume('logs').id} .disk-card-act")).to eq("Grow Finish the open change first")
+
+      # Even were no change of the file open.
+      change.update_columns(state: "superseded", superseded_by_id: cancel.id)
+      words = "The move of PostgreSQL's data on db-1 isn't finished (change ##{cancel.id}): "
+      expect(detach.().refusal).to eq("#{words}no volume of its can be detached until it is")
+      expect(detach.().short_refusal).to eq("Finish the move of its data first")
+      expect(edit.()).to eq("#{words}finish it, or cancel it, first.")
+      opened = ChangeRequest.new(kind: "volume_detach", root: "shop", target_path: db.instance_file, volume_path: orders["path"], files: [])
+      expect(opened.volume_in_use).to eq("#{words}no volume of its can be detached until it is. Reject this change.")
+      opened = ChangeRequest.new(kind: "volume_delete", root: "shop", target_path: db.instance_file, volume_path: orders["path"], files: [ { "write" => values } ])
+      expect(opened.volume_in_use).to start_with("#{words}no volume of its can be deleted until it is.")
+
+      change.update_columns(state: "failed", superseded_by_id: nil)
+      expect(cancel.reload.plan_again!(actor: operator)).to be(true)
+      expect(change.reload).to have_attributes(state: "superseded", superseded_by: cancel)
+      cancel.failed!(from: "proposing", message: "its check broke")
+      cancel.update_columns(replan_head_sha: "d" * 40)
+      expect(change.reload.plan_again!(actor: operator)).to be(true)
+      expect(cancel.reload.plan_again!(actor: operator)).to be(false) # the move is tried again meanwhile
+    end
+
+    it "ends with its instance's retire, so that another of its name starts clean" do
+      cancel = MountMoveRequest.new(instance: db, to: nil).submit!(actor: operator)
+      cancel.failed!(from: "proposing", message: "it can't be reached")
+      change.note_data_move!(kept: { path: "/opt/postgres/data.moved-1", bytes: 1 })
+      retire = ChangeRequest.new(kind: "retire", root: "shop", title: "Retire db-1", target_path: db.instance_file, files: [ { "delete" => db.instance_file } ], state: "applied", **ChangeRequest.requested_by(operator)).tap { _1.save!(validate: false) }
+      ChangeRequest.end_moves_of!(retire, actor: Audit::SYSTEM)
+      expect([ change, cancel ].map(&:reload)).to all(have_attributes(state: "superseded", superseded_by: retire))
+      expect(ChangeRequest.pending.where(target_path: change.target_path)).to be_empty
+      expect([ ChangeRequest.unfinished_move(db), DataMoveHold.unfinished("shop", "db-1"), ServicesRequest.new(instance: db).refusal ]).to eq([ nil, nil, nil ])
+      expect(ChangeRequest.kept_copies(db)).to be_empty
     end
 
     it "can be cancelled while it waits for approval again" do

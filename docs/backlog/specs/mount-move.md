@@ -54,7 +54,10 @@ Built for PostgreSQL's data directory.
 
 **Main and the instance can disagree** after the merge. Until the change is done, or a move back is, it can't be rejected, and Rebuild and Retire are refused: the data may still be on the disk that they delete.
 
-- **Cancel the move** is the move back while the data is still in the old place. It copies nothing and stops nothing: it only puts main right.
+- **Cancel the move** is the move back while the data is still in the old place. It copies nothing and stops nothing: it only puts main right. The script is told so (`stays`) and holds to it. While the move is still at work on the instance, the cancel's check is refused. When the move has ended by itself after all, the cancel does nothing more, before the merge or after it. It is checked again and waits for approval as a move back.
+- **The move's place is taken for good only once its cancel is applied.** One change of a file is open at a time, so the move is set aside while its cancel is open. It is open again as soon as the cancel fails or is rejected. Until one of them is applied, no volume of the instance is detached or deleted, and no other services change is made.
+- **A worker that stops after the merge** leaves it unknown where the data is, until the script has said. The change's page says so.
+- **A retire that is applied ends the move,** so another instance of that name starts clean.
 - **An instance that can't be reached** can't finish or cancel its move, so Retire is allowed there. It is off, or the last run that signed in to it never got in. The dialog first names both disks the data may be on. Volumes are kept, as for any retire.
 
 If the data is still in the old place after the merge, main names a place it isn't in. The change is then tried again, or a move back to the old place replaces it. A second press finds the data moved and changes nothing.

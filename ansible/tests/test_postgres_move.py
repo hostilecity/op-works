@@ -61,6 +61,7 @@ class Stand(script.Machine):
         self.lists_late = set()  # what `docker ps` still lists once, though its stop returned: Docker writes its list after that
         self.under_way = set()  # stops that Docker goes on with, whoever asked for them is gone
         self.retried = False  # whether the unit that tries again was started
+        self.at_work = False  # the unit an earlier move runs in
         self.dirty = False
         self.vanish = False
         self.late = set()  # volumes whose disk isn't mounted, with what is on them out of sight
@@ -211,7 +212,7 @@ class Stand(script.Machine):
         if what == "is-active":
             return (0 if unit in self.timers else 3), ""
         if what == "show":
-            return 0, "inactive\n"
+            return 0, "active\n" if self.at_work and unit == script.UNIT else "inactive\n"
         if what in ("start", "stop") and unit.endswith(".timer"):
             (self.timers.add if what == "start" else self.timers.discard)(unit)
         elif argv == ["start", "docker"]:
@@ -676,6 +677,26 @@ class MoveTest(unittest.TestCase):
                     self.assertFalse(any(what.split()[0] in ("rename", "mkdir") or what.startswith("docker stop") for what in self.stand.log))
         for wrong in ({"id": "7"}, {"to": "/srv/data/docker"}, {"to": SYSTEM}, {"to_volume": "other"}, {"to_volume": None}, {"from": "/etc"}, {"from_volume": "data"}, {"to": "/srv/data/postgresql/17/../x"}):
             self.assertRegex(self.refused("check", self.plan(**wrong)), "isn't")
+
+    def test_a_cancel_copies_and_stops_nothing_wherever_the_data_is(self):
+        cancel = self.plan(back=True, number=8, stays=True)  # of a move whose data stayed on the system disk
+        self.stand.at_work = True
+        self.assertIn("still at work", self.refused("check", cancel))
+        self.stand.at_work = False
+        for command in ("check", "copy", "move"):
+            self.assertEqual(self.do(command, cancel)["state"], "moved")
+        self.assertEqual(self.state(), "as it was")
+
+        self.do()  # the move ends by itself after all
+        self.stand.log.clear()
+        self.assertEqual(self.do("check", cancel)["state"], "ready")
+        for command in ("copy", "move"):
+            said = self.do(command, cancel)
+            self.assertEqual((said["state"], said["bytes"] > 0), ("elsewhere", True))
+            self.assertIn(f"is in {VOLUME}", said["why"])
+        self.assertEqual([what for what in self.stand.log if re.search(r"rsync|docker (stop|run|compose)|^rename|^mkdir", what)], [])
+        self.assertEqual(self.state(), "moved")
+        self.assertEqual(self.do("move", self.plan(back=True, number=8, stays=False))["state"], "moved")  # approved as a move back
 
     def test_a_first_copy_that_fails_or_isnt_used_is_dropped(self):
         self.stand.vanish = True  # files that go while it copies are no failure
