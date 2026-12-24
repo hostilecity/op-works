@@ -1,56 +1,53 @@
-<%# Images (P3-BUILD, P3-PROMOTE, FR-3.1, FR-3.3; mockup images.html): the weekly builds, newest first, with which one new
-    requests use and how many instances each made. Hardening and vulnerability results stay in fleet-cmdb (FR-3.2). %>
+<%# Images (NEW-LOOK, P3-BUILD, P3-PROMOTE, FR-3.1, FR-3.3; mockup images-v3.html): a card per family with what new instances
+    use and its builds, then every build, newest first, with how many instances each made. Hardening and vulnerability results stay in fleet-cmdb (FR-3.2). %>
 <% content_for :title, "Images" %>
+<% content_for :own_header, "1" %>
 <% turbo_refreshes_with method: :morph, scroll: :preserve %>
-<%= turbo_stream_from :images %>
-<p class="text-muted">Builds weekly, Sunday 03:00 UTC: each enabled family from its latest point release, one build at a time.</p>
-<div class="flex flex-wrap gap-4">
+<div hidden><%= turbo_stream_from :images %></div>
+<div class="tl">
+  <%= render layout: "shared/page_top", locals: { title: "Images", facts: "A new build every Sunday" } do %><% end %>
   <% @families.each do |family| %>
-    <section class="card flex min-w-0 flex-[1_1_260px] flex-col gap-2" aria-labelledby="family_<%= family.key %>">
-      <div class="flex justify-between gap-2"><h2 id="family_<%= family.key %>" class="text-base font-medium"><%= family.label %></h2><span class="hint font-mono"><%= family.key %></span></div>
-      <% default = @defaults[family.key] %>
-      <div class="flex justify-between gap-2"><span>Default image</span><span class="font-mono"><%= default ? link_to(default.version, image_path(default), class: "text-primary") : "none yet" %></span></div>
-      <div class="flex justify-between gap-2"><span>Support ends</span><span><%= family.support_ends.iso8601 %><%= " (ended)" unless family.supported? %></span></div>
-      <% last = @last_built[family.key] %>
-      <div class="flex justify-between gap-2"><span>Last build</span><span><%= last ? "#{last.version}, #{last.state}" : "none yet" %></span></div>
-      <% if (built_at = @last_built_at[family.key]) %><div class="flex justify-between gap-2"><span>Last built</span><span><%= clock(built_at) %></span></div><% end %>
-      <% if (run = @building[family.key]) %>
-        <p><%= link_to(run.running? ? "Building now" : "Queued", run_path(run), class: "text-primary") %></p>
-      <% end %>
-      <% if family.enabled? %>
-        <%= button_to images_path(family: family.key), class: "btn self-start", disabled: run.present? do %>
-          <%= icon(:refresh, size: 18) %>Build now
+    <% default, built_at, run = @defaults[family.key], @last_built_at[family.key], @building[family.key] %>
+    <section class="fam" aria-labelledby="family_<%= family.key %>">
+      <div class="who">
+        <%= list_tile :images, family.enabled? ? :blu : :gry, size: 22 %>
+        <span><strong id="family_<%= family.key %>"><%= family.label %></strong><small><%= family.supported? ? "Supported until" : "Support ended in" %> <%= family.support_ends.strftime("%B %Y") %></small></span>
+      </div>
+      <dl class="fx">
+        <div><dt>New instances use</dt><dd><%= default ? link_to(image_name(default), image_path(default)) : "None yet" %></dd></div>
+        <div><dt>Last built</dt><dd><%= built_at ? image_day(built_at) : "Never" %></dd></div>
+        <% if family.enabled? %>
+          <div><dt>Next build</dt><dd><%= tag.time(@next_build_at.strftime("%A, %-d %B"), datetime: @next_build_at.iso8601, title: clock(@next_build_at)) %></dd></div>
         <% end %>
+        <div><dt>Instances</dt><dd><%= @instances[family.key].to_i %></dd></div>
+      </dl>
+      <% if family.enabled? %>
+        <div class="fa">
+          <% if run %><%= list_status :run, run.running? ? "Building now" : "Queued", path: run_path(run) %><% end %>
+          <%= button_to images_path(family: family.key), class: "bo", disabled: run.present? do %><%= icon(:refresh, size: 17) %>Build now<% end %>
+        </div>
       <% else %>
-        <p class="hint">Disabled in config/image_families.yml: no builds, and not offered for new instances.</p>
+        <small class="fa">Not built, and not offered for new instances</small>
       <% end %>
     </section>
   <% end %>
-</div>
-<% if @images.empty? %>
-  <section class="card flex flex-col gap-2">
-    <h2 class="text-base font-medium">No images yet</h2>
-    <p class="text-muted">The first build runs on Sunday at 03:00 UTC, or now with Build now. It needs the GitHub and vSphere integrations, and IMAGE_BUILD_HTTP on the worker (console/README.md, Deploy).</p>
-  </section>
-<% else %>
-  <section class="card overflow-x-auto" aria-labelledby="builds_heading">
-    <h2 id="builds_heading" class="sr-only">Builds</h2>
-    <table class="data-table">
-      <thead><tr><th scope="col">Image</th><th scope="col">Family</th><th scope="col">Status</th><th scope="col">Used by</th><th scope="col">OS version</th><th scope="col">Packages</th><th scope="col">Built</th></tr></thead>
-      <tbody>
-        <% @images.each do |image| %>
-          <tr>
-            <td><%= link_to image.version, image_path(image), class: "font-mono text-primary" %></td>
-            <td><%= image.family_label %></td>
-            <td><%= image_status(image, default: @defaults[image.family], used: @used[image.ova_path]) %><% if image.failed? %><div class="hint"><%= image.failure.to_s.truncate(120) %></div><% end %></td>
-            <td><%= image.built? ? @used[image.ova_path].to_i : "—" %></td>
-            <td><%= image.os_version || "—" %></td>
-            <td><%= image.package_count || "—" %></td>
-            <td><%= image.built_at ? clock(image.built_at) : "—" %></td>
-          </tr>
+  <h2 class="sh">Builds</h2>
+  <% if @images.empty? %>
+    <div class="blank" id="no_images"><strong>No images yet</strong><small>The first is built on Sunday, or now with Build now.</small></div>
+  <% else %>
+    <%= list_columns "c-im", "Build", "Built", "System", "Instances on it", "Status" %>
+    <ul class="list" role="list">
+      <% @images.each do |image| %>
+        <% kind, words, why = image_row_status(image, default: @defaults[image.family]) %>
+        <%= render layout: "shared/list_row", locals: { css: "c-im", path: image_path(image), label: "Open #{image.version}", id: dom_id(image) } do %>
+          <div class="who"><%= list_tile :images, ImagesHelper::TILES.fetch(kind) %><span><strong><%= image_name(image) %></strong><small><%= image.family_label %></small></span></div>
+          <div class="ce bt"><span class="lab"><%= image.built? ? "Built" : "Started" %> </span><%= image_day(image.built_at || image.created_at) %></div>
+          <div class="ce ver"><%= image.os_version || tag.span("—", class: "none") %></div>
+          <div class="ce on"><span class="lab">Instances on it: </span><%= @used[image.ova_path] || tag.span("None", class: "none") %></div>
+          <div class="sta"><%= list_status kind, words, detail: why %></div>
+          <%= row_arrow %>
         <% end %>
-      </tbody>
-    </table>
-  </section>
-  <p class="hint">New requests use their family's default. A build passing every gate is a candidate until promoted on its page. Builds no instance uses are retired after <%= Image.retention.in_weeks.to_i %> weeks: their OVA is deleted.</p>
-<% end %>
+      <% end %>
+    </ul>
+  <% end %>
+</div>
