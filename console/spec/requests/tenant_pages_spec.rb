@@ -1,6 +1,6 @@
 require "rails_helper"
 
-# Tenants and a tenant's page (PROJECT-PAGES, TENANT-RENAME, FR-6.7, FR-S.7, FR-1.2; mockups tenants.html, tenant.html,
+# A tenant's page, and Create tenant (PROJECT-PAGES, TENANT-RENAME, FR-6.7, FR-S.7, FR-1.2; mockups tenants.html, tenant.html,
 # tenant-legacy.html, tenant-access/activity/backups.html): the list with new and legacy tenants, each tab of a new and a
 # legacy tenant, a new tenant and a legacy tenant of one name, the old /projects paths, and Create tenant by name.
 RSpec.describe "Tenants", :signed_in, type: :request do
@@ -43,54 +43,8 @@ RSpec.describe "Tenants", :signed_in, type: :request do
 
   def rail = page.css("ul[aria-label='Tenant health'] a.signal").map { _1.xpath("./span").map { |s| s.text.squish } }
 
+  # The list's rows are tenants_list_spec.rb's.
   describe "the list" do
-    it "lists new tenants, then legacy ones tagged Legacy, the VMs to move, and the room left" do
-      console_vm_in!
-      tenant("fleet", change_request: change(files: tenant_files("fleet")))
-      creating = change(state: "waiting_for_approval", files: tenant_files("ci"), merged: false)
-      tenant("ci", posture: "private", vlan: 2901, subnet: "10.29.192.0/28", state: "creating", change_request: creating)
-      vm("fleet", network: "tenant")
-      vm("sandbox")
-      security = vm("security", tenant: "legacy/homealert", network: "public")
-      vm("console", tenant: "legacy/platform", protected: true)
-      vm("lb", tenant: "legacy/platform")
-
-      get tenants_path
-      expect(page.at_css("h1").text).to eq("Tenants")
-      expect(page.at_css("title").text).to eq("Tenants · Homelab Cloud")
-      expect(page.at_css("main a.btn[href='#{new_tenant_path}']")).to be_nil # ci is being created: one at a time
-      expect(page.at_css("#create_tenant_refused").text).to include("Tenant ci is still being created")
-      expect(page.at_css("#tenants_heading").text).to eq("6 tenants, 2 of them new")
-      rows = page.css("section[aria-labelledby=tenants_heading] tbody tr").map { _1.css("td").map { |td| td.text.squish } }
-      expect(rows).to eq([ [ "ci", "Private", "2901", "10.29.192.0/28", "0 of 13", "Waiting for you, change ##{creating.id}" ],
-                           [ "fleet", "Protected", "2701", "10.27.192.0/28", "1 of 13", "Ready, root not written yet" ], # legacy fleet's VM on its network counts
-                           [ "fleet (Legacy) Legacy", "On the legacy protected /24 · 2 instances left", "Move instances out" ],
-                           [ "homealert (Legacy) Legacy", "On the legacy public /24 · 1 instance left", "Move instances out" ],
-                           [ "platform (Legacy) Legacy", "On the legacy protected /24 · 2 instances left; the console moves by hand", "Move instances out" ],
-                           [ "shadetree (Legacy) Legacy", "Legacy · no instances left", "Empty" ] ])
-      expect(page.at_css("a[href='#{instance_path(security, tab: 'settings', anchor: 'move_heading')}']").text).to eq("Move instances out") # its first VM to move
-      expect(page.at_css("tbody a[href='#{tenant_path('fleet')}']").text).to eq("fleet")
-      legacy = page.at_css("tbody a.font-medium[href='#{legacy_tenant_path('fleet')}']")
-      expect(legacy.text).to eq("fleet (Legacy)")
-      expect(legacy.at_css(".sr-only").text).to eq(" (Legacy)")
-      expect(legacy.next_element.attributes.slice("class", "aria-hidden").transform_values(&:value)).to eq("class" => "pill off", "aria-hidden" => "true")
-
-      moves = page.css("section[aria-labelledby=move_heading] tbody tr").map { _1.css("td").map { |td| td.text.squish } }
-      expect(moves).to eq([ [ "Public", "10.28.0.0/24", "homealert (Legacy) Legacy: security", "Move from each instance's Settings" ],
-                            [ "Protected", "10.27.0.0/24", "fleet (Legacy) Legacy: sandbox platform (Legacy) Legacy: console, lb And image builds, until an images tenant exists",
-                              "Move from each instance's Settings; the console by hand, last" ],
-                            [ "Private", "10.29.0.0/24", "None", "Empty: retire it in OPNsense when you're ready" ] ])
-      expect(page.css("section[aria-labelledby=room_heading] dd").map { _1.text.squish }).to eq([ "99 of 99 VLANs free (2801–2899), 10.28.192.0/20",
-                                                                                                    "98 of 99 VLANs free (2701–2799), 10.27.192.0/20",
-                                                                                                    "98 of 99 VLANs free (2901–2999), 10.29.192.0/20" ])
-    end
-
-    it "offers Create tenant while one can be made" do
-      get tenants_path
-      expect(page.at_css("main a.btn[href='#{new_tenant_path}']").text).to eq("Create tenant")
-      expect(page.at_css("#create_tenant_refused")).to be_nil
-    end
-
     it "reads the list and a tenant's page in the same number of queries, however many VMs" do
       tenant("fleet", change_request: change(files: tenant_files("fleet")))
       count = lambda do |path|
@@ -175,8 +129,10 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       fleet_tenant.update!(state: "deleting")
       get legacy_tenant_path("fleet")
       expect(page.at_css("#move_refused").text).to include("No new tenant can take its instances yet: create one on Tenants, and move them once it's ready with its root written.")
+      expect(page.at_css("#legacy_network_empty")).to be_nil
       Instance.where(tenant: "legacy/fleet").update_all(removed_at: Time.current)
       get legacy_tenant_path("fleet")
+      expect(page.at_css("#legacy_network_empty").text).to eq("An empty legacy network can be retired in OPNsense.")
       expect(page.at_css("#move_refused").text).to include("fleet (Legacy) has no instances left to move.")
     end
 
@@ -661,8 +617,8 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       expect(button["type"]).to eq("button")
       expect(button["aria-describedby"]).to eq("tenant_request_refused")
       get tenants_path
-      expect(page.css("a[href^='#{new_tenant_path}']")).to be_empty
-      expect(page.at_css("#create_tenant_refused").text).to include("Tenant web is still being created")
+      expect(page.at_css("main a.btn")).to be_nil
+      expect(page.at_css("#create_tenant_refused").text).to eq("Finish creating web first")
 
       Tenant.networked.update_all(state: "ready")
       ChangeRequest.update_all(state: "applied")
@@ -719,7 +675,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       get new_tenant_path
       expect(page.at_css("#tenant_request_refused").text.squish).to start_with("Can't create a tenant now. The state bucket integration doesn't list tenants/ among its prefixes")
       get tenants_path
-      expect(page.at_css("#create_tenant_refused").text).to include("doesn't list tenants/")
+      expect(page.at_css("#create_tenant_refused").text).to eq("Set up the state bucket first")
       state_bucket!(actor: operator)
 
       allow(ChangeRequest).to receive(:propose!).and_raise(ActiveRecord::RecordNotUnique)

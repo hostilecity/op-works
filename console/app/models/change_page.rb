@@ -195,11 +195,12 @@ class ChangePage
   # The instances the approval lets the worker power off.
   def power_off_names = change.plan_facts&.fetch("power_off", nil).presence
 
-  # The tenant the change is in: its root's, or for a network change the tenant it is about. nil when it is about none.
+  # The tenant the change is in: its root's, or for a network change the tenant it is about, its last rule's removal
+  # included. nil when it is about none.
   def tenant
     return change.root unless Tenants::Roots.system?(change.root)
 
-    change.tenant_key || change.files.first.to_h.dig("tenant_access", "tenant") || change.files.first.to_h.dig("access", "state", "tenant")
+    change.tenant_key || change.tenant_access_entries.keys.first || change.files.first.to_h.dig("access", "state", "tenant")
   end
 
   def undone? = change.superseded? && change.superseded_by_id.nil? && change.kind == "move"

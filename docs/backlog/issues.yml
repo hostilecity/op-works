@@ -1658,3 +1658,17 @@
   - "A layout that can't be grown is refused before the disk is, with the reason in the Grow button's place."
   - "The disk's card says that its filesystem is being grown, or wasn't, with a way to try again; nothing tells the owner to do it by hand."
   blocked_by: [INSTANCE-DISKS-TAB]
+
+- key: OVERVIEW-V2
+  title: "FR-1.4, FR-S.6: the Overview, redrawn"
+  milestone: 9
+  labels:
+  - "area:console"
+  covers: [FR-1.4, FR-S.6]
+  spec: specs/overview-v2.md
+  goal: "The Overview says what needs the owner, shows the tenants of each network and what they reach, and how much room is left."
+  done:
+  - "The built page matches the overview-v2 mockups, which the owner approved on 2026-12-23, at 1400 and 390 px, with nothing, two things and more than eight to do."
+  - "The heading and the bell count the same things from one source, and the page never says that everything is running well while something hasn't been checked."
+  - "The network is laid out on the server; no line crosses a card, its words say the same without the picture, and it falls back to cards when it no longer reads well."
+  blocked_by: [P1-OVERVIEW, TOPBAR-BELL, TENANTS-LIST-V2]

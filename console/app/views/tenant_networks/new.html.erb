@@ -19,6 +19,7 @@
     <% elsif errors[:base].any? %>
       <div class="notice-alert" role="alert"><% errors[:base].each do |message| %><p><%= message %></p><% end %></div>
     <% end %>
+    <% room = Tenant.room %>
     <% legacy = Tenant.current.where(legacy: true).order(:name).to_a %>
     <section class="card flex flex-col gap-2" aria-labelledby="name_heading">
       <div class="flex flex-wrap items-baseline justify-between gap-2">
@@ -56,7 +57,7 @@
           <% full = TenantRequest.full(posture) %>
           <label class="posture-choice<%= " cursor-not-allowed opacity-60" if full %>">
             <%= f.radio_button :posture, posture, class: "mt-1", disabled: full.present?, data: { posture_preview_target: "posture", action: "posture-preview#update" } %>
-            <span><strong><%= posture.capitalize %></strong><br><span class="hint"><%= full || descriptions.fetch(posture) %></span></span>
+            <span><strong><%= posture.capitalize %></strong><br><span class="hint"><%= full || descriptions.fetch(posture) %></span><% unless full %><span class="hint mt-1 block" id="room_<%= posture %>"><%= room.fetch(posture) %> of <%= Tenants.posture_for(posture).vlans.count %> networks left</span><% end %></span>
           </label>
         <% end %>
       </fieldset>
