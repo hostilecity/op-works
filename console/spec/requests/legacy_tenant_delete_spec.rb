@@ -14,7 +14,7 @@ RSpec.describe "Deleting a legacy tenant", :signed_in, type: :request do
 
   def card = page.at_css("section#delete")
 
-  def facts = page.css(".tenant-facts > div").to_h { [ _1.at_css("dt").text, _1.at_css("dd").text.squish ] }
+  def facts = page.css(".kv dt").to_h { [ _1.text, _1.next_element.text.squish ] }
 
   def dump(name)
     return unless ENV["LTD_DUMPS"]
@@ -44,7 +44,7 @@ RSpec.describe "Deleting a legacy tenant", :signed_in, type: :request do
                                target_path: "tf-config/tenants/fleet/instance_sandbox.tf", approved_plan_hash: "f" * 64, merge_sha: "c" * 40, merged_at: Time.current,
                                **ChangeRequest.requested_by(operator)).tap { _1.save!(validate: false) }
       emptied!
-      get legacy_tenant_path("fleet")
+      get legacy_tenant_path("fleet", tab: "settings")
       dump("legacy-delete-refused")
       expect(card.at_css("h2").text).to eq("Delete legacy tenant fleet")
       expect(card.text.squish).to include("Opens a pull request that deletes the whole folder tf-config/projects/fleet/ (backend.tf, providers.tf, variables.tf), hand-written files included.",
@@ -58,16 +58,16 @@ RSpec.describe "Deleting a legacy tenant", :signed_in, type: :request do
     end
 
     it "says while its root is being read, or hasn't been yet" do
-      get legacy_tenant_path("homealert")
+      get legacy_tenant_path("homealert", tab: "settings")
       expect(card.at_css("#legacy_delete_check").text.squish).to eq("Not read yet. Check again")
       running = Run.create!(job_type: "plan", parameters: { "root" => "legacy/homealert" }, root: "legacy/homealert", state: "running", **Run.starter_columns(Audit::SYSTEM))
-      get legacy_tenant_path("homealert")
+      get legacy_tenant_path("homealert", tab: "settings")
       expect(card.at_css("#legacy_delete_check").text.squish).to eq("Reading its root now: plan ##{running.id}.")
     end
 
     it "is ready once the tenant is empty: what was checked, and its name typed to confirm" do
       emptied!
-      get legacy_tenant_path("fleet")
+      get legacy_tenant_path("fleet", tab: "settings")
       dump("legacy-delete-ready")
       expect(card.css("#legacy_delete_ready li").map { _1.text.squish }).to eq([ "No instances, and no change open on its root",
                                                                                  "Its state holds no managed resource: read by plan ##{check_run.id}, 14 Dec 15:10 UTC Check again",
@@ -77,7 +77,7 @@ RSpec.describe "Deleting a legacy tenant", :signed_in, type: :request do
       expect(form.at_css("button[type=submit]").text).to eq("Delete fleet (Legacy)")
       expect(card.at_css("#legacy_delete_check")).to be_nil # the list says it
       running = Run.create!(job_type: "plan", parameters: { "root" => "legacy/fleet" }, root: "legacy/fleet", state: "queued", **Run.starter_columns(Audit::SYSTEM))
-      get legacy_tenant_path("fleet")
+      get legacy_tenant_path("fleet", tab: "settings")
       expect(card.at_css("#legacy_delete_ready").text.squish).not_to include("Check again")
       expect(card.at_css("#legacy_delete_check").text.squish).to eq("Reading its root now: plan ##{running.id}.")
     end
@@ -108,7 +108,7 @@ RSpec.describe "Deleting a legacy tenant", :signed_in, type: :request do
       change = ChangeRequest.find_by!(kind: "tenant_root")
       expect(response).to redirect_to(change_request_path(change))
       expect(flash[:notice]).to eq("Deleting fleet (Legacy). It needs your approval once it is ready.")
-      get legacy_tenant_path("fleet")
+      get legacy_tenant_path("fleet", tab: "settings")
       expect(card.at_css("#legacy_delete_pending").text.squish).to eq("Deleting Change ##{change.id} (proposing) deletes it once you approve it.")
     end
 
@@ -122,7 +122,7 @@ RSpec.describe "Deleting a legacy tenant", :signed_in, type: :request do
   it "Check again starts a plan of its root, once" do
     post check_legacy_tenant_path("fleet")
     run = Run.find_by!(job_type: "plan", root: "legacy/fleet")
-    expect(response).to redirect_to(legacy_tenant_path("fleet", anchor: "delete"))
+    expect(response).to redirect_to(legacy_tenant_path("fleet", tab: "settings", anchor: "delete"))
     expect(flash[:notice]).to eq("Checking fleet (Legacy): plan ##{run.id} reads its root and its state.")
     post check_legacy_tenant_path("fleet")
     expect(flash[:notice]).to eq("A plan of fleet (Legacy) is already queued or running: its card updates when it ends.")

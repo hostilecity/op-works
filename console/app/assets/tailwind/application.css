@@ -40,16 +40,6 @@
   .notice-alert { @apply flex items-start gap-1.5 rounded bg-[#fce8e6] px-3 py-2.5 text-[#a50e0e]; }
   .notice-info { @apply flex items-start gap-1.5 rounded bg-hover px-3 py-2.5 text-ink; }
   .hint { @apply text-muted; }
-  /* The instance page's health rail and tabs (INSTANCE-REDESIGN; mockups instance-v2-*.html). */
-  .signal-rail { @apply grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-line bg-line lg:grid-cols-5; }
-  .signal-rail > li:last-child:nth-child(odd) { @apply col-span-2 lg:col-span-1; }
-  .signal { @apply relative flex h-full flex-col gap-0.5 bg-white py-3 pr-4 pl-5 text-ink no-underline hover:bg-row focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary; }
-  .signal::before { content: ""; @apply absolute top-3 bottom-3 left-0 w-1 rounded-r bg-line; }
-  .signal-ok::before { @apply bg-ok; }
-  .signal-warn::before { @apply bg-warn; }
-  .signal-fail::before { @apply bg-fail; }
-  .signal-warn .signal-value { @apply text-warn-text; }
-  .signal-fail .signal-value { @apply text-fail; }
   /* Scrolls sideways on a phone and never up and down. The line under the tabs is an inset shadow, which a tab's
      underline covers, so no tab hangs below the bar (a -1px margin did, and showed a vertical scrollbar). A thin line
      stands between each two tabs, in the middle of the gap (owner, 2026-12-22). */
@@ -124,16 +114,6 @@
   .segmented a[aria-current] { @apply bg-primary-soft font-medium text-primary; }
   .segmented-count { @apply font-normal text-muted; }
   .segmented a[aria-current] .segmented-count { @apply text-primary; }
-  .inst-grid { @apply overflow-x-auto rounded-lg border border-line bg-white; }
-  .inst-table { @apply w-full min-w-[980px] border-separate border-spacing-0; }
-  .inst-table thead th { @apply border-b border-line bg-row px-2.5 py-2.5 text-left text-xs font-medium whitespace-nowrap text-muted; }
-  .inst-table td { @apply border-b border-line-soft px-2.5 py-3 align-middle text-ink; }
-  .inst-table tbody tr:last-child td { @apply border-b-0; }
-  .inst-table tbody tr:hover td { @apply bg-row; }
-  .inst-table tr.row-warn td:first-child { @apply shadow-[inset_3px_0_0_var(--color-warn)]; }
-  .inst-table tr.row-fail td:first-child { @apply shadow-[inset_3px_0_0_var(--color-fail)]; }
-  .inst-table .c-name, .inst-table .c-size, .inst-table .c-addr, .inst-table .c-os { @apply whitespace-nowrap; }
-  .inst-table .c-size { @apply text-right tabular-nums; }
   .inst-sub { @apply mt-0.5 block text-xs text-muted; }
   .inst-lock { @apply ml-1.5 inline-flex align-[-2px] text-muted; }
   .dot-status { @apply inline-flex items-center gap-1.5 whitespace-nowrap; }
@@ -152,38 +132,13 @@
   .row-menu-list { @apply fixed z-20 min-w-44 rounded-lg border border-line bg-white py-1.5 shadow-md; }
   .row-menu-list a { @apply block px-4 py-2 whitespace-nowrap text-ink no-underline hover:bg-hover focus-visible:bg-hover focus-visible:outline-none; }
   .row-menu-list a.text-fail { @apply text-fail; }
-  @media (width < 760px) {
-    .inst-grid { @apply overflow-visible border-0 bg-transparent; }
-    .inst-table { @apply block min-w-0; }
-    .inst-table thead, .inst-table .c-os, .inst-table .c-act, .inst-table .c-empty { @apply hidden; }
-    .inst-table tbody { @apply block; }
-    .inst-table tbody tr { @apply mb-2.5 grid grid-cols-[1fr_auto] gap-x-3 gap-y-1.5 rounded-lg border border-line bg-white px-3.5 py-3; }
-    .inst-table tbody tr:hover td { @apply bg-transparent; }
-    .inst-table td { @apply border-0 p-0; }
-    .inst-table tr.row-warn { @apply shadow-[inset_4px_0_0_var(--color-warn)]; }
-    .inst-table tr.row-fail { @apply shadow-[inset_4px_0_0_var(--color-fail)]; }
-    .inst-table tr.row-warn td:first-child, .inst-table tr.row-fail td:first-child { @apply shadow-none; }
-    .inst-table .c-name, .inst-table .c-addr { @apply whitespace-normal; }
-    .inst-table .c-status { @apply justify-self-end; }
-    .inst-table .c-issues, .inst-table .c-size, .inst-table .c-addr { @apply col-span-2; }
-    .inst-table .c-size { @apply text-left text-muted; }
-    .inst-table .c-addr { @apply break-all; }
-    .inst-table .c-net { @apply col-span-2 whitespace-normal text-muted; }
-  }
 
   /* Tenants and a tenant's page (PROJECT-PAGES, TENANT-RENAME; mockups tenants.html, tenant*.html with tenants.css). */
-  .inst-table .c-net { @apply whitespace-nowrap; }
-  .tab-count { @apply ml-1.5 inline-block min-w-[18px] rounded-full bg-fail px-1.5 text-center text-[11px] leading-[18px] font-semibold text-white; }
-  .tenant-facts { @apply flex flex-wrap gap-x-8 gap-y-2 text-sm; }
-  .tenant-facts > div { @apply flex min-w-0 flex-col; }
-  .tenant-facts dt { @apply text-xs text-muted; }
   /* The Legacy tag beside a legacy tenant's name, wherever it shows (ADR 0023 point 7): grey, never colour alone. */
   .pill { @apply inline-block rounded-2xl border px-2 py-px align-[1px] text-[11.5px] leading-4 font-medium whitespace-nowrap; }
   .pill.off { @apply border-line bg-[#f1f3f4] text-ink-soft; }
   .callout-note { @apply flex items-start gap-3 rounded-lg border border-line bg-[#f8f9fa] px-4 py-3 text-ink; }
   .callout-note h2, .callout-note h3 { @apply text-sm font-medium; }
-  .callout-warn { @apply flex items-start gap-3 rounded-lg border border-[#f9ab00] bg-[#fef7e0] px-4 py-3 text-ink; }
-  .callout-warn h2, .callout-warn h3 { @apply text-sm font-medium; }
   .posture-choice { @apply flex rounded-lg border border-line bg-white px-5 py-4 flex-[1_1_200px] cursor-pointer items-start gap-2 has-checked:border-2 has-checked:border-primary; }
   .feed-row { @apply flex items-baseline gap-3 border-b border-line-soft py-2 last:border-b-0; }
   @media (width < 760px) {
@@ -348,9 +303,9 @@
   .tl .card { padding: 18px 20px; border: 1px solid #dde2e8; border-radius: 12px; }
   .tl .ch { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px 12px; margin-bottom: 14px; }
   .tl .ch h2 { font-size: 15.5px; font-weight: 500; }
-  .tl .ch > :last-child:not(h2) { font-size: 13.5px; color: #5f6368; }
-  .tl .ch a { color: #1967d2; text-decoration: none; }
-  .tl .ch a:hover { text-decoration: underline; }
+  .tl .ch > span { font-size: 13.5px; color: #5f6368; }
+  .tl .ch a:not([class*=btn]) { color: #1967d2; text-decoration: none; }
+  .tl .ch a:not([class*=btn]):hover { text-decoration: underline; }
   .tl .set { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 20px; align-items: center; padding: 14px 0; border-top: 1px solid #e9edf1; }
   .tl .set:first-child, .tl .ch + .set { border-top: 0; }
   .tl .ch + .set { padding-top: 2px; }
@@ -532,6 +487,49 @@
     .tl .hr .hm:not(:has(*)) { display: none; }
   }
 
+  /* A tenant's page (NEW-LOOK; mockup tenant-page-v3.html): who it is connected to and the room it has, over its tabs. */
+  .tl .sum { display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(260px, 1fr); gap: 20px; margin-bottom: 22px; }
+  .tl > .card { margin-bottom: 20px; }
+  .tl .card h2 { font-size: 15.5px; font-weight: 500; }
+  .tl .flow { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 14px; align-items: center; }
+  .tl .sd { display: grid; gap: 8px; }
+  .tl .mid { display: grid; grid-template-columns: auto auto auto; align-items: center; justify-items: center; gap: 4px 16px; }
+  .tl .mid strong { grid-row: 2; grid-column: 2; max-width: 130px; font-weight: 500; overflow-wrap: anywhere; text-align: center; }
+  .tl .ar { color: #8b99a8; }
+  .tl .pn2 { display: flex; align-items: center; gap: 10px; padding: 7px 11px 7px 8px; border: 1px solid #dde2e8; border-radius: 10px; color: #202124; text-decoration: none; }
+  .tl .pn2:hover { border-color: #1967d2; }
+  .tl .pn2:focus-visible { outline: 2px solid #1967d2; outline-offset: 2px; }
+  .tl .pn2 .ico { width: 28px; height: 28px; border-radius: 7px; }
+  .tl .pn2 strong { min-width: 0; font-weight: 500; overflow-wrap: anywhere; }
+  .tl .pn2 .pt2 { margin-left: auto; }
+  .tl .bn { margin-bottom: 9px; color: #5f6368; }
+  .tl .bn b { margin-right: 3px; font-size: 24px; font-weight: 500; color: #202124; }
+  .tl .cap .slots { margin-bottom: 6px; }
+  .tl .cap .slots i { max-width: none; height: 20px; }
+  .tl .cap .use { margin-top: 16px; }
+  .tl .cap .pubs { margin-top: 14px; display: flex; flex-wrap: wrap; gap: 2px 12px; }
+  .tl .cap .pubs small { flex: 1 1 100%; }
+  .tl .acts-page .acts a { grid-template-columns: minmax(0, 1fr) 190px 190px 90px; }
+  .tl .acts-page .acts.quiet a { grid-template-columns: minmax(0, 1fr) 120px 150px 70px 90px; }
+  .tl .acts-page .acts .who { display: block; }
+  .tl .acts-page .acts .wh { grid-column: auto; }
+  .tl .acts-page .acts .st { text-align: left; }
+  .tl .aside-note { max-width: 860px; margin-top: 14px; color: #3c4043; }
+  .tl .aside-note strong { font-weight: 500; }
+  .tl .facts-tab { max-width: 860px; }
+  .tl .card.gone { border-color: #f0c2c2; }
+  @media (max-width: 1160px) {
+    .tl .sum { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  }
+  @media (max-width: 960px) {
+    .tl .acts-page .acts a, .tl .acts-page .acts.quiet a { grid-template-columns: minmax(0, 1fr) auto; }
+    .tl .acts-page .acts .who { display: none; }
+  }
+  @media (max-width: 640px) {
+    .tl .flow { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+    .tl .mid { display: none; }
+  }
+
   /* Overview (OVERVIEW-V2; mockups overview-v2*.html with overview-v2.css), under .ov. */
   .ov small { display: block; font-size: 12.5px; color: #5f6368; line-height: 1.45; }
   .ov strong { font-weight: 500; }
@@ -636,12 +634,6 @@
      lists like a cloud firewall's, their empty states, and the add-rule drawer (a dialog; the whole screen on a phone). */
   .pend-bar { @apply flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-[#fff4d6] px-3.5 py-2.5 text-[13.5px] text-[#3d2c00]; }
   .pend-bar > span { flex: 1 1 220px; }
-  .rules-panel { @apply flex flex-col rounded-lg border border-line bg-white; }
-  .rules-sec { @apply border-b border-line-soft px-5 py-4 last:border-b-0; }
-  .rules-head { @apply mb-1.5 flex flex-wrap items-center gap-x-3 gap-y-2; }
-  .rules-head h2 { @apply text-base font-medium; }
-  .rules-head .sub { @apply text-[12.5px] text-muted; }
-  .rules-head .rules-add { @apply ml-auto; }
   .btn-sm { @apply px-3 py-1.5 text-sm; }
   .rules { @apply w-full border-collapse text-[13.5px]; }
   .rules th { @apply border-b border-line py-2 pr-3 text-left text-[12.5px] font-medium whitespace-nowrap text-muted; }
@@ -781,7 +773,6 @@
   .pick-opt .nm small a { @apply text-primary; }
   .fixed-src { @apply rounded-lg border border-line bg-[#fafbfc] px-3 py-[9px] text-[13.5px]; }
   @media (width < 760px) {
-    .rules-head .rules-add { @apply ml-0; }
     .rules thead { @apply hidden; }
     .rules, .rules tbody { @apply block; }
     .rules tr { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "port st act" "src src src" "note note note"; @apply gap-x-2 gap-y-1 border-b border-[#eceff2] px-3 py-2.5; }
@@ -818,7 +809,6 @@
 
   /* A VM's Services tab as a marketplace, its install and remove dialogs, and Request VM's Services step
      (SERVICES-MARKETPLACE; mockups services-v3-*.html with services-v3.css). */
-  .tab-link .tab-ico { @apply mr-1.5 inline-flex align-[-3px]; }
   .mk-head { @apply flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1; }
   .mk-head h2 { @apply text-base font-medium; }
   .mk-head .aside { @apply flex flex-wrap items-center gap-x-1.5 text-[12.5px] text-muted; }

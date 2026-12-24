@@ -21,12 +21,6 @@ module TenantsHelper
     Tenants::Roots.legacy?(key) ? legacy_tenant_path(name, **query) : tenant_path(name, **query)
   end
 
-  # The state in the header and on Tenants: a dot and its words, never colour alone.
-  def tenant_state(page)
-    kind, words = page.state
-    tag.span(words, class: "dot-status dot-#{kind}")
-  end
-
   # The Network cell of the VMs tab (mockups tenant.html, tenant-legacy.html), in place of Agent: on a tenant's network,
   # or on a legacy /24 with the way to move.
   def tenant_vm_network(instance, page)
@@ -55,15 +49,6 @@ module TenantsHelper
   def tenant_move_out_path(page)
     first = page.to_move.first || page.instances.first
     first && instance_path(first, tab: "settings", anchor: "move_heading")
-  end
-
-  # The rail (mockup tenant.html), as on the instance page: each signal sums up a tab and links to it. No Backups signal
-  # (owner, 2026-12-17): a VM's backups are in its Services signal, so Needs attention counts them.
-  TenantSignal = Data.define(:label, :value, :detail, :level, :tab)
-
-  def tenant_signals(page, rows)
-    [ tenant_vms_signal(page), tenant_attention_signal(rows), tenant_changes_signal(page),
-      TenantSignal.new(label: "Access", value: "#{pluralize(page.access.grants_in, 'rule')} in, #{page.access.grants_out} out", detail: "Enforced by OPNsense", level: :none, tab: "access") ]
   end
 
   def unchecked_hand_step?(tenant) = tenant.note.to_s.start_with?(Runs::TenantUnassignJob::UNCHECKED)
@@ -108,13 +93,14 @@ module TenantsHelper
   end
 
   # The status: what it is and whose, a link when it is acted on elsewhere than on the tenant's page.
-  def tenant_status(row) = list_status(row.status.kind, row.status.label, detail: row.status.detail, path: tenant_status_path(row))
+  def tenant_status(row) = list_status(row.status.kind, row.status.label, detail: row.status.line, path: tenant_status_path(row))
 
   def tenant_status_path(row)
     case (target = row.status.target)
     when ChangeRequest then change_request_path(target)
     when :changes then tenant_page_path(row.tenant, tab: "activity")
-    when :assign, :delete then tenant_page_path(row.tenant, anchor: target.to_s)
+    when :assign then tenant_page_path(row.tenant, anchor: "assign")
+    when :delete then tenant_page_path(row.tenant, tab: "settings", anchor: "delete")
     when :root then tenant_page_path(row.tenant, anchor: "root_heading")
     when Array then target.last ? instance_signal_path(*target) : instance_path(target.first)
     end
@@ -123,32 +109,4 @@ module TenantsHelper
   # Create tenant's "What this creates" for each posture (mockup tenant-new.html): its next free VLAN and /28, or nil
   # when it has none left.
   def tenant_preview(posture) = Tenant.next_free(posture)
-
-  private
-
-  def tenant_vms_signal(page)
-    legacy = page.to_move.size
-    TenantSignal.new(label: "Instances", value: "#{page.vm_count} of #{Tenants::VM_ADDRESSES}", level: page.full? ? :warn : :none, tab: "vms",
-                     detail: legacy.positive? ? "#{legacy} still on a legacy /24" : "All in the tenant")
-  end
-
-  def tenant_attention_signal(rows)
-    needing = rows.select(&:attention?)
-    return TenantSignal.new(label: "Needs attention", value: "None", detail: "Every instance is fine", level: :ok, tab: "vms") if needing.empty?
-
-    first = needing.first
-    chip = first.chips.first
-    words = chip ? chip.words.downcase_first : first.state.last.downcase
-    detail = "#{first.instance.name}: #{words}"
-    TenantSignal.new(label: "Needs attention", value: pluralize(needing.size, "instance"), detail:, level: needing.any? { _1.level == :fail } ? :fail : :warn, tab: "vms")
-  end
-
-  def tenant_changes_signal(page)
-    needing = page.changes_needing_you
-    return TenantSignal.new(label: "Changes", value: "None waiting", detail: "Nothing needs you", level: :ok, tab: "activity") if needing.empty?
-
-    detail = needing.map { "#{ChangeTitle.new(_1).now} #{_1.waiting_for_approval? ? 'waiting' : 'needs attention'}" }.join("; ")
-    TenantSignal.new(label: "Changes", value: "#{needing.size} #{needing.one? ? 'needs' : 'need'} you", detail:,
-                     level: needing.all?(&:waiting_for_approval?) ? :warn : :fail, tab: "activity")
-  end
 end

@@ -54,6 +54,8 @@ module ApplicationHelper
     up: '<path d="M12 19V6M6 11l6-6 6 6"/>',
     next: '<path d="M9 6l6 6-6 6"/>',
     arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>',
+    # A tenant's page (NEW-LOOK): the web, which it reaches.
+    cloud: '<path d="M7 18a4.5 4.5 0 0 1-.4-9A5.5 5.5 0 0 1 17.3 8 4.5 4.5 0 0 1 17 18z"/>',
     # An instance's page (NEW-LOOK): its header's actions, the copy button and its Backups row.
     power: '<path d="M12 3v8M6.5 6.5a8 8 0 1 0 11 0"/>',
     wrench: '<path d="M14.5 6a4 4 0 0 0-5 5L4 16.5 7.5 20l5.5-5.5a4 4 0 0 0 5-5l-2.5 2.5-3-3z"/>',

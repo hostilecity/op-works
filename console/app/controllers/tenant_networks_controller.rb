@@ -57,7 +57,7 @@ class TenantNetworksController < ApplicationController
   # goes on. If the key couldn't read enough to check it, a second confirmation (unchecked) goes on without the check.
   def unassigned
     unless @tenant.unassign_by_hand?
-      return redirect_to(tenant_path(@tenant.name, anchor: "delete"), alert: "Tenant #{@tenant.name} isn't waiting for its interface to be unassigned.")
+      return redirect_to(tenant_path(@tenant.name, tab: "settings", anchor: "delete"), alert: "Tenant #{@tenant.name} isn't waiting for its interface to be unassigned.")
     end
 
     step = helpers.unchecked_hand_step?(@tenant) ? "confirm" : "verify"
@@ -89,7 +89,7 @@ class TenantNetworksController < ApplicationController
   end
 
   # A refused or unconfirmed deletion: the tenant's page again, its delete card with the reason, and a note at the top
-  # that says nothing was done and links to it, since the card is at the foot of the page.
+  # that says nothing was done and links to it, since the card is at the foot of its Settings tab.
   def show_refused(deletion:, why:)
     load_tenant_page(@tenant, deletion:)
     flash.now[:alert] = helpers.safe_join([ "Nothing was done, as #{why}: ", helpers.link_to("see the tenant's card", "#delete", class: "underline"), "." ])

@@ -1,18 +1,12 @@
-<%# A tenant's Activity tab (mockup tenant-activity.html, ACTIVITY-CHANGES): its five newest changes (its root's, its
-    tenant's and its VMs' access changes) with the statuses their pages have, and under them its other activity; each
+<%# A tenant's Activity tab (mockup tenant-activity.html, ACTIVITY-CHANGES, NEW-LOOK): its five newest changes (its root's, its
+    tenant's and its instances' access changes) with the statuses their pages have, and under them its other activity; each
     links to Activity, filtered to the tenant. %>
 <%# locals: (page:, tenant:, name:) %>
-<div class="acts-page flat">
-  <section aria-labelledby="changes_heading">
-    <div class="acts-head"><h2 id="changes_heading">Changes</h2><%= link_to "All of #{name}'s changes", filtered_path(activity_path, tenant: tenant.key) %></div>
-    <div class="chg-card">
-      <% if page.recent_changes.any? %><%= render "activity/changes", pages: page.recent_changes %><% else %><p class="acts-none">No changes yet.</p><% end %>
-    </div>
-  </section>
-  <section aria-labelledby="runs_heading">
-    <div class="acts-head"><h2 id="runs_heading">Other activity</h2><%= link_to "All of #{name}'s other activity", filtered_path(other_activity_path, tenant: tenant.key) %></div>
-    <div class="chg-card">
-      <% if page.recent_runs.any? %><%= render "activity/runs", titles: page.recent_runs %><% else %><p class="acts-none">Nothing yet.</p><% end %>
-    </div>
-  </section>
+<div class="acts-page flat side">
+  <%= render layout: "shared/card", locals: { title: "Changes", id: "changes_heading", aside: link_to("All of #{name}'s changes", filtered_path(activity_path, tenant: tenant.key)) } do %>
+    <% if page.recent_changes.any? %><%= render "activity/changes", pages: page.recent_changes %><% else %><p class="none">No changes yet.</p><% end %>
+  <% end %>
+  <%= render layout: "shared/card", locals: { title: "Other activity", id: "runs_heading", aside: link_to("All of #{name}'s other activity", filtered_path(other_activity_path, tenant: tenant.key)) } do %>
+    <% if page.recent_runs.any? %><%= render "activity/runs", titles: page.recent_runs %><% else %><p class="none">Nothing yet.</p><% end %>
+  <% end %>
 </div>

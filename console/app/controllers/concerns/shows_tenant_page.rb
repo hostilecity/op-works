@@ -7,11 +7,13 @@ module ShowsTenantPage
   # tenant's (TenantDeletion), or a legacy tenant's (LegacyTenantDeletion, LEGACY-TENANT-DELETE).
   def load_tenant_page(tenant, deletion: nil)
     @page = TenantPage.new(tenant)
+    params[:tab] = "settings" if deletion # where its card is
     @tenant = tenant
     @deletion = deletion || (tenant.legacy? ? LegacyTenantDeletion.new(tenant:) : TenantDeletion.new(tenant:))
     @planning = Run.where(job_type: "plan", state: %w[queued running], root: tenant.key).exists?
-    @rows = helpers.instance_rows(@page.instances, planning: @planning ? [ tenant.key ] : [])
-                   .sort_by { [ _1.attention? ? 0 : 1, _1.instance.name ] }
+    sources = helpers.instance_signal_sources(@page.instances)
+    @services = sources.services
+    @rows = InstancesList.new(helpers.instance_rows(@page.instances, planning: @planning ? [ tenant.key ] : [], sources:)).rows.sort_by { [ _1.status.rank, _1.instance.name ] }
     @images = Image.where(ova_path: @page.instances.filter_map(&:ovf_path).uniq).index_by(&:ova_path)
   end
 end
