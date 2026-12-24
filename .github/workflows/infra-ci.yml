@@ -208,7 +208,7 @@ jobs:
         run: |
           for image in debian:13 ubuntu:26.04; do
             echo "== $image"
-            docker run --rm --cap-add NET_ADMIN -v "$PWD/images:/images:ro" "mirror.gcr.io/library/$image" sh /images/test-harden.sh
+            docker run --rm --cap-add NET_ADMIN -e HARDEN_TEST=1 -v "$PWD/images:/images:ro" "mirror.gcr.io/library/$image" sh /images/test-harden.sh
           done
 
   # The volume scripts as root on real mounts (VOLUME-DELETE-ATTACHED): on the runner itself, not in a container, whose own

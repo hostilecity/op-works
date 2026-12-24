@@ -13,7 +13,7 @@ The weekly image runs this role during its build (P3-BUILD), through Packer's An
 | Passwordless sudo for the admin user cloud-init creates (`harden_admin_user`, from Packer's `admin_user`), as which the console's worker runs Ansible. Its account has no password and SSH takes keys only. | `tasks/sudo.yml` | Configure Privilege Escalation: a deliberate departure. This user's sudo asks for no password, because its account has none and SSH takes keys only (owner, 2026-12-11) |
 | auditd, recording changes to accounts, sudo and SSH settings, the clock, sign-ins, kernel modules and the firewall | `tasks/auditd.yml` | Configure System Accounting |
 
-**Debian and Ubuntu.** The tasks are shared. What differs is in `vars/Debian.yml` and `vars/Ubuntu.yml`, chosen by the distribution; any other stops the role. Ubuntu isn't built yet, and its part is untried on a VM (UBI-HARDEN).
+**Debian and Ubuntu.** The tasks are shared. What differs is in `vars/Debian.yml` and `vars/Ubuntu.yml`, chosen by the distribution; any other stops the role. On Ubuntu, unattended upgrades take the release pocket beside the security one, as Ubuntu's own settings do: a security update may need a new dependency from it, and it doesn't change after the release. Ubuntu isn't built yet, and its part is untried on a VM (UBI-HARDEN).
 
 **During the build.** The settings take effect when each VM first boots. sshd and the firewall aren't restarted, so Packer's own SSH session is never cut off. The build user gets passwordless sudo for the build alone (`scripts/base.sh`), and `scripts/generalize.sh` removes that before the image is exported. The admin user's grant (`/etc/sudoers.d/90-op-works`) stays: that user doesn't exist until cloud-init creates it on first boot.
 
