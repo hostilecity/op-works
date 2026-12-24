@@ -1,40 +1,33 @@
-<%# The GitHub runner tab's head (SERVICE-TABS-RUNNER, RUNNER-REGISTRATION-SCOPE; mockup services-v3-runner-registered.html):
-    how old the read is, with Refresh, and four tiles: the runners, the running jobs, the last week's jobs and the work
+<%# The GitHub runner tab's head (SERVICE-TABS-RUNNER, RUNNER-REGISTRATION-SCOPE; NEW-LOOK):
+    how old the read is, with Refresh, and four figures: the runners, the running jobs, the last week's jobs and the work
     folders. %>
 <%# locals: (instance:, read:) %>
 <% reading = runner_run(instance, "runner_read") %>
 <% reading = nil if reading&.finished? %>
 <% restarting = runner_run(instance, "runner_restart") %>
 <%= turbo_stream_from :runs if request.get? && (reading || (restarting && !restarting.finished?)) %>
-<div class="rn-asof" id="runner_asof">
-  <%= icon(:refresh, size: 13) %>
-  <span>
-    <% if read %>
-      As of <%= clock(read.read_at) %>: status from the instance, jobs from GitHub<% if read.run_id %>, read by <%= link_to "run ##{read.run_id}", run_path(read.run_id), class: "text-primary", id: "runner_read_run" %><% end %>.<% if read.stale? %> <b class="font-medium text-warn-text">Older than <%= RunnerRead::STALE_AFTER.in_minutes.to_i %> minutes.</b><% end %>
-      <% if read.unreachable? %><b class="font-medium text-warn-text">The instance couldn't be reached.</b><% elsif read.failed? %><b class="font-medium text-warn-text">The last read failed.</b><% end %>
-    <% else %>
-      Not read yet.
-    <% end %>
-    <% if reading %>Reading now: <%= link_to "#{reading.job_type.humanize} ##{reading.id}", run_path(reading), class: "text-primary" %>.<% else %>Read every <%= RunnerRead::EVERY.in_minutes.to_i %> minutes.<% end %>
-  </span>
-  <%= button_to refresh_runner_instance_path(instance), id: "refresh_runner", class: "btn-outline btn-sm2", form_class: "rn-refresh", disabled: reading.present? do %>
-    <%= icon(:refresh, size: 15) %>Refresh
+<%= render layout: "instances/asof", locals: { id: "runner_asof", url: refresh_runner_instance_path(instance), button_id: "refresh_runner", reading: reading.present? } do %>
+  <% if read %>
+    As of <%= clock(read.read_at) %>: status from the instance, jobs from GitHub<% if read.run_id %>, read by <%= link_to "run ##{read.run_id}", run_path(read.run_id), class: "lk", id: "runner_read_run" %><% end %>.<% if read.stale? %> <b class="late">Older than <%= RunnerRead::STALE_AFTER.in_minutes.to_i %> minutes.</b><% end %>
+    <% if read.unreachable? %><b class="late">The instance couldn't be reached.</b><% elsif read.failed? %><b class="late">The last read failed.</b><% end %>
+  <% else %>
+    Not read yet.
   <% end %>
-</div>
+  <% if reading %>Reading now: <%= link_to "#{reading.job_type.humanize} ##{reading.id}", run_path(reading), class: "lk" %>.<% else %>Read every <%= RunnerRead::EVERY.in_minutes.to_i %> minutes.<% end %>
+<% end %>
 <% vm = read&.vm || {} %>
 <% runners = read ? read.runners : [] %>
 <% busy = runners.select { _1["status"] == "busy" } %>
 <% tally = read&.tally %>
-<div class="rn-tiles" id="runner_tiles">
-  <div class="rn-tile"><span class="l">Runners</span><span class="v"><%= read ? runners.size : "—" %></span><span class="s"><%= read ? runner_counts(runners) : "Not read yet" %></span></div>
-  <div class="rn-tile"><span class="l">Running jobs</span><span class="v"><%= read ? busy.size : "—" %></span>
-    <span class="s"><% if (longest = busy.filter_map { _1["worker_seconds"] }.max) %>Longest <%= runner_duration(longest) %><% elsif read %>Waiting for jobs<% end %></span></div>
-  <div class="rn-tile"><span class="l">Jobs, last <%= RunnerRead::WINDOW.in_days.to_i %> days</span>
+<dl class="figs" id="runner_tiles">
+  <div><dt>Runners</dt><dd><%= read ? runners.size : "—" %> <small><%= read ? runner_counts(runners) : "Not read yet" %></small></dd></div>
+  <div><dt>Running jobs</dt><dd><%= read ? busy.size : "—" %> <small><% if (longest = busy.filter_map { _1["worker_seconds"] }.max) %>Longest <%= runner_duration(longest) %><% elsif read %>Waiting for jobs<% end %></small></dd></div>
+  <div><dt>Jobs, last <%= RunnerRead::WINDOW.in_days.to_i %> days</dt>
     <% if read&.jobs_read_at %>
-      <span class="v"><%= tally[:total] %></span><span class="s"><%= [ ("#{tally[:failed]} failed" if tally[:failed].positive?), ("#{tally[:cancelled]} cancelled" if tally[:cancelled].positive?) ].compact.join(", ").presence || "None failed" %></span>
+      <dd><%= tally[:total] %> <small><%= [ ("#{tally[:failed]} failed" if tally[:failed].positive?), ("#{tally[:cancelled]} cancelled" if tally[:cancelled].positive?) ].compact.join(", ").presence || "None failed" %></small></dd>
     <% else %>
-      <span class="v">—</span><span class="s">Not read from GitHub</span>
+      <dd>— <small>Not read from GitHub</small></dd>
     <% end %>
   </div>
-  <div class="rn-tile"><span class="l">Work folders</span><span class="v"><%= vm["work_bytes"] ? number_to_human_size(vm["work_bytes"]) : "—" %></span><span class="s"><%= runner_disk(vm) %></span></div>
-</div>
+  <div><dt>Work folders</dt><dd><%= vm["work_bytes"] ? number_to_human_size(vm["work_bytes"]) : "—" %> <small><%= runner_disk(vm) %></small></dd></div>
+</dl>

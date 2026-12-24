@@ -89,6 +89,17 @@ module ServicesHelper
 
   def service_run_tile(run) = list_tile(*RUN_TILES.fetch(run.state, %i[minus gry]), size: 16)
 
+  # A change's, where a service's tab lists its latest ones: done, wrong, stopped, or still open.
+  CHANGE_TILES = { "applied" => %i[check grn], "failed" => %i[alert red], "rejected" => %i[minus gry], "superseded" => %i[minus gry] }.freeze
+
+  def service_change_tile(change) = list_tile(*CHANGE_TILES.fetch(change.state, %i[up blu]), size: 16)
+
+  # A status a tab's helper gives as [words, the dot's class], as a row's: its status, and its tile's colour.
+  DOTS = { "warn" => %i[warn amb], "bad" => %i[bad red], "off" => %i[off gry], "busy" => %i[run blu], "info" => %i[run blu] }.freeze
+
+  def service_dot(words, dot, **) = list_status(DOTS.fetch(dot, %i[ok grn]).first, words, **)
+  def service_dot_color(dot) = DOTS.fetch(dot, %i[ok grn]).last
+
   # The latest Ansible check of all the services, as the row above the list: [icon, tile colour, words]. While another is on
   # its way (running), that one, as the result it replaces is about to go.
   def service_check_row(check, running:)

@@ -873,6 +873,18 @@
   .tl .c-dk { grid-template-columns: minmax(0, 1.7fr) minmax(150px, 1fr) 112px; }
   .tl .c-dk .act { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
   .tl .c-dk .why { grid-column: 1 / -1; margin: 8px 0 0 56px; color: #3c4043; font-size: 13px; }
+  .tl .c-rn { grid-template-columns: minmax(0, 1.6fr) minmax(150px, 1fr); }
+  .tl .c-rj { grid-template-columns: minmax(0, 1.6fr) minmax(120px, .9fr) minmax(110px, .7fr) auto; }
+  .tl .c-rj .act a { white-space: nowrap; }
+  .tl .c-rt { grid-template-columns: minmax(0, 1.4fr) minmax(170px, 1fr) 30px; }
+  .tl .c-rt .why { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 8px 0 0 56px; }
+  .tl .c-acc { grid-template-columns: minmax(0, 1.4fr) minmax(170px, 1fr) 18px; }
+  .tl .tn .stt small a { position: relative; }
+  .tl .late { color: #8a5a00; font-weight: 500; }
+  .tl .it.ord { grid-template-columns: 26px minmax(0, 1fr) 84px 84px; }
+  .tl .it.ord .n { color: #5f6368; text-align: center; }
+  .tl .it.ord .bs { justify-self: end; }
+  .tl .tab .back, .tl.tab .back { margin: 0 0 10px -4px; }
   .tl .docker-key { margin: 12px 0 14px; }
   .tl .c-sv { grid-template-columns: minmax(0, 2.6fr) minmax(130px, .8fr) minmax(170px, .9fr) 124px; }
   .tl .c-sv .act { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
@@ -887,6 +899,7 @@
     .tl .checked .do { margin-left: 0; }
     .tl .duo { grid-template-columns: minmax(0, 1fr); }
     .tl .c-dk .act { justify-content: flex-start; }
+    .tl .c-rt .why { order: 3; margin: 0; }
     .tl .c-dk .why { order: 2; margin: 0; }
   }
   @media (max-width: 960px) {
@@ -900,7 +913,8 @@
     .tl .it.wide .nt { grid-column: 1 / -1; justify-content: flex-start; }
   }
   @media (max-width: 480px) {
-    .tl .it > :nth-child(3):not(.nt) { grid-column: 2; justify-self: start; }
+    .tl .it > :nth-child(n+3):not(.nt) { grid-column: 2; justify-self: start; }
+    .tl .it.ord { grid-template-columns: 26px minmax(0, 1fr); }
   }
   /* The Settings tab's cards (mockups settings-tab*.html): a setting's name, its state and its action on one line, and
      under a hairline what else to know, or its progress or failure. On a phone, the name is above the state. */
@@ -1005,25 +1019,9 @@
   form:has([data-busy]) .docker-logs-note.reading { @apply flex; }
   form:has([data-busy]) .docker-logs-note:not(.reading) { @apply hidden; }
   /* The GitHub runner tab (SERVICE-TABS-RUNNER; mockup services-v3-runner.html): the read's age and four tiles. */
-  .rn-asof { @apply flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[12.5px] text-muted; }
-  .rn-asof .rn-refresh { @apply ml-auto max-sm:ml-0; }
-  .rn-asof .rn-refresh button { @apply inline-flex items-center gap-1.5; }
-  .rn-tiles { @apply grid grid-cols-4 overflow-hidden rounded-lg border border-line bg-white max-md:grid-cols-2; }
-  .rn-tile { @apply flex min-w-0 flex-col gap-0.5 border-l border-line px-4 py-3 first:border-l-0 max-md:border-t max-md:nth-[-n+2]:border-t-0 max-md:odd:border-l-0; }
-  .rn-tile .l { @apply text-[12.5px] text-muted; }
-  .rn-tile .v { @apply text-[17px] font-semibold break-words; }
-  .rn-tile .s { @apply text-[12.5px] text-muted; }
   .rn-label { @apply mr-1 mb-1 font-mono; }
   /* RUNNER-REGISTRATION-SCOPE (mockup services-v3-runner-registered.html): each runner's row and job's repository. */
-  .rn-sub { @apply block font-mono text-xs leading-[17px] text-muted; }
   /* The Tunnel tab (CLOUDFLARE-TUNNEL-SERVICE; mockup services-v3-tunnel.html): a state with its dot, and the journal. */
-  .tn-stt { @apply inline-flex items-center gap-1.5 whitespace-nowrap; }
-  .tn-stt::before { @apply size-2 rounded-full bg-ok content-['']; }
-  .tn-stt.warn::before { @apply bg-[#d29b00]; }
-  .tn-stt.bad::before { @apply bg-fail; }
-  .tn-stt.off::before { @apply bg-[#b7c0c9]; }
-  .tn-stt.busy::before { @apply bg-primary; }
-  .tn-stt.info::before { @apply bg-primary; }
   .tn-logs { @apply m-0 overflow-x-auto rounded-lg bg-[#1b1f24] px-3.5 py-3 font-mono text-xs leading-relaxed whitespace-pre text-[#d7dde3]; }
   .tn-logs .t { @apply text-[#8b949e]; }
   .tn-logs .e { @apply text-[#ff9b93]; }
@@ -1234,30 +1232,17 @@
   }
 
   /* The PostgreSQL tab (SERVICE-TABS-POSTGRES; mockups services-v3-postgres*.html). */
-  .pg-cols { @apply grid items-start gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(280px,1fr)]; }
-  .pg-panel { @apply min-w-0 rounded-[10px] border border-line bg-white; }
   .pg-sec { @apply border-t border-line px-5 py-[18px] first:border-t-0 max-sm:px-4; }
   .pg-sec-h { @apply mb-2.5 flex flex-wrap items-baseline gap-x-3 gap-y-1; }
   .pg-sec-h h2 { @apply text-base font-medium; }
   .pg-sec-h .aside { @apply ml-auto text-[12.5px] text-muted; }
   .pg-sec h3 { @apply mb-2 text-[13px] font-semibold; }
-  .pg-kv { @apply m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2.5 text-[13.5px]; }
-  .pg-kv dt { @apply text-muted; }
-  .pg-kv dd { @apply m-0 min-w-0 break-words; }
   .pg-small { @apply text-[12.5px] text-muted; }
-  .pg-actions { @apply mt-3.5 flex flex-wrap gap-2; }
   .pg-callout { @apply mb-3.5 flex gap-3 rounded-lg bg-[#fff4d6] px-3.5 py-3 text-[13.5px] text-[#3d2c00]; }
   .pg-callout.ok { @apply bg-[#e9f6ec] text-[#0f3d1c]; }
   .pg-callout.bad { @apply bg-[#fdecec] text-[#5a1414]; }
   .pg-callout.info { @apply bg-primary-soft text-[#0b2e66]; }
   .pg-callout svg { @apply mt-0.5 flex-none; }
-  .pg-row { @apply flex items-start gap-3 border-t border-[#eceff2] py-3 first:border-t-0; }
-  .pg-row .t { @apply min-w-0 flex-1; }
-  .pg-row b { @apply font-medium; }
-  .pg-row .al { @apply mt-1.5 flex flex-wrap items-center gap-1.5; }
-  .pg-row .ico-warn { @apply mt-0.5 flex-none text-[#b07d00]; }
-  .pg-row .ico-ok { @apply mt-0.5 flex-none text-ok; }
-  .pg-row .ico-info { @apply mt-0.5 flex-none text-muted; }
   .pg-table { @apply w-full border-collapse text-[13.5px]; }
   .pg-table th { @apply border-b border-line py-2 pr-3 text-left text-[12.5px] font-medium text-muted; }
   .pg-table td { @apply border-b border-[#eceff2] py-2 pr-3 align-top; }
