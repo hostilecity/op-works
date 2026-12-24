@@ -5,7 +5,7 @@ module TenantPageHelper
   # The tenant as Tenants lists it.
   def tenant_row = (@tenant_row ||= network_list.rows.find { _1.key == @tenant.key })
 
-  # Its rules, read once for the page.
+  # Its rules, with what open changes would make of them, read once for the page.
   def tenant_rules = (@tenant_rules ||= TenantRules.new(tenant: @tenant))
 
   # Under the name: its network and addresses, and its state while it isn't ready.
@@ -62,12 +62,12 @@ module TenantPageHelper
         Neighbour.new(name: card.name, css: posture_tile(card.posture).first, icon: posture_tile(card.posture).last, ports:, path: network_card_path(card))
       end
       reaches = overview_network.reaches
-      internet = on_main(tenant_rules.inbound).select { _1.kind == :internet }.flat_map(&:targets).reject { _1.mark == :add }.filter_map { _1.wan_port&.to_s }.uniq
+      internet = overview_network.internet_ports(@tenant.key)
       into = reaches.select { _1.to == @tenant.key }.map { beside.(_1.from, _1.ports) }
       into.unshift(Neighbour.new(name: "The internet", css: :gry, icon: :internet, ports: internet, path: access)) if internet.any?
       out = reaches.select { _1.from == @tenant.key }.map { beside.(_1.to, _1.ports) }
       out << Neighbour.new(name: "The web", css: :gry, icon: :cloud, ports: %w[80 443], path: access) if AccessPosture.web_egress?(@tenant.posture)
-      Connections.new(into:, out:, addresses: on_main(tenant_rules.outbound).select { _1.kind == :alias }.map(&:label).uniq.size)
+      Connections.new(into:, out:, addresses: overview_network.aliases(@tenant.key).size)
     end
   end
 
@@ -84,13 +84,11 @@ module TenantPageHelper
   # What its deletion, or clearing it, waits for, in place of the step he can't take yet, or nil when he can. Unassigning the
   # interface by hand is his at any time.
   def deletion_waits
-    return if @tenant.unassign_by_hand? || @tenant.legacy?
+    return if @tenant.legacy? || @tenant.unassign_by_hand?
 
-    why = @deletion.refusal or return
-    { kind: :warn, title: @deletion.busy ? "Waiting for tenant #{@deletion.busy.name}" : "Can't #{@tenant.state == "deleting" ? "go on deleting" : "clear"} it yet", detail: why, path: nil, go: nil }
+    title, detail = @deletion.waits
+    { kind: :warn, title:, detail:, path: nil, go: nil } if title
   end
-
-  def on_main(rows) = rows.reject { _1.status == :pending }
 
   # The catalog as main last had it; without one that can be read, the services keep their roles' names.
   def recorded_services

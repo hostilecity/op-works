@@ -318,14 +318,18 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       end
     end
 
-    it "leaves out a port from the internet that a change only adds, and keeps one that it only removes" do
+    it "shows the ports that main opens to the internet, whatever an open change adds, edits or removes" do
       vms = { "api" => { "host" => "api.example.net", "ports" => %w[a b].zip(%w[443 444]).to_h { |name, port| [ name, { "ports" => [ port ], "protocol" => "TCP" } ] } } }
       open_to = ->(*targets) { [ { "id" => "r000001", "from" => "internet", "targets" => targets.map { |id, port, wan| { "id" => id, "vm" => "api", "port" => port, "wan_port" => wan } } } ] }
       tenant_file!("web", { "vms" => vms, "rules" => open_to.([ "t000001", "a", 8443 ]) })
-      ChangeRequest.create!(root: "network", title: "x", kind: "access", state: "waiting_for_approval", pr_number: 74, head_sha: "b" * 40, **ChangeRequest.requested_by(operator),
-                            files: [ { "tenant_access" => { "tenant" => "web", "state" => { "tenant" => "web", "vms" => vms, "rules" => open_to.([ "t000002", "b", 9443 ]), "egress" => [] } } } ])
-      get tenant_path("web")
-      expect(connections.first).to eq([ [ "The internet", "8443" ] ])
+      pending = ChangeRequest.create!(root: "network", title: "x", kind: "access", state: "waiting_for_approval", pr_number: 74, head_sha: "b" * 40, **ChangeRequest.requested_by(operator),
+                                      files: [ { "tenant_access" => { "tenant" => "web", "state" => { "tenant" => "web", "vms" => vms, "rules" => [], "egress" => [] } } } ])
+      { "added" => [ [ "t000001", "a", 8443 ], [ "t000002", "b", 9443 ] ], "edited" => [ [ "t000001", "a", 9999 ] ], "replaced" => [ [ "t000002", "b", 9443 ] ] }.each do |what, targets|
+        pending.files.first["tenant_access"]["state"]["rules"] = open_to.(*targets)
+        pending.save!
+        get tenant_path("web")
+        expect(connections.first).to eq([ [ "The internet", "8443" ] ]), what
+      end
     end
 
     it "shows its public addresses" do
@@ -410,9 +414,16 @@ RSpec.describe "Tenants", :signed_in, type: :request do
     allow_any_instance_of(TenantDeletion).to receive(:refusal).and_return("Change #9 for the tenants file is still open: approve or reject it first.")
     get tenant_path("old")
     expect(banner.first(3)).to eq([ "warn", "Can't go on deleting it yet", "Change #9 for the tenants file is still open: approve or reject it first." ])
+    allow_any_instance_of(TenantDeletion).to receive(:refusal).and_call_original
+    mail.update!(state: "creating")
+    vm("late", tenant: "old", network: "tenant") # his to deal with, before the other tenant
+    get tenant_path("old")
+    expect(banner.first(3)).to eq([ "warn", "Can't go on deleting it yet", "late is in tenant old, or on the way there: retire it first." ])
     old.update!(state: "creating", interface_identifier: nil, change_request: change(state: "rejected", merged: false, files: tenant_files("old")))
     get tenant_path("old")
     expect(banner[1]).to eq("Can't clear it yet")
+    Instance.delete_all
+    get tenant_path("old")
     expect(page.at_css(".blank").text.squish).to eq("No instances yet") # nothing has read a root it hasn't got
   end
 
