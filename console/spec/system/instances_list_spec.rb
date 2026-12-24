@@ -21,6 +21,15 @@ RSpec.describe "Instances list", type: :system do
     expect(shown).to eq(1400 => %w[Instance Size Address System Status], 1300 => %w[Instance Size Address Status], 1160 => %w[Instance Address Status], 960 => [])
   end
 
+  it "has each row's menu button on top of the link that covers the row, on a phone too, where a person presses it" do
+    found = [ 1400, 1000, 390, 320 ].index_with do |width|
+      page.driver.browser.resize(width:, height: 900)
+      page.evaluate_script("[...document.querySelectorAll('.mr summary')].map((each) => { each.scrollIntoView({ block: 'center' }); const at = each.getBoundingClientRect(); return each.contains(document.elementFromPoint(at.left + at.width / 2, at.top + at.height / 2)) && at.width >= 24 && at.height >= 24 })")
+    end
+    expect(found.values.flatten).to eq([ true ] * 12)
+    page.driver.browser.resize(width: 1400, height: 900)
+  end
+
   it "opens a row's menu in reach, the last row's too, and closes it with Escape" do
     within("#instance_#{Instance.find_by!(name: "web-1").id}") do
       find("summary").click
