@@ -25,6 +25,9 @@ module Runs
     # Whose list it is, as a message names it.
     def sums = "#{os_name}'s SHA256SUMS"
 
+    # The same on an image's page, with what was checked of it.
+    def listed = sums
+
     private
 
     def read(url, beat:)
@@ -78,6 +81,8 @@ module Runs
       def os_name = "Ubuntu"
 
       def version_variable = "os_version"
+
+      def listed = "#{sums}, whose signature was checked"
 
       def template = "http/autoinstall/user-data.pkrtpl"
 

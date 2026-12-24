@@ -66,7 +66,7 @@ module Runs
     # The agent gate's result when the build had no release to verify (fleet-cmdb's releases couldn't be read).
     SKIPPED = "skipped".freeze
     GATES = { "boots" => "Boots", "cloud_init" => "cloud-init completes", "disk" => "Disk grows", "agent" => "Agent release verifies",
-              "cleanup" => "Test VM removed" }.freeze
+              "cleanup" => "Test instance removed" }.freeze
 
     # A family's build that reaches a thread while another build runs stays queued and is tried again, as during a deploy.
     def perform(run_id)
