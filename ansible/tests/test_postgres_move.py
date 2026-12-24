@@ -699,6 +699,61 @@ class MoveTest(unittest.TestCase):
         self.assertEqual(self.state(), "moved")
         self.assertEqual(self.do("move", self.plan(back=True, number=8, stays=False))["state"], "moved")  # approved as a move back
 
+    def cut_off_before_it_stopped_anything(self, plan):
+        """As when the worker is gone after the merge: the first copy is there, and nobody goes on with it."""
+        self.assertEqual(self.do("copy", plan)["state"], "copied")
+        self.assertTrue(self.at(f"{plan['to']}.moving-{plan['id']}/pgdata/PG_VERSION").exists())
+
+    def test_a_cancel_drops_the_first_copy_of_the_move_it_ends(self):
+        self.cut_off_before_it_stopped_anything(self.plan())
+        cancel = self.plan(back=True, number=8, stays=True)
+        for command in ("check", "copy"):  # nothing before the merge: the move may be tried again
+            self.do(command, cancel)
+            self.assertTrue(self.at(f"{VOLUME}.moving-7").exists())
+        said = self.do("move", cancel)
+        self.assertEqual((said["state"], said["left"]), ("moved", []))
+        self.assertIsNone(self.move.journal())
+        self.assertEqual(self.state(), "as it was")
+        self.assertEqual(self.do("move", cancel)["left"], [])  # again
+
+    def test_a_cancel_of_a_second_move_leaves_the_data_and_the_old_copy(self):
+        self.do()  # to data, keeping the copy on the system disk
+        other = "/srv/other/postgresql/17"
+        self.at("/srv/other").mkdir()
+        self.cut_off_before_it_stopped_anything(self.plan(number=8, **{"from": VOLUME, "to": other, "from_volume": "data", "to_volume": "other"}))
+        self.assertIn("isn't finished", self.refused("discard", self.plan()))
+        cancel = self.plan(number=9, stays=True, **{"from": other, "from_volume": "other"})
+        self.assertEqual(self.do("copy", cancel)["state"], "moved")
+        said = self.do("move", cancel)
+        self.assertEqual((said["state"], said["left"], [copy["id"] for copy in said["copies"]]), ("moved", [], [7]))
+        self.assertFalse(self.at(f"{other}.moving-8").exists())
+        self.assertEqual(self.state(), "moved")
+        self.assertEqual(self.do("discard", self.plan())["state"], "discarded")  # the first move's, once more
+        self.assertTrue(self.at(f"{VOLUME}/pgdata/PG_VERSION").exists())
+
+    def test_a_cancel_drops_only_what_is_a_first_copy_and_says_what_it_leaves(self):
+        cancel = self.plan(back=True, number=8, stays=True)
+        kept = [f"{VOLUME}.moved-3", f"{VOLUME}.moving-x", f"{VOLUME}.moving-7.save", f"{SYSTEM}.moving-5"]
+        self.cut_off_before_it_stopped_anything(self.plan())
+        for name in kept:
+            self.at(name).mkdir()
+        self.stand.containers["other"]["Mounts"] = [{"Source": f"{self.root}{VOLUME}.moving-7/pgdata", "Destination": "/x"}]
+        self.assertEqual(self.do("move", cancel)["left"], [f"{VOLUME}.moving-7"])
+        self.assertIsNotNone(self.move.journal())
+        self.stand.containers["other"]["Mounts"] = []
+        self.stand.mounted.discard("data")
+        said = self.do("move", cancel)
+        self.assertEqual((said["state"], len(said["left"])), ("moved", 1))
+        self.assertIn("isn't mounted", said["left"][0])
+        self.assertTrue(self.at(f"{VOLUME}.moving-7").exists())
+        self.stand.mounted.add("data")
+        os.symlink(self.at(SYSTEM), self.at(f"{VOLUME}.moving-6"))
+        self.assertEqual(self.do("move", cancel)["left"], [f"{VOLUME}.moving-6"])
+        self.assertFalse(self.at(f"{VOLUME}.moving-7").exists())
+        self.at(f"{VOLUME}.moving-6").unlink()
+        self.assertEqual(self.do("move", cancel)["left"], [])
+        self.assertTrue(all(self.at(name).exists() for name in kept) and self.at(f"{SYSTEM}/pgdata/PG_VERSION").exists())
+
     def test_a_first_copy_that_fails_or_isnt_used_is_dropped(self):
         self.stand.vanish = True  # files that go while it copies are no failure
         self.assertEqual(self.do("copy")["state"], "copied")
