@@ -18,3 +18,16 @@ For every new or changed screen, so the console feels like a product, not a proc
 - **Never hide what someone needs to decide safely:** data loss, downtime, an address or access change. Say it in the dialog, briefly. Confirmations and approvals stay.
 
 First used in [`settings-tab.html`](console/settings-tab.html).
+
+## The shared look (owner, 2026-12-24)
+
+Every list has the look of [`tenants-v2.html`](console/tenants-v2.html), on a white page. The css is `tenants-v2.css`, with `new-look.css` for what the other lists add.
+
+- **Header.** The screen's name at 28 px, one line of facts under it, its actions on the right. Tabs, when there are any, go under it.
+- **Filter row.** Search, then the main choice with its counts, then the other filters, then Needs attention. Nothing that isn't a filter.
+- **Rows.** A tile, the name with one line under it, a few facts, one status. The row opens its page. An action shows only on the row that needs it; the rest are in its menu.
+- **Tile colours.** Green: it works. Blue: it is on its way, or in ordinary use. Red: it failed or is nearly full. Grey: it is off or no longer used. A tenant's tile has its network's colour. Words always say it too.
+- **One status.** The most urgent, in the same words as the bell and Tenants, leading to where it is acted on.
+- **On a phone** each row is a card, with its status under the name.
+
+First used in [`instances-v3.html`](console/instances-v3.html), [`disks-v3.html`](console/disks-v3.html), [`images-v3.html`](console/images-v3.html), [`activity-v3.html`](console/activity-v3.html) and [`settings-v3.html`](console/settings-v3.html).
