@@ -40,6 +40,8 @@ RSpec.describe Runs::TerraformProviders do
 
   def prepare(**) = described_class.new(root:, env:, packages:, platform: "linux_amd64").prepare(run: method(:run), say: said.method(:<<), **)
 
+  def mirror = dir.join("work/providers").children.sole
+
   def kept = packages.glob("**/*", File::FNM_DOTMATCH).select(&:file?).map { _1.basename.to_s }
 
   it "fetches a locked provider once, checks it and keeps it, and then asks no registry" do
@@ -57,7 +59,7 @@ RSpec.describe Runs::TerraformProviders do
     expect(config.read).to eq(<<~HCL)
       provider_installation {
         filesystem_mirror {
-          path    = "#{dir}/work/providers"
+          path    = "#{mirror}"
           include = [#{both}]
         }
         direct {
@@ -65,9 +67,17 @@ RSpec.describe Runs::TerraformProviders do
         }
       }
     HCL
-    expect(dir.join("work/providers/registry.terraform.io/hashicorp/vsphere/terraform-provider-vsphere_2.12.0_linux_amd64.zip").read).to eq("a zip of vsphere")
+    expect(mirror.join("registry.terraform.io/hashicorp/vsphere/terraform-provider-vsphere_2.12.0_linux_amd64.zip").read).to eq("a zip of vsphere")
     prepare
     expect(runs.size).to eq(1)
+
+    # Another root of the same workspace: its own folder, so the first one's links stay.
+    other = dir.join("other").tap(&:mkpath)
+    FileUtils.cp(root.join(".terraform.lock.hcl"), other)
+    first = mirror
+    described_class.new(root: other, env:, packages:, platform: "linux_amd64").prepare(run: method(:run))
+    expect(dir.join("work/providers").children.size).to eq(2)
+    expect(first).to exist
   end
 
   it "fetches a new version alone, and keeps the old one for the roots that still lock it" do
@@ -85,11 +95,11 @@ RSpec.describe Runs::TerraformProviders do
 
   it "says what is missing and which hosts it needs, and keeps what it did get" do
     lock(vsphere, [ "browningluke/opnsense", "0.26.0", zh("x") ], [ "hashicorp/random", "3.7.2", zh("y") ])
-    expect { prepare }.to raise_error(Runs::Failure, "this worker doesn't have browningluke/opnsense 0.26.0, hashicorp/random 3.7.2 yet, and couldn't fetch them. It needs outbound rules to " \
-      "registry.terraform.io, github.com, release-assets.githubusercontent.com, releases.hashicorp.com (443), once for each new version. Nothing was run") { expect(_1.reason).to eq("error") }
+    expect { prepare }.to raise_error(Runs::Failure, "this worker doesn't have browningluke/opnsense 0.26.0, hashicorp/random 3.7.2 yet, and couldn't fetch them: see the log. If it couldn't connect, it needs outbound rules to " \
+      "registry.terraform.io, github.com, release-assets.githubusercontent.com, releases.hashicorp.com (443). Nothing was run") { expect(_1.reason).to eq("error") }
     expect(kept).to eq(%w[terraform-provider-vsphere_2.12.0_linux_amd64.zip])
     lock([ "hashicorp/random", "3.7.2", zh("y") ])
-    expect { prepare }.to raise_error(Runs::Failure, /couldn't fetch it\. It needs outbound rules to registry\.terraform\.io, releases\.hashicorp\.com \(443\)/)
+    expect { prepare }.to raise_error(Runs::Failure, /couldn't fetch it: see the log\. If it couldn't connect, it needs outbound rules to registry\.terraform\.io, releases\.hashicorp\.com \(443\)/)
   end
 
   it "never uses a zip that isn't whole, or one the lock file doesn't have" do
@@ -122,7 +132,7 @@ RSpec.describe Runs::TerraformProviders do
       registry.clear
       expect(prepare).to eq(env)
       expect(runs).to eq([])
-      link = dir.join("work/providers/registry.terraform.io/hashicorp/vsphere/2.12.0/linux_amd64")
+      link = mirror.join("registry.terraform.io/hashicorp/vsphere/2.12.0/linux_amd64")
       expect([ link.symlink?, link.realpath ]).to eq([ true, folder.realpath ])
     end
 

@@ -70,10 +70,14 @@ end
 def fetch_phase
   fetched = ROOTS.each_with_index.map do |path, i|
     dir = workspace("fetch-#{i}")
-    before = dir.join("repo", path, ".terraform.lock.hcl").read
+    lock = dir.join("repo", path, ".terraform.lock.hcl")
+    before = lock.read.scan(/"((?:h1|zh):[^"]+)"/).flatten
     okay, got, said = init(dir, dir.join("repo", path))
     check("#{path}: init and validate", okay, said)
-    check("#{path}: its locked hashes are all still there", (before.scan(/"(?:h1|zh):[^"]+"/) - dir.join("repo", path, ".terraform.lock.hcl").read.scan(/"(?:h1|zh):[^"]+"/)).empty?)
+    after = lock.read.scan(/"((?:h1|zh):[^"]+)"/).flatten
+    check("#{path}: its locked hashes are all still there", (before - after).empty?)
+    # Without it a worker unpacks the provider for each run: a hash to add to the lock files.
+    puts "      not locked yet, as Terraform works it out here from the registry's signed package: #{(after - before).join(', ')}" if (after - before).any?
     got
   end
   check("each provider was fetched once, whichever root came first", fetched.flatten.join.scan("hashicorp/vsphere").one?, fetched.inspect)
@@ -142,7 +146,7 @@ def offline_phase
     check("a half-written zip is refused", false)
   rescue Runs::Failure => e
     puts "      #{e.message}"
-    check("a half-written zip is refused, with the hosts it needs", e.message.match?(/hashicorp\/vsphere \S+ yet, and couldn't fetch it\. .*registry\.terraform\.io, releases\.hashicorp\.com \(443\)/))
+    check("a half-written zip is refused, with the hosts it needs", e.message.match?(/hashicorp\/vsphere \S+ yet, and couldn't fetch it: .*registry\.terraform\.io, releases\.hashicorp\.com \(443\)/))
   end
 end
 

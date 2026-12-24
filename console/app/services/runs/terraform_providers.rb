@@ -55,6 +55,7 @@ module Runs
       @cache = Pathname(env.fetch("TF_PLUGIN_CACHE_DIR"))
       @config = Pathname(env.fetch("TF_CLI_CONFIG_FILE"))
       @platform = platform
+      @folder = @config.dirname.join("providers", Digest::SHA256.hexdigest(@root.expand_path.to_s).first(12)) # the root's own: several may share a workspace
     end
 
     # Init's environment, once every locked provider is on this worker. run: runs a command, as Runs::Command#run. Raises
@@ -118,7 +119,7 @@ module Runs
 
     # The missing ones alone, named exactly, in a folder of their own: no module, state or credential is read.
     def fetch(missing, run)
-      folder = @config.dirname.join("provider-fetch")
+      folder = Pathname("#{@folder}-fetch")
       FileUtils.rm_rf(folder)
       FileUtils.mkdir_p(folder)
       wanted = missing.each_with_index.map { |provider, i| %(    p#{i} = {\n      source  = "#{provider.address}"\n      version = "#{provider.version}"\n    }\n) }.join
@@ -129,8 +130,8 @@ module Runs
       raise Runs::Failure.new("error", "the registry's #{strange.join(', ')} isn't the one the root's lock file has: nothing was run") if strange.any?
       return if left.empty?
 
-      raise Runs::Failure.new("error", "this worker doesn't have #{left.join(', ')} yet, and couldn't fetch #{left.one? ? 'it' : 'them'}. It needs outbound rules to " \
-                                       "#{left.flat_map(&:hosts).uniq.join(', ')} (443), once for each new version. Nothing was run", exit_status: status)
+      raise Runs::Failure.new("error", "this worker doesn't have #{left.join(', ')} yet, and couldn't fetch #{left.one? ? 'it' : 'them'}: see the log. If it couldn't connect, it needs outbound rules to " \
+                                       "#{left.flat_map(&:hosts).uniq.join(', ')} (443). Nothing was run", exit_status: status)
     ensure
       FileUtils.rm_rf(folder) if folder
     end
@@ -147,7 +148,7 @@ module Runs
     end
 
     def configure(found)
-      mirror = @config.dirname.join("providers")
+      mirror = @folder
       FileUtils.rm_rf(mirror)
       found.each_value do |path, package|
         FileUtils.mkdir_p(mirror.join(path).dirname)

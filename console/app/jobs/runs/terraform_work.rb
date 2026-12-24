@@ -554,9 +554,15 @@ module Runs
 
     # One terraform init at a time writes the shared plugin cache, which Terraform doesn't make safe for concurrent use
     # (review R76-5). A file lock, so it holds across the workers of an overlapping deploy, which share the volume.
+    # A run that waits says it is alive: behind a fetch, longer than Runs::STALE_AFTER would end it as interrupted.
+    PLUGIN_CACHE_POLL = 2
     def with_plugin_cache(&)
       File.open(self.class::PLUGIN_CACHE.().join(".lock"), File::RDWR | File::CREAT, 0o600) do |lock|
-        lock.flock(File::LOCK_EX)
+        until lock.flock(File::LOCK_EX | File::LOCK_NB)
+          raise Runs::Ended unless @run.beat!
+
+          sleep(self.class::PLUGIN_CACHE_POLL)
+        end
         yield
       end
     end
