@@ -192,6 +192,16 @@ RSpec.describe "Images", :signed_in, type: :request do
     end
   end
 
+  it "says on its system's card when the newest build failed, until one runs or passes" do
+    make = ->(week, state, **more) { Image.create!(family: "debian13", version: "debian13-2026-w#{week}", state:, created_at: week.weeks.from_now - 1.year, **facts, **more) }
+    make.(46, "built", built_at: 3.weeks.ago)
+    failed = make.(47, "failed", failure: "A security check didn't pass")
+    said = -> { get(images_path) && family("debian13").at_css("a.stt")&.then { [ _1.text.squish, _1["href"] ] } }
+    expect(said.call).to eq([ "Last build failed", image_path(failed) ])
+    make.(48, "built", built_at: 1.day.ago)
+    expect(said.call).to be_nil
+  end
+
   it "reads as many builds in as many queries" do
     count = lambda do
       total = 0

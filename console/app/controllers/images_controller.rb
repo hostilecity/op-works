@@ -13,6 +13,7 @@ class ImagesController < ApplicationController
     @used = Instance.current.where.not(ovf_path: nil).group(:ovf_path).count
     @instances = Instance.current.where.not(family: nil).group(:family).count
     @last_built_at = Image.built.group(:family).maximum(:built_at)
+    @failed = @families.filter_map { Image.of_family(_1.key).newest_first.where.not(state: "building").first }.select(&:failed?).index_by(&:family)
     @building = Run.where(job_type: "image_build", state: %w[queued running]).order(:id).to_a.index_by { _1.parameters["image"] }
     @next_build_at = Image.next_build_at
   end

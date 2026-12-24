@@ -468,7 +468,7 @@
   .tl .fx dt { font-size: 12.5px; color: #5f6368; line-height: 1.45; }
   .tl .fx dd { font-weight: 500; }
   .tl .fx a { color: #1967d2; }
-  .tl .fa { display: flex; align-items: center; gap: 16px; margin-left: auto; }
+  .tl .fam .fa { display: flex; align-items: center; gap: 16px; margin-left: auto; }
   .tl .c-im { grid-template-columns: minmax(190px,1.2fr) minmax(110px,.7fr) 80px 110px minmax(200px,1.2fr) 18px; }
   @media (max-width: 1200px) {
     .tl .c-im { grid-template-columns: minmax(150px,1.1fr) minmax(90px,.7fr) 95px minmax(150px,1.2fr) 18px; column-gap: 16px; }
@@ -481,9 +481,9 @@
   @media (max-width: 760px) {
     .tl .fam { flex-direction: column; align-items: stretch; }
     .tl .fx { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-    .tl .fa { margin: 0; flex-wrap: wrap; }
-    .tl .fa form { flex: 1; }
-    .tl .fa .bo { width: 100%; justify-content: center; }
+    .tl .fam .fa { margin: 0; flex-wrap: wrap; }
+    .tl .fam .fa form { flex: 1; }
+    .tl .fam .fa .bo { width: 100%; justify-content: center; }
   }
 
   /* Instances (NEW-LOOK; mockup instances-v3.html). Beside the menu, the system goes first, then the size. */

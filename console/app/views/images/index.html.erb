@@ -23,6 +23,7 @@
       </dl>
       <% if family.enabled? %>
         <div class="fa">
+          <% if run.nil? && (failed = @failed[family.key]) %><%= list_status :bad, "Last build failed", path: image_path(failed) %><% end %>
           <% if run %><%= list_status :run, run.running? ? "Building now" : "Queued", path: run_path(run) %><% end %>
           <%= button_to images_path(family: family.key), class: "bo", disabled: run.present? do %><%= icon(:refresh, size: 17) %>Build now<% end %>
         </div>
