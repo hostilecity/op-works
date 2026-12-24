@@ -52,6 +52,7 @@ Agreed with him too:
 - **A row** opens its instance's Disks tab. Its menu has Grow and Detach, which open there, where a reason is said when they can't be done. An unattached volume has Attach, with Grow and Delete in its menu. While a change of a disk is open, "See change" takes the place of both.
 - **The size** is beside System or Volume, as the bar's is the filesystem's, which is smaller.
 - **The filters** are System and Volumes, an instance, Nearly full and Not attached. `?show=attached`, from before, still works.
+- **Holds** is the services that keep data on the disk. The column is left out when nothing listed holds any.
 - **Beside the menu there is less room.** From 1360 px down what it holds goes, from 1160 px when it is full, and from 960 px rows are cards, which say when only if that is soon.
 
 ## Order

@@ -418,20 +418,23 @@
   }
 
   /* Disks (NEW-LOOK; mockup disks-v3.html). Beside the menu, what it holds goes first, then when it is full, unless that is soon. */
-  .tl .c-dk { grid-template-columns: minmax(200px,1.2fr) minmax(130px,.8fr) minmax(170px,1.1fr) minmax(100px,.6fr) minmax(95px,.55fr) 100px 30px; column-gap: 22px; }
+  .tl .c-dk { grid-template-columns: minmax(200px,1.5fr) minmax(125px,.75fr) minmax(150px,1fr) minmax(100px,.6fr) minmax(95px,.6fr) 98px 30px; column-gap: 20px; }
+  .tl .c-dk.bare { grid-template-columns: minmax(200px,1.5fr) minmax(130px,.8fr) minmax(170px,1.1fr) minmax(100px,.6fr) 98px 30px; }
+  .tl .c-dk .act { text-align: right; }
   .tl .c-use .ub { margin-bottom: 5px; }
   .tl .amb:not(.ico) { color: #8a5a00; }
   .tl .hot:is(.ce) { color: #c5221f; font-weight: 500; }
   @media (max-width: 1360px) {
-    .tl .c-dk { grid-template-columns: minmax(190px,1.2fr) minmax(120px,.8fr) minmax(150px,1fr) minmax(95px,.6fr) 100px 30px; }
+    .tl :is(.c-dk, .c-dk.bare) { grid-template-columns: minmax(190px,1.4fr) minmax(120px,.8fr) minmax(150px,1fr) minmax(95px,.6fr) 98px 30px; }
     .tl .cols.c-dk span:nth-child(5), .tl .c-dk .c-data { display: none; }
   }
   @media (max-width: 1160px) {
-    .tl .c-dk { grid-template-columns: minmax(170px,1.2fr) minmax(100px,.8fr) minmax(115px,1fr) 98px 30px; column-gap: 16px; }
+    .tl :is(.c-dk, .c-dk.bare) { grid-template-columns: minmax(170px,1.2fr) minmax(100px,.8fr) minmax(115px,1fr) 98px 30px; column-gap: 16px; }
     .tl .cols.c-dk span:nth-child(4), .tl .c-dk .c-full { display: none; }
   }
   @media (max-width: 960px) {
     .tl .c-dk .c-use { order: 3; }
+    .tl .c-dk .act { text-align: left; }
     .tl .c-dk .c-full.hot { display: block; }
     .tl .c-dk .c-full.hot::before { content: "Full by "; }
   }

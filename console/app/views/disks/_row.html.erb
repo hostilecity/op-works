@@ -1,14 +1,14 @@
 <%# One disk on Disks (NEW-LOOK; mockup disks-v3.html). Its one button is what it needs: Grow when it is nearly full, Attach
     when no instance has it, or the change open on it. The rest is in its menu. Everything of an attached one happens on
     its instance's Disks tab, which says why something can't be done. %>
-<%# locals: (row:, filters:, data:, ungrown:) %>
+<%# locals: (row:, css:, filters:, data:, ungrown:) %>
 <% instance, volume = row.instance, (row.volume unless row.system?) %>
 <% state, change = [ row.state, row.change ] unless row.system? %>
 <% key = row.system? ? "system_#{instance.id}" : (volume ? "volume_#{volume.id}" : "change_#{change.id}_#{row.name}") %>
 <% name = row.system? ? "System disk" : row.name %>
 <% size = row.system? ? instance.disk_gb : row.size_gb %>
 <% full_by = disk_full_by(row) %>
-<%= render layout: "shared/list_row", locals: { css: "c-dk", path: (disks_tab_path(instance) if instance), label: ("#{name} on #{instance.name}" if instance), id: key } do %>
+<%= render layout: "shared/list_row", locals: { css:, path: (disks_tab_path(instance) if instance), label: ("#{name} on #{instance.name}" if instance), id: key } do %>
   <div class="who c-disk">
     <%= disk_tile(row) %>
     <span>
@@ -20,7 +20,7 @@
   <div class="ce c-inst"><% if instance %><%= link_to instance.name, instance_path(instance) %> <small><%= tenant_label(instance.tenant) %></small><% else %><span class="none">Not attached</span> <small>From <%= volume_from(volume) %></small><% end %></div>
   <div class="c-use"><%= disk_bar(row) %><% if ungrown %><small class="amb" id="<%= key %>_ungrown">Filesystem not grown: <%= instance.name %> was off</small><% end %></div>
   <div class="ce c-full<%= " hot" if row.nearly_full? && row.filling? %>"><%= full_by || tag.span("—", class: "none") %></div>
-  <div class="ce c-data"><% if data.any? %><%= data.join(", ") %><% else %><span class="none">—</span><% end %></div>
+  <% if data %><div class="ce c-data"><% if data.any? %><%= data.join(", ") %><% else %><span class="none">—</span><% end %></div><% end %>
   <div class="act c-act"><% if change %><%= link_to "See change", change_request_path(change), class: "bs", "aria-label": "See #{name}'s change" %>
     <% elsif instance.nil? %><%= link_to "Attach", disks_list_path(filters, attach: volume.id), id: "attach_#{volume.id}", class: "bs", "aria-label": "Attach #{name}" %>
     <% elsif row.nearly_full? %><%= link_to "Grow", disks_tab_path(instance, dialog: "grow", volume: volume&.id), class: "bs", "aria-label": "Grow #{name} of #{instance.name}" %><% end %></div>

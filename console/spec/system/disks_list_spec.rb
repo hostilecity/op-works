@@ -9,6 +9,7 @@ RSpec.describe "Disks list", type: :system do
     new_tenant!("shop", posture: "public", vlan_id: 2801, subnet: "10.28.192.0/28", root_written: true, interface_identifier: "opt1")
     name = "an-instance-with-a-name-as-long-as-may-be"[0, 40]
     Instance.create!(tenant: "shop", name:, address: "module.x", in_git: true, in_state: true, power_state: "on", disk_gb: 1200, num_cpus: 2, memory_mb: 4096, observed_at: Time.current)
+    StoredCatalog.record!(catalog: ServiceCatalog.new(Rails.root.join("..")), commit_sha: "a" * 40)
     InstanceService.create!(tenant: "shop", name:, state: "generated", services: { "docker" => {}, "postgres" => {} }, commit_sha: "a" * 40, synced_at: Time.current)
     [ [ 900, 60 ], [ 1150, 0 ] ].each { |gb, days| SizeSample.create!(tenant: "shop", name:, kind: "filesystem", subject: "/", bytes: gb.gigabytes, capacity: 1200.gigabytes, taken_at: days.days.ago) }
     sign_in_in_browser
@@ -16,7 +17,11 @@ RSpec.describe "Disks list", type: :system do
   end
 
   it "fits from 320 to 2000 px" do
-    expect(page).to have_css(".tn", count: 2)
+    expect(page).to have_css(".tn.c-dk:not(.bare)", count: 2)
+    expect_to_fit
+    InstanceService.delete_all
+    visit disks_path
+    expect(page).to have_css(".tn.c-dk.bare", count: 2)
     expect_to_fit
   end
 

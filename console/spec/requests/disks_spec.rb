@@ -59,8 +59,14 @@ RSpec.describe "Disks", :signed_in, type: :request do
     use.("db-1", "shop", "/srv/orders", 71, 100, 50)
     use.("ledger-db", "payments", "/", 12, 40, 12)
     use.("ledger-db", "payments", "/srv/ledger", 99, 180, 80)
+    StoredCatalog.record!(catalog: ServiceCatalog.new(Rails.root.join("..")), commit_sha: "a" * 40)
+    { "runner-1" => [ "build", { "docker" => {} } ], "db-1" => [ "shop", { "docker" => {}, "postgres" => { "data_volume" => "orders" } } ], "ledger-db" => [ "payments", { "postgres" => { "data_volume" => "ledger" } } ] }.each do |name, (tenant, services)|
+      InstanceService.create!(tenant:, name:, state: "generated", services:, commit_sha: "a" * 40, synced_at: Time.current)
+    end
     get disks_path
     dump("list")
+    expect(rows.map { _1.at_css(".c-data").text.squish }).to eq([ "Docker data root", "Docker data root", "PostgreSQL data directory", "—", "PostgreSQL data directory", "—" ])
+    expect(page.css(".cols span").map(&:text)).to eq([ "Disk", "Instance", "Use", "Full by", "Holds" ])
     said = rows.map { |row| %w[.c-disk .c-inst .c-use .c-full .c-act].map { row.at_css(_1).text.squish } }
     expect(said).to eq([
       [ "System disk System, 40 GB, at /", "runner-1 build", "37.6 of 40 GB", 8.days.from_now.utc.strftime("%-d %B"), "Grow" ],
@@ -72,6 +78,9 @@ RSpec.describe "Disks", :signed_in, type: :request do
     ])
     expect(page.at_css("#disks_total").text).to start_with("430 GB on 6 disks, 227 GB of it used.")
     expect(page.at_css("main").text).not_to match(/Terraform|vSphere|vmdk/)
+    InstanceService.delete_all
+    get disks_path # nothing listed holds a service's data
+    expect([ page.css(".cols span").map(&:text), page.css(".c-data").size, rows.map { _1["class"] }.uniq ]).to eq([ [ "Disk", "Instance", "Use", "Full by" ], 0, [ "tn c-dk bare" ] ])
   end
 
   it "reads the whole list in the same few queries, however many disks" do

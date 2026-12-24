@@ -38,8 +38,8 @@ RSpec.describe "Disks: volumes", :signed_in, type: :request do
 
   def rows = page.css(".tl .tn")
 
-  # Its disk, its instance, its use and what it holds.
-  def cells(row) = %w[.c-disk .c-inst .c-use .c-data].map { row.at_css(_1).text.squish }
+  # Its disk, its instance and its use.
+  def cells(row) = %w[.c-disk .c-inst .c-use].map { row.at_css(_1).text.squish }
 
   def counts = page.css(".segs a, .need").map { _1.text.squish }
 
@@ -61,7 +61,7 @@ RSpec.describe "Disks: volumes", :signed_in, type: :request do
                                                                          [ "Open db-1", instance_path(db) ] ])
     expect(attached.at_css(".hit")["href"]).to eq(instance_path(db, tab: "disks"))
     unattached = page.at_css("#volume_#{kept.id}")
-    expect(cells(unattached)[2..]).to eq([ "Not in use", "—" ])
+    expect(cells(unattached)[2..]).to eq([ "Not in use" ])
     expect([ unattached.at_css(".hit"), unattached.at_css(".ico")["class"] ]).to eq([ nil, "ico gry" ])
     expect(unattached.at_css("a#attach_#{kept.id}")["href"]).to eq(disks_path(attach: kept.id))
     expect(counts).to eq([ "All5", "System3", "Volumes2", "Nearly full0", "Not attached1" ])
@@ -124,11 +124,11 @@ RSpec.describe "Disks: volumes", :signed_in, type: :request do
     other.update!(removed_at: Time.current)
     get disks_path
     logs = page.at_css("#change_#{adding.id}_logs")
-    expect(cells(logs)).to eq([ "logs Adding Volume, 10 GB, at /srv/logs", "db-1 fleet (Legacy) Legacy", "Not there yet", "—" ])
+    expect(cells(logs)).to eq([ "logs Adding Volume, 10 GB, at /srv/logs", "db-1 fleet (Legacy) Legacy", "Not there yet" ])
     expect(logs.css(".c-act a, .mr a").map { [ _1.text, _1["href"] ] }).to eq([ [ "See change", change_request_path(adding) ] ])
     expect(logs.at_css(".hit")["href"]).to eq(instance_path(db, tab: "disks"))
     taking = page.at_css("#change_#{attaching.id}_data")
-    expect(cells(taking)).to eq([ "data Attaching Volume, 50 GB, at /srv/data", "web-1 fleet (Legacy) Legacy", "Not there yet", "—" ])
+    expect(cells(taking)).to eq([ "data Attaching Volume, 50 GB, at /srv/data", "web-1 fleet (Legacy) Legacy", "Not there yet" ])
     expect(page.at_css("#volume_#{kept.id}")).to be_nil
     expect(counts).to eq([ "All5", "System2", "Volumes3", "Nearly full0", "Not attached0" ])
   end

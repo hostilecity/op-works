@@ -18,9 +18,12 @@
   <% if @rows.empty? %>
     <div class="blank" id="no_disks"><% if @filters.compact.any? %><strong>Nothing matches</strong><%= link_to "Show all", disks_path, class: "text-primary" %><% else %><strong>No disks yet</strong><small>An instance's are here once it is requested.</small><% end %></div>
   <% else %>
-    <%= list_columns "c-dk", "Disk", "Instance", "Use", "Full by", "Holds" %>
+    <%# No Holds where nothing listed has a service's data. %>
+    <% held = @rows.map { @disks.data(_1) } %>
+    <% css = held.any?(&:any?) ? "c-dk" : "c-dk bare" %>
+    <%= list_columns css, "Disk", "Instance", "Use", "Full by", *("Holds" if held.any?(&:any?)) %>
     <ul class="list" role="list">
-      <% @rows.each do |row| %><%= render "disks/row", row:, filters: @filters, data: @disks.data(row), ungrown: @disks.ungrown?(row) %><% end %>
+      <% @rows.zip(held) do |row, data| %><%= render "disks/row", row:, css:, filters: @filters, data: (data if held.any?(&:any?)), ungrown: @disks.ungrown?(row) %><% end %>
     </ul>
   <% end %>
 </div>
