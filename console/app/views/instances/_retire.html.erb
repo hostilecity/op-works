@@ -1,13 +1,11 @@
-<%# The Settings tab's Retire card (SETTINGS-TAB, P2-RESIZE-RETIRE, FR-2.3; mockups settings-tab*.html): Retire, whose
+<%# The Settings tab's Retire line (SETTINGS-TAB, P2-RESIZE-RETIRE, FR-2.3; mockups settings-tab*.html): Retire, whose
     dialog says what is kept and what goes, and takes the name typed. %>
 <%# locals: (instance:, retire:) %>
-<section class="setting gone" id="retire" aria-labelledby="retire_heading">
+<div class="setting" id="retire">
   <div class="setting-row">
-    <div class="min-w-0">
-      <h2 id="retire_heading">Retire instance</h2>
-      <p>Removes <%= instance.name %> and its system disk</p>
-    </div>
-    <%= render "setting_act", instance:, action: :retire, request: retire, label: "Retire", css: "btn-danger-outline" %>
+    <h3 id="retire_heading">Retire instance</h3>
+    <div class="setting-state">Removes <%= instance.name %> and its system disk</div>
+    <%= render "setting_act", instance:, action: :retire, request: retire, label: "Retire", css: "bs bad" %>
   </div>
   <%= render "setting_status", instance:, action: :retire, request: retire %>
-</section>
+</div>

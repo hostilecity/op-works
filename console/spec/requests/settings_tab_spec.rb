@@ -38,9 +38,9 @@ RSpec.describe "Settings tab", :signed_in, type: :request do
     File.write(File.join(ENV["SETTINGS_DUMPS"], "#{name}.html"), response.body)
   end
 
-  # No card or dialog names a mechanism (screen principles; owner, 2026-12-21).
+  # No line or dialog names a mechanism (screen principles; owner, 2026-12-21), but the closed Details.
   after do
-    shown = response&.media_type == "text/html" ? page.css(".settings, dialog.svc-dialog").map(&:text).join(" ") : ""
+    shown = response&.media_type == "text/html" ? page.tap { |shown| shown.css("#instance_details").remove }.css(".settings, dialog.svc-dialog").map(&:text).join(" ") : ""
     expect(shown).not_to match(/pull request|\bplan\b|\bapply\b|\bapplied\b|\bADR\b|\.tf\b|tf-config|worker/i)
   end
 
@@ -78,18 +78,22 @@ RSpec.describe "Settings tab", :signed_in, type: :request do
   end
 
   describe "the tab" do
-    before { new_tenant!("shop", root_written: true, interface_identifier: "opt9") }
+    before do
+      new_tenant!("shop", root_written: true, interface_identifier: "opt9")
+      Integration.transaction { Integration.for("vsphere").change!(settings: { server: "esxi.lan", user: "svc-console" }, secret: "vsphere-#{'p' * 20}", actor: operator) }
+    end
 
     it "has one row per setting, in order, each opening its dialog, and no Resize in the header" do
       settings
       dump("tab")
-      expect(page.css(".settings > section h2").map(&:text)).to eq([ "Name", "Size", "Image", "Tenant", "Retire instance" ])
-      expect(page.css(".settings > section h2").map { _1["id"] }).to eq(%w[rename_heading resize_heading rebuild_heading move_heading retire_heading])
+      expect(page.css(".settings > .card").map { |card| card.css("h3").map(&:text) }).to eq([ %w[Name Size Tenant], %w[Reboot Image], [ "Retire instance" ], [] ])
+      expect(page.css(".settings h3").map { _1["id"] }).to eq(%w[rename_heading resize_heading move_heading reboot_heading rebuild_heading retire_heading])
+      expect(page.at_css(".settings > .gone").css(".setting").map { _1["id"] }).to eq(%w[retire]) # apart from the rest
       expect(text("#resize .setting-state")).to eq("2 vCPU · 4 GB")
       expect(text("#move .setting-state")).to eq("fleet")
       expect(text("#retire")).to eq("Retire instance Removes db-1 and its system disk Retire")
       expect(page.css(".settings a.setting-act").map { [ _1.text, _1["href"] ] })
-        .to eq([ [ "Rename", "rename" ], [ "Resize", "resize" ], [ "Rebuild", "rebuild" ], [ "Retire", "retire" ] ].map { |label, name| [ label, instance_path(db, tab: "settings", dialog: name) ] })
+        .to eq([ [ "Rename", "rename" ], [ "Resize", "resize" ], [ "Reboot", "reboot" ], [ "Rebuild", "rebuild" ], [ "Retire", "retire" ] ].map { |label, name| [ label, instance_path(db, tab: "settings", dialog: name) ] })
       expect(text("#move_blocked")).to eq("Can't move with volumes") # owner, 2026-12-21
       expect(page.at_css("#move_blocked a")["href"]).to eq(instance_path(db, tab: "disks"))
       expect(page.css(".setting-foot").map { _1.text.squish }).to eq([ "Volumes and data are kept. Backed up first." ])
@@ -187,7 +191,7 @@ RSpec.describe "Settings tab", :signed_in, type: :request do
       db.update!(in_git: false, observed_at: 1.minute.from_now)
       settings
       expect(page.at_css("#retire_state")).to be_nil
-      expect(page.css(".setting-why").map(&:text)).to eq([ "Already being removed" ] * 5)
+      expect(page.css(".setting-why").map(&:text)).to eq([ "Already being removed" ] * 6)
       expect(page.css(".setting-why a")).to be_empty # it may be an earlier instance's retire
     end
 
@@ -204,10 +208,30 @@ RSpec.describe "Settings tab", :signed_in, type: :request do
       expect(text("#move_blocked")).to eq("Powered off: start it first")
     end
 
+    it "has Reboot, or why not, with the state it is in, and what it is made of in closed details" do
+      settings
+      expect(text("#reboot")).to eq("Reboot Running Reboot")
+      expect(page.at_css("#restart_open")["href"]).to eq(instance_path(db, tab: "settings", dialog: "reboot"))
+      details = page.at_css("details#instance_details")
+      expect([ details["open"], details.css("dt").map(&:text), details.css("dd").map { _1.text.squish }.drop(1) ]).to eq([ nil, [ "Image", "vSphere guest ID", "File" ], %w[debian11_64Guest tf-config/tenants/fleet/instance_db-1.tf] ])
+      expect(details.css("dd").first.text.squish).to eq("debian13-2026-w47 built 7 days ago")
+      expect(details.at_css("dd a")["href"]).to eq(image_path(Image.find_by!(version: "debian13-2026-w47")))
+      db.update!(ovf_path: Image.find_by!(version: "debian13-2026-w51").ova_path)
+      settings
+      expect(page.css("#instance_details dd").first.text.squish).to eq("debian13-2026-w51 built 7 days ago, the default")
+      db.update!(power_state: "off", guest_id: nil, ovf_path: nil)
+      settings
+      expect(text("#reboot")).to eq("Reboot Stopped Powered off: can't reboot")
+      expect(page.css("#instance_details dd").first.text.squish).to start_with("None recorded")
+      db.update!(ovf_path: "/Users/me/debian.ova")
+      settings
+      expect(page.css("#instance_details dd").first.text.squish).to eq("/Users/me/debian.ova not a console build")
+    end
+
     it "says an instance declared by hand without a file of its own is managed by hand" do
       web.update!(address: 'module.nodes["web-1"]')
       settings(web)
-      expect(page.css(".setting-why").map(&:text)).to eq(%w[renamed resized rebuilt moved retired].map { "Managed by hand: can't be #{_1} here" })
+      expect(page.css(".setting-why").map(&:text)).to eq(%w[renamed resized moved rebuilt retired].map { "Managed by hand: can't be #{_1} here" })
     end
 
     it "asks again for the size a failed resize wanted, and goes on at its change once it is merged" do

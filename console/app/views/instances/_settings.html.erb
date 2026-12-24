@@ -1,0 +1,22 @@
+<%# The Settings tab (SETTINGS-TAB, NEW-LOOK): a line and a button per setting, in cards, the detail in the button's dialog
+    (mockups settings-tab*.html for the dialogs and states). What removes the instance is apart, at the foot, and what is
+    seldom needed is closed. Laid out for a page in .tl. %>
+<%# locals: (instance:) %>
+<div class="settings">
+  <section class="card" aria-labelledby="settings_instance">
+    <h2 id="settings_instance" class="sr-only">Instance</h2>
+    <%= render "instances/rename", instance:, rename: @rename %>
+    <%= render "instances/resize", instance:, resize: @resize %>
+    <%= render "instances/move", instance:, move: @move %>
+  </section>
+  <section class="card" aria-labelledby="settings_system">
+    <h2 id="settings_system" class="sr-only">System</h2>
+    <%= render "instances/reboot", instance: %>
+    <%= render "instances/rebuild", instance:, rebuild: @rebuild %>
+  </section>
+  <section class="card gone" aria-labelledby="settings_remove">
+    <h2 id="settings_remove" class="sr-only">Remove</h2>
+    <%= render "instances/retire", instance:, retire: @retire %>
+  </section>
+  <section class="card" aria-label="Details"><%= render layout: "shared/details", locals: { id: "instance_details" } do %><%= render "instances/technical", instance: %><% end %></section>
+</div>

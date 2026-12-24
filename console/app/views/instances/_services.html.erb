@@ -57,7 +57,7 @@
           segments: { label: "Show", items: [ [ nil, "All", in_category.size ], [ "installed", "Installed", in_category.count(&:installed_group?) ], [ "available", "Available", in_category.count { !_1.installed_group? } ] ]
                                               .map { |key, label, count| [ label, link.(show: key), count, filters[:show] == key ] } },
           selects: [ { name: :category, label: "Category", id: "services_category",
-                       options: options_for_select([ [ "Any category", "" ], *marketplace.categories(searched).map { |key, count| [ "#{ServiceCatalog::CATEGORIES.fetch(key)} (#{count})", key ] } ], filters[:category]) } ],
+                       options: options_for_select([ [ "Any category", "" ], *service_categories(marketplace, searched, filters[:category]).map { |key, count| [ "#{ServiceCatalog::CATEGORIES.fetch(key)} (#{count})", key ] } ], filters[:category]) } ],
           clear: (link.(q: nil, show: nil, category: nil) if filters.compact.any?) %>
     <% if shown.empty? %>
       <div class="blank" id="no_services"><strong><%= filters[:q] ? "No service matches \"#{filters[:q]}\"." : "No service here." %></strong><small>Services are Ansible roles added by a reviewed pull request (ADR 0009).</small></div>

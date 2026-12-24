@@ -63,7 +63,7 @@ RSpec.describe "Rename", :signed_in, type: :request do
   describe "the Name card" do
     it "comes first, with the name, the DNS name and Rename" do
       settings
-      expect(page.css(".settings > section").first["id"]).to eq("rename")
+      expect(page.css(".settings .setting").first["id"]).to eq("rename")
       expect(text("#rename .setting-state")).to eq("web-1 · web-1-vm.example.net")
       expect(page.at_css("#rename_open")["href"]).to eq(instance_path(web, tab: "settings", dialog: "rename"))
       expect(page.at_css("#rename_dialog")).to be_nil
