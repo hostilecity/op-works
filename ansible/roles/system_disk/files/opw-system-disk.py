@@ -86,6 +86,14 @@ def is_partition(name):
     return (Path("/sys/class/block") / name / "partition").exists()
 
 
+def number_of(name):
+    return int(re.search(r"(\d+)$", name)[1])
+
+
+def partition_name(disk, number):
+    return f"{disk}{'p' if disk[-1].isdigit() else ''}{number}"
+
+
 def disk_of(name):
     return (Path("/sys/class/block") / name).resolve().parent.name
 
@@ -303,18 +311,19 @@ def table_names(disk):
 
 
 def tell_kernel(layout, gone=()):
-    """The kernel's own list of partitions, which it can't read again while the disk is in use."""
+    """The kernel's own list of partitions, which it can't read again while the disk is in use. gone: their numbers."""
     device = f"/dev/{layout.disk}"
-    for name in sorted(gone, key=lambda n: -int(re.search(r"(\d+)$", n)[1])):
+    for gone_number in sorted(gone, reverse=True):
+        name = partition_name(layout.disk, gone_number)
         if not (Path("/sys/class/block") / name).exists():
             continue
         for _ in range(5):
-            if run("partx", "--delete", "--nr", re.search(r"(\d+)$", name)[1], device, check=False).returncode == 0:
+            if run("partx", "--delete", "--nr", gone_number, device, check=False).returncode == 0:
                 break
             time.sleep(1)
         else:
             raise Refused(f"the kernel still uses {name}, which the partition table no longer has: try again, or restart the instance")
-    number = re.search(r"(\d+)$", layout.partition)[1]
+    number = number_of(layout.partition)
     size = next(p for p in json.loads(run("sfdisk", "--json", device))["partitiontable"]["partitions"] if Path(p["node"]).name == layout.partition)["size"]
     if sectors(layout.partition) < size:
         run("partx", "--update", "--nr", number, device)
@@ -365,7 +374,7 @@ def move_swap(layout):
         if not first:
             fits_in_memory(layout)
         save_table(layout)
-        journal = {"size": size, "first": first, "names": sorted(layout.names()), "nodes": [p["node"] for p in layout.swaps], "gone": [Path(p["node"]).name for p in layout.gone],
+        journal = {"size": size, "first": first, "names": sorted(layout.names()), "gone": [number_of(p["node"]) for p in layout.gone],  # by number: after a restart the disk may have another name
                    "fstab": FSTAB.read_text() if FSTAB.exists() else "", "resume": RESUME.read_text() if RESUME.exists() else None}
         durable(JOURNAL, json.dumps(journal))
         layout.journal = journal
@@ -374,18 +383,18 @@ def move_swap(layout):
         try:
             if journal["first"]:
                 swap_to_file(journal)
-            fstab_to_file(journal)
+            fstab_to_file({**journal, "names": {*journal["names"], *layout.names()}})
             step("fstab")
-            for node in journal["nodes"]:
-                if str(Path(node).resolve()) in active_swaps():
-                    run("swapoff", node)
+            for p in layout.swaps:
+                if str(Path(p["node"]).resolve()) in active_swaps():
+                    run("swapoff", p["node"])
             step("swapoff")
             if journal["first"]:
                 forget_resume()
             rewrite(layout, layout.own, layout.gone)
         except (Refused, OSError):
             if all(Path(p["node"]).name in table_names(layout.disk) for p in layout.gone):
-                put_back(journal)  # nothing was taken away
+                put_back(layout)  # nothing was taken away
             raise
         step("table")
 
@@ -397,13 +406,14 @@ def fits_in_memory(layout):
         raise Refused(f"there is no room on it for a swap file, and {used // MIB} MB is swapped out, which doesn't fit in memory now")
 
 
-def put_back(journal):
+def put_back(layout):
     """The swap partition is still there: used as before."""
+    journal = layout.journal
     durable(FSTAB, journal["fstab"], 0o644)
     reload_systemd()
-    for node in journal["nodes"]:
-        if str(Path(node).resolve()) not in active_swaps():
-            run("swapon", node, check=False)
+    for p in layout.swaps:
+        if str(Path(p["node"]).resolve()) not in active_swaps():
+            run("swapon", p["node"], check=False)
     path = ROOT / SWAPFILE.lstrip("/")
     if str(path.resolve()) in active_swaps():
         run("swapoff", path)
@@ -494,7 +504,7 @@ def locked(disk):
 def grow_partition(layout):
     """Makes the root partition longer, in the table and in the kernel. Whether swap is moved for it."""
     journal = layout.journal
-    moving = layout.layout == "swap" or (journal is not None and "nodes" in journal)
+    moving = layout.layout == "swap" or (journal is not None and "gone" in journal)
     if moving:
         why = layout.swap_refusal() if layout.swaps else None
         if why:

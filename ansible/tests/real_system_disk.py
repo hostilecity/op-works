@@ -151,8 +151,11 @@ class RealSystemDiskTest(unittest.TestCase):
             self.device = None
 
     def restart(self):
+        """Its disk has another name than before, as sda may be sdb after a real one."""
         self.stop()
+        taken = sh("losetup", "-f", "--show", self.bin / "systemctl").stdout.strip()
         self.attach()
+        sh("losetup", "-d", taken)
         if self.lvm:
             sh("pvscan", "--cache", check=False)
             sh("vgchange", "-ay", VG)
