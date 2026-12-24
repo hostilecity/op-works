@@ -226,6 +226,8 @@ class TenantAccessRequest
   end
 
   def after_allow_from(state)
+    raise ArgumentError, "choose an instance's exposed port" if params["target"].blank?
+
     source = "tenant:#{params['source_tenant']}"
     rule = state["rules"].find { _1["from"] == "tenant" && _1["source"] == params["source_tenant"].to_s }
     unless rule
@@ -251,6 +253,8 @@ class TenantAccessRequest
     # Only aliases the owner made in OPNsense, as the latest sync found them (FR-6.5).
     found = OpnsenseAlias.present.where(name: aliases).index_by(&:name)
     ports, protocol = params["ports"].to_s.strip.tr("-", ":"), params["protocol"].to_s
+    raise ArgumentError, "the port must be a port or a range" unless Generated::TenantAccessFile.port?(ports)
+
     reached = state["egress"].filter_map { _1["alias"] if _1.values_at("ports", "protocol") == [ ports, protocol ] }
     refused = aliases.filter_map do |name|
       if !found.key?(name) then "#{name} isn't an alias OPNsense listed at the last sync: make it in OPNsense, then Sync now"

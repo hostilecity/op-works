@@ -37,6 +37,13 @@ module Generated
 
     def self.new_id(kind) = AccessFile.new_id(kind)
 
+    # One port, or a range as the file has it (8000:8010).
+    def self.port?(value)
+      return false unless value.is_a?(String) && AccessFile::PORT.match?(value)
+
+      value.split(":").map(&:to_i).then { |nums| nums.all? { (1..65_535).cover?(_1) } && (nums.size == 1 || nums[0] < nums[1]) }
+    end
+
     # A note as it's saved: shown in one table cell and written into the file, so line breaks and tabs become one space and
     # every other control character goes, then trimmed to REASON characters.
     def self.note(value) = value.to_s.gsub(/[\t\n\r\v\p{Zl}\p{Zp}]+/, " ").gsub(/[[:cntrl:]]/, "").strip.first(AccessFile::REASON)
@@ -225,11 +232,7 @@ module Generated
       { "from" => from, "to" => to }
     end
 
-    def port?(value)
-      return false unless value.is_a?(String) && AccessFile::PORT.match?(value)
-
-      value.split(":").map(&:to_i).then { |nums| nums.all? { (1..65_535).cover?(_1) } && (nums.size == 1 || nums[0] < nums[1]) }
-    end
+    def port?(value) = self.class.port?(value)
 
     def quote(value) = value.to_s.to_json
 

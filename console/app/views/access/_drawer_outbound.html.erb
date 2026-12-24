@@ -6,7 +6,7 @@
 <% form = attempt.is_a?(TenantAccessRequest) && %w[egress allow_from].include?(attempt.operation) ? attempt : rules.form %>
 <% close_url = tenant_access_url(tenant) %>
 <% picked = access_value("destination") %>
-<% kind = params[:destination_type] == "port" || picked.to_s.start_with?("port:") ? "port" : "alias" %>
+<% kind = (params[:destination_type].presence || picked.to_s.split(":").first) == "port" ? "port" : "alias" %>
 <% aliases = outbound_alias_choices(rules) %>
 <% preset = AccessHelper::OUTBOUND_PRESETS.find { _1.first == params[:preset].to_s } || AccessHelper::OUTBOUND_PRESETS.first %>
 <% ports = outbound_port_choices(rules) %>

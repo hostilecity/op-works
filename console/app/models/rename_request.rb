@@ -219,7 +219,13 @@ class RenameRequest
   def open_change
     ChangeRequest.open_on([ instance.tenant, *(Tenants::Roots::NETWORK if ruled?) ], except: @change&.id).first ||
       ChangeRequest.pending.where(target_path: tunnels.map(&:path)).where.not(id: @change&.id).order(:id).first ||
-      ChangeRequest.unprepared_tenant_accesses.find { |change| change.tenant_access_entries.values.compact.any? { names_it?(_1) } } # its file has the old name
+      kept_rules
+  end
+
+  # A failed change that keeps its rules, tried again after the rename, would write its file as it was before: one of a file
+  # the rename writes, whether or not it still names the instance, or one that names it.
+  def kept_rules
+    ChangeRequest.unprepared_tenant_accesses.find { |change| change.tenant_access_entries.any? { |key, state| rules.key?(key) || (state && names_it?(state)) } }
   end
 
   # Whether a rule names it, on main or in an open change.
