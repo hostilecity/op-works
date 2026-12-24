@@ -805,6 +805,7 @@
   .tl .card > .set:only-child { padding: 0; }
   .tl .ch > span { color: #5f6368; }
   .tl .pg-table { font-size: 14px; }
+  .tl .pg-table .stt { white-space: nowrap; }
   .tl .pg-table th { border-color: #e9edf1; font-weight: 400; }
   .tl .pg-table td { border-color: #e9edf1; padding: 10px 12px 10px 0; vertical-align: middle; }
   .tl .c-dk { grid-template-columns: minmax(0, 1.7fr) minmax(150px, 1fr) 112px; }
@@ -822,7 +823,7 @@
     .tl .c-dk .act { justify-content: flex-start; }
     .tl .c-dk .why { order: 2; margin: 0; }
   }
-  @media (max-width: 760px) {
+  @media (max-width: 960px) {
     .tl .figs { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .tl .figs > div { padding: 12px 14px; }
     .tl .figs > div:nth-child(odd) { border-left: 0; }
