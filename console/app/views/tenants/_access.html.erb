@@ -1,4 +1,4 @@
-<%# A tenant's Access tab (ACCESS-PORTS; mockups access-v4-tenant.html, access-v4-tenant-states.html): its inbound
+<%# A tenant's Access tab (ACCESS-PORTS, NEW-LOOK; states in mockups access-v4-tenant-states.html): its inbound
     rules, each a source and the VM ports it reaches, and its outbound rules, from its access file
     (access_tenant_<name>.tf) as main has it and as its open change would leave it. A rule added, edited or removed
     opens a change, or joins the one waiting for approval. A legacy tenant is read-only; a tenant whose VMs still have
@@ -8,83 +8,75 @@
 <% refusal = rules.refusal %>
 <% attempt = @access_attempt %>
 <% if tenant.legacy? %>
-  <p class="legacy-note"><%= icon(:info, size: 16) %><span><%= name %> is a legacy tenant: read-only.</span></p>
+  <p class="aside-note" id="read_only"><%= name %> is a legacy tenant: read-only.</p>
 <% elsif rules.unmigrated? %>
   <% migration = rules.migration %>
-  <div class="pend-bar" role="status" id="migration">
-    <%= icon(:branch, size: 18) %>
-    <span><b>These rules are still in <%= rules.form.unmigrated.to_sentence %>'s own access <%= rules.form.unmigrated.one? ? "file" : "files" %>.</b>
-      Move them into <%= name %>'s file: one change whose plan only moves and updates in place.<% if (why = migration.refusal) %> <span class="block"><%= why %></span><% end %></span>
-    <% unless migration.refusal %><%= button_to "Move into #{name}'s file", migrate_tenant_access_path(tenant.name), class: "btn btn-sm ml-auto", form_class: "ml-auto" %><% end %>
+  <div class="ask" role="status" id="migration">
+    <span class="q" aria-hidden="true"><%= icon(:branch, size: 17) %></span>
+    <span><strong>These rules are still in <%= rules.form.unmigrated.to_sentence %>'s own access <%= rules.form.unmigrated.one? ? "file" : "files" %>.</strong>
+      <small>Move them into <%= name %>'s file: one change whose plan only moves and updates in place.</small><% if (why = migration.refusal) %> <small><%= why %></small><% end %></span>
+    <% unless migration.refusal %><%= button_to "Move into #{name}'s file", migrate_tenant_access_path(tenant.name), class: "bs" %><% end %>
   </div>
 <% end %>
 <% if attempt&.errors&.any? && access_drawer.nil? %>
   <div class="notice-alert" role="alert">Nothing was opened. <%= attempt.errors.full_messages.to_sentence %></div>
 <% end %>
-<%= render "access/pending", changes: rules.changes %>
+<%# The page's banner has the one that waits for him already, unless there is more to say of it. %>
+<%= render "access/pending", changes: rules.changes.reject { _1 == tenant_row.status.target && _1.failure.blank? } %>
 <% exposed = rules.exposed %>
 <% nothing_exposed = rules.inbound.empty? && exposed.empty? && !tenant.legacy? %>
 <% add_refusal = refusal || (exposed.empty? ? "Expose a port on one of #{name}'s instances first." : nil) %>
-<div class="side">
-  <section class="card" aria-labelledby="inbound_heading">
-    <div class="ch">
-      <h2 id="inbound_heading">Inbound rules</h2>
-      <% unless tenant.legacy? %>
-        <%= render "access/add_button", label: "Add inbound rule", href: tenant_access_url(tenant, drawer: "inbound"), refusal: add_refusal, id: "add_inbound", primary: true,
-                                           described_by: (nothing_exposed && refusal.nil? ? "nothing_exposed_why" : nil) %>
-      <% end %>
-    </div>
-    <% if nothing_exposed %>
-      <div class="rules-empty">
-        <h3>No exposed ports</h3>
-        <p id="nothing_exposed_why">
-          <% if rules.vms.any? %>Expose a port on <%= html_sentence(rules.vms.map { link_to(_1.name, instance_path(_1, anchor: "network_heading"), class: "lk") }, last: " or ") %> first.
-          <% else %><%= name %> has no instances yet.<% end %>
-        </p>
-      </div>
-    <% elsif rules.inbound.empty? %>
-      <div class="rules-empty"><h3>No inbound rules</h3></div>
-    <% else %>
-      <div class="overflow-x-auto md:overflow-visible">
-        <table class="rules r4">
-          <thead><tr><th scope="col">Source</th><th scope="col"><span class="sr-only">to</span></th><th scope="col">Targets</th><th scope="col">Note</th><th scope="col">Status</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
-          <tbody>
-            <% (rules.inbound + rules.inbound_builtins).each do |row| %><%= render "access/inbound_row", row:, tenant:, actionable: refusal.nil? %><% end %>
-          </tbody>
-        </table>
-      </div>
-    <% end %>
-  </section>
-  <section class="card" aria-labelledby="outbound_heading">
-    <div class="ch">
-      <h2 id="outbound_heading">Outbound rules</h2>
-      <% unless tenant.legacy? %>
-        <%= render "access/add_button", label: "Add outbound rule", href: tenant_access_url(tenant, drawer: "outbound"), refusal:, id: "add_outbound" %>
-      <% end %>
-    </div>
-    <% if rules.outbound.empty? && rules.outbound_builtins.empty? %>
-      <p class="text-sm text-muted">None.</p>
-    <% else %>
-      <div class="overflow-x-auto md:overflow-visible">
-        <table class="rules r4o">
-          <thead><tr><th scope="col">Destination</th><th scope="col">Port</th><th scope="col">Note</th><th scope="col">Status</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
-          <tbody>
-            <% (rules.outbound + rules.outbound_builtins).each do |row| %><%= render "access/outbound_row", row:, tenant:, actionable: refusal.nil? %><% end %>
-          </tbody>
-        </table>
-      </div>
-    <% end %>
+<section aria-labelledby="inbound_heading">
+  <div class="ch lh">
+    <h2 id="inbound_heading">Inbound rules</h2>
     <% unless tenant.legacy? %>
-      <% if (failed = OpnsenseAlias.failed_sync) %>
-        <p class="sync-failed" id="alias_sync_failed"><%= status(:warn, "") %><span>Reading OPNsense's aliases failed <%= time_ago(failed.finished_at || failed.created_at) %>: <%= OpnsenseAlias.why_failed(failed) %>. <%= link_to "See the run", run_path(failed), class: "lk" %></span></p>
-      <% end %>
-      <div class="mt-2.5 flex flex-wrap items-center gap-1 text-xs text-muted">
-        <span><%= (synced = OpnsenseAlias.last_synced_at) ? "Aliases synced from OPNsense #{time_ago_in_words(synced)} ago" : "OPNsense's aliases haven't been read yet" %> ·</span>
-        <%= button_to "Sync now", sync_aliases_path, method: :post, params: { tenant_key: tenant.key }, class: "cursor-pointer text-primary underline", form: { class: "inline" } %>
-      </div>
+      <%= render "access/add_button", label: "Add inbound rule", href: tenant_access_url(tenant, drawer: "inbound"), refusal: add_refusal, id: "add_inbound",
+                                         described_by: (nothing_exposed && refusal.nil? ? "nothing_exposed_why" : nil) %>
     <% end %>
-  </section>
-</div>
+  </div>
+  <% if nothing_exposed %>
+    <div class="blank low"><strong>No exposed ports</strong>
+      <p id="nothing_exposed_why">
+        <% if rules.vms.any? %>Expose a port on <%= html_sentence(rules.vms.map { link_to(_1.name, instance_path(_1, anchor: "network_heading"), class: "lk") }, last: " or ") %> first.
+        <% else %><%= name %> has no instances yet.<% end %>
+      </p>
+    </div>
+  <% elsif rules.inbound.empty? %>
+    <div class="blank low"><strong>No inbound rules</strong></div>
+  <% else %>
+    <% rows = rules.inbound + rules.inbound_builtins %>
+    <% noted = rules_noted?(rows) %>
+    <% css = "c-ri#{" bare" unless noted}" %>
+    <%= list_columns css, "From", "To", *("Note" if noted), "Status", "" %>
+    <ul class="list" role="list"><% rows.each do |row| %><%= render "access/inbound_row", row:, css:, noted:, tenant:, actionable: refusal.nil? %><% end %></ul>
+  <% end %>
+</section>
+<section aria-labelledby="outbound_heading">
+  <div class="ch lh">
+    <h2 id="outbound_heading">Outbound rules</h2>
+    <% unless tenant.legacy? %>
+      <%= render "access/add_button", label: "Add outbound rule", href: tenant_access_url(tenant, drawer: "outbound"), refusal:, id: "add_outbound" %>
+    <% end %>
+  </div>
+  <% rows = rules.outbound + rules.outbound_builtins %>
+  <% if rows.empty? %>
+    <div class="blank low"><strong>No outbound rules</strong></div>
+  <% else %>
+    <% noted = rules_noted?(rows) %>
+    <% css = "c-ro#{" bare" unless noted}" %>
+    <%= list_columns css, "To", "Ports", *("Note" if noted), "Status", "" %>
+    <ul class="list" role="list"><% rows.each do |row| %><%= render "access/outbound_row", row:, css:, noted:, tenant:, actionable: refusal.nil? %><% end %></ul>
+  <% end %>
+  <% unless tenant.legacy? %>
+    <% if (failed = OpnsenseAlias.failed_sync) %>
+      <p class="sync-failed" id="alias_sync_failed"><%= status(:warn, "") %><span>Reading OPNsense's aliases failed <%= time_ago(failed.finished_at || failed.created_at) %>: <%= OpnsenseAlias.why_failed(failed) %>. <%= link_to "See the run", run_path(failed), class: "lk" %></span></p>
+    <% end %>
+    <div class="more synced">
+      <span><%= (synced = OpnsenseAlias.last_synced_at) ? "Aliases synced from OPNsense #{time_ago_in_words(synced)} ago" : "OPNsense's aliases haven't been read yet" %></span>
+      <%= button_to "Sync now", sync_aliases_path, method: :post, params: { tenant_key: tenant.key }, class: "lk" %>
+    </div>
+  <% end %>
+</section>
 <% content_for :dialogs do %>
   <% if refusal.nil? %>
     <% drawer = access_drawer %>

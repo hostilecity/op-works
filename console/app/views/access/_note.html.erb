@@ -1,0 +1,3 @@
+<%# A rule's note, and the open change that edits it. %>
+<%# locals: (row:) %>
+<div class="ce c-note"><%= row.note %><% if row.note_change %> <small>Pending, <%= link_to "change ##{row.note_change.id}", change_request_path(row.note_change), class: "lk", "aria-label": "Note in change ##{row.note_change.id}" %></small><% end %></div>
