@@ -9,7 +9,7 @@
 - [ ] You've answered [the questions](#questions-for-you), and have [the list of hostnames](#before-you-start).
 - [ ] **Runner:** its tenant, instance and access are made, and SSH from it works.
 - [ ] **Runner:** one Deploy passed on it. Only then is lb's runner removed.
-- [ ] **Tunnel:** Cloudflare's signing key is on main ([what the console can't do yet](#what-the-console-cant-do-yet)).
+- [ ] **Tunnel:** Cloudflare's signing key and TUNNEL-ROUTE-TAKEOVER are on main and deployed ([what the console can't do yet](#what-the-console-cant-do-yet)).
 - [ ] **Tunnel:** its tenant, instance and access are made, and it shows its connections.
 - [ ] **Tunnel:** the console trusts its address (a Deploy).
 - [ ] **Tunnel:** hostnames moved one at a time, the least important first, the console's last.
@@ -34,8 +34,8 @@ Nothing here is decided. Each has a suggestion.
 | It can't | So |
 |---|---|
 | Install Cloudflare Tunnel: Cloudflare's signing key isn't in the role | A pull request adds `ansible/roles/cloudflare_tunnel/files/cloudflare-main.gpg` first. The role's `defaults/main.yml` says how |
-| Take over a hostname that already has a DNS record | You delete the record, then add the route. **The hostname is down until that change is applied** |
-| So, move its own hostname: with the record gone, you can't open the console to approve the change | The console's name stays on lb until this is built |
+| Take over a hostname that points to another tunnel, **until TUNNEL-ROUTE-TAKEOVER is merged and deployed** | Wait for it. Without it you'd delete the record first: the hostname is down until the change is applied, and for the console's own you couldn't open the page to approve it |
+| Take over any other record: one that isn't proxied, or doesn't point to a tunnel | Delete it in Cloudflare, then add the route. That name is down in between |
 | Adopt the tunnel you made by hand | The new one is another tunnel. The old one keeps running beside it, which is also the way back |
 | Serve two zones from one tunnel | Names in `getshadetree.com` need a second tunnel, on another instance whose own DNS name is in that zone |
 | Route a bare domain, such as `getshadetree.com` itself | It stays on lb |
@@ -219,7 +219,7 @@ Keep whatever else it holds today. Then run Deploy.
 
 ### 2.4 Move the hostnames, one at a time
 
-Least important first: a test app, then staging, then the rest. **The console's own is last, and waits** until a route can take over a record that exists.
+Least important first: a name nobody uses, then staging, then the rest. **The console's own is last.** Nobody has moved one yet, so make the first one that doesn't matter, and send it back once too.
 
 **Access protection stays.** Cloudflare Access goes by hostname, not by tunnel, so don't touch its applications. The exception is "Protect with Access" set on lb's tunnel: the new one has no such second check.
 
@@ -227,22 +227,27 @@ Least important first: a test app, then staging, then the rest. **The console's 
 
 For each one:
 
-1. In Cloudflare, **DNS**, note the record's target, then delete the record. The hostname is down from here, for as long as steps 2 and 3 take. Some visitors may need longer.
-2. On the tunnel's **Tunnel** tab, **Add route**: the hostname, its instance, port and origin.
-3. Approve the change as soon as its plan is ready. It must only add that one record.
+1. On the tunnel's **Tunnel** tab, **Add route**: the hostname, its instance, port and origin. Leave its DNS record alone.
+2. The change must say **Points to another tunnel → Points to this tunnel**, and nothing listed that you don't expect. It also says where to point the record to send it back.
+3. Approve it. The console gives the new tunnel the route, checks that it's connected, and only then moves the record, in place. If the record changed meanwhile, or the tunnel isn't ready, nothing moves.
 
 **Check:** the `curl` from [Before you start](#before-you-start) prints what it did before, **Access's address included**. If a protected name answers `200` with no redirect, go back at once. Then sign in and use the app. Wait a day before the next important one.
 
-**Way back,** within minutes: in Cloudflare, set the record's target to lb's tunnel again, proxied. If there's no record, make it: a proxied CNAME to `<lb's tunnel ID>.cfargotunnel.com`. The Tunnel tab then says **Drifted**, and the next apply of that tenant would move the name again, so remove the route soon. That deletes the record, so make it once more afterwards.
+**Way back,** within minutes, in this order:
+
+1. In Cloudflare, **DNS**, set the record's target to lb's tunnel again. The name is back on lb at once.
+2. On the **Tunnel** tab, which may say **Drifted**, remove the route soon: until then the next apply in that tenant moves the name again. The change must say the DNS record is **Left as it is**. If it says **Deleted**, reject it: step 1 isn't done.
 
 ### 2.5 The console's own hostname
 
-Only once the takeover above is built. Before you approve the change:
+As for the others, last. Before you approve the change:
 
+- 2.2's certificate check passed for it, and 2.3 is deployed. The change warns if the console doesn't trust the tunnel yet;
+- copy the old target from the change's page, since that page is what may stop;
 - have Cloudflare's **DNS** page open, signed in, at the console's record;
 - check that `ssh "$C"` works.
 
-The page may drop while the change is applied. The run goes on without it, since the worker doesn't use the tunnel.
+Your sign-in stays, and so does Cloudflare Access's: the address is the same. The page may stop for a moment, or not at all. The change finishes by itself, since the worker doesn't use the tunnel: open its page again to see how it ended.
 
 **Check:** sign in from a private window. Then the console must see your own public address, not one in `10.28.` or `10.27.`:
 
