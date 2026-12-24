@@ -1,4 +1,4 @@
-<%# One disk's card on the Disks tab (INSTANCE-DISKS-TAB; mockups instance-disks.html, instance-disks-states.html). %>
+<%# One disk on the Disks tab (INSTANCE-DISKS-TAB, NEW-LOOK), with its status line under it. %>
 <%# locals: (instance:, row:) %>
 <% key = disk_key(row) %>
 <% size = row.system? ? instance.disk_gb : row.size_gb %>
@@ -8,23 +8,19 @@
 <% shown = progress&.failed? ? actions.reject { _1.key == progress.action } : actions %>
 <li class="disk-card" id="<%= key %>" aria-labelledby="<%= key %>_heading">
   <div class="disk-card-row">
+    <%= disk_tile(row) %>
     <div class="disk-card-name">
       <h2 id="<%= key %>_heading"><%= row.system? ? "System disk" : row.name %></h2>
-      <span class="text-muted"><%= size ? "#{size} GB" : "Size not known" %></span>
-      <% if !row.system? && row.stale? %><span class="text-xs text-warn-text" id="<%= key %>_stale">State says <%= row.volume.recorded_gb %> GB</span><% end %>
+      <small><%= size ? "#{size} GB" : "Size not known" %>, at <%= row.mount %></small>
+      <% if data.any? %><small class="disk-card-data">Holds <%= data.to_sentence %></small><% end %>
+      <% if !row.system? && row.stale? %><small class="amb" id="<%= key %>_stale">State says <%= row.volume.recorded_gb %> GB</small><% end %>
     </div>
-    <% if !row.system? || data.any? %>
-      <div class="disk-card-where">
-        <% unless row.system? %><span class="font-mono text-xs"><%= row.mount %></span><% end %>
-        <% data.each do |label| %><span class="chip"><%= label %></span><% end %>
-      </div>
-    <% end %>
-    <div class="disk-card-use"><%= row.system? ? disk_use(row) : volume_use(row) %></div>
+    <div class="disk-card-use"><%= disk_bar(row) %><% if row.nearly_full? && row.filling? %> <small class="hot">Fills by <%= fills_on(row.filesystem.full_at) %></small><% end %></div>
     <% if shown.any? %>
       <div class="disk-card-act">
         <% shown.each do |action| %>
           <% if action.reason %><span class="act-why" id="<%= action.id %>_blocked"><%= action.reason %></span>
-          <% else %><%= link_to action.label, action.path, id: action.id, class: "btn-outline btn-sm2", "aria-label": action.said %><% end %>
+          <% else %><%= link_to action.label, action.path, id: action.id, class: "bs", "aria-label": action.said %><% end %>
         <% end %>
       </div>
     <% end %>
@@ -40,7 +36,7 @@
     <div class="setting-foot bad" role="alert" id="<%= key %>_state">
       <%= status(:fail, "") %>
       <span class="msg"><%= disk_failure(row, progress) %> <%= link_to "Details", change_request_path(progress.change) %></span>
-      <% if (again = disk_retry(actions, progress)) %><%= link_to "Retry", again.path, id: again.id, class: "btn-outline btn-sm2", "aria-label": "Retry: #{again.said}" %><% end %>
+      <% if (again = disk_retry(actions, progress)) %><%= link_to "Retry", again.path, id: again.id, class: "bs", "aria-label": "Retry: #{again.said}" %><% end %>
     </div>
   <% end %>
   <% if instance_disks.ungrown?(row) && !progress&.under_way? %>
@@ -48,7 +44,7 @@
       <% if instance.running? %>
         <span class="msg">More space to use since it grew</span>
         <% unless volumes_run_refused? %>
-          <%= button_to "Grow filesystem", mount_volumes_path(instance), id: "grow_filesystem_#{row.volume.id}", class: "btn-outline btn-sm2", form_class: "end", "aria-label": "Grow #{row.name}'s filesystem" %>
+          <%= button_to "Grow filesystem", mount_volumes_path(instance), id: "grow_filesystem_#{row.volume.id}", class: "bs", form_class: "end", "aria-label": "Grow #{row.name}'s filesystem" %>
         <% end %>
       <% else %>
         <span class="msg">More space to use once <%= instance.name %> is on</span>
@@ -66,7 +62,7 @@
         <span class="msg"><%= { growing: "Growing its filesystem…", failed: "Filesystem not grown.", room: "More space to use since it grew" }[state] %><% if state == :room && instance_disks.system_disk.moves_swap? %>. <%= SystemDisk::MOVES_SWAP %><% end %><% if state == :failed %> <%= link_to "Details", run_path(run) %><% if instance_disks.system_disk.moves_swap? %> <%= SystemDisk::MOVES_SWAP %>.<% end %><% end %></span>
         <% if state == :growing %><span class="end"><%= link_to "Details", run_path(run) %></span>
         <% elsif !volumes_run_refused? && instance_disks.system_disk.refusal.nil? %>
-          <%= button_to state == :failed ? "Retry" : "Grow filesystem", grow_filesystem_instance_path(instance), id: "grow_filesystem_system", class: "btn-outline btn-sm2", form_class: "end", "aria-label": state == :failed ? "Retry: Grow the system disk's filesystem" : "Grow the system disk's filesystem" %>
+          <%= button_to state == :failed ? "Retry" : "Grow filesystem", grow_filesystem_instance_path(instance), id: "grow_filesystem_system", class: "bs", form_class: "end", "aria-label": state == :failed ? "Retry: Grow the system disk's filesystem" : "Grow the system disk's filesystem" %>
         <% end %>
       <% end %>
     </div>

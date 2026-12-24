@@ -73,40 +73,10 @@
     .bell-item { @apply py-2.5; }
     .bell-go { @apply hidden; }
   }
-  /* Disks (VOLUME-DISKS; mockups disks.html, disks-states.html with volumes.css). On a phone each row is a card. */
-  .disk-grid { @apply overflow-x-auto rounded-lg border border-line bg-white; }
-  .disk-table { @apply w-full min-w-[720px] border-separate border-spacing-0; }
-  .disk-table thead th { @apply border-b border-line bg-row px-3 py-2.5 text-left text-xs font-medium whitespace-nowrap text-muted; }
-  .disk-table td { @apply border-b border-line-soft px-3 py-3 align-middle text-ink; }
-  .disk-table tbody tr:last-child td { @apply border-b-0; }
-  .disk-table .c-size, .disk-table .c-mount { @apply whitespace-nowrap; }
-  .disk-table .c-use { @apply min-w-[170px]; }
-  .disk-table .c-data .chip { @apply mr-1 mb-0.5 inline-block; }
-  .disk-table .c-act { @apply text-right whitespace-nowrap; }
-  .disk-bar { @apply my-1 block h-1.5 w-full max-w-[220px]; }
-  @media (width < 760px) {
-    .disk-grid { @apply overflow-visible border-0 bg-transparent; }
-    .disk-table { @apply block min-w-0; }
-    .disk-table thead { @apply hidden; }
-    .disk-table tbody { @apply block; }
-    .disk-table tbody tr { @apply mb-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-line bg-white px-3.5 py-3; }
-    .disk-table td { @apply border-0 p-0; }
-    .disk-table .c-disk { @apply basis-full; }
-    .disk-table .c-use { @apply min-w-0 basis-full; }
-    .disk-table .c-data { @apply basis-full; }
-    .disk-table .c-act { @apply text-left; }
-    .disk-table .none, .disk-table .c-act:not(:has(a)) { @apply hidden; }
-  }
+  /* A disk's bar on its instance's Disks tab. */
   /* Instances (INSTANCES-TABLE; mockup instances-v2.html with instances-table.css). On a phone each row is a card. */
   .list-filters { @apply flex flex-wrap items-center gap-2; }
-  .list-search { @apply flex h-9 min-w-0 flex-[1_1_280px] items-center gap-2 rounded-md border border-line bg-white px-3 text-muted focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary; }
-  .list-search input { @apply min-w-0 flex-1 border-0 bg-transparent text-ink outline-none; }
   .list-select { @apply h-9 rounded-md border border-line bg-white px-2 text-ink; }
-  .segmented { @apply inline-flex overflow-hidden rounded-md border border-line bg-white; }
-  .segmented a { @apply border-l border-line px-3 py-2 text-ink no-underline first:border-l-0 hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary; }
-  .segmented a[aria-current] { @apply bg-primary-soft font-medium text-primary; }
-  .segmented-count { @apply font-normal text-muted; }
-  .segmented a[aria-current] .segmented-count { @apply text-primary; }
   .inst-sub { @apply mt-0.5 block text-xs text-muted; }
   .inst-lock { @apply ml-1.5 inline-flex align-[-2px] text-muted; }
   .dot-status { @apply inline-flex items-center gap-1.5 whitespace-nowrap; }
@@ -400,6 +370,50 @@
     .tl .slots i { max-width: none; height: 18px; }
   }
 
+  /* Settings (NEW-LOOK; mockup settings-v3.html): integrations, sizes and secrets, and the forms under them. */
+  .tl .c-st { grid-template-columns: minmax(240px,1.5fr) minmax(150px,1fr) minmax(120px,.6fr) minmax(105px,.6fr) minmax(170px,1fr) 18px; }
+  .tl .c-sz { grid-template-columns: minmax(180px,1.4fr) repeat(3, minmax(90px,.7fr)) 160px; }
+  .tl .c-sc { grid-template-columns: minmax(220px,1.4fr) minmax(150px,1fr) minmax(220px,1.3fr) 84px; }
+  .tl :is(.tn.c-sz, .tn.c-sc):hover { background: none; }
+  .tl :is(.c-st, .c-sc) :is(.stt, .stt span, .ce) { min-width: 0; overflow-wrap: anywhere; }
+  .tl .lead { margin: 0 0 16px; color: #5f6368; }
+  .tl .c-sz .act, .tl .c-sc .act { display: flex; justify-content: flex-end; align-items: center; gap: 8px; }
+  .tl .tn.ed { align-items: start; background: #f8fafd; }
+  .tl .cap .ch { flex-wrap: wrap; gap: 2px 12px; }
+  .tl .cap .ch > span { flex: 0 1 auto; font-size: 12.5px; color: #5f6368; overflow-wrap: anywhere; }
+  .tl .cap ul { margin-bottom: 14px; }
+  .tl .cap .ask { margin-bottom: 0; }
+  .tl .card.add { margin-top: 16px; }
+  .tl .fields { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px 24px; }
+  .tl .cap .fields { margin-top: 18px; padding-top: 18px; border-top: 1px solid #e9edf1; }
+  .tl .fields > div { display: flex; flex-direction: column; gap: 5px; min-width: 0; max-width: 240px; }
+  .tl .fields label { font-size: 12.5px; color: #5f6368; }
+  .tl .fields .wide { flex: 1 1 240px; max-width: 340px; }
+  .tl .fields > button { margin-top: 24px; }
+  .tl .fd { display: flex; align-items: center; gap: 7px; }
+  .tl .fd input { width: 112px; min-width: 0; }
+  .tl .fd input[type=text] { width: 100%; }
+  @media (max-width: 1300px) {
+    .tl .c-st { grid-template-columns: minmax(170px,1.4fr) minmax(120px,1fr) minmax(84px,.6fr) minmax(130px,1fr) 18px; column-gap: 16px; }
+    .tl .cols.c-st span:nth-child(4), .tl .c-st .ag { display: none; }
+    .tl .c-sz { grid-template-columns: minmax(130px,1.2fr) repeat(3, minmax(76px,.7fr)) 146px; column-gap: 16px; }
+    .tl .tn.c-sz.ed { display: flex; flex-wrap: wrap; gap: 10px 16px; }
+    .tl .tn.c-sz.ed .act { margin-left: auto; }
+    .tl .c-sc { grid-template-columns: minmax(160px,1.3fr) minmax(90px,.9fr) minmax(140px,1.1fr) 84px; column-gap: 16px; }
+  }
+  @media (max-width: 960px) {
+    .tl .c-st .ce { color: #5f6368; font-size: 13px; }
+    .tl .c-st .at { display: none; }
+    .tl .c-st .to:has(.none) { display: none; }
+    .tl .tn:is(.c-sz, .c-sc) .lab { display: inline; }
+    .tl .tn:is(.c-sz, .c-sc) .act { justify-content: flex-start; }
+    .tl .tn.c-sz.ed .act { margin: 0; flex: 1 1 100%; }
+    .tl .tn.c-sz:not(.ed) { flex-flow: row wrap; gap: 8px 14px; }
+    .tl .tn.c-sz:not(.ed) :is(.who, .act) { flex: 1 1 100%; }
+    .tl .fields > div { flex: 1 1 200px; max-width: none; }
+    .tl .fields > button { margin-top: 0; flex: 1 1 100%; justify-content: center; }
+  }
+
   /* Activity (NEW-LOOK; mockup activity-v3.html): a list for each day, without heads. The audit log's rows open nothing. */
   .tl .c-ac { grid-template-columns: minmax(240px,2fr) minmax(170px,1fr) 90px 74px 18px; }
   .tl .tn.c-ac { padding-top: 12px; padding-bottom: 12px; min-height: 44px; }
@@ -572,6 +586,56 @@
     .tl .sum.first { display: none; }
     .tl .flow { grid-template-columns: minmax(0, 1fr); gap: 16px; }
     .tl .mid { display: none; }
+  }
+
+  /* Disks (NEW-LOOK; mockup disks-v3.html). Beside the menu, what it holds goes first, then when it is full, unless that is soon. */
+  .tl .c-dk { grid-template-columns: minmax(200px,1.5fr) minmax(125px,.75fr) minmax(150px,1fr) minmax(100px,.6fr) minmax(95px,.6fr) 98px 30px; column-gap: 20px; }
+  .tl .c-dk.bare { grid-template-columns: minmax(200px,1.5fr) minmax(130px,.8fr) minmax(170px,1.1fr) minmax(100px,.6fr) 98px 30px; }
+  .tl .c-dk .act { text-align: right; }
+  .tl .c-use .ub { margin-bottom: 5px; }
+  .tl .amb:not(.ico) { color: #8a5a00; }
+  .tl .hot:is(.ce) { color: #c5221f; font-weight: 500; }
+  @media (max-width: 1360px) {
+    .tl :is(.c-dk, .c-dk.bare) { grid-template-columns: minmax(190px,1.4fr) minmax(120px,.8fr) minmax(150px,1fr) minmax(95px,.6fr) 98px 30px; }
+    .tl .cols.c-dk span:nth-child(5), .tl .c-dk .c-data { display: none; }
+  }
+  @media (max-width: 1160px) {
+    .tl :is(.c-dk, .c-dk.bare) { grid-template-columns: minmax(170px,1.2fr) minmax(100px,.8fr) minmax(115px,1fr) 98px 30px; column-gap: 16px; }
+    .tl .cols.c-dk span:nth-child(4), .tl .c-dk .c-full { display: none; }
+  }
+  @media (max-width: 960px) {
+    .tl .c-dk .c-use { order: 3; }
+    .tl .c-dk .act { text-align: left; }
+    .tl .c-dk .c-full.hot { display: block; }
+    .tl .c-dk .c-full.hot::before { content: "Full by "; }
+  }
+
+  /* An instance's Disks tab (INSTANCE-DISKS-TAB, NEW-LOOK): its disks in one list, each with its status line under it. */
+  .tl .disk-cards { display: grid; gap: 14px; }
+  .tl .disk-cards-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; min-height: 40px; }
+  .tl .disk-cards-add { display: flex; flex-wrap: wrap; gap: 10px; }
+  .tl .disk-cards ul { list-style: none; margin: 0; padding: 0; border: 1px solid #dde2e8; border-radius: 12px; }
+  .tl .disk-card + .disk-card { border-top: 1px solid #e9edf1; }
+  .tl .disk-card-row { display: grid; grid-template-columns: 42px minmax(0, 1.4fr) minmax(0, 1fr) 206px; gap: 8px 14px; align-items: center; padding: 14px 20px; }
+  .tl .disk-card h2 { font-size: 15.5px; font-weight: 500; line-height: 1.35; }
+  .tl .disk-card-name { min-width: 0; overflow-wrap: anywhere; }
+  .tl .disk-card-name small { display: block; }
+  .tl .disk-card-use .ub { margin-bottom: 5px; }
+  .tl .disk-card-use .hot { color: #c5221f; font-weight: 500; }
+  .tl .disk-card-act { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+  .tl .disk-cards .setting-foot { margin: 0 20px 14px; padding: 10px 14px; border: 0; border-radius: 10px; background: #f5f7f9; }
+  .tl .disk-cards .setting-foot.now { background: #eef4fe; }
+  .tl .disk-cards .setting-foot.bad { background: #fdf0ef; }
+  @media (max-width: 960px) {
+    .tl .disk-card-row { grid-template-columns: 42px minmax(0, 1fr); padding: 14px 16px; }
+    .tl .disk-card-use, .tl .disk-card-act { grid-column: 1 / -1; }
+    .tl .disk-card-act { justify-content: flex-start; }
+    .tl .disk-cards .setting-foot { margin: 0 16px 14px; }
+  }
+  @media (max-width: 640px) {
+    .tl .disk-cards-add { flex: 1 0 100%; }
+    .tl .disk-cards-add > * { flex: 1; justify-content: center; }
+    .tl .disk-cards .bs { display: inline-flex; align-items: center; min-height: 40px; }
   }
 
   /* Overview (OVERVIEW-V2; mockups overview-v2*.html with overview-v2.css), under .ov. */
@@ -1019,23 +1083,6 @@
     .setting.gone .setting-act { @apply row-span-1; }
     .setting-foot { @apply mx-4; }
   }
-  /* An instance's Disks tab (INSTANCE-DISKS-TAB; mockups instance-disks*.html): a card per disk, on one line where it is wide
-     enough; on a phone, its name and size, where it is, its use across the card, then its buttons. */
-  .disk-cards { @apply flex max-w-[860px] flex-col gap-3; }
-  .disk-cards-head { @apply flex min-h-9 flex-wrap items-center gap-x-4 gap-y-2; }
-  .disk-cards-head > :last-child:not(:first-child) { @apply ml-auto; }
-  .disk-cards-add { @apply flex flex-wrap gap-2 max-sm:basis-full; }
-  .disk-cards-add > * { @apply max-sm:min-h-10 max-sm:flex-1 max-sm:justify-center; }
-  .disk-card { @apply @container list-none rounded-lg border border-line bg-white; }
-  .disk-card-row { @apply flex flex-col gap-2 px-4 py-3.5 @min-[600px]:grid @min-[600px]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_172px] @min-[600px]:items-center @min-[600px]:gap-x-5 @min-[600px]:gap-y-1 @min-[600px]:pl-5; }
-  .disk-card-name { @apply flex min-w-0 flex-wrap items-baseline justify-between gap-x-2.5 @min-[600px]:justify-start; }
-  .disk-card-name:not(:has(+ .disk-card-where)) { @apply @min-[600px]:row-span-2; }
-  .disk-card-name h2 { @apply font-semibold; }
-  .disk-card-where { @apply flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 @min-[600px]:col-start-1; }
-  .disk-card-use { @apply min-w-0 @min-[600px]:col-start-2 @min-[600px]:row-span-2 @min-[600px]:row-start-1; }
-  .disk-card-use .disk-bar { @apply max-w-none; }
-  .disk-card-act { @apply mt-1 flex flex-wrap items-center gap-2 @min-[600px]:col-start-3 @min-[600px]:row-span-2 @min-[600px]:row-start-1 @min-[600px]:mt-0; }
-  .disk-card-act .btn-sm2 { @apply max-sm:min-h-10; }
   /* An instance's quick actions (INSTANCE-REBOOT; mockups instance-actions.css): one status line under its header. */
   .act-why { @apply text-[13px] leading-[1.4] text-muted; }
   .act-why a { @apply text-primary underline underline-offset-2; }

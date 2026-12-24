@@ -65,7 +65,7 @@ As today and not drawn: Grow anyway, past 80% of the host.
 | Button | Reason | When |
 |---|---|---|
 | Grow, of a volume | Runs the console | The console's own instance. Its system disk can grow |
-| Detach (#413) | In use | A service has data there. The card names it |
+| Detach (#413) | In use: can't detach | A service has data there. The card names it |
 | Detach (#413) | Start web-1 first | The instance is off |
 | Detach (#413) | Runs the console | The console's own instance |
 | Add volume | Runs the console | The console's own instance has no volume yet: its first would turn it off |
@@ -89,6 +89,10 @@ A failure is one sentence. Retry opens the dialog again when nothing was changed
 It stays the overview of every disk, with its search, filters, states and CSV. Attached rows lose their buttons, and "Can't delete yet: attached to db-1" goes with them. The disk's name links to the tab. A change that is open shows its state in the row, and the tab has its link. On a phone, "None" and "—" are left out.
 
 These then open the tab: the Disk signal, the Instances table's disk chip, the disk-fill alert, "Grow it on Disks" in Resize, PostgreSQL's "Resize disk", and "Can't move with volumes" in Settings. Old addresses that open a dialog for an attached disk (`?grow=`, `?grow_volume=`, `?add=1` with an instance) redirect to it. **A form from a page opened before the tab** still posts to its old address, which takes it. One that is refused goes on at the tab, with what was typed and why.
+
+## In the new look
+
+Since [NEW-LOOK](new-look.md) the tab is one list instead of a card per disk, with the main page's tile and bar. Its texts, buttons, reasons, status lines and dialogs are as above. A bar is red when the disk is nearly full, by the bell's rule. Its size, mount and what it holds are under its name.
 
 ## Without Detach
 

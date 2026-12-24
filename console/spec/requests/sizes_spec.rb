@@ -6,7 +6,7 @@ RSpec.describe "Sizes and capacity", :signed_in, type: :request do
 
   def page = Nokogiri::HTML(response.body)
 
-  def rows = page.css("section[aria-labelledby=catalog_heading] tbody tr").map { |tr| tr.css("td").map { _1.text.squish } }
+  def rows = page.css(".tn.c-sz").map { |row| row.css("strong, .n").map { _1.text.squish } }
 
   def set_totals(vcpus: 16, memory_gb: 32, disk_gb: 500, code: totp_code(totp_secret))
     patch host_capacity_path, params: { host_capacity: { vcpus:, memory_gb:, disk_gb: }, second_factor_code: code }
@@ -18,7 +18,7 @@ RSpec.describe "Sizes and capacity", :signed_in, type: :request do
 
   it "says requests are refused until the totals are set, and sets them with a code, audited with old and new values" do
     get sizes_path
-    expect(page.text).to include("No host totals yet", "requests are refused until they are set", "No sizes yet.")
+    expect(page.text).to include("No host totals yet", "Requests are refused until they are set", "No sizes yet")
     expect(page.css("nav[aria-label=Settings] a[aria-current=page]").map(&:text)).to eq([ "Sizes and capacity" ])
     expect(page.css("h1").map(&:text)).to eq([ "Settings" ])
     set_totals
@@ -64,7 +64,7 @@ RSpec.describe "Sizes and capacity", :signed_in, type: :request do
     get sizes_path
     meters = page.css("[role=meter]").to_h { [ _1["aria-label"], [ _1["aria-valuenow"], _1["aria-valuetext"] ] ] }
     expect(meters).to eq("vCPU reserved" => [ "80", "8 of 10, 80%" ], "Memory reserved" => [ "80", "16 of 20 GB, 80%" ], "Disk reserved" => [ "80", "160 of 200 GB, 80%" ])
-    expect(page.text).to include("Reserved by 3 instances", "set by #{operator.email}")
+    expect(page.text).to include("Reserved by 3 instances", "Set by #{operator.email}")
     instance("d", num_cpus: 1, memory_mb: 1024, disk_gb: 10) # past 80% of vCPU: said in words, not only in amber
     get root_path
     expect(page.css("[role=meter]").size).to eq(3)
@@ -77,7 +77,7 @@ RSpec.describe "Sizes and capacity", :signed_in, type: :request do
     expect(flash[:notice]).to eq("Added Small.")
     post instance_types_path, params: { instance_type: { name: "Large", vcpus: 4, memory_gb: 8, disk_gb: 80 } }
     get sizes_path
-    expect(rows.first(2).map { _1.first(4) }).to eq([ [ "Small", "1", "2 GB", "40 GB" ], [ "Large", "4", "8 GB", "80 GB" ] ])
+    expect(rows).to eq([ [ "Small", "1 vCPU", "2 GB memory", "40 GB disk" ], [ "Large", "4 vCPU", "8 GB memory", "80 GB disk" ] ])
     post instance_types_path, params: { instance_type: { name: "SMALL", vcpus: 0, memory_gb: 2, disk_gb: 40 } }
     expect(response).to have_http_status(:unprocessable_content)
     expect(page.text).to include("Name is already used", "vCPU must be a whole number from 1 to 256")
