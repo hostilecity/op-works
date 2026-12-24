@@ -105,6 +105,10 @@ RSpec.describe AccessMigration do
     allow(ChangeRequest).to receive(:hold_refusal).and_return("Held by move #9.")
     expect(migration.refusal).to eq("Held by move #9.")
     allow(ChangeRequest).to receive(:hold_refusal).and_call_original
+    kept = ChangeRequest.create!(root: "network", title: "x", kind: "access", state: "failed", joined_from: { "operations" => [ "x" ] }, **ChangeRequest.requested_by(operator),
+                                 files: [ { "tenant_access" => { "tenant" => "shadetree", "state" => { "tenant" => "shadetree", "vms" => {}, "rules" => [], "egress" => [] } } } ])
+    expect(migration.refusal).to eq("Change ##{kept.id} for shadetree's rules is still open: finish it first.") # failed, it keeps its rules
+    kept.update!(state: "rejected")
     change = migration.submit!(actor: operator)
     expect(stg.port_exposures.count).to eq(2)
     change.update!(state: "applied", merge_sha: "f" * 40, merged_at: Time.current)

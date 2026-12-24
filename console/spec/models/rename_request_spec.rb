@@ -167,6 +167,24 @@ RSpec.describe RenameRequest do
       expect(short).to eq("Set up [Instance access] first")
     end
 
+    it "waits for a failed change that keeps rules in a file the rename writes, even one that takes the instance out, but for no other" do
+      new_tenant!("fleet")
+      failed = lambda do |tenant, rules|
+        rules!(tenant, vms: {}, rules:).tap { _1.update!(state: "failed", merge_sha: nil, merged_at: nil, joined_from: { "operations" => [ "x" ] }) }
+      end
+      rules!
+      elsewhere = failed.("fleet", [])
+      expect(elsewhere.replan?).to be(true)
+      expect(form.refusal).to be_nil
+      out = failed.("shop", [])
+      expect(form.refusal).to eq("Change ##{out.id} is open: finish it first.")
+      out.update!(state: "rejected")
+      expect(form.refusal).to be_nil
+      from_it = elsewhere.files.first.deep_dup.tap { _1["tenant_access"]["state"]["rules"] = [ { "id" => "r000002", "from" => "instance", "source" => "web-1", "targets" => [] } ] }
+      elsewhere.update_columns(files: [ from_it ]) # names it, in a file main doesn't have
+      expect(form.refusal).to eq("Change ##{elsewhere.id} is open: finish it first.")
+    end
+
     it "is refused while a change is open on it, its tenant's root, the rules that name it or a tunnel that routes to it" do
       open = lambda do |**attributes|
         change = ChangeRequest.new(title: "x", state: "waiting_for_approval", **ChangeRequest.requested_by(Audit::SYSTEM), **attributes)

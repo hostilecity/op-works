@@ -228,6 +228,25 @@ RSpec.describe "Tenant access", :signed_in, type: :request do
     expect(egress.map { _1["id"] }.uniq.size).to eq(2)
   end
 
+  it "goes by the destination type picked, whatever is still selected under the other one" do
+    exposed!(placed_vm!("fleet", "fleet-api"), "https")
+    send_outbound = lambda do |type, **values|
+      post change_tenant_access_path("shadetree"), params: { origin: "shadetree", drawer: "outbound", destination_type: type, tenant_access_request: { operation: "outbound", ports: "443", protocol: "TCP", **values } }
+    end
+    both = { aliases: [ "Sentry" ], destination: "port:fleet:fleet-api/https" }
+    send_outbound.("alias", **both)
+    expect(ChangeRequest.sole.title).to eq("Allow shadetree out to Sentry")
+    send_outbound.("port", **both)
+    expect(ChangeRequest.order(:id).last.title).to eq("Allow tenant shadetree to fleet-api https in fleet")
+
+    expect { send_outbound.("port", aliases: [ "Sentry" ]) }.not_to change(ChangeRequest, :count)
+    expect(page.at_css("#add_outbound_drawer [role=alert]").text.squish).to eq("Nothing was opened. Choose an instance's exposed port")
+    expect(page.at_css("#outbound_type_port")["checked"]).to be_present
+    send_outbound.("alias", destination: "port:fleet:fleet-api/https")
+    expect(page.at_css("#add_outbound_drawer [role=alert]").text.squish).to eq("Nothing was opened. Choose at least one alias")
+    expect(page.at_css("#outbound_type_alias")["checked"]).to be_present
+  end
+
   it "adds none when one is refused, names it, and keeps what was chosen" do
     OpnsenseAlias.create!(name: "Zone", alias_type: "host", seen_at: 1.minute.ago)
     expect do

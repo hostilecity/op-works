@@ -153,6 +153,15 @@ RSpec.describe TenantAccessRequest do
       expect(held.tap(&:valid?).errors.full_messages).to eq([ "Tenant shadetree already reaches Sentry on 443/tcp" ])
       missing = request("egress", aliases: [ "Nope" ], ports: "443", protocol: "TCP")
       expect(missing.tap(&:valid?).errors.full_messages).to eq([ "Nope isn't an alias OPNsense listed at the last sync: make it in OPNsense, then Sync now" ])
+      OpnsenseAlias.record!([ { "name" => "Sentry", "type" => "host" } ]) # the last sync no longer lists Stripe
+      gone = request("egress", aliases: [ "Stripe" ], ports: "443", protocol: "TCP")
+      expect(gone.tap(&:valid?).errors.full_messages).to eq([ "Stripe isn't an alias OPNsense listed at the last sync: make it in OPNsense, then Sync now" ])
+      udp = request("egress", aliases: [ "Sentry" ], ports: "443", protocol: "UDP").submit!(actor: operator)
+      expect(state_of(udp)["egress"].map { _1.values_at("alias", "ports", "protocol") }).to eq([ %w[Sentry 443 TCP], %w[Sentry 443 UDP] ])
+      udp.update!(state: "rejected")
+      [ "", "https", "70000", "443,80", "8010-8000" ].each do |ports|
+        expect(request("egress", aliases: [ "Sentry" ], ports:, protocol: "TCP").tap(&:valid?).errors.full_messages).to eq([ "The port must be a port or a range" ])
+      end
       off = request("unegress", id: "e000001").submit!(actor: operator)
       expect(off.title).to eq("Stop shadetree's outbound rule to an alias")
       expect(state_of(off)["egress"]).to eq([])
@@ -254,6 +263,14 @@ RSpec.describe TenantAccessRequest do
       expect(ChangeRequest.unprepared_tenant_access("shadetree")).to be_nil
       change.update!(approved_at: nil, state: "waiting_for_approval", merge_sha: "e" * 40, merged_at: Time.current)
       expect(ChangeRequest.joinable?(change)).to be(false)
+    end
+
+    it "plans the pushed head of a change refused before it ever waited when it is tried again, and lets rules join it" do
+      change = request("note", id: "e000001", reason: "Errors").submit!(actor: operator)
+      change.update!(state: "failed", pr_number: 74, head_sha: nil, replan_head_sha: "a" * 40, joined_from: nil) # as a retire's, from before
+      expect(change.plan_again!(actor: operator)).to be(true)
+      expect(change.reload).to have_attributes(state: "proposing", head_sha: "a" * 40, replan_head_sha: "a" * 40, joined_from: { "operations" => [] })
+      expect(request("note", id: "r000001", reason: "z").submit!(actor: operator)).to eq(change)
     end
 
     it "refuses a join the open change moved on from in between" do
