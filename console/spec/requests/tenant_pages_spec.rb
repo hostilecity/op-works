@@ -178,15 +178,15 @@ RSpec.describe "Tenants", :signed_in, type: :request do
 
       get legacy_tenant_path("fleet", tab: "access")
       expect(page.at_css("nav.tabs a[aria-current=page]").text.squish).to eq("Access")
-      rows = ->(heading) { page.css("section[aria-labelledby=#{heading}] tbody tr").map { |tr| tr.css("td:not(.r-act)").map { _1.text.squish }.reject(&:empty?) } }
+      rows = ->(heading) { page.css("section[aria-labelledby=#{heading}] .tn").map { |row| row.css(".who, .ce, .sta, .why").map { _1.text.squish }.reject(&:empty?) } }
       # ACCESS-PORTS: its VMs' own files read as rules, one per source, read-only.
       expect(rows.("inbound_heading")).to eq([ [ "Legacy protected /24 10.27.0.0/24", "to sandbox · postgres 5432/tcp", "Active" ],
                                                  [ "Tenant shadetree public · 10.28.192.0/28", "to sandbox · postgres 5432/tcp", "Active" ],
                                                  [ "lb retired", "to sandbox · postgres 5432/tcp", "Source gone" ],
-                                                 [ "Internet port forwards from WAN", "to sandbox · postgres 5432/tcp from WAN 15432", "Active" ] ])
-      expect(rows.("outbound_heading").map(&:first)).to eq([ "github alias Not in OPNsense at the last sync: recreate it, or remove this rule.",
-                                                             "smtp_relay alias Not in OPNsense at the last sync: recreate it, or remove this rule." ])
-      expect(page.css(".row-menu-button, #add_inbound")).to be_empty
+                                                 [ "Internet port forwards from WAN", "to sandbox · postgres 5432/tcp, from WAN 15432", "Active" ] ])
+      missing = [ "Alias missing", "Not in OPNsense at the last sync: recreate it, or remove this rule." ]
+      expect(rows.("outbound_heading")).to eq([ [ "github Alias", "on 443/tcp https", *missing ], [ "smtp_relay Alias", "on 587/tcp smtp", *missing ] ])
+      expect(page.css(".tn .mr, #add_inbound")).to be_empty
       expect(page.at_css(".posture-strip")).to be_nil
 
       get tenant_path("fleet", tab: "access")
@@ -508,7 +508,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       expect(fourth).to eq([ "Legacy protected /24 Moves last, by hand, from Settings", "Legacy protected /24 Move out from Settings" ])
 
       get legacy_tenant_path("platform", tab: "access")
-      expect(text).to include("No inbound rules", "Outbound rules None.")
+      expect(text).to include("No inbound rules", "No outbound rules")
       get legacy_tenant_path("platform", tab: "activity")
       expect(text).to include("No changes yet")
       expect(page.css("section[aria-labelledby=runs_heading] .tn").size).to eq(1)
