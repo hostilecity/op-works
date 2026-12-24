@@ -90,7 +90,7 @@ The console's pages come through the Cloudflare tunnel (cloudflared on lb). They
 - **The target tenant exists and holds nothing.** It was made on 2026-12-23, protected (below), by changes #79 and #80. Its page must show it ready, with VLAN 2702, `10.27.192.16/28` and `opt9`, and no instances; `tf-config/tenants/op-works/` must be on main with `backend.tf`, `providers.tf`, `variables.tf` and its provider lock.
 - **The console's instance file is in the generated form and the one VM shape:** `tf-config/projects/platform/instance_console.tf` has the generated header, `source = "../../modules/vm"`, `disk_label = "Hard disk 1"` and `dns_zone = "hostilecity.net"`. `legacy/platform`'s state holds the VM at `module.console.vsphere_virtual_machine.this` and its record at `module.console.cloudflare_record.this[0]` (step 5.1 checks).
 - **The console's guest takes its address from DHCP.** On the console VM, `ip -4 addr show` lists its address as `dynamic`, and its network configuration (`/etc/network/interfaces`, netplan or systemd-networkd) says `dhcp`. If it's static, switch it to DHCP and reboot before the window, while it's still on the protected /24. Its Kea reservation on the protected /24 (from the DHCP move) keeps its address there. It doesn't follow it into the tenant, and it's what a rollback comes back to: note it in OPNsense, **Services → Kea DHCP → Kea DHCPv4**, Reservations.
-- **#369 is merged and the network project applied after it,** before you make `op-works`. Without it, making a tenant leaves changes to every tenant's DHCP in the network project's plan (`domain_name`, `ntp_servers`), and step 3 and step 7 want none. It also takes the search domain `hostilecity.local` away from instances in tenants: check that the **ESXi host** and **OPNsense** integrations have an address or a full name, never a short one such as `rack`.
+- **#369 (Kea) is applied** (owner, 2026-12-23), and the network project's plan is clean: step 3 and step 7 want no other change in it. #369 also takes the search domain `hostilecity.local` away from instances in tenants: check that the **ESXi host** and **OPNsense** integrations have an address or a full name, never a short one such as `rack`.
 - **Nothing else is in flight.** On the console:
   - **Overview → Waiting for you** lists nothing on `legacy/platform`, `op-works` or the network project, and no move holds any of them. Step 5's task refuses otherwise.
   - **Activity → Runs** shows nothing queued or running.
@@ -145,12 +145,12 @@ Each row is an outbound rule on `op-works`'s **Access** tab, to an OPNsense alia
 |---|---|---|
 | Google: `storage.googleapis.com`, `oauth2.googleapis.com`, `www.googleapis.com` | **Every plan and apply** (Terraform's state bucket is GCS); the Backup bucket's checks, backups and restores; **operator sign-in** (the web role exchanges Google's code and reads the user, server side); the console VM's own backups, if it has a backup policy | `Google_IPv4_Ranges` (exists): URL Table in JSON format of `https://www.gstatic.com/ipranges/goog.json`, path `.prefixes[].ipv4Prefix` |
 | GitHub's API and git: `api.github.com`, `github.com` | Every run's clone, the console's pushes and pull requests, the GitHub integration's test; the fleet agent's release list (fleet-cmdb's `agent-v` tags), read by the install dialog, Request instance and each image build | New, for example `GitHub_api` and `GitHub_git`: URL Table in JSON format of `https://api.github.com/meta`, paths `.api[]` and `.git[]` |
-| GHCR: `ghcr.io` | Every Deploy: Kamal on the console VM pulls the console's image | `GHCR` (exists): `https://api.github.com/meta`, path `.packages[]` |
+| GHCR: `ghcr.io` | Every Deploy: Kamal on the console VM pulls the console's image. The Docker tab asks it about once a day whether an image has a newer build | `GHCR` (exists): `https://api.github.com/meta`, path `.packages[]` |
 | GitHub's content hosts: `pkg-containers.githubusercontent.com`, `raw.githubusercontent.com`, release downloads | GHCR's image layers, a separate range from GHCR's API; Packer's vsphere plugin, if it isn't in the worker's cache yet | `GitHub_content` (exists): `185.199.108.0/22` |
 | Cloudflare's API: `api.cloudflare.com` | Every tenant root's plan (the DNS records); the Cloudflare integration's test | `Cloudflare` (exists), if it holds Cloudflare's IP ranges: check its content in **Firewall → Aliases** |
 | Debian: `deb.debian.org`, **80/TCP** | The console VM's apt and unattended-upgrades, and the docker and postgres roles' packages | `Debian` (exists). The console VM was imported, not built from the image: check its sources (below) and add any other host they name, such as `security.debian.org` |
 | Docker's apt: `download.docker.com` | docker-ce updates on the console VM (the docker role) | `Docker_apt` (exists) |
-| Docker Hub: `registry-1.docker.io`, `auth.docker.io`, `production.cloudflare.docker.com` | Only when an image isn't on the VM yet: `postgres:17` (the postgres role), `busybox` (the preseed accessory), kamal-proxy's | `Docker_Hub` (exists) |
+| Docker Hub: `registry-1.docker.io`, `auth.docker.io`, `production.cloudflare.docker.com` | Only when an image isn't on the VM yet: `postgres:17` (the postgres role), `busybox` (the preseed accessory), kamal-proxy's. And about once a day for each image, whether it has a newer build (the Docker tab; nothing breaks without it) | `Docker_Hub` (exists) |
 | Debian's ISOs: `cdimage.debian.org` | Image builds: the worker reads `SHA256SUMS` and downloads the netinst ISO | New host alias |
 | HashiCorp: `registry.terraform.io`, `releases.hashicorp.com` | Only when `terraform init` needs a provider version that isn't in the worker's plugin cache (`storage/terraform-plugins`) | New host alias, if you want a new provider version to install without a rule change |
 | Sentry's ingest host | Error reports, only if `SENTRY_DSN` is set (below) | `Sentry` (exists), if it's the same host |
@@ -181,7 +181,7 @@ ESXi's address is the **ESXi host** integration's server (**Settings → Integra
 1. **Make the aliases** in OPNsense (**Firewall → Aliases**). Don't start their names with `opw_`. A URL Table alias fills only once OPNsense has fetched it: check each lists addresses (**Firewall → Diagnostics → Aliases**). Check also that OPNsense's GUI listens on the address in `homelab_mgmt` (**System → Settings → Administration → Listen interfaces**: "All", or one that includes that address's interface), since the console now reaches it across interfaces.
 2. On `op-works`'s page, open the **Access** tab and press **Sync now** (beside "Aliases synced from OPNsense … ago"), so the new aliases are listed.
 3. Under **Outbound rules**, press **Add outbound rule** for each row: destination type **OPNsense alias**, the alias, its port, **TCP**, and a note such as "the console's worker" (for fleet-cmdb, **An instance's exposed port**). The first opens a change (**Open change**); each next one says **Add to change #N**. On the change's page, approve it (**Approve and apply**) once its plan only adds `opw op-works egress …` filter rules, and fleet-cmdb's rule.
-4. **Check:** OPNsense's **Firewall → Automation → Filter** lists one `opw op-works egress <id> to <alias>` rule per row, on `op-works`'s interface, sequence 5000, and one `opw <fleet-cmdb's tenant> rule …` for fleet-cmdb. `tf-config/projects/network/access_tenant_op_works.tf` is on main.
+4. **Check:** OPNsense's **Firewall → Automation → Filter** lists one `opw op-works egress <id> to <alias>` rule per row, on `op-works`'s interface, sequence 5000, and one `opw <fleet-cmdb's tenant> rule …` for fleet-cmdb. `tf-config/projects/network/access_tenant_op-works.tf` is on main.
 
 They change nothing anyone reaches today: `op-works` holds no instance yet.
 
@@ -238,7 +238,8 @@ The plan must only add `module.tenant["<key>"].opnsense_firewall_filter.ssh_from
    targets='
    storage.googleapis.com:443 oauth2.googleapis.com:443 www.googleapis.com:443
    api.github.com:443 github.com:443 ghcr.io:443 pkg-containers.githubusercontent.com:443 raw.githubusercontent.com:443
-   api.cloudflare.com:443 deb.debian.org:80 download.docker.com:443 registry-1.docker.io:443 cdimage.debian.org:443
+   api.cloudflare.com:443 deb.debian.org:80 download.docker.com:443 registry-1.docker.io:443 auth.docker.io:443
+   production.cloudflare.docker.com:443 cdimage.debian.org:443
    lb.hostilecity.net:22
    shadetree-vm.hostilecity.net:22
    PUT-THE-PRINTED-LINES-HERE
@@ -252,6 +253,7 @@ The plan must only add `module.tenant["<key>"].opnsense_firewall_filter.ssh_from
    curl -4sIL --max-time 20 https://cdimage.debian.org/cdimage/release/current/amd64/iso-cd/SHA256SUMS | grep -iE '^(HTTP|location)'
    ```
 
+   Add to the list, with its port, every other host that step 1's apt command printed, and HashiCorp's two if you made that alias.
 5. **Every line must say `ok`.** The last command must end in `HTTP/2 200` (or `HTTP/1.1 200`). Debian may send large files on to a mirror: a `location:` line names it.
 
    | It says | It means |
@@ -671,4 +673,5 @@ Not decided here; listed so they're seen:
 
 - **The legacy protected /24's allow-all rule** is what lets lb, the runner and build VMs reach the console after the move. If it's removed, the console needs exposed ports (HTTPS 443, the preseed port, SSH) and inbound rules into `op-works` from wherever lb, the runner and build VMs are then. It also means any VM on that /24 reaches every tenant today, whatever the tenants' rules.
 - **lb leaving the protected /24 before the console** (ADR 0024 section 5's public tenant for lb) isn't covered: the inbound rule its tunnel would need can only target the console once the console is in `op-works`.
+- **`DockerRead` rows** (the Docker tab's reads) aren't moved either: the console's Docker tab is empty until its next hourly read, or a Refresh.
 - **`RunnerRead` rows** (the GitHub runner tab's reads) are keyed by tenant and aren't moved by a move's step 5 or by `tenants:move_records`. The console VM runs no GitHub runner, so nothing is lost here.
