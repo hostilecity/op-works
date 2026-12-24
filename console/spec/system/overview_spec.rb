@@ -26,6 +26,19 @@ RSpec.describe "Overview", type: :system do
     expect(page.evaluate_script("document.documentElement.scrollWidth <= innerWidth")).to be(true)
   end
 
+  # From the review of the Tenants list, which was cut off beside the menu.
+  it "fits beside the menu at every width, drawn from 1200 px up" do
+    { 800 => false, 1000 => false, 1200 => true, 1280 => true, 1366 => true, 1920 => true }.each do |width, drawn|
+      page.current_window.resize_to(width, 900)
+      visit root_path
+      expect(page).to have_css(drawn ? ".stage" : ".cards"), width.to_s
+      cut = page.evaluate_script("(() => { const edge = document.querySelector('.ov').getBoundingClientRect().right; return [...document.querySelectorAll('.ov *')].filter((e) => !e.closest('.sr-only') && e.getBoundingClientRect().width && e.getBoundingClientRect().right > edge + 1).length + (document.documentElement.scrollWidth > innerWidth ? 1 : 0) })()")
+      expect(cut).to eq(0), "#{width}: #{cut} cut off"
+    end
+  ensure
+    page.current_window.resize_to(1400, 900)
+  end
+
   it "has four things and the network as cards on a phone, with nothing wider than it" do
     page.current_window.resize_to(390, 900)
     visit root_path

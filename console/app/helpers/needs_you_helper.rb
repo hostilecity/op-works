@@ -60,14 +60,19 @@ module NeedsYouHelper
 
   private
 
-  # A tenant whose interface OPNsense refused to assign (ADR 0021 section 5's fallback): the owner assigns it by hand and
-  # enters its identifier on the tenant's page (PROJECT-PAGES).
+  # A tenant with a step only the owner can take (TenantsList.by_hand): mostly an interface that OPNsense refused to assign
+  # (ADR 0021 section 5's fallback), which he assigns and enters on the tenant's page (PROJECT-PAGES).
   def needs_you_tenants
-    needs_you_awaiting.map do |tenant|
-      Item.new(level: :warn, title: "Tenant #{tenant.name}: assign #{tenant.interface_name} by hand", tenant: tenant.key,
-               detail: "OPNsense refused the assignment", href: tenant_path(tenant.name, anchor: "assign"), action: "Assign",
-               brief: [ "Finish setting up #{tenant.name}", "Its network interface needs you", "Assign" ])
+    needs_you_by_hand.map do |tenant, (step, target)|
+      assign = target == :assign
+      Item.new(level: :warn, title: "Tenant #{tenant.name}: #{assign ? "assign #{tenant.interface_name} by hand" : step.downcase_first}", tenant: tenant.key,
+               detail: ("OPNsense refused the assignment" if assign), href: tenant_path(tenant.name, anchor: target), action: assign ? "Assign" : "Open",
+               brief: assign ? [ "Finish setting up #{tenant.name}", "Its network interface needs you", "Assign" ] : [ "Tenant #{tenant.name} waits for you", step, "Open" ])
     end
+  end
+
+  def needs_you_by_hand
+    @needs_you_by_hand ||= Tenant.networked.where.not(state: "ready").includes(:change_request, :assign_change_request, :delete_change_request).order(:key).filter_map { |tenant| (step = TenantsList.by_hand(tenant)) && [ tenant, step ] }
   end
 
   # When the change's plan was ready: its plan run's end, or, without one, when the change last changed. The waiting
@@ -95,9 +100,8 @@ module NeedsYouHelper
     end
   end
 
-  def needs_you_assignment?(tenant) = needs_you_awaiting.any? { _1.key == tenant }
-
-  def needs_you_awaiting = (@needs_you_awaiting ||= Tenant.networked.where(state: "awaiting_assignment").order(:key).to_a)
+  # Whether the tenant has an item of its own, which speaks for its interface's failed runs too.
+  def needs_you_assignment?(key) = needs_you_by_hand.any? { |tenant, _| tenant.key == key }
 
   # A later run of the same job type supersedes a failed one, whatever its outcome: with the same parameters, or, for a
   # restore, of the same instance (its database, target and time are the owner's choice each time).
@@ -159,7 +163,7 @@ module NeedsYouHelper
 
     changes = ChangeSteps.changes_of(follow)
     pages = ChangePage.for(changes.values.uniq).index_by { _1.change.id }
-    runs.reject { |run| changes[run.id] ? !pages[changes[run.id].id].steps.apart?(run) : run.job_type == "tenant_assign" && needs_you_assignment?(run.root) }
+    runs.reject { |run| changes[run.id] ? !pages[changes[run.id].id].steps.apart?(run) : run.job_type.in?(%w[tenant_assign tenant_unassign]) && needs_you_assignment?(run.root) }
   end
 
   # What can be wrong with an instance: what one says, and what several say, which share a row (OVERVIEW-V2). list: where
@@ -178,6 +182,7 @@ module NeedsYouHelper
     unknown: Trouble.new(group: "instances", one: "%s's state isn't known", several: "The state of %d instances isn't known"),
     not_created: Trouble.new(group: "instances", one: "%s isn't created yet", several: "%d instances aren't created yet"),
     not_in_git: Trouble.new(group: "instances", one: "%s isn't in git any more", several: "%d instances aren't in git any more"),
+    unread: Trouble.new(group: "instances", one: "%s hasn't been read lately", several: "%d instances haven't been read lately", list: :all),
     drifted: Trouble.new(group: "instances", one: "%s was changed outside the console", several: "%d instances were changed outside the console"),
     disk_filling: Trouble.new(group: "instances", one: "%s is almost out of disk", several: "%d instances are almost out of disk", list: :disks, action: "Grow"),
     disk_full: Trouble.new(group: "instances", one: "%s's disk is filling up", several: "%d instances' disks are filling up", list: :disks, action: "Grow"),
@@ -244,6 +249,8 @@ module NeedsYouHelper
     state = STATE_TROUBLES[row.state.last]
     found = row.chips.flat_map { needs_you_signal_troubles(row, _1, state) }
     found.unshift(Found.new(kind: state, level: row.state.first, instance: row.instance, detail: nil, href: instance_path(row.instance))) if state
+    read = row.instance.observed_at
+    found.unshift(Found.new(kind: :unread, level: :warn, instance: row.instance, detail: "Last read #{time_ago_in_words(read)} ago", href: instance_path(row.instance))) if read&.before?(TenantsList::STALE_AFTER.ago)
     found
   end
 
@@ -264,19 +271,16 @@ module NeedsYouHelper
 
   def needs_you_found(row, signal, kind, detail) = Found.new(kind:, level: signal.level, instance: row.instance, detail:, href: instance_signal_path(row.instance, signal))
 
-  # How long ago a check may have been and still count: each runs at least daily.
-  UNCHECKED_AFTER = 2.days
-
   # What keeps the Overview from saying that everything is running well, or nil: the worker isn't there to check, or the
   # names of the instances that something hasn't been checked on, ever or lately.
   def needs_you_unchecked
     return :worker unless Heartbeat.at("worker")&.after?(HealthController::WORKER_STALE_AFTER.ago)
 
-    old = ->(time) { time.nil? || time < UNCHECKED_AFTER.ago }
+    old = ->(time) { time.nil? || time < TenantsList::STALE_AFTER.ago }
     needs_you_rows.select do |row|
       key = [ row.instance.tenant, row.instance.name ]
       services = needs_you_sources.services[key]
-      old.(row.instance.observed_at) || services.nil? || row.disk.level == :none ||
+      row.instance.observed_at.nil? || services.nil? || row.disk.level == :none ||
         (services.any? && services.state == "generated" && old.(needs_you_sources.service_checks[key]&.checked_at)) || (services.backup_policy? && old.(needs_you_sources.backup_checks[key]&.checked_at))
     end.map { _1.instance.name }.presence
   end

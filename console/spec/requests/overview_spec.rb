@@ -14,8 +14,8 @@ RSpec.describe "Overview", :signed_in, type: :request do
 
   def bell_count = page.at_css(".bell-badge")&.text
 
-  def change!(name, state: "waiting_for_approval", root: "shop", kind: "resize", **attributes)
-    ChangeRequest.new(root:, title: "Resize #{name}", kind:, state:, files: [ { "write" => { "name" => name } } ], target_path: "tf-config/tenants/#{root}/instance_#{name}.tf", **ChangeRequest.requested_by(operator), **attributes)
+  def change!(name, state: "waiting_for_approval", root: "shop", kind: "resize", title: "Resize #{name}", files: [ { "write" => { "name" => name } } ], **attributes)
+    ChangeRequest.new(root:, title:, kind:, state:, files:, target_path: "tf-config/tenants/#{root}/instance_#{name}.tf", **ChangeRequest.requested_by(operator), **attributes)
                  .tap { _1.save!(validate: false) }
   end
 
@@ -42,7 +42,11 @@ RSpec.describe "Overview", :signed_in, type: :request do
         [ *heading, page.at_css("#unchecked")&.text ]
       end
       missed = [ "Nothing needs you", "Not everything was checked lately on web-1." ]
-      { observed_at: [ nil, 3.days.ago ] }.each { |column, values| values.each { |value| web.update!(column => value) && expect(said.call).to(eq(missed)) } }
+      web.update!(observed_at: nil)
+      expect(said.call).to eq(missed)
+      web.update!(observed_at: 9.days.ago) # an old reading is no news: something to look into
+      expect(said.call).to eq([ "1 thing needs you", nil ])
+      expect(things.sole).to eq([ "web-1 hasn't been read lately", "Last read 9 days ago", "Look into it", instance_path(web) ])
       web.update!(observed_at: Time.current)
       row = InstanceService.find_by!(name: "web-1")
       row.update!(state: "generated", services: { "docker" => {} })
@@ -118,6 +122,7 @@ RSpec.describe "Overview", :signed_in, type: :request do
         [ "%s's state isn't known", "The state of 2 instances isn't known", attention ] => ->(name) { Instance.find_by!(name:).update!(power_state: nil) },
         [ "%s isn't created yet", "2 instances aren't created yet", attention ] => ->(name) { Instance.find_by!(name:).update!(in_state: false) },
         [ "%s isn't in git any more", "2 instances aren't in git any more", attention ] => ->(name) { Instance.find_by!(name:).update!(in_git: false) },
+        [ "%s hasn't been read lately", "2 instances haven't been read lately", all ] => ->(name) { Instance.find_by!(name:).update!(observed_at: 4.days.ago) },
         [ "%s was changed outside the console", "2 instances were changed outside the console", attention ] => ->(name) { Instance.find_by!(name:).update!(drift:) },
         [ "%s's disk is filling up", "2 instances' disks are filling up", disks_path ] => ->(name) { full.(name, 85) },
         [ "%s is almost out of disk", "2 instances are almost out of disk", disks_path ] => ->(name) { SizeSample.create!(tenant: "shop", name:, kind: "filesystem", subject: "/", bytes: 10.gigabytes, capacity: 40.gigabytes, taken_at: 10.days.ago) && full.(name, 90) && SizeSample.where(name:).order(:taken_at).first.update!(bytes: 20.gigabytes) },
@@ -146,6 +151,34 @@ RSpec.describe "Overview", :signed_in, type: :request do
       %w[web-3 web-4 web-5].each { overview_vm!(_1, "shop") && troubles.values.last.(_1) }
       get root_path
       expect(things.sole[1]).to eq("web-1, web-2, web-3 and 2 more")
+    end
+
+    # From the review of the Tenants list: a step of his was hidden behind "Setting up" or "Deleting".
+    it "has each step of a tenant that only he can take, once, and none while the worker is at it" do
+      shop = new_tenant!("shop", state: "deleting", interface_identifier: "opt9")
+      change = ChangeRequest.new(root: "network", kind: "tenant", title: "Tenant shop: remove its rules", state: "applied", merge_sha: "c" * 40, merged_at: 1.hour.ago, target_path: Generated::TenantsFile::PATH,
+                                 files: [ { "tenants" => { "tenant" => "shop", "step" => "drop", "entries" => [ { "tenant" => "shop", "interface" => nil } ] } } ], **ChangeRequest.requested_by(operator))
+      change.save!(validate: false)
+      shop.update!(delete_change_request: change, note: "OPNsense refused it")
+      run = Run.create!(job_type: "tenant_unassign", root: "shop", parameters: { "tenant" => "shop", "step" => "unassign" }, state: "failed", failure_reason: "error", finished_at: Time.current, **Run.starter_columns(Audit::SYSTEM))
+      here = tenant_path("shop", anchor: "delete")
+      get root_path
+      expect(things).to eq([ [ "Tenant shop waits for you", "Unassign its interface", "Open", here ] ])
+      expect(page.at_css(".bell-item").text.squish).to eq("Warning: Tenant shop: unassign its interface shop Open →")
+      shop.update!(note: nil)
+      get root_path
+      expect(things).to eq([ [ "Tenant shop waits for you", "Continue deleting it", "Open", here ] ])
+      run.update_columns(state: "running", failure_reason: nil, finished_at: nil)
+      get root_path
+      expect(things).to eq([])
+    end
+
+    it "names the tenant whose last rule a change takes away" do
+      overview_tenant!("shop")
+      change!("x", root: "network", kind: "access", title: "Remove a rule in shop", files: [ { "delete" => Generated::TenantAccessFile.path_for("shop") } ]).update_columns(target_path: Generated::TenantAccessFile.path_for("shop"))
+      get root_path
+      expect(things.sole[1]).to eq("shop")
+      expect(page.at_css("section[aria-labelledby=recent_heading] small").text).to eq("shop")
     end
 
     it "shows eight and leads to the rest, and four on a phone" do
