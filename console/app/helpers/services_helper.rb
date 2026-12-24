@@ -98,7 +98,7 @@ module ServicesHelper
   def service_run_tile(run) = list_tile(*RUN_TILES.fetch(run.state, %i[minus gry]), size: 16)
 
   # A change's, by the kind of its status in Activity (ActivityHelper#change_row_status).
-  CHANGE_TILES = { ok: :check, bad: :alert, wait: :up, run: :refresh, off: :minus }.freeze
+  CHANGE_TILES = { ok: :check, bad: :alert, wait: :up, run: :refresh, held: :clock, off: :minus }.freeze
 
   def service_change_tile(kind) = list_tile(CHANGE_TILES.fetch(kind), ActivityHelper::TILES.fetch(kind), size: 16)
 
