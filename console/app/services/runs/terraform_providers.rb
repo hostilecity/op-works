@@ -55,7 +55,7 @@ module Runs
       @cache = Pathname(env.fetch("TF_PLUGIN_CACHE_DIR"))
       @config = Pathname(env.fetch("TF_CLI_CONFIG_FILE"))
       @platform = platform
-      @folder = @config.dirname.join("providers", Digest::SHA256.hexdigest(@root.expand_path.to_s).first(12)) # the root's own: several may share a workspace
+      @folder = @config.dirname.join("providers", Digest::SHA256.hexdigest(@root.expand_path.to_s)[0, 12]) # the root's own: several may share a workspace
     end
 
     # Init's environment, once every locked provider is on this worker. run: runs a command, as Runs::Command#run. Raises
