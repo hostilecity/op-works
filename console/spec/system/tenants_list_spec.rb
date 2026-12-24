@@ -4,7 +4,8 @@ require "rails_helper"
 # phone and the drawn 1400 px, each row's status and arrow are inside it and nothing makes the page scroll sideways.
 RSpec.describe "Tenants list", type: :system do
   before do
-    { "shop" => [ "protected", 2701, "10.27.192.128/28" ], "a-long-name-of-24-letters" => [ "public", 2801, "10.28.192.128/28" ] }.each do |name, (posture, vlan_id, subnet)|
+    { "shop" => [ "protected", 2701, "10.27.192.128/28" ], "a-long-name-of-24-letters" => [ "public", 2801, "10.28.192.128/28" ],
+      "winterwarehousemeasuring" => [ "private", 2901, "10.29.192.128/28" ] }.each do |name, (posture, vlan_id, subnet)|
       new_tenant!(name.first(24), posture:, vlan_id:, subnet:, root_written: true, interface_identifier: "opt#{vlan_id}")
     end
     %w[web-1 worker-with-a-long-name database-1 cache-1].each do |name|
@@ -45,7 +46,7 @@ RSpec.describe "Tenants list", type: :system do
   def columns = page.evaluate_script("[...document.querySelectorAll('.tl .cols span')].filter(each => each.getClientRects().length).map(each => each.textContent)")
 
   it "keeps every row's status and arrow in view at every width" do
-    found = [ 390, 700, 960, 961, 1024, 1100, 1101, 1180, 1181, 1200, 1280, 1340, 1360, 1361, 1366, 1399, 1400, 1920 ].index_with do |width|
+    found = [ 390, 700, 960, 961, 999, 1024, 1100, 1101, 1174, 1180, 1181, 1200, 1280, 1340, 1360, 1361, 1366, 1399, 1400, 1920 ].index_with do |width|
       page.driver.browser.resize(width:, height: 900)
       page.evaluate_script(OUT_OF_PLACE)
     end

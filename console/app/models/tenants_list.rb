@@ -48,11 +48,30 @@ class TenantsList
     @services = services
   end
 
+  # A step of the tenant's own that goes on only once the owner takes it, as its page offers it. The bell and the Overview
+  # have it too (NeedsYouHelper).
+  def self.by_hand(tenant)
+    if tenant.state == "awaiting_assignment" then ([ "Assign its interface", :assign ] unless tenant.assigning?)
+    elsif tenant.unassign_by_hand? then [ "Unassign its interface", :delete ]
+    elsif tenant.deletion_stopped? then [ "Continue deleting it", :delete ]
+    elsif tenant.creation_stopped? then [ "Its setup stopped: clear it", :delete ]
+    end
+  end
+
   def rows = (@rows ||= @tenants.map { row(_1) })
 
   def networks = @tenants.reject(&:legacy?).size
 
   def instances = rows.sum { _1.instances.size }
+
+  # Instances still on a legacy /24, by its network; nil for those whose network no plan has read (OVERVIEW-V2).
+  def legacy_places = (@legacy_places ||= @instances.select { Tenants::Roots.legacy?(_1.tenant) && placed.exclude?(_1.id) }.group_by { legacy_network(_1) }.transform_values { |all| all.map { place(_1) } })
+
+  # The one legacy tenant whose instances are still on a legacy /24, by its network; none for one that several share.
+  def legacy_tenants
+    keys = @instances.select { Tenants::Roots.legacy?(_1.tenant) && placed.exclude?(_1.id) }.group_by { legacy_network(_1) }.transform_values { |all| all.map(&:tenant).uniq }
+    keys.select { |_, all| all.one? }.transform_values(&:first)
+  end
 
   private
 
@@ -114,27 +133,18 @@ class TenantsList
     changes = waiting_changes.fetch(tenant.key, [])
     return Status.new(kind: :wait, label: changes.one? ? "Approve a change" : "Approve #{changes.size} changes", detail: first_of(changes.map { ChangeTitle.new(_1).now }), target: one_or_all(changes)) if changes.any?
 
-    step, target = by_hand(tenant)
+    step, target = self.class.by_hand(tenant)
     Status.new(kind: :wait, label: "Waiting for you", detail: step, target:) if step
   end
 
-  # A step of the tenant's own that goes on only once the owner takes it, as its page offers it.
-  def by_hand(tenant)
-    if tenant.state == "awaiting_assignment" then ([ "Assign its interface", :assign ] unless tenant.assigning?)
-    elsif tenant.unassign_by_hand? then [ "Unassign its interface", :delete ]
-    elsif tenant.deletion_stopped? then [ "Continue deleting it", :delete ]
-    elsif tenant.creation_stopped? then [ "Its setup stopped: clear it", :delete ]
-    end
-  end
-
   def under_way(tenant)
-    return Status.new(kind: :run, label: "Setting up") if %w[creating awaiting_assignment].include?(tenant.state)
+    return Status.new(kind: :run, label: "Setting up") if %w[creating awaiting_assignment].include?(tenant.state) || (tenant.ready? && !tenant.legacy? && !tenant.root_written? && !tenant.unprepared?)
 
     Status.new(kind: :run, label: "Deleting") if tenant.state == "deleting"
   end
 
   def warned(tenant, rows, places)
-    return Status.new(kind: :warn, label: "Not ready yet", detail: "Prepare it for instances", target: :root) unless tenant.legacy? || tenant.root_written?
+    return Status.new(kind: :warn, label: "Not ready yet", detail: "Prepare it for instances", target: :root) if tenant.unprepared?
 
     found = of_instances(rows, :warn, :warn) || stale(rows) and return found
     left = Tenants::VM_ADDRESSES - places.size

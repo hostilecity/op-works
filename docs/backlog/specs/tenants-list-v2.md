@@ -4,7 +4,7 @@ Implementation details for the GitHub issue with this key. Requirements: FR-S.7,
 
 ## Approved
 
-The owner approved the redrawn list on 2026-12-23: "Tenant screen looks great". Mockup: [`tenants-v2.html`](../../mockups/console/tenants-v2.html), which supersedes `tenants.html`. **The Overview he asked about in the same message isn't part of this.**
+The owner approved the redrawn list on 2026-12-23: "Tenant screen looks great". Mockup: [`tenants-v2.html`](../../mockups/console/tenants-v2.html), which supersedes `tenants.html`. **The Overview he asked about in the same message isn't part of this.** On 2026-12-24 he made its background white, "to be consistent with other screens", here and on the Overview.
 
 ## A row
 

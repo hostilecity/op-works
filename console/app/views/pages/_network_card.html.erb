@@ -1,0 +1,3 @@
+<%# One tenant, or Legacy, on the network (OVERVIEW-V2). drawn: its lines are beside it, so its words are for whoever doesn't see them. %>
+<%# locals: (card:, words:, drawn:) %>
+<%= link_to network_card_path(card), class: "nd" do %><strong><%= card.name %></strong><%= tenant_places(card) %><small><%= network_card_names(card) %></small><% if words %><%= drawn ? tag.span(" #{words}", class: "sr-only") : tag.small(words, class: "co") %><% end %><% end %>

@@ -79,14 +79,15 @@ module TenantsHelper
     tag.span(icon(name, size: 20), class: "ico #{css}")
   end
 
-  # The 13 places as blocks, those in use first, with the same in words.
+  # The 13 places as blocks, those in use first, with the same in words. Of instances on a legacy network, which has no
+  # places to be free, only those there are (OVERVIEW-V2).
   PLACES = { on: %w[r running], off: %w[o off], unread: [ "o", "not read yet" ], coming: [ "o", "on the way" ] }.freeze
 
   def tenant_places(row)
     words = PLACES.filter_map { |state, (_, word)| "#{row.count(state)} #{word}" if row.count(state).positive? }
     blocks = row.places.first(Tenants::VM_ADDRESSES).map { PLACES.fetch(_1.state).first }
-    tag.span(safe_join((blocks + [ nil ] * [ row.free, 0 ].max).map { tag.i(class: _1) }), class: "slots", role: "img",
-             "aria-label": "#{row.places.size} of #{Tenants::VM_ADDRESSES} places used#{": #{words.to_sentence}" if words.any?}")
+    count = row.legacy? ? pluralize(row.places.size, "instance") : "#{row.places.size} of #{Tenants::VM_ADDRESSES} places used"
+    tag.span(safe_join((blocks + [ nil ] * [ row.free, 0 ].max).map { tag.i(class: _1) }), class: "slots", role: "img", "aria-label": "#{count}#{": #{words.to_sentence}" if words.any?}")
   end
 
   # Under the count: what isn't simply running, then the first names.

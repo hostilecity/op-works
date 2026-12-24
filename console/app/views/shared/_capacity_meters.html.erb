@@ -1,23 +1,26 @@
-<%# Reserved against the host's totals, one meter per resource (P2-SIZES; mockups sizes.html, overview.html). %>
+<%# Reserved against the host's totals, one meter per resource (P2-SIZES; mockup sizes.html). stacked: the
+    Overview's, one under another with what is reserved under each (OVERVIEW-V2; mockup overview-v2.html). %>
 <%# Drawn in SVG: its width attributes are markup, so the page's CSP (no inline styles) leaves them alone. The fill is
     exact to a tenth of a percent, with a sliver for anything reserved, and a tick marks 80%, where requests warn. %>
 <%# locals: (capacity:, stacked: false) %>
+<% height = stacked ? 8 : 6 %>
 <ul class="grid gap-x-8 <%= stacked ? 'grid-cols-1 gap-y-4' : 'gap-y-5 sm:grid-cols-3' %>">
   <% capacity.usage.each do |use| %>
     <% exact = use.total.to_f.positive? ? (use.reserved * 100.0 / use.total) : 0 %>
     <% fill = use.reserved.to_f.positive? ? exact.clamp(0.8, 100).round(1) : 0 %>
     <li class="flex min-w-0 flex-col gap-1.5">
       <div class="flex items-baseline justify-between gap-3">
-        <span class="font-medium text-ink"><%= use.label %></span>
+        <span class="<%= 'font-medium' unless stacked %> text-ink"><%= stacked ? use.label.delete_prefix("v") : use.label %></span>
         <span class="tabular-nums"><span class="font-medium <%= use.warn? ? 'text-warn-text' : 'text-ink' %>"><%= use.percent %>%</span>
-          <span class="hint text-xs"><%= "#{use.reserved} of #{use.total}#{use.unit}" %></span></span>
+          <% unless stacked %><span class="hint text-xs"><%= "#{use.reserved} of #{use.total}#{use.unit}" %></span><% end %></span>
       </div>
       <svg role="meter" aria-label="<%= use.label %> reserved" aria-valuemin="0" aria-valuemax="100" aria-valuenow="<%= [ use.percent, 100 ].min %>"
-           aria-valuetext="<%= "#{use.reserved} of #{use.total}#{use.unit}, #{use.percent}%#{', past the 80% warning' if use.warn?}" %>" class="block h-1.5 w-full overflow-visible" width="100%" height="6">
-        <rect x="0" y="0" width="100%" height="6" rx="3" class="fill-line-soft"/>
-        <% if fill.positive? %><rect x="0" y="0" width="<%= fill %>%" height="6" rx="3" class="<%= use.warn? ? 'fill-warn' : 'fill-primary' %>"/><% end %>
-        <line x1="80%" x2="80%" y1="-2" y2="8" class="stroke-muted" stroke-width="1" opacity="0.45"/>
+           aria-valuetext="<%= "#{use.reserved} of #{use.total}#{use.unit}, #{use.percent}%#{', past the 80% warning' if use.warn?}" %>" class="block <%= stacked ? 'h-2' : 'h-1.5' %> w-full overflow-visible" width="100%" height="<%= height %>">
+        <rect x="0" y="0" width="100%" height="<%= height %>" rx="<%= height / 2 %>" class="fill-line-soft"/>
+        <% if fill.positive? %><rect x="0" y="0" width="<%= fill %>%" height="<%= height %>" rx="<%= height / 2 %>" class="<%= use.warn? ? 'fill-warn' : 'fill-primary' %>"/><% end %>
+        <line x1="80%" x2="80%" y1="-2" y2="<%= height + 2 %>" class="stroke-muted" stroke-width="1" opacity="0.45"/>
       </svg>
+      <% if stacked %><small><%= capacity_words(use) %></small><% end %>
     </li>
   <% end %>
 </ul>
