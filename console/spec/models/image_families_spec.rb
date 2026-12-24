@@ -11,7 +11,7 @@ RSpec.describe ImageFamilies do
 
   let(:valid) do
     { debian13: { label: "Debian 13", os: "debian", release: "13", guest_id: "debian11_64Guest", template: "debian13.pkr.hcl", support_ends: Date.new(2028, 8, 31),
-                  enabled: true, fleet_agent_since: "0.1.0" } }
+                  enabled: true, fleet_agent_since: "0.1.0", free_needed_gb: 8 } }
   end
 
   it "reads the committed file: Debian 13 builds, Ubuntu 26.04 waits for its gates and the fleet agent" do
@@ -51,6 +51,8 @@ RSpec.describe ImageFamilies do
       { debian13: valid[:debian13].merge(enabled: "yes") } => "enabled must be",
       { debian13: valid[:debian13].merge(support_ends: "soon") } => "support_ends must be a date",
       { debian13: valid[:debian13].merge(fleet_agent_since: "latest") } => "fleet_agent_since must be",
+      { debian13: valid[:debian13].merge(free_needed_gb: "8 GB") } => "free_needed_gb must be",
+      { debian13: valid[:debian13].except(:free_needed_gb) } => "free_needed_gb must be",
       { debian13: valid[:debian13].merge(label: " ") } => "label and release are required"
     }.each do |families, message|
       with_families(families)

@@ -9,7 +9,7 @@ RSpec.describe Runs::ImageBuildJob do
   let(:iso_sha256) { "a" * 64 }
   let(:sums) { "#{'b' * 64}  debian-13.2.0-amd64-DVD-1.iso\n#{iso_sha256}  debian-13.2.0-amd64-netinst.iso\n#{'c' * 64}  debian-edu-13.2.0-amd64-netinst.iso\n" }
   let!(:sums_request) do
-    stub_request(:get, Runs::ImageBuildJob::SUMS_URL).to_return(status: 200, body: sums)
+    stub_request(:get, Runs::ImageSource::Debian::SUMS_URL).to_return(status: 200, body: sums)
   end
   let(:run) { Image.build!(family: "debian13", actor: operator) }
 
@@ -43,7 +43,7 @@ RSpec.describe Runs::ImageBuildJob do
       FAKE_CALLS="#{fake}/calls"; export FAKE_CALLS
       ruby --disable-gems -rjson -e 'File.open(ENV["FAKE_CALLS"], "a") { |f| f.puts({ tool: ARGV[0], args: ARGV[1..], dir: Dir.pwd, env: ENV.to_h }.to_json) }' -- packer "$@"
       [ "$1" = init ] && { echo "Installed plugin github.com/hashicorp/vsphere"; exit 0; }
-      for arg; do case "$arg" in -var=preseed_url=*) cp "#{workspaces}/preseed/${arg##*/}" "#{fake}/served.cfg" ;; esac; done
+      for arg; do case "$arg" in -var=preseed_url=*) url=${arg%/}; cp -r "#{workspaces}/preseed/${url##*/}" "#{fake}/served.cfg" ;; esac; done
       [ -f "#{fake}/guest_says_checksum" ] && { echo "==> vsphere-iso.debian13: Provisioning with shell script: scripts/base.sh"; echo "==> vsphere-iso.debian13: sha256sum: WARNING: 1 computed checksums did NOT match"; echo "==> vsphere-iso.debian13: Timeout waiting for SSH."; exit 1; }
       [ -f "#{fake}/checksum_mismatch" ] && { echo "==> vsphere-iso.debian13: Checksums did not match for /cache/debian-13.2.0-amd64-netinst.iso."; exit 1; }
       [ -f "#{fake}/build_fails" ] && { echo "==> vsphere-iso.debian13: Timeout waiting for SSH."; exit 1; }
@@ -101,7 +101,7 @@ RSpec.describe Runs::ImageBuildJob do
     expect(build["env"]["PKR_VAR_build_password"].crypt(hash)).to eq(hash)
     expect(served).not_to include(build["env"]["PKR_VAR_build_password"])
     expect(workspaces.join("preseed").children).to be_empty # removed when the build ended
-    expect(workspaces.join("packer-cache/.debian-version").read).to eq("13.2.0")
+    expect(workspaces.join("packer-cache/debian13/.version").read).to eq("13.2.0")
     expect(build["dir"]).to end_with("/repo/images")
     expect(build["env"]).to include("PKR_VAR_vsphere_password" => "vsphere-#{'p' * 20}", "CHECKPOINT_DISABLE" => "1")
     expect(build["env"]["PKR_VAR_build_password"]).to match(/\A[A-Za-z0-9]{32}\z/)
@@ -251,15 +251,15 @@ RSpec.describe Runs::ImageBuildJob do
     busy.update_columns(state: "failed", failure_reason: "interrupted", finished_at: Time.current)
     other.update_columns(state: "failed", failure_reason: "interrupted", finished_at: Time.current)
 
-    stub_request(:get, Runs::ImageBuildJob::SUMS_URL).to_return(status: 200, body: "#{'d' * 64}  debian-14.0.0-amd64-netinst.iso\n")
+    stub_request(:get, Runs::ImageSource::Debian::SUMS_URL).to_return(status: 200, body: "#{'d' * 64}  debian-14.0.0-amd64-netinst.iso\n")
     fourteen = Image.build!(family: "debian13", actor: operator)
     described_class.perform_now(fourteen.id)
     expect(lines(fourteen).last).to include("lists no Debian 13 netinst ISO")
-    stub_request(:get, Runs::ImageBuildJob::SUMS_URL).to_return(status: 404)
+    stub_request(:get, Runs::ImageSource::Debian::SUMS_URL).to_return(status: 404)
     gone = Image.build!(family: "debian13", actor: operator)
     described_class.perform_now(gone.id)
     expect(lines(gone).last).to include("answered HTTP 404")
-    stub_request(:get, Runs::ImageBuildJob::SUMS_URL).to_timeout
+    stub_request(:get, Runs::ImageSource::Debian::SUMS_URL).to_timeout
     unreachable = Image.build!(family: "debian13", actor: operator)
     described_class.perform_now(unreachable.id)
     expect(lines(unreachable).last).to include("couldn't read Debian's SHA256SUMS")
@@ -316,7 +316,7 @@ RSpec.describe Runs::ImageBuildJob do
     allow(Open3).to receive(:capture2).with("df", "-Pk", anything).and_return([ "x\n/dev/sda1 1 1 #{3 * 1024 * 1024} 1% /\n", instance_double(Process::Status, success?: true) ])
     full = Image.build!(family: "debian13", actor: operator)
     described_class.perform_now(full.id)
-    expect(lines(full).last).to include("the worker's volume has 3 GB free; a build needs 8 GB")
+    expect(lines(full).last).to include("the worker's volume has 3 GB free; Debian 13 needs 8 GB to build")
     allow(Open3).to receive(:capture2).with("df", "-Pk", anything).and_return([ "", instance_double(Process::Status, success?: false) ])
     unknown = Image.build!(family: "debian13", actor: operator)
     described_class.perform_now(unknown.id)
@@ -334,16 +334,101 @@ RSpec.describe Runs::ImageBuildJob do
     expect(workspaces.join("preseed").glob("*")).to be_empty
   end
 
-  it "empties the ISO cache for a new point release, and keeps it for the same one (R93-7)" do
+  it "empties a family's ISO cache for its new point release, leaving the other family's, and keeps it for the same one (R93-7)" do
     cache = workspaces.join("packer-cache")
-    FileUtils.mkdir_p(cache)
-    cache.join("old.iso").write("13.1")
+    %w[debian13 ubuntu2604].each { FileUtils.mkdir_p(cache.join(_1)) }
+    [ "shared.iso", ".debian-version", "debian13/old.iso", "ubuntu2604/other.iso" ].each { cache.join(_1).write("x") } # the first two from before families had their own
     described_class.perform_now(run.id)
-    expect(cache.join("old.iso")).not_to exist
-    cache.join("current.iso").write("13.2")
+    expect(cache.glob("**/*", File::FNM_DOTMATCH).select(&:file?).map { _1.relative_path_from(cache).to_s }).to contain_exactly("debian13/.version", "ubuntu2604/other.iso")
+    expect(tool_calls("packer", "build").sole["env"]["PACKER_CACHE_DIR"]).to eq(cache.join("debian13").to_s)
+    cache.join("debian13/current.iso").write("13.2")
     again = Image.build!(family: "debian13", actor: operator)
     described_class.perform_now(again.id)
-    expect(cache.join("current.iso")).to exist
+    expect(cache.join("debian13/current.iso")).to exist
+  end
+
+  # UBI-TEMPLATE's part in the console. Its template isn't in images/ yet, so no Ubuntu build is offered (ImageFamilies::BUILDS).
+  describe "Ubuntu 26.04" do
+    let(:signed) { file_fixture("ubuntu_sums") }
+    let(:base) { "https://releases.ubuntu.com/26.04" }
+
+    # A key made for these specs signs the list, in place of Ubuntu's: expired-keyring.gpg's ended in January 2025.
+    def signed_by(signature, keyring: "keyring", list: signed.join("SHA256SUMS").read)
+      stub_request(:get, "#{base}/SHA256SUMS").to_return(status: 200, body: list)
+      stub_request(:get, "#{base}/SHA256SUMS.gpg").to_return(status: 200, body: signed.join("#{signature}.asc").read)
+      FileUtils.mkdir_p(fake.join("files/images/keys"))
+      FileUtils.cp(signed.join("#{keyring}.gpg"), fake.join("files/images/keys/ubuntu-cdimage.gpg"))
+    end
+
+    def build = Image.build!(family: "ubuntu2604", actor: operator).tap { described_class.perform_now(_1.id) }.reload
+
+    before do
+      stub_const("ImageFamilies::BUILDS", %w[debian ubuntu])
+      stub_const("Runs::ImageSource::Ubuntu::FINGERPRINT", "6DB53019418D436D0C1FE3A0EF67AF19097A0424")
+      allow(ImageFamilies).to receive(:enabled_keys).and_return(%w[debian13 ubuntu2604])
+      fake.join("files/images/ubuntu2604.pkr.hcl").write("# the template\n")
+      FileUtils.mkdir_p(fake.join("files/images/http/autoinstall"))
+      fake.join("files/images/http/autoinstall/user-data.pkrtpl").write("#cloud-config\nautoinstall:\n  identity:\n    password: \"${build_password_hash}\"\n")
+      signed_by("signed")
+    end
+
+    it "builds from the newest point release on Ubuntu's signed list, its installer's answers in a folder of their own" do
+      ubuntu = travel_to(Time.utc(2027, 2, 21, 3)) { build }
+      expect(ubuntu.state).to eq("succeeded")
+      expect(image).to have_attributes(version: "ubuntu2604-2027-w08", family: "ubuntu2604", state: "built", os_version: "26.04.10", iso_sha256: "9" * 64, # over 26.04.2
+                                       iso_url: "#{base}/ubuntu-26.04.10-live-server-amd64.iso")
+      made = tool_calls("packer", "build").sole
+      expect(made["args"]).to include("-var=os_version=26.04.10", "-var=iso_checksum=#{'9' * 64}")
+      expect(made["args"].grep(/debian_version/)).to be_empty
+      expect(made["args"].find { _1.start_with?("-var=preseed_url=") }).to match(%r{=http://192\.168\.1\.10:8800/\h{32}/\z})
+      served = fake.join("served.cfg")
+      expect(served.children.map { _1.basename.to_s }).to contain_exactly("user-data", "meta-data")
+      expect(served.join("meta-data").read).to eq("")
+      hash = YAML.safe_load(served.join("user-data").read).dig("autoinstall", "identity", "password")
+      expect(made["env"]["PKR_VAR_build_password"].crypt(hash)).to eq(hash)
+      expect(workspaces.join("preseed").children).to be_empty # removed when the build ended
+      expect(workspaces.join("packer-cache/ubuntu2604/.version").read).to eq("26.04.10")
+      expect(lines(ubuntu).join("\n")).to include("Good signature from", "Ubuntu 26.04.10: #{base}/ubuntu-26.04.10-live-server-amd64.iso, SHA-256 #{'9' * 64} (from Ubuntu's SHA256SUMS).")
+    end
+
+    it "takes a list that a second key signed too" do
+      signed_by("both")
+      expect(build.state).to eq("succeeded")
+    end
+
+    it "stops before downloading the ISO when the list isn't signed by Ubuntu's key, or the key has expired" do
+      why = ->(run) { [ run.failure_reason, Image.find_by!(build_run: run).failure ] }
+      signed_by("another")
+      expect(why.call(build)).to eq([ "check_failed", "Ubuntu's SHA256SUMS isn't signed by Ubuntu's key (6DB53019418D436D0C1FE3A0EF67AF19097A0424): the build stopped before downloading the ISO" ])
+      signed_by("signed", list: signed.join("SHA256SUMS").read.sub("9" * 64, "8" * 64))
+      expect(why.call(build).first).to eq("check_failed")
+      stub_const("Runs::ImageSource::Ubuntu::FINGERPRINT", "464A2F0813985BB585C7E4E87705C10456678777")
+      signed_by("expired", keyring: "expired-keyring")
+      run = build
+      expect(why.call(run).first).to eq("check_failed")
+      expect(lines(run).join("\n")).to include("gpgv:") # its own words
+      expect(tool_calls("packer")).to be_empty
+    end
+
+    it "says what is missing: the key, the signature, a server ISO of this release, or room for its larger ISO" do
+      said = -> { lines(build).last }
+      fake.join("files/images/keys/ubuntu-cdimage.gpg").delete
+      expect(said.call).to include("the repository has no images/keys/ubuntu-cdimage.gpg")
+      signed_by("signed")
+      stub_request(:get, "#{base}/SHA256SUMS.gpg").to_return(status: 404)
+      expect(said.call).to include("Ubuntu's SHA256SUMS.gpg answered HTTP 404")
+      allow_any_instance_of(Runs::ImageSource::Ubuntu).to receive(:verify!)
+      stub_request(:get, "#{base}/SHA256SUMS").to_return(status: 200, body: "#{'a' * 64} *ubuntu-26.10-live-server-amd64.iso\n")
+      expect(said.call).to include("no Ubuntu 26.04 live-server ISO in SHA256SUMS")
+      allow(Open3).to receive(:capture2).with("df", "-Pk", anything).and_return([ "x\n/dev/sda1 1 1 #{10 * 1024 * 1024} 1% /\n", instance_double(Process::Status, success?: true) ])
+      expect(said.call).to include("has 10 GB free; Ubuntu 26.04 LTS needs 12 GB to build")
+    end
+
+    it "never puts an Ubuntu Pro token in an image (ADR 0022)" do
+      fake.join("files/images/http/autoinstall/user-data.pkrtpl").write("autoinstall:\n  ubuntu-pro:\n    token: x\n")
+      expect(lines(build).last).to include("would attach Ubuntu Pro to the image")
+      expect(workspaces.join("preseed").glob("*")).to be_empty
+    end
   end
 
   it "hashes the OVA in chunks, beating between them (R93-8)" do
@@ -368,7 +453,9 @@ RSpec.describe Runs::ImageBuildJob do
                             ova_sha256: "c" * 64, built_at: Time.current)
       FileUtils.mkdir_p([ images.join(built.version), images.join("debian13-2026-w47"), workspaces.join("preseed") ])
       workspaces.join("preseed/#{'a' * 32}.cfg").write("x")
-      expect(described_class.sweep!).to eq(2)
+      FileUtils.mkdir_p(workspaces.join("preseed/#{'c' * 32}")) # Ubuntu's, whose user-data has the build password's hash
+      workspaces.join("preseed/#{'c' * 32}/user-data").write("x")
+      expect(described_class.sweep!).to eq(3)
       expect(images.children.map { _1.basename.to_s }).to eq([ built.version ])
       expect(workspaces.join("preseed").children).to be_empty
 
@@ -376,6 +463,7 @@ RSpec.describe Runs::ImageBuildJob do
       Image.create!(family: "debian13", version: "debian13-2026-w48", build_run: run)
       FileUtils.mkdir_p(images.join("debian13-2026-w48"))
       workspaces.join("preseed/#{'b' * 32}.cfg").write("x")
+      FileUtils.mkdir_p(workspaces.join("preseed/#{'d' * 32}"))
       expect(described_class.sweep!).to eq(0) # the live build keeps its output and its preseed
       FileUtils.rm_rf(workspaces.join("preseed"))
       expect(described_class.sweep!).to eq(0)

@@ -19,7 +19,7 @@ RUN apt-get update -qq && \
     rm -rf /var/lib/apt/lists /var/cache/apt/archives
 
 # The worker's tools (P1-RUNS, ADR 0003): Terraform and Packer at pinned versions from HashiCorp's signed apt repository,
-# Ansible in its own virtualenv by hash, and age (ADR 0018) at trixie's version, unpinned like the base packages. Both
+# Ansible in its own virtualenv by hash, and age (ADR 0018) and gpgv (UBI-TEMPLATE) at trixie's version, unpinned like the base packages. Both
 # roles share the image; only the worker runs them. A version change is a reviewed edit here (and in
 # config/ansible-requirements.txt).
 #   - The Ansible collections ansible/requirements.yml pins come from their GitHub repositories at the exact commit of
@@ -48,7 +48,7 @@ RUN set -eux; \
     printf 'Package: *\nPin: origin apt.releases.hashicorp.com\nPin-Priority: -1\n\nPackage: terraform packer\nPin: origin apt.releases.hashicorp.com\nPin-Priority: 500\n' > /etc/apt/preferences.d/hashicorp; \
     apt-get update -qq; \
     apt-get install --no-install-recommends -y "terraform=${TERRAFORM_VERSION}-*" "packer=${PACKER_VERSION}-*"; \
-    apt-get install --no-install-recommends -y age; \
+    apt-get install --no-install-recommends -y age gpgv; \
     python3 -m venv /opt/ansible; \
     /opt/ansible/bin/pip install --no-cache-dir --require-hashes --only-binary=:all: -r /tmp/ansible-requirements.txt; \
     ln -s /opt/ansible/bin/ansible /opt/ansible/bin/ansible-playbook /opt/ansible/bin/ansible-inventory /opt/ansible/bin/ansible-galaxy /opt/ansible/bin/ansible-doc /usr/local/bin/; \
@@ -59,7 +59,7 @@ RUN set -eux; \
     apt-get purge -y gnupg curl; apt-get autoremove -y; \
     rm -rf /var/lib/apt/lists /var/cache/apt/archives /tmp/hashicorp.asc /tmp/ansible-requirements.txt; \
     terraform version | grep -q "Terraform v${TERRAFORM_VERSION}"; packer version | grep -q "v${PACKER_VERSION}"; \
-    age --version; age-keygen --version; HOME=/tmp ansible --version | grep -q "core 2.22.1"; \
+    age --version; age-keygen --version; gpgv --version > /dev/null; HOME=/tmp ansible --version | grep -q "core 2.22.1"; \
     HOME=/tmp ANSIBLE_COLLECTIONS_PATH=/opt/ansible/collections ansible-doc -t module community.docker.docker_network_info > /dev/null
 
 # The bootsnap cache lives outside tmp/, which the deployment mounts as an in-memory tmpfs: precompiled here, read-only

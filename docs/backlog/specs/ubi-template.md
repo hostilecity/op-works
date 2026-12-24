@@ -35,6 +35,15 @@ Implementation details for the GitHub issue with this key. Requirements: FR-8.1,
 
   Both scripts use only commands whose behaviour UBI-SPIKE checked under uutils and `sudo-rs`.
 
+## Built so far
+
+The console's part, on its own: the signed ISO lookup, a folder per build on the preseed server and its sweep, the ISO cache and the free space per family (`Runs::ImageSource`, `Runs::ImageBuildJob`). `ImageFamilies::BUILDS` still leaves Ubuntu out. What the template needs to fit it:
+
+- The worker passes `os_version`, `iso_checksum` and a `preseed_url` ending in `/`. It passes no ISO URL: the template makes it from `os_version`, as Debian's does.
+- The template of the autoinstall takes only `${build_password_hash}`.
+- The worker runs `packer build .` in `images/`, which reads every template there. Two templates that both declare `image_version` clash, so the variables they share go in one file, or each template gets its own folder, and the worker's command follows.
+- Adding `ubuntu` to `ImageFamilies::BUILDS` lets the family be enabled.
+
 ## Edge cases
 
 - **A new point release** (26.04.2, expected in February 2027) changes the ISO's name and brings HWE kernels to the ISO. The lookup takes the newest point release; the autoinstall still pins `linux-generic`, so the image stays on the GA kernel (fleet-cmdb's B2). The baseline gate (UBI-GATES) catches it if it doesn't.

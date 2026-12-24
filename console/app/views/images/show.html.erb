@@ -51,7 +51,7 @@
         <dl class="kv">
           <%= kv.("ISO", @image.iso_url, mono: true) %>
           <%= kv.("ISO SHA-256", @image.iso_sha256, mono: true) %>
-          <% if @image.iso_sha256 %><dd class="only"><small>From Debian's SHA256SUMS; Packer checked the ISO against it before installing.</small></dd><% end %>
+          <% if @image.iso_sha256 %><dd class="only"><small>From <%= Runs::ImageSource.for(ImageFamilies.fetch(@image.family)).listed %>; Packer checked the ISO against it before installing.</small></dd><% end %>
           <dt>Template commit</dt><dd class="mono"><% if (url = commit_url(@image.commit_sha)) %><%= link_to @image.commit_sha.first(7), url, class: "lk", rel: "noopener noreferrer", target: "_blank" %> <small>images/ at this commit</small><% else %><%= @image.commit_sha || "—" %><% end %></dd>
           <%= kv.("OVA", @image.ova_path, mono: true) %>
           <%= kv.("OVA SHA-256", @image.ova_sha256, mono: true) %>
