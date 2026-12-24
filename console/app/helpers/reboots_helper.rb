@@ -7,13 +7,13 @@ module RebootsHelper
   # A reboot on its way, not Check again.
   def instance_rebooting? = instance_reboot&.under_way? && !instance_reboot.look_only? || false
 
-  # The header's state: the reboot's while it runs or once it isn't known, else the last plan's.
+  # The header's state, in words: the reboot's while it runs or once it isn't known, else the last plan's.
   def instance_header_state(instance)
     reboot = instance_reboot
-    return tag.span("Rebooting", class: "state-busy") if instance_rebooting? && reboot.run.running?
+    return "Rebooting" if instance_rebooting? && reboot.run.running?
 
-    { Reboot::NOT_BACK => "Not answering", Reboot::LOST => "Unknown" }[reboot&.outcome]&.then { return status(:off, _1) }
-    reboot&.under_way? && reboot.look_only? ? status(:off, "Unknown") : instance_state(instance)
+    { Reboot::NOT_BACK => "Not answering", Reboot::LOST => "Unknown" }[reboot&.outcome]&.then { return _1 }
+    reboot&.under_way? && reboot.look_only? ? "Unknown" : instance_state_of(instance).last
   end
 
   # Whether the header has Reboot, or its reason: not while one goes on, nor where the status line has its Retry or it

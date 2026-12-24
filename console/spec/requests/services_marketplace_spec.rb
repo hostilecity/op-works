@@ -30,7 +30,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
 
   def card(title) = cards.find { _1.first == title }
 
-  def tabs = page.css("nav[aria-label] a.tab-link").map { _1.text.squish }
+  def tabs = page.css("nav.tabs a").map { _1.text.squish }
 
   def bucket! = Integration.transaction { Integration.for("backup_bucket").change!(settings: { bucket: "op-works-backups" }, secret: BackupBundle.credential, actor: operator) }
 
@@ -186,7 +186,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
 
     post edit_service_instance_path(fleet), params: { services_request: { service: "postgres", inputs: { postgres: { app_user: "Bad User" } } } }
     expect(response).to have_http_status(:unprocessable_content)
-    expect(tabs).to include("PostgreSQL")
+    expect(tabs).to include(start_with("PostgreSQL"))
     expect(page.at_css("dialog#service_dialog [role=alert]").text).to include("Nothing was opened.")
     post edit_service_instance_path(fleet), params: { services_request: { service: "github_runner" } }
     expect(page.text).to include("GitHub Actions runner isn't on fleet.")

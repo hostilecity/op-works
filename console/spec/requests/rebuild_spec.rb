@@ -78,7 +78,7 @@ RSpec.describe "Rebuild", :signed_in, type: :request do
     it "shows the image, that a newer one is promoted and what a rebuild keeps, on one line, with the rest in the dialog" do
       settings
       dump("card")
-      expect(card.at_css("h2").text).to eq("Image")
+      expect(card.at_css("h3").text).to eq("Image")
       expect(text("#rebuild .setting-state")).to eq("debian13-2026-w47 Update available")
       expect(text("#rebuild_line")).to eq("Volumes and data are kept. Backed up first.")
       expect(dialog).to be_nil

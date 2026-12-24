@@ -162,7 +162,7 @@ RSpec.describe "Overview", :signed_in, type: :request do
         [ "Resize web-1", "shop", "Review", change_request_path(waiting) ],
         [ "Finish setting up media", "Its network interface needs you", "Assign", tenant_path("media", anchor: "assign") ],
         [ "db-1 has no backup", "Its database isn't copied anywhere", "Set up", instance_path(db, tab: "postgres", anchor: "backups") ],
-        [ "web-1 was changed outside the console", "1 difference", "Look into it", instance_path(web, tab: "overview") ]
+        [ "web-1 was changed outside the console", "1 difference", "Look into it", instance_path(web, tab: "overview", anchor: "drift_heading") ]
       ])
       expect(page.css("#needs_you .q").map { _1["class"].split.last }).to eq(%w[bad bad bad wait warn warn warn])
       expect(page.css("#needs_you .q .sr-only").map(&:text).uniq).to eq([ "Failure: ", "Warning: " ])

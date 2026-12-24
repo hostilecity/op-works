@@ -76,7 +76,7 @@ RSpec.describe "GitHub runner tab", :signed_in, type: :request do
     read = read!("busy")
     get instance_path(vm, tab: "github_runner")
     dump("runner-registered")
-    expect(page.css("nav[aria-label] a.tab-link").map { _1.text.squish }).to eq([ "Overview", "Services", "Docker", "GitHub Actions runner", "Disks", "Settings" ])
+    expect(page.css("nav.tabs a").map { _1.text.squish }).to eq([ "Overview", "Services", "Docker", "GitHub Actions runner", "Disks", "Settings" ])
     expect(page.at_css("#runner_asof").text.squish).to eq("As of 16 Dec 14:01 UTC: status from the instance, jobs from GitHub, read by run ##{read.run_id}. Read every 5 minutes. Refresh")
     expect(tiles).to eq([ [ "Runners", "3", "2 busy, 1 online" ], [ "Running jobs", "2", "Longest 3 min 5 s" ], [ "Jobs, last 7 days", "5", "1 failed, 1 cancelled" ],
                           [ "Work folders", "31 GB", "39% of the disk; cleaned at 80%" ] ])

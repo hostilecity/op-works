@@ -1,0 +1,21 @@
+<%# locals: (instance:, row:) %>
+<li class="hr" id="health_<%= row.key %>">
+  <% if row.path %><%= link_to "", row.path, class: "hit", "aria-label": row.label %><% end %>
+  <%= list_tile(row.icon, row.color, size: 19) %>
+  <span class="ht"><%= tag.strong row.label, id: row.id %><small><%= row.words %><% if row.needs_you? %><span class="sr-only"> (needs attention)</span><% end %></small></span>
+  <div class="hm">
+    <% case row.key %>
+    <% when :backups %>
+      <% if row.nights %><%= nights(instance_backup_nights.states, words: instance_backup_nights.words) %><% end %>
+    <% when :disks %>
+      <% instance_fills.each do |name, percent, level| %>
+        <span class="mb"><small><%= name %></small><% if percent %><%= fill_bar(percent, level:) %><small><%= percent %>%</small><% else %><small class="no">Not measured</small><% end %></span>
+      <% end %>
+    <% when :services %>
+      <% if (names = instance_service_names).any? %><span class="sv"><% names.each do |name| %><em><%= name %></em><% end %></span><% end %>
+    <% when :agent %>
+      <% if instance.fleet_read_at %><small>Read from fleet-cmdb <%= time_ago(instance.fleet_read_at) %></small><% end %>
+    <% end %>
+  </div>
+  <% if row.path %><%= row_arrow %><% end %>
+</li>

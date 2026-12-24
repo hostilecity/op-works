@@ -50,7 +50,7 @@ RSpec.describe "Disks", :signed_in, type: :request do
     expect(row("web-1").css("td").map { _1.text.squish }.first(4)).to eq([ "System disk, System", "web-1", "40 GB", "/" ])
     expect(row("web-1").at_css(".disk-bar")["aria-label"]).to eq("85% used")
     expect(row("web-1").at_css(".disk-bar rect.fill-fail")["width"]).to eq("85%")
-    expect(row("web-1").at_css(".c-use").text).to include("85% · Fills by #{20.days.from_now.utc.to_date.to_fs(:long)}")
+    expect(row("web-1").at_css(".c-use").text).to include("85% · Fills by #{20.days.from_now.utc.strftime("%-d %B")}")
     expect(row("db-1").at_css(".c-use").text.squish).to eq("Not measured yet")
     expect(page.text).not_to include("/boot/efi")
     expect(page.text).to include("Measured #{Time.current.utc.strftime('%-d %b %H:%M UTC')}")
@@ -166,12 +166,12 @@ RSpec.describe "Disks", :signed_in, type: :request do
 
   it "links each instance's Disk signal and its status on Instances to its Disks tab, in every state" do
     get instance_path(web)
-    expect(page.css(".signal-rail a").last["href"]).to eq(instance_path(web, tab: "disks"))
+    expect(page.at_css("#health_disks .hit")["href"]).to eq(instance_path(web, tab: "disks"))
     sample("web-1", "/", 99_000_000_000, 0)
     get instances_path
     expect(page.css("a.stt").map { _1["href"] }).to eq([ instance_path(web, tab: "disks") ])
     get instance_path(web)
-    expect(page.css(".signal-rail a").last["href"]).to eq(instance_path(web, tab: "disks"))
+    expect(page.at_css("#health_disks .hit")["href"]).to eq(instance_path(web, tab: "disks"))
   end
 
   it "says nothing of a filesystem other than the root, however full (owner, 2026-12-19)" do

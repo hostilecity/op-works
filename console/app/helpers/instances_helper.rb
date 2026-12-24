@@ -28,8 +28,6 @@ module InstancesHelper
       safe_join([ text, " ", tag.span("↗", "aria-hidden": "true"), tag.span(" (opens in a new tab)", class: "sr-only") ])
     end
   end
-  def instance_state(instance) = status(*instance_state_of(instance))
-
   # One row of Instances (INSTANCES-TABLE): the instance, its state, its signals at warning or failure, which show as
   # chips, and its disk signal, whose use the Size cell shows.
   # It needs attention for a chip or a state at warning or failure; red when any is a failure.
@@ -111,7 +109,9 @@ module InstancesHelper
   end
 
   # An instance's tile: it runs, it is off, or it isn't known to be either.
-  def instance_tile(instance) = list_tile(:instances, { "on" => :grn, "off" => :gry, "suspended" => :gry }.fetch(instance.power_state, :blu))
+  def instance_tile(instance) = list_tile(:instances, instance_tile_color(instance))
+
+  def instance_tile_color(instance) = { "on" => :grn, "off" => :gry, "suspended" => :gry }.fetch(instance.power_state, :blu)
 
   # Its size: [words, label], or nil when none is known.
   def instance_reserved(instance)
@@ -120,26 +120,28 @@ module InstancesHelper
     [ [ instance.num_cpus, "vCPU" ], [ "#{instance.memory_gb} GB", "Memory" ], [ instance.disk_gb ? "#{instance.disk_gb} GB" : "—", "Disk" ] ]
   end
 
-  # What it runs, and under it how old its image is, or that its support has ended.
-  def instance_system(instance, images)
+  # What it runs, and under it how old its image is, or that its support has ended. newer: whether its family's current
+  # image is a newer one, where the page knows, as its Settings tab says.
+  def instance_system(instance, images, newer: false)
     family = ImageFamilies[instance.family]
     built = images[instance.ovf_path]&.built_at
     weeks = ((Time.current - built) / 1.week).floor if built
     sub = if family && !family.supported? then tag.small("Support ended", class: "bad")
+    elsif newer then tag.small("Update available")
     elsif weeks then tag.small(weeks.zero? ? "This week's image" : "#{pluralize(weeks, 'week')} old")
     end
     safe_join([ family&.label || "Unknown", sub ].compact, " ")
   end
 
   # A row's status, a link when it is acted on elsewhere than at the top of the instance's page.
-  def instance_list_status(row)
-    target = row.status.target
-    path = case target
+  def instance_list_status(row) = list_status(row.status.kind, row.status.label, detail: row.status.line, path: instance_status_path(row))
+
+  def instance_status_path(row)
+    case (target = row.status.target)
     when ChangeRequest then change_request_path(target)
     when :changes then activity_path(tenant: row.instance.tenant, instance: "#{row.instance.tenant}/#{row.instance.name}")
     when Array then instance_signal_path(*target)
     end
-    list_status(row.status.kind, row.status.label, detail: row.status.detail, path:)
   end
 
   # The OS select's choices: each image family, and Unknown for an instance without one.
@@ -259,15 +261,9 @@ module InstancesHelper
   # signal fails for an agent offline and warns for one stale.
   def instance_fleet_liveness(instance) = instance.fleet_liveness
 
-  # The Overview's Fleet agent card: its host's state in words, marked as the Services signal and the Agent cell mark it:
-  # online ok, stale a warning, offline a failure, anything else (pending, not read yet, none stored) neutral.
+  # How the Overview's Fleet agent row marks its host's state, as the Services signal does: online ok, stale a warning,
+  # offline a failure, anything else (pending, not read yet, none stored) neutral.
   AGENT_STATUS = { "online" => :ok, "stale" => :warn, "offline" => :fail }.freeze
-
-  def fleet_agent_status(instance)
-    kind = AGENT_STATUS[instance_fleet_liveness(instance)]
-    words = fleet_liveness_words(instance)
-    kind ? status(kind, words) : tag.span(words, class: "dot-status dot-off")
-  end
 
   # Whether a VM's services row (InstanceService) lists the fleet agent: whether it has the agent, since
   # FLEET-AGENT-SERVICE.
@@ -287,7 +283,7 @@ module InstancesHelper
       else [ pluralize(instance.drift.size, "difference"), :warn, checked ]
       end
     changed = { words: "Changed outside the console", more: value } if instance.in_state && instance.in_git && level == :warn
-    InstanceSignal.new(label: "Configuration", value:, detail:, level:, tab: "overview", **changed.to_h)
+    InstanceSignal.new(label: "Configuration", value:, detail:, level:, tab: "overview", anchor: ("drift_heading" if level == :warn), **changed.to_h)
   end
 
   # Services: one signal for what is installed on the VM, since the Backups and Fleet agent signals were removed and
@@ -299,23 +295,19 @@ module InstancesHelper
   #         tab's Backups card;
   #      c. the fleet agent, installed: offline (fail) or stale (warn) in fleet-cmdb, on its card;
   #      the detail adds how many more reasons wait behind it;
-  #   3. a check on its way (checking): "N services, checking" (none), the last result being about to go;
-  #   4. no check yet (none), else "N services, in sync" (ok).
+  #   3. no check yet, or one on its way (checking) (none), else "N services, in sync" (ok).
   # While a check is on its way, the last one's drift or failure isn't a reason (2a): it is no longer current. The instance
   # page alone passes checking; Instances and the bell keep the last result until the check ends.
   def services_signal(instance, row, check, backup_check, checking = nil)
+    check = nil if checking
     return InstanceSignal.new(label: "Services", value: "Not recorded", detail: "The next plan records them", level: :none, tab: "services") if row.nil?
     return InstanceSignal.new(label: "Services", value: "Edited by hand", detail: "Not the console's file", level: :warn, tab: "services", words: "Services edited by hand") if row.state == "edited"
     return InstanceSignal.new(label: "Services", value: "None", detail: "No services on main", level: :none, tab: "services") unless row.any?
 
-    summary = service_summary(service_reasons(instance, row, (check unless checking), backup_check))
+    summary = service_summary(service_reasons(instance, row, check, backup_check))
     return summary if summary
 
     count = pluralize(row.services.size, "service")
-    if checking
-      started = checking.started_at || checking.created_at
-      return InstanceSignal.new(label: "Services", value: "#{count}, checking", detail: "Started #{time_ago_in_words(started)} ago", level: :none, tab: "services", at: started)
-    end
     return InstanceSignal.new(label: "Services", value: count, detail: "Not checked yet", level: :none, tab: "services") unless check
 
     InstanceSignal.new(label: "Services", value: "#{count}, in sync", detail: checked_ago(check), level: :ok, tab: "services", at: check.checked_at)
@@ -393,7 +385,7 @@ module InstancesHelper
     elsif percent >= 80 then :warn
     else :ok
     end
-    detail = level == :fail ? "Fills by #{disk.full_at.utc.to_date.to_fs(:long)}" : "#{number_to_human_size(disk.latest.bytes)} of #{number_to_human_size(disk.latest.capacity)}"
+    detail = level == :fail ? "Fills by #{fills_on(disk.full_at)}" : "#{number_to_human_size(disk.latest.bytes)} of #{number_to_human_size(disk.latest.capacity)}"
     words = { fail: "Almost out of disk", warn: "Disk filling up" }[level]
     InstanceSignal.new(label: "Disk", value: "#{percent}% used", detail:, level:, tab: "disks", subject: disk.subject, words:, more: "#{percent}% used")
   end

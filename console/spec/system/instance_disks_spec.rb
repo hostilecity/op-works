@@ -84,7 +84,7 @@ RSpec.describe "Disks tab", type: :system do
     visit instance_path(instance, tab: "disks")
     expect(page).to have_css("#system_disk")
     shown = page.evaluate_script(<<~JS)
-      (() => { const bar = document.querySelector(".tab-bar").getBoundingClientRect(), tab = document.querySelector(".tab-link[aria-current]").getBoundingClientRect();
+      (() => { const bar = document.querySelector(".tabs").getBoundingClientRect(), tab = document.querySelector(".tabs [aria-current]").getBoundingClientRect();
                return tab.left >= bar.left && tab.right <= bar.right })()
     JS
     expect(shown).to be(true)

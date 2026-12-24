@@ -41,6 +41,9 @@ class NetworkCard
     end
   end
 
+  # SSH from the management network, which its tenant's rules have built in (AccessPosture), or none on a legacy /24.
+  def management = tenant ? rules.inbound_builtins.select { _1.kind == :network } : []
+
   # The tenant's name, for "Nobody outside <tenant>".
   def scope = tenant&.name || instance.tenant_label
 
