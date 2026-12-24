@@ -382,6 +382,30 @@
     .tl .set .do { justify-content: flex-start; }
   }
 
+  /* An instance's Settings tab (SETTINGS-TAB, NEW-LOOK): its lines in cards. The dialogs keep their own look. */
+  .tl .settings { display: grid; gap: 20px; max-width: 860px; }
+  .tl .settings .card { padding: 4px 20px; }
+  .tl .settings .card:has(.det) { padding: 14px 20px; }
+  .tl .settings .gone { border-color: #f0c2c2; }
+  .tl .settings .setting { border: 0; border-radius: 0; background: none; }
+  .tl .settings .setting + .setting { border-top: 1px solid #e9edf1; }
+  .tl .settings .setting-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 20px; min-height: 0; padding: 14px 0; }
+  .tl .settings h3 { grid-column: 1; grid-row: 1; font-size: 14.5px; font-weight: 500; color: inherit; }
+  .tl .settings .setting-state { grid-column: 1; grid-row: 2; color: #5f6368; overflow-wrap: anywhere; }
+  .tl .settings .setting-act { grid-column: 2; grid-row: 1 / span 2; }
+  .tl .settings .setting-foot { margin: 0 0 14px; padding: 10px 14px; border: 0; border-radius: 10px; background: #f5f7f9; }
+  .tl .settings .setting-foot.now { background: #eef4fe; }
+  .tl .settings .setting-foot.bad { background: #fdf0ef; }
+  .tl .kv { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 8px 20px; }
+  .tl .kv dt { color: #5f6368; }
+  .tl .kv dd { overflow-wrap: anywhere; }
+  .tl .kv .mono { font-size: 13px; }
+  @media (max-width: 480px) {
+    .tl .settings .card { padding: 2px 16px; }
+    .tl .kv { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+    .tl .kv dd { margin-bottom: 8px; }
+  }
+
   /* Tenants (TENANTS-LIST-V2; mockup tenants-v2.html). 1400 px is as drawn. Narrower, beside the menu, the same columns fit
      closer together down to 1361 px, then what is reserved goes, then the addresses. */
   .tl .c-tn { grid-template-columns: minmax(215px,1.2fr) minmax(200px,1.1fr) minmax(200px,1fr) minmax(140px,.8fr) minmax(140px,.8fr) 18px; }
