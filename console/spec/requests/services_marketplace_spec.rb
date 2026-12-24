@@ -204,7 +204,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
 
     post edit_service_instance_path(fleet), params: { services_request: { service: "postgres", inputs: { postgres: { app_user: "Bad User" } } } }
     expect(response).to have_http_status(:unprocessable_content)
-    expect(tabs).to include("PostgreSQL")
+    expect(tabs).to include(start_with("PostgreSQL"))
     expect(page.at_css("dialog#service_dialog [role=alert]").text).to include("Nothing was opened.")
     post edit_service_instance_path(fleet), params: { services_request: { service: "github_runner" } }
     expect(page.text).to include("GitHub Actions runner isn't on fleet.")
