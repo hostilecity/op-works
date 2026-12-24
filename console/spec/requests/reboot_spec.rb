@@ -209,7 +209,7 @@ RSpec.describe "Reboot", :signed_in, type: :request do
       run = reboot!(state: "running", **asked)
       show(tab: "settings")
       dump("running")
-      expect(text(".state-busy")).to eq("Rebooting")
+      expect(text("#instance_state")).to eq("Rebooting")
       expect(line).to eq([ "Rebooting…", [ "Details" ] ])
       expect(page.at_css("#reboot_line a")["href"]).to eq(run_path(run))
       expect(header).to eq([ nil, nil ])
@@ -233,7 +233,7 @@ RSpec.describe "Reboot", :signed_in, type: :request do
       show
       dump("waiting")
       expect(line).to eq([ "Reboot starts after the running check", [ "Details" ] ])
-      expect(page.at_css(".state-busy")).to be_nil
+      expect(text("#instance_state")).to eq("Running")
     end
 
     it "keeps an open resize's own line" do
@@ -294,7 +294,7 @@ RSpec.describe "Reboot", :signed_in, type: :request do
         dump(outcome.dasherize)
         expect(line).to eq([ words, buttons ])
         expect(header).to eq([ button, nil ])
-        expect(page.css("h1 + span").text.squish).to eq(state)
+        expect(text("#instance_state")).to eq(state)
         expect(page.at_css("#reboot_line")["role"]).to eq(%w[no_sign_in not_known].include?(outcome) ? "status" : "alert")
       end
     end

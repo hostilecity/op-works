@@ -1,11 +1,11 @@
-<%# The Settings tab's Size card (SETTINGS-TAB, P2-RESIZE-RETIRE, FR-2.3; mockups settings-tab*.html): vCPU and memory, and
+<%# The Settings tab's Size line (SETTINGS-TAB, P2-RESIZE-RETIRE, FR-2.3; mockups settings-tab*.html): vCPU and memory, and
     Resize, whose dialog has the sizes. %>
 <%# locals: (instance:, resize:) %>
-<section class="setting" id="resize" aria-labelledby="resize_heading">
+<div class="setting" id="resize">
   <div class="setting-row">
-    <h2 id="resize_heading">Size</h2>
+    <h3 id="resize_heading">Size</h3>
     <div class="setting-state"><% if (size = size_words(resize.current)) %><%= size %><% else %><span class="text-muted">Not known</span><% end %></div>
     <%= render "setting_act", instance:, action: :resize, request: resize, label: "Resize" %>
   </div>
   <%= render "setting_status", instance:, action: :resize, request: resize %>
-</section>
+</div>

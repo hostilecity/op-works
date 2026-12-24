@@ -35,7 +35,7 @@ module NeedsYouHelper
         Group.new(key: "wait", title: "Waiting for your approval", items: waiting.sort_by { [ needs_you_plan_ready_at(_1), _1.id ] }.map { needs_you_waiting_item(_1) }),
         Group.new(key: "tenant", title: "Tenant waiting for you", items: needs_you_tenants),
         Group.new(key: "apply", title: "Needs attention", items: needs_you_changes),
-        Group.new(key: "runs", title: "Other activity that failed", items: needs_you_failed_runs),
+        Group.new(key: "runs", title: "Checks and backups that failed", items: needs_you_failed_runs),
         *needs_you_instance_groups
       ]
       NeedsYou.new(groups: groups.reject { _1.items.empty? })
@@ -213,9 +213,12 @@ module NeedsYouHelper
 
   def needs_you_rows = (@needs_you_rows ||= instance_rows(needs_you_instances, sources: needs_you_sources))
 
+  # Every trouble of every instance (Found); an instance's own page shows its own.
+  def needs_you_troubles = (@needs_you_troubles ||= needs_you_backups + needs_you_rows.flat_map { needs_you_row_troubles(_1) })
+
   # Backups and Instances needing attention: a row for each trouble, whoever has it.
   def needs_you_instance_groups
-    found = (needs_you_backups + needs_you_rows.flat_map { needs_you_row_troubles(_1) }).group_by { [ _1.kind, _1.level ] }
+    found = needs_you_troubles.group_by { [ _1.kind, _1.level ] }
     items = TROUBLES.keys.flat_map { |kind| %i[fail warn].filter_map { |level| found[[ kind, level ]]&.then { |all| [ TROUBLES.fetch(kind).group, needs_you_trouble_item(kind, all) ] } } }
     grouped = items.group_by(&:first).transform_values { |all| all.map(&:last) }
     [ Group.new(key: "backups", title: "Backups", items: grouped.fetch("backups", [])), Group.new(key: "instances", title: "Instances needing attention", items: grouped.fetch("instances", [])) ]

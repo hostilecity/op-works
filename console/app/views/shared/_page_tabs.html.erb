@@ -1,5 +1,5 @@
 <%# The tabs under a header (NEW-LOOK). tabs: [label, path, whether it is this page, and how many things in it need the owner]. %>
 <%# locals: (label:, tabs:) %>
-<nav class="tabs" aria-label="<%= label %>">
+<nav class="tabs" aria-label="<%= label %>" data-controller="tab-bar">
   <% tabs.each do |text, path, current, needing| %><%= link_to path, "aria-current": ("page" if current) do %><%= text %><% if needing.to_i.positive? %><em aria-hidden="true"><%= needing %></em><span class="sr-only">, <%= needing %> <%= needing == 1 ? "needs" : "need" %> you</span><% end %><% end %><% end %>
 </nav>

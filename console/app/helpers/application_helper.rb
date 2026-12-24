@@ -53,10 +53,16 @@ module ApplicationHelper
     alert: '<circle cx="12" cy="12" r="9"/><path d="M12 7.5v5M12 16h.01"/>',
     up: '<path d="M12 19V6M6 11l6-6 6 6"/>',
     next: '<path d="M9 6l6 6-6 6"/>',
-    # Disks and an instance's page (NEW-LOOK): a volume, and a download.
+    arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>',
+    # An instance's page (NEW-LOOK): its header's actions, the copy button and its Backups row.
+    power: '<path d="M12 3v8M6.5 6.5a8 8 0 1 0 11 0"/>',
+    wrench: '<path d="M14.5 6a4 4 0 0 0-5 5L4 16.5 7.5 20l5.5-5.5a4 4 0 0 0 5-5l-2.5 2.5-3-3z"/>',
+    copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
+    pulse: '<path d="M3 12h4l3-7 4 14 3-7h4"/>',
+    history: '<path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v4h4M12 8v4l3 2"/>',
+    # Disks (NEW-LOOK): a volume, and a download.
     volume: '<ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
-    download: '<path d="M12 4v11M7.5 11l4.5 4.5 4.5-4.5M5 20h14"/>',
-    arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>'
+    download: '<path d="M12 4v11M7.5 11l4.5 4.5 4.5-4.5M5 20h14"/>'
   }.freeze
 
   def icon(name, size: 20)

@@ -22,7 +22,7 @@ RSpec.describe "Move to another tenant", :signed_in, type: :request do
 
   def page = Nokogiri::HTML(response.body)
 
-  def card = page.at_css("section#move")
+  def card = page.at_css(".settings #move")
 
   def dialog = page.at_css("dialog#move_dialog")
 
@@ -84,7 +84,7 @@ RSpec.describe "Move to another tenant", :signed_in, type: :request do
 
       get instance_path(sandbox, tab: "settings")
       dump("move-card")
-      expect(card.at_css("h2").text).to eq("Tenant")
+      expect(card.at_css("h3").text).to eq("Tenant")
       expect(card.at_css("#move_open")["href"]).to eq(instance_path(sandbox, tab: "settings", dialog: "move"))
       expect(dialog).to be_nil
       open_dialog

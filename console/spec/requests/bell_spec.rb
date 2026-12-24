@@ -150,19 +150,19 @@ RSpec.describe "The bell", :signed_in, type: :request do
     waiting = change("waiting")
     run(job_type: "propose", parameters: { "root" => "legacy/fleet", "change_request" => waiting.id })
     load
-    expect(groups.keys).to eq([ "Waiting for your approval (1)", "Other activity that failed (2)" ])
-    expect(groups["Other activity that failed (2)"]).to eq([
+    expect(groups.keys).to eq([ "Waiting for your approval (1)", "Checks and backups that failed (2)" ])
+    expect(groups["Checks and backups that failed (2)"]).to eq([
       "Failure: Couldn't check 2 tenants for drift fleet (Legacy) and shadetree (Legacy) See them →", # one cause mostly stops them all
       "Failure: Couldn't read the firewall's aliases the worker hit an error, 12 Dec 13:20 UTC; not run again since Log →"
     ])
     expect(item("for drift")["href"]).to eq(other_activity_path(type: "plan", state: "failed"))
     expect(item("aliases")["href"]).to eq(run_path(sync))
     get item("for drift")["href"]
-    expect(page.css("ol.acts a").pluck("href")).to include(run_path(fleet), run_path(shadetree))
+    expect(page.css("a.hit").pluck("href")).to include(run_path(fleet), run_path(shadetree))
 
     run(state: "succeeded")
     load
-    expect(groups["Other activity that failed (2)"]).to include("Failure: Couldn't check for drift in shadetree (Legacy) shadetree (Legacy) Legacy · a command exited with an error, 12 Dec 13:20 UTC; not run again since Log →")
+    expect(groups["Checks and backups that failed (2)"]).to include("Failure: Couldn't check for drift in shadetree (Legacy) shadetree (Legacy) Legacy · a command exited with an error, 12 Dec 13:20 UTC; not run again since Log →")
     expect(item("drift in shadetree")["href"]).to eq(run_path(shadetree))
   end
 
@@ -213,7 +213,7 @@ RSpec.describe "The bell", :signed_in, type: :request do
     it "stays other activity when it follows no change" do
       failed = volumes
       load
-      expect(groups).to eq("Other activity that failed (1)" => [ "Failure: Couldn't set up volumes on db-1 fleet (Legacy) Legacy · a command exited with an error, 12 Dec 13:20 UTC; not run again since Log →" ])
+      expect(groups).to eq("Checks and backups that failed (1)" => [ "Failure: Couldn't set up volumes on db-1 fleet (Legacy) Legacy · a command exited with an error, 12 Dec 13:20 UTC; not run again since Log →" ])
       expect(hrefs).to eq([ run_path(failed) ])
     end
 
@@ -233,7 +233,7 @@ RSpec.describe "The bell", :signed_in, type: :request do
     end
 
     # Review of #403, B: an assignment after the change's own succeeded.
-    it "keeps a tenant's later failed assignment by itself, on Other activity and in its count too" do
+    it "keeps a tenant's later failed assignment by itself, on Checks and backups and in its count too" do
       new_tenant!("shop", state: "ready", root_written: true, interface_identifier: "opt9")
       assign = ->(**attributes) { run(job_type: "tenant_assign", parameters: { "tenant" => "shop", "step" => "assign" }, **attributes) }
       create = change("shop", state: "applied", apply_run: apply)
@@ -243,9 +243,9 @@ RSpec.describe "The bell", :signed_in, type: :request do
       load
       expect(hrefs).to eq([ run_path(failed) ])
       get activity_path
-      expect(page.at_css("#other_activity_today").text).to eq("Other activity: 1 today, 1 failed")
+      expect(page.at_css("#other_activity_today").text).to eq("Checks and backups: 1 today, 1 didn't finish")
       get other_activity_path
-      expect(page.css("ol.acts a").pluck("href")).to eq([ run_path(failed) ])
+      expect(page.css("a.hit").pluck("href")).to eq([ run_path(failed) ])
       get run_path(failed)
       expect(page.at_css("#run_change")).to be_nil
     end
@@ -395,7 +395,7 @@ RSpec.describe "The bell", :signed_in, type: :request do
     )
     expect(item("alpha has no backup yet")["href"]).to eq(instance_path(waiting, tab: "postgres", anchor: "backups"))
     expect(item("instances are off")["href"]).to eq(instances_path(show: "stopped"))
-    expect(item("foxtrot")["href"]).to eq(instance_path(drifted, tab: "overview"))
+    expect(item("foxtrot")["href"]).to eq(instance_path(drifted, tab: "overview", anchor: "drift_heading"))
     expect(item("instances are off").css("svg.bell-mark + .sr-only").map(&:text)).to eq([ "Failure: " ])
     broken.update!(power_state: "on")
     load
@@ -430,7 +430,7 @@ RSpec.describe "The bell", :signed_in, type: :request do
       SizeSample.create!(tenant: "legacy/fleet", name: "data", kind: "database", subject: "app", bytes: 1.gigabyte, taken_at:)
     end
     load
-    expect(groups).to eq("Instances needing attention (1)" => [ "Failure: data is almost out of disk fleet (Legacy) Legacy · 89% used, fills by December 17, 2026 Open →" ])
+    expect(groups).to eq("Instances needing attention (1)" => [ "Failure: data is almost out of disk fleet (Legacy) Legacy · 89% used, fills by 17 December Open →" ])
     expect(item("data")["href"]).to eq(instance_path(vm, tab: "disks"))
     get instances_path
     expect(page.css("a.stt").map { _1.text.squish }).to eq([ "Almost out of disk 89% used" ])
