@@ -1,87 +1,31 @@
-<%# Disks (VOLUME-DISKS, INSTANCE-DISKS-TAB, FR-7.1, FR-2.3; mockups instance-disks-overview.html, disks-states.html): every
-    current instance's system disk and every volume, attached or not, with its use and fill date from the daily size check.
-    An attached one's name opens its instance's Disks tab, where it is changed; only unattached volumes have buttons. %>
+<%# Disks (NEW-LOOK, VOLUME-DISKS, INSTANCE-DISKS-TAB, FR-7.1, FR-2.3; mockup disks-v3.html): every current instance's system
+    disk and every volume, attached or not, those nearly full first, with its use and when it is full from the daily size
+    check. A row opens its instance's Disks tab, where it is changed; an unattached volume is changed here. %>
 <% content_for :title, "Disks" %>
-<% content_for :actions do %>
-  <span class="grow"></span>
-  <span class="text-xs text-muted">
-    <%= @measured_at ? "Measured #{clock(@measured_at)}" : "Not measured yet" %>
-    <% if @measured_at %> · <%= link_to "Download CSV", disks_path(@filters.merge(format: :csv).compact), class: "text-primary" %><% end %>
-  </span>
-<% end %>
-<%= form_with url: disks_path, method: :get, id: "disk_filters", class: "list-filters", data: { controller: "autosubmit", turbo_action: "replace" } do %>
-  <% if @filters[:show] %><%= hidden_field_tag :show, @filters[:show], id: nil %><% end %>
-  <label class="list-search">
-    <%= icon(:search, size: 16) %>
-    <span class="sr-only">Search disks</span>
-    <%= search_field_tag :q, @filters[:q], placeholder: "Search disks", id: "disk_search" %>
-  </label>
-  <label>
-    <span class="sr-only">Instance</span>
-    <%= select_tag :instance, options_for_select([ [ "All instances", "" ] ] + @instance_names, @filters[:instance].to_s), id: "disk_instance", class: "list-select",
-                   data: { action: "change->autosubmit#submit" } %>
-  </label>
-  <nav class="segmented" aria-label="Show">
-    <% [ [ nil, "All", "all" ], [ "attached", "Attached", "attached" ], [ "unattached", "Unattached", "unattached" ] ].each do |show, label, count| %>
-      <%= link_to disks_list_path(@filters, show:), id: "show_#{count}", "aria-current": ("page" if @filters[:show] == show) do %><%= label %> <span class="segmented-count"><%= @counts[count] %></span><% end %>
-    <% end %>
-  </nav>
-  <noscript><%= submit_tag "Filter", name: nil, class: "btn-outline" %></noscript>
-  <% if @filters.compact.any? %><%= link_to "Clear", disks_path, class: "text-action" %><% end %>
-<% end %>
-<div class="disk-grid">
-  <table class="disk-table">
-    <caption class="sr-only">Disks<%= ", #{@filters[:instance]}" if @filters[:instance] %></caption>
-    <thead>
-      <tr><th scope="col">Disk</th><th scope="col">Instance</th><th scope="col">Size</th><th scope="col">Mounted at</th><th scope="col">Use</th><th scope="col">Service data</th><th scope="col"><span class="sr-only">Actions</span></th></tr>
-    </thead>
-    <tbody>
-      <% @rows.each do |row| %>
-        <% instance = row.instance %>
-        <% key = row.system? ? "system_#{instance.id}" : (row.volume ? "volume_#{row.volume.id}" : "change_#{row.change.id}_#{row.name}") %>
-        <% data = @disks.data(row) %>
-        <% name = row.system? ? "System disk" : row.name %>
-        <tr id="<%= key %>">
-          <td class="c-disk"><% if instance %><%= link_to name, disks_tab_path(instance), class: "font-medium text-primary", "aria-label": "#{name} on #{instance.name}" %><% else %><strong class="font-medium"><%= name %></strong><% end %><% if !row.system? && row.state %> <span class="pill <%= row.state == "deleting" ? "bad" : "off" %>"><%= DisksHelper::VOLUME_STATES.fetch(row.state) %></span><% end %><span class="sr-only">, </span><span class="inst-sub"><%= row.system? ? "System" : "Volume" %></span></td>
-          <td class="c-inst">
-            <% if instance %>
-              <%= link_to instance.name, instance_path(instance), class: "text-primary" %>
-            <% else %>
-              <span class="pill off">Unattached</span><span class="sr-only">, </span><span class="inst-sub">From <%= volume_from(row.volume) %></span>
-            <% end %>
-          </td>
-          <td class="c-size">
-            <% if row.system? %><%= instance.disk_gb ? "#{instance.disk_gb} GB" : "—" %>
-            <% else %>
-              <%= row.state == "growing" ? "#{row.size_gb} → #{row.change.grown_to} GB" : (row.size_gb ? "#{row.size_gb} GB" : "—") %>
-              <% if row.stale? %><span class="mt-0.5 block text-xs text-warn-text" id="<%= key %>_stale">State says <%= row.volume.recorded_gb %> GB</span><% end %>
-            <% end %>
-          </td>
-          <td class="c-mount font-mono<%= " none" unless instance %>"><%= instance ? row.mount : "—" %></td>
-          <td class="c-use">
-            <%= row.system? ? disk_use(row) : volume_use(row) %>
-            <% if @disks.ungrown?(row) %><span class="mt-0.5 block text-xs text-warn-text" id="<%= key %>_ungrown">Filesystem not grown: <%= instance.name %> was off</span><% end %>
-          </td>
-          <td class="c-data<%= " none" if data.empty? %>"><%= service_data(data) %></td>
-          <td class="c-act">
-            <% if instance.nil? && row.change %>
-              <%= change_link(row.change) %>
-            <% elsif instance.nil? %>
-              <% volume = row.volume %>
-              <%= link_to "Attach", disks_list_path(@filters, attach: volume.id), id: "attach_#{volume.id}", class: "btn-outline btn-sm2", "aria-label": "Attach #{row.name}" %>
-              <%= link_to "Grow", disks_list_path(@filters, grow_volume: volume.id), id: "grow_volume_#{volume.id}", class: "btn-outline btn-sm2", "aria-label": "Grow #{row.name}" %>
-              <%= link_to "Delete", disks_list_path(@filters, delete_volume: volume.id), id: "delete_volume_#{volume.id}", class: "btn-outline btn-sm2 text-fail", "aria-label": "Delete #{row.name}" %>
-            <% end %>
-          </td>
-        </tr>
-      <% end %>
-      <% if @rows.empty? %>
-        <tr><td colspan="7" class="hint">
-          <% if @filters.compact.any? %>No disks match. <%= link_to "Show all", disks_path, class: "text-primary" %><% else %>No instances yet.<% end %>
-        </td></tr>
-      <% end %>
-    </tbody>
-  </table>
+<% content_for :own_header, "1" %>
+<div class="tl">
+  <%= render layout: "shared/page_top", locals: { title: "Disks", facts_id: "disks_total",
+        facts: "#{disks_facts(@disks.rows)}. #{@measured_at ? "Measured #{clock(@measured_at)}" : "Not measured yet"}" } do %>
+    <% if @measured_at %><%= link_to disks_path(@filters.merge(format: :csv).compact), class: "bo" do %><%= icon(:download, size: 17) %>Download CSV<% end %><% end %>
+  <% end %>
+  <%= render "shared/filter_row", url: disks_path, id: "disk_filters", keep: @filters.slice(:kind, :show),
+        search: { value: @filters[:q], placeholder: "Find a disk or instance", id: "disk_search" },
+        segments: { label: "Show", items: [ [ nil, "All" ], %w[system System], %w[volume Volumes] ].map { |kind, label| [ label, disks_list_path(@filters, kind:), @counts[kind], @filters[:kind] == kind ] } },
+        selects: [ { name: :instance, label: "Instance", options: options_for_select([ [ "Any instance", "" ] ] + @instance_names, @filters[:instance].to_s), id: "disk_instance" } ],
+        toggles: [ [ "full", "Nearly full", @nearly_full, nil ], [ "unattached", "Not attached", @unattached, :off ] ].map { |show, label, count, dot|
+          { label:, path: disks_list_path(@filters, show: (show unless @filters[:show] == show)), count:, on: @filters[:show] == show, id: "show_#{show}", dot: } },
+        clear: (disks_path if @filters.compact.any?) %>
+  <% if @rows.empty? %>
+    <div class="blank" id="no_disks"><% if @filters.compact.any? %><strong>Nothing matches</strong><%= link_to "Show all", disks_path, class: "text-primary" %><% else %><strong>No disks yet</strong><small>An instance's are here once it is requested.</small><% end %></div>
+  <% else %>
+    <%# No Holds where nothing listed has a service's data. %>
+    <% held = @rows.map { @disks.data(_1) } %>
+    <% css = held.any?(&:any?) ? "c-dk" : "c-dk bare" %>
+    <%= list_columns css, "Disk", "Instance", "Use", "Full by", *("Holds" if held.any?(&:any?)) %>
+    <ul class="list" role="list">
+      <% @rows.zip(held) do |row, data| %><%= render "disks/row", row:, css:, filters: @filters, data: (data if held.any?(&:any?)), ungrown: @disks.ungrown?(row) %><% end %>
+    </ul>
+  <% end %>
 </div>
 <% if @volume %><%= render "volume", form: @volume, filters: @filters %><% end %>
 <% if @volume_change %><%= render "volume_change", form: @volume_change, filters: @filters %><% end %>

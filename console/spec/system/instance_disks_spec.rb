@@ -90,7 +90,18 @@ RSpec.describe "Disks tab", type: :system do
     expect(shown).to be(true)
     expect(page.evaluate_script("window.scrollY")).to eq(0)
     expect(page.evaluate_script("document.documentElement.scrollWidth")).to be <= 390
-    expect(page.evaluate_script("Math.min(...[...document.querySelectorAll('.disk-cards a.btn-outline')].map(a => a.getBoundingClientRect().height))")).to be >= 40
+    expect(page.evaluate_script("Math.min(...[...document.querySelectorAll('.disk-cards a:is(.bo, .bs)')].map(a => a.getBoundingClientRect().height))")).to be >= 40
+  end
+
+  it "fits from 320 to 2000 px, a volume with a long name and a change that failed on it too" do
+    long = "customer-uploads-of-every-year"
+    volume.update!(name: long, path: "volumes/db-1/#{long}.vmdk")
+    ChangeRequest.create!(root: "legacy/fleet", title: "Grow", kind: "volume_grow", state: "failed", failure: "no", volume_path: volume.path,
+                          files: [ { "write" => values.merge("volumes" => [ data.merge("name" => long, "path" => volume.path, "size_gb" => 200) ]) } ], **ChangeRequest.requested_by(User.first))
+    visit instance_path(instance, tab: "disks")
+    expect(page).to have_css(".disk-card", count: 2)
+    expect(page).to have_css(".setting-foot.bad", text: "The grow failed.")
+    expect_to_fit
   end
 
   # A form's own token is good for the address it posts to alone, so the old addresses are kept, not redirected.

@@ -238,7 +238,7 @@ module NeedsYouHelper
              brief: [ title, first.detail || Tenants::Roots.label(first.instance.tenant), trouble.action || "Look into it" ])
   end
 
-  def needs_you_list_path(list) = { all: instances_path, disks: disks_path }.fetch(list) { instances_path(show: list) }
+  def needs_you_list_path(list) = { all: instances_path, disks: disks_path(show: "full") }.fetch(list) { instances_path(show: list) }
 
   # Each instance's backups: a policy's latest check and restore test, or a database that has no policy.
   def needs_you_backups

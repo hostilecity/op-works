@@ -273,7 +273,7 @@ RSpec.describe "Detach a volume", :signed_in, type: :request do
       get disks_path
       dump("disks-detaching")
       row = page.at_css("#volume_#{db_logs.id}")
-      expect([ row.at_css(".c-disk").text.squish, row.at_css(".c-inst").text.squish, row.css(".c-act a").size ]).to eq([ "logs Detaching, Volume", "db-1", 0 ])
+      expect([ row.at_css(".c-disk strong").text.squish, row.at_css(".c-inst a").text, row.css(".c-act a, .mr a").pluck("href") ]).to eq([ "logs Detaching", "db-1", [ change_request_path(change) ] ])
       tab
       dump("tab-unfinished")
       expect(text("#volume_#{db_logs.id}_state")).to include("Details")
@@ -281,12 +281,12 @@ RSpec.describe "Detach a volume", :signed_in, type: :request do
       get disks_path
       dump("disks-unattached")
       row = page.at_css("#volume_#{db_logs.id}")
-      expect([ row.at_css(".c-inst").text.squish, row.css(".c-act a").map(&:text) ]).to eq([ "Unattached, From db-1", %w[Attach Grow Delete] ])
+      expect([ row.at_css(".c-inst").text.squish, row.css(".c-act a, .mr a").map(&:text) ]).to eq([ "Not attached From db-1", %w[Attach Grow Delete] ])
       get disks_path(attach: db_logs.id)
       expect(page.at_css("dialog").text.squish).to include("logs, 10 GB, from db-1.")
       db.update!(removed_at: Time.current)
       get disks_path
-      expect(page.at_css("#volume_#{db_logs.id} .c-inst").text.squish).to eq("Unattached, From db-1, retired")
+      expect(page.at_css("#volume_#{db_logs.id} .c-inst").text.squish).to eq("Not attached From db-1, retired")
     end
 
     it "can be attached again to the instance it was on, and never ahead of another volume" do

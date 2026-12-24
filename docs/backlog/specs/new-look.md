@@ -45,6 +45,16 @@ Agreed with him too:
 - **Beside the menu there is less room.** From 1300 px down the system goes, from 1160 px the size, and from 960 px rows are cards.
 - Its DNS name is on its page and on the address, on hover. When it was read is on its page.
 
+## Disks, as built
+
+- **Nearly full** is what the bell and an instance's status call it: 80% used or more, or full within 30 days, measured in the last three days. Its bar and tile are red, it has Grow, and it comes first. The bell's "See them" leads to just these.
+- **Full by** is a day when that is soon, else a month, or "Not soon" past a year. Under a week of readings there is nothing to go by, so it says nothing.
+- **A row** opens its instance's Disks tab. Its menu has Grow and Detach, which open there, where a reason is said when they can't be done. An unattached volume has Attach, with Grow and Delete in its menu. While a change of a disk is open, "See change" takes the place of both.
+- **The size** is beside System or Volume, as the bar's is the filesystem's, which is smaller.
+- **The filters** are System and Volumes, an instance, Nearly full and Not attached. `?show=attached`, from before, still works.
+- **Holds** is the services that keep data on the disk. The column is left out when nothing listed holds any.
+- **Beside the menu there is less room.** From 1360 px down what it holds goes, from 1160 px when it is full, and from 960 px rows are cards, which say when only if that is soon.
+
 ## Order
 
 1. The shared parts, with Tenants moved onto them and looking the same.

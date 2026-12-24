@@ -90,6 +90,10 @@ It stays the overview of every disk, with its search, filters, states and CSV. A
 
 These then open the tab: the Disk signal, the Instances table's disk chip, the disk-fill alert, "Grow it on Disks" in Resize, PostgreSQL's "Resize disk", and "Can't move with volumes" in Settings. Old addresses that open a dialog for an attached disk (`?grow=`, `?grow_volume=`, `?add=1` with an instance) redirect to it. **A form from a page opened before the tab** still posts to its old address, which takes it. One that is refused goes on at the tab, with what was typed and why.
 
+## In the new look
+
+Since [NEW-LOOK](new-look.md) the tab is one list instead of a card per disk, with the main page's tile, bar and "Full by". Its texts, buttons, reasons, status lines and dialogs are as above. A bar is red when the disk is nearly full, by the bell's rule. Its size, mount and what it holds are under its name.
+
 ## Without Detach
 
 Everything but Detach can be built first: the tab, Grow, Add volume, Attach volume and the main page. A volume then has only Grow, and no line about Delete. To delete an attached volume stays as today: retire its instance first. #413's build adds the button, its reasons and its dialog to the tab: one more `DiskAction` (`InstanceDisksHelper#disk_actions`), a dialog and an action of `InstanceDisksController`.
