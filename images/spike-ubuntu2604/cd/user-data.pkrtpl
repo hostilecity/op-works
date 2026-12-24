@@ -1,7 +1,12 @@
 #cloud-config
-# UBI-SPIKE's autoinstall (ADR 0020 section 3). Served by Packer's HTTP server for the hand build only.
+# UBI-SPIKE's autoinstall (ADR 0020 section 3), on a second CD labelled cidata, which the installer looks for by itself:
+# nothing is fetched from the machine that runs Packer.
 autoinstall:
   version: 1
+  early-commands:
+    # The live session's own SSH, so that Packer can't sign in before the installed system is up. Its state first.
+    - "{ cat /proc/cmdline; systemctl is-active ssh.socket ssh.service; } > /run/spike-live.txt 2>&1 || true"
+    - "systemctl stop ssh.socket ssh.service || true"
   locale: en_US.UTF-8
   keyboard:
     layout: us
@@ -26,9 +31,14 @@ autoinstall:
     password: "${build_password_hash}"
   ssh:
     install-server: true
-    allow-pw: true # the build only: base.sh turns password logins off
+    authorized-keys:
+      - "${ssh_public_key}"
+    allow-pw: true # off by default with a key; guest.sh tests the password, and base.sh turns passwords off
+  packages:
+    - open-vm-tools # tells the host the VM's address
   updates: security
   late-commands:
     # The build user's sudo rule, as Debian's preseed gives it; base.sh validates it with visudo -cf (visudo-rs here).
     - "echo 'packer ALL=(ALL) NOPASSWD:ALL' > /target/etc/sudoers.d/90-packer-build"
     - "chmod 0440 /target/etc/sudoers.d/90-packer-build"
+    - "cp /run/spike-live.txt /target/var/log/spike-live.txt || true"

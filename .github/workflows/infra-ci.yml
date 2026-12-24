@@ -86,10 +86,12 @@ jobs:
           terraform_version: ${{ env.TERRAFORM_VERSION }}
           terraform_wrapper: false
       - name: terraform fmt -check
-        run: terraform -chdir=tf-config fmt -check -recursive -diff
+        run: |
+          terraform -chdir=tf-config fmt -check -recursive -diff
+          terraform -chdir=images/spike-ubuntu2604/clone fmt -check -diff
       - name: terraform validate (every root, legacy tenants' and system in projects/, new tenants' in tenants/, a generated tenant root's, instance file's, tenant access file's, tunnel file's and access-control file's fixtures, the image test boot's and the spikes')
         run: |
-          for root in tf-config/projects/*/ tf-config/tenants/*/ tf-config/test-tenant-root/*/ tf-config/test-instance-file/*/ tf-config/test-tenant-access/*/ tf-config/test-tunnel/*/ tf-config/test-access-control/*/ tf-config/test-boot/ tf-config/test-volumes/ tf-config/test-tenants/*/ tf-config/test-moves/*/ tf-config/test-rename/*/; do
+          for root in tf-config/projects/*/ tf-config/tenants/*/ tf-config/test-tenant-root/*/ tf-config/test-instance-file/*/ tf-config/test-tenant-access/*/ tf-config/test-tunnel/*/ tf-config/test-access-control/*/ tf-config/test-boot/ tf-config/test-volumes/ tf-config/test-tenants/*/ tf-config/test-moves/*/ tf-config/test-rename/*/ images/spike-ubuntu2604/clone/; do
             [ -d "$root" ] || continue # an unmatched glob: tf-config/tenants/ has no roots until the console creates the first tenant
             echo "== $root"
             terraform -chdir="$root" init -backend=false -input=false >/dev/null
@@ -155,6 +157,15 @@ jobs:
           common="-var vsphere_server=esxi.invalid -var vsphere_user=ci -var vsphere_password=ci -var build_password=ci -var debian_version=13.2.0 -var image_version=ci-check -var iso_checksum=$(printf 'a%.0s' $(seq 64))"
           packer validate $common .
           packer validate $common -var output_root=/tmp/images -var insecure_connection=false -var preseed_url=http://192.168.1.10:8800/$(printf '0%.0s' $(seq 32)).cfg .
+      # The Ubuntu spike's own template (UBI-SPIKE), as its spike.py runs it.
+      - name: packer validate, the Ubuntu spike
+        working-directory: images/spike-ubuntu2604
+        run: |
+          packer init . && packer fmt -check -diff .
+          ssh-keygen -q -t ed25519 -N "" -f /tmp/spike-key
+          packer validate -var vsphere_server=esxi.invalid -var vsphere_user=ci -var vsphere_password=ci -var build_password=ci -var vm_name=spike-ci -var ubuntu_version=26.04.1 \
+            -var iso_path=/tmp/spike-ci.iso -var iso_checksum=$(printf 'a%.0s' $(seq 64)) -var "ssh_public_key=$(cat /tmp/spike-key.pub)" -var ssh_private_key_file=/tmp/spike-key \
+            -var output_dir=/tmp/spike-image -var findings_dir=/tmp .
 
   ansible:
     name: ansible-lint
@@ -174,7 +185,7 @@ jobs:
           pip install "ansible-lint==$ANSIBLE_LINT_VERSION"
           # The scripts copied to a VM and run (ansible/roles/*/files): POSIX sh, checked as such.
           apt-get update -qq && apt-get install -y -qq --no-install-recommends shellcheck > /dev/null
-          shellcheck --shell=sh roles/*/files/*.sh
+          shellcheck --shell=sh roles/*/files/*.sh ../images/spike-ubuntu2604/guest.sh
           ansible-galaxy collection install -r requirements.yml
           ansible-lint --profile production
           python -m unittest discover -s tests -v
@@ -189,7 +200,7 @@ jobs:
       - name: ansible-lint (production profile) and syntax check, images/harden.yml
         working-directory: images
         run: |
-          ansible-lint --profile production harden.yml roles/harden
+          ansible-lint --profile production harden.yml roles/harden spike-ubuntu2604/harden-spike.yml
           ANSIBLE_CONFIG=ansible.cfg ansible-playbook --syntax-check -i localhost, harden.yml
 
   # The image's hardening role on both distributions it knows (UBI-HARDEN), for real, each in a container thrown away after.
