@@ -224,6 +224,8 @@ RSpec.describe Runs::ServicesRestartJob do
       one
       answer({ "docker" => { "active" => true }, "containers" => [], "error" => "kamal-proxy was replaced by kamal-proxy.2, which isn't running: restart that one, or deploy again" })
       one
+      answer({ "docker" => { "active" => true }, "containers" => [], "error" => "kamal-proxy was replaced by kamal-proxy.2, which is paused: unpause it by hand, or deploy again" })
+      one
       allow(guest).to receive(:ipv4).and_return(nil)
       one # refused before its play
       expect(request.retries?("kamal-proxy")).to be(true)
