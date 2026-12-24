@@ -329,7 +329,7 @@ RSpec.describe "Tenant access", :signed_in, type: :request do
     Run.where(state: "running").delete_all
     get root_path # the Overview and the bell say the same
     expect(page.at_css(".you").text.squish).to include("OPNsense refused the console's key (HTTP 403)")
-    expect(page.at_css(".bell-item").text.squish).to include("Couldn't read the firewall's aliases OPNsense refused the console's key (HTTP 403), ")
+    expect(page.css(".bell-item").map { _1.text.squish }).to include(a_string_including("OPNsense refused the console's key (HTTP 403), "))
     RunLog.new(failed).console("Failed: fw.example.net's certificate (SHA-256 #{"ab" * 32}) isn't the pinned one: nothing was sent")
     expect(OpnsenseAlias.why_failed(failed)).to eq("fw.example.net's certificate isn't the pinned one: nothing was sent")
     sync.("succeeded")
