@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_24_180000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_24_190000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -337,12 +337,14 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_24_180000) do
     t.string "mac_address", limit: 17
     t.string "console_key", limit: 64
     t.jsonb "system_disk"
+    t.jsonb "old_copies", default: [], null: false
     t.index ["last_plan_run_id"], name: "index_instances_on_last_plan_run_id"
     t.index ["name"], name: "index_instances_current_name", unique: true, where: "(removed_at IS NULL)"
     t.index ["tenant", "name"], name: "index_instances_on_tenant_and_name", unique: true
     t.check_constraint "family IS NULL OR family::text ~ '^[a-z][a-z0-9]{1,15}$'::text", name: "instances_family_key"
     t.check_constraint "file_values IS NULL OR jsonb_typeof(file_values) = 'object'::text", name: "instances_file_values_is_object"
     t.check_constraint "jsonb_typeof(drift) = 'array'::text", name: "instances_drift_is_array"
+    t.check_constraint "jsonb_typeof(old_copies) = 'array'::text", name: "instances_old_copies_is_array"
     t.check_constraint "network IS NULL OR (network::text = ANY (ARRAY['public'::character varying::text, 'protected'::character varying::text, 'private'::character varying::text, 'tenant'::character varying::text]))", name: "instances_network_known"
     t.check_constraint "planned_action IS NULL OR (planned_action::text = ANY (ARRAY['no-op'::character varying::text, 'update'::character varying::text, 'create'::character varying::text, 'delete'::character varying::text, 'replace'::character varying::text]))", name: "instances_planned_action_known"
     t.check_constraint "system_disk IS NULL OR jsonb_typeof(system_disk) = 'object'::text", name: "instances_system_disk_is_object"

@@ -2,8 +2,8 @@
 # worker's part). Asked by the requests, the buttons and the runs as they start.
 #
 # While it is applying, nothing else touches the instance's disks or its PostgreSQL. After one that stopped once main had
-# the new place, what replaces or changes the data waits, but what may let it go on doesn't: a bigger disk, another volume,
-# a backup. One that waits for approval holds nothing. Trying it again, moving it back and starting the instance are never
+# the new place, until it or a change that cancels it is done, what replaces or changes the data waits, but what may let it
+# go on doesn't: a bigger disk, another volume, a backup. One that isn't merged and waits for approval holds nothing. Trying it again, moving it back and starting the instance are never
 # held: none of them asks here.
 class DataMoveHold
   # The move open on the instance, or nil.
@@ -13,10 +13,18 @@ class DataMoveHold
 
   # Why something can't be done now, as a sentence, or nil. stopped: whether a move that stopped after its merge refuses it too.
   def self.refusal(tenant, name, stopped: false)
-    move = open_on(tenant, name) or return
-    return "PostgreSQL's data is moving to another disk on #{name} (change ##{move.id}): try again once that's done." if move.applying?
+    if (move = applying(tenant, name))
+      doing = DataMovePage.new(move, []).cancel? ? "The move of PostgreSQL's data is being cancelled" : "PostgreSQL's data is moving to another disk"
+      return "#{doing} on #{name} (change ##{move.id}): try again once that's done."
+    end
 
-    "The move of PostgreSQL's data on #{name} stopped (change ##{move.id}): finish it first." if stopped && move.stopped_data_move?
+    "The move of PostgreSQL's data on #{name} stopped (change ##{unfinished(tenant, name).id}): finish it first." if stopped && unfinished(tenant, name)
+  end
+
+  # What finishes a move that main has and the instance hasn't: the move, or the change that took its place.
+  def self.unfinished(tenant, name)
+    move = Instance.current.find_by(tenant:, name:)&.then { ChangeRequest.unfinished_move(_1) } or return
+    move.superseded_by || move
   end
 
   # The kinds of change that turn an instance off, or change its disks.

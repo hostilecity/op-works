@@ -42,8 +42,26 @@ class DataMovePage
 
   def self.size(bytes) = ActiveSupport::NumberHelper.number_to_human_size(bytes)
 
-  # It answered from its new place, and runs there whatever became of the rest.
-  def moved? = @move["moved"].present?
+  # What the script does beside the steps, both of them in Copy the data: "Checking the copy", or "Waiting for web-run".
+  def aside
+    return @aside if defined?(@aside)
+
+    doing = Runs::DataMove.doing(@change.apply_run) if @change.applying? && @change.apply_run
+    @aside = case doing
+    when "comparing" then "Checking the copy"
+    when "waiting" then "Waiting for #{@move.dig('found', 'waits_for').presence&.to_sentence || "a container that uses #{service}"}"
+    end
+  end
+
+  # Ends a stopped move whose data is still where it was (MountMoveRequest): only main changes, unless its check found that
+  # there is data to move back after all.
+  def cancel? = @move["cancels"].present? && @move["found"].blank?
+
+  # Where the data is, as far as is recorded: a volume's name, or nil for the system disk.
+  def place = @move[there? || cancel? ? "to" : "from"]
+
+  # It answered from its new place, and runs there whatever became of the rest. An old copy that the move kept says so too.
+  def moved? = @move["moved"].present? || @move["kept"].present?
 
   # Whether the service is down for the last changes now.
   def down? = @change.applying? && !moved? && @steps.any? { DOWN.include?(_1.name) && _1.state == :running }
@@ -52,7 +70,7 @@ class DataMovePage
   def note(step)
     case [ step.name, step.state ]
     in [ "final_checks", :done ] then "#{@move['to'] || 'The system disk'} has room" if bytes
-    in [ "copy_data", :running ] then [ copied, "#{service} is running" ].compact.join(". ")
+    in [ "copy_data", :running ] then [ aside || copied, "#{service} is running" ].compact.join(". ")
     in [ "copy_data", :done ] then bytes && self.class.size(bytes)
     in [ "copy_data", :failed ] then copied
     in [ "start_moved", :done ] then @move.dig("moved", "seconds")&.then { "It was stopped for #{lasted(_1)}" }
@@ -63,6 +81,7 @@ class DataMovePage
 
   # Where the data is, now that it stopped.
   def now
+    return "#{service} runs from #{to}, as before." if cancel?
     return "#{data} moved: it runs from #{to}. The rest didn't finish." if moved?
     return "It isn't known yet how it ended. #{service} runs from #{from} or #{to}." if @change.failure.to_s.include?(LOST)
     return "Nothing moved. #{service} still runs from #{from}." unless @steps.any? { DOWN.include?(_1.name) && _1.state != :next }

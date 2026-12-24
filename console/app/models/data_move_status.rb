@@ -30,7 +30,7 @@ class DataMoveStatus
 
   def applying? = state == :applying
 
-  def page = (@page ||= DataMovePage.new(change, ChangeSteps.new(change).to_a))
+  def page = (@page ||= DataMovePage.new(change, ChangeSteps.new(change).to_a) if change)
 
   def down? = applying? && page.down?
 

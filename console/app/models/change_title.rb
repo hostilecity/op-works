@@ -53,7 +53,7 @@ class ChangeTitle
   def services
     title = stored.delete_suffix(" in #{Tenants::Roots.label(@change.root)}")
     return "Bring #{@name}'s services up to date" if @change.checks_main?
-    return "Move #{data_move.data} to #{data_move.to}" if @change.moves_data?
+    return data_move.cancel? ? "Cancel moving #{data_move.data} to #{data_move.from}" : "Move #{data_move.data} to #{data_move.to}" if @change.moves_data?
 
     case title
     when /\AServices on / then "Change services on #{@name}"

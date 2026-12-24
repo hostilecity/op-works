@@ -442,7 +442,7 @@ class ChangeSteps
   end
 
   def services_plan
-    return %w[copy_data stop_service copy_changes start_moved] if @change.moves_data?
+    return data_move.cancel? ? %w[update_services] : %w[copy_data stop_service copy_changes start_moved] if @change.moves_data?
 
     [ *([ "uninstall_agent", FLEET ] if @change.removes_agent?), ("stop_tunnel" if @change.removes_tunnel?), ("remove_runner" if @change.removes_runner?),
       ((@change.removes_tunnel? ? "delete_tunnel" : "update_tunnel") if @change.tunnel?), "update_services" ].compact

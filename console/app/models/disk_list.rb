@@ -71,7 +71,7 @@ class DiskList
     move = moves[[ row.instance.tenant, row.instance.name ]] or return recorded(row)
     page = DataMovePage.new(move, [])
     moved = Held.new(role: move.data_move["service"], input: move.data_move["input"], title: page.service, placed: true)
-    here = move.data_move[page.there? ? "to" : "from"] == (row.name unless row.system?)
+    here = page.place == (row.name unless row.system?)
     others = recorded(row).reject { [ _1.role, _1.input ] == [ moved.role, moved.input ] }
     here ? [ moved, *others ] : others
   end
@@ -98,10 +98,9 @@ class DiskList
   def placements(role) = catalog&.entries&.dig(role)&.placements.to_h.keys
 
   # The moves of service data that say better than main's file where it is: merged, and stopped or still at work, or done
-  # and not read by a plan since. By instance.
+  # and not read by a plan since. By instance, the last that main took.
   def moves
-    @moves ||= ChangeRequest.where(kind: "services", root: @instances.map(&:tenant).uniq).where("files #> '{0,services,move}' IS NOT NULL").where(state: %w[proposing waiting_for_approval applying failed applied])
-                            .where.not(merge_sha: nil).includes(:apply_run).order(:id).index_by { [ _1.root, _1.instance_name ] }.reject { |key, change| change.applied? && read_since?(key, change) }
+    @moves ||= ChangeRequest.where(kind: "services", root: @instances.map(&:tenant).uniq).where("files #> '{0,services,move}' IS NOT NULL").where.not(merge_sha: nil).includes(:apply_run).order(:merged_at, :id).index_by { [ _1.root, _1.instance_name ] }.reject { |key, change| change.applied? && read_since?(key, change) }
   end
 
   def read_since?(key, change) = change.apply_run&.finished_at && services_of[key]&.synced_at&.after?(change.apply_run.finished_at)

@@ -44,7 +44,15 @@ class InstanceDisks
   end
 
   # The old copies on a disk, each with the run that removes it, when one is under way or failed.
+  # change: the one whose move kept it, or a FoundCopy, which none did.
   OldCopy = Data.define(:change, :run) do
+    delegate :id, to: :change
+
+    # On the page and in its address: a found one's number may be a change's of another console.
+    def key = change.is_a?(FoundCopy) ? "found_#{id}" : id.to_s
+
+    def kept_at = change.is_a?(FoundCopy) ? change.kept_at : change.data_move.dig("moved", "at")&.then { Time.iso8601(_1) } || change.updated_at
+
     def bytes = change.data_move.dig("kept", "bytes")
 
     def name = "Old copy of #{DataMovePage.new(change, []).data}"
@@ -63,9 +71,14 @@ class InstanceDisks
     all_old_copies.select { _1.change.data_move["from"] == (row.name unless row.system?) }
   end
 
+  # The disk PostgreSQL's data is on, in words, or nil when there is none.
+  def data_on = rows.find { |row| held(row).any? { MountMoveRequest::MOVABLE.key?(_1.role) && _1.placed } }&.then { DataMovePage.disk(_1.system? ? nil : _1.name) }
+
   def all_old_copies
     @all_old_copies ||= ChangeRequest.kept_copies(instance).map do |change|
-      OldCopy.new(change:, run: Run.where(job_type: "old_copy", root: change.root).where("parameters->>'change_request' = ?", change.id.to_s).order(:id).last)
+      runs = Run.where(job_type: "old_copy", root: change.root)
+      runs = change.is_a?(FoundCopy) ? runs.where("parameters->>'found_copy' = ? AND parameters->>'instance' = ?", change.id.to_s, instance.name) : runs.where("parameters->>'change_request' = ?", change.id.to_s)
+      OldCopy.new(change:, run: runs.order(:id).last)
     end
   end
 

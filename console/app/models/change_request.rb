@@ -412,6 +412,9 @@ class ChangeRequest < ApplicationRecord
   # A move on main whose data hasn't moved, or whose apply stopped after it had.
   def stopped_data_move? = failed? && merged? && moves_data?
 
+  # Main names the new disk and the move isn't done: it is tried again, or moved back (MountMoveRequest).
+  def move_to_take_back? = merged? && moves_data? && (failed? || waiting_for_approval?)
+
   # What the worker notes of a move, gone again once nil. (from, to and backup are nil for a place or a backup it hasn't.)
   NOTED = %w[found kept copying moved turn].freeze
 
@@ -423,12 +426,29 @@ class ChangeRequest < ApplicationRecord
   # doesn't fill the disk it was for.
   def drop_first_copy!(actor:) = (Runs.remove_old_copy!(change: self, actor:) if !merged? && Runs::DataMove.left_copy?(self))
 
-  # The moves of an instance that kept an old copy nobody has removed, under each name it had. A copy on the system disk goes
-  # with it at a rebuild.
+  # The stopped move that this one was to take back is open again once this one ends unmerged: main still names its disk.
+  def reopen_taken_back!
+    return if merged? || !moves_data? || self.class.pending.exists?(target_path:)
+
+    move = self.class.where(superseded_by_id: id, state: "superseded").where.not(merge_sha: nil).find(&:moves_data?) or return
+    move.update!(state: "failed", superseded_by: nil, failure: move.failure.to_s.delete_suffix("Superseded by change ##{id}.").strip)
+  end
+
+  # An instance's changes that move a service's data, under each name it had.
+  def self.data_moves(instance)
+    through_renames(instance) { |name| Generated::ServicesFile.path_for(instance.tenant, name) }.where(kind: "services").where("files #> '{0,services,move}' IS NOT NULL")
+  end
+
+  # The move that main has and the instance hasn't, or not all of it, or nil. Main then says that data is on a volume that
+  # may still be on the system disk, whatever became of the change: nothing may delete that disk until it is done.
+  def self.unfinished_move(instance) = data_moves(instance).where.not(merge_sha: nil).order(:merged_at, :id).last&.then { _1 unless _1.applied? }
+
+  # The moves of an instance that kept an old copy nobody has removed, under each name it had, and then the copies on its
+  # disks that no change made (FoundCopy). A copy on the system disk goes with it at a rebuild.
   def self.kept_copies(instance)
-    changes = through_renames(instance) { |name| Generated::ServicesFile.path_for(instance.tenant, name) }.where(kind: "services").where("files #> '{0,services,move,kept}' IS NOT NULL").order(:id)
+    changes = data_moves(instance).where("files #> '{0,services,move,kept}' IS NOT NULL").order(:id)
     rebuilt = through_renames(instance) { |name| Generated::Writer.path_for(instance.tenant, name) }.where(kind: "rebuild", state: "applied").maximum(:id).to_i
-    changes.reject { |change| change.data_move.dig("kept", "removed_at") || (change.data_move["from"].nil? && change.id < rebuilt) }
+    changes.reject { |change| change.data_move.dig("kept", "removed_at") || (change.data_move["from"].nil? && change.id < rebuilt) } + FoundCopy.on(instance)
   end
 
   # Cloudflare Tunnel (CLOUDFLARE-TUNNEL-SERVICE): a services change that also writes the instance's tunnel file, or
@@ -630,6 +650,7 @@ class ChangeRequest < ApplicationRecord
       Audit.record(actor:, action: Audit::Actions::CHANGE_REJECTED, target: self, changes: { "pull_request" => pr_number })
       close_pull!(actor:)
       drop_first_copy!(actor:)
+      reopen_taken_back!
       true
     end
   end
@@ -1049,6 +1070,7 @@ class ChangeRequest < ApplicationRecord
       RootHold.release!(self) unless merged? # a move closed unmerged holds nothing
       close_pull!(actor: Audit::SYSTEM)
       drop_first_copy!(actor: Audit::SYSTEM)
+      reopen_taken_back!
     end
     failed
   end

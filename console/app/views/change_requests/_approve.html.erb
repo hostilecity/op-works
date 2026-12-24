@@ -28,6 +28,7 @@
     <p class="chg-small" id="detach_started">It has started, so it can only be finished.</p>
   <% elsif change.moves_data? && change.merged? %>
     <p class="chg-small" id="move_started">It has started, so it can't be rejected.</p>
+    <% if (instance = page.move_back_on) %><%= button_to page.move_back_words, move_data_instance_path(instance), params: { mount_move_request: { to: change.data_move["from"] || MountMoveRequest::SYSTEM_DISK } }, class: "btn-outline", form: { id: "move_back" } %><% end %>
   <% elsif change.unfinished_save? %>
     <p class="chg-small" id="unfinished_save">This was started before, so it can't be rejected.</p>
   <% end %>

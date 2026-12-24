@@ -207,7 +207,7 @@ RSpec.describe "Moving PostgreSQL's data", :signed_in, type: :request do
       tab(dialog: "move")
       expect(dialog.css(".mm-to").first.text.squish).to eq("System disk 80 GB 70 GB free")
       expect(dialog.at_css("button.btn").text).to eq("Move to the system disk")
-      post move_data_instance_path(db), params: { mount_move_request: { to: "system" } }
+      post move_data_instance_path(db), params: { mount_move_request: { to: MountMoveRequest::SYSTEM_DISK } }
       expect(ChangeRequest.last.data_move).to include("from" => "orders", "to" => nil)
       expect(ChangeTitle.new(ChangeRequest.last).now).to eq("Move PostgreSQL's data to the system disk")
     end
@@ -389,6 +389,25 @@ RSpec.describe "Moving PostgreSQL's data", :signed_in, type: :request do
       expect(flash[:notice]).to eq("That old copy is gone already.")
     end
 
+    it "is listed and removed when no change here made it" do
+      db.update!(old_copies: [ { "id" => 31, "path" => "/srv/logs/postgresql/17.moved-31", "bytes" => 3 * gb, "kept_at" => Time.utc(2026, 11, 2).to_i } ])
+      tab
+      logs_id = "volume_#{volume('logs').id}"
+      expect(holds(logs_id)).to eq([ "Old copy of PostgreSQL's data 3 GB Remove" ])
+      expect(text("##{logs_id} .disk-card-act")).to eq("Grow In use: can't detach")
+      tab(dialog: "remove_copy", copy: "found_31")
+      expect(dialog.css("p").map { _1.text.squish }).to eq([ "3 GB on logs, from before the move on 2 November. It can't be brought back.", "PostgreSQL runs from the system disk and keeps running." ])
+      post remove_old_copy_instance_path(db, change_id: "found_31")
+      expect(Run.find_by!(job_type: "old_copy").parameters).to include("found_copy" => 31).and(satisfy { !_1.key?("change_request") })
+      tab
+      expect(holds(logs_id)).to eq([ "Old copy of PostgreSQL's data 3 GB Removing Details" ])
+      serving({}, volume: nil)
+      InstanceService.last.update!(services: { "docker" => {} })
+      Run.where(job_type: "old_copy").destroy_all
+      tab(dialog: "remove_copy", copy: "found_31")
+      expect(dialog.css("p").size).to eq(1) # no PostgreSQL there to speak of
+    end
+
     it "waits while its instance is off" do
       change = moved!
       db.update!(power_state: "off")
@@ -420,6 +439,27 @@ RSpec.describe "Moving PostgreSQL's data", :signed_in, type: :request do
       stopped
       tab
       expect(text("#postgres_data")).to eq("PostgreSQL's data 41 GB Moving to orders, PostgreSQL is stopped Details")
+    end
+
+    it "says what it does beside its steps under the copy: checking it, or waiting for a container" do
+      change = copying
+      doing = ->(what) { change.apply_run.log_lines.create!(position: change.apply_run.log_lines.maximum(:position) + 1, stream: "out", text: %(    "msg": #{"OP_WORKS_POSTGRES_MOVING #{{ doing: what }.to_json}".to_json})) }
+      said = lambda do
+        get change_request_path(change)
+        step = text("#step_copy_data .nm small")
+        tab
+        [ step, text("#postgres_data .mv") ]
+      end
+      doing.("comparing")
+      expect(said.()).to eq([ "Checking the copy. PostgreSQL is running", "Moving to orders, checking the copy" ])
+      tab("postgres")
+      expect(text("#data_moving small")).to eq("Checking the copy. PostgreSQL is running. Restores and settings wait until it is done.")
+      doing.("waiting")
+      expect(said.()).to eq([ "Waiting for a container that uses PostgreSQL. PostgreSQL is running", "Moving to orders, waiting for a container that uses PostgreSQL" ])
+      change.note_data_move!(found: change.data_move["found"].merge("waits_for" => %w[web-run]))
+      expect(said.()).to eq([ "Waiting for web-run. PostgreSQL is running", "Moving to orders, waiting for web-run" ])
+      change.apply_run.log_lines.create!(position: 9, stream: "out", text: %(    "msg": "OP_WORKS_POSTGRES_MOVING {oops"))
+      expect(Runs::DataMove.doing(change.apply_run)).to be_nil
     end
 
     it "says it on PostgreSQL's tab, whose actions wait" do
@@ -462,7 +502,7 @@ RSpec.describe "Moving PostgreSQL's data", :signed_in, type: :request do
 
   # Main names the new place, and the data is normally still in the old one.
   describe "after it stopped" do
-    let(:change) { steps!(move!(state: "failed", merge_sha: "e" * 40, failure: "The move was cut off on db-1, and its data is where it was."), [ "copy_data", "done", 9 ], [ "stop_service", "running", 9 ]) }
+    let(:change) { steps!(move!(state: "failed", merge_sha: "e" * 40, merged_at: 10.minutes.ago, failure: "The move was cut off on db-1, and its data is where it was."), [ "copy_data", "done", 9 ], [ "stop_service", "running", 9 ]) }
     let(:why) { "The move of PostgreSQL's data on db-1 stopped (change ##{change.id}): finish it first." }
 
     before { change }
@@ -488,11 +528,103 @@ RSpec.describe "Moving PostgreSQL's data", :signed_in, type: :request do
       expect(page.at_css("#reject_change")).to be_nil
       expect(text("#move_started")).to eq("It has started, so it can't be rejected.")
       change.update_columns(state: "failed")
-      post move_data_instance_path(db), params: { mount_move_request: { to: "system" } } # as the button sends it, with no backup first
+      post move_data_instance_path(db), params: { mount_move_request: { to: MountMoveRequest::SYSTEM_DISK } } # as the button sends it, with no backup first
       back = ChangeRequest.last
       expect(response).to redirect_to(change_request_path(back))
       expect(back.data_move).to include("from" => "orders", "to" => nil)
       expect(change.reload).to have_attributes(state: "superseded", superseded_by: back)
+    end
+
+    it "is cancelled in a change that says so, on every page, while the data stays listed where it is" do
+      serving(backups, volume: "orders")
+      cancel = MountMoveRequest.new(instance: db, to: nil).submit!(actor: operator)
+      expect(cancel.data_move["cancels"]).to eq(change.id)
+      get change_request_path(cancel)
+      expect(text("h1")).to eq("Cancel moving PostgreSQL's data to orders")
+      get activity_path
+      expect(response.body).to include("Cancel moving PostgreSQL&#39;s data to orders")
+      { "proposing" => "Cancelling the move to orders, getting ready Details", "waiting_for_approval" => "Cancelling the move to orders is ready for your approval Review" }.each do |state, words|
+        cancel.update_columns(state:)
+        tab
+        expect(text("#postgres_data")).to eq("PostgreSQL's data 41 GB #{words}")
+        expect(page.at_css("#system_disk #postgres_data")).to be_present # though main names orders
+        expect(DataMoveHold.refusal("shop", "db-1", stopped: true)).to eq("The move of PostgreSQL's data on db-1 stopped (change ##{cancel.id}): finish it first.")
+        expect(DataMoveHold.refusal("shop", "db-1")).to be_nil
+      end
+
+      run = Run.create!(job_type: "service_apply", root: "shop", state: "running", started_at: Time.current, parameters: { "tenant" => "shop", "change_request" => cancel.id }, **Run.starter_columns(operator))
+      cancel.update_columns(state: "applying", merge_sha: "f" * 40, merged_at: Time.current, approved_plan_hash: "f" * 64, approved_head_sha: "d" * 40, apply_run_id: run.id)
+      steps!(cancel, [ "final_checks", "done", 3 ], [ "update_services", "running", 4 ])
+      get change_request_path(cancel)
+      expect(text("h1")).to eq("Cancelling moving PostgreSQL's data to orders")
+      expect(steps_shown.map(&:first)).to eq([ "Final checks", "Update db-1's services" ])
+      tab
+      expect(text("#system_disk #postgres_data")).to eq("PostgreSQL's data 41 GB Cancelling the move to orders Details")
+      expect(DataMoveHold.refusal("shop", "db-1")).to eq("The move of PostgreSQL's data is being cancelled on db-1 (change ##{cancel.id}): try again once that's done.")
+      tab("postgres")
+      expect(text("#data_moving")).to eq("The move of its data to orders is being cancelled PostgreSQL is running. Restores and settings wait until it is done. Details")
+
+      run.update_columns(state: "failed", failure_reason: "exit_status", finished_at: Time.current)
+      cancel.update_columns(state: "failed", failure: "Ansible didn't finish on db-1")
+      get change_request_path(cancel)
+      expect(text("#change_notice .now")).to eq("PostgreSQL runs from the system disk, as before.")
+      expect(page.css("#change_notice button").map(&:text)).to eq([ "Try again" ])
+      tab
+      expect(text("#data_move_failed")).to eq("Cancelling the move to orders failed. PostgreSQL runs from the system disk, as before. Details")
+    end
+
+    it "can be cancelled while it waits for approval again" do
+      change.update_columns(state: "waiting_for_approval", plan_run_id: Run.last.id)
+      get change_request_path(change)
+      expect(page.css("#move_back button").map(&:text)).to eq([ "Cancel the move" ])
+    end
+
+    describe "and its instance can't be reached" do
+      def read!(line, type: "postgres_read", **parameters)
+        run = Run.create!(job_type: type, root: "shop", state: "failed", failure_reason: "check_failed", finished_at: Time.current, parameters: { "tenant" => "shop", "instance" => "db-1", **parameters }, **Run.starter_columns(operator))
+        [ "$ ansible-playbook x.yml --limit db-1.example.net", "fatal: [db-1.example.net]: #{line}", "db-1.example.net : ok=0 changed=0 unreachable=1 failed=0 skipped=0" ].each.with_index(1) { |text, i| run.log_lines.create!(position: i, stream: i == 1 ? "console" : "out", text:) }
+        run
+      end
+
+      def retire = RetireRequest.new(instance: db)
+
+      before { read!('UNREACHABLE! => {"msg": "Failed to connect to the host via ssh: timed out"}') }
+
+      it "can be retired, once told that the data may be on either disk" do
+        expect(retire.blocked).to be_nil
+        tab("settings", dialog: "retire")
+        dump("mount-move-retire")
+        said = page.css("dialog[open] .svc-db > p").map { _1.text.squish }
+        expect(said.first(2)).to eq([ "The move of PostgreSQL's data didn't finish. The data may be on the system disk, which is deleted, or on orders, which is kept.", "Removes db-1 and its system disk. This can't be undone." ])
+        expect(text("#retire_kept")).to include("Volumes: orders, logs")
+        post retire_instance_path(db), params: { confirm_name: "db-1" }
+        opened = ChangeRequest.find_by!(kind: "retire")
+        expect(opened.files.last["volumes"]["volumes"].map { _1["name"] }).to eq(%w[orders logs])
+      end
+
+      it "can't once it answers, while the move is applied, or when only sudo or its disk is the trouble; nor is it rebuilt" do
+        expect(RebuildRequest.new(instance: db).send(:blocked_by_unfinished_move)).to be_present
+        words = "The move of PostgreSQL's data on db-1 isn't finished (change ##{change.id}): finish it, or move it back, first."
+        Run.create!(job_type: "size_check", root: "shop", state: "succeeded", finished_at: 1.second.from_now, parameters: { "tenant" => "shop", "instance" => "db-1" }, **Run.starter_columns(operator))
+        expect(retire.refusal).to eq(words)
+        tab("settings")
+        expect(text("#retire")).to include("Finish the open change first").or include("Finish the move of its data first")
+        read!('FAILED! => {"msg": "Missing sudo password"}').update_columns(finished_at: 2.seconds.from_now)
+        expect(retire.refusal).to eq(words)
+
+        # What tried last to go on with it counts as well.
+        read!('UNREACHABLE! => {"msg": "No route to host"}', type: "service_propose", "change_request" => change.id).update_columns(finished_at: 3.seconds.from_now)
+        expect(retire.blocked).to be_nil
+        change.update_columns(state: "applying")
+        expect(retire.refusal).to eq(words)
+      end
+
+      it "can when it is off" do
+        Run.where(job_type: "postgres_read").destroy_all
+        expect(retire.refusal).to be_present
+        db.update!(power_state: "off")
+        expect(retire.blocked).to be_nil
+      end
     end
 
     it "is moved back once the data is on the new disk, as any move: with room and a backup first" do
@@ -500,11 +632,11 @@ RSpec.describe "Moving PostgreSQL's data", :signed_in, type: :request do
       change.note_data_move!(moved: { at: Time.current.iso8601 })
       get change_request_path(change)
       expect(page.css("#change_notice button").map(&:text)).to eq([ "Try again", "Move back" ])
-      post move_data_instance_path(db), params: { mount_move_request: { to: "system" } }
+      post move_data_instance_path(db), params: { mount_move_request: { to: MountMoveRequest::SYSTEM_DISK } }
       expect(text("#disk_problems")).to eq("System disk is too small: it has 28 GB free, and this needs 46.1 GB")
       sample!("/", 10, 80)
-      post move_data_instance_path(db), params: { mount_move_request: { to: "system" } }
-      expect(Run.find_by!(job_type: "backup_now").parameters).to include("move_to" => "system")
+      post move_data_instance_path(db), params: { mount_move_request: { to: MountMoveRequest::SYSTEM_DISK } }
+      expect(Run.find_by!(job_type: "backup_now").parameters).to include("move_to" => MountMoveRequest::SYSTEM_DISK)
     end
 
     it "keeps its steps in one order in every state" do

@@ -97,7 +97,7 @@ class RealMoveTest(unittest.TestCase):
         cls.number = 100
         image = cls.dir / "volume"
         with open(image, "wb") as handle:
-            handle.truncate(4 * 1024 ** 3)
+            handle.truncate(10 * 1024 ** 3)
         cls.device = root("losetup", "-f", "--show", image).stdout.strip()
         cls.prepare()
 
@@ -244,15 +244,17 @@ class RealMoveTest(unittest.TestCase):
         for to, where, was in ((VOLUME, PLACED, SYSTEM), ("", SYSTEM, PLACED)):
             number = self.next()
             ready, _ = self.step("check", to)
+            self.assertEqual(ready["waits_for"], [])
             self.assertEqual((ready["state"], ready["stops"], sorted(ready["databases"])), ("ready", ["web"], ["Second one", "app", "postgres", "template1"]))
             before = self.rows()
             copied, doing = self.step("copy", to)
-            self.assertEqual((copied["state"], set(doing)), ("copied", {"copying"}))
+            self.assertEqual(copied["state"], "copied")
+            self.assertLessEqual(set(doing), {"copying", "comparing"})
             self.assertGreater(self.rows(), before, "it wrote during the first copy")
             self.assertEqual(self.where(), was)
             apart = sh("docker", "inspect", "--format", "{{.State.StartedAt}}", "apart").stdout
             moved, doing = self.step("move", to)
-            self.assertLessEqual(set(doing), {"copying", "stopping", "finishing", "starting"})
+            self.assertLessEqual(set(doing), {"comparing", "waiting", "stopping", "finishing", "starting"})
             self.assertEqual((moved["state"], moved["old"], moved["not_started"]), ("moved", f"{was}.moved-{number}", []))
             print(f"moved to {where}: {moved['bytes'] / 1e6:.0f} MB, stopped for {moved['seconds']} s")
             self.settled(where)
@@ -290,7 +292,7 @@ class RealMoveTest(unittest.TestCase):
                 break
             time.sleep(0.02)
         else:
-            self.fail(f"it was never {phase}")
+            self.fail(f"it was never {phase}: {root('journalctl', '--no-pager', '--lines', '30', '--unit', UNIT, '--unit', BOOT).stdout}")
         root("systemctl", "kill", "--signal=KILL", f"{UNIT}.service", check=False)
         for _ in range(300):
             if root("systemctl", "is-active", UNIT, check=False).stdout.strip() in ("inactive", "failed", "unknown"):
@@ -307,7 +309,8 @@ class RealMoveTest(unittest.TestCase):
         self.killed("stopping", boot=False)
 
     def test_4_killed_as_it_switches_it_runs_from_the_old_place(self):
-        self.killed("switching", boot=False)
+        for _ in range(5):
+            self.killed("switching", boot=False)
 
     def test_5_cut_off_by_a_restart_as_it_switches_the_next_boot_runs_it_from_the_old_place(self):
         self.killed("switching", boot=True)
@@ -315,7 +318,7 @@ class RealMoveTest(unittest.TestCase):
 
     def test_6_without_room_nothing_stops(self):
         started = sh("docker", "inspect", "--format", "{{.State.StartedAt}}", "postgres").stdout
-        root("fallocate", "-l", "3G", f"/srv/{VOLUME}/filler")
+        root("fallocate", "-l", "9G", f"/srv/{VOLUME}/filler")
         self.next()
         for step in ("check", "copy", "move"):
             said, _ = self.step(step, check=False)
@@ -332,6 +335,36 @@ class RealMoveTest(unittest.TestCase):
         self.settled(PLACED)
         self.archived()
         self.replayed()
+
+
+    def test_8_the_stop_goes_with_what_changed_and_not_with_how_much_there_is(self):
+        self.step("discard", number=self.number)
+        # Its files have no WAL, and stay as they are from here on.
+        self.psql("CREATE UNLOGGED TABLE bulk AS SELECT g, repeat(md5(g::text), 30) AS t FROM generate_series(1, 3300000) g; CHECKPOINT")
+        time.sleep(150)  # what is younger than the script's margin is compared again
+        number = self.next()
+        began = time.time()
+        self.step("copy", "")
+        copied = time.time() - began
+        moved, _ = self.step("move", "")
+        self.assertEqual(moved["state"], "moved")
+        print(f"{moved['bytes'] / 1e9:.1f} GB: copied and compared in {copied:.0f} s while it ran, stopped for {moved['seconds']} s")
+        self.assertGreater(moved["bytes"], 3e9)
+        self.assertLess(moved["seconds"], 12)
+        self.assertEqual(self.psql("SELECT count(*) FROM bulk"), "3300000")
+        self.settled(SYSTEM)
+        root("test", "-d", f"{PLACED}.moved-{number}")
+
+    def test_9_a_container_that_removes_itself_is_waited_for_and_never_stopped(self):
+        self.step("discard", "", number=self.number)
+        self.psql("DROP TABLE bulk")
+        self.next()
+        sh("docker", "run", "--detach", "--rm", "--name", "dump", "--network", "postgres_postgres_net", "--volume", "/tmp:/out", "postgres:17", "sh", "-c", "sleep 100; echo done > /out/dumped")
+        self.assertEqual(self.step("check")[0]["waits_for"], ["dump (postgres:17)"])
+        self.step("copy")
+        self.assertEqual(self.step("move")[0]["state"], "moved")
+        self.assertEqual(root("cat", "/tmp/dumped").stdout, "done\n")
+        self.settled(PLACED)
 
 
 if __name__ == "__main__":

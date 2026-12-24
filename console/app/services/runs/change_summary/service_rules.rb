@@ -29,11 +29,14 @@ module Runs
       def moved
         move = @change.data_move
         page = DataMovePage.new(@change, [])
+        return effect("note", "PostgreSQL stays on #{page.to}. Nothing is copied, and nothing stops") if page.cancel?
+
         row([ page.data, (DataMovePage.size(page.bytes) if page.bytes) ].compact.join(", "), move["to"] || "System disk", was: move["from"] || "System disk")
         title = @services.catalog.fetch(move["service"]).title
         found = move["found"].to_h
         effect("note", "#{ActiveSupport::NumberHelper.number_to_human_size(found['bytes'])} is copied while #{title} runs") if found["bytes"]
         effect("warn", "#{[ title, *found['stops'] ].to_sentence} #{found['stops'].present? ? 'stop' : 'stops'} while the last changes are copied")
+        effect("note", "It waits for #{found['waits_for'].to_sentence} to end first") if found["waits_for"].present?
         effect("note", "The old copy stays on #{MountMoveRequest.disk(move['from'])} until you remove it")
         effect("warn", "#{@name} has no backup") unless move["backup"]
       end

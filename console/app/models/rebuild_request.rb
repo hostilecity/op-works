@@ -265,7 +265,7 @@ class RebuildRequest
     name = instance.name
     return block_open("#{name} already has a change waiting (##{pending_change.id}): finish it first.", pending_change) if pending_change
     return block_open("Change ##{services_change.id} for #{name}'s services is still open: finish it first.", services_change) if services_change
-    waiting = blocked_by_tidy || blocked_by_hold([ instance.tenant ])
+    waiting = blocked_by_unfinished_move || blocked_by_tidy || blocked_by_hold([ instance.tenant ])
     return waiting if waiting
     if (run = self.class.backing_up(instance)) && run != gate
       return block("#{name} is being backed up for a rebuild already (run ##{run.id}): the worker opens the change once the backup succeeds.", "[Being backed up] for a rebuild", run)

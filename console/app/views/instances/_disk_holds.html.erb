@@ -25,14 +25,14 @@
       <% end %>
     <% end %>
     <% copies.each do |copy| %>
-      <div class="holds old" id="old_copy_<%= copy.change.id %>">
+      <div class="holds old" id="old_copy_<%= copy.key %>">
         <%= icon(:copy, size: 16) %>
         <span class="hn"><strong><%= copy.name %></strong><% if copy.bytes %> <small><%= DataMovePage.size(copy.bytes) %></small><% end %></span>
         <% if copy.removing? %>
           <span class="mv" role="status"><span class="setting-spin" aria-hidden="true"></span><span>Removing</span></span> <%= link_to "Details", run_path(copy.run), class: "lk", "aria-label": "Details of the removal" %>
         <% elsif data_moving %>
         <% elsif !instance.running? %><span class="act-why">Start <%= instance.name %> first</span>
-        <% else %><%= link_to "Remove", disks_tab_path(instance, dialog: "remove_copy", copy: copy.change.id), id: "remove_copy_#{copy.change.id}", class: "bs bad", "aria-label": "Remove the old copy of #{copy.name.delete_prefix('Old copy of ')}" %><% end %>
+        <% else %><%= link_to "Remove", disks_tab_path(instance, dialog: "remove_copy", copy: copy.key), id: "remove_copy_#{copy.key}", class: "bs bad", "aria-label": "Remove the old copy of #{copy.name.delete_prefix('Old copy of ')}" %><% end %>
       </div>
       <% if copy.failed? %>
         <div class="holds-said" role="alert"><%= status(:fail, "") %><span class="msg"><%= copy.why %> <%= link_to "Details", run_path(copy.run), class: "lk", "aria-label": "Details of the removal" %></span></div>

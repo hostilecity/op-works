@@ -51,7 +51,7 @@ class InstanceDisksController < ApplicationController
 
   # Removes the old copy that a move kept: confirmed in its dialog, with no approval, as a run of its own.
   def remove_old_copy
-    change = ChangeRequest.kept_copies(@instance).find { _1.id.to_s == params[:change_id] }
+    change = helpers.instance_disks.all_old_copies.find { _1.key == params[:change_id] }&.change
     return redirect_to(helpers.disks_tab_path(@instance), notice: "That old copy is gone already.") unless change
     if (why = helpers.old_copy_blocked)
       return redirect_to(helpers.disks_tab_path(@instance), alert: "Nothing was removed: #{why}")

@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -57,8 +58,14 @@ class Stand(script.Machine):
         self.breaks = set()  # a container that stops as it starts
         self.timers = {"op-works-backup.timer"}
         self.enabled = set()
+        self.retried = False  # whether the unit that tries again was started
         self.dirty = False
         self.vanish = False
+        self.late = set()  # volumes whose disk isn't mounted, with what is on them out of sight
+        self.compared = []  # the files each comparison read, or "all"
+        self.damages = None  # a file the first copy gets wrong
+        self.now = 1_000_000_000.0
+        self.enters = {}  # containers that start once something was done
         self.archives = []  # each place PostgreSQL ran from with its archiving on
         net = {"postgres_postgres_net": {}}
         self.containers = {
@@ -108,7 +115,20 @@ class Stand(script.Machine):
         return self.run(argv, timeout)
 
     def sleep(self, seconds):
-        pass
+        self.now += seconds
+
+    def clock(self):
+        return {"time": self.now, "up": self.now, "boot": "one"}
+
+    def unmount(self, volume):
+        self.late.add(volume)
+        os.rename(f"{self.root}/srv/{volume}", f"{self.root}/late-{volume}")
+        os.mkdir(f"{self.root}/srv/{volume}")
+
+    def mount(self, volume):
+        self.late.discard(volume)
+        os.rmdir(f"{self.root}/srv/{volume}")
+        os.rename(f"{self.root}/late-{volume}", f"{self.root}/srv/{volume}")
 
     def free(self, path):
         assert os.path.isdir(path), path
@@ -120,7 +140,12 @@ class Stand(script.Machine):
                 return subprocess.CompletedProcess(argv, 1, "", "it failed")
             code, out = self.command(argv)
             return subprocess.CompletedProcess(argv, code, out, "" if code == 0 else "no")
-        return self.step(" ".join(argv), effect)
+        done = self.step(" ".join(argv), effect)
+        for what, one in list(self.enters.items()):
+            if what in " ".join(argv):
+                self.containers[one["Id"]] = one
+                del self.enters[what]
+        return done
 
     def data_of(self, name):
         return self.containers[name]["Mounts"][0]["Source"]
@@ -151,7 +176,7 @@ class Stand(script.Machine):
         if tool == "du":
             return 0, f"{sum(f.stat().st_size for f in Path(argv[-1]).rglob('*') if f.is_file())}\t{argv[-1]}\n"
         if tool == "findmnt":
-            return (0 if argv[3].removeprefix("LABEL=opw-") in self.mounted else 1), ""
+            return (0 if argv[3].removeprefix("LABEL=opw-") in self.mounted - self.late else 1), ""
         if tool == "systemctl":
             return self.systemctl(argv[1:])
         assert tool == "docker", argv
@@ -161,11 +186,20 @@ class Stand(script.Machine):
 
     def rsync(self, argv):
         source, target = argv[-2], argv[-1]
-        same = subprocess.run(["diff", "-r", source, target], capture_output=True, check=False).returncode == 0
-        if "--dry-run" in argv:
-            return 0, "" if same else ">fc........ pgdata/base/1\n"
+        listed = next((Path(a.split("=", 1)[1]).read_text().split("\0") for a in argv if a.startswith("--files-from=")), None)
+        names = [str(f.relative_to(source)) for f in Path(source).rglob("*") if f.is_file()] if listed is None else listed
+        differ = [n for n in names if not Path(target, n).exists() or Path(source, n).read_bytes() != Path(target, n).read_bytes()]
+        if "--checksum" in argv:
+            self.compared.append("all" if listed is None else sorted(listed))
+            if "--dry-run" not in argv:
+                for name in differ:
+                    shutil.copy2(Path(source, name), Path(target, name))
+            return 0, "".join(f"{n}\n" for n in differ)
         shutil.rmtree(target)
         shutil.copytree(source, target)
+        if self.damages:
+            Path(target, self.damages).write_text("wrong")
+            self.damages = None
         return (24 if self.vanish and "--modify-window=-1" not in argv else 0), ""
 
     def systemctl(self, argv):
@@ -178,6 +212,9 @@ class Stand(script.Machine):
             (self.timers.add if what == "start" else self.timers.discard)(unit)
         elif argv == ["start", "docker"]:
             self.docker = True
+        elif argv[:2] in (["start", "--no-block"], ["stop", "--no-block"]):
+            assert unit == script.BOOT_UNIT
+            self.retried = what == "start" and os.path.exists(f"{self.root}/etc/systemd/system/{unit}")
         elif what in ("enable", "disable"):
             (self.enabled.add if what == "enable" else self.enabled.discard)(unit)
         else:
@@ -301,10 +338,10 @@ class MoveTest(unittest.TestCase):
         self.assertEqual(self.state_running(), SYSTEM)
         self.at(f"{SYSTEM}/pgdata/base/2").write_text("written while it was copied")
         result = self.do()
-        self.assertEqual({k: v for k, v in result.items() if k not in ("seconds", "bytes")}, {"state": "moved", "old": f"{SYSTEM}.moved-7", "not_started": []})
+        self.assertEqual({k: v for k, v in result.items() if k not in ("seconds", "bytes", "copies")}, {"state": "moved", "old": f"{SYSTEM}.moved-7", "not_started": []})
         size = result["bytes"]
         self.assertEqual(self.stand.shown[0], {"doing": "copying", "copied": 0, "of": 7})
-        self.assertEqual([s["doing"] for s in self.stand.shown], ["copying"] * 2 + ["stopping", "finishing", "starting"])
+        self.assertEqual([s["doing"] for s in self.stand.shown], ["copying"] * 2 + ["comparing"] * 2 + ["stopping", "finishing", "starting"])
         self.assertEqual(self.stand.shown[1], {"doing": "copying", "copied": 7, "of": 7})
         self.assertGreater(size, 7)
         self.assertEqual(self.state(), "moved")
@@ -314,7 +351,10 @@ class MoveTest(unittest.TestCase):
         trial = next(what for what in self.stand.log if what.startswith("docker run"))
         self.assertIn(" --network none ", trial)
         self.assertTrue(trial.endswith("sha256:postgres postgres -c archive_mode=on -c archive_command=archive %p -c archive_command= -c listen_addresses="), trial)
-        self.assertEqual(self.do("check"), {"state": "moved", "old": f"{SYSTEM}.moved-7"})
+        copy = {"id": 7, "path": f"{SYSTEM}.moved-7", "bytes": self.move.size(f"{SYSTEM}.moved-7"), "kept_at": int(self.at(f"{SYSTEM}.moved-7").stat().st_ctime)}
+        self.assertEqual(self.do("check"), {"state": "moved", "old": f"{SYSTEM}.moved-7", "copies": [copy]})
+        self.at(f"{SYSTEM}.before-volume").mkdir()
+        self.assertEqual(self.do("copies"), {"state": "listed", "copies": [copy]})
         self.assertEqual(self.do()["state"], "moved")  # a second press
         self.assertEqual(self.do(plan=self.plan(back=True, number=8))["state"], "moved")
         self.assertEqual(self.state_running(), SYSTEM)
@@ -353,6 +393,142 @@ class MoveTest(unittest.TestCase):
         self.do("cancel")
         return self.state()
 
+    # A volume mounts late, or not at all (nofail): what is on it is out of sight, and never taken for gone.
+    def test_cut_off_anywhere_with_the_volume_mounted_late_it_still_ends(self):
+        for back in (False, True):
+            self.moved_there(back)
+            self.do(plan=self.plan(back=back, number=8))
+            steps, log = self.stand.done, list(self.stand.log)
+            accepted = max(i for i, what in enumerate(log, 1) if what.startswith("write") and what.endswith("journal.json"))
+            was, to = (VOLUME, SYSTEM) if back else (SYSTEM, VOLUME)
+            for number in range(1, steps + 1):
+                with self.subTest(at=log[number - 1], back=back):
+                    self.moved_there(back)
+                    self.stand.cut = (number, "after")
+                    with self.assertRaises(Cut):
+                        self.do(plan=self.plan(back=back, number=8))
+                    self.stand.unmount("data")
+                    self.stand.boot()
+                    try:
+                        result = self.do("retry")
+                    except script.Refused as why:
+                        self.assertIn("isn't mounted", str(why))
+                        result = {"state": "refused"}
+                    left = self.move.journal()
+                    self.assertEqual(script.exit_status(self.move, "retry", result), 1 if left and left["phase"] not in ("copying", "copied") else 0)
+                    if not back and number < accepted:
+                        self.assertEqual(self.state_running(), SYSTEM)  # it doesn't wait for a volume it doesn't need
+                        self.assertTrue(self.stand.containers["web"]["State"]["Running"])
+                    self.assertFalse(any(Path(f"{self.root}/srv/data").iterdir()), "it wrote under the volume's mount point")
+                    self.stand.mount("data")
+                    self.stand.start("postgres")  # as `unless-stopped` would have, with its data there
+                    self.do("retry")
+                    self.do("cancel", self.plan(back=back, number=8))
+                    self.assertIsNone(self.move.journal())
+                    self.assertEqual(self.state_running(), to if number >= accepted else was)
+                    self.assertTrue(self.stand.containers["web"]["State"]["Running"])
+                    self.assertEqual([str(p) for p in Path(f"{self.root}/srv/data").rglob("*.moving-*")] + [p.name for p in self.at("/opt/postgres").glob("*.moving-*")], [])
+                    self.assertEqual(self.do(plan=self.plan(back=back, number=9))["state"], "moved")
+                    self.assertEqual(self.state_running(), to)
+
+    def moved_there(self, back):
+        self.fresh()
+        if back:
+            self.do()
+            self.stand.done, self.stand.log = 0, []
+
+    def runs(self, name, image="ghcr.io/example/web:1", rm=False, **labels):
+        one = self.stand.container(name, image, {"postgres_postgres_net": {}}, Labels=labels)
+        one["HostConfig"]["AutoRemove"] = rm
+        return one
+
+    def test_waits_for_a_container_that_removes_itself_and_never_stops_it(self):
+        self.stand.containers["dump"] = self.runs("dump", "postgres:17", rm=True)
+        ready = self.do("check")
+        self.assertEqual((ready["stops"], ready["waits_for"]), (["web", "worker"], ["dump (postgres:17)"]))
+        self.assertIn("dump (postgres:17) still runs", self.refused())
+        self.assertFalse([what for what in self.stand.log if " stop " in what])
+        self.assertFalse(self.stand.retried)
+        self.do("cancel")
+        self.assertEqual(self.state(), "as it was")
+        self.stand.sleep = lambda seconds: self.stand.containers.pop("dump", None)
+        self.assertEqual(self.do()["state"], "moved")
+
+    def test_a_container_that_starts_as_the_move_begins_ends_it(self):
+        self.stand.enters["docker stop --time 30 web"] = self.runs("web-2")
+        self.assertIn("web-2 started as the move began", self.refused())
+        self.assertEqual(self.state(), "as it was")
+        self.assertTrue(self.stand.containers["web-2"]["State"]["Running"])
+
+    def test_what_a_deploy_replaced_meanwhile_isnt_started_beside_it(self):
+        self.stand.containers["web"]["Config"]["Labels"] = {"service": "shop", "role": "web"}
+        self.stand.containers["worker"]["Config"]["Labels"] = {"service": "shop", "role": "worker"}
+        self.stand.enters[f"docker stop --time 300 {script.TRIAL}"] = self.runs("web-2", service="shop", role="web")
+        result = self.do()
+        self.assertEqual((result["state"], result["came"], result["replaced"], result["not_started"]), ("moved", ["web-2"], ["web"], []))
+        self.assertEqual([self.stand.containers[name]["State"]["Running"] for name in ("web", "web-2", "worker")], [False, True, True])
+
+    def test_compares_every_byte_while_it_runs_and_only_what_changed_once_it_stopped(self):
+        self.stand.now = time.time() + 1000  # so that nothing has changed since
+        self.do()
+        self.assertEqual(self.stand.compared, ["all"])
+        self.fresh()
+        self.stand.now = time.time() + 1000
+        self.stand.damages = "pgdata/base/1"
+        self.do("copy")
+        self.assertEqual(self.at(f"{VOLUME}.moving-7/pgdata/base/1").read_text(), "rows")
+        self.do()
+        self.assertEqual(self.stand.compared, ["all", ["pgdata/base/1"]])  # what the comparison mended is compared again
+        self.fresh()
+        self.do()
+        self.assertEqual(self.stand.compared, ["all", ["pgdata/PG_VERSION", "pgdata/base/1"]])  # all changed since then
+        self.fresh()
+        self.do("copy")
+        self.stand.clock = lambda: {"time": 5.0, "up": 9e9, "boot": "one"}  # its clock was set back
+        self.do()
+        self.assertEqual(self.stand.compared, ["all", "all"])
+
+    def test_never_starts_postgresql_where_its_data_isnt(self):
+        self.do()
+        number = max(i for i, what in enumerate(self.stand.log, 1) if what == f"rename {self.root}{SYSTEM}")
+        self.fresh()
+        self.stand.cut = (number, "after")
+        with self.assertRaises(Cut):
+            self.do()
+        self.stand.boot()
+        version = self.at(f"{SYSTEM}.moved-7/pgdata/PG_VERSION")
+        version.unlink()
+        done = len(self.stand.log)
+        self.assertEqual(self.refused("retry"), f"{SYSTEM} doesn't hold PostgreSQL's data")
+        self.assertFalse([what for what in self.stand.log[done:] if " up " in what])
+        self.at(f"{SYSTEM}/pgdata/PG_VERSION").write_text("17\n")
+        self.assertEqual(self.do("retry")["state"], "back")
+
+    def test_drops_only_the_first_copy_it_is_asked_to(self):
+        self.do("copy")
+        self.do("cancel", self.plan(number=9))
+        self.assertTrue(self.at(f"{VOLUME}.moving-7").exists())
+        self.move.on.remove(self.move.journal_path)  # its journal is gone, and the copy isn't
+        self.do("cancel", self.plan())
+        self.assertFalse(self.at(f"{VOLUME}.moving-7").exists())
+
+    def test_the_only_copy_is_never_discarded(self):
+        def on_its_disk():
+            self.at(f"{VOLUME}/pgdata/PG_VERSION").unlink()
+
+        cases = {"PostgreSQL that is stopped": (lambda: self.stand.stop("postgres"), "doesn't run from another place"),
+                 "PostgreSQL's volume away": (lambda: self.stand.mounted.discard("data"), "isn't mounted"),
+                 "PostgreSQL's data gone": (on_its_disk, "doesn't hold PostgreSQL's data"),
+                 "a database that doesn't answer": (lambda: setattr(self.stand, "fail", next(self.failing)), "doesn't answer")}
+        for what, (make, why) in cases.items():
+            with self.subTest(what):
+                self.fresh()
+                self.do()
+                self.failing = iter([self.stand.done + 4])
+                make()
+                self.assertIn(why, self.refused("discard"))
+                self.assertTrue(self.at(f"{SYSTEM}.moved-7/pgdata/base/1").exists())
+
     def test_cut_off_while_it_ends_a_cut_off_move_it_still_ends(self):
         self.do()
         starts = {what: number for number, what in enumerate(self.stand.log, 1)}
@@ -387,7 +563,10 @@ class MoveTest(unittest.TestCase):
                 except script.Refused as why:
                     self.assertNotIn("\n", str(why))
                 self.stand.fail = None
-                self.do("recover")
+                left = self.move.journal()
+                if left and left["phase"] not in ("copying", "copied") and "systemctl start --no-block" not in log[number - 1]:
+                    self.assertTrue(self.stand.retried, "nothing tries again")
+                self.do("retry")
                 if self.move.journal():
                     self.dropped()
                 self.leave_units()
@@ -422,9 +601,10 @@ class MoveTest(unittest.TestCase):
         self.assertIn("Then PostgreSQL stopped again as it started", self.refused())
         self.assertEqual(self.move.journal()["phase"], "switching")
         self.assertIn("isn't finished on the instance", self.refused("check"))
+        self.assertTrue(self.stand.retried)  # without a restart
+        self.refused("retry")
         self.stand.breaks.clear()
-        self.stand.boot()
-        self.assertEqual(self.do("recover")["state"], "back")
+        self.assertEqual(self.do("retry")["state"], "back")
         self.assertEqual(self.state(), "as it was")
 
     def test_refuses_before_anything_changes(self):
@@ -473,16 +653,16 @@ class MoveTest(unittest.TestCase):
     def test_discards_the_copy_one_move_kept_and_nothing_else(self):
         self.at(f"{SYSTEM}.before-volume").mkdir()
         self.do()
-        self.assertEqual(self.do("discard", {"id": 7, "from": SYSTEM})["state"], "discarded")
+        self.assertEqual(self.do("discard", self.plan())["state"], "discarded")
         self.assertFalse(self.at(f"{SYSTEM}.moved-7").exists())
         self.assertTrue(self.at(f"{SYSTEM}.before-volume").exists() and self.at(f"{VOLUME}/pgdata/PG_VERSION").exists())
-        self.assertEqual(self.do("discard", {"id": 7, "from": SYSTEM})["state"], "discarded")  # gone already
+        self.assertEqual(self.do("discard", self.plan())["state"], "discarded")  # gone already
         self.do(plan=self.plan(back=True, number=8))
         self.stand.containers["other"]["Mounts"] = [{"Source": f"{self.root}{VOLUME}.moved-8/pgdata", "Destination": "/x"}]
-        self.assertEqual(self.refused("discard", {"id": 8, "from": VOLUME, "from_volume": "data"}), f"other uses {VOLUME}.moved-8")
+        self.assertEqual(self.refused("discard", self.plan(back=True, number=8)), f"other uses {VOLUME}.moved-8")
         self.stand.mounted.clear()
-        self.assertIn("isn't mounted", self.refused("discard", {"id": 8, "from": VOLUME, "from_volume": "data"}))
-        self.assertIn("isn't a copy", self.refused("discard", {"id": 8, "from": "/srv/data"}))
+        self.assertIn("isn't mounted", self.refused("discard", self.plan(back=True, number=8)))
+        self.assertIn("isn't a copy", self.refused("discard", self.plan(back=True, number=8, **{"from": "/srv/data"})))
 
     def test_its_places_are_the_catalogs(self):
         data = yaml.safe_load((ROOT / "roles/postgres/meta/console.yml").read_text())["inputs"]["data_volume"]

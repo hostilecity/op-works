@@ -59,6 +59,15 @@ class RetireRequest
     end
   end
 
+  # A move of its data that main has and it hasn't (MOUNT-MOVE), when it can't be reached to finish or cancel it: an instance
+  # that is broken can still be retired, and the dialog says first which disks the data may be on. nil otherwise.
+  def unfinished_move
+    return @unfinished_move if defined?(@unfinished_move)
+
+    move = ChangeRequest.unfinished_move(instance)
+    @unfinished_move = (move if move && !DataMoveHold.applying(instance.tenant, instance.name) && unreachable?(move))
+  end
+
   # Its tenant (a new one) when it's placed there, whose file holds its rules.
   def rules_tenant = (defined?(@rules_tenant) ? @rules_tenant : (@rules_tenant = Tenant.placed?(instance) ? Tenant.by_key(instance.tenant)&.network_tenant : nil))
 
@@ -69,6 +78,19 @@ class RetireRequest
   def tunnel_hostnames = tunnel? ? Array(InstanceService.for(instance).services.dig(ServiceCatalog::TUNNEL, "routes")).map { _1["hostname"] }.sort : []
 
   private
+
+  # Off, or the last run that tried to sign in to it, a daily or hourly read or one of the move's, never got in.
+  def unreachable?(move)
+    return true unless instance.running?
+
+    ours = [ move.id, move.superseded_by_id ].compact.map(&:to_s)
+    runs = Run.where(root: instance.tenant, state: Run::FINISHED)
+    last = runs.where(job_type: RebootBoard::READS).where("parameters->>'instance' = ?", instance.name).or(runs.where("parameters->>'change_request' IN (?)", ours)).order(:finished_at, :id).last
+    last.present? && NEVER_IN.include?(Runs::Reach.problem(last))
+  end
+
+  # A sudo that asks for a password, or a full disk, is found on an instance that let the console in.
+  NEVER_IN = (Runs::Reach::WORDS.keys - %i[sudo disk]).freeze
 
   def blocked_by_instance
     name = instance.name
@@ -95,7 +117,7 @@ class RetireRequest
       return block_open("Change ##{open.id} changes #{name}'s services: finish it first.", open)
     end
 
-    blocked_by_tidy
+    (blocked_by_unfinished_move unless unfinished_move) || blocked_by_tidy
   end
 
   def blocked_by_access
@@ -183,6 +205,7 @@ class RetireRequest
   end
 
   def reset_checks
+    remove_instance_variable(:@unfinished_move) if defined?(@unfinished_move)
     remove_instance_variable(:@rules_tenant) if defined?(@rules_tenant)
     remove_instance_variable(:@pending_access) if defined?(@pending_access)
     remove_instance_variable(:@pending_change) if defined?(@pending_change)

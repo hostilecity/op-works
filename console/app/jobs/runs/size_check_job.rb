@@ -30,6 +30,7 @@ module Runs
 
         signed_in!(tenant, name)
         play_messages(run, SystemDisk::MARKER).filter_map { SystemDisk.parse(_1) }.last&.then { SystemDisk.record!(tenant:, name:, reading: _1) }
+        play_messages(run, FoundCopy.marker).filter_map { FoundCopy.parse(_1) }.last&.then { FoundCopy.record!(tenant:, name:, copies: _1) }
         taken_at = Time.current
         rows = reported(run).map { |kind, subject, bytes, capacity| sample(run, kind, subject, bytes, capacity, taken_at) }
         SizeSample.insert_all!(rows) if rows.any?

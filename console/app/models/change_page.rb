@@ -153,7 +153,7 @@ class ChangePage
 
   # The instance whose stopped move can be ended beside Try again, with the data on the disk it was on: cancelled while it is
   # still there, as far as is known, or moved back once it isn't.
-  def move_back_on = (Instance.current.find_by(tenant: change.root, name: change.instance_name) if change.stopped_data_move?)
+  def move_back_on = (Instance.current.find_by(tenant: change.root, name: change.instance_name) if change.move_to_take_back? && !data_move.cancel?)
 
   def move_back_words = data_move.there? ? "Move back" : "Cancel the move"
 
@@ -361,7 +361,7 @@ class ChangePage
     return "Couldn't #{steps.stopped.failing}" if copy_stopped?
     return "Couldn't check this change" if change.replan?
     return "Allow list #{change.access_list['name']} is half saved" if change.unfinished_save?
-    return "#{title.now} didn't finish" if data_move&.moved?
+    return "#{title.now} didn't finish" if data_move&.moved? || (data_move&.cancel? && change.merged?)
     return "Couldn't #{steps.stopped.failing}" if steps.stopped && !UNNAMED.include?(steps.stopped.name)
 
     change.merged? ? "#{title.now} didn't finish" : "#{title.now} stopped"

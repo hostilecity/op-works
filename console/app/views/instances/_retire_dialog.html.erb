@@ -18,6 +18,7 @@
         <% if retire.errors[:base].any? %>
           <div class="notice-alert" role="alert"><div><% retire.errors[:base].each do |message| %><p><%= message %></p><% end %></div></div>
         <% end %>
+        <% if (move = retire.unfinished_move) %><p class="svc-callout bad" id="retire_unfinished_move"><%= unfinished_move_words(move) %></p><% end %>
         <p>Removes <%= instance.name %> and its system disk. This can't be undone.</p>
         <% volumes = retire.volume_names %>
         <% backups = RebuildRequest.backup?(instance) %>

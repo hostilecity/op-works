@@ -14,8 +14,8 @@
     <% down = data_moving_page.down? %>
     <%= link_to change_request_path(data_moving), class: "ask#{' warn' if down}", id: "data_moving", role: "status" do %>
       <span class="q" aria-hidden="true"><% if down %><%= icon(:alert, size: 17) %><% else %><span class="spin"></span><% end %></span>
-      <span><strong><%= down ? "PostgreSQL is stopped" : "Its data is moving to #{data_moving_page.to}" %></strong>
-        <small><%= down ? "Copying the last changes. It starts again from #{data_moving_page.to} in a moment." : [ ("#{data_moving_page.copied} copied" if data_moving_page.copied), "PostgreSQL is running", "Restores and settings wait until it is done." ].compact.join(". ") %></small></span>
+      <span><strong><%= data_moving_heading %></strong>
+        <small><%= down ? "Copying the last changes. It starts again from #{data_moving_page.to} in a moment." : [ data_moving_doing, "PostgreSQL is running", "Restores and settings wait until it is done." ].compact.join(". ") %></small></span>
       <b>Details</b>
     <% end %>
   <% end %>

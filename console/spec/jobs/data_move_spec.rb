@@ -323,12 +323,12 @@ RSpec.describe "Moving a service's data" do
     end
 
     it "keeps what a move left behind when the role fails after it, and says what didn't start again" do
-      answers("move", { "state" => "moved", "old" => "/opt/postgres/data.moved-1", "bytes" => 1, "not_started" => %w[web worker] })
+      answers("move", { "state" => "moved", "old" => "/opt/postgres/data.moved-1", "bytes" => 1, "not_started" => %w[web worker], "came" => %w[shop-2], "replaced" => %w[shop-1] })
       fake.join("recap").write("#{host} : ok=9 changed=0 unreachable=0 failed=1 skipped=0")
       change = applied(opened)
       expect(change).to have_attributes(state: "failed", stopped_data_move?: true)
       expect(change.data_move["kept"]).to include("path" => "/opt/postgres/data.moved-1")
-      expect(lines(change.apply_run)).to include("web and worker didn't start again: start them by hand.")
+      expect(lines(change.apply_run)).to include("web and worker didn't start again: start them by hand.", "shop-2 started during the move.", "shop-1 stayed stopped: a deploy put another in its place.")
     end
 
     it "says that a line isn't the play's when it can't be read" do
@@ -392,8 +392,13 @@ RSpec.describe "Moving a service's data" do
       answers("copy", { "state" => "moved", "old" => nil })
       answers("move", { "state" => "moved", "old" => nil })
       answer("head", main_sha)
-      change = applied(proposed(change), main: services)
+      proposed(change)
+      expect(ChangeTitle.new(change).now).to eq("Cancel moving PostgreSQL's data to data")
+      expect(change.plan_facts["rows"]).to be_empty
+      expect(change.plan_facts["effects"].map { _1["text"] }).to eq([ "PostgreSQL stays on the system disk. Nothing is copied, and nothing stops" ])
+      change = applied(change, main: services)
       expect(change).to have_attributes(state: "applied", failure: nil)
+      expect(ChangeSteps.new(change).to_a.map(&:label)).to eq([ "Final checks", "Update db-1's services" ])
       expect(change.data_move["kept"]).to be_nil
     end
 
@@ -407,6 +412,90 @@ RSpec.describe "Moving a service's data" do
       expect(placement.errors.full_messages).to eq([ "Change ##{stopped.id} is running again." ])
       expect(MountMoveRequest::Placement.new(instance: db, service: "postgres", input: "data_volume", to: "elsewhere").submit!(actor: operator, title: "x")).to be_nil
     end
+  end
+
+  # Main then says that the data is on the volume, while it may still be on the disk that a rebuild or a retire deletes.
+  describe "stopped once main has it" do
+    let(:stopped) do
+      answers("move", { "state" => "back" })
+      applied(opened)
+    end
+    let(:words) { "The move of PostgreSQL's data on db-1 isn't finished (change ##{stopped.id}): finish it, or move it back, first." }
+
+    # Whatever else is in the way of this spec's bare instance.
+    def refusals = [ RebuildRequest, RetireRequest ].map { |request| request.new(instance: db).send(:blocked_by_unfinished_move)&.message }
+
+    it "can't be rejected, however it stopped, and holds a rebuild and a retire" do
+      stopped
+      allow(MoveRequest).to receive(:console_vm?).and_return(false)
+      expect(refusals).to eq([ words ] * 2)
+      allow(ChangeRequest).to receive(:generated_values).and_return({ "image_ovf" => "/rails/storage/images/debian13-2026-w47.ova", "volumes" => [] })
+      expect(RetireRequest.new(instance: db).refusal).to eq(words)
+      expect(RebuildRequest.new(instance: db).send(:blocked_by_change).message).to eq("Change ##{stopped.id} for db-1's services is still open: finish it first.")
+      %w[failed waiting_for_approval].each do |state|
+        stopped.update!(state:)
+        expect(stopped.reject!(actor: operator)).to be(false)
+        expect(request(to: nil)).to be_valid # it can be moved back
+      end
+      expect(refusals).to eq([ words ] * 2)
+    end
+
+    it "is open again when the move back is rejected, or closed unmerged" do
+      stopped
+      back = request(to: nil).submit!(actor: operator)
+      expect(refusals).to eq([ words.sub("##{stopped.id}", "##{back.id}") ] * 2)
+      back.update!(state: "waiting_for_approval")
+      expect(back.reject!(actor: operator)).to be(true)
+      expect(stopped.reload).to have_attributes(state: "failed", superseded_by: nil, failure: "The move was cut off on db-1, and its data is where it was.")
+      expect(refusals).to eq([ words ] * 2)
+
+      again = request(to: nil).submit!(actor: operator)
+      again.failed!(from: "proposing", message: "It broke.", final: true)
+      expect(stopped.reload).to be_failed
+    end
+
+    it "lets go once a move back is applied" do
+      stopped
+      answers("check", { "state" => "moved" })
+      answers("copy", { "state" => "moved" })
+      answers("move", { "state" => "moved" })
+      change = request(to: nil).submit!(actor: operator)
+      answer("head", main_sha)
+      expect(applied(proposed(change), main: services)).to be_applied
+      expect(refusals).to eq([ nil, nil ])
+    end
+
+    it "lists the copy of a move that finished by itself, and told nobody" do
+      answers("move", nil, failed: 1)
+      lost = applied(opened)
+      expect(lost.data_move["kept"]).to be_nil
+      copies = [ { "id" => lost.id, "path" => "/opt/postgres/data.moved-#{lost.id}", "bytes" => 9, "kept_at" => 5 } ]
+      back = request(to: nil).submit!(actor: operator)
+      answers("check", stops.merge("copies" => copies, "waits_for" => [ "dump (postgres:17)" ]))
+      proposed(back)
+      expect(ChangeRequest.kept_copies(db)).to eq([ lost ])
+      expect(lost.reload.data_move["kept"]).to eq(copies.first.slice("path", "bytes"))
+      expect(back.data_move["found"]).to include("waits_for" => [ "dump (postgres:17)" ])
+      expect(back.plan_facts["effects"].map { _1["text"] }).to include("It waits for dump (postgres:17) to end first")
+      db.update!(removed_at: Time.current)
+      expect(Runs::ServiceApplyJob.new.send(:note_copies!, back, copies)).to be_nil
+      expect(Runs::ServiceApplyJob.new.send(:note_copies!, back, nil)).to be_nil
+    end
+  end
+
+  it "drops the first copy of a change whose worker stopped, once the change is rejected" do
+    change = opened
+    change.note_data_move!(copying: true)
+    expect { change.reject!(actor: operator) }.to change { Run.where(job_type: "old_copy").count }.by(1)
+    run = Run.where(job_type: "old_copy").last
+    answers("cancel", nil, failed: 1)
+    Runs::OldCopyJob.perform_now(run.id)
+    expect(run.reload.state).to eq("failed")
+    answers("cancel", { "state" => "cancelled" })
+    run = Runs.remove_old_copy!(change:, actor: operator)
+    Runs::OldCopyJob.perform_now(run.id)
+    expect(run.reload).to have_attributes(state: "succeeded", summary: "Removed the unfinished copy from db-1.")
+    expect(change.reload.data_move).not_to have_key("copying")
   end
 
   describe "the old copy" do
@@ -435,6 +524,45 @@ RSpec.describe "Moving a service's data" do
       expect(plays).to eq(%w[discard])
       expect(Volume.kept_refusal("shop", "db-1", "data")).to be_nil
       expect { Runs.remove_old_copy!(change: change.reload, actor: operator) }.to raise_error(Runs::Refused, /kept no copy/)
+    end
+
+    # One that no change here made: from before the console was restored from a backup, say.
+    it "found on a disk by the daily reading is listed, holds its volume and is removed likewise" do
+      list = [ { "id" => 900, "path" => "/srv/data/postgresql/17.moved-900", "bytes" => 7, "kept_at" => 1_766_600_000 } ]
+      moved = applied(opened)
+      moved.update!(files: moved.files.map { |file| file.deep_merge("services" => { "move" => { "kept" => nil } }) })
+      own = { "id" => moved.id, "path" => "/opt/postgres/data.moved-#{moved.id}", "bytes" => 8, "kept_at" => 1_766_600_000 }
+      FoundCopy.record!(tenant: "shop", name: "db-1", copies: FoundCopy.parse("OP_WORKS_OLD_COPIES #{[ *list, own ].to_json}"))
+      expect(ChangeRequest.kept_copies(db.reload)).to match([ moved, have_attributes(id: 900, root: "shop", volume: "data", kept_at: Time.zone.at(1_766_600_000)) ])
+      expect(moved.reload.data_move["kept"]).to eq("path" => own["path"], "bytes" => 8)
+      copy = ChangeRequest.kept_copies(db).last
+      expect(copy.data_move).to include("from" => "data", "kept" => { "path" => "/srv/data/postgresql/17.moved-900", "bytes" => 7 })
+      expect(Volume.kept_refusal("shop", "db-1", "data")).to eq("The copy of its data that a move kept is on /srv/data: it can't be deleted until that is removed")
+
+      run = Runs.remove_old_copy!(change: copy, actor: operator)
+      FileUtils.rm_f(fake.join("calls"))
+      Runs::OldCopyJob.perform_now(run.id)
+      expect(run.reload).to have_attributes(state: "succeeded", summary: "Removed /srv/data/postgresql/17.moved-900 from db-1.")
+      expect(JSON.parse(tool_calls("ansible-playbook").last["args"].find { _1.include?("postgres_move_step") })).to include("postgres_move_step" => "discard", "postgres_move_id" => 900, "postgres_move_from_volume" => "data")
+      expect(ChangeRequest.kept_copies(db.reload)).to eq([ moved ])
+      expect { Runs.remove_old_copy!(change: copy, actor: operator) }.to raise_error(Runs::Refused, /isn't on the instance/)
+      expect { Runs.start!(job_type: "old_copy", parameters: { tenant: "shop", instance: "db-1" }, actor: operator) }.to raise_error(Runs::Refused, /one of the two/)
+      Runs::OldCopyJob.perform_now(run.tap { _1.update_columns(state: "queued", finished_at: nil, failure_reason: nil) }.id)
+      expect(run.reload.state).to eq("failed")
+    end
+
+    it "is only read from a list of the shape it has" do
+      good = { "id" => 9, "path" => "/opt/postgres/data.moved-9", "bytes" => 1, "kept_at" => 2 }
+      expect(FoundCopy.parse("OP_WORKS_OLD_COPIES #{[ good.merge('more' => 1) ].to_json}")).to eq([ good ])
+      [ { "id" => "9" }, { "path" => "/etc" }, { "path" => "/opt/postgres/data.moved-8" }, { "path" => "/opt/../data.moved-9" }, { "bytes" => -1 } ].each do |wrong|
+        expect(FoundCopy.parse("OP_WORKS_OLD_COPIES #{[ good.merge(wrong) ].to_json}")).to be_nil
+      end
+      expect(FoundCopy.parse("OP_WORKS_OLD_COPIES {oops")).to be_nil
+      expect(FoundCopy.record!(tenant: "shop", name: "gone", copies: [])).to be_nil
+    end
+
+    it "calls the system disk what no volume can be called" do
+      expect(MountMoveRequest::SYSTEM_DISK).not_to match(Generated::InstanceFile::VOLUME_NAME)
     end
 
     it "stays in use when its removal is refused" do
