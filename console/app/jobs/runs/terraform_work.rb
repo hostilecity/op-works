@@ -32,6 +32,8 @@ module Runs
                          opnsense_url opnsense_api_key opnsense_api_secret].freeze
     WORKSPACES = -> { Rails.root.join("storage/runs") }
     PLUGIN_CACHE = -> { Rails.root.join("storage/terraform-plugins") }
+    # Each provider's package as its registry gave it, so that init needs no registry (Runs::TerraformProviders).
+    PROVIDER_PACKAGES = -> { Rails.root.join("storage/terraform-providers") }
     SHA = /\A[0-9a-f]{40}\z/
 
     class_methods do
@@ -98,7 +100,8 @@ module Runs
       workspace = self.class::WORKSPACES.().join(run.id.to_s)
       FileUtils.rm_rf(workspace)
       FileUtils.mkdir_p([ workspace.join("home"), self.class::PLUGIN_CACHE.() ])
-      # Terraform reads no CLI configuration from the repository or anywhere else (review R76-7).
+      # Terraform reads no CLI configuration from the repository or anywhere else (review R76-7). terraform_init says in it
+      # where the providers come from.
       workspace.join("terraformrc").write("")
       yield workspace
     ensure
@@ -266,7 +269,7 @@ module Runs
       key = root_key(workspace, root)
       env = terraform_env(workspace, key).merge(access_env(log, workspace, root))
       tool = terraform_tool(log)
-      with_plugin_cache { tool.run(%w[terraform init -input=false -no-color], env:, chdir: root.to_s) }
+      terraform_init(log, root, env)
       status = tool.run([ "terraform", "plan", "-input=false", "-no-color", (lock ? "-lock-timeout=5m" : "-lock=false"), "-detailed-exitcode", "-out=plan.tfplan",
                           *("-target=#{target}" if target), *var_files(workspace, root), *console_key_vars(log, workspace, root), *destination_vars(key) ],
                         env:, chdir: root.to_s, allow_failure: true)
@@ -355,7 +358,7 @@ module Runs
     def state_list(log, workspace, root)
       env = state_env(workspace)
       tool = terraform_tool(log)
-      with_plugin_cache { tool.run(%w[terraform init -input=false -no-color], env:, chdir: root.to_s) }
+      terraform_init(log, root, env)
       out = workspace.join("state_list")
       tool.run(%w[terraform state list], env:, chdir: root.to_s, stdout_to: out.to_s)
       text = out.read
@@ -368,7 +371,7 @@ module Runs
     def pulled_state(log, workspace, root)
       env = state_env(workspace)
       tool = terraform_tool(log)
-      with_plugin_cache { tool.run(%w[terraform init -input=false -no-color], env:, chdir: root.to_s) }
+      terraform_init(log, root, env)
       out = workspace.join("state.json")
       tool.run(%w[terraform state pull], env:, chdir: root.to_s, stdout_to: out.to_s)
       text = out.read
@@ -388,7 +391,7 @@ module Runs
     def state_resources(log, workspace, root, prefix:)
       env = state_env(workspace)
       tool = terraform_tool(log)
-      with_plugin_cache { tool.run([ "terraform", "init", "-input=false", "-no-color", "-reconfigure", *backend_config(prefix) ], env:, chdir: root.to_s) }
+      terraform_init(log, root, env, "-reconfigure", *backend_config(prefix))
       out = workspace.join("state.json")
       tool.run(%w[terraform state pull], env:, chdir: root.to_s, stdout_to: out.to_s)
       text = out.read
@@ -537,6 +540,16 @@ module Runs
       IPAddr.new(value)
     rescue IPAddr::Error
       nil
+    end
+
+    # terraform init in a root, with the providers this worker has (Runs::TerraformProviders): the registry is asked only for
+    # one it doesn't. locks: it adds a provider to the lock file.
+    def terraform_init(log, root, env, *options, locks: false)
+      tool = terraform_tool(log)
+      with_plugin_cache do
+        env = Runs::TerraformProviders.new(root:, env:, packages: self.class::PROVIDER_PACKAGES.()).prepare(run: tool.method(:run), say: log.method(:console), locks:)
+        tool.run([ "terraform", "init", "-input=false", "-no-color", *options ], env:, chdir: root.to_s)
+      end
     end
 
     # One terraform init at a time writes the shared plugin cache, which Terraform doesn't make safe for concurrent use

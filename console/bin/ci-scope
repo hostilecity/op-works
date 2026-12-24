@@ -34,7 +34,8 @@ module CiScope
     },
     "infra-ci.yml" => {
       # cloud-init's module puts the volumes role's script in user data, so terraform test reads it.
-      "terraform" => Area.new([ "Terraform fmt and validate" ], [ "tf-config/**/*", "ansible/roles/volumes/files/opw-volume.sh" ]),
+      "terraform" => Area.new([ "Terraform fmt and validate", "Providers without a network" ],
+                              [ "tf-config/**/*", "ansible/roles/volumes/files/opw-volume.sh", "console/bin/provider-mirror-check", "console/app/services/runs/terraform_providers.rb" ]),
       "packer" => Area.new([ "Packer validate" ], [ "images/**/*", "console/config/ansible-requirements.txt" ]),
       # The inventory reads the instance files, tests/test_services_restart.py the image's base.sh, and
       # tests/test_firewall_inventory.py the script it tests.
