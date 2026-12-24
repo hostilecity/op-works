@@ -52,7 +52,7 @@ RSpec.describe "The run after approving a change", :signed_in, type: :request do
     Runs::ApplyJob.perform_now(apply.id)
     get run_path(apply)
     dump("run-failed-apply")
-    expect(page.at_css("#run_#{apply.id}_header").text.squish).to include("Couldn't carry out change ##{change.id} Started by", "Failed")
+    expect(page.at_css("#run_#{apply.id}_header").text.squish).to include("Couldn't carry out change ##{change.id} Started by", "Didn't finish")
     expect(page.at_css("#run_details").text.squish).to include("The change was refused before anything changed")
     why = "Infra CI failed on pull request #7: nothing was merged. Its log on GitHub says why. " \
           "The change waits for your approval again: re-run it in GitHub if it was a flake and approve again once it passes, or reject the change."
