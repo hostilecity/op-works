@@ -1,98 +1,62 @@
-# Ubuntu 26.04 spike (UBI-SPIKE, #163)
+# Ubuntu 26.04 spike
 
-Building hardened Ubuntu 26.04 images (ADR 0020) needs facts only a real build on this ESXi host can give: the boot line, what the installer leaves behind, the guest ID the host accepts (OQ-11), where `minisign` comes from (OQ-12), and the time servers chrony uses (OQ-13). You run this once by hand. It takes about an hour and changes nothing else: the template is in `images/spike-ubuntu2604/`, outside what the console builds.
+One session that builds Ubuntu 26.04 on the ESXi host, starts one clone and writes down what the real image needs ([UBI-SPIKE](../backlog/specs/ubi-spike.md), #163). **Nobody has run it yet.** If a step stops, that is an answer too.
 
-Its findings also feed fleet-cmdb's spike (#379) and its op-works image hand-off (#404).
+About 1.5 to 2.5 hours, nearly all of it waiting. Your VPN's upload speed decides: 2.7 GB goes to the ESXi host, and the image comes back and goes up once more.
 
-## What you need
+**It can't touch a real instance or Terraform state.** Its VMs are called `spike-ubuntu2604-` and six random characters. It has a state of its own on your Mac, and `clean` removes only the names it wrote down.
 
-- **The tools:** Packer 1.10 or newer, Ansible, `gpg`, and `curl` on a machine that can reach the ESXi host.
-- **A path from the build VM back to your machine on TCP 8811.** The build VM runs on **Protected Network** and fetches its autoinstall from Packer's HTTP server on your machine, port 8811. If your machine isn't on protected, OPNsense needs that path open for the hour. Its address is the `{{ .HTTPIP }}` Packer prints.
-- **Egress from protected:** the build VM needs `archive.ubuntu.com` and `security.ubuntu.com` on 80 and 443.
-- **An ESXi account** with VM rights: the console's VM account, or `root` for the spike.
+## Before you start
 
-## 1. Verify the ISO's checksum
+On your Mac, on the VPN:
 
-```sh
+- Packer 1.10 or newer, Terraform 1.9 or newer, and Ansible. `gpg` if you have it: it checks Ubuntu's signature.
+- Your usual clone of op-works, on `main`, up to date. Its `tf-config/terraform.tfvars` holds the vSphere login.
+- 15 GB free on the Mac.
+
+It uses **Protected Network**, as Debian's builds do. The VM never needs to reach your Mac: its installer's answers are on a small CD of their own.
+
+## The steps
+
+```
 cd images/spike-ubuntu2604
-curl -fsSLO https://releases.ubuntu.com/26.04/SHA256SUMS
-curl -fsSLO https://releases.ubuntu.com/26.04/SHA256SUMS.gpg
-gpg --keyserver hkps://keyserver.ubuntu.com --recv-keys 843938DF228D22F7B3742BC0D94AA3F0EFE21092
-gpg --verify SHA256SUMS.gpg SHA256SUMS      # must say "Good signature from Ubuntu CD Image Automatic Signing Key (2012)"
-grep live-server-amd64.iso SHA256SUMS        # note the highest point release and its SHA-256
+./spike.py preflight
 ```
 
-Compare the key's fingerprint with Ubuntu's own "How to verify your Ubuntu download" page before trusting it. Record it in the issue: UBI-TEMPLATE commits it.
+**Expect:** `Ready.` It changes nothing on the ESXi host. Fix each `MISSING` line and run it again. `not sure` doesn't stop you.
 
-## 2. Build
+- **"doesn't trust the ESXi host's certificate":** if you expect that, add `--insecure` to `preflight`, `build`, `clone` and `clean`.
+- **"not sure whether Protected Network reaches":** it looks from the console's VM. Name another on that network with `--from user@host`.
 
-```sh
-cat > spike.pkrvars.hcl <<'VARS'    # ignored by git
-vsphere_server = "esxi.hostilecity.net"
-vsphere_user   = "<user>"
-ubuntu_version = "26.04.1"
-iso_checksum   = "<sha256 from step 1>"
-VARS
-read -rs PKR_VAR_vsphere_password && export PKR_VAR_vsphere_password   # not left in shell history
-export PKR_VAR_build_password="$(openssl rand -hex 16)"
-packer init .
-packer build -on-error=abort -var-file=spike.pkrvars.hcl .
+Then one after the other:
+
+| Command | About | What you see |
+|---|---|---|
+| `./spike.py build` | 45 to 90 minutes | Packer's lines. It is quiet for 10 to 25 minutes while Ubuntu installs |
+| `./spike.py clone` | 5 to 15 minutes | `The clone is up.` |
+| `./spike.py check` | 10 minutes | It restarts the clone once, then tries the hardening role |
+| `./spike.py collect` | Seconds | `Written:` and the file's path |
+
+Keep the Mac's lid open and the VPN on. Ctrl-C is safe: wait until it says `Stopped.`
+
+## If the build seems stuck
+
+After 30 quiet minutes, open `out/screens/build.png`, the VM's screen from the last minute, or its console in ESXi's host client. If the installer asks something or shows an error, save the picture and press Ctrl-C.
+
+If any step stops, still run `collect`, then `clean`.
+
+## Paste it back
+
+```
+pbcopy < out/answers.txt
 ```
 
-`-on-error=abort` keeps the VM if something fails, so you can look at its console. Remove it by hand afterwards.
+Read it through once, then paste all of it as a comment on #163. Passwords, addresses, keys and IDs are taken out. **Don't post other files from `out/`,** which still have them. Add the picture if the build got stuck, after a look at what it shows.
 
-While it runs, open the VM's console in the ESXi Host Client and note:
+## Clean up
 
-- **The boot line.** Does GRUB's console accept the `linux … autoinstall 'ds=nocloud;s=…'` line, and are the 3-second waits enough?
-- **The installer's progress.** It should run without asking anything. If it stops at a question, record the question.
-- **Packer's SSH.** Packer should keep failing to sign in during the install, because the installer's own SSH has no `packer` user, and connect only after the installed system boots. Record whether it ever connects too early.
-- **The hardening role** is skipped by default. Its failures stop the build, so run it on a second build with `-var run_harden=true` once the findings are in hand, and copy its failures; UBI-HARDEN fixes them.
-- **The certificate.** Hand builds skip the ESXi certificate check by default (`insecure_connection`), as Debian's do. Set it false if your machine trusts the host's certificate.
-
-If the host refuses `ubuntu64Guest` (OQ-11), the build fails at "Creating virtual machine" with the reason. Record it, then try `-var guest_id=otherLinux64Guest`.
-
-## 3. The findings
-
-The build downloads `spike-findings.tgz` as soon as the installed system is up, before `base.sh` changes anything (it replaces chrony with timesyncd and upgrades the kernel). Unpack it, and record each file's content in the issue:
-
-| File | What it answers |
-|---|---|
-| `leftovers.txt` | The installer's cloud-init and netplan files (do they pin the build VM's MAC?), and whether `/swap.img` exists |
-| `sources.txt` | The apt sources: are `-backports` and `multiverse` there? |
-| `universe.txt` | Which component `minisign`, `age` and `jq` come from (OQ-12) |
-| `kernel.txt` | `linux-generic` or `linux-virtual`, and no HWE (fleet-cmdb's B2) |
-| `pro.txt` | The Pro client's paths and status (not attached) |
-| `needrestart.txt` | needrestart's files (fleet-cmdb's B6) |
-| `chrony.txt` | Every NTS server and any bootstrap server, for the OPNsense allowances (OQ-13) |
-| `snaps.txt` | Which snaps the installer seeded |
-| `tools.txt` | `sudo-rs` and uutils versions |
-
-Also record any step of `base.sh` or `generalize.sh` that failed or warned under `sudo-rs` (`visudo -cf`) or uutils.
-
-## 4. Deploy a clone and check it
-
-```sh
-cd ../../tf-config/test-boot
-export TF_VAR_vsphere_server=esxi.hostilecity.net TF_VAR_vsphere_user='<user>' TF_VAR_cloudflare_api_token=unused
-read -rs TF_VAR_vsphere_password && export TF_VAR_vsphere_password
-terraform init
-terraform apply -var name=ubuntu-spike-clone -var image_ovf="$PWD/../../images/spike-ubuntu2604/output/ubuntu2604-spike/ubuntu2604-spike.ova" \
-  -var disk_gb=30 -var 'admin_ssh_public_keys=["ssh-ed25519 AAAA... you"]'
+```
+./spike.py clean
 ```
 
-Use local state only, and never commit it. test-boot checks the ESXi certificate (`allow_unverified_ssl = false`), so your machine must trust it. SSH in as `engineer`, copy `images/check-clone.sh` over, and run `sudo sh check-clone.sh 30`. Expect it to count two partitions on `sda`: Ubuntu's direct layout puts a small `bios_grub` partition first, while Debian's has one. Record that as a known difference, not a failure. Then record:
-
-- **Network:** does it come up on `ens192`?
-- **cloud-init:** does `cloud-init query ds` say VMware, and are guestinfo values redacted?
-- **Disk:** does the root grow to about 30 GB?
-- **Identity:** are `/etc/machine-id` and the SSH host keys new, and is the `packer` user gone?
-- **Status:** `cloud-init status --long` should say `done`; `degraded done` comes with its warnings, so copy them.
-- **Time:** `chronyc -N sources` and `chronyc authdata` show whether NTS works from protected.
-
-Then run `terraform destroy` with the same `-var`s.
-
-## 5. Report and clean up
-
-- **#163:** post everything in steps 2 to 4.
-- **fleet-cmdb #379:** post the kernel metapackage, the Pro and needrestart paths, and the snaps.
-- **Clean up:** delete the OVA in `output/`, the findings archive, `spike.pkrvars.hcl`, and any VM `-on-error=abort` left behind.
+**Expect:** `Everything the spike made is gone.` It keeps `answers.txt`. Run it again if it stops, for example when the VPN dropped.
