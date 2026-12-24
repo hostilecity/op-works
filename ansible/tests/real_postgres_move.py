@@ -309,7 +309,8 @@ class RealMoveTest(unittest.TestCase):
         self.killed("stopping", boot=False)
 
     def test_4_killed_as_it_switches_it_runs_from_the_old_place(self):
-        self.killed("switching", boot=False)
+        for _ in range(5):
+            self.killed("switching", boot=False)
 
     def test_5_cut_off_by_a_restart_as_it_switches_the_next_boot_runs_it_from_the_old_place(self):
         self.killed("switching", boot=True)
