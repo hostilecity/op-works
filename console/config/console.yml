@@ -18,9 +18,9 @@ shared:
   # (SERVICE-TABS-DOCKER). On until the owner has answered.
   container_logs_code: true
   # The VM the console and its worker run on (ACCESS-SEGMENTS), by its tenant's key: protected from the console's own
-  # changes, and its move is refused, since the move would cut off the run applying it. It moves last, by hand
-  # (ADR 0021 section 4, CONSOLE-MOVE-RUNBOOK).
-  console_vm: { tenant: legacy/platform, name: console }
+  # changes, and its move is refused, since the move would cut off the run applying it. It was moved into op-works by
+  # hand on 2026-12-23 (ADR 0021 section 4, CONSOLE-MOVE-RUNBOOK).
+  console_vm: { tenant: op-works, name: console }
   # Legacy tenants deleted once emptied (LEGACY-TENANT-DELETE), by name: a new database is never seeded with them. Add
   # each one's name here in a pull request of its own once its deletion is applied; this file ships in the image, so a
   # console's database made from scratch later doesn't make it again.
