@@ -23,6 +23,16 @@
         <p class="chg-small">Not planned yet.</p>
       <% end %>
     </section>
+    <% if change.detach? %>
+      <section class="part" aria-labelledby="detach_heading">
+        <h2 id="detach_heading">Detach</h2>
+        <dl class="kv">
+          <dt>Disk</dt><dd class="font-mono"><%= VsphereDisks.file(change.volume_path) %></dd>
+          <dt>From</dt><dd><%= change.instance_name %><% if (unit = change.detach_fact("unit")) %>, SCSI unit <%= unit %><% end %></dd>
+          <dt>File</dt><dd>Kept</dd>
+        </dl>
+      </section>
+    <% end %>
     <section class="part" aria-labelledby="files_heading">
       <h2 id="files_heading">Changed files</h2>
       <% if change.of_main? %><p class="chg-small" id="no_files"><%= change.kind == "access_list" ? "None: an allow list's addresses are kept in the console." : "None: main's own file is checked." %> There's nothing to merge.</p><% end %>

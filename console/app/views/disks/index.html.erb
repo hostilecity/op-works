@@ -47,7 +47,7 @@
             <% if instance %>
               <%= link_to instance.name, instance_path(instance), class: "text-primary" %>
             <% else %>
-              <span class="pill off">Unattached</span><span class="sr-only">, </span><span class="inst-sub">From <%= row.volume.volumes_file %>, retired</span>
+              <span class="pill off">Unattached</span><span class="sr-only">, </span><span class="inst-sub">From <%= volume_from(row.volume) %></span>
             <% end %>
           </td>
           <td class="c-size">

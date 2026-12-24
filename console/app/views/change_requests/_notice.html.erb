@@ -27,7 +27,7 @@
       <% if page.power_off_at %>
         <%= button_to "#{page.name}'s power is how I want it", power_checked_change_request_path(change), class: page.confirm_power_first? ? "btn" : "btn-outline", form: { id: "power_checked" } %>
       <% end %>
-      <% if (change.replan? || change.put_back?) && !change.rejecting? %>
+      <% if (change.replan? || change.put_back? || change.detach_rejectable?) && !change.rejecting? %>
         <%= button_to "Reject", reject_change_request_path(change), class: "btn-outline", form: { data: { turbo_confirm: "Reject this change? #{page.reject_words}#{' Its pull request is closed.' unless change.merged?}" } } %>
       <% end %>
       <% if change.failed? && change.checks_main? && (instance = Instance.current.find_by(tenant: change.root, name: change.instance_name)) %>
@@ -35,7 +35,7 @@
       <% end %>
       <%# A step has its own log, below. %>
       <% if page.steps.none? && (log = change.latest_run) %><%= link_to "View log", run_path(log) %><% end %>
-      <% if page.try_again? %><span class="chg-small"><%= page.power_off_at ? "Starts #{page.name} first, then asks you to approve the rest." : "Checks it again, then asks you to approve." %></span><% end %>
+      <% if page.try_again? %><span class="chg-small"><%= page.detach ? page.detach.beside : page.power_off_at ? "Starts #{page.name} first, then asks you to approve the rest." : "Checks it again, then asks you to approve." %></span><% end %>
     </div>
   <% end %>
 </section>
