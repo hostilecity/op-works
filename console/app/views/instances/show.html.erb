@@ -1,179 +1,49 @@
-<%# One instance (P1-DRIFT; INSTANCE-REDESIGN, mockups instance-v2-*.html): a header with its facts and actions, a health
-    rail whose signals link to where each is acted on, and tabs by task. A tab is ?tab=, so links, redirects and a
-    refused form's answer land on it, and a live refresh keeps it. %>
+<%# One instance (P1-DRIFT, INSTANCE-REDESIGN; NEW-LOOK, mockup instance-page-v3.html): its header and actions, the one thing
+    that needs the owner, four facts, and tabs by task. A tab is ?tab=, so links, redirects and a refused form's answer land
+    on it, and a live refresh keeps it. A dialog goes under the page, not in it (content_for :dialogs): .tl's rules are for
+    the page's own headings and cards. %>
 <% content_for :title, @instance.name %>
 <%# A live refresh morphs the page in place, keeping the scroll and any filter not yet applied (review R83-1). %>
 <% turbo_refreshes_with method: :morph, scroll: :preserve %>
-<%# Not on a refused form's answer: its address takes only POST, so a live refresh would replace it with a 404 (review R154-1). %>
-<%= turbo_stream_from :instances if request.get? %>
-<%# While a plan reads it again, runs too: a plan that fails changes no instance, and the notice below must still go. So
-    too while a services check is on its way: the rail and the Services tab show its result when it ends. %>
 <% checking = service_check_run(@instance) %>
-<%# And while a setting's change is on its way, or a disk's, whose status line follows its runs (SETTINGS-TAB, INSTANCE-DISKS-TAB). %>
-<%= turbo_stream_from :runs if request.get? && (@planning_run || checking || (instance_tab == "settings" && instance_settings.under_way) || (instance_tab == "disks" && instance_disks.under_way?)) %>
-<% content_for :breadcrumb do %>
-  <%= link_to "Instances", instances_path, class: "text-muted no-underline hover:text-ink" %><span class="text-muted">›</span>
-<% end %>
+<% content_for :own_header, "1" %>
 <% tab = instance_tab %>
-<% content_for :actions do %>
-  <%= instance_header_state(@instance) %>
-  <%= maintenance_badge(instance_maintenance) %>
-  <% if @instance.protected %><span class="chip">Protected</span><% end %>
-  <span class="grow"></span>
-  <%= button_to refresh_instances_path(tenant: @instance.tenant, instance_id: @instance.id, tab:), class: "btn-outline btn-sm2 gap-1.5", form_class: "inline" do %>
-    <%= icon(:refresh, size: 16) %>Refresh
-  <% end %>
-  <%# Reboot, on every tab (INSTANCE-REBOOT; mockup instance-reboot.html), or the short reason in its place. %>
-  <% if reboot_in_header? %>
-    <% if reboot_stop %><span class="act-why" id="reboot_blocked"><%= blocked_why(@instance, reboot_stop) %></span>
-    <% else %><%= link_to "Reboot", reboot_dialog_path(@instance, tab:), id: "reboot_open", class: "btn-outline btn-sm2" %><% end %>
-  <% end %>
-  <%# Maintenance beside it, only where a tunnel routes here or it is on (INSTANCE-MAINTENANCE; mockup instance-maintenance.html). %>
-  <% if (turn = maintenance_offered) %>
-    <% stop = maintenance_stop(turn) %>
-    <% if stop.nil? %><%= link_to turn == "on" ? "Maintenance" : "Turn off maintenance", maintenance_dialog_path(@instance, turn, tab:), id: "maintenance_open", class: "btn-outline btn-sm2" %>
-    <% elsif stop.short %><span class="act-why" id="maintenance_blocked"><%= blocked_why(@instance, stop) %></span><% end %>
-  <% end %>
-<% end %>
-<% values = ChangeRequest.generated_values(@instance) %>
-<dl class="flex flex-wrap gap-x-8 gap-y-2 text-sm">
-  <div class="flex flex-col"><dt class="hint text-xs">Tenant</dt><dd><%= tenant_label(@instance.tenant, link: true, class: "text-primary") %></dd></div>
-  <div class="flex min-w-0 flex-col"><dt class="hint text-xs">Address</dt><dd class="font-mono text-xs break-all leading-5"><%= [ @instance.dns_name, @instance.ipv4 ].compact.join(", ").presence || "None yet" %></dd></div>
-  <div class="flex flex-col"><dt class="hint text-xs">Size, <%= @instance.in_state ? "as vSphere reports" : "as the plan declares" %></dt><dd><%= @instance.size || "Not known" %></dd></div>
-  <div class="flex flex-col"><dt class="hint text-xs">Operating system</dt><dd><%= @instance.os || "Not known" %></dd></div>
-  <div class="flex flex-col"><dt class="hint text-xs">Network</dt><dd><%= instance_network(@instance, values) %></dd></div>
-</dl>
-<% if instance_reboot %><%= render "reboot_line", instance: @instance, reboot: instance_reboot %><% end %>
-<% if instance_maintenance.state %><%= render "maintenance_line", instance: @instance, status: instance_maintenance %><% end %>
-<% if @planning_run %>
-  <p id="updating" class="notice-info text-sm" role="status">Updating from vSphere: <%= link_to "#{@planning_run.job_type.humanize} ##{@planning_run.id}", run_path(@planning_run), class: "text-primary" %> is reading <%= @instance.name %> again. This page updates when it ends.</p>
-<% end %>
-<ul class="signal-rail" aria-label="Health">
-  <% instance_signals(@instance, planning: @planning, checking:).each do |signal| %>
-    <li>
-      <%= link_to instance_signal_path(@instance, signal), class: "signal signal-#{signal.level}" do %>
-        <span class="text-xs text-muted"><%= signal.label %></span>
-        <span class="signal-value font-medium"><% if signal.level.in?(%i[warn fail]) %><%= status(signal.level, signal.value) %><span class="sr-only"> (needs attention)</span><% else %><%= signal.value %><% end %></span>
-        <span class="text-xs text-muted"><%= signal.at ? tag.time(signal.detail, datetime: signal.at.utc.iso8601, title: clock(signal.at)) : signal.detail %></span>
+<div class="tl">
+  <%# Not on a refused form's answer: its address takes only POST, so a live refresh would replace it with a 404 (review R154-1). %>
+  <%= turbo_stream_from :instances if request.get? %>
+  <%# While a plan reads it again, runs too: a plan that fails changes no instance, and the notice below must still go. So
+      too while a services check is on its way: Health and the Services tab show its result when it ends. %>
+  <%# And while a setting's change is on its way, or a disk's, whose status line follows its runs (SETTINGS-TAB, INSTANCE-DISKS-TAB). %>
+  <%= turbo_stream_from :runs if request.get? && (@planning_run || checking || (instance_tab == "settings" && instance_settings.under_way) || (instance_tab == "disks" && instance_disks.under_way?)) %>
+  <%= render "header", instance: @instance, tab: %>
+  <% if instance_reboot || instance_maintenance.state || @planning_run %>
+    <div class="acts">
+      <% if instance_reboot %><%= render "reboot_line", instance: @instance, reboot: instance_reboot %><% end %>
+      <% if instance_maintenance.state %><%= render "maintenance_line", instance: @instance, status: instance_maintenance %><% end %>
+      <% if @planning_run %>
+        <p id="updating" class="notice-info text-sm" role="status">Updating from vSphere: <%= link_to "#{@planning_run.job_type.humanize} ##{@planning_run.id}", run_path(@planning_run), class: "text-primary" %> is reading <%= @instance.name %> again. This page updates when it ends.</p>
       <% end %>
-    </li>
-  <% end %>
-</ul>
-<nav class="tab-bar" aria-label="<%= @instance.name %>" data-controller="tab-bar">
-  <%# A tab per service that is on main and applied, after Services (SERVICES-MARKETPLACE). %>
-  <% service_tabs = instance_service_tabs %>
-  <% InstancesHelper::INSTANCE_TABS.each do |key, label| %>
-    <%= link_to label, instance_path(@instance, tab: key), class: "tab-link", "aria-current": ("page" if key == tab) %>
-    <% if key == "services" && service_tabs.any? %>
-      <% service_tabs.each do |entry| %>
-        <%= link_to instance_path(@instance, tab: entry.name), class: "tab-link", "aria-current": ("page" if entry.name == tab) do %>
-          <span class="tab-ico"><%= service_icon(entry, size: 15, tile: false) %></span><%= entry.tab_title %>
-        <% end %>
-      <% end %>
-    <% end %>
-  <% end %>
-</nav>
-<% case tab %>
-<% when "overview" %>
-  <div class="grid items-start gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(300px,1fr)]">
-    <div class="flex min-w-0 flex-col gap-4">
-        <%= render "network", instance: @instance %>
-        <section class="card flex flex-col gap-3" aria-labelledby="drift_heading">
-          <div class="flex flex-wrap justify-between gap-2">
-            <h2 id="drift_heading" class="text-base font-medium">Configuration</h2>
-            <span class="hint">
-              <% if @instance.last_plan_run %>
-                Checked <%= @instance.observed_at&.utc&.strftime("%-d %b %H:%M UTC") %> by <%= link_to "plan ##{@instance.last_plan_run_id}", run_path(@instance.last_plan_run_id), class: "text-primary" %>
-              <% end %>
-              <%= " · planning now" if @planning %>
-            </span>
-          </div>
-          <% if !@instance.in_state %>
-            <p><%= status(:warn, "Not created yet") %> <span class="text-ink-soft">: in git, not in vSphere</span></p>
-            <p class="hint">Its instance file is merged; the instance is created when main is applied.</p>
-          <% elsif !@instance.in_git %>
-            <p><%= status(:warn, "No longer in git") %> <span class="text-ink-soft">: in vSphere, not in git</span></p>
-            <p class="hint">Its instance file was removed: applying main would destroy it.<%= " A protected instance never is (FR-1.2)." if @instance.protected %></p>
-          <% elsif @instance.drift.empty? %>
-            <p><%= status(:ok, "In step") %> <span class="text-ink-soft">: git, state and vSphere agree</span></p>
-            <p class="hint">Refreshed every hour, and when you press Refresh.</p>
-          <% else %>
-            <p><%= status(:warn, "Drifted") %> <span class="text-ink-soft">: <%= pluralize(@instance.drift.size, "difference") %></span></p>
-            <% [ [ "outside", "Changed in vSphere, outside Terraform", "Someone changed it by hand. A plan would put it back as git says.", "In state (last apply)", "In vSphere now" ],
-                 [ "unapplied", "In git, not applied yet", "A merged change waits for its apply.", "In vSphere", "In git" ] ].each do |kind, title, hint, from, to| %>
-              <% rows = @instance.drift_of(kind) %>
-              <% next if rows.empty? %>
-              <h3 class="font-medium"><%= title %></h3>
-              <p class="hint"><%= hint %></p>
-              <div class="overflow-x-auto">
-                <table class="data-table table-fixed">
-                  <thead><tr><th scope="col">Setting</th><th scope="col"><%= from %></th><th scope="col"><%= to %></th></tr></thead>
-                  <tbody>
-                    <% rows.each do |row| %>
-                      <tr>
-                        <td><%= row["setting"] %><% if row["resource"] %><div class="hint font-mono text-xs break-all"><%= row["resource"] %></div><% end %></td>
-                        <% if row["names"] %>
-                          <td colspan="2" class="font-mono text-xs break-all"><%= row["names"].join(", ") %></td>
-                        <% elsif row["change"] %>
-                          <td colspan="2"><%= row["change"] %></td>
-                        <% else %>
-                          <td class="font-mono text-xs break-all"><%= row["from"] %></td><td class="font-mono text-xs break-all"><%= row["to"] %></td>
-                        <% end %>
-                      </tr>
-                    <% end %>
-                  </tbody>
-                </table>
-              </div>
-            <% end %>
-            <p class="hint">To clear it: change git to match vSphere through a pull request, or apply main (Phase 2). The console never changes the instance on its own.</p>
-          <% end %>
-        </section>
     </div>
-    <div class="flex min-w-0 flex-col gap-4">
-        <section class="card flex flex-col gap-3" aria-labelledby="details_heading">
-          <h2 id="details_heading" class="text-base font-medium">About</h2>
-          <table class="data-table table-fixed">
-            <colgroup><col class="w-[38%]"><col></colgroup>
-            <tbody>
-              <% if @instance.guest_id %><tr><th scope="row">vSphere guest ID</th><td class="font-mono text-xs break-all"><%= @instance.guest_id %></td></tr><% end %>
-              <tr><th scope="row">In git</th><td class="font-mono text-xs break-all"><%= @instance.instance_file || @instance.address %></td></tr>
-              <%# Which image it was created from and how old that is (FR-3.3, AC-3.3), from the OVA its state records. %>
-              <tr><th scope="row">Image</th><td>
-                <% if (image = @instance.image) %>
-                  <%= link_to image.version, image_path(image), class: "font-mono text-primary" %> <span class="hint">built <%= time_ago_in_words(image.built_at) %> ago<%= ", the default" if image.default? %></span>
-                <% elsif @instance.ovf_path %>
-                  <span class="font-mono text-xs break-all"><%= @instance.ovf_path %></span> <span class="hint">not a console build</span>
-                <% else %>
-                  <span class="hint">None recorded: created before the console, or not created yet</span>
-                <% end %>
-              </td></tr>
-            </tbody>
-          </table>
-        </section>
-        <section class="card flex flex-col gap-3" aria-labelledby="agent_heading">
-          <h2 id="agent_heading" class="text-base font-medium">Fleet agent</h2>
-          <%# FLEET-AGENT-SERVICE: a service like the others, installed and removed from the Services tab. %>
-          <% if InstanceService.for(@instance)&.services.to_h.key?(ServiceCatalog::FLEET_AGENT) %>
-            <p><%= fleet_agent_status(@instance) %></p>
-            <p class="hint">Installed by Ansible as a service. <%= @instance.fleet_read_at ? "Read from fleet-cmdb #{time_ago_in_words(@instance.fleet_read_at)} ago." : "" %></p>
-            <% if (url = fleet_cmdb_host_url(@instance)) %>
-              <p><%= fleet_cmdb_link("Find #{@instance.name} in fleet-cmdb", url) %></p>
-            <% end %>
-          <% else %>
-            <p><span class="inline-flex items-center gap-1.5"><%= icon(:minus_circle, size: 16) %><strong>Not installed</strong></span></p>
-            <p class="hint">Add it from the <%= link_to "Services", instance_path(@instance, tab: "services"), class: "text-primary" %> tab: the worker installs it with Ansible and enrolls it with a one-time token from fleet-cmdb.</p>
-          <% end %>
-        </section>
+  <% end %>
+  <% if (banner = instance_banner) %><%= render "shared/banner", id: "needs_you_banner", **banner %><% end %>
+  <%= render "facts", instance: @instance %>
+  <%= render "shared/page_tabs", label: @instance.name, tabs: instance_tab_links(tab) %>
+  <% case tab %>
+  <% when "overview" %>
+    <%= render "overview", instance: @instance, checking: %>
+  <% when "services" %>
+    <div class="flex flex-col gap-5">
+      <%= render "services", instance: @instance, marketplace: instance_marketplace %>
     </div>
-  </div>
-<% when "services" %>
-  <div class="flex flex-col gap-5">
-    <%= render "services", instance: @instance, marketplace: instance_marketplace %>
-  </div>
-<% when "disks" %>
-  <%= render "disks", instance: @instance %>
-<% when "settings" %>
-  <%= render "settings", instance: @instance %>
+  <% when "disks" %>
+    <%= render "disks", instance: @instance %>
+  <% when "settings" %>
+    <%= render "settings", instance: @instance %>
+  <% else %>
+    <%= render "service_tab", instance: @instance, marketplace: instance_marketplace, entry: instance_marketplace.entry(tab) %>
+  <% end %>
+</div>
+<% if tab == "settings" %>
   <% case params[:dialog] %>
   <% when "rename" %>
     <% if setting_dialog?(:rename, @rename) %><%= render "rename_dialog", instance: @instance, rename: @rename %><% end %>
@@ -186,8 +56,7 @@
   <% when "retire" %>
     <% if setting_dialog?(:retire, @retire) %><%= render "retire_dialog", instance: @instance, retire: @retire %><% end %>
   <% end %>
-<% else %>
-  <%= render "service_tab", instance: @instance, marketplace: instance_marketplace, entry: instance_marketplace.entry(tab) %>
 <% end %>
+<%= content_for :dialogs %>
 <% if params[:dialog] == "maintenance" %><%= render "maintenance_dialog", instance: @instance, maintenance: maintenance_request %><% end %>
 <% if params[:dialog] == "reboot" %><%= render "reboot_dialog", instance: @instance, reboot: reboot_request %><% end %>

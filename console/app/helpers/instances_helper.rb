@@ -28,8 +28,6 @@ module InstancesHelper
       safe_join([ text, " ", tag.span("↗", "aria-hidden": "true"), tag.span(" (opens in a new tab)", class: "sr-only") ])
     end
   end
-  def instance_state(instance) = status(*instance_state_of(instance))
-
   # One row of Instances (INSTANCES-TABLE): the instance, its state, its signals at warning or failure, which show as
   # chips, and its disk signal, whose use the Size cell shows.
   # It needs attention for a chip or a state at warning or failure; red when any is a failure.
@@ -108,7 +106,9 @@ module InstancesHelper
   end
 
   # An instance's tile: it runs, it is off, or it isn't known to be either.
-  def instance_tile(instance) = list_tile(:instances, { "on" => :grn, "off" => :gry, "suspended" => :gry }.fetch(instance.power_state, :blu))
+  def instance_tile(instance) = list_tile(:instances, instance_tile_color(instance))
+
+  def instance_tile_color(instance) = { "on" => :grn, "off" => :gry, "suspended" => :gry }.fetch(instance.power_state, :blu)
 
   # Its size: [words, label], or nil when none is known.
   def instance_reserved(instance)
@@ -129,14 +129,14 @@ module InstancesHelper
   end
 
   # A row's status, a link when it is acted on elsewhere than at the top of the instance's page.
-  def instance_list_status(row)
-    target = row.status.target
-    path = case target
+  def instance_list_status(row) = list_status(row.status.kind, row.status.label, detail: row.status.detail, path: instance_status_path(row))
+
+  def instance_status_path(row)
+    case (target = row.status.target)
     when ChangeRequest then change_request_path(target)
     when :changes then activity_path(tenant: row.instance.tenant, instance: "#{row.instance.tenant}/#{row.instance.name}")
     when Array then instance_signal_path(*target)
     end
-    list_status(row.status.kind, row.status.label, detail: row.status.detail, path:)
   end
 
   # The OS select's choices: each image family, and Unknown for an instance without one.
@@ -256,15 +256,9 @@ module InstancesHelper
   # signal fails for an agent offline and warns for one stale.
   def instance_fleet_liveness(instance) = instance.fleet_liveness
 
-  # The Overview's Fleet agent card: its host's state in words, marked as the Services signal and the Agent cell mark it:
-  # online ok, stale a warning, offline a failure, anything else (pending, not read yet, none stored) neutral.
+  # How the Overview's Fleet agent row marks its host's state, as the Services signal does: online ok, stale a warning,
+  # offline a failure, anything else (pending, not read yet, none stored) neutral.
   AGENT_STATUS = { "online" => :ok, "stale" => :warn, "offline" => :fail }.freeze
-
-  def fleet_agent_status(instance)
-    kind = AGENT_STATUS[instance_fleet_liveness(instance)]
-    words = fleet_liveness_words(instance)
-    kind ? status(kind, words) : tag.span(words, class: "dot-status dot-off")
-  end
 
   # Whether a VM's services row (InstanceService) lists the fleet agent: whether it has the agent, since
   # FLEET-AGENT-SERVICE.
@@ -284,7 +278,7 @@ module InstancesHelper
       else [ pluralize(instance.drift.size, "difference"), :warn, checked ]
       end
     changed = { words: "Changed outside the console", more: value } if instance.in_state && instance.in_git && level == :warn
-    InstanceSignal.new(label: "Configuration", value:, detail:, level:, tab: "overview", **changed.to_h)
+    InstanceSignal.new(label: "Configuration", value:, detail:, level:, tab: "overview", anchor: ("drift_heading" if level == :warn), **changed.to_h)
   end
 
   # Services: one signal for what is installed on the VM, since the Backups and Fleet agent signals were removed and
