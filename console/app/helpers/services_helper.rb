@@ -66,22 +66,30 @@ module ServicesHelper
   # above the list, as it is of all of them; the fleet agent's detail is its host's in fleet-cmdb.
   SERVICE_ROWS = { installed: %i[grn ok], installing: %i[blu run], removing: %i[blu run], failed: %i[red bad], not_offered: %i[gry idle], available: %i[gry off] }.freeze
   SERVICE_WORDS = { installed: "Installed", installing: "Installing", removing: "Removing", failed: "Install failed", not_offered: "Not offered", available: "Available" }.freeze
-  AGENT_ROWS = { "online" => %i[grn ok], "stale" => %i[amb warn], "offline" => %i[red bad] }.freeze
+  AGENT_ROWS = { "online" => %i[grn ok], "stale" => [ :amb, :warn, "Stale" ], "offline" => [ :red, :bad, "Offline" ] }.freeze
 
   def service_row(card, marketplace)
     color, kind = SERVICE_ROWS.fetch(card.state)
+    words = SERVICE_WORDS.fetch(card.state)
     detail = case card.state
     when :installed
       if card.entry.agent?
-        color, kind = AGENT_ROWS.fetch(marketplace.instance.fleet_liveness, [ color, kind ])
-        fleet_liveness_words(marketplace.instance)
+        color, kind, away = AGENT_ROWS[marketplace.instance.fleet_liveness] || [ color, kind ]
+        words = away || words
+        away ? "In fleet-cmdb" : fleet_liveness_words(marketplace.instance)
       elsif card.entry.terraform? then "Applied by Terraform"
       end
     when :installing then card.change ? "Change ##{card.change.id} #{service_change_words(card.change)}" : "Ansible is installing it"
     when :removing then "Change ##{card.change.id} #{service_change_words(card.change)}"
     when :not_offered then service_not_offered_words(card)
     end
-    [ color, kind, SERVICE_WORDS.fetch(card.state), detail ]
+    [ color, kind, words, detail ]
+  end
+
+  # { category => count } for the select: those the search leaves, and the chosen one even when it leaves none of it.
+  def service_categories(marketplace, cards, chosen)
+    counts = marketplace.categories(cards)
+    chosen ? ServiceCatalog::CATEGORIES.keys.index_with { counts[_1] || (0 if _1 == chosen) }.compact : counts
   end
 
   # The latest Ansible check of all the services, as the row above the list: [icon, tile colour, words]. While another is on

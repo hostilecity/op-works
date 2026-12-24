@@ -82,6 +82,8 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     expect(page.css("#services_category option[selected]").map(&:text)).to eq([ "CI/CD (1)" ])
     get instance_path(fleet, tab: "services", show: "installed", category: "ci")
     expect(page.text).to include("No service here.")
+    get instance_path(fleet, tab: "services", q: "Postgre", category: "ci") # the chosen one stays chosen
+    expect(page.css("#services_category option").map { [ _1.text, _1["selected"] ] }).to eq([ [ "Any category", nil ], [ "Databases (1)", nil ], [ "CI/CD (0)", "selected" ] ])
     get instance_path(fleet, tab: "services", q: "kafka")
     expect(page.text).to include('No service matches "kafka".', "Services are Ansible roles added by a reviewed pull request")
   end
@@ -605,6 +607,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
         get instance_path(fleet, tab: "services")
         expect([ agent_card.at_css(".ico.#{color}"), agent_card.at_css(".stt.#{kind}") ]).to all(be_present)
       end
+      expect(card("Fleet agent")).to eq([ "Fleet agent", "Offline", "In fleet-cmdb" ])
       fleet.update!(fleet_liveness: nil, fleet_read_at: nil)
       get instance_path(fleet, tab: "services")
       expect(card("Fleet agent").last).to eq("Not read from fleet-cmdb yet")
