@@ -295,23 +295,19 @@ module InstancesHelper
   #         tab's Backups card;
   #      c. the fleet agent, installed: offline (fail) or stale (warn) in fleet-cmdb, on its card;
   #      the detail adds how many more reasons wait behind it;
-  #   3. a check on its way (checking): "N services, checking" (none), the last result being about to go;
-  #   4. no check yet (none), else "N services, in sync" (ok).
+  #   3. no check yet, or one on its way (checking) (none), else "N services, in sync" (ok).
   # While a check is on its way, the last one's drift or failure isn't a reason (2a): it is no longer current. The instance
   # page alone passes checking; Instances and the bell keep the last result until the check ends.
   def services_signal(instance, row, check, backup_check, checking = nil)
+    check = nil if checking
     return InstanceSignal.new(label: "Services", value: "Not recorded", detail: "The next plan records them", level: :none, tab: "services") if row.nil?
     return InstanceSignal.new(label: "Services", value: "Edited by hand", detail: "Not the console's file", level: :warn, tab: "services", words: "Services edited by hand") if row.state == "edited"
     return InstanceSignal.new(label: "Services", value: "None", detail: "No services on main", level: :none, tab: "services") unless row.any?
 
-    summary = service_summary(service_reasons(instance, row, (check unless checking), backup_check))
+    summary = service_summary(service_reasons(instance, row, check, backup_check))
     return summary if summary
 
     count = pluralize(row.services.size, "service")
-    if checking
-      started = checking.started_at || checking.created_at
-      return InstanceSignal.new(label: "Services", value: "#{count}, checking", detail: "Started #{time_ago_in_words(started)} ago", level: :none, tab: "services", at: started)
-    end
     return InstanceSignal.new(label: "Services", value: count, detail: "Not checked yet", level: :none, tab: "services") unless check
 
     InstanceSignal.new(label: "Services", value: "#{count}, in sync", detail: checked_ago(check), level: :ok, tab: "services", at: check.checked_at)

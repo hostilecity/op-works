@@ -21,7 +21,7 @@ RSpec.describe "Runs", :signed_in, type: :request do
     expect(page.css("h1").map(&:text)).to eq([ "Checking for drift in fleet (Legacy)" ])
     expect(text("title")).to eq("Checking for drift in fleet (Legacy) · Homelab Cloud")
     expect(text("#run_#{run.id}_header")).to eq("Checking for drift in fleet (Legacy) Running Started by operator@example.com, 21 Dec 06:10 UTC · tenant fleet (Legacy) Legacy")
-    expect(text(".chg-crumb")).to eq("Other activity / Run ##{run.id}")
+    expect(text(".chg-crumb")).to eq("Checks and backups / Run ##{run.id}")
     expect(page.at_css(".chg-crumb a")["href"]).to eq(other_activity_path)
     expect(text("nav[aria-label=Main] a[aria-current=page]")).to eq("Activity")
     expect(page.at_css("#technical_details")["open"]).to be_nil

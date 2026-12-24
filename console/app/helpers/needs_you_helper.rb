@@ -35,7 +35,7 @@ module NeedsYouHelper
         Group.new(key: "wait", title: "Waiting for your approval", items: waiting.sort_by { [ needs_you_plan_ready_at(_1), _1.id ] }.map { needs_you_waiting_item(_1) }),
         Group.new(key: "tenant", title: "Tenant waiting for you", items: needs_you_tenants),
         Group.new(key: "apply", title: "Needs attention", items: needs_you_changes),
-        Group.new(key: "runs", title: "Other activity that failed", items: needs_you_failed_runs),
+        Group.new(key: "runs", title: "Checks and backups that failed", items: needs_you_failed_runs),
         *needs_you_instance_groups
       ]
       NeedsYou.new(groups: groups.reject { _1.items.empty? })

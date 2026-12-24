@@ -1,25 +1,36 @@
-<%# Activity's other activity (ACTIVITY-CHANGES, FR-1.4; mockup activity-v2-other.html): the runs that belong to no change,
-    or every run. %>
+<%# Activity's checks and backups (NEW-LOOK, ACTIVITY-CHANGES, FR-1.4; mockup activity-v3.html): the runs that belong to no
+    change, or every run, by day. %>
 <% content_for :title, "Activity" %>
+<% content_for :own_header, "1" %>
 <% turbo_refreshes_with method: :morph, scroll: :preserve %>
 <div hidden><%= turbo_stream_from :runs %></div>
-<%= render "shared/activity_tabs" %>
-<div class="acts-page">
+<div class="tl">
+  <%= render "top" %>
   <%# Waiting for approval was a run's state once: offered only to an address that asks for it. %>
-  <% states = RunsHelper::STATUSES.filter_map { |value, (_, label)| [ label, value ] if value != "waiting_for_approval" || value == @list.state } %>
-  <%= render "filters", url: other_activity_path, filtered: @list.filtered?, selects: [
-        [ :show, "Show", options_for_select([ [ "Not part of a change", "" ], [ "Every run", RunList::EVERY ] ], (RunList::EVERY if @list.every?)) ],
-        [ :tenant, "Tenant", tenant_filter_options(@list.tenant, any: "Any tenant") ],
-        [ :type, "Type", options_for_select([ [ "Any type", "" ], *RunTitle.types ], @list.type) ],
-        [ :instance, "Instance", options_for_select([ [ "Any instance", "" ], *@list.instance_options ], @list.instance) ],
-        [ :state, "Status", options_for_select([ [ "Any status", "" ], *states ], @list.state) ]
-      ] %>
-  <section class="chg-card">
-    <% if @list.titles.any? %>
-      <%= render "runs", titles: @list.titles %>
-    <% else %>
-      <p class="acts-none"><% if @list.filtered? %>Nothing matches these filters. <%= link_to "Clear", other_activity_path, class: "text-primary" %><% else %>Nothing yet.<% end %></p>
-    <% end %>
-  </section>
+  <% states = [ [ "Under way", RunList::UNDER_WAY ], *RunsHelper::STATUSES.filter_map { |value, (_, label)| [ value == "failed" ? "Didn't finish" : label, value ] if value != "waiting_for_approval" || value == @list.state } ] %>
+  <%= render "shared/filter_row", url: other_activity_path, id: "activity_filters", clear: (other_activity_path if @list.filtered?),
+        segments: { label: "Status", items: [ [ nil, "All" ], *RunList::SEGMENTS ].map { |state, label| [ label, activity_list_path(@list, state:), @list.counts[state], @list.state == state ] } },
+        selects: [ { name: :show, id: "show", label: "Show", options: options_for_select([ [ "Not part of a change", "" ], [ "Every run", RunList::EVERY ] ], (RunList::EVERY if @list.every?)) },
+                   { name: :tenant, id: "tenant", label: "Tenant", options: tenant_filter_options(@list.tenant, any: "Any tenant") },
+                   { name: :instance, id: "instance", label: "Instance", options: options_for_select([ [ "Any instance", "" ], *@list.instance_options ], @list.instance) },
+                   { name: :type, id: "type", label: "Type", options: options_for_select([ [ "Any type", "" ], *RunTitle.types ], @list.type) },
+                   { name: :state, id: "state", label: "Status", options: options_for_select([ [ "Any status", "" ], *states ], @list.state) } ] %>
+  <% by_day(@list.titles) { _1.run.created_at }.each do |day, titles| %>
+    <h2 class="sh"><%= day %></h2>
+    <ul class="list" role="list">
+      <% titles.each do |title| %>
+        <% run = title.run %>
+        <% kind, words, took = run_row_status(run) %>
+        <%= render layout: "shared/list_row", locals: { css: "c-ac", path: run_path(run), label: "Open #{title}", id: dom_id(run) } do %>
+          <div class="who"><%= list_tile run_icon(run), ActivityHelper::TILES.fetch(kind) %><span><strong><%= title %></strong><% if title.note.present? %><small><%= title.note.to_s.truncate(140) %></small><% end %></span></div>
+          <div class="sta"><%= list_status kind, words, detail: took %></div>
+          <div class="by"><%= person(title.starter) %></div>
+          <div class="tm"><%= time_of_day(run.created_at) %></div>
+          <%= row_arrow %>
+        <% end %>
+      <% end %>
+    </ul>
+  <% end %>
+  <% if @list.titles.empty? %><%= render "none", filtered: @list.filtered?, words: "Nothing yet" %><% end %>
   <div class="acts-foot"><span></span><%= render "pager", url: other_activity_path, list: @list %></div>
 </div>

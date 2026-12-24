@@ -42,9 +42,10 @@ module ListsHelper
 
   # A row's last column: its other actions, <li>s in the block. A <details>, so it opens without script; top-menu closes
   # it as it does the top bar's, and a live refresh leaves it open.
-  def row_menu(name, &)
+  # id: the button's, where a dialog opened from the menu gives focus back to it.
+  def row_menu(name, id: nil, &)
     tag.details(class: "mr", data: { controller: "top-menu", action: "toggle->top-menu#toggled turbo:before-morph-attribute->top-menu#keep" }) do
-      tag.summary(icon(:more, size: 18), "aria-label": "Actions for #{name}") + tag.ul(capture(&))
+      tag.summary(icon(:more, size: 18), id:, "aria-label": "Actions for #{name}") + tag.ul(capture(&))
     end
   end
 end

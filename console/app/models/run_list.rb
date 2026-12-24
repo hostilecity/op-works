@@ -1,4 +1,4 @@
-# Activity's runs (ACTIVITY-CHANGES, P1-OVERVIEW, FR-1.4; mockup activity-v2-other.html), newest first: those that belong
+# Activity's runs (ACTIVITY-CHANGES, P1-OVERVIEW, FR-1.4; mockup activity-v3.html), newest first: those that belong
 # to no change, or, with show=every, every run. Filtered by type, instance and state, and by tenant, each a select in its
 # filter bar (PROJECT-PAGES, TENANT-RENAME).
 #
@@ -11,6 +11,10 @@ class RunList
 
   PARAMS = %i[show type instance state tenant before after].freeze
   EVERY = "every".freeze
+  # Queued or running, which the list's first row offers beside All and Didn't finish (NEW-LOOK).
+  UNDER_WAY = "under_way".freeze
+  SEGMENTS = { UNDER_WAY => "Under way", "failed" => "Didn't finish" }.freeze
+  STATES = { UNDER_WAY => %w[queued running] }.merge(Run::STATES.index_with { _1 }).freeze
   # Runs about one instance and not its whole root (P2 onwards); a plan covers the whole root.
   ROOT_WIDE = %w[plan].freeze
 
@@ -20,7 +24,7 @@ class RunList
     filter_place(params, instances)
     @every = params[:show] == EVERY
     @type = params[:type].presence_in(Runs.job_classes.keys)
-    @state = params[:state].presence_in(Run::STATES)
+    @state = params[:state].presence_in(STATES.keys)
     @keyset = Keyset.new(scope, column: :created_at, per_page: PER_PAGE, before: params[:before], after: params[:after])
   end
 
@@ -33,13 +37,18 @@ class RunList
   # The filters in use, for links that keep them (pages).
   def filter_params = { show: (EVERY if every?), type:, instance:, state:, tenant: }.compact
 
-  # Every matching run, in no particular order. The system's scheduled reads are left out while queued, running
-  # or once succeeded (Run.listed, owner 2026-12-17, FR-1.4): each VM's tab links its own.
-  def scope
+  # How many runs each segment has, under the other filters.
+  def counts = (@counts ||= SEGMENTS.keys.index_with { |state| placed.where(state: STATES.fetch(state)).count })
+
+  # Every matching run, in no particular order.
+  def scope = state ? placed.where(state: STATES.fetch(state)) : placed
+
+  # Under every filter but the state. The system's scheduled reads are left out while queued, running or once succeeded
+  # (Run.listed, owner 2026-12-17, FR-1.4): each VM's tab links its own.
+  def placed
     scope = every? ? Run.listed : Run.listed.apart
     scope = scope.where(root: tenant) if tenant
     scope = scope.where(job_type: type) if type
-    scope = scope.where(state:) if state
     if instance
       key, name = instance_key
       scope = scope.where(root: key).merge(InstanceNames.new.spans(key, name).map { of_name(_1) }.reduce(Run.where(job_type: ROOT_WIDE), :or))

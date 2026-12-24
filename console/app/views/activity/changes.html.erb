@@ -1,25 +1,36 @@
-<%# Activity (ACTIVITY-CHANGES, FR-1.4; mockup activity-v2.html): every change, newest first, one status each. %>
+<%# Activity (NEW-LOOK, ACTIVITY-CHANGES, FR-1.4; mockup activity-v3.html): every change by day, newest first, one status each. %>
 <% content_for :title, "Activity" %>
+<% content_for :own_header, "1" %>
 <%# A live refresh morphs the page in place, keeping the scroll and any filter not yet applied (review R83-1). %>
 <% turbo_refreshes_with method: :morph, scroll: :preserve %>
 <div hidden><%= turbo_stream_from :runs %><%= turbo_stream_from :change_steps %></div>
-<%= render "shared/activity_tabs" %>
-<div class="acts-page">
-  <%= render "filters", url: activity_path, filtered: @list.filtered?, selects: [
-        [ :tenant, "Tenant", tenant_filter_options(@list.tenant, any: "Any tenant") ],
-        [ :type, "Type", options_for_select([ [ "Any type", "" ], *ChangeList::TYPES.map { |value, label| [ label, value ] } ], @list.type) ],
-        [ :instance, "Instance", options_for_select([ [ "Any instance", "" ], *@list.instance_options ], @list.instance) ],
-        [ :status, "Status", options_for_select([ [ "Any status", "" ], *ChangePage::GROUPS.map { |value, label| [ label, value ] } ], @list.status) ]
-      ] %>
-  <section class="chg-card">
-    <% if @list.pages.any? %>
-      <%= render "changes", pages: @list.pages %>
-    <% else %>
-      <p class="acts-none"><% if @list.filtered? %>Nothing matches these filters. <%= link_to "Clear", activity_path, class: "text-primary" %><% else %>No changes yet.<% end %></p>
-    <% end %>
-  </section>
+<div class="tl">
+  <%= render "top" %>
+  <%= render "shared/filter_row", url: activity_path, id: "activity_filters", clear: (activity_path if @list.filtered?),
+        segments: { label: "Status", items: [ [ nil, "All" ], *ChangeList::SEGMENTS ].map { |status, label| [ label, activity_list_path(@list, status:), @list.counts[status], @list.status == status ] } },
+        selects: [ { name: :tenant, id: "tenant", label: "Tenant", options: tenant_filter_options(@list.tenant, any: "Any tenant") },
+                   { name: :instance, id: "instance", label: "Instance", options: options_for_select([ [ "Any instance", "" ], *@list.instance_options ], @list.instance) },
+                   { name: :type, id: "type", label: "Type", options: options_for_select([ [ "Any type", "" ], *ChangeList::TYPES.map(&:reverse) ], @list.type) },
+                   { name: :status, id: "status", label: "Status", options: options_for_select([ [ "Any status", "" ], *ChangeList::STATUSES.map(&:reverse) ], @list.status) } ] %>
+  <% by_day(@list.pages) { _1.change.created_at }.each do |day, pages| %>
+    <h2 class="sh"><%= day %></h2>
+    <ul class="list" role="list">
+      <% pages.each do |page| %>
+        <% change = page.change %>
+        <% kind, words, more = change_row_status(page) %>
+        <%= render layout: "shared/list_row", locals: { css: "c-ac", path: change_request_path(change), label: "Open #{page.title.now}", id: dom_id(change) } do %>
+          <div class="who"><%= list_tile change_icon(change), ActivityHelper::TILES.fetch(kind) %><span><strong><%= page.title.now %></strong><small><%= change_place(page) %></small></span></div>
+          <div class="sta"><%= list_status kind, words, detail: more %></div>
+          <div class="by"><%= person(change.requested_by_label) %></div>
+          <div class="tm"><%= time_of_day(change.created_at) %></div>
+          <%= row_arrow %>
+        <% end %>
+      <% end %>
+    </ul>
+  <% end %>
+  <% if @list.pages.empty? %><%= render "none", filtered: @list.filtered?, words: "No changes yet" %><% end %>
   <div class="acts-foot">
-    <%= link_to "Other activity: #{@other_today} today#{", #{@other_failed} failed" if @other_failed.positive?}", filtered_path(other_activity_path, tenant: @list.tenant), id: "other_activity_today" %>
+    <%= link_to "Checks and backups: #{@other_today} today#{", #{@other_failed} didn't finish" if @other_failed.positive?}", filtered_path(other_activity_path, tenant: @list.tenant), id: "other_activity_today" %>
     <%= render "pager", url: activity_path, list: @list %>
   </div>
 </div>
