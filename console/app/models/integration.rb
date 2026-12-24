@@ -103,5 +103,28 @@ class Integration < ApplicationRecord
     :passed
   end
 
+  # Runs that can't succeed without the connection. A plan reaches vSphere and Cloudflare only for a root that has instances.
+  # fleet-cmdb isn't among them: a run goes on without it, so what it read last says so (Instance#fleet_read_at).
+  ON_THE_INSTANCE = %w[size_check service_check backup_check postgres_read docker_read].freeze
+  WORK = {
+    "vsphere" => ->(runs) { runs.where(job_type: "plan", root: Instance.current.where(in_state: true).select(:tenant)) },
+    "vsphere_network" => ->(runs) { runs.where(job_type: "plan", root: Tenants::Roots::HOST) },
+    "github_app" => ->(runs) { runs.where(job_type: "plan") },
+    "cloudflare" => ->(runs) { runs.where(job_type: "plan", root: Instance.current.where(in_state: true).where.not(dns_name: nil).select(:tenant)) },
+    "state_bucket" => ->(runs) { runs.where(job_type: "plan") },
+    "opnsense" => ->(runs) { runs.where(job_type: "alias_sync").or(runs.where(job_type: "plan", root: Tenants::Roots::NETWORK)) },
+    "vm_access" => ->(runs) { runs.where(job_type: ON_THE_INSTANCE) },
+    "backup_bucket" => ->(runs) { runs.where(job_type: "backup_check") }
+  }.freeze
+
+  # Whether it has done its work since its last test, so that a failed test says nothing any more: nothing tests one on a
+  # schedule.
+  def worked_since_test?
+    return false unless last_checked_at
+    return Instance.current.exists?(fleet_read_at: last_checked_at..) if provider == "fleet_cmdb"
+
+    WORK.fetch(provider).call(Run.where(state: "succeeded", created_at: last_checked_at..)).exists?
+  end
+
   def rotate?(now: Time.current) = credential_set_at.present? && credential_set_at < now - ROTATE_AFTER
 end

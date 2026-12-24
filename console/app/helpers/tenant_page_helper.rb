@@ -25,9 +25,8 @@ module TenantPageHelper
   # card about its setup asks for isn't said twice.
   def tenant_banner
     status = tenant_row.status
-    return if !status.needs_you? || %i[assign root].include?(status.target)
-
     return deletion_waits if status.target == :delete && deletion_waits
+    return if !status.needs_you? || %i[assign root].include?(status.target)
 
     go = if status.target == :delete then "Continue"
     elsif status.kind == :wait then "Review"

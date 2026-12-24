@@ -30,6 +30,9 @@ class OpnsenseAlias < ApplicationRecord
 
   def self.last_synced_at = maximum(:seen_at)
 
+  # The last read of them when it failed, or nil. The aliases here are from before it then.
+  def self.failed_sync = Run.where(job_type: "alias_sync", state: %w[succeeded failed]).order(:id).last&.then { _1 if _1.failed? }
+
   # Whether OPNsense lists it as one of the owner's.
   def self.owners?(row) = row["name"].is_a?(String) && !row["name"].start_with?("opw_", "__") && !BUILT_IN.include?(row["name"]) && row["type"] != "internal"
 

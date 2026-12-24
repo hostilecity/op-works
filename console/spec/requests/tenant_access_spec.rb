@@ -314,6 +314,23 @@ RSpec.describe "Tenant access", :signed_in, type: :request do
     expect(page.at_css("#add_inbound_drawer")).to be_nil
   end
 
+  it "says that the last read of OPNsense's aliases failed, why, and where to see it, until one succeeds" do
+    sync = ->(state) { Run.create!(job_type: "alias_sync", parameters: {}, state:, failure_reason: ("error" if state == "failed"), finished_at: 5.minutes.ago, **Run.starter_columns(Audit::SYSTEM)) }
+    get tenant_path("shadetree", tab: "access")
+    expect(page.at_css("#alias_sync_failed")).to be_nil
+    failed = sync.("failed")
+    get tenant_path("shadetree", tab: "access")
+    expect(page.at_css("#alias_sync_failed").text.squish).to start_with("Reading OPNsense's aliases failed 5 minutes ago: ")
+    RunLog.new(failed).console("Failed: OPNsense answered HTTP 403 for its aliases")
+    Run.create!(job_type: "alias_sync", parameters: {}, state: "running", heartbeat_at: Time.current, **Run.starter_columns(Audit::SYSTEM)) # not known yet
+    get tenant_path("shadetree", tab: "access")
+    expect(page.at_css("#alias_sync_failed").text.squish).to eq("Reading OPNsense's aliases failed 5 minutes ago: OPNsense answered HTTP 403 for its aliases. See the run")
+    expect(page.at_css("#alias_sync_failed a")["href"]).to eq(run_path(failed))
+    sync.("succeeded")
+    get tenant_path("shadetree", tab: "access")
+    expect(page.at_css("#alias_sync_failed")).to be_nil
+  end
+
   it "reads OPNsense's aliases again from the tab, once OPNsense is set up" do
     post sync_aliases_path, params: { tenant_key: "shadetree" }
     expect(response).to redirect_to(tenant_path("shadetree", tab: "access"))

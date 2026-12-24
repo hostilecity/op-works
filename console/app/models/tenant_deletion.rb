@@ -38,10 +38,13 @@ class TenantDeletion
   # What stops one that began, or the clearing of one that didn't get made, as [ words, why ], or nil when it can go on.
   def waits
     why = refusal or return
-    return [ "Waiting for tenant #{busy.name}", why ] if busy && why == busy_refusal
+    return [ "Waiting for tenant #{busy.name}", why ] if waits_for_other?
 
     [ "Can't #{tenant.state == "deleting" ? "go on deleting" : "clear"} it yet", why ]
   end
+
+  # Whether all it waits for is another tenant being made or deleted.
+  def waits_for_other? = !busy.nil? && refusal == busy_refusal
 
   # Why it can't be deleted now, or nil. Shown in place of the button.
   def refusal
