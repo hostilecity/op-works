@@ -20,7 +20,7 @@ A service path placed at install can later move to another disk, in any directio
 
 ## The worker's part
 
-Built for PostgreSQL's data directory, with no button yet: the screens wait for the mockups.
+Built for PostgreSQL's data directory. The owner approved the mockups on 2026-12-24; the screens are built on top of this.
 
 - **The change** (`MountMoveRequest`) is a services change that places one path elsewhere. It is the only one that may: "set at install" stands for every other. Its backup runs before it opens, when the instance has one (`Runs::BackupNowJob`).
 - **The play** is `ansible/postgres_move.yml`. `roles/postgres/files/opw-postgres-move.py` does the work on the instance.
@@ -32,7 +32,7 @@ Built for PostgreSQL's data directory, with no button yet: the screens wait for 
 2. **First copy,** while it runs, to `<place>.moving-<change>`. If it fails, nothing is merged.
 3. **Stop:** the backups' timers, the running containers on PostgreSQL's networks (not kamal-proxy), then PostgreSQL, which must shut down cleanly.
 4. **Last copy.** Then every byte of both is compared, and PostgreSQL is started on the copy, with no network, to answer for each database.
-5. **Switch:** the old folder is renamed, the copy takes its place, and the container is made again. PostgreSQL answers for each database from there: the new place is **accepted**. Only then does what uses it start.
+5. **Switch:** the old folder is renamed, the copy takes its place, and the container is made again. PostgreSQL answers for each database from there: the new place is **accepted**. Until then it runs held: it archives no WAL and never starts by itself. Then the container is made as its role has it, and what uses it starts.
 
 ### When it stops halfway
 
@@ -45,7 +45,7 @@ Built for PostgreSQL's data directory, with no button yet: the screens wait for 
 | Something fails after it | They run from the new place. What didn't start again is in the log |
 | The worker or its connection dies | The move goes on in a systemd unit of its own, and ends as above |
 | The script is killed | systemd runs `recover`, which ends it as above |
-| The instance restarts | A unit that is enabled for the time does the same at boot. Until it is accepted, the new container never starts by itself |
+| The instance restarts | A unit that is enabled for the time does the same at boot. Until it is accepted, PostgreSQL never starts by itself from the new place |
 
 If the data is still in the old place after the merge, main names a place it isn't in. The change is then tried again, or a move back to the old place replaces it. A second press finds the data moved and changes nothing.
 
@@ -57,14 +57,21 @@ If the data is still in the old place after the merge, main names a place it isn
 
 ### What needs no change
 
-- **pgBackRest:** its path is the one inside the container. The trial on the copy archives nothing, so the archive has no gap and gets nothing twice.
+- **pgBackRest:** its path is the one inside the container. Nothing is archived from the new place before it is accepted. Had it been, a move that goes back would leave WAL in the archive under names that the old place uses next, and pgBackRest would refuse all WAL from then on.
 - **Docker's wait at boot** (`RequiresMountsFor`) is written once the data is on a volume and removed once it isn't.
 
 ### Not proven
 
-- A real reboot in the middle. CI kills the script, restarts Docker and starts the boot unit by hand.
-- pgBackRest itself. CI uses an archive that refuses to take a file twice.
-- Data on two real disks, or of tens of GB.
+- pgBackRest with its repository in the bucket: CI's is a folder on the same machine.
+- Tens of GB: CI moves about 400 MB, and the stop grows with the data, as every byte is compared.
+- ssh that drops in the middle of the move: CI runs the plays on the machine itself.
+- A real instance.
+
+### Proven in CI, with a real PostgreSQL and pgBackRest
+
+- To a volume and back, with rows written all the while. After each: a backup, WAL reaching the archive, and the console's restore test.
+- The backup from before any move, with the WAL since, gives back every committed row.
+- A Debian VM loses its power as the copy is tried, as the folders are renamed, once PostgreSQL runs from the new place, and once that is accepted. It is also told to restart in the middle. Each time it comes back in the place the table says, and archives WAL.
 
 ## Acceptance criteria
 
