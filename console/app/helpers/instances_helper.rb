@@ -133,7 +133,7 @@ module InstancesHelper
     target = row.status.target
     path = case target
     when ChangeRequest then change_request_path(target)
-    when :changes then activity_path(tenant: row.instance.tenant, instance: row.instance.name)
+    when :changes then activity_path(tenant: row.instance.tenant, instance: "#{row.instance.tenant}/#{row.instance.name}")
     when Array then instance_signal_path(*target)
     end
     list_status(row.status.kind, row.status.label, detail: row.status.detail, path:)
