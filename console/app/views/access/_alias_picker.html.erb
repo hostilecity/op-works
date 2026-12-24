@@ -1,0 +1,46 @@
+<%# Add outbound rule's aliases (FR-6.5; owner, 2026-12-23: many at once, in a field that suggests them). The checkboxes are
+    what is sent; alias_picker_controller hides them behind the field, and without script they are the list. %>
+<%# locals: (choices:, picked:) %>
+<ul class="pick" data-alias-picker-target="plain">
+  <% choices.each_with_index do |choice, i| %>
+    <li>
+      <label class="pick-opt">
+        <%= check_box_tag "tenant_access_request[aliases][]", choice.value, picked.include?(choice.value), id: "outbound_alias_#{i}", "aria-describedby": "outbound_alias_#{i}_why",
+                          data: { alias_picker_target: "box", **choice.data } %>
+        <%= icon(choice.icon, size: 16) %>
+        <span class="nm"><%= choice.label %> <small id="outbound_alias_<%= i %>_why"><%= choice.small %></small></span>
+        <span class="meta"><%= choice.meta %></span>
+      </label>
+    </li>
+  <% end %>
+</ul>
+<div class="ap" hidden data-alias-picker-target="field" data-action="focusout->alias-picker#left">
+  <div class="relative">
+    <div class="hn-box">
+      <div class="ap-box" data-action="click->alias-picker#press">
+        <ul class="ap-chips" role="list" aria-label="Chosen aliases" hidden data-alias-picker-target="chips"></ul>
+        <%# No name: it isn't sent. %>
+        <input type="text" id="outbound_alias_search" role="combobox" placeholder="Search aliases" aria-labelledby="outbound_grp_alias" aria-describedby="outbound_alias_clash" aria-expanded="false"
+               aria-controls="outbound_alias_options" aria-autocomplete="list" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="done"
+               data-alias-picker-target="input" data-action="input->alias-picker#filter keydown->alias-picker#key">
+      </div>
+    </div>
+    <%# Over what is below it, so that closing it moves nothing under the pointer. %>
+    <div class="ap-list" hidden data-alias-picker-target="panel">
+      <div class="hn-options" role="listbox" id="outbound_alias_options" aria-label="Aliases" aria-multiselectable="true" tabindex="-1">
+        <% choices.each_with_index do |choice, i| %>
+          <div class="hn-option ap-option" role="option" id="outbound_alias_option_<%= i %>" aria-selected="false" data-value="<%= choice.value %>" data-alias-picker-target="option"
+               data-action="mousedown->alias-picker#keep click->alias-picker#pick">
+            <span class="nm"><b data-text="<%= choice.label %>"><%= choice.label %></b><small data-text="<%= choice.small %>"><%= choice.small %></small><small class="why" data-why></small></span>
+            <span class="meta"><%= choice.meta %></span>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+          </div>
+        <% end %>
+      </div>
+      <p class="hn-none" role="status" data-alias-picker-target="none"></p>
+    </div>
+  </div>
+  <p class="ap-clash" id="outbound_alias_clash" role="status" data-alias-picker-target="clash"></p>
+  <p class="sr-only" role="status" data-alias-picker-target="said"></p>
+  <template data-alias-picker-target="chip"><li class="ap-chip"><span></span><button type="button" data-action="alias-picker#remove"><%= icon(:close, size: 14) %></button></li></template>
+</div>

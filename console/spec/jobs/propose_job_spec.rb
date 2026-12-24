@@ -280,6 +280,7 @@ RSpec.describe Runs::ProposeJob do
   end
 
   it "fails the change when GitHub won't open the pull request, saying why without the token" do
+    stub_request(:get, %r{/repos/hostilecity/op-works/pulls\?}).to_return(status: 200, body: "[]") # none from its branch either
     stub_request(:post, "https://api.github.com/repos/hostilecity/op-works/pulls").to_return(status: 422, body: { message: "A pull request already exists" }.to_json)
     described_class.perform_now(run.id)
     expect(change.reload).to have_attributes(state: "failed", failure: "GitHub wouldn't open the pull request (HTTP 422: A pull request already exists)")

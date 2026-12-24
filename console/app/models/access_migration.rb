@@ -53,7 +53,7 @@ class AccessMigration
     ChangeRequest.hold_refusal([ Tenants::Roots::NETWORK ])
   end
 
-  def pending = (defined?(@pending) ? @pending : (@pending = ChangeRequest.pending_tenant_access(tenant.key)))
+  def pending = (defined?(@pending) ? @pending : (@pending = TenantAccessRequest.held(tenant.key).change))
 
   # The tenant's file as the migration writes it.
   def state = (@state ||= self.class.convert(tenant.key, files.map { |vm, s| [ vm.name, s ] }).merge("moved" => moved))

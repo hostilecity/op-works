@@ -76,7 +76,7 @@ It binds to the plan the owner saw, made while the disk is attached. That plan m
 | 2 | **Final checks,** under the root's lock, held to the end | The permission; no service's data on the volume; the disk, read fresh from vSphere; every other VM on the host, as one that has the file, or that the host can't describe, would keep the tenant waiting after the merge; not the console's own instance. Then a plan of the pull request **merged with main as it is now**, in the worker's own clone |
 | 3 | **Close the folder underneath, unmount,** and prove that nothing holds the volume | Below |
 | 4 | **Merge** | The root is held first, then GitHub is asked, as `merge_move!` does |
-| 5 | **Prove it again,** read the disk again, and **take it off** | An instance that is off by now needs no proof, if this change had proven its unmount |
+| 5 | **Prove it again,** read the disk again, and **take it off** | An instance that is off by now needs no proof, if this change had proven its unmount. Main is read once more right before the request: it must have the volume off the instance, and keep it |
 | 6 | **Check the end** | See "When it is done" |
 
 - **Work from elsewhere is found before the unmount.** If the plan in step 2 isn't the approved one, nothing is touched or merged, and the change waits for approval with the new plan, or says what must be finished first.
@@ -178,7 +178,7 @@ Detach has its own. Today's Try again (`plan_again!`, then `recover_merge`) ends
 |---|---|---|---|
 | Something holds the volume again | Unmounted by this change, still on the VM | "logs is still on db-1", and who uses it | Stop that, then Try again |
 | db-1 runs, but can't be reached: SSH broken, or it hangs or won't finish starting | Still on the VM | "logs is unmounted, but still on db-1. Fix or turn off db-1, then try again." | Either one. Off, it needs no proof |
-| db-1 won't start, and is off | Still on the VM | Nothing, when this change had unmounted it: it doesn't stop here. Else "Start db-1 first, then try again." | The disk is taken off. Else start it, or take the disk off in ESXi, then Try again |
+| db-1 won't start, and is off | Still on the VM | Nothing, when this change had unmounted it: it doesn't stop here. Else "Start db-1 first, then try again." | The disk is taken off. Else start it, or take the disk off in ESXi, then Try again. A proof counts until the volume is to be mounted again, or a later proof finds something holding it. A suspended instance isn't off |
 | It is the console's own instance, merged by hand | Still on the VM | "db-1 runs the console: take logs off it in ESXi, then try again." | It ends once no VM has it |
 | vSphere can't describe a VM | Off db-1, but that VM may have it | "vSphere can't say which disks web-9 has. Look at that in ESXi, then try again." | Try again, once it can |
 | vSphere denies the permission | Still on the VM, and mounted again | See [Permission](#permission) | Add the permission, then Try again |

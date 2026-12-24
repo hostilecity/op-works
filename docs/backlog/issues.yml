@@ -1627,3 +1627,17 @@
   - "Every action opens the same change, with the same refusals and approval, as on Disks before; specs cover each reason in a button's place."
   - "Links to an instance's disks open its tab, and the main Disks page has buttons only for unattached volumes."
   blocked_by: [VOLUME-DISKS, SETTINGS-TAB]
+
+- key: TENANTS-LIST-V2
+  title: "FR-S.7, FR-S.6: the Tenants list, redrawn"
+  milestone: 9
+  labels:
+  - "area:console"
+  covers: [FR-S.7, FR-6.7, FR-S.6]
+  spec: specs/tenants-list-v2.md
+  goal: "Tenants says at a glance what each tenant is, how full it is, what it reserves, what is public and what needs you, and leaves out what isn't about a tenant."
+  done:
+  - "The built list matches tenants-v2.html, which the owner approved on 2026-12-23, at 1400 and 390 px."
+  - "Search finds a tenant by its name, an instance or an address; the network filter and Needs attention narrow the list, without JavaScript too."
+  - "It reads only what the console has recorded, in as many queries however many tenants there are; every action the old list had is still reachable, and the room left is on Create tenant."
+  blocked_by: [TENANT-RENAME]

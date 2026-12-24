@@ -172,7 +172,7 @@ module Runs
       end
 
       who = said[/couldn't unmount \S+: (.+) still uses it/, 1] || said[/still mounted for (.+)/, 1] || said[/unmounted, but (.+) still has files open/, 1]
-      change.detach_step!("unmounted", holder: who)
+      change.detach_step!("unmounted", holder: who, proven: nil) # something has it again, or may
       raise Runs::Failure.new("exit_status", "Empty /srv/#{change.volume_name} on the system disk first") if said.include?("on the system disk, under the volume, isn't empty")
       raise Runs::Failure.new("exit_status", "#{who.upcase_first} still uses it.") if who
 
@@ -188,16 +188,17 @@ module Runs
     # Mounts the volume again, by the unit it has, whatever main says of it by now, and opens the folder underneath. Failing
     # to is said with why it was needed: the page says the volume is attached but not mounted.
     def mount_again!(change, log, workspace)
+      change.detach_step!(change.detach_step, proven: nil) # before it starts: a worker that dies in it leaves it mounted, or not
       recap = volume_ansible.mount(log, workspace, change.root, change.instance_name, { "name" => change.volume_name, "unit" => change.detach_fact("unit") })
       unless recap&.finished?
-        change.detach_step!("unmounted", mount_failed: true, proven: nil)
+        change.detach_step!("unmounted", mount_failed: true)
         return log.console("Couldn't mount #{change.volume_name} on #{change.instance_name} again.")
       end
 
-      change.detach_step!(nil, unmounted: nil, proven: nil, mount_failed: nil)
+      change.detach_step!(nil, unmounted: nil, mount_failed: nil)
       log.console("Mounted #{change.volume_name} on #{change.instance_name} again. #{change.merged? ? 'Nothing was taken off.' : 'Nothing was merged or taken off.'}")
     rescue Runs::Failure => e
-      change.detach_step!("unmounted", mount_failed: true, proven: nil)
+      change.detach_step!("unmounted", mount_failed: true)
       log.console("Couldn't mount #{change.volume_name} on #{change.instance_name} again: #{e.message}")
     end
 
@@ -210,12 +211,23 @@ module Runs
         log.console("#{change.instance_name} is off, so nothing there uses #{change.volume_name}.")
         steps.done(note: :was_off)
       else
+        latest_main!(log, workspace)
+        refuse_not_kept!(change, workspace)
+        refuse_used_on_main!(change, workspace) unless change.unmounted? # merged by hand, before any of this
         checkout_main!(log, workspace, change) # the clone may still be the pull request's
-        refuse_in_use!(change, workspace.join("repo"), merged: true) unless change.unmounted? # merged by hand, before any of this
         unmount_proven!(change, log, workspace)
       end
       steps.start(:detach_volume)
+      latest_main!(log, workspace) # it may have changed since the approval, and meanwhile
+      refuse_not_kept!(change, workspace)
       request_off!(change, log, workspace, off:)
+    end
+
+    # As main has it now, so putting main right is a way on.
+    def refuse_used_on_main!(change, workspace)
+      refuse_in_use!(change, workspace.join("repo"), merged: true)
+    rescue Runs::Failure => e
+      raise e.exception("#{e.message}. Change that on main, or take #{change.volume_name} off #{change.instance_name} in ESXi, then try again")
     end
 
     # What stops it before the volume is touched again isn't a failed unmount, when this run has done that already.
@@ -240,7 +252,7 @@ module Runs
       removable!(change, machine)
       refuse_unable!(change, log) # before anything more is unmounted
       # Off proves nothing of a volume this change never unmounted: its line in fstab, or data not written out.
-      raise Runs::Failure.new("refused", "Start #{name} first, then try again") if machine.power != "poweredOn" && !(machine.power == "poweredOff" && change.detach_fact("proven"))
+      raise Runs::Failure.new("refused", "Start #{name} first, then try again. If it can't start, take #{change.volume_name} off it in ESXi, then try again") if machine.power != "poweredOn" && !(machine.power == "poweredOff" && change.detach_fact("proven"))
 
       machine
     end
@@ -294,7 +306,7 @@ module Runs
       main = clone(log, workspace)
       run.update_columns(commit_sha: main)
       if off_everywhere?(change)
-        change.detach_done!(gone: vsphere { disks.file?(change.volume_path) } == false)
+        change.detach_done!(gone: file_gone?(change, log))
         return log.console("No VM on the host has #{change.volume_path}: it is off already.")
       end
 
@@ -346,8 +358,16 @@ module Runs
 
       change.detach_step!("detached", unmounted: nil, proven: nil, holder: nil)
       save_what_terraform_read(change, log, workspace)
-      change.detach_done!(gone: vsphere { disks.file?(change.volume_path) } == false)
+      change.detach_done!(gone: file_gone?(change, log))
       steps.done
+    end
+
+    # Only a note on the change's page: the disk is off, whatever the datastore answers.
+    def file_gone?(change, log)
+      disks.file?(change.volume_path) == false
+    rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
+      log.console("Couldn't look for #{change.volume_path} on the datastore: #{vsphere_said(e)}.")
+      false
     end
 
     # One more plan: applied only when it changes nothing, which saves what Terraform read. Anything else in it is ordinary
@@ -363,6 +383,14 @@ module Runs
       raise
     rescue StandardError => e
       log.console("Terraform's last plan couldn't be made (#{e.is_a?(Runs::Failure) ? e.message : e.class.name.demodulize}): the next refresh makes it.")
+    end
+
+    # The clone at main as it is now.
+    def latest_main!(log, workspace)
+      repo = workspace.join("repo").to_s
+      remote_git(log, workspace, [ "git", "fetch", "--quiet", "origin", "main" ], chdir: repo)
+      git(log).run([ "git", "checkout", "--quiet", "--force", "--detach", "FETCH_HEAD" ], env: base_env(workspace), chdir: repo)
+      @on_merged = false
     end
 
     # The clone at the merged commit, whatever it had.

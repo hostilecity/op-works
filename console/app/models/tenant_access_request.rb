@@ -1,7 +1,7 @@
 # Change a tenant's rules (ACCESS-PORTS, FR-6.3, FR-6.5; mockups access-v4-tenant.html, access-v4-add-inbound.html,
 # access-v4-edit-rule.html): one operation on its generated access file (Generated::TenantAccessFile), proposed as a
-# change of the network project, or added to the one waiting for approval (ACCESS-V3's join), planned and applied after
-# approval. A file with nothing left in it is deleted.
+# change of the network project, or added to the open one until it is approved (ACCESS-V3's join; owner, 2026-12-23: while
+# it is being prepared too), planned and applied after approval. A file with nothing left in it is deleted.
 #
 #   add_rule     a source (tenant:<name>, network:<legacy /24>, instance:<VM on a legacy /24>, internet:) and its
 #                targets, each "<vm>/<port>", an exposed port of one of the tenant's VMs; an internet target takes its own
@@ -11,7 +11,8 @@
 #   allow_from   another tenant's outbound rule to one of this tenant's VM ports (source_tenant, target): its rule here
 #                takes the target, or a new one is made.
 #   note         a rule's or an outbound rule's note.
-#   egress       an outbound rule to an alias the owner made in OPNsense, for every VM of the tenant.
+#   egress       an outbound rule to each of the aliases (made in OPNsense by the owner), on one port, for every VM of the
+#                tenant. All or none. A rule's note is its alias's description (owner, 2026-12-23).
 #   unegress     removes one.
 #
 # Rules target explicit VM ports only (owner, 2026-12-16): exposing a port never adds it to a rule (ExposeRequest), and
@@ -39,7 +40,7 @@ class TenantAccessRequest
 
   def self.held(key)
     main = ChangeRequest.tenant_access_state(key)
-    change = ChangeRequest.pending_tenant_access(key)
+    change = ChangeRequest.pending_tenant_access(key) || ChangeRequest.unprepared_tenant_access(key)
     Held.new(main:, after: change ? change.tenant_access_for(key) : main, change:)
   end
 
@@ -103,7 +104,7 @@ class TenantAccessRequest
     return "Change ##{pending_change.id} renames #{pending_change.renamed_from}, which #{tenant.name}'s rules name: change them once it's applied." if pending_change.kind == "rename"
 
     case pending_change.state
-    when "proposing" then "Change ##{pending_change.id} for #{tenant.name}'s rules is being planned: add to it once its plan waits for approval."
+    when "proposing" then "Change ##{pending_change.id} for #{tenant.name}'s rules is being planned: add to it once its plan waits for approval." # one from before 2026-12-23
     when "applying" then "Change ##{pending_change.id} for #{tenant.name}'s rules is being applied: change them again once it's done."
     else "Change ##{pending_change.id} for #{tenant.name}'s rules is still open."
     end
@@ -122,7 +123,8 @@ class TenantAccessRequest
       files = @file.empty? ? [ { "delete" => @file.path } ] : [ { "tenant_access" => { "tenant" => tenant.key, "state" => @file.state } } ]
       next join!(files, actor) if joining?
 
-      ChangeRequest.propose!(root: Tenants::Roots::NETWORK, title: title.first(120), kind: "access", files:, actor:, audit: { "operation" => operation, "tenant" => tenant.key })
+      ChangeRequest.propose!(root: Tenants::Roots::NETWORK, title: title.first(120), kind: "access", files:, actor:, joined_from: { "operations" => [ title.first(120) ] },
+                              audit: { "operation" => operation, "tenant" => tenant.key })
     end
   end
 
@@ -130,7 +132,9 @@ class TenantAccessRequest
 
   private
 
-  # The open change takes the new file, pushed as a new commit on its branch and planned again.
+  # The open change takes the new file at once, and waits for no plan without it: its run writes what the change holds
+  # when it gets to it, and looks again, under this row's lock, before it puts a plan up for approval
+  # (Runs::ProposeJob#prepare_rules). So only a change with no such run starts one, however many rules join meanwhile.
   def join!(files, actor)
     change = pending_change
     change.lock!
@@ -140,10 +144,12 @@ class TenantAccessRequest
     end
 
     joined = "#{change.title}; #{title.downcase_first}"
-    before = { "files" => change.files, "title" => change.title, "plan_run_id" => change.plan_run_id, "plan_hash" => change.plan_hash, "head_sha" => change.head_sha,
-               "needs_power_off" => change.needs_power_off, "operation_title" => title.first(120) }
-    change.update!(files:, title: joined.length <= 120 ? joined : "Change tenant #{tenant.name}'s rules", state: "proposing", failure: nil, joined_from: before)
-    Runs.start!(job_type: "propose", parameters: { root: Tenants::Roots::NETWORK, change_request: change.id }, actor:)
+    preparing = change.proposing?
+    waiting = change.joined_from.to_h
+    change.update!(files:, title: joined.length <= 120 ? joined : "Change tenant #{tenant.name}'s rules", state: "proposing", failure: nil,
+                   head_sha: change.replan_head_sha || change.head_sha, replan_head_sha: nil, # the head as it was pushed
+                   joined_from: waiting.merge("operations" => waiting["operations"].to_a + [ title.first(120) ]))
+    Runs.start!(job_type: "propose", parameters: { root: Tenants::Roots::NETWORK, change_request: change.id }, actor:) unless preparing
     Audit.record(actor:, action: Audit::Actions::CHANGE_JOINED, target: change, changes: { "files" => change.paths, "operation" => operation })
     change
   end
@@ -160,7 +166,7 @@ class TenantAccessRequest
     when "remove_rule" then "Remove #{rule_words(rule)} in #{tenant.name}"
     when "allow_from" then "Allow tenant #{params['source_tenant']} to #{params['target'].to_s.tr('/', ' ')} in #{tenant.name}"
     when "note" then "Edit a note in #{tenant.name}'s rules"
-    when "egress" then "Allow #{tenant.name} out to #{params['alias']}"
+    when "egress" then "Allow #{tenant.name} out to #{alias_words}"
     else "Stop #{tenant.name}'s outbound rule to an alias"
     end
   end
@@ -220,6 +226,8 @@ class TenantAccessRequest
   end
 
   def after_allow_from(state)
+    raise ArgumentError, "choose an instance's exposed port" if params["target"].blank?
+
     source = "tenant:#{params['source_tenant']}"
     rule = state["rules"].find { _1["from"] == "tenant" && _1["source"] == params["source_tenant"].to_s }
     unless rule
@@ -240,19 +248,31 @@ class TenantAccessRequest
   end
 
   def after_egress(state)
-    # Only an alias the owner made in OPNsense, as the latest sync found it (FR-6.5).
-    unless OpnsenseAlias.present.exists?(name: params["alias"].to_s)
-      raise ArgumentError, "#{params['alias'].presence || 'that'} isn't an alias OPNsense listed at the last sync: make it in OPNsense, then Sync now"
-    end
+    raise ArgumentError, "choose at least one alias" if aliases.empty?
 
-    egress = { "id" => Generated::TenantAccessFile.new_id("e"), "alias" => params["alias"].to_s, "ports" => params["ports"].to_s.strip.tr("-", ":"),
-               "protocol" => params["protocol"].to_s, "reason" => Generated::TenantAccessFile.note(params["reason"]) }
-    if state["egress"].any? { _1.values_at("alias", "ports", "protocol") == egress.values_at("alias", "ports", "protocol") }
-      raise ArgumentError, "tenant #{tenant.name} already reaches #{egress['alias']} on #{egress['ports'].tr(':', '-')}/#{egress['protocol'].downcase}"
-    end
+    # Only aliases the owner made in OPNsense, as the latest sync found them (FR-6.5).
+    found = OpnsenseAlias.present.where(name: aliases).index_by(&:name)
+    ports, protocol = params["ports"].to_s.strip.tr("-", ":"), params["protocol"].to_s
+    raise ArgumentError, "the port must be a port or a range" unless Generated::TenantAccessFile.port?(ports)
 
-    state["egress"] << egress
+    reached = state["egress"].filter_map { _1["alias"] if _1.values_at("ports", "protocol") == [ ports, protocol ] }
+    refused = aliases.filter_map do |name|
+      if !found.key?(name) then "#{name} isn't an alias OPNsense listed at the last sync: make it in OPNsense, then Sync now"
+      elsif reached.include?(name) then "tenant #{tenant.name} already reaches #{name} on #{ports.tr(':', '-')}/#{protocol.downcase}"
+      end
+    end
+    raise ArgumentError, refused.join("; ") if refused.any?
+
+    aliases.each { |name| state["egress"] << { "id" => Generated::TenantAccessFile.new_id("e"), "alias" => name, "ports" => ports, "protocol" => protocol, "reason" => found[name].note.to_s } }
     state
+  end
+
+  def aliases = (@aliases ||= Array(params["aliases"]).map(&:to_s).compact_blank.uniq)
+
+  # Their names, or the first and how many more where a title has no room for them.
+  def alias_words
+    names = aliases.to_sentence
+    names.length <= 60 ? names : "#{aliases.first} and #{aliases.size - 1} more aliases"
   end
 
   def after_unegress(state)

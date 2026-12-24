@@ -45,6 +45,7 @@ class DetachPage
   # Merged, it can only be finished.
   def merged_now
     return "#{@volume} may still be on #{@name}." if @change.detach_step == "detaching"
+    return "#{@volume} is off #{@name}." if @change.detach_step == "detached"
     return "#{@volume} is still attached to #{@name}." unless @change.unmounted?
     return "#{@volume} is still attached to #{@name}, but not mounted." if @change.detach_fact("mount_failed")
 

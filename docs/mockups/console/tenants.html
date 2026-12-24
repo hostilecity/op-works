@@ -21,6 +21,7 @@
 </nav>
 <main style="flex:999 1 560px;min-width:0;padding:16px 24px 28px;display:flex;flex-direction:column;gap:20px">
 <div class="ip">
+<p class="note"><strong>Superseded (owner, 2026-12-23):</strong> the list is <a href="tenants-v2.html">tenants-v2.html</a> now (TENANTS-LIST-V2).</p>
 <p class="note">TENANT-RENAME and TENANT-CREATE (ADR 0023, owner, 2026-12-13): Projects becomes <strong>Tenants</strong>. The four former projects are <strong>legacy tenants</strong>, tagged Legacy wherever their name shows: no VLAN, no new VMs, never converted; their VMs move out one at a time. New tenants are made here, each with its own VLAN, /28 and Terraform root under <code>tf-config/tenants/</code>. A new tenant may share a legacy tenant's name: below, <strong>fleet</strong> is both. Their pages are <a href="tenant.html">/tenants/fleet</a> and <a href="tenant-legacy.html">/tenants/legacy/fleet</a>. Replaces <code>projects.html</code>.</p>
 <nav class="crumb" aria-label="Breadcrumb">Infrastructure</nav>
 <div class="head"><div><div class="title"><h1>Tenants</h1></div>

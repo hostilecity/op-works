@@ -38,12 +38,12 @@ RSpec.describe "Detach runs" do
   end
 
   # Main once it is merged: db-1's file without the volume, and its volumes file with it.
-  def kept_on_main!(attached: [ data ], kept: [ logs.except("unit") ])
+  def kept_on_main!(attached: [ data ], kept: [ logs.except("unit") ], at: "files")
     own = Generated::InstanceFile.new(tenant: "legacy/fleet", **values.merge("volumes" => attached).symbolize_keys)
     left = Generated::VolumesFile.new(tenant: "legacy/fleet", name: "db-1", volumes: [ logs.except("unit") ])
-    FileUtils.mkdir_p(fake.join("files", own.path).dirname)
-    fake.join("files", own.path).write(own.content)
-    kept.any? ? fake.join("files", left.path).write(left.content) : FileUtils.rm_f(fake.join("files", left.path))
+    FileUtils.mkdir_p(fake.join(at, own.path).dirname)
+    fake.join(at, own.path).write(own.content)
+    kept.any? ? fake.join(at, left.path).write(left.content) : FileUtils.rm_f(fake.join(at, left.path))
   end
 
   def service_on_logs!
@@ -178,6 +178,7 @@ RSpec.describe "Detach runs" do
         -> { host.vm!("web-9", system, logs_disk, id: "vm-9") } => "web-9 has logs now. Take it off there in ESXi, then try again",
         -> { host.errors[:machine] = VsphereGuestinfo::Error.new("the host answered HTTP 503: busy") } => "vSphere said: busy",
         -> { plan_json(detach_plan(extra: [ other ])) } => "The plan would also update module.lb.cloudflare_record.this[0]. Finish the other change first, then try again",
+        -> { plan_json(detach_plan(before: [ disk("", 0, 0), disk("data", 1, 1), disk("logs", 3, 2) ])) } => "db-1 was made again, or its disks were moved, since this was approved: try again",
         -> { plan_json(detach_plan(id: "vm-2")) } => "db-1 was made again, or its disks were moved, since this was approved: try again" }.each do |wrong, why|
         host.vms = {}
         host.vm!("db-1", system, data_disk, logs_disk)
@@ -428,6 +429,13 @@ RSpec.describe "Detach runs" do
         expect(page.status).to eq([ "ok", "Done" ])
       end
 
+      it "is over then though the datastore can't be read" do
+        host.vm!("db-1", system, data_disk)
+        host.errors[:file?] = VsphereGuestinfo::Error.new("the host answered HTTP 503: busy")
+        expect(try_again!).to have_attributes(state: "applied", failure: nil)
+        expect(held?).to be(false)
+      end
+
       it "asks nothing while main has the volume on the instance, or nowhere" do
         kept_on_main!(attached: [ data, logs ])
         expect(try_again!).to have_attributes(state: "failed", failure: "Main still has logs on db-1. Put main right, then try again")
@@ -445,14 +453,20 @@ RSpec.describe "Detach runs" do
     it "stops when a service's data is on the volume, before it is unmounted" do
       service_on_logs!
       merged_by_hand
-      expect(apply!.failure).to eq("PostgreSQL data directory is on /srv/logs: it can't be detached while a service uses it")
+      expect(apply!.failure).to eq("PostgreSQL data directory is on /srv/logs: it can't be detached while a service uses it. Change that on main, or take logs off db-1 in ESXi, then try again")
       expect([ guest.calls, off?, held? ]).to eq([ [], false, true ])
+      # The merged commit still has it; main doesn't any more.
+      later = Generated::ServicesFile.new(tenant: "legacy/fleet", name: "db-1", services: { "docker" => {} }, catalog: ServiceCatalog.new(Rails.root.join("..")))
+      FileUtils.mkdir_p(fake.join("latest", later.path).dirname)
+      fake.join("latest", later.path).write(later.content)
+      expect(try_again!.state).to eq("applied")
+      expect(off?).to be(true)
     end
 
     it "doesn't take an instance that is off for one this change unmounted it on" do
       merged_by_hand
       host.vm!("db-1", system, data_disk, logs_disk, power: "poweredOff")
-      expect(apply!.failure).to eq("Start db-1 first, then try again")
+      expect(apply!.failure).to eq("Start db-1 first, then try again. If it can't start, take logs off it in ESXi, then try again")
       expect([ guest.calls, host.calls.include?(:take_off) ]).to eq([ [], false ])
       host.vm!("db-1", system, data_disk, logs_disk)
       expect(try_again!.state).to eq("applied")
@@ -668,6 +682,77 @@ RSpec.describe "Detach runs" do
       expect(try_again!.state).to eq("applied")
     end
 
+    # What `proven` stands for, from the real sequence rather than written by hand.
+    describe "with the instance off by then" do
+      def turned_off = host.vm!("db-1", system, data_disk, logs_disk, power: "poweredOff")
+
+      let(:start) { "Start db-1 first, then try again. If it can't start, take logs off it in ESXi, then try again" }
+
+      it "goes on from an unmount this change proved" do
+        host.errors[:having] = [ nil, VsphereGuestinfo::Error.new("the host answered HTTP 503: busy") ] # the final checks', then after the merge
+        expect(apply!).to have_attributes(state: "failed", merge_sha:, unmounted?: true)
+        expect(change.detach_fact("proven")).to be(true)
+        turned_off
+        expect(try_again!.state).to eq("applied")
+        expect([ off?, guest.calls ]).to eq([ true, [ [ :unmount, "--prove" ] ] ])
+      end
+
+      it "doesn't once the volume was to be mounted again, whether that failed or the worker died in it" do
+        [ -> { guest.mounts = false }, -> { allow(guest).to receive(:mount) { raise Runs::Ended } } ].each do |mount|
+          RootHold.delete_all
+          host.vm!("db-1", system, data_disk, logs_disk)
+          change.update_columns(state: "applying", approved_plan_hash: change.plan_hash)
+          merged!("unmounted")
+          mount.call
+          host.errors[:take_off] = [ VsphereDisks::TaskDenied.new("Permission to perform this operation was denied.") ]
+          expect(try_again!.unmounted?).to be(true)
+          expect(change.detach_fact("proven")).to be_nil
+          died if change.reload.apply_run.running?
+          turned_off
+          expect(try_again!.failure).to eq(start)
+          expect(off?).to be(false)
+        end
+      end
+
+      it "doesn't once a later proof found something that holds the volume" do
+        guest.says = [ nil, "/srv/logs was unmounted, but it is still mounted for the container app-web" ]
+        apply!
+        turned_off
+        expect(try_again!.failure).to eq(start)
+      end
+
+      it "doesn't for one that is suspended" do
+        merged!("unmounted")
+        host.vm!("db-1", system, data_disk, logs_disk, power: "suspended")
+        expect(try_again!.failure).to eq(start)
+        expect(guest.calls).to be_empty
+      end
+    end
+
+    it "looks at main as it is right before the disk goes, whatever was approved: it must have the volume off db-1, and keep it" do
+      merged!("unmounted")
+      guest.before_unmount = -> { kept_on_main!(attached: [ data, logs ], at: "latest") } # main changes meanwhile
+      expect(try_again!.failure).to eq("Main still has logs on db-1. Put main right, then try again")
+      expect([ host.calls.include?(:take_off), guest.calls.size, says[1] ]).to eq([ false, 1, safe ])
+      expect(try_again!.failure).to include("Main still has logs on db-1")
+      expect(guest.calls.size).to eq(1) # nor is anything unmounted for it
+      guest.before_unmount = nil
+      kept_on_main!(at: "latest")
+      expect(try_again!.state).to eq("applied")
+    end
+
+    it "is over once the disk is off, though the datastore can't be read" do
+      host.errors[:file?] = Integrations::Http::Unreachable.new("esxi.lan didn't answer")
+      expect(apply!).to have_attributes(state: "applied", failure: nil)
+      expect([ held?, page.notice ]).to eq([ false, nil ])
+      expect(lines(change.apply_run)).to include("Couldn't look for #{path} on the datastore: vSphere said: esxi.lan didn't answer.")
+    end
+
+    it "says that it is off when only what follows is left" do
+      merged!("detached")
+      expect(says[1]).to eq("logs is off db-1.")
+    end
+
     it "never takes a disk off a VM that was off when it was read and is on by then" do
       merged!("unmounted")
       host.vm!("db-1", system, data_disk, logs_disk, power: "poweredOff")
@@ -686,7 +771,7 @@ RSpec.describe "Detach runs" do
       host.errors[:take_off] = [ VsphereDisks::TaskDenied.new("Permission to perform this operation was denied.") ]
       apply!
       host.vm!("db-1", system, data_disk, logs_disk, power: "poweredOff")
-      expect(try_again!.failure).to eq("Start db-1 first, then try again")
+      expect(try_again!.failure).to eq("Start db-1 first, then try again. If it can't start, take logs off it in ESXi, then try again")
       expect(off?).to be(false)
     end
 
@@ -725,7 +810,9 @@ RSpec.describe "Detach runs" do
         change.update_columns(state: "applying", approved_plan_hash: change.plan_hash, approved_head_sha: approved_sha, detach_facts: { "vm" => "vm-1", "unit" => 2 })
         merged!("unmounted")
         host.vm!("db-1", system, data_disk, FakeDisks.disk(4, file), id: vm)
+        was = change.plan_hash
         expect(try_again!).to have_attributes(state: "waiting_for_approval", failure: why, unmounted?: false, detach_facts: { "vm" => vm, "unit" => 4 })
+        expect(change.approve!(actor: operator, plan_hash: was)).to be(false) # the unit is part of what is approved
         expect(change.approve!(actor: operator, plan_hash: change.plan_hash)).to be_truthy
         expect(apply!.state).to eq("applied")
         expect(guest.calls.last).to eq([ :unmount, "--prove" ])
