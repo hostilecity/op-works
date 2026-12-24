@@ -34,7 +34,7 @@ Nothing here is decided. Each has a suggestion.
 | It can't | So |
 |---|---|
 | Install Cloudflare Tunnel: Cloudflare's signing key isn't in the role | A pull request adds `ansible/roles/cloudflare_tunnel/files/cloudflare-main.gpg` first. The role's `defaults/main.yml` says how |
-| Take over a hostname that points to another tunnel, **until TUNNEL-ROUTE-TAKEOVER is merged and deployed** | Wait for it. Without it you'd delete the record first: the hostname is down until the change is applied, and for the console's own you couldn't open the page to approve it |
+| Take over a hostname that points to another tunnel, **until TUNNEL-ROUTE-TAKEOVER (#513) is merged and deployed** | Wait for it. Without it you'd delete the record first: the hostname is down until the change is applied, and for the console's own you couldn't open the page to approve it |
 | Take over any other record: one that isn't proxied, or doesn't point to a tunnel | Delete it in Cloudflare, then add the route. That name is down in between |
 | Adopt the tunnel you made by hand | The new one is another tunnel. The old one keeps running beside it, which is also the way back |
 | Serve two zones from one tunnel | Names in `getshadetree.com` need a second tunnel, on another instance whose own DNS name is in that zone |
