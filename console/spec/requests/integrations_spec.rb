@@ -281,7 +281,7 @@ RSpec.describe "Integrations", :signed_in, type: :request do
 
   it "saves the GitHub App with a code, its key write-only, and lists it, with no GitHub token" do
     get edit_integration_path("github_app")
-    expect(page.at_css("#edit_heading").text).to eq("GitHub")
+    expect(page.at_css("h1").text).to eq("GitHub")
     expect(page.css(".flex-wrap > div > label").map(&:text)).to eq([ "App ID", "Infrastructure repository" ])
     expect(page.at_css("#integration_settings_repository")["placeholder"]).to eq("owner/name")
     expect(page.at_css("#integration_secret")).to have_attributes(name: "textarea").and(satisfy { _1["rows"] == "3" })

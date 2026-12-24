@@ -256,7 +256,7 @@ RSpec.describe "The authenticator code dialog", type: :system do
     expect(page).to have_text("Saved GitHub. Testing it now.")
     expect(find_field("Private key").value).to eq("")
     fill_in "Private key", with: "typed, then left"
-    click_on "← Integrations"
+    find(".back").click
     expect(page).to have_css("h1", text: "Settings")
     page.go_back
     expect(page).to have_field("Private key", with: "")

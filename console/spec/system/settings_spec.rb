@@ -12,7 +12,7 @@ RSpec.describe "Settings", type: :system do
     expect(page).to have_css(".tn .stt.bad", text: "Not working")
     expect_to_fit
     visit edit_integration_path("opnsense")
-    expect(page).to have_css("h1", text: "Settings")
+    expect(page).to have_css("h1", text: "OPNsense")
     expect_to_fit
   end
 

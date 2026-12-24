@@ -1,4 +1,4 @@
-<%# One integration (mockup integrations.html, cards A to D): its settings, a write-only credential, and its last test. %>
+<%# One integration (NEW-LOOK, P1-INTEGRATIONS): its settings, a write-only credential, and its last test. %>
 <% content_for :title, "#{@integration.label} · Settings" %>
 <% content_for :own_header, "1" %>
 <%# Its credential stays out of Turbo's cache, which keeps what a text area holds (CODE-DIALOG). %>
@@ -6,12 +6,12 @@
 <% catalog = @integration.catalog %>
 <% errors = @errors || {} %>
 <div class="tl">
-<%= render "integrations/top" %>
-<p class="mb-4"><%= link_to "← Integrations", integrations_path, class: "text-primary" %></p>
-<div class="flex flex-wrap gap-4">
-  <div class="flex min-w-0 flex-[1_1_520px] flex-col gap-4">
+<%= render "shared/page_top", title: @integration.label, facts: catalog.purpose, back: [ "Integrations", integrations_path ], tile: page_tile(IntegrationsHelper::ICONS.fetch(@integration.provider), :blu) %>
+<div hidden><%= turbo_stream_from @integration, :check if @integration.persisted? %></div>
+<div class="two">
+  <div class="side">
     <section class="card flex flex-col gap-3" aria-labelledby="edit_heading">
-      <h2 id="edit_heading" class="text-base font-medium"><%= @integration.label %></h2>
+      <div class="ch"><h2 id="edit_heading">Connection</h2></div>
       <% if errors.any? %>
         <div class="notice-alert" role="alert">Nothing was saved. <%= pluralize(errors.size, "field") %> to fix below.</div>
       <% end %>
@@ -81,14 +81,13 @@
     </section>
     <% unless catalog.compact %>
       <section class="card flex flex-col gap-3" aria-labelledby="checks_heading">
-        <h2 id="checks_heading" class="text-base font-medium">What the test checks</h2>
+        <div class="ch"><h2 id="checks_heading">What the test checks</h2></div>
         <ul class="list-disc pl-5"><% catalog.checks.each do |check| %><li><%= check %></li><% end %></ul>
         <p class="hint">The worker runs it, since only it can open the credential. A save tests again.</p>
       </section>
     <% end %>
   </div>
-  <div class="flex min-w-0 flex-[1_1_360px] flex-col gap-4">
-    <%= turbo_stream_from @integration, :check if @integration.persisted? %>
+  <div class="side">
     <%= render "integrations/check", integration: @integration %>
   </div>
 </div>

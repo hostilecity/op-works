@@ -10,7 +10,7 @@
   <% turbo_refreshes_with method: :morph, scroll: :preserve %>
 <% end %>
 <div class="chg">
-  <nav class="chg-crumb" aria-label="Breadcrumb"><%= link_to "Activity", activity_path %> <span aria-hidden="true">/</span> <span>Change #<%= @change.id %></span></nav>
+  <nav class="chg-crumb" aria-label="Breadcrumb"><%= link_to activity_path do %><%= icon(:next, size: 15) %>Activity<% end %> <span>Change #<%= @change.id %></span></nav>
   <header class="chg-head">
     <div class="chg-title">
       <h1><%= page.headline %></h1>

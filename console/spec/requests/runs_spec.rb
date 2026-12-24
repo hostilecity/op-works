@@ -1,6 +1,6 @@
 require "rails_helper"
 
-# A run's page (P1-RUNS, ACTIVITY-CHANGES; mockup run-v2.html).
+# A run's page (P1-RUNS, ACTIVITY-CHANGES; NEW-LOOK).
 RSpec.describe "Runs", :signed_in, type: :request do
   def page = Nokogiri::HTML(response.body)
 
@@ -20,9 +20,8 @@ RSpec.describe "Runs", :signed_in, type: :request do
     expect(response).to have_http_status(:ok)
     expect(page.css("h1").map(&:text)).to eq([ "Checking for drift in fleet (Legacy)" ])
     expect(text("title")).to eq("Checking for drift in fleet (Legacy) · Homelab Cloud")
-    expect(text("#run_#{run.id}_header")).to eq("Checking for drift in fleet (Legacy) Running Started by operator@example.com, 21 Dec 06:10 UTC · tenant fleet (Legacy) Legacy")
-    expect(text(".chg-crumb")).to eq("Checks and backups / Run ##{run.id}")
-    expect(page.at_css(".chg-crumb a")["href"]).to eq(other_activity_path)
+    expect(text("#run_#{run.id}_header")).to eq("Checks and backups Checking for drift in fleet (Legacy) Started by operator@example.com, 21 Dec 06:10 UTC · tenant fleet (Legacy) Legacy Running")
+    expect(page.at_css(".back")["href"]).to eq(other_activity_path)
     expect(text("nav[aria-label=Main] a[aria-current=page]")).to eq("Activity")
     expect(page.at_css("#technical_details")["open"]).to be_nil
     expect(details).to include("Job type" => "plan", "Root" => "fleet (Legacy) Legacy", "Secrets, by name" => "vsphere_password", "Commit" => "a1b2c3d4e5f6", "Worker" => "console-worker:42")
@@ -38,14 +37,14 @@ RSpec.describe "Runs", :signed_in, type: :request do
                    started_at: 2.minutes.ago, finished_at: 98.seconds.ago, **Run.starter_columns(Audit::SYSTEM))
     get run_path(run)
     expect(text("h1")).to eq("Checked backups on db-1")
-    expect(text(".chg-meta")).to match(/\AStarted automatically, .+ UTC · took 22s · tenant fleet/)
-    expect(page.css("#run_result .chg-diff > *").map(&:text)).to eq([ "Result", "Backups are current", "pg_dump, newest today" ])
+    expect(text("#run_facts")).to match(/\AStarted automatically, .+ UTC · took 22s · tenant fleet/)
+    expect(page.css("#run_result h2, #run_result .said > *").map(&:text)).to eq([ "Result", "Backups are current", "pg_dump, newest today" ])
     run.update!(summary: "No changes.")
     get run_path(run)
-    expect(page.css("#run_result .chg-diff > *").map(&:text)).to eq([ "Result", "No changes" ])
+    expect(page.css("#run_result h2, #run_result .said > *").map(&:text)).to eq([ "Result", "No changes" ])
     run.update!(summary: "Restored two databases:\napp, billing.")
     get run_path(run)
-    expect(page.at_css("#run_result .run-said").text).to eq("Restored two databases:\napp, billing.")
+    expect(page.at_css("#run_result .said").text).to eq("Restored two databases:\napp, billing.")
   end
 
   it "shows why a run failed, a link to an apply's plan, and an empty log plainly" do
@@ -60,10 +59,10 @@ RSpec.describe "Runs", :signed_in, type: :request do
     RunLog.new(run).console("Failed: terraform exited with status 1")
     run.update!(summary: "terraform exited with status 1")
     get run_path(run)
-    expect(text(".run-why")).to eq("terraform exited with status 1")
+    expect(text("#run_failure")).to eq("terraform exited with status 1")
     expect(page.at_css("#run_result")).to be_nil # said above already
     get run_path(make_run)
-    expect(text("#run_#{Run.last.id}_header")).to start_with("Check for drift in fleet (Legacy) Queued Asked for by operator@example.com")
+    expect(text("#run_#{Run.last.id}_header")).to start_with("Checks and backups Check for drift in fleet (Legacy) Asked for by operator@example.com").and end_with("Queued")
     expect(page.text).to include("The log starts when the worker picks this run up.")
   end
 
@@ -75,7 +74,8 @@ RSpec.describe "Runs", :signed_in, type: :request do
     [ named, step ].each do |run|
       get run_path(run)
       expect(text("#run_change")).to eq("Part of Retire db-1 Rejected")
-      expect(text(".chg-crumb")).to eq("Activity / Change ##{change.id} / Run ##{run.id}")
+      expect(page.at_css(".back")).to have_attributes(text: "Change ##{change.id}").and(satisfy { _1["href"] == change_request_path(change) })
+      expect(details["Run"]).to eq("##{run.id}")
     end
   end
 
