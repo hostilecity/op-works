@@ -5,15 +5,19 @@
 <% result = second_factor_result %>
 <% enrolled = result&.status != :not_enrolled %>
 <% content_for :title, enrolled ? "Enter your code to #{asked.words}" : "Set up an authenticator first" %>
+<% content_for :own_header, "1" %>
 <% turbo_exempts_page_from_cache %>
-<section class="card flex max-w-2xl flex-col gap-3">
+<div class="tl">
+  <%= render "shared/page_top", title: content_for(:title), tile: page_tile(:key, :blu) %>
+  <div class="form-side">
+<section class="card flex flex-col gap-3">
   <% if !enrolled %>
     <p>Nothing was done. You need an authenticator app to <%= asked.words %>.</p>
-    <div class="flex flex-wrap gap-2"><%= link_to "Set one up", account_path, class: "btn" %><%= link_to "Cancel", asked.back, class: "btn-outline" %></div>
+    <div class="flex flex-wrap gap-2"><%= link_to "Set one up", account_path, class: "btn" %><%= link_to "Cancel", asked.back, class: "bo" %></div>
   <% elsif result&.status == :locked %>
     <div role="alert"><%= status(:fail, second_factor_problem) %></div>
     <p>Nothing was done.</p>
-    <div><%= link_to "Back", asked.back, class: "btn-outline" %></div>
+    <div><%= link_to "Back", asked.back, class: "bo" %></div>
   <% else %>
     <%= form_with url: request.path, method: request.request_method_symbol, class: "flex flex-col items-start gap-2", data: { turbo: false } do %>
       <%= second_factor_carried(asked.carried) %>
@@ -32,7 +36,9 @@
       <%= text_field_tag SecondFactorRequired::PARAM, nil, id: "second_factor_code", class: "field-input h-12 w-[260px] max-w-full text-[19px] tracking-[.08em]", autocomplete: "one-time-code", maxlength: 16,
             required: true, spellcheck: false, autocapitalize: "characters", autofocus: asked.secrets.none?, "aria-invalid": ("true" if second_factor_problem), "aria-describedby": ("second_factor_problem" if second_factor_problem) %>
       <% if second_factor_problem %><div role="alert" id="second_factor_problem"><%= status(:fail, second_factor_problem) %></div><% end %>
-      <div class="mt-2 flex flex-wrap gap-2"><button type="submit" class="btn"><%= asked.button %></button><%= link_to "Cancel", asked.back, class: "btn-outline" %></div>
+      <div class="mt-2 flex flex-wrap gap-2"><button type="submit" class="btn"><%= asked.button %></button><%= link_to "Cancel", asked.back, class: "bo" %></div>
     <% end %>
   <% end %>
 </section>
+  </div>
+</div>

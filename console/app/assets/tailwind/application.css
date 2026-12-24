@@ -32,13 +32,13 @@
   .data-table th { @apply border-b border-line px-3 py-2.5 text-left text-xs font-medium whitespace-nowrap text-ink; }
   .data-table td { @apply border-b border-line-soft px-3 py-2.5 text-ink-soft; }
   .data-table tr:hover td { @apply bg-row; }
-  .btn { @apply inline-flex cursor-pointer items-center justify-center gap-2.5 rounded bg-primary px-4.5 py-2 font-medium text-white no-underline hover:bg-primary-dark disabled:cursor-not-allowed disabled:opacity-45; }
-  .btn-outline { @apply inline-flex cursor-pointer items-center justify-center rounded border border-line bg-white px-4.5 py-2 font-medium text-primary no-underline hover:bg-primary-soft; }
-  .btn-danger-outline { @apply inline-flex cursor-pointer items-center justify-center rounded border border-[#f0c2c2] bg-white px-4.5 py-2 font-medium text-fail no-underline hover:bg-[#fdecec]; }
-  .btn-danger { @apply inline-flex cursor-pointer items-center justify-center rounded bg-fail px-4.5 py-2 font-medium text-white disabled:cursor-not-allowed disabled:opacity-45; }
-  .field-input { @apply w-full rounded border border-line bg-white px-3 py-2 text-ink aria-invalid:border-fail; }
-  .notice-alert { @apply flex items-start gap-1.5 rounded bg-[#fce8e6] px-3 py-2.5 text-[#a50e0e]; }
-  .notice-info { @apply flex items-start gap-1.5 rounded bg-hover px-3 py-2.5 text-ink; }
+  .btn { @apply inline-flex cursor-pointer items-center justify-center gap-2.5 rounded-lg bg-primary px-4.5 py-2 font-medium text-white no-underline hover:bg-primary-dark disabled:cursor-not-allowed disabled:opacity-45; }
+  .btn-outline { @apply inline-flex cursor-pointer items-center justify-center rounded-lg border border-line bg-white px-4.5 py-2 font-medium text-primary no-underline hover:bg-primary-soft; }
+  .btn-danger-outline { @apply inline-flex cursor-pointer items-center justify-center rounded-lg border border-[#f0c2c2] bg-white px-4.5 py-2 font-medium text-fail no-underline hover:bg-[#fdecec]; }
+  .btn-danger { @apply inline-flex cursor-pointer items-center justify-center rounded-lg bg-fail px-4.5 py-2 font-medium text-white disabled:cursor-not-allowed disabled:opacity-45; }
+  .field-input { @apply w-full rounded-lg border border-line bg-white px-3 py-2 text-ink aria-invalid:border-fail; }
+  .notice-alert { @apply flex items-start gap-1.5 rounded-lg bg-[#fce8e6] px-3 py-2.5 text-[#a50e0e]; }
+  .notice-info { @apply flex items-start gap-1.5 rounded-lg bg-hover px-3 py-2.5 text-ink; }
   .hint { @apply text-muted; }
   /* The top bar's bell (TOPBAR-BELL; mockups topbar-bell.html, topbar-bell-empty.html with topbar.css): a count badge,
      and a panel listing what needs the owner. On a phone the panel is a full-width sheet under the top bar, over a dimmed
@@ -75,8 +75,6 @@
   }
   /* A disk's bar on its instance's Disks tab. */
   /* Instances (INSTANCES-TABLE; mockup instances-v2.html with instances-table.css). On a phone each row is a card. */
-  .list-filters { @apply flex flex-wrap items-center gap-2; }
-  .list-select { @apply h-9 rounded-md border border-line bg-white px-2 text-ink; }
   .inst-sub { @apply mt-0.5 block text-xs text-muted; }
   .inst-lock { @apply ml-1.5 inline-flex align-[-2px] text-muted; }
   .dot-status { @apply inline-flex items-center gap-1.5 whitespace-nowrap; }
@@ -107,6 +105,8 @@
 
   /* The redrawn screens' page: its own headline, on white as every screen is (owner, 2026-12-24). Overview's is below. */
   .tl, .ov { flex: 1; min-width: 0; margin: -16px -24px -28px; padding: 28px 32px 40px; background: #fff; }
+  /* What an action answered, over the page and in line with it. */
+  main:has(> :is(.tl, .ov)) > :is(.notice-alert, .notice-info) { margin: 8px 8px 0; }
 
   /* The look every list shares (NEW-LOOK; mockups tenants-v2.html with tenants-v2.css, *-v3.html with new-look.css), under
      .tl: the header, tabs, the filter row, rows with a tile and one status. A list's own columns are its .c-* class's. */
@@ -212,6 +212,7 @@
   /* Beside the menu there is no room for columns: cards, the status under the name. */
   @media (max-width: 960px) {
     .tl { padding: 20px 14px 32px; }
+    main:has(> :is(.tl, .ov)) > :is(.notice-alert, .notice-info) { margin: 0 -10px; }
     .tl h1 { font-size: 24px; }
     .tl .top { flex-wrap: wrap; gap: 12px; margin-bottom: 16px; }
     .tl .ax { margin: 0; flex: 1 1 100%; }
@@ -489,8 +490,10 @@
   .tl .kv + .det, .tl .det + .det { margin-top: 14px; }
   .tl .img-packages { max-height: 24rem; overflow: auto; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
   .tl .run-log { padding: 0; overflow: hidden; }
+  .tl .run-log ol:not(:has(li)) { display: none; } /* until a line comes */
   .tl .run-log > .none { padding: 0 24px 16px; }
   .tl .card.flex > .ch { margin-bottom: 2px; }
+  .tl .form-side { max-width: 860px; }
   @media (max-width: 480px) {
     .tl .kv dd.only { grid-column: 1; }
     .tl .ask-row .btn, .tl .lead-card form { width: 100%; justify-content: center; }
