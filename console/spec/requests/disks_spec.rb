@@ -69,7 +69,7 @@ RSpec.describe "Disks", :signed_in, type: :request do
     expect(page.css(".cols span").map(&:text)).to eq([ "Disk", "Instance", "Use", "Full by", "Holds" ])
     said = rows.map { |row| %w[.c-disk .c-inst .c-use .c-full .c-act].map { row.at_css(_1).text.squish } }
     expect(said).to eq([
-      [ "System disk System, 40 GB, at /", "runner-1 build", "37.6 of 40 GB", 8.days.from_now.utc.strftime("%-d %B"), "Grow" ],
+      [ "System disk System, 40 GB, at /", "runner-1 build", "37.6 of 40 GB", (60 * 2.4 / 17.6).days.from_now.utc.strftime("%-d %B"), "Grow" ],
       [ "System disk System, 20 GB, at /", "db-1 shop", "7.6 of 20 GB", "Not soon", "" ],
       [ "orders Volume, 100 GB, at /srv/orders", "db-1 shop", "71 of 100 GB", 82.days.from_now.utc.strftime("%B %Y"), "" ],
       [ "System disk System, 40 GB, at /", "ledger-db payments", "12 of 40 GB", "Not soon", "" ],
