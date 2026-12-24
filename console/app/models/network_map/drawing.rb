@@ -70,7 +70,10 @@ class NetworkMap::Drawing
     end
   end
 
-  # The lanes' cards in order: those with lines first, by name, then each swap of two that shortens the lines, until none
+  # Swaps of two rows are tried in each lane, and in several at once.
+  SWAPPED = [ 0, 1, 2 ].then { |lanes| (1..3).flat_map { lanes.combination(_1).to_a } }.freeze
+
+  # The lanes' cards in order: those with lines first, by name, then each swap that shortens the lines, until none
   # does. The same tenants and rules always come out the same.
   def arrange
     joined = @pairs.flat_map { [ _1.from, _1.to ] }.to_set
@@ -80,14 +83,14 @@ class NetworkMap::Drawing
     best = cost(lanes)
     loop do
       better = false
-      lanes.each do |cards|
-        (0...cards.size).to_a.combination(2) do |a, b|
-          cards[a], cards[b] = cards[b], cards[a]
-          now = cost(lanes)
-          if now < best then best, better = now, true
-          else cards[a], cards[b] = cards[b], cards[a]
-          end
-        end
+      (0...lanes.map(&:size).max.to_i).to_a.combination(2).to_a.product(SWAPPED) do |(a, b), which|
+        cards = lanes.values_at(*which)
+        next unless cards.all? { _1.size > b }
+
+        swap = -> { cards.each { |lane| lane[a], lane[b] = lane[b], lane[a] } }
+        swap.call
+        now = cost(lanes)
+        now < best - 0.0001 ? (best, better = now, true) : swap.call
       end
       break lanes unless better
     end

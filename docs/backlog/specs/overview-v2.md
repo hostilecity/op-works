@@ -39,3 +39,28 @@ On the way there he decided:
 - No line crosses a card, whatever the tenants and rules.
 - It reads well with 6, 15 and 30 tenants, as lines or as cards.
 - Nothing new is polled, and the number of queries doesn't grow with the tenants.
+
+## As built
+
+**What needs him** is the bell's own list (`NeedsYouHelper`), in another order. An instance used to be one item in the bell with everything wrong with it; now each trouble is one, and several instances with the same trouble share it, so that both count the same.
+
+| First: failures | Then | Last: what can wait |
+|---|---|---|
+| A change that stopped | A change to approve | A tenant whose interface he must assign |
+| A run that failed and wasn't run again; failed drift checks of several tenants are one | | A database with no backup, or none yet |
+| Backups: a problem, a failed check, a failed restore test | | An instance suspended, not created, not in git, in an unknown state or changed outside the console |
+| An instance that is off | | A disk past 80% |
+| A disk about to fill | | Services edited by hand or out of step |
+| Services that couldn't be checked; a fleet agent offline | | A fleet agent that hasn't reported lately |
+
+- **"3 instances need a restart" isn't built.** Nothing records that an instance needs one.
+- **Everything is running well** needs a worker that is there, and for each instance a plan, a services check and a backup check of the last two days, where it has any, and a disk measured in the last three.
+- **Room for more instances** isn't said: no size is the default one, so there is nothing honest to count in.
+
+**The network** (`NetworkMap`, `NetworkMap::Drawing`) is laid out on the server, as SVG.
+
+- A line goes within a gutter, down between two cards of a lane, or across Protected in the gap under a row, so it can't cross a card. Lines may cross each other.
+- Rows are swapped while that shortens the lines, so tenants that reach each other come to be near.
+- It becomes cards, each with its words, past six rows in a lane, when a line's ports have no room, or when the page is too narrow.
+- A tenant's card follows from [the Tenants list](tenants-list-v2.md): the same 13 places, posture icons and words.
+- A rule from an instance on a legacy network, or from the network itself, comes from Legacy. So does access to an instance there, from its own access file.

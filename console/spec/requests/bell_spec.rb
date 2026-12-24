@@ -150,19 +150,20 @@ RSpec.describe "The bell", :signed_in, type: :request do
     waiting = change("waiting")
     run(job_type: "propose", parameters: { "root" => "legacy/fleet", "change_request" => waiting.id })
     load
-    expect(groups.keys).to eq([ "Waiting for your approval (1)", "Other activity that failed (3)" ])
-    expect(groups["Other activity that failed (3)"]).to eq([
-      "Failure: Couldn't read the firewall's aliases the worker hit an error, 12 Dec 13:20 UTC; not run again since Log →",
-      "Failure: Couldn't check for drift in shadetree (Legacy) shadetree (Legacy) Legacy · a command exited with an error, 12 Dec 13:20 UTC; not run again since Log →",
-      "Failure: Couldn't check for drift in fleet (Legacy) fleet (Legacy) Legacy · another apply holds the Terraform root, 12 Dec 13:20 UTC; not run again since Log →"
+    expect(groups.keys).to eq([ "Waiting for your approval (1)", "Other activity that failed (2)" ])
+    expect(groups["Other activity that failed (2)"]).to eq([
+      "Failure: Couldn't check 2 tenants for drift fleet (Legacy) and shadetree (Legacy) See them →", # one cause mostly stops them all
+      "Failure: Couldn't read the firewall's aliases the worker hit an error, 12 Dec 13:20 UTC; not run again since Log →"
     ])
-    expect(item("drift in fleet")["href"]).to eq(run_path(fleet))
+    expect(item("for drift")["href"]).to eq(other_activity_path(type: "plan", state: "failed"))
     expect(item("aliases")["href"]).to eq(run_path(sync))
-    expect(item("drift in shadetree")["href"]).to eq(run_path(shadetree))
+    get item("for drift")["href"]
+    expect(page.css("ol.acts a").pluck("href")).to include(run_path(fleet), run_path(shadetree))
 
     run(state: "succeeded")
     load
-    expect(groups["Other activity that failed (2)"].size).to eq(2)
+    expect(groups["Other activity that failed (2)"]).to include("Failure: Couldn't check for drift in shadetree (Legacy) shadetree (Legacy) Legacy · a command exited with an error, 12 Dec 13:20 UTC; not run again since Log →")
+    expect(item("drift in shadetree")["href"]).to eq(run_path(shadetree))
   end
 
   # A failure is in the bell once: as its change's item while that change's page says it needs attention (owner,
@@ -371,7 +372,7 @@ RSpec.describe "The bell", :signed_in, type: :request do
     expect(bell.css("a.bell-item").pluck("href")).not_to include(run_path(superseded))
   end
 
-  it "lists backup problems and failed restore tests of current instances with a policy, and instances needing attention without a Services chip about backups" do
+  it "lists backup problems and failed restore tests of current instances with a policy, and what else is wrong with an instance, those with the same in one item" do
     waiting = backed_up("alpha", status: "waiting", restore_test: "ok")
     broken = backed_up("bravo", status: "failed", restore_test: "failed", tenant: "legacy/shadetree", power_state: "off")
     backed_up("charlie", status: "ok")
@@ -383,22 +384,22 @@ RSpec.describe "The bell", :signed_in, type: :request do
     load
     expect(groups).to eq(
       "Backups (3)" => [
-        "Warning: alpha: no backup yet fleet (Legacy) Legacy · Status waiting., 12 Dec 12:20 UTC Backups →",
-        "Failure: bravo: backup check failed shadetree (Legacy) Legacy · Status failed., 12 Dec 12:20 UTC Backups →",
-        "Failure: bravo: restore test failed shadetree (Legacy) Legacy · Restore failed., 12 Dec 11:20 UTC Backups →"
+        "Warning: alpha has no backup yet fleet (Legacy) Legacy · Status waiting, 12 Dec 12:20 UTC Open →",
+        "Failure: Backup check of bravo failed shadetree (Legacy) Legacy · Status failed, 12 Dec 12:20 UTC Open →",
+        "Failure: Restore test of bravo failed shadetree (Legacy) Legacy · Restore failed, 12 Dec 11:20 UTC Open →"
       ],
-      "Instances needing attention (3)" => [
-        "Failure: bravo · shadetree (Legacy) Legacy Failure: Stopped Open →",
-        "Warning: foxtrot · fleet (Legacy) Legacy Warning: Configuration: 1 difference Open →",
-        "Failure: golf · fleet (Legacy) Legacy Failure: Stopped Open →"
+      "Instances needing attention (2)" => [
+        "Failure: 2 instances are off bravo and golf See them →",
+        "Warning: foxtrot was changed outside the console fleet (Legacy) Legacy · 1 difference Open →"
       ]
     )
-    expect(item("alpha: no backup yet")["href"]).to eq(instance_path(waiting, tab: "postgres", anchor: "backups"))
-    expect(item("bravo · shadetree")["href"]).to eq(instance_path(broken))
+    expect(item("alpha has no backup yet")["href"]).to eq(instance_path(waiting, tab: "postgres", anchor: "backups"))
+    expect(item("instances are off")["href"]).to eq(instances_path(show: "stopped"))
     expect(item("foxtrot")["href"]).to eq(instance_path(drifted, tab: "overview"))
-    expect(item("golf")["href"]).to eq(instance_path(stopped))
-    expect(item("foxtrot").css(".attention-chip .sr-only").map(&:text)).to eq([ "Warning: " ])
-    expect(item("golf").css("svg.bell-mark + .sr-only").map(&:text)).to eq([ "Failure: " ])
+    expect(item("instances are off").css("svg.bell-mark + .sr-only").map(&:text)).to eq([ "Failure: " ])
+    broken.update!(power_state: "on")
+    load
+    expect(item("golf is off")["href"]).to eq(instance_path(stopped))
   end
 
   it "keeps a Services chip's other reasons when it leaves out the backup failure the Backups group lists" do
@@ -406,18 +407,18 @@ RSpec.describe "The bell", :signed_in, type: :request do
     run = Run.create!(job_type: "service_check", parameters: {}, root: "legacy/fleet", state: "succeeded", **Run.starter_columns(Audit::SYSTEM))
     ServiceCheck.create!(tenant: "legacy/fleet", name: "india", run:, state: "drifted", changed_tasks: 3, checked_at: now - 1.hour)
     load
-    expect(groups["Backups (1)"]).to eq([ "Failure: india: backup check failed fleet (Legacy) Legacy · Status failed., 12 Dec 12:20 UTC Backups →" ])
-    expect(groups["Instances needing attention (1)"]).to eq([ "Warning: india · fleet (Legacy) Legacy Warning: Services: 3 tasks would change Open →" ])
-    expect(item("india · fleet")["href"]).to eq(instance_path(vm, tab: "services"))
+    expect(groups["Backups (1)"]).to eq([ "Failure: Backup check of india failed fleet (Legacy) Legacy · Status failed, 12 Dec 12:20 UTC Open →" ])
+    expect(groups["Instances needing attention (1)"]).to eq([ "Warning: india's services are out of step fleet (Legacy) Legacy · 3 tasks would change Open →" ])
+    expect(item("india's services")["href"]).to eq(instance_path(vm, tab: "services"))
   end
 
   it "shows an installed fleet agent offline on the Services chip when the backup problem beside it is listed under Backups" do
     vm = backed_up("juliet", status: "problem", fleet_host_id: 7, fleet_liveness: "offline", fleet_read_at: now - 1.hour)
     InstanceService.for(vm).update!(services: { "backup_agent" => { "databases" => [ "app" ] }, "fleet_agent" => {} })
     load
-    expect(groups["Backups (1)"]).to eq([ "Failure: juliet: backups need attention fleet (Legacy) Legacy · Status problem., 12 Dec 12:20 UTC Backups →" ])
-    expect(groups["Instances needing attention (1)"]).to eq([ "Failure: juliet · fleet (Legacy) Legacy Failure: Services: Agent offline Open →" ])
-    expect(item("juliet · fleet")["href"]).to eq(instance_path(vm, tab: "overview", anchor: "agent_heading"))
+    expect(groups["Backups (1)"]).to eq([ "Failure: Backups of juliet need attention fleet (Legacy) Legacy · Status problem, 12 Dec 12:20 UTC Open →" ])
+    expect(groups["Instances needing attention (1)"]).to eq([ "Failure: juliet's fleet agent is offline fleet (Legacy) Legacy Open →" ])
+    expect(item("juliet's fleet agent")["href"]).to eq(instance_path(vm, tab: "overview", anchor: "agent_heading"))
   end
 
   it "shows an instance's disk filling from only its first and latest samples, as Instances does from the whole window" do
@@ -429,7 +430,7 @@ RSpec.describe "The bell", :signed_in, type: :request do
       SizeSample.create!(tenant: "legacy/fleet", name: "data", kind: "database", subject: "app", bytes: 1.gigabyte, taken_at:)
     end
     load
-    expect(groups).to eq("Instances needing attention (1)" => [ "Failure: data · fleet (Legacy) Legacy Failure: Disk: 89% used Open →" ])
+    expect(groups).to eq("Instances needing attention (1)" => [ "Failure: data is almost out of disk fleet (Legacy) Legacy · 89% used, fills by December 17, 2026 Open →" ])
     expect(item("data")["href"]).to eq(instance_path(vm, tab: "disks"))
     get instances_path
     expect(page.css("tbody a.attention-chip").map { _1.text.squish }).to eq([ "Failure: Disk: 89% used" ])
@@ -456,6 +457,6 @@ RSpec.describe "The bell", :signed_in, type: :request do
     few = count.call
     19.times { |i| backed_up("vm#{i}", status: "waiting", restore_test: "failed", power_state: "off", tenant: %w[legacy/fleet legacy/shadetree legacy/platform legacy/homealert][i % 4]) }
     expect(count.call).to eq(few)
-    expect(bell.at_css(".bell-badge").text).to eq((2 + 19 * 3).to_s)
+    expect(bell.at_css(".bell-badge").text).to eq("4") # a row for each trouble: off, a backup problem, none yet, and restore tests
   end
 end

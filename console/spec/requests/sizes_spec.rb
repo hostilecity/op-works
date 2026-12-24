@@ -69,7 +69,7 @@ RSpec.describe "Sizes and capacity", :signed_in, type: :request do
     get root_path
     expect(page.css("[role=meter]").size).to eq(3)
     expect(page.at_css("[aria-label='vCPU reserved']")["aria-valuetext"]).to eq("9 of 10, 90%, past the 80% warning")
-    expect(page.at_css("a[href='#{sizes_path}']").text).to eq("Sizes and capacity →")
+    expect(page.at_css("a[href='#{sizes_path}']").text).to eq("Details")
   end
 
   it "adds, edits in place and removes sizes, each audited, refusing a used name or a bad number beside the field" do

@@ -1,0 +1,41 @@
+require "rails_helper"
+
+# The Overview in the browser (OVERVIEW-V2): what its stylesheet alone decides.
+RSpec.describe "Overview", type: :system do
+  before do
+    Heartbeat.beat!("worker")
+    sample_network!
+    Instance.where(name: %w[web-1 stats-1]).update_all(drift: [ { "kind" => "outside", "setting" => "Memory", "from" => "4 GB", "to" => "6 GB" } ])
+    { "lb" => "off", "proxy-1" => "suspended", "auth-1" => nil }.each { |name, power_state| Instance.find_by!(name:).update!(power_state:) }
+    Instance.find_by!(name: "queue-1").update!(in_state: false)
+    InstanceService.find_by!(name: "auth-db").update!(state: "edited")
+    sign_in_in_browser
+  end
+
+  def own_lines = page.evaluate_script("[...document.querySelectorAll('.stage .own')].filter((g) => getComputedStyle(g).visibility === 'visible').flatMap((g) => [...g.children]).length")
+
+  it "marks a tenant's lines while it is pointed at or has the focus" do
+    visit root_path
+    expect(page).to have_css(".stage .nd", count: 7).and have_no_css(".cards")
+    expect(own_lines).to eq(0)
+    find(".stage .nd", text: "ledger-1").hover
+    expect(own_lines).to eq(2)
+    find("h1").hover
+    page.execute_script("[...document.querySelectorAll('.stage .nd')].find((card) => card.textContent.startsWith('build')).focus()")
+    expect(own_lines).to eq(2)
+    expect(page.evaluate_script("document.documentElement.scrollWidth <= innerWidth")).to be(true)
+  end
+
+  it "has four things and the network as cards on a phone, with nothing wider than it" do
+    page.current_window.resize_to(390, 900)
+    visit root_path
+    expect(page).to have_css("#needs_you li", count: 4).and have_css(".more", text: "Show 2 more", count: 1)
+    expect(page).to have_no_css(".stage").and have_css(".cards .nd", count: 7)
+    expect(page).to have_css(".cards .co", text: "Reaches payments on 5432. Reached by identity on 443")
+    expect(page.evaluate_script("document.documentElement.scrollWidth <= innerWidth")).to be(true)
+    click_on "Show 2 more"
+    expect(page).to have_css("#needs_you li", count: 6).and have_no_css(".more")
+  ensure
+    page.current_window.resize_to(1400, 900)
+  end
+end

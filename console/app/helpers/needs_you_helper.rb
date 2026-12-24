@@ -162,25 +162,25 @@ module NeedsYouHelper
     runs.reject { |run| changes[run.id] ? !pages[changes[run.id].id].steps.apart?(run) : run.job_type == "tenant_assign" && needs_you_assignment?(run.root) }
   end
 
-  # What can be wrong with an instance: what one says, and what several say, which share a row (OVERVIEW-V2). path: where
-  # several are listed; action: the Overview's link for one, when it is more than to look into it.
-  Trouble = Data.define(:group, :one, :several, :path, :action) do
-    def initialize(path: :instances_path, action: nil, **rest) = super
+  # What can be wrong with an instance: what one says, and what several say, which share a row (OVERVIEW-V2). list: where
+  # several are listed, as Instances' Show, :all of it, or :disks; action: the Overview's link for one, when it is more than to look into it.
+  Trouble = Data.define(:group, :one, :several, :list, :action) do
+    def initialize(list: "attention", action: nil, **rest) = super
   end
   TROUBLES = {
-    backup_none: Trouble.new(group: "backups", one: "%s has no backup", several: "%d databases have no backup", action: "Set up"),
+    backup_none: Trouble.new(group: "backups", one: "%s has no backup", several: "%d databases have no backup", list: :all, action: "Set up"),
     backup_waiting: Trouble.new(group: "backups", one: "%s has no backup yet", several: "%d databases have no backup yet"),
     backup_problem: Trouble.new(group: "backups", one: "Backups of %s need attention", several: "Backups of %d instances need attention"),
     backup_failed: Trouble.new(group: "backups", one: "Backup check of %s failed", several: "%d backup checks failed"),
-    restore_failed: Trouble.new(group: "backups", one: "Restore test of %s failed", several: "%d restore tests failed"),
-    stopped: Trouble.new(group: "instances", one: "%s is off", several: "%d instances are off"),
+    restore_failed: Trouble.new(group: "backups", one: "Restore test of %s failed", several: "%d restore tests failed", list: :all),
+    stopped: Trouble.new(group: "instances", one: "%s is off", several: "%d instances are off", list: "stopped"),
     suspended: Trouble.new(group: "instances", one: "%s is suspended", several: "%d instances are suspended"),
     unknown: Trouble.new(group: "instances", one: "%s's state isn't known", several: "The state of %d instances isn't known"),
     not_created: Trouble.new(group: "instances", one: "%s isn't created yet", several: "%d instances aren't created yet"),
     not_in_git: Trouble.new(group: "instances", one: "%s isn't in git any more", several: "%d instances aren't in git any more"),
     drifted: Trouble.new(group: "instances", one: "%s was changed outside the console", several: "%d instances were changed outside the console"),
-    disk_filling: Trouble.new(group: "instances", one: "%s is almost out of disk", several: "%d instances are almost out of disk", path: :disks_path, action: "Grow"),
-    disk_full: Trouble.new(group: "instances", one: "%s's disk is filling up", several: "%d instances' disks are filling up", path: :disks_path, action: "Grow"),
+    disk_filling: Trouble.new(group: "instances", one: "%s is almost out of disk", several: "%d instances are almost out of disk", list: :disks, action: "Grow"),
+    disk_full: Trouble.new(group: "instances", one: "%s's disk is filling up", several: "%d instances' disks are filling up", list: :disks, action: "Grow"),
     services_edited: Trouble.new(group: "instances", one: "%s's services were edited by hand", several: "The services of %d instances were edited by hand"),
     services_failed: Trouble.new(group: "instances", one: "%s's services couldn't be checked", several: "The services of %d instances couldn't be checked"),
     services_drifted: Trouble.new(group: "instances", one: "%s's services are out of step", several: "The services of %d instances are out of step"),
@@ -212,13 +212,15 @@ module NeedsYouHelper
     trouble = TROUBLES.fetch(kind)
     first = all.first
     if all.many?
-      return Item.new(level: first.level, title: format(trouble.several, all.size), detail: needs_you_names_of(all.map { _1.instance.name }), href: public_send(trouble.path, **(trouble.path == :instances_path ? { show: "attention" } : {})), action: "See them")
+      return Item.new(level: first.level, title: format(trouble.several, all.size), detail: needs_you_names_of(all.map { _1.instance.name }), href: needs_you_list_path(trouble.list), action: "See them")
     end
 
     title = format(trouble.one, first.instance.name)
     Item.new(level: first.level, title:, tenant: first.instance.tenant, detail: first.detail, href: first.href, action: "Open",
              brief: [ title, first.detail || Tenants::Roots.label(first.instance.tenant), trouble.action || "Look into it" ])
   end
+
+  def needs_you_list_path(list) = { all: instances_path, disks: disks_path }.fetch(list) { instances_path(show: list) }
 
   # Each instance's backups: a policy's latest check and restore test, or a database that has no policy.
   def needs_you_backups
@@ -246,7 +248,7 @@ module NeedsYouHelper
   end
 
   def needs_you_signal_troubles(row, signal, state)
-    return signal.reasons.reject { _1.cause == :backups }.map { needs_you_found(row, _1, needs_you_reason_kind(_1), _1.value) } if signal.reasons.any?
+    return signal.reasons.reject { _1.cause == :backups }.map { needs_you_found(row, _1, needs_you_reason_kind(_1), (_1.value unless _1.cause == :agent)) } if signal.reasons.any?
 
     case signal.label
     when "Configuration" then state.in?(%i[not_created not_in_git]) ? [] : [ needs_you_found(row, signal, :drifted, signal.value) ]
