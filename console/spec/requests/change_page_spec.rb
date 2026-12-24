@@ -481,6 +481,10 @@ RSpec.describe "A change's page", :signed_in, type: :request do
       change.update!(state: "rejected", ended_by_label: "sam@example.com", failure: nil)
       show(change)
       expect([ text("h1"), text("#change_status"), text(".chg-say") ]).to eq([ "Grow volume data on db-1", "Rejected", "Rejected by sam@example.com. Nothing was done." ])
+      change.update_columns(ended_by_label: nil) # not recorded
+      show(change)
+      expect(text(".chg-say")).to eq("Rejected. Nothing was done.")
+      change.update_columns(ended_by_label: "sam@example.com")
       change.update!(merge_sha: "c" * 40)
       show(change)
       expect(text(".chg-say")).to eq("Rejected by sam@example.com. The change stays saved but isn't carried out.")

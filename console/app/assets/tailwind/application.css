@@ -1423,9 +1423,8 @@
   .pg-form:has(#restore_mode_replace:checked) .pg-new-only { @apply hidden; }
   .pg-form:has(#restore_from_latest:checked) .pg-time-only { @apply hidden; }
 
-  /* A change's page (CHANGE-PAGE; mockups change-*.html with changes.css): one column, on a grey ground. */
+  /* A change's page (CHANGE-PAGE; mockups change-*.html with changes.css): one column, on the white ground every screen has. */
   .chg { @apply mx-auto flex w-full max-w-[820px] flex-col gap-5 pt-2 pb-6 text-[#1b1f24]; }
-  main:has(.chg) { @apply bg-[#f5f7f9]; }
   .chg a:not(.btn, .btn-outline) { @apply text-primary; }
   .chg p { @apply m-0 leading-normal; }
   .chg-crumb { @apply flex flex-wrap gap-x-3 gap-y-1 text-[13.5px] text-muted; }

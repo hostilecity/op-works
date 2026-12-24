@@ -125,7 +125,10 @@ RSpec.describe "Images", :signed_in, type: :request do
 
       get image_path(candidate)
       expect(page.at_css("form[data-second-factor]")["action"]).to eq(promote_image_path(candidate))
-      expect(page.text).to include("debian13-2026-w46 stays on the instances made from it")
+      expect(page.at_css("form[data-second-factor] p").text).to eq("It passed every check. debian13-2026-w46 stays on the instances made from it.")
+      candidate.update!(packages: "base-files 13.8")
+      get image_path(candidate)
+      expect(page.at_css("form[data-second-factor] p").text).to eq("It passed every check, but hardening wasn't in this build. debian13-2026-w46 stays on the instances made from it.")
       promote(candidate, code: "000000")
       expect(response).to have_http_status(:forbidden)
       expect(Image.default("debian13")).to eq(old)

@@ -18,7 +18,7 @@
   <% if @image.candidate? %>
     <%= render layout: "shared/card", locals: { title: "Use it for new instances", id: "approve_heading", css: "lead-card" } do %>
       <%= form_with url: promote_image_path(@image), method: :post, class: "going", data: { turbo: false, second_factor: true } do %>
-        <p>It passed every check.<%= " #{@default.version} stays on the instances made from it." if @default %></p>
+        <p>It passed every check<%= ", but hardening wasn't in this build" unless @image.hardened? %>.<%= " #{@default.version} stays on the instances made from it." if @default %></p>
         <button type="submit" class="btn">Approve and promote</button>
       <% end %>
     <% end %>
