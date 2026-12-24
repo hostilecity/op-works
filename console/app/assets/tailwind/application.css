@@ -132,7 +132,6 @@
   .pill.off { @apply border-line bg-[#f1f3f4] text-ink-soft; }
   .callout-note { @apply flex items-start gap-3 rounded-lg border border-line bg-[#f8f9fa] px-4 py-3 text-ink; }
   .callout-note h2, .callout-note h3 { @apply text-sm font-medium; }
-  .posture-choice { @apply flex rounded-lg border border-line bg-white px-5 py-4 flex-[1_1_200px] cursor-pointer items-start gap-2 has-checked:border-2 has-checked:border-primary; }
   .feed-row { @apply flex items-baseline gap-3 border-b border-line-soft py-2 last:border-b-0; }
 
   /* The redrawn screens' page: its own headline, on white as every screen is (owner, 2026-12-24). Overview's is below. */
@@ -571,6 +570,29 @@
     .tl .sum.first { display: none; }
     .tl .flow { grid-template-columns: minmax(0, 1fr); gap: 16px; }
     .tl .mid { display: none; }
+  }
+
+  /* Create tenant and Request instance (NEW-LOOK): what is asked, what it creates beside it, and the buttons under both on a
+     phone, so that it is read before it is asked for. */
+  .tl .new-tenant { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "fields what" "go what"; grid-template-rows: auto 1fr; gap: 20px; align-items: start; }
+  .tl .new-tenant .fields { grid-area: fields; }
+  .tl .new-tenant .what { grid-area: what; }
+  .tl .new-tenant .go { grid-area: go; display: flex; gap: 10px; }
+  .tl .new-tenant .go > *, .tl .rs-foot .btn, .tl .rs-foot .btn-outline { height: 40px; border-radius: 8px; }
+  .tl .what .kv { grid-template-columns: 110px minmax(0, 1fr); }
+  .tl .how { margin-top: 16px; }
+  .tl .how p { margin-bottom: 12px; }
+  .tl .postures { display: grid; gap: 10px; min-width: 0; }
+  .tl .pick { display: grid; grid-template-columns: auto 42px minmax(0, 1fr); gap: 14px; align-items: center; padding: 12px 14px; border: 1px solid #dde2e8; border-radius: 10px; cursor: pointer; }
+  .tl .pick:hover { border-color: #1967d2; }
+  .tl .pick:has(:checked) { border-color: #1967d2; background: #f5f9ff; box-shadow: inset 0 0 0 1px #1967d2; }
+  .tl .pick:has(:focus-visible) { outline: 2px solid #1967d2; outline-offset: 2px; }
+  .tl .pick.off { cursor: not-allowed; opacity: .6; }
+  .tl .pick strong { font-weight: 500; }
+  .tl .rs-panel { border-color: #dde2e8; border-radius: 12px; }
+  .tl .rs-sec h2 { font-size: 15.5px; font-weight: 500; }
+  @media (max-width: 1160px) {
+    .tl .new-tenant { grid-template-columns: minmax(0, 1fr); grid-template-areas: "fields" "what" "go"; gap: 14px; }
   }
 
   /* Overview (OVERVIEW-V2; mockups overview-v2*.html with overview-v2.css), under .ov. */
