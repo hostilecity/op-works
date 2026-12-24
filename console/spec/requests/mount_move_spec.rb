@@ -230,6 +230,8 @@ RSpec.describe "Moving PostgreSQL's data", :signed_in, type: :request do
     it "goes by the script's own rule for the room" do
       script = Rails.root.join("../ansible/roles/postgres/files/opw-postgres-move.py").read
       expect(script).to include("needed = max(size - have, 0) + size // 10 + GIGABYTE")
+      # And by its words for how a move ended.
+      expect(script).to include("PostgreSQL runs from {plan['from']} again, as before", "PostgreSQL #{DataMovePage::NOT_BACK} {", "PostgreSQL #{DataMovePage::NOT_THERE} {")
       expect(MountMoveRequest.needed(50 * gb)).to eq(56 * gb)
     end
   end
@@ -312,7 +314,8 @@ RSpec.describe "Moving PostgreSQL's data", :signed_in, type: :request do
     {
       "went back" => [ "orders ran out of room. PostgreSQL runs from /opt/postgres/data again, as before.", "Nothing moved. PostgreSQL runs from the system disk again.", "Failed: Copy the last changes PostgreSQL was stopped for 1m 10s" ],
       "lost the instance" => [ "db-1 stopped answering during the move. The move ends there by itself: try again to see how it ended.", "It isn't known yet how it ended. PostgreSQL runs from the system disk or orders.", "Failed: Copy the last changes" ],
-      "couldn't go back" => [ "orders ran out of room. Then Docker doesn't start.", "PostgreSQL may be stopped. Its data is on the system disk.", "Failed: Copy the last changes" ]
+      "couldn't start again where it was" => [ "orders ran out of room. Then PostgreSQL couldn't be started again from /opt/postgres/data (no). Its data is there, whole.", "PostgreSQL may be stopped. Its data is on the system disk, whole.", "Failed: Copy the last changes" ],
+      "went wrong twice" => [ "orders ran out of room. Then Docker doesn't start.", "PostgreSQL may be stopped. Its data is on the system disk or orders.", "Failed: Copy the last changes" ]
     }.each do |what, (failure, now, step)|
       it "says where the data is after a move that #{what}" do
         change = steps!(move!(state: "failed", merge_sha: "e" * 40, failure:), [ "final_checks", "done", 8 ], [ "copy_data", "done", 843 ], [ "stop_service", "done", 18 ], [ "copy_changes", "running", 52 ])
@@ -326,6 +329,14 @@ RSpec.describe "Moving PostgreSQL's data", :signed_in, type: :request do
         expect(holds("system_disk").join).to include("PostgreSQL's data 41 GB Finish the open change first")
         expect(holds("volume_#{volume('orders').id}")).to be_empty
       end
+    end
+
+    it "says that the data is on the new disk when PostgreSQL couldn't be started there" do
+      change = steps!(move!(state: "failed", merge_sha: "e" * 40, failure: "PostgreSQL couldn't be started from /srv/orders/postgresql/17 (no). Its data is there, whole."), [ "stop_service", "done", 4 ], [ "start_moved", "running", 9 ])
+      get change_request_path(change)
+      expect(text("#change_notice .now")).to eq("PostgreSQL may be stopped. Its data is on orders, whole.")
+      tab
+      expect(holds("volume_#{volume('orders').id}").first).to start_with("PostgreSQL's data 41 GB")
     end
 
     it "says that it moved when only the rest failed" do

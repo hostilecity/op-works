@@ -68,12 +68,20 @@ class DataMovePage
     return "Nothing moved. #{service} still runs from #{from}." unless @steps.any? { DOWN.include?(_1.name) && _1.state != :next }
     return "Nothing moved. #{service} runs from #{from} again." if back?
 
-    "#{service} may be stopped. Its data is on #{from}."
+    where = if there? then to elsif @change.failure.to_s.include?(NOT_BACK) then from end
+    "#{service} may be stopped. Its data is on #{where ? "#{where}, whole" : "#{from} or #{to}"}."
   end
 
   # As the worker's failure says it (Runs::DataMove, ansible/roles/postgres/files/opw-postgres-move.py).
   LOST = "stopped answering during the move".freeze
   BACK = /again, as before\b|and its data is where it was\b/
+
+  # It couldn't be started again: on the disk it was on, or on the new one, which had been accepted.
+  NOT_BACK = "couldn't be started again from".freeze
+  NOT_THERE = "couldn't be started from".freeze
+
+  # Whether the data is on the new disk, as far as is recorded.
+  def there? = moved? || @change.failure.to_s.include?(NOT_THERE)
 
   def back? = @change.failure.to_s.match?(BACK)
 

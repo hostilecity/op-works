@@ -75,6 +75,7 @@ module Runs
           next if was[key] == now[key]
           next routes(Array(was[key]), Array(now[key])) if key == "routes"
           next if entry.placements.key?(key) && @change.moves_data? # said as one, below
+          next row(entry.placement_label(key), disk_words(now[key]), was: disk_words(was[key])) if entry.placements.key?(key)
 
           row("#{entry.title}: #{input_label(entry, key)}", input_words(now[key]), was: input_words(was[key]))
         end
@@ -94,6 +95,8 @@ module Runs
       end
 
       def route_words(route) = "#{route['vm']}, port #{route['port']}#{" (#{route['scheme'].upcase})" if route['scheme'] == 'https'}"
+
+      def disk_words(volume) = MountMoveRequest.disk(volume).delete_prefix("the ").upcase_first
 
       # A folder placed on a volume says so: "Data directory on volume data".
       def input_line(entry, key, value)

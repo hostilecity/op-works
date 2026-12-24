@@ -71,7 +71,7 @@ class DiskList
     move = moves[[ row.instance.tenant, row.instance.name ]] or return recorded(row)
     page = DataMovePage.new(move, [])
     moved = Held.new(role: move.data_move["service"], input: move.data_move["input"], title: page.service, placed: true)
-    here = move.data_move[page.moved? ? "to" : "from"] == (row.name unless row.system?)
+    here = move.data_move[page.there? ? "to" : "from"] == (row.name unless row.system?)
     others = recorded(row).reject { [ _1.role, _1.input ] == [ moved.role, moved.input ] }
     here ? [ moved, *others ] : others
   end
