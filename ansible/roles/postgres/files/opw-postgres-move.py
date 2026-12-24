@@ -719,10 +719,13 @@ class Move:
         self.on.remove(self.journal_path)
         self.leave_boot()
 
+    def unended(self):
+        journal = self.journal()
+        return bool(journal) and journal["phase"] not in ("copying", "copied")
+
     def later(self):
         """What ends a move that this couldn't, starting now and trying again until it has."""
-        journal = self.journal()
-        if journal and journal["phase"] not in ("copying", "copied") and not self.retrying:
+        if self.unended() and not self.retrying:
             self.on.run(["systemctl", "start", "--no-block", BOOT_UNIT])
 
     def leave_boot(self):
@@ -825,7 +828,12 @@ def main(argv):
     if command not in ("check", "copies") and not (command in ("recover", "retry") and result["state"] in ("nothing", "refused")):
         move.on.write(move.result_path, text)
     print(text)
-    return 1 if command in ("recover", "retry") and result["state"] == "refused" else 0
+    return exit_status(move, command, result)
+
+
+def exit_status(move, command, result):
+    """The unit that tries again does so for as long as this fails: until nothing is left to do."""
+    return 1 if command in ("recover", "retry") and (result["state"] == "refused" or move.unended()) else 0
 
 
 if __name__ == "__main__":

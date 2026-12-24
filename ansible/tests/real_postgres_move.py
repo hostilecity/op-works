@@ -248,12 +248,13 @@ class RealMoveTest(unittest.TestCase):
             self.assertEqual((ready["state"], ready["stops"], sorted(ready["databases"])), ("ready", ["web"], ["Second one", "app", "postgres", "template1"]))
             before = self.rows()
             copied, doing = self.step("copy", to)
-            self.assertEqual((copied["state"], set(doing)), ("copied", {"copying"}))
+            self.assertEqual(copied["state"], "copied")
+            self.assertLessEqual(set(doing), {"copying", "comparing"})
             self.assertGreater(self.rows(), before, "it wrote during the first copy")
             self.assertEqual(self.where(), was)
             apart = sh("docker", "inspect", "--format", "{{.State.StartedAt}}", "apart").stdout
             moved, doing = self.step("move", to)
-            self.assertLessEqual(set(doing), {"copying", "stopping", "finishing", "starting"})
+            self.assertLessEqual(set(doing), {"comparing", "waiting", "stopping", "finishing", "starting"})
             self.assertEqual((moved["state"], moved["old"], moved["not_started"]), ("moved", f"{was}.moved-{number}", []))
             print(f"moved to {where}: {moved['bytes'] / 1e6:.0f} MB, stopped for {moved['seconds']} s")
             self.settled(where)
@@ -291,7 +292,7 @@ class RealMoveTest(unittest.TestCase):
                 break
             time.sleep(0.02)
         else:
-            self.fail(f"it was never {phase}")
+            self.fail(f"it was never {phase}: {root('journalctl', '--no-pager', '--lines', '30', '--unit', UNIT, '--unit', BOOT).stdout}")
         root("systemctl", "kill", "--signal=KILL", f"{UNIT}.service", check=False)
         for _ in range(300):
             if root("systemctl", "is-active", UNIT, check=False).stdout.strip() in ("inactive", "failed", "unknown"):
@@ -339,6 +340,7 @@ class RealMoveTest(unittest.TestCase):
         self.step("discard", number=self.number)
         # Its files have no WAL, and stay as they are from here on.
         self.psql("CREATE UNLOGGED TABLE bulk AS SELECT g, repeat(md5(g::text), 30) AS t FROM generate_series(1, 3300000) g; CHECKPOINT")
+        time.sleep(150)  # what is younger than the script's margin is compared again
         number = self.next()
         began = time.time()
         self.step("copy", "")
@@ -347,7 +349,7 @@ class RealMoveTest(unittest.TestCase):
         self.assertEqual(moved["state"], "moved")
         print(f"{moved['bytes'] / 1e9:.1f} GB: copied and compared in {copied:.0f} s while it ran, stopped for {moved['seconds']} s")
         self.assertGreater(moved["bytes"], 3e9)
-        self.assertLess(moved["seconds"], 25)
+        self.assertLess(moved["seconds"], 12)
         self.assertEqual(self.psql("SELECT count(*) FROM bulk"), "3300000")
         self.settled(SYSTEM)
         root("test", "-d", f"{PLACED}.moved-{number}")

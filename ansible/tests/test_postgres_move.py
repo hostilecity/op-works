@@ -410,9 +410,12 @@ class MoveTest(unittest.TestCase):
                     self.stand.unmount("data")
                     self.stand.boot()
                     try:
-                        self.do("retry")
+                        result = self.do("retry")
                     except script.Refused as why:
                         self.assertIn("isn't mounted", str(why))
+                        result = {"state": "refused"}
+                    left = self.move.journal()
+                    self.assertEqual(script.exit_status(self.move, "retry", result), 1 if left and left["phase"] not in ("copying", "copied") else 0)
                     if not back and number < accepted:
                         self.assertEqual(self.state_running(), SYSTEM)  # it doesn't wait for a volume it doesn't need
                         self.assertTrue(self.stand.containers["web"]["State"]["Running"])
