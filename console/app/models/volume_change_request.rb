@@ -1,4 +1,4 @@
-# Grow or Delete a volume from its instance's Disks tab, or an unattached one from the Disks screen (VOLUME-DISKS part 3,
+# Grow, Detach or Delete a volume from its instance's Disks tab, or an unattached one from the Disks screen (VOLUME-DISKS part 3,
 # INSTANCE-DISKS-TAB, FR-7.1, ADR 0017; mockups instance-disks-dialogs.html, disks-dialogs.html#grow and #delete). Each is a change of the one file that declares the volume: its instance's file, written again with the
 # console's last values, or for an unattached volume its volumes file.
 #
@@ -13,11 +13,15 @@
 # path on a volume when an input in main's services file names /srv/<name> or a path under it. The file is written
 # without the volume, so without its prevent_destroy, for that apply only. It is refused while the volume is attached:
 # Terraform would delete the file before it takes it off the instance (VOLUME-DELETE-ATTACHED).
+#
+# Detach (VOLUME-DELETE-ATTACHED) takes an attached volume off its running instance and keeps its file, in the instance's own
+# volumes file. No name and no code: nothing is lost. Refused while a service has a path on it, while the instance is off (it
+# can't be unmounted there), and on the console's own instance.
 class VolumeChangeRequest
   include ActiveModel::Model
   include ActiveModel::Attributes
 
-  ACTIONS = %w[grow delete].freeze
+  ACTIONS = %w[grow detach delete].freeze
 
   attribute :action, :string
   attribute :volume_id, :integer
@@ -25,9 +29,16 @@ class VolumeChangeRequest
 
   validates :action, inclusion: { in: ACTIONS }
   validate :volume_allowed
+  validate :disk_removable, if: :detach?
   validate :size_allowed, if: -> { errors.none? && grow? }
 
   def grow? = action == "grow"
+
+  def detach? = action == "detach"
+
+  # Whether the last ESXi host test found that the console may not take disks off instances. When it couldn't tell, or hasn't
+  # asked yet, the host's answer to the request is the last word (Runs::DetachWork).
+  def forbidden? = detach? && Integrations::RemoveDisk.held == "no"
 
   def volume = (@volume ||= volume_id ? Volume.current.find_by(id: volume_id) : nil)
 
@@ -44,7 +55,14 @@ class VolumeChangeRequest
   def short_refusal
     return unless refusal
 
-    instance && MoveRequest.console_vm?(instance) ? "Runs the console" : "Refresh first"
+    return "Runs the console" if instance && MoveRequest.console_vm?(instance)
+    return "Refresh first" unless instance && in_file?
+    return "Finish the detach first" if ChangeRequest.detaching_on(instance.tenant, instance.name)
+    return "Refresh first" unless detach?
+    return "Finish the open change first" if services_change || pending_file_refusal(instance.name)
+    return "Start #{instance.name} first" unless instance.running?
+
+    use_refusal ? "In use" : "Refresh first"
   end
 
   # Services whose inputs on main name a path on the volume: [role, input] pairs (Volume.users). services: the instance's
@@ -60,6 +78,7 @@ class VolumeChangeRequest
     return "That volume is gone." unless volume
     return "Its instance, #{volume.instance_name}, isn't current: refresh, then #{action} it." if volume.instance_name && instance.nil?
     return instance_refusal if instance
+    return "It isn't attached to an instance." if detach?
     return "Its volumes file isn't on main yet: refresh, then #{action} it." if volume.volumes_file.blank?
     if (open = ChangeRequest.pending_volumes_file(volume.tenant, volume.volumes_file))
       return "Change ##{open.id} changes its volumes file: finish it first."
@@ -90,20 +109,45 @@ class VolumeChangeRequest
   def instance_refusal
     refusal = ResizeRequest.new(instance:).refusal(verb: "#{action} a volume")
     return refusal if refusal
-    return "#{instance.name}'s file on main doesn't declare #{volume.name}: refresh, then #{action} it." unless declared.any? { _1["path"] == volume.path }
+    return "#{instance.name}'s file on main doesn't declare #{volume.name}: refresh, then #{action} it." unless in_file?
+    if (open = ChangeRequest.detaching_on(instance.tenant, instance.name)) # one that stopped, its volume perhaps unmounted
+      return "#{open.detach_first}."
+    end
     # A services change open for the instance may put a path on the volume once it is applied.
-    if !grow? && (open = ChangeRequest.pending.find_by(target_path: Generated::ServicesFile.path_for(instance.tenant, instance.name)))
+    if !grow? && (open = services_change)
       return "Change ##{open.id} changes #{instance.name}'s services: finish it first."
     end
     # The console's own instance: powering it off would stop the worker in the middle of the Grow.
     return "#{instance.name} runs the console: growing its volume would power it off mid-apply." if grow? && MoveRequest.console_vm?(instance)
 
-    grow? ? nil : delete_refusal
+    return nil if grow?
+
+    detach? ? detach_refusal : delete_refusal
+  end
+
+  def in_file? = declared.any? { _1["path"] == volume.path }
+
+  def services_change = ChangeRequest.pending.find_by(target_path: Generated::ServicesFile.path_for(instance.tenant, instance.name))
+
+  def use_refusal = Volume.use_refusal(Volume.instance_services(instance.tenant, instance.name), volume.mount, done: detach? ? "detached" : "deleted")
+
+  def detach_refusal
+    return "#{instance.name} runs the console: a volume can't be detached from it." if MoveRequest.console_vm?(instance)
+    return "Start #{instance.name} first: a volume is unmounted there before it's detached." unless instance.running?
+
+    use_refusal || pending_file_refusal(instance.name)
+  end
+
+  # Its own volumes file, which gains the volume, may be another change's: an Attach of one detached from it before.
+  def pending_file_refusal(file) = ChangeRequest.pending_volumes_file(instance.tenant, file)&.then { "Change ##{_1.id} changes its volumes file: finish it first." }
+
+  def disk_removable
+    errors.add(:base, "The console isn't allowed to take disks off instances yet.") if errors.none? && forbidden?
   end
 
   # A service with a path on it, else that it is attached at all.
   def delete_refusal
-    Volume.use_refusal(Volume.instance_services(instance.tenant, instance.name), volume.mount) || "#{Volume.attached_words(volume.name, instance.name)}."
+    use_refusal || "#{Volume.attached_words(volume.name, instance.name)}."
   end
 
   def generated_values = (@generated_values ||= ChangeRequest.generated_values(instance))
@@ -111,12 +155,16 @@ class VolumeChangeRequest
   def declared = Array(generated_values&.fetch("volumes", nil))
 
   def title
+    return "Detach volume #{volume.name} from #{instance.name} in #{volume.tenant_label}" if detach?
+
     where = instance ? "on #{instance.name}" : "(unattached, from #{volume.volumes_file})"
     grow? ? "Grow volume #{volume.name} #{where} to #{size_gb} GB in #{volume.tenant_label}" : "Delete volume #{volume.name} #{where} in #{volume.tenant_label}"
   end
 
   def files
     if instance
+      return detach_files if detach?
+
       volumes = declared.filter_map { _1["path"] == volume.path ? (_1.merge("size_gb" => size_gb) if grow?) : _1 }
       return [ { "write" => generated_values.merge("volumes" => volumes) } ]
     end
@@ -124,6 +172,13 @@ class VolumeChangeRequest
     held = Volume.unattached.where(tenant: volume.tenant, volumes_file: volume.volumes_file).order(:path).map(&:file_values)
     volumes = held.filter_map { _1["path"] == volume.path ? (_1.merge("size_gb" => size_gb) if grow?) : _1 }
     [ { "volumes" => { "name" => volume.volumes_file, "volumes" => volumes } } ]
+  end
+
+  # The worker writes the volumes file again from main's (Runs::ProposeJob#rebuild_volumes_file!).
+  def detach_files
+    held = Volume.unattached.where(tenant: volume.tenant, volumes_file: instance.name).order(:path).map(&:file_values)
+    [ { "write" => generated_values.merge("volumes" => declared.reject { _1["path"] == volume.path }) },
+      { "volumes" => { "name" => instance.name, "volumes" => held + [ Generated::InstanceFile.volume_values(declared.find { _1["path"] == volume.path }) ] } } ]
   end
 
   def volume_allowed

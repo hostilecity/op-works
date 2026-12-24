@@ -38,6 +38,14 @@ module Runs
 
     def secrets_for(run) = failing_change(change_request(run), from: CHANGE_STATE) { super.merge(fleet_secrets, tunnel_secrets(change_request(run).root, change_request(run).instance_name)) }
 
+    # Its containers could take a volume that is being detached (VOLUME-DELETE-ATTACHED).
+    def refuse_detaching!(change)
+      detach = Runs::DetachBlock.on_instance(change.root, change.instance_name) or return
+      raise Runs::Failure.new("refused", "#{detach.detach_first}") if change.merged? || change.checks_main?
+
+      refuse_unmerged!(change, "#{detach.detach_first}; nothing was merged")
+    end
+
     def execute(run, log)
       change = change_request(run)
       failing_change(change, from: "applying") do
@@ -46,6 +54,7 @@ module Runs
         steps.start(:final_checks)
         refuse_console_restart!(change, change.files.first.dig("services", "services").to_h)
         await_checks!(change, run, log)
+        refuse_detaching!(change)
         refuse_taken_names!(change, log) unless change.checks_main?
         recheck_records!(change, run, log)
         merge!(change, log) unless change.merged? || change.checks_main?

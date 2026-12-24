@@ -33,7 +33,7 @@
       <% elsif form.attach? %>
         <div class="svc-f" data-controller="mount-path">
           <%= f.label :volume_id, "Volume" %>
-          <%= f.select :volume_id, instance_disks.attachable.map { [ "#{_1.name} · #{_1.size_gb} GB · from #{_1.volumes_file}, retired", _1.id, { data: { name: _1.name } } ] }, { include_blank: "Choose a volume" },
+          <%= f.select :volume_id, instance_disks.attachable.map { [ "#{_1.name} · #{_1.size_gb} GB · from #{volume_from(_1)}", _1.id, { data: { name: _1.name } } ] }, { include_blank: "Choose a volume" },
                 class: "fld", required: true, data: { mount_path_target: "from", action: "mount-path#show" }, **told.(:volume_id) %>
           <%= said.(:volume_id) %>
           <span class="text-xs text-muted" id="mount_path"><%= mount_words(instance_disks.attachable.find { _1.id.to_s == form.volume_id.to_s }&.name) %></span>

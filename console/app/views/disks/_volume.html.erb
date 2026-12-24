@@ -23,7 +23,7 @@
       <% end %>
       <%= f.hidden_field :volume_id %>
       <% if volume %>
-        <p><strong><%= volume.name %></strong>, <%= volume.size_gb %> GB, from <%= volume.volumes_file %> (retired).</p>
+        <p><strong><%= volume.name %></strong>, <%= volume.size_gb %> GB, from <%= volume_from(volume) %>.</p>
       <% end %>
       <%= error_for.(:volume_id) %>
       <div class="svc-f">
