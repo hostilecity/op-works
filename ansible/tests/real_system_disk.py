@@ -34,6 +34,12 @@ DOS_LAST = ("dos", "start=1MiB, size=32MiB, type=83\nstart=33MiB, type=83\n", {"
 DOS_LOGICAL = ("dos", "start=1MiB, size=32MiB, type=83\nstart=33MiB, type=5\nstart=34MiB, type=83\n", {"root": 5})
 LVM_LOGICAL = ("dos", "start=1MiB, size=32MiB, type=83\nstart=33MiB, type=5\nstart=34MiB, type=8e\n", {"pv": 5})
 LVM_GPT = ("gpt", "start=1MiB, size=32MiB, type=uefi\nstart=33MiB, type=lvm\n", {"pv": 2})
+# fleet's own (2026-12-23), to the sector: Debian's installer on 16 GB, then grown to 40 GB, its swap an odd size, its
+# extended partition two sectors before it.
+FLEET = ("dos", "start=2048, size=31717376, type=83, bootable\nstart=31721470, size=1830914, type=f\nstart=31721472, size=1830912, type=82\n", {"root": 1, "swap": 5}, (16 * 1024 * MIB, 40 * 1024 * MIB))
+FLEET_GB = 39 * 1024
+# With room for the swap file, as on fleet, and without.
+FILE_FIRST_STEPS = ["journal", "swapfile", "swapon", "fstab", "swapoff", "resume", "initramfs", "table", "kernel", "grow"]
 SWAP_STEPS = ["journal", "fstab", "swapoff", "table", "kernel", "grow", "swapfile", "swapon", "resume", "initramfs"]
 
 
@@ -55,7 +61,7 @@ class RealSystemDiskTest(unittest.TestCase):
         self.bin = self.dir / "bin"
         self.bin.mkdir()
         self.stand_in("systemctl", "exit 0")
-        self.stand_in("update-initramfs", f'echo "$*" >> {self.dir}/initramfs; [ ! -e {self.dir}/initramfs-fails ]')
+        self.stand_in("update-initramfs", f'echo "$*" >> {self.dir}/initramfs; cp {ROOT}/etc/initramfs-tools/conf.d/resume {self.dir}/booted 2>/dev/null; [ ! -e {self.dir}/initramfs-fails ]')
 
     def stand_in(self, tool, body):
         (self.bin / tool).write_text(f"#!/bin/sh\n{body}\n")
@@ -71,12 +77,20 @@ class RealSystemDiskTest(unittest.TestCase):
     def lay_out(self, layout, fs="ext4"):
         self.stop()  # one that failed before may have left its own
         (self.dir / "initramfs").unlink(missing_ok=True)
-        self.fs = fs
-        label, lines, self.numbers = layout
+        self.fs, self.layout = fs, layout
+        label, lines, self.numbers = layout[:3]
+        self.small, self.big = layout[3] if len(layout) == 4 else (SMALL * (2 if fs == "xfs" else 1), BIG + (SMALL if fs == "xfs" else 0))  # XFS takes no less than 300 MB
         with open(self.image, "wb") as f:
-            f.truncate(SMALL * (2 if fs == "xfs" else 1))  # XFS takes no less than 300 MB
+            f.truncate(self.small)
         table = "\n".join(lines.splitlines()).replace("/dev/sda", f"{self.image}")
         sh("sfdisk", self.image, input=f"label: {label}\n{table}\n")
+        self.code = None
+        if label == "dos":  # GRUB's, in the first sector and between it and the first partition
+            self.code = [(0, os.urandom(440)), (512, os.urandom(MIB - 512))]
+            with open(self.image, "r+b") as f:
+                for at, code in self.code:
+                    f.seek(at)
+                    f.write(code)
         self.attach()
         self.lvm = "pv" in self.numbers
         if self.lvm:
@@ -96,7 +110,10 @@ class RealSystemDiskTest(unittest.TestCase):
             sh("mkswap", swap)
             sh("swapon", swap)
             lines.append(f"UUID={self.uuid(swap)} none swap sw 0 0")
-            (ROOT / "etc/initramfs-tools/conf.d/resume").write_text(f"RESUME=UUID={self.uuid(swap)}\n")
+            self.resume = f"RESUME=UUID={self.uuid(swap)}\n"
+            (ROOT / "etc/initramfs-tools/conf.d/resume").write_text(self.resume)
+            (self.dir / "booted").write_text(self.resume)
+            self.swap_size = int(sh("blockdev", "--getsize64", swap).stdout)
         self.fstab = "\n".join(lines) + "\n"
         (ROOT / "etc/fstab").write_text(self.fstab)
         (ROOT / "kept").write_bytes(os.urandom(5 * MIB))
@@ -119,7 +136,7 @@ class RealSystemDiskTest(unittest.TestCase):
 
     def bigger(self):
         with open(self.image, "r+b") as f:
-            f.truncate(self.image.stat().st_size + BIG - SMALL)
+            f.truncate(max(self.big, self.image.stat().st_size + 8 * MIB))
         sh("losetup", "-c", self.device)
 
     def stop(self):
@@ -150,6 +167,13 @@ class RealSystemDiskTest(unittest.TestCase):
                 self.assertTrue(sh("blkid", "-U", line.split()[0][5:], check=False).stdout or self.known(line), line)
             elif not line.startswith("#"):
                 self.assertEqual(line, LINE)
+
+        if self.code:  # it still finds its boot loader, and the partition that is to be started
+            with open(self.device, "rb") as f:
+                for at, code in self.code:
+                    f.seek(at)
+                    self.assertEqual(f.read(len(code)), code)
+            self.assertEqual("bootable" in sh("sfdisk", "--dump", self.device).stdout, "bootable" in self.layout[1])
 
     def known(self, line):
         uuid = line.split()[0][5:]
@@ -188,7 +212,7 @@ class RealSystemDiskTest(unittest.TestCase):
 
     def swap_moved(self):
         self.assertEqual(self.swaps(), [str(SWAPFILE)])
-        self.assertEqual((SWAPFILE.stat().st_size, SWAPFILE.stat().st_mode & 0o777), (SWAP * MIB, 0o600))
+        self.assertEqual((SWAPFILE.stat().st_size, SWAPFILE.stat().st_mode & 0o777), (self.swap_size, 0o600))
         self.assertEqual((ROOT / "etc/fstab").read_text(), "\n".join(self.fstab.splitlines()[:-1] + [LINE]) + "\n")
         self.assertEqual((ROOT / "etc/initramfs-tools/conf.d/resume").read_text(), "RESUME=none\n")
         self.assertIn("-u -k all", (self.dir / "initramfs").read_text())
@@ -235,7 +259,65 @@ class RealSystemDiskTest(unittest.TestCase):
         for layout in (DOS_SWAP, GPT_SWAP):
             self.each_step(layout, SWAP_STEPS, self.swap_moved)
 
-    def each_step(self, layout, steps, then):
+    def test_fleet(self):
+        self.lay_out(FLEET)
+        before = sh("sfdisk", "--dump", self.device).stdout
+        self.bigger()
+        self.assertEqual((self.read()["layout"], self.read()["why"]), ("swap", None))
+        self.assertGreater(self.read()["unused"], 23 * 1024 * MIB)
+        self.assertEqual(self.script("--table").stdout.strip(), before.strip())
+        self.grown(self.script(), FLEET_GB)
+        self.swap_moved()
+        self.assertEqual((ROOT / "var/lib/opw/system-disk.table").read_text().strip(), before.strip())
+        only = json.loads(sh("sfdisk", "--json", self.device).stdout)["partitiontable"]["partitions"]
+        self.assertEqual([(p["start"], p["start"] + p["size"], p["type"], p["bootable"]) for p in only], [(2048, FLEET[3][1] // 512, "83", True)])
+        self.restart()
+        self.whole(FLEET_GB)
+
+    def test_fleet_killed_after_each_step(self):
+        def as_it_is():
+            self.assertTrue(self.swaps())  # never without
+
+        def as_it_starts():
+            booted = (self.dir / "booted").read_text()  # what the boot files wait for is there
+            self.assertTrue(booted == "RESUME=none\n" or self.known(booted.strip().removeprefix("RESUME=") + " "), booted)
+            self.assertTrue(LINE not in (ROOT / "etc/fstab").read_text() or SWAPFILE.exists())
+
+        self.each_step(FLEET, FILE_FIRST_STEPS, self.swap_moved, FLEET_GB, as_it_is, as_it_starts)
+
+    def test_fleet_with_no_room_for_a_swap_file(self):
+        self.lay_out(FLEET)
+        free = os.statvfs(ROOT)
+        full = ROOT / "full"
+        with open(full, "wb") as f:
+            os.posix_fallocate(f.fileno(), 0, free.f_bavail * free.f_frsize - 900 * MIB)
+        self.bigger()
+        self.grown(self.script(), FLEET_GB)
+        self.swap_moved()
+
+    def test_fleet_is_as_it_was_when_anything_before_the_table_fails(self):
+        self.lay_out(FLEET)
+        self.bigger()
+        table = sh("sfdisk", "--dump", self.device).stdout
+        real = shutil.which("sfdisk")
+
+        def fails(words):
+            done = self.script()
+            self.assertEqual((done.returncode, words in done.stderr), (1, True), done.stderr)
+            self.assertEqual((self.swaps(), (ROOT / "etc/fstab").read_text(), sh(real, "--dump", self.device).stdout), ([self.part(5)], self.fstab, table))
+            self.assertEqual((ROOT / "etc/initramfs-tools/conf.d/resume").read_text(), self.resume)
+            self.assertFalse(SWAPFILE.exists() or (ROOT / "var/lib/opw/system-disk.json").exists())
+
+        (self.dir / "initramfs-fails").touch()
+        fails("update-initramfs failed")
+        (self.dir / "initramfs-fails").unlink()
+        self.stand_in("sfdisk", f'case "$*" in *--no-act*) echo "no" >&2; exit 1 ;; esac; exec {real} "$@"')
+        fails("sfdisk failed: no")
+        self.assertEqual((self.dir / "booted").read_text(), self.resume)
+        (self.bin / "sfdisk").unlink()
+        self.grown(self.script(), FLEET_GB)
+
+    def each_step(self, layout, steps, then, at_least=600, killed=lambda: None, started=lambda: None):
         for step in steps:
             for power in (True, False):
                 with self.subTest(layout=layout[1], step=step, power=power):
@@ -243,15 +325,17 @@ class RealSystemDiskTest(unittest.TestCase):
                     self.bigger()
                     self.killed(step)
                     self.assertGreaterEqual(self.read()["unused"], 0)
+                    killed()
                     if not power:
                         self.restart()
                         self.assertEqual((ROOT / "kept").read_bytes(), self.kept)
+                        started()
                     done = self.script()
                     self.assertEqual(done.returncode, 0, done.stderr)
-                    self.whole(600)
+                    self.whole(at_least)
                     then()
                     self.restart()
-                    self.whole(600)
+                    self.whole(at_least)
                     self.stop()
 
     def test_puts_the_swap_back_when_the_table_cant_be_written(self):

@@ -27,17 +27,27 @@ It is one run at a time on an instance, with every other Ansible run, and follow
 
 Also refused: RAID, encryption, another filesystem, a volume group on more than one disk, a DOS partition table past 2 TB, and swap that is encrypted, used for hibernation, or on a system whose boot files aren't made by initramfs-tools.
 
-**Swap goes in an order that is safe to stop anywhere.** Each step is on disk before the next, and a journal (`/var/lib/opw/system-disk.json`) lets the next run finish:
+**Swap goes in an order that is safe to stop anywhere,** and to start from. Each step is on disk before the next, and a journal (`/var/lib/opw/system-disk.json`) lets the next run finish:
 
-1. fstab names the swap file, with `nofail`, so a boot in between goes on without swap.
-2. Swap is turned off, only when what is swapped out fits in memory. That is checked when it is done, so it can fail then; nothing has changed by that point.
-3. One write of the partition table takes swap out and makes root longer.
-4. The kernel is told, the filesystem grows, the swap file is made and turned on.
-5. initramfs-tools stops looking for the old swap partition (`RESUME=none`). Until then a boot waits for it for up to half a minute.
+1. The partition table is saved in `/var/lib/opw/system-disk.table`, and shown in the run's log.
+2. The swap file is made and turned on, when root has room for it and 200 MB more. So the instance is never without swap.
+3. fstab names the swap file, with `nofail`. The swap partition is turned off.
+4. The boot files stop looking for the swap partition (`RESUME=none`, `update-initramfs`).
+5. One write of the partition table takes the swap partition out, and its extended partition, and makes root longer.
+6. The kernel is told, and the filesystem grows.
 
-If the table can't be written, fstab and swap are put back as they were.
+**Whatever fails before step 5 is put back as it was.** After it, the next run finishes.
 
-**While it moves swap, the instance has none.** That takes as long as growing the filesystem and writing the swap file.
+**When root is too full for the swap file,** the file and step 4 come last. The instance then has no swap while root grows, what is swapped out must fit in memory, and a restart in between waits half a minute for the old partition. It is refused when it doesn't fit.
+
+## Before the first one on an instance that matters
+
+The first run is to be on `fleet`, which has no database backup behind it. So:
+
+1. Take a snapshot of it in ESXi, without its memory. The run only signs in to the instance, so a snapshot doesn't stop it. **A snapshot does stop ESXi from making the disk itself bigger,** so take it after the Grow, not before.
+2. Press **Grow filesystem**, and check the size on its Disks tab and that the app works.
+3. Restart it once, while the snapshot is there. That is the one thing no test has shown.
+4. Remove the snapshot. Until then, leave its other changes: Terraform may see another disk file.
 
 ## The card
 
@@ -50,7 +60,7 @@ If the table can't be written, fstab and swap are put back as they were.
 
 ## Proven
 
-`ansible/tests/real_system_disk.py`, in Infra CI's "Volume scripts on real mounts": every layout above on loop devices, online. The swap case is killed after each step, with and without a loss of power, then finished by the next run. It doesn't boot anything: that a real instance boots in between is by design, not by a test.
+`ansible/tests/real_system_disk.py`, in Infra CI's "Volume scripts on real mounts": every layout above on loop devices, online, `fleet`'s own to the sector among them. Each is killed after every step, with and without a loss of power, then finished by the next run. After each, what a boot goes by is checked: the boot loader's code, the bootable partition, fstab, and what the boot files wait for. **It boots nothing.**
 
 ## Not here
 

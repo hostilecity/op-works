@@ -4,6 +4,8 @@
     opw-system-disk          grows it; prints "changed" when it changed anything
     opw-system-disk --read   changes nothing; prints what it found as JSON:
                              {"layout", "disk", "unused": bytes behind root it would take, "why": why it can't, or null}
+    opw-system-disk --table  changes nothing; prints the disk's partition table (sfdisk --dump), as it was before a run that
+                             stopped halfway
 
 What it can grow, by what is behind root on the disk:
 
@@ -17,17 +19,22 @@ Anything else is refused with the reason, and nothing is touched. It never shrin
 file it makes, and never restarts the machine.
 
 A swap partition is taken away in this order, each step written to disk before the next and safe to do again, so it may be
-killed, or the machine lose its power, anywhere, and the next run finishes it (JOURNAL has what it needs for that):
+killed, or the machine lose its power, anywhere, and the next run finishes it (JOURNAL has what it needs for that). What the
+machine starts with is right at every point:
 
+  swapfile made under another name, then renamed, so a half-made one is never used
+  swapon   so the machine is never without swap
   fstab    swaps on the swap file from now on, with nofail: a boot without it goes on, without swap
-  swapoff  only when what is swapped out fits in memory
+  swapoff  the partition: what is swapped out there goes to memory and the file
+  resume   initramfs-tools no longer looks for the partition at boot
   table    one write takes the swap partition out and makes root's longer. On a DOS table that is one sector; a GPT has a
            copy of itself at the disk's end
   kernel   told the same, partition by partition, so nothing has to be unmounted
   grow     the filesystem, online: ext4 and XFS both take it up again after a crash
-  swapfile made under another name, then renamed, so a half-made one is never used
-  resume   initramfs-tools no longer looks for the old partition at boot. Until then a boot waits for it for half a minute,
-           then goes on
+
+Until the table is written, whatever fails is put back as it was. When the disk is too full for the swap file, it is made
+once root has grown, and resume comes last: then what is swapped out must fit in memory, the machine has no swap meanwhile,
+and a boot in between waits half a minute for the old partition, then goes on.
 
 OPW_SYSTEM_ROOT is where the system is mounted, for the tests only (ansible/tests/real_system_disk.py), and OPW_SYSTEM_DIE the
 step after which it kills itself."""
@@ -53,6 +60,8 @@ RESUME = ROOT / "etc/initramfs-tools/conf.d/resume"
 MIB = 1024 * 1024
 # Less than this behind root is alignment, or a GPT's copy, not room to grow. More is needed before swap is moved for it.
 SPARE, SPARE_SWAP = 8 * MIB, 64 * MIB
+# What must be left on root beside a swap file made before it grows: update-initramfs writes there too.
+LEFT_FREE = 200 * MIB
 EXTENDED = {"5", "f", "85"}
 os.environ.update(LC_ALL="C", PATH=os.environ.get("PATH", "") + ":/usr/sbin:/sbin:/usr/bin:/bin")
 
@@ -278,11 +287,15 @@ def rewrite(layout, longer, gone=()):
     wanted = "\n".join(lines) + "\n"
     quiet = ["sfdisk", "--force", "--no-reread", "--no-tell-kernel", "--wipe", "never", "--wipe-partitions", "never"]
     run(*quiet, "--no-act", device, stdin=wanted)
-    durable(TABLE, was + "\n")
     run(*quiet, device, stdin=wanted)
     now = json.loads(run("sfdisk", "--json", device))["partitiontable"]["partitions"]
     if any(p["node"] in drop for p in now) or next(p for p in now if p["node"] == longer["node"])["size"] < longer["size"]:
         raise Refused("the partition table wasn't written as asked")
+
+
+def save_table(layout):
+    """Before anything of a run is written."""
+    durable(TABLE, run("sfdisk", "--dump", f"/dev/{layout.disk}") + "\n")
 
 
 def table_names(disk):
@@ -346,29 +359,42 @@ def grow_filesystem(layout):
 def move_swap(layout):
     journal = layout.journal
     if journal is None:
-        used = sum(size for device, size in active_swaps().items() if device in {str(Path(p["node"]).resolve()) for p in layout.swaps})
-        room = int(re.search(r"^MemAvailable:\s+(\d+)", Path("/proc/meminfo").read_text(), re.M)[1]) * 1024
-        if used + 128 * MIB > room:
-            raise Refused(f"{used // MIB} MB is swapped out, which doesn't fit in memory now")
-        journal = {"size": sum(p["size"] for p in layout.swaps) * 512, "names": sorted(layout.names()), "nodes": [p["node"] for p in layout.swaps],
-                   "gone": [Path(p["node"]).name for p in layout.gone], "fstab": FSTAB.read_text() if FSTAB.exists() else ""}
+        size = sum(p["size"] for p in layout.swaps) * 512
+        root = os.statvfs(ROOT)
+        first = root.f_bavail * root.f_frsize >= size + LEFT_FREE
+        if not first:
+            fits_in_memory(layout)
+        save_table(layout)
+        journal = {"size": size, "first": first, "names": sorted(layout.names()), "nodes": [p["node"] for p in layout.swaps], "gone": [Path(p["node"]).name for p in layout.gone],
+                   "fstab": FSTAB.read_text() if FSTAB.exists() else "", "resume": RESUME.read_text() if RESUME.exists() else None}
         durable(JOURNAL, json.dumps(journal))
         layout.journal = journal
     step("journal")
     if layout.swaps:  # still in the table
         try:
+            if journal["first"]:
+                swap_to_file(journal)
             fstab_to_file(journal)
             step("fstab")
             for node in journal["nodes"]:
                 if str(Path(node).resolve()) in active_swaps():
                     run("swapoff", node)
             step("swapoff")
+            if journal["first"]:
+                forget_resume()
             rewrite(layout, layout.own, layout.gone)
-        except Refused:
+        except (Refused, OSError):
             if all(Path(p["node"]).name in table_names(layout.disk) for p in layout.gone):
                 put_back(journal)  # nothing was taken away
             raise
         step("table")
+
+
+def fits_in_memory(layout):
+    used = sum(size for device, size in active_swaps().items() if device in {str(Path(p["node"]).resolve()) for p in layout.swaps})
+    room = int(re.search(r"^MemAvailable:\s+(\d+)", Path("/proc/meminfo").read_text(), re.M)[1]) * 1024
+    if used + 128 * MIB > room:
+        raise Refused(f"there is no room on it for a swap file, and {used // MIB} MB is swapped out, which doesn't fit in memory now")
 
 
 def put_back(journal):
@@ -378,6 +404,17 @@ def put_back(journal):
     for node in journal["nodes"]:
         if str(Path(node).resolve()) not in active_swaps():
             run("swapon", node, check=False)
+    path = ROOT / SWAPFILE.lstrip("/")
+    if str(path.resolve()) in active_swaps():
+        run("swapoff", path)
+    for made in (path, path.with_name(path.name + ".opw-new")):
+        made.unlink(missing_ok=True)
+    if (RESUME.read_text() if RESUME.exists() else None) != journal["resume"]:
+        if journal["resume"] is None:
+            RESUME.unlink()
+        else:
+            durable(RESUME, journal["resume"], 0o644)
+        run("update-initramfs", "-u", "-k", "all", check=False)
     JOURNAL.unlink()
 
 
@@ -440,7 +477,8 @@ def grow():
     grow_filesystem(layout)
     if moving:
         swap_to_file(layout.journal)
-        forget_resume()
+        if not layout.journal["first"]:
+            forget_resume()
     JOURNAL.unlink(missing_ok=True)
     return True
 
@@ -466,10 +504,13 @@ def grow_partition(layout):
     else:
         layout_gone = ()
         if layout.lv and journal is None:
+            save_table(layout)
             layout.journal = {"free": free_extents(layout.lv[0])}
             durable(JOURNAL, json.dumps(layout.journal))
             step("journal")
         if layout.partition and layout.unused:
+            if not layout.lv:
+                save_table(layout)
             if layout.extended:
                 rewrite(layout, layout.extended)  # first, so that the partition in it is never longer than it
                 step("extended")
@@ -496,20 +537,33 @@ def read():
     return found
 
 
+def table():
+    if JOURNAL.exists() and TABLE.exists():
+        return TABLE.read_text().strip()
+    try:
+        layout = Layout()
+        return run("sfdisk", "--dump", f"/dev/{layout.disk}") if layout.partition else ""
+    except Refused:
+        return ""
+
+
 def main():
     if os.geteuid() != 0:
         sys.exit("opw-system-disk: run it as root")
     if sys.argv[1:] == ["--read"]:
         print(json.dumps(read()))
         return
+    if sys.argv[1:] == ["--table"]:
+        print(table())
+        return
     if sys.argv[1:]:
-        sys.exit("opw-system-disk: takes --read or nothing")
+        sys.exit("opw-system-disk: takes --read, --table or nothing")
     lock = open("/run/opw-system-disk.lock", "w")
     fcntl.flock(lock, fcntl.LOCK_EX)
     try:
         if grow():
             print("changed")
-    except Refused as why:
+    except (Refused, OSError) as why:
         sys.exit(f"opw-system-disk: {why}")
 
 

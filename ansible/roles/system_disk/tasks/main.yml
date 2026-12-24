@@ -15,6 +15,20 @@
     group: root
     mode: "0755"
 
+# For a repair by hand (sfdisk takes it as it is). The script keeps it on the instance too, before it writes anything.
+- name: Read the partition table as it is
+  become: true
+  ansible.builtin.command:
+    argv: [/usr/local/sbin/opw-system-disk, --table]
+  register: system_disk_table
+  changed_when: false
+  when: not (system_disk_read | default(false))
+
+- name: Show the partition table as it is
+  ansible.builtin.debug:
+    msg: "{{ system_disk_table.stdout_lines }}"
+  when: not (system_disk_read | default(false))
+
 - name: Grow the root filesystem to its disk
   become: true
   ansible.builtin.command:
