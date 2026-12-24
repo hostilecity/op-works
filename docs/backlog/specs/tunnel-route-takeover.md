@@ -19,7 +19,7 @@ Every other record refuses the change, as before.
 
 1. **Add route** says "Points to another tunnel today. This change moves it here.", from the Cloudflare integration's last test. It is a hint only.
 2. **The propose run** asks Cloudflare. It keeps the record's ID and target on the change, and writes the import. The change's page says "Points to another tunnel" and "Points to this tunnel", and where to point it to send it back. Approving is the confirmation.
-3. **Before the merge, and just before the apply,** the record must still have the same ID and target. If not, nothing moves and the change is planned again.
+3. **Before the merge, and just before the apply,** the record must still have the same ID and target. If not, nothing moves and the change is planned again. A new ID is another record, which the import doesn't name: see [A record deleted or made again](#a-record-deleted-or-made-again).
 4. **The apply** is the other way round from other tunnel changes:
    1. Ansible gives cloudflared the route.
    2. `ansible/tunnel_ready.yml` waits up to a minute for cloudflared to have loaded it and be connected. If it isn't, the record isn't touched.
@@ -36,14 +36,30 @@ From the source of the provider the roots pin, cloudflare/cloudflare 4.52.8 (`in
 
 A console move already imports its record this way (`Generated::MoveFiles`).
 
+The record's comment and tags in Cloudflare stay as they are (`ignore_changes`). Without that, the provider's update clears them.
+
+## A record deleted or made again
+
+The import names the record by its ID, so the change can't finish once the record is deleted or made again in Cloudflare.
+
+- **Before the merge,** the change ends and its pull request is closed. Add the route again.
+- **After it,** main has an import that fails every plan of the tenant's root. **Remove the route**, on the change's page and the Tunnel tab, opens a change that takes the stopped one's place. Then add the route again. The Tunnel tab shows the route although no plan could record it.
+
+A merged change is never rejected.
+
+## Until it has finished
+
+Any plan of the tenant's root would move the record, without saying that a site moves or checking that the tunnel serves it. So a takeover that merged and hasn't finished refuses every other change of that root, before its merge and before each plan. Finish it, or remove the route.
+
 ## Going back
 
 | When | What happens to the record | The way back |
 |---|---|---|
 | The tunnel isn't ready | Untouched | None needed |
+| Cloudflare doesn't answer just before | Untouched | None needed |
 | The apply stops while it moves | It points here or where it did, and is never deleted | Set its target in Cloudflare to the old one, which the failure names |
 | It works, but he wants the old tunnel | He sets the target back in Cloudflare. The Tunnel tab says Drifted | Then remove the route: the record is let go, as it is |
-| The route is removed while the record points here | Deleted. The dialog and the change say so first, with the old target | Point it back first, as above |
+| The route is removed while the record points here, whatever its ID | Deleted. The dialog and the change say so first, with the old target | Point it back first, as above |
 | The instance is retired | Deleted with the tunnel while it points here. Refused while it points elsewhere | Remove the route first |
 
 Until the route is removed, the next apply of that tenant points a drifted record here again.
@@ -67,5 +83,5 @@ CI validates and formats the generated file. It never runs a plan with the impor
 
 ## Acceptance criteria
 
-- [ ] Specs: each kind of record refused or taken over; the order of the apply; nothing moves when the tunnel isn't ready or the record changed; a removed route never deletes a record that points elsewhere, nor does a retire.
+- [ ] Specs: each kind of record refused or taken over; the order of the apply; nothing moves when the tunnel isn't ready or the record changed; a record made again after the merge has a way out; no other change of the root finishes a takeover; a removed route never deletes a record that points elsewhere, nor does a retire.
 - [ ] Owner-run: a test hostname moves, is sent back in Cloudflare, and its route is removed with the record left as it is.

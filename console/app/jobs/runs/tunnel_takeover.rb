@@ -8,6 +8,9 @@ module Runs
   #   unset, so the plan can't say that it changed.
   # - cloudflared here serves the hostname first, and is connected (tunnel_ready.yml). Then the record moves, in place.
   # - A route removed later deletes its record only while it points here. One that points to another tunnel is let go.
+  # - One deleted or made again in Cloudflare after the merge can't be moved by its import, which names it by ID: its route is
+  #   removed, by a change that takes the stopped one's place (ServicesRequest#stopped_takeover), and added again.
+  # - Until a merged one has moved, no other change plans its root (refuse_unfinished_takeover!): it would move the record too.
   module TunnelTakeover
     TARGET = /\A(?<id>\h{8}-\h{4}-\h{4}-\h{4}-\h{12})\.cfargotunnel\.com\z/
     # The record isn't as it was when the change was planned: it is planned again, never approved again as it is.
@@ -60,7 +63,7 @@ module Runs
     end
 
     # The change planned again, on its pull request or on main: the records it takes over as they are now, which its page
-    # then says. The import names one record, so another in its place can't be taken over by this change.
+    # then says. The import names one record, so another in its place can't be taken over by this change: unmerged, it ends.
     def look_again!(change)
       return if change.takes_over.empty?
 
@@ -68,11 +71,18 @@ module Runs
       taken = change.takes_over.to_h do |host, was|
         records = now.fetch(host)
         next [ host, was ] if ours?(change, was, records)
-        raise Runs::Failure.new("refused", "#{host}'s DNS record isn't the one this change moves any more. Reject the change, then add the route again") unless movable?(records) && takeover_of(records.first, change)["record"] == was["record"]
+        raise gone_record(change, host, records) unless movable?(records) && takeover_of(records.first, change)["record"] == was["record"]
 
         [ host, was.merge("from" => records.first["content"]) ]
       end
       tunnel_values!(change, "takeovers" => change.tunnel_values["takeovers"].merge(taken)) unless taken == change.takes_over
+    end
+
+    def gone_record(change, host, records)
+      now = if records.empty? then "was deleted in Cloudflare" elsif movable?(records) then "was made again in Cloudflare" else "isn't one that this change can move any more" end
+      return Runs::Failure.new("refused", "#{host}'s DNS record #{now}, so this change can't finish. Remove the route, then add it again") if change.merged?
+
+      Runs::Final.new("refused", "#{host}'s DNS record #{now}, so this change can't go on: nothing was merged. Add the route again")
     end
 
     # Before the merge and just before the apply: each record is as the approval's page said, or here already, as an earlier
@@ -90,7 +100,8 @@ module Runs
       end
     end
 
-    # The records of the routes the change removes: each is deleted only while it is the one taken over and points here.
+    # The records of the routes the change removes: each is deleted only while it points here. By where it points, not by its
+    # ID, as Terraform makes one again that was deleted in Cloudflare. One that is gone is as it was decided.
     # first: decides it, for the file and the page; else holds the change to what was decided.
     def look_at_leaving!(change, nothing:, first: false)
       return if change.leaves_records.empty?
@@ -98,8 +109,8 @@ module Runs
       now = records_now(change, change.leaves_records.keys, nothing:)
       found = change.leaves_records.to_h do |host, was|
         records = now.fetch(host)
-        kept = records.any? && !ours?(change, was, records)
-        [ host, was.merge("kept" => kept, "now" => (records.first["content"] if kept)).compact ]
+        kept = records.any? ? !points_here?(change, records) : was["kept"] == true
+        [ host, was.merge("kept" => kept, "now" => (records.first["content"] if kept && records.any?)).compact ]
       end
       return tunnel_values!(change, "leaving" => found) if first
 
@@ -111,10 +122,10 @@ module Runs
 
     def records_now(change, hosts, nothing:) = records_of(change.tunnel_values.fetch("dns_zone"), hosts, nothing:)
 
-    # Whether the record taken over points at this tunnel.
-    def ours?(change, was, records)
-      records.one? && takeover_of(records.first, change)["record"] == was["record"] && records.first["content"] == "#{own_tunnel_id(change)}.cfargotunnel.com"
-    end
+    # Whether the record is the one taken over, and points at this tunnel by now.
+    def ours?(change, was, records) = points_here?(change, records) && takeover_of(records.first, change)["record"] == was["record"]
+
+    def points_here?(change, records) = records.one? && records.first["content"] == "#{own_tunnel_id(change)}.cfargotunnel.com"
 
     def own_tunnel_id(change)
       TunnelRead.find_by(tenant: change.root, name: change.instance_name)&.vm.to_h["tunnel_id"] or
@@ -135,11 +146,12 @@ module Runs
                                               "#{change.takes_over.one? ? 'points' : 'point'} where #{change.takes_over.one? ? 'it' : 'they'} did")
     end
 
-    # A record may have moved before the apply stopped. The way back, whatever became of it.
+    # Around Terraform's apply alone: a record it takes over may have moved before it stopped. The way back, whatever became
+    # of it.
     def way_back(change)
       yield
     rescue Runs::Failure => e
-      raise if e.is_a?(Changed)
+      raise if change.takes_over.empty?
 
       raise Runs::Failure.new(e.reason, "#{e.message.delete_suffix('.')}. #{takeover_way_back(change)}", exit_status: e.exit_status)
     end

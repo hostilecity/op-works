@@ -133,6 +133,7 @@ module Runs
     # tree. The boundary is the environment plus separate directories: every root runs as the worker's one user, so code
     # on main, reviewed before the merge, is trusted not to read across them.
     def plan_change(log, workspace, change, lock: false)
+      refuse_unfinished_takeover!(change)
       # An allow list's save (ADR 0025): its plans pass the list's new addresses in place of the console's own.
       @access_list_override = change.kind == "access_list" ? { change.access_list["name"] => change.access_list["addresses"] } : {}
       @root_workspaces = root_workspaces(workspace, change.roots)
@@ -148,6 +149,12 @@ module Runs
       refuse_keyless!(log, plan)
       record_console_key(change, plan)
       plan
+    end
+
+    # A route on main whose DNS record hasn't moved yet (TUNNEL-ROUTE-TAKEOVER): any plan of its root would move it, without
+    # saying that a site moves or looking whether the tunnel serves it.
+    def refuse_unfinished_takeover!(change)
+      why = change.unfinished_takeover_refusal and raise Runs::Failure.new("refused", "#{why}. Nothing was changed", plan_again: true)
     end
 
     # A hostname whose Access application the plan would create, when Cloudflare already has one for it that isn't in the

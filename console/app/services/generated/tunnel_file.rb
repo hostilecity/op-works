@@ -96,7 +96,8 @@ module Generated
 
     def records = @takeovers.map { |host, id| taken_over(host, id) }.join + @let_go.map { let_go(_1) }.join
 
-    # The import block stays as long as the route: Terraform does nothing for one whose resource it has already.
+    # The import block stays as long as the route: Terraform does nothing for one whose resource it has already. The record's
+    # comment and tags in Cloudflare stay what they are: without ignore_changes, the update would clear them.
     def taken_over(host, id)
       <<~HCL.prepend("\n")
         # #{host}'s DNS record was there before its route here: Terraform imports it and changes its target in place.
@@ -112,6 +113,10 @@ module Generated
           type    = "CNAME"
           proxied = true
           ttl     = 1
+
+          lifecycle {
+            ignore_changes = [comment, tags]
+          }
         }
       HCL
     end

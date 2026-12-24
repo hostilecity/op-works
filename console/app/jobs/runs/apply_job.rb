@@ -72,6 +72,7 @@ module Runs
         refuse_taken_names!(change, log)
         refuse_stuck_request!(change) unless change.merged?
         refuse_stuck_disk!(change, run, log) unless change.merged?
+        refuse_unfinished_takeover_unmerged!(change)
         unmount_before_merge!(change, run, log) unless change.merged? # a volume's Delete (Runs::VolumeSequence)
         merged_now = remounting_unmerged(change, log) { merge!(change, log) } unless change.merged? || change.of_main?
 
@@ -723,6 +724,13 @@ module Runs
         e.message
       end
       refuse_unmerged!(change, why) if why
+    end
+
+    # Before the merge, as before every plan (ChangeRequestWork#refuse_unfinished_takeover!): the change waits again.
+    def refuse_unfinished_takeover_unmerged!(change)
+      return if change.merged?
+
+      why = change.unfinished_takeover_refusal and refuse_unmerged!(change, "#{why}. Nothing was merged")
     end
 
     # The approval stands for nothing unmerged: the change waits again with the same plan, saying why on its page (and on

@@ -186,8 +186,15 @@ class ServicesRequest
     @recorded = InstanceService.for(instance)
   end
 
-  # What main has now: the services file the worker last recorded.
-  def current = recorded&.state == "generated" ? recorded.services : {}
+  # What main has now: the services file the worker last recorded. Or a route's takeover merged since that hasn't finished:
+  # no plan of its root records it once the DNS record it imports is gone (TUNNEL-ROUTE-TAKEOVER).
+  def current
+    return {} unless recorded&.state == "generated"
+    return @current if defined?(@current)
+
+    newer = ChangeRequest.unfinished_takeovers([ instance.tenant ]).find { _1.instance_name == instance.name && _1.merged_at > recorded.synced_at }
+    @current = newer ? newer.files.first.dig("services", "services") : recorded.services
+  end
 
   # The catalog's services Ansible installs, which the form offers.
   def offered = catalog ? catalog.entries.values.select(&:ansible?) : []
@@ -215,11 +222,19 @@ class ServicesRequest
     RebuildRequest.hold_refusal(instance) # VOLUME-REBUILD: its backup holds the instance
   end
 
-  def pending_change
-    return @pending_change if defined?(@pending_change)
+  def pending_change = (open_change unless stopped_takeover)
+
+  # The merged change whose routes these services take out again, when its apply stopped before their DNS records moved: this
+  # one takes its place, as Plan again can't finish it once a record was deleted or made again in Cloudflare.
+  def stopped_takeover
+    open_change if open_change&.stopped_takeover? && services.key?(ServiceCatalog::TUNNEL) && !self.class.route_hostnames(services[ServiceCatalog::TUNNEL]).intersect?(open_change.takes_over.keys)
+  end
+
+  def open_change
+    return @open_change if defined?(@open_change)
 
     # Or the rename of an instance its tunnel routes to, which writes the file too (INSTANCE-RENAME).
-    @pending_change = ChangeRequest.pending.find_by(target_path: Generated::ServicesFile.path_for(instance.tenant, instance.name)) || ChangeRequest.pending_services_rename(instance.tenant, instance.name)
+    @open_change = ChangeRequest.pending.find_by(target_path: Generated::ServicesFile.path_for(instance.tenant, instance.name)) || ChangeRequest.pending_services_rename(instance.tenant, instance.name)
   end
 
   def vm_change
@@ -238,8 +253,15 @@ class ServicesRequest
       title ||= names.empty? ? "Remove #{instance.name}'s services in #{instance.tenant_label}" : "Services on #{instance.name} in #{instance.tenant_label}: #{names.join(', ')}"
       file = { "name" => instance.name, "services" => services, "uninstall" => uninstalls.presence, "runner_before" => runner_before,
                "runner_change" => (true if services[ServiceCatalog::RUNNER] != current[ServiceCatalog::RUNNER]) }.compact
-      ChangeRequest.propose!(root: instance.tenant, title: title.first(120), kind: "services", files: [ { "services" => file }, *tunnel_files ], actor:,
-                             audit: { "services" => [ current.keys, names ] })
+      replaced = stopped_takeover&.lock!
+      if replaced && !replaced.stopped_takeover?
+        errors.add(:base, "Change ##{replaced.id} is running again.")
+        raise ActiveRecord::Rollback
+      end
+      files = [ { "services" => file }, *tunnel_files ]
+      replaced&.update!(state: "superseded") # one open change for each file
+      ChangeRequest.propose!(root: instance.tenant, title: title.first(120), kind: "services", files:, actor:, audit: { "services" => [ current.keys, names ] })
+                   .tap { replaced&.superseded!(by: _1, actor:) }
     end
   end
 
@@ -308,10 +330,12 @@ class ServicesRequest
   # or its rename, which wrote it under the new name.
   def tunnel_on_main = self.class.tunnel_on_main(instance.tenant, instance.name)
 
-  def self.tunnel_on_main(tenant, name)
+  def self.tunnel_on_main(tenant, name) = tunnel_change_on_main(tenant, name)&.tunnel_values&.except("routes", "install", "taking", "leaving")
+
+  def self.tunnel_change_on_main(tenant, name)
     path = Generated::ServicesFile.path_for(tenant, name)
     renames = ChangeRequest.where(kind: "rename", root: tenant).where("files @> ?", [ { tunnel: { name: } } ].to_json)
-    ChangeRequest.where(kind: "services", target_path: path).or(renames).merged_newest_first.find { _1.tunnel? || _1.kind == "rename" }&.tunnel_values&.except("routes", "install", "taking", "leaving")
+    ChangeRequest.where(kind: "services", target_path: path).or(renames).merged_newest_first.find { _1.tunnel? || _1.kind == "rename" }
   end
 
   # An install's tunnel: in the account and zone the Cloudflare check recorded, the zone the instance's own record is in.
@@ -326,7 +350,7 @@ class ServicesRequest
 
   # Forgets the open changes it read, so RequestLock.hold checks again under the lock (also for ServicesMainCheck).
   def reset_checks
-    %i[@pending_change @vm_change].each { remove_instance_variable(_1) if instance_variable_defined?(_1) }
+    %i[@open_change @vm_change @current].each { remove_instance_variable(_1) if instance_variable_defined?(_1) }
   end
 
   # The names of the volumes attached to the instance, as its last plan recorded them: where the install dialog's Storage

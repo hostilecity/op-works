@@ -418,6 +418,24 @@ class ChangeRequest < ApplicationRecord
   # is, since it points to another tunnel again ("now").
   def leaves_records = tunnel_values.to_h["leaving"].to_h
 
+  # A merged takeover whose apply stopped: Plan again finishes it, or a change that removes its routes takes its place
+  # (ServicesRequest#stopped_takeover).
+  def stopped_takeover? = failed? && merged? && takes_over.any?
+
+  # The changes of these roots whose routes are on main while their records may not have moved: merged, never applied, and
+  # still what wrote their tunnel's file. Superseded ones too, until the change that takes the routes out is merged.
+  def self.unfinished_takeovers(roots)
+    where(kind: "services", root: roots).where.not(merged_at: nil).where.not(state: "applied").order(:id)
+      .select { |change| change.takes_over.any? && ServicesRequest.tunnel_change_on_main(change.root, change.instance_name) == change }
+  end
+
+  # Why no other change may plan these roots until then, or nil. The takeover itself may, and one that takes its routes out.
+  def unfinished_takeover_refusal
+    open = self.class.unfinished_takeovers(roots).find { |change| change != self && !(change.target_path == target_path && (change.takes_over.keys - leaves_records.keys).empty?) } or return
+
+    "Change ##{open.id} hasn't finished moving #{open.takes_over.keys.to_sentence} to #{open.instance_name}'s tunnel: finish it first, or remove the route there"
+  end
+
   # Whether it is a services change that removes Cloudflare Tunnel: its apply stops cloudflared, then Terraform destroys the tunnel.
   def removes_tunnel? = uninstalls.include?(ServiceCatalog::TUNNEL)
 

@@ -409,6 +409,18 @@ written = fake.join("files/#{root}/instance_cloudflared.tunnel.tf") # what main 
       expect(tool_calls("terraform", "apply")).to be_empty
     end
 
+    it "gives the way back only once Terraform's apply has started" do
+      _run, change = adding
+      looks = 0
+      stub_request(:get, "https://api.cloudflare.com/client/v4/zones/#{zone_id}/dns_records?name=#{host}").to_return do
+        looks += 1 # before the merge, then the last
+        looks > 1 ? { status: 503, body: "{}" } : { status: 200, body: { result: [ found ] }.to_json, headers: { "Content-Type" => "application/json" } }
+      end
+      _run, change = approve_and_apply(change)
+      expect(change).to have_attributes(state: "failed", merged?: true, failure: "Cloudflare didn't answer the record lookup for #{host} (HTTP 503): no DNS record was moved. Wait a moment, then try again")
+      expect(tool_calls("terraform", "apply")).to be_empty
+    end
+
     it "gives the way back when the apply stops while the record moves" do
       _run, change = adding
       answer("apply_fails", "")
@@ -433,11 +445,99 @@ written = fake.join("files/#{root}/instance_cloudflared.tunnel.tf") # what main 
       job.send(:look_again!, change)
       expect(change.reload.takes_over.dig(host, "from")).to eq(newer)
       records!(host, found: [ found.merge(id: "cd" * 16) ])
-      expect { job.send(:look_again!, change) }.to raise_error(Runs::Failure, "#{host}'s DNS record isn't the one this change moves any more. Reject the change, then add the route again")
+      expect { job.send(:look_again!, change) }.to raise_error(Runs::Final, "#{host}'s DNS record was made again in Cloudflare, so this change can't go on: nothing was merged. Add the route again")
       records!(host, found: [ found.merge(content: ours) ]) # moved by an apply that stopped after it
       expect { job.send(:look_again!, change) }.not_to(change { change.reload.files })
       TunnelRead.delete_all
       expect { job.send(:look_again!, change) }.to raise_error(Runs::Failure, /hasn't been read yet/)
+    end
+
+    describe "stopped after its merge" do
+      let(:instance) { Instance.find_by!(name: "cloudflared") }
+      let!(:stopped) do
+        _run, change = adding
+        answer("apply_fails", "")
+        approve_and_apply(change).last.tap { FileUtils.rm(fake.join("apply_fails")) }
+      end
+
+      # Plan again, then the record's approval and its apply, when there is one.
+      def again!
+        expect(stopped.reload.plan_again!(actor: operator)).to be_truthy
+        proposed(stopped).last
+      end
+
+      it "says to take the route out once the record was deleted or made again, and never to reject what is merged" do
+        expect(stopped).to have_attributes(state: "failed", merged?: true, stopped_takeover?: true)
+        { [] => "was deleted in Cloudflare", [ found.merge(id: "cd" * 16) ] => "was made again in Cloudflare", [ found.merge(id: "cd" * 16, type: "A") ] => "isn't one that this change can move any more" }.each do |now, words|
+          records!(host, found: now)
+          expect(again!).to have_attributes(state: "failed", failure: "#{host}'s DNS record #{words}, so this change can't finish. Remove the route, then add it again")
+        end
+      end
+
+      it "looks again before Terraform plans it, once it was approved again" do
+        change = again!
+        expect(change).to have_attributes(state: "waiting_for_approval", merged?: true)
+        records!(host)
+        plans = tool_calls("terraform", "plan").size
+        _run, change = approve_and_apply(change)
+        expect(change.failure).to eq("#{host}'s DNS record changed in Cloudflare since this was planned: no DNS record was moved")
+        expect(tool_calls("terraform", "plan").size).to eq(plans)
+      end
+
+      it "lets a Remove of its route take its place, though no plan of its root recorded the route" do
+        InstanceService.find_by!(name: "cloudflared").update!(synced_at: 1.hour.ago) # as before the merge
+        records!(host, found: [ found.merge(id: "cd" * 16) ])
+        plan_json(tunnel_plan(install: false))
+        expect(TunnelRoute.new(instance:, operation: "add").refusal).to eq("Change ##{stopped.id} for cloudflared's services is still open.")
+        removal = TunnelRoute.new(instance:, operation: "remove", params: { "route" => host })
+        expect(removal).to have_attributes(refusal: nil, open_change: nil, stopped:)
+        change = removal.submit!(actor: operator)
+        expect(removal.errors.full_messages).to be_empty
+        expect(stopped.reload).to have_attributes(state: "superseded", superseded_by: change)
+        expect(change.tunnel_values).to include("routes" => [], "leaving" => { host => kept })
+
+        main_has("#{root}/instance_cloudflared.tunnel.tf", Generated::TunnelFile.new(tenant: "apps", **tunnel.symbolize_keys, routes: [ host ], takeovers: { host => kept["record"] }).content)
+        _run, change = proposed(change)
+        expect(change).to have_attributes(state: "waiting_for_approval", failure: nil)
+        expect(change.file_operations.last.last.body).not_to match(/^import|^resource/)
+        expect(change.plan_summary["effects"].map { _1["text"] }).to include("#{host}'s DNS record still points to another tunnel and is left as it is").and(satisfy { |texts| texts.none?(/stops working/) })
+      end
+
+      it "doesn't take its place while it runs again" do
+        removal = TunnelRoute.new(instance:, operation: "remove", params: { "route" => host })
+        expect(removal).to be_valid
+        request = removal.request
+        allow(request).to receive(:reset_checks)
+        ChangeRequest.where(id: stopped.id).update_all(state: "proposing")
+        expect { expect(request.submit!(actor: operator)).to be_nil }.not_to change(ChangeRequest, :count)
+        expect(request.errors.full_messages).to eq([ "Change ##{stopped.id} is running again." ])
+      end
+
+      # Any plan of its root would move the record, without saying so or looking whether the tunnel serves it.
+      it "is finished by no other change of its root, before or after that one's merge, also once a Remove was rejected" do
+        words = "Change ##{stopped.id} hasn't finished moving #{host} to cloudflared's tunnel: finish it first, or remove the route there"
+        main_has("#{root}/instance_web.tf", Generated::Header.wrap(%(module "web" {\n}\n)))
+        stub_const("Runs::ProposeJob::WORKSPACES", -> { workspaces })
+        web = ChangeRequest.propose!(root: "apps", title: "Retire web in apps", kind: "retire", actor: operator, files: [ { "delete" => "#{root}/instance_web.tf" } ])
+        Runs::ProposeJob.perform_now(Run.where(job_type: "propose").last.id)
+        expect(web.reload).to have_attributes(state: "failed", failure: "#{words}. Nothing was changed", plan_again?: true)
+
+        web.update!(state: "applying", approved_plan_hash: "x", approved_head_sha: "b" * 40)
+        job = Runs::ApplyJob.new
+        expect { job.send(:refuse_unfinished_takeover_unmerged!, web) }.to raise_error(Runs::Failure, "#{words}. Nothing was merged")
+        expect(web.reload).to have_attributes(state: "waiting_for_approval", approved_plan_hash: nil)
+        web.update!(merge_sha: "d" * 40, merged_at: Time.current)
+        expect { job.send(:refuse_unfinished_takeover_unmerged!, web) }.not_to raise_error
+        expect { job.send(:refuse_unfinished_takeover!, web) }.to raise_error(Runs::Failure, "#{words}. Nothing was changed")
+
+        removal = TunnelRoute.new(instance:, operation: "remove", params: { "route" => host }).submit!(actor: operator)
+        removal.update!(state: "rejected")
+        expect(web.unfinished_takeover_refusal).to eq(words)
+        expect(removal.unfinished_takeover_refusal).to be_nil
+        expect(TunnelRoute.new(instance:, operation: "remove", params: { "route" => host })).to be_valid
+        removal.update!(state: "failed", merge_sha: "e" * 40, merged_at: 1.minute.from_now)
+        expect(web.unfinished_takeover_refusal).to be_nil
+      end
     end
 
     it "looks once more just before the apply, after the merge" do
@@ -494,6 +594,25 @@ written = fake.join("files/#{root}/instance_cloudflared.tunnel.tf") # what main 
         plan_json(moving(actions: %w[delete], importing: false))
         ChangeRequest.update_all(state: "rejected")
         expect(removing.last.failure).to eq("the plan would delete #{address}, which this change never does: nothing was changed")
+      end
+
+      it "goes by where the record points, though Terraform made it again under another ID" do
+        records!(host, found: [ found.merge(id: "cd" * 16, content: ours) ])
+        plan_json(moving(actions: %w[delete], importing: false))
+        _run, change = removing
+        expect(change).to have_attributes(failure: nil, state: "waiting_for_approval", leaves_records: { host => kept.merge("kept" => false) })
+      end
+
+      it "takes a record that is gone by the apply as it was decided" do
+        plan_json(moving(actions: %w[forget], importing: false))
+        _run, change = removing
+        records!(host)
+        main_has("#{root}/instance_cloudflared.services.yml", services_file.content)
+        stub_ci(ci_passed, head: change.head_sha)
+        change.update_columns(branch: "console/change-1")
+        change.approve!(actor: operator, plan_hash: change.plan_hash)
+        Runs::ServiceApplyJob.perform_now(change.reload.apply_run.id)
+        expect(change.reload).to have_attributes(state: "applied", failure: nil)
       end
 
       it "deletes it only while it points here, saying where it pointed" do

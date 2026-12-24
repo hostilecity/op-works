@@ -57,6 +57,7 @@ module Runs
         refuse_detaching!(change)
         refuse_taken_names!(change, log) unless change.checks_main?
         recheck_records!(change, run, log)
+        refuse_unfinished_takeover_unmerged!(change) if change.tunnel?
         merge!(change, log) unless change.merged? || change.checks_main?
         in_workspace(run) do |workspace|
           main = clone(log, workspace)
@@ -107,7 +108,7 @@ module Runs
             end
             # The hostnames are served here by now, so their records can move (TUNNEL-ROUTE-TAKEOVER).
             refuse_unready_tunnel!(change, log, workspace, host) if taking
-            way_back(change) { move_records!(change, log, workspace) } if taking
+            move_records!(change, log, workspace) if taking
           ensure
             # Once the role has run, whether or not it finished: no runner is left registered where it no longer belongs.
             # Not when no play of it got into the instance, whose runners are as they were.
@@ -138,9 +139,11 @@ module Runs
     end
 
     # The last look at a tunnel's new routes in Cloudflare before the merge, against main as it is now. The change waits
-    # again when one has a record by now, and so when Cloudflare can't be asked.
+    # again when one has a record by now, and so when Cloudflare can't be asked. Merged already, only the records it takes
+    # over, before Terraform's plan, which only fails when one is gone.
     def recheck_records!(change, run, log)
-      return if change.merged? || change.tunnel_values.nil? || (change.tunnel_values["routes"].blank? && change.leaves_records.empty?)
+      return refuse_changed_takeovers!(change, nothing: "no DNS record was moved") if change.merged?
+      return if change.tunnel_values.nil? || (change.tunnel_values["routes"].blank? && change.leaves_records.empty?)
 
       in_workspace(run) do |workspace|
         clone_before_merge(log, workspace)

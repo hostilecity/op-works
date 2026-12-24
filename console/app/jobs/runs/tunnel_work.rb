@@ -176,7 +176,7 @@ module Runs
 
     # Applies the saved plan of the root, holding its lock.
     def apply_tunnel(change, log, workspace)
-      Runs::TerraformLock.hold(change.root) { terraform_apply(log, workspace, root_dir(workspace, change.root)) }
+      Runs::TerraformLock.hold(change.root) { way_back(change) { terraform_apply(log, workspace, root_dir(workspace, change.root)) } }
       log.console("Applied #{change.instance_name}'s tunnel in #{Tenants::Roots.path(change.root)}.")
     end
   end

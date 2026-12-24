@@ -63,6 +63,10 @@ RSpec.describe Generated::TunnelFile do
         type    = "CNAME"
         proxied = true
         ttl     = 1
+
+        lifecycle {
+          ignore_changes = [comment, tags]
+        }
       }
 
       # old.hostilecity.net's DNS record points to another tunnel: Terraform stops managing it and leaves it as it is.
