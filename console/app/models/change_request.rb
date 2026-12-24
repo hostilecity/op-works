@@ -722,9 +722,10 @@ class ChangeRequest < ApplicationRecord
     touching_tenant_access.merged_newest_first.to_a.each_with_object({}) { |change, states| states.reverse_merge!(change.tenant_access_entries) }.compact
   end
 
-  # Every tenant's access file as main has it, and as its open change would leave it: { tenant => [states] }.
+  # Every tenant's access file as main has it, and as its open change, or one that keeps its rules after a failure, would
+  # leave it: { tenant => [states] }.
   def self.tenant_access_states
-    open = touching_tenant_access.pending.to_a.flat_map { _1.tenant_access_entries.to_a }
+    open = (touching_tenant_access.pending.to_a + unprepared_tenant_accesses).flat_map { _1.tenant_access_entries.to_a }
     (tenant_access_states_on_main.to_a + open).each_with_object(Hash.new { |h, k| h[k] = [] }) { |(key, state), states| states[key] << state if state }
   end
 
@@ -768,7 +769,11 @@ class ChangeRequest < ApplicationRecord
 
   # A tenant's rules that couldn't be prepared: not pending, but a new change of the file would leave them behind.
   def self.unprepared_tenant_access(key)
-    touching_tenant_access(key).where(kind: "access", state: "failed", merge_sha: nil, approved_at: nil).order(:id).last&.then { _1 if _1.replan? }
+    unprepared_tenant_accesses(key).last
+  end
+
+  def self.unprepared_tenant_accesses(key = nil)
+    touching_tenant_access(key).where(kind: "access", state: "failed", merge_sha: nil, approved_at: nil).order(:id).select(&:replan?)
   end
 
   # Every instance's access state as main has it, and as each open access change would leave it: { name => [states] }.
@@ -906,9 +911,9 @@ class ChangeRequest < ApplicationRecord
       next false if !merged? && self.class.pending.where(target_path:).where.not(id:).exists?
       next false if replan? && HostnameUse.refusal(self)
 
-      rules = replan? && joined_from.nil? && head_sha == replan_head_sha && files.any? { _1.key?("tenant_access") }
+      rules = replan? && joined_from.nil? && self.class.tenant_access.exists?(id:, kind: "access")
       update!(state: "proposing", failure: nil, **(again && !merged? && !checks_main? ? { replan_head_sha: head_sha } : {}),
-              **(rules ? { joined_from: { "operations" => [] } } : {})) # more rules may join it meanwhile (joinable?)
+              **(rules ? { joined_from: { "operations" => [] }, head_sha: replan_head_sha } : {})) # more rules may join it meanwhile (joinable?)
       Runs.start!(job_type: PROPOSE_JOB[kind], parameters: { self.class.root_parameter(kind) => root, change_request: id }, actor:)
       true
     end

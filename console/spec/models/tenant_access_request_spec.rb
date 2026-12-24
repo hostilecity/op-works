@@ -202,6 +202,19 @@ RSpec.describe TenantAccessRequest do
       expect(request("note").held.change).to be_nil
     end
 
+    it "joins no approved or merged change, and leaves an approved one out of those that keep their rules" do
+      change = request("note", id: "e000001", reason: "Errors").submit!(actor: operator)
+      change.update!(state: "failed", pr_number: 74, head_sha: "a" * 40)
+      expect(change).to have_attributes(replan?: true)
+      expect(ChangeRequest.unprepared_tenant_access("shadetree")).to eq(change)
+      change.update!(approved_at: Time.current, approved_head_sha: "a" * 40) # its apply stopped around the merge
+      expect(change.replan?).to be(false)
+      expect(ChangeRequest.joinable?(change)).to be(false)
+      expect(ChangeRequest.unprepared_tenant_access("shadetree")).to be_nil
+      change.update!(approved_at: nil, state: "waiting_for_approval", merge_sha: "e" * 40, merged_at: Time.current)
+      expect(ChangeRequest.joinable?(change)).to be(false)
+    end
+
     it "refuses a join the open change moved on from in between" do
       change = request("note", id: "e000001", reason: "Errors").submit!(actor: operator)
       change.update!(state: "waiting_for_approval", pr_number: 74, head_sha: "a" * 40, plan_hash: "p" * 64)
@@ -287,6 +300,10 @@ RSpec.describe TenantAccessRequest do
       expect(refused({ source: "internet:", targets: [ "shop-1/https" ] }, other)).to eq([ "Give shop-1's https a WAN port" ])
       expect(refused({ source: "internet:", targets: [ "shop-1/https" ], wan_ports: { "shop-1/https" => "8443" } }, other))
         .to eq([ "WAN port 8443 is forwarded already (tenant web's rules): two forwards of one port conflict" ])
+      unprepared = request_for(web, "edit_rule", { id: rule_id, targets: [ "web-1/https" ], wan_ports: { "web-1/https" => "8555" } }).submit!(actor: operator)
+      unprepared.failed!(from: "proposing", message: "git clone exited with status 128")
+      expect(state_of(unprepared)["rules"].sole["targets"].sole["wan_port"]).to eq(8555)
+      expect(refused({ source: "internet:", targets: [ "shop-1/https" ], wan_ports: { "shop-1/https" => "8555" } }, other)).to be_present
       vm_file!("legacy-web", { "network" => "public", "host" => "legacy-web.hostilecity.net", "exposures" => { "https" => { "ports" => [ "443" ], "protocol" => "TCP" } },
                                "grants" => [ { "id" => "g000001", "exposure" => "https", "from" => "internet", "wan_port" => 7443 } ], "egress" => [] })
       expect(refused({ source: "internet:", targets: [ "shop-1/https" ], wan_ports: { "shop-1/https" => "7443" } }, other))

@@ -145,7 +145,8 @@ class TenantAccessRequest
     joined = "#{change.title}; #{title.downcase_first}"
     preparing = change.proposing?
     waiting = change.joined_from.to_h
-    change.update!(files:, title: joined.length <= 120 ? joined : "Change tenant #{tenant.name}'s rules", state: "proposing", failure: nil, replan_head_sha: nil,
+    change.update!(files:, title: joined.length <= 120 ? joined : "Change tenant #{tenant.name}'s rules", state: "proposing", failure: nil,
+                   head_sha: change.replan_head_sha || change.head_sha, replan_head_sha: nil, # the head as it was pushed
                    joined_from: waiting.merge("operations" => waiting["operations"].to_a + [ title.first(120) ]))
     Runs.start!(job_type: "propose", parameters: { root: Tenants::Roots::NETWORK, change_request: change.id }, actor:) unless preparing
     Audit.record(actor:, action: Audit::Actions::CHANGE_JOINED, target: change, changes: { "files" => change.paths, "operation" => operation })

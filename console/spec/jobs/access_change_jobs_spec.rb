@@ -296,7 +296,6 @@ RSpec.describe "Access change jobs" do
 
     # Owner, 2026-12-23: "Add outbound rule" was off for the minute the change was being planned.
     describe "while its run prepares it" do
-
       before do
         # The branch as it was last pushed.
         git = fake.join("git")
@@ -418,6 +417,68 @@ RSpec.describe "Access change jobs" do
         expect(change.reload).to have_attributes(state: "failed", failure: "every rule in it was taken out again, so there's nothing to change", plan_again?: false, joined_from: nil)
         expect(tool_calls("git", "push")).to be_empty
         expect(add("Stripe")).not_to eq(change)
+      end
+
+      # Runs the block once, when the run is about to push.
+      def before_push(&block)
+        allow_any_instance_of(Runs::ProposeJob).to receive(:remote_git).and_wrap_original do |git, *args, **options|
+          options[:push] && block && block.then { |once| block = nil; once.call }
+          git.call(*args, **options)
+        end
+      end
+
+      it "goes round again when a rule joins just as an emptied change would end" do
+        change = opened
+        TenantAccessRequest.new(tenant: fleet, operation: "unegress", params: { id: change.files.first.dig("tenant_access", "state", "egress", 0, "id") }).submit!(actor: operator)
+        joined = false
+        allow_any_instance_of(Runs::ProposeJob).to receive(:write_files).and_wrap_original do |write, *args, **options|
+          write.call(*args, **options).tap { joined ||= add("Github") }
+        end
+        propose
+        expect(change.reload).to have_attributes(state: "waiting_for_approval", failure: nil, joined_from: nil)
+        expect(aliases_of(change)).to eq([ "Github" ])
+        expect(Run.where(job_type: "propose").sole.state).to eq("succeeded")
+      end
+
+      it "keeps the title of a rule that joins during the push, and only that one, for the next commit" do
+        change = opened
+        before_push do
+          add("Github")
+          expect(change.reload.joined_from).to eq("operations" => [ "Allow fleet out to Stripe", "Allow fleet out to Github" ], "pushing" => "b" * 40, "base" => main_sha)
+        end
+        left = nil
+        stub_request(:post, "https://api.github.com/repos/hostilecity/op-works/pulls").to_return do
+          left = change.reload.joined_from
+          { status: 201, body: { number: 42, html_url: "https://github.com/hostilecity/op-works/pull/42" }.to_json, headers: { "Content-Type" => "application/json" } }
+        end
+        propose
+        expect(left).to eq("operations" => [ "Allow fleet out to Github" ])
+        expect(change.reload).to have_attributes(state: "waiting_for_approval", joined_from: nil)
+        expect(tool_calls("git", "commit").map { _1["args"][2] }).to eq([ "Allow fleet out to Stripe", "Allow fleet out to Github" ])
+      end
+
+      it "takes the change's row lock before each write a joining rule could cross" do
+        opened
+        said = []
+        watch = ActiveSupport::Notifications.subscribe("sql.active_record") { |event| said << event.payload[:sql] if event.payload[:sql].include?('"change_requests"') }
+        propose
+        ActiveSupport::Notifications.unsubscribe(watch)
+        writes = said.each_index.select { |i| said[i].start_with?("UPDATE") && said[i].include?('"joined_from"') }
+        waits = said.index { _1.start_with?("UPDATE") && _1.include?('"plan_hash"') }
+        expect(writes.size).to eq(3) # about to push, pushed, and none left
+        expect([ *writes.first(2), waits ].map { said[_1 - 1] }).to all(end_with("FOR UPDATE"))
+      end
+
+      it "prepares a rule that joins a change refused before it ever waited, on the main it was made from" do
+        change = opened
+        change.update_columns(state: "failed", pr_number: 42, replan_head_sha: "b" * 40, head_sha: nil, base_sha: nil, joined_from: nil) # as a retire's, from before
+        answer("fetch_head", "b" * 40)
+        answer("parent", "d" * 40)
+        answer("next_head", "c" * 40)
+        expect(add("Github")).to eq(change)
+        expect(change.reload.head_sha).to eq("b" * 40)
+        propose
+        expect(change.reload).to have_attributes(state: "waiting_for_approval", head_sha: "c" * 40, base_sha: "d" * 40)
       end
 
       it "puts no plan up for a change that ended meanwhile" do

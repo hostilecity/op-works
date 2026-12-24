@@ -140,7 +140,8 @@ class RetireRequest
                            files: [ { "delete" => Generated::AccessFile.path_for(instance.name) } ], actor:)
   end
 
-  def pending_rules = rules_tenant && ChangeRequest.pending_tenant_access(rules_tenant.key)
+  # Open, or failed and keeping its rules, which a new change of the file would drop.
+  def pending_rules = rules_tenant && TenantAccessRequest.held(rules_tenant.key).change
 
   # The change of its tenant's file without it (ACCESS-PORTS): every target on it gone, a rule left with none removed,
   # and its ports no longer declared. Its exposures are deleted when the retire is applied (Runs::ApplyJob).
@@ -156,7 +157,8 @@ class RetireRequest
     end.to_h
     file = Generated::TenantAccessFile.new(tenant: rules_tenant.key, state:, posture: rules_tenant.posture)
     files = file.empty? ? [ { "delete" => file.path } ] : [ { "tenant_access" => { "tenant" => rules_tenant.key, "state" => file.state } } ]
-    ChangeRequest.propose!(root: Tenants::Roots::NETWORK, title: "Take #{instance.name} out of #{rules_tenant.name}'s rules (retired)", kind: "access", files:, actor:)
+    ChangeRequest.propose!(root: Tenants::Roots::NETWORK, title: "Take #{instance.name} out of #{rules_tenant.name}'s rules (retired)", kind: "access", files:, actor:,
+                           joined_from: { "operations" => [ "Take #{instance.name} out of the rules" ] }) # rules may join it at once
   end
 
   # Its volumes, as its file on main declares them (VOLUME-DISKS).

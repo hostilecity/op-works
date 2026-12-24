@@ -195,7 +195,8 @@ module Runs
       in_workspace(run) do |workspace|
         main = clone(log, workspace)
         checkout_rules!(change, workspace, log)
-        push_rules!(change, workspace, log, main)
+        next false unless push_rules!(change, workspace, log, main)
+
         run.update_columns(commit_sha: change.head_sha)
         pull = pull_for_rules(change)
         next false if rules_joined?(change, files)
@@ -224,14 +225,15 @@ module Runs
       pushing = change.joined_from["pushing"]
       return git(log).run([ "git", "checkout", "-b", change.branch ], env: base_env(workspace), chdir: repo) unless change.head_sha || (pushing && pushed_before?(change, workspace, log))
 
-      remote_git(log, workspace, [ "git", "fetch", "--depth", "1", "origin", "refs/heads/#{change.branch}" ], chdir: repo)
+      remote_git(log, workspace, [ "git", "fetch", "--depth", "2", "origin", "refs/heads/#{change.branch}" ], chdir: repo)
       head = rev_parse(log, workspace, "FETCH_HEAD")
       unless [ change.head_sha, pushing ].compact.include?(head)
         raise Runs::Failure.new("refused", "#{change.branch} isn't at the commit the console last pushed (#{(change.head_sha || pushing).first(7)}): nothing was pushed")
       end
 
       git(log).run([ "git", "checkout", "-B", change.branch, head ], env: base_env(workspace), chdir: repo)
-      change.update_columns(head_sha: head, base_sha: change.base_sha || change.joined_from["base"])
+      # With no base known, its plan was refused before it ever waited: one commit, whose parent is the main it was made from.
+      change.update_columns(head_sha: head, base_sha: change.base_sha || change.joined_from["base"] || rev_parse(log, workspace, "FETCH_HEAD^1"))
     end
 
     # Whether the branch is on GitHub: a first push whose answer never came may have been made or not.
@@ -241,12 +243,13 @@ module Runs
       out.read.present?
     end
 
-    # The change's file as a commit on its branch, pushed; nothing when the branch has it already.
+    # The change's file as a commit on its branch, pushed; nothing when the branch has it already. False when there was
+    # nothing to push at all, and rules joined meanwhile.
     def push_rules!(change, workspace, log, main)
       repo = workspace.join("repo")
       operations = change.joined_from["operations"] || [ change.joined_from["operation_title"] ].compact # from before 2026-12-23
       written = write_files(change, repo, log, joined: true).any? { !%i[unchanged absent].include?(_1) }
-      raise Runs::Final.new("refused", "every rule in it was taken out again, so there's nothing to change") unless written || change.head_sha
+      return end_empty!(change) unless written || change.head_sha
 
       if written
         said = operations.one? ? operations.first : change.title
@@ -260,6 +263,25 @@ module Runs
       end
       @branch_files = change.files
       joined_from!(change) { _1.except("pushing", "base").merge("operations" => _1["operations"].to_a.drop(operations.size)) }
+      true
+    end
+
+    # Ends a change whose rules were all taken out before anything was pushed: under the row's lock, so a rule either joined
+    # before, and goes round again (false), or finds the change ended.
+    def end_empty!(change)
+      files = change.files
+      said = "every rule in it was taken out again, so there's nothing to change"
+      ended = change.class.transaction do
+        change.reload(lock: true)
+        raise Runs::Ended unless change.proposing?
+        next false unless change.files == files
+
+        change.update_columns(joined_from: nil, replan_head_sha: nil)
+        change.failed!(from: "proposing", message: said, final: true)
+      end
+      raise Runs::Final.new("refused", said) if ended
+
+      false
     end
 
     # A rule that joins writes joined_from too, so each write of it takes the row's lock and starts from what is there. The
