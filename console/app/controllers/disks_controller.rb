@@ -1,6 +1,6 @@
-# Disks (VOLUME-DISKS, INSTANCE-DISKS-TAB, FR-7.1, FR-2.3; mockups instance-disks-overview.html, disks-dialogs.html,
+# Disks (VOLUME-DISKS, INSTANCE-DISKS-TAB, FR-7.1, FR-2.3; NEW-LOOK; mockups disks-v3.html, disks-dialogs.html,
 # disks-states.html): every current instance's system disk and every volume, attached or not (DiskList), narrowed by a
-# search, an Instance filter and All / Attached / Unattached, and the instances' samples as CSV. An attached disk's name
+# search, an Instance filter, All / System / Volumes, Nearly full and Not attached, and the instances' samples as CSV. An attached disk's name
 # opens its instance's Disks tab, where it is changed (InstanceDisksController). An unattached volume has Attach, Grow and
 # Delete here; each opens a change, approved like any other. While one is open, the row says which.
 class DisksController < ApplicationController
@@ -13,9 +13,11 @@ class DisksController < ApplicationController
   before_action -> { refuse_unconfirmed_name(@volume_change.volume&.name.to_s, action: :index) unless name_confirmed?(@volume_change.volume&.name) }, only: :delete_volume
   require_second_factor "delete_volume", only: :delete_volume, button: -> { "Delete #{@volume_change.volume.name}" }, back: -> { helpers.disks_list_path(@filters, delete_volume: params[:id]) },
                         words: -> { [ "delete volume #{@volume_change.volume.name}", @volume_change.volume.volumes_file ].compact.join(" from ") },
-                        carry: [ ConfirmsName::PARAM, :q, :instance, :show ]
+                        carry: [ ConfirmsName::PARAM, :q, :instance, :kind, :show ]
 
-  SHOW = %w[all attached unattached].freeze
+  # show: what needs a look, those nearly full, or by whether they are attached; attached is an address from before NEW-LOOK.
+  SHOW = %w[full unattached attached].freeze
+  KINDS = %w[system volume].freeze
 
   def index
     load_rows
@@ -146,13 +148,18 @@ class DisksController < ApplicationController
   def load_rows
     instances = Instance.current.to_a
     @instance_names = instances.map(&:name).uniq.sort
-    @filters = { q: params[:q].to_s.strip.first(100).presence, instance: params[:instance].presence_in(@instance_names), show: params[:show].presence_in(SHOW - [ "all" ]) }
+    @filters = { q: params[:q].to_s.strip.first(100).presence, instance: params[:instance].presence_in(@instance_names), kind: params[:kind].presence_in(KINDS), show: params[:show].presence_in(SHOW) }
     @disks = DiskList.new(instances, unattached: true)
     rows = @disks.rows.select { matches?(_1) }
-    @counts = { "all" => rows.size, "attached" => rows.count { _1.instance }, "unattached" => rows.count { _1.instance.nil? } }
-    @rows = rows.select { @filters[:show].nil? || (@filters[:show] == "attached") == _1.instance.present? }
-    @measured_at = rows.filter_map { _1.filesystem&.latest&.taken_at }.max
+    @counts = { nil => rows.size, "system" => rows.count(&:system?), "volume" => rows.count { !_1.system? } }
+    rows = rows.select { (@filters[:kind] == "system") == _1.system? } if @filters[:kind]
+    @nearly_full, @unattached = rows.count(&:nearly_full?), rows.count { _1.instance.nil? }
+    # Those nearly full first, then by instance, as the list has them.
+    @rows = rows.select { shown?(_1) }.partition(&:nearly_full?).flatten(1)
+    @measured_at = @disks.rows.filter_map { _1.filesystem&.latest&.taken_at }.max
   end
+
+  def shown?(row) = { nil => true, "full" => row.nearly_full?, "unattached" => row.instance.nil?, "attached" => row.instance.present? }.fetch(@filters[:show])
 
   def matches?(row)
     return false if @filters[:instance] && row.instance&.name != @filters[:instance]
