@@ -16,7 +16,7 @@ module Alerts
     private
 
     def check_integration(integration, now)
-      state = integration.status(now:)
+      state = integration.last_result(now:)
       link = "Settings, Integrations, #{integration.label}"
       toggle("integration.#{integration.provider}.failed", state == :failed, now:,
              subject: "#{integration.label}: its connection test failed",
