@@ -432,11 +432,11 @@ class ChangeRequest < ApplicationRecord
   # Whether a retire of its instance took its tunnel's file off main since: the import went with it.
   def tunnel_retired? = self.class.where(kind: "retire", root:, merged_at: merged_at..).any? { _1.instance_name == instance_name && _1.deletes_tunnel? }
 
-  # The takeovers a retire's apply ends: those of its instance that stopped.
+  # The takeovers a retire's apply ends: those of its instance that stopped, also one that was planned again and waits.
   def stopped_takeovers_retired
     return [] unless kind == "retire" && deletes_tunnel?
 
-    self.class.where(kind: "services", state: "failed", target_path: Generated::ServicesFile.path_for(root, instance_name)).select(&:stopped_takeover?)
+    self.class.where(kind: "services", state: %w[failed waiting_for_approval], target_path: Generated::ServicesFile.path_for(root, instance_name)).select(&:stopped_or_retried_takeover?)
   end
 
   # Merged and planned again, or stopped.
@@ -445,9 +445,9 @@ class ChangeRequest < ApplicationRecord
   # Whether Terraform has nothing to do for its tunnel, as its last plan found (Runs::TunnelWork#settled?).
   def tunnel_settled? = tunnel_values.to_h["settled"] == true
 
-  # One of these that this change could finish unseen, or nil. Not the takeover itself, one that takes its routes out, or a
+  # Those of these that this change could finish unseen: there may be several in a root. Not the takeover itself, one that takes its routes out, or a
   # retire of its instance, whose tunnel file goes, and the import with it.
-  def unfinished_takeover = self.class.unfinished_takeovers(roots).find { _1 != self && !ends_takeover?(_1) }
+  def unfinished_takeovers = self.class.unfinished_takeovers(roots).reject { _1 == self || ends_takeover?(_1) }
 
   def ends_takeover?(open)
     return open.root == root && open.instance_name == instance_name if kind == "retire" && deletes_tunnel?
@@ -455,9 +455,10 @@ class ChangeRequest < ApplicationRecord
     open.target_path == target_path && (open.takes_over.keys - leaves_records.keys).empty?
   end
 
-  # Why this change must wait for it, or nil.
-  def unfinished_takeover_refusal
-    open = unfinished_takeover or return
+  # Why this change must wait for one of them, or nil.
+  def unfinished_takeover_refusal(open = unfinished_takeovers.first)
+    return unless open
+
     hosts = open.takes_over.keys.to_sentence
     return "Change ##{open.id} hasn't finished moving #{hosts} to #{open.instance_name}'s tunnel: finish it first, or remove the route there" unless open.superseded?
     return "Change ##{open.superseded_by_id} takes #{hosts} off #{open.instance_name}'s tunnel: finish it first" if open.superseded_by&.then { OPEN.include?(_1.state) }
@@ -949,8 +950,9 @@ class ChangeRequest < ApplicationRecord
   def superseded!(by:, actor:, close: true)
     said = failure.to_s.strip
     said += "." unless said.empty? || said.end_with?(".")
+    was = state
     update!(state: "superseded", superseded_by: by, replan_head_sha: nil, joined_from: nil, failure: "#{said} Superseded by change ##{by.id}.".strip.first(1000))
-    Audit.record(actor:, action: Audit::Actions::CHANGE_SUPERSEDED, target: self, changes: { "state" => %w[failed superseded], "superseded_by" => by.id })
+    Audit.record(actor:, action: Audit::Actions::CHANGE_SUPERSEDED, target: self, changes: { "state" => [ was, "superseded" ], "superseded_by" => by.id })
     close_pull!(actor:) if close
     mount_by_run!(actor:) if unmounted?
   end

@@ -165,12 +165,24 @@ module Runs
     # Why the change can't be applied: its plan would move the DNS record of a route on main whose takeover hasn't finished
     # (TUNNEL-ROUTE-TAKEOVER), without saying that a site moves or looking whether the tunnel serves it. Nil once the record
     # is where the route needs it: then the plan leaves it alone, and this change can clear what holds the takeover up.
+    # Every such takeover counts: one whose record is in place says nothing of another's.
     def takeover_moved_by(plans, change)
-      open = change.unfinished_takeover or return
-      moved = plans.fetch(open.root).managed_changes.find { |record| open.takes_over.key?(Generated::TunnelFile.hostname_at(record["address"])) } or return
-      return change.unfinished_takeover_refusal if moved.dig("change", "importing")
+      change.unfinished_takeovers.each do |open|
+        moved = plans.fetch(open.root).managed_changes.find { |record| open.takes_over.key?(Generated::TunnelFile.hostname_at(record["address"])) } or next
+        return [ change.unfinished_takeover_refusal(open), by_hand(moved) ].compact.join(". ")
+      end
+      nil
+    end
 
-      "#{change.unfinished_takeover_refusal}. Or point it to that tunnel in Cloudflare yourself: Terraform has the record already, so other changes can then go on"
+    # What frees the root when Terraform has the record already, but not where the route needs it, or nil. The provider never
+    # reads back a target that its import left empty, so pointing the record by hand doesn't help then.
+    def by_hand(moved)
+      return if moved.dig("change", "importing")
+
+      host, was, target = Generated::TunnelFile.hostname_at(moved["address"]), *%w[before after].map { moved.dig("change", _1).to_h["content"] }
+      return "Terraform has the record but not its target: delete the record in Cloudflare, then remove the route. #{host} is down until it has a record again" if was.blank?
+
+      "Or set its target in Cloudflare to #{target} yourself: Terraform has the record already, so other changes can then go on"
     end
 
     # What main's root has left to apply, before a merge that would be held up by it.
@@ -480,10 +492,11 @@ module Runs
         unless own.key?(host) && record.dig("change", "actions") == %w[delete]
           raise Runs::Failure.new("refused", "the plan would #{Array(record.dig('change', 'actions')).join(' and ')} #{record['address']}, which this retire never does: nothing was changed")
         end
-        next if tunnel.present? && record.dig("change", "before").to_h["content"] == "#{tunnel}.cfargotunnel.com"
+        target = record.dig("change", "before").to_h["content"].presence || own.dig(host, "from") # none read back since the import
+        next if tunnel.present? && target == "#{tunnel}.cfargotunnel.com"
 
         raise Runs::Failure.new("refused", "#{host}'s DNS record points to another tunnel now, and this retire would delete it: remove its route on #{change.instance_name}'s Tunnel tab first, which leaves the record as it is. " \
-                                           "If #{change.instance_name} can't be reached, delete the record in Cloudflare and make it again instead: a new one isn't Terraform's to delete. Nothing was changed", plan_again: true)
+                                           "If #{change.instance_name} can't be reached, delete the record in Cloudflare and make it again with the target #{target} instead: a new one isn't Terraform's to delete. #{host} is down in between. Nothing was changed", plan_again: true)
       end
     end
 

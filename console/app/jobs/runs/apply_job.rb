@@ -729,12 +729,11 @@ module Runs
 
     # Before the merge, as with every plan (ChangeRequestWork#takeover_moved_by): the change waits again.
     def refuse_unfinished_takeover_unmerged!(change, run, log)
-      open = change.unfinished_takeover unless change.merged?
-      return unless open
+      return if change.merged? || change.unfinished_takeovers.empty?
 
       before_merge(change, run, log) do |workspace|
         why = begin
-          takeover_moved_by({ open.root => main_plan(log, workspace, open.root) }, change)
+          takeover_moved_by(change.unfinished_takeovers.map(&:root).uniq.index_with { main_plan(log, workspace, _1) }, change)
         rescue Runs::Failure => e
           raise unless e.reason == "exit_status" # as when the record its import names is gone
 
