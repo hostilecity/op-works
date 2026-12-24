@@ -1,0 +1,6 @@
+<%# What is seldom needed (NEW-LOOK), closed until it is asked for. A live refresh leaves it as the reader left it. %>
+<%# locals: (title: "Details", id: nil) %>
+<%= tag.details id:, class: "det", data: { controller: "keep-open", action: "turbo:before-morph-attribute->keep-open#keep" } do %>
+  <summary><%= title %></summary>
+  <%= yield %>
+<% end %>

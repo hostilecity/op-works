@@ -1,5 +1,6 @@
 # The look every list shares (NEW-LOOK, FR-S.6; docs/mockups/README.md, "The shared look"): a row's tile, its one status, its
-# arrow or its menu, and the columns' heads. The rest are partials: shared/_page_top, _page_tabs, _filter_row and _list_row.
+# arrow or its menu, and the columns' heads. The rest are partials: shared/_page_top, _page_tabs, _filter_row and _list_row, and
+# for the page behind a row shared/_banner, _card, _setting and _details.
 module ListsHelper
   # A row's tile. color: :grn (it works), :blu (on its way, or in ordinary use), :red (failed or nearly full), :amb (needs
   # a look), :gry (off or no longer used); a tenant's is its posture's. The colour is never the only sign: words say it too.
@@ -18,6 +19,20 @@ module ListsHelper
     text = safe_join([ mark, tag.span(safe_join([ label, (tag.small(detail) if detail.present?) ].compact, " ")) ])
     path ? link_to(text, path, class: "stt #{kind}") : tag.span(text, class: "stt #{kind}")
   end
+
+  # The header's tile on a page behind a row, larger than the row's.
+  def page_tile(name, color) = tag.span(icon(name, size: 27), class: "ico #{color} big")
+
+  # How full something is, as a bar. An SVG, as the page's policy allows no inline style. level: :hot (nearly full), :warm
+  # or nil. The words beside it say how full, unless named says what it is of.
+  def fill_bar(percent, level: nil, named: nil)
+    width = "#{percent.to_f.clamp(0, 100).round(1)}%"
+    spoken = named ? { role: "img", "aria-label": "#{named}: #{percent.round}% used" } : { "aria-hidden": "true" }
+    tag.svg(tag.rect(width: "100%", height: "100%") + tag.rect(class: level || :on, width:, height: "100%", rx: 4), class: "ub", **spoken)
+  end
+
+  # The last nights, oldest first, each :ok, :bad or nil for one with nothing to say. words says the same to a screen reader.
+  def nights(states, words:) = tag.span(safe_join(states.map { tag.i(class: _1) }), class: "nt", role: "img", "aria-label": words)
 
   # The columns' heads. Read by sight alone, as each row says what its parts are, unless one is a link, which sorts.
   def list_columns(css, *heads) = tag.div(safe_join(heads.map { tag.span(_1) }), class: "cols #{css}", "aria-hidden": ("true" if heads.none?(&:html_safe?)))
