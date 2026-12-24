@@ -131,7 +131,7 @@
           <ul>
             <% runs.each do |run| %>
               <li class="it"><%= service_run_tile(run) %>
-                <div><strong><%= pg_run_title(run) %></strong> <small><%= link_to "run ##{run.id}", run_path(run), class: "lk" %> · <%= run.state.humanize(capitalize: false) %><%= " · by #{run.started_by_label}" if run.started_by_type == "operator" %> · <%= pg_when(run.created_at.to_i).downcase_first %></small></div></li>
+                <div><strong><%= pg_run_title(run) %></strong> <small><%= link_to "run ##{run.id}", run_path(run), class: "lk" %> · <%= ended_words(run.state).downcase_first %><%= " · by #{run.started_by_label}" if run.started_by_type == "operator" %> · <%= pg_when(run.created_at.to_i).downcase_first %></small></div></li>
             <% end %>
           </ul>
         <% end %>

@@ -62,7 +62,7 @@
                 <li class="it"><%= list_tile(:warning, :amb, size: 16) %><div><strong><%= link_to "Plan ##{plan.id}", run_path(plan), class: "lk" %>: <%= pluralize(control.drift.size, "Access difference") %></strong> <small>hourly · <%= clock(plan.created_at) %></small></div></li>
               <% end %>
               <% recent.each do |change, run| %>
-                <li class="it"><%= service_run_tile(run) %><div><strong><%= link_to "#{run.job_type.humanize} ##{run.id}", run_path(run), class: "lk" %>: <%= change.title %></strong> <small><%= run.state.humanize(capitalize: false) %> · <%= clock(run.created_at) %></small></div></li>
+                <li class="it"><%= service_run_tile(run) %><div><strong><%= link_to "#{run.job_type.humanize} ##{run.id}", run_path(run), class: "lk" %>: <%= change.title %></strong> <small><%= ended_words(run.state).downcase_first %> · <%= clock(run.created_at) %></small></div></li>
               <% end %>
             </ul>
           <% end %>

@@ -25,6 +25,9 @@ module RunsHelper
   STATUSES = { "queued" => [ "run", "Queued" ], "running" => [ "run", "Running" ], "waiting_for_approval" => [ "", "Waiting for approval" ], "succeeded" => [ "ok", "Done" ],
                "failed" => [ "bad", "Failed" ], "cancelled" => [ "off", "Cancelled" ] }.freeze
 
+  # A run's or a change's state among an instance's recent ones, with Activity's word for what ended well.
+  def ended_words(state) = state.in?(%w[succeeded applied]) ? "Done" : state.humanize
+
   # A time in a list: the time today, Yesterday, or the day; whole on hover. Days are UTC, as every time is.
   def day_time(time)
     at = time.utc

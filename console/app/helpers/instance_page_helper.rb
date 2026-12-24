@@ -57,7 +57,7 @@ module InstancePageHelper
   def instance_system_fact
     return instance_system(@instance, { @instance.ovf_path => @instance.image }, newer: rebuild_up_to_date?(@instance, @rebuild || RebuildRequest.new(instance: @instance)) == false) if ImageFamilies[@instance.family]
 
-    @instance.os || "Not known"
+    @instance.os || "Unknown"
   end
 
   # The network its tenant has, or the legacy /24 it is on.

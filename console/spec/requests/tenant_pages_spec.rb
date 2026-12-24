@@ -58,8 +58,8 @@ RSpec.describe "Tenants", :signed_in, type: :request do
 
   def names = page.css(".tn .who strong").map { _1.text.squish }
 
-  # The fourth column: what runs on each, or a legacy tenant's networks.
-  def fourth = page.css(".tn .ce:not(.mono)").map { _1.text.squish }
+  # The fourth column: what runs on each, or a legacy tenant's networks; its label shows on a phone only.
+  def fourth = page.css(".tn .ce:not(.mono)").map { _1.text.squish.sub(/\A(Runs|Network): /, "") }
 
   # The list's rows are tenants_list_spec.rb's.
   describe "the list" do
@@ -252,6 +252,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       InstanceService.create!(tenant: "web", name: "api", state: "none", services: {}, commit_sha: "a" * 40, synced_at: Time.current)
       get tenant_path("web")
       expect(names.zip(fourth)).to eq([ [ "db", "Docker, PostgreSQL" ], [ "api", "Nothing" ] ])
+      expect(page.css(".tn .ce .lab").map(&:text)).to eq([ "Runs: ", "Runs: " ])
     end
 
     it "draws who reaches it and what it reaches from the rules on main, as the Overview does, never one only waiting" do
@@ -734,7 +735,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       get new_tenant_path
       expect(page.at_css(".notice-alert").text.squish).to eq("Can't create a tenant now. Tenant web is still being created: create one tenant at a time.")
       button = page.at_css("button[aria-disabled=true]")
-      expect(button.text).to eq("Open pull request")
+      expect(button.text).to eq("Open change")
       expect(button["type"]).to eq("button")
       expect(button["aria-describedby"]).to eq("tenant_request_refused")
       get tenants_path

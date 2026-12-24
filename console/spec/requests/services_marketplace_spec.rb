@@ -464,7 +464,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     vm_access!
     infrastructure_app!("hostilecity/op-works", actor: operator)
     post restart_services_instance_path(fleet)
-    expect(flash[:alert]).to eq("Set up vSphere in Settings, Integrations first.")
+    expect(flash[:alert]).to eq("Set up the ESXi host in Settings, Integrations first.")
     Integration.transaction { Integration.for("vsphere").change!(settings: { server: "esxi.lan", user: "svc-console" }, secret: "p" * 20, actor: operator) }
     post restart_services_instance_path(sandbox)
     expect(flash[:alert]).to eq("sandbox has no Docker on main.")

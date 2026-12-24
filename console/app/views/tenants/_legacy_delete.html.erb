@@ -11,7 +11,7 @@
 <section class="card stack gone" id="delete" aria-labelledby="delete_heading">
   <%# A refused deletion renders the page again: focus comes here, at the foot of the tab, where the reason is. %>
   <%= tag.h2 "Delete legacy tenant #{tenant.name}", id: "delete_heading", tabindex: (-1 if deletion.errors.any?), autofocus: deletion.errors.any? %>
-  <p class="text-sm">Opens a pull request that deletes the whole folder <span class="mono"><%= tenant.root %>/</span><% if files.any? %>
+  <p class="text-sm">Opens a change that deletes the whole folder <span class="mono"><%= tenant.root %>/</span><% if files.any? %>
     (<%= safe_join(files.map { tag.span(_1, class: "mono") }, ", ") %>)<% end %>, hand-written files included.
     Nothing in it is edited, only removed, and nothing is applied. Its runs, changes and audit entries keep the name <%= tenant.label %>.
     The empty state object <span class="mono"><%= tenant.state_prefix %>/default.tfstate</span> stays in the bucket for you to delete by hand if you want: the console never deletes state.</p>

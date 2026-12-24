@@ -13,9 +13,8 @@ class OldPathsController < ApplicationController
 
   # The old Create tenant form has no name: its link is the new form.
   def gone
-    link = params[:name] ? helpers.link_to("Open the tenant's page", network_path) : helpers.link_to("Open Create tenant", new_tenant_path)
-    render html: helpers.safe_join([ "This form is from before tenants replaced projects, so nothing was done. ", link, " and try again there." ]),
-           status: :gone, layout: true
+    @link = params[:name] ? [ "Open the tenant's page", network_path ] : [ "Open Create tenant", new_tenant_path ]
+    render status: :gone
   end
 
   private

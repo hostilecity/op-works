@@ -117,7 +117,7 @@
         <% if changes.any? %>
           <ul>
             <% changes.each do |change| %>
-              <li class="it"><%= service_change_tile(change) %><div><strong><%= link_to change.title, change_request_path(change), class: "lk" %></strong> <small><%= change.state.humanize %> · by <%= change.requested_by_label %> · <%= clock(change.updated_at) %></small></div></li>
+              <li class="it"><%= service_change_tile(change) %><div><strong><%= link_to change.title, change_request_path(change), class: "lk" %></strong> <small><%= ended_words(change.state) %> · by <%= change.requested_by_label %> · <%= clock(change.updated_at) %></small></div></li>
             <% end %>
           </ul>
         <% else %>

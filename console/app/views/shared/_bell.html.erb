@@ -33,7 +33,7 @@
                     <b><%= item.title %></b>
                     <span><%= safe_join([ item.tenant && tenant_label(item.tenant), item.detail ].compact, " · ") %></span>
                   </span>
-                  <span class="bell-go"><%= item.action %> →</span>
+                  <span class="bell-go"><%= item.action %></span>
                 <% end %>
               </li>
             <% end %>

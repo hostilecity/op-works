@@ -64,7 +64,7 @@ module Runs
     # Only a new instance's check needs vSphere, so any other goes on without it.
     def open_vsphere!(log)
       vsphere = Integration.for("vsphere")
-      raise Runs::Failure.new("error", "vSphere isn't set up in Settings, Integrations: nothing was measured") unless vsphere.set_up?
+      raise Runs::Failure.new("error", "The ESXi host isn't set up in Settings, Integrations: nothing was measured") unless vsphere.set_up?
 
       password = vsphere.credential
       log.add_secret("vsphere_password", password)

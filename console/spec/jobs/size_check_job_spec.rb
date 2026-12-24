@@ -163,7 +163,7 @@ RSpec.describe Runs::SizeCheckJob do
       allow_any_instance_of(Integration).to receive(:credential).and_wrap_original { |credential| credential.receiver.provider == "vsphere" ? raise(CredentialBox::Unreadable) : credential.call } # rubocop:disable RSpec/AnyInstance
       expect(lines(measure)).to include("Failed: the vSphere credential can't be opened by this worker: test it in Settings. Nothing was measured")
       Integration.where(provider: "vsphere").delete_all
-      expect(lines(measure)).to include("Failed: vSphere isn't set up in Settings, Integrations: nothing was measured")
+      expect(lines(measure)).to include("Failed: The ESXi host isn't set up in Settings, Integrations: nothing was measured")
       expect(SizeSample.count).to eq(0)
     end
 

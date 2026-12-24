@@ -1,0 +1,7 @@
+<%# A form from before tenants replaced projects was sent (TENANT-RENAME): nothing was done, and where to do it now. %>
+<% content_for :title, "Nothing was done" %>
+<% content_for :own_header, "1" %>
+<div class="tl">
+  <%= render "shared/page_top", title: "Nothing was done", back: [ "Tenants", tenants_path ], tile: page_tile(:tenants, :gry) %>
+  <div class="blank"><strong>This form is from before tenants replaced projects, so nothing was done.</strong> <%= link_to @link.first, @link.last, class: "lk" %> <small>Try again there.</small></div>
+</div>

@@ -4,7 +4,7 @@
 <div class="setting" id="rename">
   <div class="setting-row">
     <h3 id="rename_heading">Name</h3>
-    <div class="setting-state"><%= instance.name %><% if instance.dns_name %> · <span class="font-mono text-[13px] break-all"><%= instance.dns_name %></span><% end %></div>
+    <div class="setting-state"><%= instance.name %><% if instance.dns_name %> · <span class="font-mono text-[13px] [overflow-wrap:anywhere]"><%= instance.dns_name %></span><% end %></div>
     <%= render "setting_act", instance:, action: :rename, request: rename, label: "Rename" %>
   </div>
   <%= render "setting_status", instance:, action: :rename, request: rename %>

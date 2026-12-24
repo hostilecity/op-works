@@ -169,9 +169,9 @@ RSpec.describe RebootRequest do
     expect(stop(db)).to be_nil
   end
 
-  it "needs vSphere set up" do
+  it "needs the ESXi host set up" do
     Integration.for("vsphere").destroy!
-    expect_stop("Set up [vSphere] first", :integrations, "Set up vSphere first.", "vSphere isn't set up")
+    expect_stop("Set up the [ESXi host] first", :integrations, "Set up the ESXi host first.", "the ESXi host isn't set up")
   end
 
   it "isn't stopped by reads, checks or a change that waits for approval" do

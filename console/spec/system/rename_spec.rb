@@ -57,4 +57,15 @@ RSpec.describe "Rename", type: :system do
     end
     expect(page).to have_no_css("#rename_dialog")
   end
+
+  it "stays off after a live refresh while nothing is changed" do
+    visit instance_path(instance, tab: "settings", dialog: "rename")
+    expect(page).to have_css("#rename_dialog[open] button[disabled]", text: "Rename")
+    instance.update!(num_cpus: 7)
+    page.execute_script("Turbo.session.refresh(document.baseURI)")
+    expect(page).to have_css(".facts dd", text: "7 vCPU")
+    expect(page).to have_css("#rename_dialog[open] button[disabled]", text: "Rename")
+    fill_in "Name", with: "shop-1"
+    expect(page).to have_button("Rename", disabled: false)
+  end
 end
