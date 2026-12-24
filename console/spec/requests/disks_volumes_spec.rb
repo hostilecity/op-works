@@ -36,9 +36,12 @@ RSpec.describe "Disks: volumes", :signed_in, type: :request do
 
   def page = Nokogiri::HTML(response.body)
 
-  def rows = page.css(".disk-table tbody tr")
+  def rows = page.css(".tl .tn")
 
-  def cells(row) = row.css("td").map { _1.text.squish }
+  # Its disk, its instance, its use and what it holds.
+  def cells(row) = %w[.c-disk .c-inst .c-use .c-data].map { row.at_css(_1).text.squish }
+
+  def counts = page.css(".segs a, .need").map { _1.text.squish }
 
   def add(**form) = post disk_volume_path, params: { volume_request: { action: "add" }.merge(form) }
 
@@ -48,25 +51,33 @@ RSpec.describe "Disks: volumes", :signed_in, type: :request do
     SizeSample.create!(tenant: "legacy/fleet", name: "db-1", kind: "filesystem", subject: "/srv/data", bytes: 71, capacity: 100, taken_at: Time.current)
     volume!("gone", path: "volumes/nobody/gone.vmdk", instance: "nobody") # its instance isn't current, and no volumes file holds it
     get disks_path
-    expect(rows.map { cells(_1).first(2) }).to eq([ [ "System disk, System", "app-1" ], [ "System disk, System", "db-1" ], [ "data, Volume", "db-1" ],
-                                                     [ "System disk, System", "web-1" ], [ "data, Volume", "Unattached, From web-old, retired" ] ])
+    expect(rows.map { cells(_1).first(2) }).to eq([ [ "System disk System, 20 GB, at /", "app-1 homealert (Legacy) Legacy" ], [ "System disk System, 60 GB, at /", "db-1 fleet (Legacy) Legacy" ],
+                                                     [ "data Volume, 100 GB, at /srv/data", "db-1 fleet (Legacy) Legacy" ], [ "System disk System, 40 GB, at /", "web-1 fleet (Legacy) Legacy" ],
+                                                     [ "data Volume, 50 GB", "Not attached From web-old, retired" ] ])
     attached = page.at_css("#volume_#{db_data.id}")
-    expect(cells(attached)[2..4]).to eq([ "100 GB", "/srv/data", "71% · 71 Bytes of 100 Bytes" ])
-    expect(attached.css(".c-act a")).to be_empty # its buttons are on db-1's Disks tab
-    expect(attached.at_css(".c-disk a")["href"]).to eq(instance_path(db, tab: "disks"))
+    expect(cells(attached)[2]).to eq("71 of 100 Bytes")
+    expect(attached.css(".c-act a")).to be_empty # it needs nothing
+    expect(attached.css(".mr a").map { [ _1.text, _1["href"] ] }).to eq([ [ "Grow", instance_path(db, tab: "disks", dialog: "grow", volume: db_data.id) ], [ "Detach", instance_path(db, tab: "disks", dialog: "detach", volume: db_data.id) ],
+                                                                         [ "Open db-1", instance_path(db) ] ])
+    expect(attached.at_css(".hit")["href"]).to eq(instance_path(db, tab: "disks"))
     unattached = page.at_css("#volume_#{kept.id}")
-    expect(cells(unattached)[2..4]).to eq([ "50 GB", "—", "Not mounted" ])
+    expect(cells(unattached)[2..]).to eq([ "Not in use", "—" ])
+    expect([ unattached.at_css(".hit"), unattached.at_css(".ico")["class"] ]).to eq([ nil, "ico gry" ])
     expect(unattached.at_css("a#attach_#{kept.id}")["href"]).to eq(disks_path(attach: kept.id))
-    expect(page.css("nav[aria-label=Show] a").map { _1.text.squish }).to eq([ "All 5", "Attached 4", "Unattached 1" ])
-    expect(unattached.css(".c-act a").map(&:text)).to eq(%w[Attach Grow Delete])
+    expect(counts).to eq([ "All5", "System3", "Volumes2", "Nearly full0", "Not attached1" ])
+    expect([ unattached.css(".c-act a").map(&:text), unattached.css(".mr a").map(&:text) ]).to eq([ %w[Attach], %w[Grow Delete] ])
 
     get disks_path(show: "unattached")
     expect(rows.map { _1["id"] }).to eq([ "volume_#{kept.id}" ])
-    expect(page.at_css("#show_unattached")["aria-current"]).to eq("page")
+    expect(page.at_css("#show_unattached")["aria-current"]).to eq("true")
     expect(page.at_css("#disk_filters input[name=show]")["value"]).to eq("unattached")
     get disks_path(show: "attached", instance: "db-1")
     expect(rows.size).to eq(2)
-    expect(page.css("nav[aria-label=Show] a").map { _1.text.squish }).to eq([ "All 2", "Attached 2", "Unattached 0" ]) # an unattached volume is no instance's
+    expect(counts).to eq([ "All2", "System1", "Volumes1", "Nearly full0", "Not attached0" ]) # an unattached volume is no instance's
+    get disks_path(kind: "volume")
+    expect(rows.map { _1["id"] }).to eq([ "volume_#{db_data.id}", "volume_#{kept.id}" ])
+    get disks_path(kind: "system", show: "unattached")
+    expect([ rows.size, counts.last ]).to eq([ 0, "Not attached0" ])
     get disks_path(q: "web-old")
     expect(rows.map { _1["id"] }).to eq([ "volume_#{kept.id}" ])
     get disks_path(q: "/srv/data")
@@ -78,7 +89,7 @@ RSpec.describe "Disks: volumes", :signed_in, type: :request do
   it "shows vSphere's size, and the one Terraform's state records when they differ (VOLUMES-SPIKE quirk 1)" do
     db_data.update!(recorded_gb: 120)
     get disks_path
-    expect(page.at_css("#volume_#{db_data.id} .c-size").text.squish).to eq("100 GB State says 120 GB")
+    expect(page.at_css("#volume_#{db_data.id} .c-disk").text.squish).to eq("data Volume, 100 GB, at /srv/data State says 120 GB")
     db_data.update!(recorded_gb: 100)
     get disks_path
     expect(page.at_css("#volume_#{db_data.id}_stale")).to be_nil
@@ -90,7 +101,7 @@ RSpec.describe "Disks: volumes", :signed_in, type: :request do
       [ 100, 120 ].each do |recorded|
         db_data.update!(real_gb: real, recorded_gb: recorded)
         get disks_path
-        expect(page.at_css("#volume_#{db_data.id} .c-size").text.squish).to eq("100 GB"), [ real, recorded ].inspect
+        expect(page.at_css("#volume_#{db_data.id} .c-disk").text.squish).to eq("data Volume, 100 GB, at /srv/data"), [ real, recorded ].inspect
       end
     end
     kept.update!(real_gb: nil, recorded_gb: 40)
@@ -98,7 +109,7 @@ RSpec.describe "Disks: volumes", :signed_in, type: :request do
     expect(page.at_css("#volume_#{kept.id} .c-size").text.squish).to eq("40 GB") # unattached: what state records
     kept.update!(real_gb: 50)
     get disks_path
-    expect(page.at_css("#volume_#{kept.id} .c-size").text.squish).to eq("50 GB State says 40 GB")
+    expect(page.at_css("#volume_#{kept.id} .c-disk").text.squish).to eq("data Volume, 50 GB State says 40 GB")
   end
 
   it "says Adding or Attaching while a volume's change is open, linked to it, in place of the volume it takes" do
@@ -113,12 +124,13 @@ RSpec.describe "Disks: volumes", :signed_in, type: :request do
     other.update!(removed_at: Time.current)
     get disks_path
     logs = page.at_css("#change_#{adding.id}_logs")
-    expect(cells(logs)).to eq([ "logs Adding, Volume", "db-1", "10 GB", "/srv/logs", "Not there yet", "None", "" ])
-    expect(logs.at_css(".c-disk a")["href"]).to eq(instance_path(db, tab: "disks"))
+    expect(cells(logs)).to eq([ "logs Adding Volume, 10 GB, at /srv/logs", "db-1 fleet (Legacy) Legacy", "Not there yet", "—" ])
+    expect(logs.css(".c-act a, .mr a").map { [ _1.text, _1["href"] ] }).to eq([ [ "See change", change_request_path(adding) ] ])
+    expect(logs.at_css(".hit")["href"]).to eq(instance_path(db, tab: "disks"))
     taking = page.at_css("#change_#{attaching.id}_data")
-    expect(cells(taking)).to eq([ "data Attaching, Volume", "web-1", "50 GB", "/srv/data", "Not there yet", "None", "" ])
+    expect(cells(taking)).to eq([ "data Attaching Volume, 50 GB, at /srv/data", "web-1 fleet (Legacy) Legacy", "Not there yet", "—" ])
     expect(page.at_css("#volume_#{kept.id}")).to be_nil
-    expect(page.css("nav[aria-label=Show] a").map { _1.text.squish }).to eq([ "All 5", "Attached 5", "Unattached 0" ])
+    expect(counts).to eq([ "All5", "System2", "Volumes3", "Nearly full0", "Not attached0" ])
   end
 
   # An Add from a page open since before the tab (instance_disks_spec.rb has the tab's).

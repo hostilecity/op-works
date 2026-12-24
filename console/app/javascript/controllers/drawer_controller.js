@@ -31,6 +31,9 @@ export default class extends Controller {
     this.element.close()
     this.element.remove()
     window.history.replaceState(window.history.state, "", this.closeUrlValue)
-    document.getElementById(this.openerValue)?.focus()
+    // One in a row's closed menu can't take the focus: the menu's button has it then.
+    const opener = document.getElementById(this.openerValue)
+    const menu = opener?.closest("details:not([open])")
+    ;(menu ? menu.querySelector("summary") : opener)?.focus()
   }
 }

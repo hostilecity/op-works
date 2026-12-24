@@ -53,6 +53,9 @@ module ApplicationHelper
     alert: '<circle cx="12" cy="12" r="9"/><path d="M12 7.5v5M12 16h.01"/>',
     up: '<path d="M12 19V6M6 11l6-6 6 6"/>',
     next: '<path d="M9 6l6 6-6 6"/>',
+    # Disks and an instance's page (NEW-LOOK): a volume, and a download.
+    volume: '<ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
+    download: '<path d="M12 4v11M7.5 11l4.5 4.5 4.5-4.5M5 20h14"/>',
     arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>'
   }.freeze
 

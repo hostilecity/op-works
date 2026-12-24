@@ -1,8 +1,8 @@
 <%# A list's row (NEW-LOOK), opening its page wherever nothing in it leads elsewhere. The block has its parts, in the order
     of the columns: .who (its tile, name and one line), .ce for a fact, .use, .sta with its list_status, then row_arrow or
-    row_menu. css: its columns' class, as list_columns has it. %>
-<%# locals: (css:, path:, label:, id: nil) %>
+    row_menu. css: its columns' class, as list_columns has it. path: nil for a row that opens nothing. %>
+<%# locals: (css:, path: nil, label: nil, id: nil) %>
 <%= tag.li class: "tn #{css}", id: do %>
-  <%= link_to "", path, class: "hit", "aria-label": label %>
+  <% if path %><%= link_to "", path, class: "hit", "aria-label": label %><% end %>
   <%= yield %>
 <% end %>

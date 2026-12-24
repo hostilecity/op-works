@@ -26,13 +26,6 @@ module DisksHelper
     disk_use(row)
   end
 
-  # The Service data column (VOLUME-ROLES): a chip per service path on the disk, or None.
-  def service_data(labels)
-    return tag.span("None", class: "hint text-xs") if labels.empty?
-
-    safe_join(labels.map { tag.span(_1, class: "chip") }, " ")
-  end
-
   # The waiting state's pill (mockup disks-states.html, "Changes waiting").
   VOLUME_STATES = { "adding" => "Adding", "attaching" => "Attaching", "growing" => "Growing", "detaching" => "Detaching", "deleting" => "Deleting" }.freeze
 
@@ -54,10 +47,54 @@ module DisksHelper
   # Where an unattached volume came from: an instance it was detached from, which may still be there, or a retired one's.
   def volume_from(volume)
     name = volume.volumes_file
-    there = Instance.current.exists?(tenant: volume.tenant, name:) || ChangeRequest.renamed_away(name)
+    @current_instances ||= Instance.current.pluck(:tenant, :name).to_set
+    there = @current_instances.include?([ volume.tenant, name ]) || ChangeRequest.renamed_away(name)
     "#{name}#{', retired' unless there}"
+  end
+
+  # What there is: "1.1 TB on 31 disks, 540 GB of it used". The use is of those measured lately, said when some weren't.
+  def disks_facts(rows)
+    sizes = rows.filter_map { _1.system? ? _1.instance.disk_gb : _1.size_gb }
+    return "No disks yet" if sizes.empty?
+
+    attached = rows.select(&:instance)
+    read = attached.select(&:current?)
+    used = number_to_human_size(read.sum { _1.filesystem.latest.bytes })
+    [ "#{number_to_human_size(sizes.sum.gigabytes)} on #{pluralize(sizes.size, 'disk')}",
+      ((read.size == attached.size ? "#{used} of it used" : "#{used} used on the #{read.size} measured") if read.any?) ].compact.join(", ")
+  end
+
+  # A disk's tile: red when nearly full, grey for one no instance has.
+  def disk_tile(row) = list_tile(row.system? ? :disks : :volume, row.instance.nil? ? :gry : (row.nearly_full? ? :red : :blu))
+
+  # A bar of a disk's use and, under it, how much of what is used, or why there is none.
+  def disk_bar(row)
+    return tag.span(%w[adding attaching].include?(row.state) ? "Not there yet" : "Not in use", class: "none") if !row.system? && (row.instance.nil? || %w[adding attaching].include?(row.state))
+    return tag.span("Not measured yet", class: "none") unless row.filesystem
+
+    words = "#{used_of(row.filesystem.latest)}#{", #{time_ago_in_words(row.filesystem.latest.taken_at)} ago" unless row.current?}"
+    fill_bar(row.percent, level: (:hot if row.nearly_full?), named: row.system? ? "System disk" : row.name) + tag.small(words)
+  end
+
+  # When it is full at the rate it grows: a day when that is soon, else a month. Nothing while there is too little to tell.
+  def disk_full_by(row)
+    return if row.instance.nil? || !row.current? || row.filesystem.days < 7
+
+    at = row.filesystem.full_at
+    return "Not soon" if at.nil? || at > 1.year.from_now
+    return "today" if at.past?
+
+    at.utc.strftime(row.filling? ? "%-d %B" : "%B %Y")
   end
 
   # The Disks screen with these filters and changes.
   def disks_list_path(filters, **changes) = disks_path(filters.merge(changes).compact)
+
+  private
+
+  # "37.6 of 40 GB", or "900 MB of 40 GB".
+  def used_of(sample)
+    used, all = [ sample.bytes, sample.capacity ].map { number_to_human_size(_1) }
+    used.split.last == all.split.last ? "#{used.split.first} of #{all}" : "#{used} of #{all}"
+  end
 end

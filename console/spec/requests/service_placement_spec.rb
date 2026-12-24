@@ -114,11 +114,11 @@ RSpec.describe "Service placement on volumes", :signed_in, type: :request do
     record("db-1", "docker" => {}, "postgres" => postgres.merge("data_volume" => "data"))
     get disks_path
     dump("placement-disks")
-    system = page.css(".disk-table tbody tr").find { _1.at_css(".c-inst")&.text&.strip == "db-1" && _1.text.include?("System disk") }
+    system = page.css(".tl .tn").find { _1.at_css(".c-inst a")&.text == "db-1" && _1.text.include?("System disk") }
     expect(system.at_css(".c-data").text.squish).to eq("Docker data root")
     data = page.at_css("#volume_#{Volume.find_by!(name: 'data').id}")
     expect(data.at_css(".c-data").text.squish).to eq("PostgreSQL data directory")
-    expect(page.at_css("#volume_#{Volume.find_by!(name: 'logs').id} .c-data").text.squish).to eq("None")
+    expect(page.at_css("#volume_#{Volume.find_by!(name: 'logs').id} .c-data").text.squish).to eq("—")
     users = VolumeChangeRequest.new(action: "delete", volume_id: Volume.find_by!(name: "data").id).users
     expect(Volume.users_sentence(users, "/srv/data")).to eq("PostgreSQL data directory is on /srv/data")
     # A file from before placement, a path typed under the mount: still counted, by its input's name.
