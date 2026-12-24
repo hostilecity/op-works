@@ -76,16 +76,6 @@ class Volume < ApplicationRecord
   # Why the volume name can't be deleted while it is attached to the instance on (VOLUME-DELETE-ATTACHED).
   def self.attached_words(name, on) = "Can't delete yet: volume #{name} is attached to #{on}"
 
-  # Where each of an instance's services' placeable paths is (VOLUME-ROLES), for the Disks screen's Service data column:
-  # [[the volume's name, or nil for the system disk, its label]], from its services and the catalog.
-  def self.placements(services, catalog = recorded_catalog)
-    return [] unless catalog
-
-    services.to_h.flat_map do |role, inputs|
-      catalog.entries[role]&.placements.to_h.keys.map { |input| [ inputs.to_h[input].presence, catalog.fetch(role).placement_label(input) ] }
-    end
-  end
-
   # Where it mounts on the instance it is attached to (ADR 0017).
   def mount = "/srv/#{name}"
 
