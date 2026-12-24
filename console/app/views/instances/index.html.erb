@@ -26,7 +26,7 @@
           toggles: [ { label: "Needs attention", path: instances_list_path(@filters, show: ("attention" unless @filters[:show])), count: @needing_attention, on: @filters[:show], id: "needs_attention" } ],
           clear: (instances_path if @filters.slice(:tenant, :q, :os, :power, :show).compact.any?) %>
     <% if @rows.empty? %>
-      <div class="blank" id="no_match"><strong>Nothing matches</strong><%= link_to "Show all", instances_path(tenant:), class: "text-primary" %></div>
+      <div class="blank" id="no_match"><strong>Nothing matches</strong><%= link_to "Show all", instances_path(tenant: (tenant if @filters.slice(:q, :os, :power, :show).compact.any?)), class: "text-primary" %></div>
     <% else %>
       <%= list_columns "c-in", instances_sort_link(@filters, "name", "Instance"), instances_sort_link(@filters, "size", "Size"), "Address", "System", instances_sort_link(@filters, "status", "Status") %>
       <ul class="list" role="list">
