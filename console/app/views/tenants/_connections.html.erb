@@ -1,0 +1,17 @@
+<%# Who reaches a tenant and what it reaches (NEW-LOOK; mockup tenant-page-v3.html), from the rules on main. A phone has the two
+    lists, without the drawing between them. %>
+<%# locals: (page:, tenant:, name:) %>
+<% found = tenant_connections %>
+<% access = tenant_page_path(tenant, tab: "access") %>
+<%= render layout: "shared/card", locals: { title: "Connections", id: "connections_heading", aside: link_to("Change access", access) } do %>
+  <div class="flow">
+    <div class="sd" id="reached_by"><small>Can reach <%= name %></small>
+      <% if found.into.any? %><%= render partial: "tenants/neighbour", collection: found.into, as: :neighbour %><% else %><p class="none">No other tenant</p><% end %>
+    </div>
+    <div class="mid" aria-hidden="true"><span class="ar"><%= icon(:arrow, size: 20) %></span><%= page_tile(posture_tile(tenant.posture).last, posture_tile(tenant.posture).first) %><strong><%= name %></strong><span class="ar"><%= icon(:arrow, size: 20) %></span></div>
+    <div class="sd" id="reaches"><small><%= name %> can reach</small>
+      <% if found.out.any? %><%= render partial: "tenants/neighbour", collection: found.out, as: :neighbour %><% else %><p class="none">No other tenant</p><% end %>
+      <% if found.addresses.positive? %><%= link_to "#{"and " if found.out.any?}#{pluralize(found.addresses, 'outside address')}", tenant_page_path(tenant, tab: "access", anchor: "outbound_heading"), class: "lk", id: "outside_addresses" %><% end %>
+    </div>
+  </div>
+<% end %>

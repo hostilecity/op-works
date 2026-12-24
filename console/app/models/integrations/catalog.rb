@@ -25,9 +25,9 @@ module Integrations
         [ { name: "integration[secret]", label:, area: kind != :password } ]
       end
     end
-    # note: one line under the credential (the GitHub App's permissions). compact: its page shows only its fields and its
-    # last test, as its mockup has it (integrations-github-app.html, owner 2026-12-19: help text kept to a minimum).
-    Provider = Data.define(:key, :label, :fields, :secret, :checker_name, :checks, :note, :compact) do
+    # purpose: what it is for, in one line (NEW-LOOK). note: one line under the credential (the GitHub App's permissions).
+    # compact: its page shows only its fields and its last test, as its mockup has it (integrations-github-app.html, owner 2026-12-19: help text kept to a minimum).
+    Provider = Data.define(:key, :label, :purpose, :fields, :secret, :checker_name, :checks, :note, :compact) do
       def initialize(note: nil, compact: false, **rest) = super
 
       def checker = checker_name.constantize
@@ -60,7 +60,7 @@ module Integrations
 
     PROVIDERS = [
       Provider.new(
-        key: "vsphere", label: "ESXi host", checker_name: "Integrations::Checks::Vsphere",
+        key: "vsphere", label: "ESXi host", purpose: "Creates and changes instances", checker_name: "Integrations::Checks::Vsphere",
         fields: [
           Field.new(name: "server", label: "Server", kind: :host, hint: "The host's name, as Terraform's vsphere_server", destination: true),
           Field.new(name: "user", label: "User", kind: :username, hint: "A dedicated account, not root"),
@@ -72,7 +72,7 @@ module Integrations
                   "Whether it may take a volume off an instance, which only Detach needs" ]
       ),
       Provider.new(
-        key: "vsphere_network", label: "ESXi host networking", checker_name: "Integrations::Checks::VsphereNetwork",
+        key: "vsphere_network", label: "ESXi host networking", purpose: "Makes tenants' networks on the host", checker_name: "Integrations::Checks::VsphereNetwork",
         fields: [
           Field.new(name: "server", label: "Server", kind: :host, hint: "The same host as the ESXi host integration", destination: true),
           Field.new(name: "user", label: "User", kind: :username, hint: "op-works-net: a role with Host.Config.Network alone (ADR 0021)"),
@@ -85,7 +85,7 @@ module Integrations
       # The GitHub App (RUNNER-REGISTRATION-SCOPE, GITHUB-APP-REPLACES-TOKEN, ADR 0003 as amended): it registers runners
       # and fills their dropdowns, and does the infrastructure repository's clone, push, pull requests and CI reads.
       Provider.new(
-        key: "github_app", label: "GitHub", checker_name: "Integrations::Checks::GithubApp", compact: true,
+        key: "github_app", label: "GitHub", purpose: "Keeps every change", checker_name: "Integrations::Checks::GithubApp", compact: true,
         fields: [
           Field.new(name: "app_id", label: "App ID", kind: :app_id),
           # Bound into the sealed key (a destination): the worker's tokens are narrowed to this repository alone, so
@@ -98,7 +98,7 @@ module Integrations
                   "Mints a token for the infrastructure repository alone with its permissions, and reads Infra CI's workflow runs with it" ]
       ),
       Provider.new(
-        key: "cloudflare", label: "Cloudflare", checker_name: "Integrations::Checks::Cloudflare",
+        key: "cloudflare", label: "Cloudflare", purpose: "Names, tunnels and access", checker_name: "Integrations::Checks::Cloudflare",
         fields: [ Field.new(name: "zones", label: "Zones", kind: :zones, hint: "The DNS zones instances' records may go in, separated by commas: Request instance offers each one the test reaches") ],
         secret: Secret.new(name: "api_token", label: "API token",
                            hint: "Zone Read and DNS Edit on these zones only, and on their account Cloudflare Tunnel Edit, for Cloudflare Tunnel, and Access: Apps and Policies Edit " \
@@ -107,7 +107,7 @@ module Integrations
                   "Lists the account's Access applications and identity providers, writing nothing (Cloudflare Access)" ]
       ),
       Provider.new(
-        key: "state_bucket", label: "State bucket", checker_name: "Integrations::Checks::StateBucket",
+        key: "state_bucket", label: "State bucket", purpose: "Terraform's record of what exists", checker_name: "Integrations::Checks::StateBucket",
         fields: [
           Field.new(name: "bucket", label: "Bucket", kind: :bucket),
           Field.new(name: "prefixes", label: "Prefixes", kind: :prefixes, former: "prefix", # one prefix before TENANT-CREATE
@@ -119,7 +119,7 @@ module Integrations
         checks: [ "Lists state under each prefix, and writes and deletes a probe object there", "Refused a listing outside them all" ]
       ),
       Provider.new(
-        key: "fleet_cmdb", label: "fleet-cmdb", checker_name: "Integrations::Checks::FleetCmdb",
+        key: "fleet_cmdb", label: "fleet-cmdb", purpose: "Tracks each instance's security", checker_name: "Integrations::Checks::FleetCmdb",
         fields: [
           Field.new(name: "url", label: "API address", kind: :url, destination: true,
                     hint: "fleet-cmdb's private agent hostname, https://. Never its public dashboard name below: the credential would go through the tunnel"),
@@ -140,7 +140,7 @@ module Integrations
         checks: [ "Reads hosts through fleet-cmdb's operator API", "Holds hosts:preregister, hosts:retire and hosts:reenroll (ADR 0015)" ]
       ),
       Provider.new(
-        key: "opnsense", label: "OPNsense", checker_name: "Integrations::Checks::Opnsense",
+        key: "opnsense", label: "OPNsense", purpose: "Networks and firewall rules", checker_name: "Integrations::Checks::Opnsense",
         fields: [
           Field.new(name: "url", label: "Address", kind: :url, destination: true, hint: "The firewall's web address, https://, as the worker reaches it on the LAN"),
           Field.new(name: "certificate_sha256", label: "Certificate fingerprint (SHA-256)", kind: :fingerprint, optional: true, destination: true,
@@ -152,7 +152,7 @@ module Integrations
         checks: [ "Reads firewall rules and port forwards, and may edit aliases, through OPNsense's API", "Refused the system and firmware APIs (NFR-1)" ]
       ),
       Provider.new(
-        key: "vm_access", label: "Instance access (SSH)", checker_name: "Integrations::Checks::VmAccess",
+        key: "vm_access", label: "Instance access (SSH)", purpose: "Signs in to your instances", checker_name: "Integrations::Checks::VmAccess",
         fields: [ Field.new(name: "user", label: "User", kind: :unix_user, hint: "The admin user cloud-init creates on every instance (admin_user in tf-config/shared.tfvars). New images give it passwordless sudo; after changing it, build a new image") ],
         secret: Secret.new(name: "private_key", label: "Private key", kind: :ssh_private_key,
                            hint: "An unencrypted OpenSSH private key used only by the console's worker, such as one from ssh-keygen -t ed25519 -N ''. " \
@@ -160,7 +160,7 @@ module Integrations
         checks: [ "An unencrypted Ed25519, ECDSA or RSA (3072 bits or more) key", "Shows the public key to put on the instances" ]
       ),
       Provider.new(
-        key: "backup_bucket", label: "Backup bucket", checker_name: "Integrations::Checks::BackupBucket",
+        key: "backup_bucket", label: "Backup bucket", purpose: "Backups of your databases", checker_name: "Integrations::Checks::BackupBucket",
         fields: [ Field.new(name: "bucket", label: "Bucket", kind: :bucket, destination: true, hint: "The Cloud Storage bucket for database backups, kept apart from the state bucket") ],
         secret: Secret.new(name: "bundle", label: "Keys and age identity", kind: :backup_bundle,
                            hint: "JSON: {\"writer\": <key file>, \"pgbackrest\": <key file>, \"reader\": <key file>, \"age_identity\": \"AGE-SECRET-KEY-1...\"}. " \

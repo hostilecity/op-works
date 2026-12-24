@@ -4,7 +4,7 @@
     opens a change, or joins the one waiting for approval. A legacy tenant is read-only; a tenant whose VMs still have
     their own access files shows them as the migration would write them, and offers it. %>
 <%# locals: (page:, tenant:, name:) %>
-<% rules = TenantRules.new(tenant:) %>
+<% rules = tenant_rules %>
 <% refusal = rules.refusal %>
 <% attempt = @access_attempt %>
 <% if tenant.legacy? %>
@@ -25,9 +25,9 @@
 <% exposed = rules.exposed %>
 <% nothing_exposed = rules.inbound.empty? && exposed.empty? && !tenant.legacy? %>
 <% add_refusal = refusal || (exposed.empty? ? "Expose a port on one of #{name}'s instances first." : nil) %>
-<div class="rules-panel">
-  <section class="rules-sec" aria-labelledby="inbound_heading">
-    <div class="rules-head">
+<div class="side">
+  <section class="card" aria-labelledby="inbound_heading">
+    <div class="ch">
       <h2 id="inbound_heading">Inbound rules</h2>
       <% unless tenant.legacy? %>
         <%= render "access/add_button", label: "Add inbound rule", href: tenant_access_url(tenant, drawer: "inbound"), refusal: add_refusal, id: "add_inbound", primary: true,
@@ -38,7 +38,7 @@
       <div class="rules-empty">
         <h3>No exposed ports</h3>
         <p id="nothing_exposed_why">
-          <% if rules.vms.any? %>Expose a port on <%= html_sentence(rules.vms.map { link_to(_1.name, instance_path(_1, anchor: "network_heading"), class: "text-primary underline") }, last: " or ") %> first.
+          <% if rules.vms.any? %>Expose a port on <%= html_sentence(rules.vms.map { link_to(_1.name, instance_path(_1, anchor: "network_heading"), class: "lk") }, last: " or ") %> first.
           <% else %><%= name %> has no instances yet.<% end %>
         </p>
       </div>
@@ -55,8 +55,8 @@
       </div>
     <% end %>
   </section>
-  <section class="rules-sec" aria-labelledby="outbound_heading">
-    <div class="rules-head">
+  <section class="card" aria-labelledby="outbound_heading">
+    <div class="ch">
       <h2 id="outbound_heading">Outbound rules</h2>
       <% unless tenant.legacy? %>
         <%= render "access/add_button", label: "Add outbound rule", href: tenant_access_url(tenant, drawer: "outbound"), refusal:, id: "add_outbound" %>
@@ -82,14 +82,16 @@
     <% end %>
   </section>
 </div>
-<% if refusal.nil? %>
-  <% drawer = access_drawer %>
-  <% id = (params[:rule].presence || attempt.try(:params)&.fetch("id", nil)).to_s %>
-  <% row = rules.inbound.find { _1.id == id && _1.status != :removing } %>
-  <% if drawer == "inbound" %><%= render "access/drawer_add_rule", rules:, attempt: %>
-  <% elsif drawer == "edit" && row %><%= render "access/drawer_edit_rule", rules:, row:, attempt: %>
-  <% elsif drawer == "remove" && row %><%= render "access/dialog_remove_rule", rules:, row:, attempt: %>
-  <% elsif drawer == "note" && (row ||= rules.outbound.find { _1.id == id && _1.status != :removing && _1.tenant.nil? }) %><%= render "access/drawer_note", rules:, row:, attempt: %>
-  <% elsif drawer == "outbound" %><%= render "access/drawer_outbound", rules:, attempt: %>
+<% content_for :dialogs do %>
+  <% if refusal.nil? %>
+    <% drawer = access_drawer %>
+    <% id = (params[:rule].presence || attempt.try(:params)&.fetch("id", nil)).to_s %>
+    <% row = rules.inbound.find { _1.id == id && _1.status != :removing } %>
+    <% if drawer == "inbound" %><%= render "access/drawer_add_rule", rules:, attempt: %>
+    <% elsif drawer == "edit" && row %><%= render "access/drawer_edit_rule", rules:, row:, attempt: %>
+    <% elsif drawer == "remove" && row %><%= render "access/dialog_remove_rule", rules:, row:, attempt: %>
+    <% elsif drawer == "note" && (row ||= rules.outbound.find { _1.id == id && _1.status != :removing && _1.tenant.nil? }) %><%= render "access/drawer_note", rules:, row:, attempt: %>
+    <% elsif drawer == "outbound" %><%= render "access/drawer_outbound", rules:, attempt: %>
+    <% end %>
   <% end %>
 <% end %>

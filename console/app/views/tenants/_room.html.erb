@@ -1,0 +1,13 @@
+<%# The places a tenant uses, what its instances have, and its public addresses (NEW-LOOK), as its row on Tenants has them. %>
+<%# locals: (page:, row:) %>
+<%= render layout: "shared/card", locals: { title: "Room", id: "room_heading", css: "cap" } do %>
+  <% if row.legacy? %><p class="bn"><b><%= row.places.size %></b> <%= "instance".pluralize(row.places.size) %> left</p>
+  <% else %>
+    <p class="bn"><b><%= row.places.size %></b> of <%= Tenants::VM_ADDRESSES %> places used</p>
+    <%= tenant_places(row) %>
+    <% if (marks = { off: "off", coming: "on the way" }.filter_map { |state, word| "#{row.count(state)} #{word}" if row.count(state).positive? }).any? %><small><%= marks.to_sentence.upcase_first %></small><% end %>
+    <% if page.only_full? %><small id="request_refused">Full: retire an instance to request another.</small><% end %>
+  <% end %>
+  <% if (reserved = tenant_reserved(row)) %><div class="use"><% reserved.each do |value, label| %><span class="u"><b><%= value %></b><small><%= label %></small></span><% end %></div><% end %>
+  <% if row.addresses.any? %><p class="pubs"><small>Public <%= "address".pluralize(row.addresses.size) %></small><% row.addresses.each do |address| %><%= link_to address, "https://#{address}", target: "_blank", rel: "noopener noreferrer", class: "lk" %> <% end %></p><% end %>
+<% end %>

@@ -613,7 +613,7 @@ RSpec.describe Runs::ImageBuildJob do
       FileUtils.touch(fake.join("destroy_fails"))
       described_class.perform_now(run.id)
       expect(image).to have_attributes(state: "failed", failed_gate: "cleanup",
-                                       failure: "failed the Test VM removed gate: test-#{image.version} couldn't be removed: remove it in the ESXi host client.")
+                                       failure: "failed the Test instance removed gate: test-#{image.version} couldn't be removed: remove it in the ESXi host client.")
       expect(lines(run).join("\n")).to include("Test boot: test-#{image.version} couldn't be removed")
       Image.delete_all
       second = Image.build!(family: "debian13", actor: operator)

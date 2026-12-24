@@ -276,8 +276,8 @@ RSpec.describe "Tenants list", :signed_in, type: :request do
       get tenant_path("shop")
       expect(page.at_css("#request_refused a")["href"]).to eq(change_request_path(rules))
       rules.update_columns(state: "rejected")
-      expect(status).to eq([ "wait", "Waiting for you Its setup stopped: clear it", tenant_path("shop", anchor: "delete") ])
-      get tenant_path("shop")
+      expect(status).to eq([ "wait", "Waiting for you Its setup stopped: clear it", tenant_path("shop", tab: "settings", anchor: "delete") ])
+      get tenant_path("shop", tab: "settings")
       expect(text("#delete_heading")).to eq("Clear tenant shop")
     end
 
@@ -287,7 +287,7 @@ RSpec.describe "Tenants list", :signed_in, type: :request do
       shop.update_columns(state: "deleting", delete_change_request_id: removal.id)
       expect(status.last).to eq(change_request_path(removal))
       removal.update_columns(state: "rejected")
-      expect(status).to eq([ "wait", "Waiting for you Continue deleting it", tenant_path("shop", anchor: "delete") ])
+      expect(status).to eq([ "wait", "Waiting for you Continue deleting it", tenant_path("shop", tab: "settings", anchor: "delete") ])
       removal.update_columns(state: "failed", merge_sha: "c" * 40, merged_at: 1.hour.ago, approved_plan_hash: "f" * 64, approved_head_sha: "b" * 40)
       expect(status).to eq([ "bad", "Change didn't finish #{ChangeTitle.new(removal).now}", change_request_path(removal) ])
 
@@ -295,11 +295,11 @@ RSpec.describe "Tenants list", :signed_in, type: :request do
       run = assignment!("running", job_type: "tenant_unassign", step: "unassign")
       expect(status).to eq([ "run", "Deleting", nil ])
       run.update_columns(state: "failed", failure_reason: "error", finished_at: Time.current)
-      expect(status).to eq([ "wait", "Waiting for you Continue deleting it", tenant_path("shop", anchor: "delete") ])
+      expect(status).to eq([ "wait", "Waiting for you Continue deleting it", tenant_path("shop", tab: "settings", anchor: "delete") ])
       shop.update_columns(note: "The key may not. Unassign t_shop by hand.")
-      expect(status).to eq([ "wait", "Waiting for you Unassign its interface", tenant_path("shop", anchor: "delete") ])
+      expect(status).to eq([ "wait", "Waiting for you Unassign its interface", tenant_path("shop", tab: "settings", anchor: "delete") ])
       expect(attention).to eq(1)
-      get tenant_path("shop")
+      get tenant_path("shop", tab: "settings")
       expect(page.at_css("#delete form[action='#{unassigned_tenant_path('shop')}'] button").text).to eq("I've unassigned t_shop")
     end
 

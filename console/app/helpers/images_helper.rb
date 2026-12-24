@@ -20,23 +20,25 @@ module ImagesHelper
   end
 
   # The day of a build: Today, Yesterday, its weekday within a week, else the date; whole on hover. Days are UTC.
-  def image_day(time)
+  # inline: within a sentence.
+  def image_day(time, inline: false)
     day, today = time.utc.to_date, Time.current.utc.to_date
     words = case today - day
-    when 0 then "Today"
-    when 1 then "Yesterday"
+    when 0 then inline ? "today" : "Today"
+    when 1 then inline ? "yesterday" : "Yesterday"
     when 2..6 then day.strftime("%A")
     else day.strftime(day.year == today.year ? "%-d %B" : "%-d %B %Y")
     end
     tag.time(words, datetime: time.utc.iso8601, title: clock(time))
   end
 
-  # An image's state as a status chip (mockup images.html).
-  def image_state(image)
-    case image.state
-    when "built" then status(:ok, "Built")
-    when "failed" then status(:fail, "Failed")
-    else status(:warn, "Building")
+  # How one step of its build went, on its page: result is "ok", "skipped", what went wrong, or nothing before it is reached.
+  def image_step(image, result, ok: "Passed", bad: nil)
+    case result
+    when "ok" then list_status(:ok, ok)
+    when Runs::ImageBuildJob::SKIPPED then list_status(:warn, "Skipped", detail: "No release to verify: fleet-cmdb's releases couldn't be read")
+    when nil, "not reached" then image.building? ? list_status(:run, "With the build") : tag.span("—", class: "none")
+    else list_status(:bad, "Failed", detail: (result unless bad))
     end
   end
 

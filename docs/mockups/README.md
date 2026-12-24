@@ -30,4 +30,11 @@ Every list has the look of [`tenants-v2.html`](console/tenants-v2.html), on a wh
 - **One status.** The most urgent, in the same words as the bell and Tenants, leading to where it is acted on.
 - **On a phone** each row is a card, with its status under the name.
 
+The page behind a row, as [`tenant-page-v3.html`](console/tenant-page-v3.html) and [`instance-page-v3.html`](console/instance-page-v3.html) draw it (owner, 2026-12-24), with `new-look-pages.css`:
+
+- **Header.** The way back, a large tile, the name, one line of where it is, its actions, and a menu for the rest.
+- **One banner,** the most urgent thing that needs him, leading to where it is acted on.
+- **What it is at a glance** in cards, then tabs. A tab says how many things on it need him.
+- **Settings** is the last tab. What removes the thing is apart, at its foot.
+
 First used in [`instances-v3.html`](console/instances-v3.html), [`disks-v3.html`](console/disks-v3.html), [`images-v3.html`](console/images-v3.html), [`activity-v3.html`](console/activity-v3.html) and [`settings-v3.html`](console/settings-v3.html).

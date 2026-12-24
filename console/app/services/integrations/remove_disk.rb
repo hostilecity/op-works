@@ -13,7 +13,7 @@ module Integrations
       private
 
       def facts(integration)
-        return {} unless integration.set_up? && %i[passed expiring].include?(integration.status)
+        return {} unless integration.set_up? && %i[passed expiring].include?(integration.last_result)
 
         integration.check_results.filter_map { _1["remove_disk"] }.first.to_h
       end

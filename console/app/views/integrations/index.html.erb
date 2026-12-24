@@ -1,28 +1,24 @@
-<%# Settings → Integrations (P1-INTEGRATIONS, mockup integrations.html): one per provider. %>
+<%# Settings → Integrations (NEW-LOOK, P1-INTEGRATIONS; mockup settings-v3.html): one per provider, what it is for and whether
+    it works. Its page has the rest. %>
 <% content_for :title, "Settings" %>
-<%= render "integrations/tabs" %>
-<p class="hint">One integration per provider. Credentials are sealed to the worker: this app can save one but never shows or reads it back.</p>
-<section class="card overflow-x-auto p-0">
-  <table class="data-table min-w-[860px]">
-    <thead><tr><th scope="col">Integration</th><th scope="col">Connects to</th><th scope="col">Status</th><th scope="col">Last successful check</th><th scope="col">Credential age</th></tr></thead>
-    <tbody>
-      <% @integrations.each do |integration| %>
-        <% state = integration.status %>
-        <tr>
-          <td><%= link_to integration.label, edit_integration_path(integration), class: "text-primary" %></td>
-          <td class="font-mono text-xs"><%= integration_summary(integration) %></td>
-          <td>
-            <%= integration_status(integration, state) %>
-            <% if (missing = integration_missing(integration)) %><div class="hint"><%= missing %></div><% end %>
-            <% if state == :failed && (first = integration.check_results.find { !_1["ok"] && !_1["optional"] }) %>
-              <div class="hint"><%= first["text"] %></div>
-            <% end %>
-          </td>
-          <td><%= integration_check_time(integration.last_success_at) %></td>
-          <td><%= integration_credential_age(integration) %></td>
-        </tr>
+<% content_for :own_header, "1" %>
+<%# A test that starts or ends, here or in another window, shows at once. %>
+<% turbo_refreshes_with method: :morph, scroll: :preserve %>
+<div hidden><%= turbo_stream_from :runs %></div>
+<div class="tl">
+  <%= render "integrations/top" %>
+  <%= list_columns "c-st", "Integration", "Connects to", "Last worked", "Key age", "Status" %>
+  <ul class="list" role="list">
+    <% @integrations.each do |integration| %>
+      <% kind, words, why = integration_row_status(integration) %>
+      <%= render layout: "shared/list_row", locals: { css: "c-st", path: edit_integration_path(integration), label: "Open #{integration.label}", id: "integration_#{integration.provider}" } do %>
+        <div class="who"><%= list_tile IntegrationsHelper::ICONS.fetch(integration.provider), IntegrationsHelper::TILES.fetch(kind) %><span><strong><%= integration.label %></strong><small><%= integration.catalog.purpose %></small></span></div>
+        <div class="ce to"><%= integration_target(integration) || tag.span("—", class: "none") %></div>
+        <div class="ce at"><%= integration_last_worked(integration) %></div>
+        <div class="ce ag"><%= integration_key_age(integration) || tag.span("—", class: "none") %></div>
+        <div class="sta"><%= list_status kind, words, detail: why %></div>
+        <%= row_arrow %>
       <% end %>
-    </tbody>
-  </table>
-</section>
-<p class="hint">Backup targets join this list in Phase 5.</p>
+    <% end %>
+  </ul>
+</div>

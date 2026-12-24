@@ -45,6 +45,12 @@ class NetworkMap
     end
   end
 
+  # What the map leaves out of a tenant's rules on main, for its own page: the ports open to the internet, and the aliases it
+  # reaches.
+  def internet_ports(key) = rules_of(key).flat_map { |rules, _| rules }.select { _1["from"] == "internet" }.flat_map { |rule| rule["targets"]&.pluck("wan_port") || [ rule["wan_port"] ] }.compact.map(&:to_s).uniq
+
+  def aliases(key) = rules_of(key).flat_map { |_, egress| egress.pluck("alias") }.uniq
+
   # Instances whose network no plan has read yet, so they are on no card.
   def unplaced = @list.legacy_places.fetch(nil, []).map(&:name).sort
 
@@ -65,6 +71,12 @@ class NetworkMap
   def self.on(ports) = ports.size > MANY ? "on #{ports.size} ports" : "on #{ports.to_sentence}"
 
   private
+
+  # A tenant's [ inbound, outbound ] rules on main: its file's, and those of its instances that still have their own.
+  def rules_of(key)
+    own = @instance_files.values.select { _1["network"] == Generated::InstanceFile::TENANT && _1["tenant"] == key }
+    [ @tenant_files[key]&.values_at("rules", "egress"), *own.map { _1.values_at("grants", "egress") } ].compact.map { |pair| pair.map(&:to_a) }
+  end
 
   def legacy_key(network) = "legacy:#{network}"
 
