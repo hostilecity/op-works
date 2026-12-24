@@ -1,8 +1,9 @@
 <%# One step's lines of its run's log (CHANGE-STEPS), which the change's page opens in place. By itself, without
     JavaScript, it is a page with the way back. %>
 <% content_for :title, "#{@step.label}, change ##{@change.id}" %>
+<% content_for :own_header, "1" %>
 <% unless turbo_frame_request? %>
-  <p><%= link_to "← Change ##{@change.id}", change_request_path(@change), class: "text-primary" %></p>
+  <div class="tl"><%= render "shared/page_top", title: content_for(:title), back: [ "Change ##{@change.id}", change_request_path(@change) ] %></div>
 <% end %>
 <%= turbo_frame_tag "step_#{@step.key}_frame" do %>
   <div class="chg-step-log">

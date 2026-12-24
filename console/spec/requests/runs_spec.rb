@@ -52,7 +52,7 @@ RSpec.describe "Runs", :signed_in, type: :request do
     run = make_run(job_type: "apply", parameters: { "root" => "legacy/fleet", "plan_run" => plan.id }, state: "failed", failure_reason: "exit_status", exit_status: 1,
                    started_at: 2.minutes.ago, finished_at: 1.minute.ago)
     get run_path(run)
-    expect(text("#run_#{run.id}_header")).to include("Failed", "took 1m 0s", "A command exited with an error")
+    expect(text("#run_#{run.id}_header")).to include("Didn't finish", "took 1m 0s", "A command exited with an error")
     expect(details["Failed with"]).to eq("A command exited with an error (exit status 1)")
     expect(page.at_css("a[href='#{run_path(plan)}']").text).to eq("##{plan.id}")
     expect(page.text).to include("Nothing was logged.")

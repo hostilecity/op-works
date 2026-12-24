@@ -36,4 +36,14 @@ RSpec.describe "Settings", type: :system do
     expect(page).to have_css(".tn", count: 2).and have_css(".stt.bad", text: "Not set")
     expect_to_fit
   end
+
+  it "fits at every width when an integration's fields are refused, each saying why in full" do
+    secret = enrol_second_factor(Operator.last).first
+    visit edit_integration_path("fleet_cmdb")
+    fill_in "API address", with: "http://somewhere"
+    click_on "Save and test"
+    find("#second_factor_dialog input", match: :first).set(totp_code(secret))
+    expect(page).to have_css("[role=alert]", text: "Nothing was saved")
+    expect_to_fit
+  end
 end
