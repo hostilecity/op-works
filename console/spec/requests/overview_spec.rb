@@ -229,7 +229,7 @@ RSpec.describe "Overview", :signed_in, type: :request do
       change.save!(validate: false)
       shop.update!(delete_change_request: change, note: "OPNsense refused it")
       run = Run.create!(job_type: "tenant_unassign", root: "shop", parameters: { "tenant" => "shop", "step" => "unassign" }, state: "failed", failure_reason: "error", finished_at: Time.current, **Run.starter_columns(Audit::SYSTEM))
-      here = tenant_path("shop", anchor: "delete")
+      here = tenant_path("shop", tab: "settings", anchor: "delete")
       get root_path
       expect(things).to eq([ [ "Tenant shop waits for you", "Unassign its interface", "Open", here ] ])
       expect(page.at_css(".bell-item").text.squish).to eq("Warning: Tenant shop: unassign its interface shop Open →")
@@ -252,7 +252,7 @@ RSpec.describe "Overview", :signed_in, type: :request do
       expect(page.css(".bell-item").map { [ _1.at_css(".bell-go").text, _1["href"] ] }).to eq([ [ "Try again →", change_request_path(rules) ] ])
       rules.update_columns(state: "rejected")
       get root_path
-      expect(things).to eq([ [ "Tenant shop waits for you", "Its setup stopped: clear it", "Open", tenant_path("shop", anchor: "delete") ] ])
+      expect(things).to eq([ [ "Tenant shop waits for you", "Its setup stopped: clear it", "Open", tenant_path("shop", tab: "settings", anchor: "delete") ] ])
 
       shop.update!(state: "ready", assign_change_request: nil, root_written: false)
       get root_path

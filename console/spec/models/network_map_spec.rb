@@ -33,6 +33,16 @@ RSpec.describe NetworkMap do
     expect(lists.map { |list| described_class.new(list).cards.find(&:legacy?).names }).to eq([ %w[lb proxy-1 web-9] ] * 2)
   end
 
+  it "has what it leaves out for a tenant's own page, from instances' own files too" do
+    overview_tenant!("shop")
+    inbound!("shop", "web-1", "443", [ "internet", nil ])
+    own = { "api" => { "network" => "tenant", "tenant" => "shop", "grants" => [ { "from" => "internet", "wan_port" => 9443 }, { "from" => "tenant", "source" => "payments" } ], "egress" => [ { "alias" => "Mail" } ] },
+            "lb" => { "network" => "protected", "grants" => [ { "from" => "internet", "wan_port" => 1 } ], "egress" => [ { "alias" => "Other" } ] } }
+    list = TenantsList.new(tenants: Tenant.current.ordered.to_a, instance_rows: [], services: [])
+    found = described_class.new(list, instance_files: own)
+    expect([ found.internet_ports("shop"), found.aliases("shop"), found.internet_ports("payments") ]).to eq([ %w[8443 9443], %w[Mail], [] ])
+  end
+
   it "takes only what main has, joins every rule of two tenants, and names a legacy network when there are several" do
     overview_tenant!("shop")
     overview_tenant!("payments", posture: "protected")

@@ -25,11 +25,6 @@ module RunsHelper
   STATUSES = { "queued" => [ "run", "Queued" ], "running" => [ "run", "Running" ], "waiting_for_approval" => [ "", "Waiting for approval" ], "succeeded" => [ "ok", "Done" ],
                "failed" => [ "bad", "Failed" ], "cancelled" => [ "off", "Cancelled" ] }.freeze
 
-  # What a list's row says beside its title: a pill for what goes on or needs someone, and quieter for what ended.
-  def row_status(kind, words, quiet: %w[ok off])
-    tag.span(words, class: quiet.include?(kind) ? [ "acts-end", kind ] : [ "chg-pill", kind.presence ])
-  end
-
   # A time in a list: the time today, Yesterday, or the day; whole on hover. Days are UTC, as every time is.
   def day_time(time)
     at = time.utc

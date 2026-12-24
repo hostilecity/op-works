@@ -66,7 +66,7 @@ module NeedsYouHelper
     needs_you_by_hand.map do |tenant, (step, target)|
       assign = target == :assign
       Item.new(level: :warn, title: "Tenant #{tenant.name}: #{assign ? "assign #{tenant.interface_name} by hand" : step.downcase_first}", tenant: tenant.key,
-               detail: ("OPNsense refused the assignment" if assign), href: tenant_path(tenant.name, anchor: target), action: assign ? "Assign" : "Open",
+               detail: ("OPNsense refused the assignment" if assign), href: assign ? tenant_path(tenant.name, anchor: "assign") : tenant_path(tenant.name, tab: "settings", anchor: "delete"), action: assign ? "Assign" : "Open",
                brief: assign ? [ "Finish setting up #{tenant.name}", "Its network interface needs you", "Assign" ] : [ "Tenant #{tenant.name} waits for you", step, "Open" ])
     end + needs_you_unprepared
   end

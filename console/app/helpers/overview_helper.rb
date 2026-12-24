@@ -33,9 +33,9 @@ module OverviewHelper
   end
 
   # Every tenant and its connections, from the instances the bell has read already.
-  def overview_network
-    @overview_network ||= NetworkMap.new(TenantsList.new(tenants: Tenant.current.ordered.to_a, instance_rows: needs_you_rows, services: needs_you_sources.services.values))
-  end
+  def overview_network = (@overview_network ||= NetworkMap.new(network_list))
+
+  def network_list = (@network_list ||= TenantsList.new(tenants: Tenant.current.ordered.to_a, instance_rows: needs_you_rows, services: needs_you_sources.services.values))
 
   # A posture's [class, icon], as Tenants has them.
   def posture_tile(posture) = TenantsHelper::TENANT_TILES.fetch(posture)

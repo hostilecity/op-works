@@ -1,18 +1,14 @@
-<%# A tenant's Activity tab (mockup tenant-activity.html, ACTIVITY-CHANGES): its five newest changes (its root's, its
-    tenant's and its VMs' access changes) with the statuses their pages have, and under them its checks and backups; each
-    links to Activity, filtered to the tenant. %>
+<%# A tenant's Activity tab (mockup tenant-activity.html, ACTIVITY-CHANGES, NEW-LOOK): its five newest changes (its root's, its
+    tenant's and its instances' access changes) and its five newest checks and backups, in Activity's rows; each links to
+    Activity, filtered to the tenant. %>
 <%# locals: (page:, tenant:, name:) %>
-<div class="acts-page flat">
-  <section aria-labelledby="changes_heading">
-    <div class="acts-head"><h2 id="changes_heading">Changes</h2><%= link_to "All of #{name}'s changes", filtered_path(activity_path, tenant: tenant.key) %></div>
-    <div class="chg-card">
-      <% if page.recent_changes.any? %><%= render "activity/changes", pages: page.recent_changes %><% else %><p class="acts-none">No changes yet.</p><% end %>
-    </div>
-  </section>
-  <section aria-labelledby="runs_heading">
-    <div class="acts-head"><h2 id="runs_heading">Checks and backups</h2><%= link_to "All of #{name}'s checks and backups", filtered_path(other_activity_path, tenant: tenant.key) %></div>
-    <div class="chg-card">
-      <% if page.recent_runs.any? %><%= render "activity/runs", titles: page.recent_runs %><% else %><p class="acts-none">Nothing yet.</p><% end %>
-    </div>
-  </section>
-</div>
+<section aria-labelledby="changes_heading">
+  <div class="ch lh"><h2 id="changes_heading">Changes</h2><span><%= link_to "All of #{name}'s changes", filtered_path(activity_path, tenant: tenant.key) %></span></div>
+  <% if page.recent_changes.any? %><ul class="list" role="list"><% page.recent_changes.each do |change| %><%= render "activity/change_row", page: change, time: day_time(change.change.created_at) %><% end %></ul>
+  <% else %><div class="blank low"><span class="none">No changes yet</span></div><% end %>
+</section>
+<section aria-labelledby="runs_heading">
+  <div class="ch lh"><h2 id="runs_heading">Checks and backups</h2><span><%= link_to "All of #{name}'s checks and backups", filtered_path(other_activity_path, tenant: tenant.key) %></span></div>
+  <% if page.recent_runs.any? %><ul class="list" role="list"><% page.recent_runs.each do |title| %><%= render "activity/run_row", title:, time: day_time(title.run.created_at) %><% end %></ul>
+  <% else %><div class="blank low"><span class="none">Nothing yet</span></div><% end %>
+</section>

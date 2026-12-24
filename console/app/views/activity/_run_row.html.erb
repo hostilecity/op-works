@@ -1,0 +1,12 @@
+<%# One run that belongs to no change, on Activity (NEW-LOOK; mockup activity-v3.html) and on its tenant's page. time: when,
+    as the page says it. %>
+<%# locals: (title:, time:) %>
+<% run = title.run %>
+<% kind, words, took = run_row_status(run) %>
+<%= render layout: "shared/list_row", locals: { css: "c-ac", path: run_path(run), label: "Open #{title}", id: dom_id(run) } do %>
+  <div class="who"><%= list_tile run_icon(run), ActivityHelper::TILES.fetch(kind) %><span><strong><%= title %></strong><% if title.note.present? %><small><%= title.note.to_s.truncate(140) %></small><% end %></span></div>
+  <div class="sta"><%= list_status kind, words, detail: took %></div>
+  <div class="by"><%= person(title.starter) %></div>
+  <div class="tm"><%= time %></div>
+  <%= row_arrow %>
+<% end %>
