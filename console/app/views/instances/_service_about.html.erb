@@ -19,8 +19,6 @@
         <dt><%= spec["label"] %></dt><dd><%= inputs[input] || "System disk" %><small class="mono"><%= entry.placed_path(input, inputs[input]) %></small></dd>
       <% end %>
     </dl>
-  <% else %>
-    <p class="note"><%= entry.description %></p>
   <% end %>
   <%= render layout: "shared/setting", locals: { title: "Remove #{entry.title}", state: ("The console stops managing it" unless entry.uninstalls?) } do %>
     <% if kept %><span class="act-why" id="<%= entry.name %>_kept">Runs this console: change it by hand</span>
@@ -38,6 +36,7 @@
       <% running = service_check_run(instance) %>
       <dt>Ansible check</dt><dd><%= service_check_status(check, running:) %><% if running %><small><%= link_to run_path(running), class: "lk", id: "about_check_run" do %>started <%= time_ago(running.started_at || running.created_at) %><% end %></small><% elsif check %><small><%= link_to clock(check.checked_at), run_path(check.run), class: "lk", id: "about_check_run" %></small><% end %></dd>
     </dl>
+    <p class="note"><%= entry.description %></p>
     <p class="note"><%= entry.check %></p>
     <% if entry.name == "postgres" %><p class="note">Data files aren't encrypted by PostgreSQL; disk encryption would be an instance setting.</p><% end %>
   <% end %>

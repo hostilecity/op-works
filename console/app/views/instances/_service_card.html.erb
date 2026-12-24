@@ -1,5 +1,5 @@
 <%# One service's row (SERVICES-MARKETPLACE, NEW-LOOK): its tile, coloured by its state, its title with the catalog's
-    one-line description, its category with what it needs, and its one status with the one action that state has; the
+    first sentence, its category with what it needs, and its one status with the one action that state has; the
     others are in its menu. One with a tab opens it. Inputs and live figures are in the dialog and the service's tab
     (owner, 2026-12-16). %>
 <%# locals: (instance:, marketplace:, card:) %>
@@ -11,7 +11,7 @@
   <% if opens %><%= link_to "", instance_path(instance, tab: entry.name), class: "hit", "aria-label": "Open #{entry.title}" %><% end %>
   <div class="who">
     <%= service_tile(entry, color) %>
-    <span><strong><%= entry.title %></strong><small><%= entry.description %></small></span>
+    <span><strong><%= entry.title %></strong><small class="desc"><%= service_summary_line(entry) %></small></span>
   </div>
   <div class="ce"><%= entry.category_label %><% if entry.tunnel? %><small>Needs outbound to <%= entry.egress.first %></small><% end %><% if needs.any? %><small>Needs <%= needs.map(&:title).to_sentence %><%= ": added with it" if card.state == :available && needs.any? { !marketplace.current.key?(_1.name) } %></small><% end %></div>
   <div class="sta"><%= list_status(kind, words, detail:) %></div>

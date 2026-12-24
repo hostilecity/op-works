@@ -59,6 +59,9 @@ module ServicesHelper
   # The service's glyph as a row's tile (NEW-LOOK), whose colour is its state.
   def service_tile(entry, color) = tag.span(service_icon(entry, size: 21, tile: false), class: "ico #{color}")
 
+  # What a service is, in one line: the first sentence of the catalog's description. The install dialog has all of it.
+  def service_summary_line(entry) = entry.description.to_s[/\A.+?[.!?](?=\s|\z)/m] || entry.description
+
   # A service's row: [its tile's colour, its status's kind, the status, a detail]. What the Ansible check found is said once,
   # above the list, as it is of all of them; the fleet agent's detail is its host's in fleet-cmdb.
   SERVICE_ROWS = { installed: %i[grn ok], installing: %i[blu run], removing: %i[blu run], failed: %i[red bad], not_offered: %i[gry idle], available: %i[gry off] }.freeze

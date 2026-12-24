@@ -39,8 +39,8 @@
       <div class="who">
         <%= list_tile(icon_name, color) %>
         <span><strong><%= words %></strong>
-          <% if running %><small><%= link_to run_path(running), class: "lk", id: "services_check_run" do %>Ansible check started <%= time_ago(running.started_at || running.created_at) %><% end %></small>
-          <% elsif check %><small><%= link_to run_path(check.run), class: "lk", id: "services_check_run" do %>Ansible check <%= time_ago(check.checked_at) %><% end %></small><% end %></span>
+          <% if running %><small><%= link_to run_path(running), class: "lk", id: "services_check_run" do %>Started <%= time_ago(running.started_at || running.created_at) %><% end %></small>
+          <% elsif check %><small><%= link_to run_path(check.run), class: "lk", id: "services_check_run" do %>Checked <%= time_ago(check.checked_at) %><% end %></small><% end %></span>
       </div>
       <div class="do">
         <%= button_to "Check now", check_services_instance_path(instance), method: :post, class: "bs" %>

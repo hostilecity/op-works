@@ -812,9 +812,13 @@
   .tl .c-dk .act { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
   .tl .c-dk .why { grid-column: 1 / -1; margin: 8px 0 0 56px; color: #3c4043; font-size: 13px; }
   .tl .docker-key { margin: 12px 0 14px; }
-  .tl .c-sv { grid-template-columns: minmax(0, 1.9fr) minmax(130px, .8fr) minmax(170px, 1fr) 152px; }
+  .tl .c-sv { grid-template-columns: minmax(0, 2.6fr) minmax(130px, .8fr) minmax(170px, .9fr) 124px; }
   .tl .c-sv .act { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
   .tl .c-sv .why { grid-column: 1 / -1; margin: 12px 0 0 56px; color: #3c4043; font-size: 13px; }
+  @media (min-width: 961px) {
+    .tl .c-sv .who > span:last-child { min-width: 0; }
+    .tl .c-sv .desc { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  }
   @media (max-width: 960px) {
     .tl .c-sv .act { justify-content: flex-start; }
     .tl .c-sv .why { order: 2; margin: 0; }
