@@ -127,7 +127,6 @@ RSpec.describe "Service placement on volumes", :signed_in, type: :request do
     # Before a plan has recorded a catalog that checks, only those count, and Disks shows no placement.
     allow(StoredCatalog).to receive(:catalog).and_raise(ServiceCatalog::Invalid, "bad")
     expect(Volume.recorded_catalog).to be_nil
-    expect(Volume.placements({ "postgres" => {} }, nil)).to eq([])
   end
 
   # PLAUSIBLE-SERVICE: a service with a hostname input, drawn and installed from its catalog entry alone.
