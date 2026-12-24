@@ -477,7 +477,7 @@
   .tl .top .mr ul { top: 44px; }
   .tl .top p .attention-chip, .tl .lockd { margin-left: 6px; }
   .tl .lockd { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; }
-  .tl .acts { display: grid; gap: 10px; margin-bottom: 20px; }
+  .tl .under-way { display: grid; gap: 10px; margin-bottom: 20px; }
   .tl .facts { display: grid; grid-template-columns: 1.25fr 1fr 1fr 1fr; margin: 0 0 24px; border: 1px solid #dde2e8; border-radius: 12px; }
   .tl .facts > div { min-width: 0; padding: 14px 20px; overflow-wrap: anywhere; }
   .tl .facts > div + div { border-left: 1px solid #e9edf1; }

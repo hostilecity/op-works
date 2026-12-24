@@ -17,7 +17,7 @@
   <%= turbo_stream_from :runs if request.get? && (@planning_run || checking || (instance_tab == "settings" && instance_settings.under_way) || (instance_tab == "disks" && instance_disks.under_way?)) %>
   <%= render "header", instance: @instance, tab: %>
   <% if instance_reboot || instance_maintenance.state || @planning_run %>
-    <div class="acts">
+    <div class="under-way">
       <% if instance_reboot %><%= render "reboot_line", instance: @instance, reboot: instance_reboot %><% end %>
       <% if instance_maintenance.state %><%= render "maintenance_line", instance: @instance, status: instance_maintenance %><% end %>
       <% if @planning_run %>
