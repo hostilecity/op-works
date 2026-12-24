@@ -63,11 +63,11 @@ module NeedsYouHelper
   # A tenant with a step only the owner can take (TenantsList.by_hand): mostly an interface that OPNsense refused to assign
   # (ADR 0021 section 5's fallback), which he assigns and enters on the tenant's page (PROJECT-PAGES).
   def needs_you_tenants
-    needs_you_by_hand.map do |tenant, (step, target)|
+    needs_you_by_hand.map do |tenant, (step, target, why)|
       assign = target == :assign
       Item.new(level: :warn, title: "Tenant #{tenant.name}: #{assign ? "assign #{tenant.interface_name} by hand" : step.downcase_first}", tenant: tenant.key,
-               detail: ("OPNsense refused the assignment" if assign), href: assign ? tenant_path(tenant.name, anchor: "assign") : tenant_path(tenant.name, tab: "settings", anchor: "delete"), action: assign ? "Assign" : "Open",
-               brief: assign ? [ "Finish setting up #{tenant.name}", "Its network interface needs you", "Assign" ] : [ "Tenant #{tenant.name} waits for you", step, "Open" ])
+               detail: assign ? "OPNsense refused the assignment" : why, href: assign ? tenant_path(tenant.name, anchor: "assign") : tenant_path(tenant.name, tab: "settings", anchor: "delete"), action: assign ? "Assign" : "Open",
+               brief: assign ? [ "Finish setting up #{tenant.name}", "Its network interface needs you", "Assign" ] : [ why ? "Tenant #{tenant.name}: #{step.downcase_first}" : "Tenant #{tenant.name} waits for you", why || step, "Open" ])
     end + needs_you_unprepared
   end
 
@@ -80,7 +80,7 @@ module NeedsYouHelper
   end
 
   def needs_you_by_hand
-    @needs_you_by_hand ||= Tenant.networked.where.not(state: "ready").includes(:change_request, :assign_change_request, :delete_change_request).order(:key).filter_map { |tenant| (step = TenantsList.by_hand(tenant)) && [ tenant, step ] }
+    @needs_you_by_hand ||= Tenant.networked.where.not(state: "ready").includes(:change_request, :assign_change_request, :delete_change_request).order(:key).filter_map { |tenant| (step = TenantsList.by_hand(tenant)) && step[1] != :other && [ tenant, step ] }
   end
 
   # When the change's plan was ready: its plan run's end, or, without one, when the change last changed. The waiting
@@ -134,8 +134,10 @@ module NeedsYouHelper
 
   def needs_you_run_item(run)
     title = RunTitle.new(run, change: nil, failure: nil).to_s
-    Item.new(level: :fail, title:, tenant: run.root, detail: "#{run.failure_text.downcase_first}, #{clock(run.finished_at || run.updated_at)}; not run again since", href: run_path(run), action: "Log",
-             brief: [ title, run.failure_text.upcase_first, "Look into it" ])
+    why = run.job_type == "alias_sync" ? OpnsenseAlias.why_failed(run) : run.failure_text
+    # OPNsense's own name keeps its capitals.
+    Item.new(level: :fail, title:, tenant: run.root, detail: "#{why.start_with?("OPNsense") ? why : why.downcase_first}, #{clock(run.finished_at || run.updated_at)}; not run again since", href: run_path(run), action: "Log",
+             brief: [ title, why.upcase_first, "Look into it" ])
   end
 
   # "a, b and c", or the first three and how many more.
@@ -151,11 +153,13 @@ module NeedsYouHelper
 
   def needs_you_names = (@needs_you_names ||= InstanceNames.new)
 
-  # Whether its instance is gone, or a later run of the instance did its work, under whichever name it had by then.
+  # Whether its instance is gone, one of its name was made since, or a later run of the instance did its work, under
+  # whichever name it had by then.
   def needs_you_answered?(run)
-    @needs_you_current ||= Instance.current.pluck(:tenant, :name).to_set
     name = run.parameters["instance"]
-    return true unless @needs_you_current.include?([ run.root, needs_you_names.now(run.root, name, since: run.created_at) ])
+    now = [ run.root, needs_you_names.now(run.root, name, since: run.created_at) ]
+    instance = needs_you_instances.find { [ _1.tenant, _1.name ] == now }
+    return true if instance.nil? || needs_you_made[instance.instance_file]&.after?(run.created_at)
     return false unless needs_you_names.renames.any? { _1.from == name } # SQL has looked already
 
     Run.where(job_type: run.job_type, root: run.root, id: (run.id + 1)..).any? do |later|
@@ -163,6 +167,10 @@ module NeedsYouHelper
         (run.job_type == "restore" || later.parameters.except("instance") == run.parameters.except("instance"))
     end
   end
+
+  # When the request that made each instance was merged, by its file: one made again under an old name takes over the old
+  # one's row, and with it its name's runs.
+  def needs_you_made = (@needs_you_made ||= ChangeRequest.where(kind: "request").where.not(merged_at: nil).group(:target_path).maximum(:merged_at))
 
   # Without those that a change's step came to, or that were run again as part of one.
   def needs_you_apart(runs)
@@ -302,7 +310,7 @@ module NeedsYouHelper
 
   # Checks whose latest one failed, which the bell leaves to the alerts and to the instances' own signals: what each is
   # called, and what it is of. Only while there is something left to check: a service since removed isn't.
-  CHECKS = { "integration_check" => "connection test", "service_check" => "services check", "size_check" => "size check", "backup_check" => "backup check", "postgres_read" => "PostgreSQL read", "image_build" => "image build" }.freeze
+  CHECKS = { "service_check" => "services check", "size_check" => "size check", "backup_check" => "backup check", "postgres_read" => "PostgreSQL read", "image_build" => "image build" }.freeze
   LATER_CHECK = <<~SQL.squish.freeze
     NOT EXISTS (SELECT 1 FROM runs later WHERE later.job_type = runs.job_type AND later.id > runs.id AND later.state IN ('succeeded', 'failed')
                 AND later.root IS NOT DISTINCT FROM runs.root AND later.parameters = runs.parameters)
@@ -310,11 +318,13 @@ module NeedsYouHelper
 
   # { "size check" => [ "web-1", "db-1" ] }
   def needs_you_failed_checks
-    runs = Run.where(state: "failed", job_type: CHECKS.keys - [ "integration_check" ]).where(LATER_CHECK).order(:id).to_a
-    found = Integration.all_providers.select { _1.set_up? && _1.last_check_state == "failed" && _1.status != :untested }.map { [ "integration_check", _1.label ] }
-    found += runs.filter_map { |run| needs_you_check_of(run)&.then { [ run.job_type, _1 ] } }
+    runs = Run.where(state: "failed", job_type: CHECKS.keys).where(LATER_CHECK).order(:id).to_a
+    found = runs.filter_map { |run| needs_you_check_of(run)&.then { [ run.job_type, _1 ] } }
     CHECKS.filter_map { |type, words| found.select { _1.first == type }.map(&:last).uniq.presence&.then { [ words, _1 ] } }.to_h
   end
+
+  # Integrations whose last test failed and that haven't done their work since.
+  def needs_you_failed_tests = Integration.all_providers.select { _1.set_up? && _1.last_check_state == "failed" && _1.status != :untested && !_1.worked_since_test? }
 
   # What a failed check is of, or nil when it has nothing left to say.
   def needs_you_check_of(run)
@@ -322,7 +332,19 @@ module NeedsYouHelper
     return if needs_you_answered?(run)
 
     name = needs_you_names.now(run.root, run.parameters["instance"], since: run.created_at)
+    return if needs_you_read_at(run.job_type, [ run.root, name ])&.after?(run.created_at)
+
     services = needs_you_sources.services[[ run.root, name ]]
     name if { "service_check" => services&.any?, "backup_check" => services&.backup_policy?, "postgres_read" => services&.services&.key?("postgres") }.fetch(run.job_type, true)
+  end
+
+  # When a check's newest result was recorded, whatever recorded it: installing services checks them too.
+  def needs_you_read_at(check, key)
+    case check
+    when "service_check" then needs_you_sources.service_checks[key]&.checked_at
+    when "backup_check" then needs_you_sources.backup_checks[key]&.checked_at
+    when "size_check" then needs_you_sources.sizes[key]&.map { _1.latest.taken_at }&.max
+    when "postgres_read" then (@needs_you_postgres ||= PostgresRead.pluck(:tenant, :name, :read_at).to_h { |tenant, name, at| [ [ tenant, name ], at ] })[key]
+    end
   end
 end

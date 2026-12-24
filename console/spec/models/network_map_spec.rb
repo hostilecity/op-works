@@ -163,9 +163,13 @@ RSpec.describe NetworkMap do
       expect(one.lines.sole).to have_attributes(ends: [ true, true ], label: "↓443 ↑22", keys: %w[a b])
       expect(draw([ %w[a], %w[b], [] ], [ %w[b a 443], %w[a b 5432] ]).lines.sole.label).to eq("←443 →5432") # never as if both went both ways
       expect(draw([ %w[a], %w[b], [] ], [ %w[a b 443], %w[b a 443] ]).lines.sole).to have_attributes(ends: [ true, true ], label: "443")
-      expect(draw([ %w[a], %w[b], [] ], [ %w[a b 22 80 443], %w[b a 5432] ]).lines.sole.label).to eq("3 + 1 ports")
+      expect(draw([ %w[a], %w[b], [] ], [ %w[a b 22 80 443], %w[b a 5432] ]).lines.sole.label).to eq("→3 ←1 ports")
       expect(draw([ %w[a], %w[b], [] ], [ %w[a b 443] ]).lines.sole.ends).to eq([ false, true ])
       expect([ %w[443], %w[443 5432], %w[22 80 443], %w[8000-8010 9000-9010] ].map { drawing.label(_1) }).to eq([ "443", "443, 5432", "3 ports", "2 ports" ])
+    end
+
+    it "gives a label room beside its words, an arrow counting as two figures" do
+      expect(%w[443 ↓443\ ↑22 →3\ ←1\ ports].map { drawing.width(_1) }).to eq([ 36, 78, 96 ])
     end
 
     it "isn't drawn with more rows than read well" do

@@ -281,6 +281,13 @@ RSpec.describe "Tenants list", :signed_in, type: :request do
       expect(text("#delete_heading")).to eq("Clear tenant shop")
     end
 
+    it "is Setting up while a ready tenant's root is being written" do
+      shop = Tenant.find_by!(key: "shop")
+      root = change!(root: "shop", kind: "tenant_root", state: "applying", title: "Write shop's root", approved_plan_hash: "h")
+      shop.update_columns(state: "ready", root_written: false, root_change_request_id: root.id)
+      expect(status).to eq([ "run", "Setting up", nil ])
+    end
+
     it "is what its deletion waits for, before Deleting" do
       shop = Tenant.find_by!(key: "shop")
       removal = tenant_change!(step: "drop", state: "waiting_for_approval")

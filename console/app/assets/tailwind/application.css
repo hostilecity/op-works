@@ -601,6 +601,7 @@
   .tl .lh h2 { font-size: 15.5px; font-weight: 500; }
   .tl .list + .lh, .tl section + section > .lh { margin-top: 26px; }
   .tl .blank.low { padding: 26px 20px; }
+  .tl .sync-failed { display: flex; gap: 6px; margin-top: 12px; font-size: 13px; overflow-wrap: anywhere; }
   .tl .aside-note { max-width: 860px; margin-top: 14px; color: #3c4043; }
   .tl .aside-note strong { font-weight: 500; }
   .tl .facts-tab { max-width: 860px; }
@@ -694,6 +695,7 @@
   .ov .top { display: flex; align-items: center; gap: 16px; margin-bottom: 20px; }
   .ov h1 { font-size: 28px; font-weight: 500; letter-spacing: -.3px; line-height: 1.2; }
   .ov .top p { margin: 4px 0 0; color: #5f6368; }
+  .ov .top p a { color: #1967d2; }
   .ov .top .btn { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 18px 0 14px; border-radius: 8px; white-space: nowrap; }
   .ov .needs, .ov .net, .ov .pn { background: #fff; border: 1px solid #dde2e8; border-radius: 12px; overflow: hidden; margin-bottom: 20px; }
   .ov .you { columns: 2; column-gap: 0; column-rule: 1px solid #e9edf1; overflow: hidden; }

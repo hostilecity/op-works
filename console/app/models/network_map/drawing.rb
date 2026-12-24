@@ -72,8 +72,11 @@ class NetworkMap::Drawing
     there, back = a.lane == b.lane ? %w[↓ ↑] : %w[→ ←]
     there, back = back, there if ([ a.lane, a.row ] <=> [ b.lane, b.row ]).positive?
     said = [ pair.there, pair.back ].map { label(_1) }
-    said.sum(&:length) > 8 ? "#{pair.there.size} + #{pair.back.size} ports" : "#{there}#{said.first} #{back}#{said.last}"
+    said.sum(&:length) > 8 ? "#{there}#{pair.there.size} #{back}#{pair.back.size} ports" : "#{there}#{said.first} #{back}#{said.last}"
   end
+
+  # A label's pill: its words and room beside them. An arrow is as wide as two figures.
+  def self.width(words) = ((words.length + words.count("→←↓↑")) * 6) + 18
 
   private
 
@@ -240,7 +243,7 @@ class NetworkMap::Drawing
 
   # The first place where the label covers no card and no other label, or nil.
   def room(words, spots, taken)
-    spots.lazy.map { |x, y| Label.new(x:, y:, width: (words.length * 6) + 16) }.find do |label|
+    spots.lazy.map { |x, y| Label.new(x:, y:, width: self.class.width(words)) }.find do |label|
       taken.none? { label.hits?(_1) } && boxes.none? { label.right > _1.left && label.left < _1.right && label.y + 10 > _1.top && label.y - 10 < _1.top + HEIGHT }
     end
   end

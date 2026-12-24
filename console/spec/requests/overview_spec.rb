@@ -112,9 +112,18 @@ RSpec.describe "Overview", :signed_in, type: :request do
         check.(type, tenant: "shop", instance: "db-1")
         expect(said.call).to eq(well), type # it has nothing of the kind any more
         services!("db-1", services: { "postgres" => {}, "backup_agent" => {} })
-        checked!("db-1")
-        BackupCheck.create!(tenant: "shop", name: "db-1", kind: "status", state: "ok", summary: "Fine.", checked_at: Time.current)
+        ServiceCheck.where(name: "db-1").delete_all
+        BackupCheck.delete_all
+        checked!("db-1").update!(checked_at: 1.hour.ago)
+        BackupCheck.create!(tenant: "shop", name: "db-1", kind: "status", state: "ok", summary: "Fine.", checked_at: 1.hour.ago)
+        read = PostgresRead.find_or_initialize_by(tenant: "shop", name: "db-1").tap { _1.update!(read_at: 1.hour.ago) }
         expect(said.call).to eq(failed.("#{words} of db-1"))
+        check.(type, "succeeded", tenant: "other", instance: "db-1", root: "analytics") # another tenant's
+        expect(said.call).to eq(failed.("#{words} of db-1"))
+        newest = { "service_check" => ServiceCheck, "backup_check" => BackupCheck }.fetch(type, nil)
+        newest ? newest.where(name: "db-1").update_all(checked_at: 1.minute.from_now) : read.update!(read_at: 1.minute.from_now)
+        expect(said.call).to eq(well), "#{type}: a newer result" # whatever recorded it, such as an install
+        newest ? newest.where(name: "db-1").update_all(checked_at: 1.hour.ago) : read.update!(read_at: 1.hour.ago)
         check.(type, "succeeded", tenant: "shop", instance: "db-1")
         expect(said.call).to eq(well)
         InstanceService.find_by!(name: "db-1").update!(state: "none", services: {})
@@ -127,9 +136,53 @@ RSpec.describe "Overview", :signed_in, type: :request do
       check.("image_build", "succeeded", root: nil, image: "debian13")
       cloudflare = Integration.for("cloudflare").tap { _1.update!(settings: { "zones" => "example.net" }, credential_box: "box", credential_set_at: 1.day.ago, last_checked_at: Time.current, last_check_state: "failed") }
       expect(cloudflare).to be_set_up
-      expect(said.call).to eq(failed.("connection test of Cloudflare"))
-      cloudflare.update!(credential_set_at: Time.current + 1.second) # a new credential, not tested yet
+      expect(said.call).to eq([ "Nothing needs you", "The connection test of Cloudflare failed less than a minute ago." ])
+      expect(page.at_css("#unchecked a")["href"]).to eq(edit_integration_path("cloudflare"))
+      cloudflare.update!(credential_box: nil, credential_set_at: nil) # not set up any more
       expect(said.call).to eq(well)
+      cloudflare.update!(credential_box: "box", credential_set_at: Time.current + 1.second) # a new credential, not tested yet
+      expect(said.call).to eq(well)
+    end
+
+    it "says nothing of a failed check of an instance that was made again under its name since" do
+      overview_tenant!("shop")
+      web = overview_vm!("web-1", "shop")
+      Run.create!(job_type: "size_check", root: "shop", parameters: { tenant: "shop", instance: "web-1" }, state: "failed", failure_reason: "error", created_at: 2.days.ago, finished_at: 2.days.ago, **Run.starter_columns(Audit::SYSTEM))
+      SizeSample.update_all(taken_at: 3.days.ago + 1.hour)
+      get root_path
+      expect(page.at_css("#unchecked").text).to eq("The last size check of web-1 failed.")
+      change!("web-1", kind: "request", state: "applied", merge_sha: "c" * 40, merged_at: 1.day.ago).update_columns(target_path: web.instance_file)
+      get root_path
+      expect(page.at_css("#unchecked")).to be_nil
+    end
+
+    it "leaves a failed connection test out once the integration did its work since, each by runs that need it" do
+      overview_tenant!("shop")
+      overview_vm!("web-1", "shop")
+      no_answer = { "ok" => false, "text" => "esxi.lan didn't answer within 10 seconds", "unreachable" => true }
+      found = [ { "ok" => true, "text" => "Reached it" }, no_answer ]
+      said = -> { (Integration::WORK.keys + [ "fleet_cmdb" ]).reject { Integration.new(provider: _1, last_checked_at: 1.hour.ago, last_check_state: "failed", check_results: found).worked_since_test? } }
+      run = ->(type, root, at: Time.current, state: "succeeded") { Run.create!(job_type: type, root:, parameters: {}, state:, failure_reason: ("error" if state == "failed"), created_at: at, **Run.starter_columns(Audit::SYSTEM)) }
+      all = Integration::WORK.keys + [ "fleet_cmdb" ]
+      expect(said.call).to eq(all)
+      run.("alias_sync", nil, at: 2.hours.ago) # before the test
+      run.("alias_sync", nil, state: "failed")
+      expect(said.call).to eq(all)
+      { [ "alias_sync", nil ] => %w[opnsense], [ "plan", "host" ] => %w[vsphere_network github_app state_bucket], [ "plan", "analytics" ] => [], [ "plan", "shop" ] => %w[vsphere cloudflare],
+        [ "size_check", "shop" ] => %w[vm_access], [ "backup_check", "shop" ] => %w[backup_bucket] }.each do |(type, root), proved|
+        run.(type, root)
+        expect(said.call).to eq(all -= proved), "#{type} of #{root}" # a plan of a tenant without instances reaches neither vSphere nor Cloudflare
+      end
+      Instance.update_all(fleet_read_at: Time.current)
+      expect(said.call).to eq([])
+      missing = { "ok" => false, "text" => "Lacks privileges Terraform needs: Network.Assign" } # as every result from before they said which it was
+      found = [ missing ]
+      expect(said.call).to eq(Integration::WORK.keys + [ "fleet_cmdb" ]) # a plan that succeeded says nothing about it
+      found = [ missing, no_answer ]
+      expect(said.call).to eq(Integration::WORK.keys + [ "fleet_cmdb" ])
+      found = [ missing.merge("optional" => true), no_answer ]
+      expect(said.call).to eq([])
+      expect(Integration.new(provider: "vsphere", check_results: [ no_answer ])).not_to be_worked_since_test # never tested
     end
 
     it "counts what the bell counts, on every state" do
@@ -241,6 +294,40 @@ RSpec.describe "Overview", :signed_in, type: :request do
       expect(things).to eq([])
     end
 
+    it "says what a deletion waits for, and leaves out one that only waits for another tenant" do
+      old = new_tenant!("old", state: "deleting", interface_identifier: "opt9")
+      mail = new_tenant!("mail", state: "creating")
+      get root_path
+      expect(things).to eq([])
+      overview_vm!("late", "old") # his to deal with first
+      get root_path
+      here = tenant_path("old", tab: "settings", anchor: "delete")
+      expect(things).to eq([ [ "Tenant old: can't go on deleting it yet", "late is in tenant old, or on the way there: retire it first.", "Open", here ] ])
+      expect(page.at_css(".bell-item").text.squish).to include("Tenant old: can't go on deleting it yet", "retire it first.")
+      get tenants_path
+      statuses = -> { page.css(".tn").to_h { [ _1.at_css("strong").text, _1.at_css(".stt").text.squish ] } }
+      expect(statuses.call["old"]).to eq("Can't go on deleting it yet late is in tenant old, or on the way there: retire it first.")
+      Instance.delete_all
+      get tenants_path
+      expect(statuses.call["old"]).to eq("Waiting for tenant mail Tenant mail is being created: one tenant at a time.")
+      get tenant_path("old")
+      expect(page.at_css(".ask strong").text).to eq("Waiting for tenant mail")
+      mail.destroy!
+      get root_path
+      expect(things).to eq([ [ "Tenant old waits for you", "Continue deleting it", "Open", here ] ])
+    end
+
+    it "keeps two stopped deletions that wait for each other: neither goes on without him" do
+      %w[mail old].each { |name| new_tenant!(name, state: "deleting", interface_identifier: "opt#{name.size}") }
+      get root_path
+      expect(things).to eq([ [ "Tenant mail: waiting for tenant old", "Tenant old is being deleted: one tenant at a time.", "Open", tenant_path("mail", tab: "settings", anchor: "delete") ],
+                             [ "Tenant old: waiting for tenant mail", "Tenant mail is being deleted: one tenant at a time.", "Open", tenant_path("old", tab: "settings", anchor: "delete") ] ])
+      expect(page.css(".bell-item").size).to eq(2)
+      Run.create!(job_type: "tenant_unassign", parameters: { "tenant" => "mail", "step" => "unassign" }, root: "mail", state: "running", heartbeat_at: Time.current, **Run.starter_columns(Audit::SYSTEM))
+      get root_path
+      expect(things).to eq([]) # mail goes on by itself
+    end
+
     it "leads to the change that can still be planned again, not to clearing its tenant, and to a tenant that isn't ready yet" do
       shop = new_tenant!("shop", state: "creating")
       rules = change!("x", root: "network", kind: "tenant", state: "failed", title: "Tenant shop: rules", pr_number: 7, approved_at: 1.hour.ago, failure: "GitHub didn't answer",
@@ -261,6 +348,10 @@ RSpec.describe "Overview", :signed_in, type: :request do
       shop.update!(root_change_request: root)
       get root_path
       expect(things).to eq([]) # on its way
+      root.update_columns(state: "failed", pr_number: 8, approved_at: 1.hour.ago, failure: "GitHub didn't answer")
+      expect(root).to be_plan_again
+      get root_path
+      expect(things.map { _1.values_at(2, 3) }).to eq([ [ "Look into it", change_request_path(root) ] ]) # not Prepare it for instances too
     end
 
     it "names the tenant whose last rule a change takes away" do
