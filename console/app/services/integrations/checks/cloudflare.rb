@@ -33,7 +33,7 @@ module Integrations
           next failed("Can't look zone #{name} up by name: give the token Zone Read") unless found_by_name?(name, id)
 
           records = get("/zones/#{id}/dns_records?name=#{CGI.escape("*.#{name}")}")
-          records.ok? ? passed("Reads DNS in #{name}", "zone" => { "name" => name, "id" => id, "wildcard" => ("yes" if wildcard?(records, name)) }.compact) : failed("Can't read DNS in #{name}: #{said(records, 'errors', 0, 'message')}")
+          records.ok? ? passed("Reads DNS in #{name}", "zone" => { "name" => name, "id" => id, "wildcard" => ("yes" if wildcard?(records, name)), "tunneled" => tunneled(id) }.compact) : failed("Can't read DNS in #{name}: #{said(records, 'errors', 0, 'message')}")
         end
         extra = zones.keys - wanted
         extra.empty? ? passed("Sees no zone outside #{wanted.join(', ')}") : failed("Can also see #{extra.first(5).join(', ')}: limit the token to the instances' zones (NFR-1)")
@@ -44,6 +44,16 @@ module Integrations
       # Whether it answers for every name in the zone that has no record of its own (HOSTNAME-FIELD): the read that proves
       # the token reads DNS there asks for that record, so it costs none more.
       def wildcard?(records, zone) = Array(records.json["result"]).any? { _1["name"] == "*.#{zone}" && %w[A AAAA CNAME].include?(_1["type"]) }
+
+      # The zone's hostnames that go through a tunnel, and which: { hostname => the record's target }, for Add route to say
+      # that one would move (TUNNEL-ROUTE-TAKEOVER). Only for that hint: the change's own run asks again. Nil when they
+      # can't all be read.
+      def tunneled(id)
+        found = get("/zones/#{id}/dns_records?type=CNAME&proxied=true&per_page=1000")
+        return unless found.ok? && found.json.dig("result_info", "total_pages").to_i <= 1
+
+        Array(found.json["result"]).select { _1["proxied"] == true && Runs::TunnelTakeover::TARGET.match?(_1["content"].to_s) }.to_h { [ _1["name"], _1["content"] ] }.presence
+      end
 
       # The two Access reads, in the account the allowed zones are in.
       def access_checks

@@ -227,6 +227,27 @@ RSpec.describe "Tunnel tab", :signed_in, type: :request do
     expect(flash[:notice]).to eq("A read of cloudflared's tunnel is already on its way.")
   end
 
+  # TUNNEL-ROUTE-TAKEOVER.
+  it "gives Add route the hostnames that are on another tunnel, and Remove where a record taken over pointed" do
+    installed!
+    target = "11111111-2222-3333-4444-555555555555.cfargotunnel.com"
+    integration = Integration.for("cloudflare")
+    zones = integration.check_results.map { _1["zone"] ? _1.merge("zone" => _1["zone"].merge("tunneled" => { "app.hostilecity.net" => target, "fleet.hostilecity.net" => target })) : _1 }
+    integration.update_columns(check_results: zones)
+    get instance_path(vm, tab:, route: "add")
+    expect(JSON.parse(page.at_css("[data-controller=route-takeover]")["data-route-takeover-elsewhere-value"])).to eq("app.hostilecity.net" => target) # its own route is left out
+    expect(page.at_css("#route_elsewhere")).to have_attributes(text: "Points to another tunnel today. This change moves it here.").and(satisfy { _1.key?("hidden") })
+    expect(page.at_css("#service_dialog").text).to include("A hostname on another tunnel moves here. One with any other DNS record is refused.")
+    dump("takeover-add")
+
+    get instance_path(vm, tab:, route: "remove", hostname: "fleet.hostilecity.net")
+    expect(page.at_css("#route_pointed_to")).to be_nil
+    ChangeRequest.last.then { |change| change.update!(files: [ change.files.first, { "tunnel" => change.files.last["tunnel"].merge("routes" => [ "fleet.hostilecity.net" ], "takeovers" => { "fleet.hostilecity.net" => { "record" => "#{'a' * 32}/#{'b' * 32}", "from" => target } }) } ]) }
+    get instance_path(vm, tab:, route: "remove", hostname: "fleet.hostilecity.net")
+    expect(page.at_css("#route_pointed_to").text.squish).to eq("To send it back instead, first set its target in Cloudflare to #{target}. Its record is then left as it is.")
+    dump("takeover-remove")
+  end
+
   it "adds, edits and removes routes in dialogs, each opening a change, and refuses in the dialog" do
     installed!
     read!

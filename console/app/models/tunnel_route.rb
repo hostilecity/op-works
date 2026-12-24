@@ -46,6 +46,13 @@ class TunnelRoute
   # The zones Add route offers: the tunnel's, when the Cloudflare token can edit it.
   def zones = Integrations::Cloudflare.zones.to_a.map(&:name) & [ dns_zone ].compact
 
+  # The zone's hostnames on another tunnel when Cloudflare was last tested: { hostname => target }. Adding one moves it here
+  # (TUNNEL-ROUTE-TAKEOVER); the change says what its record is when it is planned.
+  def elsewhere = Integrations::Cloudflare.zones.to_a.find { _1.name == dns_zone }&.tunneled.to_h.except(*routes.map { _1["hostname"] })
+
+  # Where the route's record pointed before it was taken over, or nil for one the console made.
+  def pointed_to = request.tunnel_on_main.to_h.dig("takeovers", hostname, "from")
+
   # The instances a route may reach: every current one.
   def targets = Instance.current.order(:name).pluck(:name).uniq
 

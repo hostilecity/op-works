@@ -23,9 +23,12 @@ module Runs
       log.console("No DNS record in Cloudflare for #{dns_name}.")
     end
 
-    # The names, of these full ones in the zone, that have a record. nothing: what wasn't done, and again: what to do once
+    # The names, of these full ones in the zone, that have a record.
+    def recorded_names(zone_name, names, **words) = records_of(zone_name, names, **words).select { |_, records| records.any? }.keys
+
+    # Each of the names with the records Cloudflare has of it. nothing: what wasn't done, and again: what to do once
     # Cloudflare answers, for a failure's words.
-    def recorded_names(zone_name, names, nothing: "nothing was pushed", again: "try again")
+    def records_of(zone_name, names, nothing: "nothing was pushed", again: "try again")
       zones = Integrations::Cloudflare.zones
       raise Runs::Failure.new("refused", "Cloudflare hasn't passed its last test, so #{names.to_sentence} can't be looked up there: #{nothing}. Test it in Settings, Integrations, then #{again}") unless zones
 
@@ -33,11 +36,11 @@ module Runs
       raise Runs::Failure.new("refused", "#{zone_name} isn't a zone the Cloudflare token can edit: #{nothing}") unless zone
 
       http = Integrations::Http.new(beat: -> { @run.beat! })
-      names.select do |name|
+      names.index_with do |name|
         response = http.get("#{CLOUDFLARE_API}/zones/#{zone.id}/dns_records?name=#{CGI.escape(name)}", headers: { "Authorization" => "Bearer #{@credentials.fetch('cloudflare')}" })
         raise Runs::Failure.new("error", "Cloudflare didn't answer the record lookup for #{name} (HTTP #{response.status}): #{nothing}. Wait a moment, then #{again}") unless response.ok?
 
-        Array(response.json["result"]).any?
+        Array(response.json["result"])
       end
     rescue Integrations::Http::Unreachable => e
       raise Runs::Failure.new("error", "#{e.message.delete_suffix('.')}: #{nothing}. Wait a moment, then #{again}")

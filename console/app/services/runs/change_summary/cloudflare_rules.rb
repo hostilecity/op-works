@@ -132,6 +132,7 @@ module Runs
 
       # A services change's Terraform: its instance's tunnel, its secret and its hostnames' records.
       def tunnel?(action)
+        host = Generated::TunnelFile.hostname_at(action.address) and return taken_over?(action, host)
         return false unless action.address.start_with?("module.tunnel_#{@name}.")
         return tunnel_removed?(action) if action.delete?
         return tunnel_record?(action) if action.type == "cloudflare_record"
@@ -140,6 +141,49 @@ module Runs
         return false unless action.address.end_with?(".#{TUNNEL_TYPE}.this")
 
         row("New tunnel", say(action, :after, "name"))
+      end
+
+      # A record that was there before its route (TUNNEL-ROUTE-TAKEOVER): moved here, put back here as any drifted one, left as
+      # it is, or deleted. Terraform reads an imported record's target as unset, so what it was is the change's own word.
+      def taken_over?(action, host)
+        return let_go?(action, host) if action.forget? || action.delete?
+        return points_again(action, host) if action.update? && !@change.takes_over.key?(host)
+        return false unless action.import? || action.update?
+
+        from = @change.takes_over.fetch(host, nil) or return false
+        tell(action, :before, "content", "Points to another tunnel")
+        tell(action, :after, "content", "Points to this tunnel")
+        row("#{host}'s DNS record", "Points to this tunnel", was: "Points to another tunnel", note: "It moves in place once this tunnel serves #{host}")
+        effect("note", "To send #{host} back, set its target in Cloudflare to #{from['from']}")
+        moves_console(host)
+        true
+      end
+
+      # A retire's: the tunnel's records go with it, one that was there before too.
+      def taken_over_retired?(action, host)
+        return false unless action.delete?
+
+        gone("Hostname", host, note: "Its DNS record was there before this tunnel, and is deleted")
+        effect("warn", "#{host} stops working")
+      end
+
+      def let_go?(action, host)
+        record = @change.leaves_records[host] or return false
+        return row("#{host}'s DNS record", "Left as it is", was: "Points to another tunnel", note: record["now"]) if action.forget?
+
+        gone("#{host}'s DNS record", "Points to this tunnel", note: "It pointed to #{record['from']} before")
+      end
+
+      # The console's own address moves: what its operator sees, and what the console must trust first (TRUSTED_PROXIES).
+      def moves_console(host)
+        return unless host == ENV["APP_HOST"]
+
+        effect("note", "This is the console's own address. If this page stops, the change still finishes by itself")
+        address = Instance.current.find_by(tenant: @change.root, name: @name)&.ipv4
+        trusted = Rails.configuration.action_dispatch.trusted_proxies or return
+        return if address.present? && trusted.any? { _1.include?(address) }
+
+        effect("warn", "The console doesn't trust #{@name}'s address yet: add it to TRUSTED_PROXIES and deploy first, or every visitor looks like #{@name}")
       end
 
       def tunnel_removed?(action)

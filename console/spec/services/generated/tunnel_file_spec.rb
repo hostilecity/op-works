@@ -42,6 +42,52 @@ RSpec.describe Generated::TunnelFile do
     expect(file.body[/\Amodule.*?^}/m].scan(/^  (\w+) +=/).flatten - [ "source" ]).to match_array(variables)
   end
 
+  # TUNNEL-ROUTE-TAKEOVER. The import reads a record's name back short, and another name would replace it.
+  it "imports a record taken over as a resource of its own, by its short name, and lets one go without deleting it" do
+    ids = "#{'a' * 32}/#{'b' * 32}"
+    taken = described_class.new(tenant: "apps", name: "edge", tunnel_name: "edge", account_id: "fedcba9876543210fedcba9876543210", dns_zone: "hostilecity.net",
+                                routes: %w[app.staging.hostilecity.net fleet.hostilecity.net], takeovers: { "app.staging.hostilecity.net" => ids }, let_go: [ "old.hostilecity.net" ])
+    expect(taken.body).to include('  routes     = ["fleet.hostilecity.net"]').and end_with(<<~HCL)
+      }
+
+      # app.staging.hostilecity.net's DNS record was there before its route here: Terraform imports it and changes its target in place.
+      import {
+        to = cloudflare_record.route_app_staging_hostilecity_net
+        id = "#{ids}"
+      }
+
+      resource "cloudflare_record" "route_app_staging_hostilecity_net" {
+        zone_id = "#{'a' * 32}"
+        name    = "app.staging"
+        content = "${module.tunnel_edge.tunnel_id}.cfargotunnel.com"
+        type    = "CNAME"
+        proxied = true
+        ttl     = 1
+      }
+
+      # old.hostilecity.net's DNS record points to another tunnel: Terraform stops managing it and leaves it as it is.
+      removed {
+        from = cloudflare_record.route_old_hostilecity_net
+
+        lifecycle {
+          destroy = false
+        }
+      }
+    HCL
+    expect(taken.body).not_to include("allow_overwrite")
+    expect(taken.declarations.last).to eq([ "resource", 'cloudflare_record" "route_app_staging_hostilecity_net' ])
+    expect(described_class.hostname_at(described_class.record_address("app-1.staging.hostilecity.net"))).to eq("app-1.staging.hostilecity.net")
+    expect(described_class.hostname_at("module.edge.cloudflare_record.this[0]")).to be_nil
+    fixture = Rails.root.join("../tf-config/test-tunnel/example/instance_edge.tunnel.tf")
+    expect(fixture.read).to eq(taken.content), "render it again: File.write(fixture, taken.content)"
+  end
+
+  it "refuses a record taken over with no route or no ID, and one let go that still has a route" do
+    expect { file(takeovers: { "x.hostilecity.net" => "#{'a' * 32}/#{'b' * 32}" }) }.to raise_error(ArgumentError, /needs a route/)
+    expect { file(takeovers: { "fleet.hostilecity.net" => "r1" }) }.to raise_error(ArgumentError, /Cloudflare's IDs/)
+    expect { file(let_go: [ "fleet.hostilecity.net" ]) }.to raise_error(ArgumentError, /without a route/)
+  end
+
   it "refuses anything that isn't a value it knows" do
     expect { file(tenant: "nope") }.to raise_error(ArgumentError, 'unknown tenant "nope"')
     expect { file(name: "Bad_name") }.to raise_error(ArgumentError, "name must be a lowercase DNS label")

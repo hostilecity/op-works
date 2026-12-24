@@ -180,7 +180,8 @@ class ChangeRequest < ApplicationRecord
         [ :write, Generated::TenantAccessFile.new(tenant: values.fetch("tenant"), state: values.fetch("state")) ]
       elsif file.key?("tunnel")
         values = file.fetch("tunnel")
-        [ :write, Generated::TunnelFile.new(tenant: root, **values.slice("name", "tunnel_name", "account_id", "dns_zone", "routes").symbolize_keys, **moved_from(file)) ]
+        [ :write, Generated::TunnelFile.new(tenant: root, **values.slice("name", "tunnel_name", "account_id", "dns_zone", "routes").symbolize_keys, **moved_from(file),
+                                             takeovers: values["takeovers"].to_h.transform_values { _1["record"] }, let_go: values["leaving"].to_h.select { |_, record| record["kept"] }.keys) ]
       elsif file.key?("volumes")
         values = file.fetch("volumes")
         volumes = Array(values.fetch("volumes"))
@@ -398,6 +399,14 @@ class ChangeRequest < ApplicationRecord
 
   # The tunnel file's values a services change writes, or nil.
   def tunnel_values = %w[services rename].include?(kind) ? files.find { _1.key?("tunnel") }&.fetch("tunnel") : nil
+
+  # The DNS records a services change takes over from another tunnel (TUNNEL-ROUTE-TAKEOVER), as Cloudflare had them when it was
+  # planned: { hostname => { "record" => their import ID, "from" => the target they had } }. The worker finds them.
+  def takes_over = tunnel_values.to_h["takeovers"].to_h.slice(*Array(tunnel_values.to_h["taking"]))
+
+  # The records taken over before whose routes this change removes: the same, with "kept", whether the record is left as it
+  # is, since it points to another tunnel again ("now").
+  def leaves_records = tunnel_values.to_h["leaving"].to_h
 
   # Whether it is a services change that removes Cloudflare Tunnel: its apply stops cloudflared, then Terraform destroys the tunnel.
   def removes_tunnel? = uninstalls.include?(ServiceCatalog::TUNNEL)

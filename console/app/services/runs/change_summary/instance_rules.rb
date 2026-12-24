@@ -118,6 +118,7 @@ module Runs
 
       def retire?(action)
         return tunnel_removed?(action) if action.address.start_with?("module.tunnel_#{@name}.")
+        host = Generated::TunnelFile.hostname_at(action.address) and return taken_over_retired?(action, host)
         return access_control?(action) if action.address.start_with?("module.access_control_#{@name}.")
         return false unless action.delete?
         return gone("Address", fqdn(action, :before)) if own?(action, "cloudflare_record.this[0]")

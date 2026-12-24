@@ -74,7 +74,7 @@ module Runs
           if now[host] then row(host, route_words(now[host]), was: (route_words(was[host]) if was[host]))
           else
             gone(host, route_words(was[host]))
-            effect("warn", "#{host} stops working")
+            effect("warn", "#{host} stops working") unless @change.leaves_records.dig(host, "kept")
           end
         end
       end

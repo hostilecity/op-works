@@ -405,11 +405,28 @@ module Runs
     # never touches it.
     def refuse_tunnel_retire!(plan, change)
       deleted = { "module.tunnel_#{change.instance_name}." => change.deletes_tunnel?, "module.access_control_#{change.instance_name}." => change.deletes_access_control? }
+      refuse_taken_over_retire!(plan, change)
       wrong = plan.resource_actions.select { |address, actions| (prefix = deleted.keys.find { address.start_with?(_1) }) && !(actions == %w[delete] && deleted[prefix]) }
       return if wrong.empty?
 
       raise Runs::Failure.new("refused", "the plan would #{wrong.first(3).map { |address, actions| "#{actions.join(' and ')} #{address}" }.to_sentence}, " \
                                          "which this retire never does: nothing was changed")
+    end
+
+    # The records its tunnel took over (TUNNEL-ROUTE-TAKEOVER) go with it only while they point at it: one sent back to another
+    # tunnel in Cloudflare isn't its to delete. Any other tunnel's are never a retire's.
+    def refuse_taken_over_retire!(plan, change)
+      own = change.deletes_tunnel? ? ServicesRequest.tunnel_on_main(change.root, change.instance_name).to_h["takeovers"].to_h : {}
+      tunnel = plan.resources_of("cloudflare_zero_trust_tunnel_cloudflared", side: "before")["module.tunnel_#{change.instance_name}.cloudflare_zero_trust_tunnel_cloudflared.this"].to_h["id"]
+      plan.managed_changes.each do |record|
+        host = Generated::TunnelFile.hostname_at(record["address"]) or next
+        unless own.key?(host) && record.dig("change", "actions") == %w[delete]
+          raise Runs::Failure.new("refused", "the plan would #{Array(record.dig('change', 'actions')).join(' and ')} #{record['address']}, which this retire never does: nothing was changed")
+        end
+        next if tunnel.present? && record.dig("change", "before").to_h["content"] == "#{tunnel}.cfargotunnel.com"
+
+        raise Runs::Failure.new("refused", "#{host}'s DNS record points to another tunnel now, and this retire would delete it: remove its route on #{change.instance_name}'s Tunnel tab first, which leaves the record as it is. Nothing was changed")
+      end
     end
 
     # A move's three plans (TENANT-MOVE): the move check (Runs::MoveCheck) on each root's, all imports due, as the approval

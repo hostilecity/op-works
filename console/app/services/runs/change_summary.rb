@@ -242,7 +242,7 @@ module Runs
 
     # Whether the address is one of the change's own things, so an action listed there isn't from outside the request.
     def own_thing?(address)
-      own = [ *own_access_modules.map { "module.#{_1}." }, "module.#{@name}.", "module.tunnel_#{@name}.", "module.access_control_#{@name}.", "module.access_#{@name}.", "vsphere_virtual_disk.#{@name}_" ]
+      own = [ *own_access_modules.map { "module.#{_1}." }, "module.#{@name}.", "module.tunnel_#{@name}.", "module.access_control_#{@name}.", "module.access_#{@name}.", "vsphere_virtual_disk.#{@name}_", *(@change.takes_over.keys | @change.leaves_records.keys).map { Generated::TunnelFile.record_address(_1) } ]
       own << %(module.tenant["#{@change.tenant_key}"].) << %(vsphere_host_port_group.tenant["#{@change.tenant_key}"]) if @change.kind == "tenant"
       own.any? { address.start_with?(_1) } || nil
     end

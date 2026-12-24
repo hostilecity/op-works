@@ -4,11 +4,12 @@ module Runs
   # change's (service_propose, service_apply), with Terraform beside Ansible:
   #
   # - Before anything is pushed, each hostname the change adds is looked up in Cloudflare with the root's token, read-only:
-  #   one that already has a record refuses the change. Nothing is imported or overwritten.
+  #   one that points to another tunnel is taken over (Runs::TunnelTakeover), and any other record refuses the change.
   # - The tunnel's module adds hashicorp/random: the install's commit records it in the root's .terraform.lock.hcl, as
   #   terraform init writes it (ADR 0012), keeping a generated lock file generated.
   # - Its check is the root's Terraform plan, which may change only the tunnel's module, and Ansible's check; one
   #   approval binds both (TunnelPlan).
+  # - A takeover's apply is the other way round: Ansible first, so the hostname is served here before its record moves.
   # - Its apply runs Terraform, then Ansible: for a Remove, Ansible stops cloudflared first, then Terraform destroys the
   #   tunnel. The Ansible run gets the tunnel's credential as every services apply on the instance does
   #   (Runs::TunnelCredential), once Terraform has created it.
@@ -18,6 +19,7 @@ module Runs
   # other instance, none of them.
   module TunnelWork
     include CloudflareRecords
+    include TunnelTakeover
 
     RANDOM = 'provider "registry.terraform.io/hashicorp/random"'.freeze
     LOCK = ".terraform.lock.hcl".freeze
@@ -53,20 +55,38 @@ module Runs
 
     private
 
-    # A hostname the change adds that already has a DNS record in Cloudflare refuses it, before anything is pushed: a
-    # record in this root's state is never new, so any record found isn't this tunnel's. Asked again before the merge
-    # (Runs::ServiceApplyJob), which may be days later.
-    def refuse_existing_records!(change, workspace, log, nothing: "nothing was pushed", again: "try again")
+    # The records the change's hostnames have, before anything is written or pushed: a new one with a record of another
+    # tunnel's takes it over, with any other record refuses the change (Runs::TunnelTakeover), and one whose route goes
+    # keeps its record when that isn't this tunnel's.
+    def look_at_records!(change, workspace, log)
+      look_at_leaving!(change, nothing: "nothing was pushed", first: true)
+      found = new_records(change, workspace, log, nothing: "nothing was pushed", again: "try again")
+      take_over!(change, workspace, found, log)
+    end
+
+    # Asked again before the merge (Runs::ServiceApplyJob), which may be days later. A record in this root's state is never
+    # new, so any found, but those the change takes over, isn't this tunnel's.
+    def recheck_new_records!(change, workspace, log)
+      nothing = "nothing was merged"
+      taken = new_records(change, workspace, log, nothing:, again: "approve it again").keys - change.takes_over.keys
+      raise Runs::Failure.new("refused", "#{taken.first} already has a DNS record that doesn't point at this tunnel. Remove it in Cloudflare first, then approve it again. #{nothing.upcase_first}.") if taken.any?
+
+      refuse_changed_takeovers!(change, nothing:)
+      look_at_leaving!(change, nothing:)
+    end
+
+    # { a hostname the change adds => its records }, for those that have any.
+    def new_records(change, workspace, log, nothing:, again:)
       routes = Array(change.tunnel_values&.fetch("routes", nil))
-      return if routes.empty?
+      return {} if routes.empty?
 
       added = routes - main_hostnames(change, workspace, nothing:)
-      return if added.empty?
+      return {} if added.empty?
 
-      taken = recorded_names(change.tunnel_values.fetch("dns_zone"), added, nothing:, again:).first
-      raise Runs::Failure.new("refused", "#{taken} already has a DNS record that doesn't point at this tunnel. Remove it in Cloudflare first#{", then #{again}. #{nothing.upcase_first}" if change.pr_number}.") if taken
-
-      log.console("No DNS record in Cloudflare for #{added.to_sentence}.")
+      found = records_of(change.tunnel_values.fetch("dns_zone"), added, nothing:, again:).select { |_, records| records.any? }
+      free = added - found.keys
+      log.console("No DNS record in Cloudflare for #{free.to_sentence}.") if free.any?
+      found
     end
 
     # The routes' hostnames main's services file has for the instance: none without the file. One that is there and can't
@@ -112,7 +132,7 @@ module Runs
     def tunnel_terraform(change, log, workspace, lock: false)
       plan = plan_change(log, workspace, change, lock:)
       prefix = "module.tunnel_#{change.instance_name}."
-      other = plan.resource_actions.keys.reject { _1.start_with?(prefix) }
+      other = plan.resource_actions.keys.reject { _1.start_with?(prefix) || taken_over_here?(change, _1) }
       if other.any?
         raise Runs::Failure.new("refused", "the plan also changes #{other.first(3).to_sentence}, outside #{change.instance_name}'s tunnel: apply #{Tenants::Roots.label(change.root)}'s " \
                                            "pending changes first, then make this change again; nothing was changed")
@@ -125,7 +145,22 @@ module Runs
                                          "which #{change.removes_tunnel? ? 'removing the tunnel' : 'this change'} never does: nothing was changed")
     end
 
+    # A record this tunnel took over, or takes over or lets go in this change: the root's own resource, by its hostname.
+    def taken_over_here?(change, address)
+      host = Generated::TunnelFile.hostname_at(address) or return false
+      change.tunnel_values.to_h["takeovers"].to_h.key?(host) || change.leaves_records.key?(host)
+    end
+
+    # What may be done to such a record: one taken over is imported and changed in place, never made or deleted, and one
+    # left behind is let go, or deleted while it points here.
+    def takeover_action?(change, host, actions)
+      return actions == (change.leaves_records.dig(host, "kept") ? %w[forget] : %w[delete]) if change.leaves_records.key?(host)
+
+      actions == %w[update] || (actions == %w[create] && !change.takes_over.key?(host)) # one deleted in Cloudflare since is made again
+    end
+
     def tunnel_action?(change, resource, actions)
+      host = Generated::TunnelFile.hostname_at(resource) and return takeover_action?(change, host, actions)
       return actions == %w[delete] if change.removes_tunnel?
       return [ %w[create], %w[update], %w[delete] ].include?(actions) if RECORD.match?(resource) # an update puts a drifted record back
 

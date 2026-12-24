@@ -296,17 +296,22 @@ class ServicesRequest
     return [] if before && hostnames == self.class.route_hostnames(before)
 
     values = before ? tunnel_on_main : new_tunnel
-    [ { "tunnel" => values.merge("routes" => hostnames) } ]
+    # The records taken over before (TUNNEL-ROUTE-TAKEOVER) stay with their routes; one whose route goes is looked at by the
+    # worker, which deletes it only while it points here.
+    taken, leaving = values["takeovers"].to_h.partition { |host, _| hostnames.include?(host) }.map(&:to_h)
+    [ { "tunnel" => values.except("takeovers").merge("routes" => hostnames, **{ "takeovers" => taken, "leaving" => leaving }.compact_blank) } ]
   end
 
   def self.route_hostnames(inputs) = Array(inputs.to_h["routes"]).map { _1["hostname"] }.sort
 
   # The tunnel file's values as main has them: the last merged services change of the instance that wrote or deleted it,
   # or its rename, which wrote it under the new name.
-  def tunnel_on_main
-    path = Generated::ServicesFile.path_for(instance.tenant, instance.name)
-    renames = ChangeRequest.where(kind: "rename", root: instance.tenant).where("files @> ?", [ { tunnel: { name: instance.name } } ].to_json)
-    ChangeRequest.where(kind: "services", target_path: path).or(renames).merged_newest_first.find { _1.tunnel? || _1.kind == "rename" }&.tunnel_values&.except("routes", "install")
+  def tunnel_on_main = self.class.tunnel_on_main(instance.tenant, instance.name)
+
+  def self.tunnel_on_main(tenant, name)
+    path = Generated::ServicesFile.path_for(tenant, name)
+    renames = ChangeRequest.where(kind: "rename", root: tenant).where("files @> ?", [ { tunnel: { name: } } ].to_json)
+    ChangeRequest.where(kind: "services", target_path: path).or(renames).merged_newest_first.find { _1.tunnel? || _1.kind == "rename" }&.tunnel_values&.except("routes", "install", "taking", "leaving")
   end
 
   # An install's tunnel: in the account and zone the Cloudflare check recorded, the zone the instance's own record is in.

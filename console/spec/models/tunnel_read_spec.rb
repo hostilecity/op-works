@@ -51,6 +51,16 @@ RSpec.describe TunnelRead do
         { "address" => "module.web.vsphere_virtual_machine.this", "mode" => "managed", "change" => { "actions" => [ "update" ] } }
       ]
     )
+    # Records taken over from another tunnel, the root's own (TUNNEL-ROUTE-TAKEOVER).
+    own = ->(name, vm) { { "address" => "cloudflare_record.route_#{name}", "expressions" => { "content" => { "references" => [ "module.tunnel_#{vm}.tunnel_id", "module.tunnel_#{vm}" ] } } } }
+    taken = Runs::TerraformPlan.new(
+      "configuration" => { "root_module" => { "module_calls" => { "tunnel_edge" => {} }, "resources" => [ own.("a_example_net", "edge"), own.("b_example_net", "edge"), own.("c_example_net", "edge"), own.("d_example_net", "edge") ] } },
+      "prior_state" => { "values" => { "root_module" => { "resources" => %w[a c d gone].map { { "address" => "cloudflare_record.route_#{_1}_example_net" } } } } },
+      "resource_drift" => [ { "address" => "cloudflare_record.route_c_example_net" } ],
+      "resource_changes" => [ { "address" => "cloudflare_record.route_b_example_net", "mode" => "managed", "change" => { "actions" => [ "update" ], "importing" => { "id" => "z/r" } } },
+                              { "address" => "cloudflare_record.route_d_example_net", "mode" => "managed", "change" => { "actions" => [ "update" ] } } ]
+    )
+    expect(taken.tunnel_records).to eq("edge" => { "a.example.net" => "in_place", "b.example.net" => "pending", "c.example.net" => "drifted", "d.example.net" => "drifted" })
     records = plan.tunnel_records
     expect(records).to eq("cloudflared" => { "a.hostilecity.net" => "in_place", "b.hostilecity.net" => "drifted", "c.hostilecity.net" => "drifted", "d.hostilecity.net" => "pending",
                                             "e.hostilecity.net" => "pending" }, "edge" => {})

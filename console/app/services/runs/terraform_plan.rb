@@ -61,22 +61,34 @@ module Runs
     # Each Cloudflare Tunnel's route records in the plan (CLOUDFLARE-TUNNEL-SERVICE): { instance => { hostname => state } },
     # from the tunnel files' modules (module.tunnel_<instance>). in_place: in state, and neither changed outside Terraform
     # nor to be changed; drifted: changed in Cloudflare since the last apply, which the next apply puts back; pending:
-    # its change isn't applied yet, a record not in state or one main deletes.
+    # its change isn't applied yet, a record not in state or one main deletes. One taken over from another tunnel is the
+    # root's own resource (Generated::TunnelFile), whose content in the configuration names its tunnel's module.
     TUNNEL_RECORD = /\Amodule\.tunnel_(?<vm>[a-z][a-z0-9-]{0,61}[a-z0-9])\.cloudflare_record\.route\["(?<host>[^"]{1,253})"\]\z/
 
     def tunnel_records
       found = Hash.new { |hash, key| hash[key] = {} }
       Array(@plan.dig("prior_state", "values", "root_module", "child_modules")).flat_map { Array(_1["resources"]) }.each do |resource|
-        (match = TUNNEL_RECORD.match(resource["address"].to_s)) && found[match[:vm]][match[:host]] = "in_place"
+        (match = tunnel_record(resource["address"])) && found[match[:vm]][match[:host]] = "in_place"
       end
-      Array(@plan["resource_drift"]).each { |change| (match = TUNNEL_RECORD.match(change["address"].to_s)) && found[match[:vm]][match[:host]] = "drifted" }
+      Array(@plan.dig("prior_state", "values", "root_module", "resources")).each { |resource| (match = tunnel_record(resource["address"])) && found[match[:vm]][match[:host]] = "in_place" }
+      Array(@plan["resource_drift"]).each { |change| (match = tunnel_record(change["address"])) && found[match[:vm]][match[:host]] = "drifted" }
       changes.each do |change|
-        match = TUNNEL_RECORD.match(change["address"].to_s) or next
-        found[match[:vm]][match[:host]] = found[match[:vm]].key?(match[:host]) && change.dig("change", "actions") != %w[delete] ? "drifted" : "pending"
+        match = tunnel_record(change["address"]) or next
+        found[match[:vm]][match[:host]] = found[match[:vm]].key?(match[:host]) && change.dig("change", "actions") != %w[delete] && !change.dig("change", "importing") ? "drifted" : "pending"
       end
       Array(@plan.dig("configuration", "root_module", "module_calls")&.keys).grep(/\Atunnel_/).each { found[_1.delete_prefix("tunnel_")] }
       found.to_h
     end
+
+    # The tunnel's instance and the hostname of a route's record, or nil for any other address.
+    def tunnel_record(address)
+      match = TUNNEL_RECORD.match(address.to_s) and return match
+      host = Generated::TunnelFile.hostname_at(address) or return
+      declared = Array(@plan.dig("configuration", "root_module", "resources")).find { _1["address"] == address }
+      vm = Array(declared&.dig("expressions", "content", "references")).filter_map { _1[/\Amodule\.tunnel_([a-z0-9-]+)\.tunnel_id\z/, 1] }.first
+      { vm:, host: } if vm
+    end
+    private :tunnel_record
 
     # What the plan would do, as one SHA-256: each managed resource's address, actions and planned values (FR-S.2). An
     # approval binds to it; the merged commit's plan must have the same. Refreshed "before" values are left out, but

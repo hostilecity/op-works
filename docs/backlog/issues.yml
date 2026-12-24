@@ -1453,6 +1453,22 @@
   - "A credential that can't be read fails the run before any play; an instance without the tunnel opens no extra credential."
   blocked_by: [CLOUDFLARE-TUNNEL-SERVICE]
 
+- key: TUNNEL-ROUTE-TAKEOVER
+  title: "FR-6.8: a route takes over a DNS record that points to another tunnel"
+  milestone: 7
+  labels:
+  - "area:worker"
+  - "area:terraform"
+  - "risk:high"
+  covers: [FR-6.8]
+  spec: specs/tunnel-route-takeover.md
+  goal: "A hostname moves from another Cloudflare tunnel to one of the console's with no gap, the console's own hostname included, and can be sent back."
+  done:
+  - "Adding a route whose hostname points to another tunnel shows it on the change, and applying it changes the record in place once the new tunnel serves the hostname; any other record is refused as before."
+  - "Removing that route, a failed apply and a retire never delete a record that points to another tunnel, and the change says where it pointed."
+  - "Owner-run: a test hostname is moved, sent back and let go."
+  blocked_by: [CLOUDFLARE-TUNNEL-SERVICE]
+
 - key: SETTINGS-TAB
   title: "FR-S.6, FR-2.3: the instance's Settings tab as one line and one button per setting"
   milestone: 7

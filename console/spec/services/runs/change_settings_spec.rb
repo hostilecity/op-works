@@ -150,6 +150,11 @@ RSpec.describe Runs::ChangeSummary, "every setting of what it describes" do
       [ services, [ "#{tunnel}.random_bytes.secret", "create", nil, { "length" => 32, "keepers" => nil }, { "base64" => true } ], { with: [ planned("#{tunnel}.cloudflare_zero_trust_tunnel_cloudflared.this", "create", after: { "name" => "lab" }) ] } ]
     when "a new route" then [ services, [ %(#{tunnel}.cloudflare_record.route["app.example.net"]), "create", nil, route ], { held: its_tunnel } ]
     when "a route put back" then [ services, [ %(#{tunnel}.cloudflare_record.route["app.example.net"]), "update", route, route ], { held: its_tunnel } ]
+    when "a record taken over" # the import reads back none of content, value and allow_overwrite
+      own = { "account_id" => "acc", "routes" => [ "app.example.net" ], "taking" => [ "app.example.net" ], "takeovers" => { "app.example.net" => { "record" => "z/r", "from" => "t-9.cfargotunnel.com" } } }
+      taking = change("services", files: [ { "services" => { "name" => "web-1" } }, { "tunnel" => own } ], path: "tf-config/projects/fleet/instance_web-1.services.yml")
+      unread = route.merge("name" => "app", "content" => nil, "value" => nil, "allow_overwrite" => nil)
+      [ taking, [ "cloudflare_record.route_app_example_net", "update", unread, route.merge("name" => "app"), {}, {}, { "id" => "z/r" } ], { held: its_tunnel } ]
     when "a new firewall rule" then [ access, [ 'module.access_tenant_shop.opnsense_firewall_filter.targets["t1"]', "create", nil, rule ], { held: aliases } ]
     when "a firewall rule changed" then [ access, [ 'module.access_tenant_shop.opnsense_firewall_filter.targets["t1"]', "update", rule, rule ], { held: aliases } ]
     when "a new port forward" then [ access, [ 'module.access_tenant_shop.opnsense_firewall_nat_port_forward.internet["t1"]', "create", nil, port_forward(port: "8080", target: "opw_web", target_port: "443") ], { held: aliases } ]
@@ -178,7 +183,7 @@ RSpec.describe Runs::ChangeSummary, "every setting of what it describes" do
 
   SCENARIOS = [ "a new instance", "a new address", "a new volume", "an instance resized", "an instance given a volume", "an instance rebuilt", "an instance created again", "a rebuild's marker", "an instance moved", "an instance's address moved with it", "an instance renamed", "its DNS name with it", "a rule on it with it", "an alias of it with it", "an address read again",
                 "a volume grown", "a volume deleted", "a volume detached for its deletion", "a new hostname", "a hostname changed", "a path that skips sign-in", "a new allow policy", "a new bypass policy", "an allow policy changed", "an allow list's save", "a new tunnel", "a tunnel's secret",
-                "a new route", "a route put back", "a new firewall rule", "a firewall rule changed", "a new port forward", "a port forward changed", "a new alias", "an alias changed", "a new alias a rule uses", "a migrated rule",
+                "a new route", "a route put back", "a record taken over", "a new firewall rule", "a firewall rule changed", "a new port forward", "a port forward changed", "a new alias", "an alias changed", "a new alias a rule uses", "a migrated rule",
                 "an outbound rule moved", "a tenant's port group", "a tenant's VLAN", "a tenant's addresses", "a tenant's rule" ].freeze
 
   def summary(change, action, after, held: {}, with: [], on: nil)

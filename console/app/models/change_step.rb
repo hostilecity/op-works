@@ -10,7 +10,7 @@ class ChangeStep < ApplicationRecord
   # In no order: ChangeSteps has each kind's.
   NAMES = %w[
     final_checks create_instance resize_instance delete_instance attach_volume shut_down grow_disk start_instance replace_instance unmount_volume delete_disk
-    uninstall_agent stop_tunnel remove_runner update_tunnel delete_tunnel update_services update_firewall update_access save_list
+    uninstall_agent stop_tunnel remove_runner check_tunnel update_tunnel delete_tunnel update_services update_firewall update_access save_list
     prepare_tenant host_network firewall_network tenant_rules remove_tenant_rules delete_firewall_network delete_host_network delete_tenant
     connect release outbound_rules restart_instance new_address dns_name move_records tidy_up put_files_back release_hold
     rename_instance rename_rules rename_hostnames rename_hostname

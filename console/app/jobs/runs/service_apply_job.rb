@@ -86,8 +86,8 @@ module Runs
             end
             @runner_next = true
             remove_runner!(log, workspace, host, env, change) if change.removes_runner?
-            steps.start(change.removes_tunnel? ? :delete_tunnel : :update_tunnel) if terraform
-            apply_tunnel(change, log, workspace) if terraform
+            taking = change.takes_over.any?
+            move_records!(change, log, workspace) if terraform && !taking
             steps.start(:update_services)
             env = env.merge(tunnel_credential(log, workspace, change.root, change.instance_name)) if change.tunnel_values
             recap = playbook(log, workspace, host, env.merge(fleet_env(log, change.root, change.instance_name, content)), check: false)
@@ -96,6 +96,9 @@ module Runs
               refuse_unreached!(change.instance_name)
               raise Runs::Failure.new("exit_status", "Ansible didn't finish on #{change.instance_name} (#{recap ? "#{recap.unreachable} unreachable, #{recap.failed} failed" : 'no recap'})")
             end
+            # The hostnames are served here by now, so their records can move (TUNNEL-ROUTE-TAKEOVER).
+            refuse_unready_tunnel!(change, log, workspace, host) if taking
+            way_back(change) { move_records!(change, log, workspace) } if taking
           ensure
             # Once the role has run, whether or not it finished: no runner is left registered where it no longer belongs.
             # Not when no play of it got into the instance, whose runners are as they were.
@@ -116,15 +119,26 @@ module Runs
 
     private
 
+    # The tunnel's part in Terraform. The records it takes over or lets go are looked at once more, as nothing else says that
+    # one changed since it was planned.
+    def move_records!(change, log, workspace)
+      refuse_changed_takeovers!(change, nothing: "no DNS record was moved")
+      look_at_leaving!(change, nothing: "no DNS record was changed")
+      steps.start(change.removes_tunnel? ? :delete_tunnel : :update_tunnel)
+      apply_tunnel(change, log, workspace)
+    end
+
     # The last look at a tunnel's new routes in Cloudflare before the merge, against main as it is now. The change waits
     # again when one has a record by now, and so when Cloudflare can't be asked.
     def recheck_records!(change, run, log)
-      return if change.merged? || Array(change.tunnel_values&.fetch("routes", nil)).empty?
+      return if change.merged? || change.tunnel_values.nil? || (change.tunnel_values["routes"].blank? && change.leaves_records.empty?)
 
       in_workspace(run) do |workspace|
         clone_before_merge(log, workspace)
-        refuse_existing_records!(change, workspace, log, nothing: "nothing was merged", again: "approve it again")
+        recheck_new_records!(change, workspace, log)
       end
+    rescue TunnelTakeover::Changed
+      raise # its page says what isn't so any more: it is planned again
     rescue Runs::Failure => e
       raise if e.reason == "interrupted" # the worker is stopping
 
