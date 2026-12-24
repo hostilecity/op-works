@@ -57,11 +57,13 @@ module AccessHelper
   end
 
   # The aliases the last sync found, with the ports the tenant reaches each on already (mockup access-v3-add-outbound.html).
+  # held: those ports, which the picker refuses again, as TenantAccessRequest does.
   def outbound_alias_choices(rules)
     allowed = rules.outbound.select { _1.kind == :alias && _1.status != :removing }.group_by(&:label)
     OpnsenseAlias.present.order(:name).map do |a|
-      meta = allowed[a.name]&.map { _1.ports.split("/").first }&.uniq&.then { "#{_1.join(', ')} allowed" }
-      Choice.new(value: "alias:#{a.name}", label: a.name, small: [ a.type_label, a.description ].compact_blank.join(" · "), meta:, icon: :alias, refusal: nil, edit: nil, data: { label: a.name, note: a.note })
+      held = allowed[a.name].to_a.map(&:ports).uniq
+      Choice.new(value: a.name, label: a.name, small: [ a.type_label, a.note ].compact_blank.join(" · "), meta: ("#{held.map { _1.split('/').first }.uniq.join(', ')} allowed" if held.any?),
+                 icon: :alias, refusal: nil, edit: nil, data: { held: held.to_json })
     end
   end
 

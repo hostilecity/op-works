@@ -37,9 +37,9 @@ module Generated
 
     def self.new_id(kind) = AccessFile.new_id(kind)
 
-    # A note as it's saved: shown in one table cell and written into the file, so newlines and tabs become one space and
+    # A note as it's saved: shown in one table cell and written into the file, so line breaks and tabs become one space and
     # every other control character goes, then trimmed to REASON characters.
-    def self.note(value) = value.to_s.gsub(/[\t\n\r\v]+/, " ").gsub(/[[:cntrl:]]/, "").strip.first(AccessFile::REASON)
+    def self.note(value) = value.to_s.gsub(/[\t\n\r\v\p{Zl}\p{Zp}]+/, " ").gsub(/[[:cntrl:]]/, "").strip.first(AccessFile::REASON)
 
     # The alias names, as the per-VM files had them (AccessFile.alias_name), so a migrated object keeps its name.
     def self.host_alias(vm) = AccessFile.alias_name("host", vm)

@@ -2,19 +2,14 @@ import { Controller } from "@hotwired/stimulus"
 
 // A tenant's rule drawers (ACCESS-PORTS): the internet as a source shows each target's WAN port; "What changes" follows
 // the source and the targets ticked; in Edit, unticking every target turns Save into Remove rule (owner, 2026-12-16);
-// in Add outbound rule, the destination type shows its list, a port preset fills the ports, and an alias fills the note
-// with its description. The server checks
+// in Add outbound rule, the destination type shows its list, and a port preset fills the ports. The server checks
 // everything again when it's submitted.
 export default class extends Controller {
-  static targets = ["source", "target", "wan", "internetTip", "targetsHint", "sourceName", "targetNames", "submit", "group", "portStep", "ports", "protocol", "note"]
+  static targets = ["source", "target", "wan", "internetTip", "targetsHint", "sourceName", "targetNames", "submit", "group", "portStep", "ports", "protocol"]
   static values = { removeLabel: String }
 
   connect() {
     this.source()
-    if (!this.hasNoteTarget) return
-    // As a refused form comes back: its alias chosen, and its note that alias's description or his own.
-    this.alias = this.element.querySelector("input[value^='alias:']:checked")
-    this.filled = this.alias?.dataset.note === this.noteTarget.value ? this.noteTarget.value : ""
   }
 
   source() {
@@ -52,18 +47,6 @@ export default class extends Controller {
     this.element.querySelectorAll("input[name='tenant_access_request[destination]']:checked").forEach((input) => {
       if (!input.value.startsWith(kind)) input.checked = false
     })
-    if (this.filled && this.noteTarget.value === this.filled) {
-      this.noteTarget.value = this.filled = ""
-      this.alias = null
-    }
-  }
-
-  // The alias's description becomes the note, but never over one he typed. One he cleared stays so for that alias.
-  describe({ target }) {
-    const another = target !== this.alias
-    const note = this.noteTarget.value
-    this.alias = target
-    if (another && (note === "" || note === this.filled)) this.noteTarget.value = this.filled = target.dataset.note || ""
   }
 
   preset(event) {

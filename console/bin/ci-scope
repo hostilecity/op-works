@@ -63,7 +63,7 @@ module CiScope
     "spec/models/maintenance_spec.rb" => [ "ansible/roles/cloudflare_tunnel/files/maintenance.html", "docs/mockups/console/maintenance-page.html" ],
     "spec/services/vsphere_guestinfo_spec.rb" => [ "tf-config/modules/placement/*.tf" ],
     "spec/services/generated/tenant_root_spec.rb" => [ "tf-config/{projects,tenants}/*/.terraform.lock.hcl", "tf-config/projects/*/variables.tf", "tf-config/test-tenant-root/**/*", ".gitignore" ],
-    "spec/services/generated/tenant_access_file_spec.rb" => [ "tf-config/modules/tenant_access/variables.tf", "tf-config/test-tenant-access/**/*" ],
+    "spec/services/generated/tenant_access_file_spec.rb" => [ "tf-config/modules/tenant_access/variables.tf", "tf-config/modules/tenant_access/tests/plan.tftest.hcl", "tf-config/test-tenant-access/**/*" ],
     "spec/services/generated/tunnel_file_spec.rb" => [ "tf-config/modules/cloudflare_tunnel/variables.tf", "tf-config/test-tunnel/**/*" ],
     "spec/services/generated/access_control_file_spec.rb" => [ "tf-config/test-access-control/**/*" ],
     "spec/services/runs/plan_settings_spec.rb" => [ "tf-config/**/.terraform.lock.hcl" ],

@@ -190,7 +190,7 @@ RSpec.describe "Access change jobs" do
       expect(change.reload).to have_attributes(state: "waiting_for_approval", head_sha: "b" * 40, base_sha: main_sha, joined_from: nil)
       @before = change.attributes.slice("files", "title", "plan_run_id", "plan_hash", "head_sha", "base_sha")
       stub_request(:get, "https://api.github.com/repos/hostilecity/op-works/pulls/42").to_return(status: 200, body: pull.deep_merge(head: { ref: change.branch }).to_json)
-      form = TenantAccessRequest.new(tenant: fleet, operation: "egress", params: { alias: "Stripe", ports: "443", protocol: "TCP" })
+      form = TenantAccessRequest.new(tenant: fleet, operation: "egress", params: { aliases: [ "Stripe" ], ports: "443", protocol: "TCP" })
       expect(form.submit!(actor: operator)).to eq(change), form.errors.full_messages.to_sentence
       expect(change.reload).to have_attributes(state: "proposing", title: "Allow fleet out to Sentry; allow fleet out to Stripe")
       expect(change.joined_from).to include("title" => "Allow fleet out to Sentry", "head_sha" => "b" * 40, "operation_title" => "Allow fleet out to Stripe")
@@ -278,7 +278,7 @@ RSpec.describe "Access change jobs" do
     end
 
     def joined_again(change)
-      form = TenantAccessRequest.new(tenant: fleet, operation: "egress", params: { alias: "Github", ports: "443", protocol: "TCP" })
+      form = TenantAccessRequest.new(tenant: fleet, operation: "egress", params: { aliases: [ "Github" ], ports: "443", protocol: "TCP" })
       expect(form.submit!(actor: operator)).to eq(change), form.errors.full_messages.to_sentence
       change
     end

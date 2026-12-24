@@ -11,7 +11,8 @@
 #   allow_from   another tenant's outbound rule to one of this tenant's VM ports (source_tenant, target): its rule here
 #                takes the target, or a new one is made.
 #   note         a rule's or an outbound rule's note.
-#   egress       an outbound rule to an alias the owner made in OPNsense, for every VM of the tenant.
+#   egress       an outbound rule to each of the aliases (made in OPNsense by the owner), on one port, for every VM of the
+#                tenant. All or none. A rule's note is its alias's description (owner, 2026-12-23).
 #   unegress     removes one.
 #
 # Rules target explicit VM ports only (owner, 2026-12-16): exposing a port never adds it to a rule (ExposeRequest), and
@@ -160,7 +161,7 @@ class TenantAccessRequest
     when "remove_rule" then "Remove #{rule_words(rule)} in #{tenant.name}"
     when "allow_from" then "Allow tenant #{params['source_tenant']} to #{params['target'].to_s.tr('/', ' ')} in #{tenant.name}"
     when "note" then "Edit a note in #{tenant.name}'s rules"
-    when "egress" then "Allow #{tenant.name} out to #{params['alias']}"
+    when "egress" then "Allow #{tenant.name} out to #{alias_words}"
     else "Stop #{tenant.name}'s outbound rule to an alias"
     end
   end
@@ -240,19 +241,29 @@ class TenantAccessRequest
   end
 
   def after_egress(state)
-    # Only an alias the owner made in OPNsense, as the latest sync found it (FR-6.5).
-    unless OpnsenseAlias.present.exists?(name: params["alias"].to_s)
-      raise ArgumentError, "#{params['alias'].presence || 'that'} isn't an alias OPNsense listed at the last sync: make it in OPNsense, then Sync now"
-    end
+    raise ArgumentError, "choose at least one alias" if aliases.empty?
 
-    egress = { "id" => Generated::TenantAccessFile.new_id("e"), "alias" => params["alias"].to_s, "ports" => params["ports"].to_s.strip.tr("-", ":"),
-               "protocol" => params["protocol"].to_s, "reason" => Generated::TenantAccessFile.note(params["reason"]) }
-    if state["egress"].any? { _1.values_at("alias", "ports", "protocol") == egress.values_at("alias", "ports", "protocol") }
-      raise ArgumentError, "tenant #{tenant.name} already reaches #{egress['alias']} on #{egress['ports'].tr(':', '-')}/#{egress['protocol'].downcase}"
+    # Only aliases the owner made in OPNsense, as the latest sync found them (FR-6.5).
+    found = OpnsenseAlias.present.where(name: aliases).index_by(&:name)
+    ports, protocol = params["ports"].to_s.strip.tr("-", ":"), params["protocol"].to_s
+    reached = state["egress"].filter_map { _1["alias"] if _1.values_at("ports", "protocol") == [ ports, protocol ] }
+    refused = aliases.filter_map do |name|
+      if !found.key?(name) then "#{name} isn't an alias OPNsense listed at the last sync: make it in OPNsense, then Sync now"
+      elsif reached.include?(name) then "tenant #{tenant.name} already reaches #{name} on #{ports.tr(':', '-')}/#{protocol.downcase}"
+      end
     end
+    raise ArgumentError, refused.join("; ") if refused.any?
 
-    state["egress"] << egress
+    aliases.each { |name| state["egress"] << { "id" => Generated::TenantAccessFile.new_id("e"), "alias" => name, "ports" => ports, "protocol" => protocol, "reason" => found[name].note.to_s } }
     state
+  end
+
+  def aliases = (@aliases ||= Array(params["aliases"]).map(&:to_s).compact_blank.uniq)
+
+  # Their names, or the first and how many more where a title has no room for them.
+  def alias_words
+    names = aliases.to_sentence
+    names.length <= 60 ? names : "#{aliases.first} and #{aliases.size - 1} more aliases"
   end
 
   def after_unegress(state)
