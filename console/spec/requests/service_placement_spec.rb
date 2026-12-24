@@ -76,7 +76,7 @@ RSpec.describe "Service placement on volumes", :signed_in, type: :request do
     expect(request.errors[:base]).to include("Docker data root is set at install: it stays on data. Nothing ever moves.")
     # The About card says where its data is. Docker's tab leaves that to Disks (SERVICE-TABS-DOCKER), and has nothing to edit.
     get instance_path(db, tab: "postgres")
-    expect(page.at_css("section[aria-labelledby=about_heading]").text).to include("data · /srv/data/postgresql/17")
+    expect(page.at_css("section[aria-labelledby=about_heading]").text).to include("Data directorydata/srv/data/postgresql/17")
     get instance_path(db, tab: "docker")
     expect(page.at_css("#edit_docker")).to be_nil
 

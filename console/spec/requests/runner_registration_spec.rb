@@ -39,10 +39,10 @@ RSpec.describe "GitHub runner registration", :signed_in, type: :request do
     record({})
     get instance_path(vm, tab: "services", category: "ci")
     dump("runner-not-offered")
-    card = page.at_css("article[aria-labelledby=service_github_runner_title]")
-    expect(card.at_css(".svc-pill").text).to eq("Not offered")
-    expect(card.at_css(".note").text).to eq("Set up the GitHub integration first")
-    expect(card.at_css(".note a")["href"]).to eq(edit_integration_path("github_app"))
+    card = page.at_css("#service_github_runner")
+    expect(card.at_css(".stt").text).to start_with("Not offered")
+    expect(card.at_css(".stt small").text).to eq("Set up the GitHub integration first")
+    expect(card.at_css(".stt a")["href"]).to eq(edit_integration_path("github_app"))
     expect(card.at_css("#install_github_runner")).to be_nil
     get instance_path(vm, tab: "services", install: "github_runner")
     expect(dialog.at_css(".svc-callout").text).to eq("Set up the GitHub integration first.")
@@ -54,7 +54,7 @@ RSpec.describe "GitHub runner registration", :signed_in, type: :request do
     github_app!(actor: operator)
     Integration.for("github_app").update_columns(last_check_state: "failed")
     get instance_path(vm, tab: "services", category: "ci")
-    expect(page.at_css("article[aria-labelledby=service_github_runner_title] .svc-pill").text).to eq("Not offered")
+    expect(page.at_css("#service_github_runner .stt").text).to start_with("Not offered")
   end
 
   it "installs to the whole organization, a count of runners with shared labels and the runners' user" do
