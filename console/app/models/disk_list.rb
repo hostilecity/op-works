@@ -22,8 +22,9 @@ class DiskList
 
   # A volume (ADR 0017): attached to instance, or unattached (instance nil, volume.volumes_file naming the retired
   # instance it was on), with its filesystem at /srv/<name>. state: nil, or "adding" or "attaching" while its change
-  # (change) is open, before its apply; such a row has no volume yet, or the unattached one it takes. "growing" or
-  # "deleting": the volume's own Grow or Delete is open. size_gb: the size shown, vSphere's when known. stale: Terraform's
+  # (change) is open, before its apply; such a row has no volume yet, or the unattached one it takes. "growing", "detaching" or
+  # "deleting": the volume's own Grow, Detach or Delete is open. One being detached stays its instance's until that is done:
+  # main says it is unattached from the merge on. size_gb: the size shown, vSphere's when known. stale: Terraform's
   # state records another size (VOLUMES-SPIKE quirk 1).
   VolumeRow = Data.define(:name, :instance, :volume, :size_gb, :filesystem, :state, :change) do
     include Measured
@@ -68,7 +69,7 @@ class DiskList
   def volumes
     @volumes ||= begin
       found = Volume.current.order(:name, :path)
-      (@unattached ? found : found.where(tenant: @instances.map(&:tenant), instance_name: @instances.map(&:name))).to_a
+      (@unattached ? found : found.where(tenant: @instances.map(&:tenant), instance_name: @instances.map(&:name)).or(found.where(path: detaching.values.map(&:volume_path)))).to_a
     end
   end
 
@@ -93,18 +94,25 @@ class DiskList
 
   def ungrown = (@ungrown ||= ChangeRequest.where(kind: "volume_grow", volume_path: volumes.map(&:path)).where.not(filesystem_ungrown_at: nil).pluck(:volume_path).to_set)
 
+  def changing = (@changing ||= ChangeRequest.pending.where(kind: ChangeRequest::VOLUME_PATH_KINDS).order(:id).index_by { [ _1.root, _1.volume_path ] })
+
+  # Those of these instances' volumes being detached.
+  def detaching = changing.select { |_, change| change.detach? && by_key.key?([ change.root, change.instance_name ]) }
+
+  STATES = { "volume_grow" => "growing", "volume_detach" => "detaching", "volume_delete" => "deleting" }.freeze
+
   def volume_rows
-    changing = ChangeRequest.pending.where(kind: ChangeRequest::VOLUME_CHANGE_KINDS).order(:id).index_by { [ _1.root, _1.volume_path ] }
     volumes.reject { taken.include?([ _1.tenant, _1.path ]) }.filter_map do |volume|
-      instance = volume.instance_name && by_key[[ volume.tenant, volume.instance_name ]]
+      change = changing[[ volume.tenant, volume.path ]]
+      on = change&.detach? ? change.instance_name : volume.instance_name
+      instance = on && by_key[[ volume.tenant, on ]]
       next unless instance || volume.volumes_file
 
       row = VolumeRow.new(name: volume.name, instance:, volume:, size_gb: volume.size_gb, filesystem: instance && mounted(instance, volume.mount), state: nil, change: nil)
       requested = requesting[[ volume.tenant, volume.path ]] if instance.nil?
       next row.with(state: "attaching", change: requested) if requested
 
-      change = changing[[ volume.tenant, volume.path ]]
-      change ? row.with(state: change.kind == "volume_grow" ? "growing" : "deleting", change:) : row
+      change ? row.with(state: STATES.fetch(change.kind), change:) : row
     end
   end
 
