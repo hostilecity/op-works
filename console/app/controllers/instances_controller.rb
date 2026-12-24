@@ -397,7 +397,7 @@ class InstancesController < ApplicationController
     instance = Instance.current.find_by(id: params[:instance_id]) if params[:instance_id]
     # Back where Refresh was pressed: an instance's page, Overview, or Instances, with the list's own Tenant filter.
     tenant = helpers.tenant_filter
-    back = params[:from] == "overview" ? root_path(tenant:) : instances_path(tenant:)
+    back = instances_path(tenant:)
     redirect_to (instance && instance_path(instance, tab: params[:tab].presence_in(helpers.instance_tabs))) || back,
                 notice: started.any? ? "Planning #{started.map { Tenants::Roots.label(_1.root) }.to_sentence}. This page reloads when each plan ends." : "Each root is already planning."
   end

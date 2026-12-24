@@ -372,6 +372,9 @@ class ChangeRequest < ApplicationRecord
   # What the worker powers the instance off for: a Grow's, or a rebuild's (VOLUME-REBUILD) clean shutdown.
   def power_purpose = kind == "rebuild" ? "rebuild" : "grow"
 
+  # A system disk's Grow, which is a resize to look at, by its title (ResizeRequest).
+  def grows_system_disk? = kind == "resize" && title.to_s.start_with?("#{ResizeRequest::GROW_TITLE} ")
+
   # The size a Grow asks for.
   def grown_to = Array(files.first.dig("write", "volumes") || files.first.dig("volumes", "volumes")).find { _1["path"] == volume_path }&.fetch("size_gb")
 

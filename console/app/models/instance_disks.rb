@@ -33,7 +33,10 @@ class InstanceDisks
     @failed_add = (latest if latest&.unchanged?)
   end
 
-  def under_way? = rows.any? { status(_1)&.under_way? }
+  # Its root filesystem, after its system disk grew (SYSTEM-DISK-GROW).
+  def system_disk = (@system_disk ||= SystemDisk.new(instance))
+
+  def under_way? = system_disk.state == :growing || rows.any? { status(_1)&.under_way? }
 
   # Its tenant's unattached volumes, but those an open change has: what Attach volume offers.
   def attachable

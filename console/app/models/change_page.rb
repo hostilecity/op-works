@@ -199,11 +199,12 @@ class ChangePage
   # The instances the approval lets the worker power off.
   def power_off_names = change.plan_facts&.fetch("power_off", nil).presence
 
-  # The tenant the change is in: its root's, or for a network change the tenant it is about. nil when it is about none.
+  # The tenant the change is in: its root's, or for a network change the tenant it is about, its last rule's removal
+  # included. nil when it is about none.
   def tenant
     return change.root unless Tenants::Roots.system?(change.root)
 
-    change.tenant_key || change.files.first.to_h.dig("tenant_access", "tenant") || change.files.first.to_h.dig("access", "state", "tenant")
+    change.tenant_key || change.tenant_access_entries.keys.first || change.files.first.to_h.dig("access", "state", "tenant")
   end
 
   def undone? = change.superseded? && change.superseded_by_id.nil? && change.kind == "move"
@@ -409,6 +410,7 @@ class ChangePage
   STOPPED = {
     "install_services" => ->(page) { "#{page.made}, but its services aren't all installed." }, "check_volumes" => ->(page) { "#{page.made}, but its #{page.steps.moved? ? 'services may not be installed' : 'volumes may not be mounted'}." }, # one with volumes doesn't move
     "set_up_volume" => ->(page) { "It's attached to #{page.steps.name_now}, but may not be mounted." }, "grow_filesystem" => ->(page) { "The disk grew to #{page.change.grown_to} GB, but its filesystem #{page.stopped.note ? 'may not have' : "didn't"}." },
+    "grow_root" => ->(page) { "The disk grew to #{page.change.files.first.dig('write', 'disk_gb')} GB, but its filesystem #{page.stopped.note ? 'may not have' : "didn't"}." },
     "restart_containers" => ->(page) { "#{page.steps.name_now} is in #{Tenants::Roots.label(page.steps.tenant)}. Its containers may still use the old network settings." },
     "assign_interface" => ->(page) { "Its network is there, but has no interface yet." }, "unassign_interface" => ->(page) { "Its rules are gone, but its interface may still be assigned." }
   }.freeze

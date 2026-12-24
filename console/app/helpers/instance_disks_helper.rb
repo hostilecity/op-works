@@ -2,8 +2,6 @@
 # 2026-12-21): each disk's use, buttons and one status line, and what its dialogs say. Nothing here decides anything: the
 # requests' refusals do, again when a form is posted.
 module InstanceDisksHelper
-  BY_HAND = "https://github.com/hostilecity/op-works#resize-a-vm-disk".freeze
-
   # One of a card's buttons, or its reason in its place. key: as InstanceDisks::ACTIONS; said: its words for screen readers.
   DiskAction = Data.define(:key, :label, :path, :id, :said, :reason)
 
@@ -134,11 +132,16 @@ module InstanceDisksHelper
     DiskDialog.new(title: "Add a volume to #{@instance.name}", button: "Add volume", scope: :volume_request, url: add_volume_instance_path(@instance), opener: "add_volume", problems:)
   end
 
-  def disk_reason(row, action) = row.system? ? nil : VolumeChangeRequest.new(action:, volume_id: row.volume.id).short_refusal
+  # Why a disk can't be grown, or detached, now, in a few words, or nil.
+  def disk_reason(row, action)
+    return VolumeChangeRequest.new(action:, volume_id: row.volume.id).short_refusal unless row.system?
+
+    instance_disks.system_disk.refusal if action == "grow"
+  end
 
   def asked_disk_form
     case params[:dialog]
-    when "grow" then params[:volume].present? ? asked_volume_grow : ResizeRequest.new(instance: @instance, disk_only: true, disk_gb: params[:size_gb] || retried(:grow) { _1.files.first.dig("write", "disk_gb") })
+    when "grow" then params[:volume].present? ? asked_volume_grow : asked_system_grow
     when "detach" then asked_detach
     when "add" then (asked_add unless volumes_blocked)
     when "attach" then (asked_attach unless volumes_blocked)
@@ -148,6 +151,12 @@ module InstanceDisksHelper
   def asked_volume = instance_disks.rows.find { !_1.system? && _1.volume&.id.to_s == params[:volume].to_s && _1.change.nil? }
 
   def asked_detach = (row = asked_volume) && disk_reason(row, "detach").nil? ? VolumeChangeRequest.new(action: "detach", volume_id: row.volume.id) : nil
+
+  def asked_system_grow
+    return if instance_disks.system_disk.refusal
+
+    ResizeRequest.new(instance: @instance, disk_only: true, disk_gb: params[:size_gb] || retried(:grow) { _1.files.first.dig("write", "disk_gb") })
+  end
 
   def asked_volume_grow
     row = asked_volume or return

@@ -56,6 +56,7 @@ Rails.application.routes.draw do
     # The Disks tab (INSTANCE-DISKS-TAB): each opens a change request.
     member do
       post "disks/grow" => "instance_disks#grow", as: :grow_disk
+      post "disks/filesystem" => "instance_disks#grow_filesystem", as: :grow_filesystem
       post "disks/add" => "instance_disks#add", as: :add_volume
       post "disks/attach" => "instance_disks#attach", as: :attach_volume
       post "disks/:volume_id/grow" => "instance_disks#grow_volume", as: :grow_attached_volume

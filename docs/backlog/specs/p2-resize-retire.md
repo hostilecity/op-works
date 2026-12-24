@@ -4,7 +4,7 @@ Implementation details for the GitHub issue with this key. The issue states only
 
 ## Context
 
-VMs on the old image do not grow their filesystem by themselves; the README's disk-resize runbook still applies to them, and the console says so.
+VMs on the old image do not grow their filesystem by themselves: since [SYSTEM-DISK-GROW](system-disk-grow.md) (2026-12-23) the console does it on every VM.
 
 ## Scope
 
@@ -38,7 +38,7 @@ VMs on the old image do not grow their filesystem by themselves; the README's di
   - The resize form says so ahead of time when vCPU or memory changes. A disk-only resize doesn't need the VM off.
 - **Disk growth in the guest (AC-2.2).**
   - `modules/cloud-init` installs a `grow-root` service and timer: five minutes after boot, then every five minutes. It rescans the block devices and runs cloud-init's `growpart` and `resizefs` modules again, so a grown disk reaches the root filesystem with no shell session.
-  - This holds only for VMs created with the timer. When a request is applied, the apply records whether main's cloud-init template had it (`guest_grows_disk`, review R91-4). The resize card says "grows inside the guest" only for those, and points every other VM to the README's disk-resize runbook.
+  - This holds only for VMs created with the timer. When a request is applied, the apply records whether main's cloud-init template had it (`guest_grows_disk`, review R91-4). Until SYSTEM-DISK-GROW the console pointed every other VM to a runbook. Now it grows each one's filesystem itself, and nothing on screen reads `guest_grows_disk`.
   - Infra CI renders the template with and without enrollment and parses it as YAML (`modules/cloud-init/tests`, `terraform test`).
 - **Retire** (`RetireRequest`):
   - Typing the name is checked again by the server (`ConfirmsName`).

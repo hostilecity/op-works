@@ -49,7 +49,7 @@ RSpec.describe RebootRequest do
   end
 
   it "waits for each run that writes on it, queued or running, and no other instance's" do
-    { "services_restart" => "services restart", "runner_restart" => "runner restart", "volumes" => "volume setup", "postgres_maintenance" => "PostgreSQL maintenance",
+    { "services_restart" => "services restart", "runner_restart" => "runner restart", "volumes" => "volume setup", "system_disk" => "disk grow", "postgres_maintenance" => "PostgreSQL maintenance",
       "postgres_upgrade" => "PostgreSQL update" }.each do |type, noun|
       %w[queued running].each do |state|
         run = run!(type, state:)

@@ -80,6 +80,8 @@ A failure is one sentence. Retry opens the dialog again when nothing was changed
 
 **Grown while the instance was off:** "More space to use once web-1 is on", then Grow filesystem once it is on. No size is given, as the mockups have it: what was there before isn't recorded. It is today's button (`mount_volumes`). It is hidden only while the volumes step would be refused: a volume's change or a rebuild is open.
 
+**A system disk's filesystem** is grown by the console after its Grow ([SYSTEM-DISK-GROW](system-disk-grow.md)). The dialog's line about growing it by hand, which the mockup still has, is gone.
+
 **When vSphere and Terraform disagree on a volume's size,** the card keeps today's note under its size. It isn't drawn.
 
 ## The main Disks page

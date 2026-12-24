@@ -183,7 +183,7 @@ RSpec.describe "bin/ci-scope" do
   end
 
   describe "Infra CI" do
-    let(:every_job) { [ "Terraform fmt and validate", "Packer validate", "ansible-lint", "Volume scripts on real mounts" ] }
+    let(:every_job) { [ "Terraform fmt and validate", "Packer validate", "Hardening role in containers", "ansible-lint", "Volume scripts on real mounts" ] }
 
     it "runs only the jobs whose files changed, each since it last passed" do
       ran(commit("images/debian13.pkr.hcl"), *every_job)

@@ -36,6 +36,21 @@ class InstanceDisksController < ApplicationController
     submit(form, "Attaching #{form.volume_name} to #{@instance.name}", dialog: "attach")
   end
 
+  # Grows its root filesystem to the disk (SYSTEM-DISK-GROW): from the system disk's card, a failed run's page or its
+  # change's. Not while a volume's change or a rebuild holds the instance, as the volumes step.
+  def grow_filesystem
+    if (open = ChangeRequest.open_volume_change(@instance.tenant, @instance.name))
+      return redirect_to(helpers.disks_tab_path(@instance), alert: "Change ##{open.id} (#{open.title}) is open on #{@instance.name}: grow its filesystem once it is done.")
+    end
+    if (busy = RebuildRequest.busy_refusal(@instance))
+      return redirect_to(helpers.disks_tab_path(@instance), alert: "Its filesystem wasn't grown: #{busy}")
+    end
+
+    # Swap moves only from a page that said so: until its disk was read, the first press reads it and stops before that.
+    run = Runs.grow_system_disk!(tenant: @instance.tenant, name: @instance.name, actor: Current.operator, keep_swap: !SystemDisk.new(@instance).moves_swap?)
+    redirect_to helpers.disks_tab_path(@instance), **(run ? { notice: "Growing #{@instance.name}'s filesystem." } : { alert: "#{@instance.name}'s filesystem is already being grown." })
+  end
+
   private
 
   def load_instance

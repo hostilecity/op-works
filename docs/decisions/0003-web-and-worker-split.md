@@ -108,3 +108,11 @@ The owner decided that the console detaches a volume ("the console detaches for 
 - **No new job type.** A Detach runs in `propose` and `apply`, as a volume's Grow and Delete do, and its Reject in `pull_close`. A propose run that tries it again signs in to the instance, with the instance access key, only to mount the volume again when an earlier run left it unmounted.
 - **One more privilege on the VM account:** `VirtualMachine.Config.RemoveDisk` (Virtual machine › Change Configuration › Remove disk). A standalone ESXi host has no folders to limit it to, so it covers every VM on the host. The worker sends one kind of request with it: the removal of a volume's own disk, found by its exact file on the approved VM, with no file operation. The integration's Test checks for it and names it.
 - The web app still holds no credential, and only shows what the last Test found.
+
+## Amendment: the system disk's step (SYSTEM-DISK-GROW, 2026-12-23; for the owner's approval)
+
+One job type:
+
+> `system_disk` (tenant, instance): Ansible limited to that host, after a Grow of its system disk is applied, and from Grow filesystem and Try again. Grows the root partition and filesystem online. A swap partition in the way becomes a swap file. It restarts nothing, so the console's own instance is allowed.
+
+The apply of such a Grow also reads the disk's layout over Ansible before its merge, with the Instance access credential, when that is set up. The daily `size_check` reads it too. Both change nothing.

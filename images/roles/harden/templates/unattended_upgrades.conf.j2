@@ -1,9 +1,13 @@
-// Written by the image's hardening role (P3-HARDEN). APT lists add up across files, so Debian's own patterns in
-// 50unattended-upgrades are cleared first (review R94-3): only Debian's security archive is left. Other updates
+// Written by the image's hardening role (P3-HARDEN). APT lists add up across files, so {{ ansible_facts['distribution'] }}'s own patterns in
+// 50unattended-upgrades are cleared first (review R94-3): only {{ ansible_facts['distribution'] }}'s security archive is left. Other updates
 // arrive with the next weekly image.
-#clear Unattended-Upgrade::Origins-Pattern;
+{% for list in harden_update_lists %}
+#clear Unattended-Upgrade::{{ list }};
+{% endfor %}
 Unattended-Upgrade::Origins-Pattern {
-        "origin=Debian,codename=${distro_codename}-security,label=Debian-Security";
+{% for origin in harden_update_origins %}
+        "{{ origin }}";
+{% endfor %}
 };
 Unattended-Upgrade::Remove-Unused-Dependencies "true";
 Unattended-Upgrade::Automatic-Reboot "{{ harden_automatic_reboot | ternary('true', 'false') }}";

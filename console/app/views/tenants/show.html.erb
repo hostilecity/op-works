@@ -65,6 +65,7 @@
       <p class="text-sm"><%= name %> is the former project <%= name %>. It keeps its root and state as they are and never gets a VLAN.
         Move each instance into a new tenant from its Settings tab: it keeps its name and DNS name, and gets an address in that tenant's /28.
         Request new instances in a new tenant<% if namesake %>, such as <%= link_to name, tenant_path(namesake.name), class: "text-primary" %><% end %>.</p>
+      <% if page.instances.empty? %><p class="text-sm" id="legacy_network_empty">An empty legacy network can be retired in OPNsense.</p><% end %>
       <% if move_refusal %><p class="text-sm" id="move_refused"><strong>Move instances out isn't open yet.</strong> <%= move_refusal %></p><% end %>
     </div>
   </div>
