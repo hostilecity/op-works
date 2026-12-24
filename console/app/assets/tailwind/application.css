@@ -374,6 +374,38 @@
     .tl .slots i { max-width: none; height: 18px; }
   }
 
+  /* Activity (NEW-LOOK; mockup activity-v3.html): a list for each day, without heads. The audit log's rows open nothing. */
+  .tl .c-ac { grid-template-columns: minmax(240px,2fr) minmax(170px,1fr) 90px 74px 18px; }
+  .tl .tn.c-ac { padding-top: 12px; padding-bottom: 12px; min-height: 44px; }
+  .tl .c-au { grid-template-columns: minmax(200px,1.1fr) minmax(240px,1.6fr) minmax(130px,.8fr) 92px; }
+  .tl .tn.c-au:hover { background: none; }
+  .tl .c-au .dt { font-size: 13px; }
+  .tl .c-au .tg { overflow-wrap: anywhere; }
+  .tl .lead { margin: 0 0 16px; color: #5f6368; }
+  .tl .day { display: inline-flex; align-items: center; gap: 8px; height: 40px; box-sizing: border-box; padding: 0 12px; border: 1px solid #d3d9e0; border-radius: 8px; color: #5f6368; }
+  .tl .day:focus-within { border-color: #1967d2; box-shadow: 0 0 0 3px #d2e3fc; }
+  .tl .day input { font: inherit; color: #202124; background: none; border: 0; outline: 0; min-width: 0; }
+  .tl .day:has([aria-invalid]) { border-color: #c5221f; }
+  .tl .by, .tl .tm { color: #5f6368; overflow-wrap: anywhere; }
+  .tl .tm { white-space: nowrap; }
+  .tl .acts-foot { margin-top: 16px; }
+  @media (max-width: 1100px) {
+    .tl .c-ac { grid-template-columns: minmax(200px,2fr) minmax(150px,1fr) 80px 74px 18px; column-gap: 16px; }
+    .tl .c-au { grid-template-columns: minmax(150px,1fr) minmax(150px,1.2fr) minmax(100px,.7fr) 92px; column-gap: 16px; }
+  }
+  @media (max-width: 960px) {
+    .tl .c-ac .by { display: none; }
+    .tl .c-ac .tm { position: absolute; right: 38px; top: 17px; font-size: 12.5px; }
+    .tl .tn.c-ac .who { padding-right: 98px; }
+    .tl .tn.c-au { gap: 6px; background: #fff; }
+    .tl .tn.c-au .who { padding: 0; }
+    .tl .tn.c-au .dt:empty { display: none; }
+    .tl .c-au .lab { display: inline; }
+    .tl .tn.c-au :is(.by, .tm) { order: 4; font-size: 12.5px; }
+    .tl .day { flex: 1 1 40%; }
+    .tl .day input { flex: 1; }
+  }
+
   /* Overview (OVERVIEW-V2; mockups overview-v2*.html with overview-v2.css), under .ov. */
   .ov small { display: block; font-size: 12.5px; color: #5f6368; line-height: 1.45; }
   .ov strong { font-weight: 500; }
@@ -1258,11 +1290,6 @@
   .chg-step-log ol:empty { display: none; }
   /* Activity's lists (ACTIVITY-CHANGES; mockups activity-v2*.html with changes.css) and a run's page (run-v2.html). */
   .acts-page { @apply flex flex-col gap-4; }
-  main:has(.acts-page:not(.flat)) { @apply bg-[#f5f7f9]; }
-  .acts-filter { @apply flex flex-wrap items-center gap-2; }
-  .acts-filter label { @apply min-w-0; }
-  .acts-filter .field-input { @apply h-9 w-auto max-w-[220px] py-0; }
-  .acts-filter .btn-outline { @apply h-9; }
   .acts { @apply m-0 list-none p-0; }
   .acts li { @apply border-t border-[#eceff2] first:border-t-0; }
   .acts a { @apply grid grid-cols-[minmax(0,1fr)_230px_190px_110px] items-center gap-x-5 gap-y-1 px-5 py-3.5 text-[#1b1f24] no-underline hover:bg-[#f8fafb] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary; }
@@ -1314,10 +1341,6 @@
     .chg-tech .kv { @apply grid-cols-1 gap-y-0.5; }
     .chg-tech .kv dd { @apply mb-2; }
     .chg-tech .runs { @apply gap-x-3; }
-    .acts-page:not(.flat) { @apply -mx-3; }
-    .acts-filter label { @apply flex-[1_1_45%]; }
-    .acts-filter .field-input { @apply w-full max-w-none; }
-    .acts-filter .btn-outline { @apply flex-[1_1_45%] justify-center; }
     .acts a, .acts.quiet a { @apply grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-2 px-4 py-3.5; }
     .acts .ti { @apply col-span-full; }
     .acts .who { @apply hidden; }

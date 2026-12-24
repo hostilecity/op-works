@@ -46,9 +46,12 @@ class ChangePage
   # When it did.
   def troubled_at = (stopped&.run || (stopped ? change.apply_run : change.fleet_run) || change.apply_run)&.finished_at || change.updated_at
 
+  # The changes whose steps have a say, each by its page: { group => ids }. Read once for a list and its counts.
+  def self.undecided = self.for(ChangeSteps.undecided.to_a).group_by(&:group).transform_values { |pages| pages.map { _1.change.id } }
+
   # The changes of a group: by their columns, but the undecided ones each by its page.
-  def self.in_group(group)
-    ids = self.for(ChangeSteps.undecided.to_a).select { _1.group == group }.map { _1.change.id }
+  def self.in_group(group, undecided: self.undecided)
+    ids = undecided.fetch(group, [])
     current = ChangeRequest.where.not(kind: ChangeRequest::LEGACY_KINDS)
     settled = case group
     when "needs_you" then current.where(state: "waiting_for_approval")

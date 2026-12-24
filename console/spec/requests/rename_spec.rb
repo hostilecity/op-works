@@ -292,7 +292,7 @@ RSpec.describe "Rename", :signed_in, type: :request do
       expect(response.body).to include("Rename web-1 to shop-1")
       [ tenant_path("shop", tab: "activity"), activity_path(type: "instances", status: "needs_attention"), activity_path(instance: "shop/shop-1") ].each do |list|
         get list
-        expect(page.css(".acts > li").map { _1.text.squish }).to include(a_string_including("Rename web-1 to shop-1", "Couldn't change shop-1's hostname"))
+        expect(page.css(".acts > li, .list > .tn").map { _1.text.squish }).to include(a_string_including("Rename web-1 to shop-1", "Couldn't change shop-1's hostname"))
       end
 
       post retry_rename_change_request_path(change)
@@ -546,7 +546,7 @@ RSpec.describe "Rename", :signed_in, type: :request do
       early = Run.create!(job_type: "backup_now", state: "failed", failure_reason: "error", root: "shop", parameters: { "tenant" => "shop", "instance" => "web-1" }, created_at: 1.hour.ago, finished_at: 1.hour.ago, **Run.starter_columns(operator))
       resize = ChangeRequest.create!(root: "shop", title: "Resize web-1", kind: "resize", state: "rejected", files: [ { "write" => rename_values } ], **ChangeRequest.requested_by(operator))
       renamed = rename!
-      hrefs = ->(path) { get(path) && page.css(".acts a").pluck("href") }
+      hrefs = ->(path) { get(path) && page.css("a.hit").pluck("href") }
       %w[shop/shop-1 shop/web-1].each do |link|
         expect(hrefs.(activity_path(instance: link))).to eq([ renamed, resize ].map { change_request_path(_1) })
         expect(hrefs.(other_activity_path(instance: link))).to eq([ run_path(early) ])

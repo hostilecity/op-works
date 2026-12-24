@@ -1,4 +1,4 @@
-# Activity (ACTIVITY-CHANGES, FR-1.4; mockups activity-v2.html, activity-v2-other.html): changes first, one status each
+# Activity (NEW-LOOK, ACTIVITY-CHANGES, FR-1.4; mockup activity-v3.html): changes first, one status each
 # (ChangeList), then the runs that belong to none, or every run (RunList). Filters and the page are in the address, so
 # every view can be bookmarked. Read-only.
 class ActivityController < ApplicationController
