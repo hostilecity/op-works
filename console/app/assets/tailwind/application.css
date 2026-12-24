@@ -825,10 +825,10 @@
   .tl .ch .bs:hover { text-decoration: none; }
   .tl .note { color: #5f6368; font-size: 13px; }
   .tl .note + *, .tl * + .note { margin-top: 10px; }
-  .tl .fa { display: grid; grid-template-columns: minmax(0, 34%) minmax(0, 1fr); gap: 9px 18px; }
-  .tl .fa dt { color: #5f6368; }
-  .tl .fa dd { overflow-wrap: anywhere; }
-  .tl .fa + .set, .tl .note + .set { margin-top: 18px; border-top: 1px solid #e9edf1; }
+  .tl .kvs { display: grid; grid-template-columns: minmax(0, 34%) minmax(0, 1fr); gap: 9px 18px; }
+  .tl .kvs dt { color: #5f6368; }
+  .tl .kvs dd { overflow-wrap: anywhere; }
+  .tl .kvs + .set, .tl .note + .set { margin-top: 18px; border-top: 1px solid #e9edf1; }
   .tl .card > .det { border-top: 1px solid #e9edf1; margin-top: 14px; padding-top: 14px; }
   .tl .checked { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin-bottom: 20px; }
   .tl .checked .do { margin-left: auto; display: flex; flex-wrap: wrap; gap: 10px; }

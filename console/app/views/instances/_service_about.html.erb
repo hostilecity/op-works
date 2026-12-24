@@ -1,18 +1,18 @@
 <%# A service's settings (SERVICES-MARKETPLACE, NEW-LOOK): what main has, with Edit, then Remove; its role, version and the
     latest Ansible check are in closed Details. PostgreSQL's adds its image and password auth (SERVICE-TABS-POSTGRES). %>
-<%# locals: (instance:, marketplace:, entry:, read: nil, edit_label: "Edit settings") %>
+<%# locals: (instance:, marketplace:, entry:, read: nil) %>
 <% inputs = marketplace.current[entry.name].to_h %>
 <% check = ServiceCheck.latest_for(instance) %>
 <% refusal = marketplace.request.refusal %>
 <% kept = kept_on_console?(instance, entry.name) %>
-<% edit = (link_to(edit_label, instance_path(instance, tab: entry.name, edit: entry.name), id: "edit_#{entry.name}", class: "bs") if entry.settings.any? && !kept) %>
+<% edit = (link_to("Edit settings", instance_path(instance, tab: entry.name, edit: entry.name), id: "edit_#{entry.name}", class: "bs") if entry.settings.any? && !kept) %>
 <%= render layout: "shared/card", locals: { title: entry.settings.any? ? "Settings" : entry.title, id: "about_heading", aside: edit } do %>
   <% if refusal %>
     <p class="note"><%= refusal %><% if (pending = marketplace.request.pending_change) %> <%= link_to "Open change ##{pending.id}", change_request_path(pending), class: "lk" %><% end %></p>
   <% end %>
   <% shown = entry.settings.select { |input, _| inputs.key?(input) } %>
   <% if shown.any? || entry.placements.any? %>
-    <dl class="fa">
+    <dl class="kvs">
       <% shown.each do |input, spec| %><dt><%= spec["label"] %></dt><dd><%= service_input_value(inputs[input]) %></dd><% end %>
       <%# Where its data is (VOLUME-ROLES), set at install. %>
       <% entry.placements.each do |input, spec| %>
@@ -25,7 +25,7 @@
     <% else %><%= link_to "Remove", instance_path(instance, tab: entry.name, remove: entry.name), id: "remove_#{entry.name}", class: "bs bad", "aria-label": "Remove #{entry.title}" %><% end %>
   <% end %>
   <%= render layout: "shared/details", locals: { id: "about_details" } do %>
-    <dl class="fa">
+    <dl class="kvs">
       <dt>Service</dt><dd><span class="mono"><%= entry.name %></span>, version <%= entry.version %></dd>
       <% if entry.name == "postgres" %>
         <dt>Image</dt><dd class="mono"><%= marketplace.current.dig("backup_agent", "method") == "pgbackrest" ? "op-works/postgres-pgbackrest:17" : "postgres:17" %></dd>

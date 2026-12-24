@@ -33,7 +33,7 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
 
   def card(title) = cards.find { _1.first == title }
 
-  def tabs = page.css("nav[aria-label] a.tab-link").map { _1.text.squish }
+  def tabs = page.css("nav.tabs a").map { _1.text.squish }
 
   def bucket! = Integration.transaction { Integration.for("backup_bucket").change!(settings: { bucket: "op-works-backups" }, secret: BackupBundle.credential, actor: operator) }
 
