@@ -1,0 +1,4 @@
+<%# Activity's header and tabs (NEW-LOOK; mockup activity-v3.html): changes, the runs beside them, and the audit log. %>
+<%= render "shared/page_top", title: "Activity", facts: activity_facts %>
+<%= render "shared/page_tabs", label: "Activity",
+      tabs: [ [ "Changes", activity_path ], [ "Checks and backups", other_activity_path ], [ "Audit log", audit_log_path ] ].map { |text, path| [ text, path, current_page?(path) ] } %>

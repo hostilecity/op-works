@@ -14,7 +14,7 @@
   <%# A refused deletion renders the page again: focus comes here, at the foot of the tab, where the reason is. %>
   <%= tag.h2 "#{verb} tenant #{tenant.name}", id: "delete_heading", tabindex: (-1 if deletion.errors.any?), autofocus: deletion.errors.any? %>
   <% if tenant.state == "deleting" %>
-    <p>Deleting<% if tenant.delete_change_request %>: <%= link_to "change ##{tenant.delete_change_request.id}", change_request_path(tenant.delete_change_request), class: "lk" %> (<%= tenant.delete_change_request.state.humanize(capitalize: false) %>)<% end %>. Next: <%= steps.fetch(step) %></p>
+    <% if (dropping = tenant.delete_change_request) || step == :retry %><p>Deleting<% if dropping %>: <%= link_to "change ##{dropping.id}", change_request_path(dropping), class: "lk" %> (<%= dropping.state.humanize(capitalize: false) %>)<% end %>.<%= " Next: #{steps.fetch(step)}" if step == :retry %></p><% end %>
   <% else %>
     <p>
       <%= { "ready" => "Takes the tenant away: its rules and DHCP, its OPNsense interface, its VLAN device and its port group#{", and its root folder #{tenant.root}/" if tenant.root_on_main?}.",

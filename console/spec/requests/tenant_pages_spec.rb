@@ -193,7 +193,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       expect(page.at_css("#migration").text.squish).to start_with("These rules are still in fleet's own access file.")
     end
 
-    it "shows the legacy tenant's Activity tab: its newest changes and other activity, and how many need you" do
+    it "shows the legacy tenant's Activity tab: its newest changes and checks and backups, and how many need you" do
       run = Run.create!(job_type: "plan", parameters: { "root" => "legacy/fleet" }, root: "legacy/fleet", state: "succeeded", **Run.starter_columns(Audit::SYSTEM))
       waiting = change(root: "legacy/fleet", kind: "resize", state: "waiting_for_approval", merged: false, target_path: "tf-config/projects/fleet/instance_fleet.tf")
       failed = change(root: "legacy/fleet", kind: "resize", state: "failed", target_path: "tf-config/projects/fleet/instance_sandbox.tf")
@@ -201,15 +201,15 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       change(root: "legacy/shadetree", kind: "resize", state: "applied", target_path: "tf-config/projects/shadetree/instance_web.tf")
       get legacy_tenant_path("fleet", tab: "activity")
       expect(page.at_css("nav.tabs a[aria-current=page]").text.squish).to eq("Activity2, 2 need you")
-      changes = page.css("section[aria-labelledby=changes_heading] ol.acts a")
-      expect(changes.pluck("href")).to eq([ grant, failed, waiting ].map { change_request_path(_1) })
-      expect(changes.map { _1.at_css(".st").text }).to eq([ "Done", "Resize sandbox didn't finish", "Needs you" ])
-      expect(page.css("section[aria-labelledby=runs_heading] ol.acts a").map { [ _1["href"], _1.at_css(".ti").text.squish ] }).to eq([ [ run_path(run), "Checked for drift in fleet (Legacy)" ] ])
+      changes = page.css("section[aria-labelledby=changes_heading] .tn")
+      expect(changes.map { _1.at_css(".hit")["href"] }).to eq([ grant, failed, waiting ].map { change_request_path(_1) })
+      expect(changes.map { _1.at_css(".stt").text.squish }).to eq([ "Done", "Didn't finish See why", "Approve it" ])
+      expect(page.css("section[aria-labelledby=runs_heading] .tn").map { [ _1.at_css(".hit")["href"], _1.at_css("strong").text ] }).to eq([ [ run_path(run), "Checked for drift in fleet (Legacy)" ] ])
       expect(page.css("a[href='/activity?tenant=legacy%2Ffleet']").map(&:text)).to eq([ "All of fleet's changes" ])
-      expect(page.css("a[href='/activity/other?tenant=legacy%2Ffleet']").map(&:text)).to eq([ "All of fleet's other activity" ])
+      expect(page.css("a[href='/activity/other?tenant=legacy%2Ffleet']").map(&:text)).to eq([ "All of fleet's checks and backups" ])
 
       get tenant_path("fleet", tab: "activity") # the new tenant's own: its tenant change
-      expect(page.css("section[aria-labelledby=changes_heading] ol.acts a").pluck("href")).to eq([ change_request_path(made) ])
+      expect(page.css("section[aria-labelledby=changes_heading] .tn .hit").pluck("href")).to eq([ change_request_path(made) ])
     end
   end
 
@@ -372,6 +372,30 @@ RSpec.describe "Tenants", :signed_in, type: :request do
     end
   end
 
+  it "says what a stopped deletion waits for when it can't go on, and offers to once it can" do
+    old = tenant("old", state: "deleting", interface_identifier: "opt9")
+    mail = tenant("mail", vlan: 2702, subnet: "10.27.192.16/28", state: "creating")
+    get tenant_path("old", tab: "settings")
+    expect(banner).to eq([ "warn", "Waiting for tenant mail", "Tenant mail is being created: one tenant at a time.", nil ])
+    expect(tabs.last).to eq("Settings")
+    expect(page.at_css(".blank")).to be_nil
+    mail.update!(state: "ready")
+    get tenant_path("old", tab: "settings")
+    expect(banner).to eq([ "wait", "Waiting for you", "Continue deleting it", tenant_path("old", tab: "settings", anchor: "delete") ])
+    expect(page.at_css(".ask b").text).to eq("Continue")
+    expect(tabs.last).to eq("Settings1, 1 needs you")
+    card = page.at_css("section#delete")
+    expect(card.text).not_to include("Next:") # the list has its steps
+    expect(card.css("ol li").first["aria-current"]).to eq("step")
+    allow_any_instance_of(TenantDeletion).to receive(:refusal).and_return("Change #9 for the tenants file is still open: approve or reject it first.")
+    get tenant_path("old")
+    expect(banner.first(3)).to eq([ "warn", "Can't go on deleting it yet", "Change #9 for the tenants file is still open: approve or reject it first." ])
+    old.update!(state: "creating", interface_identifier: nil, change_request: change(state: "rejected", merged: false, files: tenant_files("old")))
+    get tenant_path("old")
+    expect(banner[1]).to eq("Can't clear it yet")
+    expect(page.at_css(".blank").text.squish).to eq("No instances yet") # nothing has read a root it hasn't got
+  end
+
   describe "the assignment's hand step" do
     let!(:first) { change(files: tenant_files("ci")) }
     let!(:ci) do
@@ -452,8 +476,8 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       get legacy_tenant_path("platform", tab: "access")
       expect(text).to include("No inbound rules", "Outbound rules None.")
       get legacy_tenant_path("platform", tab: "activity")
-      expect(text).to include("No changes yet.")
-      expect(page.css("section[aria-labelledby=runs_heading] ol.acts li").size).to eq(1)
+      expect(text).to include("No changes yet")
+      expect(page.css("section[aria-labelledby=runs_heading] .tn").size).to eq(1)
     end
 
     it "refuses the request form by its address: a legacy tenant takes no new VMs" do

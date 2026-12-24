@@ -6,7 +6,7 @@
   <%= list_columns "c-in", "Instance", "Size", "Address", tenant.legacy? ? "Network" : "Runs", "Status", "" %>
   <ul class="list" aria-label="<%= tenant.label %>'s instances"><% @rows.each do |row| %><%= render "instances/row", row:, images: @images, page:, services: @services %><% end %></ul>
 <% else %>
-  <div class="blank"><strong><%= tenant.legacy? ? "No instances left" : "No instances yet" %></strong><span class="none">None in <%= namesakes.any? ? "#{tenant.label}'s own root, " : "" %><%= tenant.root %> as its last plan read it.</span></div>
+  <div class="blank low"><strong><%= tenant.legacy? ? "No instances left" : "No instances yet" %></strong><% if page.made? %><span class="none">None in <%= namesakes.any? ? "#{tenant.label}'s own root, " : "" %><%= tenant.root %> as its last plan read it.</span><% end %></div>
 <% end %>
 <% if namesakes.any? %>
   <%# A mapped tenant's network already holds its legacy namesake's instances: they count in its /28 and hold up its deletion. %>

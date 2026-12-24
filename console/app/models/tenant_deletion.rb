@@ -35,6 +35,9 @@ class TenantDeletion
   # What the deletion will do from here, for the card: :drop, :unassign, :remove or :clear.
   def next_step = tenant.deletion_step
 
+  # Another tenant being made or deleted, which this one waits for: one at a time.
+  def busy = (@busy ||= Tenant.networked.where.not(id: tenant.id).where.not(state: "ready").order(:key).first)
+
   # Why it can't be deleted now, or nil. Shown in place of the button.
   def refusal
     return "A legacy tenant is deleted only once it's empty, by LEGACY-TENANT-DELETE, which removes its root." if tenant.legacy?
@@ -45,7 +48,7 @@ class TenantDeletion
       return "The access #{files.one? ? 'file' : 'files'} of #{files.to_sentence} #{files.one? ? 'names' : 'name'} tenant #{tenant.name}: revoke grants from it, " \
              "and retire its instances, first."
     end
-    if (busy = Tenant.networked.where.not(id: tenant.id).where.not(state: "ready").order(:key).first)
+    if busy
       return "Tenant #{busy.name} is being #{busy.state == 'deleting' ? 'deleted' : 'created'}: one tenant at a time."
     end
     if (open = ChangeRequest.where(state: ChangeRequest::OPEN).find_by(target_path: Generated::TenantsFile::PATH))
@@ -82,7 +85,7 @@ class TenantDeletion
   private
 
   def reset_checks
-    @stuck_change = nil
+    @stuck_change = @busy = nil
     tenant.reload
   end
 

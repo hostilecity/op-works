@@ -27,6 +27,8 @@ module TenantPageHelper
     status = tenant_row.status
     return if !status.needs_you? || %i[assign root].include?(status.target)
 
+    return deletion_waits if status.target == :delete && deletion_waits
+
     go = if status.target == :delete then "Continue"
     elsif status.kind == :wait then "Review"
     else "Look into it"
@@ -37,7 +39,7 @@ module TenantPageHelper
   # [ words, path, whether it is this one, how many things in it need the owner ] for each tab. rows: InstancesList's.
   def tenant_tab_links(page, current, rows)
     needing = { "vms" => rows.count { %i[bad warn].include?(_1.status.kind) && !_1.status.target.in?([ :changes ]) && !_1.status.target.is_a?(ChangeRequest) }, "activity" => page.changes_needing_you.size,
-                "access" => (tenant_rules.changes.count(&:waiting_for_approval?) unless page.legacy?), "settings" => (1 if tenant_row.status.target == :delete) }
+                "access" => (tenant_rules.changes.count(&:waiting_for_approval?) unless page.legacy?), "settings" => (1 if tenant_row.status.target == :delete && !deletion_waits) }
     TenantPage::TABS.map { |key, label| [ label, tenant_page_path(page.tenant, tab: key), key == current, needing[key] ] }
   end
 
@@ -78,6 +80,15 @@ module TenantPageHelper
   end
 
   private
+
+  # What its deletion, or clearing it, waits for, in place of the step he can't take yet, or nil when he can. Unassigning the
+  # interface by hand is his at any time.
+  def deletion_waits
+    return if @tenant.unassign_by_hand? || @tenant.legacy?
+
+    why = @deletion.refusal or return
+    { kind: :warn, title: @deletion.busy ? "Waiting for tenant #{@deletion.busy.name}" : "Can't #{@tenant.state == "deleting" ? "go on deleting" : "clear"} it yet", detail: why, path: nil, go: nil }
+  end
 
   def on_main(rows) = rows.reject { _1.status == :pending }
 
