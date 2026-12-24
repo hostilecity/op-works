@@ -1,0 +1,38 @@
+<%# Detach a volume (VOLUME-DELETE-ATTACHED; mockup instance-disks-dialogs.html#detach): nothing is lost, so there is no name
+    to type. When the last ESXi host test found that the console may not take disks off, that is said in place of the form. %>
+<%# locals: (instance:, form:) %>
+<% volume = form.volume %>
+<% back = disks_tab_path(instance) %>
+<% problems = form.errors[:base] %>
+<div class="svc-scrim" aria-hidden="true"></div>
+<dialog id="disk_dialog" class="svc-dialog" open aria-labelledby="disk_dialog_title" data-controller="drawer" data-drawer-close-url-value="<%= back %>"
+        data-drawer-opener-value="detach_volume_<%= volume.id %>" data-action="cancel->drawer#cancel">
+  <%= form_with url: detach_volume_instance_path(instance, volume_id: volume.id), method: :post, data: { turbo: false } do %>
+    <div class="svc-dh">
+      <h2 id="disk_dialog_title"><%= form.forbidden? ? "Can't detach #{volume.name} yet" : "Detach #{volume.name} from #{instance.name}?" %></h2>
+      <%= link_to back, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %>
+    </div>
+    <div class="svc-db">
+      <% if form.forbidden? %>
+        <p>The console isn't allowed to take disks off instances yet.</p>
+        <p id="detach_permission">Give its ESXi user Virtual machine › Change Configuration › Remove disk. It covers every instance on the host. Then test ESXi host in <%= link_to "Settings", edit_integration_path("vsphere"), class: "text-primary" %>.</p>
+      <% else %>
+        <% if problems.any? %>
+          <div class="notice-alert" role="alert" id="disk_problems"><div><% problems.each do |message| %><p><%= message %></p><% end %></div></div>
+        <% end %>
+        <p>Everything on it is kept, and <%= instance.name %> keeps running. It can't use <span class="font-mono"><%= volume.mount %></span> any more.</p>
+        <p>You can attach it again, or delete it.</p>
+      <% end %>
+    </div>
+    <div class="svc-df">
+      <% if form.forbidden? %>
+        <span class="l"></span>
+        <%= link_to "Close", back, class: "btn-outline", data: { action: "drawer#close" } %>
+      <% else %>
+        <span class="l">Needs approval</span>
+        <%= link_to "Cancel", back, class: "btn-outline", data: { action: "drawer#close" } %>
+        <button type="submit" class="btn">Detach <%= volume.name %></button>
+      <% end %>
+    </div>
+  <% end %>
+</dialog>

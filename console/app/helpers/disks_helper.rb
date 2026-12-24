@@ -34,7 +34,7 @@ module DisksHelper
   end
 
   # The waiting state's pill (mockup disks-states.html, "Changes waiting").
-  VOLUME_STATES = { "adding" => "Adding", "attaching" => "Attaching", "growing" => "Growing", "deleting" => "Deleting" }.freeze
+  VOLUME_STATES = { "adding" => "Adding", "attaching" => "Attaching", "growing" => "Growing", "detaching" => "Detaching", "deleting" => "Deleting" }.freeze
 
   def change_link(change) = link_to(change.pr_number ? "Pull request ##{change.pr_number}" : "Change ##{change.id}", change_request_path(change), class: "text-primary text-xs")
 
@@ -50,6 +50,13 @@ module DisksHelper
 
   # A failed volumes run's rebuild (VOLUME-REBUILD), which its Retry carries (InstancesController#rebuild_volumes), or nil.
   def volumes_retry_rebuild(run) = run.parameters["change_request"]&.then { ChangeRequest.find_by(id: _1) }
+
+  # Where an unattached volume came from: an instance it was detached from, which may still be there, or a retired one's.
+  def volume_from(volume)
+    name = volume.volumes_file
+    there = Instance.current.exists?(tenant: volume.tenant, name:) || ChangeRequest.renamed_away(name)
+    "#{name}#{', retired' unless there}"
+  end
 
   # The Disks screen with these filters and changes.
   def disks_list_path(filters, **changes) = disks_path(filters.merge(changes).compact)

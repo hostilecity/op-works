@@ -53,8 +53,43 @@ RSpec.describe ListsHelper, type: :helper do
     expect([ form.at_css("a.clear")["href"], form.at_css("#free").text, form.at_css("#free .d")["class"] ]).to eq([ "/things", "Not attached1", "d off" ])
   end
 
+  it "names a select by its name when it has no id of its own" do
+    row = filter_row(selects: [ { name: :type, label: "Type", options: helper.options_for_select([ [ "Any type", "" ] ]) } ])
+    expect(row.at_css("select")["id"]).to eq("type")
+  end
+
   it "shows no more of a filter row than a list has" do
     row = filter_row(search: { value: nil, placeholder: "Find a thing", id: "thing_q" })
     expect(row.css("form > *").map(&:name)).to eq(%w[label])
+  end
+
+  it "has a header with the way back and a large tile, for a page behind a row, and says how many things in a tab need the owner" do
+    top = html(helper.render(layout: "shared/page_top", locals: { title: "db-1", back: [ "Instances", "/instances" ], tile: helper.page_tile(:instances, :grn) }) { "" })
+    expect([ top.at_css("a.back").text.strip, top.at_css("a.back")["href"], top.at_css(".top")["class"], top.at_css(".top > .ico")["class"] ]).to eq([ "Instances", "/instances", "top hv", "ico grn big" ])
+    tabs = html(helper.render("shared/page_tabs", label: "db-1", tabs: [ [ "Overview", "/a", true, 0 ], [ "PostgreSQL", "/b", false, 1 ], [ "Disks", "/c", false, 2 ] ])).css("a").map(&:text)
+    expect(tabs).to eq([ "Overview", "PostgreSQL1, 1 needs you", "Disks2, 2 need you" ])
+  end
+
+  it "has a banner that leads to where it is acted on, or only says what is so" do
+    link = html(helper.render("shared/banner", kind: :bad, title: "Last night's backup failed", detail: "The last good one is from Tuesday.", path: "/there", go: "Look into it")).at_css("a.ask.bad")
+    expect([ link["href"], link.text.squish ]).to eq([ "/there", "Last night's backup failed The last good one is from Tuesday. Look into it" ])
+    said = html(helper.render("shared/banner", kind: :warn, title: "It is off")).at_css("div.ask.warn")
+    expect([ said.text.squish, said["href"] ]).to eq([ "It is off", nil ])
+  end
+
+  it "has cards with settings, each one line and one action, and details that stay closed until asked for" do
+    card = html(helper.render(layout: "shared/card", locals: { title: "Name", id: "name_heading", aside: "Only yours" }) { helper.render(layout: "shared/setting", locals: { title: "Hostname", state: "db-1" }) { helper.link_to("Rename", "/rename") } })
+    expect([ card.at_css("section.card")["aria-labelledby"], card.at_css("h2#name_heading").text, card.at_css(".ch span").text, card.at_css(".set").text.squish, card.at_css(".set .do a").text ]).to eq(
+      [ "name_heading", "Name", "Only yours", "Hostname db-1 Rename", "Rename" ]
+    )
+    details = html(helper.render(layout: "shared/details") { "guest" }).at_css("details.det")
+    expect([ details["open"], details.at_css("summary").text, details["data-controller"] ]).to eq([ nil, "Details", "keep-open" ])
+  end
+
+  it "draws how full something is and how its nights went, saying so in words" do
+    hot = html(helper.fill_bar(94.3, level: :hot, named: "System disk")).at_css("svg.ub")
+    expect([ hot["aria-label"], hot.css("rect").last["class"], hot.css("rect").last["width"], hot["style"] ]).to eq([ "System disk: 94% used", "hot", "94.3%", nil ])
+    expect(html(helper.fill_bar(140)).at_css("svg").then { [ _1["aria-hidden"], _1.css("rect").last["width"] ] }).to eq([ "true", "100%" ])
+    expect(html(helper.nights([ :ok, nil, :bad ], words: "3 nights: 1 failed")).at_css(".nt").then { [ _1["aria-label"], _1.css("i").map { |night| night["class"] } ] }).to eq([ "3 nights: 1 failed", [ "ok", nil, "bad" ] ])
   end
 end

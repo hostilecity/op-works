@@ -3,7 +3,7 @@
     tenant's own, or for a legacy tenant LEGACY-TENANT-DELETE's, which deletes its root once it's empty. %>
 <%# locals: (page:, tenant:, name:) %>
 <% namesakes = page.namesake_vms %>
-<%= render "instances/table", rows: @rows, images: @images, caption: "#{tenant.label}'s instances", tenant: tenant.key, network: page,
+<%= render "instances/table", rows: @rows, images: @images, caption: "#{tenant.label}'s instances", network: page,
                               empty: namesakes.any? ? "No instances in #{tenant.label}'s own root yet: none in #{tenant.root} as its last plan read it." : "No instances in #{tenant.label} yet: none in #{tenant.root} as its last plan read it." %>
 <% if namesakes.any? %>
   <%# A mapped tenant's network already holds its legacy namesake's VMs: they count in its /28 and hold up its deletion. %>

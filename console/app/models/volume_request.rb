@@ -43,6 +43,9 @@ class VolumeRequest
   # shows its short reason in place of Add volume and Attach volume.
   def blocked
     name = instance.name
+    if (detach = ChangeRequest.detaching_on(instance.tenant, name)) # one that stopped, its volume perhaps unmounted
+      return Blocked.new(message: detach.detach_first, short: "[Finish the detach under way] first", target: detach)
+    end
     return Blocked.new(message: "#{name} has no free SCSI unit for another volume", short: "No room for another volume") unless next_unit
     if instance.disk_count.nil?
       return Blocked.new(message: "#{name}'s disks haven't been read yet: refresh, then #{attach? ? 'attach' : 'add'} a volume", short: "Refresh first: its disks aren't read yet")
@@ -93,8 +96,14 @@ class VolumeRequest
     [ write, { "volumes" => { "name" => volume.volumes_file, "volumes" => left } } ]
   end
 
-  # The first SCSI unit no volume of the instance has (ADR 0017's amendment: 1 to 6, then 8 to 15).
-  def next_unit = (Generated::InstanceFile::VOLUME_UNITS - current_volumes.map { _1["unit"] }).first
+  # The first SCSI unit no volume of the instance has (ADR 0017's amendment: 1 to 6, then 8 to 15). On an instance created
+  # from an image, the first after its last volume's: Terraform matches that one's disks by their place, so a volume put in the
+  # gap a Detach left would be taken for the one behind it (Runs::TerraformPlan#added_ahead).
+  def next_unit
+    used = current_volumes.map { _1["unit"] }
+    free = Generated::InstanceFile::VOLUME_UNITS - used
+    generated_values["image_ovf"].present? ? free.find { _1 > used.max.to_i } : free.first
+  end
 
   def instance_allowed
     return errors.add(:instance_id, "Choose an instance") unless instance

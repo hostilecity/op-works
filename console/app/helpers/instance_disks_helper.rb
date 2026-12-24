@@ -52,13 +52,20 @@ module InstanceDisksHelper
   def disk_key(row) = row.system? ? "system_disk" : "volume_#{row.volume&.id || "new_#{row.name}"}"
 
   # What can be done to a disk, in the card's order; none while something holds the instance, or this disk's own change is
-  # under way. Detach goes after Grow, for a volume (VOLUME-DELETE-ATTACHED).
+  # under way. A volume has Detach after Grow (VOLUME-DELETE-ATTACHED).
   def disk_actions(row)
     return [] if disks_blocked || (!row.system? && row.change)
 
-    [ DiskAction.new(key: :grow, label: "Grow", path: disks_tab_path(@instance, dialog: "grow", volume: (row.volume.id unless row.system?)), id: "grow_#{disk_key(row)}",
-                     said: "Grow #{row.system? ? 'the system disk' : row.name}", reason: disk_grow_reason(row)) ]
+    grow = DiskAction.new(key: :grow, label: "Grow", path: disks_tab_path(@instance, dialog: "grow", volume: (row.volume.id unless row.system?)), id: "grow_#{disk_key(row)}",
+                     said: "Grow #{row.system? ? 'the system disk' : row.name}", reason: disk_reason(row, "grow"))
+    return [ grow ] if row.system?
+
+    detach = DiskAction.new(key: :detach, label: "Detach", path: disks_tab_path(@instance, dialog: "detach", volume: row.volume.id), id: "detach_#{disk_key(row)}", said: "Detach #{row.name}", reason: disk_reason(row, "detach"))
+    [ grow, detach ].uniq { _1.reason || _1.key } # one reason for both is said once
   end
+
+  # What Retry opens again, or nil: not a change that can still go on from its own page.
+  def disk_retry(actions, status) = (actions.find { _1.key == status.action && _1.reason.nil? } unless status.action == :detach && status.change.plan_again?)
 
   def disk_dialog(form)
     problems = form.errors[:base]
@@ -77,17 +84,18 @@ module InstanceDisksHelper
   def disk_progress(status)
     grown = grown_words(status) if status.action == :grow
     if status.state == :waiting
-      return "#{{ grow: "Grow#{grown}", add: 'Adding it', attach: 'Attaching it', delete: 'Deleting it' }.fetch(status.action)} is ready for your approval"
+      return "#{{ grow: "Grow#{grown}", add: 'Adding it', attach: 'Attaching it', detach: 'Detaching it', delete: 'Deleting it' }.fetch(status.action)} is ready for your approval"
     end
 
-    "#{{ grow: 'Growing', add: 'Adding', attach: 'Attaching', delete: 'Deleting' }.fetch(status.action)}#{grown}…#{' getting ready' if status.state == :proposing}"
+    "#{{ grow: 'Growing', add: 'Adding', attach: 'Attaching', detach: 'Detaching', delete: 'Deleting' }.fetch(status.action)}#{grown}…#{' getting ready' if status.state == :proposing}"
   end
 
   # A failed one in one sentence: what state it left the disk, or the instance, in. A volume's Grow has the worker's own
   # record of an instance it shut down and hasn't turned on again; any other change says only that it was to turn it off.
   def disk_failure(row, status)
-    what = { grow: "grow", add: "add", attach: "attach", delete: "delete" }.fetch(status.action)
+    what = { grow: "grow", add: "add", attach: "attach", detach: "detach", delete: "delete" }.fetch(status.action)
     return lost_words("the #{what}") if status.unchanged? && status.change.start_lost?
+    return "The detach stopped. #{DetachPage.new(status.change).now}" if status.action == :detach && status.change.touched_at
     return "The #{what} failed. #{row.system? ? 'The disk' : row.name} was not changed." if status.unchanged?
 
     off = status.change.kind == "volume_grow" ? status.change.volume_powered_off_at : status.change.needs_power_off
@@ -124,15 +132,25 @@ module InstanceDisksHelper
     DiskDialog.new(title: "Add a volume to #{@instance.name}", button: "Add volume", scope: :volume_request, url: add_volume_instance_path(@instance), opener: "add_volume", problems:)
   end
 
-  def disk_grow_reason(row) = row.system? ? instance_disks.system_disk.refusal : VolumeChangeRequest.new(action: "grow", volume_id: row.volume.id).short_refusal
+  # Why a disk can't be grown, or detached, now, in a few words, or nil.
+  def disk_reason(row, action)
+    return VolumeChangeRequest.new(action:, volume_id: row.volume.id).short_refusal unless row.system?
+
+    instance_disks.system_disk.refusal if action == "grow"
+  end
 
   def asked_disk_form
     case params[:dialog]
     when "grow" then params[:volume].present? ? asked_volume_grow : asked_system_grow
+    when "detach" then asked_detach
     when "add" then (asked_add unless volumes_blocked)
     when "attach" then (asked_attach unless volumes_blocked)
     end
   end
+
+  def asked_volume = instance_disks.rows.find { !_1.system? && _1.volume&.id.to_s == params[:volume].to_s && _1.change.nil? }
+
+  def asked_detach = (row = asked_volume) && disk_reason(row, "detach").nil? ? VolumeChangeRequest.new(action: "detach", volume_id: row.volume.id) : nil
 
   def asked_system_grow
     return if instance_disks.system_disk.refusal
@@ -141,8 +159,8 @@ module InstanceDisksHelper
   end
 
   def asked_volume_grow
-    row = instance_disks.rows.find { !_1.system? && _1.volume&.id.to_s == params[:volume].to_s } or return
-    return if disk_grow_reason(row)
+    row = asked_volume or return
+    return if disk_reason(row, "grow")
 
     failed = instance_disks.status(row)
     VolumeChangeRequest.new(action: "grow", volume_id: row.volume.id, size_gb: params[:size_gb] || (failed.change.grown_to if failed&.unchanged?))

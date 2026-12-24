@@ -433,7 +433,7 @@ RSpec.describe "The bell", :signed_in, type: :request do
     expect(groups).to eq("Instances needing attention (1)" => [ "Failure: data is almost out of disk fleet (Legacy) Legacy · 89% used, fills by December 17, 2026 Open →" ])
     expect(item("data")["href"]).to eq(instance_path(vm, tab: "disks"))
     get instances_path
-    expect(page.css("tbody a.attention-chip").map { _1.text.squish }).to eq([ "Failure: Disk: 89% used" ])
+    expect(page.css("a.stt").map { _1.text.squish }).to eq([ "Almost out of disk 89% used" ])
   end
 
   it "reads every source in the same few queries, however many instances and items" do

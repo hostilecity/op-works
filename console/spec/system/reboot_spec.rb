@@ -17,7 +17,7 @@ RSpec.describe "Reboot", type: :system do
 
   it "opens from the row menu, closes with Escape, and reboots from the header" do
     visit instances_path
-    find("button[aria-label='Actions for web-1']").click
+    find("summary[aria-label='Actions for web-1']").click
     click_on "Reboot"
     expect(page).to have_css("#reboot_dialog h2", text: "Reboot web-1?")
     page.driver.browser.keyboard.type(:Escape)

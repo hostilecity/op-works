@@ -2,7 +2,7 @@
     keep: the filters its links set, which a search or a select keeps: { name => value }.
     search: { value:, placeholder:, id: }, sent as q.
     segments: { label:, items: [ [ label, path, count, whether it is on ] ] }: the main choice; a nil count shows none.
-    selects: [ { name:, label:, options:, id: } ]. Each is sent as it changes; without script a Filter button sends them.
+    selects: [ { name:, label:, options:, id: (its name, when left out) } ]. Each is sent as it changes; without script a Filter button sends them.
     toggles: [ { label:, path:, count:, on:, id:, dot: } ]: Needs attention and the like. dot: :off for a grey one.
     clear: where Clear leads, or nil while nothing is filtered. %>
 <%# locals: (url:, id:, keep: {}, search: nil, segments: nil, selects: [], toggles: [], clear: nil) %>
@@ -19,7 +19,7 @@
     </nav>
   <% end %>
   <% selects.each do |select| %>
-    <label class="sel"><span class="sr-only"><%= select[:label] %></span><%= select_tag select[:name], select[:options], id: select[:id], data: { action: "change->autosubmit#submit" } %><%= icon(:down, size: 16) %></label>
+    <label class="sel"><span class="sr-only"><%= select[:label] %></span><%= select_tag select[:name], select[:options], id: select[:id] || select[:name], data: { action: "change->autosubmit#submit" } %><%= icon(:down, size: 16) %></label>
   <% end %>
   <% if selects.any? %><noscript><%= submit_tag "Filter", name: nil, class: "bo" %></noscript><% end %>
   <% if clear %><%= link_to "Clear", clear, class: "clear" %><% end %>

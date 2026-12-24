@@ -2,7 +2,8 @@
 # its source and the network project. Keyed by the root's path, so a system root, which has no tenants row, is held
 # like a tenant's; the unique index makes a second hold fail in the database. Taken at merge, in the merge's
 # transaction, after the move's refusals are checked once more; deleted when step 5 commits, or when its Revert is
-# applied. While a root is held no other change on it is proposed or applied, and refresh plans still run.
+# applied. A rename (INSTANCE-RENAME) and a volume's Detach (VOLUME-DELETE-ATTACHED) hold theirs alike, from the merge until
+# they are done. While a root is held no other change on it is proposed or applied, and refresh plans still run.
 class RootHold < ApplicationRecord
   belongs_to :change_request
 
@@ -22,6 +23,9 @@ class RootHold < ApplicationRecord
 
   # The root's key, from its path.
   def key = Tenants::Roots.key_at(root)
+
+  # Why another change on the root waits: a Detach's by what it does, a move's or a rename's by where it stands.
+  def refusal = change_request.detach? ? change_request.detach_first : "#{words.upcase_first}: resume or finish it first"
 
   # How a refusal names it: "tenant shadetree (Legacy) is held by move #49 (web)".
   def words

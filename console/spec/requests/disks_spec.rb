@@ -164,23 +164,23 @@ RSpec.describe "Disks", :signed_in, type: :request do
     expect(form.errors[:base]).to eq([ "The host's capacity couldn't be checked: refresh, then grow." ])
   end
 
-  it "links each instance's Disk signal and disk chip to its Disks tab, in every state" do
+  it "links each instance's Disk signal and its status on Instances to its Disks tab, in every state" do
     get instance_path(web)
     expect(page.css(".signal-rail a").last["href"]).to eq(instance_path(web, tab: "disks"))
     sample("web-1", "/", 99_000_000_000, 0)
     get instances_path
-    expect(page.css("a.attention-chip").map { _1["href"] }).to eq([ instance_path(web, tab: "disks") ])
+    expect(page.css("a.stt").map { _1["href"] }).to eq([ instance_path(web, tab: "disks") ])
     get instance_path(web)
     expect(page.css(".signal-rail a").last["href"]).to eq(instance_path(web, tab: "disks"))
   end
 
-  it "gives no chip for a filesystem other than the root, however full (owner, 2026-12-19)" do
+  it "says nothing of a filesystem other than the root, however full (owner, 2026-12-19)" do
     sample("db-1", "/", 10_000_000_000, 0)
     sample("db-1", "/boot/efi", 99_000_000_000, 0)
     sample("db-1", "/var", 50_000_000_000, 60)
     sample("db-1", "/var", 95_000_000_000, 0)
     get instances_path
-    expect(page.css("a.attention-chip")).to be_empty
+    expect(page.css("a.stt")).to be_empty
     get disks_path(format: :csv, instance: "db-1")
     expect(response.body).to include(",/var,", ",/boot/efi,") # kept in the CSV
   end
