@@ -361,6 +361,7 @@ class RealSystemDiskTest(unittest.TestCase):
         table = sh("sfdisk", "--dump", self.device).stdout
         stray = ROOT / "boot/initrd.img-old.new"
         stray.write_text("half\n")
+        (ROOT / "var/lib/dpkg").mkdir(parents=True)
         self.stand_in("lsinitramfs", f'case "$1" in *old.new) python3 {self.dir}/busy.py >> {self.dir}/reading; esac; grep -q "^good" "$1" || exit 2; printf "init\\n"')
         words = "swap is in the way, and the boot file initrd.img-old.new can't be read: remove it if it is a leftover, or make it again"
         self.assertEqual(self.read()["why"], words)
