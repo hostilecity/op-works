@@ -1,4 +1,4 @@
-<%# The PostgreSQL tab (SERVICE-TABS-POSTGRES, FR-4.2, FR-5.1, FR-5.4, FR-5.5; mockup services-v3-postgres.html): one
+<%# The PostgreSQL tab (SERVICE-TABS-POSTGRES, NEW-LOOK, FR-4.2, FR-5.1, FR-5.4, FR-5.5): one
     read-only postgres_read run's result with its time and a Refresh, its backups (state, settings and actions), hygiene
     with its maintenance, databases with the size chart, the largest tables, recent runs and About. Each action appears
     once, in the section it belongs to; each is a worker run in Activity. %>
@@ -8,45 +8,39 @@
 <% series = SizeSample.series_for(instance.tenant, instance.name) %>
 <% databases = series.select { _1.kind == "database" }.index_by(&:subject) %>
 <% inputs = marketplace.current["backup_agent"].is_a?(Hash) ? marketplace.current["backup_agent"] : nil %>
-<div class="flex flex-col gap-4">
-  <div class="pg-asof">
-    <%= icon(:refresh, size: 15) %>
-    <span>
-      <% if read %>
-        As of <%= read.read_at.utc.strftime("%H:%M UTC") %><%= ", #{read.read_at.utc.strftime('%-d %b')}" unless read.read_at.utc.to_date == Time.current.utc.to_date %>, read by <%= link_to "run ##{read.run_id}", run_path(read.run_id), class: "text-primary" if read.run_id %>.
-        Refreshed hourly; sizes daily.<% if read.stale? %> <%= status(:warn, "Older than two hours: the hourly read isn't getting through") %><% end %>
-      <% else %>
-        Not read yet: PostgreSQL is read hourly over SSH once Instance access is set up.
-      <% end %>
-      <% if reading %> <span>Reading now: <%= link_to "run ##{reading.id}", run_path(reading), class: "text-primary" %>.</span><% end %>
-    </span>
-    <%= button_to refresh_postgres_instance_path(instance), class: "btn-outline btn-sm2 gap-1.5", form: { class: "inline" } do %><%= icon(:refresh, size: 15) %>Refresh<% end %>
-  </div>
+<div class="tl in tab">
+  <%= render layout: "instances/asof", locals: { id: "pg_asof", url: refresh_postgres_instance_path(instance), button_id: "refresh_postgres" } do %>
+    <% if read %>
+      As of <%= read.read_at.utc.strftime("%H:%M UTC") %><%= ", #{read.read_at.utc.strftime('%-d %b')}" unless read.read_at.utc.to_date == Time.current.utc.to_date %>, read by <%= link_to "run ##{read.run_id}", run_path(read.run_id), class: "lk" if read.run_id %>.
+      Refreshed hourly; sizes daily.<% if read.stale? %> <%= list_status(:warn, "Older than two hours: the hourly read isn't getting through") %><% end %>
+    <% else %>
+      Not read yet: PostgreSQL is read hourly over SSH once Instance access is set up.
+    <% end %>
+    <% if reading %> Reading now: <%= link_to "run ##{reading.id}", run_path(reading), class: "lk" %>.<% end %>
+  <% end %>
   <% if read %>
     <% growth = databases.values.sum(&:change) %>
-    <div class="pg-tiles" aria-label="Overview">
-      <div class="pg-tile"><span class="l">Version</span><span class="v"><%= read.version || "Not known" %></span>
-        <span class="s">
-          <% if (newer = read.newer_version) %><%= newer %> is out · <% if MoveRequest.console_vm?(instance) %><span id="pg_upgrade_blocked">Runs this console: can't be upgraded</span><% else %><%= link_to "Upgrade", instance_path(instance, tab: "postgres", dialog: "upgrade"), id: "pg_upgrade", class: "text-primary" %><% end %>
-          <% elsif read.data["latest_version"] %>The newest 17 minor<% else %>Couldn't ask the registry<% end %>
-        </span></div>
-      <div class="pg-tile"><span class="l">Up for</span><span class="v"><%= read.started_at ? distance_of_time_in_words(read.started_at, read.read_at) : "Not known" %></span><span class="s"><%= "Since #{read.started_at.utc.strftime('%-d %b %H:%M UTC')}" if read.started_at %></span></div>
-      <div class="pg-tile"><span class="l">Connections</span><span class="v"><%= read.server["connections"] %> of <%= read.server["max_connections"] %></span><span class="s">At the last read</span></div>
-      <div class="pg-tile"><span class="l">Size</span><span class="v"><%= pg_bytes(read.total_bytes) %></span><span class="s"><%= pluralize(read.databases.size, "database") %><%= " · #{size_change(growth)} in 90 days" if databases.any? %></span></div>
-      <div class="pg-tile"><span class="l">Data checksums</span><span class="v"><%= read.server["data_checksums"].to_s == "on" ? "On" : "Off" %></span><span class="s">Set when the cluster was made</span></div>
-    </div>
+    <dl class="figs" aria-label="Overview">
+      <div><dt>Version</dt><dd><%= read.version || "Not known" %>
+        <small><% if (newer = read.newer_version) %><%= newer %> is out · <% if MoveRequest.console_vm?(instance) %><span id="pg_upgrade_blocked">Runs this console: can't be upgraded</span><% else %><%= link_to "Upgrade", instance_path(instance, tab: "postgres", dialog: "upgrade"), id: "pg_upgrade", class: "lk" %><% end %>
+          <% elsif read.data["latest_version"] %>The newest 17 minor<% else %>Couldn't ask the registry<% end %></small></dd></div>
+      <div><dt>Up for</dt><dd><%= read.started_at ? distance_of_time_in_words(read.started_at, read.read_at) : "Not known" %> <small><%= "Since #{read.started_at.utc.strftime('%-d %b %H:%M UTC')}" if read.started_at %></small></dd></div>
+      <div><dt>Connections</dt><dd><%= read.server["connections"] %> of <%= read.server["max_connections"] %> <small>At the last read</small></dd></div>
+      <div><dt>Size</dt><dd><%= pg_bytes(read.total_bytes) %> <small><%= pluralize(read.databases.size, "database") %><%= " · #{size_change(growth)} in 90 days" if databases.any? %></small></dd></div>
+      <div><dt>Data checksums</dt><dd><%= read.server["data_checksums"].to_s == "on" ? "On" : "Off" %> <small>Set when the cluster was made</small></dd></div>
+    </dl>
   <% end %>
-  <div class="pg-cols">
-    <div class="pg-panel">
+  <div class="duo">
+    <div class="col">
       <%= render "postgres_backups", instance:, inputs:, read: %>
       <% if read %>
         <%= render "postgres_hygiene", instance:, read: %>
       <% end %>
-      <section class="pg-sec" aria-labelledby="pg_databases_heading">
-        <div class="pg-sec-h"><h2 id="pg_databases_heading">Databases</h2><span class="aside">Sizes sampled daily<% if series.any? %> · <%= link_to "Download CSV", sizes_instance_path(instance, format: :csv), class: "text-primary" %><% end %></span></div>
+      <section class="card" aria-labelledby="pg_databases_heading">
+        <div class="ch"><h2 id="pg_databases_heading">Databases</h2><% if series.any? %><span><%= link_to "Download CSV", sizes_instance_path(instance, format: :csv), class: "lk" %></span><% end %></div>
         <% rows = read ? read.databases : databases.values.map { { "name" => _1.subject, "bytes" => _1.latest.bytes } } %>
         <% if rows.empty? %>
-          <p class="pg-small">No databases read yet.</p>
+          <p class="note">No databases read yet.</p>
         <% else %>
           <div class="overflow-x-auto">
             <table class="pg-table">
@@ -55,11 +49,11 @@
                 <% rows.each do |db| %>
                   <% s = databases[db["name"]] %>
                   <tr>
-                    <td class="font-mono text-[13px] break-all"><%= db["name"] %></td>
+                    <td class="mono break-all"><%= db["name"] %></td>
                     <td class="r nw"><%= pg_bytes(db["bytes"]) %></td>
                     <td class="r hide-sm"><%= read&.data&.dig("tables", db["name"], "count") || "—" %></td>
-                    <td class="nw hide-sm"><% if s && s.samples.size > 1 %><%= pg_sparkline(s) %> <span class="pg-small"><%= pg_growth(s) %></span><% else %><span class="pg-small">Not enough samples</span><% end %></td>
-                    <td><%= pg_backed_up?(inputs, db["name"]) ? tag.span("Backed up", class: "svc-pill") : tag.span("Not backed up", class: "svc-pill off") %></td>
+                    <td class="nw hide-sm"><% if s && s.samples.size > 1 %><%= pg_sparkline(s) %> <span class="note"><%= pg_growth(s) %></span><% else %><span class="note">Not enough samples</span><% end %></td>
+                    <td><%= pg_backed_up?(inputs, db["name"]) ? list_status(:ok, "Backed up") : list_status(:idle, "Not backed up") %></td>
                   </tr>
                 <% end %>
               </tbody>
@@ -71,31 +65,36 @@
         <% disk = pg_data_disk(series, data_dir) %>
         <% if main && main.samples.size > 1 && disk&.latest&.capacity %>
           <figure class="mt-3.5">
-            <figcaption class="pg-small mb-1.5"><%= main.subject %>, daily size for <%= SizeSample::WINDOW.in_days.to_i %> days, against the disk</figcaption>
+            <figcaption class="note mb-1.5"><%= main.subject %>, daily size for <%= SizeSample::WINDOW.in_days.to_i %> days, against the disk</figcaption>
             <%= pg_disk_chart(main, disk) %>
           </figure>
-          <details class="text-xs">
-            <summary class="cursor-pointer text-primary">Daily sizes of <%= main.subject %></summary>
+        <% end %>
+        <% if disk %>
+          <% if disk.full_at && disk.full_at < Time.current + SizeSample::ALERT_WITHIN %>
+            <p class="mt-3"><%= list_status(:bad, "#{disk.subject} is expected to fill by #{disk.full_at.utc.to_date.to_fs(:long)} (UTC) at the last 90 days' rate") %></p>
+          <% end %>
+          <% if disk.latest.capacity.to_i.positive? %>
+            <% full = 100.0 * disk.latest.bytes / disk.latest.capacity %>
+            <div class="mt-3 flex items-center gap-3" id="pg_disk_use"><span class="mono"><%= disk.subject %></span><%= fill_bar(full, level: (:hot if full >= 90) || (:warm if full >= 80)) %><span class="whitespace-nowrap"><%= full.round %>% used</span></div>
+          <% end %>
+          <p class="note">The data is in <span class="mono" id="pg_data_dir"><%= data_dir %></span> on the instance's <%= pg_bytes(disk.latest.capacity) %> disk (<span class="mono"><%= disk.subject %></span>). At the last 90 days' rate<%= " (all databases #{size_change(databases.values.sum(&:change))})" if databases.any? %> the disk is <%= pg_full_in(disk) %>; an alert fires when it is due within <%= SizeSample::ALERT_WITHIN.in_days.to_i %> days.</p>
+        <% elsif series.empty? %>
+          <p class="note mt-1.5">Sizes aren't measured yet: they are read daily over SSH once Instance access is set up.</p>
+        <% end %>
+        <% if main && main.samples.size > 1 && disk&.latest&.capacity %>
+          <%= render layout: "shared/details", locals: { title: "Daily sizes of #{main.subject}", id: "pg_daily_sizes" } do %>
             <table class="data-table">
               <thead><tr><th scope="col">Day (UTC)</th><th scope="col" class="text-right">Size</th></tr></thead>
               <tbody><% main.samples.reverse_each do |sample| %><tr><td><%= sample.taken_at.utc.to_date.iso8601 %></td><td class="text-right"><%= pg_bytes(sample.bytes) %></td></tr><% end %></tbody>
             </table>
-          </details>
-        <% end %>
-        <% if disk %>
-          <% if disk.full_at && disk.full_at < Time.current + SizeSample::ALERT_WITHIN %>
-            <p class="mt-1.5"><%= status(:fail, "#{disk.subject} is expected to fill by #{disk.full_at.utc.to_date.to_fs(:long)} (UTC) at the last 90 days' rate") %></p>
           <% end %>
-          <p class="pg-small mt-1.5">The data is in <span class="font-mono" id="pg_data_dir"><%= data_dir %></span> on the instance's <%= pg_bytes(disk.latest.capacity) %> disk (<span class="font-mono"><%= disk.subject %></span>). At the last 90 days' rate<%= " (all databases #{size_change(databases.values.sum(&:change))})" if databases.any? %> the disk is <%= pg_full_in(disk) %>; an alert fires when it is due within <%= SizeSample::ALERT_WITHIN.in_days.to_i %> days.</p>
-        <% elsif series.empty? %>
-          <p class="pg-small mt-1.5">Sizes aren't measured yet: they are read daily over SSH once Instance access is set up.</p>
         <% end %>
       </section>
       <% if read %>
-        <section class="pg-sec" aria-labelledby="pg_tables_heading">
-          <div class="pg-sec-h"><h2 id="pg_tables_heading">Largest tables</h2><span class="aside">Top <%= Runs::PostgresReadJob::LARGEST %> by size, all of the app's databases</span></div>
+        <section class="card" aria-labelledby="pg_tables_heading">
+          <div class="ch"><h2 id="pg_tables_heading">Largest tables</h2><span>The <%= Runs::PostgresReadJob::LARGEST %> largest of all databases</span></div>
           <% if read.largest.empty? %>
-            <p class="pg-small">No tables yet.</p>
+            <p class="note">No tables yet.</p>
           <% else %>
             <div class="overflow-x-auto">
               <table class="pg-table">
@@ -104,7 +103,7 @@
                   <% read.largest.each do |t| %>
                     <% dead = pg_dead_pct(t["live"], t["dead"]) %>
                     <tr class="<%= 'warn' if dead > 20 %>">
-                      <td><b class="font-mono text-[13px] font-medium"><%= t["table"] %></b><span class="sub"><%= t["database"] %><%= ", #{t['schema']}" unless t["schema"] == "public" %></span></td>
+                      <td><b class="mono font-medium break-all"><%= t["table"] %></b><span class="sub"><%= t["database"] %><%= ", #{t['schema']}" unless t["schema"] == "public" %></span></td>
                       <td class="r nw hide-sm"><%= pg_rows(t["rows"]) %></td>
                       <td class="r nw"><%= pg_bytes(t["bytes"]) %></td>
                       <td class="r"><%= pg_pct(dead) %></td>
@@ -117,32 +116,32 @@
             </div>
           <% end %>
           <% if read.errors_by_database.any? %>
-            <p class="pg-small mt-2"><%= status(:warn, "Not read: #{read.errors_by_database.map { |db, error| "#{db} (#{error})" }.join('; ')}") %></p>
+            <p class="note mt-2"><%= list_status(:warn, "Not read: #{read.errors_by_database.map { |db, error| "#{db} (#{error})" }.join('; ')}") %></p>
           <% end %>
         </section>
       <% end %>
     </div>
-    <div class="flex min-w-0 flex-col gap-4">
-      <section class="card flex flex-col gap-2" aria-labelledby="pg_runs_heading">
-        <div class="flex items-baseline justify-between gap-2"><h2 id="pg_runs_heading" class="text-base font-medium">Recent runs</h2><%= link_to "All", instance_runs_path(instance), class: "text-[12.5px] text-primary" %></div>
+    <div class="col">
+      <section class="card" aria-labelledby="pg_runs_heading">
+        <div class="ch"><h2 id="pg_runs_heading">Recent runs</h2><span><%= link_to "All", instance_runs_path(instance), class: "lk" %></span></div>
         <% runs = pg_recent_runs(instance) %>
         <% if runs.empty? %>
-          <p class="pg-small">None yet.</p>
+          <p class="note">None yet.</p>
         <% else %>
-          <ul class="flex flex-col">
+          <ul>
             <% runs.each do |run| %>
-              <li class="pg-row items-baseline!">
-                <span class="t"><%= pg_run_title(run) %> <span class="pg-small"><%= link_to "run ##{run.id}", run_path(run), class: "text-primary" %> · <%= run.state.humanize(capitalize: false) %><%= " · by #{run.started_by_label}" if run.started_by_type == "operator" %></span></span>
-                <span class="pg-small whitespace-nowrap"><%= pg_when(run.created_at.to_i) %></span>
-              </li>
+              <li class="it"><%= service_run_tile(run) %>
+                <div><strong><%= pg_run_title(run) %></strong> <small><%= link_to "run ##{run.id}", run_path(run), class: "lk" %> · <%= run.state.humanize(capitalize: false) %><%= " · by #{run.started_by_label}" if run.started_by_type == "operator" %> · <%= pg_when(run.created_at.to_i).downcase_first %></small></div></li>
             <% end %>
           </ul>
         <% end %>
       </section>
-      <%= render "service_about", instance:, marketplace:, entry:, read:, edit_label: "Edit inputs" %>
+      <%= render "service_about", instance:, marketplace:, entry:, read: %>
     </div>
   </div>
 </div>
+<% content_for :dialogs do %>
 <% if params[:dialog].in?(PostgresHelper::DIALOGS) || params[:run].present? || @backup_policy&.errors&.any? || @restore %>
   <%= render "postgres_dialogs", instance:, inputs:, read: %>
+<% end %>
 <% end %>

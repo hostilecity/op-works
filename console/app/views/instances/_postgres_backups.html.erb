@@ -1,98 +1,83 @@
-<%# PostgreSQL's backups (P5-POLICIES, P5-RUNS, FR-5.1, FR-5.4, ADR 0018; SERVICE-TABS-POSTGRES, mockup
-    services-v3-postgres.html): the last check's state, the last and next backup, the restore test, the backup_agent
-    settings main has with the repository and encryption as facts, and the actions, each once: Back up now, Test
-    restore, Restore, Check backups now and Edit settings. %>
+<%# PostgreSQL's backups (P5-POLICIES, P5-RUNS, FR-5.1, FR-5.4, ADR 0018; SERVICE-TABS-POSTGRES, NEW-LOOK): what the last
+    check found with the last two weeks' nights, the last and next backup, then a line for each thing to do, each once:
+    Back up now, Test restore, Restore, Check now and Edit settings. The backup_agent settings main has are in closed Details. %>
 <%# locals: (instance:, inputs:, read:) %>
 <% policy = @backup_policy || BackupPolicy.new(instance:) %>
 <% known = inputs && inputs["method"].in?(%w[pg_dump pgbackrest]) %>
-<section class="pg-sec scroll-mt-4" id="backups" aria-labelledby="backups_heading">
-  <div class="pg-sec-h"><h2 id="backups_heading">Backups</h2><span class="aside">Part of PostgreSQL · from the backup_agent settings on main</span></div>
+<% settings = instance_path(instance, tab: "postgres", dialog: "backup_settings", anchor: "backups") %>
+<section class="card scroll-mt-4" id="backups" aria-labelledby="backups_heading">
+  <div class="ch"><h2 id="backups_heading">Backups</h2><% if known %><span><%= button_to "Back up now", back_up_now_instance_path(instance), class: "bs" %></span><% end %></div>
   <% if known %>
     <% check = BackupCheck.latest(instance.tenant, instance.name, "status") %>
     <% test = BackupCheck.latest(instance.tenant, instance.name, "restore_test") %>
     <% pgbackrest = inputs["method"] == "pgbackrest" %>
-    <% kind = { nil => "", "ok" => "ok", "waiting" => "", "problem" => "bad", "failed" => "bad" }.fetch(check&.state, "bad") %>
-    <div class="pg-callout <%= kind %>" role="status">
-      <%= status(BackupsHelper::KINDS.fetch(check&.state, :warn), "") %>
+    <% color, icon_name = { nil => %i[gry clock], "ok" => %i[grn check], "waiting" => %i[amb clock] }.fetch(check&.state, %i[red alert]) %>
+    <div class="it wide" role="status">
+      <%= list_tile(icon_name, color) %>
       <div>
         <% if check.nil? %>
-          <b>Not checked yet.</b> Backups are checked daily, or now with Check backups now.
+          <strong>Not checked yet.</strong> <small>Backups are checked daily.</small>
         <% elsif check.state == "ok" %>
-          <b>Up to date.</b>
-          <% if (from = check.details&.dig("restore_from")) %>Can restore to any moment since <%= Time.zone.parse(from).utc.strftime("%a %-d %b %H:%M UTC") %>.<% end %>
-          <% if (archived = check.details&.dig("last_archived_at")) %>WAL last archived <%= time_ago_in_words(Time.zone.parse(archived)) %> ago.<% end %>
+          <strong>Up to date.</strong>
+          <small>
+            <% if (from = check.details&.dig("restore_from")) %>Can restore to any moment since <%= Time.zone.parse(from).utc.strftime("%a %-d %b %H:%M UTC") %>.<% end %>
+            <% if (archived = check.details&.dig("last_archived_at")) %>WAL last archived <%= time_ago_in_words(Time.zone.parse(archived)) %> ago.<% end %>
+          </small>
         <% else %>
-          <b><%= check.summary.to_s.split(/(?<=\.) /).first %></b>
-          <% if check.problems.present? %><ul class="mt-1 list-disc pl-5"><% check.problems.each do |problem| %><li><%= problem %></li><% end %></ul><% end %>
+          <strong><%= check.summary.to_s.split(/(?<=\.) /).first %></strong>
+          <% if check.problems.present? %><ul class="say"><% check.problems.each do |problem| %><li><%= problem %></li><% end %></ul><% end %>
         <% end %>
-        <% if check&.run %><span class="text-[12.5px] opacity-80"> Checked <%= link_to "#{time_ago_in_words(check.checked_at)} ago", run_path(check.run), class: "underline" %>.</span><% end %>
       </div>
+      <% if instance_backup_nights.states.any? %><%= nights(instance_backup_nights.states, words: instance_backup_nights.words) %><% end %>
     </div>
-    <div class="pg-bk2">
-      <div>
-        <h3>Last and next</h3>
-        <dl class="pg-kv">
-          <% if pgbackrest %>
-            <% backups = Array(check&.details&.dig("backups")) %>
-            <% last = backups.last %>
-            <% full = backups.reverse.find { _1["type"] == "full" } %>
-            <dt>Last backup</dt>
-            <dd><% if last %><%= { "full" => "Full", "diff" => "Differential", "incr" => "Incremental" }.fetch(last["type"], last["type"].to_s.capitalize) %>, <%= pg_day(Time.zone.parse(last["at"])) %><br><span class="pg-small"><%= pg_bytes(last["bytes"]) %><%= ", took #{pg_duration(last['seconds'])}" if last["seconds"] %></span><% else %>None yet<% end %></dd>
-            <dt>Last full</dt>
-            <dd><% if full %><%= pg_day(Time.zone.parse(full["at"])) %><br><span class="pg-small"><%= pg_bytes(full["bytes"]) %><%= ", took #{pg_duration(full['seconds'])}" if full["seconds"] %></span><% else %>None in the last five<% end %></dd>
-          <% else %>
-            <% dumps = check&.details.to_h.values.select { _1.is_a?(Hash) && _1["at"] } %>
-            <dt>Last backup</dt>
-            <dd><% if dumps.any? %>pg_dump, <%= pg_day(Time.zone.parse(dumps.map { _1["at"] }.max)) %><br><span class="pg-small"><%= pg_bytes(dumps.sum { _1["bytes"].to_i }) %>, <%= pluralize(dumps.size, "database") %>, encrypted</span><% else %>None yet<% end %></dd>
-          <% end %>
-          <% next_at, next_what = pg_next_backup(inputs) %>
-          <dt>Next</dt><dd><%= pg_day(next_at).upcase_first %>, <%= next_what %></dd>
-          <dt>Restore test</dt>
-          <dd>
-            <% if test %>
-              <span class="svc-pill <%= 'bad' unless test.state == 'ok' %>"><%= test.state == "ok" ? "Passed" : "Failed" %></span> <%= test.checked_at.utc.strftime("%a %-d %b %H:%M") %><br>
-              <span class="pg-small"><% if test.state == "ok" && Array(inputs["restore_tables"]).any? %><%= Array(inputs["restore_tables"]).join(", ") %> counted · <% end %><%= link_to "result", instance_path(instance, tab: "postgres", dialog: "restore_test", anchor: "backups"), class: "text-primary" %></span>
-            <% else %>
-              None yet: one runs weekly
-            <% end %>
-          </dd>
-        </dl>
-      </div>
-      <div>
-        <h3>Settings</h3>
-        <dl class="pg-kv">
-          <dt>Method</dt><dd><%= pgbackrest ? "pgBackRest" : "pg_dump" %><br><span class="pg-small"><%= pgbackrest ? "Full on Sundays, differential other days, WAL continuously" : "A full dump #{inputs['interval'] || 'daily'}" %></span></dd>
-          <dt>At</dt><dd><%= inputs["at"] %> UTC</dd>
-          <% if pgbackrest %>
-            <% kept = (inputs["keep_full"].presence || 4).to_i %>
-            <dt>Kept</dt><dd><%= pluralize(kept, "full backup") %>, about <%= pluralize(kept, "week") %></dd>
-          <% else %>
-            <dt>Kept</dt><dd>By the bucket's lifecycle rules</dd>
-          <% end %>
-          <dt>Databases</dt><dd class="font-mono text-[13px]"><%= Array(inputs["databases"]).join(", ") %></dd>
-          <dt>Repository</dt><dd><span class="font-mono text-[13px] break-all"><%= pg_repository(inputs, instance) %></span><br><span class="pg-small">Backup bucket integration</span></dd>
-          <dt>Encryption</dt><dd><%= pg_encryption(inputs) %></dd>
-        </dl>
-      </div>
-    </div>
-    <div class="pg-actions">
-      <%= button_to "Back up now", back_up_now_instance_path(instance), class: "btn-outline btn-sm2", form: { class: "inline" } %>
-      <%= button_to "Test restore", test_restore_instance_path(instance), class: "btn-outline btn-sm2", form: { class: "inline" } %>
-      <%= link_to "Restore…", instance_path(instance, tab: "postgres", dialog: "restore", anchor: "backups"), id: "pg_restore", class: "btn-outline btn-sm2 text-fail!" %>
-      <%= button_to "Check backups now", check_backups_instance_path(instance), class: "btn-outline btn-sm2", form: { class: "inline" } %>
-      <%= link_to "Edit settings", instance_path(instance, tab: "postgres", dialog: "backup_settings", anchor: "backups"), id: "pg_backup_settings", class: "btn-outline btn-sm2 sm:ml-auto" %>
-    </div>
+    <dl class="figs in-card">
+      <% if pgbackrest %>
+        <% backups = Array(check&.details&.dig("backups")) %>
+        <% last = backups.last %>
+        <% full = backups.reverse.find { _1["type"] == "full" } %>
+        <div><dt>Last backup</dt>
+          <dd><% if last %><%= { "full" => "Full", "diff" => "Differential", "incr" => "Incremental" }.fetch(last["type"], last["type"].to_s.capitalize) %>, <%= pg_day(Time.zone.parse(last["at"])) %> <small><%= pg_bytes(last["bytes"]) %><%= ", took #{pg_duration(last['seconds'])}" if last["seconds"] %></small><% else %>None yet<% end %></dd></div>
+        <div><dt>Last full</dt>
+          <dd><% if full %><%= pg_day(Time.zone.parse(full["at"])).upcase_first %> <small><%= pg_bytes(full["bytes"]) %><%= ", took #{pg_duration(full['seconds'])}" if full["seconds"] %></small><% else %>None in the last five<% end %></dd></div>
+      <% else %>
+        <% dumps = check&.details.to_h.values.select { _1.is_a?(Hash) && _1["at"] } %>
+        <div><dt>Last backup</dt>
+          <dd><% if dumps.any? %><%= pg_day(Time.zone.parse(dumps.map { _1["at"] }.max)).upcase_first %> <small>pg_dump, <%= pg_bytes(dumps.sum { _1["bytes"].to_i }) %>, <%= pluralize(dumps.size, "database") %>, encrypted</small><% else %>None yet<% end %></dd></div>
+      <% end %>
+      <% next_at, next_what = pg_next_backup(inputs) %>
+      <div><dt>Next</dt><dd><%= pg_day(next_at).upcase_first %> <small><%= next_what.sub(/\A(?!pg_)./, &:upcase) %></small></dd></div>
+    </dl>
+    <% tested = capture do %><% if test %><%= test.state == "ok" ? "Passed" : tag.b("Failed", class: "bad") %> <%= test.checked_at.utc.strftime("%a %-d %b %H:%M") %><%= ", #{Array(inputs["restore_tables"]).join(', ')} counted" if test.state == "ok" && Array(inputs["restore_tables"]).any? %> · <%= link_to "result", instance_path(instance, tab: "postgres", dialog: "restore_test", anchor: "backups"), class: "lk" %><% else %>None yet: one runs weekly<% end %><% end %>
+    <%= render layout: "shared/setting", locals: { title: "Restore test", state: tested } do %><%= button_to "Test restore", test_restore_instance_path(instance), class: "bs" %><% end %>
+    <% checked = capture do %><% if check&.run %><%= link_to "#{time_ago_in_words(check.checked_at)} ago", run_path(check.run), class: "lk" %><% else %>Not yet<% end %><% end %>
+    <%= render layout: "shared/setting", locals: { title: "Checked", state: checked } do %><%= button_to "Check backups now", check_backups_instance_path(instance), class: "bs" %><% end %>
+    <% kept = (inputs["keep_full"].presence || 4).to_i %>
+    <%= render layout: "shared/setting", locals: { title: "Schedule",
+          state: pgbackrest ? "Daily at #{inputs['at']} UTC, full on Sundays, kept about #{pluralize(kept, 'week')}" : "#{(inputs['interval'] || 'daily').capitalize} at #{inputs['at']} UTC" } do %>
+      <%= link_to "Edit schedule", settings, id: "pg_backup_settings", class: "bs" %>
+    <% end %>
+    <%= render layout: "shared/setting", locals: { title: "Restore", state: "To a new database, or over one that is there" } do %>
+      <%= link_to "Restore…", instance_path(instance, tab: "postgres", dialog: "restore", anchor: "backups"), id: "pg_restore", class: "bs bad" %>
+    <% end %>
   <% else %>
-    <p><%= status(:warn, inputs ? "backup_agent's method #{inputs['method'].inspect} isn't one the console knows" : "No backup policy on main") %></p>
-    <p class="pg-small mt-1">Backups go to the Backup bucket by pg_dump on a schedule or by pgBackRest with continuous WAL. Edit settings opens a change of the backup_agent service.</p>
-    <div class="pg-actions">
-      <%= link_to "Edit settings", instance_path(instance, tab: "postgres", dialog: "backup_settings", anchor: "backups"), id: "pg_backup_settings", class: "btn-outline btn-sm2" %>
-    </div>
+    <div class="it"><%= list_tile(:warning, :amb) %><strong><%= inputs ? "backup_agent's method #{inputs['method'].inspect} isn't one the console knows" : "No backup policy on main" %></strong>
+      <%= link_to "Edit settings", settings, id: "pg_backup_settings", class: "bs" %></div>
   <% end %>
   <% unless policy.bucket.set_up? %>
-    <p class="pg-small mt-2">Backups need the Backup bucket: <%= link_to "set it up in Settings, Integrations", integrations_path, class: "text-primary" %> before applying a policy.</p>
+    <p class="note">Backups need the Backup bucket: <%= link_to "set it up in Settings, Integrations", integrations_path, class: "lk" %> before applying a policy.</p>
   <% end %>
   <% if (reason = policy.refusal) %>
-    <p class="pg-small mt-2"><%= reason %><% if policy.pending_change %> <%= link_to "Open change ##{policy.pending_change.id}", change_request_path(policy.pending_change), class: "text-primary" %><% end %></p>
+    <p class="note"><%= reason %><% if policy.pending_change %> <%= link_to "Open change ##{policy.pending_change.id}", change_request_path(policy.pending_change), class: "lk" %><% end %></p>
+  <% end %>
+  <% if known %>
+    <%= render layout: "shared/details", locals: { id: "backup_details" } do %>
+      <dl class="kvs">
+        <dt>Method</dt><dd><%= pgbackrest ? "pgBackRest" : "pg_dump" %><small><%= pgbackrest ? "Full on Sundays, differential other days, WAL continuously" : "A full dump #{inputs['interval'] || 'daily'}" %></small></dd>
+        <dt>Kept</dt><dd><%= pgbackrest ? "#{pluralize(kept, 'full backup')}, about #{pluralize(kept, 'week')}" : "By the bucket's lifecycle rules" %></dd>
+        <dt>Databases</dt><dd class="mono"><%= Array(inputs["databases"]).join(", ") %></dd>
+        <dt>Repository</dt><dd><span class="mono"><%= pg_repository(inputs, instance) %></span><small>Backup bucket integration</small></dd>
+        <dt>Encryption</dt><dd><%= pg_encryption(inputs) %></dd>
+      </dl>
+    <% end %>
   <% end %>
 </section>
