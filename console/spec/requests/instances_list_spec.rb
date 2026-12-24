@@ -120,6 +120,15 @@ RSpec.describe "Instances list", :signed_in, type: :request do
     expect(status("zulu")).to eq([ "bad", "2 changes didn't finish #{ChangeTitle.new(waiting).now} and 1 more", activity_path(tenant: "legacy/fleet", instance: "legacy/fleet/zulu") ])
   end
 
+  it "says that it is suspended, or in a state nobody knows, before a warning, and counts the rest, whether it is off too" do
+    { "paused" => "suspended", "lost" => nil, "dark" => "off" }.each { |name, power_state| instance(name, power_state:).then { filled(name, 85) } }
+    get instances_path
+    expect(%w[paused lost dark].map { status(_1).first(2) }).to eq([ [ "warn", "Suspended 1 more" ], [ "warn", "State not known 1 more" ], [ "warn", "Disk filling up 85% used; off" ] ])
+    troubled("zulu", power_state: "suspended")
+    get instances_path
+    expect(status("zulu").first(2)).to eq([ "bad", "Services couldn't be checked Checked about 2 hours ago; 3 more" ]) # a failure first; suspended, its backup and its disk are the rest
+  end
+
   it "says what is under way, and of the rest only what has been read" do
     instance("changing")
     change = change!("changing", state: "applying", merge_sha: "b" * 40)
@@ -134,7 +143,7 @@ RSpec.describe "Instances list", :signed_in, type: :request do
     get instances_path
     dump("states")
     expect(status("changing")).to eq([ "run", "Change under way #{ChangePage.new(change).title.doing}", change_request_path(change) ])
-    expect(status("drifted")).to eq([ "warn", "Changed outside the console 1 difference", instance_path(drifted, tab: "overview") ])
+    expect(status("drifted")).to eq([ "warn", "Changed outside the console 1 difference", instance_path(drifted, tab: "overview", anchor: "drift_heading") ])
     expect(%w[early fresh old orphan paused twin].map { status(_1).first(2) }).to eq([ [ "warn", "Not created yet" ], [ "idle", "Not read yet" ], [ "warn", "Last read 9 days ago" ], [ "warn", "No longer in git" ], [ "warn", "Suspended" ], %w[off Off] ])
     expect(names).to eq(%w[drifted early old orphan paused changing fresh twin])
   end
@@ -256,7 +265,9 @@ RSpec.describe "Instances list", :signed_in, type: :request do
     expect(page.at_css("#instance_filters a.clear")).to be_nil
     get instances_path(tenant: "fleet")
     expect(page.at_css("a.btn[href='#{new_vm_request_path(tenant: 'fleet')}']").text).to eq("Request instance")
-    expect(text("#no_match")).to eq("Nothing matchesShow all")
+    expect(page.at_css("#no_match a")["href"]).to eq(instances_path) # nothing else narrows it
+    get instances_path(tenant: "fleet", q: "nowhere")
+    expect(page.at_css("#no_match a")["href"]).to eq(instances_path(tenant: "fleet"))
   end
 
   it "sorts by name, size or status when a head is chosen, saying so on that head only" do

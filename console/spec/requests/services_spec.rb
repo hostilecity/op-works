@@ -77,9 +77,11 @@ RSpec.describe "Services", :signed_in, type: :request do
   describe "Check now feedback" do
     def head = page.at_css("#services_check")
 
-    def rail_link = page.css(".signal-rail a").find { _1.at_css("span").text == "Services" }
-
-    def rail_services = rail_link.css("span").map { _1.text.squish }.reject(&:empty?).first(3).join(" | ")
+    # What the Overview's Health card says of its services.
+    def health
+      get instance_path(fleet)
+      page.at_css("#health_services .ht small")
+    end
 
     before do
       StoredCatalog.record!(catalog:, commit_sha: "c" * 40)
@@ -95,9 +97,8 @@ RSpec.describe "Services", :signed_in, type: :request do
       expect(link["href"]).to eq(run_path(check.run))
       expect(link.at_css("time").to_h).to include("datetime" => "2026-12-17T10:00:00Z", "title" => "17 Dec 10:00 UTC")
       expect(head.text).to include("As they should be")
-      rail = rail_link
-      expect(rail.at_css("time").to_h).to include("datetime" => "2026-12-17T10:00:00Z", "title" => "17 Dec 10:00 UTC")
-      expect(rail.at_css("time").text).to eq("Checked about 2 hours ago")
+      travel_to(Time.utc(2026, 12, 17, 12, 5)) { expect(health.text).to eq("As they should be, checked about 2 hours ago") }
+      expect(health.at_css("time").to_h).to include("datetime" => "2026-12-17T10:00:00Z", "title" => "17 Dec 10:00 UTC")
     end
 
     it "shows Checking and the new run after Check now, then the new result once that run ends" do
@@ -105,7 +106,8 @@ RSpec.describe "Services", :signed_in, type: :request do
       old.update!(checked_at: 3.hours.ago)
       get instance_path(fleet, tab: "services")
       expect(head.text).to include("Check failed")
-      expect(rail_services).to start_with("Services | Check failed")
+      expect(health.text).to eq("Check failed about 3 hours ago (needs attention)")
+      get instance_path(fleet, tab: "services")
 
       post check_services_instance_path(fleet)
       run = Run.last
@@ -114,9 +116,6 @@ RSpec.describe "Services", :signed_in, type: :request do
       expect(head.text).not_to include("Check failed")
       expect(head.at_css("#services_check_run")["href"]).to eq(run_path(run))
       expect(head.at_css("strong").text).to eq("Checking")
-      expect(page.at_css("#services_check").text).to include("Checking")
-      expect(rail_services).to eq("Services | 1 service, checking | Started less than a minute ago")
-      expect(page.css(".signal-rail .signal-fail")).to be_empty
       # The page listens for runs, so the worker's claim and finish refresh it (Run#broadcast_state).
       expect(page.css("turbo-cable-stream-source").map { Turbo::StreamsChannel.verified_stream_name(_1["signed-stream-name"]) }).to include("runs")
 
@@ -130,9 +129,8 @@ RSpec.describe "Services", :signed_in, type: :request do
       get instance_path(fleet, tab: "services")
       expect(head.text.squish).to include("As they should be Checked less than a minute ago")
       expect(head.at_css("#services_check_run")["href"]).to eq(run_path(run))
-      expect(page.at_css("#services_check").text).to include("As they should be")
-      expect(rail_services).to eq("Services | 1 service, in sync | Checked less than a minute ago")
       expect(page.css("turbo-cable-stream-source").map { Turbo::StreamsChannel.verified_stream_name(_1["signed-stream-name"]) }).not_to include("runs")
+      expect(health.text).to eq("As they should be, checked less than a minute ago")
     end
 
     it "says so in a service's About card too, on its own tab" do
@@ -150,13 +148,13 @@ RSpec.describe "Services", :signed_in, type: :request do
       expect(about.call.at_css("#about_check_run")["href"]).to eq(run_path(run))
     end
 
-    it "keeps another reason on the rail while a check is on its way, and the last result on Instances" do
+    it "says a check is on its way in place of what the last one found, but not of the fleet agent, and the last result on Instances" do
       checked("fleet", "failed")
       fleet.update!(fleet_host_id: 7, fleet_liveness: "stale", fleet_read_at: Time.current)
       InstanceService.for(fleet).update!(services: { "docker" => {}, ServiceCatalog::FLEET_AGENT => {} })
       Runs.check_services!(tenant: "legacy/fleet", name: "fleet", actor: operator)
-      get instance_path(fleet, tab: "services")
-      expect(rail_services).to start_with("Services | Agent stale")
+      expect(health.text).to eq("Checking now")
+      expect(page.at_css("#health_agent .ht small").text).to eq("Stale in fleet-cmdb (needs attention)")
       get instances_path
       expect(page.text).to include("Services couldn't be checked")
     end

@@ -1,18 +1,25 @@
 require "rails_helper"
 
-# The instance page's header, health rail and tabs (INSTANCE-REDESIGN; mockups instance-v2-*.html).
+# The instance page's header, banner, facts, tabs and Overview (NEW-LOOK; mockup instance-page-v3.html).
 RSpec.describe "Instance page", :signed_in, type: :request do
   def page = Nokogiri::HTML(response.body)
 
-  # Each signal as "Label | value | detail", with its level from the mark's class.
-  def rail = page.css(".signal-rail li a").map { [ _1["class"][/signal-(\w+)\z/, 1], _1.xpath("./span").map { |s| s.text.squish }.join(" | ") ] }
+  COLORS = { "grn" => :ok, "amb" => :warn, "red" => :fail, "gry" => :none }.freeze
 
-  def tabs = page.css("nav[aria-label] a.tab-link").map { [ _1.text.squish, _1["aria-current"] ] }
+  # The Health card's rows: { what => [ its tile's level, its words, where it leads ] }.
+  def health = page.css(".hrs .hr").to_h { [ _1["id"].delete_prefix("health_").to_sym, [ COLORS.fetch(_1.at_css(".ico")["class"].split.last), _1.at_css(".ht small").text.squish, _1.at_css(".hit")&.[]("href") ] ] }
+
+  # The one banner: [ kind, title, detail, where it leads ].
+  def banner = page.at_css(".ask")&.then { [ _1["class"].delete_prefix("ask "), _1.at_css("strong").text, _1.at_css("small")&.text&.squish, _1["href"] ] }
+
+  def facts = page.css(".facts > div").to_h { [ _1.at_css("dt").text, _1.at_css("dd").xpath(".//text()[not(ancestor::*[@aria-hidden])]").map { |t| t.text.squish }.reject(&:empty?) ] }
+
+  def tabs = page.css("nav.tabs a").map { [ _1.text.squish, _1["aria-current"] ] }
 
   let(:fleet) do
     Instance.create!(tenant: "legacy/fleet", name: "fleet", address: "module.fleet", in_git: true, in_state: true, power_state: "on", num_cpus: 2,
                      memory_mb: 4096, disk_gb: 40, ipv4: "192.0.2.21", dns_name: "fleet-vm.example.net", os: "Debian 13",
-                     observed_at: Time.utc(2026, 12, 4, 14, 2), protected: true)
+                     observed_at: 5.minutes.ago, protected: true)
   end
   let(:run) { Run.create!(job_type: "plan", parameters: { "root" => "legacy/fleet" }, root: "legacy/fleet", state: "succeeded", **Run.starter_columns(Audit::SYSTEM)) }
 
@@ -23,16 +30,38 @@ RSpec.describe "Instance page", :signed_in, type: :request do
   it "heads the page with its state, protection, facts and actions, and opens on Overview" do
     get instance_path(fleet)
     expect(response).to have_http_status(:ok)
-    expect(page.text).to include("Running", "Protected")
-    expect(page.css("dl div").map { _1.css("dt, dd").map(&:text).join(" ").squish })
-      .to eq([ "Tenant fleet (Legacy) Legacy", "Address fleet-vm.example.net, 192.0.2.21", "Size, as vSphere reports 2 vCPU, 4 GB, 40 GB", "Operating system Debian 13", "Network Not recorded: created before the console" ])
-    expect(page.css("a.btn-outline").map { [ _1.text, _1["href"] ] }).to be_empty # Resize is on Settings (SETTINGS-TAB)
+    expect(page.at_css("h1").text).to eq("fleet")
+    expect(page.at_css(".top p").text.squish).to eq("Running in fleet (Legacy) Legacy Protected")
+    expect(page.at_css(".back")["href"]).to eq(instances_path)
+    expect(facts).to eq("Address" => [ "fleet-vm.example.net", "192.0.2.21" ], "Size" => [ "2 vCPU, 4 GB", "40 GB disk" ], "System" => [ "Debian 13" ],
+                        "Tenant" => [ "fleet", "(Legacy)", "Not recorded", ": created before the console" ])
+    expect(page.at_css(".cp").to_h).to include("hidden" => "", "aria-label" => "Copy fleet-vm.example.net") # shown by its script
     # No Backups tab: backups are part of PostgreSQL (SERVICES-MARKETPLACE), whose tab comes once it is applied. No Access
-    # tab (ACCESS-PORTS): its exposed ports are on the Overview's Network card.
+    # tab (ACCESS-PORTS): who can reach it is on Overview, its rules on its tenant's Access tab.
     expect(tabs).to eq([ [ "Overview", "page" ], [ "Services", nil ], [ "Disks", nil ], [ "Settings", nil ] ])
-    expect(page.at_css("#drift_heading").text).to eq("Configuration")
-    expect(page.at_css("#details_heading, #agent_heading")).to be_present
-    expect(page.at_css("#services_heading, #resize_heading, #backups_heading")).to be_nil
+    expect(page.css(".card h2").map(&:text)).to eq([ "Health", "Who can reach it", "Recent changes" ])
+    expect(banner).to be_nil
+  end
+
+  it "says what a size, an address and a network are when they aren't all known, and adds up its disks" do
+    new_tenant!("shop", posture: "protected", subnet: "10.28.192.0/28", interface_identifier: "opt9")
+    web = placed_vm!("shop", "web-1")
+    web.update!(num_cpus: 2, memory_mb: 4096, disk_gb: 40, ipv4: nil, power_state: "off")
+    volume = ->(name, **sizes) { Volume.create!(tenant: "shop", address: "module.x.#{name}", path: "x/#{name}.vmdk", name:, instance_name: "web-1", observed_at: Time.current, **sizes) }
+    volume.("logs", real_gb: 20)
+    get instance_path(web)
+    expect(facts).to include("Size" => [ "2 vCPU, 4 GB", "60 GB in 2 disks" ], "Tenant" => [ "shop", "Protected network" ])
+    expect(facts["Address"].last).to eq("No IP while stopped")
+    expect(page.at_css(".top p").text.squish).to eq("Stopped in shop")
+    expect(banner).to eq([ "warn", "web-1 is off", nil, nil ])
+    volume.("data")
+    web.update!(in_state: false)
+    get instance_path(web)
+    expect(facts["Size"].last).to eq("40 GB and 2 volumes, as the plan declares")
+    expect(page.at_css(".top p").text.squish).to eq("Not created yet, in shop")
+    web.update!(dns_name: nil, ipv4: "10.28.192.2")
+    get instance_path(web)
+    expect(facts["Address"]).to eq([ "10.28.192.2" ])
   end
 
   it "shows each tab's cards and only those, and falls back to Overview for an unknown tab" do
@@ -40,7 +69,7 @@ RSpec.describe "Instance page", :signed_in, type: :request do
       get instance_path(fleet, tab:)
       expect(tabs.to_h.key("page")).to eq(tab.capitalize)
       headings.each { expect(page.at_css("##{_1}")).to be_present, "#{tab}: #{_1}" }
-      expect(page.at_css("#drift_heading")).to be_nil
+      expect(page.at_css("#health_heading")).to be_nil
       expect(page.at_css("#sizes_heading")).to be_nil # disks are on the Disks tab (INSTANCE-DISKS-TAB)
     end
     get instance_path(fleet, tab: "nope")
@@ -52,159 +81,214 @@ RSpec.describe "Instance page", :signed_in, type: :request do
 
   def dump(name) = ENV["RUN_DUMPS"] && File.write(File.join(ENV["RUN_DUMPS"], "#{name}.html"), response.body)
 
-  def backup_check(state, at: 2.hours.ago) = BackupCheck.create!(tenant: "legacy/fleet", name: "fleet", kind: "status", state:, summary: "#{state}.", checked_at: at)
+  def backup_check(state, at: 2.hours.ago, last_backup_at: nil) = BackupCheck.create!(tenant: "legacy/fleet", name: "fleet", kind: "status", state:, summary: "#{state}.", checked_at: at, last_backup_at:)
 
   def service_check(state, at: 1.hour.ago) = ServiceCheck.create!(tenant: "legacy/fleet", name: "fleet", run:, state:, changed_tasks: state == "drifted" ? 3 : 0, checked_at: at)
 
-  it "says what it doesn't know yet on the rail, linking each signal to its tab: no Backups or Fleet agent signals (owner, 2026-12-17)" do
+  it "says what it doesn't know yet, never as if it were fine, each row leading to its tab" do
     get instance_path(fleet)
-    expect(rail).to eq([ [ "ok", "Configuration | In step | Checked 4 Dec 14:02 UTC" ], [ "none", "Services | Not recorded | The next plan records them" ],
-                         [ "none", "Disk | Not measured | Read daily over SSH" ] ])
-    expect(page.css(".signal-rail a").map { _1["href"][/tab=(\w+)/, 1] }).to eq(%w[overview services disks])
-    expect(page.css(".signal-rail a").last["href"]).to eq(instance_path(fleet, tab: "disks"))
-    expect(page.at_css(".signal-rail").text).not_to include("needs attention", "Backups", "Fleet agent")
+    expect(health).to eq(disks: [ :none, "Not measured yet", instance_path(fleet, tab: "disks") ], services: [ :none, "Not recorded", instance_path(fleet, tab: "services") ],
+                         configuration: [ :ok, "Nothing changed outside the console", nil ])
+    expect(page.at_css("#health_disks .mb").text.squish).to eq("SystemNot measured")
+    expect(page.at_css(".hrs").text).not_to include("needs attention")
+    fleet.update!(observed_at: nil, last_plan_run: run)
+    get instance_path(fleet)
+    expect(health[:configuration]).to eq([ :none, "Not read yet", run_path(run) ])
+    expect(page.at_css("#instance_state").text).to eq("Not read yet")
   end
 
-  it "marks drift, a drifted service and a filling disk, and says so in words" do
+  it "marks drift, a drifted service and a filling disk, says so in words, and leads with the most urgent" do
     fleet.update!(drift: [ { "kind" => "outside", "setting" => "Memory", "from" => "4 GB", "to" => "6 GB" } ])
     services("docker" => {})
     service_check("drifted")
     disk(20.gigabytes, 40.gigabytes, days_ago: 60)
     disk(36.gigabytes, 40.gigabytes)
     get instance_path(fleet)
-    expect(rail).to eq([ [ "warn", "Configuration | 1 difference (needs attention) | Checked 4 Dec 14:02 UTC" ],
-                         [ "warn", "Services | 3 tasks would change (needs attention) | Checked about 1 hour ago" ],
-                         [ "fail", "Disk | 90% used (needs attention) | Fills by #{SizeSample.series_for('legacy/fleet', 'fleet').first.full_at.utc.to_date.to_fs(:long)}" ] ])
+    full = SizeSample.series_for("legacy/fleet", "fleet").first.full_at.utc.to_date.to_fs(:long)
+    expect(health).to eq(disks: [ :fail, "Almost out of disk, fills by #{full} (needs attention)", instance_path(fleet, tab: "disks") ],
+                         services: [ :warn, "3 tasks would change, checked about 1 hour ago (needs attention)", instance_path(fleet, tab: "services") ],
+                         configuration: [ :warn, "1 difference (needs attention)", instance_path(fleet, tab: "overview", anchor: "drift_heading") ])
+    expect(page.at_css("#health_disks .mb").text.squish).to eq("System90%")
+    expect(page.at_css("#health_disks .ub rect.hot")["width"]).to eq("90.0%")
+    expect(page.at_css("#drift_heading")).to be_present
+    expect(banner).to eq([ "bad", "Almost out of disk", "90% used; 2 more", instance_path(fleet, tab: "disks") ])
+    expect(tabs.map(&:first)).to eq([ "Overview1, 1 needs you", "Services1, 1 needs you", "Disks1, 1 needs you", "Settings" ])
+    # The list says the same.
+    get instances_path
+    expect(page.at_css("#instance_#{fleet.id} .stt").text.squish).to eq("Almost out of disk 90% used; 2 more")
   end
 
-  describe "the Services signal, which sums up the services, PostgreSQL's backups and the fleet agent" do
-    def signal = rail[1]
+  describe "with a change of its own" do
+    def change!(state, **attributes)
+      ChangeRequest.new(root: "legacy/fleet", title: "Resize fleet", kind: "resize", state:, files: [ { "write" => { "name" => "fleet" } } ], **ChangeRequest.requested_by(operator), **attributes).tap do |change|
+        change.target_path = Generated::Writer.path_for("legacy/fleet", "fleet")
+        change.save!(validate: false)
+      end
+    end
 
-    def href = page.css(".signal-rail a")[1]["href"]
+    it "leads with one to approve, lists the newest four and links to them all" do
+      5.times { |i| change!("applied", created_at: (i + 1).days.ago) }
+      waiting = change!("waiting_for_approval")
+      get instance_path(fleet)
+      expect(banner).to eq([ "wait", "Approve a change", "Resize fleet", change_request_path(waiting) ])
+      expect(page.css(".rc li").map { _1.at_css("small").text.squish }).to eq([ "Waiting for you", *[ 1, 2, 3 ].map { |i| "#{i == 1 ? 'Yesterday' : i.days.ago.utc.strftime('%-d %b')}, #{operator.email}" } ])
+      expect(page.css(".rc a").first["href"]).to eq(change_request_path(waiting))
+      expect(page.at_xpath("//h2[text()='Recent changes']/following-sibling::span/a")["href"]).to eq(activity_path(instance: "legacy/fleet/fleet"))
+    end
 
-    before { services("docker" => {}, "postgres" => {}, "backup_agent" => { "databases" => [ "fleet" ] }) }
+    it "says what came of one that isn't done" do
+      change!("rejected")
+      get instance_path(fleet)
+      expect(page.at_css(".rc small").text.squish).to eq("Rejected, less than a minute ago, #{operator.email}")
+      expect(banner).to be_nil
+    end
+  end
 
-    it "says in sync when nothing needs attention" do
+  describe "its services, backups and fleet agent, each a row of its own" do
+    let(:installed) { { "docker" => {}, "postgres" => {}, "backup_agent" => { "databases" => [ "fleet" ] } } }
+    let(:backups) { instance_path(fleet, tab: "postgres", anchor: "backups") }
+
+    def nights = page.at_css("#health_backups .nt")
+
+    before { services(installed) }
+
+    it "says when all is well, with the last backup and check" do
       service_check("in_sync", at: 1.day.ago)
-      backup_check("ok")
+      backup_check("ok", last_backup_at: 5.hours.ago)
       disk(10.gigabytes, 40.gigabytes)
       get instance_path(fleet)
-      dump("rail-ok")
-      expect(signal).to eq([ "ok", "Services | 3 services, in sync | Checked 1 day ago" ])
-      expect(href).to eq(instance_path(fleet, tab: "services"))
+      dump("health-ok")
+      expect(health.transform_values { _1.first(2) }).to eq(backups: [ :ok, "Last one about 5 hours ago" ], disks: [ :ok, "Enough room" ], services: [ :ok, "As they should be, checked 1 day ago" ],
+                                                            configuration: [ :ok, "Nothing changed outside the console" ])
+      expect(health[:backups].last).to eq(backups)
+      expect(banner).to be_nil
+      BackupCheck.update_all(last_backup_at: nil)
+      get instance_path(fleet)
+      expect(health[:backups].first(2)).to eq([ :ok, "As they should be" ])
     end
 
-    it "shows a backup waiting, a backup problem, or a failed backup check, on the PostgreSQL tab's Backups card" do
-      service_check("in_sync")
+    it "says when a disk would be full, and when its size is old" do
+      disk(10.gigabytes, 40.gigabytes, days_ago: 80)
+      disk(20.gigabytes, 40.gigabytes)
+      get instance_path(fleet)
+      expect(health[:disks].first(2)).to eq([ :ok, "Not full before #{SizeSample.series_for('legacy/fleet', 'fleet').first.full_at.utc.strftime('%B %Y')}" ])
+      SizeSample.update_all("taken_at = taken_at - interval '5 days'")
+      get instance_path(fleet)
+      expect(health[:disks].first(2)).to eq([ :none, "Last read 5 days ago" ])
+    end
+
+    it "shows a backup waiting, a problem, a failed check or a failed restore test, as the bell does" do
       backup_check("waiting", at: 3.hours.ago)
       get instance_path(fleet)
-      expect(signal).to eq([ "warn", "Services | Backup waiting (needs attention) | Checked about 3 hours ago" ])
-      expect(href).to eq(instance_path(fleet, tab: "postgres", anchor: "backups"))
-      backup_check("problem")
+      expect(health[:backups]).to eq([ :warn, "Backup waiting (needs attention)", backups ])
+      backup_check("problem", last_backup_at: 2.days.ago)
       get instance_path(fleet)
-      dump("rail-backups-problem")
-      expect(signal).to eq([ "fail", "Services | Backup problem (needs attention) | Checked about 2 hours ago" ])
-      expect(href).to eq(instance_path(fleet, tab: "postgres", anchor: "backups"))
-      backup_check("failed", at: Time.current)
+      dump("health-backups-problem")
+      expect(health[:backups]).to eq([ :fail, "Backup problem, last one 2 days ago (needs attention)", backups ])
+      expect(banner).to eq([ "bad", "Backup problem", "Checked about 2 hours ago", backups ])
+      backup_check("failed", at: 1.minute.ago)
       get instance_path(fleet)
-      expect(signal).to eq([ "fail", "Services | Backup check failed (needs attention) | Checked less than a minute ago" ])
+      expect(health[:backups].first(2)).to eq([ :fail, "Backup check failed (needs attention)" ])
+      backup_check("ok", at: Time.current)
+      BackupCheck.create!(tenant: "legacy/fleet", name: "fleet", kind: "restore_test", state: "failed", summary: "It didn't start.", checked_at: Time.current)
+      get instance_path(fleet)
+      expect(health[:backups].first(2)).to eq([ :fail, "Restore test failed (needs attention)" ])
+      expect(banner.first(2)).to eq([ "bad", "Restore test of fleet failed" ])
     end
 
-    it "puts a failure before a warning, and a check before backups at the same level, counting what waits behind it" do
+    it "says a database without a policy isn't copied anywhere, and shows no nights" do
+      InstanceService.for(fleet).update!(services: { "postgres" => {} })
+      get instance_path(fleet)
+      expect(health[:backups]).to eq([ :warn, "Its database isn't copied anywhere (needs attention)", backups ])
+      expect(nights).to be_nil
+      expect(banner).to eq([ "warn", "fleet has no backup", "Its database isn't copied anywhere", backups ])
+    end
+
+    it "shows no Backups row without a database, whatever an old check said" do
+      backup_check("problem")
+      InstanceService.for(fleet).update!(services: { "docker" => {} })
+      get instance_path(fleet)
+      expect(health.keys).to eq(%i[disks services configuration])
+    end
+
+    it "shows the last 14 nights, the same in words" do
+      get instance_path(fleet)
+      expect(health[:backups].first(2)).to eq([ :none, "Not checked yet" ])
+      expect(nights["aria-label"]).to eq("Last 14 nights: 14 with nothing recorded")
+      backup_check("problem", at: Time.current)
+      get instance_path(fleet)
+      expect(nights.css("i").map { _1["class"] }).to eq([ nil ] * 13 + [ "bad" ])
+      expect(nights["aria-label"]).to eq("Last 14 nights: 1 with a problem, 13 with nothing recorded")
+    end
+
+    it "keeps the services' own state apart from the backups' and the agent's" do
       service_check("drifted")
       backup_check("problem")
       get instance_path(fleet)
-      expect(signal).to eq([ "fail", "Services | Backup problem (needs attention) | Checked about 2 hours ago; 1 more" ])
+      expect(health[:services].first(2)).to eq([ :warn, "3 tasks would change, checked about 1 hour ago (needs attention)" ])
       service_check("failed", at: Time.current)
       get instance_path(fleet)
-      expect(signal).to eq([ "fail", "Services | Check failed (needs attention) | Checked less than a minute ago; 1 more" ])
-      expect(href).to eq(instance_path(fleet, tab: "services"))
+      expect(health[:services].first(2)).to eq([ :fail, "Check failed less than a minute ago (needs attention)" ])
+      service_check("in_sync", at: Time.current)
+      get instance_path(fleet)
+      expect(health[:services].first).to eq(:ok)
+      ServiceCheck.delete_all
+      get instance_path(fleet)
+      expect(health[:services].first(2)).to eq([ :none, "Not checked yet" ])
+      Run.create!(job_type: "service_check", parameters: { "instance" => "fleet" }, root: "legacy/fleet", state: "running", started_at: Time.current, **Run.starter_columns(Audit::SYSTEM))
+      get instance_path(fleet)
+      expect(health[:services].first(2)).to eq([ :none, "Checking now" ])
     end
 
-    it "shows a backup problem before the services are checked" do
-      backup_check("problem")
-      get instance_path(fleet)
-      expect(signal).to eq([ "fail", "Services | Backup problem (needs attention) | Checked about 2 hours ago" ])
-    end
-
-    # The agent card's words and its status mark's colour (nil when neutral).
-    def card_mark
-      card = page.at_css("[aria-labelledby=agent_heading] p")
-      [ card.text.squish, card.at_css("svg > :first-child")&.[]("fill") ]
-    end
-
-    it "fails for an installed fleet agent offline in fleet-cmdb and warns for one stale, as the worker last read it, on its card" do
-      service_check("in_sync")
-      InstanceService.for(fleet).update!(services: { "docker" => {}, "postgres" => {}, "backup_agent" => { "databases" => [ "fleet" ] }, "fleet_agent" => {} })
-      fleet.update!(fleet_host_id: 7, fleet_liveness: "offline", fleet_read_at: 1.hour.ago)
-      get instance_path(fleet)
-      dump("rail-agent-offline")
-      expect(signal).to eq([ "fail", "Services | Agent offline (needs attention) | As fleet-cmdb reports" ])
-      expect(href).to eq(instance_path(fleet, tab: "overview", anchor: "agent_heading"))
-      expect(card_mark).to eq([ "Offline in fleet-cmdb", "var(--color-fail)" ])
-      fleet.update!(fleet_liveness: "stale")
-      get instance_path(fleet)
-      expect(signal).to eq([ "warn", "Services | Agent stale (needs attention) | As fleet-cmdb reports" ])
-      expect(card_mark).to eq([ "Stale in fleet-cmdb", "var(--color-warn)" ])
-      { "online" => [ "Online in fleet-cmdb", "var(--color-ok)" ], "pending" => [ "Pending in fleet-cmdb", nil ], "active" => [ "Enrolled, no heartbeat yet", nil ] }.each do |liveness, mark|
-        fleet.update!(fleet_liveness: liveness)
+    it "shows an installed fleet agent as the worker last read it, at the anchor the bell leads to" do
+      InstanceService.for(fleet).update!(services: installed.merge("fleet_agent" => {}))
+      { "offline" => [ :fail, "Offline in fleet-cmdb (needs attention)" ], "stale" => [ :warn, "Stale in fleet-cmdb (needs attention)" ], "online" => [ :ok, "Online in fleet-cmdb" ],
+        "pending" => [ :none, "Pending in fleet-cmdb" ], "active" => [ :none, "Enrolled, no heartbeat yet" ] }.each do |liveness, words|
+        fleet.update!(fleet_host_id: 7, fleet_liveness: liveness, fleet_read_at: 1.hour.ago)
         get instance_path(fleet)
-        expect(signal).to eq([ "ok", "Services | 4 services, in sync | Checked about 1 hour ago" ])
-        expect(card_mark).to eq(mark)
+        expect(health[:agent].first(2)).to eq(words)
       end
-      expect(page.at_css("[aria-labelledby=agent_heading] .dot-status.dot-off").text).to eq("Enrolled, no heartbeat yet") # neutral
-    end
-
-    it "says nothing of an offline host when the services file doesn't list the agent (removed, or never installed)" do
-      service_check("in_sync")
-      fleet.update!(fleet_host_id: 7, fleet_liveness: "offline", fleet_read_at: 1.hour.ago)
+      fleet.update!(fleet_liveness: "offline")
       get instance_path(fleet)
-      expect(signal).to eq([ "ok", "Services | 3 services, in sync | Checked about 1 hour ago" ])
-    end
-
-    it "says nothing of a backup check without a backup policy on main" do
-      service_check("in_sync")
-      backup_check("problem")
-      InstanceService.for(fleet).update!(services: { "docker" => {}, "postgres" => {} })
+      expect(banner).to eq([ "bad", "Fleet agent offline", nil, instance_path(fleet, tab: "overview", anchor: "agent_heading") ])
+      expect(page.at_css("#agent_heading").text).to eq("Fleet agent")
+      InstanceService.for(fleet).update!(services: installed) # removed: its host says nothing here
       get instance_path(fleet)
-      expect(signal).to eq([ "ok", "Services | 2 services, in sync | Checked about 1 hour ago" ])
+      expect(health.keys).not_to include(:agent)
     end
   end
 
-  it "covers the remaining rail states: gone from git, no checks yet, a hand-edited or empty services file" do
+  it "says when it isn't in git or in vSphere, and when its services file is edited or empty" do
     fleet.update!(in_git: false)
-    services("backup_agent" => { "databases" => [ "fleet" ] })
+    services("docker" => {})
     get instance_path(fleet)
-    expect(rail.map(&:last).first(2)).to eq([ "Configuration | No longer in git (needs attention) | Protected: never destroyed", "Services | 1 service | Not checked yet" ])
+    expect(health[:configuration].first(2)).to eq([ :warn, "No longer in git (needs attention)" ])
+    expect(page.at_css("[aria-labelledby=drift_heading]").text).to include("applying main would destroy it. A protected instance never is")
     fleet.update!(protected: false, in_git: true, in_state: false)
     InstanceService.for(fleet).update!(state: "edited", problem: "edited by hand")
-    backup_check("problem")
     get instance_path(fleet)
-    expect(rail.map(&:last).first(2)).to eq([ "Configuration | Not created yet (needs attention) | In git, created at the next apply",
-                                              "Services | Edited by hand (needs attention) | Not the console's file" ])
-    fleet.update!(in_git: false, in_state: true)
+    expect(health[:configuration].first(2)).to eq([ :warn, "Not created yet (needs attention)" ])
+    expect(health[:services].first(2)).to eq([ :warn, "Edited by hand (needs attention)" ])
     InstanceService.for(fleet).update!(state: "generated", services: {})
     get instance_path(fleet)
-    expect(rail.map(&:last).first(2)).to eq([ "Configuration | No longer in git (needs attention) | Applying main would destroy it", "Services | None | No services on main" ])
+    expect(health[:services].first(2)).to eq([ :none, "None installed" ])
   end
 
-  it "reads only the root filesystem, ignoring another one that fills, and doesn't call a stale reading current (owner, 2026-12-19)" do
-    SizeSample.create!(tenant: "legacy/fleet", name: "fleet", kind: "filesystem", subject: "/", bytes: 10.gigabytes, capacity: 40.gigabytes, taken_at: 30.days.ago)
-    SizeSample.create!(tenant: "legacy/fleet", name: "fleet", kind: "filesystem", subject: "/var", bytes: 20.gigabytes, capacity: 40.gigabytes, taken_at: 30.days.ago)
-    now = Time.current
-    SizeSample.create!(tenant: "legacy/fleet", name: "fleet", kind: "filesystem", subject: "/", bytes: 10.gigabytes, capacity: 40.gigabytes, taken_at: now)
-    SizeSample.create!(tenant: "legacy/fleet", name: "fleet", kind: "filesystem", subject: "/var", bytes: 36.gigabytes, capacity: 40.gigabytes, taken_at: now)
-    get instance_path(fleet)
-    expect(rail.last).to eq([ "ok", "Disk | 25% used | 10 GB of 40 GB" ]) # /var fills within days, but isn't a disk the console resizes
-    expect(page.css(".signal-rail a").last["href"]).to eq(instance_path(fleet, tab: "disks"))
-
-    SizeSample.delete_all
-    disk(36.gigabytes, 40.gigabytes, days_ago: 5)
-    get instance_path(fleet)
-    expect(rail.last).to eq([ "none", "Disk | 90% used | Last read 5 days ago" ])
-    disk(20.gigabytes, 40.gigabytes)
-    get instance_path(fleet)
-    expect(rail.last).to eq([ "ok", "Disk | 50% used | 20 GB of 40 GB" ])
+  it "reads the newest check, sizes and services once, however many there are" do
+    services("docker" => {}, "postgres" => {}, "backup_agent" => { "databases" => [ "fleet" ] })
+    reads = lambda do
+      count = 0
+      seen = ActiveSupport::Notifications.subscribe("sql.active_record") { |*, payload| count += 1 unless payload[:name] == "SCHEMA" || payload[:cached] }
+      get instance_path(fleet)
+      count
+    ensure
+      ActiveSupport::Notifications.unsubscribe(seen)
+    end
+    reads.call
+    before = reads.call
+    20.times { |i| backup_check("ok", at: i.days.ago, last_backup_at: i.days.ago) }
+    30.times { |i| disk((10 + i).gigabytes, 80.gigabytes, days_ago: 60 - i) }
+    expect(reads.call).to be <= before + 1 # the restore test's, once there is a check
   end
 
   it "says when a plan is running, and Refresh keeps the tab" do
@@ -214,7 +298,7 @@ RSpec.describe "Instance page", :signed_in, type: :request do
     plan = Run.create!(job_type: "plan", parameters: { "root" => "legacy/fleet" }, root: "legacy/fleet", state: "running", **Run.starter_columns(Audit::SYSTEM))
     StoredCatalog.record!(catalog: ServiceCatalog.new(Rails.root.join("..")), commit_sha: "a" * 40) # a service's tab is a role's name
     get instance_path(fleet, tab: "settings")
-    expect(rail.first.last).to eq("Configuration | In step | Planning now")
+        expect(tabs.to_h.key("page")).to eq("Settings")
     # As after an apply, whose refresh plan reads the VM again (owner, 2026-12-14): linked, and followed live until it ends.
     expect(page.at_css("#updating").text.squish).to eq("Updating from vSphere: Plan ##{plan.id} is reading fleet again. This page updates when it ends.")
     expect(page.at_css("#updating a")["href"]).to eq(run_path(plan))

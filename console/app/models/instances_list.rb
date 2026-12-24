@@ -22,13 +22,13 @@ class InstancesList
     troubled(row, :fail, :bad) || (RowStatus.waiting(waiting, all: :changes) if waiting) || under_way(row) || troubled(row, :warn, :warn) || unread(row) || calm(row)
   end
 
-  # What is wrong, then what more of it, and how much else is wrong.
+  # What is wrong, then what more of it, whether it is off too, and how much else is wrong.
   def troubled(row, level, kind)
     words, signal = row.trouble(level)
     return unless words
 
-    others = row.chips.sum { [ _1.reasons.size, 1 ].max } - (signal ? 1 : 0)
-    RowStatus.new(kind:, label: words, detail: [ signal&.more, ("#{others} more" if others.positive?) ].compact.join("; ").presence, target: ([ row.instance, signal ] if signal))
+    others = row.troubles.size - 1
+    RowStatus.new(kind:, label: words, detail: [ signal&.more, ("off" if row.stopped?), ("#{others} more" if others.positive?) ].compact.join("; ").presence, target: ([ row.instance, signal ] if signal))
   end
 
   def under_way(row)

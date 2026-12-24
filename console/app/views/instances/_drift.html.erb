@@ -4,13 +4,13 @@
 <% aside = capture do %><% if instance.last_plan_run %>Checked <%= clock(instance.observed_at) %> by <%= link_to "plan ##{instance.last_plan_run_id}", run_path(instance.last_plan_run_id) %><% end %><% end %>
 <%= render layout: "shared/card", locals: { title: "Configuration", id: "drift_heading", aside: aside.presence, css: "stack" } do %>
     <% if !instance.in_state %>
-      <p><%= status(:warn, "Not created yet") %> <span class="text-ink-soft">: in git, not in vSphere</span></p>
+      <p><%= status(:warn, "Not created yet: in git, not in vSphere") %></p>
       <p class="hint">Its instance file is merged; the instance is created when main is applied.</p>
     <% elsif !instance.in_git %>
-      <p><%= status(:warn, "No longer in git") %> <span class="text-ink-soft">: in vSphere, not in git</span></p>
+      <p><%= status(:warn, "No longer in git: in vSphere, not in git") %></p>
       <p class="hint">Its instance file was removed: applying main would destroy it.<%= " A protected instance never is (FR-1.2)." if instance.protected %></p>
     <% else %>
-      <p><%= status(:warn, "Drifted") %> <span class="text-ink-soft">: <%= pluralize(instance.drift.size, "difference") %></span></p>
+      <p><%= status(:warn, "Drifted: #{pluralize(instance.drift.size, "difference")}") %></p>
       <% [ [ "outside", "Changed in vSphere, outside Terraform", "Someone changed it by hand. A plan would put it back as git says.", "In state (last apply)", "In vSphere now" ],
            [ "unapplied", "In git, not applied yet", "A merged change waits for its apply.", "In vSphere", "In git" ] ].each do |kind, title, hint, from, to| %>
         <% rows = instance.drift_of(kind) %>
@@ -37,6 +37,6 @@
           </table>
         </div>
       <% end %>
-      <p class="hint">To clear it: change git to match vSphere through a pull request, or apply main (Phase 2). The console never changes the instance on its own.</p>
+      <p class="hint">To clear it: change git to match vSphere through a pull request, or apply main. The console never changes the instance on its own.</p>
     <% end %>
 <% end %>

@@ -41,15 +41,18 @@ module InstancesHelper
 
     def attention? = level.present?
 
-    # What is wrong with it at level, as [words, its signal, or nil for its state], or nil. Of one that no plan has read,
-    # only what its checks found. One that is off isn't in trouble for that.
-    def trouble(level)
+    # Everything wrong with it, as [level, words, its signal, or nil for its state], its state first: being suspended or in a
+    # state nobody knows, each signal, and each more reason of a signal's. Of one that no plan has read, only what its
+    # checks found. One that is off isn't in trouble for that, and one not created or not in git is its Configuration's to say.
+    def troubles
       read = instance.observed_at.present?
-      signal = chips.find { _1.level == level && (read || _1.label != "Configuration") }
-      return [ signal.words, signal ] if signal
-
-      [ state.last, nil ] if read && state.first == level && !stopped?
+      own = [ state.first, { "Unknown" => "State not known" }.fetch(state.last, state.last), nil ] if read && !stopped? && instance.in_state && instance.in_git && state.first.in?(%i[warn fail])
+      signals = chips.select { read || _1.label != "Configuration" }
+      [ own, *signals.map { [ _1.level, _1.words, _1 ] }, *signals.flat_map { |signal| signal.reasons.reject { _1.cause == signal.cause }.map { [ _1.level, _1.words, _1 ] } } ].compact
     end
+
+    # The first at level, as [words, its signal], or nil.
+    def trouble(level) = troubles.find { _1.first == level }&.drop(1)
 
     def stopped? = state.last == "Stopped"
   end

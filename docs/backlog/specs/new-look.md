@@ -37,7 +37,7 @@ Agreed with him too:
 4. A warning, then "Last read 9 days ago" from three days on.
 5. Not read yet, Off, or Healthy.
 
-- Under it is what more to say, and "2 more" when more is wrong. All of it is on the instance's page.
+- Under it is what more to say, "off" for an instance that is off too, and "2 more" when more is wrong. All of it is on the instance's page. Suspended, or a state nobody knows, comes before another warning.
 - **Needs attention** shows 1, 2 and 4. An instance that is off isn't among them: Off shows it.
 - **Sorting** is on the heads: Instance, Size and Status, which is the order without a choice, the most pressing first.
 - **The row's menu** has Reboot, Resize, Services and Retire, as before.
