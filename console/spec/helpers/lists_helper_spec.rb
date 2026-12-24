@@ -53,6 +53,11 @@ RSpec.describe ListsHelper, type: :helper do
     expect([ form.at_css("a.clear")["href"], form.at_css("#free").text, form.at_css("#free .d")["class"] ]).to eq([ "/things", "Not attached1", "d off" ])
   end
 
+  it "names a select by its name when it has no id of its own" do
+    row = filter_row(selects: [ { name: :type, label: "Type", options: helper.options_for_select([ [ "Any type", "" ] ]) } ])
+    expect(row.at_css("select")["id"]).to eq("type")
+  end
+
   it "shows no more of a filter row than a list has" do
     row = filter_row(search: { value: nil, placeholder: "Find a thing", id: "thing_q" })
     expect(row.css("form > *").map(&:name)).to eq(%w[label])
