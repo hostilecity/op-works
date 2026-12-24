@@ -63,17 +63,18 @@ RSpec.describe "Disks", :signed_in, type: :request do
     { "runner-1" => [ "build", { "docker" => {} } ], "db-1" => [ "shop", { "docker" => {}, "postgres" => { "data_volume" => "orders" } } ], "ledger-db" => [ "payments", { "postgres" => { "data_volume" => "ledger" } } ] }.each do |name, (tenant, services)|
       InstanceService.create!(tenant:, name:, state: "generated", services:, commit_sha: "a" * 40, synced_at: Time.current)
     end
+    full_on = ->(left, grown) { (60.0 * left / grown).days.from_now.utc } # to the hour: 8.2 days from an evening is the ninth day
     get disks_path
     dump("list")
     expect(rows.map { _1.at_css(".c-data").text.squish }).to eq([ "Docker data root", "Docker data root", "PostgreSQL data directory", "—", "PostgreSQL data directory", "—" ])
     expect(page.css(".cols span").map(&:text)).to eq([ "Disk", "Instance", "Use", "Full by", "Holds" ])
     said = rows.map { |row| %w[.c-disk .c-inst .c-use .c-full .c-act].map { row.at_css(_1).text.squish } }
     expect(said).to eq([
-      [ "System disk System, 40 GB, at /", "runner-1 build", "37.6 of 40 GB", 8.days.from_now.utc.strftime("%-d %B"), "Grow" ],
+      [ "System disk System, 40 GB, at /", "runner-1 build", "37.6 of 40 GB", full_on.(2.4, 17.6).strftime("%-d %B"), "Grow" ],
       [ "System disk System, 20 GB, at /", "db-1 shop", "7.6 of 20 GB", "Not soon", "" ],
-      [ "orders Volume, 100 GB, at /srv/orders", "db-1 shop", "71 of 100 GB", 82.days.from_now.utc.strftime("%B %Y"), "" ],
+      [ "orders Volume, 100 GB, at /srv/orders", "db-1 shop", "71 of 100 GB", full_on.(29, 21).strftime("%B %Y"), "" ],
       [ "System disk System, 40 GB, at /", "ledger-db payments", "12 of 40 GB", "Not soon", "" ],
-      [ "ledger Volume, 180 GB, at /srv/ledger", "ledger-db payments", "99 of 180 GB", 255.days.from_now.utc.strftime("%B %Y"), "" ],
+      [ "ledger Volume, 180 GB, at /srv/ledger", "ledger-db payments", "99 of 180 GB", full_on.(81, 19).strftime("%B %Y"), "" ],
       [ "old-stats Volume, 50 GB", "Not attached From stats-2, retired", "Not in use", "—", "Attach" ]
     ])
     expect(page.at_css("#disks_total").text).to start_with("430 GB on 6 disks, 227 GB of it used.")
