@@ -266,7 +266,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.ansible == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -278,7 +278,7 @@ jobs:
           /tmp/ansible/bin/ansible-galaxy collection install -r ansible/requirements.yml
           docker pull --quiet mirror.gcr.io/library/postgres:17
           docker tag mirror.gcr.io/library/postgres:17 postgres:17
-      - run: PATH="/tmp/ansible/bin:$PATH" python3 ansible/tests/real_postgres_move.py
+      - run: PATH="/tmp/ansible/bin:$PATH" python3 -u ansible/tests/real_postgres_move.py
 
   # The same move cut off by a real restart: a Debian VM on the runner, which loses its power in the middle of the switch.
   reboot:

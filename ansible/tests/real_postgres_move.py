@@ -133,7 +133,12 @@ class RealMoveTest(unittest.TestCase):
         inventory.write_text(json.dumps({group: {"hosts": {"here": {"ansible_connection": "local", "ansible_python_interpreter": "/usr/bin/python3"}}} for group in ("postgres", "backup_agent")}))
         env = dict(os.environ, ANSIBLE_CONFIG=str(self.dir / "ansible.cfg"), ANSIBLE_ROLES_PATH=str(ANSIBLE / "roles"), ANSIBLE_CALLBACK_RESULT_FORMAT="json", ANSIBLE_NOCOLOR="1", OP_WORKS_PGBACKREST_PASSPHRASE="only-for-this-test-" * 2)
         (self.dir / "ansible.cfg").write_text("")
-        done = sh("ansible-playbook", "-i", inventory, "--limit", "here", "--extra-vars", json.dumps(variables), file, check=False, cwd=ANSIBLE, env=env)
+        try:
+            done = sh("ansible-playbook", "-i", inventory, "--limit", "here", "--extra-vars", json.dumps(variables), file, check=False, cwd=ANSIBLE, env=env, timeout=780)
+        except subprocess.TimeoutExpired as late:
+            stands = root("sh", "-c", f"cat {STATE}/journal.json {STATE}/progress.json | cut -c1-600; docker ps --all; ps -eo pid,etime,args | grep -v ']$' | tail -60; "
+                                      f"journalctl --no-pager --lines 40 --unit {UNIT} --unit {BOOT}; docker logs --tail 20 postgres 2>&1", check=False).stdout
+            raise AssertionError(f"{file} {variables} didn't end: {(late.stdout or b'')[-3000:].decode()}\n{stands}") from None
         if check and done.returncode != 0:
             raise AssertionError(done.stdout[-6000:] + done.stderr[-3000:])
         return done
@@ -146,9 +151,9 @@ class RealMoveTest(unittest.TestCase):
         done = RealMoveTest.play(self, play, {"postgres_app_user": "app", "postgres_app_databases": ["app"], "postgres_app_password": PASSWORD, **placed})
         return re.findall(r"^TASK \[(.+?)\] \**\n(?:(?!TASK|PLAY).*\n)*?changed: ((?:(?!TASK|PLAY).*\n)*)", done.stdout, re.M)
 
-    def step(self, step, to=VOLUME, number=None, check=True):
+    def step(self, step, to=VOLUME, number=None, check=True, **more):
         there_, back = {"postgres_move_to_volume": VOLUME}, {"postgres_move_from_volume": VOLUME}
-        done = self.play("postgres_move.yml", {"postgres_move_step": step, "postgres_move_id": number or self.number, **(there_ if to else back)}, check=check)
+        done = self.play("postgres_move.yml", {"postgres_move_step": step, "postgres_move_id": number or self.number, **more, **(there_ if to else back)}, check=check)
         said = [json.loads(json.loads("{" + line.strip().rstrip(",") + "}")["msg"].split(" ", 1)[1]) for line in done.stdout.splitlines() if '"msg": "OP_WORKS_POSTGRES_MOV' in line]
         return said[-1], [one["doing"] for one in said if "doing" in one]
 
@@ -361,6 +366,26 @@ class RealMoveTest(unittest.TestCase):
         self.assertEqual(sh("docker", "inspect", "--format", "{{.State.StartedAt}}", "postgres").stdout, started)
         self.settled(SYSTEM)
 
+    def cancelled(self, state):
+        """A cancel, of a move to the volume: every step says state, and nothing is copied, stopped or started."""
+        def stands():
+            started = [sh("docker", "inspect", "--format", "{{.Id}} {{.State.StartedAt}} {{.RestartCount}}", name).stdout for name in ("postgres", "web")]
+            return started, root("sh", "-c", f"ls -d {SYSTEM}* /srv/{VOLUME}/postgresql/*").stdout, (COMPOSE / "postgres.yml").read_text()
+
+        was, rows = stands(), self.rows()
+        for step, says in state.items():
+            said, _ = self.step(step, "", number=self.number + 50, check=False, postgres_move_stays=True)
+            self.assertEqual(said["state"], says, step)
+            self.assertEqual(stands(), was, step)
+            self.assertFalse(there(f"{STATE}/journal.json"))
+        self.assertGreater(self.rows(), rows, "the app wrote all the while")
+        return said
+
+    def test_6b_a_cancel_with_the_data_on_the_old_disk_touches_nothing(self):
+        self.assertEqual(self.where(), SYSTEM)
+        self.cancelled({"check": "moved", "copy": "moved", "move": "moved"})
+        self.settled(SYSTEM)
+
     def test_7_after_all_that_it_still_moves(self):
         self.next()
         self.step("copy")
@@ -369,6 +394,12 @@ class RealMoveTest(unittest.TestCase):
         self.archived()
         self.replayed()
 
+
+    def test_7b_a_cancel_with_the_data_on_the_new_disk_says_so_and_touches_nothing(self):
+        self.assertEqual(self.where(), PLACED)
+        said = self.cancelled({"check": "ready", "copy": "elsewhere", "move": "elsewhere"})
+        self.assertIn(f"is in {PLACED}", said["why"])
+        self.settled(PLACED)
 
     def test_8_the_stop_goes_with_what_changed_and_not_with_how_much_there_is(self):
         self.step("discard", number=self.number)
