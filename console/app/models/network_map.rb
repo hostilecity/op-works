@@ -30,7 +30,7 @@ class NetworkMap
       legacy = @list.legacy_places
       # A network's card stays while a rule lets it in somewhere, or while a rule on one of its instances does.
       networks = Tenants::POSTURES.select { |network| legacy.key?(network) || allowed.any? { |from, to, _| [ from, to ].include?(legacy_key(network)) } }
-      tenants + networks.map { |network| Card.new(key: legacy_key(network), name: networks.many? ? "Legacy #{network}" : "Legacy", posture: network, tenant: @list.legacy_tenants[network], places: legacy.fetch(network, [])) }
+      tenants + networks.map { |network| Card.new(key: legacy_key(network), name: networks.many? ? "Legacy #{network}" : "Legacy", posture: network, tenant: @list.legacy_tenants[network], places: legacy.fetch(network, []).sort_by { [ _1.name, _1.state ] }) }
     end
   end
 
@@ -46,7 +46,7 @@ class NetworkMap
   end
 
   # Instances whose network no plan has read yet, so they are on no card.
-  def unplaced = @list.legacy_places.fetch(nil, []).map(&:name)
+  def unplaced = @list.legacy_places.fetch(nil, []).map(&:name).sort
 
   def drawing = (@drawing ||= Drawing.new(lanes, reaches))
 
