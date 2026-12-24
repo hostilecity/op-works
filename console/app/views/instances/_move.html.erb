@@ -1,11 +1,11 @@
-<%# The Settings tab's Tenant card (SETTINGS-TAB, TENANT-MOVE, ADR 0023 point 5; mockups settings-tab*.html): its tenant,
+<%# The Settings tab's Tenant line (SETTINGS-TAB, TENANT-MOVE, ADR 0023 point 5; mockups settings-tab*.html): its tenant,
     and Move, whose dialog has the target and what changes. A legacy tenant's Move instances out comes here. %>
 <%# locals: (instance:, move:) %>
-<section class="setting" id="move" aria-labelledby="move_heading">
+<div class="setting" id="move">
   <div class="setting-row">
-    <h2 id="move_heading">Tenant</h2>
+    <h3 id="move_heading">Tenant</h3>
     <div class="setting-state"><%= tenant_label(instance.tenant) %></div>
     <%= render "setting_act", instance:, action: :move, request: move, label: "Move" %>
   </div>
   <%= render "setting_status", instance:, action: :move, request: move %>
-</section>
+</div>
