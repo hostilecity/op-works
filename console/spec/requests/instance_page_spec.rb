@@ -64,6 +64,21 @@ RSpec.describe "Instance page", :signed_in, type: :request do
     expect(facts["Address"]).to eq([ "10.28.192.2" ])
   end
 
+  it "says an update is available beside its system only where its Settings tab does" do
+    build = Run.create!(job_type: "image_build", parameters: { "image" => "debian13" }, state: "succeeded", **Run.starter_columns(Audit::SYSTEM))
+    old, new = %w[w50 w52].map do |week|
+      Image.create!(family: "debian13", version: "debian13-2026-#{week}", state: "built", build_run: build, built_at: 1.day.ago, commit_sha: "a" * 40, iso_sha256: "b" * 64, ova_sha256: "c" * 64,
+                    ova_path: "/rails/storage/images/debian13-2026-#{week}/debian13-2026-#{week}.ova")
+    end
+    new.promote!(actor: operator)
+    { old => [ "Update available", "Update available" ], new => [ "This week's image", "Up to date" ] }.each do |image, (fact, state)|
+      fleet.update!(ovf_path: image.ova_path, family: "debian13")
+      get instance_path(fleet, tab: "settings")
+      expect(facts["System"].last).to eq(fact)
+      expect(page.at_css("#rebuild_image_state").text).to eq(state)
+    end
+  end
+
   it "shows each tab's cards and only those, and falls back to Overview for an unknown tab" do
     { "services" => %w[services_heading], "disks" => %w[system_disk_heading], "settings" => %w[resize_heading retire_heading] }.each do |tab, headings|
       get instance_path(fleet, tab:)
@@ -104,14 +119,14 @@ RSpec.describe "Instance page", :signed_in, type: :request do
     disk(20.gigabytes, 40.gigabytes, days_ago: 60)
     disk(36.gigabytes, 40.gigabytes)
     get instance_path(fleet)
-    full = SizeSample.series_for("legacy/fleet", "fleet").first.full_at.utc.to_date.to_fs(:long)
+    full = SizeSample.series_for("legacy/fleet", "fleet").first.full_at.utc.strftime("%-d %B")
     expect(health).to eq(disks: [ :fail, "Almost out of disk, fills by #{full} (needs attention)", instance_path(fleet, tab: "disks") ],
                          services: [ :warn, "3 tasks would change, checked about 1 hour ago (needs attention)", instance_path(fleet, tab: "services") ],
                          configuration: [ :warn, "1 difference (needs attention)", instance_path(fleet, tab: "overview", anchor: "drift_heading") ])
     expect(page.at_css("#health_disks .mb").text.squish).to eq("System90%")
     expect(page.at_css("#health_disks .ub rect.hot")["width"]).to eq("90.0%")
     expect(page.at_css("#drift_heading")).to be_present
-    expect(banner).to eq([ "bad", "Almost out of disk", "90% used; 2 more", instance_path(fleet, tab: "disks") ])
+    expect(banner).to eq([ "bad", "Almost out of disk", "90% used. 2 more things to look at", instance_path(fleet, tab: "disks") ])
     expect(tabs.map(&:first)).to eq([ "Overview1, 1 needs you", "Services1, 1 needs you", "Disks1, 1 needs you", "Settings" ])
     # The list says the same.
     get instances_path

@@ -50,7 +50,7 @@ RSpec.describe "Disks", :signed_in, type: :request do
     expect(row("web-1").css("td").map { _1.text.squish }.first(4)).to eq([ "System disk, System", "web-1", "40 GB", "/" ])
     expect(row("web-1").at_css(".disk-bar")["aria-label"]).to eq("85% used")
     expect(row("web-1").at_css(".disk-bar rect.fill-fail")["width"]).to eq("85%")
-    expect(row("web-1").at_css(".c-use").text).to include("85% · Fills by #{20.days.from_now.utc.to_date.to_fs(:long)}")
+    expect(row("web-1").at_css(".c-use").text).to include("85% · Fills by #{20.days.from_now.utc.strftime("%-d %B")}")
     expect(row("db-1").at_css(".c-use").text.squish).to eq("Not measured yet")
     expect(page.text).not_to include("/boot/efi")
     expect(page.text).to include("Measured #{Time.current.utc.strftime('%-d %b %H:%M UTC')}")
