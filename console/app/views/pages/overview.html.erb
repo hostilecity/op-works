@@ -1,79 +1,33 @@
-<%# Overview (P1-OVERVIEW, FR-1.4; mockup overview.html): live for the tenant its own Tenant select names, or every tenant. %>
+<%# Overview (OVERVIEW-V2, FR-1.4; mockups overview-v2*.html): what needs the owner, his network, the room left and the
+    newest changes, of every tenant. Read from what the console has recorded when the page loads. %>
 <% content_for :title, "Overview" %>
-<%# A live refresh morphs the page in place, keeping the scroll and any filter not yet applied (review R83-1). %>
+<% content_for :own_header, "1" %>
+<%# A live refresh morphs the page in place, keeping the scroll (review R83-1). %>
 <% turbo_refreshes_with method: :morph, scroll: :preserve %>
 <div hidden><%= turbo_stream_from :runs %><%= turbo_stream_from :change_steps %><%= turbo_stream_from :instances %></div>
-<% content_for :actions do %>
-  <%# Not while filtered to a legacy tenant, which takes no new VMs (TENANT-RENAME). %>
-  <% unless @tenant && Tenants::Roots.legacy?(@tenant) %><%= link_to new_vm_request_path(tenant: @tenant), class: "text-action" do %><%= icon(:plus, size: 18) %>Request instance<% end %><% end %>
-  <%= button_to refresh_instances_path(tenant: @tenant, from: "overview"), class: "text-action", form_class: "inline" do %>
-    <%= icon(:refresh, size: 18) %>Refresh
-  <% end %>
-<% end %>
-<%= render "shared/tenant_filter", url: root_path, selected: @tenant, id: "overview_tenant" %>
-<% tile = ->(label, value, &body) { tag.section(class: "card flex min-w-0 flex-[1_1_200px] flex-col gap-2", "aria-label": label) { safe_join([ tag.span(label, class: "text-muted"), tag.span(value, class: "text-[28px] leading-tight"), capture(&body) ]) } } %>
-<div class="flex flex-wrap gap-4">
-  <%= tile.("Instances", @instances.size) do %>
-    <% if @instances.empty? %>
-      <span class="hint">None yet. Each tenant root's plan finds its instances: press Refresh above.</span>
-    <% else %>
-      <span class="flex flex-col gap-1">
-        <% @instances.map { instance_state_of(_1) }.tally.sort_by { |(_, text), count| [ -count, text ] }.each do |(kind, text), count| %>
-          <span><%= status(kind, "#{count} #{text.downcase}") %></span>
-        <% end %>
-        <% drifted = @instances.count(&:drifted?) %>
-        <% if drifted.positive? %>
-          <%= link_to instances_path(tenant: @tenant), class: "text-primary" do %><%= status(:warn, "#{drifted} drifted") %><% end %>
-        <% end %>
-      </span>
-    <% end %>
-  <% end %>
-  <%# The newest image built (P3-BUILD): its age as the value, its name linked. %>
-  <%= tile.("Newest image", @newest_image ? "#{((Time.current - @newest_image.built_at) / 1.day).floor} days old" : "—") do %>
-    <% if @newest_image %>
-      <%= link_to @newest_image.version, image_path(@newest_image), class: "font-mono text-primary" %>
-    <% else %>
-      <span class="hint">None built yet: the weekly build runs on Sunday at 03:00 UTC.</span>
-    <% end %>
-  <% end %>
-  <%= tile.("Backups, last night", "—") do %><span class="hint">Backups start in Phase 5.</span><% end %>
-  <%= tile.("Waiting for you", @waiting.size) do %>
-    <% if @waiting.empty? %>
-      <span class="hint">Nothing waits for your approval.</span>
-    <% else %>
-      <span class="flex flex-col gap-1">
-        <% @waiting.first(3).each do |change| %>
-          <%= link_to change_request_path(change), class: "text-primary" do %><%= status(:warn, ChangeTitle.new(change).now) %><% end %>
-        <% end %>
-        <% if @waiting.size > 3 %><span class="hint">and <%= @waiting.size - 3 %> more</span><% end %>
-      </span>
-    <% end %>
-  <% end %>
-</div>
-<div class="flex flex-wrap gap-4">
-  <section class="card flex min-w-0 flex-[1_1_480px] flex-col gap-3" aria-labelledby="recent_heading">
-    <div class="flex flex-wrap justify-between gap-2">
-      <h2 id="recent_heading" class="text-base font-medium">Recent activity</h2>
-      <%= link_to "All activity →", filtered_path(activity_path, tenant: @tenant), class: "text-primary" %>
-    </div>
-    <% if @recent.empty? %>
-      <p class="hint">No changes yet.</p>
-    <% else %>
-      <%= render "activity/changes", pages: @recent %>
-    <% end %>
-  </section>
-  <div class="flex min-w-0 flex-[1_1_320px] flex-col gap-4">
-    <section class="card flex flex-col gap-3" aria-labelledby="fleet_heading">
-      <div class="flex flex-wrap justify-between gap-2"><h2 id="fleet_heading" class="text-base font-medium">Fleet health</h2><%= link_to "Instances →", instances_path(tenant: @tenant), class: "text-primary" %></div>
-      <p class="hint">Each instance shows its agent install status and links to its host in fleet-cmdb; scores and check-ins stay in fleet-cmdb.</p>
+<% heading, under = overview_heading %>
+<div class="ov">
+  <div class="top">
+    <div><h1><%= heading %></h1><% if under %><p id="unchecked"><%= under %></p><% end %></div>
+    <%= link_to new_vm_request_path, class: "btn" do %><%= icon(:plus, size: 18) %>Request instance<% end %>
+  </div>
+  <%= render "pages/needs_you", items: needs_you.by_urgency, all: params[:show] == "all" %>
+  <%= render "pages/network", map: overview_network %>
+  <div class="pair">
+    <section class="pn" aria-labelledby="capacity_heading">
+      <div class="h"><h2 id="capacity_heading">Capacity</h2><%= link_to "Details", sizes_path, "aria-label": "Capacity details" %></div>
+      <% if @capacity.host_set? %><%= render "shared/capacity_meters", capacity: @capacity, stacked: true %>
+      <% else %><p class="none"><%= link_to "Set the host's totals", sizes_path %> to see how much room is left.</p><% end %>
     </section>
-    <section class="card flex flex-col gap-3" aria-labelledby="capacity_heading">
-      <div class="flex flex-wrap justify-between gap-2"><h2 id="capacity_heading" class="text-base font-medium">Capacity</h2><%= link_to "Sizes and capacity →", sizes_path, class: "text-primary" %></div>
-      <% if @capacity.host_set? %>
-        <%= render "shared/capacity_meters", capacity: @capacity, stacked: true %>
-        <p class="hint">Reserved by every instance, running or stopped. The tick marks 80%, where requests start to warn.</p>
+    <section class="pn" aria-labelledby="recent_heading">
+      <div class="h"><h2 id="recent_heading">Activity</h2><%= link_to "All", activity_path, "aria-label": "All activity" %></div>
+      <% if @recent.empty? %><p class="none">No changes yet.</p>
       <% else %>
-        <p class="hint">Set the host's totals in Settings to see capacity.</p>
+        <ol class="ac">
+          <% @recent.each do |page| %>
+            <li><%= link_to change_request_path(page.change) do %><%= recent_mark(page) %><span><strong><%= page.headline %></strong><small><%= change_place(page) %></small></span><%= recent_time(page.change.created_at) %><% end %></li>
+          <% end %>
+        </ol>
       <% end %>
     </section>
   </div>

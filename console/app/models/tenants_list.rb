@@ -52,6 +52,9 @@ class TenantsList
 
   def instances = rows.sum { _1.instances.size }
 
+  # Instances still on a legacy /24, by its network; nil for those whose network no plan has read (OVERVIEW-V2).
+  def legacy_places = (@legacy_places ||= @instances.select { Tenants::Roots.legacy?(_1.tenant) && placed.exclude?(_1.id) }.group_by { legacy_network(_1) }.transform_values { |all| all.map { place(_1) } })
+
   private
 
   def row(tenant)
