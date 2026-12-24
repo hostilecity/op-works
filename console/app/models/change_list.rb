@@ -1,4 +1,4 @@
-# Activity's changes (ACTIVITY-CHANGES, FR-1.4; mockup activity-v2.html): every change, newest first, one status each,
+# Activity's changes (ACTIVITY-CHANGES, FR-1.4; mockup activity-v3.html): every change, newest first, one status each,
 # filtered by tenant, type, instance and status from the query parameters. Read-only.
 #
 # A change's status is its page's (ChangePage), never worked out again here: the Status filter asks SQL only what a
@@ -13,6 +13,9 @@ class ChangeList
     "instances" => %w[request rename resize rebuild retire move tidy revert], "disks" => %w[volume_add volume_attach volume_grow volume_detach volume_delete], "services" => %w[services agent_version],
     "access" => %w[access access_migrate access_control access_list], "tenants" => %w[tenant tenant_root]
   }.freeze
+  # What the list's first row offers beside All, with how many there are (NEW-LOOK); the Status select has every status.
+  SEGMENTS = { "needs_you" => "Needs you", "in_progress" => "Under way", "needs_attention" => "Didn't finish" }.freeze
+  STATUSES = { **SEGMENTS, "done" => "Done", "not_done" => "Not done" }.freeze
   SYSTEM_DISK = "kind = 'resize' AND title LIKE 'Grow %'".freeze
 
   attr_reader :type, :status
@@ -32,19 +35,32 @@ class ChangeList
   # The filters in use, for links that keep them (pages).
   def filter_params = { type:, instance:, status:, tenant: }.compact
 
-  # Every matching change, in no particular order.
-  def scope
-    scope = ChangeRequest.all
-    scope = scope.where(id: self.class.of_tenant(tenant).select(:id)) if tenant
-    scope = of_type(scope) if type
-    scope = of_instance(scope) if instance
-    status ? scope.merge(ChangePage.in_group(status)) : scope
-  end
+  # How many changes each segment has, under the other filters.
+  def counts = (@counts ||= SEGMENTS.keys.index_with { |group| placed.where(id: in_group(group).select(:id)).count })
+
+  # Every matching change, in no particular order. As a condition of its own: a merge would take the place of the tenant's.
+  def scope = status ? placed.where(id: in_group(status).select(:id)) : placed
+
+  # The type a change is of, as the Type filter has it.
+  def self.type_of(change) = system_disk?(change) ? "disks" : KINDS.find { |_, kinds| kinds.include?(change.kind) }.first
+
+  # As SYSTEM_DISK says it to SQL.
+  def self.system_disk?(change) = change.kind == "resize" && change.title.to_s.start_with?("Grow ")
 
   # A tenant's changes, its retired instances' too, as its page has them.
   def self.of_tenant(key) = ChangeRequest.for_tenant(key, Instance.where(tenant: key).distinct.pluck(:name))
 
   private
+
+  # Under every filter but the status.
+  def placed
+    scope = ChangeRequest.all
+    scope = scope.where(id: self.class.of_tenant(tenant).select(:id)) if tenant
+    scope = of_type(scope) if type
+    instance ? of_instance(scope) : scope
+  end
+
+  def in_group(group) = ChangePage.in_group(group, undecided: @undecided ||= ChangePage.undecided)
 
   def of_type(scope)
     kinds = scope.where(kind: KINDS.fetch(type))
