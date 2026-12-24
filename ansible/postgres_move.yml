@@ -71,6 +71,7 @@
         executable: python3
       register: postgres_move_looked
       changed_when: false
+      check_mode: false
       when: postgres_move_step == 'check'
 
     - name: Do it

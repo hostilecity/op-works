@@ -22,6 +22,9 @@ module Runs
     # The services the card listed as on the system disk, as one digest (RebuildRequest.confirmed_digest): the change
     # opens only if the list is the same then (review of #359).
     parameter :confirmed_data, :identifier, optional: true
+    # A move of PostgreSQL's data (MOUNT-MOVE): the volume it goes to, or the system disk. Its change opens once the backup
+    # succeeded, as a rebuild's, but nothing is held meanwhile: every refusal is asked again then.
+    parameter :move_to, :name, optional: true
     # Its own key, not the Ansible one: a backup may take hours, and reads, checks and maintenance go on beside it as
     # they do beside the timer's.
     limits_concurrency to: 1, key: ->(run_id) { "backup_now:#{Run.find(run_id).parameters['instance']}" }, duration: 7.hours
@@ -51,6 +54,7 @@ module Runs
         log.console(summary)
       end
       open_rebuild(run, log) if run.parameters["rebuild"]
+      open_move(run, log) if run.parameters["move_to"]
     end
 
     private
@@ -60,10 +64,7 @@ module Runs
     # the rebuild wasn't opened.
     def open_rebuild(run, log)
       tenant, name = run.parameters.values_at("tenant", "instance")
-      starter = run.starter
-      unless starter.is_a?(Operator) && starter.allowlisted?
-        raise Runs::Failure.new("refused", "#{RebuildRequest::NOT_OPENED}: whoever started it is no longer on the allowlist.")
-      end
+      starter = allowed_starter(run, RebuildRequest::NOT_OPENED)
 
       instance = Instance.current.find_by(tenant:, name:)
       request = instance && RebuildRequest.new(instance:, confirm_name: run.parameters["confirm_name"], confirmed_digest: run.parameters["confirmed_data"], gate: run)
@@ -75,6 +76,24 @@ module Runs
 
       run.update_columns(summary: "#{run.summary} Opened the rebuild, change ##{change.id}.")
       log.console("Opened the rebuild of #{name}, change ##{change.id}: approve its plan to rebuild.")
+    end
+
+    def allowed_starter(run, not_opened)
+      return run.starter if run.starter.is_a?(Operator) && run.starter.allowlisted?
+
+      raise Runs::Failure.new("refused", "#{not_opened}: whoever started it is no longer on the allowlist.")
+    end
+
+    def open_move(run, log)
+      tenant, name, to = run.parameters.values_at("tenant", "instance", "move_to")
+      starter = allowed_starter(run, MountMoveRequest::NOT_OPENED)
+      instance = Instance.current.find_by(tenant:, name:)
+      raise Runs::Failure.new("refused", "#{MountMoveRequest::NOT_OPENED}: #{name} isn't an instance in #{Tenants::Roots.label(tenant)} now.") unless instance
+
+      request = MountMoveRequest.new(instance:, to: (to unless to == MountMoveRequest::SYSTEM_DISK), backup_run: run)
+      change = request.submit!(actor: starter) or raise Runs::Failure.new("refused", "#{MountMoveRequest::NOT_OPENED}: #{request.errors[:base].first}")
+      run.update_columns(summary: "#{run.summary} Opened the move, change ##{change.id}.")
+      log.console("Opened change ##{change.id}: approve it to move the data.")
     end
 
     # Another backup was running: which, and since when, from the play's line.

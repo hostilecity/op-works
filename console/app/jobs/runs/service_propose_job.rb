@@ -12,9 +12,11 @@ module Runs
   class ServiceProposeJob < ProposeJob
     include AnsibleWork
     include TunnelWork
+    include DataMove
 
     job_type "service_propose"
     NEEDED = %w[github_app vm_access].freeze
+    READS_REPORTS = true # a move's check (Runs::DataMove)
     parameter :tenant, :tenant
     parameter :change_request, :change_request, state: %w[proposing]
     validate_parameters { |values| { "change_request" => "is for another tenant" } unless ChangeRequest.find(values["change_request"]).root == values["tenant"] }
@@ -107,6 +109,11 @@ module Runs
       terraform = @terraform = change.tunnel? ? tunnel_terraform(change, log, workspace) : nil
       host = ansible_host(log, workspace, change.root, change.instance_name)
       @nothing_listed = nothing_listed?(content)
+      if change.moves_data?
+        @recaps = [ check_move!(change, log, workspace, host) ]
+        return ServicesPlan.for(content, ansible_tree(log, workspace), @move_summary).tap { run.update_columns(summary: _1.summary) }
+      end
+
       env = secret_env(log)
       removal = change.removes_agent? ? checked(change, log, workspace, host, env, file: "fleet_agent_remove.yml") : nil
       tunnel_removal = change.removes_tunnel? ? checked(change, log, workspace, host, env, file: "cloudflare_tunnel_remove.yml") : nil

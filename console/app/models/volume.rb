@@ -43,6 +43,13 @@ class Volume < ApplicationRecord
     "#{users_sentence(found, mount, catalog)}: it can't be #{done} while a service uses it" if found.any?
   end
 
+  # Why a volume can't be deleted or detached while an old copy of a service's data is on it (MOUNT-MOVE), or nil.
+  def self.kept_refusal(tenant, name, volume, done: "deleted")
+    instance = Instance.find_by(tenant:, name:) or return
+    kept = ChangeRequest.kept_copies(instance).find { _1.data_move["from"] == volume } or return
+    "The copy of its data that change ##{kept.id} kept is on /srv/#{volume}: it can't be #{done} until that is removed"
+  end
+
   # An instance's services as main has them, as the worker last recorded them, and as an open services change of it
   # writes them, so that a placement and a Delete can't pass each other (review of #354).
   def self.instance_services(tenant, name)

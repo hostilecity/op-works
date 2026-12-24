@@ -519,7 +519,7 @@ class ServicesRequest
       found = catalog.entries[role] or next
       found.placements.each_key do |input|
         placed = inputs.to_h[input]
-        if current.key?(role)
+        if current.key?(role) && !moves?(role, input)
           next if placed == current[role].to_h[input]
 
           errors.add(:base, "#{found.placement_label(input)} is set at install: it stays on #{current[role].to_h[input] || 'the system disk'}. Nothing ever moves.")
@@ -529,6 +529,9 @@ class ServicesRequest
       end
     end
   end
+
+  # Whether the change moves this path's data (MountMoveRequest::Placement): no other may change where it is.
+  def moves?(_role, _input) = false
 
   # No input on a volume an open change deletes (VOLUME-DISKS part 3): its data would go with the volume. While one is being
   # detached no change of the instance's services at all: its containers could take the volume again (VOLUME-DELETE-ATTACHED).

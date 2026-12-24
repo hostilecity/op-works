@@ -472,15 +472,15 @@ class Move:
         self.write_out(journal)
 
     def try_copy(self, journal):
-        """PostgreSQL on the copy, apart from everything, answers for every database it had. It archives nothing: what it marks
-        for archiving waits for the real one."""
+        """PostgreSQL on the copy, apart from everything, answers for every database it had. With no command it archives
+        nothing, and counts no failure: what it marks for archiving waits for the real one."""
         postgres = self.postgres()
         command = (postgres.get("Config") or {}).get("Cmd") or ["postgres"]
         self.on.run(["docker", "rm", "--force", TRIAL])
         self.must("couldn't start PostgreSQL on the copy",
                   ["docker", "run", "--detach", "--name", TRIAL, "--network", "none", "--env", f"PGDATA={INSIDE}/pgdata",
                    "--mount", f"type=bind,source={self.at(journal['staging'])},target={INSIDE}", postgres["Image"],
-                   *command, "-c", "archive_command=/bin/false", "-c", "listen_addresses="], timeout=300)
+                   *command, "-c", "archive_command=", "-c", "listen_addresses="], timeout=300)
         self.wait_ready(TRIAL)
         found = self.databases(TRIAL)
         if found != journal["databases"]:

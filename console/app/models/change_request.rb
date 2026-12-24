@@ -271,7 +271,7 @@ class ChangeRequest < ApplicationRecord
   # is attached at all (attached_delete). A Detach's the same, which leaves the service without its data.
   def volume_in_use
     if detach?
-      refusal = Volume.use_refusal(Volume.instance_services(root, instance_name), "/srv/#{volume_name}", done: "detached")
+      refusal = Volume.use_refusal(Volume.instance_services(root, instance_name), "/srv/#{volume_name}", done: "detached") || Volume.kept_refusal(root, instance_name, volume_name, done: "detached")
       return refusal && "#{refusal}.#{' Reject this change.' unless merged?}"
     end
     return nil unless kind == "volume_delete" && attached_volume?
@@ -401,6 +401,28 @@ class ChangeRequest < ApplicationRecord
 
   # Whether it is a services change that removes the fleet agent, whose apply retires the host in fleet-cmdb.
   def removes_agent? = uninstalls.include?(ServiceCatalog::FLEET_AGENT)
+
+  # The data a services change moves to another disk (MOUNT-MOVE, MountMoveRequest), or nil: { "service", "input", "from" and
+  # "to", a volume's name or nil for the system disk, "backup", the run before it }, and what the worker found: "found"
+  # { "bytes", "stops" }, and once moved "kept" { "path", "bytes" }, the old copy, with "removed_at" once it is gone.
+  def data_move = kind == "services" ? files.first.to_h.dig("services", "move") : nil
+
+  def moves_data? = data_move.present?
+
+  # A move on main whose data hasn't moved, or whose apply stopped after it had.
+  def stopped_data_move? = failed? && merged? && moves_data?
+
+  def note_data_move!(**values)
+    update!(files: files.each_with_index.map { |file, i| i.zero? ? { "services" => file["services"].merge("move" => data_move.merge(values.deep_stringify_keys)) } : file })
+  end
+
+  # The moves of an instance that kept an old copy nobody has removed, under each name it had. A copy on the system disk goes
+  # with it at a rebuild.
+  def self.kept_copies(instance)
+    changes = through_renames(instance) { |name| Generated::ServicesFile.path_for(instance.tenant, name) }.where(kind: "services").where("files #> '{0,services,move,kept}' IS NOT NULL").order(:id)
+    rebuilt = through_renames(instance) { |name| Generated::Writer.path_for(instance.tenant, name) }.where(kind: "rebuild", state: "applied").maximum(:id).to_i
+    changes.reject { |change| change.data_move.dig("kept", "removed_at") || (change.data_move["from"].nil? && change.id < rebuilt) }
+  end
 
   # Cloudflare Tunnel (CLOUDFLARE-TUNNEL-SERVICE): a services change that also writes the instance's tunnel file, or
   # deletes it, which Terraform plans and applies beside Ansible (Runs::TunnelWork).

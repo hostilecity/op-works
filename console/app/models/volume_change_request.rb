@@ -129,7 +129,10 @@ class VolumeChangeRequest
 
   def services_change = ChangeRequest.pending.find_by(target_path: Generated::ServicesFile.path_for(instance.tenant, instance.name))
 
-  def use_refusal = Volume.use_refusal(Volume.instance_services(instance.tenant, instance.name), volume.mount, done: detach? ? "detached" : "deleted")
+  def use_refusal
+    done = detach? ? "detached" : "deleted"
+    Volume.use_refusal(Volume.instance_services(instance.tenant, instance.name), volume.mount, done:) || Volume.kept_refusal(instance.tenant, instance.name, volume.name, done:)
+  end
 
   def detach_refusal
     return "#{instance.name} runs the console: a volume can't be detached from it." if MoveRequest.console_vm?(instance)

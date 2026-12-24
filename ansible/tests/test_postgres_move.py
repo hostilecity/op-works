@@ -304,6 +304,9 @@ class MoveTest(unittest.TestCase):
         self.assertEqual(self.at(f"{VOLUME}/pgdata/base/2").read_text(), "written while it was copied")
         self.assertEqual(self.at(f"{SYSTEM}.moved-7/pgdata/base/1").read_text(), "rows")
         self.assertEqual(self.at(script.DROPIN).read_text(), UNIT)
+        trial = next(what for what in self.stand.log if what.startswith("docker run"))
+        self.assertIn(" --network none ", trial)
+        self.assertTrue(trial.endswith("sha256:postgres postgres -c archive_mode=on -c archive_command= -c listen_addresses="), trial)
         self.assertEqual(self.do("check"), {"state": "moved", "old": f"{SYSTEM}.moved-7"})
         self.assertEqual(self.do()["state"], "moved")  # a second press
         self.assertEqual(self.do(plan=self.plan(back=True, number=8))["state"], "moved")
