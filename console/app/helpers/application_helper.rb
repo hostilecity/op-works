@@ -47,6 +47,12 @@ module ApplicationHelper
     nobody: '<circle cx="12" cy="12" r="9"/><path d="M8 12h8"/>',
     # ACCESS-PORTS: a refusal's line, and a rule's source to its targets.
     warning: '<path d="M12 3l9.5 17h-19z"/><path d="M12 10v4M12 17h.01"/>',
+    # Tenants (TENANTS-LIST-V2): a protected tenant's tile, a legacy one's, and a status's marks.
+    shield: '<path d="M12 3l8 3v6c0 5-3.5 7.8-8 9-4.5-1.2-8-4-8-9V6z"/>',
+    lines: '<path d="M4 7h16M4 12h16M4 17h10"/>',
+    alert: '<circle cx="12" cy="12" r="9"/><path d="M12 7.5v5M12 16h.01"/>',
+    up: '<path d="M12 19V6M6 11l6-6 6 6"/>',
+    next: '<path d="M9 6l6 6-6 6"/>',
     arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>'
   }.freeze
 
