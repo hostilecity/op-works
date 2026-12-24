@@ -241,6 +241,30 @@ RSpec.describe VsphereGuestinfo do
       expect { reader.folder?("volumes/web-1") }.to raise_error(described_class::Error, "the host's task failed: said")
     end
 
+    it "says a disk is there while its file or its data is, and that it isn't only when the host says what it found there" do
+      property("browser", "ha-browser", type: "Datastore")
+      soap("SearchDatastore_Task", body: envelope(%(<SearchDatastore_TaskResponse xmlns="urn:vim25"><returnval type="Task">haTask-1</returnval></SearchDatastore_TaskResponse>)))
+      found = ->(*names, folder: "[datastore1] volumes/web-1/") { task("success") { %(<result><folderPath>#{folder}</folderPath>#{names.map { |name| "<file><path>#{name}</path></file>" }.join}</result>) } }
+      there = -> { reader.file?("volumes/web-1/data.vmdk") }
+      { [ "data.vmdk", "data-flat.vmdk" ] => true, [ "data.vmdk" ] => true, [ "data-flat.vmdk" ] => true, [ "data2.vmdk" ] => false, [] => false }.each do |names, is|
+        found.(*names)
+        expect(there.()).to be(is), names.inspect
+      end
+      expect(a_request(:post, sdk).with { |request| request.body.include?("<vim25:matchPattern>data.vmdk</vim25:matchPattern><vim25:matchPattern>data-flat.vmdk</vim25:matchPattern>") && request.body.exclude?("VmDiskFileQuery") }).to have_been_made.at_least_once
+      found.(folder: "[datastore1] volumes/web-1")
+      expect(there.()).to be(false)
+      unsaid = [ described_class::Error, "the host didn't say what it found in volumes/web-1" ]
+      found.(folder: "[datastore1] volumes/web-2/")
+      expect(&there).to raise_error(*unsaid)
+      task("success")
+      expect(&there).to raise_error(*unsaid)
+      failing = ->(type) { task("error") { %(<error xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><fault xsi:type="#{type}"/><localizedMessage>said</localizedMessage></error>) } }
+      failing.("FileNotFound")
+      expect(there.()).to be(false)
+      failing.("NoPermission")
+      expect(&there).to raise_error(described_class::Error, "the host's task failed: said")
+    end
+
     it "names the datastore modules/placement puts volumes on" do
       placement = Rails.root.join("../tf-config/modules/placement").glob("*.tf").map(&:read).join
       expect(placement).to match(/"#{described_class::DATASTORE}"/)

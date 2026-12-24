@@ -68,6 +68,13 @@ class VolumeChangeRequest
     ChangeRequest.hold_refusal([ volume.tenant ])
   end
 
+  # The name of a volume that a Delete here has deleted, or nil: asked again from a page opened before, it is done.
+  def self.deleted_name(id)
+    volume = Volume.find_by(id:) or return
+    deletes = ChangeRequest.where(kind: "volume_delete", state: "applied", root: volume.tenant, volume_path: volume.path)
+    volume.name if deletes.joins(:apply_run).exists?([ "COALESCE(runs.finished_at, runs.started_at) >= ?", volume.observed_at ])
+  end
+
   def conflict_message = "Another change of #{volume&.name || 'this volume'}'s file was opened just now: open it from Activity, or try again."
 
   def submit!(actor:)
