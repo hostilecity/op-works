@@ -57,7 +57,8 @@ module Runs
         refuse_detaching!(change)
         refuse_taken_names!(change, log) unless change.checks_main?
         recheck_records!(change, run, log)
-        refuse_unfinished_takeover_unmerged!(change) if change.tunnel?
+        refuse_leftovers!(change, run, log) if change.takes_over.any?
+        refuse_unfinished_takeover_unmerged!(change, run, log) if change.tunnel? && change.leaves_records.empty?
         merge!(change, log) unless change.merged? || change.checks_main?
         in_workspace(run) do |workspace|
           main = clone(log, workspace)
@@ -108,7 +109,7 @@ module Runs
             end
             # The hostnames are served here by now, so their records can move (TUNNEL-ROUTE-TAKEOVER).
             refuse_unready_tunnel!(change, log, workspace, host) if taking
-            move_records!(change, log, workspace) if taking
+            move_records!(change, log, workspace) if taking && terraform
           ensure
             # Once the role has run, whether or not it finished: no runner is left registered where it no longer belongs.
             # Not when no play of it got into the instance, whose runners are as they were.

@@ -10,7 +10,7 @@ module Runs
   # - A route removed later deletes its record only while it points here. One that points to another tunnel is let go.
   # - One deleted or made again in Cloudflare after the merge can't be moved by its import, which names it by ID: its route is
   #   removed, by a change that takes the stopped one's place (ServicesRequest#stopped_takeover), and added again.
-  # - Until a merged one has moved, no other change plans its root (refuse_unfinished_takeover!): it would move the record too.
+  # - Until a merged one has moved, no other change is applied (takeover_moved_by) that would move the record too.
   module TunnelTakeover
     TARGET = /\A(?<id>\h{8}-\h{4}-\h{4}-\h{4}-\h{12})\.cfargotunnel\.com\z/
     # The record isn't as it was when the change was planned: it is planned again, never approved again as it is.
@@ -110,7 +110,7 @@ module Runs
       found = change.leaves_records.to_h do |host, was|
         records = now.fetch(host)
         kept = records.any? ? !points_here?(change, records) : was["kept"] == true
-        [ host, was.merge("kept" => kept, "now" => (records.first["content"] if kept && records.any?)).compact ]
+        [ host, was.except("here").merge("kept" => kept, "now" => (records.first["content"] if kept && records.any?), "here" => (true if records.any? && !kept)).compact ]
       end
       return tunnel_values!(change, "leaving" => found) if first
 

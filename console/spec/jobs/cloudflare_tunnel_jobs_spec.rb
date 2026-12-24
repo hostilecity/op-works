@@ -522,22 +522,157 @@ written = fake.join("files/#{root}/instance_cloudflared.tunnel.tf") # what main 
         Runs::ProposeJob.perform_now(Run.where(job_type: "propose").last.id)
         expect(web.reload).to have_attributes(state: "failed", failure: "#{words}. Nothing was changed", plan_again?: true)
 
-        web.update!(state: "applying", approved_plan_hash: "x", approved_head_sha: "b" * 40)
-        job = Runs::ApplyJob.new
-        expect { job.send(:refuse_unfinished_takeover_unmerged!, web) }.to raise_error(Runs::Failure, "#{words}. Nothing was merged")
-        expect(web.reload).to have_attributes(state: "waiting_for_approval", approved_plan_hash: nil)
-        web.update!(merge_sha: "d" * 40, merged_at: Time.current)
-        expect { job.send(:refuse_unfinished_takeover_unmerged!, web) }.not_to raise_error
-        expect { job.send(:refuse_unfinished_takeover!, web) }.to raise_error(Runs::Failure, "#{words}. Nothing was changed")
+        # Approved before the takeover stopped: refused before its merge, by main's plan, or by there being none.
+        approved = lambda do
+          web.update_columns(state: "waiting_for_approval", failure: nil, plan_hash: "x", head_sha: "b" * 40, branch: "console/change-1", pr_number: 42)
+          web.approve!(actor: operator, plan_hash: "x")
+          stub_ci(ci_passed, head: "b" * 40)
+          Runs::ApplyJob.perform_now(web.reload.apply_run.id)
+          web.reload
+        end
+        expect(approved.call).to have_attributes(state: "waiting_for_approval", failure: "#{words}. Nothing was merged", approved_plan_hash: nil)
+        answer("plan_exit", "1")
+        expect(approved.call).to have_attributes(state: "waiting_for_approval", failure: "#{words}. Nothing was merged")
+        ChangeRequest.where(id: web.id).update_all(state: "failed")
+        web.update!(state: "rejected")
+        web = ChangeRequest.propose!(root: "apps", title: "Retire web in apps", kind: "retire", actor: operator, files: web.files)
+        Runs::ProposeJob.perform_now(Run.where(job_type: "propose").last.id)
+        expect(web.reload).to have_attributes(state: "failed", merge_sha: nil, failure: "#{words}. Nothing was changed") # no plan at all, as its import's record is gone
+        answer("plan_exit", "2")
 
         removal = TunnelRoute.new(instance:, operation: "remove", params: { "route" => host }).submit!(actor: operator)
+        expect(web.unfinished_takeover_refusal).to eq("Change ##{removal.id} takes #{host} off cloudflared's tunnel: finish it first") # never the one it replaced
         removal.update!(state: "rejected")
-        expect(web.unfinished_takeover_refusal).to eq(words)
+        expect(web.unfinished_takeover_refusal).to eq("#{host} hasn't moved to cloudflared's tunnel: remove its route there first")
         expect(removal.unfinished_takeover_refusal).to be_nil
         expect(TunnelRoute.new(instance:, operation: "remove", params: { "route" => host })).to be_valid
         removal.update!(state: "failed", merge_sha: "e" * 40, merged_at: 1.minute.from_now)
         expect(web.unfinished_takeover_refusal).to be_nil
       end
+    end
+
+    describe "stopped, with something else left to apply in the root" do
+      let(:instance) { Instance.find_by!(name: "cloudflared") }
+      let!(:stopped) do
+        _run, change = adding
+        answer("apply_fails", "")
+        approve_and_apply(change).last.tap { FileUtils.rm(fake.join("apply_fails")) }
+      end
+
+      # Another change's leftover: module.web's instance, still to delete.
+      def left(plan = tunnel_plan(install: false).merge("resource_changes" => [])) = fleet_plan_with("web", "delete").tap { _1["resource_changes"] += plan["resource_changes"] }
+
+      def retire_web!
+        stub_const("Runs::ProposeJob::WORKSPACES", -> { workspaces })
+        main_has("#{root}/instance_web.tf", Generated::Header.wrap(%(module "web" {\n}\n)))
+        change = ChangeRequest.propose!(root: "apps", title: "Retire web in apps", kind: "retire", actor: operator, files: [ { "delete" => "#{root}/instance_web.tf" } ])
+        Runs::ProposeJob.perform_now(Run.where(job_type: "propose").last.id)
+        change.reload
+      end
+
+      def main_has_the_route!
+        main_has("#{root}/instance_cloudflared.services.yml", services_file([ route ]).content)
+        main_has("#{root}/instance_cloudflared.tunnel.tf", Generated::TunnelFile.new(tenant: "apps", **tunnel.symbolize_keys, routes: [ host ], takeovers: { host => kept["record"] }).content)
+      end
+
+      it "goes from locked to free by removing the route, whose change applies no plan", :records_steps do
+        main_has_the_route!
+        plan_json(left(moving))
+        web = retire_web!
+        expect(web.failure).to start_with("Change ##{stopped.id} hasn't finished moving #{host}")
+        stopped.plan_again!(actor: operator)
+        expect(proposed(stopped).last).to have_attributes(state: "failed", failure: "the plan also changes module.web.vsphere_virtual_machine.this, outside cloudflared's tunnel, and nothing else can be applied before this has finished: " \
+                                                                                     "remove the route first, then add it again once the rest is applied. Nothing was changed")
+
+        plan_json(left) # the removal's own branch has no import, and Terraform never had the record
+        applies = tool_calls("terraform", "apply").size
+        run, removal = proposed(TunnelRoute.new(instance:, operation: "remove", params: { "route" => host }).submit!(actor: operator))
+        expect(removal).to have_attributes(state: "waiting_for_approval", failure: nil, tunnel_settled?: true)
+        expect(lines(run)).to include("Terraform has nothing to do for cloudflared's tunnel: its plan isn't applied.")
+        expect(run.summary).not_to include("Terraform") # what else is left isn't part of what is approved
+        stub_ci(ci_passed, head: removal.head_sha)
+        removal.update_columns(branch: "console/change-1")
+        main_has("#{root}/instance_cloudflared.services.yml", services_file.content)
+        removal.approve!(actor: operator, plan_hash: removal.plan_hash)
+        FileUtils.rm(fake.join("calls"))
+        Runs::ServiceApplyJob.perform_now(removal.reload.apply_run.id)
+        expect(removal.reload).to have_attributes(state: "applied", failure: nil)
+        expect(tool_calls("terraform", "apply")).to be_empty
+        expect(applies).to eq(1) # the takeover's, which failed
+        expect(order).to eq(%w[playbook.yml])
+        expect(steps_of(removal)).to eq([ "final_checks done", "update_services done" ])
+        expect(ChangeSteps.new(removal).to_a.map(&:state).uniq).to eq([ :done ])
+
+        web.update!(state: "rejected")
+        expect(retire_web!).to have_attributes(state: "waiting_for_approval", failure: nil)
+      end
+
+      it "lets the rest go first once the record is in place, and then only finishes" do
+        main_has_the_route!
+        records!(host, found: [ found.merge(content: ours) ])
+        plan_json(left(moving(importing: false))) # in state, and back at its old target
+        expect(retire_web!.failure).to end_with("Or point it to that tunnel in Cloudflare yourself: Terraform has the record already, so other changes can then go on. Nothing was changed")
+        ChangeRequest.where(kind: "retire").update_all(state: "rejected")
+
+        plan_json(left)
+        expect(retire_web!).to have_attributes(state: "waiting_for_approval", failure: nil)
+        ChangeRequest.where(kind: "retire").update_all(state: "rejected")
+        stopped.plan_again!(actor: operator)
+        _run, change = proposed(stopped)
+        expect(change).to have_attributes(state: "waiting_for_approval", failure: nil, tunnel_settled?: true)
+        applies = tool_calls("terraform", "apply").size
+        _run, change = approve_and_apply(change)
+        expect(change).to have_attributes(state: "applied", failure: nil)
+        expect(tool_calls("terraform", "apply").size).to eq(applies)
+        expect(ChangeRequest.unfinished_takeovers([ "apps" ])).to be_empty
+      end
+
+      it "goes from locked to free by retiring an instance that can't be reached, whose tunnel file goes with it" do
+        main_has_the_route!
+        main_has("#{root}/instance_cloudflared.tf", Generated::Header.wrap(%(module "cloudflared" {\n}\n)))
+        stub_const("Runs::ProposeJob::WORKSPACES", -> { workspaces })
+        gone = fleet_plan_with("cloudflared", "delete")
+        gone["resource_changes"] += [ "random_bytes.secret", "cloudflare_zero_trust_tunnel_cloudflared.this" ].map do |resource|
+          { "address" => "module.tunnel_cloudflared.#{resource}", "module_address" => "module.tunnel_cloudflared", "mode" => "managed", "type" => resource.split(".").first, "change" => { "actions" => %w[delete], "after" => nil } }
+        end
+        plan_json(gone)
+        retire = ChangeRequest.propose!(root: "apps", title: "Retire cloudflared in apps", kind: "retire", actor: operator,
+                                        files: [ { "delete" => "#{root}/instance_cloudflared.tf" }, { "delete" => "#{root}/instance_cloudflared.tunnel.tf" } ])
+        Runs::ProposeJob.perform_now(Run.where(job_type: "propose").last.id)
+        expect(retire.reload).to have_attributes(state: "waiting_for_approval", failure: nil)
+        expect(retire.unfinished_takeover).to be_nil # main's own plan would still move the record; without its file, none does
+        retire.update_columns(branch: "console/change-1", base_sha: main_sha)
+        stub_ci(ci_passed, head: retire.head_sha)
+        answer("head", "c" * 40) # main, with it merged
+        retire.approve!(actor: operator, plan_hash: retire.plan_hash)
+        Runs::ApplyJob.perform_now(retire.reload.apply_run.id)
+        expect(retire.reload).to have_attributes(failure: nil, state: "applied")
+        expect(stopped.reload).to have_attributes(state: "superseded", superseded_by: retire)
+        expect(ChangeRequest.unfinished_takeovers([ "apps" ])).to be_empty
+        plan_json(left)
+        expect(retire_web!).to have_attributes(state: "waiting_for_approval", failure: nil)
+      end
+    end
+
+    it "isn't merged while the root has anything else to apply, or can't be planned" do
+      _run, change = adding
+      plan_json(tunnel_plan(other: [ "module.web.vsphere_virtual_machine.this" ], install: false))
+      _run, change = approve_and_apply(change)
+      expect(change).to have_attributes(state: "waiting_for_approval", merged?: false, failure: "Tenant apps has other changes to apply first (module.web.vsphere_virtual_machine.this). Nothing was merged")
+      answer("plan_exit", "1")
+      _run, change = approve_and_apply(change)
+      expect(change).to have_attributes(state: "waiting_for_approval", failure: "main couldn't be planned (terraform plan exited with status 1): nothing was merged. Wait a moment, then approve it again")
+      expect(merge).not_to have_been_made
+    end
+
+    it "says that a record here which Terraform never had stays, once its route is removed" do
+      records!(host, found: [ found.merge(id: "cd" * 16, content: ours) ])
+      plan_json(tunnel_plan(install: false))
+      main_has("#{root}/instance_cloudflared.services.yml", services_file([ route ]).content)
+      main_has("#{root}/instance_cloudflared.tunnel.tf", Generated::TunnelFile.new(tenant: "apps", **tunnel.symbolize_keys, routes: [ host ], takeovers: { host => kept["record"] }).content)
+      _run, change = proposed(propose([ services, { "tunnel" => tunnel.merge("routes" => [], "leaving" => { host => kept }) } ], title: "Remove route"))
+      expect(change).to have_attributes(state: "waiting_for_approval", failure: nil)
+      expect(change.plan_summary["effects"].map { _1["text"] }).to include("Its DNS record stays: remove it in Cloudflare")
     end
 
     it "looks once more just before the apply, after the merge" do
@@ -600,7 +735,7 @@ written = fake.join("files/#{root}/instance_cloudflared.tunnel.tf") # what main 
         records!(host, found: [ found.merge(id: "cd" * 16, content: ours) ])
         plan_json(moving(actions: %w[delete], importing: false))
         _run, change = removing
-        expect(change).to have_attributes(failure: nil, state: "waiting_for_approval", leaves_records: { host => kept.merge("kept" => false) })
+        expect(change).to have_attributes(failure: nil, state: "waiting_for_approval", leaves_records: { host => kept.merge("kept" => false, "here" => true) })
       end
 
       it "takes a record that is gone by the apply as it was decided" do
@@ -619,7 +754,7 @@ written = fake.join("files/#{root}/instance_cloudflared.tunnel.tf") # what main 
         records!(host, found: [ found.merge(content: ours) ])
         plan_json(moving(actions: %w[delete], importing: false))
         _run, change = removing
-        expect(change).to have_attributes(failure: nil, state: "waiting_for_approval", leaves_records: { host => kept.merge("kept" => false) })
+        expect(change).to have_attributes(failure: nil, state: "waiting_for_approval", leaves_records: { host => kept.merge("kept" => false, "here" => true) })
         expect(change.file_operations.last.last.body).not_to include("removed {")
         expect(change.plan_summary["rows"]).to include("label" => "#{host}'s DNS record", "was" => "Points to this tunnel", "value" => "Deleted", "note" => "It pointed to #{other} before", "gone" => true)
 
@@ -703,7 +838,8 @@ written = fake.join("files/#{root}/instance_cloudflared.tunnel.tf") # what main 
       fine = with.("t-1.cfargotunnel.com")
       expect(fine.failure).to be_nil
       expect(fine.plan_summary["effects"].map { _1["text"] }).to include("app.hostilecity.net stops working")
-      expect(with.("t-9.cfargotunnel.com").failure).to eq("app.hostilecity.net's DNS record points to another tunnel now, and this retire would delete it: remove its route on cloudflared's Tunnel tab first, which leaves the record as it is. Nothing was changed")
+      expect(with.("t-9.cfargotunnel.com").failure).to eq("app.hostilecity.net's DNS record points to another tunnel now, and this retire would delete it: remove its route on cloudflared's Tunnel tab first, which leaves the record as it is. " \
+                                                          "If cloudflared can't be reached, delete the record in Cloudflare and make it again instead: a new one isn't Terraform's to delete. Nothing was changed")
       expect(with.("t-1.cfargotunnel.com", address: "cloudflare_record.route_other_hostilecity_net").failure).to start_with("the plan would delete cloudflare_record.route_other_hostilecity_net, which this retire never does")
     end
   end

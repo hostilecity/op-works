@@ -136,11 +136,27 @@ module Runs
     TUNNEL_PARTS = %w[cloudflare_zero_trust_tunnel_cloudflared.this random_bytes.secret].freeze
     RECORD = /\Acloudflare_record\.route\["[^"]+"\]\z/
 
+    #
+    # Nil when a takeover, or a route's removal after one, leaves Terraform nothing to do for the tunnel (settled?): then no
+    # plan is applied, so whatever else is left on main can't hold it up.
     def tunnel_terraform(change, log, workspace, lock: false)
-      plan = plan_change(log, workspace, change, lock:)
+      plans = plan_roots(log, workspace, change, lock:)
+      own, other = plans.fetch(change.root).resource_actions.partition { |address, _| own_address?(change, address) }.map(&:to_h)
+      settled = settled?(change, own, other)
+      tunnel_values!(change, "settled" => settled) if change.tunnel_values && settled != change.tunnel_settled?
+      if settled
+        log.console("Terraform has nothing to do for #{change.instance_name}'s tunnel: its plan isn't applied.")
+        return
+      end
+
+      plan = checked_plan(log, change, plans)
       prefix = "module.tunnel_#{change.instance_name}."
-      other = plan.resource_actions.keys.reject { _1.start_with?(prefix) || taken_over_here?(change, _1) }
+      other = other.keys
       if other.any?
+        if change.stopped_or_retried_takeover?
+          raise Runs::Failure.new("refused", "the plan also changes #{other.first(3).to_sentence}, outside #{change.instance_name}'s tunnel, and nothing else can be applied before this has finished: " \
+                                             "remove the route first, then add it again once the rest is applied. Nothing was changed")
+        end
         raise Runs::Failure.new("refused", "the plan also changes #{other.first(3).to_sentence}, outside #{change.instance_name}'s tunnel: apply #{Tenants::Roots.label(change.root)}'s " \
                                            "pending changes first, then make this change again; nothing was changed")
       end
@@ -150,6 +166,29 @@ module Runs
 
       raise Runs::Failure.new("refused", "the plan would #{wrong.first(3).map { |address, actions| "#{actions.join(' and ')} #{address}" }.to_sentence}, " \
                                          "which #{change.removes_tunnel? ? 'removing the tunnel' : 'this change'} never does: nothing was changed")
+    end
+
+    def own_address?(change, address) = address.start_with?("module.tunnel_#{change.instance_name}.") || taken_over_here?(change, address)
+
+    # Whether Terraform has nothing to do for these routes: it never had the record of the one removed, or has moved the one
+    # taken over by now. A record of the tunnel's own that only drifted is left with the rest, when there is any.
+    def settled?(change, own, other)
+      return false unless change.leaves_records.any? || (change.takes_over.any? && change.merged?)
+
+      own.empty? || (other.any? && own.all? { |address, actions| Generated::TunnelFile.hostname_at(address).nil? && actions == %w[update] })
+    end
+
+    # Before a takeover is merged: with anything else left to apply in the root, it couldn't finish, and until it has, nothing
+    # else can be applied either.
+    def refuse_leftovers!(change, run, log)
+      return if change.merged?
+
+      before_merge(change, run, log) do |workspace|
+        other = main_plan(log, workspace, change.root).resource_actions.keys.reject { own_address?(change, _1) }
+        next if other.empty?
+
+        refuse_unmerged!(change, "Tenant #{Tenants::Roots.label(change.root)} has other changes to apply first (#{other.first(3).to_sentence}). Nothing was merged")
+      end
     end
 
     # A record this tunnel took over, or takes over or lets go in this change: the root's own resource, by its hostname.

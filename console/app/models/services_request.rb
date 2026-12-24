@@ -330,7 +330,7 @@ class ServicesRequest
   # or its rename, which wrote it under the new name.
   def tunnel_on_main = self.class.tunnel_on_main(instance.tenant, instance.name)
 
-  def self.tunnel_on_main(tenant, name) = tunnel_change_on_main(tenant, name)&.tunnel_values&.except("routes", "install", "taking", "leaving")
+  def self.tunnel_on_main(tenant, name) = tunnel_change_on_main(tenant, name)&.tunnel_values&.except("routes", "install", "taking", "leaving", "settled")
 
   def self.tunnel_change_on_main(tenant, name)
     path = Generated::ServicesFile.path_for(tenant, name)

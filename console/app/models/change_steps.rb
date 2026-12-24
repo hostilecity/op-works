@@ -431,10 +431,10 @@ class ChangeSteps
 
   # A record taken over moves last, once the tunnel serves its hostname (TUNNEL-ROUTE-TAKEOVER).
   def services_plan
-    return %w[update_services check_tunnel update_tunnel] if @change.takes_over.any?
+    return [ "update_services", "check_tunnel", ("update_tunnel" unless @change.tunnel_settled?) ].compact if @change.takes_over.any?
 
     [ *([ "uninstall_agent", FLEET ] if @change.removes_agent?), ("stop_tunnel" if @change.removes_tunnel?), ("remove_runner" if @change.removes_runner?),
-      ((@change.removes_tunnel? ? "delete_tunnel" : "update_tunnel") if @change.tunnel?), "update_services" ].compact
+      ((@change.removes_tunnel? ? "delete_tunnel" : "update_tunnel") if @change.tunnel? && !@change.tunnel_settled?), "update_services" ].compact
   end
 
   # The instance's services as main has them: in the source until a move's records have moved.

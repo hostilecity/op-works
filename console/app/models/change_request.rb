@@ -426,14 +426,43 @@ class ChangeRequest < ApplicationRecord
   # still what wrote their tunnel's file. Superseded ones too, until the change that takes the routes out is merged.
   def self.unfinished_takeovers(roots)
     where(kind: "services", root: roots).where.not(merged_at: nil).where.not(state: "applied").order(:id)
-      .select { |change| change.takes_over.any? && ServicesRequest.tunnel_change_on_main(change.root, change.instance_name) == change }
+      .select { |change| change.takes_over.any? && ServicesRequest.tunnel_change_on_main(change.root, change.instance_name) == change && !change.tunnel_retired? }
   end
 
-  # Why no other change may plan these roots until then, or nil. The takeover itself may, and one that takes its routes out.
-  def unfinished_takeover_refusal
-    open = self.class.unfinished_takeovers(roots).find { |change| change != self && !(change.target_path == target_path && (change.takes_over.keys - leaves_records.keys).empty?) } or return
+  # Whether a retire of its instance took its tunnel's file off main since: the import went with it.
+  def tunnel_retired? = self.class.where(kind: "retire", root:, merged_at: merged_at..).any? { _1.instance_name == instance_name && _1.deletes_tunnel? }
 
-    "Change ##{open.id} hasn't finished moving #{open.takes_over.keys.to_sentence} to #{open.instance_name}'s tunnel: finish it first, or remove the route there"
+  # The takeovers a retire's apply ends: those of its instance that stopped.
+  def stopped_takeovers_retired
+    return [] unless kind == "retire" && deletes_tunnel?
+
+    self.class.where(kind: "services", state: "failed", target_path: Generated::ServicesFile.path_for(root, instance_name)).select(&:stopped_takeover?)
+  end
+
+  # Merged and planned again, or stopped.
+  def stopped_or_retried_takeover? = merged? && !applied? && takes_over.any?
+
+  # Whether Terraform has nothing to do for its tunnel, as its last plan found (Runs::TunnelWork#settled?).
+  def tunnel_settled? = tunnel_values.to_h["settled"] == true
+
+  # One of these that this change could finish unseen, or nil. Not the takeover itself, one that takes its routes out, or a
+  # retire of its instance, whose tunnel file goes, and the import with it.
+  def unfinished_takeover = self.class.unfinished_takeovers(roots).find { _1 != self && !ends_takeover?(_1) }
+
+  def ends_takeover?(open)
+    return open.root == root && open.instance_name == instance_name if kind == "retire" && deletes_tunnel?
+
+    open.target_path == target_path && (open.takes_over.keys - leaves_records.keys).empty?
+  end
+
+  # Why this change must wait for it, or nil.
+  def unfinished_takeover_refusal
+    open = unfinished_takeover or return
+    hosts = open.takes_over.keys.to_sentence
+    return "Change ##{open.id} hasn't finished moving #{hosts} to #{open.instance_name}'s tunnel: finish it first, or remove the route there" unless open.superseded?
+    return "Change ##{open.superseded_by_id} takes #{hosts} off #{open.instance_name}'s tunnel: finish it first" if open.superseded_by&.then { OPEN.include?(_1.state) }
+
+    "#{hosts} hasn't moved to #{open.instance_name}'s tunnel: remove its route there first"
   end
 
   # Whether it is a services change that removes Cloudflare Tunnel: its apply stops cloudflared, then Terraform destroys the tunnel.

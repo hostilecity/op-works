@@ -49,7 +49,19 @@ A merged change is never rejected.
 
 ## Until it has finished
 
-Any plan of the tenant's root would move the record, without saying that a site moves or checking that the tunnel serves it. So a takeover that merged and hasn't finished refuses every other change of that root, before its merge and before each plan. Finish it, or remove the route.
+Any plan of the tenant's root would move the record, without saying that a site moves or checking that the tunnel serves it. So a takeover that merged and hasn't finished refuses every other change whose plan would move the record, before its merge and after each plan.
+
+Each way the root could stay locked has a way out:
+
+| What is wrong | The way out |
+|---|---|
+| Something else is left to apply in the root before the merge | The takeover isn't merged: main is planned again first |
+| Something else is left to apply after it, such as drift or another change that failed | Remove the route. Terraform never had the record, which the plan proves, so that change merges and runs Ansible without applying a plan. The rest can then go on |
+| The same, but the record is where the route needs it | Other changes go on, as their plans leave it alone. Plan again then only finishes the takeover, without applying a plan |
+| The same, and Terraform has the record but its target hasn't changed | Point it to this tunnel in Cloudflare by hand. The refusal says so |
+| The tunnel's own instance can't be reached | Retire it. Its tunnel file goes, and the import with it. The stopped change is replaced by the retire |
+
+A record that Terraform never had and that points to this tunnel stays when the route is removed. The change says to remove it in Cloudflare.
 
 ## Going back
 
@@ -60,7 +72,7 @@ Any plan of the tenant's root would move the record, without saying that a site 
 | The apply stops while it moves | It points here or where it did, and is never deleted | Set its target in Cloudflare to the old one, which the failure names |
 | It works, but he wants the old tunnel | He sets the target back in Cloudflare. The Tunnel tab says Drifted | Then remove the route: the record is let go, as it is |
 | The route is removed while the record points here, whatever its ID | Deleted. The dialog and the change say so first, with the old target | Point it back first, as above |
-| The instance is retired | Deleted with the tunnel while it points here. Refused while it points elsewhere | Remove the route first |
+| The instance is retired | Deleted with the tunnel while it points here. Refused while it points elsewhere | Remove the route first. If the instance can't be reached, delete the record in Cloudflare and make it again |
 
 Until the route is removed, the next apply of that tenant points a drifted record here again.
 
@@ -83,5 +95,5 @@ CI validates and formats the generated file. It never runs a plan with the impor
 
 ## Acceptance criteria
 
-- [ ] Specs: each kind of record refused or taken over; the order of the apply; nothing moves when the tunnel isn't ready or the record changed; a record made again after the merge has a way out; no other change of the root finishes a takeover; a removed route never deletes a record that points elsewhere, nor does a retire.
+- [ ] Specs: each kind of record refused or taken over; the order of the apply; nothing moves when the tunnel isn't ready or the record changed; a record made again after the merge has a way out; no other change of the root finishes a takeover; from a locked root to a free one, by removing the route and by retiring a lost instance; a removed route never deletes a record that points elsewhere, nor does a retire.
 - [ ] Owner-run: a test hostname moves, is sent back in Cloudflare, and its route is removed with the record left as it is.

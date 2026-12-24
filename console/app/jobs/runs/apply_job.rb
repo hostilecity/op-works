@@ -72,7 +72,7 @@ module Runs
         refuse_taken_names!(change, log)
         refuse_stuck_request!(change) unless change.merged?
         refuse_stuck_disk!(change, run, log) unless change.merged?
-        refuse_unfinished_takeover_unmerged!(change)
+        refuse_unfinished_takeover_unmerged!(change, run, log)
         unmount_before_merge!(change, run, log) unless change.merged? # a volume's Delete (Runs::VolumeSequence)
         merged_now = remounting_unmerged(change, log) { merge!(change, log) } unless change.merged? || change.of_main?
 
@@ -98,6 +98,7 @@ module Runs
             change.update!(state: "applied", guest_grows_disk: grows_disk?(change, workspace), services_plan_hash:)
             reverted(change, log) if change.kind == "revert"
             ChangeRequest.settle_renames!(rebuilt: [ change.root, change.instance_name ]) if change.kind == "rebuild" # it starts with its own name
+            change.stopped_takeovers_retired.each { _1.superseded!(by: change, actor: run.starter) }
             list_saved(change, run, log)
           end
           steps.done
@@ -726,11 +727,33 @@ module Runs
       refuse_unmerged!(change, why) if why
     end
 
-    # Before the merge, as before every plan (ChangeRequestWork#refuse_unfinished_takeover!): the change waits again.
-    def refuse_unfinished_takeover_unmerged!(change)
-      return if change.merged?
+    # Before the merge, as with every plan (ChangeRequestWork#takeover_moved_by): the change waits again.
+    def refuse_unfinished_takeover_unmerged!(change, run, log)
+      open = change.unfinished_takeover unless change.merged?
+      return unless open
 
-      why = change.unfinished_takeover_refusal and refuse_unmerged!(change, "#{why}. Nothing was merged")
+      before_merge(change, run, log) do |workspace|
+        why = begin
+          takeover_moved_by({ open.root => main_plan(log, workspace, open.root) }, change)
+        rescue Runs::Failure => e
+          raise unless e.reason == "exit_status" # as when the record its import names is gone
+
+          change.unfinished_takeover_refusal
+        end
+        refuse_unmerged!(change, "#{why}. Nothing was merged") if why
+      end
+    end
+
+    # A look at main as it is now, for an unmerged change: when it can't be had, the change waits again.
+    def before_merge(change, run, log)
+      in_workspace(run) do |workspace|
+        clone(log, workspace)
+        yield workspace
+      end
+    rescue Runs::Failure => e
+      raise if e.reason == "interrupted" || change.waiting_for_approval?
+
+      refuse_unmerged!(change, "main couldn't be planned (#{e.message.delete_suffix('.')}): nothing was merged. Wait a moment, then approve it again")
     end
 
     # The approval stands for nothing unmerged: the change waits again with the same plan, saying why on its page (and on

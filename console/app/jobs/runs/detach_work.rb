@@ -36,7 +36,7 @@ module Runs
         refuse_held!(change) unless change.merged?
         await_checks!(change, run, log)
         refuse_held!(change) unless change.merged?
-        refuse_unfinished_takeover_unmerged!(change)
+        refuse_unfinished_takeover_unmerged!(change, run, log)
         hold_merged!(change) if change.merged?
         await_instance_runs!(change, run, log, waited)
         in_workspace(run) do |workspace|
