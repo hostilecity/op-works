@@ -20,6 +20,7 @@
 <div class="m" style="margin-top:auto;font-size:12px;padding:16px 24px">Sample data</div>
 </nav>
 <main style="flex:999 1 560px;min-width:0;padding:16px 24px 28px;display:flex;flex-direction:column;gap:20px">
+<p class="note"><strong>Superseded (owner, 2026-12-24):</strong> the page has the look of <a href="tenant-page-v3.html">tenant-page-v3.html</a> now (NEW-LOOK). What it says and refuses still counts.</p>
 <div class="ip">
 <p class="note">TENANT-RENAME and LEGACY-TENANT-DELETE (ADR 0023 points 2 and 3, owner, 2026-12-13): a legacy tenant's page. Legacy tenants are never converted: there's no Create tenant, no convert, and no Request VM. The one action is <strong>Move VMs out</strong>, which opens the first VM's move; it's off here while move #63 holds this root (<a href="instance-move.html">instance-move.html</a>). Each VM's row links its own. Once the last VM has gone and the root's state is empty, <strong>Delete</strong> removes the tenant and its root folder. The card is drawn in both states. The URL is <code>/tenants/legacy/fleet</code>. Replaces <code>project-legacy.html</code>.</p>
 <nav class="crumb" aria-label="Breadcrumb"><a href="tenants.html">Tenants</a> / fleet<span class="sr"> (Legacy)</span> <span class="pill off" aria-hidden="true">Legacy</span></nav>
