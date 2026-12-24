@@ -16,6 +16,7 @@ module Runs
       raise Runs::Failure.new("refused", "change ##{change.id} is merged: its pull request stays as it is") if change.merged?
       raise Runs::Failure.new("refused", "change ##{change.id} can still go on: its pull request stays open") if change.pull_live? && !change.rejecting?
       return close_rename(change, run, log) if change.kind == "rename"
+      return reject_detach(change, run, log) if change.detach? && change.rejecting?
 
       result = github_for(run).close_pull(change.pr_number, branch: change.branch, comment: change.pull_close_note)
       raise Runs::Failure.new("error", self.class.merged_unrecorded(change)) if result == :merged
@@ -52,6 +53,27 @@ module Runs
       result = self.class.settle_rename(github_for(run), change)
       number = "Pull request ##{change.pr_number}"
       say(run, log, result == :merged ? "#{number} was merged on GitHub: change ##{change.id} goes on from there." : "#{number} is closed: change ##{change.id} was #{change.reload.state}.")
+    end
+
+    # A Detach's Reject (DetachChange): its pull request is closed first and GitHub asked again, as merged by hand meanwhile it
+    # would leave main saying that a volume is unattached while it is being put back. Merged, it can only be finished.
+    def reject_detach(change, run, log)
+      github = github_for(run)
+      number = "Pull request ##{change.pr_number}"
+      closed = github.close_pull(change.pr_number, branch: change.branch, comment: change.pull_close_note)
+      status = closed == :merged ? :merged : github.pull_status(change.pr_number, branch: change.branch)
+      if status == :merged
+        merge = github.merge_of(change.pr_number, branch: change.branch) or raise Runs::Failure.new("error", "#{number} was merged, but GitHub gave no merge commit")
+        change.detach_merged!(merge, head: github.merged_head(change.pr_number), failure: "#{number} was merged on GitHub, so it can't be rejected. Try again to finish it")
+        return say(run, log, "#{number} was merged on GitHub: change ##{change.id} can only be finished.")
+      end
+      raise Runs::Failure.new("error", "#{number} is still open") unless status == :closed
+
+      change.detach_rejected!(actor: Audit::SYSTEM)
+      say(run, log, "#{number} is closed: change ##{change.id} was rejected.")
+    rescue Runs::Failure => e
+      change.detach_not_rejected!("GitHub can't be reached, or didn't close the pull request. Nothing was done. Try again later")
+      raise e
     end
 
     def say(run, log, said)

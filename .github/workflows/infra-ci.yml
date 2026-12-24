@@ -10,6 +10,7 @@
 #              tf-config/test-instance-file/example/ is a new tenant's root with an instance file that has volumes
 #              (Generated::InstanceFile, VOLUME-DISKS), the same way, and renamed/ one a rename wrote, with its moved block
 #              (INSTANCE-RENAME).
+#              The providers those roots lock, installed with no network as the console's worker does (console/bin/provider-mirror-check).
 #   Packer:    init and validate -syntax-only on images/ (no vSphere connection).
 #   Ansible:   ansible/ at the "production" profile now its tasks are roles (P4-ROLES), the inventory script's tests, and a
 #              syntax check with the generated inventory. The image's hardening role (images/roles/harden) at the
@@ -105,6 +106,25 @@ jobs:
             terraform -chdir="$module" init -backend=false -input=false >/dev/null
             terraform -chdir="$module" test
           done
+
+  # What the console's worker does when it can't reach a provider's registry (TERRAFORM-PROVIDER-MIRROR): fetch each locked
+  # provider once, then init the same roots in a network namespace that has no way out.
+  providers:
+    name: Providers without a network
+    needs: changes
+    if: needs.changes.outputs.terraform == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+      - run: console/bin/provider-mirror-check fetch "$RUNNER_TEMP/providers"
+      - run: sudo unshare --net sudo -u "$USER" env "PATH=$PATH" console/bin/provider-mirror-check offline "$RUNNER_TEMP/providers"
 
   packer:
     name: Packer validate
@@ -258,7 +278,7 @@ jobs:
 
   result:
     name: Infra CI
-    needs: [changes, terraform, packer, harden, ansible, volumes, wording]
+    needs: [changes, terraform, providers, packer, harden, ansible, volumes, wording]
     if: always()
     runs-on: ubuntu-24.04
     steps:
@@ -266,7 +286,7 @@ jobs:
       - name: Fail if a check this run needed didn't pass
         if: >-
           needs.changes.result != 'success' || needs.wording.result != 'success' ||
-          (needs.changes.outputs.terraform != 'false' && needs.terraform.result != 'success') ||
+          (needs.changes.outputs.terraform != 'false' && (needs.terraform.result != 'success' || needs.providers.result != 'success')) ||
           (needs.changes.outputs.packer != 'false' && (needs.packer.result != 'success' || needs.harden.result != 'success')) ||
           (needs.changes.outputs.ansible != 'false' && (needs.ansible.result != 'success' || needs.volumes.result != 'success')) ||
           contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')

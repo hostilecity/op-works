@@ -337,6 +337,24 @@ RSpec.describe "Services change jobs" do
       expect(Run.where(job_type: "service_check", root: "legacy/shadetree").sole.parameters).to eq("tenant" => "legacy/shadetree", "instance" => "stg-shadetree")
     end
 
+    # Its containers could take the volume again (VOLUME-DELETE-ATTACHED).
+    it "neither merges nor applies on an instance a volume is being detached from" do
+      change = waiting_change
+      main_has(file.content)
+      detach = ChangeRequest.new(kind: "volume_detach", root: "legacy/shadetree", volume_path: "volumes/stg-shadetree/logs.vmdk")
+      allow(detach).to receive_messages(id: 81, instance_name: "stg-shadetree")
+      allow(ChangeRequest).to receive(:detaching_on).with("legacy/shadetree", "stg-shadetree").and_return(detach)
+      change.approve!(actor: operator, plan_hash: change.plan_hash)
+      described_class.perform_now(change.reload.apply_run.id)
+      expect(change.reload).to have_attributes(state: "waiting_for_approval", failure: "Finish detaching logs from stg-shadetree first (change #81); nothing was merged")
+      change.approve!(actor: operator, plan_hash: change.plan_hash)
+      change.update_columns(merge_sha: "c" * 40, merged_at: Time.current)
+      described_class.perform_now(change.reload.apply_run.id)
+      expect(change.reload).to have_attributes(state: "failed", failure: "Finish detaching logs from stg-shadetree first (change #81)")
+      expect(merge).not_to have_been_requested
+      expect(fake.join("calls")).not_to exist # no tool ran at all
+    end
+
     it "neither merges nor applies what would take away the console's own database, and applies the rest there" do
       services["backup_agent"] = { "method" => "pgbackrest", "databases" => %w[shadetree_staging], "at" => "02:00" }
       change = waiting_change

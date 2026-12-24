@@ -51,6 +51,7 @@ RSpec.describe ChangeRequest do
     change = ->(kind, files) { described_class.new(root: "legacy/fleet", kind:, title: "x", files:, **described_class.requested_by(operator)) }
     expect(change.("volume_add", [ with ])).to be_valid
     expect(change.("volume_attach", [ with, left.("old") ])).to be_valid
+    expect(change.("volume_attach", [ with, left.("stg-fleet") ])).to be_valid # one detached from this very instance
     expect(change.("volume_attach", [ with, left.("old") ]).file_operations.last).to eq([ :delete, "tf-config/projects/fleet/volumes_old.tf" ])
     kept = [ { "name" => "logs", "size_gb" => 1, "path" => "volumes/old/logs.vmdk" } ]
     expect(change.("volume_attach", [ with, left.("old", kept) ]).file_operations.last.last).to be_a(Generated::VolumesFile)
@@ -66,7 +67,6 @@ RSpec.describe ChangeRequest do
       [ "volume_add", [ with, left.("old", kept) ] ] => "must be the instance's file alone for a volume_add",
       [ "volume_add", [ with, left.("old") ] ] => "can delete only fleet (Legacy)'s instance files",
       [ "volume_attach", [ with ] ] => "must be the instance's file, then the volumes file its volume leaves, for a volume_attach",
-      [ "volume_attach", [ with, left.("stg-fleet") ] ] => "must be the instance's file, then the volumes file its volume leaves, for a volume_attach",
       [ "volume_attach", [ with, { "volumes" => "old" } ] ] => "aren't generated files (NoMethodError)",
       [ "volume_attach", [ { "delete" => "tf-config/projects/fleet/instance_stg-fleet.tf" }, left.("old") ] ] => "must write the instance's file with its volumes for a volume_attach",
       [ "retire", [ { "delete" => "tf-config/projects/fleet/instance_stg-fleet.tf" }, left.("other", kept) ] ] => "must write the retired instance's own volumes file, with its volumes, for a retire",
@@ -80,6 +80,22 @@ RSpec.describe ChangeRequest do
     open = described_class.propose!(root: "legacy/fleet", kind: "volume_attach", title: "x", files: [ with, left.("old") ], actor: operator)
     expect(described_class.pending_volumes_file("legacy/fleet", "old")).to eq(open)
     expect(described_class.pending_volumes_file("legacy/shadetree", "old")).to be_nil
+  end
+
+  # VOLUME-DELETE-ATTACHED: out of the instance's file, and kept in its own volumes file.
+  it "takes a Detach's two files only when they move that one volume" do
+    path = "volumes/stg-fleet/logs.vmdk"
+    volume = { "name" => "logs", "size_gb" => 5, "path" => path }
+    base = { "name" => "stg-fleet", "num_cpus" => 1, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "disk_label" => "disk0", "disk_uuid" => true }
+    without, with = [ [], [ volume.merge("unit" => 1) ] ].map { |volumes| { "write" => base.merge("volumes" => volumes) } }
+    kept = ->(name, volumes) { { "volumes" => { "name" => name, "volumes" => volumes } } }
+    detach = ->(files, volume_path = path) { described_class.new(root: "legacy/fleet", title: "Detach", kind: "volume_detach", volume_path:, files:, **described_class.requested_by(operator)).tap(&:validate) }
+    expect(detach.([ without, kept.("stg-fleet", [ volume ]) ]).errors).to be_empty
+    expect(detach.([ without, kept.("stg-fleet", [ volume ]) ], nil).errors[:volume_path]).to be_present
+    { [ without ] => "must be the instance's file, then its volumes file, for a volume_detach", [ without, kept.("web-1", [ volume ]) ] => "must be the instance's file, then its volumes file, for a volume_detach",
+      [ with, kept.("stg-fleet", [ volume ]) ] => "must take the volume out of the instance's file and keep it in its volumes file",
+      [ without, kept.("stg-fleet", [ volume.merge("name" => "old", "path" => "volumes/stg-fleet/old.vmdk") ]) ] => "must take the volume out of the instance's file and keep it in its volumes file" }
+      .each { |files, words| expect(detach.(files).errors[:files]).to include(words), files.inspect }
   end
 
   # VOLUME-DISKS part 3: a Grow or a Delete writes the one file that declares the volume, with it grown or without it.
