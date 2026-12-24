@@ -376,6 +376,16 @@ x
     expect(row("vm_access").values_at(3, 5)).to eq([ "—", "Key is ready" ])
   end
 
+  it "says when one last worked: the time today, yesterday, or the day" do
+    travel_to Time.utc(2026, 12, 24, 9, 30)
+    sign_in_operator
+    { Time.utc(2026, 12, 24, 6, 5) => "Today, 06:05 UTC", Time.utc(2026, 12, 23, 23, 59) => "Yesterday", Time.utc(2026, 12, 1) => "1 December", Time.utc(2025, 12, 31) => "31 December 2025" }.each do |at, words|
+      Integration.for("opnsense").update!(settings: { "url" => "https://firewall.example.net" }, last_success_at: at)
+      get integrations_path
+      expect(row("opnsense")[3]).to eq(words)
+    end
+  end
+
   it "reads the list in the same few queries, however many are set up, and marks Settings on each tab" do
     count = lambda do
       seen = 0
