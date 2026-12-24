@@ -36,10 +36,10 @@ class ChangeList
   def filter_params = { type:, instance:, status:, tenant: }.compact
 
   # How many changes each segment has, under the other filters.
-  def counts = (@counts ||= SEGMENTS.keys.index_with { |group| placed.merge(in_group(group)).count })
+  def counts = (@counts ||= SEGMENTS.keys.index_with { |group| placed.where(id: in_group(group).select(:id)).count })
 
-  # Every matching change, in no particular order.
-  def scope = status ? placed.merge(in_group(status)) : placed
+  # Every matching change, in no particular order. As a condition of its own: a merge would take the place of the tenant's.
+  def scope = status ? placed.where(id: in_group(status).select(:id)) : placed
 
   # The type a change is of, as the Type filter has it.
   def self.type_of(change) = system_disk?(change) ? "disks" : KINDS.find { |_, kinds| kinds.include?(change.kind) }.first

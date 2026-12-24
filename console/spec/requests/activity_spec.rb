@@ -150,6 +150,22 @@ RSpec.describe "Activity", :signed_in, type: :request do
       expect(page.at_css("noscript input[type=submit]")["value"]).to eq("Filter")
     end
 
+    it "lists and counts under a tenant only its own changes of a status" do
+      ours, theirs = %w[legacy/fleet legacy/shadetree].map do |root|
+        change!("resize", "web", root:, state: "waiting_for_approval", path: "tf-config/projects/#{root}/instance_web.tf")
+        change!("resize", "db", root:, state: "failed", path: "tf-config/projects/#{root}/instance_db.tf")
+        change!("resize", "job", root:, state: "applied")
+      end.map(&:root)
+      [ ours, theirs ].each do |tenant|
+        ChangePage::GROUPS.each_key do |status|
+          expect(ChangeList.new({ tenant:, status: }).scope.pluck(:root).uniq - [ tenant ]).to eq([]), status
+        end
+        get activity_path(tenant:, status: "needs_you")
+        expect(rows.size).to eq(1)
+        expect(segments.map { _1.first[/\d+/] }).to eq([ nil, "1", "0", ChangePage.for(ChangeRequest.where(root: tenant)).count { |each| each.group == "needs_attention" }.to_s ])
+      end
+    end
+
     it "has an icon for what each change is about" do
       icons = { "request" => :instances, "resize" => :up, "volume_add" => :disks, "services" => :services, "access" => :shield, "tenant_root" => :tenants }
       icons.each { |kind, icon| expect(ApplicationController.helpers.change_icon(ChangeRequest.new(kind:, title: "x"))).to eq(icon), kind }

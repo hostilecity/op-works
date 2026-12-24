@@ -308,8 +308,8 @@
     .tl .tabs { gap: 20px; }
     .tl .tools { gap: 10px; }
     .tl .find { flex-basis: 100%; max-width: none; }
-    .tl .segs { flex: 1 1 100%; }
-    .tl .segs a { flex: 1 1 auto; justify-content: center; padding: 0 4px; gap: 5px; }
+    .tl .segs { flex: 1 1 100%; flex-wrap: wrap; height: auto; min-height: 40px; } /* onto a second line where a font or a count is wide */
+    .tl .segs a { flex: 1 1 auto; justify-content: center; padding: 0 4px; gap: 5px; height: 32px; }
     .tl .sel { flex: 1 1 40%; }
     .tl .sel select { max-width: none; }
     .tl .tools > .need:not(.need ~ .need) { margin: 0; }
