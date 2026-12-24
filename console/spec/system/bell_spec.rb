@@ -32,7 +32,7 @@ RSpec.describe "The top bar's menus", type: :system do
     expect(page).to have_css("details.bell[open] .bell-badge", text: "2")
     expect(page).to have_css("details.bell[open] a.bell-item", text: "Couldn't read the firewall's aliases")
     expect(page).to have_css("details.bell a[href='#{run_path(aliases)}']")
-    expect(page).to have_css("ol.acts li", count: 2) # the page itself refreshed too
+    expect(page).to have_css(".list > .tn", count: 2) # the page itself refreshed too
 
     account_summary.click
     expect(page).to have_css("details:not(.bell)[open]", text: "Your account")

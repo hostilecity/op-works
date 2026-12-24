@@ -1,10 +1,19 @@
 require "rails_helper"
+require "fugit"
 
-# Images (P3-BUILD, FR-3.1; mockup images.html).
+# Images (NEW-LOOK, P3-BUILD, FR-3.1; mockup images-v3.html).
 RSpec.describe "Images", :signed_in, type: :request do
   include ActiveJob::TestHelper
 
   def page = Nokogiri::HTML(response.body)
+
+  # The builds listed: { name => [ built, system, instances on it, status ] }.
+  def builds = page.css(".tn").to_h { |row| [ row.at_css("strong").text, [ ".bt time", ".ver", ".on", ".sta" ].map { row.at_css(_1).text.squish.delete_prefix("Instances on it: ") } ] }
+
+  def family(key) = page.at_css("section[aria-labelledby=family_#{key}]")
+
+  # A family's card: { "Last built" => "Sunday" }.
+  def facts_of(key) = family(key).css("dl > div").to_h { [ _1.at_css("dt").text, _1.at_css("dd").text.squish ] }
 
   let(:run) { Run.create!(job_type: "image_build", parameters: { "image" => "debian13" }, state: "succeeded", started_at: 1.hour.ago, finished_at: Time.current, **Run.starter_columns(Audit::SYSTEM)) }
   let(:facts) do
@@ -17,7 +26,9 @@ RSpec.describe "Images", :signed_in, type: :request do
 
   it "says how builds start before the first one" do
     get images_path
-    expect(page.text).to include("No images yet", "Builds weekly, Sunday 03:00 UTC", "IMAGE_BUILD_HTTP")
+    expect(page.at_css("h1 + p").text).to eq("A new build every Sunday")
+    expect(page.at_css("#no_images").text).to include("No images yet", "Build now")
+    expect(facts_of("debian13")).to include("New instances use" => "None yet", "Last built" => "Never", "Instances" => "0")
   end
 
   it "lists builds newest first with their state, and shows one image's recorded facts and log (FR-3.1)" do
@@ -25,15 +36,19 @@ RSpec.describe "Images", :signed_in, type: :request do
     failed = Image.create!(family: "debian13", version: "debian13-2026-w48", state: "failed", build_run: run, failure: "the ISO's SHA-256 didn't match Debian's SHA256SUMS")
     Image.create!(family: "debian13", version: "debian13-2026-w49", build_run: run)
     get images_path
-    expect(page.css("tbody tr td:first-child").map { _1.text.strip }).to eq(%w[debian13-2026-w49 debian13-2026-w48 debian13-2026-w47])
-    expect(page.text).to include("Building", "Failed", "didn't match Debian's SHA256SUMS", "Built", "13.2.0", "Last built")
+    expect(builds.transform_values(&:last)).to eq("2026-w49" => "Being built", "2026-w48" => "Failed The ISO's SHA-256 didn't match Debian's SHA256SUMS", "2026-w47" => "Ready to approve")
+    expect(builds["2026-w47"]).to eq([ "Yesterday", "13.2.0", "None", "Ready to approve" ])
+    expect(builds["2026-w49"].first(2)).to eq([ "Today", "—" ])
+    expect(page.css(".tn .bt .lab").map { _1.text.strip }).to eq(%w[Started Started Built])
+    expect(page.css(".tn a.hit").map { [ _1["href"], _1["aria-label"] ] }).to include([ image_path(built), "Open debian13-2026-w47" ])
+    expect(facts_of("debian13")["Last built"]).to eq("Yesterday")
 
     get image_path(built)
     expect(page.text.squish).to include("Harden (CIS-aligned role) Applied")
     expect(page.text.squish).to include("Boots Passed", "cloud-init completes Passed", "Disk grows Passed", "Agent release verifies Passed")
     expect(page.text).not_to match(/score|scan|CVE/i) # no compliance in the console (FR-3.2)
     expect(page.text).to include("Build from ISO", "debian-13.2.0-amd64-netinst.iso", "b" * 64, "c" * 64, "fleet-agent 0.4.2",
-                                 "4 packages", "cloud-init 25.1-1", "by system")
+                                 "4 packages", "cloud-init 25.1-1", "by system", "Sundays at 03:00 UTC, one build at a time", "else for 8 weeks")
     expect(page.at_css("a[href='https://github.com/hostilecity/op-works/commit/#{'a' * 40}']").text).to eq("aaaaaaa")
     expect(page.at_css("a[href='#{run_path(run)}']").text).to eq("View log →")
 
@@ -57,20 +72,19 @@ RSpec.describe "Images", :signed_in, type: :request do
     expect(page.text).not_to include("Applied")
   end
 
-  it "shows a card per family, each with its own Build now and state, and both families' builds in one table (ADR 0020)" do
+  it "shows a card per family, each with its own Build now and state (ADR 0020)" do
     ubuntu = ImageFamilies.fetch("ubuntu2604")
     allow(ImageFamilies).to receive(:all).and_return(ImageFamilies.all.merge("ubuntu2604" => ubuntu.with(enabled: true)))
     allow(ImageFamilies).to receive(:enabled_keys).and_return(%w[debian13 ubuntu2604])
     post images_path(family: "ubuntu2604")
     expect(flash[:notice]).to include("Queued a Ubuntu 26.04 LTS build")
     get images_path
-    debian = page.at_css("section[aria-labelledby=family_debian13]")
-    ubuntu_card = page.at_css("section[aria-labelledby=family_ubuntu2604]")
-    expect(ubuntu_card.text).to include("Queued", "none yet")
+    debian, ubuntu_card = family("debian13"), family("ubuntu2604")
+    expect(ubuntu_card.at_css("a.stt")).to have_attributes(text: "Queued").and(satisfy { _1["href"] == run_path(Run.last) })
     expect(ubuntu_card.at_css("button")["disabled"]).to be_present
     expect(debian.text).not_to include("Queued")
     expect(debian.at_css("button")["disabled"]).to be_nil
-    expect(debian.at_css("button")["class"].split).to include("btn") # a styled button, not bare text
+    expect(debian.at_css("button")["class"].split).to include("bo") # a styled button, not bare text
   end
 
   it "builds a family now, once: a second press while its build is queued is refused, and a family that doesn't build is (ADR 0020)" do
@@ -83,11 +97,13 @@ RSpec.describe "Images", :signed_in, type: :request do
     expect(flash[:alert]).to eq("Choose an image family that builds.")
     expect { post images_path }.not_to(change { Run.count })
     get images_path
-    expect(page.text).to include("Queued", "Disabled in config/image_families.yml")
+    expect(family("ubuntu2604").text.squish).to include("Not built, and not offered for new instances")
+    expect(family("ubuntu2604").at_css("button")).to be_nil
+    expect(facts_of("ubuntu2604")).not_to have_key("Next build")
     expect(page.at_css("form[action='#{images_path(family: 'debian13')}'] button")["disabled"]).to be_present
     Run.last.update_columns(state: "running", started_at: Time.current)
     get images_path
-    expect(page.text).to include("Building now")
+    expect(family("debian13").at_css("a.stt").text).to eq("Building now")
   end
 
   describe "promotion (P3-PROMOTE, FR-3.3)" do
@@ -102,11 +118,9 @@ RSpec.describe "Images", :signed_in, type: :request do
       old.promote!(actor: operator)
       Instance.create!(tenant: "legacy/fleet", name: "fleet", address: "module.fleet", ovf_path: old.ova_path)
       get images_path
-      rows = page.css("tbody tr").to_h { |tr| [ tr.at_css("td").text.strip, tr.css("td").map { _1.text.squish } ] }
-      expect(rows["debian13-2026-w46"][2..3]).to eq([ "Default", "1" ])
-      expect(rows["debian13-2026-w47"][2..3]).to eq([ "Candidate", "0" ])
-      expect(page.text).to include("New requests use their family's default", "retired after 8 weeks")
-      expect(page.at_css("section[aria-labelledby=family_debian13]").text.squish).to include("Default imagedebian13-2026-w46")
+      expect(builds["2026-w46"].last(2)).to eq([ "1", "In use for new instances" ])
+      expect(builds["2026-w47"].last(2)).to eq([ "None", "Ready to approve" ])
+      expect(family("debian13").at_css("dd a")).to have_attributes(text: "2026-w46").and(satisfy { _1["href"] == image_path(old) })
 
       get image_path(candidate)
       expect(page.at_css("form[data-second-factor]")["action"]).to eq(promote_image_path(candidate))
@@ -123,7 +137,7 @@ RSpec.describe "Images", :signed_in, type: :request do
       expect(page.text.squish).to include("The default promoted", "by #{operator.email}")
       expect(page.at_css("form[data-second-factor]")).to be_nil
       get images_path
-      expect(page.css("tbody tr").map { _1.css("td")[2].text.squish }).to eq([ "Default", "In use" ])
+      expect(builds.transform_values(&:last)).to eq("2026-w47" => "In use for new instances", "2026-w46" => "Replaced")
     end
 
     # The page used to say no code was needed within minutes of one, and the post was then refused.
@@ -144,14 +158,61 @@ RSpec.describe "Images", :signed_in, type: :request do
       expect(page.text).to include("Retired", "its OVA was deleted")
       expect(page.at_css("form[data-second-factor]")).to be_nil
       get images_path
-      expect(page.css("tbody tr").map { _1.css("td")[2].text.squish }).to eq([ "Default", "Retired" ])
+      expect(builds.transform_values(&:last)).to eq("2026-w47" => "In use for new instances", "2026-w46" => "Retired")
     end
 
-    it "lists a promoted image no longer the default as built" do
+    it "asks for no approval of a build older than the one in use" do
       candidate.promote!(actor: operator)
-      old.update_columns(promoted_at: 1.week.ago)
       get images_path
-      expect(page.css("tbody tr").map { _1.css("td")[2].text.squish }).to eq([ "Default", "Built" ])
+      expect(builds["2026-w46"].last).to eq("Not approved")
     end
+  end
+
+  describe "the days" do
+    let(:now) { Time.utc(2026, 12, 27, 3, 30) } # a Sunday, after its build started
+
+    around { |example| travel_to(now) { example.run } }
+
+    it "says each build's day plainly, when the next build is, and how many instances have the system" do
+      { "w40" => Time.utc(2025, 12, 1), "w50" => Time.utc(2026, 12, 13, 4), "w51" => Time.utc(2026, 12, 22, 4), "w52" => Time.utc(2026, 12, 26, 4) }.each do |week, built_at|
+        Image.create!(family: "debian13", version: "debian13-2026-#{week}", state: "built", built_at:, created_at: built_at, **facts)
+      end
+      2.times { |i| Instance.create!(tenant: "legacy/fleet", name: "web-#{i}", address: "module.web-#{i}", family: "debian13") }
+      Instance.create!(tenant: "legacy/fleet", name: "old", address: "module.old")
+      get images_path
+      expect(builds.values.map(&:first)).to eq([ "Yesterday", "Tuesday", "13 December", "1 December 2025" ])
+      expect(facts_of("debian13")).to include("Next build" => "Sunday, 3 January", "Instances" => "2")
+      expect(family("debian13").css("time").last["title"]).to eq("3 Jan 03:00 UTC")
+    end
+
+    it "is when the schedule starts them" do
+      schedule = YAML.load_file(Rails.root.join("config/recurring.yml")).dig("production", "build_image", "schedule")
+      [ now, now - 31.minutes ].each { |at| expect(Image.next_build_at(at)).to eq(Fugit.parse(schedule).next_time(at).to_utc_time) }
+      expect(Image.next_build_at(now - 31.minutes)).to eq(Time.utc(2026, 12, 27, 3))
+    end
+  end
+
+  it "says on its system's card when the newest build failed, until one runs or passes" do
+    make = ->(week, state, **more) { Image.create!(family: "debian13", version: "debian13-2026-w#{week}", state:, created_at: week.weeks.from_now - 1.year, **facts, **more) }
+    make.(46, "built", built_at: 3.weeks.ago)
+    failed = make.(47, "failed", failure: "A security check didn't pass")
+    said = -> { get(images_path) && family("debian13").at_css("a.stt")&.then { [ _1.text.squish, _1["href"] ] } }
+    expect(said.call).to eq([ "Last build failed", image_path(failed) ])
+    make.(48, "built", built_at: 1.day.ago)
+    expect(said.call).to be_nil
+  end
+
+  it "reads as many builds in as many queries" do
+    count = lambda do
+      total = 0
+      ActiveSupport::Notifications.subscribed(->(*, payload) { total += 1 unless payload[:name].in?(%w[SCHEMA TRANSACTION]) }, "sql.active_record") { get images_path }
+      total
+    end
+    add = ->(i) { Image.create!(family: "debian13", version: "debian13-2026-w#{i}", state: "built", built_at: i.hours.ago, **facts) }
+    add.(10)
+    count.call
+    few = count.call
+    (11..18).each { add.(_1) }
+    expect(count.call).to eq(few)
   end
 end
