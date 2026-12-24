@@ -57,6 +57,14 @@ class HostnameUse
     # One of the domains themselves (HOSTNAME-FIELD): its own records are at that name, and it isn't an instance's to have.
     def domain?(name) = Integrations::Cloudflare.zones.to_a.any? { _1.name == name }
 
+    # Each public hostname of an instance's services (an InstanceService) and the instance it leads to: { hostname => name }.
+    def targets(row)
+      row.services.to_h.values.each_with_object({}) do |inputs, found|
+        led = Array(inputs.to_h["routes"]).grep(Hash).to_h { [ _1["hostname"], _1["vm"] ] }
+        hostnames(inputs).each { found[_1] = led[_1] || row.name }
+      end
+    end
+
     # Every public hostname in an instance's services: { role => inputs }.
     def published_in(services) = services.to_h.values.flat_map { hostnames(_1) }.uniq
 

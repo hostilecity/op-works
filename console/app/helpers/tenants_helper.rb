@@ -1,4 +1,4 @@
-# Tenants and a tenant's page (PROJECT-PAGES, TENANT-RENAME; mockups tenants.html, tenant*.html).
+# Tenants (TENANTS-LIST-V2; mockup tenants-v2.html) and a tenant's page (PROJECT-PAGES, TENANT-RENAME; mockups tenant*.html).
 module TenantsHelper
   def tenant_tab = TenantPage::TABS.key?(params[:tab]) ? params[:tab] : "vms"
 
@@ -71,6 +71,66 @@ module TenantsHelper
 
   def unchecked_hand_step?(tenant) = tenant.note.to_s.start_with?(Runs::TenantUnassignJob::UNCHECKED)
 
+  # The list with these filters and changes.
+  def tenants_list_path(filters, **changes) = tenants_path(filters.merge(changes).compact)
+
+  # A row's tile: [its class, its icon], by posture; a legacy tenant has none.
+  TENANT_TILES = { "public" => %i[pub internet], "protected" => %i[pro shield], "private" => %i[pri lock] }.freeze
+
+  def tenant_tile(row)
+    css, name = TENANT_TILES.fetch(row.posture, %i[old lines])
+    tag.span(icon(name, size: 20), class: "ico #{css}")
+  end
+
+  # The 13 places as blocks, those in use first, with the same in words.
+  PLACES = { on: %w[r running], off: %w[o off], unread: [ "o", "not read yet" ], coming: [ "o", "on the way" ] }.freeze
+
+  def tenant_places(row)
+    words = PLACES.filter_map { |state, (_, word)| "#{row.count(state)} #{word}" if row.count(state).positive? }
+    blocks = row.places.first(Tenants::VM_ADDRESSES).map { PLACES.fetch(_1.state).first }
+    tag.span(safe_join((blocks + [ nil ] * [ row.free, 0 ].max).map { tag.i(class: _1) }), class: "slots", role: "img",
+             "aria-label": "#{row.places.size} of #{Tenants::VM_ADDRESSES} places used#{": #{words.to_sentence}" if words.any?}")
+  end
+
+  # Under the count: what isn't simply running, then the first names.
+  def tenant_names(row)
+    return (row.legacy? ? "No instances left" : "Room for #{row.free}") if row.places.empty?
+
+    first = row.names.first(3)
+    more = row.names.size - first.size
+    marks = { off: "off", coming: "on the way" }.filter_map { |state, word| tag.span("#{row.count(state)} #{word}", class: "o1") if row.count(state).positive? }
+    safe_join([ *marks, "#{first.join(', ')}#{" and #{more} more" if more.positive?}" ], " ")
+  end
+
+  # What its instances have: [words, label], or nil when none is known.
+  def tenant_reserved(row)
+    gb = ->(value) { value && "#{number_with_precision(value, precision: 1, strip_insignificant_zeros: true)} GB" }
+    found = [ [ row.reserved(:num_cpus), "vCPU" ], [ gb.(row.reserved(:memory_gb)), "Memory" ], [ gb.(row.reserved(:disk_gb)), "Disk" ] ]
+    found.map { |value, label| [ value || "—", label ] } if found.any?(&:first)
+  end
+
+  STATUS_ICONS = { bad: :alert, wait: :up, warn: :warning, ok: :check, idle: :minus }.freeze
+
+  # The status: what it is and whose, a link when it is acted on elsewhere than on the tenant's page.
+  def tenant_status(row)
+    status = row.status
+    mark = status.kind == :run ? tag.span(class: "spin", "aria-hidden": "true") : icon(STATUS_ICONS.fetch(status.kind), size: 15)
+    words = tag.span(safe_join([ status.label, (tag.small(status.detail) if status.detail) ].compact, " "))
+    path = tenant_status_path(row)
+    css = "stt #{status.kind}"
+    path ? link_to(safe_join([ mark, words ]), path, class: css) : tag.span(safe_join([ mark, words ]), class: css)
+  end
+
+  def tenant_status_path(row)
+    case (target = row.status.target)
+    when ChangeRequest then change_request_path(target)
+    when :changes then tenant_page_path(row.tenant, tab: "activity")
+    when :assign then tenant_page_path(row.tenant, anchor: "assign")
+    when :root then tenant_page_path(row.tenant, anchor: "root_heading")
+    when Array then target.last ? instance_signal_path(*target) : instance_path(target.first)
+    end
+  end
+
   # Create tenant's "What this creates" for each posture (mockup tenant-new.html): its next free VLAN and /28, or nil
   # when it has none left.
   def tenant_preview(posture) = Tenant.next_free(posture)
@@ -89,11 +149,7 @@ module TenantsHelper
 
     first = needing.first
     chip = first.chips.first
-    # A Services chip about backups or the agent says so in its value ("db: backup problem"); the rest need their label.
-    words = if chip.nil? then first.state.last.downcase
-    elsif chip.cause.in?([ nil, :check ]) then "#{chip.label.downcase} #{chip.value.downcase_first}"
-    else chip.value.downcase_first
-    end
+    words = chip ? chip.words.downcase_first : first.state.last.downcase
     detail = "#{first.instance.name}: #{words}"
     TenantSignal.new(label: "Needs attention", value: pluralize(needing.size, "instance"), detail:, level: needing.any? { _1.level == :fail } ? :fail : :warn, tab: "vms")
   end
