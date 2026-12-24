@@ -239,6 +239,9 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       expect(tabs).to eq([ "Instances1, 1 needs you", "Access", "Activity", "Settings" ])
       expect(names).to eq(%w[db api])
       expect(fourth).to eq([ "Backup agent", "Not read yet" ]) # no catalog read: the role's name; api's file hasn't been read
+      StoredCatalog.create!(entries: { "backup_agent" => ": not yaml: [" }, commit_sha: "a" * 40, synced_at: Time.current)
+      get tenant_path("web")
+      expect(fourth).to eq([ "Backup agent", "Not read yet" ]) # nor from one that can't be read
       expect(page.css(".top .mr a").map { [ _1.text, _1["href"] ] }).to eq([ [ "Open in Instances", instances_path(tenant: "web") ],
                                                                             [ "Delete tenant", tenant_path("web", tab: "settings", anchor: "delete") ] ])
     end
