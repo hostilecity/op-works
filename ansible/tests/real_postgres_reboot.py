@@ -113,7 +113,7 @@ def main(image):
         play = json.dumps([{"hosts": "all", "roles": ["docker"]}])
         vm.ssh(f"""set -e; python3 -m venv venv; . venv/bin/activate; pip install --quiet ansible-core=={os.environ['ANSIBLE_CORE_VERSION']}
                    ansible-galaxy collection install -r ansible/requirements.yml > /dev/null; echo '{play}' > ansible/docker.json; cd ansible
-                   ansible-playbook -i here, -c local -e ansible_python_interpreter=/usr/bin/python3 docker.json; sudo usermod --append --groups docker engineer""")
+                   ANSIBLE_CONFIG=/dev/null ansible-playbook -i here, -c local -e ansible_python_interpreter=/usr/bin/python3 docker.json; sudo usermod --append --groups docker engineer""")
         vm.ssh("docker pull --quiet mirror.gcr.io/library/postgres:17 && docker tag mirror.gcr.io/library/postgres:17 postgres:17")
         vm.part("prepare")
         for number, (name, (_, _, where)) in enumerate(CUTS.items(), start=201):
