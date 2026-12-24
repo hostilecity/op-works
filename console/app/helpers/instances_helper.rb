@@ -30,17 +30,7 @@ module InstancesHelper
   end
   # One row of Instances (INSTANCES-TABLE): the instance, its state, its signals at warning or failure, which show as
   # chips, and its disk signal, whose use the Size cell shows.
-  # It needs attention for a chip or a state at warning or failure; red when any is a failure.
   InstanceRow = Data.define(:instance, :state, :chips, :disk) do
-    def level
-      levels = [ state.first, *chips.map(&:level) ]
-      return :fail if levels.include?(:fail)
-
-      :warn if levels.include?(:warn)
-    end
-
-    def attention? = level.present?
-
     # Everything wrong with it, as [level, words, its signal, or nil for its state], its state first: being suspended or in a
     # state nobody knows, each signal, and each more reason of a signal's. Of one that no plan has read, only what its
     # checks found. One that is off isn't in trouble for that, and one not created or not in git is its Configuration's to say.
