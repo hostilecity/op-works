@@ -192,8 +192,10 @@
     .tab-bar .tab-link { @apply px-2; }
   }
 
+  /* The redrawn screens' page: its own headline, on white as every screen is (owner, 2026-12-24). Overview's is below. */
+  .tl, .ov { flex: 1; min-width: 0; margin: -16px -24px -28px; padding: 28px 32px 40px; background: #fff; }
+
   /* Tenants (TENANTS-LIST-V2; mockup tenants-v2.html with tenants-v2.css, its rules as they are, under .tl). */
-  .tl { flex: 1; margin: -16px -24px -28px; background: #f6f8fb; padding: 28px 32px 40px; }
   .tl .segs a, .tl .need { text-decoration: none; height: 100%; }
   .tl .need { height: 40px; }
   .tl .need[aria-current=true] { background: #e8f0fe; color: #174ea6; border-color: #1967d2; }
@@ -314,7 +316,6 @@
   }
 
   /* Overview (OVERVIEW-V2; mockups overview-v2*.html with overview-v2.css), under .ov. */
-  .ov { flex: 1; margin: -16px -24px -28px; background: #f6f8fb; padding: 28px 32px 40px; min-width: 0; }
   .ov small { display: block; font-size: 12.5px; color: #5f6368; line-height: 1.45; }
   .ov strong { font-weight: 500; }
   .ov h2 { font-size: 16px; font-weight: 500; }

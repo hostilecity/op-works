@@ -14,6 +14,13 @@ RSpec.describe "Overview", type: :system do
 
   def own_lines = page.evaluate_script("[...document.querySelectorAll('.stage .own')].filter((g) => getComputedStyle(g).visibility === 'visible').flatMap((g) => [...g.children]).length")
 
+  it "is white, as every screen is, and so is Tenants" do
+    { root_path => ".ov", tenants_path => ".tl" }.each do |path, css|
+      visit path
+      expect(page.evaluate_script("[document.body, document.querySelector('#{css}')].map((e) => getComputedStyle(e).backgroundColor)").uniq).to eq([ "rgb(255, 255, 255)" ])
+    end
+  end
+
   it "marks a tenant's lines while it is pointed at or has the focus" do
     visit root_path
     expect(page).to have_css(".stage .nd", count: 7).and have_no_css(".cards")

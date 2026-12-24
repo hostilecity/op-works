@@ -11,6 +11,7 @@ On the way there he decided:
 - **The network shows only the three postures, the tenants and the connections between them.** Not the internet, tunnels or outbound rules to aliases.
 - **There is no Backups panel.** A backup that failed is one of the things that need him.
 - **Up to eight things show, in two columns of short rows.**
+- **The page is white,** as every screen is (2026-12-24, after the first build had it grey).
 
 ## What needs him
 
