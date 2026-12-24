@@ -180,7 +180,7 @@
   .tl .stt.warn { color: #8a5a00; }
   .tl .stt.bad { color: #c5221f; }
   .tl .stt.run { color: #3c4043; }
-  .tl .stt.idle, .tl .stt.off { color: #5f6368; }
+  .tl :is(.stt.idle, .stt.off, .stt.held) { color: #5f6368; }
   .tl .stt .dt { flex: none; width: 9px; height: 9px; margin: 5px 3px 0; border-radius: 50%; background: #9aa5b1; }
   .tl .spin { flex: none; width: 12px; height: 12px; margin-top: 3px; border: 2px solid #d2e3fc; border-top-color: #1967d2; border-radius: 50%; box-sizing: border-box; }
   .tl .chev { color: #9aa0a6; display: grid; transition: transform .12s; }
