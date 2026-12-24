@@ -1,0 +1,6 @@
+<%# Settings' header and tabs (NEW-LOOK; mockup settings-v3.html): Integrations (P1-INTEGRATIONS), Sizes and capacity
+    (P2-SIZES) and Service secrets (P4-INSTALL). %>
+<%= render "shared/page_top", title: "Settings", facts: integrations_total(Integration.all_providers) %>
+<%= render "shared/page_tabs", label: "Settings",
+      tabs: [ [ "Integrations", integrations_path, controller_name == "integrations" ], [ "Sizes and capacity", sizes_path, controller_name.in?(%w[sizes instance_types]) ],
+              [ "Service secrets", service_secrets_path, controller_name == "service_secrets" ] ] %>

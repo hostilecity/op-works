@@ -84,6 +84,23 @@ RSpec.describe Integration do
       expect(cloudflare.status).to eq(:untested)
     end
 
+    it "calls a pass untested once a later test ended without a result, but keeps a failure, and what goes by the last result" do
+      save_cloudflare
+      check = -> { Run.create!(job_type: "integration_check", parameters: { "integration" => "cloudflare" }, **Run.starter_columns(operator)).tap { |made| cloudflare.update!(last_check_run: made) } }
+      passed = check.call
+      cloudflare.record_check!(run: passed, results: [ { "ok" => true, "text" => "Reads it" } ])
+      passed.update_columns(state: "succeeded", finished_at: Time.current)
+      expect(cloudflare).to have_attributes(status: :passed, last_result: :passed)
+      travel 1.minute
+      cloudflare.change!(settings: { zones: "example.org" }, secret: "", actor: operator) # its saved credential kept
+      stopped = check.call
+      expect(cloudflare.status).to eq(:checking)
+      stopped.update_columns(state: "failed", failure_reason: "interrupted", finished_at: Time.current)
+      expect(cloudflare).to have_attributes(status: :untested, last_result: :passed)
+      cloudflare.update_columns(last_check_state: "failed")
+      expect(cloudflare).to have_attributes(status: :failed, last_result: :failed)
+    end
+
     it "asks for rotation after 180 days" do
       save_cloudflare
       expect(cloudflare.rotate?).to be(false)

@@ -1,4 +1,4 @@
-# NEW-LOOK: one look for every list
+# NEW-LOOK: one look for every list and page
 
 Implementation details for the GitHub issue with this key. Requirements: FR-S.6, FR-1.2, FR-1.4, FR-7.1, FR-3.1. Follows the [screen principles](../../mockups/README.md#screen-principles-owner-2026-12-21) and [the shared look](../../mockups/README.md#the-shared-look-owner-2026-12-24).
 
@@ -13,6 +13,13 @@ The owner asked for it on 2026-12-24: Tenants on a white page, and its look on D
 | Images | [`images-v3.html`](../../mockups/console/images-v3.html) | `images.html`, the list |
 | Activity | [`activity-v3.html`](../../mockups/console/activity-v3.html) | `activity-v2.html` |
 | Settings | [`settings-v3.html`](../../mockups/console/settings-v3.html) | `integrations.html`, the list |
+
+He approved two pages more the same day, the ones behind a row: "mockups approved". The tabs that aren't drawn were his too: "build all the new screens, including best effort on all the tabbed content you havent drawn yet".
+
+| Page | Mockup | Replaces |
+|---|---|---|
+| A tenant | [`tenant-page-v3.html`](../../mockups/console/tenant-page-v3.html) | `tenant.html`, `tenant-activity.html` |
+| An instance | [`instance-page-v3.html`](../../mockups/console/instance-page-v3.html) | `instance.html`, `instance-v2-overview.html` |
 
 Agreed with him too:
 
@@ -45,11 +52,27 @@ Agreed with him too:
 - **Beside the menu there is less room.** From 1300 px down the system goes, from 1160 px the size, and from 960 px rows are cards.
 - Its DNS name is on its page and on the address, on hover. When it was read is on its page.
 
+## A tenant's page, as built
+
+- **The banner** is its row's status on Tenants. What its setup waits for is a card with the form for it, in the banner's place.
+- **Connections** comes from the rules on main and is the Overview's map for one tenant. It adds the internet where a port forward lets it in, the web that a public tenant reaches, and one line for its rules to aliases.
+- **Room** is the places it uses, what its instances reserve and its public addresses. A tenant that is being made has neither card.
+- **A legacy tenant** has why it takes no instances in place of Connections, and Move instances out in place of Request instance.
+- **On a phone** both cards are on the Instances tab only, unless they say why the header's button is off.
+
+## An instance's page, as built
+
+- **The banner** is its row's status on Instances, and what only the bell has: it is off, its database isn't copied anywhere, or a restore test failed.
+- **Backups** shows 14 nights from the console's own backup checks. None is ever deleted, so they go back to the instance's first. A night with nothing recorded is grey, and words say so. It is never green for want of news.
+- **Each row of Health** opens its tab or its detail. The differences found in vSphere have a card under it, only while there are some.
+- **Without JavaScript** the address has no copy button.
+
 ## Order
 
 1. The shared parts, with Tenants moved onto them and looking the same.
 2. Instances, then Disks.
 3. Images, Activity and Settings.
+4. An instance's page and its tabs, then a tenant's page, then Create tenant and Request instance.
 
 ## Acceptance criteria
 

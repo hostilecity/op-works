@@ -54,8 +54,10 @@ module ApplicationHelper
     up: '<path d="M12 19V6M6 11l6-6 6 6"/>',
     next: '<path d="M9 6l6 6-6 6"/>',
     arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>',
-    # A tenant's page (NEW-LOOK): the web, which it reaches.
-    cloud: '<path d="M7 18a4.5 4.5 0 0 1-.4-9A5.5 5.5 0 0 1 17.3 8 4.5 4.5 0 0 1 17 18z"/>',
+    # Settings (NEW-LOOK): what an integration or a secret is; cloud is the web on a tenant's page too.
+    cloud: '<path d="M7 18a4 4 0 0 1-.5-8 6 6 0 0 1 11.5 1.5A3.3 3.3 0 0 1 17.5 18z"/>',
+    key: '<circle cx="8" cy="15" r="4"/><path d="M11 12l8-8M16 7l3 3"/>',
+    database: '<ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
     # An instance's page (NEW-LOOK): its header's actions, the copy button and its Backups row.
     power: '<path d="M12 3v8M6.5 6.5a8 8 0 1 0 11 0"/>',
     wrench: '<path d="M14.5 6a4 4 0 0 0-5 5L4 16.5 7.5 20l5.5-5.5a4 4 0 0 0 5-5l-2.5 2.5-3-3z"/>',
@@ -101,6 +103,7 @@ module ApplicationHelper
   def current_nav?(path_helper)
     path = public_send(path_helper)
     return true if path_helper == :activity_path && controller_name.in?(%w[change_requests change_steps runs]) # a change and a run are under Activity
+    return true if path_helper == :integrations_path && request.path.start_with?("/settings/") # its other tabs too
 
     current_page?(path) || (path != "/" && request.path.start_with?("#{path}/"))
   end
