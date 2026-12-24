@@ -1,0 +1,22 @@
+<%# One instance on Instances (NEW-LOOK; mockup instances-v3.html). %>
+<%# locals: (row:, images:) %>
+<% instance = row.instance %>
+<%= render layout: "shared/list_row", locals: { css: "c-in", path: instance_path(instance), label: "Open #{instance.name}", id: dom_id(instance) } do %>
+  <div class="who">
+    <%= instance_tile(instance) %>
+    <span>
+      <strong><%= instance.name %><% if instance.protected %> <span class="inst-lock" title="Protected: can't be retired or shrunk"><%= icon(:lock, size: 14) %><span class="sr-only">Protected: can't be retired or shrunk</span></span><% end %></strong>
+      <small><%= tenant_label(instance.tenant) %><% if maintenance_board.names.include?(instance.name) && (badge = maintenance_badge(maintenance_board.status(instance.name))) %> <%= badge %><% end %></small>
+    </span>
+  </div>
+  <div class="use"><% if (reserved = instance_reserved(instance)) %><% reserved.each do |value, label| %><span class="u"><b><%= value %></b><small><%= label %></small></span><% end %><% else %><span class="none">Not read yet</span><% end %></div>
+  <%= tag.div instance.ipv4 || tag.span("—", class: "none"), class: "ce mono", title: instance.dns_name %>
+  <div class="ce"><%= instance_system(instance, images) %></div>
+  <div class="sta"><%= instance_list_status(row) %></div>
+  <%= row_menu(instance.name) do %>
+    <% if reboot_offered?(instance) %><li><%= link_to "Reboot", reboot_dialog_path(instance) %></li><% end %>
+    <li><%= link_to(instance.protected ? "Resize (grow only)" : "Resize", instance_path(instance, tab: "settings", anchor: "resize_heading")) %></li>
+    <li><%= link_to "Services", instance_path(instance, tab: "services") %></li>
+    <% if instance.in_git && !instance.protected %><li><%= link_to "Retire", instance_path(instance, tab: "settings", anchor: "retire_heading"), class: "bad" %></li><% end %>
+  <% end %>
+<% end %>

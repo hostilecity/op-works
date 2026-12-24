@@ -21,9 +21,6 @@ RSpec.describe "Console pages", :signed_in do
       nav = response.body[/<nav[^>]*aria-label="Main".*?<\/nav>/m]
       expect(nav.scan('aria-current="page"').size).to eq(1)
       expect(nav).to match(%r{aria-current="page"[^>]*>.*?#{title}\s*</a>}m)
-      # Overview and Activity have data from Phase 1 (P1-OVERVIEW), Images from Phase 3 (P3-BUILD); Instances waits for
-      # its first plan.
-      expect(response.body.include?("Nothing here yet")).to eq(%w[/ /activity /images /tenants].exclude?(path))
     end
   end
 

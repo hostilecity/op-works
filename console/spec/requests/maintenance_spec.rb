@@ -306,13 +306,13 @@ RSpec.describe "Maintenance", :signed_in, type: :request do
   end
 
   describe "elsewhere" do
-    it "is a badge under the status on Instances, which needs no attention" do
+    it "is a badge beside the tenant on Instances, which needs no attention" do
       on!
       get instances_path
       dump("list")
-      rows = page.css("tbody tr").to_h { [ _1.at_css(".c-name a").text, _1 ] }
-      expect(rows.transform_values { |row| row.at_css(".c-status .attention-chip")&.text }).to eq("web-1" => "Maintenance", "db-1" => nil, "tunnel-1" => nil)
-      expect(rows["web-1"]["class"].to_s).to eq("")
+      badges = page.css(".tn").to_h { [ _1.at_css("strong").text.squish, _1.at_css(".who small .attention-chip")&.text ] }
+      expect(badges).to eq("web-1" => "Maintenance", "db-1" => nil, "tunnel-1" => nil)
+      expect(page.at_css("#needs_attention").text.squish).to eq("Needs attention0")
     end
 
     it "is turned off from the tunnel's Routes too, for a retired instance's hostname as well" do
