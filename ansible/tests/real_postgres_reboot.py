@@ -121,7 +121,7 @@ def main(image):
         for number, (name, (_, _, where)) in enumerate(CUTS.items(), start=201):
             print(f"== cut off when {name}", flush=True)
             ended = vm.part("cut", number, name, check=False)
-            if ended.returncode != 255 or vm.boot() == boot:
+            if ended.returncode != 255:  # ssh's own, for a connection that died
                 raise AssertionError(f"it wasn't cut off when {name}: {ended.returncode}")
             boot = vm.started(boot)
             vm.part("after", where)
