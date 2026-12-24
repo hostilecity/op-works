@@ -24,7 +24,7 @@
     <div class="chg-line">
       <% if change.rejecting? %><p role="status">Rejecting…</p>
       <% elsif page.try_again? %><%= button_to "Try again", plan_again_change_request_path(change), class: "btn" %><% end %>
-      <% if (instance = page.move_back_on) %><%= button_to "Move back", move_data_instance_path(instance), params: { mount_move_request: { to: change.data_move["from"] || MountMoveRequest::SYSTEM_DISK } }, class: "btn-outline", form: { id: "move_back" } %><% end %>
+      <% if (instance = page.move_back_on) %><%= button_to page.move_back_words, move_data_instance_path(instance), params: { mount_move_request: { to: change.data_move["from"] || MountMoveRequest::SYSTEM_DISK } }, class: "btn-outline", form: { id: "move_back" } %><% end %>
       <% if page.power_off_at %>
         <%= button_to "#{page.name}'s power is how I want it", power_checked_change_request_path(change), class: page.confirm_power_first? ? "btn" : "btn-outline", form: { id: "power_checked" } %>
       <% end %>

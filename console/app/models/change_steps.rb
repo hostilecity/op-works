@@ -220,8 +220,18 @@ class ChangeSteps
     taken.insert(1, *before_resume) if taken.any?
     taken = renamed(taken) if @change.kind == "rename" && (taken.any? || left)
     taken = with_fleet(taken)
-    taken = taken.map { _1.with(note: DataMovePage.new(@change, taken).note(_1) || _1.note) } if @change.moves_data?
+    taken = moving_data(taken) if @change.moves_data?
     taken + ahead(taken)
+  end
+
+  # A data move's steps, always in the one order, each with what it says of itself. One that this attempt didn't record,
+  # before one that it did, was passed: tried again, a move goes on from a copy it has.
+  def moving_data(taken)
+    order = plan.map(&:first)
+    last = taken.filter_map { order.index(_1.name) }.max or return taken
+    passed = (order.first(last) - taken.map(&:name)).map { step(_1, nil, state: :done, note: "Done earlier") }
+    page = DataMovePage.new(@change, taken)
+    (taken.map { _1.with(note: page.note(_1) || _1.note) } + passed).sort_by { order.index(_1.name) || order.size }
   end
 
   # Tried again since: what failed is its new check, not this apply.

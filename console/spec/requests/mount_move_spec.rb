@@ -115,6 +115,8 @@ RSpec.describe "Moving PostgreSQL's data", :signed_in, type: :request do
 
   def follow = follow_redirect!
 
+  def steps_shown = page.css(".chg-run li").map { [ _1.at_css(".nm").children.find(&:text?).text.squish, _1["class"] ] }
+
   def dump(name)
     return unless ENV["MOVE_DUMPS"]
 
@@ -478,7 +480,8 @@ RSpec.describe "Moving PostgreSQL's data", :signed_in, type: :request do
       serving(backups, volume: "orders") # as main has it
       get change_request_path(change)
       dump("mount-move-change-back")
-      expect(page.css("#change_notice button").map(&:text)).to eq([ "Try again", "Move back" ])
+      expect(page.css("#change_notice button").map(&:text)).to eq([ "Try again", "Cancel the move" ])
+      expect(steps_shown).to eq([ [ "Final checks", "done" ], [ "Copy the data", "done" ], [ "Stop PostgreSQL", "fail" ], [ "Copy the last changes", "wait" ], [ "Start PostgreSQL from orders", "wait" ] ])
       expect(change.reject!(actor: operator)).to be(false)
       change.update_columns(state: "waiting_for_approval", plan_run_id: Run.last.id)
       get change_request_path(change)
@@ -490,6 +493,33 @@ RSpec.describe "Moving PostgreSQL's data", :signed_in, type: :request do
       expect(response).to redirect_to(change_request_path(back))
       expect(back.data_move).to include("from" => "orders", "to" => nil)
       expect(change.reload).to have_attributes(state: "superseded", superseded_by: back)
+    end
+
+    it "is moved back once the data is on the new disk, as any move: with room and a backup first" do
+      serving(backups, volume: "orders")
+      change.note_data_move!(moved: { at: Time.current.iso8601 })
+      get change_request_path(change)
+      expect(page.css("#change_notice button").map(&:text)).to eq([ "Try again", "Move back" ])
+      post move_data_instance_path(db), params: { mount_move_request: { to: "system" } }
+      expect(text("#disk_problems")).to eq("System disk is too small: it has 28 GB free, and this needs 46.1 GB")
+      sample!("/", 10, 80)
+      post move_data_instance_path(db), params: { mount_move_request: { to: "system" } }
+      expect(Run.find_by!(job_type: "backup_now").parameters).to include("move_to" => "system")
+    end
+
+    it "keeps its steps in one order in every state" do
+      names = [ "Final checks", "Copy the data", "Stop PostgreSQL", "Copy the last changes", "Start PostgreSQL from orders" ]
+      [ %w[applying running], %w[failed running], %w[applied done] ].each do |state, step|
+        change.update_columns(state:)
+        change.apply_run.update_columns(state: { "applying" => "running", "applied" => "succeeded" }.fetch(state, "failed"), failure_reason: ("refused" if state == "failed"), finished_at: (Time.current if state != "applying"))
+        %w[final_checks copy_data stop_service copy_changes start_moved].each_with_index do |name, i|
+          ChangeStep.where(change_request: change).delete_all
+          steps!(change, [ name, step, 3 ])
+          get change_request_path(change)
+          expect(steps_shown.map(&:first)).to eq(state == "applied" ? names.first(i + 1) : names)
+          expect(steps_shown.first(i).map(&:last).uniq - [ "done" ]).to be_empty
+        end
+      end
     end
 
     it "lets through what may help: more room, another volume, a backup, a reboot, and trying it again" do

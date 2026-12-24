@@ -51,8 +51,8 @@ class MountMoveRequest
 
   def from = placement.current.dig(service, input)
 
-  # Whether it goes to where a stopped move's data still is.
-  def taken_back? = placement.taken_back.present?
+  # Whether it goes to where a stopped move's data still is: nothing is copied, so it needs no room and no backup first.
+  def taken_back? = placement.taken_back.present? && !DataMovePage.new(placement.taken_back, []).there?
 
   def backup? = RebuildRequest.backup?(instance)
 
