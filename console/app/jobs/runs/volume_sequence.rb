@@ -39,12 +39,20 @@ module Runs
       change = change_request(run)
       # A system disk's Grow looks at the disk first (Runs::ApplyJob#refuse_stuck_disk!), where the console can log in.
       return found.merge(vm_access_secrets("a Grow looks at the disk first")) if change.grows_system_disk? && Integration.for("vm_access").set_up?
-      return found unless change.kind == "rename" || (change.kind == "volume_delete" && change.attached_volume?)
+      return found unless (why = instance_access_for(change))
 
-      failing_change(change, from: self.class::CHANGE_STATE) { found.merge(vm_access_secrets(change.kind == "rename" ? "a rename changes the instance's hostname" : "a volume's Delete unmounts it first")) }
+      failing_change(change, from: self.class::CHANGE_STATE) { found.merge(vm_access_secrets(why)) }
     end
 
     private
+
+    # Why the run signs in to the instance, or nil when it doesn't.
+    def instance_access_for(change)
+      return "a rename changes the instance's hostname" if change.kind == "rename"
+      return "a volume's Detach unmounts it first" if change.detach?
+
+      "a volume's Delete unmounts it first" if change.kind == "volume_delete" && change.attached_volume?
+    end
 
     def vm_access_secrets(why)
       access = Integration.for("vm_access")
@@ -161,9 +169,14 @@ module Runs
       users = Volume.users(Generated::ServicesFile.read(path.read, catalog:), mount, catalog)
       return if users.empty?
 
+      used = "#{Volume.users_sentence(users, mount, catalog)}: it can't be detached while a service uses it"
+      raise Runs::Failure.new("refused", used) if change.detach?
+
       raise Runs::Failure.new("refused", "#{Volume.users_sentence(users, mount, catalog).sub(/ (is|are) on /, ' on main \\1 on ')}: it can't be deleted while a service uses it; " \
                                          "#{unmount_next(merged)}")
     rescue ServiceCatalog::Invalid, Psych::Exception => e
+      raise Runs::Failure.new("refused", "#{change.instance_name}'s services file on main doesn't check, so whether a service uses /srv/#{volume_name(change)} isn't known") if change.detach?
+
       raise Runs::Failure.new("refused", "#{change.instance_name}'s services file on main doesn't check (#{e.message.first(200)}), so whether a service uses " \
                                          "/srv/#{volume_name(change)} isn't known; #{unmount_next(merged)}")
     end

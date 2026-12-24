@@ -92,8 +92,8 @@ RSpec.describe "Disks tab", :signed_in, type: :request do
       expect(text("#system_disk")).to eq("System disk 40 GB Docker data root 45% · 18 GB of 40 GB Grow")
       expect(text("#volume_#{db_data.id}")).to start_with("data 100 GB /srv/data PostgreSQL data directory 85% · Fills by ")
       expect(page.at_css("#volume_#{db_data.id} rect.fill-fail")).to be_present
-      expect(text("#volume_#{db_logs.id}")).to eq("logs 10 GB /srv/logs 3% · 307 MB of 10 GB Grow")
-      expect(buttons).to eq([ "add_volume", "grow_system_disk", "grow_volume_#{db_data.id}", "grow_volume_#{db_logs.id}" ])
+      expect(text("#volume_#{db_logs.id}")).to eq("logs 10 GB /srv/logs 3% · 307 MB of 10 GB Grow Detach")
+      expect(buttons).to eq([ "add_volume", "grow_system_disk", "grow_volume_#{db_data.id}", "grow_volume_#{db_logs.id}", "detach_volume_#{db_logs.id}" ])
       expect(page.at_css("#grow_volume_#{db_logs.id}").then { [ _1["href"], _1["aria-label"] ] }).to eq([ instance_path(db, tab: "disks", dialog: "grow", volume: db_logs.id), "Grow logs" ])
       expect(text(".disk-cards-head")).to start_with("Measured ")
       expect(response.headers["Cache-Control"]).to include("no-store")

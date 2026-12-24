@@ -26,4 +26,4 @@
     <% instance_disks.rows.each do |row| %><%= render "disk", instance:, row: %><% end %>
   </ul>
 </div>
-<% if disk_form %><%= render "disk_dialog", instance:, form: disk_form %><% end %>
+<% if disk_form %><%= render disk_form.try(:detach?) ? "detach_dialog" : "disk_dialog", instance:, form: disk_form %><% end %>

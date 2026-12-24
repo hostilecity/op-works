@@ -246,6 +246,30 @@ module Runs
     # power sequence goes by (Runs::VolumeSequence), not the shape of the change's files.
     def attached_instance(path) = attached_volumes.dig(self.class.volume_path(path), :instance)
 
+    # The SCSI unit a volume's file is at, as an instance's file numbers it, or nil.
+    def volume_unit(path) = attached_volumes.dig(self.class.volume_path(path), :unit)
+
+    # What a disk is given by its place in the list on a VM whose disks Terraform matches by position: after one is taken
+    # out, those behind it take what the one before had.
+    BY_POSITION = %w[uuid key device_address storage_policy_id].freeze
+
+    # Why the plan isn't the Detach of the volume at path from the instance called name, and that alone, or nil
+    # (VOLUME-DELETE-ATTACHED): one update of its VM, whose disks are those it has less this one, each as it is.
+    def detach_refusal(name, path)
+      return "The plan isn't whole" if unfinished || unread_changes.any?
+
+      own = managed_changes.find { _1["address"] == "module.#{name}.vsphere_virtual_machine.this" }
+      others = managed_changes.reject { _1.equal?(own) }.map { "#{Array(_1.dig('change', 'actions')).join(' and ')} #{_1['address']}" }
+      return "The plan would also #{others.first(3).to_sentence}" if others.any?
+      return "The plan wouldn't take #{path} off #{name}" unless own
+      return "The plan would #{Array(own.dig('change', 'actions')).join(' and ')} #{name}" unless own.dig("change", "actions") == %w[update]
+
+      settings = PlanAction.new(own, root: nil).changed.reject { _1.top == "disk" || PlanSettings.reported?(own["type"], _1.key) }.map(&:name)
+      return "The plan would also change #{name}'s #{settings.first(3).to_sentence}" if settings.any?
+
+      left_off_refusal(own["change"], name, self.class.volume_path(path))
+    end
+
     def destroying = instances.select { %w[delete replace].include?(_1.planned_action) }.map(&:address)
 
     # Each managed resource the plan changes or imports, as resource_changes has it (TENANT-MOVE's move check).
@@ -417,6 +441,23 @@ module Runs
         "The plan would give #{vm_name(change)} the static MAC address #{wrong['mac_address']}, outside ESXi's static range (00:50:56:00:00:00 to 00:50:56:3f:ff:ff), " \
           "so it wouldn't power on: refused."
       end
+    end
+
+    def left_off_refusal(change, name, path)
+      before, after = change.values_at("before", "after").map { Array(_1.to_h["disk"]).map(&:to_h) }
+      known = ->(disk) { attached?(disk) ? self.class.volume_path(disk["path"]) : disk["label"].to_s }
+      kept = before.reject { attached?(_1) && known.(_1) == path }
+      return "#{name} has #{before.size - kept.size} disks with #{path}, not one" unless before.size - kept.size == 1
+
+      unknown = Array(change.dig("after_unknown", "disk"))
+      return "The plan would leave #{name} with other disks than it has now" unless kept.map(&known) == after.map(&known) && kept.map(&known).uniq.size == kept.size
+
+      kept.zip(after, unknown).each do |old, new, later|
+        later = later.is_a?(Hash) ? later.select { marked?(_2) }.keys : []
+        changed = (((old.keys | new.keys).reject { old[_1] == new[_1] }) | later) - BY_POSITION
+        return "The plan would also change #{name}'s disk #{old['label']} (#{changed.sort.first(3).to_sentence})" if changed.any?
+      end
+      nil
     end
 
     def rebuild_disk_difference(before, after)
