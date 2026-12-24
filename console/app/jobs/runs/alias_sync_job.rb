@@ -23,6 +23,7 @@ module Runs
     def execute(run, log)
       http = Integrations::Http.new(pin: @integration.settings["certificate_sha256"], beat: -> { run.beat! })
       response = http.get("#{@integration.settings['url']}#{SEARCH}", headers: { "Authorization" => "Basic #{Base64.strict_encode64(@credential)}" })
+      raise Runs::Failure.new("error", "OPNsense refused the console's key (HTTP #{response.status})") if [ 401, 403 ].include?(response.status)
       raise Runs::Failure.new("error", "OPNsense answered HTTP #{response.status} for its aliases") unless response.ok?
 
       rows = JSON.parse(response.body.to_s)["rows"]

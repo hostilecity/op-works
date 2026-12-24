@@ -30,6 +30,13 @@ class OpnsenseAlias < ApplicationRecord
 
   def self.last_synced_at = maximum(:seen_at)
 
+  # The last read of them when it failed, or nil. The aliases here are from before it then.
+  def self.failed_sync = Run.where(job_type: "alias_sync", state: %w[succeeded failed]).order(:id).last&.then { _1 if _1.failed? }
+
+  # Why a read of them failed, in a few words: what AliasSyncJob said, which holds no secret and nothing of OPNsense's answer
+  # but its status, or, when it said nothing, as for one a stopped worker left, the run's own reason.
+  def self.why_failed(run) = run.failure_said&.sub(/ \(SHA-256 [^)]*\)/, "")&.delete_suffix(".")&.truncate(120) || run.failure_text
+
   # Whether OPNsense lists it as one of the owner's.
   def self.owners?(row) = row["name"].is_a?(String) && !row["name"].start_with?("opw_", "__") && !BUILT_IN.include?(row["name"]) && row["type"] != "internal"
 

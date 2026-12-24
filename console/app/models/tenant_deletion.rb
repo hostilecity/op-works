@@ -38,13 +38,42 @@ class TenantDeletion
   # What stops one that began, or the clearing of one that didn't get made, as [ words, why ], or nil when it can go on.
   def waits
     why = refusal or return
-    return [ "Waiting for tenant #{busy.name}", why ] if busy && why == busy_refusal
+    return [ "Waiting for tenant #{busy.name}", why ] if waits_for_other?
 
     [ "Can't #{tenant.state == "deleting" ? "go on deleting" : "clear"} it yet", why ]
   end
 
-  # Why it can't be deleted now, or nil. Shown in place of the button.
+  # Whether all it waits for is another tenant being made or deleted.
+  def waits_for_other? = !busy.nil? && refusal == busy_refusal
+
+  # Whether that one goes on without the owner. When it has stopped too, waiting for it comes to nothing.
+  def other_goes_on? = waits_for_other? && !busy.deletion_stopped? && !busy.creation_stopped?
+
+  # Why it can't be deleted now, or nil. Shown in place of the button. Looked up once: the bell asks on every page.
   def refusal
+    return @refusal if defined?(@refusal)
+
+    @refusal = find_refusal
+  end
+
+  # Under the request lock: a stuck change of this tenant is superseded, the tenant marked deleting, and the next step
+  # taken. Returns the change or run it started, or :cleared when the row went at once.
+  def submit!(actor:)
+    return nil unless valid?
+
+    RequestLock.hold(self) do
+      supersede!(actor)
+      Audit.record(actor:, action: Audit::Actions::TENANT_DELETING, target: tenant, changes: { "state" => [ tenant.state, "deleting" ] })
+      tenant.update!(state: "deleting", note: nil)
+      tenant.advance_deletion!(actor:)
+    end
+  end
+
+  def conflict_message = "Another tenant change was opened just now: open it from Activity, or try again."
+
+  private
+
+  def find_refusal
     return "A legacy tenant is deleted only once it's empty, by LEGACY-TENANT-DELETE, which removes its root." if tenant.legacy?
     if (vms = in_it).any?
       return "#{vms.to_sentence} #{vms.one? ? 'is' : 'are'} in tenant #{tenant.name}, or on the way there: retire #{vms.one? ? 'it' : 'them'} first."
@@ -70,23 +99,6 @@ class TenantDeletion
     nil
   end
 
-  # Under the request lock: a stuck change of this tenant is superseded, the tenant marked deleting, and the next step
-  # taken. Returns the change or run it started, or :cleared when the row went at once.
-  def submit!(actor:)
-    return nil unless valid?
-
-    RequestLock.hold(self) do
-      supersede!(actor)
-      Audit.record(actor:, action: Audit::Actions::TENANT_DELETING, target: tenant, changes: { "state" => [ tenant.state, "deleting" ] })
-      tenant.update!(state: "deleting", note: nil)
-      tenant.advance_deletion!(actor:)
-    end
-  end
-
-  def conflict_message = "Another tenant change was opened just now: open it from Activity, or try again."
-
-  private
-
   # Another tenant being made or deleted: one at a time.
   def busy = (@busy ||= Tenant.networked.where.not(id: tenant.id).where.not(state: "ready").order(:key).first)
 
@@ -94,6 +106,7 @@ class TenantDeletion
 
   def reset_checks
     @stuck_change = @busy = nil
+    remove_instance_variable(:@refusal) if defined?(@refusal)
     tenant.reload
   end
 

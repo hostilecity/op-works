@@ -34,7 +34,7 @@ RSpec.describe Runs::AliasSyncJob do
     expect(sync).to have_attributes(state: "failed")
     opnsense
     stub_request(:get, url).to_return(status: 403, body: "{}")
-    expect(sync.log_lines.last.text).to eq("Failed: OPNsense answered HTTP 403 for its aliases")
+    expect(sync.log_lines.last.text).to eq("Failed: OPNsense refused the console's key (HTTP 403)")
     stub_request(:get, url).to_return(status: 200, body: { total: 0 }.to_json)
     expect(sync.log_lines.last.text).to eq("Failed: OPNsense's alias list had no rows")
     stub_request(:get, url).to_return(status: 200, body: "<html>")

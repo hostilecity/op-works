@@ -19,7 +19,8 @@ module OverviewHelper
     return "The console's worker isn't running, so nothing is being checked." if unchecked == :worker
 
     failed = needs_you_failed_checks.map { |check, of| of.one? ? "The last #{check} of #{of.first} failed." : "The last #{check.pluralize} of #{needs_you_names_of(of)} failed." }
-    [ *failed, ("Not everything was checked lately on #{needs_you_names_of(unchecked)}." if unchecked) ].compact.join(" ")
+    tests = needs_you_failed_tests.map { |test| safe_join([ "The connection test of ", link_to(test.label, edit_integration_path(test)), " failed ", time_ago(test.last_checked_at), "." ]) }
+    safe_join([ *tests, *failed, ("Not everything was checked lately on #{needs_you_names_of(unchecked)}." if unchecked) ].compact, " ")
   end
 
   OVERVIEW_MARKS = { fail: %w[bad alert], wait: %w[wait up], warn: %w[warn alert] }.freeze
