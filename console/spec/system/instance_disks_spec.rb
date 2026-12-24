@@ -102,6 +102,7 @@ RSpec.describe "Disks tab", type: :system do
     expect(page).to have_css(".disk-card", count: 2)
     expect(page).to have_css(".setting-foot.bad", text: "The grow failed.")
     expect_to_fit
+    expect(page.evaluate_script("[...new Set([...document.querySelectorAll('.disk-card-use')].map((use) => use.getBoundingClientRect().left))].length")).to eq(1) # the bars start in one line
   end
 
   # A form's own token is good for the address it posts to alone, so the old addresses are kept, not redirected.

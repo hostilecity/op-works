@@ -530,7 +530,7 @@
   .tl .disk-cards-add { display: flex; flex-wrap: wrap; gap: 10px; }
   .tl .disk-cards ul { list-style: none; margin: 0; padding: 0; border: 1px solid #dde2e8; border-radius: 12px; }
   .tl .disk-card + .disk-card { border-top: 1px solid #e9edf1; }
-  .tl .disk-card-row { display: grid; grid-template-columns: 42px minmax(0, 1.4fr) minmax(0, 1fr) minmax(150px, auto); gap: 8px 14px; align-items: center; padding: 14px 20px; }
+  .tl .disk-card-row { display: grid; grid-template-columns: 42px minmax(0, 1.4fr) minmax(0, 1fr) 206px; gap: 8px 14px; align-items: center; padding: 14px 20px; }
   .tl .disk-card h2 { font-size: 15.5px; font-weight: 500; line-height: 1.35; }
   .tl .disk-card-name { min-width: 0; overflow-wrap: anywhere; }
   .tl .disk-card-name small { display: block; }
