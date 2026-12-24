@@ -1,0 +1,11 @@
+<%# A list's header (NEW-LOOK): its name, one line of facts and, as the block, its actions on the right. On a phone they go
+    under it, unless it is one short one (beside: true). The page sets content_for :own_header, and wraps itself in .tl. %>
+<%# locals: (title:, facts: nil, facts_id: nil, beside: false) %>
+<% actions = yield %>
+<div class="top<%= " one" if beside %>">
+  <div>
+    <h1><%= title %></h1>
+    <% if facts %><%= tag.p facts, id: facts_id %><% end %>
+  </div>
+  <% if actions.present? %><div class="ax"><%= actions %></div><% end %>
+</div>

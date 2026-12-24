@@ -1,0 +1,5 @@
+<%# The tabs under a list's header (NEW-LOOK). tabs: [label, path, whether it is this page]. %>
+<%# locals: (label:, tabs:) %>
+<nav class="tabs" aria-label="<%= label %>">
+  <% tabs.each do |text, path, current| %><%= link_to text, path, "aria-current": ("page" if current) %><% end %>
+</nav>

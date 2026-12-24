@@ -1,8 +1,7 @@
 <%# One tenant on Tenants (TENANTS-LIST-V2; mockup tenants-v2.html). %>
 <%# locals: (row:) %>
 <% tenant = row.tenant %>
-<li class="tn" id="<%= dom_id(tenant) %>">
-  <%= link_to "", tenant_page_path(tenant), class: "hit", "aria-label": "Open #{tenant.label}" %>
+<%= render layout: "shared/list_row", locals: { css: "c-tn", path: tenant_page_path(tenant), label: "Open #{tenant.label}", id: dom_id(tenant) } do %>
   <div class="who">
     <%= tenant_tile(row) %>
     <span><strong><%= tenant_label(tenant) %></strong><small><% if tenant.legacy? %><% if row.networks.any? %><%= row.networks.to_sentence.capitalize %><span class="mono"><%= Tenants.legacy_subnet(row.networks.first) if row.networks.one? %></span><% end %><% else %><%= row.posture.capitalize %><span class="mono"><%= tenant.cidr %></span><% end %></small></span>
@@ -11,5 +10,5 @@
   <div class="use"><span class="lab">Reserved</span><% if (reserved = tenant_reserved(row)) %><% reserved.each do |value, label| %><span class="u"><b><%= value %></b><small><%= label %></small></span><% end %><% else %><span class="none"><%= row.instances.any? ? "Not read yet" : "Nothing yet" %></span><% end %></div>
   <div class="pubs"><span class="lab">Public addresses</span><% if row.addresses.any? %><%= link_to row.addresses.first, "https://#{row.addresses.first}", target: "_blank", rel: "noopener noreferrer" %><% if row.addresses.many? %><small>and <%= row.addresses.size - 1 %> more</small><% end %><% else %><span class="none">None</span><% end %></div>
   <div class="sta"><%= tenant_status(row) %></div>
-  <span class="chev" aria-hidden="true"><%= icon(:next, size: 18) %></span>
-</li>
+  <%= row_arrow %>
+<% end %>

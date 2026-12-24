@@ -1,0 +1,29 @@
+<%# A list's filter row (NEW-LOOK), one form whose fields are the page's address, so a filtered list can be linked.
+    keep: the filters its links set, which a search or a select keeps: { name => value }.
+    search: { value:, placeholder:, id: }, sent as q.
+    segments: { label:, items: [ [ label, path, count, whether it is on ] ] }: the main choice; a nil count shows none.
+    selects: [ { name:, label:, options:, id: } ]. Each is sent as it changes; without script a Filter button sends them.
+    toggles: [ { label:, path:, count:, on:, id:, dot: } ]: Needs attention and the like. dot: :off for a grey one.
+    clear: where Clear leads, or nil while nothing is filtered. %>
+<%# locals: (url:, id:, keep: {}, search: nil, segments: nil, selects: [], toggles: [], clear: nil) %>
+<%= form_with url:, method: :get, id:, class: "tools", data: { controller: "autosubmit", turbo_action: "replace" } do %>
+  <% keep.compact.each do |name, value| %><%= hidden_field_tag name, value, id: nil %><% end %>
+  <% if search %>
+    <label class="find"><%= icon(:search, size: 18) %><%= search_field_tag :q, search[:value], id: search[:id], placeholder: search[:placeholder], "aria-label": search[:placeholder] %></label>
+  <% end %>
+  <% if segments %>
+    <nav class="segs" aria-label="<%= segments[:label] %>">
+      <% segments[:items].each do |text, path, count, on| %>
+        <%= link_to path, "aria-current": ("true" if on) do %><%= text %><% if count %><b><%= count %></b><% end %><% end %>
+      <% end %>
+    </nav>
+  <% end %>
+  <% selects.each do |select| %>
+    <label class="sel"><span class="sr-only"><%= select[:label] %></span><%= select_tag select[:name], select[:options], id: select[:id], data: { action: "change->autosubmit#submit" } %><%= icon(:down, size: 16) %></label>
+  <% end %>
+  <% if selects.any? %><noscript><%= submit_tag "Filter", name: nil, class: "bo" %></noscript><% end %>
+  <% if clear %><%= link_to "Clear", clear, class: "clear" %><% end %>
+  <% toggles.each do |toggle| %>
+    <%= link_to toggle[:path], class: "need", id: toggle[:id], "aria-current": ("true" if toggle[:on]) do %><span class="d <%= toggle[:dot] %>" aria-hidden="true"></span><%= toggle[:label] %><b><%= toggle[:count] %></b><% end %>
+  <% end %>
+<% end %>
