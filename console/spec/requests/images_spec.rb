@@ -44,15 +44,17 @@ RSpec.describe "Images", :signed_in, type: :request do
     expect(facts_of("debian13")["Last built"]).to eq("Yesterday")
 
     get image_path(built)
-    expect(page.text.squish).to include("Harden (CIS-aligned role) Applied")
+    expect(page.at_css("#image_facts").text).to eq("Debian 13 · built yesterday by system")
+    expect(page.text.squish).to include("Harden CIS-aligned role Applied")
     expect(page.text.squish).to include("Boots Passed", "cloud-init completes Passed", "Disk grows Passed", "Agent release verifies Passed")
     expect(page.text).not_to match(/score|scan|CVE/i) # no compliance in the console (FR-3.2)
-    expect(page.text).to include("Build from ISO", "debian-13.2.0-amd64-netinst.iso", "b" * 64, "c" * 64, "fleet-agent 0.4.2",
+    expect(page.text).to include("Build from its ISO", "debian-13.2.0-amd64-netinst.iso", "b" * 64, "c" * 64, "fleet-agent 0.4.2",
                                  "4 packages", "cloud-init 25.1-1", "by system", "Sundays at 03:00 UTC, one build at a time", "else for 8 weeks")
     expect(page.at_css("a[href='https://github.com/hostilecity/op-works/commit/#{'a' * 40}']").text).to eq("aaaaaaa")
     expect(page.at_css("a[href='#{run_path(run)}']").text).to eq("View log →")
 
     get image_path(failed)
+    expect(page.at_css("#image_facts").text).to eq("Debian 13 · started today by system")
     expect(page.at_css("[role=alert]").text).to include("didn't match")
     expect(page.text).not_to include("Passed")
     failed.update!(gates: { "boots" => "ok", "cloud_init" => "ok", "disk" => "the root filesystem is 9 GB, not grown to the 20 GB disk", "agent" => "not reached" }, failed_gate: "disk")
@@ -61,14 +63,14 @@ RSpec.describe "Images", :signed_in, type: :request do
     expect(page.text).not_to include("Applied")
     get image_path(Image.find_by!(version: "debian13-2026-w49"))
     expect(page.text).to include("With the build")
-    expect(page.at_xpath("//th[text()='Fleet agent']/following-sibling::td").text).to eq("—")
+    expect(page.at_xpath("//dt[text()='Fleet agent']/following-sibling::dd[1]").text).to eq("—")
     built.update!(agent_version: nil, packages: "base-files 13.8\ncloud-init 25.1-1") # built before the role (review R94-5)
     Integration.for("github_app").update_columns(settings: {})
     get image_path(built)
     expect(page.text).to include("Not recorded", "a" * 40, "Not in this build")
     built.update!(gates: built.gates.merge("agent" => Runs::ImageBuildJob::SKIPPED)) # no release could be read (review of #337)
     get image_path(built)
-    expect(page.text.squish).to include("Agent release verifies Skipped no release to verify: fleet-cmdb's releases couldn't be read")
+    expect(page.text.squish).to include("Agent release verifies Skipped No release to verify: fleet-cmdb's releases couldn't be read")
     expect(page.text).not_to include("Applied")
   end
 
@@ -124,7 +126,10 @@ RSpec.describe "Images", :signed_in, type: :request do
 
       get image_path(candidate)
       expect(page.at_css("form[data-second-factor]")["action"]).to eq(promote_image_path(candidate))
-      expect(page.text).to include("debian13-2026-w46 stays on the instances made from it")
+      expect(page.at_css("form[data-second-factor] p").text).to eq("It passed every check. debian13-2026-w46 stays on the instances made from it.")
+      candidate.update!(packages: "base-files 13.8")
+      get image_path(candidate)
+      expect(page.at_css("form[data-second-factor] p").text).to eq("It passed every check, but hardening wasn't in this build. debian13-2026-w46 stays on the instances made from it.")
       promote(candidate, code: "000000")
       expect(response).to have_http_status(:forbidden)
       expect(Image.default("debian13")).to eq(old)
@@ -134,7 +139,7 @@ RSpec.describe "Images", :signed_in, type: :request do
       expect(Image.default("debian13")).to eq(candidate)
       expect(VmRequest.image).to eq(label: "debian13-2026-w47", ovf_path: candidate.ova_path)
       get image_path(candidate)
-      expect(page.text.squish).to include("The default promoted", "by #{operator.email}")
+      expect(page.text.squish).to include("In use for new instances", "Approved", "by #{operator.email}")
       expect(page.at_css("form[data-second-factor]")).to be_nil
       get images_path
       expect(builds.transform_values(&:last)).to eq("2026-w47" => "In use for new instances", "2026-w46" => "Replaced")
@@ -155,7 +160,7 @@ RSpec.describe "Images", :signed_in, type: :request do
       expect(flash[:alert]).to include("can't be promoted")
       old.update!(retired_at: 1.hour.ago)
       get image_path(old)
-      expect(page.text).to include("Retired", "its OVA was deleted")
+      expect(page.text).to include("Retired", "its file was deleted")
       expect(page.at_css("form[data-second-factor]")).to be_nil
       get images_path
       expect(builds.transform_values(&:last)).to eq("2026-w47" => "In use for new instances", "2026-w46" => "Retired")

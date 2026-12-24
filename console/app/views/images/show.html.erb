@@ -1,90 +1,67 @@
-<%# One image (P3-BUILD, FR-3.1; mockup images.html, the pipeline card): its build and what it recorded. %>
+<%# One image (NEW-LOOK, P3-BUILD, P3-PROMOTE, FR-3.1, FR-3.3): whether new instances use it, its approval, how its build and
+    its checks went, and what the build recorded. %>
 <% content_for :title, @image.version %>
+<% content_for :own_header, "1" %>
 <% turbo_refreshes_with method: :morph, scroll: :preserve %>
-<%= turbo_stream_from :images %>
-<% content_for :breadcrumb do %>
-  <%= link_to "Images", images_path, class: "text-muted no-underline hover:text-ink" %><span class="text-muted">›</span>
-<% end %>
-<div class="flex flex-wrap gap-4">
-  <section class="card flex min-w-0 flex-[1_1_320px] flex-col gap-3" aria-labelledby="pipeline_heading">
-    <h2 id="pipeline_heading" class="text-base font-medium">Pipeline</h2>
-    <ol class="flex flex-col gap-2">
-      <li class="flex flex-wrap items-center justify-between gap-2"><span>Build from ISO</span><%= image_state(@image) %></li>
-      <%# The CIS-aligned role runs inside the build (P3-HARDEN, roles/harden); its package list shows whether it ran. %>
-      <li class="flex flex-wrap items-center justify-between gap-2">
-        <span>Harden <span class="hint">(CIS-aligned role)</span></span>
-        <% if @image.hardened? %>
-          <%= status(:ok, "Applied") %>
-        <% elsif @image.built? %>
-          <span class="hint">Not in this build</span>
-        <% else %>
-          <%= @image.failed? ? tag.span("—", class: "hint") : status(:warn, "With the build") %>
-        <% end %>
-      </li>
-      <%# No scan step: hardening and vulnerability results are fleet-cmdb's, for the VMs it tracks (owner, 2026-12-06; FR-3.2). %>
-      <li class="flex flex-col gap-1">
-        <span>Test boot <span class="hint">(a throwaway VM, removed after)</span></span>
-        <ul class="flex flex-col gap-1 pl-4">
-          <% Runs::ImageBuildJob::GATES.each do |key, label| %>
-            <% result = @image.gates[key] %>
-            <li class="flex flex-wrap items-center justify-between gap-2">
-              <span><%= label %></span>
-              <% if result == "ok" %>
-                <%= status(:ok, "Passed") %>
-              <% elsif result == Runs::ImageBuildJob::SKIPPED %>
-                <span class="text-right"><%= status(:warn, "Skipped") %> <span class="hint block">no release to verify: fleet-cmdb's releases couldn't be read</span></span>
-              <% elsif result.nil? || result == "not reached" %>
-                <%= @image.building? ? status(:warn, "With the build") : tag.span("—", class: "hint") %>
-              <% else %>
-                <span class="text-right"><%= status(:fail, "Failed") %> <span class="hint block"><%= result %></span></span>
-              <% end %>
-            </li>
-          <% end %>
-        </ul>
-      </li>
-    </ol>
-    <% if @image.failed? %>
-      <div class="notice-alert" role="alert"><p><%= @image.failure %></p></div>
-    <% end %>
-    <%# Promotion (P3-PROMOTE, FR-3.3): a candidate becomes the default with a second factor; an approval (FR-S.2). %>
-    <% if @image.candidate? %>
-      <%= form_with url: promote_image_path(@image), method: :post, class: "flex flex-col gap-3 border-t border-line-soft pt-3", data: { turbo: false, second_factor: true } do %>
-        <p>It passed every gate. Promote it, and new requests use it<%= "; #{@default.version} stays on the instances made from it" if @default %>.</p>
-        <div><button type="submit" class="btn">Approve and promote</button></div>
+<div hidden><%= turbo_stream_from :images %></div>
+<% kind, words = image_row_status(@image, default: @default) %>
+<% kv = ->(name, value, mono: false) { safe_join([ tag.dt(name), tag.dd(value.presence || "—", class: ("mono" if mono)) ]) } %>
+<div class="tl">
+  <%= render layout: "shared/page_top", locals: { title: @image.version, facts_id: "image_facts", back: [ "Images", images_path ], tile: page_tile(:images, ImagesHelper::TILES.fetch(kind)),
+        facts: safe_join([ @image.family_label, safe_join([ @image.built? ? "built " : "started ", image_day(@image.built_at || @image.created_at, inline: true), " by #{@image.build_run.started_by_label}" ]) ], " · ") } do %>
+    <%= list_status kind, words %>
+  <% end %>
+  <% if @image.failed? %>
+    <div role="alert"><%= render "shared/banner", kind: :bad, title: "This build failed", detail: @image.failure %></div>
+  <% end %>
+  <%# Promotion (P3-PROMOTE, FR-3.3): a candidate becomes the default with a second factor; an approval (FR-S.2). %>
+  <% if @image.candidate? %>
+    <%= render layout: "shared/card", locals: { title: "Use it for new instances", id: "approve_heading", css: "lead-card" } do %>
+      <%= form_with url: promote_image_path(@image), method: :post, class: "ask-row", data: { turbo: false, second_factor: true } do %>
+        <p>It passed every check<%= ", but hardening wasn't in this build" unless @image.hardened? %>.<%= " #{@default.version} stays on the instances made from it." if @default %></p>
+        <button type="submit" class="btn">Approve and promote</button>
       <% end %>
-    <% elsif @image.default? %>
-      <p class="border-t border-line-soft pt-3"><%= status(:ok, "The default") %> <span class="hint">promoted <%= clock(@image.promoted_at) %> by <%= @image.promoted_by_label %>; new requests use it.</span></p>
-    <% elsif @image.retired? %>
-      <p class="border-t border-line-soft pt-3 hint">Retired <%= clock(@image.retired_at) %>: nothing used it, so its OVA was deleted from the worker's volume.</p>
     <% end %>
-    <p><%= link_to "View log →", run_path(@image.build_run), class: "text-primary" %></p>
-  </section>
-  <section class="card flex min-w-0 flex-[2_1_520px] flex-col gap-3" aria-labelledby="recorded_heading">
-    <h2 id="recorded_heading" class="text-base font-medium">Recorded</h2>
-    <table class="data-table table-fixed">
-      <colgroup><col class="w-[30%]"><col></colgroup>
-      <tbody>
-        <tr><th scope="row">Family</th><td><%= @image.family_label %></td></tr>
-        <tr><th scope="row">OS version</th><td><%= @image.os_version || "—" %></td></tr>
-        <tr><th scope="row">ISO</th><td class="font-mono text-xs break-all"><%= @image.iso_url || "—" %></td></tr>
-        <tr><th scope="row">ISO SHA-256</th><td class="font-mono text-xs break-all"><%= @image.iso_sha256 || "—" %><% if @image.iso_sha256 %><div class="hint font-sans">From Debian's SHA256SUMS; Packer checked the ISO against it before installing.</div><% end %></td></tr>
-        <tr><th scope="row">Template commit</th><td class="font-mono text-xs break-all">
-          <% if (url = commit_url(@image.commit_sha)) %><%= link_to @image.commit_sha.first(7), url, class: "text-primary", rel: "noopener noreferrer", target: "_blank" %> <span class="hint font-sans">images/ at this commit</span><% else %><%= @image.commit_sha || "—" %><% end %>
-        </td></tr>
-        <tr><th scope="row">OVA</th><td class="font-mono text-xs break-all"><%= @image.ova_path || "—" %></td></tr>
-        <tr><th scope="row">OVA SHA-256</th><td class="font-mono text-xs break-all"><%= @image.ova_sha256 || "—" %></td></tr>
-        <tr><th scope="row">Fleet agent</th><td><%= @image.agent_version ? "fleet-agent #{@image.agent_version}" : (@image.built? ? "Not recorded" : "—") %></td></tr>
-        <tr><th scope="row">Used by</th><td><%= @image.built? ? pluralize(@image.instance_count, "instance") : "—" %></td></tr>
-        <tr><th scope="row">Schedule</th><td>Sundays at 03:00 UTC, one build at a time</td></tr>
-        <tr><th scope="row">Kept</th><td>While an instance or new instances use it, else for <%= pluralize(Image.retention.in_weeks.to_i, "week") %></td></tr>
-        <tr><th scope="row">Built</th><td><%= @image.built_at ? clock(@image.built_at) : "—" %> <span class="hint">by <%= @image.build_run.started_by_label %></span></td></tr>
-      </tbody>
-    </table>
-    <% if @image.package_count.to_i.positive? %>
-      <details>
-        <summary class="cursor-pointer"><%= pluralize(@image.package_count, "package") %></summary>
-        <pre class="mt-2 max-h-96 overflow-auto font-mono text-xs"><%= @image.packages %></pre>
-      </details>
+  <% end %>
+  <div class="two">
+    <%= render layout: "shared/card", locals: { title: "Build and checks", id: "pipeline_heading", aside: link_to("View log →", run_path(@image.build_run)) } do %>
+      <ul class="img-steps" role="list">
+        <li><span>Build from its ISO</span> <%= image_step(@image, @image.state == "built" ? "ok" : (@image.failed? ? "failed" : nil), ok: "Built", bad: "Failed") %></li>
+        <%# The CIS-aligned role runs inside the build (P3-HARDEN, roles/harden); its package list shows whether it ran. %>
+        <li><span>Harden <small>CIS-aligned role</small></span> <%= @image.built? && !@image.hardened? ? tag.span("Not in this build", class: "none") : image_step(@image, ("ok" if @image.hardened?), ok: "Applied") %></li>
+        <%# No scan step: hardening and vulnerability results are fleet-cmdb's, for the VMs it tracks (owner, 2026-12-06; FR-3.2). %>
+        <% Runs::ImageBuildJob::GATES.each do |key, label| %>
+          <li><span><%= label %></span> <%= image_step(@image, @image.gates[key]) %></li>
+        <% end %>
+      </ul>
+      <small>Checked on a test instance, which is removed after.</small>
     <% end %>
-  </section>
+    <%= render layout: "shared/card", locals: { title: "About it", id: "recorded_heading" } do %>
+      <dl class="kv">
+        <%= kv.("System", [ @image.family_label, @image.os_version ].compact.join(", ")) %>
+        <%= kv.("Built", @image.built_at && clock(@image.built_at)) %>
+        <% if @image.promoted_at %><%= kv.("Approved", "#{clock(@image.promoted_at)}, by #{@image.promoted_by_label}") %><% end %>
+        <% if @image.retired? %><%= kv.("Retired", "#{clock(@image.retired_at)}: nothing used it, so its file was deleted") %><% end %>
+        <%= kv.("Used by", (pluralize(@image.instance_count, "instance") if @image.built?)) %>
+        <%= kv.("Fleet agent", @image.agent_version ? "fleet-agent #{@image.agent_version}" : ("Not recorded" if @image.built?)) %>
+        <%= kv.("Schedule", "Sundays at 03:00 UTC, one build at a time") %>
+        <%= kv.("Kept", "While an instance or new instances use it, else for #{pluralize(Image.retention.in_weeks.to_i, 'week')}") %>
+      </dl>
+      <%= render layout: "shared/details", locals: { title: "Files and checksums", id: "image_files" } do %>
+        <dl class="kv">
+          <%= kv.("ISO", @image.iso_url, mono: true) %>
+          <%= kv.("ISO SHA-256", @image.iso_sha256, mono: true) %>
+          <% if @image.iso_sha256 %><dd class="only"><small>From Debian's SHA256SUMS; Packer checked the ISO against it before installing.</small></dd><% end %>
+          <dt>Template commit</dt><dd class="mono"><% if (url = commit_url(@image.commit_sha)) %><%= link_to @image.commit_sha.first(7), url, class: "lk", rel: "noopener noreferrer", target: "_blank" %> <small>images/ at this commit</small><% else %><%= @image.commit_sha || "—" %><% end %></dd>
+          <%= kv.("OVA", @image.ova_path, mono: true) %>
+          <%= kv.("OVA SHA-256", @image.ova_sha256, mono: true) %>
+        </dl>
+      <% end %>
+      <% if @image.package_count.to_i.positive? %>
+        <%= render layout: "shared/details", locals: { title: pluralize(@image.package_count, "package"), id: "image_packages" } do %>
+          <pre class="img-packages" tabindex="0" aria-label="Packages"><%= @image.packages %></pre>
+        <% end %>
+      <% end %>
+    <% end %>
+  </div>
 </div>
