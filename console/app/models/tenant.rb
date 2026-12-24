@@ -257,6 +257,21 @@ class Tenant < ApplicationRecord
 
   def unassigning? = Run.where(job_type: "tenant_unassign", root: key, state: %w[queued running]).exists?
 
+  # What waits for the owner while it is made or deleted, as its page offers it (and Tenants says it).
+  # Try again: its first change is applied, no assignment runs, and the last one failed.
+  def assignment_failed? = state == "creating" && assignable?("assign") && last_run_failed?("tenant_assign")
+
+  # Its second change was closed unmerged: nothing goes on by itself, and Clear is what is left.
+  def creation_stopped? = state == "creating" && !assigning? && (assign_change_request || change_request)&.then { !_1.pending? && !_1.applied? } == true
+
+  # OPNsense refused the unassignment, which the owner makes by hand (ACCESS-SEGMENTS part 5).
+  def unassign_by_hand? = state == "deleting" && deletion_step == :unassign && note.present? && !unassigning?
+
+  # Nothing of its deletion runs or waits: its change was closed unmerged, or the unassignment failed. Continue deleting.
+  def deletion_stopped? = state == "deleting" && !unassigning? && !delete_change_request&.pending?
+
+  def last_run_failed?(job_type) = Run.where(job_type:, root: key).order(:id).last&.failed? || false
+
   # Deleting (ACCESS-SEGMENTS part 5; TenantDeletion starts it). Its entry in the tenants file as main has it: the last
   # merged tenant change's, or nil when main never held it.
   def main_entry

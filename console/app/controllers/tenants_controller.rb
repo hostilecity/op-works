@@ -1,14 +1,24 @@
-# Tenants (PROJECT-PAGES, TENANT-RENAME, FR-6.7, FR-S.7, FR-1.2; mockups tenants.html, tenant.html, tenant-legacy.html
-# and tenant-*.html). The list: every tenant, new ones first, then the legacy tenants tagged Legacy, the VMs still to move
-# off the legacy /24s, and the room left in each posture. A tenant's page: its header, a rail and tabs (VMs, Access,
+# Tenants (TENANTS-LIST-V2, PROJECT-PAGES, TENANT-RENAME, FR-6.7, FR-S.7, FR-1.2; mockups tenants-v2.html, tenant.html,
+# tenant-legacy.html and tenant-*.html). The list (TenantsList): every tenant, new ones first, then the legacy tenants
+# tagged Legacy, narrowed by a search, a posture and Needs attention. A tenant's page: its header, a rail and tabs (VMs, Access,
 # Activity); a new tenant's is where a VM request starts, a legacy one's offers only Move VMs out. Read-only:
 # every change starts from a page of its own.
 class TenantsController < ApplicationController
   include ShowsTenantPage
 
+  # The filters are query parameters, as on Instances, so a filtered list can be linked and works without script.
   # Deleted legacy tenants (LEGACY-TENANT-DELETE) are hidden; ?deleted=1, the list's Show deleted, lists them below.
   def index
-    @pages = Tenant.current.ordered.map { TenantPage.new(_1) }
+    tenants = Tenant.current.ordered.to_a
+    instances = Instance.current.where(tenant: tenants.map(&:key)).to_a
+    sources = helpers.instance_signal_sources(instances)
+    @list = TenantsList.new(tenants:, instance_rows: helpers.instance_rows(instances, sources:), services: sources.services.values)
+    @filters = { q: params[:q].to_s.strip.first(100).presence, posture: params[:posture].presence_in(Tenants::POSTURES), show: ("attention" if params[:show] == "attention") }
+    found = @filters[:q] ? @list.rows.select { _1.matches?(@filters[:q]) } : @list.rows
+    @counts = { nil => found.size, **Tenants::POSTURES.index_with { |posture| found.count { _1.posture == posture } } }
+    found = found.select { _1.posture == @filters[:posture] } if @filters[:posture]
+    @needing_attention = found.count { _1.status.needs_you? }
+    @rows = @filters[:show] ? found.select { _1.status.needs_you? } : found
     @deleted_count = Tenant.deleted.count
     @deleted = Tenant.deleted.includes(:delete_change_request).order(:name).to_a if params[:deleted] == "1"
   end
