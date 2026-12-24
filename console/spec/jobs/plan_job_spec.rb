@@ -401,7 +401,35 @@ RSpec.describe Runs::PlanJob do
     locked = []
     allow_any_instance_of(File).to receive(:flock).and_wrap_original { |original, mode| locked << mode; original.call(mode) }
     described_class.perform_now(plan.id)
-    expect(locked).to eq([ File::LOCK_EX ])
+    expect(locked).to eq([ File::LOCK_EX | File::LOCK_NB ])
+  end
+
+  it "says it is alive while it waits for another run's init, and stops waiting once it was ended" do
+    stub_const("#{described_class}::PLUGIN_CACHE_POLL", 0)
+    tries = 0
+    allow_any_instance_of(File).to receive(:flock) { (tries += 1) > 3 } # rubocop:disable RSpec/AnyInstance
+    beats = 0
+    allow_any_instance_of(Run).to receive(:beat!) { tries.between?(1, 3) ? (beats += 1) : true } # rubocop:disable RSpec/AnyInstance
+    run = plan
+    described_class.perform_now(run.id)
+    expect([ run.reload.state, beats ]).to eq([ "succeeded", 3 ])
+
+    allow_any_instance_of(File).to receive(:flock).and_return(false) # rubocop:disable RSpec/AnyInstance
+    allow_any_instance_of(Run).to receive(:beat!) { |given| given.update_columns(state: "failed", failure_reason: "interrupted", finished_at: Time.current); false } # rubocop:disable RSpec/AnyInstance
+    ended = plan
+    described_class.perform_now(ended.id)
+    expect(ended.reload.failure_reason).to eq("interrupted")
+  end
+
+  it "ends with what is missing and the hosts it needs, when a provider isn't on this worker and can't be fetched" do
+    missing = Runs::TerraformProviders::Provider.new(address: "registry.terraform.io/hashicorp/vsphere", version: "2.12.0", hashes: [ "zh:#{'0' * 64}" ])
+    allow_any_instance_of(Runs::TerraformProviders).to receive(:locked).and_return([ missing ]) # rubocop:disable RSpec/AnyInstance
+    run = plan
+    described_class.perform_now(run.id)
+    expect(run.reload).to have_attributes(state: "failed", failure_reason: "error")
+    expect(lines(run)).to include("This worker doesn't have hashicorp/vsphere 2.12.0 yet: fetching.")
+    expect(lines(run).last).to eq("Failed: this worker doesn't have hashicorp/vsphere 2.12.0 yet, and couldn't fetch it: see the log. If it couldn't connect, it needs outbound rules to " \
+                                  "registry.terraform.io, releases.hashicorp.com (443). Nothing was run")
   end
 
   # VOLUME-DISKS part 3: no VM reports an unattached volume's size, and state isn't trusted for it, so the datastore's
