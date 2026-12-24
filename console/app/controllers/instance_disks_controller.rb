@@ -37,12 +37,13 @@ class InstanceDisksController < ApplicationController
   end
 
   # Moves PostgreSQL's data to another of the instance's disks (MOUNT-MOVE; mockup mount-move-dialog.html). With a backup set
-  # up, that comes first, and its run opens the change once it succeeded; without one, the change opens now.
+  # up, that comes first, and its run opens the change once it succeeded; without one, the change opens now. So does one
+  # that takes a stopped move back: the data is there.
   def move_data
     choice = fields(:mount_move_request, :to)[:to].presence
     form = MountMoveRequest.new(instance: @instance, to: (choice unless choice == MountMoveRequest::SYSTEM_DISK))
     return refused_move(form) { form.errors.add(:to, "Choose a disk") } unless choice
-    return submit(form, "Moving PostgreSQL's data to #{DataMovePage.disk(form.to)}", dialog: "move") unless form.backup?
+    return submit(form, "Moving PostgreSQL's data to #{DataMovePage.disk(form.to)}", dialog: "move") if form.taken_back? || !form.backup?
     return refused_move(form) unless form.back_up!(actor: Current.operator)
 
     redirect_to helpers.disks_tab_path(@instance), notice: "Backing up #{@instance.name} first. The move needs your approval after that."

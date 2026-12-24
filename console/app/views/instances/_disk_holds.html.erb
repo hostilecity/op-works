@@ -35,7 +35,7 @@
         <% else %><%= link_to "Remove", disks_tab_path(instance, dialog: "remove_copy", copy: copy.change.id), id: "remove_copy_#{copy.change.id}", class: "bs bad", "aria-label": "Remove the old copy of #{copy.name.delete_prefix('Old copy of ')}" %><% end %>
       </div>
       <% if copy.failed? %>
-        <div class="holds-said" role="alert"><%= status(:fail, "") %><span class="msg">It wasn't removed. <%= link_to "Details", run_path(copy.run), class: "lk", "aria-label": "Details of the removal" %></span></div>
+        <div class="holds-said" role="alert"><%= status(:fail, "") %><span class="msg"><%= copy.why %> <%= link_to "Details", run_path(copy.run), class: "lk", "aria-label": "Details of the removal" %></span></div>
       <% end %>
     <% end %>
   </div>

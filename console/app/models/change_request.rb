@@ -615,6 +615,7 @@ class ChangeRequest < ApplicationRecord
     self.class.transaction do
       lock!
       next false if %w[move rename].include?(kind) && merged? # main holds it: only its own ways out (Resume, Revert, Abandon; a rename is finished, then renamed back)
+      next false if moves_data? && merged? # main names the new disk: tried again, or moved back (MountMoveRequest)
       next false if unfinished_save? # some root may have its addresses: approve it, or save the list again (ADR 0025)
       next false if rejecting?
       next reject_detach!(actor) if detach? && pr_number

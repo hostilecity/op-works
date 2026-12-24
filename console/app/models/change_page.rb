@@ -151,6 +151,9 @@ class ChangePage
   # Its first copy failed, before anything was merged.
   def copy_stopped? = !change.merged? && data_move.present? && steps.stopped&.name == "copy_data"
 
+  # The instance to move the data back on, which is offered beside Try again once a move stopped before the new disk had it.
+  def move_back_on = (Instance.current.find_by(tenant: change.root, name: change.instance_name) if change.stopped_data_move? && !data_move.there?)
+
   # The instance whose disk still has the old copy that this move kept, or nil once that is gone.
   def old_copy_on
     return unless change.moves_data? && change.data_move["kept"]

@@ -51,6 +51,9 @@ class MountMoveRequest
 
   def from = placement.current.dig(service, input)
 
+  # Whether it goes to where a stopped move's data still is.
+  def taken_back? = placement.taken_back.present?
+
   def backup? = RebuildRequest.backup?(instance)
 
   # Why nothing can be moved here at all, or nil: its message, and the few words in Move's place (BlocksSetting).
@@ -125,7 +128,7 @@ class MountMoveRequest
 
   # By the last measurement; the check on the instance looks again.
   def has_room
-    return if placement.taken_back # it is there
+    return if taken_back? # it is there
 
     found = target
     errors.add(:to, "#{found.name} is too small: it has #{DataMovePage.size(found.free)} free, and this needs #{DataMovePage.size(self.class.needed(bytes))}") if found && found.room == false

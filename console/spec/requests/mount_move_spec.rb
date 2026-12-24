@@ -378,6 +378,9 @@ RSpec.describe "Moving PostgreSQL's data", :signed_in, type: :request do
       run.update_columns(state: "failed", failure_reason: "check_failed", finished_at: Time.current)
       tab
       expect(text("#system_disk .holds-said")).to eq("It wasn't removed. Details")
+      run.log_lines.create!(position: 1, stream: "console", text: "Failed: The old copy wasn't removed: PostgreSQL doesn't answer from orders.")
+      tab
+      expect(text("#system_disk .holds-said")).to eq("The old copy wasn't removed: PostgreSQL doesn't answer from orders. Details")
       expect(page.at_css("#remove_copy_#{change.id}")).to be_present
       change.note_data_move!(kept: { "removed_at" => Time.current.iso8601 })
       post remove_old_copy_instance_path(db, change_id: change.id)
@@ -469,6 +472,24 @@ RSpec.describe "Moving PostgreSQL's data", :signed_in, type: :request do
       expect(page.at_css("#pg_restore")).to be_nil
       expect(Runs::PostgresUpgradeJob.refusal(db)).to eq(why)
       expect(DataMoveHold.refusal("shop", "db-1", stopped: true)).to eq(why)
+    end
+
+    it "is tried again or moved back, never rejected" do
+      serving(backups, volume: "orders") # as main has it
+      get change_request_path(change)
+      dump("mount-move-change-back")
+      expect(page.css("#change_notice button").map(&:text)).to eq([ "Try again", "Move back" ])
+      expect(change.reject!(actor: operator)).to be(false)
+      change.update_columns(state: "waiting_for_approval", plan_run_id: Run.last.id)
+      get change_request_path(change)
+      expect(page.at_css("#reject_change")).to be_nil
+      expect(text("#move_started")).to eq("It has started, so it can't be rejected.")
+      change.update_columns(state: "failed")
+      post move_data_instance_path(db), params: { mount_move_request: { to: "system" } } # as the button sends it, with no backup first
+      back = ChangeRequest.last
+      expect(response).to redirect_to(change_request_path(back))
+      expect(back.data_move).to include("from" => "orders", "to" => nil)
+      expect(change.reload).to have_attributes(state: "superseded", superseded_by: back)
     end
 
     it "lets through what may help: more room, another volume, a backup, a reboot, and trying it again" do
