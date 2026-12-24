@@ -58,6 +58,8 @@ class Stand(script.Machine):
         self.breaks = set()  # a container that stops as it starts
         self.timers = {"op-works-backup.timer"}
         self.enabled = set()
+        self.lists_late = set()  # what `docker ps` still lists once, though its stop returned: Docker writes its list after that
+        self.under_way = set()  # stops that Docker goes on with, whoever asked for them is gone
         self.retried = False  # whether the unit that tries again was started
         self.dirty = False
         self.vanish = False
@@ -162,6 +164,8 @@ class Stand(script.Machine):
 
     def stop(self, name):
         self.containers[name]["State"] = {"Running": False, "ExitCode": 137 if self.dirty and name == "postgres" else 0}
+        self.lists_late.add(name)
+        self.under_way.discard(name)
         return 0
 
     def command(self, argv):
@@ -226,7 +230,8 @@ class Stand(script.Machine):
         if what == "inspect":
             return (0, json.dumps([self.containers[name]])) if name in self.containers else (1, "")
         if what == "ps":
-            return 0, "\n".join(n for n, c in self.containers.items() if "--all" in argv or c["State"]["Running"])
+            late, self.lists_late = self.lists_late, set()
+            return 0, "\n".join(n for n, c in self.containers.items() if "--all" in argv or c["State"]["Running"] or n in late)
         if what == "info":
             return 0, "29"
         if what == "logs":
@@ -459,6 +464,39 @@ class MoveTest(unittest.TestCase):
         self.assertIn("web-2 started as the move began", self.refused())
         self.assertEqual(self.state(), "as it was")
         self.assertTrue(self.stand.containers["web-2"]["State"]["Running"])
+
+    def test_what_starts_again_by_itself_isnt_called_a_deploy(self):
+        starts = iter(range(2))
+        stop = self.stand.stop
+
+        def stubborn(name):
+            stop(name)
+            if name == "web" and next(starts, None) is not None:
+                self.stand.start(name)
+            return 0
+        self.stand.stop = stubborn
+        self.assertEqual(self.do()["state"], "moved")  # stopped again
+        self.fresh()
+        starts, stop = iter(range(99)), self.stand.stop
+        self.stand.stop = stubborn
+        self.assertIn("web starts again each time it is stopped. PostgreSQL runs from", self.refused())
+
+    # Killed as it waited for a stop: Docker ends that stop whenever it does, after the recovery too.
+    def test_killed_while_docker_stops_something_everything_runs_in_the_end(self):
+        self.do()
+        stops = [i for i, what in enumerate(self.stand.log, 1) if what.startswith("docker stop") and script.TRIAL not in what]
+        self.assertEqual(len(stops), 3)
+        for number in stops:
+            self.fresh()
+            self.stand.cut = (number, "before")
+            with self.assertRaises(Cut) as cut:
+                self.do()
+            self.stand.under_way.add(str(cut.exception).split()[-1])
+            self.stand.cut = None
+            self.assertEqual(self.do("recover")["state"], "back")
+            for name in list(self.stand.under_way):
+                self.stand.stop(name)
+            self.assertEqual(self.state(), "as it was")
 
     def test_what_a_deploy_replaced_meanwhile_isnt_started_beside_it(self):
         self.stand.containers["web"]["Config"]["Labels"] = {"service": "shop", "role": "web"}

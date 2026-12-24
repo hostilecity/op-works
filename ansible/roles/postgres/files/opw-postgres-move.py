@@ -333,6 +333,8 @@ class Move:
         networks = set((postgres.get("NetworkSettings") or {}).get("Networks") or {}) - {"host", "none"}
         found = []
         for one in self.containers():
+            if not self.running(one):  # `docker ps` may still list one for a moment after its stop returned
+                continue
             image = image_of(one).rsplit("/", 1)[-1].split(":")[0]
             if called(one) not in (CONTAINER, TRIAL) and image != "kamal-proxy" and networks & set((one.get("NetworkSettings") or {}).get("Networks") or {}):
                 found.append(one)
@@ -356,7 +358,7 @@ class Move:
             self.progress("waiting")
             self.on.sleep(10)
             waited += 10
-        return self.staying(self.users(self.postgres()))
+        return [one for one in self.users(self.postgres()) if called(one) in self.staying([one])]
 
     # Whether it can move -------------------------------------------------------------------------------------------------
 
@@ -523,9 +525,10 @@ class Move:
         if mine:  # what changed since the first copy, so that less is left for the stop
             self.progress("comparing")
             self.rsync(plan, "--delete", gently=True, fine=(0, 24))
-        stops = self.wait_for_passing()
+        users = self.wait_for_passing()
+        stops = [called(one) for one in users]
         postgres = self.postgres()
-        journal = dict(plan, bytes=found["bytes"], databases=self.databases(CONTAINER), stopped=stops, compared=self.journal()["compared"], compose_text=read(self.compose_path(plan)),
+        journal = dict(plan, bytes=found["bytes"], databases=self.databases(CONTAINER), stopped=stops, ids=[one["Id"] for one in users], compared=self.journal()["compared"], compose_text=read(self.compose_path(plan)),
                        there=self.must("couldn't list the containers", ["docker", "ps", "--all", "--quiet", "--no-trunc"]).stdout.split(),
                        command=(postgres.get("Config") or {}).get("Cmd") or ["postgres"],
                        timers=[t for t in TIMERS if self.on.run(["systemctl", "is-active", "--quiet", t]).returncode == 0])
@@ -559,11 +562,20 @@ class Move:
                 raise Refused("a backup is still running")
             self.on.sleep(10)
             waited += 10
-        for name in journal["stopped"]:
-            self.must(f"couldn't stop {name}", ["docker", "stop", "--time", "30", name])
-        # One that came since is a deploy or a job under way: it goes on, and so does PostgreSQL.
-        if late := [called(one) for one in self.users(self.postgres())]:
-            raise Refused(f"{names(late)} started as the move began: a deploy, perhaps. Try again once that is done")
+        # Said before it is asked: Docker goes on with a stop when this is killed, and may end it after `back` started it again.
+        self.note(journal, asked=["users"])
+        for _ in range(3):
+            for name in journal["stopped"]:
+                self.must(f"couldn't stop {name}", ["docker", "stop", "--time", "30", name])
+            late = self.users(self.postgres())
+            if not late or any(one["Id"] not in journal["ids"] for one in late):
+                break
+        # One that wasn't there is a deploy or a job under way: it goes on, and so does PostgreSQL.
+        if new := [called(one) for one in late if one["Id"] not in journal["ids"]]:
+            raise Refused(f"{names(new)} started as the move began: a deploy, perhaps. Try again once that is done")
+        if late:
+            raise Refused(f"{names([called(one) for one in late])} starts again each time it is stopped")
+        self.note(journal, asked=["users", "postgres"])
         self.must("couldn't stop PostgreSQL", ["docker", "stop", "--time", str(STOP_SECONDS), CONTAINER], timeout=STOP_SECONDS + 60)
         now = self.inspect(CONTAINER)
         if self.running(now) or self.exit_code(now) != 0 or os.path.exists(f"{self.at(journal['from'])}/pgdata/postmaster.pid"):
@@ -643,10 +655,12 @@ class Move:
         self.on.run(["docker", "rm", "--force", TRIAL])
         self.mounted(journal.get("from_volume"))
         source, old = self.at(journal["from"]), self.at(journal["old"])
-        if os.path.isdir(old):
+        # Again, for a stop that was asked for as this was killed: Docker ends it later, and it would end what is started now.
+        if os.path.isdir(old) or "postgres" in journal.get("asked", []):
             self.on.run(["docker", "stop", "--time", str(STOP_SECONDS), CONTAINER], timeout=STOP_SECONDS + 60)
             if self.running(self.inspect(CONTAINER)):
-                raise Refused("PostgreSQL couldn't be stopped on the new place")
+                raise Refused("PostgreSQL couldn't be stopped")
+        if os.path.isdir(old):
             self.on.rename(old, source)
         self.whole(journal["from"])
         if read(self.compose_path(journal)) != journal["compose_text"]:
@@ -655,7 +669,7 @@ class Move:
         if started.returncode != 0:
             raise Refused(f"PostgreSQL couldn't be started again from {journal['from']} ({said(started)}). Its data is there, whole")
         self.wait_ready(CONTAINER)
-        result = {"state": "back", **self.start_again(journal)}
+        result = {"state": "back", **self.start_again(journal, stop_first="asked" in journal)}
         self.note(journal, phase="back")
         if not self.is_mounted(journal.get("to_volume")):
             return dict(result, copy_on=journal["to_volume"])
@@ -693,13 +707,15 @@ class Move:
         self.end()
         return {"state": "moved", "old": journal["old"], "bytes": journal["bytes"], "seconds": max(int(time.time()) - journal["since"], 0), **again}
 
-    def start_again(self, journal):
+    def start_again(self, journal, stop_first=False):
         """What it stopped. Not a container that went meanwhile, nor one that a deploy replaced meanwhile, so that never two
         run. What didn't start never undoes a move. Says all of it."""
         came = [one for one in self.users(self.postgres()) if one["Id"] not in journal["there"]]
         new = {role_of(one): called(one) for one in came if role_of(one)}
         left, replaced = [], []
         for name in reversed(journal["stopped"]):
+            if stop_first:
+                self.on.run(["docker", "stop", "--time", "30", name])
             found = self.inspect(name)
             if found and role_of(found) in new:
                 replaced.append(name)

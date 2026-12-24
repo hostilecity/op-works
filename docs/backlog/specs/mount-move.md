@@ -94,7 +94,7 @@ One rule, the script's: the data, 10% and 1 GB. The dialog uses it with the last
 
 A deploy isn't held off. What it does decides:
 
-- **A container that started before PostgreSQL is stopped** sends the move back, with nothing lost.
+- **A new container that started before PostgreSQL is stopped** sends the move back, with nothing lost.
 - **One that started later** is named in the log. The container it replaces, by Kamal's or compose's labels, isn't started again, so two never run.
 - **A deploy that needs PostgreSQL during the stop** fails, as it would whenever PostgreSQL is down.
 

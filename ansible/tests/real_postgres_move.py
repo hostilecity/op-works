@@ -287,7 +287,8 @@ class RealMoveTest(unittest.TestCase):
     # The script killed once its journal says phase, with `recover` run as systemd does after it, or only by a boot.
     def killed(self, phase, boot):
         self.start(self.next(), recovers=not boot)
-        for _ in range(6000):
+        # The phase lasts for as long as PostgreSQL takes to start from the new place: seconds, and this looks many times in each.
+        while root("systemctl", "is-active", UNIT, check=False).stdout.strip() in ("active", "activating"):
             if f'"phase": "{phase}"' in root("cat", f"{STATE}/journal.json", check=False).stdout:
                 break
             time.sleep(0.02)
@@ -315,6 +316,33 @@ class RealMoveTest(unittest.TestCase):
     def test_5_cut_off_by_a_restart_as_it_switches_the_next_boot_runs_it_from_the_old_place(self):
         self.killed("switching", boot=True)
         self.archived()
+
+    def test_5b_docker_may_list_a_container_whose_stop_has_returned(self):
+        """Why the script asks for each container's own state: its list alone took the app that it had stopped for a new one."""
+        sh("docker", "run", "--detach", "--name", "brief", "postgres:17", "sleep", "infinity")
+        listed = 0
+        for _ in range(100):
+            sh("docker", "start", "brief")
+            sh("docker", "stop", "--time", "0", "brief")
+            listed += "brief" in sh("docker", "ps", "--format", "{{.Names}}").stdout.split()
+            self.assertEqual(sh("docker", "inspect", "--format", "{{.State.Running}}", "brief").stdout.strip(), "false")
+        sh("docker", "rm", "--force", "brief")
+        print(f"docker ps listed a stopped container {listed} times in 100")
+
+    def test_5c_a_new_move_waits_for_the_last_ones_recovery(self):
+        """Try again at once, as the last move is killed and still being recovered: never refused for what that does."""
+        self.start(self.next())
+        while '"phase": "switching"' not in root("cat", f"{STATE}/journal.json", check=False).stdout:
+            self.assertIn(root("systemctl", "is-active", UNIT, check=False).stdout.strip(), ("active", "activating"))
+            time.sleep(0.02)
+        root("systemctl", "kill", "--signal=KILL", f"{UNIT}.service")
+        said, _ = self.step("move")
+        self.assertEqual(said["state"], "moved")
+        self.settled(PLACED)
+        self.assertEqual(self.step("move", "", number=self.next())[0]["state"], "moved")
+        self.settled(SYSTEM)
+        self.step("discard", "", number=self.number)
+        self.step("discard", number=self.number - 1)
 
     def test_6_without_room_nothing_stops(self):
         started = sh("docker", "inspect", "--format", "{{.State.StartedAt}}", "postgres").stdout

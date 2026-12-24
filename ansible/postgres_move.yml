@@ -93,7 +93,18 @@
             group: root
             mode: '0755'
 
-        # The script holds a lock, so this waits for an earlier one that still runs, as after the worker was interrupted.
+        # One that still runs, or is being recovered, as after the worker was interrupted: there is one unit of its name.
+        - name: Wait for an earlier move to end
+          ansible.builtin.command:
+            argv: [systemctl, show, --property=ActiveState, --value, opw-postgres-move.service]
+          register: postgres_move_earlier
+          until: postgres_move_earlier.stdout | trim in ['inactive', 'failed']
+          retries: 1440
+          delay: 10
+          changed_when: false
+          when: postgres_move_step == 'move'
+
+        # The script holds a lock too, for whatever else may run it.
         - name: Start it
           ansible.builtin.command:
             argv: >-
