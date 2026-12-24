@@ -62,7 +62,7 @@ class VolumeChangeRequest
     return "Finish the open change first" if services_change || pending_file_refusal(instance.name)
     return "Start #{instance.name} first" unless instance.running?
 
-    use_refusal ? "In use" : "Refresh first"
+    use_refusal ? "In use: can't detach" : "Refresh first"
   end
 
   # Services whose inputs on main name a path on the volume: [role, input] pairs (Volume.users). services: the instance's
