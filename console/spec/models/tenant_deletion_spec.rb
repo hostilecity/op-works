@@ -53,6 +53,18 @@ RSpec.describe TenantDeletion do
   end
 
   # TENANT-CREATE: Write its root open, or merged and not applied, holds the deletion back; once ended it doesn't.
+  it "looks up what stops it once, and again under the request lock" do
+    new_tenant!("mail", state: "creating")
+    looked = 0
+    allow(ChangeRequest).to receive(:access_states).and_wrap_original { |original| (looked += 1) && original.call }
+    asked = deletion
+    expect([ asked.waits.first, asked.waits_for_other?, asked.other_goes_on?, asked.refusal ]).to eq([ "Waiting for tenant mail", true, true, "Tenant mail is being created: one tenant at a time." ])
+    expect(looked).to eq(1)
+    Tenant.find_by!(key: "mail").update!(state: "ready")
+    asked.send(:reset_checks)
+    expect(asked.refusal).to be_nil
+  end
+
   it "refuses while its root is being written" do
     merged_tenants("assign")
     root = ChangeRequest.create!(root: "network", title: "Write tenant fleet's root", kind: "tenant", state: "waiting_for_approval", **ChangeRequest.requested_by(operator),

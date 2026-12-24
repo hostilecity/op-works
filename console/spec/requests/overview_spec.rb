@@ -159,7 +159,9 @@ RSpec.describe "Overview", :signed_in, type: :request do
     it "leaves a failed connection test out once the integration did its work since, each by runs that need it" do
       overview_tenant!("shop")
       overview_vm!("web-1", "shop")
-      said = -> { (Integration::WORK.keys + [ "fleet_cmdb" ]).reject { Integration.new(provider: _1, last_checked_at: 1.hour.ago, last_check_state: "failed").worked_since_test? } }
+      no_answer = { "ok" => false, "text" => "esxi.lan didn't answer within 10 seconds", "unreachable" => true }
+      found = [ { "ok" => true, "text" => "Reached it" }, no_answer ]
+      said = -> { (Integration::WORK.keys + [ "fleet_cmdb" ]).reject { Integration.new(provider: _1, last_checked_at: 1.hour.ago, last_check_state: "failed", check_results: found).worked_since_test? } }
       run = ->(type, root, at: Time.current, state: "succeeded") { Run.create!(job_type: type, root:, parameters: {}, state:, failure_reason: ("error" if state == "failed"), created_at: at, **Run.starter_columns(Audit::SYSTEM)) }
       all = Integration::WORK.keys + [ "fleet_cmdb" ]
       expect(said.call).to eq(all)
@@ -173,7 +175,14 @@ RSpec.describe "Overview", :signed_in, type: :request do
       end
       Instance.update_all(fleet_read_at: Time.current)
       expect(said.call).to eq([])
-      expect(Integration.new(provider: "vsphere")).not_to be_worked_since_test # never tested
+      missing = { "ok" => false, "text" => "Lacks privileges Terraform needs: Network.Assign" } # as every result from before they said which it was
+      found = [ missing ]
+      expect(said.call).to eq(Integration::WORK.keys + [ "fleet_cmdb" ]) # a plan that succeeded says nothing about it
+      found = [ missing, no_answer ]
+      expect(said.call).to eq(Integration::WORK.keys + [ "fleet_cmdb" ])
+      found = [ missing.merge("optional" => true), no_answer ]
+      expect(said.call).to eq([])
+      expect(Integration.new(provider: "vsphere", check_results: [ no_answer ])).not_to be_worked_since_test # never tested
     end
 
     it "counts what the bell counts, on every state" do
@@ -306,6 +315,17 @@ RSpec.describe "Overview", :signed_in, type: :request do
       mail.destroy!
       get root_path
       expect(things).to eq([ [ "Tenant old waits for you", "Continue deleting it", "Open", here ] ])
+    end
+
+    it "keeps two stopped deletions that wait for each other: neither goes on without him" do
+      %w[mail old].each { |name| new_tenant!(name, state: "deleting", interface_identifier: "opt#{name.size}") }
+      get root_path
+      expect(things).to eq([ [ "Tenant mail: waiting for tenant old", "Tenant old is being deleted: one tenant at a time.", "Open", tenant_path("mail", tab: "settings", anchor: "delete") ],
+                             [ "Tenant old: waiting for tenant mail", "Tenant mail is being deleted: one tenant at a time.", "Open", tenant_path("old", tab: "settings", anchor: "delete") ] ])
+      expect(page.css(".bell-item").size).to eq(2)
+      Run.create!(job_type: "tenant_unassign", parameters: { "tenant" => "mail", "step" => "unassign" }, root: "mail", state: "running", heartbeat_at: Time.current, **Run.starter_columns(Audit::SYSTEM))
+      get root_path
+      expect(things).to eq([]) # mail goes on by itself
     end
 
     it "leads to the change that can still be planned again, not to clearing its tenant, and to a tenant that isn't ready yet" do
