@@ -1,0 +1,154 @@
+#!/usr/bin/env ruby
+# Terraform itself, installing its providers with no network (TERRAFORM-PROVIDER-MIRROR; Infra CI, "Providers without a
+# network"). With Ruby's standard library and terraform alone, on the repository's own roots, never with a backend.
+#
+#   console/bin/provider-mirror-check fetch <folder>     with a network: what a worker fetches once
+#   console/bin/provider-mirror-check offline <folder>   the same folder, in a network namespace of its own
+require "digest"
+require "fileutils"
+require "open3"
+require "pathname"
+require "socket"
+
+module Runs
+  # As app/services/runs.rb has it.
+  class Failure < StandardError
+    def initialize(_reason, message, exit_status: nil) = super(message)
+  end
+end
+require_relative "../app/services/runs/terraform_providers"
+
+REPO = Pathname(__dir__).join("../..").expand_path
+ROOTS = %w[tf-config/test-tenant-root/example tf-config/projects/host tf-config/projects/network].freeze
+PHASE, folder = ARGV
+abort "usage: console/bin/provider-mirror-check fetch|offline <folder>" unless %w[fetch offline].include?(PHASE) && folder
+WORK = Pathname(folder).expand_path
+PACKAGES = WORK.join("packages")
+CACHE = WORK.join("cache")
+LOCK = Mutex.new # the worker's plugin cache lock
+
+def check(what, okay, said = nil)
+  puts "#{okay ? 'ok  ' : 'FAIL'}  #{what}"
+  abort said.to_s unless okay
+end
+
+# A fresh workspace of the repository's Terraform, as a run clones it, with the root's lock file, or another.
+def workspace(name)
+  dir = WORK.join("runs", name)
+  FileUtils.rm_rf(dir)
+  FileUtils.mkdir_p([ dir.join("home"), CACHE, dir.join("repo") ])
+  FileUtils.cp_r([ REPO.join("tf-config"), REPO.join("ansible") ], dir.join("repo"))
+  dir.glob("repo/**/.terraform").each { FileUtils.rm_rf(_1) }
+  dir
+end
+
+def env_for(dir) = { "PATH" => ENV.fetch("PATH"), "HOME" => dir.join("home").to_s, "CHECKPOINT_DISABLE" => "1", "TF_IN_AUTOMATION" => "1", "TF_PLUGIN_CACHE_DIR" => CACHE.to_s, "TF_CLI_CONFIG_FILE" => dir.join("terraformrc").to_s }
+
+# As TerraformWork#terraform_init. Returns [ whether init and validate passed, what was fetched, what they said ].
+def init(dir, root, validate: true, **options)
+  env, fetched, said = env_for(dir), [], +""
+  run = lambda do |argv, env:, chdir:, **|
+    out, status = Open3.capture2e(env.merge("PATH" => ENV.fetch("PATH")), *argv, chdir:, unsetenv_others: true)
+    said << out
+    status.exitstatus
+  end
+  LOCK.synchronize do
+    given = Runs::TerraformProviders.new(root:, env:, packages: PACKAGES).prepare(run:, say: fetched.method(:<<), **options)
+    return [ false, fetched, said ] unless run.(%w[terraform init -input=false -no-color -backend=false], env: given, chdir: root.to_s).zero?
+  end
+  [ !validate || run.(%w[terraform validate -no-color], env:, chdir: root.to_s).zero?, fetched, said ]
+end
+
+# A root that locks one version of a small provider, as merging a new version changes it.
+def bumped(version)
+  WORK.join("bump-#{version}").tap do |root|
+    FileUtils.mkdir_p(root)
+    root.join("main.tf").write(%(terraform {\n  required_providers {\n    random = {\n      source  = "hashicorp/random"\n      version = "#{version}"\n    }\n  }\n}\nresource "random_pet" "this" {}\n))
+  end
+end
+
+def fetch_phase
+  fetched = ROOTS.each_with_index.map do |path, i|
+    dir = workspace("fetch-#{i}")
+    lock = dir.join("repo", path, ".terraform.lock.hcl")
+    before = lock.read.scan(/"((?:h1|zh):[^"]+)"/).flatten
+    okay, got, said = init(dir, dir.join("repo", path))
+    check("#{path}: init and validate", okay, said)
+    after = lock.read.scan(/"((?:h1|zh):[^"]+)"/).flatten
+    check("#{path}: its locked hashes are all still there", (before - after).empty?)
+    # Without it a worker unpacks the provider for each run: a hash to add to the lock files.
+    puts "      not locked yet, as Terraform works it out here from the registry's signed package: #{(after - before).join(', ')}" if (after - before).any?
+    got
+  end
+  check("each provider was fetched once, whichever root came first", fetched.flatten.join.scan("hashicorp/vsphere").one?, fetched.inspect)
+
+  %w[3.7.1 3.7.2].each do |version|
+    root, dir = bumped(version), workspace("lock-#{version}")
+    FileUtils.touch(dir.join("terraformrc"))
+    out, status = Open3.capture2e(env_for(dir).except("TF_PLUGIN_CACHE_DIR"), "terraform", "providers", "lock", "-platform=linux_amd64", "-platform=darwin_arm64", chdir: root.to_s, unsetenv_others: true)
+    check("a lock file for random #{version}", status.success?, out)
+    okay, got, said = init(dir, root)
+    check("random #{version}, new to this worker, is fetched", okay && got.one?, said)
+  end
+
+  # A provider that isn't locked comes from the registry, so its hashes for every platform are recorded.
+  root = WORK.join("added")
+  FileUtils.mkdir_p(root)
+  root.join("main.tf").write(bumped("3.7.2").join("main.tf").read)
+  okay, _, said = init(workspace("added"), root, locks: true)
+  check("a provider added to the lock file gets every platform's hashes", okay && root.join(".terraform.lock.hcl").read.scan("zh:").size > 5, said)
+end
+
+def offline_phase
+  reached = begin
+    Socket.tcp("registry.terraform.io", 443, connect_timeout: 5).close
+    true
+  rescue SystemCallError, SocketError
+    false
+  end
+  check("there is no network", !reached)
+
+  dir = workspace("before")
+  root = dir.join("repo", ROOTS.first)
+  dir.join("terraformrc").write("")
+  out, status = Open3.capture2e(env_for(dir), "terraform", "init", "-input=false", "-no-color", "-backend=false", chdir: root.to_s, unsetenv_others: true)
+  check("without this, a locked root with a full plugin cache fails", !status.success? && out.include?("Failed to query available provider packages"), out)
+
+  dirs = ROOTS.each_index.map { workspace("offline-#{_1}") }
+  results = ROOTS.zip(dirs).map { |path, dir| Thread.new { [ path, *init(dir, dir.join("repo", path)) ] } }.map(&:value)
+  results.each { |path, okay, got, said| check("#{path}: init and validate, beside the others", okay && got.empty?, said) }
+  %w[3.7.1 3.7.2].each do |version|
+    okay, got, said = init(workspace("bump-#{version}"), bumped(version))
+    check("random #{version}, kept since it was fetched", okay && got.empty?, said)
+  end
+
+  # Another workspace's lock file, now with this platform's hash of the unpacked folder too.
+  hashed = dirs.first.join("repo", ROOTS.first, ".terraform.lock.hcl").read
+  FileUtils.mv(PACKAGES, WORK.join("aside"))
+  dir = workspace("cache")
+  root = dir.join("repo", ROOTS.first)
+  root.join(".terraform.lock.hcl").write(hashed)
+  okay, got, said = init(dir, root)
+  check("from the plugin cache alone, as a worker from before has it", okay && got.empty?, said)
+
+  FileUtils.mv(WORK.join("aside"), PACKAGES)
+  FileUtils.rm_rf(CACHE)
+  dir = workspace("zips")
+  okay, got, said = init(dir, dir.join("repo", ROOTS.first))
+  check("from the zips alone, with an empty plugin cache", okay && got.empty?, said)
+
+  FileUtils.rm_rf(CACHE)
+  zip = PACKAGES.glob("**/terraform-provider-vsphere_*.zip").first
+  File.truncate(zip, zip.size / 2)
+  dir = workspace("half")
+  begin
+    init(dir, dir.join("repo", ROOTS.first))
+    check("a half-written zip is refused", false)
+  rescue Runs::Failure => e
+    puts "      #{e.message}"
+    check("a half-written zip is refused, with the hosts it needs", e.message.match?(/hashicorp\/vsphere \S+ yet, and couldn't fetch it: .*registry\.terraform\.io, releases\.hashicorp\.com \(443\)/))
+  end
+end
+
+send(:"#{PHASE}_phase")
+puts "All passed."

@@ -87,7 +87,7 @@ module Runs
     def read_credential(log, workspace, root, name, out)
       env = state_env(workspace)
       tool = terraform_tool(log)
-      with_plugin_cache { tool.run(%w[terraform init -input=false -no-color], env:, chdir: root.to_s) }
+      terraform_init(log, root, env)
       tool.run([ "terraform", "output", "-raw", "tunnel_#{name}_credential" ], env:, chdir: root.to_s, stdout_to: out.to_s)
     rescue Runs::Failure => e
       raise Runs::Failure.new(e.reason, "#{name}'s Cloudflare Tunnel credential couldn't be read from Terraform's state (#{e.message}): nothing was changed on #{name}", exit_status: e.exit_status)
