@@ -68,7 +68,8 @@ module Integrations
                     hint: "For a self-signed host certificate: only this certificate is accepted. A test of an untrusted host shows its fingerprint.")
         ],
         secret: Secret.new(name: "password", label: "Password"),
-        checks: [ "Signs in to the host's vSphere API", "Not root; holds what Terraform needs and nothing that changes the host's configuration or permissions" ]
+        checks: [ "Signs in to the host's vSphere API", "Not root; holds what Terraform needs and nothing that changes the host's configuration or permissions",
+                  "Whether it may take a volume off an instance, which only Detach needs" ]
       ),
       Provider.new(
         key: "vsphere_network", label: "ESXi host networking", checker_name: "Integrations::Checks::VsphereNetwork",

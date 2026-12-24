@@ -420,8 +420,12 @@ RSpec.describe Integrations::Check do
     before do
       soap("RetrieveServiceContent", body: content)
       soap("Login", body: envelope("<LoginResponse/>"), headers: { "Set-Cookie" => 'vmware_soap_session="52a1"; Path=/; HttpOnly' })
+      soap("FindByInventoryPath", body: envelope(%(<FindByInventoryPathResponse xmlns="urn:vim25"/>))) # no instance to ask about, unless an example has one
       @logout = soap("Logout")
     end
+
+    # Whether it may take a volume off an instance is a result of its own, always the last: its examples are below.
+    def results = super.reject { _1.last.include?("take a volume off an instance") }
 
     it "passes a dedicated account with what Terraform needs and nothing more, escaping what it sends, and signs out" do
       soap("FetchUserPrivilegeOnEntities", body: privileges(*described_class::NEEDED, *described_class::VOLUMES.keys, "System.Read"))
@@ -493,7 +497,7 @@ RSpec.describe Integrations::Check do
 
       def permissions(*granted) = soap("RetrieveEntityPermissions", body: envelope(%(<RetrieveEntityPermissionsResponse xmlns="urn:vim25">#{granted.map { |principal, role, group = false| "<returnval><principal>#{principal}</principal><group>#{group}</group><roleId>#{role}</roleId></returnval>" }.join}</RetrieveEntityPermissionsResponse>)))
 
-      let(:asked) { [ *described_class::NEEDED, *described_class::VOLUMES.keys, *described_class::KNOWN_FORBIDDEN, "Host.Config.Firmware" ] }
+      let(:asked) { [ *described_class::NEEDED, *described_class::VOLUMES.keys, described_class::REMOVE_DISK, *described_class::KNOWN_FORBIDDEN, "Host.Config.Firmware" ] }
 
       it "asks this session about what Terraform needs, the forbidden privileges every host has, and those this one lists" do
         has = soap("HasPrivilegeOnEntity", body: answers(*asked.map { (described_class::NEEDED + described_class::VOLUMES.keys).include?(_1) }))
@@ -550,6 +554,115 @@ RSpec.describe Integrations::Check do
           roles(10 => described_class::NEEDED)
           expect(results.last(3).map(&:first)).to eq([ false, false, true ])
           expect(results[-3]).to eq([ false, "Lacks privileges Terraform needs: #{described_class::NEEDED.join(', ')}" ])
+        end
+      end
+
+      # VOLUME-DELETE-ATTACHED: which way of asking works on this host, and what it says. It never fails the test: only Detach
+      # needs it.
+      describe "whether it may take a volume off an instance" do
+        let(:needed) { [ *described_class::NEEDED, *described_class::VOLUMES.keys ] }
+        let(:remove) { described_class::REMOVE_DISK }
+
+        def outcome = described_class.for(integration, credential:, log:).call.results
+
+        def told = outcome.last.then { [ _1["ok"], _1["optional"], _1["remove_disk"], _1["text"] ] }
+
+        def instance!(*ids, name: nil)
+          folder = envelope(%(<FindByInventoryPathResponse xmlns="urn:vim25"><returnval type="Folder">ha-folder-vm</returnval></FindByInventoryPathResponse>))
+          stub_request(:post, sdk).with(body: %r{<vim25:inventoryPath>ha-datacenter/vm</vim25:inventoryPath>}).to_return(status: 200, body: folder)
+          stub_request(:post, sdk).with(body: %r{<vim25:inventoryPath>ha-datacenter/vm/#{name}</vim25:inventoryPath>}).to_return(status: 200, body: folder.sub('"Folder">ha-folder-vm', '"VirtualMachine">42')) if name
+          property("childEntity", envelope(%(<RetrievePropertiesExResponse xmlns="urn:vim25"><returnval><objects><propSet><name>childEntity</name><val><ManagedObjectReference type="Folder">9</ManagedObjectReference><ManagedObjectReference type="VirtualMachine">42</ManagedObjectReference></val></propSet></objects></returnval></RetrievePropertiesExResponse>)))
+          property("effectiveRole", envelope(%(<RetrievePropertiesExResponse xmlns="urn:vim25"><returnval><objects><propSet><name>effectiveRole</name><val>#{ids.map { "<int>#{_1}</int>" }.join}</val></propSet></objects></returnval></RetrievePropertiesExResponse>)))
+        end
+
+        def session!(*held) = soap("HasPrivilegeOnEntity", body: answers(*asked.map { held.include?(_1) }))
+
+        before { soap("HasPrivilegeOnEntity", status: 500, body: fault("The operation is not supported on the object.")) }
+
+        it "reads this session's own role on an instance first, as on the owner's host, a group's role included" do
+          permissions([ "svc-console", 10 ], [ "Operators", 11, true ])
+          roles(10 => needed, 11 => [ remove, "System.View" ])
+          instance!(10, 11)
+          expect(told).to eq([ true, nil, { "held" => "yes", "way" => "instance" },
+                               "Can take a volume off an instance: holds Virtual machine > Change Configuration > Remove disk (#{remove}), as this session's own role on an instance says" ])
+          expect(a_request(:post, sdk).with(body: %r{<vim25:type>VirtualMachine</vim25:type><vim25:pathSet>effectiveRole</vim25:pathSet>.*<vim25:obj type="VirtualMachine">42</vim25:obj>}m)).to have_been_made
+          instance!(10)
+          expect(told).to eq([ false, true, { "held" => "no", "way" => "instance" }, "Can't take a volume off an instance: lacks Virtual machine > Change Configuration > Remove disk (#{remove}), " \
+                                                                                     "as this session's own role on an instance says. Only Detach needs it" ])
+          expect(Integration.passed?(outcome)).to be(true)
+        end
+
+        it "goes by how the rest was read when an instance's role says nothing it can trust: none, one the host doesn't list, or less than the account has" do
+          permissions([ "svc-console", 10 ])
+          roles(10 => [ *needed, remove ], 12 => [ "System.View" ])
+          [ [], [ 10, 99 ], [ 12 ] ].each do |ids|
+            instance!(*ids)
+            expect(told).to eq([ true, nil, { "held" => "yes", "way" => "roles" }, "Can take a volume off an instance: holds Virtual machine > Change Configuration > Remove disk (#{remove}), " \
+                                                                                   "as the roles granted to the account on the host say" ]), ids.inspect
+          end
+          session!(*needed)
+          expect(told[2]).to eq("held" => "no", "way" => "session")
+          soap("FetchUserPrivilegeOnEntities", body: privileges(*needed, remove))
+          expect(told[2]).to eq("held" => "yes", "way" => "account")
+        end
+
+        it "says it can't tell when an instance's role and the session's answer differ on it" do
+          roles(10 => [ *needed, remove ], 11 => needed)
+          words = "Couldn't tell whether it can take a volume off an instance (#{remove}): this session's own role on an instance and this session's privileges on the host say different things"
+          session!(*needed)
+          instance!(10)
+          expect(told).to eq([ false, true, { "held" => "unknown", "way" => "instance" }, words ])
+          session!(*needed, remove)
+          instance!(11)
+          expect(told).to eq([ false, true, { "held" => "unknown", "way" => "instance" }, words ])
+          instance!(10)
+          expect(told[2]).to eq("held" => "yes", "way" => "instance")
+        end
+
+        it "says it can't tell when only a group has it" do
+          permissions([ "svc-console", 10 ], [ "Operators", 11, true ])
+          roles(10 => needed, 11 => [ remove ])
+          expect(told).to eq([ false, true, { "held" => "unknown", "way" => "roles" }, "Couldn't tell whether it can take a volume off an instance (#{remove}): a group on the host has that privilege, " \
+                                                                                       "and whether the account is in it can't be read" ])
+          permissions([ "svc-console", 10 ])
+          expect(told[2]).to eq("held" => "no", "way" => "roles")
+        end
+
+        it "never fails the test when the host won't answer the new question" do
+          session!(*needed, remove)
+          instance!(10)
+          property("roleList", "").to_return(status: 500, body: fault("NoPermission"))
+          expect([ Integration.passed?(outcome), told[2] ]).to eq([ true, { "held" => "yes", "way" => "session" } ])
+          [ "effectiveRole", "childEntity" ].each do |path|
+            property(path, "").to_return(status: 500, body: fault("NoPermission"))
+            expect([ Integration.passed?(outcome), told[2] ]).to eq([ true, { "held" => "yes", "way" => "session" } ]), path
+          end
+          stub_request(:post, sdk).with(body: /<vim25:FindByInventoryPath>/).to_timeout
+          expect([ Integration.passed?(outcome), told[2] ]).to eq([ true, { "held" => "yes", "way" => "session" } ])
+        end
+
+        it "is asked again before a Detach, the way the Test saw work, on that very instance; anything else is no answer" do
+          check = -> { described_class.for(integration, credential:, log:) }
+          roles(10 => [ *needed, remove ], 11 => needed)
+          instance!(10, name: "db-1")
+          expect(check.().remove_disk?("instance", "db-1")).to be(true)
+          expect(a_request(:post, sdk).with(body: %r{ha-datacenter/vm/db-1<})).to have_been_made
+          instance!(11, name: "db-1")
+          expect(check.().remove_disk?("instance", "db-1")).to be(false)
+          soap("FindByInventoryPath", body: envelope(%(<FindByInventoryPathResponse xmlns="urn:vim25"/>)))
+          expect(check.().remove_disk?("instance", "db-1")).to be_nil
+          session!(*needed, remove)
+          expect(check.().remove_disk?("session", "db-1")).to be(true)
+          session!(*needed)
+          expect([ check.().remove_disk?("session", "db-1"), check.().remove_disk?("roles", "db-1") ]).to eq([ false, nil ]) # it isn't read from the roles now
+          soap("Login", status: 500, body: fault("no"))
+          expect(check.().remove_disk?("session", "db-1")).to be_nil
+          stub_request(:post, sdk).to_timeout
+          expect(check.().remove_disk?("session", "db-1")).to be_nil
+        end
+
+        it "isn't asked of the networking account" do
+          expect(Integrations::Checks::VsphereNetwork::REMOVE_DISK).to be_nil
         end
       end
 

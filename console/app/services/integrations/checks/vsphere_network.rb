@@ -6,6 +6,7 @@ module Integrations
     class VsphereNetwork < Vsphere
       NEEDED = %w[Host.Config.Network].freeze
       VOLUMES = {}.freeze # volumes are the VM account's
+      REMOVE_DISK = nil
       # An allowlist, the other way round from the VM account's: anything but the network privilege and the read-only
       # System ones is more than it needs, so a privilege no list here names still fails.
       FORBIDDEN = /\A(?!Host\.Config\.Network\z|System\.(?:Anonymous|Read|View)\z)/

@@ -197,17 +197,21 @@ Detach has its own. Today's Try again (`plan_again!`, then `recover_merge`) ends
 
 **The console's role has it already** (owner, 2026-12-23). The detach hand test, run as the console's own user, took the disk off. A first try had signed in as another user and was refused.
 
-**What the owner's host answers** (ESXi 7.0.3, the detach hand test): it can't be asked for the session. `HasPrivilegeOnEntity` on the root folder gives HTTP 500, "The operation is not supported on the object." The integration's Test has a way round that already (`Integrations::Checks::Vsphere#role_privileges`): it reads the roles granted to the account on the root folder. So this privilege joins the ones the Test asks about (`VOLUMES`), and the worker's check in step 2 uses the same code.
+**What the owner's host answers** (ESXi 7.0.3, the detach hand test): it can't be asked for the session. `HasPrivilegeOnEntity` on the root folder gives HTTP 500, "The operation is not supported on the object." The integration's Test has a way round that already (`Integrations::Checks::Vsphere#role_privileges`): it reads the roles granted to the account on the root folder. The worker's check in step 2 uses the Test's own code.
 
-**When neither way can tell** (our proposal, not the owner's decision):
+**The Test finds the way** (2026-12-23). ESXi host's Test tries the ways of reading it, changes nothing on the host, and says which one worked and whether the privilege is held:
+
+1. This session's own role on an instance (`effectiveRole`, with what the host's `roleList` says that role holds). It counts a role given to a group. It is trusted only when it agrees that the account has what the rest of the Test found. When the two differ on this privilege itself, the Test can't tell.
+2. Otherwise, the way the rest of the Test was read: the account's privileges, the session's, or the roles granted to the account. The last can't tell when only a group has the privilege.
+
+A missing privilege, or no answer, doesn't fail the Test: only Detach needs it. Step 2 asks again the way the last passing Test saw work, on the instance itself (`Integrations::RemoveDisk`, `Checks::Vsphere#remove_disk?`). Whether `effectiveRole` works on the owner's host isn't known until he presses Test.
+
+**When no way can tell** (our proposal, not the owner's decision):
 
 - **Step 2 goes on.** The host's answer to the request itself, in step 5, is the last word.
 - **If the host denies it, nothing was taken off.** The worker mounts the volume again and opens the folder, so db-1 has its data back. The page says "logs is still attached to db-1. The console's ESXi user needs the permission to remove disks: add it, then try again." The log names it as ESXi does. It is merged by then, so the tenant stays held, and Try again unmounts the volume again, with the same proof, and goes on.
 
-**Asking before the merge, to try in the build.** Two ways could find a denial in step 2, with the disk left on. Neither has been tried on this host, and the build uses one only once it has been seen to work there:
-
-1. **Read the session's own roles on the VM:** its `effectiveRole`, then what those roles hold, from the `roleList` that the Test reads already. This only reads, and should count a role given to a group, which `role_privileges` can't. Try this first.
-2. **Send the real request with an outdated `changeVersion`,** which vSphere must refuse without changing anything. A host that checks the permission first would answer "denied" when it is missing, and "changed since" when it is there. Whether ESXi checks in that order isn't known. It leans on the host refusing it, so it is tried on a throwaway VM first, with and without the permission.
+**Not used:** sending the real request with an outdated `changeVersion` to see whether it is denied. It leans on the host refusing it.
 
 ### Chosen while designing
 

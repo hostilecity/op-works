@@ -19,6 +19,12 @@ module Integrations
       # making a new volume's folder (Runs::VolumeFolders), which Terraform's own creation of the disk file needs too.
       VOLUMES = { "Datastore.Browse" => "Datastore > Browse datastore", "Datastore.FileManagement" => "Datastore > Low level file operations",
                   "VirtualMachine.Interact.PowerOff" => "Virtual machine > Interaction > Power off" }.freeze
+      # What taking a volume's disk off an instance needs (VOLUME-DELETE-ATTACHED), and no more than that: without it only
+      # Detach is refused. The ways its answer is read (remove_disk), the surest first, in the words of the result. Only
+      # reads: nothing is tried on an instance.
+      REMOVE_DISK = "VirtualMachine.Config.RemoveDisk".freeze
+      WAYS = { "instance" => "this session's own role on an instance", "account" => "the account's privileges on the host", "session" => "this session's privileges on the host",
+               "roles" => "the roles granted to the account on the host" }.freeze
       FORBIDDEN = /\A(?:Host\.Config\.|Authorization\.|Global\.Settings\z|Global\.Licenses\z|Sessions\.TerminateSession\z)/
       # Forbidden privileges every host has, always asked about, whatever its own list says (review R98-2).
       KNOWN_FORBIDDEN = %w[Authorization.ModifyPermissions Authorization.ModifyRoles Host.Config.Settings Host.Config.Network Host.Config.Storage
@@ -28,23 +34,45 @@ module Integrations
       NO_ACCESS_ROLE = "-5"
       NS = { "soapenv" => "http://schemas.xmlsoap.org/soap/envelope/", "vim25" => "urn:vim25" }.freeze
 
+      # For the worker, before a volume is detached: whether the account may take disks off the instance called name, read
+      # the way (WAYS) the last passing Test saw work. true, false, or nil when it can't be told now. Never raises.
+      def remove_disk?(way, name)
+        content = signed_in
+        manager, root = content.values_at(:authorization_manager, :root)
+        return instance_role(manager, name)&.include?(REMOVE_DISK) if way == "instance"
+
+        held = held_privileges(manager, root)
+        @way == way ? remove_disk_in(held) : nil
+      rescue Stop, Http::Unreachable
+        nil
+      ensure
+        logout(@session_manager) if @cookie
+      end
+
       private
 
       def http = @http ||= Http.new(pin: @settings["certificate_sha256"], pinnable: true, beat: @beat)
 
       def checks
+        content = signed_in
+        passed("Signed in as #{@settings['user']}")
+        privileges(content[:authorization_manager], content[:root])
+      ensure
+        logout(@session_manager) if @cookie
+      end
+
+      # The host's managers the checks ask, once signed in to it.
+      def signed_in
         content = soap("<vim25:RetrieveServiceContent><vim25:_this type=\"ServiceInstance\">ServiceInstance</vim25:_this></vim25:RetrieveServiceContent>")
         about = content.at_xpath("//vim25:about/vim25:fullName", NS)&.text
         passed("Reached #{@settings['server']}#{" (#{about})" if about}#{', its certificate the pinned one' if @settings['certificate_sha256']}")
         stop("Signs in as root: use a dedicated account with only the privileges Terraform needs (NFR-1)") if @settings["user"].casecmp?("root")
 
-        session_manager = content.at_xpath("//vim25:sessionManager", NS)&.text
-        login(session_manager)
-        passed("Signed in as #{@settings['user']}")
+        @session_manager = content.at_xpath("//vim25:sessionManager", NS)&.text
+        login(@session_manager)
         @property_collector = content.at_xpath("//vim25:propertyCollector", NS)&.text
-        privileges(content.at_xpath("//vim25:authorizationManager", NS)&.text, content.at_xpath("//vim25:rootFolder", NS)&.text)
-      ensure
-        logout(session_manager) if @cookie
+        @search_index = content.at_xpath("//vim25:searchIndex", NS)&.text
+        { authorization_manager: content.at_xpath("//vim25:authorizationManager", NS)&.text, root: content.at_xpath("//vim25:rootFolder", NS)&.text }
       end
 
       def login(session_manager)
@@ -64,6 +92,7 @@ module Integrations
         volumes_held(held) if self.class::VOLUMES.any?
         extra = held.grep(self.class::FORBIDDEN)
         extra.empty? ? passed(self.class::LIMITED) : failed("Has more access than it needs: #{extra.first(8).join(', ')}#{' and more' if extra.size > 8} (NFR-1)")
+        remove_disk(authorization_manager, held) if self.class::REMOVE_DISK
       end
 
       def volumes_held(held)
@@ -73,8 +102,75 @@ module Integrations
         failed("Lacks what volumes need: #{missing.map { |id, name| "#{name} (#{id})" }.join(', ')}. New volumes, Grow and an unattached volume's size need them")
       end
 
-      # The account's privileges on the host's root folder, by the first method the host supports.
+      # Whether a volume can be taken off its instance, by the surest way that works on this host. Kept with the result, so
+      # Detach asks the same way (Integrations::RemoveDisk). A role read from an instance counts only when it agrees that the
+      # account has what this test found it to have: an answer that doesn't is no answer. When the two differ on this
+      # privilege itself, neither is believed.
+      def remove_disk(manager, held)
+        role = instance_role(manager)
+        role = nil unless role && (self.class::NEEDED & held - role).empty? && (self.class::NEEDED & held).any?
+        way = role ? "instance" : @way
+        asked = remove_disk_in(held)
+        found = role ? role.include?(REMOVE_DISK) : asked
+        differ = !asked.nil? && found != asked
+        found = nil if differ
+        fields = { "remove_disk" => { "held" => { true => "yes", false => "no" }.fetch(found, "unknown"), "way" => way } }
+        said = "as #{WAYS.fetch(way)} #{way == 'instance' ? 'says' : 'say'}"
+        case found
+        when true then passed("Can take a volume off an instance: holds Virtual machine > Change Configuration > Remove disk (#{REMOVE_DISK}), #{said}", fields)
+        when false then optional_failed("Can't take a volume off an instance: lacks Virtual machine > Change Configuration > Remove disk (#{REMOVE_DISK}), #{said}. Only Detach needs it", fields)
+        else
+          why = differ ? "#{WAYS.fetch('instance')} and #{WAYS.fetch(@way)} say different things" : "a group on the host has that privilege, and whether the account is in it can't be read"
+          optional_failed("Couldn't tell whether it can take a volume off an instance (#{REMOVE_DISK}): #{why}", fields)
+        end
+      end
+
+      # From what held_privileges found. The roles of the account alone can't say no while a group has it.
+      def remove_disk_in(held)
+        return true if held.include?(REMOVE_DISK)
+
+        @way == "roles" && @group_removes_disks ? nil : false
+      end
+
+      # The privileges of the roles this session has on an instance, its groups' included (ManagedEntity.effectiveRole); the
+      # one called name, else the first the host lists. nil when there is none, or the host won't say: a question of its own,
+      # which never stops the test.
+      def instance_role(manager, name = nil)
+        folder = "ha-datacenter/vm"
+        vm = name ? found("#{folder}/#{name}") : first_instance(found(folder))
+        return nil unless vm
+
+        ids = property_values("VirtualMachine", vm, "effectiveRole")
+        listed = raw_soap(properties_request("AuthorizationManager", manager, "roleList"))
+        roles = listed.ok? ? roles_in(Nokogiri::XML(listed.body)) : {}
+        return nil if ids.empty? || ids.any? { !roles.key?(_1) } # one it doesn't know could be anything
+
+        ids.flat_map { roles.fetch(_1) }.uniq
+      rescue Http::Unreachable
+        nil
+      end
+
+      def found(inventory_path)
+        answer = raw_soap("<vim25:FindByInventoryPath><vim25:_this type=\"SearchIndex\">#{x(@search_index)}</vim25:_this><vim25:inventoryPath>#{x(inventory_path)}</vim25:inventoryPath></vim25:FindByInventoryPath>")
+        Nokogiri::XML(answer.body).at_xpath("//vim25:returnval", NS)&.text.presence if answer.ok?
+      end
+
+      def first_instance(folder)
+        return nil unless folder
+
+        answer = raw_soap(properties_request("Folder", folder, "childEntity"))
+        Nokogiri::XML(answer.body).xpath("//vim25:ManagedObjectReference", NS).find { _1["type"] == "VirtualMachine" }&.text if answer.ok?
+      end
+
+      # A list's numbers; none when the host refuses to say.
+      def property_values(type, object, path)
+        answer = raw_soap(properties_request(type, object, path))
+        answer.ok? ? Nokogiri::XML(answer.body).xpath("//vim25:propSet[vim25:name='#{path}']/vim25:val/*", NS).map(&:text) : []
+      end
+
+      # The account's privileges on the host's root folder, by the first method the host supports (@way, as WAYS has it).
       def held_privileges(manager, root)
+        @way = "account"
         fetched = raw_soap("<vim25:FetchUserPrivilegeOnEntities><vim25:_this type=\"AuthorizationManager\">#{x(manager)}</vim25:_this><vim25:entities type=\"Folder\">#{x(root)}</vim25:entities><vim25:userName>#{x(@settings['user'])}</vim25:userName></vim25:FetchUserPrivilegeOnEntities>")
         return Nokogiri::XML(fetched.body).xpath("//vim25:privileges", NS).map(&:text) if fetched.ok?
         stop("The host answered #{fault(fetched)}") unless not_supported?(fetched)
@@ -82,7 +178,8 @@ module Integrations
         # Without the host's list the forbidden privileges it names can't be asked about: stop rather than pass (R98-2).
         listed = privilege_list(manager)
         stop("Couldn't read the host's list of privileges, so what this account must not have can't be checked") if listed.empty?
-        asked = (self.class::NEEDED + self.class::VOLUMES.keys + self.class::KNOWN_FORBIDDEN + listed.grep(self.class::FORBIDDEN)).uniq
+        @way = "session"
+        asked = (self.class::NEEDED + self.class::VOLUMES.keys + [ *self.class::REMOVE_DISK ] + self.class::KNOWN_FORBIDDEN + listed.grep(self.class::FORBIDDEN)).uniq
         answer = raw_soap("<vim25:HasPrivilegeOnEntity><vim25:_this type=\"AuthorizationManager\">#{x(manager)}</vim25:_this><vim25:entity type=\"Folder\">#{x(root)}</vim25:entity><vim25:sessionId>#{x(@session_key)}</vim25:sessionId>#{asked.map { "<vim25:privId>#{x(_1)}</vim25:privId>" }.join}</vim25:HasPrivilegeOnEntity>")
         if answer.ok?
           granted = Nokogiri::XML(answer.body).xpath("//vim25:returnval", NS).map { _1.text == "true" }
@@ -93,6 +190,7 @@ module Integrations
         # A host that can't answer per session, or won't for this account, may still show its permissions (R98-4).
         stop("The host answered #{fault(answer)}") unless not_supported?(answer) || no_permission?(answer)
 
+        @way = "roles"
         role_privileges(manager, root)
       end
 
@@ -108,8 +206,8 @@ module Integrations
           { principal: permission.at_xpath("vim25:principal", NS)&.text.to_s, group: permission.at_xpath("vim25:group", NS)&.text == "true",
             role: permission.at_xpath("vim25:roleId", NS)&.text }
         end
-        roles = properties("AuthorizationManager", manager, "roleList").xpath("//vim25:AuthorizationRole", NS)
-                  .to_h { [ _1.at_xpath("vim25:roleId", NS)&.text, _1.xpath("vim25:privilege", NS).map(&:text) ] }
+        roles = roles_in(properties("AuthorizationManager", manager, "roleList"))
+        @group_removes_disks = permissions.any? { _1[:group] && roles.fetch(_1[:role], []).include?(REMOVE_DISK) }
 
         groups = permissions.select { _1[:group] }.filter_map do |permission|
           forbidden = roles.fetch(permission[:role], []).grep(self.class::FORBIDDEN)
@@ -127,6 +225,9 @@ module Integrations
         mine.flat_map { roles.fetch(_1[:role], []) }.uniq
       end
 
+      # { role id => its privileges }.
+      def roles_in(doc) = doc.xpath("//vim25:AuthorizationRole", NS).to_h { [ _1.at_xpath("vim25:roleId", NS)&.text, _1.xpath("vim25:privilege", NS).map(&:text) ] }
+
       # The same account in either form, DOMAIN\user or user@domain, any case; where both name a domain it must agree (R98-3).
       def same_account?(principal)
         (name, domain), (mine, my_domain) = account_parts(principal), account_parts(@settings["user"])
@@ -141,8 +242,10 @@ module Integrations
         [ name, nil ]
       end
 
-      def properties(type, object, path)
-        soap("<vim25:RetrievePropertiesEx><vim25:_this type=\"PropertyCollector\">#{x(@property_collector)}</vim25:_this><vim25:specSet><vim25:propSet><vim25:type>#{x(type)}</vim25:type><vim25:pathSet>#{x(path)}</vim25:pathSet></vim25:propSet><vim25:objectSet><vim25:obj type=\"#{x(type)}\">#{x(object)}</vim25:obj></vim25:objectSet></vim25:specSet><vim25:options/></vim25:RetrievePropertiesEx>")
+      def properties(type, object, path) = soap(properties_request(type, object, path))
+
+      def properties_request(type, object, path)
+        "<vim25:RetrievePropertiesEx><vim25:_this type=\"PropertyCollector\">#{x(@property_collector)}</vim25:_this><vim25:specSet><vim25:propSet><vim25:type>#{x(type)}</vim25:type><vim25:pathSet>#{x(path)}</vim25:pathSet></vim25:propSet><vim25:objectSet><vim25:obj type=\"#{x(type)}\">#{x(object)}</vim25:obj></vim25:objectSet></vim25:specSet><vim25:options/></vim25:RetrievePropertiesEx>"
       end
 
       def not_supported?(response) = response.status == 500 && fault(response).match?(/not supported|NotSupported|NotImplemented/i)
