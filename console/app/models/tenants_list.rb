@@ -5,7 +5,7 @@ class TenantsList
   # A place in a tenant's /28. state: :on, :off, :unread (its power isn't known) or :coming (requested, or moving here).
   Place = Data.define(:name, :state)
   # kind: :bad, :wait, :warn, :run, :ok or :idle. label: what it is; detail: whose. target: where it is acted on, when that
-  # isn't the tenant's page: a change, :changes, :assign or :root (the tenant's page's), or an instance with its signal.
+  # isn't the tenant's page: a change, :changes, :assign, :delete or :root (the tenant's page's), or an instance with its signal.
   Status = Data.define(:kind, :label, :detail, :target) do
     def initialize(detail: nil, target: nil, **rest) = super
 
@@ -37,6 +37,8 @@ class TenantsList
 
   # So few left that the next request may not fit.
   NEARLY_FULL = 2
+  # Plans read every instance hourly. One not read for this long is no news, as a size isn't.
+  STALE_AFTER = SizeSample::STALE_AFTER
 
   # instance_rows: every current instance's, as Instances shows it (InstancesHelper). services: their InstanceServices.
   def initialize(tenants:, instance_rows:, services:)
@@ -103,6 +105,8 @@ class TenantsList
     stopped = stopped_changes.fetch(tenant.key, [])
     return Status.new(kind: :bad, label: stopped.one? ? "Change didn't finish" : "#{stopped.size} changes didn't finish", detail: first_of(stopped.map { _1.title.now }), target: one_or_all(stopped.map(&:change))) if stopped.any?
 
+    return Status.new(kind: :bad, label: "Setting up stopped", detail: "Try its interface again", target: :assign) if tenant.assignment_failed?
+
     of_instances(rows, :fail, :bad)
   end
 
@@ -110,11 +114,21 @@ class TenantsList
     changes = waiting_changes.fetch(tenant.key, [])
     return Status.new(kind: :wait, label: changes.one? ? "Approve a change" : "Approve #{changes.size} changes", detail: first_of(changes.map { ChangeTitle.new(_1).now }), target: one_or_all(changes)) if changes.any?
 
-    Status.new(kind: :wait, label: "Waiting for you", detail: "Assign its interface", target: :assign) if tenant.state == "awaiting_assignment"
+    step, target = by_hand(tenant)
+    Status.new(kind: :wait, label: "Waiting for you", detail: step, target:) if step
+  end
+
+  # A step of the tenant's own that goes on only once the owner takes it, as its page offers it.
+  def by_hand(tenant)
+    if tenant.state == "awaiting_assignment" then ([ "Assign its interface", :assign ] unless tenant.assigning?)
+    elsif tenant.unassign_by_hand? then [ "Unassign its interface", :delete ]
+    elsif tenant.deletion_stopped? then [ "Continue deleting it", :delete ]
+    elsif tenant.creation_stopped? then [ "Its setup stopped: clear it", :delete ]
+    end
   end
 
   def under_way(tenant)
-    return Status.new(kind: :run, label: "Setting up") if tenant.state == "creating"
+    return Status.new(kind: :run, label: "Setting up") if %w[creating awaiting_assignment].include?(tenant.state)
 
     Status.new(kind: :run, label: "Deleting") if tenant.state == "deleting"
   end
@@ -122,11 +136,19 @@ class TenantsList
   def warned(tenant, rows, places)
     return Status.new(kind: :warn, label: "Not ready yet", detail: "Prepare it for instances", target: :root) unless tenant.legacy? || tenant.root_written?
 
-    found = of_instances(rows, :warn, :warn) and return found
+    found = of_instances(rows, :warn, :warn) || stale(rows) and return found
     left = Tenants::VM_ADDRESSES - places.size
     return if tenant.legacy? || left > NEARLY_FULL
 
     left.positive? ? Status.new(kind: :warn, label: "Nearly full", detail: "#{left} #{'place'.pluralize(left)} left") : Status.new(kind: :warn, label: "Full", detail: "No places left")
+  end
+
+  # Its plans no longer read it, so nothing above is known to be so now.
+  def stale(rows)
+    old = rows.map(&:instance).select { _1.observed_at&.before?(STALE_AFTER.ago) }
+    return if old.empty?
+
+    Status.new(kind: :warn, label: "Last read #{old.map(&:observed_at).min.then { ((Time.current - _1) / 1.day).floor }} days ago", detail: first_of(old.map(&:name)))
   end
 
   def calm(tenant, rows)
@@ -138,11 +160,13 @@ class TenantsList
     rows.all?(&:stopped?) ? Status.new(kind: :idle, label: "All off") : Status.new(kind: :ok, label: "Healthy")
   end
 
-  # The first instance with a signal, or a state, at level, and how many more have one.
+  # The first instance with a signal, or a state, at level, and how many more have one. Of one that no plan has read, only
+  # what its checks found.
   def of_instances(rows, level, kind)
-    found = rows.reject { _1.instance.observed_at.nil? }.filter_map do |row|
-      signal = row.chips.find { _1.level == level }
-      [ row.instance, signal&.words || row.state.last, signal ] if signal || (row.state.first == level && !row.stopped?)
+    found = rows.filter_map do |row|
+      read = row.instance.observed_at.present?
+      signal = row.chips.find { _1.level == level && (read || _1.label != "Configuration") }
+      [ row.instance, signal&.words || row.state.last, signal ] if signal || (read && row.state.first == level && !row.stopped?)
     end
     return if found.empty?
 

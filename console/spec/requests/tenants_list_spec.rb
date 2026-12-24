@@ -33,7 +33,7 @@ RSpec.describe "Tenants list", :signed_in, type: :request do
     end
   end
 
-  def services!(name, tenant, services, **) = InstanceService.create!(tenant:, name:, state: "generated", services:, commit_sha: "a" * 40, synced_at: Time.current, **)
+  def services!(name, tenant, services, state: "generated") = InstanceService.create!(tenant:, name:, state:, services:, commit_sha: "a" * 40, synced_at: Time.current)
 
   def tunnel(**hosts) = { "cloudflare_tunnel" => { "routes" => hosts.map { |host, name| { "hostname" => host.to_s, "vm" => name, "port" => 443, "scheme" => "https" } } } }
 
@@ -157,6 +157,27 @@ RSpec.describe "Tenants list", :signed_in, type: :request do
     expect(row("shop")[:reserved]).to eq([ "Not read yet" ])
   end
 
+  it "leaves out the addresses of a tunnel whose file isn't the console's" do
+    tenant!("shop")
+    vm("web-1")
+    services!("web-1", "shop", tunnel("shop.example.com": "web-1"), state: "edited")
+    get tenants_path
+    expect(row("shop")[:public]).to eq([ "None" ])
+    InstanceService.update_all(state: "generated")
+    get tenants_path
+    expect(row("shop")[:public]).to eq([ "shop.example.com" ])
+  end
+
+  it "counts an instance that is moving as a place in the tenant it goes to, and still in the one it leaves" do
+    tenant!("shop")
+    tenant!("lab", nth: 1)
+    vm("web-1")
+    change!(root: "lab", kind: "move", state: "proposing", source_root: "shop", name: "web-1")
+    get tenants_path
+    expect(row("lab")).to include(instances: [ "1", "1 on the way web-1" ], places: "1 of 13 places used: 1 on the way")
+    expect(row("shop")).to include(instances: [ "1", "web-1" ], places: "1 of 13 places used: 1 running")
+  end
+
   it "has a dash for the one size that isn't known, and halves of a GB" do
     tenant!("shop")
     vm("web-1", gb: 0.5, disk: nil)
@@ -203,9 +224,11 @@ RSpec.describe "Tenants list", :signed_in, type: :request do
       expect(status).to eq([ "wait", "Waiting for you Assign its interface", tenant_path("shop", anchor: "assign") ])
       expect(page.at_css("main a.btn")).to be_nil
       expect(text("#create_tenant_refused")).to eq("Finish creating shop first")
-      shop.update_columns(state: "deleting")
+      removal = tenant_change!(step: "drop", state: "proposing")
+      shop.update_columns(state: "deleting", delete_change_request_id: removal.id)
       expect(status).to eq([ "run", "Deleting", nil ])
       expect(text("#create_tenant_refused")).to eq("Finish deleting shop first")
+      removal.update_columns(state: "superseded")
       shop.update_columns(state: "ready", root_written: false)
       expect(status).to eq([ "warn", "Not ready yet Prepare it for instances", tenant_path("shop", anchor: "root_heading") ])
       Integration.for("state_bucket").update_columns(settings: {})
@@ -214,6 +237,94 @@ RSpec.describe "Tenants list", :signed_in, type: :request do
       open = change!(root: "network", kind: "tenant", target_path: Generated::TenantsFile::PATH, files: [ { "tenants" => { "tenant" => "gone", "step" => "create", "entries" => [] } } ])
       get tenants_path
       expect(text("#create_tenant_refused")).to eq("Finish change ##{open.id} first")
+    end
+
+    def tenant_change!(step:, state:, **) = change!(root: "network", kind: "tenant", state:, files: [ { "tenants" => { "tenant" => "shop", "step" => step, "entries" => [] } } ], **)
+
+    def assignment!(state, job_type: "tenant_assign", step: "assign")
+      Run.create!(job_type:, parameters: { "tenant" => "shop", "step" => step }, root: "shop", state:, **(state == "running" ? { heartbeat_at: Time.current } : { failure_reason: "error", finished_at: Time.current }), **Run.starter_columns(operator))
+    end
+
+    def attention = text("#needs_attention")[/\d+/].to_i
+
+    it "is what its setting up waits for, before Setting up" do
+      shop = Tenant.find_by!(key: "shop")
+      made = tenant_change!(step: "create", state: "applied", merge_sha: "c" * 40, merged_at: 1.hour.ago)
+      shop.update_columns(state: "creating", interface_identifier: nil, change_request_id: made.id)
+      expect(status).to eq([ "run", "Setting up", nil ])
+      expect(attention).to eq(0)
+      run = assignment!("failed")
+      expect(status).to eq([ "bad", "Setting up stopped Try its interface again", tenant_path("shop", anchor: "assign") ])
+      expect(attention).to eq(1)
+      get tenant_path("shop")
+      expect(page.at_css("form#assign button[value=assign]").text).to eq("Try again") # where it leads
+      run.update_columns(state: "running", failure_reason: nil, finished_at: nil, heartbeat_at: Time.current)
+      expect(status).to eq([ "run", "Setting up", nil ])
+      shop.update_columns(state: "awaiting_assignment")
+      expect(status).to eq([ "run", "Setting up", nil ]) # the worker is checking the hand step
+      run.update_columns(state: "failed", failure_reason: "error", finished_at: Time.current)
+      expect(status).to eq([ "wait", "Waiting for you Assign its interface", tenant_path("shop", anchor: "assign") ])
+      run.update_columns(state: "succeeded", failure_reason: nil)
+      rules = tenant_change!(step: "assign", state: "waiting_for_approval")
+      shop.update_columns(state: "creating", assign_change_request_id: rules.id)
+      expect(status.first).to eq("wait")
+      expect(status.last).to eq(change_request_path(rules))
+      rules.update_columns(state: "rejected")
+      expect(status).to eq([ "wait", "Waiting for you Its setup stopped: clear it", tenant_path("shop", anchor: "delete") ])
+      get tenant_path("shop")
+      expect(text("#delete_heading")).to eq("Clear tenant shop")
+    end
+
+    it "is what its deletion waits for, before Deleting" do
+      shop = Tenant.find_by!(key: "shop")
+      removal = tenant_change!(step: "drop", state: "waiting_for_approval")
+      shop.update_columns(state: "deleting", delete_change_request_id: removal.id)
+      expect(status.last).to eq(change_request_path(removal))
+      removal.update_columns(state: "rejected")
+      expect(status).to eq([ "wait", "Waiting for you Continue deleting it", tenant_path("shop", anchor: "delete") ])
+      removal.update_columns(state: "failed", merge_sha: "c" * 40, merged_at: 1.hour.ago, approved_plan_hash: "f" * 64, approved_head_sha: "b" * 40)
+      expect(status).to eq([ "bad", "Change didn't finish #{ChangeTitle.new(removal).now}", change_request_path(removal) ])
+
+      removal.update_columns(state: "applied", files: [ { "tenants" => { "tenant" => "shop", "step" => "drop", "entries" => [ { "tenant" => "shop", "interface" => nil } ] } } ])
+      run = assignment!("running", job_type: "tenant_unassign", step: "unassign")
+      expect(status).to eq([ "run", "Deleting", nil ])
+      run.update_columns(state: "failed", failure_reason: "error", finished_at: Time.current)
+      expect(status).to eq([ "wait", "Waiting for you Continue deleting it", tenant_path("shop", anchor: "delete") ])
+      shop.update_columns(note: "The key may not. Unassign t_shop by hand.")
+      expect(status).to eq([ "wait", "Waiting for you Unassign its interface", tenant_path("shop", anchor: "delete") ])
+      expect(attention).to eq(1)
+      get tenant_path("shop")
+      expect(page.at_css("#delete form[action='#{unassigned_tenant_path('shop')}'] button").text).to eq("I've unassigned t_shop")
+    end
+
+    it "is the change that takes its last rule away too, waiting or failed" do
+      vm("web-1")
+      rules = change!(root: "network", kind: "access", target_path: Generated::TenantAccessFile.path_for("shop"), files: [ { "delete" => Generated::TenantAccessFile.path_for("shop") } ])
+      expect(status.values_at(0, 2)).to eq([ "wait", change_request_path(rules) ])
+      rules.update_columns(state: "failed", merge_sha: "c" * 40, merged_at: 1.hour.ago, approved_plan_hash: "f" * 64, approved_head_sha: "b" * 40)
+      expect(status.values_at(0, 2)).to eq([ "bad", change_request_path(rules) ])
+      expect(attention).to eq(1)
+      expect(ChangePage.new(rules).tenant).to eq("shop")
+    end
+
+    it "says how old an old reading is, before anything it would claim" do
+      vm("web-1", observed_at: 9.days.ago - 1.hour)
+      expect(status).to eq([ "warn", "Last read 9 days ago web-1", nil ])
+      expect(attention).to eq(1)
+      vm("web-2", observed_at: 4.days.ago, power_state: "off")
+      vm("web-3")
+      expect(status).to eq([ "warn", "Last read 9 days ago web-1 and 1 more", nil ])
+      Instance.where(name: %w[web-1 web-2]).update_all(observed_at: 2.days.ago)
+      expect(status).to eq([ "ok", "Healthy", nil ])
+    end
+
+    it "is a failed backup check even of an instance no plan has read, and no claim about its power" do
+      new = vm("new-1", power_state: nil, in_state: false, observed_at: nil)
+      expect(status).to eq([ "idle", "Not read yet new-1", nil ])
+      services!("new-1", "shop", { "postgres" => {}, "backup_agent" => {} })
+      BackupCheck.create!(tenant: "shop", name: "new-1", kind: "status", state: "failed", checked_at: 1.hour.ago)
+      expect(status).to eq([ "bad", "Backup check failed new-1", instance_path(new, tab: "postgres", anchor: "backups") ])
+      expect(attention).to eq(1)
     end
 
     it "says when it is full, and when all of it is off" do

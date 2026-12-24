@@ -83,13 +83,8 @@ class TenantPage
     end
   end
 
-  # Try again, beside the creating callout: the assignment can run again (its first change applied, none running) and
-  # its last run failed.
-  def retry_assignment?
-    return false if legacy? || !tenant.assignable?("assign")
-
-    Run.where(job_type: "tenant_assign", root: key).order(:id).last&.failed? || false
-  end
+  # Try again, beside the creating callout.
+  def retry_assignment? = tenant.assignment_failed?
 
   # Why Request VM is refused here, or nil (VmRequest.refusal). A full ready tenant is told from the page's own count.
   # A legacy tenant offers no Request VM at all, so has no refusal to show.

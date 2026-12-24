@@ -272,7 +272,13 @@
   .tl .stt.run { color: #3c4043; }
   .tl .spin { flex: none; width: 12px; height: 12px; margin-top: 3px; border: 2px solid #d2e3fc; border-top-color: #1967d2; border-radius: 50%; box-sizing: border-box; }
   .tl .chev { color: #9aa0a6; display: grid; transition: transform .12s; }
-  @media (max-width: 1180px) {
+  /* 1400 px is as drawn. Narrower, beside the menu, the same columns fit closer together down to 1361 px, then what is reserved goes. */
+  @media (max-width: 1399px) {
+    .tl .cols, .tl .tn { grid-template-columns: minmax(205px,1.2fr) minmax(185px,1.1fr) minmax(190px,1fr) minmax(130px,.8fr) minmax(130px,.8fr) 18px; }
+    .tl .who small { display: flex; flex-wrap: wrap; column-gap: 7px; }
+    .tl .who small .mono { margin-left: 0; }
+  }
+  @media (max-width: 1360px) {
     .tl .cols, .tl .tn { column-gap: 20px; grid-template-columns: minmax(180px,1.2fr) minmax(190px,1.1fr) minmax(130px,.9fr) minmax(140px,.9fr) 18px; }
     .tl .cols span:nth-child(3), .tl .use { display: none; }
   }

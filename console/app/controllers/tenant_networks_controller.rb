@@ -56,7 +56,7 @@ class TenantNetworksController < ApplicationController
   # The owner unassigned the interface by hand, after OPNsense refused the worker: a run checks it, then the deletion
   # goes on. If the key couldn't read enough to check it, a second confirmation (unchecked) goes on without the check.
   def unassigned
-    unless helpers.unassign_by_hand?(@tenant)
+    unless @tenant.unassign_by_hand?
       return redirect_to(tenant_path(@tenant.name, anchor: "delete"), alert: "Tenant #{@tenant.name} isn't waiting for its interface to be unassigned.")
     end
 
