@@ -67,10 +67,12 @@
     <% end %>
   </section>
 </div>
+<% content_for :dialogs do %>
 <% container = read&.container(params[:container].to_s) %>
 <% case params[:dialog] %>
 <% when "restart" %><% if blocked.nil? && !restarting && (params[:container].blank? || (container && docker_request.restarts?(container))) %><%= render "docker_restart", instance:, read:, container: %><% end %>
 <% when "images" %><% if blocked.nil? && read&.unused_count.to_i.positive? %><%= render "docker_images", instance:, read: %><% end %>
 <% when "container" %><% if container %><%= render "docker_container", instance:, container: %><% end %>
 <% when "logs" %><% if container %><%= render "docker_logs", instance:, container:, logs: @container_logs %><% end %>
+<% end %>
 <% end %>

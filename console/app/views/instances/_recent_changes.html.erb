@@ -1,0 +1,11 @@
+<%# locals: (instance:, pages:) %>
+<%= render layout: "shared/card", locals: { title: "Recent changes", id: "recent_heading", aside: link_to("All", activity_path(instance: instance_key.join("/")), "aria-label": "All of #{instance.name}'s changes") } do %>
+  <% if pages.empty? %><p class="none">No changes yet.</p>
+  <% else %>
+    <ol class="rc">
+      <% pages.each do |page| %>
+        <li><%= link_to change_request_path(page.change) do %><%= recent_mark(page) %><span><strong><%= page.headline %></strong><small><%= recent_change_words(page) %></small></span><% end %></li>
+      <% end %>
+    </ol>
+  <% end %>
+<% end %>

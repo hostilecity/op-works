@@ -1,0 +1,13 @@
+<%# An instance's four facts, on every tab (NEW-LOOK). The copy button is hidden until its script is there. %>
+<%# locals: (instance:) %>
+<dl class="facts">
+  <div><dt>Address</dt><dd>
+    <% if instance.dns_name || instance.ipv4 %>
+      <span data-controller="copy"><span data-copy-target="text"><%= instance.dns_name || instance.ipv4 %></span><button type="button" class="cp" hidden aria-label="Copy <%= instance.dns_name || instance.ipv4 %>" data-copy-target="button" data-action="copy#copy"><%= icon(:copy, size: 15) %></button><span class="sr-only" role="status" data-copy-target="said"></span></span>
+      <% if instance.dns_name %><small><%= instance.ipv4 || (instance.power_state == "off" ? "No IP while stopped" : "No IP known") %></small><% end %>
+    <% else %>None yet<% end %>
+  </dd></div>
+  <div><dt>Size</dt><dd><% if instance.size %><%= instance.num_cpus %> vCPU, <%= instance.memory_gb %> GB<small><%= [ instance_disks_words, ("as the plan declares" unless instance.in_state) ].compact.join(", ") %></small><% else %>Not known<% end %></dd></div>
+  <div><dt>System</dt><dd><%= instance_system_fact %></dd></div>
+  <div><dt>Tenant</dt><dd><%= tenant_label(instance.tenant, link: true) %><small><%= instance_network_fact(instance) %></small></dd></div>
+</dl>

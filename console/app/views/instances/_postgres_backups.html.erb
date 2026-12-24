@@ -28,7 +28,7 @@
           <% if check.problems.present? %><ul class="say"><% check.problems.each do |problem| %><li><%= problem %></li><% end %></ul><% end %>
         <% end %>
       </div>
-      <% if (fortnight = backup_nights(instance)) %><%= nights(fortnight, words: backup_nights_words(fortnight)) %><% end %>
+      <% if instance_backup_nights.states.any? %><%= nights(instance_backup_nights.states, words: instance_backup_nights.words) %><% end %>
     </div>
     <dl class="figs in-card">
       <% if pgbackrest %>

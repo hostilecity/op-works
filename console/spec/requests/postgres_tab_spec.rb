@@ -120,7 +120,7 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
                                "jobs, invoices, users counted", "Method pgBackRest", "Kept 4 full backups, about 4 weeks", "gs://hostilecity-backups/pgbackrest/shadetree",
                                "Encryption Encrypted (AES-256, pgBackRest)")
     expect(page.css("section#backups .nt i").map { _1["class"] }).to eq(([ nil ] * 13) + [ "ok" ])
-    expect(page.at_css("section#backups .nt")["aria-label"]).to eq("The last 14 days' checks: 1 fine, 0 with a problem")
+    expect(page.at_css("section#backups .nt")["aria-label"]).to eq("Last 14 nights: 1 with a backup, 13 with nothing recorded")
     # Each action once, in its section; no Actions card and no Run or Confirm tags.
     expect(page.css("section#backups .bs").map(&:text)).to eq([ "Back up now", "Test restore", "Check backups now", "Edit settings", "Restore…" ])
     expect(page.css("section#hygiene .it > a").map(&:text)).to eq([ "VACUUM ANALYZE", "Reindex concurrently", "End session" ])

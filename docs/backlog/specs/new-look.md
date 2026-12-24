@@ -27,6 +27,24 @@ Agreed with him too:
 - **The status words in the drawings are examples.** The bell and Tenants have the real ones.
 - **Without JavaScript** the filter row has a Filter button.
 
+## Instances, as built
+
+**The status** is the first of these that is true, and leads to where it is acted on. Tenants and Instances share its words (`RowStatus`), and the words for what is wrong with an instance are the bell's.
+
+1. A change of it that didn't finish, then what failed: a check, a backup, its disk, its fleet agent.
+2. A change to approve.
+3. Rebooting, Being created, or Change under way.
+4. A warning, then "Last read 9 days ago" from three days on.
+5. Not read yet, Off, or Healthy.
+
+- Under it is what more to say, and "2 more" when more is wrong. All of it is on the instance's page.
+- **Needs attention** shows 1, 2 and 4. An instance that is off isn't among them: Off shows it.
+- **Sorting** is on the heads: Instance, Size and Status, which is the order without a choice, the most pressing first.
+- **The row's menu** has Reboot, Resize, Services and Retire, as before.
+- Its lock, and Maintenance, are beside its name and tenant.
+- **Beside the menu there is less room.** From 1300 px down the system goes, from 1160 px the size, and from 960 px rows are cards.
+- Its DNS name is on its page and on the address, on hover. When it was read is on its page.
+
 ## Order
 
 1. The shared parts, with Tenants moved onto them and looking the same.
