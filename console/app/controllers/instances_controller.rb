@@ -29,12 +29,12 @@ class InstancesController < ApplicationController
   require_second_factor "change_maintenance", only: :maintenance, words: -> { "turn #{@maintenance.turn} maintenance for #{@maintenance.name}" }, button: -> { "Turn #{@maintenance.turn}" },
                         back: -> { instance_path(@instance, tab: helpers.instance_tab) }, carry: %i[tab turn app]
 
-  # The list (INSTANCES-TABLE, mockup instances-v2.html): attention first, then name, unless a header sorts it. The
-  # filters are query parameters, so a filtered list can be linked; the Tenant select in the filter row scopes it.
-  SHOWS = %w[attention stopped].freeze
+  # The list (NEW-LOOK, mockup instances-v3.html): the most pressing status first, then name, unless a head sorts it. The
+  # filters are query parameters, so a filtered list can be linked.
+  POWER = %w[on off].freeze
   SORTS = {
     "name" => ->(row) { [ row.instance.name ] },
-    "status" => ->(row) { [ row.state.last ] },
+    "status" => ->(row) { [ row.status.rank ] },
     # An instance without a known size sorts as smallest, as a whole (its cell shows "—").
     "size" => ->(row) { row.instance.size ? [ row.instance.num_cpus.to_i, row.instance.memory_mb.to_i, row.instance.disk_gb.to_i ] : [ -1, -1, -1 ] }
   }.freeze
@@ -43,21 +43,21 @@ class InstancesController < ApplicationController
   require_second_factor "show_container_logs", only: :container_logs, if: -> { ContainerLogs.asks_code? }, words: -> { "see #{params[:container].to_s.first(128)}'s logs on #{@instance.name}" },
                         button: "Show logs", back: -> { instance_path(@instance, tab: "docker") }, carry: %i[container lines]
 
+  # show=stopped is an older address, and the bell's, for the ones that are off.
   def index
     tenant = helpers.tenant_filter
     instances = Instance.current.in_tenant(tenant).to_a
-    @observed_at = instances.filter_map(&:observed_at).max
     @planning = planning(roots)
-    rows = helpers.instance_rows(instances, planning: @planning)
-    @total = rows.size
-    @needing_attention = rows.count(&:attention?)
     @filters = { tenant:, q: params[:q].to_s.strip.first(100).presence, os: params[:os].presence_in(helpers.instance_os_options.map(&:last)),
-                 show: params[:show].presence_in(SHOWS), sort: params[:sort].presence_in(SORTS.keys) }
-    @filters[:dir] = "desc" if @filters[:sort] && params[:dir] == "desc"
-    matching = rows.select { matches?(_1.instance) }
-    @counts = { nil => matching.size, "attention" => matching.count(&:attention?), "stopped" => matching.count(&:stopped?) }
-    shown = @filters[:show] ? matching.select { @filters[:show] == "stopped" ? _1.stopped? : _1.attention? } : matching
-    @rows = sorted(shown)
+                 power: params[:show] == "stopped" ? "off" : params[:power].presence_in(POWER), show: ("attention" if params[:show] == "attention"), sort: params[:sort].presence_in(SORTS.keys) }
+    @filters[:dir] = "desc" if params[:dir] == "desc"
+    all = InstancesList.new(helpers.instance_rows(instances, planning: @planning)).rows
+    @total, @tenants_total = all.size, instances.map(&:tenant).uniq.size
+    found = all.select { matches?(_1.instance) }
+    @counts = { nil => found.size, "on" => found.count(&:running?), "off" => found.count(&:stopped?) }
+    found = found.select { @filters[:power] == "on" ? _1.running? : _1.stopped? } if @filters[:power]
+    @needing_attention = found.count { _1.status.needs_you? }
+    @rows = sorted(@filters[:show] ? found.select { _1.status.needs_you? } : found)
     @images = Image.where(ova_path: @rows.filter_map { _1.instance.ovf_path }.uniq).index_by(&:ova_path)
   end
 
@@ -443,10 +443,8 @@ class InstancesController < ApplicationController
   end
 
   def sorted(rows)
-    return rows.sort_by { [ _1.attention? ? 0 : 1, _1.instance.name, _1.instance.tenant ] } unless @filters[:sort]
-
     # Descending turns the chosen column round only: ties stay by name, then tenant, ascending.
-    key = SORTS.fetch(@filters[:sort])
+    key = SORTS.fetch(@filters[:sort] || "status")
     sign = @filters[:dir] == "desc" ? -1 : 1
     rows.sort { |a, b| ((key.(a) <=> key.(b)) * sign).nonzero? || ([ a.instance.name, a.instance.tenant ] <=> [ b.instance.name, b.instance.tenant ]) }
   end

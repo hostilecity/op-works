@@ -392,7 +392,7 @@ module Runs
                "-var=vsphere_server=#{vsphere.fetch('server')}", "-var=vsphere_user=#{vsphere.fetch('user')}" ]
       env = terraform_env(workspace).compact # local state: no state bucket credential
       tool = terraform_tool(log)
-      with_plugin_cache { tool.run(%w[terraform init -input=false -no-color], env:, chdir: root.to_s) }
+      terraform_init(log, root, env)
       log.console("#{title}: creating #{name} from #{image.version}#{" on #{@network}" if @network}.")
       before = @run.log_lines.unscope(:order).maximum(:position).to_i
       found = begin

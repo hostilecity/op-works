@@ -4,9 +4,10 @@ require "rails_helper"
 RSpec.describe NetworkMap do
   let(:map) do
     instances = Instance.current.to_a
-    row = Struct.new(:instance, :chips, :state) { def stopped? = false }
-    described_class.new(TenantsList.new(tenants: Tenant.current.ordered.to_a, instance_rows: instances.map { row.new(_1, [], [ :ok, "Running" ]) }, services: []))
+    described_class.new(TenantsList.new(tenants: Tenant.current.ordered.to_a, instance_rows: instances.map { row(_1) }, services: []))
   end
+
+  def row(instance) = InstancesHelper::InstanceRow.new(instance:, state: [ :ok, "Running" ], chips: [], disk: nil)
 
   def words = map.cards.to_h { [ _1.name, map.words(_1) ] }
 
@@ -56,11 +57,11 @@ RSpec.describe NetworkMap do
     overview_vm!("moved", "legacy/platform", network: "tenant")
     list = TenantsList.new(tenants: Tenant.current.ordered.to_a, instance_rows: [], services: [])
     expect([ list.legacy_places, list.legacy_tenants ]).to eq([ {}, {} ])
-    again = described_class.new(TenantsList.new(tenants: Tenant.current.ordered.to_a, instance_rows: Instance.current.map { Struct.new(:instance, :chips, :state) { def stopped? = false }.new(_1, [], [ :ok, "Running" ]) }, services: []))
+    again = described_class.new(TenantsList.new(tenants: Tenant.current.ordered.to_a, instance_rows: Instance.current.map { row(_1) }, services: []))
     expect(again.cards.to_h { [ _1.name, _1.names ] }).to eq("shop" => %w[web-1], "platform" => %w[moved])
     overview_vm!("old", "legacy/platform", network: "protected")
     overview_vm!("older", "legacy/fleet", network: "protected")
-    shared = TenantsList.new(tenants: Tenant.current.ordered.to_a, instance_rows: Instance.current.map { Struct.new(:instance, :chips, :state).new(_1, [], [ :ok, "Running" ]) }, services: [])
+    shared = TenantsList.new(tenants: Tenant.current.ordered.to_a, instance_rows: Instance.current.map { row(_1) }, services: [])
     expect([ shared.legacy_places.transform_values(&:size), shared.legacy_tenants ]).to eq([ { "protected" => 2 }, {} ]) # two legacy tenants' own: neither's page
   end
 

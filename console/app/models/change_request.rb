@@ -45,6 +45,7 @@
 class ChangeRequest < ApplicationRecord
   include MoveChange
   include RenameChange
+  include DetachChange
 
   # A change refused because a move holds one of its roots (TENANT-MOVE): RequestLock.hold says why on the form.
   class Held < StandardError; end
@@ -65,7 +66,7 @@ class ChangeRequest < ApplicationRecord
   # The later change of the same file that took this one's place (CHANGE-PR-CLEANUP).
   belongs_to :superseded_by, class_name: "ChangeRequest", optional: true
 
-  KINDS = %w[request resize retire services access access_migrate tenant move tidy revert tenant_root access_control access_list volume_add volume_attach volume_grow volume_delete rebuild rename].freeze
+  KINDS = %w[request resize retire services access access_migrate tenant move tidy revert tenant_root access_control access_list volume_add volume_attach volume_grow volume_delete rebuild rename volume_detach].freeze
   # A rename (INSTANCE-RENAME) writes an instance's files under its new name and every other file that names it; RenameChange
   # has its files, its steps and the names.
   # A rebuild (VOLUME-REBUILD, ADR 0017) writes the instance's file again with the current image and its rebuild marker
@@ -82,6 +83,8 @@ class ChangeRequest < ApplicationRecord
   # no prevent_destroy for it either: the plan check allows that one deletion and nothing else. An attached volume's
   # Grow powers its instance off and on again around the apply, and a Delete unmounts it first (Runs::VolumeSequence).
   VOLUME_CHANGE_KINDS = %w[volume_grow volume_delete].freeze
+  # Every kind about one volume: those, and its Detach (DetachChange).
+  VOLUME_PATH_KINDS = [ *VOLUME_CHANGE_KINDS, "volume_detach" ].freeze
   # Kinds kept only for the history of their rows (LEGACY_KINDS): read-only, never made again, never planned or applied.
   # agent_version: Settings, Fleet agent's changes of the version file, gone with it (owner, 2026-12-17).
   LEGACY_KINDS = %w[agent_version].freeze
@@ -90,7 +93,7 @@ class ChangeRequest < ApplicationRecord
   # The kinds a later change of the same file supersedes when they failed unmerged (CHANGE-PR-CLEANUP): one instance's
   # file, which nothing else follows. A tenant's changes are its tenant's to end (Tenant.release!,
   # TenantDeletion), and a move's are its own (Resume, Revert, Abandon); a tenant_root change holds a whole folder.
-  SUPERSEDABLE_KINDS = %w[request resize retire services access access_migrate access_control volume_add volume_attach volume_grow volume_delete rebuild rename].freeze
+  SUPERSEDABLE_KINDS = %w[request resize retire services access access_migrate access_control volume_add volume_attach volume_grow volume_delete rebuild rename volume_detach].freeze
   TENANT_STEPS = %w[create assign drop remove root].freeze
   # The job types each kind proposes and applies with: Terraform's, or Ansible's for a change of services (P4-INSTALL).
   PROPOSE_JOB = Hash.new("propose").merge("services" => "service_propose").freeze
@@ -114,8 +117,8 @@ class ChangeRequest < ApplicationRecord
   validates :root, inclusion: { in: ->(change) { NETWORK_KINDS.include?(change.kind) ? [ Tenants::Roots::NETWORK ] : Tenants::Roots.vm } }, if: :roots_checked?
   validates :source_root, inclusion: { in: ->(change) { Tenants::Roots.vm - [ change.root ] } }, allow_nil: true, if: :roots_checked?
   validates :title, presence: true, length: { maximum: 120 }
-  validates :volume_path, format: { with: Generated::InstanceFile::VOLUME_PATH }, if: -> { VOLUME_CHANGE_KINDS.include?(kind) }
-  validates :volume_path, absence: true, unless: -> { VOLUME_CHANGE_KINDS.include?(kind) }
+  validates :volume_path, format: { with: Generated::InstanceFile::VOLUME_PATH }, if: -> { VOLUME_PATH_KINDS.include?(kind) }
+  validates :volume_path, absence: true, unless: -> { VOLUME_PATH_KINDS.include?(kind) }
   validate :files_are_generated_files, unless: :legacy?
   validate :files_match_kind, unless: :legacy?
   validate :image_not_retired
@@ -265,8 +268,12 @@ class ChangeRequest < ApplicationRecord
   # Why a volume's Delete can't be approved, or nil: a service whose input on main, as the worker last recorded it, or in
   # an open services change of the instance, is on the volume (Volume.use_refusal; owner, 2026-12-19). Checked when it
   # is opened and here; the apply checks main's file again just before the unmount (Runs::VolumeSequence). Else, that it
-  # is attached at all (attached_delete).
+  # is attached at all (attached_delete). A Detach's the same, which leaves the service without its data.
   def volume_in_use
+    if detach?
+      refusal = Volume.use_refusal(Volume.instance_services(root, instance_name), "/srv/#{volume_name}", done: "detached")
+      return refusal && "#{refusal}.#{' Reject this change.' unless merged?}"
+    end
     return nil unless kind == "volume_delete" && attached_volume?
 
     mount = "/srv/#{File.basename(volume_path, '.vmdk')}"
@@ -495,7 +502,7 @@ class ChangeRequest < ApplicationRecord
     transaction do
       Image.lock_use!
       change = new(root:, title:, files:, kind:, **extra, **requested_by(actor))
-      raise Held, change.errors[:root].first if !change.valid? && change.errors[:root].any? { _1.match?(/ is held by (?:move|rename) #/) }
+      raise Held, change.errors[:root].first if !change.valid? && change.errors[:root].any? { _1.match?(/ is held by (?:move|rename) #|\AFinish detaching /) }
 
       change.save!
       change.update!(branch: "console/change-#{change.id}")
@@ -566,7 +573,7 @@ class ChangeRequest < ApplicationRecord
   def apply_wait
     return nil unless applying? && apply_run&.running?
 
-    apply_run.ci_wait&.fetch("state")&.then { _1 if !merged? || %w[reboot switch docker].include?(_1) }
+    apply_run.ci_wait&.fetch("state")&.then { _1 if !merged? || %w[reboot switch docker runs].include?(_1) }
   end
 
   def waiting_for_ci? = apply_wait.present?
@@ -580,7 +587,8 @@ class ChangeRequest < ApplicationRecord
       lock!
       next false if %w[move rename].include?(kind) && merged? # main holds it: only its own ways out (Resume, Revert, Abandon; a rename is finished, then renamed back)
       next false if unfinished_save? # some root may have its addresses: approve it, or save the list again (ADR 0025)
-      next false if kind == "rename" && rejecting?
+      next false if rejecting?
+      next reject_detach!(actor) if detach? && pr_number
       next false unless waiting_for_approval? || replan? || put_back? || (stopped = stop_waiting_apply!(actor))
       if kind == "rename" && pr_number # GitHub is asked first (RenameChange#ask_to_reject!)
         update!(state: "waiting_for_approval", **APPROVAL_CLEARED) if stopped
@@ -593,6 +601,17 @@ class ChangeRequest < ApplicationRecord
       close_pull!(actor:)
       true
     end
+  end
+
+  # A Detach's (DetachChange): merged, it can only be finished. Stopped while its apply waited, it waits for approval again
+  # until GitHub has said that its pull request is closed.
+  def reject_detach!(actor)
+    return false if merged?
+    return ask_to_reject_detach!(actor) if detach_rejectable?
+    return false unless stop_waiting_apply!(actor)
+
+    update!(state: "waiting_for_approval", **APPROVAL_CLEARED)
+    ask_to_reject_detach!(actor)
   end
 
   # Ends the parked apply run, under its row lock: its job, back, then finds it ended and stops (Run#unpark!). False when
@@ -650,7 +669,7 @@ class ChangeRequest < ApplicationRecord
   # instance by hand or by a plan (review of #358): a Delete may have unmounted its volume, or a Grow or a rebuild be
   # shutting the instance down.
   def self.open_volume_change(root, name, except: nil)
-    pending.where(root:, kind: VOLUME_KINDS + VOLUME_CHANGE_KINDS + [ "rebuild" ]).where.not(id: except).order(:id).find { _1.instance_name == name }
+    pending.where(root:, kind: VOLUME_KINDS + VOLUME_PATH_KINDS + [ "rebuild" ]).where.not(id: except).order(:id).find { _1.instance_name == name }
   end
 
   def self.last_merged(instance) = instance.instance_file && merged_newest_first.find_by(target_path: instance.instance_file)
@@ -877,6 +896,7 @@ class ChangeRequest < ApplicationRecord
     update!(state: "superseded", superseded_by: by, replan_head_sha: nil, joined_from: nil, failure: "#{said} Superseded by change ##{by.id}.".strip.first(1000))
     Audit.record(actor:, action: Audit::Actions::CHANGE_SUPERSEDED, target: self, changes: { "state" => %w[failed superseded], "superseded_by" => by.id })
     close_pull!(actor:) if close
+    mount_by_run!(actor:) if unmounted?
   end
 
   # Failed, unmerged changes that a later change of the same file has passed (CHANGE-PR-CLEANUP): those made before
@@ -908,7 +928,7 @@ class ChangeRequest < ApplicationRecord
       RequestLock.take if replan? # no request takes its names in between
       lock!
       again = recheck?
-      next false if put_back? || !(plan_again? || again) || (kind == "rename" && rejecting?)
+      next false if put_back? || !(plan_again? || again) || rejecting?
       # Unmerged, a later change of its file may be pending meanwhile (an approved change whose merge is unknown isn't
       # superseded by it): that one goes first.
       next false if !merged? && self.class.pending.where(target_path:).where.not(id:).exists?
@@ -1070,6 +1090,7 @@ class ChangeRequest < ApplicationRecord
     end
     return tunnel_files_match(shape) if kind == "services" && shape.size == 2
     return volume_files_match(shape) if VOLUME_KINDS.include?(kind)
+    return detach_files_match(shape) if detach?
     return volume_change_files_match(shape) if VOLUME_CHANGE_KINDS.include?(kind)
     return retire_files_match if kind == "retire" && shape.size > 1
     return rebuild_files_match(shape) if kind == "rebuild"
@@ -1125,7 +1146,7 @@ class ChangeRequest < ApplicationRecord
   def retired_volumes_file?(values) = values.is_a?(Hash) && values["name"] == instance_name && Array(values["volumes"]).any?
 
   # An Add: the instance's file, with at least one volume. An Attach: the instance's file, then the volumes file the
-  # volume leaves, named for a retired instance other than this one.
+  # volume leaves, named for the instance it was on: a retired one, or one it was detached from, this one too.
   def volume_files_match(shape)
     unless shape.first == [ "write" ] && Array(files.first.dig("write", "volumes")).any?
       return errors.add(:files, "must write the instance's file with its volumes for a #{kind}")
@@ -1136,7 +1157,7 @@ class ChangeRequest < ApplicationRecord
     end
 
     values = files.second.to_h["volumes"]
-    return if kind == "volume_attach" && shape.size == 2 && values.is_a?(Hash) && Generated::InstanceFile::NAME.match?(values["name"].to_s) && values["name"] != instance_name
+    return if kind == "volume_attach" && shape.size == 2 && values.is_a?(Hash) && Generated::InstanceFile::NAME.match?(values["name"].to_s)
 
     errors.add(:files, "must be the instance's file, then the volumes file its volume leaves, for a volume_attach")
   end

@@ -159,7 +159,7 @@ RSpec.describe "Services", :signed_in, type: :request do
       get instance_path(fleet, tab: "services")
       expect(rail_services).to start_with("Services | Agent stale")
       get instances_path
-      expect(page.text).to include("Services: Check failed")
+      expect(page.text).to include("Services couldn't be checked")
     end
   end
 

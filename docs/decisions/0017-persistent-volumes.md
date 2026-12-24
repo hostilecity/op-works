@@ -78,7 +78,7 @@ The rebuild in the decision above, as built. Each point is the owner's, 2026-12-
 
 ## Amendment: detaching a volume (VOLUME-DELETE-ATTACHED; owner, 2026-12-22)
 
-Not built yet. The owner decided the first three points, and approved the design on 2026-12-23 ([the spec](../backlog/specs/volume-delete-attached.md) says what was put to him). Whether the console's own instance can have a volume detached is still open, and the detach for its hand test.
+The owner decided the first three points, and approved the design on 2026-12-23 ([the spec](../backlog/specs/volume-delete-attached.md) says what was put to him). Its hand test passed the same day. A volume isn't detached from the console's own instance, which could take away its own data while it works: that is our choice, not the owner's decision.
 
 - **Detach, then Delete** (owner: "Two-step: Detach, then Delete"). Detach is a change of its own on an attached volume. It leaves the volume unattached, in the instance's volumes file, as a retired instance's is. It can then be attached again or deleted. Until now, only a retire detached a volume.
 - **The worker takes the disk off** (owner: "the console detaches for you"), through the vSphere API, keeping the file. That is an exception to [ADR 0001](0001-git-is-the-source-of-truth.md), written there.

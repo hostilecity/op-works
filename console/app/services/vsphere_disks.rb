@@ -24,7 +24,7 @@ class VsphereDisks < VsphereGuestinfo
     def has?(file) = disks.any? { _1.chain.include?(file) } || snapshot_files.include?(file)
   end
 
-  # names: the VMs that have the file. unread: those the host didn't describe, which may have it.
+  # names: the VMs that have the file. unread: those the host didn't describe, which may have it, by name where it said one.
   Having = Data.define(:names, :unread) do
     def none? = names.empty? && unread.empty?
   end
@@ -52,22 +52,25 @@ class VsphereDisks < VsphereGuestinfo
       rescue Error => e
         raise if e.is_a?(Refused)
 
-        unread << vm
+        unread << name_of(content, vm)
       end
       Having.new(names:, unread:)
     end
   end
 
   # Takes the disk with exactly this file off the VM called name, keeping the file, and reads the VM again: every other disk
-  # must be as it was. id: the VM the owner approved. unit: the volume's. Returns the VM as it is now.
+  # must be as it was. id: the VM the owner approved. unit: the volume's. off: it was read as off, so nothing proved its
+  # unmount again: refused once it is on. Returns the VM as it is now.
   #
   # NotTaken: what is there isn't that, so nothing was sent. Denied and Fault: the host refused, and nothing was done: its
   # answer to the request itself, or to a read before it, or its task that failed for want of the privilege. Any other
   # Error, or no answer: it may have been done, so the VM is to be read again. So is whatever fails once it was sent.
-  def take_off(name, path, id:, unit:)
+  def take_off(name, path, id:, unit:, off: false)
     file = self.class.file(path)
     session(name) do |content, vm|
       before = with_system_disk(described(content, vm))
+      raise NotTaken, "#{name} was off and isn't any more" if off && before.power != "poweredOff"
+
       disk = removable!(before, file, id:, unit:)
       after = once_sent(soap(self.class.removal(before, disk))) do |task|
         wait_task(content, task)
@@ -111,6 +114,15 @@ class VsphereDisks < VsphereGuestinfo
   end
 
   private
+
+  # A VM the host doesn't describe whole often has a name all the same.
+  def name_of(content, vm)
+    properties(content, vm, "name").at_xpath("//vim25:propSet[vim25:name='name']/vim25:val", NS)&.text.presence || "VM #{vm}"
+  rescue Error => e
+    raise if e.is_a?(Refused)
+
+    "VM #{vm}"
+  end
 
   # What follows the request, given its task: a refusal here (its task gone or not to be read, the session ended) says
   # nothing of the request, so it is a plain Error. Only the task's own failure for want of the privilege stays Denied.

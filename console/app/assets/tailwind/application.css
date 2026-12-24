@@ -127,8 +127,6 @@
   .inst-grid { @apply overflow-x-auto rounded-lg border border-line bg-white; }
   .inst-table { @apply w-full min-w-[980px] border-separate border-spacing-0; }
   .inst-table thead th { @apply border-b border-line bg-row px-2.5 py-2.5 text-left text-xs font-medium whitespace-nowrap text-muted; }
-  .inst-table th a { @apply text-muted no-underline hover:text-ink; }
-  .inst-table th[aria-sort] a { @apply text-ink; }
   .inst-table td { @apply border-b border-line-soft px-2.5 py-3 align-middle text-ink; }
   .inst-table tbody tr:last-child td { @apply border-b-0; }
   .inst-table tbody tr:hover td { @apply bg-row; }
@@ -157,7 +155,7 @@
   @media (width < 760px) {
     .inst-grid { @apply overflow-visible border-0 bg-transparent; }
     .inst-table { @apply block min-w-0; }
-    .inst-table thead, .inst-table .c-os, .inst-table .c-agent, .inst-table .c-act, .inst-table .c-empty { @apply hidden; }
+    .inst-table thead, .inst-table .c-os, .inst-table .c-act, .inst-table .c-empty { @apply hidden; }
     .inst-table tbody { @apply block; }
     .inst-table tbody tr { @apply mb-2.5 grid grid-cols-[1fr_auto] gap-x-3 gap-y-1.5 rounded-lg border border-line bg-white px-3.5 py-3; }
     .inst-table tbody tr:hover td { @apply bg-transparent; }
@@ -308,8 +306,8 @@
     .tl .tabs { gap: 20px; }
     .tl .tools { gap: 10px; }
     .tl .find { flex-basis: 100%; max-width: none; }
-    .tl .segs { flex: 1 1 100%; }
-    .tl .segs a { flex: 1 1 auto; justify-content: center; padding: 0 4px; gap: 5px; }
+    .tl .segs { flex: 1 1 100%; flex-wrap: wrap; height: auto; min-height: 40px; } /* onto a second line where a font or a count is wide */
+    .tl .segs a { flex: 1 1 auto; justify-content: center; padding: 0 4px; gap: 5px; height: 32px; }
     .tl .sel { flex: 1 1 40%; }
     .tl .sel select { max-width: none; }
     .tl .tools > .need:not(.need ~ .need) { margin: 0; }
@@ -473,6 +471,55 @@
     .tl .tn.c-sz:not(.ed) :is(.who, .act) { flex: 1 1 100%; }
     .tl .fields > div { flex: 1 1 200px; max-width: none; }
     .tl .fields > button { margin-top: 0; flex: 1 1 100%; justify-content: center; }
+  }
+
+  /* Activity (NEW-LOOK; mockup activity-v3.html): a list for each day, without heads. The audit log's rows open nothing. */
+  .tl .c-ac { grid-template-columns: minmax(240px,2fr) minmax(170px,1fr) 90px 74px 18px; }
+  .tl .tn.c-ac { padding-top: 12px; padding-bottom: 12px; min-height: 44px; }
+  .tl .c-au { grid-template-columns: minmax(200px,1.1fr) minmax(240px,1.6fr) minmax(130px,.8fr) 92px; }
+  .tl .tn.c-au:hover { background: none; }
+  .tl .c-au .dt { font-size: 13px; }
+  .tl .c-au .tg { overflow-wrap: anywhere; }
+  .tl .lead { margin: 0 0 16px; color: #5f6368; }
+  .tl .day { display: inline-flex; align-items: center; gap: 8px; height: 40px; box-sizing: border-box; padding: 0 12px; border: 1px solid #d3d9e0; border-radius: 8px; color: #5f6368; }
+  .tl .day:focus-within { border-color: #1967d2; box-shadow: 0 0 0 3px #d2e3fc; }
+  .tl .day input { font: inherit; color: #202124; background: none; border: 0; outline: 0; min-width: 0; }
+  .tl .day:has([aria-invalid]) { border-color: #c5221f; }
+  .tl .by, .tl .tm { color: #5f6368; overflow-wrap: anywhere; }
+  .tl .tm { white-space: nowrap; }
+  .tl .acts-foot { margin-top: 16px; }
+  @media (max-width: 1100px) {
+    .tl .c-ac { grid-template-columns: minmax(200px,2fr) minmax(150px,1fr) 80px 74px 18px; column-gap: 16px; }
+    .tl .c-au { grid-template-columns: minmax(150px,1fr) minmax(150px,1.2fr) minmax(100px,.7fr) 92px; column-gap: 16px; }
+  }
+  @media (max-width: 960px) {
+    .tl .c-ac .by { display: none; }
+    .tl .c-ac .tm { position: absolute; right: 38px; top: 17px; font-size: 12.5px; }
+    .tl .tn.c-ac .who { padding-right: 98px; }
+    .tl .tn.c-au { gap: 6px; background: #fff; }
+    .tl .tn.c-au .who { padding: 0; }
+    .tl .tn.c-au .dt:empty { display: none; }
+    .tl .c-au .lab { display: inline; }
+    .tl .tn.c-au :is(.by, .tm) { order: 4; font-size: 12.5px; }
+    .tl .day { flex: 1 1 40%; }
+    .tl .day input { flex: 1; }
+  }
+
+  /* Instances (NEW-LOOK; mockup instances-v3.html). Beside the menu, the system goes first, then the size. */
+  .tl .c-in { grid-template-columns: minmax(170px,1.15fr) 210px minmax(105px,.6fr) minmax(130px,.75fr) minmax(165px,.95fr) 30px; }
+  .tl .ce small.bad { color: #c5221f; }
+  @media (max-width: 1300px) {
+    .tl .c-in { grid-template-columns: minmax(170px,1.15fr) 210px minmax(105px,.6fr) minmax(165px,.95fr) 30px; }
+    .tl .cols.c-in span:nth-child(4), .tl .tn.c-in .ce:not(.mono) { display: none; }
+  }
+  @media (max-width: 1160px) {
+    .tl .c-in { grid-template-columns: minmax(170px,1.15fr) minmax(105px,.6fr) minmax(165px,.95fr) 30px; }
+    .tl .cols.c-in span:nth-child(2), .tl .tn.c-in .use { display: none; }
+  }
+  @media (max-width: 960px) {
+    .tl .tn.c-in .ce:not(.mono) { display: block; }
+    .tl .tn.c-in .ce.mono { display: none; }
+    .tl .tn.c-in .use { display: flex; }
   }
 
   /* Overview (OVERVIEW-V2; mockups overview-v2*.html with overview-v2.css), under .ov. */
@@ -1359,11 +1406,6 @@
   .chg-step-log ol:empty { display: none; }
   /* Activity's lists (ACTIVITY-CHANGES; mockups activity-v2*.html with changes.css) and a run's page (run-v2.html). */
   .acts-page { @apply flex flex-col gap-4; }
-  main:has(.acts-page:not(.flat)) { @apply bg-[#f5f7f9]; }
-  .acts-filter { @apply flex flex-wrap items-center gap-2; }
-  .acts-filter label { @apply min-w-0; }
-  .acts-filter .field-input { @apply h-9 w-auto max-w-[220px] py-0; }
-  .acts-filter .btn-outline { @apply h-9; }
   .acts { @apply m-0 list-none p-0; }
   .acts li { @apply border-t border-[#eceff2] first:border-t-0; }
   .acts a { @apply grid grid-cols-[minmax(0,1fr)_230px_190px_110px] items-center gap-x-5 gap-y-1 px-5 py-3.5 text-[#1b1f24] no-underline hover:bg-[#f8fafb] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary; }
@@ -1415,10 +1457,6 @@
     .chg-tech .kv { @apply grid-cols-1 gap-y-0.5; }
     .chg-tech .kv dd { @apply mb-2; }
     .chg-tech .runs { @apply gap-x-3; }
-    .acts-page:not(.flat) { @apply -mx-3; }
-    .acts-filter label { @apply flex-[1_1_45%]; }
-    .acts-filter .field-input { @apply w-full max-w-none; }
-    .acts-filter .btn-outline { @apply flex-[1_1_45%] justify-center; }
     .acts a, .acts.quiet a { @apply grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-2 px-4 py-3.5; }
     .acts .ti { @apply col-span-full; }
     .acts .who { @apply hidden; }
