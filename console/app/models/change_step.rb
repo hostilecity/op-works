@@ -16,7 +16,7 @@ class ChangeStep < ApplicationRecord
     rename_instance rename_rules rename_hostnames rename_hostname
   ].freeze
   # The steps that are runs of their own, by the job type of each.
-  FOLLOWS = { "check_volumes" => "volumes", "set_up_volume" => "volumes", "grow_filesystem" => "volumes", "install_services" => "service_install", "restart_containers" => "services_restart",
+  FOLLOWS = { "check_volumes" => "volumes", "set_up_volume" => "volumes", "grow_filesystem" => "volumes", "grow_root" => "system_disk", "install_services" => "service_install", "restart_containers" => "services_restart",
               "assign_interface" => "tenant_assign", "unassign_interface" => "tenant_unassign" }.freeze
   # Why a step had nothing to do; that vSphere wouldn't restart an instance, which the owner then does by hand; or that a
   # step has no run of its own because another was going that may not do its work.

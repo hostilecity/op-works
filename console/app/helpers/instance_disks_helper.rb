@@ -2,8 +2,6 @@
 # 2026-12-21): each disk's use, buttons and one status line, and what its dialogs say. Nothing here decides anything: the
 # requests' refusals do, again when a form is posted.
 module InstanceDisksHelper
-  BY_HAND = "https://github.com/hostilecity/op-works#resize-a-vm-disk".freeze
-
   # One of a card's buttons, or its reason in its place. key: as InstanceDisks::ACTIONS; said: its words for screen readers.
   DiskAction = Data.define(:key, :label, :path, :id, :said, :reason)
 
@@ -126,14 +124,20 @@ module InstanceDisksHelper
     DiskDialog.new(title: "Add a volume to #{@instance.name}", button: "Add volume", scope: :volume_request, url: add_volume_instance_path(@instance), opener: "add_volume", problems:)
   end
 
-  def disk_grow_reason(row) = row.system? ? nil : VolumeChangeRequest.new(action: "grow", volume_id: row.volume.id).short_refusal
+  def disk_grow_reason(row) = row.system? ? instance_disks.system_disk.refusal : VolumeChangeRequest.new(action: "grow", volume_id: row.volume.id).short_refusal
 
   def asked_disk_form
     case params[:dialog]
-    when "grow" then params[:volume].present? ? asked_volume_grow : ResizeRequest.new(instance: @instance, disk_only: true, disk_gb: params[:size_gb] || retried(:grow) { _1.files.first.dig("write", "disk_gb") })
+    when "grow" then params[:volume].present? ? asked_volume_grow : asked_system_grow
     when "add" then (asked_add unless volumes_blocked)
     when "attach" then (asked_attach unless volumes_blocked)
     end
+  end
+
+  def asked_system_grow
+    return if instance_disks.system_disk.refusal
+
+    ResizeRequest.new(instance: @instance, disk_only: true, disk_gb: params[:size_gb] || retried(:grow) { _1.files.first.dig("write", "disk_gb") })
   end
 
   def asked_volume_grow

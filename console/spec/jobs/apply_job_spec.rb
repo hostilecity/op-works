@@ -728,6 +728,67 @@ RSpec.describe Runs::ApplyJob do
       expect(change.reload.state).to eq("applied")
     end
 
+    # SYSTEM-DISK-GROW: the disk is looked at before anything is merged, and its filesystem grown after.
+    describe "and its filesystem", :records_steps do
+      let(:disk) { instance_double(Runs::SystemDiskAnsible) }
+      let!(:web) { Instance.create!(tenant: "legacy/fleet", name: "web", address: "module.web", in_git: true, in_state: true, power_state: "on") }
+
+      before { allow(Runs::SystemDiskAnsible).to receive(:new).and_return(disk) }
+
+      def apply!
+        approve
+        described_class.perform_now(change.reload.apply_run_id)
+        change.reload
+      end
+
+      def reading(why = nil) = { "layout" => "swap", "unused" => 0, "why" => why }
+
+      it "is grown in a run of its own once the disk is" do
+        allow(disk).to receive(:read).and_return(reading)
+        expect(apply!.state).to eq("applied")
+        expect(disk).to have_received(:read).with(anything, anything, "legacy/fleet", "web").once
+        follow = Run.find_by!(job_type: "system_disk")
+        expect(follow).to have_attributes(parameters: { "tenant" => "legacy/fleet", "instance" => "web" }, started_by_type: "system")
+        expect(steps_of(change)).to eq([ "final_checks done", "resize_instance done", "grow_root follows" ])
+        expect(change.steps.last.run).to eq(follow)
+        expect(lines(run)).to include("Growing web's filesystem with Ansible, in a run of its own.")
+      end
+
+      it "stops it, with nothing merged, when it couldn't be grown" do
+        allow(disk).to receive(:read).and_return(reading("partition sda2 is in the way"))
+        expect(apply!).to have_attributes(state: "waiting_for_approval", merge_sha: nil, failure: "web's filesystem couldn't be grown: partition sda2 is in the way. Nothing was changed")
+        expect(merge).not_to have_been_requested
+        expect(tool_calls("terraform")).to be_empty
+        expect(web.reload.system_disk).to include("why" => "partition sda2 is in the way")
+        expect(Run.where(job_type: "system_disk")).to be_empty
+      end
+
+      it "doesn't stop it when the instance can't be asked, or is off" do
+        allow(disk).to receive(:read).and_raise(Runs::Failure.new("error", "web isn't in main's inventory"))
+        expect(apply!.state).to eq("applied")
+        expect(lines(run)).to include("Web isn't in main's inventory.", "Couldn't read what is on web's disk: it grows, and its filesystem's own run says whether that did.")
+        web.update!(power_state: "off")
+        change.update_columns(state: "applying", merge_sha: nil)
+        run.update_columns(state: "queued")
+        described_class.perform_now(run.id)
+        expect(disk).to have_received(:read).once
+        expect(lines(run)).to include("web's filesystem is already being grown, in a run from before this: try it again once that ends.")
+      end
+
+      it "gives up when the clone it looks from failed for good" do
+        allow(disk).to receive(:read).and_raise(Runs::Final.new("error", "gone"))
+        expect(apply!.state).not_to eq("applied")
+        expect(merge).not_to have_been_requested
+      end
+
+      it "keeps the grow when that run can't be started" do
+        allow(disk).to receive(:read).and_return(reading)
+        allow(Runs).to receive(:grow_system_disk!).and_raise(ActiveRecord::ConnectionTimeoutError)
+        expect(apply!.state).to eq("applied")
+        expect(lines(run)).to include("Couldn't start growing web's filesystem (ConnectionTimeoutError): try it again from the change's page.")
+      end
+    end
+
     it "applies a grow alone, with nothing asked" do
       approve
       described_class.perform_now(run.id)

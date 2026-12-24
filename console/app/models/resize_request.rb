@@ -27,6 +27,7 @@ class ResizeRequest
   validate :disk_not_here, unless: :disk_only
   validate :resizable
   validate :size_is_known, if: -> { errors.none? && !disk_only }
+  validate :disk_can_grow, if: -> { errors.none? && disk_only }
   validate :disk_is_known, if: -> { errors.none? && disk_only }
   validate :size_allowed, if: -> { errors.none? }
   validate :fits_capacity, if: -> { errors.none? }
@@ -72,10 +73,9 @@ class ResizeRequest
 
   def power_off? = !disk_only && resources_known? && (resources[:vcpus] != current[:vcpus] || resources[:memory_gb] != current[:memory_gb])
 
-  # A bigger disk grows inside the guest by itself only when the VM was created with cloud-init's grow-root timer, as
-  # its request's apply recorded on the instance (review R91-4, VM-ONE-SHAPE). An imported VM's doesn't: the form points
-  # to the README's disk-resize runbook.
-  def grows_in_guest? = instance.guest_grows_disk
+  # Why its filesystem couldn't be grown to a bigger disk (SYSTEM-DISK-GROW), said in the Grow button's place before it is
+  # asked for; nil when it can, or its disk wasn't read yet: then the apply looks before it merges anything.
+  def disk_refusal = SystemDisk.new(instance).refusal
 
   def capacity = (@capacity ||= Capacity.new)
 
@@ -107,6 +107,10 @@ class ResizeRequest
     return "#{GROW_TITLE} #{instance.name}'s system disk in #{instance.tenant_label} to #{disk_gb} GB" if disk_only
 
     "Resize #{instance.name} in #{instance.tenant_label} to #{resources[:vcpus]} vCPU, #{resources[:memory_gb]} GB"
+  end
+
+  def disk_can_grow
+    disk_refusal&.then { errors.add(:base, "#{_1}.") }
   end
 
   def disk_is_known

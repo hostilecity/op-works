@@ -45,6 +45,9 @@ module DisksHelper
     InstanceNames.new.instance_of(run)
   end
 
+  # The instance a failed run of the system disk's step was for (SYSTEM-DISK-GROW), as above.
+  def system_disk_retry(run) = (InstanceNames.new.instance_of(run) if run.job_type == "system_disk" && run.failed?)
+
   # A failed volumes run's rebuild (VOLUME-REBUILD), which its Retry carries (InstancesController#rebuild_volumes), or nil.
   def volumes_retry_rebuild(run) = run.parameters["change_request"]&.then { ChangeRequest.find_by(id: _1) }
 

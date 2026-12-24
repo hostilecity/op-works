@@ -55,9 +55,6 @@
         </div>
       <% end %>
       <% if (power = disk_power_words(form)) %><p id="disk_power"><%= power %></p><% end %>
-      <% if form.is_a?(ResizeRequest) && !form.grows_in_guest? %>
-        <p id="disk_by_hand">Its filesystem needs growing by hand afterwards. <%= link_to "How", InstanceDisksHelper::BY_HAND, class: "text-primary", target: "_blank", rel: "noopener" %></p>
-      <% end %>
     </div>
     <div class="svc-df">
       <span class="l">Needs approval</span>

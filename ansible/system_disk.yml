@@ -1,0 +1,25 @@
+---
+# The system disk's step (SYSTEM-DISK-GROW): the console's system_disk run, after a Grow of an instance's system disk is
+# applied, limited to the instance: ansible-playbook system_disk.yml --limit <host>. With system_disk_read, it only reads
+# what is behind the root filesystem, before a Grow is merged.
+- name: System disk
+  hosts: all
+  remote_user: engineer
+  gather_facts: false
+  pre_tasks:
+    # The apply may have turned it on.
+    - name: Wait for the instance
+      ansible.builtin.wait_for_connection:
+        timeout: 900
+      when: not (system_disk_read | default(false))
+
+    # cloud-init grows the filesystem too, at its first boot. 2 is finished with recoverable errors.
+    - name: Wait for cloud-init to finish
+      ansible.builtin.shell:
+        cmd: if command -v cloud-init > /dev/null; then cloud-init status --wait > /dev/null; fi
+      register: system_disk_cloud_init
+      changed_when: false
+      failed_when: system_disk_cloud_init.rc not in [0, 2]
+      when: not (system_disk_read | default(false))
+  roles:
+    - role: system_disk

@@ -1,0 +1,46 @@
+---
+# The root filesystem grown to its system disk, online (SYSTEM-DISK-GROW): files/opw-system-disk.py reads what is behind
+# root, takes the room, and moves a swap partition in its way into a file. It never shrinks, never restarts the instance,
+# and running it again changes nothing. What it found is reported for the worker: OP_WORKS_DISK {"layout", "disk", "unused",
+# "why"}, and OP_WORKS_DISK_FAILED with the reason when it couldn't.
+#
+# With system_disk_read, nothing is changed: it is only read, as the worker does before a Grow is merged.
+
+- name: Install the script
+  become: true
+  ansible.builtin.copy:
+    src: opw-system-disk.py
+    dest: /usr/local/sbin/opw-system-disk
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Grow the root filesystem to its disk
+  become: true
+  ansible.builtin.command:
+    argv: [/usr/local/sbin/opw-system-disk]
+  register: system_disk_grown
+  changed_when: "'changed' in system_disk_grown.stdout_lines"
+  failed_when: false # reported below, after what it left is read
+  when: not (system_disk_read | default(false))
+
+- name: Read what is behind the root filesystem
+  become: true
+  ansible.builtin.command:
+    argv: [/usr/local/sbin/opw-system-disk, --read]
+  register: system_disk_found
+  changed_when: false
+
+- name: Report what was found
+  ansible.builtin.debug:
+    msg: "OP_WORKS_DISK {{ system_disk_found.stdout | trim }}"
+
+- name: Report why it couldn't be grown
+  ansible.builtin.debug:
+    msg: "OP_WORKS_DISK_FAILED {{ (system_disk_grown.stderr | default('') | trim).split('opw-system-disk: ') | last | truncate(300) | to_json }}"
+  when: (system_disk_grown.rc | default(0)) != 0
+
+- name: Stop when it couldn't be grown
+  ansible.builtin.fail:
+    msg: The root filesystem wasn't grown.
+  when: (system_disk_grown.rc | default(0)) != 0

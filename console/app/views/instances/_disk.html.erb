@@ -54,4 +54,20 @@
       <% end %>
     </div>
   <% end %>
+  <% if row.system? && !progress&.under_way? && (state = instance_disks.system_disk.state) %>
+    <%# Its filesystem, once the disk itself has grown (SYSTEM-DISK-GROW). %>
+    <% run = instance_disks.system_disk.run %>
+    <div class="setting-foot <%= { growing: "now", failed: "bad" }[state] %>" id="<%= key %>_filesystem"<% if state != :room %> role="<%= state == :failed ? "alert" : "status" %>"<% end %>>
+      <% if state == :growing %><span class="setting-spin" aria-hidden="true"></span><% elsif state == :failed %><%= status(:fail, "") %><% end %>
+      <% if state != :growing && !instance.running? %>
+        <span class="msg">More space to use once <%= instance.name %> is on</span>
+      <% else %>
+        <span class="msg"><%= { growing: "Growing its filesystem…", failed: "Filesystem not grown.", room: "More space to use since it grew" }[state] %><% if state == :failed %> <%= link_to "Details", run_path(run) %><% end %></span>
+        <% if state == :growing %><span class="end"><%= link_to "Details", run_path(run) %></span>
+        <% elsif !volumes_run_refused? && instance_disks.system_disk.refusal.nil? %>
+          <%= button_to state == :failed ? "Retry" : "Grow filesystem", grow_filesystem_instance_path(instance), id: "grow_filesystem_system", class: "btn-outline btn-sm2", form_class: "end", "aria-label": state == :failed ? "Retry: Grow the system disk's filesystem" : "Grow the system disk's filesystem" %>
+        <% end %>
+      <% end %>
+    </div>
+  <% end %>
 </li>

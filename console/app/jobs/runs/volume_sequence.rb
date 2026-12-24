@@ -37,6 +37,8 @@ module Runs
     def secrets_for(run)
       found = super
       change = change_request(run)
+      # A system disk's Grow looks at the disk first (Runs::ApplyJob#refuse_stuck_disk!), where the console can log in.
+      return found.merge(vm_access_secrets("a Grow looks at the disk first")) if change.grows_system_disk? && Integration.for("vm_access").set_up?
       return found unless change.kind == "rename" || (change.kind == "volume_delete" && change.attached_volume?)
 
       failing_change(change, from: self.class::CHANGE_STATE) { found.merge(vm_access_secrets(change.kind == "rename" ? "a rename changes the instance's hostname" : "a volume's Delete unmounts it first")) }

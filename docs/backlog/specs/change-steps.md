@@ -49,7 +49,7 @@ For a kind with nothing to merge it's 1 and 4. For a delete of an attached volum
 | Kind | After Final checks |
 |---|---|
 | `request` | Create web-1 (its address and volumes in the same apply) → Install its services → Check its volumes |
-| `resize` | Resize web-1, or Grow the system disk. Terraform restarts it inside this step, so there is no separate one |
+| `resize` | Resize web-1, or Grow the system disk, then Grow the filesystem (a run of its own, SYSTEM-DISK-GROW). Terraform restarts it inside this step, so there is no separate one |
 | `retire` | Delete old-1 (its address, tunnel and Cloudflare Access in the same apply; volumes detached and kept) → Retire its host in fleet-cmdb |
 | `volume_add`, `volume_attach` | Attach volume data → Set it up (formats only a blank disk, then mounts it) |
 | `volume_grow`, attached and running | Shut down db-1; Grow the disk; Start db-1 (waits for it to boot; if the size vSphere then has isn't the new one, Grow the disk is what failed) → Grow the filesystem |
