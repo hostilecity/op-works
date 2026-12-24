@@ -1,7 +1,7 @@
 # Change a tenant's rules (ACCESS-PORTS, FR-6.3, FR-6.5; mockups access-v4-tenant.html, access-v4-add-inbound.html,
 # access-v4-edit-rule.html): one operation on its generated access file (Generated::TenantAccessFile), proposed as a
-# change of the network project, or added to the one waiting for approval (ACCESS-V3's join), planned and applied after
-# approval. A file with nothing left in it is deleted.
+# change of the network project, or added to the open one until it is approved (ACCESS-V3's join; owner, 2026-12-23: while
+# it is being prepared too), planned and applied after approval. A file with nothing left in it is deleted.
 #
 #   add_rule     a source (tenant:<name>, network:<legacy /24>, instance:<VM on a legacy /24>, internet:) and its
 #                targets, each "<vm>/<port>", an exposed port of one of the tenant's VMs; an internet target takes its own
@@ -39,7 +39,7 @@ class TenantAccessRequest
 
   def self.held(key)
     main = ChangeRequest.tenant_access_state(key)
-    change = ChangeRequest.pending_tenant_access(key)
+    change = ChangeRequest.pending_tenant_access(key) || ChangeRequest.unprepared_tenant_access(key)
     Held.new(main:, after: change ? change.tenant_access_for(key) : main, change:)
   end
 
@@ -103,7 +103,7 @@ class TenantAccessRequest
     return "Change ##{pending_change.id} renames #{pending_change.renamed_from}, which #{tenant.name}'s rules name: change them once it's applied." if pending_change.kind == "rename"
 
     case pending_change.state
-    when "proposing" then "Change ##{pending_change.id} for #{tenant.name}'s rules is being planned: add to it once its plan waits for approval."
+    when "proposing" then "Change ##{pending_change.id} for #{tenant.name}'s rules is being planned: add to it once its plan waits for approval." # one from before 2026-12-23
     when "applying" then "Change ##{pending_change.id} for #{tenant.name}'s rules is being applied: change them again once it's done."
     else "Change ##{pending_change.id} for #{tenant.name}'s rules is still open."
     end
@@ -122,7 +122,8 @@ class TenantAccessRequest
       files = @file.empty? ? [ { "delete" => @file.path } ] : [ { "tenant_access" => { "tenant" => tenant.key, "state" => @file.state } } ]
       next join!(files, actor) if joining?
 
-      ChangeRequest.propose!(root: Tenants::Roots::NETWORK, title: title.first(120), kind: "access", files:, actor:, audit: { "operation" => operation, "tenant" => tenant.key })
+      ChangeRequest.propose!(root: Tenants::Roots::NETWORK, title: title.first(120), kind: "access", files:, actor:, joined_from: { "operations" => [ title.first(120) ] },
+                              audit: { "operation" => operation, "tenant" => tenant.key })
     end
   end
 
@@ -130,7 +131,9 @@ class TenantAccessRequest
 
   private
 
-  # The open change takes the new file, pushed as a new commit on its branch and planned again.
+  # The open change takes the new file at once, and waits for no plan without it: its run writes what the change holds
+  # when it gets to it, and looks again, under this row's lock, before it puts a plan up for approval
+  # (Runs::ProposeJob#prepare_rules). So only a change with no such run starts one, however many rules join meanwhile.
   def join!(files, actor)
     change = pending_change
     change.lock!
@@ -140,10 +143,11 @@ class TenantAccessRequest
     end
 
     joined = "#{change.title}; #{title.downcase_first}"
-    before = { "files" => change.files, "title" => change.title, "plan_run_id" => change.plan_run_id, "plan_hash" => change.plan_hash, "head_sha" => change.head_sha,
-               "needs_power_off" => change.needs_power_off, "operation_title" => title.first(120) }
-    change.update!(files:, title: joined.length <= 120 ? joined : "Change tenant #{tenant.name}'s rules", state: "proposing", failure: nil, joined_from: before)
-    Runs.start!(job_type: "propose", parameters: { root: Tenants::Roots::NETWORK, change_request: change.id }, actor:)
+    preparing = change.proposing?
+    waiting = change.joined_from.to_h
+    change.update!(files:, title: joined.length <= 120 ? joined : "Change tenant #{tenant.name}'s rules", state: "proposing", failure: nil, replan_head_sha: nil,
+                   joined_from: waiting.merge("operations" => waiting["operations"].to_a + [ title.first(120) ]))
+    Runs.start!(job_type: "propose", parameters: { root: Tenants::Roots::NETWORK, change_request: change.id }, actor:) unless preparing
     Audit.record(actor:, action: Audit::Actions::CHANGE_JOINED, target: change, changes: { "files" => change.paths, "operation" => operation })
     change
   end

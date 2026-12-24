@@ -118,13 +118,13 @@ module Runs
 
     # One git command that reaches the repository (a clone, fetch or push: push: true), with a token minted for it alone,
     # as git sends it (base64 with its user name, masked as sent), and revoked once the command is over.
-    def remote_git(log, workspace, args, chdir:, push: false)
+    def remote_git(log, workspace, args, chdir:, push: false, **)
       token = @github_app.repository_token(repository, push ? Integrations::GithubApp::PUSH : Integrations::GithubApp::CLONE)
       auth = Base64.strict_encode64("x-access-token:#{token}")
       @run_log.add_secret("github_header", auth)
       env = base_env(workspace).merge("GIT_TERMINAL_PROMPT" => "0", "GIT_CONFIG_COUNT" => "1", "GIT_CONFIG_KEY_0" => "http.https://github.com/.extraheader",
                                       "GIT_CONFIG_VALUE_0" => "AUTHORIZATION: basic #{auth}")
-      git(log).run(args, env:, chdir:)
+      git(log).run(args, env:, chdir:, **)
     ensure
       @github_app.revoke(token) if token
     end

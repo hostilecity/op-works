@@ -584,7 +584,7 @@ class ChangeRequest < ApplicationRecord
         next ask_to_reject!(actor)
       end
 
-      update!(state: "rejected", ended_by_label: actor.email, failure: nil, replan_head_sha: nil)
+      update!(state: "rejected", ended_by_label: actor.email, failure: nil, replan_head_sha: nil, joined_from: nil)
       Tenant.release!(self)
       Audit.record(actor:, action: Audit::Actions::CHANGE_REJECTED, target: self, changes: { "pull_request" => pr_number })
       close_pull!(actor:)
@@ -756,9 +756,20 @@ class ChangeRequest < ApplicationRecord
 
   def self.pending_access(instance) = pending.find_by(target_path: Generated::AccessFile.path_for(instance.name))
 
-  # Whether a new operation joins an access change (ACCESS-V3, TenantAccessRequest): one waiting for approval, not merged,
-  # with its pull request open and planned (its branch's head known). Any other pending change is refused.
-  def self.joinable?(change) = change.present? && change.waiting_for_approval? && !change.merged? && change.pr_number.present? && change.head_sha.present?
+  # Whether a new operation joins an access change (ACCESS-V3, TenantAccessRequest): one not approved yet. Waiting for
+  # approval, with its pull request open and planned (its branch's head known); being prepared by a run that takes what
+  # joins meanwhile (joined_from's operations); or one that couldn't be prepared, which holds rules nothing else has. Any
+  # other open change is refused.
+  def self.joinable?(change)
+    return false if change.nil? || change.merged?
+
+    (change.waiting_for_approval? && change.pr_number.present? && change.head_sha.present?) || (change.proposing? && change.joined_from.to_h.key?("operations")) || change.replan?
+  end
+
+  # A tenant's rules that couldn't be prepared: not pending, but a new change of the file would leave them behind.
+  def self.unprepared_tenant_access(key)
+    touching_tenant_access(key).where(kind: "access", state: "failed", merge_sha: nil, approved_at: nil).order(:id).last&.then { _1 if _1.replan? }
+  end
 
   # Every instance's access state as main has it, and as each open access change would leave it: { name => [states] }.
   # A change of any kind counts, as for access_state; a file a merged migration deleted since is left out of main's.
@@ -775,7 +786,7 @@ class ChangeRequest < ApplicationRecord
   # again (CHANGE-PR-CLEANUP).
   # Not a merged move: Resume continues it from its first step not done (MoveChange#resume?).
   # An allow list's save whose apply ran (ADR 0025) is planned again too, to finish it: some of its roots may have applied.
-  def plan_again? = !legacy? && failed? && (merged? || (pr_number.present? && (approved_at.present? || replan_head_sha.present?)) || unfinished_save?) && !(kind == "move" && merged?)
+  def plan_again? = !legacy? && failed? && (merged? || (pr_number.present? && (approved_at.present? || replan_head_sha.present?)) || unfinished_save? || replan?) && !(kind == "move" && merged?)
 
   # An allow list's save whose apply ran but didn't finish (ADR 0025): a root may have applied the new addresses while
   # the console still has the old ones.
@@ -789,8 +800,9 @@ class ChangeRequest < ApplicationRecord
   end
 
   # Plan again plans its pull request's head again: nothing merged or approved, and its plan refused for something
-  # outside it (Runs::Failure#plan_again?). It may be rejected instead, which closes its pull request.
-  def replan? = failed? && !merged? && approved_at.nil? && pr_number.present? && replan_head_sha.present?
+  # outside it (Runs::Failure#plan_again?). Or a tenant's rules that aren't all on its branch yet (joined_from): they are
+  # written there first. It may be rejected instead, which closes its pull request.
+  def replan? = failed? && !merged? && approved_at.nil? && ((pr_number.present? && replan_head_sha.present?) || joined_from.present?)
 
   # Why a services change that waits can't be approved, or nil: its check never got into the instance, so it says nothing
   # of what the apply would do. The worker no longer puts one up for approval (Runs::ServiceProposeJob); one it did
@@ -854,7 +866,7 @@ class ChangeRequest < ApplicationRecord
   def superseded!(by:, actor:, close: true)
     said = failure.to_s.strip
     said += "." unless said.empty? || said.end_with?(".")
-    update!(state: "superseded", superseded_by: by, replan_head_sha: nil, failure: "#{said} Superseded by change ##{by.id}.".strip.first(1000))
+    update!(state: "superseded", superseded_by: by, replan_head_sha: nil, joined_from: nil, failure: "#{said} Superseded by change ##{by.id}.".strip.first(1000))
     Audit.record(actor:, action: Audit::Actions::CHANGE_SUPERSEDED, target: self, changes: { "state" => %w[failed superseded], "superseded_by" => by.id })
     close_pull!(actor:) if close
   end
@@ -881,7 +893,7 @@ class ChangeRequest < ApplicationRecord
   end
 
   # The failed changes plan_again? is true of, in SQL (the top bar's bell, TOPBAR-BELL).
-  scope :plan_again, -> { where(state: "failed").where.not(kind: LEGACY_KINDS).where("merge_sha IS NOT NULL OR (pr_number IS NOT NULL AND (approved_at IS NOT NULL OR replan_head_sha IS NOT NULL)) OR (kind = 'access_list' AND apply_run_id IS NOT NULL)") }
+  scope :plan_again, -> { where(state: "failed").where.not(kind: LEGACY_KINDS).where("merge_sha IS NOT NULL OR (pr_number IS NOT NULL AND (approved_at IS NOT NULL OR replan_head_sha IS NOT NULL)) OR (kind = 'access_list' AND apply_run_id IS NOT NULL) OR (joined_from IS NOT NULL AND approved_at IS NULL)") }
 
   def plan_again!(actor:)
     self.class.transaction do
