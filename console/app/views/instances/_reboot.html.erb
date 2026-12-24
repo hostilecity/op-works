@@ -1,0 +1,13 @@
+<%# The Settings tab's Reboot (NEW-LOOK, INSTANCE-REBOOT): whether it runs, and Reboot, whose dialog asks for a code, or the
+    short reason in its place. While one goes on, and where it failed, the line under the page's header says so and has Retry. %>
+<%# locals: (instance:) %>
+<div class="setting" id="reboot">
+  <div class="setting-row">
+    <h3 id="reboot_heading">Reboot</h3>
+    <div class="setting-state"><%= instance_header_state(instance) %></div>
+    <% if reboot_in_header? %>
+      <% if reboot_stop %><span class="setting-why setting-act" id="restart_blocked"><%= blocked_why(instance, reboot_stop) %></span>
+      <% else %><%= link_to "Reboot", reboot_dialog_path(instance, tab: "settings"), id: "restart_open", class: "bs setting-act" %><% end %>
+    <% end %>
+  </div>
+</div>

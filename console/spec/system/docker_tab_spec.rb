@@ -53,7 +53,7 @@ RSpec.describe "Docker tab", type: :system do
     page.driver.browser.keyboard.type(:Escape)
     expect(page).to have_no_css("#docker_dialog")
     expect(page.html).not_to include("MARKER")
-    within(".tab-bar") { click_on "Settings" }
+    within(".tabs") { click_on "Settings" }
     expect(page).to have_css(".settings")
     page.go_back
     expect(page).to have_css(".docker-tab")

@@ -21,7 +21,7 @@ RSpec.describe "Move to another tenant", type: :system do
 
   it "offers the move with its warnings, follows the tenant picked, and opens the change once the name is typed" do
     visit instance_path(sandbox, tab: "settings")
-    within("section#move") { click_on "Move" }
+    within("#move") { click_on "Move" }
     within("dialog#move_dialog") do
       expect(page).to have_select("Tenant", selected: "ci · protected · 13 addresses left")
       expect(page).to have_text("Its address changes from 10.28.0.22, and it restarts once.")
@@ -38,7 +38,7 @@ RSpec.describe "Move to another tenant", type: :system do
     expect(change.root).to eq("web")
 
     visit instance_path(sandbox, tab: "settings")
-    within("section#move") do
+    within("#move") do
       expect(page).to have_text("Moving to web… getting ready")
       click_on "Details"
     end
@@ -48,7 +48,7 @@ RSpec.describe "Move to another tenant", type: :system do
   it "says why it can't move, in place of the button" do
     sandbox.update!(power_state: "off")
     visit instance_path(sandbox, tab: "settings")
-    within("section#move") do
+    within("#move") do
       expect(page).to have_text("Powered off: start it first")
       expect(page).to have_no_link("Move")
     end

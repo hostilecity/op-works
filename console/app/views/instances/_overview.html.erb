@@ -1,0 +1,17 @@
+<%# An instance's Overview (NEW-LOOK; mockup instance-page-v3.html): its health, each row opening where its detail is, who can
+    reach it, and its newest changes. %>
+<%# locals: (instance:, checking:) %>
+<div class="two">
+  <div class="side">
+    <%= render layout: "shared/card", locals: { title: "Health", id: "health_heading", aside: (safe_join([ "Read ", time_ago(instance.observed_at) ]) if instance.observed_at) } do %>
+      <ul class="hrs">
+        <% instance_health(checking:).each do |row| %><%= render "health_row", instance:, row: %><% end %>
+      </ul>
+    <% end %>
+    <% if instance_drift_shown? %><%= render "drift", instance: %><% end %>
+  </div>
+  <div class="side">
+    <%= render "network", instance: %>
+    <%= render "recent_changes", instance:, pages: instance_recent_changes %>
+  </div>
+</div>
