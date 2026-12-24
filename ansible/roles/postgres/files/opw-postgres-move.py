@@ -6,13 +6,15 @@ Run as root by postgres_move.yml:
     opw-postgres-move check   <json>   whether it can move, changing nothing
     opw-postgres-move copy    <json>   the first copy, while PostgreSQL runs
     opw-postgres-move move    <json>   stops it, copies the rest, checks the copy, switches and starts it
-    opw-postgres-move cancel           drops a first copy that won't be used
+    opw-postgres-move copies           lists the old copies there are, changing nothing
+    opw-postgres-move cancel  <json>   drops a first copy that won't be used
     opw-postgres-move recover          ends a move that was cut off. systemd runs it, and it may be run by hand
+    opw-postgres-move retry            the same, from the unit that tries again until it has ended
     opw-postgres-move discard <json>   deletes the old copy that one move kept
 
 <json>: {"id": the change's number, "from" and "to": data directories, "from_volume" and "to_volume": the volume each is on,
 or null for the system disk, "compose": the folder of PostgreSQL's compose files, "unit": Docker's drop-in while the data is
-on "to", or null}. discard takes the id, from and from_volume of the move that kept it.
+on "to", or null}. discard takes those of the move that kept it.
 
 The rule: until the new place is accepted, everything goes back to the old one; from then on, everything goes forward.
 Accepted means that PostgreSQL answered for every database from there, before anything that uses it was started, so nothing
@@ -23,10 +25,17 @@ What a move keeps: the old data directory, as <from>.moved-<id>. It never delete
 until the switch, and only that is ever deleted. The postgres role takes neither for a live cluster.
 
 `move` runs in a transient systemd unit, so it goes on when the worker or its connection dies. When the unit is killed its
-ExecStopPost runs `recover`, and when the machine stops, a unit it enables for the time does so at the next boot.
+ExecStopPost runs `recover`. A move that still isn't ended then, or that the machine's stop cut off, is ended by a unit of
+its own (BOOT_UNIT): it starts then, and at each boot, and tries again every 30 seconds.
+
+A volume may be mounted late, or not at all. What is on it is never taken for gone: PostgreSQL starts from the old place
+without the new one's volume, and the journal stays until the copy there is deleted.
+
+How long PostgreSQL is stopped goes with what is written during the move, not with how much there is: every byte is compared
+while it runs, and only the files that changed since are compared again once it has stopped.
 
 Prints one JSON object and keeps it in RESULT: {"state": ready, copied, moved, back, cancelled, discarded, nothing or
-refused, ...}."""
+refused, ...}. check and move list every old copy there is, as "copies"."""
 import fcntl
 import json
 import os
@@ -40,6 +49,7 @@ import time
 FOLDER = "/var/lib/op-works/postgres-move"
 SELF = "/usr/local/sbin/opw-postgres-move"
 HOLD = f"{FOLDER}/hold.json"
+CHANGED = f"{FOLDER}/changed"
 BOOT_UNIT = "opw-postgres-move-recover.service"
 DROPIN = "/etc/systemd/system/docker.service.d/opw-postgres-volume.conf"
 CONTAINER = "postgres"
@@ -52,8 +62,10 @@ GIGABYTE = 1024 ** 3
 STOP_SECONDS = 300  # a shutdown writes everything out first
 READY_SECONDS = 300
 BACKUP_SECONDS = 1800
+PASSING_SECONDS = 600  # for a container that removes itself when it ends, as a backup's
+CHANGED_MARGIN = 120  # a file's times are the clock's, which may be set a little meanwhile
 
-BOOT_TEXT = f"""# Written by the console's PostgreSQL move (MOUNT-MOVE), and removed by it: ends a move that a restart cut off.
+BOOT_TEXT = f"""# Written by the console's PostgreSQL move (MOUNT-MOVE), and removed by it: ends a move that was cut off.
 [Unit]
 Description=End a PostgreSQL move that was cut off
 After=docker.service local-fs.target
@@ -62,7 +74,7 @@ ConditionPathExists={FOLDER}/journal.json
 
 [Service]
 Type=oneshot
-ExecStart={SELF} recover
+ExecStart={SELF} retry
 Restart=on-failure
 RestartSec=30
 
@@ -161,6 +173,10 @@ class Machine:
     def sleep(self, seconds):
         time.sleep(seconds)
 
+    def clock(self):
+        """The time, and how long the machine is up, which tells whether the time was set in between."""
+        return {"time": time.time(), "up": time.clock_gettime(time.CLOCK_BOOTTIME), "boot": read("/proc/sys/kernel/random/boot_id")}
+
     def free(self, path):
         found = os.statvfs(path)
         return found.f_bavail * found.f_frsize
@@ -183,6 +199,24 @@ def names(found):
     return ", ".join(found)
 
 
+def called(container):
+    return container["Name"].lstrip("/")
+
+
+def image_of(container):
+    return ((container.get("Config") or {}).get("Image") or "").split("@")[0]
+
+
+def role_of(container):
+    """What a deploy replaces a container by: Kamal's or compose's labels, or None."""
+    labels = (container.get("Config") or {}).get("Labels") or {}
+    if labels.get("service"):
+        return tuple(labels.get(key) for key in ("service", "role", "destination"))
+    if labels.get("com.docker.compose.service"):
+        return tuple(labels.get(f"com.docker.compose.{key}") for key in ("project", "service"))
+    return None
+
+
 class Move:
     superuser = "postgres"
 
@@ -193,6 +227,7 @@ class Move:
         self.result_path = f"{root}{FOLDER}/result.json"
         self.progress_path = f"{root}{FOLDER}/progress.json"
         self.shown = 0
+        self.retrying = False
 
     # The journal ---------------------------------------------------------------------------------------------------------
 
@@ -293,16 +328,35 @@ class Move:
         listed = self.must("couldn't list the containers", ["docker", "ps", "--quiet", "--no-trunc", *options]).stdout.split()
         return [one for one in (self.inspect(i) for i in listed) if one]
 
-    def dependents(self, postgres):
-        """The running containers on a network of PostgreSQL's, by name: what may use it. Not the proxy, which only passes on."""
+    def users(self, postgres):
+        """The running containers on a network of PostgreSQL's: what may use it. Not the proxy, which only passes on."""
         networks = set((postgres.get("NetworkSettings") or {}).get("Networks") or {}) - {"host", "none"}
         found = []
         for one in self.containers():
-            name = one["Name"].lstrip("/")
-            image = ((one.get("Config") or {}).get("Image") or "").split("@")[0].rsplit("/", 1)[-1].split(":")[0]
-            if name not in (CONTAINER, TRIAL) and image != "kamal-proxy" and networks & set((one.get("NetworkSettings") or {}).get("Networks") or {}):
-                found.append(name)
-        return sorted(found)
+            image = image_of(one).rsplit("/", 1)[-1].split(":")[0]
+            if called(one) not in (CONTAINER, TRIAL) and image != "kamal-proxy" and networks & set((one.get("NetworkSettings") or {}).get("Networks") or {}):
+                found.append(one)
+        return sorted(found, key=called)
+
+    @staticmethod
+    def passing(users):
+        """Those that docker run --rm started: stopped, they are gone, and what they did is cut short. Each with its image."""
+        return [f"{called(one)} ({image_of(one)})" for one in users if (one.get("HostConfig") or {}).get("AutoRemove")]
+
+    @staticmethod
+    def staying(users):
+        return [called(one) for one in users if not (one.get("HostConfig") or {}).get("AutoRemove")]
+
+    def wait_for_passing(self):
+        """Before anything stops, so that refusing costs nothing. Returns what is then left to stop."""
+        waited = 0
+        while passing := self.passing(self.users(self.postgres())):
+            if waited >= PASSING_SECONDS:
+                raise Refused(f"{names(passing)} still runs, and is gone if it is stopped: it may be a backup. Nothing was stopped. Try again once it has ended")
+            self.progress("waiting")
+            self.on.sleep(10)
+            waited += 10
+        return self.staying(self.users(self.postgres()))
 
     # Whether it can move -------------------------------------------------------------------------------------------------
 
@@ -316,8 +370,16 @@ class Move:
                 raise Refused(f"{plan[key]} isn't on {volume or 'the system disk'}")
         return dict(plan, staging=f"{plan['to']}.moving-{plan['id']}", old=f"{plan['from']}.moved-{plan['id']}")
 
+    def is_mounted(self, volume):
+        return not volume or self.on.run(["findmnt", "-rn", "-S", f"LABEL=opw-{volume}", "--mountpoint", f"/srv/{volume}"]).returncode == 0
+
+    def whole(self, path):
+        """Never PostgreSQL started where its data isn't: it would make an empty one there."""
+        if not os.path.isfile(f"{self.at(path)}/pgdata/PG_VERSION"):
+            raise Refused(f"{path} doesn't hold PostgreSQL's data")
+
     def mounted(self, volume):
-        if volume and self.on.run(["findmnt", "-rn", "-S", f"LABEL=opw-{volume}", "--mountpoint", f"/srv/{volume}"]).returncode != 0:
+        if not self.is_mounted(volume):
             raise Refused(f"/srv/{volume} isn't mounted from its volume: run the instance's volumes step first")
 
     def size(self, path):
@@ -349,6 +411,7 @@ class Move:
         if self.bound(postgres) != plan["from"]:
             raise Refused(f"the running PostgreSQL uses {self.bound(postgres)}, not {plan['from']}")
         databases = self.databases(CONTAINER)
+        users = self.users(postgres)
         size = self.size(plan["from"])
         have = self.size(plan["staging"]) if os.path.isdir(self.at(plan["staging"])) else 0
         needed = max(size - have, 0) + size // 10 + GIGABYTE
@@ -359,13 +422,25 @@ class Move:
         if free < needed:
             raise Refused(f"Not enough free disk on {plan.get('to_volume') or 'the system disk'}: PostgreSQL's data is {size / GIGABYTE:.1f} GB, "
                           f"and a move needs {needed / GIGABYTE:.1f} GB free there. It has {free / GIGABYTE:.1f} GB")
-        return {"state": "ready", "bytes": size, "free": free, "needed": needed, "databases": databases, "stops": self.dependents(postgres)}
+        return {"state": "ready", "bytes": size, "free": free, "needed": needed, "databases": databases, "stops": self.staying(users), "waits_for": self.passing(users)}
+
+    def kept(self):
+        """Every old copy that is there, whichever move kept it and whether or not anyone was told."""
+        found = []
+        places = [self.at("/opt/postgres")] + [os.path.join(self.at("/srv"), name, "postgresql") for name in (sorted(os.listdir(self.at("/srv"))) if os.path.isdir(self.at("/srv")) else [])]
+        for folder in places:
+            for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+                path = os.path.join(folder, name)[len(self.root):]
+                match = re.fullmatch(r"(.+)\.moved-(\d+)", path)
+                if match and DATA_DIR.match(match[1]) and os.path.isdir(self.at(path)) and not os.path.islink(self.at(path)):
+                    found.append({"id": int(match[2]), "path": path, "bytes": self.size(path), "kept_at": int(os.lstat(self.at(path)).st_ctime)})  # its rename
+        return found
 
     # The copy ------------------------------------------------------------------------------------------------------------
 
-    def rsync(self, plan, *options):
-        argv = ["rsync", "-aHAX", "--numeric-ids", "--delete", *options, self.at(plan["from"]) + "/", self.at(plan["staging"]) + "/"]
-        return self.must("the copy failed", argv, timeout=6 * 3600)
+    def rsync(self, plan, *options, gently=False, fine=(0,)):
+        argv = [*(["nice", "-n", "10", "ionice", "-c", "3"] if gently else []), "rsync", "-aHAX", "--numeric-ids", *options, self.at(plan["from"]) + "/", self.at(plan["staging"]) + "/"]
+        return self.must("the copy failed", argv, timeout=6 * 3600, fine=fine)
 
     def first_rsync(self, plan, size):
         """Gently, saying how far it is. 24: files that went while it was copying."""
@@ -376,6 +451,29 @@ class Move:
         if done.returncode not in (0, 24):
             raise Refused(f"the copy failed ({said(done)})")
         self.progress("copying", size, size)
+
+    def compare_running(self, plan):
+        """Every byte of both, while PostgreSQL runs, copying what differs. Returns when it began and what it copied: those,
+        and what changes from then on, are all that is left to compare once it has stopped."""
+        self.progress("comparing")
+        began = self.on.clock()
+        copied = self.rsync(plan, "--checksum", "--out-format=%n", gently=True, fine=(0, 24)).stdout.splitlines()
+        self.write_out(plan)
+        return dict(began, copied=[name for name in copied if name and not name.endswith("/")])
+
+    def changed(self, journal):
+        """The files to compare again once PostgreSQL has stopped, or None for all: when it can't be told by their times."""
+        was, now = journal.get("compared"), self.on.clock()
+        if not was or was["boot"] != now["boot"] or abs((now["time"] - was["time"]) - (now["up"] - was["up"])) > CHANGED_MARGIN / 2 or any("\\#" in name for name in was["copied"]):
+            return None
+        source = self.at(journal["from"])
+        found = {name for name in was["copied"] if os.path.lexists(os.path.join(source, name))}
+        for folder, _, files in os.walk(source):
+            for name in files:
+                path = os.path.join(folder, name)
+                if os.lstat(path).st_ctime >= was["time"] - CHANGED_MARGIN:
+                    found.add(os.path.relpath(path, source))
+        return sorted(found)
 
     def leftovers(self, plan):
         """What earlier moves were copying: never a live cluster, and of no use to anyone."""
@@ -395,18 +493,22 @@ class Move:
             self.on.make_folder(os.path.dirname(self.at(plan["to"])), 0o755)
             self.on.make_folder(self.at(plan["staging"]), 0o700)
             self.first_rsync(plan, found["bytes"])
+            compared = self.compare_running(plan)
         except (Refused, OSError):
             self.cancel()
             raise
-        self.note(dict(plan), phase="copied")
+        self.note(dict(plan), phase="copied", compared=compared)
         return dict(found, state="copied")
 
-    def cancel(self):
-        """Drops the first copy. PostgreSQL never stopped for it."""
+    def cancel(self, plan=None):
+        """Drops the first copy, or only that of plan's move. PostgreSQL never stopped for it."""
         journal = self.journal()
-        if journal and journal["phase"] in ("copying", "copied"):
+        if journal and journal["phase"] in ("copying", "copied") and (not plan or journal["id"] == plan["id"]):
             self.on.delete_tree(self.at(journal["staging"]))
             self.on.remove(self.journal_path)
+        elif plan and not (journal and journal["id"] == plan["id"]):
+            self.mounted(plan.get("to_volume"))
+            self.on.delete_tree(self.at(plan["staging"]))
         return {"state": "cancelled"}
 
     # The switch ----------------------------------------------------------------------------------------------------------
@@ -418,8 +520,13 @@ class Move:
         found = self.look(plan) if mine else self.copy(plan)
         if found["state"] == "moved":
             return found
+        if mine:  # what changed since the first copy, so that less is left for the stop
+            self.progress("comparing")
+            self.rsync(plan, "--delete", gently=True, fine=(0, 24))
+        stops = self.wait_for_passing()
         postgres = self.postgres()
-        journal = dict(plan, bytes=found["bytes"], databases=self.databases(CONTAINER), stopped=self.dependents(postgres), compose_text=read(self.compose_path(plan)),
+        journal = dict(plan, bytes=found["bytes"], databases=self.databases(CONTAINER), stopped=stops, compared=self.journal()["compared"], compose_text=read(self.compose_path(plan)),
+                       there=self.must("couldn't list the containers", ["docker", "ps", "--all", "--quiet", "--no-trunc"]).stdout.split(),
                        command=(postgres.get("Config") or {}).get("Cmd") or ["postgres"],
                        timers=[t for t in TIMERS if self.on.run(["systemctl", "is-active", "--quiet", t]).returncode == 0])
         self.watch_boot()
@@ -454,6 +561,9 @@ class Move:
             waited += 10
         for name in journal["stopped"]:
             self.must(f"couldn't stop {name}", ["docker", "stop", "--time", "30", name])
+        # One that came since is a deploy or a job under way: it goes on, and so does PostgreSQL.
+        if late := [called(one) for one in self.users(self.postgres())]:
+            raise Refused(f"{names(late)} started as the move began: a deploy, perhaps. Try again once that is done")
         self.must("couldn't stop PostgreSQL", ["docker", "stop", "--time", str(STOP_SECONDS), CONTAINER], timeout=STOP_SECONDS + 60)
         now = self.inspect(CONTAINER)
         if self.running(now) or self.exit_code(now) != 0 or os.path.exists(f"{self.at(journal['from'])}/pgdata/postmaster.pid"):
@@ -464,15 +574,22 @@ class Move:
 
     def finish_copy(self, journal):
         # Without modify-window, rsync takes two times in one second for the same, and leaves out what was written in it.
-        self.rsync(journal, "--modify-window=-1")
+        self.rsync(journal, "--delete", "--modify-window=-1")
+        changed = self.changed(journal)
+        only = []
+        if changed is not None:
+            self.on.write(self.at(CHANGED), "\0".join(changed))
+            only = ["--from0", f"--files-from={self.at(CHANGED)}"]
         for last in (False, True):
+            if changed == []:
+                break
             # Every byte of both is read. What differs all the same is copied by its content, once.
-            differs = self.rsync(journal, "--checksum", "--dry-run", "--itemize-changes").stdout.strip()
+            differs = self.rsync(journal, *only, "--checksum", "--dry-run", "--itemize-changes").stdout.strip()
             if not differs:
                 break
             if last:
                 raise Refused(f"the copy isn't the same as the data ({differs.splitlines()[0][:200]})")
-            self.rsync(journal, "--checksum")
+            self.rsync(journal, *only, "--checksum")
         self.write_out(journal)
 
     def try_copy(self, journal):
@@ -524,26 +641,43 @@ class Move:
         """To the old place, from anywhere before the new one was accepted. Each step may have been done already."""
         self.start_docker()
         self.on.run(["docker", "rm", "--force", TRIAL])
-        source, target, staging, old = (self.at(journal[key]) for key in ("from", "to", "staging", "old"))
+        self.mounted(journal.get("from_volume"))
+        source, old = self.at(journal["from"]), self.at(journal["old"])
         if os.path.isdir(old):
             self.on.run(["docker", "stop", "--time", str(STOP_SECONDS), CONTAINER], timeout=STOP_SECONDS + 60)
-            if os.path.isdir(target) and not os.path.isdir(staging):
-                self.on.rename(target, staging)
+            if self.running(self.inspect(CONTAINER)):
+                raise Refused("PostgreSQL couldn't be stopped on the new place")
             self.on.rename(old, source)
+        self.whole(journal["from"])
         if read(self.compose_path(journal)) != journal["compose_text"]:
             self.on.write(self.compose_path(journal), journal["compose_text"])
         started = self.compose(journal, "up", "--detach", CONTAINER)
         if started.returncode != 0:
             raise Refused(f"PostgreSQL couldn't be started again from {journal['from']} ({said(started)}). Its data is there, whole")
         self.wait_ready(CONTAINER)
-        left = self.start_again(journal)
+        result = {"state": "back", **self.start_again(journal)}
+        self.note(journal, phase="back")
+        if not self.is_mounted(journal.get("to_volume")):
+            return dict(result, copy_on=journal["to_volume"])
+        self.drop_copy(journal)
+        return result
+
+    def drop_copy(self, journal):
+        """What a move that went back had copied, which may have the live name. PostgreSQL runs from the old place."""
+        self.mounted(journal.get("to_volume"))
+        target, staging = self.at(journal["to"]), self.at(journal["staging"])
+        if os.path.isdir(target) and os.listdir(target) and not os.path.isdir(staging):
+            if self.deployed(read(self.compose_path(journal))) != journal["from"] or self.bound(self.inspect(CONTAINER)) != journal["from"]:
+                raise Refused(f"PostgreSQL isn't on {journal['from']}, so what is at {journal['to']} stays")
+            self.on.rename(target, staging)
         self.on.delete_tree(staging)
         self.end()
-        return {"state": "back", "not_started": left}
 
     def forward(self, journal):
         """The rest of a move whose new place was accepted. Each step may have been done already."""
         self.start_docker()
+        self.mounted(journal.get("to_volume"))
+        self.whole(journal["to"])
         # As its role runs it, no longer held. Nothing uses it yet.
         started = self.compose(journal, "up", "--detach", "--timeout", str(STOP_SECONDS), CONTAINER)
         if started.returncode != 0:
@@ -555,14 +689,24 @@ class Move:
         else:
             self.on.remove(self.at(DROPIN))
         self.must("systemd couldn't read its units again", ["systemctl", "daemon-reload"])
-        left = self.start_again(journal)
+        again = self.start_again(journal)
         self.end()
-        return {"state": "moved", "old": journal["old"], "bytes": journal["bytes"], "seconds": max(int(time.time()) - journal["since"], 0), "not_started": left}
+        return {"state": "moved", "old": journal["old"], "bytes": journal["bytes"], "seconds": max(int(time.time()) - journal["since"], 0), **again}
 
     def start_again(self, journal):
-        """What it stopped, but a container that went meanwhile. Returns those that didn't start, which never undo a move."""
-        left = [name for name in reversed(journal["stopped"]) if self.inspect(name) and self.on.run(["docker", "start", name]).returncode != 0]
-        return left + [timer for timer in journal["timers"] if self.on.run(["systemctl", "start", timer]).returncode != 0]
+        """What it stopped. Not a container that went meanwhile, nor one that a deploy replaced meanwhile, so that never two
+        run. What didn't start never undoes a move. Says all of it."""
+        came = [one for one in self.users(self.postgres()) if one["Id"] not in journal["there"]]
+        new = {role_of(one): called(one) for one in came if role_of(one)}
+        left, replaced = [], []
+        for name in reversed(journal["stopped"]):
+            found = self.inspect(name)
+            if found and role_of(found) in new:
+                replaced.append(name)
+            elif found and self.on.run(["docker", "start", name]).returncode != 0:
+                left.append(name)
+        left += [timer for timer in journal["timers"] if self.on.run(["systemctl", "start", timer]).returncode != 0]
+        return {"not_started": left, **({"came": [called(one) for one in came]} if came else {}), **({"replaced": replaced} if replaced else {})}
 
     def watch_boot(self):
         self.on.write(self.at(f"/etc/systemd/system/{BOOT_UNIT}"), BOOT_TEXT, 0o644)
@@ -571,10 +715,19 @@ class Move:
 
     def end(self):
         self.on.remove(self.at(HOLD))
+        self.on.remove(self.at(CHANGED))
         self.on.remove(self.journal_path)
         self.leave_boot()
 
+    def later(self):
+        """What ends a move that this couldn't, starting now and trying again until it has."""
+        journal = self.journal()
+        if journal and journal["phase"] not in ("copying", "copied") and not self.retrying:
+            self.on.run(["systemctl", "start", "--no-block", BOOT_UNIT])
+
     def leave_boot(self):
+        if not self.retrying:  # it may be waiting to try again
+            self.on.run(["systemctl", "stop", "--no-block", BOOT_UNIT])
         self.on.run(["systemctl", "disable", BOOT_UNIT])
         self.on.remove(self.at(f"/etc/systemd/system/{BOOT_UNIT}"))
         self.on.run(["systemctl", "daemon-reload"])
@@ -587,9 +740,23 @@ class Move:
             return {"state": "nothing"}
         if journal["phase"] == "copying":
             return self.cancel()
+        if journal["phase"] == "back":
+            self.drop_copy(journal)
+            return {"state": "back", "not_started": []}
         return self.forward(journal) if journal["phase"] == "accepted" else self.back(journal)
 
     # An old copy ---------------------------------------------------------------------------------------------------------
+
+    def runs_elsewhere(self, plan, old):
+        """The only copy is never deleted: PostgreSQL runs from a place that is there, and every database answers."""
+        where = self.deployed(read(self.compose_path(plan)))
+        postgres = self.postgres()
+        if not where or not DATA_DIR.match(where) or where == old or not self.running(postgres) or self.bound(postgres) != where:
+            raise Refused("PostgreSQL doesn't run from another place, so its old copy stays")
+        volume = re.match(r"/srv/([^/]+)/", where)
+        self.mounted(volume and volume[1])
+        self.whole(where)
+        self.databases(CONTAINER)
 
     def discard(self, plan):
         if not isinstance(plan.get("id"), int) or not DATA_DIR.match(str(plan.get("from"))):
@@ -598,6 +765,7 @@ class Move:
             raise Refused("a move isn't finished")
         self.mounted(plan.get("from_volume"))
         old = f"{plan['from']}.moved-{plan['id']}"
+        self.runs_elsewhere(plan, old)
         for one in self.containers("--all"):
             if any(f"{m.get('Source') or ''}/".startswith(f"{self.at(old)}/") for m in one.get("Mounts") or []):
                 raise Refused(f"{one['Name'].lstrip('/')} uses {old}")
@@ -608,30 +776,45 @@ class Move:
 
 
 def do(move, command, plan):
+    try:
+        result = doing(move, command, plan)
+    except (Refused, OSError):
+        move.later()
+        raise
+    move.later()
+    return result
+
+
+def doing(move, command, plan):
     if command == "check":
         journal = move.journal()
         if journal and journal["phase"] not in ("copying", "copied"):
-            raise Refused("an earlier move isn't finished on the instance: it goes back or ends by itself. Wait a minute")
-        return move.look(move.checked(plan))
+            raise Refused("an earlier move isn't finished on the instance: it is tried again every 30 seconds until it is. Wait a minute")
+        return dict(move.look(move.checked(plan)), copies=move.kept())
+    if command == "copies":
+        return {"state": "listed", "copies": move.kept()}
     if command == "copy":
         plan = move.checked(plan)
         move.recover()
         return move.copy(plan)
     if command == "move":
-        return move.move(move.checked(plan))
-    return move.discard(plan) if command == "discard" else getattr(move, command)()
+        return dict(move.move(move.checked(plan)), copies=move.kept())
+    if command == "retry":
+        move.retrying = True
+        return move.recover()
+    return move.cancel(move.checked(plan)) if command == "cancel" and plan else getattr(move, command)(*([plan] if command == "discard" else []))
 
 
 def main(argv):
-    if len(argv) < 2 or argv[1] not in ("check", "copy", "move", "cancel", "recover", "discard"):
+    if len(argv) < 2 or argv[1] not in ("check", "copy", "move", "cancel", "recover", "retry", "discard", "copies"):
         print(__doc__, file=sys.stderr)
         return 2
     move, command = Move(Machine()), argv[1]
-    if command != "check":
+    if command not in ("check", "copies"):
         os.makedirs(FOLDER, mode=0o700, exist_ok=True)
         lock = os.open(f"{FOLDER}/lock", os.O_WRONLY | os.O_CREAT, 0o600)  # held until this ends
         fcntl.flock(lock, fcntl.LOCK_EX)
-    if command not in ("check", "recover"):
+    if command not in ("check", "copies", "recover", "retry"):
         move.on.remove(move.result_path)
         move.on.remove(move.progress_path)
     try:
@@ -639,10 +822,10 @@ def main(argv):
     except (Refused, OSError) as why:
         result = {"state": "refused", "why": str(why)}
     text = json.dumps(result)
-    if command != "check" and not (command == "recover" and result["state"] in ("nothing", "refused")):
+    if command not in ("check", "copies") and not (command in ("recover", "retry") and result["state"] in ("nothing", "refused")):
         move.on.write(move.result_path, text)
     print(text)
-    return 1 if command == "recover" and result["state"] == "refused" else 0
+    return 1 if command in ("recover", "retry") and result["state"] == "refused" else 0
 
 
 if __name__ == "__main__":

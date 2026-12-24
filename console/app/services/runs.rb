@@ -189,7 +189,12 @@ module Runs
   # The system disk's step (SYSTEM-DISK-GROW) on one instance, unless one is already queued or running.
   # keep_swap: it stops before it moves a swap partition, as nobody was told that it would.
   # Deletes the old copy a move of a service's data kept (MOUNT-MOVE), only when it is asked for.
-  def remove_old_copy!(change:, actor:) = start_once!("old_copy", tenant: change.root, name: InstanceNames.new.now(change.root, change.instance_name, since: change.created_at), actor:, change_request: change.id)
+  # change: or a FoundCopy, which no change made.
+  def remove_old_copy!(change:, actor:)
+    return start_once!("old_copy", tenant: change.root, name: change.instance_name, actor:, found_copy: change.id) if change.is_a?(FoundCopy)
+
+    start_once!("old_copy", tenant: change.root, name: InstanceNames.new.now(change.root, change.instance_name, since: change.created_at), actor:, change_request: change.id)
+  end
 
   def grow_system_disk!(tenant:, name:, actor:, keep_swap: false) = start_once!("system_disk", tenant:, name:, actor:, **(keep_swap ? { keep_swap: true } : {}))
 

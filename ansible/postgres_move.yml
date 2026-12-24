@@ -98,7 +98,7 @@
           ansible.builtin.command:
             argv: >-
               {{ (postgres_move_in_unit if postgres_move_step == 'move' else []) + [postgres_move_script, postgres_move_step]
-              + ([postgres_move_plan | to_json] if postgres_move_step != 'cancel' else []) }}
+              + [postgres_move_plan | to_json] }}
           async: 28800
           poll: 0
           register: postgres_move_started

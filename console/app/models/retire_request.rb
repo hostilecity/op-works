@@ -95,7 +95,7 @@ class RetireRequest
       return block_open("Change ##{open.id} changes #{name}'s services: finish it first.", open)
     end
 
-    blocked_by_tidy
+    blocked_by_unfinished_move || blocked_by_tidy
   end
 
   def blocked_by_access

@@ -15,7 +15,8 @@ class MountMoveRequest
   MOVABLE = { "postgres" => %w[data_volume] }.freeze
   # An instance without a backup may move: the old copy is kept. True would refuse it.
   NEEDS_BACKUP = false
-  SYSTEM_DISK = "system".freeze
+  # The system disk where a volume's name is meant: longer than any volume's may be (Generated::InstanceFile::VOLUME_NAME).
+  SYSTEM_DISK = "the-system-disk".freeze
   NOT_OPENED = "The backup succeeded, but the move wasn't opened".freeze
 
   attr_reader :instance, :service, :input, :to
@@ -106,7 +107,7 @@ class MountMoveRequest
     # The stopped move this one takes back: it goes to where that one's data was.
     def taken_back
       open = open_change
-      open if open&.stopped_data_move? && open.data_move.slice("service", "input", "from") == { "service" => @service_moved, "input" => @input, "from" => @to }
+      open if open&.move_to_take_back? && open.data_move.slice("service", "input", "from") == { "service" => @service_moved, "input" => @input, "from" => @to }
     end
 
     def pending_change = (open_change unless taken_back)
@@ -116,7 +117,7 @@ class MountMoveRequest
 
       RequestLock.hold(self) do
         stopped = taken_back&.lock!
-        if stopped && !stopped.stopped_data_move?
+        if stopped && !stopped.move_to_take_back?
           errors.add(:base, "Change ##{stopped.id} is running again.")
           raise ActiveRecord::Rollback
         end

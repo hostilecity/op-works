@@ -31,6 +31,9 @@ module Runs
     # What a line of the play's says after marker.
     def self.said(text, marker) = JSON.parse(JSON.parse("{#{text.strip.delete_suffix(',')}}").fetch("msg").delete_prefix(marker))
 
+    # Its first copy went with a change that was rejected, or closed unmerged: dropped by a run of its own (Runs::OldCopyJob).
+    def self.left_copy?(change) = change.data_move.to_h["copying"].present?
+
     private
 
     def ansible_timeout = @moving ? MOVE_TIMEOUT : super
@@ -63,11 +66,21 @@ module Runs
       follow_move unless step == "check"
       text = @run.log_lines.where(stream: "out").where("text LIKE ?", "%\"msg\": \"#{MOVED}%").where("position > ?", before).reorder(position: :desc).pick(:text)
       said = text ? DataMove.said(text, MOVED) : {}
+      note_copies!(change, said["copies"])
       [ said, recap ]
     rescue JSON::ParserError
       raise Runs::Failure.new("error", "A line the play printed isn't the shape it prints.")
     ensure
       @moving = @only_copies = false
+    end
+
+    # The old copies that are on the instance, each on the change whose move kept it: one that finished by itself, after its
+    # connection was lost, had told nobody.
+    def note_copies!(change, copies)
+      return if copies.nil?
+
+      copies.find { _1["id"] == change.id }&.then { change.note_data_move!(kept: _1.slice("path", "bytes")) if change.data_move["kept"].nil? }
+      FoundCopy.record!(tenant: change.root, name: change.instance_name, copies:)
     end
 
     # Whether it can move now. Kept on the change: how much there is, and what stops with it.
@@ -76,7 +89,7 @@ module Runs
       refuse_unreached!(change.instance_name, plan_again: true)
       raise Runs::Failure.new("refused", said["why"] || "Whether its data can move couldn't be checked: read the log", plan_again: true) unless recap&.finished? && %w[ready moved].include?(said["state"])
 
-      change.note_data_move!(found: said.slice("bytes", "stops")) if said["state"] == "ready"
+      change.note_data_move!(found: said.slice("bytes", "stops", "waits_for")) if said["state"] == "ready"
       disk = MountMoveRequest.disk(change.data_move["to"])
       @move_summary = said["state"] == "moved" ? "The data is on #{disk} already." : "#{ActiveSupport::NumberHelper.number_to_human_size(said['bytes'])} to move to #{disk}."
       recap
@@ -87,6 +100,7 @@ module Runs
       return if change.merged?
 
       steps.start(:copy_data)
+      change.note_data_move!(copying: true) # until it is dropped, or has become the data
       on_the_instance(change, run, log) do |workspace, host|
         said, recap = move_play(change, log, workspace, host, "copy")
         next if recap&.finished? && %w[copied moved].include?(said["state"])
@@ -108,7 +122,8 @@ module Runs
 
     # Best effort: the next move drops it too.
     def drop_first_copy(change, log, workspace, host)
-      move_play(change, log, workspace, host, "cancel")
+      said, = move_play(change, log, workspace, host, "cancel")
+      change.note_data_move!(copying: nil) if said["state"] == "cancelled"
     rescue Runs::Failure => e
       log.console("The first copy wasn't removed (#{e.message}): the next move does it.")
     end
@@ -124,7 +139,10 @@ module Runs
     def move_data!(change, log, workspace, host)
       said, recap = move_play(change, log, workspace, host, "move")
       if said["state"] == "moved"
+        change.note_data_move!(copying: nil)
         change.note_data_move!(kept: { path: said["old"], bytes: said["bytes"] }.compact) if said["old"] && change.data_move["kept"].nil?
+        log.console("#{said['came'].to_sentence} started during the move.") if said["came"].present?
+        log.console("#{said['replaced'].to_sentence} stayed stopped: a deploy put another in its place.") if said["replaced"].present?
         log.console("#{said['not_started'].to_sentence} didn't start again: start #{said['not_started'].one? ? 'it' : 'them'} by hand.") if said["not_started"].present?
         return if recap&.finished?
       end

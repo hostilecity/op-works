@@ -1,6 +1,6 @@
 <%# Approve and Reject, one row under what changes. The approval binds to the plan on this page (plan_hash). %>
 <%# locals: (change:, page:, facts:) %>
-<% rejectable = !(%w[move rename volume_detach].include?(change.kind) && change.merged?) && !change.unfinished_save? %>
+<% rejectable = !((%w[move rename volume_detach].include?(change.kind) || change.moves_data?) && change.merged?) && !change.unfinished_save? %>
 <% bad = facts.to_h.fetch("effects", []).any? { _1["level"] == "bad" } %>
 <div class="chg-act">
   <% if change.rejecting? %>

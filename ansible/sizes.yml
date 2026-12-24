@@ -3,7 +3,8 @@
 # line per subject, which the worker reads back: OP_WORKS_SIZE ["database", name, bytes, null] or
 # ["filesystem", mount, used, used + available]. Available, not size: postgres runs as a user that can't use ext4's
 # reserved blocks (review R157-3). Also OP_WORKS_DISK, what is behind the root filesystem on its disk (SYSTEM-DISK-GROW),
-# best effort: an instance where it can't be read has its sizes all the same. A database error is reported, not fatal, so the filesystems are kept (R157-2).
+# best effort: an instance where it can't be read has its sizes all the same; and OP_WORKS_OLD_COPIES, the old copies of a
+# service's data on its disks (MOUNT-MOVE), likewise. A database error is reported, not fatal, so the filesystems are kept (R157-2).
 - name: Sizes
   hosts: all
   remote_user: engineer
@@ -71,3 +72,18 @@
       ansible.builtin.debug:
         msg: "OP_WORKS_DISK {{ sizes_disk.stdout | trim }}"
       when: (sizes_disk.rc | default(1)) == 0
+
+    # What moves of a service's data left behind (MOUNT-MOVE), whichever made it. From a temporary copy too.
+    - name: Look for old copies of a service's data
+      ansible.builtin.script:
+        cmd: roles/postgres/files/opw-postgres-move.py copies
+        executable: python3
+      register: sizes_copies
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Report the old copies
+      ansible.builtin.debug:
+        msg: "OP_WORKS_OLD_COPIES {{ (sizes_copies.stdout | from_json).copies | to_json }}"
+      when: (sizes_copies.rc | default(1)) == 0 and '"copies"' in sizes_copies.stdout

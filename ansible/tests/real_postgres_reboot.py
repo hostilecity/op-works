@@ -22,11 +22,13 @@ POWER = "echo b > /proc/sysrq-trigger"  # restarts at once: nothing is stopped, 
 # The script is held where it is until systemd ends it for the restart: it would be done by then otherwise.
 ORDERLY = f"systemctl kill --signal=STOP {UNIT}.service; systemctl reboot"
 # What to wait for, how it restarts, and where the data must be after it. The last one has moved, so it is the last.
+LATE = "PostgreSQL runs from the new place, whose disk then comes back late"
 CUTS = {
     "the copy is tried": (f"grep -q stopping {JOURNAL} && docker ps --quiet --filter name=opw-postgres-move-trial | grep -q .", POWER, SYSTEM),
     "the old folder has its new name": ("[ -d {old} ]", POWER, SYSTEM),
     "PostgreSQL runs from the new place": (f"grep -q switching {JOURNAL} && {RUNNING}", POWER, SYSTEM),
     "PostgreSQL runs from the new place, told to restart": (f"grep -q switching {JOURNAL} && {RUNNING}", ORDERLY, SYSTEM),
+    LATE: (f"grep -q switching {JOURNAL} && {RUNNING}", POWER, SYSTEM),
     "the new place is accepted": (f"grep -q accepted {JOURNAL}", POWER, PLACED),
 }
 
@@ -49,8 +51,27 @@ def cut(number, name):
     seen, restart, _ = CUTS[name]
     seen = seen.replace("{old}", f"{SYSTEM}.moved-{number}")
     test().start(int(number))
+    if name == LATE:
+        root("sed", "-i", "s/^LABEL=opw-movetest /#&/", "/etc/fstab")
     # Ends without a restart, which the host sees, if the move ended first.
     root("sh", "-c", f"until {seen}; do [ -e {JOURNAL} ] || exit 3; sleep 0.01; done; {restart}; sleep 600", stderr=None, check=False)
+
+
+def without():
+    """The boot without the volume: PostgreSQL and its app run from the old place, and the move isn't ended."""
+    one = test()
+    for _ in range(90):
+        if '"back"' in root("cat", JOURNAL).stdout:
+            break
+        time.sleep(2)
+    one.assertEqual((one.where(), one.up("postgres"), one.up("web")), (SYSTEM, "true unless-stopped", "true always"))
+    one.rows()
+    one.assertEqual(root("ls", "-A", "/srv/movetest").stdout, "", "it wrote under the volume's mount point")
+    time.sleep(35)  # it has tried again, and still waits
+    one.assertTrue(there(JOURNAL))
+    root("sed", "-i", "s/^#LABEL=opw-movetest /LABEL=opw-movetest /", "/etc/fstab")
+    root("systemctl", "daemon-reload")
+    root("mount", "/srv/movetest")
 
 
 def after(where):
@@ -124,6 +145,8 @@ def main(image):
             if ended.returncode != 255:  # ssh's own, for a connection that died
                 raise AssertionError(f"it wasn't cut off when {name}: {ended.returncode}")
             boot = vm.started(boot)
+            if name == LATE:
+                vm.part("without")
             vm.part("after", where)
             print(f"   it runs from {where}", flush=True)
         print("== a restart with the data on the volume", flush=True)
@@ -141,5 +164,5 @@ def main(image):
 
 
 if __name__ == "__main__":
-    parts = {"prepare": prepare, "cut": cut, "after": after, "replayed": lambda: test().replayed()}
+    parts = {"prepare": prepare, "cut": cut, "after": after, "without": without, "replayed": lambda: test().replayed()}
     parts.get(sys.argv[1], main)(*sys.argv[2 if sys.argv[1] in parts else 1:])

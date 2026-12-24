@@ -47,7 +47,7 @@ class Volume < ApplicationRecord
   def self.kept_refusal(tenant, name, volume, done: "deleted")
     instance = Instance.find_by(tenant:, name:) or return
     kept = ChangeRequest.kept_copies(instance).find { _1.data_move["from"] == volume } or return
-    "The copy of its data that change ##{kept.id} kept is on /srv/#{volume}: it can't be #{done} until that is removed"
+    "The copy of its data that #{kept.is_a?(FoundCopy) ? 'a move' : "change ##{kept.id}"} kept is on /srv/#{volume}: it can't be #{done} until that is removed"
   end
 
   # An instance's services as main has them, as the worker last recorded them, and as an open services change of it
