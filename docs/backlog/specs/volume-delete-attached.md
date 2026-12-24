@@ -73,10 +73,10 @@ It binds to the plan the owner saw, made while the disk is attached. That plan m
 | | Step | |
 |---|---|---|
 | 1 | **Wait** for CI and for runs in progress | See "Runs on the instance" |
-| 2 | **Final checks,** under the root's lock, held to the end | The permission; no service's data on the volume; the disk, read fresh from vSphere. Then a plan of the pull request **merged with main as it is now**, in the worker's own clone |
+| 2 | **Final checks,** under the root's lock, held to the end | The permission; no service's data on the volume; the disk, read fresh from vSphere; every other VM on the host, as one that has the file, or that the host can't describe, would keep the tenant waiting after the merge; not the console's own instance. Then a plan of the pull request **merged with main as it is now**, in the worker's own clone |
 | 3 | **Close the folder underneath, unmount,** and prove that nothing holds the volume | Below |
 | 4 | **Merge** | The root is held first, then GitHub is asked, as `merge_move!` does |
-| 5 | **Prove it again,** read the disk again, and **take it off** | An instance that is off by now needs no proof |
+| 5 | **Prove it again,** read the disk again, and **take it off** | An instance that is off by now needs no proof, if this change had proven its unmount |
 | 6 | **Check the end** | See "When it is done" |
 
 - **Work from elsewhere is found before the unmount.** If the plan in step 2 isn't the approved one, nothing is touched or merged, and the change waits for approval with the new plan, or says what must be finished first.
@@ -124,7 +124,7 @@ A volumes run could mount the volume again, and a services or restart run could 
 - Refused when more than one disk has the file, when it is the system disk, when the disk has a parent, or when the VM has a snapshot. A snapshot is never "off already".
 - `ReconfigVM_Task`, one device, operation `remove`, and **no file operation**. It carries the VM's `changeVersion`, for vSphere to refuse it if the VM changed since the read. A spec holds it equal to the hand test's `tf-config/test-rename/detach.xml`.
 - Afterwards the VM is read again: that disk is gone, and every other disk is as it was.
-- **An instance that is off** needs no proof in the guest: nothing runs there, and its fstab line is gone, so it starts without the volume. This is only for one that went off after its unmount. A Detach still isn't started on one that is off (question 2).
+- **An instance that is off** needs no proof in the guest: nothing runs there, and its fstab line is gone, so it starts without the volume. This is only for one that went off after an unmount this change proved, and it is read as off again right before the request. Otherwise it says "Start db-1 first, then try again". A Detach still isn't started on one that is off (question 2).
 - **"Off already"** means that no VM on the host has the file. The worker reads every VM's disks and snapshots for it. A VM it can't read counts as one that may have it.
 
 ### When it is done
@@ -150,7 +150,7 @@ Detach has its own. Today's Try again (`plan_again!`, then `recover_merge`) ends
 | **Try again** | Mounts the volume again if this change unmounted it, checks everything again, and **waits for a new approval** | Goes on from step 5. **The approval still stands** |
 | **Reject** | **Closes the pull request first, and confirms with GitHub that it is closed and not merged.** Only then does it mount the volume again, if this change unmounted it, clear the folder's flag, and end the change | Isn't done: "It has started, so it can only be finished." |
 
-- **Found merged,** at any step: the worker records the merge and takes the hold, and from then on only Try again is offered. Try again unmounts the volume first, with the same proof, if this change never did, or mounted it again. If another change holds the root, it waits for that one. If no approval stands, as when it was merged by hand while it waited, it is asked for before anything is touched.
+- **Found merged,** at any step: the worker records the merge and takes the hold, and from then on only Try again is offered. Try again unmounts the volume first, with the same proof, if this change never did, or mounted it again. If another change holds the root, it waits for that one. If no approval stands, as when it was merged by hand while it waited, vSphere is asked first. When no VM has the file, the change is done. Otherwise the owner is asked to approve taking this disk off this VM, before anything is touched. That needs no clean plan, as none is applied, but main must have the volume off the instance and still keep it.
 - **Why Reject closes the pull request first:** closed, it can't be merged by hand while the volume is being mounted again. If it can't be closed, or its state can't be confirmed, nothing else is done, and Reject can be pressed again.
 - **An old approval doesn't count again before the merge.** That is how every other change works today: tried again, it is planned again and approved again. After the merge it does count. It covers that disk and that VM, and there is no other way on.
 - **Reject is offered at every stop before the merge,** and runs on the worker, as it may have to reach the instance.
@@ -178,13 +178,15 @@ Detach has its own. Today's Try again (`plan_again!`, then `recover_merge`) ends
 |---|---|---|---|
 | Something holds the volume again | Unmounted by this change, still on the VM | "logs is still on db-1", and who uses it | Stop that, then Try again |
 | db-1 runs, but can't be reached: SSH broken, or it hangs or won't finish starting | Still on the VM | "logs is unmounted, but still on db-1. Fix or turn off db-1, then try again." | Either one. Off, it needs no proof |
-| db-1 won't start, and is off | Still on the VM | Nothing: it doesn't stop here | The disk is taken off |
+| db-1 won't start, and is off | Still on the VM | Nothing, when this change had unmounted it: it doesn't stop here. Else "Start db-1 first, then try again." | The disk is taken off. Else start it, or take the disk off in ESXi, then Try again |
+| It is the console's own instance, merged by hand | Still on the VM | "db-1 runs the console: take logs off it in ESXi, then try again." | It ends once no VM has it |
+| vSphere can't describe a VM | Off db-1, but that VM may have it | "vSphere can't say which disks web-9 has. Look at that in ESXi, then try again." | Try again, once it can |
 | vSphere denies the permission | Still on the VM, and mounted again | See [Permission](#permission) | Add the permission, then Try again |
 | vSphere refuses for another reason, or can't be reached | Still on the VM | "logs is unmounted, but still on db-1", and its reason | Try again |
 | db-1 has a snapshot, taken before or after the merge | Still on the VM, its file now a parent in the chain | "Remove db-1's snapshot in ESXi, then try again." | Try again |
 | The worker dies during or after the detach | On or off | "logs may still be on db-1." | Try again reads it |
 | The VM is gone | No VM has the file | Nothing: it ends as done | It ends |
-| Another VM has the instance's name now, with this disk | On that VM | "db-1 was made again outside the console." It waits for approval, for that VM | Approve it |
+| Another VM has the instance's name now, with this disk | On that VM | "db-1 was made again outside the console. logs is at SCSI unit 4 there." It waits for approval, for that VM and unit, and unmounts it anew. The same when only the unit changed | Approve it |
 | A VM of another name has the disk | On that VM | "web-9 has logs now. Take it off there in ESXi, then try again." | It ends once no VM has it |
 | The file is gone | No VM has it | "logs is off db-1, but its file is gone. Delete it on Disks." | It ends |
 | Its system disk, or anything else of it, was changed in ESXi | Off the VM | Nothing: it ends as done | It ends, and Instances shows the rest |
@@ -280,7 +282,7 @@ An imported or moved instance isn't tried: by the source, it behaves as one with
 
 | Not covered | Proof |
 |---|---|
-| A volume still held in another mount namespace | A CI test of the real script, as root on the runner itself, not in its container: a loop device with ext4, mounted, and held by `unshare --mount --propagation private`. The host's `umount` succeeds; the script must refuse, name the holder and leave the volume mounted. Once the holder ends, it must pass. Then, on the first real use: a throwaway volume with a running container that mounts it, where Detach must stop and name the container |
+| A volume still held in another mount namespace | A CI test of the real script, as root on the runner itself, not in its container: a loop device with ext4, mounted, and held by `unshare --mount --propagation private`. The host's `umount` succeeds; the script must refuse, name the holder and leave the volume mounted. Once the holder ends, it must pass. Then, on the first real use: a throwaway volume with a running container that mounts it, where Detach must stop and name the container. Do it twice on an instance with two volumes: once for the last, and once for the first, whose place in the list the other then takes. |
 | The unwritable folder | The same CI test: a folder with a file in it stops the script before the unmount; an empty one refuses a write from the moment the volume is off; `opw-volume` mounts there again and clears the flag; and no bind mount is left, on success or failure |
 | An imported or moved instance | Specs with their real plans, and a throwaway volume on the first such instance, before one that matters |
 

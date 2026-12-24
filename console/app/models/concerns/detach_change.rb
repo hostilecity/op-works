@@ -7,7 +7,8 @@
 # detach_step: the act it is on, set before the act; nil while the volume is mounted as before. The page, Try again and
 # Reject go by it and by what GitHub says, never by a guess.
 # detach_facts: { "vm" => the instance's vSphere id and "unit" => the volume's SCSI unit, both as the plan that was approved
-# had them; "unmounted" => true from the first unmount until it is mounted again; "holder" => what still used it;
+# had them, or as the owner approved since; "unmounted" => true from right before the first unmount until it is mounted again;
+# "proven" => true once an unmount was proven, until then; "holder" => what still used it;
 # "file_gone" => true; "rejecting" => { "run", "by" } }.
 #
 # Until its merge it can be rejected. From then on it holds its tenant's root (RootHold) and can only be finished.
@@ -42,7 +43,7 @@ module DetachChange
   end
 
   # Mounted again: nothing is left of the unmount.
-  def mounted_again! = detach_step!(nil, unmounted: nil, holder: nil)
+  def mounted_again! = detach_step!(nil, unmounted: nil, proven: nil, holder: nil)
 
   # "Finish detaching logs from db-1 first": how it keeps other changes and runs waiting.
   def detach_first = "Finish detaching #{volume_name} from #{instance_name} first (change ##{id})"
@@ -75,7 +76,7 @@ module DetachChange
   # A volumes run of its own mounts the volume again, from main, which still attaches it: for a change that is over.
   def mount_by_run!(actor:)
     run = Runs.mount_volumes!(tenant: root, name: instance_name, actor:)
-    detach_step!(nil, unmounted: nil, mount_run: run&.id)
+    detach_step!(nil, unmounted: nil, proven: nil, mount_run: run&.id)
   end
 
   # The volumes run that mounts the volume of a change that ended, or the latest after it (Retry).
@@ -105,12 +106,24 @@ module DetachChange
     end
   end
 
-  # The instance was made again outside the console and has the volume's disk: that VM is another than the one approved. The
-  # same plan waits again, for this VM (its fingerprint tells the two apart).
-  def detach_from_another!(vm)
-    fingerprint = Digest::SHA256.hexdigest("#{plan_hash} #{vm}")
-    update!(state: "waiting_for_approval", plan_hash: fingerprint, plan_summary: plan_summary&.merge("plan_hash" => fingerprint), failure: "#{instance_name} was made again outside the console.",
-            detach_facts: detach_facts.merge("vm" => vm), **ChangeRequest::APPROVAL_CLEARED)
+  # Merged, it waits for an approval of this disk on this VM, and nothing else: no plan is applied, so none has to be clean.
+  # Its fingerprint tells one disk's place from another. On another VM, or at another place, nothing this change did to
+  # the volume counts any more.
+  def detach_asks!(vm:, unit:, why:, head: head_sha)
+    moved = [ vm, unit ] != detach_facts.to_h.values_at("vm", "unit")
+    fingerprint = Digest::SHA256.hexdigest([ "detach", volume_path, vm, unit, head ].join(" "))
+    facts = detach_facts.to_h.merge("vm" => vm, "unit" => unit)
+    facts = facts.except("unmounted", "proven", "holder", "mount_failed") if moved
+    update!(state: "waiting_for_approval", plan_hash: fingerprint, plan_summary: plan_summary&.merge("plan_hash" => fingerprint), head_sha: head, base_sha: nil, needs_power_off: false, replan_head_sha: nil,
+            failure: why, detach_step: (detach_step unless moved), detach_facts: facts, **ChangeRequest::APPROVAL_CLEARED)
+  end
+
+  # No VM on the host has the file: it is over, and lets its root go. gone: its file isn't on the datastore either.
+  def detach_done!(gone:)
+    self.class.transaction do
+      update!(state: "applied", failure: nil, replan_head_sha: nil, detach_step: "detached", detach_facts: detach_facts.to_h.except("unmounted", "proven", "holder", "mount_failed").merge("file_gone" => (true if gone)).compact)
+      RootHold.release!(self)
+    end
   end
 
   private

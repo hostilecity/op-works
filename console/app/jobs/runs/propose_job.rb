@@ -97,7 +97,10 @@ module Runs
       end
       if change.merged?
         next_run = change.go_on!(actor: run.starter) if change.approved_plan_hash
-        return next_run ? log.console("Pull request ##{change.pr_number} is merged, and its approval stands: the detach goes on.") : plan_main(change, run, log)
+        return log.console("Pull request ##{change.pr_number} is merged, and its approval stands: the detach goes on.") if next_run
+
+        in_workspace(run) { |workspace| ask_merged(change, run, log, workspace) }
+        return change.applied? ? Runs.refresh_plans!(roots: [ change.root ], actor: Audit::SYSTEM) : nil
       end
 
       RootHold.release!(change) # kept when the merge's answer was lost

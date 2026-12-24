@@ -30,9 +30,10 @@ class FakeDisks
   def removable!(...) = VsphereDisks.allocate.removable!(...)
 
   # An error given as [:after, error] is raised once the disk is off, as when the answer is lost.
-  def take_off(name, path, id:, unit:)
+  def take_off(name, path, id:, unit:, off: false)
     late = @errors[:take_off].is_a?(Array) && @errors[:take_off].first == :after ? @errors.delete(:take_off).last : nil
     call(:take_off) do
+      raise VsphereDisks::NotTaken, "#{name} was off and isn't any more" if off && @vms.fetch(name).power != "poweredOff"
       disk = removable!(@vms.fetch(name), VsphereDisks.file(path), id:, unit:)
       @vms[name] = @vms[name].with(disks: @vms[name].disks - [ disk ])
       @on_take_off&.call

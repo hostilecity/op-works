@@ -87,6 +87,8 @@ module Runs
 
     # The final checks. Nothing is touched, whatever they find.
     def ready_to_detach!(change, run, log, workspace)
+      raise Runs::Failure.new("refused", "#{change.instance_name} runs the console: a volume can't be detached from it") if console_has?(change)
+
       main = clone(log, workspace, depth: nil) # whole: the pull request is merged with it
       run.update_columns(commit_sha: main)
       merge_with_main!(change, log, workspace, again: "ask for it again")
@@ -114,6 +116,7 @@ module Runs
       raise Runs::Failure.new("refused", "Start #{change.instance_name} first, then try again") unless machine.power == "poweredOn"
 
       removable!(change, machine)
+      refuse_unread!(elsewhere!(change)) # after the merge, either would keep the tenant waiting
       log.console("#{change.instance_name} has #{change.volume_path} once, at unit #{change.detach_fact('unit')}, with no snapshot.")
     end
 
@@ -149,7 +152,8 @@ module Runs
       after = @run.log_lines.maximum(:position) || 0
       recap = volume_ansible.unmount(log, workspace, change.root, change.instance_name, change.volume_name, options: [ "--prove", *("--again" if again) ])
       if recap&.finished?
-        change.detach_step!("unmounted", holder: nil)
+        change.detach_step!("unmounted", holder: nil, proven: true)
+        @unmounted_here = true
         return log.console("Unmounted #{change.volume_name} on #{change.instance_name}. It isn't mounted anywhere on #{change.instance_name} any more.")
       end
 
@@ -186,31 +190,24 @@ module Runs
     def mount_again!(change, log, workspace)
       recap = volume_ansible.mount(log, workspace, change.root, change.instance_name, { "name" => change.volume_name, "unit" => change.detach_fact("unit") })
       unless recap&.finished?
-        change.detach_step!("unmounted", mount_failed: true)
+        change.detach_step!("unmounted", mount_failed: true, proven: nil)
         return log.console("Couldn't mount #{change.volume_name} on #{change.instance_name} again.")
       end
 
-      change.detach_step!(nil, unmounted: nil, mount_failed: nil)
+      change.detach_step!(nil, unmounted: nil, proven: nil, mount_failed: nil)
       log.console("Mounted #{change.volume_name} on #{change.instance_name} again. #{change.merged? ? 'Nothing was taken off.' : 'Nothing was merged or taken off.'}")
     rescue Runs::Failure => e
-      change.detach_step!("unmounted", mount_failed: true)
+      change.detach_step!("unmounted", mount_failed: true, proven: nil)
       log.console("Couldn't mount #{change.volume_name} on #{change.instance_name} again: #{e.message}")
     end
 
     # Merged: read again, proven again, and off. What the host has decides, never what an earlier run believed.
     def take_off!(change, log, workspace)
-      return log.console("No VM on the host has #{change.volume_path}: it is off already.") if off_everywhere?(change)
-
-      name = change.instance_name
-      machine = vsphere { disks.machine(name) }
-      raise Runs::Failure.new("error", "vSphere didn't say which disks every VM has: try again") unless machine&.has?(VsphereDisks.file(change.volume_path))
-
-      ask_for_another!(change, machine)
-      removable!(change, machine)
-      refuse_unable!(change, log) # before anything more is unmounted
-      if machine.power == "poweredOff"
+      machine = before_off { still_on(change, log) } or return log.console("No VM on the host has #{change.volume_path}: it is off already.")
+      off = machine.power == "poweredOff"
+      if off
         steps.start(:unmount_volume)
-        log.console("#{name} is off, so nothing there uses #{change.volume_name}.")
+        log.console("#{change.instance_name} is off, so nothing there uses #{change.volume_name}.")
         steps.done(note: :was_off)
       else
         checkout_main!(log, workspace, change) # the clone may still be the pull request's
@@ -218,37 +215,118 @@ module Runs
         unmount_proven!(change, log, workspace)
       end
       steps.start(:detach_volume)
-      request_off!(change, log, workspace)
+      request_off!(change, log, workspace, off:)
     end
 
-    # Whether no VM on the host has the file. Another VM that has it is said, by its name.
-    def off_everywhere?(change)
+    # What stops it before the volume is touched again isn't a failed unmount, when this run has done that already.
+    def before_off
+      yield
+    rescue Runs::Failure
+      steps.start(:detach_volume) if @unmounted_here
+      raise
+    end
+
+    # The VM to take the disk off, or nil when no VM has the file any more.
+    def still_on(change, log)
+      return if off_everywhere?(change)
+
+      name = change.instance_name
+      raise Runs::Failure.new("refused", "#{name} runs the console: take #{change.volume_name} off it in ESXi, then try again") if console_has?(change)
+
+      machine = vsphere { disks.machine(name) }
+      raise Runs::Failure.new("error", "vSphere's answers about #{name} differ: try again") unless machine&.has?(VsphereDisks.file(change.volume_path))
+
+      ask_for_another!(change, machine)
+      removable!(change, machine)
+      refuse_unable!(change, log) # before anything more is unmounted
+      # Off proves nothing of a volume this change never unmounted: its line in fstab, or data not written out.
+      raise Runs::Failure.new("refused", "Start #{name} first, then try again") if machine.power != "poweredOn" && !(machine.power == "poweredOff" && change.detach_fact("proven"))
+
+      machine
+    end
+
+    def console_has?(change) = MoveRequest.console_named?(change.root, change.instance_name)
+
+    # The VMs that have the file, once none but the change's instance has. Another is said by its name.
+    def elsewhere!(change)
       having = vsphere { disks.having(change.volume_path) }
       other = having.names.find { _1 != change.instance_name }
       raise Runs::Failure.new("refused", "#{other} has #{change.volume_name} now. Take it off there in ESXi, then try again") if other
 
-      having.none?
+      having
     end
 
-    # A VM made again under the instance's name isn't the one approved.
+    # A VM the host doesn't describe may have the file.
+    def refuse_unread!(having)
+      return if having.unread.empty?
+
+      raise Runs::Failure.new("error", "vSphere can't say which disks #{having.unread.first(3).to_sentence} #{having.unread.one? ? 'has' : 'have'}. Look at that in ESXi, then try again")
+    end
+
+    # Whether no VM on the host has the file. Not known, it is a failure that names the VM.
+    def off_everywhere?(change)
+      having = elsewhere!(change)
+      return false if having.names.any?
+
+      refuse_unread!(having)
+      true
+    end
+
+    # A VM made again under the instance's name, or the disk at another unit, isn't what was approved.
     def ask_for_another!(change, machine)
-      return if machine.id == change.detach_fact("vm")
+      unit = disk_unit(change, machine)
+      made_again = machine.id != change.detach_fact("vm")
+      return unless made_again || unit != change.detach_fact("unit")
 
-      change.detach_from_another!(machine.id)
-      raise Runs::Failure.new("needs_approval", "#{change.instance_name} was made again outside the console: approve it for that VM. Nothing was taken off")
+      name, at = change.instance_name, "#{change.volume_name} is at SCSI unit #{unit}"
+      why = made_again ? "#{name} was made again outside the console. #{at} there." : "#{at} on #{name} now, moved outside the console."
+      change.detach_asks!(vm: machine.id, unit:, why:)
+      raise Runs::Failure.new("needs_approval", "#{why} Approve it for that. Nothing was taken off")
     end
 
-    def request_off!(change, log, workspace)
+    # Where the VM has the disk, by its file; as recorded when only a snapshot has it, which removable! refuses.
+    def disk_unit(change, machine) = machine.disks.find { _1.chain.include?(VsphereDisks.file(change.volume_path)) }&.unit || change.detach_fact("unit")
+
+    # Merged with no approval that stands, as by hand on GitHub: vSphere is asked first. Off everywhere, it is over. Else the
+    # owner is asked for this disk on this VM. No clean plan is needed: none is applied, and other drift, or a disk that is
+    # half gone, could keep one from ever being made. Main must keep the volume, unattached, or its file could be deleted.
+    def ask_merged(change, run, log, workspace)
+      main = clone(log, workspace)
+      run.update_columns(commit_sha: main)
+      if off_everywhere?(change)
+        change.detach_done!(gone: vsphere { disks.file?(change.volume_path) } == false)
+        return log.console("No VM on the host has #{change.volume_path}: it is off already.")
+      end
+
+      refuse_not_kept!(change, workspace)
+      machine = vsphere { disks.machine(change.instance_name) } or raise Runs::Failure.new("error", "vSphere's answers about #{change.instance_name} differ: try again")
+      change.detach_asks!(vm: machine.id, unit: disk_unit(change, machine), head: main, why: "It was merged on GitHub without your approval.")
+      log.console("#{change.instance_name} still has #{change.volume_path}: waiting for approval to take it off.")
+    end
+
+    def refuse_not_kept!(change, workspace)
+      own = workspace.join("repo", change.target_path)
+      quoted = change.volume_path.to_json
+      raise Runs::Failure.new("refused", "Main still has #{change.volume_name} on #{change.instance_name}. Put main right, then try again") if own.file? && own.read.include?(quoted)
+      return if own.dirname.glob("*.tf").any? { _1.read.include?(quoted) }
+
+      raise Runs::Failure.new("refused", "Main doesn't have #{change.volume_name} any more, so its file could be deleted. Put it back in main, then try again")
+    end
+
+    def request_off!(change, log, workspace, off:)
       change.touched!
       change.detach_step!("detaching")
-      disks.take_off(change.instance_name, change.volume_path, id: change.detach_fact("vm"), unit: change.detach_fact("unit"))
+      disks.take_off(change.instance_name, change.volume_path, id: change.detach_fact("vm"), unit: change.detach_fact("unit"), off:)
       log.console("Took #{change.volume_path} off #{change.instance_name}. Its file is kept.")
     rescue VsphereDisks::Denied => e
       log.console("vSphere denied it: #{e.message}")
       change.detach_step!("unmounted")
       mount_again!(change, log, workspace)
       raise Runs::Failure.new("refused", PERMISSION)
-    rescue VsphereDisks::Fault, VsphereDisks::NotTaken => e
+    rescue VsphereDisks::NotTaken => e
+      change.detach_step!("unmounted")
+      raise Runs::Failure.new("error", "#{e.message}: try again")
+    rescue VsphereDisks::Fault => e
       change.detach_step!("unmounted")
       raise Runs::Failure.new("error", vsphere_said(e))
     rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
@@ -264,15 +342,11 @@ module Runs
     # Off: the hold goes with the change, whatever else is left to say.
     def detached!(change, log, workspace)
       steps.start(:detach_volume)
-      raise Runs::Failure.new("error", "vSphere didn't say which disks every VM has: try again") unless off_everywhere?(change)
+      raise Runs::Failure.new("error", "#{change.instance_name} still has #{change.volume_name}: try again") unless off_everywhere?(change)
 
-      change.detach_step!("detached", unmounted: nil, holder: nil)
+      change.detach_step!("detached", unmounted: nil, proven: nil, holder: nil)
       save_what_terraform_read(change, log, workspace)
-      gone = vsphere { disks.file?(change.volume_path) } == false
-      ChangeRequest.transaction do
-        change.update!(state: "applied", failure: nil, detach_facts: change.detach_facts.merge("file_gone" => (true if gone)).compact)
-        RootHold.release!(change)
-      end
+      change.detach_done!(gone: vsphere { disks.file?(change.volume_path) } == false)
       steps.done
     end
 

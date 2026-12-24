@@ -34,6 +34,23 @@ RSpec.describe "Detach runs" do
     Instance.create!(tenant: "legacy/fleet", name: "db-1", address: "module.db-1", in_git: true, in_state: true, power_state: "on")
     pull
     plan_json(detach_plan)
+    kept_on_main!
+  end
+
+  # Main once it is merged: db-1's file without the volume, and its volumes file with it.
+  def kept_on_main!(attached: [ data ], kept: [ logs.except("unit") ])
+    own = Generated::InstanceFile.new(tenant: "legacy/fleet", **values.merge("volumes" => attached).symbolize_keys)
+    left = Generated::VolumesFile.new(tenant: "legacy/fleet", name: "db-1", volumes: [ logs.except("unit") ])
+    FileUtils.mkdir_p(fake.join("files", own.path).dirname)
+    fake.join("files", own.path).write(own.content)
+    kept.any? ? fake.join("files", left.path).write(left.content) : FileUtils.rm_f(fake.join("files", left.path))
+  end
+
+  def service_on_logs!
+    services = Generated::ServicesFile.new(tenant: "legacy/fleet", name: "db-1", services: { "docker" => {}, "postgres" => { "app_user" => "app", "app_databases" => %w[app], "app_password" => { "secret" => "APP_PASSWORD" }, "data_volume" => "logs" } }, catalog: ServiceCatalog.new(Rails.root.join("..")))
+    fake.join("files", services.path).write(services.content)
+    FileUtils.mkdir_p(fake.join("files/ansible"))
+    FileUtils.cp_r(Rails.root.join("../ansible/roles"), fake.join("files/ansible"))
   end
 
   def json = { "Content-Type" => "application/json" }
@@ -104,7 +121,7 @@ RSpec.describe "Detach runs" do
 
   # As main has it, with the root held, once GitHub merged.
   def merged!(step, unmounted: true)
-    died(merge_sha:, merged_at: Time.current, detach_step: step, detach_facts: change.detach_facts.merge("unmounted" => (true if unmounted)).compact)
+    died(merge_sha:, merged_at: Time.current, detach_step: step, detach_facts: change.detach_facts.merge("unmounted" => (true if unmounted), "proven" => (true if unmounted)).compact)
     RootHold.take!(change, change.held_roots)
     guest.mounted = !unmounted
   end
@@ -157,10 +174,14 @@ RSpec.describe "Detach runs" do
         -> { host.vm!("db-1", system, data_disk, logs_disk, id: "vm-2") } => "db-1 isn't the VM it was: it was made again since",
         -> { host.vm!("db-1", system, data_disk) } => "db-1 has 0 disks with #{file}, not one",
         -> { host.vms = {} } => "vSphere has no VM called db-1",
+        -> { host.unread = [ "web-9" ] } => "vSphere can't say which disks web-9 has. Look at that in ESXi, then try again",
+        -> { host.vm!("web-9", system, logs_disk, id: "vm-9") } => "web-9 has logs now. Take it off there in ESXi, then try again",
         -> { host.errors[:machine] = VsphereGuestinfo::Error.new("the host answered HTTP 503: busy") } => "vSphere said: busy",
         -> { plan_json(detach_plan(extra: [ other ])) } => "The plan would also update module.lb.cloudflare_record.this[0]. Finish the other change first, then try again",
         -> { plan_json(detach_plan(id: "vm-2")) } => "db-1 was made again, or its disks were moved, since this was approved: try again" }.each do |wrong, why|
+        host.vms = {}
         host.vm!("db-1", system, data_disk, logs_disk)
+        host.unread = []
         host.errors = {}
         plan_json(detach_plan)
         change.update_columns(state: "applying", failure: nil)
@@ -179,12 +200,44 @@ RSpec.describe "Detach runs" do
       nothing_done("The console's ESXi user needs the permission to remove disks: add it, then try again")
     end
 
+    it "stops on the console's own instance" do
+      allow(MoveRequest).to receive(:console_named?).with("legacy/fleet", "db-1").and_return(true)
+      apply!
+      nothing_done("db-1 runs the console: a volume can't be detached from it")
+    end
+
+    it "holds the root's lock from the final checks until the disk is off" do
+      held = false
+      allow(Runs::TerraformLock).to receive(:hold).with("legacy/fleet").and_wrap_original { |hold, root, &work| hold.call(root) { (held = true) && work.call.tap { held = false } } }
+      seen = {}
+      allow(host).to receive(:machine).and_wrap_original { |read, *args| (seen[:checks] = held) && read.call(*args) }
+      guest.before_unmount = -> { seen[:unmount] = held }
+      host.on_take_off = -> { (seen[:off] = held) && plan_json(nothing) }
+      expect(apply!.state).to eq("applied")
+      expect(seen).to eq(checks: true, unmount: true, off: true)
+    end
+
+    it "mounts the volume again when a later change takes a stopped one's place" do
+      guest.mounts = false
+      guest.says = [ "couldn't unmount /srv/logs: something still uses it" ]
+      apply!
+      expect(change).to have_attributes(state: "failed", unmounted?: true)
+      later = ChangeRequest.create!(root: "legacy/fleet", title: "Later", kind: "volume_detach", volume_path: path, files:, state: "proposing", **ChangeRequest.requested_by(operator))
+      change.superseded!(by: later, actor: operator)
+      expect(change.reload).to have_attributes(state: "superseded", unmounted?: false)
+      expect(change.mount_run).to eq(Run.find_by!(job_type: "volumes", root: "legacy/fleet"))
+    end
+
+    it "can't be approved while a service has data on the volume" do
+      waiting = change.tap { _1.update_columns(state: "waiting_for_approval") }
+      InstanceService.create!(tenant: "legacy/fleet", name: "db-1", state: "generated", services: { "docker" => {}, "postgres" => { "data_volume" => "logs" } }, commit_sha: main_sha, synced_at: Time.current)
+      StoredCatalog.record!(catalog: ServiceCatalog.new(Rails.root.join("..")), commit_sha: main_sha)
+      expect(waiting.volume_in_use).to include("PostgreSQL", "Reject this change.")
+      expect(waiting.approve!(actor: operator, plan_hash: waiting.plan_hash)).to be(false)
+    end
+
     it "stops when a service's data is on the volume on main" do
-      services = Generated::ServicesFile.new(tenant: "legacy/fleet", name: "db-1", services: { "docker" => {}, "postgres" => { "app_user" => "app", "app_databases" => %w[app], "app_password" => { "secret" => "APP_PASSWORD" }, "data_volume" => "logs" } }, catalog: ServiceCatalog.new(Rails.root.join("..")))
-      FileUtils.mkdir_p(fake.join("files", services.path).dirname)
-      fake.join("files", services.path).write(services.content)
-      FileUtils.mkdir_p(fake.join("files/ansible"))
-      FileUtils.cp_r(Rails.root.join("../ansible/roles"), fake.join("files/ansible"))
+      service_on_logs!
       apply!
       nothing_done("PostgreSQL data directory is on /srv/logs: it can't be detached while a service uses it")
     end
@@ -352,6 +405,57 @@ RSpec.describe "Detach runs" do
       expect(try_again!).to have_attributes(state: "waiting_for_approval", head_sha: merge_sha)
       expect(change.approve!(actor: operator, plan_hash: change.plan_hash)).to be_truthy
       expect(apply!.state).to eq("applied")
+    end
+
+    describe "with no approval that stands" do
+      before { died(approved_plan_hash: nil, approved_head_sha: nil) && merged_by_hand }
+
+      it "asks for that disk on that VM, whatever else a plan would change" do
+        plan_json(detach_plan(extra: [ other ]))
+        expect(try_again!(main: merge_sha)).to have_attributes(state: "waiting_for_approval", merge_sha:, head_sha: merge_sha, detach_facts: { "vm" => "vm-1", "unit" => 2 })
+        expect([ says[1], held?, guest.calls ]).to eq([ "It was merged on GitHub without your approval.", true, [] ])
+        expect(change.approve!(actor: operator, plan_hash: change.plan_hash)).to be_truthy
+        expect(apply!.state).to eq("applied")
+        expect([ off?, held? ]).to eq([ true, false ])
+      end
+
+      it "is over when no VM has the disk any more" do
+        host.vm!("db-1", system, data_disk)
+        plan_json(detach_plan(extra: [ other ]))
+        expect(try_again!).to have_attributes(state: "applied", merge_sha:, detach_step: "detached", failure: nil)
+        expect([ held?, guest.calls, tool_calls("terraform") ]).to eq([ false, [], [] ])
+        expect(Run.where(job_type: "plan", root: "legacy/fleet").count).to eq(1)
+        expect(page.status).to eq([ "ok", "Done" ])
+      end
+
+      it "asks nothing while main has the volume on the instance, or nowhere" do
+        kept_on_main!(attached: [ data, logs ])
+        expect(try_again!).to have_attributes(state: "failed", failure: "Main still has logs on db-1. Put main right, then try again")
+        kept_on_main!(kept: [])
+        expect(try_again!).to have_attributes(state: "failed", failure: "Main doesn't have logs any more, so its file could be deleted. Put it back in main, then try again")
+        expect(guest.calls).to be_empty
+      end
+
+      it "stops when vSphere has the disk on the instance, then has no such instance" do
+        allow(host).to receive(:machine).and_return(nil)
+        expect(try_again!.failure).to eq("vSphere's answers about db-1 differ: try again")
+      end
+    end
+
+    it "stops when a service's data is on the volume, before it is unmounted" do
+      service_on_logs!
+      merged_by_hand
+      expect(apply!.failure).to eq("PostgreSQL data directory is on /srv/logs: it can't be detached while a service uses it")
+      expect([ guest.calls, off?, held? ]).to eq([ [], false, true ])
+    end
+
+    it "doesn't take an instance that is off for one this change unmounted it on" do
+      merged_by_hand
+      host.vm!("db-1", system, data_disk, logs_disk, power: "poweredOff")
+      expect(apply!.failure).to eq("Start db-1 first, then try again")
+      expect([ guest.calls, host.calls.include?(:take_off) ]).to eq([ [], false ])
+      host.vm!("db-1", system, data_disk, logs_disk)
+      expect(try_again!.state).to eq("applied")
     end
 
     it "found when it is tried again, after a stop, goes on and unmounts the volume again" do
@@ -557,11 +661,75 @@ RSpec.describe "Detach runs" do
         expect(try_again!.failure).to eq("web-9 has logs now. Take it off there in ESXi, then try again")
       end
       host.vms.delete("web-9")
-      host.unread = [ "77" ]
-      expect(try_again!.failure).to eq("vSphere didn't say which disks every VM has: try again")
+      host.unread = [ "web-8" ]
+      expect(try_again!.failure).to eq("vSphere can't say which disks web-8 has. Look at that in ESXi, then try again")
       host.unread = []
       plan_json(nothing)
       expect(try_again!.state).to eq("applied")
+    end
+
+    it "never takes a disk off a VM that was off when it was read and is on by then" do
+      merged!("unmounted")
+      host.vm!("db-1", system, data_disk, logs_disk, power: "poweredOff")
+      allow(host).to receive(:take_off).and_wrap_original do |take, *args, **more|
+        host.vm!("db-1", system, data_disk, logs_disk)
+        take.call(*args, **more)
+      end
+      expect(try_again!.failure).to eq("db-1 was off and isn't any more: try again")
+      expect(off?).to be(false)
+      allow(host).to receive(:take_off).and_call_original
+      expect(try_again!.state).to eq("applied")
+      expect(guest.calls).to eq([ [ :unmount, "--prove", "--again" ] ])
+    end
+
+    it "needs db-1 on again once the volume was mounted again" do
+      host.errors[:take_off] = [ VsphereDisks::TaskDenied.new("Permission to perform this operation was denied.") ]
+      apply!
+      host.vm!("db-1", system, data_disk, logs_disk, power: "poweredOff")
+      expect(try_again!.failure).to eq("Start db-1 first, then try again")
+      expect(off?).to be(false)
+    end
+
+    it "leaves the console's own instance to be finished in ESXi, and ends once it is" do
+      merged!("unmounted")
+      allow(MoveRequest).to receive(:console_named?).and_return(true)
+      expect(try_again!.failure).to eq("db-1 runs the console: take logs off it in ESXi, then try again")
+      host.vm!("db-1", system, data_disk)
+      expect(try_again!.state).to eq("applied")
+    end
+
+    it "doesn't call it a failed unmount when another VM has the disk", :records_steps do
+      merge_and = -> { host.vm!("web-9", system, logs_disk, id: "vm-9") }
+      stub_request(:put, "https://api.github.com/repos/hostilecity/op-works/pulls/42/merge").to_return { merge_and.call && { status: 200, body: { merged: true, sha: merge_sha }.to_json, headers: json } }
+      apply!
+      expect(says).to eq([ "Couldn't detach logs", safe, "web-9 has logs now. Take it off there in ESXi, then try again" ])
+      expect(steps_of(change).last).to start_with("detach_volume")
+    end
+
+    it "doesn't end while a VM still has the file after it was taken off, or can't be read" do
+      merged!("unmounted")
+      real = host.method(:having)
+      reads = 0
+      allow(host).to receive(:having) { |file| (reads += 1) == 2 ? VsphereDisks::Having.new(names: [ "db-1" ], unread: []) : real.call(file) }
+      expect(try_again!).to have_attributes(state: "failed", failure: "db-1 still has logs: try again")
+      expect(held?).to be(true)
+      host.unread = [ "web-8", "web-9" ]
+      expect(try_again!).to have_attributes(state: "failed", failure: "vSphere can't say which disks web-8 and web-9 have. Look at that in ESXi, then try again")
+      host.unread = []
+      expect(try_again!.state).to eq("applied")
+    end
+
+    it "asks again for a disk at another unit, and forgets the unmount" do
+      { "vm-2" => "db-1 was made again outside the console. logs is at SCSI unit 4 there.", "vm-1" => "logs is at SCSI unit 4 on db-1 now, moved outside the console." }.each do |vm, why|
+        RootHold.delete_all
+        change.update_columns(state: "applying", approved_plan_hash: change.plan_hash, approved_head_sha: approved_sha, detach_facts: { "vm" => "vm-1", "unit" => 2 })
+        merged!("unmounted")
+        host.vm!("db-1", system, data_disk, FakeDisks.disk(4, file), id: vm)
+        expect(try_again!).to have_attributes(state: "waiting_for_approval", failure: why, unmounted?: false, detach_facts: { "vm" => vm, "unit" => 4 })
+        expect(change.approve!(actor: operator, plan_hash: change.plan_hash)).to be_truthy
+        expect(apply!.state).to eq("applied")
+        expect(guest.calls.last).to eq([ :unmount, "--prove" ])
+      end
     end
 
     it "waits for approval for the VM that has the instance's name now" do
@@ -570,7 +738,7 @@ RSpec.describe "Detach runs" do
       host.vm!("db-1", system, data_disk, logs_disk, id: "vm-2")
       expect(try_again!).to have_attributes(state: "waiting_for_approval", approved_plan_hash: nil, merge_sha:)
       expect(change.plan_hash).not_to eq(was)
-      expect(page.notice.now).to eq("db-1 was made again outside the console.")
+      expect(page.notice.now).to eq("db-1 was made again outside the console. logs is at SCSI unit 2 there.")
       expect([ held?, change.reject!(actor: operator), change.approve!(actor: operator, plan_hash: was) ]).to eq([ true, false, false ])
       expect(change.approve!(actor: operator, plan_hash: change.plan_hash)).to be_truthy
       expect(apply!.state).to eq("applied")
@@ -653,6 +821,7 @@ RSpec.describe "Detach runs" do
       stub_request(:post, "https://api.github.com/repos/hostilecity/op-works/pulls").to_return(status: 201, body: { number: 42, html_url: "https://github.com/hostilecity/op-works/pull/42" }.to_json, headers: json)
       FileUtils.mkdir_p(fake.join("files", instance_file.path).dirname)
       fake.join("files", instance_file.path).write(instance_file.content)
+      FileUtils.rm_f(Dir[fake.join("files/tf-config/projects/fleet/volumes_*")]) # nothing detached yet
     end
 
     def propose

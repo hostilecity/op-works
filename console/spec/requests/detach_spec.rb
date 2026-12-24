@@ -244,10 +244,10 @@ RSpec.describe "Detach a volume", :signed_in, type: :request do
     end
 
     it "asks again for a VM made again, with no Reject" do
-      show(change!("waiting_for_approval", merge_sha: "8" * 40, merged_at: 2.minutes.ago, failure: "db-1 was made again outside the console."), "made-again")
+      show(change!("waiting_for_approval", merge_sha: "8" * 40, merged_at: 2.minutes.ago, failure: "db-1 was made again outside the console. logs is at SCSI unit 4 there."), "made-again")
       expect(text("#detach_started")).to eq("It has started, so it can only be finished.")
       expect(page.css(".chg-act button").map(&:text)).to eq([ "Approve" ])
-      expect(card.first).to eq("db-1 was made again outside the console.")
+      expect(card.first).to eq("db-1 was made again outside the console. logs is at SCSI unit 4 there.")
     end
 
     it "says what a rejected one left, and that one is being rejected" do
