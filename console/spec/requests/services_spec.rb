@@ -302,7 +302,8 @@ RSpec.describe "Services", :signed_in, type: :request do
       ServiceSecret.put!(name: "UNUSED_SECRET", value: "a value that stays hidden", actor: operator)
       get service_secrets_path
       expect(response.headers["Cache-Control"]).to include("no-store")
-      expect(page.text).to include("CMDB_DB", "fleet", "Not set: runs of fleet are refused", "UNUSED_SECRET", "No instance's services", "by #{operator.email}")
+      expect(page.at_css("#secret_CMDB_DB").text.squish).to eq("CMDB_DB Used by fleet Not set Runs of fleet are refused")
+      expect(page.at_css("#secret_UNUSED_SECRET").text.squish).to match(/\AUNUSED_SECRET Used by No instance's services Set .+ UTC, by #{Regexp.escape(operator.email)} Remove\z/)
       expect(response.body).not_to include("a value that stays hidden")
     end
 
