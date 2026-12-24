@@ -321,11 +321,17 @@ RSpec.describe "Tenant access", :signed_in, type: :request do
     failed = sync.("failed")
     get tenant_path("shadetree", tab: "access")
     expect(page.at_css("#alias_sync_failed").text.squish).to start_with("Reading OPNsense's aliases failed 5 minutes ago: ")
-    RunLog.new(failed).console("Failed: OPNsense answered HTTP 403 for its aliases")
+    RunLog.new(failed).console("Failed: OPNsense refused the console's key (HTTP 403)")
     Run.create!(job_type: "alias_sync", parameters: {}, state: "running", heartbeat_at: Time.current, **Run.starter_columns(Audit::SYSTEM)) # not known yet
     get tenant_path("shadetree", tab: "access")
-    expect(page.at_css("#alias_sync_failed").text.squish).to eq("Reading OPNsense's aliases failed 5 minutes ago: OPNsense answered HTTP 403 for its aliases. See the run")
+    expect(page.at_css("#alias_sync_failed").text.squish).to eq("Reading OPNsense's aliases failed 5 minutes ago: OPNsense refused the console's key (HTTP 403). See the run")
     expect(page.at_css("#alias_sync_failed a")["href"]).to eq(run_path(failed))
+    Run.where(state: "running").delete_all
+    get root_path # the Overview and the bell say the same
+    expect(page.at_css(".you").text.squish).to include("OPNsense refused the console's key (HTTP 403)")
+    expect(page.at_css(".bell-item").text.squish).to include("Couldn't read the firewall's aliases OPNsense refused the console's key (HTTP 403), ")
+    RunLog.new(failed).console("Failed: fw.example.net's certificate (SHA-256 #{"ab" * 32}) isn't the pinned one: nothing was sent")
+    expect(OpnsenseAlias.why_failed(failed)).to eq("fw.example.net's certificate isn't the pinned one: nothing was sent")
     sync.("succeeded")
     get tenant_path("shadetree", tab: "access")
     expect(page.at_css("#alias_sync_failed")).to be_nil

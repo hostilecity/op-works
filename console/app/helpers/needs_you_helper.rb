@@ -134,8 +134,10 @@ module NeedsYouHelper
 
   def needs_you_run_item(run)
     title = RunTitle.new(run, change: nil, failure: nil).to_s
-    Item.new(level: :fail, title:, tenant: run.root, detail: "#{run.failure_text.downcase_first}, #{clock(run.finished_at || run.updated_at)}; not run again since", href: run_path(run), action: "Log",
-             brief: [ title, run.failure_text.upcase_first, "Look into it" ])
+    why = run.job_type == "alias_sync" ? OpnsenseAlias.why_failed(run) : run.failure_text
+    # OPNsense's own name keeps its capitals.
+    Item.new(level: :fail, title:, tenant: run.root, detail: "#{why.start_with?("OPNsense") ? why : why.downcase_first}, #{clock(run.finished_at || run.updated_at)}; not run again since", href: run_path(run), action: "Log",
+             brief: [ title, why.upcase_first, "Look into it" ])
   end
 
   # "a, b and c", or the first three and how many more.

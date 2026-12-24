@@ -76,7 +76,7 @@
     <% end %>
     <% unless tenant.legacy? %>
       <% if (failed = OpnsenseAlias.failed_sync) %>
-        <p class="sync-failed" id="alias_sync_failed"><%= status(:warn, "") %><span>Reading OPNsense's aliases failed <%= time_ago(failed.finished_at || failed.created_at) %>: <%= (failed.failure_said || failed.failure_text).delete_suffix(".") %>. <%= link_to "See the run", run_path(failed), class: "lk" %></span></p>
+        <p class="sync-failed" id="alias_sync_failed"><%= status(:warn, "") %><span>Reading OPNsense's aliases failed <%= time_ago(failed.finished_at || failed.created_at) %>: <%= OpnsenseAlias.why_failed(failed) %>. <%= link_to "See the run", run_path(failed), class: "lk" %></span></p>
       <% end %>
       <div class="mt-2.5 flex flex-wrap items-center gap-1 text-xs text-muted">
         <span><%= (synced = OpnsenseAlias.last_synced_at) ? "Aliases synced from OPNsense #{time_ago_in_words(synced)} ago" : "OPNsense's aliases haven't been read yet" %> ·</span>
