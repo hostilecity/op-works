@@ -9,7 +9,7 @@ class TenantPage
   # No Backups tab (owner, 2026-12-17): backups are on each VM's PostgreSQL tab, and its Services signal says when they
   # need attention.
   TABS = { "vms" => "Instances", "access" => "Access", "activity" => "Activity" }.freeze
-  # The Activity tab's changes and other activity, newest first; the rest are on Activity, filtered to the tenant.
+  # The Activity tab's changes and its checks and backups, newest first; the rest are on Activity, filtered to the tenant.
   RECENT = 5
 
   attr_reader :tenant
