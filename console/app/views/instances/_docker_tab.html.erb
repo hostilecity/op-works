@@ -24,7 +24,7 @@
           <% read.containers.each do |container| %>
             <% color, kind, words = docker_row(container) %>
             <% opener = "container_#{container.name}" %>
-            <li class="tn c-dk" id="<%= opener %>">
+            <li class="tn c-ct" id="<%= opener %>">
               <%= link_to "", instance_path(instance, tab: "docker", dialog: "container", container: container.name), class: "hit", id: "#{opener}_details", "aria-label": "Details of #{container.name}" %>
               <div class="who"><%= list_tile(:services, color) %><span><strong><%= container.name %></strong><% if (says = docker_kind(container)) %> <small><%= says %></small><% end %></span></div>
               <div class="sta"><%= list_status(kind, words, detail: docker_since(container)) %></div>
