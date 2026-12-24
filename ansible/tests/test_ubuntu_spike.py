@@ -316,6 +316,10 @@ class SpikeTest(unittest.TestCase):
         content = spike.scrub("\n".join([*written, "at 10.27.0.77.example.net", "vm-10.27.0.78_x", "host.10.27.0.79"]), spike.Settings())
         self.assertEqual(content.splitlines(), ["***"] * len(written) + ["at <address>.example.net", "vm-<address>_x", "host.<address>"])
 
+    def test_ubuntus_package_versions_stay(self):
+        self.step("build")
+        self.assertEqual(spike.scrub("openssl 3.5.5-1ubuntu0.26.04.1 7.0.0-10.10", spike.Settings()), "openssl 3.5.5-1ubuntu0.26.04.1 7.0.0-10.10")
+
     def test_nothing_is_written_when_something_private_is_left(self):
         self.step("build")
         for left in (PASSWORD, "10.27.0.77", "00:0c:29:ab:cd:ef"):

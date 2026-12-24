@@ -701,7 +701,7 @@ PRIVATE = [
     (r"\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b", "<mac>"),
     (r"\b[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\b", "<id>"),
     (r"\b[0-9a-f]{32}\b", "<id>"),
-    (r"(?<!\d)(?:\d{1,3}\.){3}\d{1,3}", "<address>"),  # also inside a longer name
+    (r"(?<!\d)(?<!ubuntu)(?:\d{1,3}\.){3}\d{1,3}", "<address>"),  # also inside a longer name, but not 1ubuntu0.26.04.1
     (r"(?<![\w:])(?:[0-9a-fA-F]{1,4}:){3,7}[0-9a-fA-F]{1,4}(?![\w:])", "<address>"),
     (r"(?<![\w:])[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4})*::(?:[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4})*)?(?![\w:])", "<address>"),
 ]
