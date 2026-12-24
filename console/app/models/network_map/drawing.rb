@@ -201,9 +201,9 @@ class NetworkMap::Drawing
     end
   end
 
-  # The gap to cross Protected by: one with no line down it and room for one more, the nearest of those.
+  # The gap to cross Protected by: one with room for one more, the nearest, or the next to it when a line goes down that.
   def gap_between(a, b, used)
-    (0..([ rows, MIN_ROWS ].max - 2)).min_by { |row| [ used[row] / 3, stacked_rows.include?(row) ? 1 : 0, (row - ((a.row + b.row) / 2.0)).abs ] }
+    (0..([ rows, MIN_ROWS ].max - 2)).min_by { |row| [ used[row] / 3, (row - ((a.row + b.row) / 2.0)).abs + (stacked_rows.include?(row) ? 0.75 : 0) ] }
   end
 
   # The rows of Protected with a line down to the next.
