@@ -19,7 +19,7 @@ module InstancePageHelper
   # The banner: the most urgent thing here that needs the owner, as shared/_banner's locals, or nil.
   def instance_banner
     status = instance_row.status
-    own = { kind: status.kind, title: status.label, detail: status.detail, path: instance_status_path(instance_row), go: status.kind == :wait ? "Review" : "Look into it" } if status.needs_you?
+    own = { kind: status.kind, title: status.label, detail: [ status.detail, ("#{status.others} more #{'thing'.pluralize(status.others)} to look at" if status.others.positive?) ].compact.join(". ").presence, path: instance_status_path(instance_row), go: status.kind == :wait ? "Review" : "Look into it" } if status.needs_you?
     others = instance_troubles.select { _1.kind.in?(ONLY_IN_BELL) }.map do |found|
       { kind: found.level == :fail && found.kind != :stopped ? :bad : :warn, title: format(NeedsYouHelper::TROUBLES.fetch(found.kind).one, @instance.name), detail: found.detail,
         path: (found.href unless found.kind == :stopped), go: "Look into it" }
@@ -55,7 +55,7 @@ module InstancePageHelper
 
   # What it runs and how old its image is, or the system vSphere names for one that isn't from an image.
   def instance_system_fact
-    return instance_system(@instance, { @instance.ovf_path => @instance.image }) if ImageFamilies[@instance.family]
+    return instance_system(@instance, { @instance.ovf_path => @instance.image }, newer: rebuild_up_to_date?(@instance, @rebuild || RebuildRequest.new(instance: @instance)) == false) if ImageFamilies[@instance.family]
 
     @instance.os || "Not known"
   end
@@ -145,7 +145,7 @@ module InstancePageHelper
   def disks_health(signal)
     soonest = instance_disk_series.values.compact.filter_map(&:full_at).min
     words = case signal.level
-    when :ok then soonest&.before?(5.years.from_now) ? "Not full before #{soonest.utc.strftime('%B %Y')}" : "Enough room"
+    when :ok then soonest&.before?(1.year.from_now) ? "Not full before #{soonest.utc.strftime('%B %Y')}" : "Enough room"
     when :none then signal.subject ? signal.detail : "Not measured yet"
     else [ signal.words, (signal.detail.downcase_first if signal.level == :fail) ].compact.join(", ")
     end
