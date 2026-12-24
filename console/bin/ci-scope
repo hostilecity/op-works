@@ -35,9 +35,10 @@ module CiScope
     "infra-ci.yml" => {
       # cloud-init's module puts the volumes role's script in user data, so terraform test reads it.
       "terraform" => Area.new([ "Terraform fmt and validate" ], [ "tf-config/**/*", "ansible/roles/volumes/files/opw-volume.sh", "images/spike-ubuntu2604/clone/*" ]),
-      "packer" => Area.new([ "Packer validate" ], [ "images/**/*", "console/config/ansible-requirements.txt" ]),
+      "packer" => Area.new([ "Packer validate", "Hardening role in containers" ], [ "images/**/*", "console/config/ansible-requirements.txt" ]),
       # The inventory reads the instance files, tests/test_services_restart.py the image's base.sh, and
-      # tests/test_firewall_inventory.py and tests/test_ubuntu_spike.py the scripts they test.
+      # tests/test_firewall_inventory.py and tests/test_ubuntu_spike.py the scripts they test, and
+      # tests/test_harden_role.py the image's role.
       "ansible" => Area.new([ "ansible-lint", "Volume scripts on real mounts" ], [ "ansible/**/*", "tf-config/{projects,tenants}/*/instance_*", "images/ansible.cfg", "images/harden.yml", "images/roles/**/*", "images/scripts/base.sh", "docs/runbooks/firewall-cleanup/*.py", "images/spike-ubuntu2604/*", "images/check-clone.sh" ])
     }
   }.freeze
