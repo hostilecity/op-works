@@ -176,7 +176,7 @@ RSpec.describe "Deleting a legacy tenant", :signed_in, type: :request do
 
       get tenants_path
       dump("legacy-delete-tenants-after")
-      names = page.css(".tenants-table tbody .c-name").map { _1.text.squish }
+      names = page.css(".tl .who strong").map { _1.text.squish }
       expect(names).not_to include("fleet (Legacy) Legacy")
       expect(page.at_css("a[href='#{tenants_path(deleted: 1, anchor: 'deleted_heading')}']").text).to eq("Show deleted (1)")
       expect(page.at_css("#deleted_heading")).to be_nil

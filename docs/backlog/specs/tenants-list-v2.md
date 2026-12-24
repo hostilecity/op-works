@@ -31,6 +31,25 @@ How many instances and networks there are; Create tenant; a search by tenant, in
 - **Room left** goes to Create tenant, where it decides something.
 - The help text.
 
+## As built
+
+**The status** is the first of these that is true. It leads to where it is acted on.
+
+1. A change that didn't finish, then an instance's failure, as Instances shows it.
+2. A change to approve, then an interface to assign.
+3. Setting up, or Deleting.
+4. Not ready yet, then an instance's warning, then two places left or fewer.
+5. Not read yet, All off, Ready (no instance), or Healthy. An empty legacy tenant says that it can be deleted.
+
+Needs attention shows 1, 2 and 4. **An instance that is off isn't a failure here:** its block and "1 off" say so, as drawn.
+
+- **Places** count what `Tenant#vm_count` counts, so an instance that is requested or moving here takes one, "on the way", and so does one that a legacy tenant of the same name still has on this network.
+- **Public addresses** are the hostnames in the services files. A tunnel's belong to the tenant of the instance they lead to, not to the tunnel's.
+- **Setting up** has no time: nothing records how long one takes.
+- **When a tenant can't be created now,** a short reason takes the button's place and leads to Create tenant, which says it in full.
+- **Show deleted** stays, under the list, when a legacy tenant was deleted: nothing else leads to those pages.
+- **Between a phone and 1180 px** the mockup's columns don't fit beside the menu: first what is reserved goes, then the addresses, then rows are cards from 960 px down.
+
 ## Acceptance criteria
 
 - The built screen matches the mockup at 1400 and 390 px.
