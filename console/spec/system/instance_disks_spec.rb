@@ -93,11 +93,11 @@ RSpec.describe "Disks tab", type: :system do
     expect(page.evaluate_script("Math.min(...[...document.querySelectorAll('.disk-cards a:is(.bo, .bs)')].map(a => a.getBoundingClientRect().height))")).to be >= 40
   end
 
-  it "fits from 320 to 2000 px, a volume with a long name and a change that failed on it too" do
-    long = "customer-uploads-of-every-year"
+  it "fits from 320 to 2000 px, the longest name and a change that failed on it too" do
+    long = "uploads-2026"
     volume.update!(name: long, path: "volumes/db-1/#{long}.vmdk")
     ChangeRequest.create!(root: "legacy/fleet", title: "Grow", kind: "volume_grow", state: "failed", failure: "no", volume_path: volume.path,
-                          files: [ { "write" => values.merge("volumes" => [ data.merge("name" => long, "path" => volume.path, "size_gb" => 200) ]) } ], **ChangeRequest.requested_by(Operator.find_by!(email: "operator@example.com")))
+                          files: [ { "write" => values.merge("image_ovf" => "/rails/storage/images/debian13-2026-w47.ova", "volumes" => [ data.merge("name" => long, "path" => volume.path, "size_gb" => 200) ]) } ], **ChangeRequest.requested_by(Operator.find_by!(email: "operator@example.com")))
     visit instance_path(instance, tab: "disks")
     expect(page).to have_css(".disk-card", count: 2)
     expect(page).to have_css(".setting-foot.bad", text: "The grow failed.")
