@@ -5,7 +5,10 @@
 # the test boot checks.
 # shellcheck disable=SC2016 # ${distro_codename} is unattended-upgrades's own
 set -eu
-[ "${HARDEN_TEST:-}" = 1 ] && [ -e /.dockerenv ] || { echo "Only in a container that is thrown away: it changes the system it runs on." >&2; exit 2; }
+if [ "${HARDEN_TEST:-}" != 1 ] || [ ! -e /.dockerenv ]; then
+  echo "Only in a container of CI's own, thrown away after: it changes the system it runs on." >&2
+  exit 2
+fi
 
 export DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8 ANSIBLE_CONFIG=/images/ansible.cfg
 export SYSTEMD_OFFLINE=1 # units are enabled, and none is started
