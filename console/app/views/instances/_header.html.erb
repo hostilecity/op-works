@@ -1,0 +1,21 @@
+<%# An instance's name, state and tenant, and what can be done to it from every tab (NEW-LOOK). An action that can't be done
+    now says why in its place. %>
+<%# locals: (instance:, tab:) %>
+<% fleet_url = (fleet_cmdb_host_url(instance) if fleet_agent_listed?(instance_sources.services[instance_key])) %>
+<%= render layout: "shared/page_top", locals: { title: instance.name, facts: instance_place, back: [ "Instances", instances_path ], tile: page_tile(:instances, instance_tile_color(instance)) } do %>
+  <%# Reboot (INSTANCE-REBOOT; mockup instance-reboot.html), or the short reason in its place. %>
+  <% if reboot_in_header? %>
+    <% if reboot_stop %><span class="act-why" id="reboot_blocked"><%= blocked_why(instance, reboot_stop) %></span>
+    <% else %><%= link_to reboot_dialog_path(instance, tab:), id: "reboot_open", class: "bo" do %><%= icon(:power, size: 18) %>Reboot<% end %><% end %>
+  <% end %>
+  <%# Maintenance, only where a tunnel routes here or it is on (INSTANCE-MAINTENANCE; mockup instance-maintenance.html). %>
+  <% if (turn = maintenance_offered) %>
+    <% stop = maintenance_stop(turn) %>
+    <% if stop.nil? %><%= link_to maintenance_dialog_path(instance, turn, tab:), id: "maintenance_open", class: "bo" do %><%= icon(:wrench, size: 18) %><%= turn == "on" ? "Maintenance" : "Turn off maintenance" %><% end %>
+    <% elsif stop.short %><span class="act-why" id="maintenance_blocked"><%= blocked_why(instance, stop) %></span><% end %>
+  <% end %>
+  <%= row_menu(instance.name) do %>
+    <li><%= button_to "Refresh", refresh_instances_path(tenant: instance.tenant, instance_id: instance.id, tab:), form_class: "contents" %></li>
+    <% if fleet_url %><li><%= link_to fleet_url, target: "_blank", rel: "noopener noreferrer" do %>Find in fleet-cmdb<span class="sr-only"> (opens in a new tab)</span><% end %></li><% end %>
+  <% end %>
+<% end %>

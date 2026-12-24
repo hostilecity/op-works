@@ -40,11 +40,11 @@ RSpec.describe "Tunnel tab", :signed_in, type: :request do
 
   def dump(name) = ENV["RUN_DUMPS"] && File.write(File.join(ENV["RUN_DUMPS"], "#{name}.html"), response.body)
 
-  def tiles = page.css("#tunnel_tiles .rn-tile").map { |tile| tile.css("span.l, span.v, span.s").map { _1.text.squish } }
+  def tiles = page.css("#tunnel_tiles > div").map { |tile| [ tile.at_css("dt").text, tile.at_css("dd").xpath("node()[not(self::small)]").text, tile.at_css("dd > small").text ].map(&:squish) }
 
-  def rows = page.css("#tunnel_routes tbody tr").map { |row| row.css("td").map { _1.text.squish } }
+  def rows = page.css("#tunnel_routes li.tn").map { |row| [ row.at_css(".who"), row.at_css(".sta"), row.at_css("[data-maintenance]"), row.at_css(".mr ul") ].compact.map { _1.text.squish } }
 
-  def facts(selector) = page.at_css(selector).css(".svc-dl dt, .svc-dl dd").map { _1.text.squish }.each_slice(2).to_h
+  def facts(selector) = page.at_css(selector).css(".kvs dt, .kvs dd").map { _1.text.squish }.each_slice(2).to_h
 
   def tab = ServiceCatalog::TUNNEL
 
@@ -77,9 +77,9 @@ RSpec.describe "Tunnel tab", :signed_in, type: :request do
     InstanceService.create!(tenant: "apps", name: "cloudflared", state: "generated", services: {}, commit_sha: "a" * 40, synced_at: now)
     get instance_path(vm, tab: "services")
     dump("tunnel-marketplace")
-    card = page.css("article.svc-card").find { _1.at_css("b").text == "Cloudflare Tunnel" }
-    expect(card.at_css(".svc-meta").text).to eq("Needs outbound to Cloudflare: 7844 tcp and udp, 443")
-    expect(card.at_css(".svc-card-t span").text).to eq("Networking")
+    card = page.css("li.c-sv").find { _1.at_css("strong").text == "Cloudflare Tunnel" }
+    expect(card.at_css(".ce small").text).to eq("Needs outbound to Cloudflare: 7844 tcp and udp, 443")
+    expect(card.at_css(".ce").text).to start_with("Networking")
 
     allow(ChangeRequest).to receive(:tenant_access_state).with("apps").and_return({ "egress" => [ { "alias" => "Cloudflare", "ports" => "443", "protocol" => "TCP" },
                                                                                                    { "alias" => "debian", "ports" => "80:443", "protocol" => "TCP" } ] })
@@ -121,7 +121,7 @@ RSpec.describe "Tunnel tab", :signed_in, type: :request do
                                     **ChangeRequest.requested_by(operator))
     get instance_path(vm, tab:)
     dump("tunnel-tab")
-    expect(page.css("nav[aria-label] a.tab-link").map { _1.text.squish }).to eq(%w[Overview Services Tunnel Disks Settings])
+    expect(page.css("nav.tabs a").map { _1.text.squish }).to eq(%w[Overview Services Tunnel Disks Settings])
     expect(page.at_css("#tunnel_asof").text.squish).to eq("As of 17 Dec 14:03 UTC: connections and version from the instance, read by run ##{read.run_id}, DNS from plan ##{read.dns_run_id}. Refreshed every 5 min. Refresh")
     expect(tiles).to eq([ [ "Connections", "4 of 4", "QUIC, to ewr08 and iad03" ], [ "Routes", "4", "3 in place, 1 pending" ], [ "Requests, last hour", "18.2 k", "0.3% errors at the origin" ],
                           [ "cloudflared", "2026.11.1", "Version pinned on main · up 6 days" ] ])
@@ -129,18 +129,20 @@ RSpec.describe "Tunnel tab", :signed_in, type: :request do
       [ "fleet.hostilecity.net to fleet-api · 443, HTTPS", "In place Proxied CNAME to this tunnel", "Edit Remove" ],
       [ "shadetree.hostilecity.net to prod-shadetree · 443, HTTPS", "In place Proxied CNAME to this tunnel", "Edit Remove" ],
       [ "stg-shadetree.hostilecity.net to stg-shadetree · 443, HTTPS", "In place Proxied CNAME to this tunnel", "Edit Remove" ],
-      [ "console.hostilecity.net to console · 443, HTTPS", "Pending Change ##{pending.id} waits for your approval", "" ]
+      [ "console.hostilecity.net to console · 443, HTTPS", "Pending Change ##{pending.id} waits for your approval" ]
     ])
     expect(page.css("#tunnel_log pre .rd").map(&:text)).to eq([ "[redacted]" ])
     expect(page.at_css("#tunnel_log pre").text.lines.size).to eq(6)
+    expect(page.at_css("#tunnel_log .ch").text.squish).to eq("Log1 error in the last 6 lines")
+    expect(page.at_css("#tunnel_log details")["open"]).to be_nil
     expect(facts("#tunnel_card")).to eq("Name" => "apps", "Tunnel ID" => "6f1c2a9e-4d3b-4c1e-9a77-0e5b8d2f6a10", "Created by" => "Terraform, 9 Dec · change ##{ChangeRequest.first.id}",
                                         "Defined in" => "tenants/apps/instance_cloudflared.tunnel.tf", "Routes from" => "The services file on main, rendered by Ansible",
                                         "DNS zone" => "hostilecity.net", "Runs as" => "cloudflared, systemd unit cloudflared.service",
-                                        "Credential" => "On the instance only 0600 root, given to the service by systemd; not in git, logs or Activity")
-    expect(page.css("#tunnel_runs li").map { _1.text.squish }.first).to start_with("Waiting for approval: change ##{pending.id}, Route console.hostilecity.net")
-    about = page.css("section[aria-labelledby='about_heading']").last
-    expect(about.css("dd").map { _1.text.squish }).to eq([ "cloudflare_tunnel, version 1", "cloudflared 2026.11.1, from Cloudflare's apt repository, key pinned", "In sync · 17 Dec 13:40 UTC" ])
-    expect(about.at_css("button[disabled]").text).to eq("Remove Cloudflare Tunnel")
+                                        "Credential" => "On the instance only0600 root, given to the service by systemd; not in git, logs or Activity",
+                                        "Service" => "cloudflare_tunnel, version 1", "Package" => "cloudflared 2026.11.1, from Cloudflare's apt repository, key pinned",
+                                        "Ansible check" => "In sync 17 Dec 13:40 UTC")
+    expect(page.css("#tunnel_runs li").map { _1.text.squish }.first).to start_with("Route console.hostilecity.net to console:443 on cloudflared's tunnel Waiting for approval · by")
+    expect([ page.at_css("#tunnel_kept").text, page.at_css("#remove_cloudflare_tunnel") ]).to eq([ "Remove its routes first", nil ])
     expect(page.text).not_to include("VM")
   end
 
@@ -193,7 +195,7 @@ RSpec.describe "Tunnel tab", :signed_in, type: :request do
     get instance_path(vm, tab:)
     expect(page.at_css("#tunnel_routes").text).to include("No routes yet.")
     expect(facts("#tunnel_card")).to include("Created by" => "Terraform", "DNS zone" => "—")
-    expect(page.at_css("#tunnel_runs").text).to include("Rejected: change #")
+    expect(page.at_css("#tunnel_runs").text).to include("Rejected · by")
     expect(page.at_css("#remove_cloudflare_tunnel")["href"]).to eq(instance_path(vm, tab:, remove: tab))
 
     get instance_path(vm, tab:, remove: tab)
@@ -209,7 +211,7 @@ RSpec.describe "Tunnel tab", :signed_in, type: :request do
     ChangeRequest.delete_all
     InstanceService.delete_all
     get instance_path(vm, tab: "services")
-    expect(page.css("nav[aria-label] a.tab-link").map { _1.text.squish }).to eq(%w[Overview Services Disks Settings])
+    expect(page.css("nav.tabs a").map { _1.text.squish }).to eq(%w[Overview Services Disks Settings])
   end
 
   it "reads the tunnel again on Refresh, once, with instance access and GitHub and the tunnel on main" do

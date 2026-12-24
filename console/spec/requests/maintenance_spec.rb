@@ -29,7 +29,7 @@ RSpec.describe "Maintenance", :signed_in, type: :request do
   end
 
   # What the header offers, its reason and its badge.
-  def header = [ page.css("a#maintenance_open").reject { _1.ancestors(".act-line").any? }.map { _1.text.squish }.first, text("#maintenance_blocked"), page.css("h1 ~ .attention-chip").map { _1.text.squish }.first ]
+  def header = [ page.css("a#maintenance_open").reject { _1.ancestors(".act-line").any? }.map { _1.text.squish }.first, text("#maintenance_blocked"), page.css(".top .attention-chip").map { _1.text.squish }.first ]
 
   # The status line: [ its words, its buttons ].
   def line = page.at_css("#maintenance_line") && [ text("#maintenance_line .msg"), page.css("#maintenance_line .end a").map(&:text) ]
@@ -326,7 +326,7 @@ RSpec.describe "Maintenance", :signed_in, type: :request do
       dump("routes")
       marks = page.css("[data-maintenance]").to_h { [ _1["data-maintenance"], _1.text.squish ] }
       expect(marks).to eq("web-1" => "Maintenance Turn off", "old-1" => "Maintenance Turn off")
-      expect(text("#route_old-example-net td")).to eq("old.example.net to old-1 · 443, HTTPS · retired")
+      expect(text("#route_old-example-net .who")).to eq("old.example.net to old-1 · 443, HTTPS · retired")
       get page.at_css("[data-maintenance=old-1] a")["href"]
       dump("dialog-off-retired")
       expect(text("#maintenance_dialog h2")).to eq("Turn off maintenance for old-1?")

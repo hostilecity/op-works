@@ -11,7 +11,7 @@
 <% title = { "add" => "Add a route to #{form.request.tunnel_on_main&.fetch('tunnel_name', nil) || instance.name}", "edit" => "Edit #{form.hostname}", "remove" => "Remove #{form.hostname}?" }.fetch(operation) %>
 <div class="svc-scrim" aria-hidden="true"></div>
 <dialog id="service_dialog" class="svc-dialog" open aria-labelledby="service_dialog_title" data-controller="drawer" data-drawer-close-url-value="<%= back %>"
-        data-drawer-opener-value="<%= operation == 'add' ? 'add_route' : "route_#{form.hostname.parameterize}" %>" data-action="cancel->drawer#cancel">
+        data-drawer-opener-value="<%= operation == 'add' ? 'add_route' : "route_#{form.hostname.parameterize}_#{operation}" %>" data-action="cancel->drawer#cancel">
   <%= form_with url: tunnel_route_instance_path(instance), method: :post, scope: :tunnel_route, data: { turbo: false } do %>
     <%= hidden_field_tag "tunnel_route[operation]", operation, id: nil %>
     <% if operation != "add" %><%= hidden_field_tag "tunnel_route[route]", form.hostname, id: nil %><% end %>

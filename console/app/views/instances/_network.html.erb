@@ -1,71 +1,50 @@
-<%# The Network card (ACCESS-PORTS; mockups access-v4-vm.html, access-v4-expose.html, access-v4-vm-states.html): the
-    ports the VM exposes and the sources whose rules reach each, linking to its tenant's Access tab. Expose port and
-    each row's Remove are saved at once, with no change: only rules reach the firewall. A VM on a legacy /24 is read-only. %>
+<%# Who can reach an instance (ACCESS-PORTS; NEW-LOOK, mockup instance-page-v3.html): the ports it exposes and the sources
+    whose rules reach each, linking to its tenant's Access tab. Expose a port and each row's Remove are saved at once, with
+    no change: only rules reach the firewall. An instance on a legacy /24 is read-only. %>
 <%# locals: (instance:) %>
 <% card = NetworkCard.new(instance:) %>
 <% refusal = card.refusal %>
 <% ports = card.ports %>
-<section class="card net-card flex flex-col gap-3" aria-labelledby="network_heading">
-  <div class="flex flex-wrap items-center gap-2">
-    <h2 id="network_heading" class="text-base font-medium">Network</h2>
-    <% unless refusal %>
-      <%= link_to instance_path(instance, dialog: "expose"), id: "expose_port", class: "btn-outline btn-sm ml-auto gap-2" do %><%= icon(:plus, size: 16) %>Expose port<% end %>
-    <% end %>
-  </div>
+<%= render layout: "shared/card", locals: { title: "Who can reach it", id: "network_heading", css: ("stack" if refusal), aside: (link_to("Expose a port", instance_path(instance, dialog: "expose"), id: "expose_port") unless refusal) } do %>
   <% if refusal %><p class="legacy-note"><%= icon(:info, size: 16) %><span><%= refusal %></span></p><% end %>
   <% if ports.empty? %>
-    <% if refusal %>
-      <p class="text-sm text-muted">No exposed ports.</p>
-    <% else %>
-      <div class="rules-empty">
-        <h3>No exposed ports</h3>
-        <div class="rules-quick">
-          <%= link_to "Expose HTTPS 443", instance_path(instance, dialog: "expose", preset: "https"), class: "btn-outline btn-sm" %>
-          <%= link_to "Expose SSH 22", instance_path(instance, dialog: "expose", preset: "ssh"), class: "btn-outline btn-sm" %>
-        </div>
+    <p class="none">No exposed ports.</p>
+    <% unless refusal %>
+      <div class="quick">
+        <%= link_to "Expose HTTPS 443", instance_path(instance, dialog: "expose", preset: "https"), class: "bs" %>
+        <%= link_to "Expose SSH 22", instance_path(instance, dialog: "expose", preset: "ssh"), class: "bs" %>
       </div>
     <% end %>
-  <% else %>
-    <table class="net-ports">
-      <thead><tr><th scope="col">Exposed port</th><th scope="col">Reachable from</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
-      <tbody>
-        <% ports.each do |port| %>
-          <tr id="port-<%= port.name %>">
-            <td class="np-port"><b><%= port.name %></b> <span class="pt"><%= port.ports %></span></td>
-            <td class="np-who">
-              <% if port.sources.empty? %>
-                <span class="text-muted">Nobody outside <%= card.scope %></span>
-              <% else %>
-                <ul class="np-sources">
-                  <% port.sources.each do |source| %>
-                    <% row = source.row %>
-                    <li><%= rule_icon(row.kind, size: 14) %>
-                      <% if card.tenant %><%= link_to row.label, tenant_access_url(card.tenant, anchor: "rule-#{row.id}"), class: "np-source" %><% else %><span class="np-source"><%= row.label %></span><% end %>
-                      <% if source.pending %><span class="sr-only"> (pending)</span> <span class="pill pd">Pending</span><% end %>
-                    </li>
-                  <% end %>
-                </ul>
-              <% end %>
-            </td>
-            <td class="np-act">
-              <% if port.exposed && !refusal %>
-                <div class="relative inline-block" data-controller="disclosure">
-                  <button type="button" id="port_menu_<%= port.name %>" class="row-menu-button" aria-label="Actions for <%= port.name %>" aria-expanded="false" aria-haspopup="true" aria-controls="port-menu-<%= port.name %>"
-                          data-disclosure-target="button" data-action="disclosure#toggle"><%= icon(:more, size: 18) %></button>
-                  <div id="port-menu-<%= port.name %>" class="row-menu-list" hidden data-disclosure-target="menu">
-                    <%= link_to "Remove", instance_path(instance, dialog: "unexpose", exposure: port.name), class: "block px-4 py-2 text-fail no-underline hover:bg-hover" %>
-                  </div>
-                </div>
-              <% end %>
-            </td>
-          </tr>
-        <% end %>
-      </tbody>
-    </table>
   <% end %>
-</section>
-<% if !refusal && params[:dialog] == "expose" %>
-  <%= render "instances/expose", instance:, card: %>
-<% elsif !refusal && params[:dialog] == "unexpose" && (port = ports.find { _1.exposed && _1.name == (params[:exposure].presence || @expose_attempt&.params&.fetch("name", nil)).to_s }) %>
-  <%= render "instances/unexpose", instance:, card:, port: %>
+  <% if ports.any? || card.management.any? %>
+    <ul class="pos">
+      <% ports.each do |port| %>
+        <li class="po" id="port-<%= port.name %>">
+          <span class="pt2"><%= port.ports.delete_suffix("/tcp") %></span>
+          <div><strong><%= port.name %></strong>
+            <% if port.sources.empty? %><small>Nobody outside <%= card.scope %></small>
+            <% else %>
+              <ul class="np-sources">
+                <% port.sources.each do |source| %>
+                  <% row = source.row %>
+                  <li><%= rule_icon(row.kind, size: 14) %><% if card.tenant %><%= link_to row.label, tenant_access_url(card.tenant, anchor: "rule-#{row.id}"), class: "np-source" %><% else %><span class="np-source"><%= row.label %></span><% end %><% if source.pending %><span class="sr-only"> (pending)</span> <span class="pill pd">Pending</span><% end %></li>
+                <% end %>
+              </ul>
+            <% end %>
+          </div>
+          <% if port.exposed && !refusal %><%= row_menu(port.name, id: "port_menu_#{port.name}") do %><li><%= link_to "Remove", instance_path(instance, dialog: "unexpose", exposure: port.name), class: "bad" %></li><% end %><% end %>
+        </li>
+      <% end %>
+      <% if card.management.any? %>
+        <li class="po"><span class="pt2">22</span><div><strong>SSH</strong><small>The management network, always</small></div></li>
+      <% end %>
+    </ul>
+  <% end %>
+<% end %>
+<% content_for :dialogs do %>
+  <% if !refusal && params[:dialog] == "expose" %>
+    <%= render "instances/expose", instance:, card: %>
+  <% elsif !refusal && params[:dialog] == "unexpose" && (port = ports.find { _1.exposed && _1.name == (params[:exposure].presence || @expose_attempt&.params&.fetch("name", nil)).to_s }) %>
+    <%= render "instances/unexpose", instance:, card:, port: %>
+  <% end %>
 <% end %>
