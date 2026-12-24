@@ -23,6 +23,17 @@ RSpec.describe "Instance page", type: :system do
     expect(Run.where(job_type: "plan", root: "shop")).to exist
   end
 
+  it "gives focus back to a port's menu when its Remove dialog is closed" do
+    exposed!(db, "https", "443")
+    visit instance_path(db)
+    find("#port-https .mr summary").click
+    click_on "Remove"
+    expect(page).to have_css("#unexpose_dialog[open]")
+    page.driver.browser.keyboard.type(:Escape)
+    expect(page).to have_no_css("#unexpose_dialog")
+    expect(page.evaluate_script("document.activeElement.id")).to eq("port_menu_https")
+  end
+
   it "copies the address, and says so" do
     visit instance_path(db)
     page.execute_script("Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => { window.copied = text } }, configurable: true })")
