@@ -22,7 +22,7 @@
     <div><dt>State</dt><dd class="font-mono text-xs leading-5 break-all"><%= bucket ? "gs://#{bucket}/" : "" %><%= tenant.state_prefix %>/default.tfstate</dd></div>
   </dl>
   <p class="text-sm">Its root folder, hand-written files included, left main in one reviewed change. Its runs, changes and audit entries keep the name <%= tenant.label %>:
-    they're in Activity, its changes under <%= link_to "Changes", activity_path, class: "text-primary" %> and its runs under <%= link_to "Other activity", other_activity_path(show: RunList::EVERY), class: "text-primary" %>, unfiltered, since its Tenant filter lists current tenants only.</p>
+    they're in Activity, its changes under <%= link_to "Changes", activity_path, class: "text-primary" %> and its runs under <%= link_to "Checks and backups", other_activity_path(show: RunList::EVERY), class: "text-primary" %>, unfiltered, since its Tenant filter lists current tenants only.</p>
   <p class="hint">The state object stays in the bucket, empty: the console never deletes state, which can't be undone. You may delete it by hand.</p>
   <% unless Array(Rails.configuration.x.console[:deleted_legacy_tenants]).map(&:to_s).include?(tenant.name) %>
     <p class="hint" id="deleted_config_step">One step left for you: add <span class="font-mono text-xs"><%= tenant.name %></span> to <span class="font-mono text-xs">deleted_legacy_tenants</span> in <span class="font-mono text-xs">console/config/console.yml</span> in a pull request, so a console database made from scratch never seeds it again.</p>

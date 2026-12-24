@@ -16,14 +16,11 @@ RSpec.describe "Console pages", :signed_in do
       get path
 
       expect(response).to have_http_status(:ok)
-      expect(Nokogiri::HTML(response.body).css("main h1").map(&:text)).to eq([ title ])
+      expect(Nokogiri::HTML(response.body).css("main h1").map(&:text)).to eq([ path == "/" ? "Nothing needs you" : title ]) # the Overview's says how things are (OVERVIEW-V2)
       expect(response.body).to include("<title>#{title} · Homelab Cloud</title>")
       nav = response.body[/<nav[^>]*aria-label="Main".*?<\/nav>/m]
       expect(nav.scan('aria-current="page"').size).to eq(1)
       expect(nav).to match(%r{aria-current="page"[^>]*>.*?#{title}\s*</a>}m)
-      # Overview and Activity have data from Phase 1 (P1-OVERVIEW), Images from Phase 3 (P3-BUILD); Instances waits for
-      # its first plan.
-      expect(response.body.include?("Nothing here yet")).to eq(%w[/ /activity /images /tenants].exclude?(path))
     end
   end
 

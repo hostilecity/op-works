@@ -1,0 +1,7 @@
+<%# A card on a page (NEW-LOOK): its title, one link or a few words on the right (aside:), and its content as the block.
+    id: the title's, which names the card and which links lead to. %>
+<%# locals: (title:, id:, aside: nil, css: nil) %>
+<section class="card <%= css %>" aria-labelledby="<%= id %>">
+  <div class="ch"><h2 id="<%= id %>"><%= title %></h2><% if aside %><span><%= aside %></span><% end %></div>
+  <%= yield %>
+</section>

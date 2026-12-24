@@ -2,13 +2,13 @@
 
 Implementation details for the GitHub issue with this key. Requirements: FR-8.2, OQ-11, OQ-12. Decision: [ADR 0020](../../decisions/0020-image-families-ubuntu-2604.md).
 
-Everything else in the milestone builds on what this finds, as VOLUMES-SPIKE does for volumes. A hand run on the homelab, from a branch, with local Packer: nothing in the console changes.
+Everything else in the milestone builds on what this finds, as VOLUMES-SPIKE does for volumes. A hand run on the homelab with local Packer: nothing in the console changes. `images/spike-ubuntu2604/spike.py` runs it and collects the answers ([runbook](../../runbooks/ubuntu-spike.md)).
 
 ## Scope
 
-1. **A minimal `images/ubuntu2604.pkr.hcl` on a branch.** It uses the `vsphere-iso` plugin pin from `debian13.pkr.hcl` (below 2.2.0, for standalone ESXi), BIOS, pvscsi, vmxnet3, and 4 GB of memory (the live installer needs more than Debian's netinst). It boots `ubuntu-26.04.1-live-server-amd64.iso` with the autoinstall served by Packer's HTTP server: `user-data` plus an empty `meta-data` in one folder.
-2. **Find the boot line that works.** The GRUB console (`c`), `linux /casper/vmlinuz autoinstall 'ds=nocloud;s=http://<ip>:<port>/<folder>/'`, `initrd /casper/initrd`, `boot`. Record what quoting GRUB needs for the `;` and how long the waits must be.
-3. **The autoinstall.** A direct storage layout (GPT with `bios_grub`, then one ext4 root, no LVM, and `swap: {size: 0}`; check the clone has no `/swap.img`), `kernel: package: linux-generic`, `refresh-installer: update: no`, `apt: geoip: false`, a `packer` identity from a crypt hash (record whether `bcrypt()`'s `$2b$` hash is accepted, or SHA-512 crypt is needed), `ssh: install-server: true`, and `late-commands` that keep the installer's own SSH out of Packer's way. Record how Packer avoids connecting to the live session's SSH before the installed system boots.
+1. **A minimal template, `images/spike-ubuntu2604/`.** It uses the `vsphere-iso` plugin pin from `debian13.pkr.hcl` (below 2.2.0, for standalone ESXi), BIOS, pvscsi, vmxnet3, and 4 GB of memory (the live installer needs more than Debian's netinst). It boots `ubuntu-26.04.1-live-server-amd64.iso` with the autoinstall on a second CD labelled `cidata`: `user-data` plus an empty `meta-data`. Not over HTTP, as the build VM can't reach a laptop on the VPN.
+2. **Find the boot line that works.** The GRUB console (`c`), `linux /casper/vmlinuz autoinstall ---`, `initrd /casper/initrd`, `boot`. The real template fetches its autoinstall from the preseed server with `'ds=nocloud;s=http://<ip>:<port>/<folder>/'`, so record whether GRUB passes a quoted `;`.
+3. **The autoinstall.** A direct storage layout (GPT with `bios_grub`, then one ext4 root, no LVM, and `swap: {size: 0}`; check the clone has no `/swap.img`), `kernel: package: linux-generic`, `refresh-installer: update: no`, `apt: geoip: false`, a `packer` identity from a crypt hash (record whether `bcrypt()`'s `$2a$` hash lets the user in, or SHA-512 crypt is needed), `ssh: install-server: true`, and `late-commands` that keep the installer's own SSH out of Packer's way. Record how Packer avoids connecting to the live session's SSH before the installed system boots.
 4. **Run the Debian scripts unchanged.** Run `base.sh`, the hardening role (expect failures to fix in UBI-HARDEN) and `generalize.sh`, and record every command that behaves differently under `sudo-rs` (`visudo -cf`) and uutils (`truncate`, `ln`, `install`, `stat`).
 5. **Installer leftovers.** List everything the installer leaves that a clone must not inherit: the files under `/etc/cloud/cloud.cfg.d/` that the installer wrote, `/etc/netplan/*` (does it match the build VM's MAC address?), `/etc/hostname`, `/etc/machine-id`, `/var/lib/cloud`, `/etc/ssh/ssh_host_*`, apt sources (are `-backports` and `multiverse` in the deb822 file?), the `snapd` seed, and `/etc/update-manager/release-upgrades`.
 6. **Deploy a clone and run `images/check-clone.sh`.** Deploy from the OVA with `tf-config/test-boot` (or the volumes spike's root), with a 30 GB disk, then record:
@@ -36,7 +36,7 @@ Everything else in the milestone builds on what this finds, as VOLUMES-SPIKE doe
 
 ## Test notes
 
-Record the commands and outputs in the issue. The branch's template is not merged as is: UBI-TEMPLATE builds the real one from it.
+Record the commands and outputs in the issue. UBI-TEMPLATE builds the real template from what this one finds.
 
 ## Open questions
 

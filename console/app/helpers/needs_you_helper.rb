@@ -1,5 +1,6 @@
-# The top bar's bell (TOPBAR-BELL, FR-1.4, FR-S.6; mockups topbar-bell.html, topbar-bell-empty.html): what waits on the
-# owner now, read on each page load from what the console already records. Nothing is stored or marked read: an item goes
+# What needs the owner (TOPBAR-BELL, OVERVIEW-V2, FR-1.4, FR-S.6; mockups topbar-bell.html, topbar-bell-empty.html,
+# overview-v2.html): the top bar's bell and the Overview's list, from this one source, so they count the same. It is what
+# waits on him now, read on each page load from what the console already records. Nothing is stored or marked read: an item goes
 # once what caused it is dealt with. Every tenant's items, each saying its tenant (a legacy one with its Legacy tag). One query for each source, however
 # many items; no worker calls, no Terraform, nothing read from GitHub or fleet-cmdb.
 module NeedsYouHelper
@@ -8,10 +9,11 @@ module NeedsYouHelper
   QUIET_JOB_TYPES = %w[service_check backup_check size_check restore_test integration_check image_build postgres_read].freeze
 
   # One thing that needs the owner. level: :warn, :fail or :wait (a change waiting, which is neither); title: the bold
-  # line; tenant: whose it is (a tenant's key, or a system root), or nil; detail: the line under it, or nil; chips: [level, words] for an instance; href:
-  # where it's acted on; action: the link's words beside it.
-  Item = Data.define(:level, :title, :tenant, :detail, :chips, :href, :action) do
-    def initialize(tenant: nil, detail: nil, chips: [], **rest) = super
+  # line; tenant: whose it is (a tenant's key, or a system root), or nil; detail: the line under it, or nil; href: where
+  # it's acted on; action: the link's words beside it. brief: the Overview's [title, line under it, link's words], where
+  # it says less than the bell.
+  Item = Data.define(:level, :title, :tenant, :detail, :href, :action, :brief) do
+    def initialize(tenant: nil, detail: nil, brief: nil, **rest) = super
   end
 
   Group = Data.define(:key, :title, :items)
@@ -20,6 +22,9 @@ module NeedsYouHelper
     def count = groups.sum { _1.items.size }
 
     def empty? = groups.empty?
+
+    # The Overview's order: failures, then approvals, then what can wait; within each, the bell's.
+    def by_urgency = groups.flat_map(&:items).each_with_index.sort_by { |item, i| [ %i[fail wait warn].index(item.level), i ] }.map(&:first)
   end
 
   # Built once a request: the top bar renders it, and nothing caches it across requests, so it stays live.
@@ -30,7 +35,7 @@ module NeedsYouHelper
         Group.new(key: "wait", title: "Waiting for your approval", items: waiting.sort_by { [ needs_you_plan_ready_at(_1), _1.id ] }.map { needs_you_waiting_item(_1) }),
         Group.new(key: "tenant", title: "Tenant waiting for you", items: needs_you_tenants),
         Group.new(key: "apply", title: "Needs attention", items: needs_you_changes),
-        Group.new(key: "runs", title: "Other activity that failed", items: needs_you_failed_runs),
+        Group.new(key: "runs", title: "Checks and backups that failed", items: needs_you_failed_runs),
         *needs_you_instance_groups
       ]
       NeedsYou.new(groups: groups.reject { _1.items.empty? })
@@ -55,13 +60,27 @@ module NeedsYouHelper
 
   private
 
-  # A tenant whose interface OPNsense refused to assign (ADR 0021 section 5's fallback): the owner assigns it by hand and
-  # enters its identifier on the tenant's page (PROJECT-PAGES).
+  # A tenant with a step only the owner can take (TenantsList.by_hand): mostly an interface that OPNsense refused to assign
+  # (ADR 0021 section 5's fallback), which he assigns and enters on the tenant's page (PROJECT-PAGES).
   def needs_you_tenants
-    needs_you_awaiting.map do |tenant|
-      Item.new(level: :warn, title: "Tenant #{tenant.name}: assign #{tenant.interface_name} by hand", tenant: tenant.key,
-               detail: "OPNsense refused the assignment", href: tenant_path(tenant.name, anchor: "assign"), action: "Assign")
+    needs_you_by_hand.map do |tenant, (step, target)|
+      assign = target == :assign
+      Item.new(level: :warn, title: "Tenant #{tenant.name}: #{assign ? "assign #{tenant.interface_name} by hand" : step.downcase_first}", tenant: tenant.key,
+               detail: ("OPNsense refused the assignment" if assign), href: tenant_path(tenant.name, anchor: target), action: assign ? "Assign" : "Open",
+               brief: assign ? [ "Finish setting up #{tenant.name}", "Its network interface needs you", "Assign" ] : [ "Tenant #{tenant.name} waits for you", step, "Open" ])
+    end + needs_you_unprepared
+  end
+
+  # As Tenants says it: Not ready yet.
+  def needs_you_unprepared
+    Tenant.networked.where(state: "ready", root_written: false).includes(:root_change_request).order(:key).select(&:unprepared?).map do |tenant|
+      Item.new(level: :warn, title: "Tenant #{tenant.name}: prepare it for instances", tenant: tenant.key, href: tenant_path(tenant.name, anchor: "root_heading"), action: "Open",
+               brief: [ "Tenant #{tenant.name} isn't ready yet", "Prepare it for instances", "Open" ])
     end
+  end
+
+  def needs_you_by_hand
+    @needs_you_by_hand ||= Tenant.networked.where.not(state: "ready").includes(:change_request, :assign_change_request, :delete_change_request).order(:key).filter_map { |tenant| (step = TenantsList.by_hand(tenant)) && [ tenant, step ] }
   end
 
   # When the change's plan was ready: its plan run's end, or, without one, when the change last changed. The waiting
@@ -69,7 +88,8 @@ module NeedsYouHelper
   def needs_you_plan_ready_at(change) = change.plan_run&.finished_at || change.updated_at
 
   def needs_you_waiting_item(change)
-    needs_you_change_item(change, level: :wait, detail: "ready since #{clock(needs_you_plan_ready_at(change))}", action: "Review")
+    page = ChangePage.new(change)
+    needs_you_change_item(change, page:, level: :wait, detail: "ready since #{clock(needs_you_plan_ready_at(change))}", action: "Review", brief: [ page.title.now, change_place(page), "Review" ])
   end
 
   # A change under its page's title and tenant (ChangePage).
@@ -84,13 +104,12 @@ module NeedsYouHelper
     ChangePage.needing_attention.reject { needs_you_assignment?(_1.change.tenant_key) && _1.stopped }.map do |page|
       change = page.change
       detail, action = if change.failed? then [ change.failure.to_s.truncate(160), change.resume? ? "Resume" : "Try again" ] else [ page.trouble, "Open" ] end
-      needs_you_change_item(change, page:, level: :fail, detail: "#{clock(page.troubled_at)}: #{detail}", action:)
+      needs_you_change_item(change, page:, level: :fail, detail: "#{clock(page.troubled_at)}: #{detail}", action:, brief: [ page.trouble, change_place(page), "Look into it" ])
     end
   end
 
-  def needs_you_assignment?(tenant) = needs_you_awaiting.any? { _1.key == tenant }
-
-  def needs_you_awaiting = (@needs_you_awaiting ||= Tenant.networked.where(state: "awaiting_assignment").order(:key).to_a)
+  # Whether the tenant has an item of its own, which speaks for its interface's failed runs too.
+  def needs_you_assignment?(key) = needs_you_by_hand.any? { |tenant, _| tenant.key == key }
 
   # A later run of the same job type supersedes a failed one, whatever its outcome: with the same parameters, or, for a
   # restore, of the same instance (its database, target and time are the owner's choice each time).
@@ -102,12 +121,25 @@ module NeedsYouHelper
   # Failed runs not yet superseded, newest first, that no change speaks for, each once: a failed run nobody ran again since
   # is here or is its change's item, unless what it was for is gone or was made again after it. One naming a change is
   # that change's.
+  # Failed drift checks of several tenants are one, as one cause mostly stops them all.
   def needs_you_failed_runs
-    needs_you_apart(needs_you_unanswered_runs).map do |run|
-      Item.new(level: :fail, title: RunTitle.new(run, change: nil, failure: nil).to_s, tenant: run.root,
-               detail: "#{run.failure_text.downcase_first}, #{clock(run.finished_at || run.updated_at)}; not run again since", href: run_path(run), action: "Log")
-    end
+    runs = needs_you_apart(needs_you_unanswered_runs)
+    checks = runs.select { _1.job_type == "plan" }
+    return runs.map { needs_you_run_item(_1) } unless checks.many?
+
+    all = Item.new(level: :fail, title: "Couldn't check #{checks.size} tenants for drift", detail: needs_you_names_of(checks.map { Tenants::Roots.label(_1.root) }.sort),
+                   href: other_activity_path(type: "plan", state: "failed"), action: "See them")
+    [ all, *(runs - checks).map { needs_you_run_item(_1) } ]
   end
+
+  def needs_you_run_item(run)
+    title = RunTitle.new(run, change: nil, failure: nil).to_s
+    Item.new(level: :fail, title:, tenant: run.root, detail: "#{run.failure_text.downcase_first}, #{clock(run.finished_at || run.updated_at)}; not run again since", href: run_path(run), action: "Log",
+             brief: [ title, run.failure_text.upcase_first, "Look into it" ])
+  end
+
+  # "a, b and c", or the first three and how many more.
+  def needs_you_names_of(names) = names.size > 3 ? "#{names.first(3).join(', ')} and #{names.size - 3} more" : names.to_sentence
 
   # A run naming an instance that's gone from main, or a root no longer the console's, has nothing left to act on. One whose
   # instance was renamed since is that instance's still (INSTANCE-RENAME), and is superseded by a later run of its new name.
@@ -139,45 +171,155 @@ module NeedsYouHelper
 
     changes = ChangeSteps.changes_of(follow)
     pages = ChangePage.for(changes.values.uniq).index_by { _1.change.id }
-    runs.reject { |run| changes[run.id] ? !pages[changes[run.id].id].steps.apart?(run) : run.job_type == "tenant_assign" && needs_you_assignment?(run.root) }
+    runs.reject { |run| changes[run.id] ? !pages[changes[run.id].id].steps.apart?(run) : run.job_type.in?(%w[tenant_assign tenant_unassign]) && needs_you_assignment?(run.root) }
   end
 
-  BACKUP_TITLES = { "waiting" => "no backup yet", "problem" => "backups need attention", "failed" => "backup check failed" }.freeze
+  # What can be wrong with an instance: what one says, and what several say, which share a row (OVERVIEW-V2). list: where
+  # several are listed, as Instances' Show, :all of it, or :disks; action: the Overview's link for one, when it is more than to look into it.
+  Trouble = Data.define(:group, :one, :several, :list, :action) do
+    def initialize(list: "attention", action: nil, **rest) = super
+  end
+  TROUBLES = {
+    backup_none: Trouble.new(group: "backups", one: "%s has no backup", several: "%d databases have no backup", list: :all, action: "Set up"),
+    backup_waiting: Trouble.new(group: "backups", one: "%s has no backup yet", several: "%d databases have no backup yet"),
+    backup_problem: Trouble.new(group: "backups", one: "Backups of %s need attention", several: "Backups of %d instances need attention"),
+    backup_failed: Trouble.new(group: "backups", one: "Backup check of %s failed", several: "%d backup checks failed"),
+    restore_failed: Trouble.new(group: "backups", one: "Restore test of %s failed", several: "%d restore tests failed", list: :all),
+    stopped: Trouble.new(group: "instances", one: "%s is off", several: "%d instances are off", list: "stopped"),
+    suspended: Trouble.new(group: "instances", one: "%s is suspended", several: "%d instances are suspended"),
+    unknown: Trouble.new(group: "instances", one: "%s's state isn't known", several: "The state of %d instances isn't known"),
+    not_created: Trouble.new(group: "instances", one: "%s isn't created yet", several: "%d instances aren't created yet"),
+    not_in_git: Trouble.new(group: "instances", one: "%s isn't in git any more", several: "%d instances aren't in git any more"),
+    unread: Trouble.new(group: "instances", one: "%s hasn't been read lately", several: "%d instances haven't been read lately", list: :all),
+    drifted: Trouble.new(group: "instances", one: "%s was changed outside the console", several: "%d instances were changed outside the console"),
+    disk_filling: Trouble.new(group: "instances", one: "%s is almost out of disk", several: "%d instances are almost out of disk", list: :disks, action: "Grow"),
+    disk_full: Trouble.new(group: "instances", one: "%s's disk is filling up", several: "%d instances' disks are filling up", list: :disks, action: "Grow"),
+    services_edited: Trouble.new(group: "instances", one: "%s's services were edited by hand", several: "The services of %d instances were edited by hand"),
+    services_failed: Trouble.new(group: "instances", one: "%s's services couldn't be checked", several: "The services of %d instances couldn't be checked"),
+    services_drifted: Trouble.new(group: "instances", one: "%s's services are out of step", several: "The services of %d instances are out of step"),
+    agent_offline: Trouble.new(group: "instances", one: "%s's fleet agent is offline", several: "%d fleet agents are offline"),
+    agent_stale: Trouble.new(group: "instances", one: "%s's fleet agent hasn't reported lately", several: "%d fleet agents haven't reported lately")
+  }.freeze
+  # One instance with one of them: level; detail: what more to say of it; href: where it is acted on.
+  Found = Data.define(:kind, :level, :instance, :detail, :href)
 
-  # Backups and Instances needing attention, from one read of every current instance and its signals.
+  STATE_TROUBLES = { "Stopped" => :stopped, "Suspended" => :suspended, "Unknown" => :unknown, "Not created yet" => :not_created, "Not in git" => :not_in_git }.freeze
+  BACKUP_TROUBLES = { "waiting" => :backup_waiting, "problem" => :backup_problem, "failed" => :backup_failed }.freeze
+
+  # Every current instance with its signals, read once for all of this.
+  def needs_you_instances = (@needs_you_instances ||= Instance.current.order(:name, :tenant).to_a)
+
+  def needs_you_sources = (@needs_you_sources ||= instance_signal_sources(needs_you_instances, disks_only: true))
+
+  def needs_you_rows = (@needs_you_rows ||= instance_rows(needs_you_instances, sources: needs_you_sources))
+
+  # Backups and Instances needing attention: a row for each trouble, whoever has it.
   def needs_you_instance_groups
-    instances = Instance.current.to_a
-    sources = instance_signal_sources(instances, disks_only: true)
-    restore_tests = BackupCheck.latest_by_instance("restore_test", tenants: instances.map(&:tenant).uniq, names: instances.map(&:name).uniq)
-    backups = instances.sort_by { [ _1.name, _1.tenant ] }.flat_map do |instance|
-      key = [ instance.tenant, instance.name ]
-      next [] unless sources.services[key]&.backup_policy?
+    found = (needs_you_backups + needs_you_rows.flat_map { needs_you_row_troubles(_1) }).group_by { [ _1.kind, _1.level ] }
+    items = TROUBLES.keys.flat_map { |kind| %i[fail warn].filter_map { |level| found[[ kind, level ]]&.then { |all| [ TROUBLES.fetch(kind).group, needs_you_trouble_item(kind, all) ] } } }
+    grouped = items.group_by(&:first).transform_values { |all| all.map(&:last) }
+    [ Group.new(key: "backups", title: "Backups", items: grouped.fetch("backups", [])), Group.new(key: "instances", title: "Instances needing attention", items: grouped.fetch("instances", [])) ]
+  end
 
-      [ sources.backup_checks[key], restore_tests[key] ].compact.filter_map { needs_you_backup_item(instance, _1) }
+  def needs_you_trouble_item(kind, all)
+    trouble = TROUBLES.fetch(kind)
+    first = all.first
+    if all.many?
+      names = all.map { _1.instance.name }
+      # Every name when no list shows just them.
+      return Item.new(level: first.level, title: format(trouble.several, all.size), detail: trouble.list == :all ? names.to_sentence : needs_you_names_of(names), href: needs_you_list_path(trouble.list), action: "See them")
     end
-    attention = instance_rows(instances, sources:).sort_by { [ _1.instance.name, _1.instance.tenant ] }.filter_map { needs_you_instance_item(_1) }
-    [ Group.new(key: "backups", title: "Backups", items: backups), Group.new(key: "instances", title: "Instances needing attention", items: attention) ]
+
+    title = format(trouble.one, first.instance.name)
+    Item.new(level: first.level, title:, tenant: first.instance.tenant, detail: first.detail, href: first.href, action: "Open",
+             brief: [ title, first.detail || Tenants::Roots.label(first.instance.tenant), trouble.action || "Look into it" ])
   end
 
-  def needs_you_backup_item(instance, check)
-    level = check.kind == "restore_test" ? (:fail if check.state == "failed") : BackupsHelper::KINDS.fetch(check.state).presence_in(%i[warn fail])
-    return unless level
+  def needs_you_list_path(list) = { all: instances_path, disks: disks_path }.fetch(list) { instances_path(show: list) }
 
-    title = check.kind == "restore_test" ? "restore test failed" : BACKUP_TITLES.fetch(check.state)
-    Item.new(level:, title: "#{instance.name}: #{title}", tenant: instance.tenant, detail: [ check.summary.presence, clock(check.checked_at) ].compact.join(", "),
-             href: instance_path(instance, tab: "postgres", anchor: "backups"), action: "Backups")
+  # Each instance's backups: a policy's latest check and restore test, or a database that has no policy.
+  def needs_you_backups
+    tests = BackupCheck.latest_by_instance("restore_test", tenants: needs_you_instances.map(&:tenant).uniq, names: needs_you_instances.map(&:name).uniq)
+    needs_you_instances.flat_map do |instance|
+      key = [ instance.tenant, instance.name ]
+      row = needs_you_sources.services[key]
+      found = ->(kind, level, detail) { Found.new(kind:, level:, instance:, detail:, href: instance_path(instance, tab: "postgres", anchor: "backups")) }
+      next [ found.(:backup_none, :warn, "Its database isn't copied anywhere") ] if row&.unprotected_database?
+      next [] unless row&.backup_policy?
+
+      check, test = needs_you_sources.backup_checks[key], tests[key]
+      said = ->(of) { [ of.summary.presence&.delete_suffix("."), clock(of.checked_at) ].compact.join(", ") }
+      [ (found.(BACKUP_TROUBLES.fetch(check.state), BackupsHelper::KINDS.fetch(check.state), said.(check)) if BACKUP_TROUBLES.key?(check&.state)),
+        (found.(:restore_failed, :fail, said.(test)) if test&.state == "failed") ].compact
+    end
   end
 
-  # A row of Instances needing attention, without a Services chip's backup reason, which the Backups group lists: the
-  # chip shows its other reasons, if any (service_summary), and a row needing attention for backups alone isn't repeated. Its state shows as a chip when at warning or failure.
-  def needs_you_instance_item(row)
-    signals = row.chips.filter_map { _1.cause ? service_summary(_1.reasons.reject { |reason| reason.cause == :backups }) : _1 }
-    state_kind, state_words = row.state
-    chips = (state_kind.in?(%i[warn fail]) ? [ [ state_kind, state_words ] ] : []) + signals.map { [ _1.level, "#{_1.label}: #{_1.value}" ] }
-    return if chips.empty?
+  # What a row of Instances needs attention for, but its backups, which are above.
+  def needs_you_row_troubles(row)
+    state = STATE_TROUBLES[row.state.last]
+    found = row.chips.flat_map { needs_you_signal_troubles(row, _1, state) }
+    found.unshift(Found.new(kind: state, level: row.state.first, instance: row.instance, detail: nil, href: instance_path(row.instance))) if state
+    read = row.instance.observed_at
+    found.unshift(Found.new(kind: :unread, level: :warn, instance: row.instance, detail: "Last read #{time_ago_in_words(read)} ago", href: instance_path(row.instance))) if read&.before?(TenantsList::STALE_AFTER.ago)
+    found
+  end
 
-    first = signals.first
-    Item.new(level: chips.any? { _1.first == :fail } ? :fail : :warn, title: row.instance.name, tenant: row.instance.tenant, chips:,
-             href: first ? instance_signal_path(row.instance, first) : instance_path(row.instance), action: "Open")
+  def needs_you_signal_troubles(row, signal, state)
+    return signal.reasons.reject { _1.cause == :backups }.map { needs_you_found(row, _1, needs_you_reason_kind(_1), (_1.value unless _1.cause == :agent)) } if signal.reasons.any?
+
+    case signal.label
+    when "Configuration" then state.in?(%i[not_created not_in_git]) ? [] : [ needs_you_found(row, signal, :drifted, signal.value) ]
+    when "Disk" then [ needs_you_found(row, signal, signal.level == :fail ? :disk_filling : :disk_full, "#{signal.value}, #{signal.detail.downcase_first}") ]
+    else [ needs_you_found(row, signal, :services_edited, signal.detail) ]
+    end
+  end
+
+  def needs_you_reason_kind(reason)
+    failed = reason.level == :fail
+    reason.cause == :agent ? (failed ? :agent_offline : :agent_stale) : (failed ? :services_failed : :services_drifted)
+  end
+
+  def needs_you_found(row, signal, kind, detail) = Found.new(kind:, level: signal.level, instance: row.instance, detail:, href: instance_signal_path(row.instance, signal))
+
+  # What keeps the Overview from saying that everything is running well, or nil: the worker isn't there to check, or the
+  # names of the instances that something hasn't been checked on, ever or lately.
+  def needs_you_unchecked
+    return :worker unless Heartbeat.at("worker")&.after?(HealthController::WORKER_STALE_AFTER.ago)
+
+    old = ->(time, after = TenantsList::STALE_AFTER) { time.nil? || time < after.ago }
+    needs_you_rows.select do |row|
+      key = [ row.instance.tenant, row.instance.name ]
+      services = needs_you_sources.services[key]
+      measured = needs_you_sources.sizes.fetch(key, []).to_h { [ _1.subject, _1.latest.taken_at ] }
+      mounts = SizeSample.monitored(needs_you_sources.volume_mounts.fetch(key, []))
+      row.instance.observed_at.nil? || services.nil? || mounts.any? { old.(measured[_1], SizeSample::STALE_AFTER) } ||
+        (services.any? && services.state == "generated" && old.(needs_you_sources.service_checks[key]&.checked_at)) || (services.backup_policy? && old.(needs_you_sources.backup_checks[key]&.checked_at))
+    end.map { _1.instance.name }.presence
+  end
+
+  # Checks whose latest one failed, which the bell leaves to the alerts and to the instances' own signals: what each is
+  # called, and what it is of. Only while there is something left to check: a service since removed isn't.
+  CHECKS = { "integration_check" => "connection test", "service_check" => "services check", "size_check" => "size check", "backup_check" => "backup check", "postgres_read" => "PostgreSQL read", "image_build" => "image build" }.freeze
+  LATER_CHECK = <<~SQL.squish.freeze
+    NOT EXISTS (SELECT 1 FROM runs later WHERE later.job_type = runs.job_type AND later.id > runs.id AND later.state IN ('succeeded', 'failed')
+                AND later.root IS NOT DISTINCT FROM runs.root AND later.parameters = runs.parameters)
+  SQL
+
+  # { "size check" => [ "web-1", "db-1" ] }
+  def needs_you_failed_checks
+    runs = Run.where(state: "failed", job_type: CHECKS.keys - [ "integration_check" ]).where(LATER_CHECK).order(:id).to_a
+    found = Integration.all_providers.select { _1.set_up? && _1.last_check_state == "failed" && _1.status != :untested }.map { [ "integration_check", _1.label ] }
+    found += runs.filter_map { |run| needs_you_check_of(run)&.then { [ run.job_type, _1 ] } }
+    CHECKS.filter_map { |type, words| found.select { _1.first == type }.map(&:last).uniq.presence&.then { [ words, _1 ] } }.to_h
+  end
+
+  # What a failed check is of, or nil when it has nothing left to say.
+  def needs_you_check_of(run)
+    return ImageFamilies.enabled.find { _1.key == run.parameters["image"] }&.label if run.job_type == "image_build"
+    return if needs_you_answered?(run)
+
+    name = needs_you_names.now(run.root, run.parameters["instance"], since: run.created_at)
+    services = needs_you_sources.services[[ run.root, name ]]
+    name if { "service_check" => services&.any?, "backup_check" => services&.backup_policy?, "postgres_read" => services&.services&.key?("postgres") }.fetch(run.job_type, true)
   end
 end

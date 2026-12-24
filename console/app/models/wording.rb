@@ -4,7 +4,7 @@ module Wording
   FORMS = {
     "Abandon" => %w[Abandoning Abandoned], "Add" => %w[Adding Added], "Allow" => %w[Allowing Allowed], "Assign" => %w[Assigning Assigned], "Attach" => %w[Attaching Attached], "Back" => %w[Backing Backed],
     "Bring" => %w[Bringing Brought], "Build" => %w[Building Built], "Bypass" => %w[Bypassing Bypassed], "Carry" => %w[Carrying Carried], "Change" => %w[Changing Changed], "Check" => %w[Checking Checked],
-    "Clean" => %w[Cleaning Cleaned], "Close" => %w[Closing Closed], "Connect" => %w[Connecting Connected], "Create" => %w[Creating Created], "Delete" => %w[Deleting Deleted], "Edit" => %w[Editing Edited],
+    "Clean" => %w[Cleaning Cleaned], "Close" => %w[Closing Closed], "Connect" => %w[Connecting Connected], "Create" => %w[Creating Created], "Delete" => %w[Deleting Deleted], "Detach" => %w[Detaching Detached], "Edit" => %w[Editing Edited],
     "Finish" => %w[Finishing Finished], "Get" => %w[Getting Got], "Grow" => %w[Growing Grew], "Install" => %w[Installing Installed], "Maintain" => %w[Maintaining Maintained], "Measure" => %w[Measuring Measured],
     "Move" => %w[Moving Moved], "Point" => %w[Pointing Pointed], "Prepare" => %w[Preparing Prepared], "Protect" => %w[Protecting Protected], "Put" => %w[Putting Put], "Read" => %w[Reading Read], "Reboot" => %w[Rebooting Rebooted],
     "Rebuild" => %w[Rebuilding Rebuilt], "Release" => %w[Releasing Released], "Remove" => %w[Removing Removed], "Rename" => %w[Renaming Renamed], "Replace" => %w[Replacing Replaced], "Resize" => %w[Resizing Resized], "Restart" => %w[Restarting Restarted],

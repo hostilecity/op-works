@@ -6,6 +6,8 @@ RSpec.describe "The top bar's menus", type: :system do
   def failed_plan(name) = Run.create!(job_type: "plan", state: "failed", failure_reason: "exit_status", parameters: { "root" => "legacy/#{name}" }, root: "legacy/#{name}",
                                          finished_at: Time.current, **Run.starter_columns(Audit::SYSTEM))
 
+  def failed_run(job_type) = Run.create!(job_type:, parameters: {}, state: "failed", failure_reason: "error", finished_at: Time.current, **Run.starter_columns(Audit::SYSTEM))
+
   # What a broadcast refresh delivers to the page (Turbo::StreamsChannel.broadcast_refresh_to :runs).
   def refresh = page.execute_script(%(document.body.insertAdjacentHTML("beforeend", '<turbo-stream action="refresh"></turbo-stream>')))
 
@@ -25,16 +27,16 @@ RSpec.describe "The top bar's menus", type: :system do
     bell_summary.click
     expect(page).to have_css("details.bell[open] .bell-badge", text: "1")
 
-    shadetree = failed_plan("shadetree")
+    aliases = failed_run("alias_sync")
     refresh
     expect(page).to have_css("details.bell[open] .bell-badge", text: "2")
-    expect(page).to have_css("details.bell[open] a.bell-item", text: "Couldn't check for drift in shadetree")
-    expect(page).to have_css("details.bell a[href='#{run_path(shadetree)}']")
-    expect(page).to have_css("ol.acts li", count: 2) # the page itself refreshed too
+    expect(page).to have_css("details.bell[open] a.bell-item", text: "Couldn't read the firewall's aliases")
+    expect(page).to have_css("details.bell a[href='#{run_path(aliases)}']")
+    expect(page).to have_css(".list > .tn", count: 2) # the page itself refreshed too
 
     account_summary.click
     expect(page).to have_css("details:not(.bell)[open]", text: "Your account")
-    failed_plan("platform")
+    failed_run("pull_reconcile")
     refresh
     expect(page).to have_css("details.bell .bell-badge", text: "3")
     expect(page).to have_css("details:not(.bell)[open]", text: "Your account")

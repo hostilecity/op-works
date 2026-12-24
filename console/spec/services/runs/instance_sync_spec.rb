@@ -51,8 +51,9 @@ RSpec.describe Runs::InstanceSync do
     request.update_columns(guest_grows_disk: false)
     sync
     expect(Instance.find_by!(name: "newbox").guest_grows_disk).to be(true) # kept: only a VM it first sees takes it
-    Instance.find_by!(name: "newbox").update!(removed_at: Time.current)
+    Instance.find_by!(name: "newbox").update!(removed_at: Time.current, system_disk: { "unused" => 0 })
     sync
+    expect(Instance.find_by!(name: "newbox").system_disk).to be_nil
     expect(Instance.find_by!(name: "newbox").guest_grows_disk).to be(false) # seen again under a retired one's name
   end
 

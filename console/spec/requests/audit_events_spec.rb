@@ -1,6 +1,6 @@
 require "rails_helper"
 
-# The audit log page (P1-AUDIT, FR-S.4; mockup audit.html): read-only, filterable, bookmarkable, paged by keyset.
+# The audit log page (P1-AUDIT, FR-S.4; NEW-LOOK, mockup audit.html): read-only, filterable, bookmarkable, paged by keyset.
 RSpec.describe "The audit log", :signed_in, type: :request do
   def page = Nokogiri::HTML(response.body)
 
@@ -10,7 +10,8 @@ RSpec.describe "The audit log", :signed_in, type: :request do
   # Only what each example adds: signing in already recorded the operator being allowed and signing in.
   before { delete_committed_audit_events }
 
-  def rows = page.css("tbody tr").map { |tr| tr.css("td").map { |td| td.text.squish } }
+  # [when, who, action, target, details].
+  def rows = page.css(".c-au").map { |row| [ ".tm", ".an", "strong", ".tg", ".dt" ].map { row.at_css(_1).text.squish } }
 
   def add(action, actor: Audit::SYSTEM, label: "x@example.com", changes: {}, secrets: [], at: nil)
     event = AuditEvent.transaction { Audit.record(actor:, action:, target_label: label, changes:, secrets:) }
@@ -33,7 +34,7 @@ RSpec.describe "The audit log", :signed_in, type: :request do
       [ "operator@example.com", "Signed in", "operator@example.com", "url: a → b · secrets changed: api_token" ],
       [ "system", "Operator allowed", "alex@example.com", "email: — → alex@example.com" ]
     ])
-    expect(page.at_css("tbody time")["datetime"]).to match(/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\z/)
+    expect(page.at_css(".c-au time")["datetime"]).to match(/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\z/)
   end
 
   it "shows a plain project in an entry from before the rename as its legacy tenant, tagged, changing nothing recorded (TENANT-RENAME)" do
@@ -50,7 +51,7 @@ RSpec.describe "The audit log", :signed_in, type: :request do
                                           [ "Instance protected", "lb (platform (Legacy) Legacy)", "" ],
                                           [ "Instance protected", "fleet", "project: elsewhere" ],
                                           [ "Run started", "Plan #12 · fleet (Legacy) Legacy", "tenant: fleet (Legacy) Legacy · job type: plan" ] ])
-    expect(page.css("tbody .pill.off").size).to eq(3)
+    expect(page.css(".c-au .pill.off").size).to eq(3)
     expect(AuditEvent.where(action: Audit::Actions::RUN_STARTED).sole).to have_attributes(target_label: "Plan #12 · fleet", changeset: { "project" => "fleet", "job_type" => "plan" })
   end
 
@@ -73,7 +74,7 @@ RSpec.describe "The audit log", :signed_in, type: :request do
     expect(rows.sole[4]).to eq("For retired_purpose")
     get log_path(action: Audit::Actions::OPERATOR_DISALLOWED)
     expect(rows.sole[4]).to eq("reason: left the team")
-    expect(page.css("tbody svg")).to be_empty
+    expect(page.css(".c-au svg")).to be_empty
   end
 
   describe "filters" do
@@ -137,12 +138,12 @@ RSpec.describe "The audit log", :signed_in, type: :request do
       expect(form.at_css("a[href='#{audit_log_path}']").text).to eq("Clear")
     end
 
-    it "refuses a date that isn't one, and To before From, with no table" do
+    it "refuses a date that isn't one, and To before From, with no entries" do
       get log_path(from: "2026-02-30")
       expect(response).to have_http_status(:unprocessable_content)
       expect(page.at_css("#from_error").text).to include("“2026-02-30” is not a real date")
       expect(page.at_css("input#from")["aria-invalid"]).to eq("true")
-      expect(page.at_css("table")).to be_nil
+      expect(page.at_css(".list")).to be_nil
 
       get log_path(from: "tomorrow")
       expect(page.at_css("#from_error").text).to include("“tomorrow” is not a date")
@@ -154,7 +155,7 @@ RSpec.describe "The audit log", :signed_in, type: :request do
 
     it "says when nothing matches" do
       get log_path(target: "nobody")
-      expect(page.text).to include("No entries match these filters.")
+      expect(page.at_css("#none").text).to eq("Nothing matches")
     end
   end
 
@@ -221,7 +222,7 @@ RSpec.describe "The audit log", :signed_in, type: :request do
     delete_all = -> { ActiveRecord::Base.connection.execute("SET session_replication_role = replica"); AuditEvent.delete_all }
     delete_all.()
     get audit_log_path
-    expect(page.text).to include("Nothing has been recorded yet.")
+    expect(page.text).to include("Nothing has been recorded yet")
   ensure
     ActiveRecord::Base.connection.execute("SET session_replication_role = origin")
   end

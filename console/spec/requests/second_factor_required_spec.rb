@@ -204,7 +204,7 @@ RSpec.describe "Actions that need a second factor (require_second_factor)", type
       always
       expect(AuditEvent.where(action: "second_factor.relied_on").count).to eq(1)
       get audit_log_path
-      expect(page.at_css("tbody tr").text.squish).to include("Earlier code relied on", "for approving a run · code accepted 09:12 UTC")
+      expect(page.at_css(".tn").text.squish).to include("Earlier code relied on", "for approving a run · code accepted 09:12 UTC")
     end
   end
 

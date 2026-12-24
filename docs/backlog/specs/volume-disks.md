@@ -41,7 +41,7 @@ Mockups: [`disks.html`](../../mockups/console/disks.html), [`disks-dialogs.html`
 
 - A top-level **Disks** entry in the main navigation, below Instances. It lists every instance's system disk and every volume, attached or not. Each row shows the disk, its instance (or Unattached, with the instance it came from), size, mount point (`/` or `/srv/<name>`), used % and fill date, and the services with paths on it. Search, an Instance filter and All / Attached / Unattached narrow it. Download CSV and when it was last measured are in its header.
 - **Every disk action is here**, and each opens a pull request approved like a resize:
-  - **Grow a system disk**, which leaves Resize: Resize keeps vCPU and memory only. The same rules apply: grow only, and the guest grows its filesystem.
+  - **Grow a system disk**, which leaves Resize: Resize keeps vCPU and memory only. The same rules apply: grow only. The console grows its filesystem ([SYSTEM-DISK-GROW](system-disk-grow.md)).
   - **Add volume:** an instance, a name and a size. The mount point is `/srv/<name>`. A name already used on that instance is refused.
   - **Grow a volume:** a larger size only.
   - **Delete a volume:** ADR 0017's own change, with the name typed and a fresh second factor. It is **refused while any service in main's services file has a path on the volume**; the button is disabled and says why.
@@ -59,7 +59,7 @@ Mockups: [`disks.html`](../../mockups/console/disks.html), [`disks-dialogs.html`
 ### Approved implementation choices (owner, 2026-12-19)
 
 - **A volume added to a running instance** is formatted and mounted by an Ansible step, `volumes`, after the Terraform apply and before the services. It finds each volume's device by SCSI unit, runs `mkfs.ext4 -L opw-<name>` only when the device is blank (no filesystem signature and no partitions; it never reformats), and adds an fstab line by `LABEL=opw-<name>` at `/srv/<name>` with `nofail`. After a grow, it rescans the device and grows the filesystem online. cloud-init still does the same at first boot.
-- **Units:** each volume gets the next free SCSI unit (1 to 6, then 8 to 15) when it is added or attached. The unit is written in the instance file and never changed, which replaces "in name order" above.
+- **Units:** each volume gets the next free SCSI unit (1 to 6, then 8 to 15) when it is added or attached. On an instance created from an image, it is the first one after its last volume's, as Terraform matches that one's disks by their place ([VOLUME-DELETE-ATTACHED](volume-delete-attached.md)). The unit is written in the instance file and never changed, which replaces "in name order" above.
 - **Before a Delete**, the worker unmounts the volume and drops its fstab line, and stops the apply if the unmount fails.
 - **`disk.EnableUUID`** is set on every instance. On an existing instance, the first volume change turns it on, which powers the instance off: the plan shows it, and approval asks for a confirmation, as for Resize's CPU change (owner, 2026-12-19).
 - **The plan check** (`Runs::TerraformPlan#disk_refusals`) refuses, for every volume, a smaller size, a changed label or unit, and a deletion of the disk or its `vsphere_virtual_disk`, unless the change is that volume's Delete.

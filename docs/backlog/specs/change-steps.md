@@ -49,7 +49,7 @@ For a kind with nothing to merge it's 1 and 4. For a delete of an attached volum
 | Kind | After Final checks |
 |---|---|
 | `request` | Create web-1 (its address and volumes in the same apply) → Install its services → Check its volumes |
-| `resize` | Resize web-1, or Grow the system disk. Terraform restarts it inside this step, so there is no separate one |
+| `resize` | Resize web-1, or Grow the system disk, then Grow the filesystem (a run of its own, SYSTEM-DISK-GROW). Terraform restarts it inside this step, so there is no separate one |
 | `retire` | Delete old-1 (its address, tunnel and Cloudflare Access in the same apply; volumes detached and kept) → Retire its host in fleet-cmdb |
 | `volume_add`, `volume_attach` | Attach volume data → Set it up (formats only a blank disk, then mounts it) |
 | `volume_grow`, attached and running | Shut down db-1; Grow the disk; Start db-1 (waits for it to boot; if the size vSphere then has isn't the new one, Grow the disk is what failed) → Grow the filesystem |
@@ -73,6 +73,7 @@ For a kind with nothing to merge it's 1 and 4. For a delete of an attached volum
 | `tenant_root` | Delete the tenant. Its rechecks and the merge are Final checks, under the root's lock |
 | `rename` | Change its name and DNS name; Update access rules (when a rule names it); Point its hostnames at its new name (when a tunnel routes to it and the DNS name changes); Change its hostname (when the name changes) |
 | `move` | Connect app-1 to shop's network; Release it from lab; Move its outbound rules; Restart app-1; Get its new address; Update its DNS name; Move its services, backups and history → Restart its containers (with Docker) |
+| `volume_detach` | Unmount logs (and the merge); Detach logs. An instance that is off by then has nothing to unmount: "db-1 was off already" |
 | `tidy` | Finish tidying up |
 | `revert` | Put its files back; Release the hold |
 | `rebuild` | Shut down db-1; Replace db-1 (its volumes detached and attached again, its address updated in the same apply) → Check its volumes → Install its services |

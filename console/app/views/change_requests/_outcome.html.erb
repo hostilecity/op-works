@@ -24,7 +24,8 @@
     </div>
   </section>
 <% elsif change.rejected? %>
-  <section class="chg-card chg-say"><p>Rejected by <%= change.ended_by_label %>. <%= page.rejected_words %></p></section>
+  <section class="chg-card chg-say"><p>Rejected by <%= change.ended_by_label %>. <%= page.rejected_words %></p>
+    <% if (run = page.detach&.unmounted_run) %><p class="chg-small"><%= link_to "View its volumes run", run_path(run) %></p><% end %></section>
 <% elsif change.superseded? %>
   <section class="chg-card chg-say" id="change_replaced">
     <% if (later = change.superseded_by) %>

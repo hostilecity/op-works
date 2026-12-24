@@ -100,6 +100,14 @@ RSpec.describe VsphereDisks do
     expect(sent).to be_empty
   end
 
+  it "sends nothing for a VM read as off that is on by then" do
+    take = -> { client.take_off("db-1", path, id: "uuid-42", unit: 2, off: true) }
+    expect { take.() }.to raise_error(described_class::NotTaken, "db-1 was off and isn't any more")
+    expect(sent.grep(/ReconfigVM_Task/)).to be_empty
+    vms["42"][:power] = "poweredOff"
+    expect(take.().disks.size).to eq(2)
+  end
+
   it "says a denied permission apart from another refusal, asked or while it runs, and either from no answer" do
     { fault("Permission to perform this operation was denied.", %(<NoPermissionFault xsi:type="NoPermission"><privilegeId>VirtualMachine.Config.RemoveDisk</privilegeId></NoPermissionFault>)) => described_class::Denied,
       fault("Another task is already in progress.", %(<x xsi:type="TaskInProgress"/>)) => described_class::Fault, { status: 503, body: "busy" } => described_class::Error }.each do |given, error|
@@ -192,7 +200,7 @@ RSpec.describe VsphereDisks do
       vms["42"][:disks] = [ root, data ]
       [ { disks: nil }, { missing: true }, { snapshots: {} }, { snapshots: { "snap-1" => nil } } ].each do |left_out|
         vms["43"] = { name: "web-9", disks: [ other ] }.merge(left_out)
-        expect(having).to eq([ [], [ "43" ], false ]), left_out.inspect
+        expect(having).to eq([ [], [ "web-9" ], false ]), left_out.inspect
       end
     end
 
@@ -204,9 +212,9 @@ RSpec.describe VsphereDisks do
       [ backed.("<fileName>[datastore1] web-9/a.vmdk</fileName>"), size, backed.("<diskMode>persistent</diskMode>") + size, backed.("<fileName></fileName>") + size,
         backed.("<fileName>[datastore1] web-9/a.vmdk</fileName><parent><diskMode>persistent</diskMode></parent>") + size ].each do |inner|
         vms["43"] = { name: "web-9", disks: [ other, half.(inner) ] }
-        expect(having).to eq([ [], [ "43" ], false ]), inner
+        expect(having).to eq([ [], [ "web-9" ], false ]), inner
         vms["43"] = { name: "web-9", disks: [ other ], snapshots: { "snap-1" => [ other, half.(inner) ] } }
-        expect(having).to eq([ [], [ "43" ], false ]), "in a snapshot: #{inner}"
+        expect(having).to eq([ [], [ "web-9" ], false ]), "in a snapshot: #{inner}"
       end
     end
 
@@ -227,7 +235,7 @@ RSpec.describe VsphereDisks do
     it "isn't none while the host doesn't describe one, which may have it" do
       vms["42"][:disks] = [ root, data ]
       vms["43"] = { name: "web-9", broken: true }
-      expect(having).to eq([ [], [ "43" ], false ])
+      expect(having).to eq([ [], [ "VM 43" ], false ]) # nor its name
     end
   end
 end

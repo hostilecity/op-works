@@ -35,7 +35,7 @@ module BlocksSetting
   def blocked_by_hold(keys, except: nil)
     held = ChangeRequest.hold_refusal(keys, except:) or return
     holder = RootHold.on(keys).change_request
-    block(held, "[Finish the #{holder.kind == 'rename' ? 'rename' : 'move'} under way] first", holder)
+    block(held, "[Finish the #{{ 'rename' => 'rename', 'volume_detach' => 'detach' }.fetch(holder.kind, 'move')} under way] first", holder)
   end
 
   # Its rebuild's backup, which holds the instance and its volumes (VOLUME-REBUILD).

@@ -23,6 +23,8 @@
       <% end %>
       <span class="chg-small">It never formats a disk that has data.</span>
     <% end %>
+  <% when "system_disk" %>
+    <% if instance %><%= button_to "Try again", grow_filesystem_instance_path(instance), class: "btn" %><% if SystemDisk.new(instance).moves_swap? %> <span class="chg-small"><%= SystemDisk::MOVES_SWAP %></span><% end %><% end %>
   <% when "services_restart" %>
     <% if instance && restarts_services?(instance) %>
       <%= button_to "Try again", restart_services_instance_path(instance), class: "btn",

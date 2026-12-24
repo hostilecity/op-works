@@ -31,7 +31,7 @@ module Generated
         zh:ed5f3e1f59a338bcdce0a2537a8a2f299cfe18c168626799b2a9c97af3d8d3cb zh:f16cc31f73a58a26ffe2d93223eddb7c340623a4e2ef38c6091766fd611e3e11
       ].freeze ],
       "hashicorp/vsphere" => [ "2.12.0", %w[
-        h1:WqZLjrDFhrpS0Y0IdSrKGNE/iuJf3l38K8Wz+ZRlJLE=
+        h1:WqZLjrDFhrpS0Y0IdSrKGNE/iuJf3l38K8Wz+ZRlJLE= h1:iZUn6EuzVhYaNvWKBfCAlaFleSKWVCSj/pLnr/ACwM4=
         zh:02eee1071636834570106f70df904807e4d5cff2cf378c9e1dcfbebbeef4411b zh:0ea4ed072d6b9bd8517a1b5c1b06ec05fac6293376c94a9b4625a41ca0626117
         zh:0fa82a384b25a58b65523e0ea4768fa1212b1f5cfc0c9379d31162454fedcc9d zh:23cede3a4cb8080662dc0416f2ea6b43e6ca0907c3af0ddae544df923b878080
         zh:2fd2e293115fe4a3ca5f3df051ef852315d5eada304ffa8caaa11d95d15f2ab0 zh:532577c8897109a23eb768d23479870ccc353987b9bf28fd6532c1adc2878743

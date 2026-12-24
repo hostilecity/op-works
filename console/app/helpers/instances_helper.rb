@@ -22,19 +22,6 @@ module InstancesHelper
     @fleet_cmdb_dashboard = Integrations::FleetCmdb.dashboard_url
   end
 
-  # The Agent cell on Instances (INSTANCES-TABLE): whether the VM's services file lists the fleet agent
-  # (FLEET-AGENT-SERVICE) and how fleet-cmdb last had its host, as the Services signal reads it, with a link to find the
-  # host there.
-  AGENT_CELL = { "online" => %w[Online dot-ok], "stale" => %w[Stale dot-warn], "offline" => %w[Offline dot-fail] }.freeze
-
-  def instance_agent(row)
-    return tag.span("Not installed", class: "dot-status dot-off") unless row.agent
-
-    value, css = AGENT_CELL.fetch(instance_fleet_liveness(row.instance), %w[Installed dot-off])
-    url = fleet_cmdb_host_url(row.instance)
-    safe_join([ tag.span(value, class: "dot-status #{css}"), (tag.span(fleet_cmdb_link("Open in fleet-cmdb", url), class: "inst-sub whitespace-nowrap") if url) ].compact, " ")
-  end
-
   # A link into fleet-cmdb: a new tab, said in words to screen readers rather than only by the arrow (review R81-6).
   def fleet_cmdb_link(text, url)
     link_to(url, class: "text-primary", target: "_blank", rel: "noopener noreferrer") do
@@ -44,9 +31,9 @@ module InstancesHelper
   def instance_state(instance) = status(*instance_state_of(instance))
 
   # One row of Instances (INSTANCES-TABLE): the instance, its state, its signals at warning or failure, which show as
-  # chips, its disk signal, whose use the Size cell shows, and whether its services file lists the fleet agent (agent).
+  # chips, and its disk signal, whose use the Size cell shows.
   # It needs attention for a chip or a state at warning or failure; red when any is a failure.
-  InstanceRow = Data.define(:instance, :state, :chips, :disk, :agent) do
+  InstanceRow = Data.define(:instance, :state, :chips, :disk) do
     def level
       levels = [ state.first, *chips.map(&:level) ]
       return :fail if levels.include?(:fail)
@@ -55,6 +42,19 @@ module InstancesHelper
     end
 
     def attention? = level.present?
+
+    # Everything wrong with it, as [level, words, its signal, or nil for its state], its state first: being suspended or in a
+    # state nobody knows, each signal, and each more reason of a signal's. Of one that no plan has read, only what its
+    # checks found. One that is off isn't in trouble for that, and one not created or not in git is its Configuration's to say.
+    def troubles
+      read = instance.observed_at.present?
+      own = [ state.first, { "Unknown" => "State not known" }.fetch(state.last, state.last), nil ] if read && !stopped? && instance.in_state && instance.in_git && state.first.in?(%i[warn fail])
+      signals = chips.select { read || _1.label != "Configuration" }
+      [ own, *signals.map { [ _1.level, _1.words, _1 ] }, *signals.flat_map { |signal| signal.reasons.reject { _1.cause == signal.cause }.map { [ _1.level, _1.words, _1 ] } } ].compact
+    end
+
+    # The first at level, as [words, its signal], or nil.
+    def trouble(level) = troubles.find { _1.first == level }&.drop(1)
 
     def stopped? = state.last == "Stopped"
   end
@@ -67,7 +67,7 @@ module InstancesHelper
     instances.map do |instance|
       signals = instance_signals(instance, planning: planning.include?(instance.tenant), sources:)
       InstanceRow.new(instance:, state: rebooting.include?([ instance.tenant, instance.name ]) ? [ :off, "Rebooting" ] : instance_state_of(instance), chips: signals.select { _1.level.in?(%i[warn fail]) },
-                      disk: signals.find { _1.label == "Disk" }, agent: fleet_agent_listed?(sources.services[[ instance.tenant, instance.name ]]))
+                      disk: signals.find { _1.label == "Disk" })
     end
   end
 
@@ -101,15 +101,45 @@ module InstancesHelper
   # Instances with these filters (the Tenant select's among them) and changes.
   def instances_list_path(filters, **changes) = instances_path(filters.merge(changes).compact)
 
-  # A header that sorts: ascending first, then descending; aria-sort only on the header chosen.
-  def instances_sort_header(filters, key, label, css: nil)
-    chosen = filters[:sort] == key
+  # A column's head that sorts: ascending first, then descending, saying which it is. Status is the order without a choice.
+  def instances_sort_link(filters, key, label)
+    chosen = (filters[:sort] || "status") == key
     descending = chosen && filters[:dir] == "desc"
-    tag.th(scope: "col", role: "columnheader", class: css, "aria-sort": (descending ? "descending" : "ascending" if chosen)) do
-      link_to instances_list_path(filters, sort: key, dir: ("desc" if chosen && !descending)) do
-        safe_join([ label, (tag.span(descending ? " ↓" : " ↑", "aria-hidden": "true") if chosen) ].compact)
-      end
+    link_to instances_list_path(filters, sort: key, dir: ("desc" if chosen && !descending)), "aria-current": ("true" if chosen) do
+      safe_join([ label, (tag.span(descending ? " ↓" : " ↑", "aria-hidden": "true") if chosen), (tag.span(descending ? ", sorted descending" : ", sorted ascending", class: "sr-only") if chosen) ].compact)
     end
+  end
+
+  # An instance's tile: it runs, it is off, or it isn't known to be either.
+  def instance_tile(instance) = list_tile(:instances, { "on" => :grn, "off" => :gry, "suspended" => :gry }.fetch(instance.power_state, :blu))
+
+  # Its size: [words, label], or nil when none is known.
+  def instance_reserved(instance)
+    return unless instance.size
+
+    [ [ instance.num_cpus, "vCPU" ], [ "#{instance.memory_gb} GB", "Memory" ], [ instance.disk_gb ? "#{instance.disk_gb} GB" : "—", "Disk" ] ]
+  end
+
+  # What it runs, and under it how old its image is, or that its support has ended.
+  def instance_system(instance, images)
+    family = ImageFamilies[instance.family]
+    built = images[instance.ovf_path]&.built_at
+    weeks = ((Time.current - built) / 1.week).floor if built
+    sub = if family && !family.supported? then tag.small("Support ended", class: "bad")
+    elsif weeks then tag.small(weeks.zero? ? "This week's image" : "#{pluralize(weeks, 'week')} old")
+    end
+    safe_join([ family&.label || "Unknown", sub ].compact, " ")
+  end
+
+  # A row's status, a link when it is acted on elsewhere than at the top of the instance's page.
+  def instance_list_status(row)
+    target = row.status.target
+    path = case target
+    when ChangeRequest then change_request_path(target)
+    when :changes then activity_path(tenant: row.instance.tenant, instance: "#{row.instance.tenant}/#{row.instance.name}")
+    when Array then instance_signal_path(*target)
+    end
+    list_status(row.status.kind, row.status.label, detail: row.status.detail, path:)
   end
 
   # The OS select's choices: each image family, and Unknown for an instance without one.
@@ -186,16 +216,15 @@ module InstancesHelper
   # reasons (cause: :check, :backups or :agent) and keeps them all (reasons), so the bell can leave out the one its
   # Backups group lists already and still show the rest (service_summary). A detail that says when the services check ran
   # keeps that time (at), for the exact time on hover.
-  InstanceSignal = Data.define(:label, :value, :detail, :level, :tab, :anchor, :subject, :cause, :reasons, :at) do
-    def initialize(anchor: nil, subject: nil, cause: nil, reasons: [], at: nil, **rest) = super
-
-    # What is wrong, alone: a Services reason about backups or the agent says so in its value, the rest need their label.
-    def words = cause.in?([ nil, :check ]) ? "#{label} #{value.downcase_first}" : value
+  # words: what is wrong, alone, as the bell says it (NeedsYouHelper::TROUBLES) and as a row's one status does
+  # (RowStatus); more: what more to say of it there.
+  InstanceSignal = Data.define(:label, :value, :detail, :level, :tab, :anchor, :subject, :cause, :reasons, :at, :words, :more) do
+    def initialize(value:, anchor: nil, subject: nil, cause: nil, reasons: [], at: nil, words: value, more: nil, **rest) = super
   end
 
   # The Services signal's words and levels for a backup check and a fleet agent's liveness that need attention.
   BACKUP_REASONS = { "waiting" => [ "Backup waiting", :warn ], "problem" => [ "Backup problem", :fail ], "failed" => [ "Backup check failed", :fail ] }.freeze
-  AGENT_REASONS = { "offline" => [ "Agent offline", :fail ], "stale" => [ "Agent stale", :warn ] }.freeze
+  AGENT_REASONS = { "offline" => [ "Agent offline", :fail, "Fleet agent offline" ], "stale" => [ "Agent stale", :warn, "Fleet agent not reporting" ] }.freeze
 
   # The rows the signals read, for many instances at once: a query for each kind of row, however many instances
   # (INSTANCES-TABLE), keyed by [tenant, name].
@@ -257,7 +286,8 @@ module InstancesHelper
       elsif instance.drift.empty? then [ "In step", :ok, checked ]
       else [ pluralize(instance.drift.size, "difference"), :warn, checked ]
       end
-    InstanceSignal.new(label: "Configuration", value:, detail:, level:, tab: "overview")
+    changed = { words: "Changed outside the console", more: value } if instance.in_state && instance.in_git && level == :warn
+    InstanceSignal.new(label: "Configuration", value:, detail:, level:, tab: "overview", **changed.to_h)
   end
 
   # Services: one signal for what is installed on the VM, since the Backups and Fleet agent signals were removed and
@@ -275,7 +305,7 @@ module InstancesHelper
   # page alone passes checking; Instances and the bell keep the last result until the check ends.
   def services_signal(instance, row, check, backup_check, checking = nil)
     return InstanceSignal.new(label: "Services", value: "Not recorded", detail: "The next plan records them", level: :none, tab: "services") if row.nil?
-    return InstanceSignal.new(label: "Services", value: "Edited by hand", detail: "Not the console's file", level: :warn, tab: "services") if row.state == "edited"
+    return InstanceSignal.new(label: "Services", value: "Edited by hand", detail: "Not the console's file", level: :warn, tab: "services", words: "Services edited by hand") if row.state == "edited"
     return InstanceSignal.new(label: "Services", value: "None", detail: "No services on main", level: :none, tab: "services") unless row.any?
 
     summary = service_summary(service_reasons(instance, row, (check unless checking), backup_check))
@@ -310,22 +340,23 @@ module InstancesHelper
   def service_check_reason(check)
     return if check.nil? || check.state == "in_sync"
 
-    value, level = check.state == "drifted" ? [ "#{pluralize(check.changed_tasks, 'task')} would change", :warn ] : [ "Check failed", :fail ]
-    InstanceSignal.new(label: "Services", value:, detail: checked_ago(check), level:, tab: "services", cause: :check, at: check.checked_at)
+    drifted = check.state == "drifted"
+    value, level, words = drifted ? [ "#{pluralize(check.changed_tasks, 'task')} would change", :warn, "Services out of step" ] : [ "Check failed", :fail, "Services couldn't be checked" ]
+    InstanceSignal.new(label: "Services", value:, detail: checked_ago(check), level:, tab: "services", cause: :check, at: check.checked_at, words:, more: drifted ? value : checked_ago(check))
   end
 
   def backup_reason(row, check)
     value, level = BACKUP_REASONS[check&.state]
     return unless value && row.backup_policy?
 
-    InstanceSignal.new(label: "Services", value:, detail: checked_ago(check), level:, tab: "postgres", anchor: "backups", cause: :backups)
+    InstanceSignal.new(label: "Services", value:, detail: checked_ago(check), level:, tab: "postgres", anchor: "backups", cause: :backups, more: checked_ago(check))
   end
 
   def agent_reason(instance, row)
-    value, level = AGENT_REASONS[instance_fleet_liveness(instance)]
+    value, level, words = AGENT_REASONS[instance_fleet_liveness(instance)]
     return unless value && fleet_agent_listed?(row)
 
-    InstanceSignal.new(label: "Services", value:, detail: "As fleet-cmdb reports", level:, tab: "overview", anchor: "agent_heading", cause: :agent)
+    InstanceSignal.new(label: "Services", value:, detail: "As fleet-cmdb reports", level:, tab: "overview", anchor: "agent_heading", cause: :agent, words:)
   end
 
   def checked_ago(check) = "Checked #{time_ago_in_words(check.checked_at)} ago"
@@ -363,6 +394,7 @@ module InstancesHelper
     else :ok
     end
     detail = level == :fail ? "Fills by #{disk.full_at.utc.to_date.to_fs(:long)}" : "#{number_to_human_size(disk.latest.bytes)} of #{number_to_human_size(disk.latest.capacity)}"
-    InstanceSignal.new(label: "Disk", value: "#{percent}% used", detail:, level:, tab: "disks", subject: disk.subject)
+    words = { fail: "Almost out of disk", warn: "Disk filling up" }[level]
+    InstanceSignal.new(label: "Disk", value: "#{percent}% used", detail:, level:, tab: "disks", subject: disk.subject, words:, more: "#{percent}% used")
   end
 end

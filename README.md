@@ -49,56 +49,17 @@ Images are built weekly by the console from the Packer template in [`images/`](i
 
 ### Resize a VM disk
 
-Terraform only grows the *virtual* disk (Resize in the console, which writes the VM's `disk_gb`; vSphere can grow a disk but never shrink it). A VM the console created from an image grows its root filesystem by itself within minutes; for any other (the VMs imported in #102), follow this. The partition and filesystem inside the guest stay the same size until you extend them, so a deploy can keep failing (e.g. `only 2977 MB free on /var/lib/docker`) after the apply.
+Grow the system disk on the instance's Disks tab. Once the change is applied, the console grows the partition and the root filesystem itself, online, whatever made the VM (SYSTEM-DISK-GROW, [spec](docs/backlog/specs/system-disk-grow.md)). It can grow a root that is last on the disk, one on LVM, and one with only swap behind it, as Debian's installer leaves it: the swap partition then becomes a swap file of the same size, `/swapfile-opw`. Anything else behind root is refused before the disk is grown, with the reason in the Grow button's place. After you put such a layout right by hand, the button is back once the daily size check has looked again.
 
-1. Change `disk_gb` in the VM's `tf-config/projects/<project>/instance_<name>.tf`, open a PR, `tf-config/bin/tf <project> plan`, then apply.
-2. Snapshot the VM in vSphere (step 4 edits the partition table of a live root disk).
-3. On the VM, confirm the disk grew:
-   ```
-   lsblk -o NAME,SIZE,TYPE,MOUNTPOINTS
-   df -h /var/lib/docker
-   ```
-   If `sda` still shows the old size, rescan: `echo 1 | sudo tee /sys/class/block/sda/device/rescan`.
-4. Grow the partition and filesystem. Which variant depends on `lsblk -f`:
+A disk can't shrink.
 
-   **A. Root is the last partition** (nothing after `sda1`):
-   ```
-   sudo apt-get install -y cloud-guest-utils   # provides growpart
-   sudo growpart /dev/sda 1
-   sudo resize2fs /dev/sda1
-   ```
+Without the console, after `disk_gb` was raised and applied, from `ansible/`:
 
-   **B. Swap sits after root** (Debian installer default: `sda1` root, `sda2` extended, `sda5` swap), so `growpart` can't extend root. Replace the swap partition with a swap file:
-   ```
-   free -h                                   # swap should be barely used; if not, stop
-   sudo swapoff -a
-   grep swap /etc/fstab && sudo sed -i '/swap/d' /etc/fstab
-   sudo apt-get install -y parted cloud-guest-utils
-   sudo parted /dev/sda rm 5                 # or: sudo sfdisk --delete /dev/sda 5 2
-   sudo parted /dev/sda rm 2
-   sudo growpart /dev/sda 1
-   sudo resize2fs /dev/sda1
-   sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile
-   sudo mkswap /swapfile && sudo swapon /swapfile
-   echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
-   cat /etc/initramfs-tools/conf.d/resume 2>/dev/null   # if it names the old swap UUID:
-   sudo rm -f /etc/initramfs-tools/conf.d/resume && sudo update-initramfs -u
-   ```
-   Don't reboot until the last step is done.
+```
+ansible-playbook system_disk.yml --limit <host>
+```
 
-   **C. LVM** (`lsblk` shows `lvm` under the partition):
-   ```
-   sudo growpart /dev/sda <partition number>
-   sudo pvresize /dev/sda<partition number>
-   sudo lvextend -r -l +100%FREE /dev/<vg>/<lv>
-   ```
-5. Check `df -h /var/lib/docker`, then re-run the deploy.
-
-Notes:
-- Nothing here stops containers or needs a reboot. The risks are memory pressure while swap is off (B; staging has 2 GB RAM, production 4 GB) and a bad partition edit, which the snapshot covers.
-- Do staging (`stg-shadetree-vm`) first, confirm the app is healthy, then production in a quiet period.
-- VMs that already went through B have a single root partition and a swap file, so future resizes are just variant A.
-- Remove the vSphere snapshot afterwards; snapshots slow the VM and hold datastore space.
+Or on the VM, once the role has put the script there: `sudo opw-system-disk --read` says what it found and changes nothing, and `sudo opw-system-disk` grows it. Both may be run again at any time. If it was interrupted, running it again finishes it. The partition table from before is kept in `/var/lib/opw/system-disk.table`, for `sfdisk`.
 
 ---
 

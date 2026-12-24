@@ -2,7 +2,7 @@
 
 Implementation details for the GitHub issue with this key. Requirements: FR-7.1, FR-2.3, FR-S.6. Follows the [screen principles](../../mockups/README.md#screen-principles-owner-2026-12-21).
 
-**Built, but for Detach.** The owner approved the mockups on 2026-12-23: see [Approved](#approved).
+**Built,** Detach included ([VOLUME-DELETE-ATTACHED](volume-delete-attached.md)). The owner approved the mockups on 2026-12-23: see [Approved](#approved).
 
 ## What the owner said (2026-12-23)
 
@@ -14,7 +14,7 @@ The coordinator suggested what goes on it, and he answered "draw disk tab". The 
 
 The owner was asked "Do you approve the Disks tab, including the change to the main Disks page?" and answered "looks good!" (2026-12-23). The change to the main page, as it was put to him: attached disks lose their buttons there and open the tab; Add volume moves to the tab; unattached volumes keep Attach, Grow and Delete.
 
-**Detach isn't covered by that.** It waits for his own go-ahead and his hand test, in [#413](https://github.com/hostilecity/op-works/pull/413).
+**Detach isn't covered by that.** He approved its design on its own the same day, and its hand test passed.
 
 ## Mockups
 
@@ -79,6 +79,8 @@ One status line on the disk's card, as on Settings (`_setting_status`): "Growing
 A failure is one sentence. Retry opens the dialog again when nothing was changed. After that, Details leads to the change's page, where it goes on. How long a failure stays follows Settings' rule (`InstanceSettings`). An Add that failed has no volume to show, so its line stands on top: "Adding uploads failed. Nothing was added."
 
 **Grown while the instance was off:** "More space to use once web-1 is on", then Grow filesystem once it is on. No size is given, as the mockups have it: what was there before isn't recorded. It is today's button (`mount_volumes`). It is hidden only while the volumes step would be refused: a volume's change or a rebuild is open.
+
+**A system disk's filesystem** is grown by the console after its Grow ([SYSTEM-DISK-GROW](system-disk-grow.md)). The dialog's line about growing it by hand, which the mockup still has, is gone.
 
 **When vSphere and Terraform disagree on a volume's size,** the card keeps today's note under its size. It isn't drawn.
 
