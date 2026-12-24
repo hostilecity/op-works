@@ -45,8 +45,7 @@ PLAY = """- hosts: postgres
   roles: [postgres]
 """
 # Says each row's number only once PostgreSQL has said that it is committed.
-WRITER = """i=0; while :; do i=$((i + 1))
-psql -qtAX -h postgres -U app -d app -c "INSERT INTO rows VALUES ($i)" >/dev/null 2>&1 && echo "$i"; sleep 0.02; done"""
+WRITER = """while :; do psql -qtAX -h postgres -U app -d app -c "INSERT INTO rows DEFAULT VALUES RETURNING n" 2>/dev/null; sleep 0.02; done"""
 
 
 def sh(*argv, check=True, **kwargs):
@@ -88,7 +87,7 @@ class RealMoveTest(unittest.TestCase):
         (COMPOSE / "postgres.pgbackrest.yml").write_text(ARCHIVE)
         cls.number = 100
         cls.role(cls, "")
-        cls.psql(cls, "CREATE TABLE rows (n int PRIMARY KEY); ALTER TABLE rows OWNER TO app; CREATE TABLE filler AS SELECT g, repeat(md5(g::text), 20) AS t FROM generate_series(1, 200000) g; CREATE DATABASE \"Second one\"")
+        cls.psql(cls, "CREATE TABLE rows (n int GENERATED ALWAYS AS IDENTITY PRIMARY KEY); ALTER TABLE rows OWNER TO app; CREATE TABLE filler AS SELECT g, repeat(md5(g::text), 20) AS t FROM generate_series(1, 200000) g; CREATE DATABASE \"Second one\"")
         sh("docker", "run", "--detach", "--name", "web", "--network", "postgres_postgres_net", "--restart", "always", "--env", f"PGPASSWORD={PASSWORD}", "postgres:17", "sh", "-c", WRITER)
         sh("docker", "network", "create", "elsewhere", check=False)
         sh("docker", "run", "--detach", "--name", "apart", "--network", "elsewhere", "postgres:17", "sleep", "infinity")
@@ -177,7 +176,8 @@ class RealMoveTest(unittest.TestCase):
             self.assertGreater(self.rows(), before, "it wrote during the first copy")
             self.assertEqual(self.where(), was)
             apart = sh("docker", "inspect", "--format", "{{.State.StartedAt}}", "apart").stdout
-            moved, _ = self.step("move", to)
+            moved, doing = self.step("move", to)
+            self.assertLessEqual(set(doing), {"copying", "stopping", "finishing", "starting"})
             self.assertEqual((moved["state"], moved["old"], moved["not_started"]), ("moved", f"{was}.moved-{number}", []))
             print(f"moved to {where}: {moved['bytes'] / 1e6:.0f} MB, stopped for {moved['seconds']} s")
             self.settled(where)

@@ -1,6 +1,14 @@
 ---
-# While a copy or a move runs (postgres_move.yml): prints how far it is, waits, and looks again. It includes itself, as a
+# While a copy or a move runs (postgres_move.yml): waits, prints how far it is, and looks again. It includes itself, as a
 # task that retries prints nothing of what it reads.
+- name: Count the looks, for the first ones to come sooner
+  ansible.builtin.set_fact:
+    postgres_move_looks: "{{ postgres_move_looks | default(0) | int + 1 }}"
+
+- name: Wait a moment
+  ansible.builtin.pause:
+    seconds: "{{ 5 if postgres_move_looks | int < 24 else (20 if postgres_move_looks | int < 100 else 60) }}"
+
 - name: Read how far it is
   ansible.builtin.command:
     argv: [cat, /var/lib/op-works/postgres-move/progress.json]
@@ -12,14 +20,6 @@
   ansible.builtin.debug:
     msg: "OP_WORKS_POSTGRES_MOVING {{ postgres_move_progress.stdout | from_json | to_json }}"
   when: postgres_move_progress.rc == 0
-
-- name: Count the looks, for the first ones to come sooner
-  ansible.builtin.set_fact:
-    postgres_move_looks: "{{ postgres_move_looks | default(0) | int + 1 }}"
-
-- name: Wait a moment
-  ansible.builtin.pause:
-    seconds: "{{ 5 if postgres_move_looks | int < 24 else (20 if postgres_move_looks | int < 100 else 60) }}"
 
 - name: Look whether it has ended
   ansible.builtin.async_status:
