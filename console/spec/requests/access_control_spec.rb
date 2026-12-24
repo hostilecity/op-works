@@ -59,8 +59,8 @@ RSpec.describe "Cloudflare Access", :signed_in, type: :request do
   describe "the marketplace card and Install" do
     it "offers Install on a new tenant's instance, refusing it until the token is checked, has both permissions and the account has One-time PIN" do
       get instance_path(vm, tab: "services")
-      card = page.css("article.svc-card").find { _1.at_css("b").text == "Cloudflare Access" }
-      expect(card.at_css(".svc-pill").text).to eq("Available")
+      card = page.css("li.c-sv").find { _1.at_css("strong").text == "Cloudflare Access" }
+      expect(card.at_css(".stt").text).to eq("Available")
       expect(card.text).to include("Security", "a one-time PIN to allowed email addresses")
       expect(card.at_css("a#install_cloudflare_access")["href"]).to eq(instance_path(vm, tab: "services", install: "cloudflare_access"))
 
@@ -113,7 +113,7 @@ RSpec.describe "Cloudflare Access", :signed_in, type: :request do
       expect(AuditEvent.where(action: "access_list.saved").sole.changeset).to eq("addresses" => [ [], [ "owner@example.com" ] ])
 
       get instance_path(vm, tab: "services")
-      expect(page.css("article.svc-card").find { _1.at_css("b").text == "Cloudflare Access" }.at_css(".svc-pill").text).to eq("Installing")
+      expect(page.css("li.c-sv").find { _1.at_css("strong").text == "Cloudflare Access" }.at_css(".stt").text).to start_with("Installing")
       get instance_path(vm, tab: "services", install: "cloudflare_access")
       expect(dialog).to be_nil # only while it's available
 
@@ -133,8 +133,8 @@ RSpec.describe "Cloudflare Access", :signed_in, type: :request do
     it "isn't offered in a legacy tenant's root, and asks for the State bucket" do
       old = Instance.create!(tenant: "legacy/fleet", name: "fleet", address: "module.fleet", in_git: true, in_state: true, power_state: "on")
       get instance_path(old, tab: "services")
-      card = page.css("article.svc-card").find { _1.at_css("b").text == "Cloudflare Access" }
-      expect(card.at_css(".svc-pill").text).to eq("Not offered")
+      card = page.css("li.c-sv").find { _1.at_css("strong").text == "Cloudflare Access" }
+      expect(card.at_css(".stt").text).to start_with("Not offered")
       expect(card.text).to include("generated in a new tenant's root: move fleet into a tenant first")
 
       checked!
@@ -165,11 +165,11 @@ RSpec.describe "Cloudflare Access", :signed_in, type: :request do
       pending = AccessControlRequest.new(instance: vm, operation: "protect", hostname: "admin.shadetree.example.com", allow: "owner-only", session: "24h").submit!(actor: operator)
       get tab_path
       dump("access-tab")
-      rows = page.css("#access_hosts tbody tr").map { |row| row.css("td").map { _1.text.squish } }
-      expect(rows).to eq([ [ "shadetree.example.com", "Protected owner-only · 24 hours · 2 bypass paths", "Open" ],
-                           [ "app.shadetree.example.com", "Drifted Plan ##{plan.id} found 2 differences · Configuration", "Open" ],
-                           [ "admin.shadetree.example.com", "Pending Change ##{pending.id}, being opened", "Change" ] ])
-      expect(page.css("#access_tiles .rn-tile").map { |tile| tile.css("span").map { _1.text.squish } }).to eq([
+      rows = page.css("#access_hosts li.tn").map { |row| [ row.at_css(".who").text.squish, row.at_css(".stt").text.squish, row.at_css("a.hit")["href"] ] }
+      expect(rows).to eq([ [ "shadetree.example.com owner-only · 24 hours · 2 bypass paths", "Protected", tab_path(hostname: "shadetree.example.com") ],
+                           [ "app.shadetree.example.com owner-only · 30 minutes · 0 bypass paths", "Drifted Plan ##{plan.id} found 2 differences · Configuration", tab_path(hostname: "app.shadetree.example.com") ],
+                           [ "admin.shadetree.example.com", "Pending Change ##{pending.id}, being opened", change_request_path(pending) ] ])
+      expect(page.css("#access_tiles > div").map { |tile| [ tile.at_css("dt").text, tile.at_css("dd").xpath("node()[not(self::small)]").text, tile.at_css("dd > small").text ].map(&:squish) }).to eq([
         [ "Protected", "2", "1 pending" ], [ "Configuration", "Drifted", "Hourly plan ##{plan.id}, #{Time.current.utc.strftime('%H:%M')}" ],
         [ "Allow lists", "1", "owner-only, 1 address" ], [ "Login method", "One-time PIN", "A code by email" ]
       ])
@@ -181,7 +181,7 @@ RSpec.describe "Cloudflare Access", :signed_in, type: :request do
 
       get tab_path(hostname: "shadetree.example.com")
       dump("access-host")
-      order = page.css("#access_order tbody tr").map { |row| row.css("td").first(4).map { _1.text.squish } }
+      order = page.css("#access_order li").map { |row| row.css(".n, strong, small, .stt").map { _1.text.squish } }
       expect(order).to eq([ [ "1", "/webhooks/*", "Everyone", "Bypass" ], [ "2", "/up", "Everyone", "Bypass" ],
                             [ "3", "Everything else", "owner-only, by One-time PIN", "Allow" ], [ "4", "Everything else", "Anyone else", "Block" ] ])
       expect(page.at_css("#access_signin").text.squish).to include("owner-only · 1 address", "24 hours, then sign in again")
@@ -295,7 +295,7 @@ RSpec.describe "Cloudflare Access", :signed_in, type: :request do
       merged!(vm, [ host("shadetree.example.com") ])
       get tab_path(dialog: "remove")
       expect(dialog).to be_nil
-      expect(page.at_css("#access_about").text).to include("Remove protection from every hostname first.")
+      expect(page.at_css("#access_kept").text).to eq("Remove protection from every hostname first")
       expect(AccessControlRequest.new(instance: vm, operation: "remove").refusal).to eq("Remove protection from every hostname first.")
       merged!(vm, [])
       get tab_path(dialog: "remove")
@@ -309,7 +309,7 @@ RSpec.describe "Cloudflare Access", :signed_in, type: :request do
                                    { "tenant_root" => { "tenant" => "shadetree", "file" => "variables.tf", "bucket" => "tf-state-example", "access" => false } } ])
       expect(change.roots).to eq([ "shadetree" ])
       get instance_path(vm, tab: "services")
-      expect(page.css("article.svc-card").find { _1.at_css("b").text == "Cloudflare Access" }.at_css(".svc-pill").text).to eq("Removing")
+      expect(page.css("li.c-sv").find { _1.at_css("strong").text == "Cloudflare Access" }.at_css(".stt").text).to start_with("Removing")
       change.update!(state: "applied", merge_sha: "f" * 40, merged_at: Time.current)
       get tab_path
       expect(page.css("nav.tabs a").map { _1.text.squish }).not_to include("Access Control")

@@ -1,13 +1,9 @@
-<%# One status line of the Docker tab (mockup services-v3-docker-states.html). %>
+<%# What a run of the Docker tab does or did (SERVICE-TABS-DOCKER, NEW-LOOK), with its Details and the way on. %>
 <%# locals: (instance:, line:, id:, blocked:) %>
-<% details = (link_to("Details", run_path(line.run)) if line.run) %>
-<div class="act-line <%= line.level %>" role="<%= line.level == :fail ? "alert" : "status" %>" id="<%= id %>">
-  <% if line.level %><%= status(line.level, "") %><% else %><span class="setting-spin" aria-hidden="true"></span><% end %>
-  <% button = line.refresh || (line.again && !blocked) %>
-  <span class="msg"><%= line.words %><% if button && details %> <%= details %><% end %></span>
-  <span class="end">
-    <% if line.refresh %><%= button_to "Check again", refresh_docker_instance_path(instance), class: "btn-outline btn-sm2" %>
-    <% elsif button %><%= link_to id == "docker_read_line" ? "Restart Docker" : "Retry", instance_path(instance, tab: "docker", **line.again), class: "btn-outline btn-sm2" %>
-    <% else %><%= details %><% end %>
-  </span>
+<% kind = { fail: :bad, warn: :warn, ok: :ok }.fetch(line.level, :wait) %>
+<div class="ask <%= kind %>" role="<%= line.level == :fail ? "alert" : "status" %>" id="<%= id %>">
+  <span class="q" aria-hidden="true"><%= line.level ? icon(ListsHelper::STATUS_ICONS.fetch(kind), size: 17) : tag.span(class: "spin") %></span>
+  <span><strong><%= line.words %></strong><% if line.run %> <%= link_to "Details", run_path(line.run), class: "lk" %><% end %></span>
+  <% if line.refresh %><%= button_to "Check again", refresh_docker_instance_path(instance), class: "bs" %>
+  <% elsif line.again && !blocked %><%= link_to id == "docker_read_line" ? "Restart Docker" : "Retry", instance_path(instance, tab: "docker", **line.again), class: "bs" %><% end %>
 </div>

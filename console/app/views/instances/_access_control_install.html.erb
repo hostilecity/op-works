@@ -16,6 +16,7 @@
       <%= link_to back, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %>
     </div>
     <div class="svc-db">
+      <p id="service_dialog_what"><%= AccessControl::ENTRY.description %></p>
       <% if form.errors.any? %>
         <div class="notice-alert" role="alert"><div>Nothing was opened. <%= form.errors.full_messages.to_sentence %></div></div>
       <% end %>

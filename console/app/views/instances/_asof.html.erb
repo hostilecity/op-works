@@ -1,0 +1,6 @@
+<%# How old what a service's tab shows is, as the block, and its Refresh (NEW-LOOK). reading: a read is on its way. %>
+<%# locals: (id:, url:, button_id:, reading: false, params: {}) %>
+<div class="asof" id="<%= id %>">
+  <span><%= yield %></span>
+  <%= button_to url, params:, id: button_id, class: "bs", disabled: reading do %><%= icon(:refresh, size: 15) %><%= reading ? "Reading…" : "Refresh" %><% end %>
+</div>

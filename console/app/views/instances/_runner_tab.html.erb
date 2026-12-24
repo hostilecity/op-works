@@ -1,21 +1,20 @@
-<%# The GitHub runner tab (SERVICE-TABS-RUNNER, RUNNER-REGISTRATION-SCOPE; mockup services-v3-runner-registered.html): the
-    read's age and tiles, then each runner and the last jobs of every runner beside the Registration card (with Change
-    registration and Restart runners) and About (Remove). %>
+<%# The GitHub runner tab (SERVICE-TABS-RUNNER, RUNNER-REGISTRATION-SCOPE, NEW-LOOK): the read's age and figures, then each
+    runner and the last jobs of every runner beside the Registration card (with Change registration and Restart runners)
+    and Remove. %>
 <%# locals: (instance:, marketplace:, entry:, read:) %>
-<div class="flex flex-col gap-4">
+<div class="tl in tab" id="runner_tab">
   <%= render "runner_status", instance:, read: %>
-  <div class="pg-cols">
-    <div class="pg-panel"><%= render "runner_jobs", instance:, marketplace:, read: %></div>
-    <div class="pg-panel">
+  <div class="duo">
+    <div class="col"><%= render "runner_jobs", instance:, marketplace:, read: %></div>
+    <div class="col">
       <%= render "runner_card", instance:, marketplace:, entry:, read: %>
-      <section class="pg-sec" aria-labelledby="about_heading" id="runner_about">
-        <div class="pg-sec-h"><h2 id="about_heading">About</h2></div>
-        <% if (refusal = marketplace.request.refusal) %>
-          <p class="pg-small mb-2.5"><%= refusal %><% if (pending = marketplace.request.pending_change) %> <%= link_to "Open change ##{pending.id}", change_request_path(pending), class: "text-primary" %><% end %></p>
+      <section class="card" aria-labelledby="about_heading" id="runner_about">
+        <%= render layout: "shared/setting", locals: { title: "Remove", id: "about_heading", state: "Each runner is deregistered after its job" } do %>
+          <%= link_to "Remove GitHub runner", instance_path(instance, tab: entry.name, remove: entry.name), id: "remove_#{entry.name}", class: "bs bad" %>
         <% end %>
-        <div class="flex flex-wrap gap-2">
-          <%= link_to "Remove GitHub runner", instance_path(instance, tab: entry.name, remove: entry.name), id: "remove_#{entry.name}", class: "btn-outline btn-sm2 text-fail!" %>
-        </div>
+        <% if (refusal = marketplace.request.refusal) %>
+          <p class="note"><%= refusal %><% if (pending = marketplace.request.pending_change) %> <%= link_to "Open change ##{pending.id}", change_request_path(pending), class: "lk" %><% end %></p>
+        <% end %>
       </section>
     </div>
   </div>

@@ -1,83 +1,78 @@
-<%# The Docker tab (SERVICE-TABS-DOCKER; mockup services-v3-docker.html): what the last read found, a line for each
-    container, and the disk Docker uses. %>
+<%# The Docker tab (SERVICE-TABS-DOCKER, NEW-LOOK): what the last read found, a row for each container with its one status,
+    Logs and, in its menu, Restart, and the disk Docker uses. %>
 <%# locals: (instance:, marketplace:, entry:, read:) %>
 <% blocked = docker_request.stop %>
 <% restarting = docker_working?("services_restart") %>
-<div class="docker-tab">
-  <div class="docker-asof" id="docker_asof">
-    <%= turbo_stream_from :runs if request.get? && docker_under_way? && params[:dialog] != "logs" %>
-    <span><%= read&.found_at ? "Read #{docker_when(read.found_at)}" : "Not read yet" %></span>
-    <%= button_to refresh_docker_instance_path(instance), id: "refresh_docker", class: "btn-outline btn-sm2 gap-1.5", disabled: docker_reading.present? do %><%= icon(:refresh, size: 15) %><%= docker_reading ? "Reading…" : "Refresh" %><% end %>
-  </div>
+<div class="tl in tab" id="docker_tab">
+  <%= turbo_stream_from :runs if request.get? && docker_under_way? && params[:dialog] != "logs" %>
+  <%= render layout: "instances/asof", locals: { id: "docker_asof", url: refresh_docker_instance_path(instance), button_id: "refresh_docker", reading: docker_reading.present? } do %><%= read&.found_at ? "Read #{docker_when(read.found_at)}" : "Not read yet" %><% end %>
   <% [ [ "restart", docker_restart_line ], [ "read", docker_read_line ] ].each do |name, line| %>
     <% if line %><%= render "docker_line", instance:, line:, id: "docker_#{name}_line", blocked: blocked || restarting %><% end %>
   <% end %>
   <% if read&.found_at && !read.down? || blocked %>
-    <section class="docker-card" aria-labelledby="containers_heading">
-      <div class="docker-head">
+    <section aria-labelledby="containers_heading">
+      <div class="hd" id="docker_head">
         <h2 id="containers_heading">Containers</h2>
-        <% if read&.containers.present? %><span class="hint text-[13px]"><%= docker_counts(read.containers) %></span><% end %>
-        <span class="ml-auto">
-          <% if docker_request.console? %><span class="act-why" id="docker_blocked">Runs this console: can't restart</span>
-          <% elsif blocked %><span class="act-why" id="docker_blocked"><%= blocked %></span>
-          <% elsif !restarting && read.restarted.any? %><%= link_to "Restart all", instance_path(instance, tab: "docker", dialog: "restart"), id: "docker_restart_all", class: "btn-outline px-3.5! py-1.5!" %><% end %>
-        </span>
+        <% if read&.containers.present? %><small><%= docker_counts(read.containers) %></small><% end %>
+        <% if docker_request.console? %><span class="act-why" id="docker_blocked">Runs this console: can't restart</span>
+        <% elsif blocked %><span class="act-why" id="docker_blocked"><%= blocked %></span>
+        <% elsif !restarting && read.restarted.any? %><%= link_to "Restart all", instance_path(instance, tab: "docker", dialog: "restart"), id: "docker_restart_all", class: "bs" %><% end %>
       </div>
-      <% if read&.found_at && read.containers.empty? %><p class="px-5 pb-4 text-muted">None yet.</p><% end %>
-      <ul>
-        <% Array(read&.containers).each do |container| %>
-          <% words, dot = docker_state(container) %>
-          <% opener = "container_#{container.name}" %>
-          <li class="docker-row" id="<%= opener %>">
-            <div class="min-w-0">
-              <h3><%= link_to container.name, instance_path(instance, tab: "docker", dialog: "container", container: container.name), id: "#{opener}_details" %></h3>
-              <% if (kind = docker_kind(container)) %><span class="hint text-[13px]"><%= kind %></span><% end %>
-            </div>
-            <div class="docker-state"><span class="tn-stt <%= dot %>"><%= words %></span><% if (since = docker_since(container)) %><span class="hint text-[13px]"><%= since %></span><% end %></div>
-            <div class="docker-act">
-              <% if Integration.for("vm_access").set_up? %><%= link_to "Logs", instance_path(instance, tab: "docker", dialog: "logs", container: container.name), id: "#{opener}_logs", class: "btn-outline btn-sm2", "aria-label": "Logs of #{container.name}", data: { turbo_prefetch: false } %><% end %>
-              <% if docker_restarts?(container) %><%= link_to "Restart", instance_path(instance, tab: "docker", dialog: "restart", container: container.name), id: "#{opener}_restart", class: "btn-outline btn-sm2", "aria-label": "Restart #{container.name}" %><% end %>
-            </div>
-            <% if (trouble = docker_trouble(container)) %><p class="docker-trouble <%= "bad" if dot == "bad" %>"><%= trouble %></p><% end %>
-          </li>
-        <% end %>
-      </ul>
+      <% if read&.found_at && read.containers.empty? %><div class="blank"><strong>None yet.</strong></div><% end %>
+      <% if read&.containers.present? %>
+        <ul class="list" role="list">
+          <% read.containers.each do |container| %>
+            <% color, kind, words = docker_row(container) %>
+            <% opener = "container_#{container.name}" %>
+            <li class="tn c-ct" id="<%= opener %>">
+              <%= link_to "", instance_path(instance, tab: "docker", dialog: "container", container: container.name), class: "hit", id: "#{opener}_details", "aria-label": "Details of #{container.name}" %>
+              <div class="who"><%= list_tile(:services, color) %><span><strong><%= container.name %></strong><% if (says = docker_kind(container)) %> <small><%= says %></small><% end %></span></div>
+              <div class="sta"><%= list_status(kind, words, detail: docker_since(container)) %></div>
+              <div class="act">
+                <% if Integration.for("vm_access").set_up? %><%= link_to "Logs", instance_path(instance, tab: "docker", dialog: "logs", container: container.name), id: "#{opener}_logs", class: "bs", "aria-label": "Logs of #{container.name}", data: { turbo_prefetch: false } %><% end %>
+                <% if docker_restarts?(container) %><%= row_menu(container.name) do %><li><%= link_to "Restart", instance_path(instance, tab: "docker", dialog: "restart", container: container.name), id: "#{opener}_restart", "aria-label": "Restart #{container.name}" %></li><% end %><% end %>
+              </div>
+              <% if (trouble = docker_trouble(container)) %><p class="why"><%= trouble %></p><% end %>
+            </li>
+          <% end %>
+        </ul>
+      <% end %>
     </section>
   <% end %>
   <% if read&.found_at && !read.down? %>
     <% parts, total = docker_disk(read) %>
-    <section class="docker-card docker-disk" aria-labelledby="docker_disk_heading">
-      <div class="flex items-baseline gap-3"><h2 id="docker_disk_heading">Disk used by Docker</h2><span class="hint text-[13px]"><%= docker_size(total) %></span></div>
+    <%= render layout: "shared/card", locals: { title: "Disk used by Docker", id: "docker_disk_heading", aside: docker_size(total) } do %>
       <div class="docker-bar" role="img" aria-label="<%= parts.map { |_, label, bytes, _| "#{label} #{docker_size(bytes)}" }.join(", ") %>"><% parts.each do |key, _, _, percent| %><svg class="<%= key %>" width="<%= percent %>%" height="10" aria-hidden="true"><rect width="100%" height="10" fill="currentColor" /></svg><% end %></div>
       <ul class="docker-key"><% parts.each do |key, label, bytes, _| %><li><span class="sw <%= key %>"></span><%= label %> <%= docker_size(bytes) %></li><% end %></ul>
-      <div class="docker-free">
-        <% if docker_working?("docker_prune") %><span class="inline-flex items-center gap-2" role="status"><span class="setting-spin" aria-hidden="true"></span><%= docker_waits(docker_run("docker_prune"), "The clean-up") || "Removing #{pluralize(read.unused_count, 'image')}…" %></span>
-        <% elsif read.unused_count.zero? %><span class="act-why">No unused images</span>
-        <% else %>
-          <span><%= docker_size(read.freed) %> is in <%= pluralize(read.unused_count, "unused image") %></span>
-          <% if docker_request.console? %><span class="act-why ml-auto" id="docker_images_blocked">Runs this console: can't remove them</span>
-          <% elsif !blocked %><%= link_to "Remove unused images", instance_path(instance, tab: "docker", dialog: "images"), id: "docker_images", class: "btn-outline btn-sm2" %><% end %>
+      <div id="docker_free">
+        <% removing = docker_working?("docker_prune") %>
+        <%= render layout: "shared/setting", locals: { title: "Unused images",
+              state: if removing then nil elsif read.unused_count.zero? then "None" else "#{docker_size(read.freed)} in #{pluralize(read.unused_count, 'image')}" end } do %>
+          <% if removing %><span class="stt run" role="status"><span class="spin" aria-hidden="true"></span><span><%= docker_waits(docker_run("docker_prune"), "The clean-up") || "Removing #{pluralize(read.unused_count, 'image')}…" %></span></span>
+          <% elsif read.unused_count.zero? %>
+          <% elsif docker_request.console? %><span class="act-why" id="docker_images_blocked">Runs this console: can't remove them</span>
+          <% elsif !blocked %><%= link_to "Remove unused images", instance_path(instance, tab: "docker", dialog: "images"), id: "docker_images", class: "bs" %><% end %>
         <% end %>
       </div>
-    </section>
+    <% end %>
     <% if (line = docker_prune_line) %><%= render "docker_line", instance:, line:, id: "docker_prune_line", blocked: %><% end %>
   <% end %>
-  <section class="setting" aria-labelledby="about_heading">
-    <div class="setting-row">
-      <h2 id="about_heading">Docker</h2>
-      <div class="setting-state"><%= read&.version || "Version not read yet" %></div>
-      <% if kept_on_console?(instance, "docker") %><span class="setting-why" id="docker_kept_console">Runs this console: change it by hand</span>
+  <section class="card" aria-labelledby="about_heading">
+    <%= render layout: "shared/setting", locals: { title: "Docker", id: "about_heading", state: read&.version || "Version not read yet" } do %>
+      <% if kept_on_console?(instance, "docker") %><span class="act-why" id="docker_kept_console">Runs this console: change it by hand</span>
       <% elsif (needing = docker_needed_by(marketplace)).any? %>
-        <span class="setting-why" id="docker_kept">Can't remove: <%= to_sentence(needing.map { link_to(_1.title, instance_path(instance, tab: _1.name)) }) %> <%= needing.one? ? "needs" : "need" %> it</span>
-      <% elsif (refusal = marketplace.request.refusal) %><span class="setting-why"><%= refusal %></span>
-      <% else %><%= link_to "Remove", instance_path(instance, tab: "docker", remove: "docker"), id: "remove_docker", class: "btn-outline btn-sm2 text-fail!" %><% end %>
-    </div>
+        <span class="act-why" id="docker_kept">Can't remove: <%= to_sentence(needing.map { link_to(_1.title, instance_path(instance, tab: _1.name)) }) %> <%= needing.one? ? "needs" : "need" %> it</span>
+      <% elsif (refusal = marketplace.request.refusal) %><span class="act-why"><%= refusal %></span>
+      <% else %><%= link_to "Remove", instance_path(instance, tab: "docker", remove: "docker"), id: "remove_docker", class: "bs bad", "aria-label": "Remove Docker" %><% end %>
+    <% end %>
   </section>
 </div>
+<% content_for :dialogs do %>
 <% container = read&.container(params[:container].to_s) %>
 <% case params[:dialog] %>
 <% when "restart" %><% if blocked.nil? && !restarting && (params[:container].blank? || (container && docker_request.restarts?(container))) %><%= render "docker_restart", instance:, read:, container: %><% end %>
 <% when "images" %><% if blocked.nil? && read&.unused_count.to_i.positive? %><%= render "docker_images", instance:, read: %><% end %>
 <% when "container" %><% if container %><%= render "docker_container", instance:, container: %><% end %>
 <% when "logs" %><% if container %><%= render "docker_logs", instance:, container:, logs: @container_logs %><% end %>
+<% end %>
 <% end %>

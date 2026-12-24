@@ -10,6 +10,8 @@ RSpec.describe "Docker tab", :signed_in, type: :request do
 
   def words(node) = node&.text&.squish
 
+  def dump(name) = ENV["RUN_DUMPS"] && File.write(File.join(ENV["RUN_DUMPS"], "#{name}.html"), response.body)
+
   def run!(job_type, state: "queued", actor: operator, **columns)
     Runs.start!(job_type:, parameters: { tenant: "legacy/fleet", instance: "web-1", **columns.delete(:parameters).to_h }, actor:).tap { _1.update_columns(state:, **columns) }
   end
@@ -17,21 +19,25 @@ RSpec.describe "Docker tab", :signed_in, type: :request do
   it "has a line for each container with its state, what is wrong, Logs and Restart, then the disk and the version" do
     docker_read!
     page = tab
-    rows = page.css(".docker-row").map { |row| [ words(row.at_css("h3")), words(row.at_css(".docker-state")), row.css(".docker-act a").map(&:text) ] }
-    expect(rows).to eq([ [ "postgres", "HealthyUp 2 days", %w[Logs Restart] ], [ "shop-web-4f1c2a9", "HealthyUp 2 days", %w[Logs Restart] ], [ "shop-job-4f1c2a9", "RunningUp 2 days", %w[Logs Restart] ],
-                         [ "kamal-proxy", "RunningUp 2 days", %w[Logs Restart] ], [ "shop-web-9b0e771", "Stopped2 days ago", %w[Logs] ] ])
-    expect(page.css(".docker-trouble").map { words(_1) }).to eq([ "It can't look up names. Restart it to fix that." ])
-    expect(words(page.at_css(".docker-head"))).to eq("Containers 4 running, 1 stopped Restart all")
+    dump("docker-tab")
+    rows = page.css(".c-ct").map { |row| [ words(row.at_css("strong")), words(row.at_css(".stt")), row.css(".act a").map(&:text) ] }
+    expect(page.css(".c-ct .ico").map { _1["class"].split.last }).to eq(%w[grn grn grn amb gry]) # its state; the words say it too
+    expect(page.at_css("#container_postgres_details.hit")["href"]).to eq(instance_path(web, tab: "docker", dialog: "container", container: "postgres"))
+    expect(rows).to eq([ [ "postgres", "Healthy Up 2 days", %w[Logs Restart] ], [ "shop-web-4f1c2a9", "Healthy Up 2 days", %w[Logs Restart] ], [ "shop-job-4f1c2a9", "Running Up 2 days", %w[Logs Restart] ],
+                         [ "kamal-proxy", "Running Up 2 days", %w[Logs Restart] ], [ "shop-web-9b0e771", "Stopped 2 days ago", %w[Logs] ] ])
+    expect(page.css(".c-ct .why").map { words(_1) }).to eq([ "It can't look up names. Restart it to fix that." ])
+    expect(words(page.at_css("#docker_head"))).to eq("Containers 4 running, 1 stopped Restart all")
     expect(words(page.at_css(".docker-key"))).to eq("Images 6.8 GBBuild cache 2.3 GBVolumes 1.9 GBContainers 200 MB")
-    expect(words(page.at_css(".docker-free"))).to eq("4.1 GB is in 9 unused images Remove unused images")
+    expect(words(page.at_css("#docker_free"))).to eq("Unused images 4.1 GB in 9 images Remove unused images")
     expect(words(page.at_css("section[aria-labelledby=about_heading]"))).to eq("Docker 28.5.1 Remove")
   end
 
   it "says what a container in trouble does" do
     docker_read!(containers: [ docker_container("postgres", kind: "postgres", health: "unhealthy"), docker_container("shop-web", state: "restarting", restarts: 14) ])
     page = tab
-    expect(page.css(".docker-row").map { words(_1) }).to eq([ "postgres PostgreSQL UnhealthyUp 2 days Logs Restart Its health check is failing.", "shop-web App Restarting Logs Restart It keeps stopping. It has restarted 14 times." ])
-    expect(words(page.at_css(".docker-head"))).to include("1 running, 1 restarting")
+    dump("docker-trouble")
+    expect(page.css(".c-ct").map { words(_1) }).to eq([ "postgres PostgreSQL Unhealthy Up 2 days Logs Restart Its health check is failing.", "shop-web App Restarting Logs Restart It keeps stopping. It has restarted 14 times." ])
+    expect(words(page.at_css("#docker_head"))).to include("1 running, 1 restarting")
   end
 
   it "says when it wasn't read, couldn't be, or Docker is down" do
@@ -40,11 +46,11 @@ RSpec.describe "Docker tab", :signed_in, type: :request do
     DockerRead.sole.update_columns(state: "unreachable", found_at: Time.current.utc.beginning_of_day)
     page = tab
     expect(words(page.at_css("#docker_read_line"))).to eq("web-1 can't be reached. This is from today 00:00 UTC. Check again")
-    expect(page.css(".docker-row").size).to eq(5)
+    expect(page.css(".c-ct").size).to eq(5)
     DockerRead.sole.update_columns(state: "down")
     page = tab
     expect(words(page.at_css("#docker_read_line"))).to eq("Docker isn't running on web-1. Restart Docker")
-    expect(page.css(".docker-row")).to be_empty
+    expect(page.css(".c-ct")).to be_empty
   end
 
   it "keeps Docker while something on main needs it" do
@@ -66,7 +72,7 @@ RSpec.describe "Docker tab", :signed_in, type: :request do
       expect { post restart_services_instance_path(web), params: { container: "postgres" } }.not_to change(Run, :count) # one at a time
       page = tab
       expect(words(page.at_css("#docker_restart_line"))).to eq("Restarting 4 containers… Details")
-      expect(page.css(".docker-act a").map(&:text).uniq).to eq([ "Logs" ])
+      expect(page.css(".c-ct .act a").map(&:text).uniq).to eq([ "Logs" ])
       expect(tab(dialog: "restart").at_css("#docker_dialog")).to be_nil
     end
 
@@ -112,10 +118,10 @@ RSpec.describe "Docker tab", :signed_in, type: :request do
       allow(MoveRequest).to receive(:console_vm?).and_return(true)
       page = tab
       expect(words(page.at_css("#docker_blocked"))).to eq("Runs this console: can't restart")
-      expect(page.css(".docker-act a").map(&:text).uniq).to eq([ "Logs" ])
+      expect(page.css(".c-ct .act a").map(&:text).uniq).to eq([ "Logs" ])
       expect(page.at_css("#docker_images")).to be_nil
       expect([ words(page.at_css("#docker_kept_console")), page.at_css("#remove_docker") ]).to eq([ "Runs this console: change it by hand", nil ])
-      expect(page.css(".docker-trouble").map { words(_1) }).to eq([ "It can't look up names. Restart it by hand." ])
+      expect(page.css(".c-ct .why").map { words(_1) }).to eq([ "It can't look up names. Restart it by hand." ])
       expect(words(tab(dialog: "container", container: "kamal-proxy").at_css("#docker_dialog dl dd:last-child"))).to eq("No. Restart it by hand")
       expect { post restart_services_instance_path(web) }.not_to change(Run, :count)
       expect { post prune_docker_instance_path(web) }.not_to change(Run, :count)
@@ -127,7 +133,7 @@ RSpec.describe "Docker tab", :signed_in, type: :request do
     it "says that a deploy gives the console's own app its names back" do
       allow(MoveRequest).to receive(:console_vm?).and_return(true)
       docker_read!(containers: [ docker_container("console-web-7d20c11", looks_up_names: false) ])
-      expect(words(tab.at_css(".docker-trouble"))).to eq("It can't look up names. The next deploy fixes that.")
+      expect(words(tab.at_css(".c-ct .why"))).to eq("It can't look up names. The next deploy fixes that.")
     end
 
     it "says how it went: done for 10 minutes, failed with Retry, or not known" do
@@ -161,12 +167,12 @@ RSpec.describe "Docker tab", :signed_in, type: :request do
       expect(dialog.css("li").map { words(_1) }).to eq([ "ghcr.io/example/shop:1c77d021.1 GB", "ghcr.io/example/shop:e04a3b91.1 GB", "postgres:17, older438 MB", "6 more" ])
       2.times { post prune_docker_instance_path(web) }
       expect(Run.where(job_type: "docker_prune").count).to eq(1)
-      expect(words(tab.at_css(".docker-free"))).to eq("Removing 9 images…")
+      expect(words(tab.at_css("#docker_free"))).to eq("Unused images Removing 9 images…")
       Run.where(job_type: "docker_prune").update_all(state: "failed", failure_reason: "refused", summary: "A GitHub job is running on web-1. Nothing was removed.", finished_at: Time.current)
       expect(words(tab.at_css("#docker_prune_line"))).to eq("A GitHub job is running on web-1. Nothing was removed. Details Retry")
       docker_read!(unused: [], unused_count: 0)
       Run.delete_all
-      expect(words(tab.at_css(".docker-free"))).to eq("No unused images")
+      expect(words(tab.at_css("#docker_free"))).to eq("Unused images None")
     end
   end
 
