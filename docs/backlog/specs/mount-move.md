@@ -18,6 +18,54 @@ A service path placed at install can later move to another disk, in any directio
 - A failure before the swap leaves the service on its old path and starts it again. Stopping is downtime: the change says how much was copied and asks for a confirmation.
 - A database follows the service's backup policy first, as a rebuild does (ADR 0017).
 
+## The worker's part
+
+Built for PostgreSQL's data directory, with no button yet: the screens wait for the mockups.
+
+- **The change** (`MountMoveRequest`) is a services change that places one path elsewhere. It is the only one that may: "set at install" stands for every other. Its backup runs before it opens, when the instance has one (`Runs::BackupNowJob`).
+- **The play** is `ansible/postgres_move.yml`. `roles/postgres/files/opw-postgres-move.py` does the work on the instance.
+- **The apply** (`Runs::DataMove`): the first copy, the merge, the move, then the postgres role, which finds nothing to change.
+
+### Steps on the instance
+
+1. **Check:** the volume is mounted by its label, PostgreSQL answers, and the target has room for the data, 10% and 1 GB.
+2. **First copy,** while it runs, to `<place>.moving-<change>`. If it fails, nothing is merged.
+3. **Stop:** the backups' timers, the running containers on PostgreSQL's networks (not kamal-proxy), then PostgreSQL, which must shut down cleanly.
+4. **Last copy.** Then every byte of both is compared, and PostgreSQL is started on the copy, with no network, to answer for each database.
+5. **Switch:** the old folder is renamed, the copy takes its place, and the container is made again. PostgreSQL answers for each database from there: the new place is **accepted**. Only then does what uses it start.
+
+### When it stops halfway
+
+**Until the new place is accepted, everything goes back to the old one. From then on, everything goes forward.** Nothing but PostgreSQL itself has written to the new place before that, so going back loses nothing, and going back later would.
+
+| What happens | How it ends |
+|---|---|
+| The first copy fails, or main isn't merged | PostgreSQL never stopped. The copy is dropped |
+| Anything fails before it is accepted | PostgreSQL and what uses it run from the old place |
+| Something fails after it | They run from the new place. What didn't start again is in the log |
+| The worker or its connection dies | The move goes on in a systemd unit of its own, and ends as above |
+| The script is killed | systemd runs `recover`, which ends it as above |
+| The instance restarts | A unit that is enabled for the time does the same at boot. Until it is accepted, the new container never starts by itself |
+
+If the data is still in the old place after the merge, main names a place it isn't in. The change is then tried again, or a move back to the old place replaces it. A second press finds the data moved and changes nothing.
+
+### The old copy
+
+- It is kept as `<place>.moved-<change>`, which the role doesn't take for a live cluster. No move deletes it.
+- `Runs::OldCopyJob` removes it, only when it is asked for. Until then its volume can't be deleted or detached.
+- A copy on the system disk goes with a rebuild.
+
+### What needs no change
+
+- **pgBackRest:** its path is the one inside the container. The trial on the copy archives nothing, so the archive has no gap and gets nothing twice.
+- **Docker's wait at boot** (`RequiresMountsFor`) is written once the data is on a volume and removed once it isn't.
+
+### Not proven
+
+- A real reboot in the middle. CI kills the script, restarts Docker and starts the boot unit by hand.
+- pgBackRest itself. CI uses an archive that refuses to take a file twice.
+- Data on two real disks, or of tens of GB.
+
 ## Acceptance criteria
 
 - PostgreSQL's data directory moves from the system disk to a volume and back, and serves the same data each time; the downtime is only the final sync.

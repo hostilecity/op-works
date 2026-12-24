@@ -10,7 +10,7 @@ module Runs
     READS_REPORTS = true
     parameter :tenant, :tenant
     parameter :instance, :name
-    parameter :change_request, :change_request
+    parameter :change_request, :change_request, state: %w[applied failed superseded] # it may have moved the data and stopped after
     validate_parameters do |values|
       kept = ChangeRequest.find(values["change_request"]).data_move.to_h["kept"]
       { "change_request" => "kept no copy" } if kept.nil? || kept["removed_at"]

@@ -23,10 +23,13 @@ module Runs
     # How far a run's copy is, { "copied", "of" } in bytes, as the last line it printed of it says, or nil.
     def self.progress(run)
       text = run.log_lines.where(stream: "out").where("text LIKE ?", "%\"msg\": \"#{MOVING}%copied%").reorder(position: :desc).pick(:text) or return
-      JSON.parse(JSON.parse("{#{text.strip.delete_suffix(',')}}").fetch("msg").delete_prefix(MOVING)).slice("copied", "of")
+      said(text, MOVING).slice("copied", "of")
     rescue JSON::ParserError
       nil
     end
+
+    # What a line of the play's says after marker.
+    def self.said(text, marker) = JSON.parse(JSON.parse("{#{text.strip.delete_suffix(',')}}").fetch("msg").delete_prefix(marker))
 
     private
 
@@ -43,7 +46,7 @@ module Runs
       lines = @run.log_lines.where(stream: "out").where("text LIKE ?", "%\"msg\": \"#{MOVING}%").where("position > ?", @followed.to_i).order(:position).pluck(:position, :text)
       lines.each do |position, text|
         @followed = position
-        STEPS[text[/\\"doing\\": \\"(\w+)/, 1]]&.then { steps.start(_1) }
+        STEPS[DataMove.said(text, MOVING)["doing"]]&.then { steps.start(_1) }
       end
       true
     end
@@ -59,7 +62,7 @@ module Runs
       recap = playbook(log, workspace, host, {}, check: step == "check", file: "postgres_move.yml", extra_vars: vars)
       follow_move unless step == "check"
       text = @run.log_lines.where(stream: "out").where("text LIKE ?", "%\"msg\": \"#{MOVED}%").where("position > ?", before).reorder(position: :desc).pick(:text)
-      said = text ? JSON.parse(JSON.parse("{#{text.strip.delete_suffix(',')}}").fetch("msg").delete_prefix(MOVED)) : {}
+      said = text ? DataMove.said(text, MOVED) : {}
       [ said, recap ]
     rescue JSON::ParserError
       raise Runs::Failure.new("error", "A line the play printed isn't the shape it prints.")
@@ -88,7 +91,8 @@ module Runs
         said, recap = move_play(change, log, workspace, host, "copy")
         next if recap&.finished? && %w[copied moved].include?(said["state"])
 
-        refuse_unmerged!(change, "#{said['why'] || Runs::Reach.words(@reach_problem, change.instance_name) || 'The data couldn\'t be copied: read the log'}. Nothing was merged")
+        why = said["why"] || (Runs::Reach.words(@reach_problem, change.instance_name) if @reach_problem) || "The data couldn't be copied: read the log"
+        refuse_unmerged!(change, "#{why.delete_suffix('.')}. Nothing was merged")
       end
     end
 
