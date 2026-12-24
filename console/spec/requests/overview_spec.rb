@@ -185,8 +185,8 @@ RSpec.describe "Overview", :signed_in, type: :request do
         [ "%s isn't in git any more", "2 instances aren't in git any more", attention ] => ->(name) { Instance.find_by!(name:).update!(in_git: false) },
         [ "%s hasn't been read lately", "2 instances haven't been read lately", all ] => ->(name) { Instance.find_by!(name:).update!(observed_at: 4.days.ago) },
         [ "%s was changed outside the console", "2 instances were changed outside the console", attention ] => ->(name) { Instance.find_by!(name:).update!(drift:) },
-        [ "%s's disk is filling up", "2 instances' disks are filling up", disks_path ] => ->(name) { full.(name, 85) },
-        [ "%s is almost out of disk", "2 instances are almost out of disk", disks_path ] => ->(name) { SizeSample.create!(tenant: "shop", name:, kind: "filesystem", subject: "/", bytes: 10.gigabytes, capacity: 40.gigabytes, taken_at: 10.days.ago) && full.(name, 90) && SizeSample.where(name:).order(:taken_at).first.update!(bytes: 20.gigabytes) },
+        [ "%s's disk is filling up", "2 instances' disks are filling up", disks_path(show: "full") ] => ->(name) { full.(name, 85) },
+        [ "%s is almost out of disk", "2 instances are almost out of disk", disks_path(show: "full") ] => ->(name) { SizeSample.create!(tenant: "shop", name:, kind: "filesystem", subject: "/", bytes: 10.gigabytes, capacity: 40.gigabytes, taken_at: 10.days.ago) && full.(name, 90) && SizeSample.where(name:).order(:taken_at).first.update!(bytes: 20.gigabytes) },
         [ "%s's services were edited by hand", "The services of 2 instances were edited by hand", attention ] => ->(name) { InstanceService.find_by!(name:).update!(state: "edited", services: {}) },
         [ "%s's services couldn't be checked", "The services of 2 instances couldn't be checked", attention ] => ->(name) { services!(name, services: { "docker" => {} }) && checked!(name, state: "failed") },
         [ "%s's services are out of step", "The services of 2 instances are out of step", attention ] => ->(name) { services!(name, services: { "docker" => {} }) && checked!(name, state: "drifted", changed_tasks: 3) },
@@ -229,7 +229,7 @@ RSpec.describe "Overview", :signed_in, type: :request do
       change.save!(validate: false)
       shop.update!(delete_change_request: change, note: "OPNsense refused it")
       run = Run.create!(job_type: "tenant_unassign", root: "shop", parameters: { "tenant" => "shop", "step" => "unassign" }, state: "failed", failure_reason: "error", finished_at: Time.current, **Run.starter_columns(Audit::SYSTEM))
-      here = tenant_path("shop", anchor: "delete")
+      here = tenant_path("shop", tab: "settings", anchor: "delete")
       get root_path
       expect(things).to eq([ [ "Tenant shop waits for you", "Unassign its interface", "Open", here ] ])
       expect(page.at_css(".bell-item").text.squish).to eq("Warning: Tenant shop: unassign its interface shop Open →")
@@ -252,7 +252,7 @@ RSpec.describe "Overview", :signed_in, type: :request do
       expect(page.css(".bell-item").map { [ _1.at_css(".bell-go").text, _1["href"] ] }).to eq([ [ "Try again →", change_request_path(rules) ] ])
       rules.update_columns(state: "rejected")
       get root_path
-      expect(things).to eq([ [ "Tenant shop waits for you", "Its setup stopped: clear it", "Open", tenant_path("shop", anchor: "delete") ] ])
+      expect(things).to eq([ [ "Tenant shop waits for you", "Its setup stopped: clear it", "Open", tenant_path("shop", tab: "settings", anchor: "delete") ] ])
 
       shop.update!(state: "ready", assign_change_request: nil, root_written: false)
       get root_path

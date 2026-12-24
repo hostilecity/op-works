@@ -92,8 +92,20 @@ class Integration < ApplicationRecord
   # Cloudflare token, CLOUDFLARE-TUNNEL-SERVICE) that failed doesn't fail the test: it gates only its own feature.
   def self.passed?(results) = results.any? && results.all? { _1["ok"] || _1["optional"] == true }
 
-  # What Settings shows: :not_set_up, :checking, :failed, :expiring, :passed or :untested.
+  # What Settings shows: :not_set_up, :checking, :failed, :expiring, :passed or :untested. A pass is news only from the
+  # latest test: when that one ended without a result, as one the worker stopped does, what is saved now may not be what
+  # passed.
   def status(now: Time.current)
+    result = last_result(now:)
+    result.in?(%i[passed expiring]) && test_unfinished? ? :untested : result
+  end
+
+  # Whether the latest test ended without a result.
+  def test_unfinished? = last_check_run&.finished? && (last_checked_at.nil? || last_checked_at < last_check_run.created_at)
+
+  # The same by the last test that gave a result, whatever came after it: what a feature that needs the credential and the
+  # alerts go by, so a test that was stopped neither takes it away nor clears an alert.
+  def last_result(now: Time.current)
     return :not_set_up unless set_up?
     return :checking if last_check_run && !last_check_run.finished?
     return :untested if last_check_state.nil? || (credential_set_at && last_checked_at && last_checked_at < credential_set_at)

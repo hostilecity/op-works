@@ -1,57 +1,50 @@
-<%# Settings → Service secrets (P4-INSTALL, AC-4.3). Values are never shown after saving. %>
+<%# Settings → Service secrets (NEW-LOOK, P4-INSTALL, AC-4.3). Values are never shown after saving. %>
 <% content_for :title, "Settings" %>
-<%= render "integrations/tabs" %>
+<% content_for :own_header, "1" %>
 <%# A value typed stays out of Turbo's cache (CODE-DIALOG). %>
 <% turbo_exempts_page_from_cache %>
 <% errors = @errors || ActiveModel::Errors.new(ServiceSecret.new) %>
-<section class="card flex flex-col gap-3" aria-labelledby="secrets_heading">
-  <h2 id="secrets_heading" class="text-base font-medium">Service secrets</h2>
-  <p class="hint">A service's secret input, such as postgres's app_password, names an environment variable. The value is set here, sealed to the worker as soon as you save it, and set for Ansible only on the runs of instances whose services name it. It never goes into git, the run log or this page.</p>
-  <div class="relative overflow-x-auto">
-    <table class="data-table">
-      <thead><tr><th scope="col">Name</th><th scope="col">Named by</th><th scope="col">Set</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
-      <tbody>
-        <% names = (@secrets.map(&:name) + @named.keys).uniq.sort %>
-        <% if names.empty? %><tr><td colspan="4" class="hint">No service secrets yet.</td></tr><% end %>
-        <% secrets = @secrets.index_by(&:name) %>
-        <% names.each do |name| %>
-          <% secret = secrets[name] %>
-          <tr>
-            <td class="font-mono text-xs"><%= name %></td>
-            <td><%= @named[name].presence&.to_sentence || tag.span("No instance's services", class: "hint") %></td>
-            <td>
-              <% if secret %>
-                <%= status(:ok, "Set") %> <span class="hint">by <%= secret.set_by_label %>, <%= clock(secret.set_at) %></span>
-              <% else %>
-                <%= status(:fail, "Not set: runs of #{@named[name].to_sentence} are refused") %>
-              <% end %>
-            </td>
-            <td>
-              <% if secret %>
-                <%= link_to "Remove", service_secrets_path(remove: name), id: "remove_secret_#{name}", class: "btn-outline", "aria-label": "Remove #{name}", data: { turbo_prefetch: false } %>
-              <% end %>
-            </td>
-          </tr>
-        <% end %>
-      </tbody>
-    </table>
-  </div>
-  <%= form_with url: service_secrets_path, method: :post, scope: :service_secret, class: "flex flex-wrap items-end gap-4 border-t border-line-soft pt-3", data: { turbo: false, second_factor: true } do |f| %>
-    <div class="flex flex-col gap-1 text-xs text-muted">
-      <%= f.label :name, "Name" %>
-      <%= f.text_field :name, value: @typed_name, required: true, maxlength: 63, spellcheck: false, autocomplete: "off", class: "field-input w-64 font-mono",
-            "aria-invalid": (errors[:name].any? ? "true" : nil), "aria-describedby": "service_secret_name_hint" %>
-      <span id="service_secret_name_hint"><%= errors[:name].any? ? status(:fail, "Name #{errors[:name].first}") : "As the services file names it, such as SHADETREE_DB_PASSWORD" %></span>
-    </div>
-    <div class="flex flex-col gap-1 text-xs text-muted">
-      <%= f.label :value, "Value" %>
-      <%= f.password_field :value, required: true, autocomplete: "new-password", class: "field-input w-64", data: { secret: true },
-            "aria-invalid": (errors[:value].any? ? "true" : nil), "aria-describedby": "service_secret_value_hint" %>
-      <span id="service_secret_value_hint"><%= errors[:value].any? ? status(:fail, "Value #{errors[:value].first}") : "Replaces the saved one, if any" %></span>
-    </div>
-    <button type="submit" class="btn">Save</button>
+<% secrets = @secrets.index_by(&:name) %>
+<% names = (secrets.keys + @named.keys).uniq.sort %>
+<div class="tl">
+  <%= render "integrations/top" %>
+  <p class="lead">Passwords and tokens that services need. Nobody can read one back here, and none goes into git or a log.</p>
+  <% if names.empty? %><div class="blank" id="no_secrets"><strong>No service secrets yet</strong></div>
+  <% else %>
+    <%= list_columns "c-sc", "Name", "Used by", "Status", "" %>
+    <ul class="list" role="list">
+      <% names.each do |name| %>
+        <% secret, users = secrets[name], @named[name].presence %>
+        <li class="tn c-sc" id="secret_<%= name %>">
+          <div class="who"><%= list_tile :key, secret ? (users ? :grn : :gry) : :red %><span><strong><%= name %></strong></span></div>
+          <div class="ce"><span class="lab">Used by </span><%= users&.to_sentence || tag.span("No instance's services", class: "none") %></div>
+          <div class="sta">
+            <% if secret %><%= list_status :ok, "Set", detail: "#{clock(secret.set_at)}, by #{secret.set_by_label}" %>
+            <% else %><%= list_status :bad, "Not set", detail: "Runs of #{users.to_sentence} are refused" %><% end %>
+          </div>
+          <div class="act"><% if secret %><%= link_to "Remove", service_secrets_path(remove: name), id: "remove_secret_#{name}", class: "bs bad", "aria-label": "Remove #{name}", data: { turbo_prefetch: false } %><% end %></div>
+        </li>
+      <% end %>
+    </ul>
   <% end %>
-</section>
+  <%= render layout: "shared/card", locals: { title: "Set a secret", id: "set_secret_heading", css: "add" } do %>
+    <%= form_with url: service_secrets_path, method: :post, scope: :service_secret, class: "fields", data: { turbo: false, second_factor: true } do |f| %>
+      <div class="wide">
+        <%= f.label :name, "Name" %>
+        <%= f.text_field :name, value: @typed_name, required: true, maxlength: 63, spellcheck: false, autocomplete: "off", class: "field-input font-mono",
+              "aria-invalid": (errors[:name].any? ? "true" : nil), "aria-describedby": "service_secret_name_hint" %>
+        <small id="service_secret_name_hint"><%= errors[:name].any? ? status(:fail, "Name #{errors[:name].first}") : "As the services file names it, such as APP_DB_PASSWORD" %></small>
+      </div>
+      <div class="wide">
+        <%= f.label :value, "Value" %>
+        <%= f.password_field :value, required: true, autocomplete: "new-password", class: "field-input", data: { secret: true },
+              "aria-invalid": (errors[:value].any? ? "true" : nil), "aria-describedby": "service_secret_value_hint" %>
+        <small id="service_secret_value_hint"><%= errors[:value].any? ? status(:fail, "Value #{errors[:value].first}") : "Replaces the saved one, if any" %></small>
+      </div>
+      <button type="submit" class="btn">Save</button>
+    <% end %>
+  <% end %>
+</div>
 <%# Remove asks first (owner, 2026-12-22): drawn open by the server, made modal by the drawer controller. %>
 <% if @removing %>
   <% users = @named[@removing.name] %>

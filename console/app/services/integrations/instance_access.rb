@@ -18,7 +18,7 @@ module Integrations
 
       # The saved key's fingerprint, or nil until a test of it passed.
       def current(integration = Integration.for("vm_access"))
-        return nil unless integration.set_up? && %i[passed expiring].include?(integration.status)
+        return nil unless integration.set_up? && %i[passed expiring].include?(integration.last_result)
 
         integration.check_results.filter_map { _1["text"].to_s[PUBLIC_KEY, 1] if _1["ok"] }.first&.then { fingerprint(_1) }
       end

@@ -1,0 +1,2 @@
+<%# locals: (neighbour:) %>
+<%= link_to neighbour.path, class: "pn2" do %><%= list_tile(neighbour.icon, neighbour.css, size: 16) %><strong><%= neighbour.name %></strong> <span class="pt2" title="<%= neighbour.ports.join(", ") %>"><%= neighbour.label %></span><% end %>

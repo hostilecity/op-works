@@ -1,0 +1,11 @@
+<%# Why a legacy tenant takes no new instances, and what its one action needs (ADR 0023 point 2; mockup tenant-legacy.html). %>
+<%# locals: (page:, tenant:, name:) %>
+<% namesake = page.network_tenant %>
+<section class="card stack" id="legacy_why" aria-labelledby="legacy_why_heading">
+  <h2 id="legacy_why_heading">A legacy tenant takes no new instances</h2>
+  <p><%= name %> is the former project <%= name %>. It keeps its root and state as they are and never gets a VLAN.
+    Move each instance into a new tenant from its Settings tab: it keeps its name and DNS name, and gets an address in that tenant's /28.
+    Request new instances in a new tenant<% if namesake %>, such as <%= link_to name, tenant_path(namesake.name), class: "lk" %><% end %>.</p>
+  <% if page.instances.empty? %><p id="legacy_network_empty">An empty legacy network can be retired in OPNsense.</p><% end %>
+  <% if (why = tenant_move_refusal(page)) %><p id="move_refused"><strong>Move instances out isn't open yet.</strong> <%= why %></p><% end %>
+</section>

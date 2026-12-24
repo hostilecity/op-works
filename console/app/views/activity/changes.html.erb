@@ -16,15 +16,7 @@
     <h2 class="sh"><%= day %></h2>
     <ul class="list" role="list">
       <% pages.each do |page| %>
-        <% change = page.change %>
-        <% kind, words, more = change_row_status(page) %>
-        <%= render layout: "shared/list_row", locals: { css: "c-ac", path: change_request_path(change), label: "Open #{page.title.now}", id: dom_id(change) } do %>
-          <div class="who"><%= list_tile change_icon(change), ActivityHelper::TILES.fetch(kind) %><span><strong><%= page.title.now %></strong><small><%= change_place(page) %></small></span></div>
-          <div class="sta"><%= list_status kind, words, detail: more %></div>
-          <div class="by"><%= person(change.requested_by_label) %></div>
-          <div class="tm"><%= time_of_day(change.created_at) %></div>
-          <%= row_arrow %>
-        <% end %>
+        <%= render "change_row", page:, time: time_of_day(page.change.created_at) %>
       <% end %>
     </ul>
   <% end %>

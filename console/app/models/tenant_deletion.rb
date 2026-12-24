@@ -35,6 +35,14 @@ class TenantDeletion
   # What the deletion will do from here, for the card: :drop, :unassign, :remove or :clear.
   def next_step = tenant.deletion_step
 
+  # What stops one that began, or the clearing of one that didn't get made, as [ words, why ], or nil when it can go on.
+  def waits
+    why = refusal or return
+    return [ "Waiting for tenant #{busy.name}", why ] if busy && why == busy_refusal
+
+    [ "Can't #{tenant.state == "deleting" ? "go on deleting" : "clear"} it yet", why ]
+  end
+
   # Why it can't be deleted now, or nil. Shown in place of the button.
   def refusal
     return "A legacy tenant is deleted only once it's empty, by LEGACY-TENANT-DELETE, which removes its root." if tenant.legacy?
@@ -45,9 +53,7 @@ class TenantDeletion
       return "The access #{files.one? ? 'file' : 'files'} of #{files.to_sentence} #{files.one? ? 'names' : 'name'} tenant #{tenant.name}: revoke grants from it, " \
              "and retire its instances, first."
     end
-    if (busy = Tenant.networked.where.not(id: tenant.id).where.not(state: "ready").order(:key).first)
-      return "Tenant #{busy.name} is being #{busy.state == 'deleting' ? 'deleted' : 'created'}: one tenant at a time."
-    end
+    return busy_refusal if busy
     if (open = ChangeRequest.where(state: ChangeRequest::OPEN).find_by(target_path: Generated::TenantsFile::PATH))
       return "Change ##{open.id} for the tenants file is still open: approve or reject it first."
     end
@@ -81,8 +87,13 @@ class TenantDeletion
 
   private
 
+  # Another tenant being made or deleted: one at a time.
+  def busy = (@busy ||= Tenant.networked.where.not(id: tenant.id).where.not(state: "ready").order(:key).first)
+
+  def busy_refusal = "Tenant #{busy.name} is being #{busy.state == 'deleting' ? 'deleted' : 'created'}: one tenant at a time."
+
   def reset_checks
-    @stuck_change = nil
+    @stuck_change = @busy = nil
     tenant.reload
   end
 

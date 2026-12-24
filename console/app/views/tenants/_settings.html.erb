@@ -1,0 +1,26 @@
+<%# A tenant's Settings tab (NEW-LOOK): its network and its Terraform, as they are, and Delete, apart at the foot. %>
+<%# locals: (page:, tenant:, name:) %>
+<% change = page.current_change %>
+<div class="side facts-tab">
+  <%= render layout: "shared/card", locals: { title: "Network", id: "tenant_network" } do %>
+    <dl class="kv">
+      <% if tenant.legacy? %>
+        <dt>Addresses</dt><dd><%= page.legacy_networks.any? ? page.legacy_networks.map { "Legacy #{_1} /24, #{Tenants.legacy_subnet(_1)}" }.join("; ") : (page.instances.any? ? "Not recorded" : "No instances left") %></dd>
+      <% else %>
+        <dt>Posture</dt><dd><%= tenant.posture.capitalize %></dd>
+        <dt>VLAN</dt><dd class="mono"><%= tenant.vlan_id %></dd>
+        <dt>Addresses</dt><dd class="mono"><%= tenant.cidr %></dd>
+        <dt>Gateway</dt><dd class="mono"><%= tenant.gateway %></dd>
+        <dt>OPNsense interface</dt><dd><%= tenant.interface_identifier ? "#{tenant.interface_name}, #{tenant.interface_identifier}" : "Not assigned" %></dd>
+      <% end %>
+    </dl>
+  <% end %>
+  <%= render layout: "shared/card", locals: { title: "Terraform", id: "tenant_terraform" } do %>
+    <dl class="kv">
+      <dt>Root</dt><dd><span class="mono"><%= tenant.root %></span><%= " (not written yet)" unless tenant.root_written? %></dd>
+      <dt>State</dt><dd class="mono"><%= tenant.state_prefix %></dd>
+      <% if change %><dt><%= tenant.ready? ? "Made by" : "Change" %></dt><dd><%= link_to "Change ##{change.id}", change_request_path(change), class: "lk" %>, <%= tenant.ready? ? (change.merged_at || change.created_at).utc.strftime("%-d %b %Y") : "opened #{clock(change.created_at)}" %></dd><% end %>
+    </dl>
+  <% end %>
+  <%= render tenant.legacy? ? "tenants/legacy_delete" : "tenants/delete", tenant:, deletion: @deletion %>
+</div>

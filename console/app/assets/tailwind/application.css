@@ -40,23 +40,6 @@
   .notice-alert { @apply flex items-start gap-1.5 rounded bg-[#fce8e6] px-3 py-2.5 text-[#a50e0e]; }
   .notice-info { @apply flex items-start gap-1.5 rounded bg-hover px-3 py-2.5 text-ink; }
   .hint { @apply text-muted; }
-  /* The instance page's health rail and tabs (INSTANCE-REDESIGN; mockups instance-v2-*.html). */
-  .signal-rail { @apply grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-line bg-line lg:grid-cols-5; }
-  .signal-rail > li:last-child:nth-child(odd) { @apply col-span-2 lg:col-span-1; }
-  .signal { @apply relative flex h-full flex-col gap-0.5 bg-white py-3 pr-4 pl-5 text-ink no-underline hover:bg-row focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary; }
-  .signal::before { content: ""; @apply absolute top-3 bottom-3 left-0 w-1 rounded-r bg-line; }
-  .signal-ok::before { @apply bg-ok; }
-  .signal-warn::before { @apply bg-warn; }
-  .signal-fail::before { @apply bg-fail; }
-  .signal-warn .signal-value { @apply text-warn-text; }
-  .signal-fail .signal-value { @apply text-fail; }
-  /* Scrolls sideways on a phone and never up and down. The line under the tabs is an inset shadow, which a tab's
-     underline covers, so no tab hangs below the bar (a -1px margin did, and showed a vertical scrollbar). A thin line
-     stands between each two tabs, in the middle of the gap (owner, 2026-12-22). */
-  .tab-bar { @apply flex gap-x-[17px] max-sm:gap-x-[9px] overflow-x-auto overflow-y-hidden shadow-[inset_0_-1px_0_var(--color-line)]; }
-  .tab-link { @apply border-b-2 border-transparent px-3 py-2.5 font-medium whitespace-nowrap text-muted no-underline hover:text-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary; }
-  .tab-link[aria-current] { @apply border-primary text-primary; }
-  .tab-link + .tab-link { @apply relative before:absolute before:inset-y-2 before:-left-[9px] before:w-px before:bg-line max-sm:before:-left-[5px]; }
   /* The top bar's bell (TOPBAR-BELL; mockups topbar-bell.html, topbar-bell-empty.html with topbar.css): a count badge,
      and a panel listing what needs the owner. On a phone the panel is a full-width sheet under the top bar, over a dimmed
      page, scrolling with it. */
@@ -90,50 +73,10 @@
     .bell-item { @apply py-2.5; }
     .bell-go { @apply hidden; }
   }
-  /* Disks (VOLUME-DISKS; mockups disks.html, disks-states.html with volumes.css). On a phone each row is a card. */
-  .disk-grid { @apply overflow-x-auto rounded-lg border border-line bg-white; }
-  .disk-table { @apply w-full min-w-[720px] border-separate border-spacing-0; }
-  .disk-table thead th { @apply border-b border-line bg-row px-3 py-2.5 text-left text-xs font-medium whitespace-nowrap text-muted; }
-  .disk-table td { @apply border-b border-line-soft px-3 py-3 align-middle text-ink; }
-  .disk-table tbody tr:last-child td { @apply border-b-0; }
-  .disk-table .c-size, .disk-table .c-mount { @apply whitespace-nowrap; }
-  .disk-table .c-use { @apply min-w-[170px]; }
-  .disk-table .c-data .chip { @apply mr-1 mb-0.5 inline-block; }
-  .disk-table .c-act { @apply text-right whitespace-nowrap; }
-  .disk-bar { @apply my-1 block h-1.5 w-full max-w-[220px]; }
-  @media (width < 760px) {
-    .disk-grid { @apply overflow-visible border-0 bg-transparent; }
-    .disk-table { @apply block min-w-0; }
-    .disk-table thead { @apply hidden; }
-    .disk-table tbody { @apply block; }
-    .disk-table tbody tr { @apply mb-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-line bg-white px-3.5 py-3; }
-    .disk-table td { @apply border-0 p-0; }
-    .disk-table .c-disk { @apply basis-full; }
-    .disk-table .c-use { @apply min-w-0 basis-full; }
-    .disk-table .c-data { @apply basis-full; }
-    .disk-table .c-act { @apply text-left; }
-    .disk-table .none, .disk-table .c-act:not(:has(a)) { @apply hidden; }
-  }
+  /* A disk's bar on its instance's Disks tab. */
   /* Instances (INSTANCES-TABLE; mockup instances-v2.html with instances-table.css). On a phone each row is a card. */
   .list-filters { @apply flex flex-wrap items-center gap-2; }
-  .list-search { @apply flex h-9 min-w-0 flex-[1_1_280px] items-center gap-2 rounded-md border border-line bg-white px-3 text-muted focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary; }
-  .list-search input { @apply min-w-0 flex-1 border-0 bg-transparent text-ink outline-none; }
   .list-select { @apply h-9 rounded-md border border-line bg-white px-2 text-ink; }
-  .segmented { @apply inline-flex overflow-hidden rounded-md border border-line bg-white; }
-  .segmented a { @apply border-l border-line px-3 py-2 text-ink no-underline first:border-l-0 hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary; }
-  .segmented a[aria-current] { @apply bg-primary-soft font-medium text-primary; }
-  .segmented-count { @apply font-normal text-muted; }
-  .segmented a[aria-current] .segmented-count { @apply text-primary; }
-  .inst-grid { @apply overflow-x-auto rounded-lg border border-line bg-white; }
-  .inst-table { @apply w-full min-w-[980px] border-separate border-spacing-0; }
-  .inst-table thead th { @apply border-b border-line bg-row px-2.5 py-2.5 text-left text-xs font-medium whitespace-nowrap text-muted; }
-  .inst-table td { @apply border-b border-line-soft px-2.5 py-3 align-middle text-ink; }
-  .inst-table tbody tr:last-child td { @apply border-b-0; }
-  .inst-table tbody tr:hover td { @apply bg-row; }
-  .inst-table tr.row-warn td:first-child { @apply shadow-[inset_3px_0_0_var(--color-warn)]; }
-  .inst-table tr.row-fail td:first-child { @apply shadow-[inset_3px_0_0_var(--color-fail)]; }
-  .inst-table .c-name, .inst-table .c-size, .inst-table .c-addr, .inst-table .c-os { @apply whitespace-nowrap; }
-  .inst-table .c-size { @apply text-right tabular-nums; }
   .inst-sub { @apply mt-0.5 block text-xs text-muted; }
   .inst-lock { @apply ml-1.5 inline-flex align-[-2px] text-muted; }
   .dot-status { @apply inline-flex items-center gap-1.5 whitespace-nowrap; }
@@ -152,43 +95,15 @@
   .row-menu-list { @apply fixed z-20 min-w-44 rounded-lg border border-line bg-white py-1.5 shadow-md; }
   .row-menu-list a { @apply block px-4 py-2 whitespace-nowrap text-ink no-underline hover:bg-hover focus-visible:bg-hover focus-visible:outline-none; }
   .row-menu-list a.text-fail { @apply text-fail; }
-  @media (width < 760px) {
-    .inst-grid { @apply overflow-visible border-0 bg-transparent; }
-    .inst-table { @apply block min-w-0; }
-    .inst-table thead, .inst-table .c-os, .inst-table .c-act, .inst-table .c-empty { @apply hidden; }
-    .inst-table tbody { @apply block; }
-    .inst-table tbody tr { @apply mb-2.5 grid grid-cols-[1fr_auto] gap-x-3 gap-y-1.5 rounded-lg border border-line bg-white px-3.5 py-3; }
-    .inst-table tbody tr:hover td { @apply bg-transparent; }
-    .inst-table td { @apply border-0 p-0; }
-    .inst-table tr.row-warn { @apply shadow-[inset_4px_0_0_var(--color-warn)]; }
-    .inst-table tr.row-fail { @apply shadow-[inset_4px_0_0_var(--color-fail)]; }
-    .inst-table tr.row-warn td:first-child, .inst-table tr.row-fail td:first-child { @apply shadow-none; }
-    .inst-table .c-name, .inst-table .c-addr { @apply whitespace-normal; }
-    .inst-table .c-status { @apply justify-self-end; }
-    .inst-table .c-issues, .inst-table .c-size, .inst-table .c-addr { @apply col-span-2; }
-    .inst-table .c-size { @apply text-left text-muted; }
-    .inst-table .c-addr { @apply break-all; }
-    .inst-table .c-net { @apply col-span-2 whitespace-normal text-muted; }
-  }
 
   /* Tenants and a tenant's page (PROJECT-PAGES, TENANT-RENAME; mockups tenants.html, tenant*.html with tenants.css). */
-  .inst-table .c-net { @apply whitespace-nowrap; }
-  .tab-count { @apply ml-1.5 inline-block min-w-[18px] rounded-full bg-fail px-1.5 text-center text-[11px] leading-[18px] font-semibold text-white; }
-  .tenant-facts { @apply flex flex-wrap gap-x-8 gap-y-2 text-sm; }
-  .tenant-facts > div { @apply flex min-w-0 flex-col; }
-  .tenant-facts dt { @apply text-xs text-muted; }
   /* The Legacy tag beside a legacy tenant's name, wherever it shows (ADR 0023 point 7): grey, never colour alone. */
   .pill { @apply inline-block rounded-2xl border px-2 py-px align-[1px] text-[11.5px] leading-4 font-medium whitespace-nowrap; }
   .pill.off { @apply border-line bg-[#f1f3f4] text-ink-soft; }
   .callout-note { @apply flex items-start gap-3 rounded-lg border border-line bg-[#f8f9fa] px-4 py-3 text-ink; }
   .callout-note h2, .callout-note h3 { @apply text-sm font-medium; }
-  .callout-warn { @apply flex items-start gap-3 rounded-lg border border-[#f9ab00] bg-[#fef7e0] px-4 py-3 text-ink; }
-  .callout-warn h2, .callout-warn h3 { @apply text-sm font-medium; }
   .posture-choice { @apply flex rounded-lg border border-line bg-white px-5 py-4 flex-[1_1_200px] cursor-pointer items-start gap-2 has-checked:border-2 has-checked:border-primary; }
   .feed-row { @apply flex items-baseline gap-3 border-b border-line-soft py-2 last:border-b-0; }
-  @media (width < 760px) {
-    .tab-bar .tab-link { @apply px-2; }
-  }
 
   /* The redrawn screens' page: its own headline, on white as every screen is (owner, 2026-12-24). Overview's is below. */
   .tl, .ov { flex: 1; min-width: 0; margin: -16px -24px -28px; padding: 28px 32px 40px; background: #fff; }
@@ -348,9 +263,9 @@
   .tl .card { padding: 18px 20px; border: 1px solid #dde2e8; border-radius: 12px; }
   .tl .ch { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px 12px; margin-bottom: 14px; }
   .tl .ch h2 { font-size: 15.5px; font-weight: 500; }
-  .tl .ch > :last-child:not(h2) { font-size: 13.5px; color: #5f6368; }
-  .tl .ch a { color: #1967d2; text-decoration: none; }
-  .tl .ch a:hover { text-decoration: underline; }
+  .tl .ch > span { font-size: 13.5px; color: #5f6368; }
+  .tl .ch a:not([class*=btn]) { color: #1967d2; text-decoration: none; }
+  .tl .ch a:not([class*=btn]):hover { text-decoration: underline; }
   .tl .set { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 20px; align-items: center; padding: 14px 0; border-top: 1px solid #e9edf1; }
   .tl .set:first-child, .tl .ch + .set { border-top: 0; }
   .tl .ch + .set { padding-top: 2px; }
@@ -453,6 +368,50 @@
     .tl .tn .pubs:has(.none) { display: none; }
     .tl .tn.c-tn .use { display: flex; }
     .tl .slots i { max-width: none; height: 18px; }
+  }
+
+  /* Settings (NEW-LOOK; mockup settings-v3.html): integrations, sizes and secrets, and the forms under them. */
+  .tl .c-st { grid-template-columns: minmax(240px,1.5fr) minmax(150px,1fr) minmax(120px,.6fr) minmax(105px,.6fr) minmax(170px,1fr) 18px; }
+  .tl .c-sz { grid-template-columns: minmax(180px,1.4fr) repeat(3, minmax(90px,.7fr)) 160px; }
+  .tl .c-sc { grid-template-columns: minmax(220px,1.4fr) minmax(150px,1fr) minmax(220px,1.3fr) 84px; }
+  .tl :is(.tn.c-sz, .tn.c-sc):hover { background: none; }
+  .tl :is(.c-st, .c-sc) :is(.stt, .stt span, .ce) { min-width: 0; overflow-wrap: anywhere; }
+  .tl .lead { margin: 0 0 16px; color: #5f6368; }
+  .tl .c-sz .act, .tl .c-sc .act { display: flex; justify-content: flex-end; align-items: center; gap: 8px; }
+  .tl .tn.ed { align-items: start; background: #f8fafd; }
+  .tl .cap .ch { flex-wrap: wrap; gap: 2px 12px; }
+  .tl .cap .ch > span { flex: 0 1 auto; font-size: 12.5px; color: #5f6368; overflow-wrap: anywhere; }
+  .tl .cap ul { margin-bottom: 14px; }
+  .tl .cap .ask { margin-bottom: 0; }
+  .tl .card.add { margin-top: 16px; }
+  .tl .fields { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px 24px; }
+  .tl .cap .fields { margin-top: 18px; padding-top: 18px; border-top: 1px solid #e9edf1; }
+  .tl .fields > div { display: flex; flex-direction: column; gap: 5px; min-width: 0; max-width: 240px; }
+  .tl .fields label { font-size: 12.5px; color: #5f6368; }
+  .tl .fields .wide { flex: 1 1 240px; max-width: 340px; }
+  .tl .fields > button { margin-top: 24px; }
+  .tl .fd { display: flex; align-items: center; gap: 7px; }
+  .tl .fd input { width: 112px; min-width: 0; }
+  .tl .fd input[type=text] { width: 100%; }
+  @media (max-width: 1300px) {
+    .tl .c-st { grid-template-columns: minmax(170px,1.4fr) minmax(120px,1fr) minmax(84px,.6fr) minmax(130px,1fr) 18px; column-gap: 16px; }
+    .tl .cols.c-st span:nth-child(4), .tl .c-st .ag { display: none; }
+    .tl .c-sz { grid-template-columns: minmax(130px,1.2fr) repeat(3, minmax(76px,.7fr)) 146px; column-gap: 16px; }
+    .tl .tn.c-sz.ed { display: flex; flex-wrap: wrap; gap: 10px 16px; }
+    .tl .tn.c-sz.ed .act { margin-left: auto; }
+    .tl .c-sc { grid-template-columns: minmax(160px,1.3fr) minmax(90px,.9fr) minmax(140px,1.1fr) 84px; column-gap: 16px; }
+  }
+  @media (max-width: 960px) {
+    .tl .c-st .ce { color: #5f6368; font-size: 13px; }
+    .tl .c-st .at { display: none; }
+    .tl .c-st .to:has(.none) { display: none; }
+    .tl .tn:is(.c-sz, .c-sc) .lab { display: inline; }
+    .tl .tn:is(.c-sz, .c-sc) .act { justify-content: flex-start; }
+    .tl .tn.c-sz.ed .act { margin: 0; flex: 1 1 100%; }
+    .tl .tn.c-sz:not(.ed) { flex-flow: row wrap; gap: 8px 14px; }
+    .tl .tn.c-sz:not(.ed) :is(.who, .act) { flex: 1 1 100%; }
+    .tl .fields > div { flex: 1 1 200px; max-width: none; }
+    .tl .fields > button { margin-top: 0; flex: 1 1 100%; justify-content: center; }
   }
 
   /* Activity (NEW-LOOK; mockup activity-v3.html): a list for each day, without heads. The audit log's rows open nothing. */
@@ -589,6 +548,95 @@
     .tl .hr .hm:not(:has(*)) { display: none; }
   }
 
+  /* A tenant's page (NEW-LOOK; mockup tenant-page-v3.html): who it is connected to and the room it has, over its tabs. */
+  .tl .sum { display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(260px, 1fr); gap: 20px; margin-bottom: 22px; }
+  .tl > .card { margin-bottom: 20px; }
+  .tl .card h2 { font-size: 15.5px; font-weight: 500; }
+  .tl .flow { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 14px; align-items: center; }
+  .tl .sd { display: grid; gap: 8px; }
+  .tl .mid { display: grid; grid-template-columns: auto auto auto; align-items: center; justify-items: center; gap: 4px 16px; }
+  .tl .mid strong { grid-row: 2; grid-column: 2; max-width: 130px; font-weight: 500; overflow-wrap: anywhere; text-align: center; }
+  .tl .ar { color: #8b99a8; }
+  .tl .pn2 { display: flex; align-items: center; gap: 10px; padding: 7px 11px 7px 8px; border: 1px solid #dde2e8; border-radius: 10px; color: #202124; text-decoration: none; }
+  .tl .pn2:hover { border-color: #1967d2; }
+  .tl .pn2:focus-visible { outline: 2px solid #1967d2; outline-offset: 2px; }
+  .tl .pn2 .ico { width: 28px; height: 28px; border-radius: 7px; }
+  .tl .pn2 strong { min-width: 0; font-weight: 500; overflow-wrap: anywhere; }
+  .tl .pn2 .pt2 { margin-left: auto; }
+  .tl .bn { margin-bottom: 9px; color: #5f6368; }
+  .tl .bn b { margin-right: 3px; font-size: 24px; font-weight: 500; color: #202124; }
+  .tl .cap .slots { margin-bottom: 6px; }
+  .tl .cap .slots i { max-width: none; height: 20px; }
+  .tl .cap .use { margin-top: 16px; }
+  .tl .cap .pubs { margin-top: 14px; display: flex; flex-wrap: wrap; gap: 2px 12px; }
+  .tl .cap .pubs small { flex: 1 1 100%; }
+  .tl .lh { margin-bottom: 10px; }
+  .tl .lh h2 { font-size: 15.5px; font-weight: 500; }
+  .tl .list + .lh, .tl section + section > .lh { margin-top: 26px; }
+  .tl .blank.low { padding: 26px 20px; }
+  .tl .aside-note { max-width: 860px; margin-top: 14px; color: #3c4043; }
+  .tl .aside-note strong { font-weight: 500; }
+  .tl .facts-tab { max-width: 860px; }
+  .tl .card.gone { border-color: #f0c2c2; }
+  @media (max-width: 1160px) {
+    .tl .sum { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  }
+  @media (max-width: 640px) {
+    .tl .sum.first { display: none; }
+    .tl .flow { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+    .tl .mid { display: none; }
+  }
+
+  /* Disks (NEW-LOOK; mockup disks-v3.html). Beside the menu, what it holds goes first, then when it is full, unless that is soon. */
+  .tl .c-dk { grid-template-columns: minmax(200px,1.5fr) minmax(125px,.75fr) minmax(150px,1fr) minmax(100px,.6fr) minmax(95px,.6fr) 98px 30px; column-gap: 20px; }
+  .tl .c-dk.bare { grid-template-columns: minmax(200px,1.5fr) minmax(130px,.8fr) minmax(170px,1.1fr) minmax(100px,.6fr) 98px 30px; }
+  .tl .c-dk .act { text-align: right; }
+  .tl .c-use .ub { margin-bottom: 5px; }
+  .tl .amb:not(.ico) { color: #8a5a00; }
+  .tl .hot:is(.ce) { color: #c5221f; font-weight: 500; }
+  @media (max-width: 1360px) {
+    .tl :is(.c-dk, .c-dk.bare) { grid-template-columns: minmax(190px,1.4fr) minmax(120px,.8fr) minmax(150px,1fr) minmax(95px,.6fr) 98px 30px; }
+    .tl .cols.c-dk span:nth-child(5), .tl .c-dk .c-data { display: none; }
+  }
+  @media (max-width: 1160px) {
+    .tl :is(.c-dk, .c-dk.bare) { grid-template-columns: minmax(170px,1.2fr) minmax(100px,.8fr) minmax(115px,1fr) 98px 30px; column-gap: 16px; }
+    .tl .cols.c-dk span:nth-child(4), .tl .c-dk .c-full { display: none; }
+  }
+  @media (max-width: 960px) {
+    .tl .c-dk .c-use { order: 3; }
+    .tl .c-dk .act { text-align: left; }
+    .tl .c-dk .c-full.hot { display: block; }
+    .tl .c-dk .c-full.hot::before { content: "Full by "; }
+  }
+
+  /* An instance's Disks tab (INSTANCE-DISKS-TAB, NEW-LOOK): its disks in one list, each with its status line under it. */
+  .tl .disk-cards { display: grid; gap: 14px; }
+  .tl .disk-cards-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; min-height: 40px; }
+  .tl .disk-cards-add { display: flex; flex-wrap: wrap; gap: 10px; }
+  .tl .disk-cards ul { list-style: none; margin: 0; padding: 0; border: 1px solid #dde2e8; border-radius: 12px; }
+  .tl .disk-card + .disk-card { border-top: 1px solid #e9edf1; }
+  .tl .disk-card-row { display: grid; grid-template-columns: 42px minmax(0, 1.4fr) minmax(0, 1fr) 206px; gap: 8px 14px; align-items: center; padding: 14px 20px; }
+  .tl .disk-card h2 { font-size: 15.5px; font-weight: 500; line-height: 1.35; }
+  .tl .disk-card-name { min-width: 0; overflow-wrap: anywhere; }
+  .tl .disk-card-name small { display: block; }
+  .tl .disk-card-use .ub { margin-bottom: 5px; }
+  .tl .disk-card-use .hot { color: #c5221f; font-weight: 500; }
+  .tl .disk-card-act { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+  .tl .disk-cards .setting-foot { margin: 0 20px 14px; padding: 10px 14px; border: 0; border-radius: 10px; background: #f5f7f9; }
+  .tl .disk-cards .setting-foot.now { background: #eef4fe; }
+  .tl .disk-cards .setting-foot.bad { background: #fdf0ef; }
+  @media (max-width: 960px) {
+    .tl .disk-card-row { grid-template-columns: 42px minmax(0, 1fr); padding: 14px 16px; }
+    .tl .disk-card-use, .tl .disk-card-act { grid-column: 1 / -1; }
+    .tl .disk-card-act { justify-content: flex-start; }
+    .tl .disk-cards .setting-foot { margin: 0 16px 14px; }
+  }
+  @media (max-width: 640px) {
+    .tl .disk-cards-add { flex: 1 0 100%; }
+    .tl .disk-cards-add > * { flex: 1; justify-content: center; }
+    .tl .disk-cards .bs { display: inline-flex; align-items: center; min-height: 40px; }
+  }
+
   /* Overview (OVERVIEW-V2; mockups overview-v2*.html with overview-v2.css), under .ov. */
   .ov small { display: block; font-size: 12.5px; color: #5f6368; line-height: 1.45; }
   .ov strong { font-weight: 500; }
@@ -693,12 +741,6 @@
      lists like a cloud firewall's, their empty states, and the add-rule drawer (a dialog; the whole screen on a phone). */
   .pend-bar { @apply flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-[#fff4d6] px-3.5 py-2.5 text-[13.5px] text-[#3d2c00]; }
   .pend-bar > span { flex: 1 1 220px; }
-  .rules-panel { @apply flex flex-col rounded-lg border border-line bg-white; }
-  .rules-sec { @apply border-b border-line-soft px-5 py-4 last:border-b-0; }
-  .rules-head { @apply mb-1.5 flex flex-wrap items-center gap-x-3 gap-y-2; }
-  .rules-head h2 { @apply text-base font-medium; }
-  .rules-head .sub { @apply text-[12.5px] text-muted; }
-  .rules-head .rules-add { @apply ml-auto; }
   .btn-sm { @apply px-3 py-1.5 text-sm; }
   .rules { @apply w-full border-collapse text-[13.5px]; }
   .rules th { @apply border-b border-line py-2 pr-3 text-left text-[12.5px] font-medium whitespace-nowrap text-muted; }
@@ -838,7 +880,6 @@
   .pick-opt .nm small a { @apply text-primary; }
   .fixed-src { @apply rounded-lg border border-line bg-[#fafbfc] px-3 py-[9px] text-[13.5px]; }
   @media (width < 760px) {
-    .rules-head .rules-add { @apply ml-0; }
     .rules thead { @apply hidden; }
     .rules, .rules tbody { @apply block; }
     .rules tr { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "port st act" "src src src" "note note note"; @apply gap-x-2 gap-y-1 border-b border-[#eceff2] px-3 py-2.5; }
@@ -875,7 +916,6 @@
 
   /* A service's install and remove dialogs, and Request VM's Services step
      (SERVICES-MARKETPLACE; mockups services-v3-*.html with services-v3.css). */
-  .tab-link .tab-ico { @apply mr-1.5 inline-flex align-[-3px]; }
   .mk-top { @apply flex flex-wrap items-center gap-x-3 gap-y-2.5; }
   .mk-search { @apply relative max-w-[380px] flex-[1_1_260px] max-sm:max-w-none; }
   .mk-search svg { @apply absolute top-[9px] left-2.5 text-muted; }
@@ -1041,23 +1081,6 @@
     .setting.gone .setting-act { @apply row-span-1; }
     .setting-foot { @apply mx-4; }
   }
-  /* An instance's Disks tab (INSTANCE-DISKS-TAB; mockups instance-disks*.html): a card per disk, on one line where it is wide
-     enough; on a phone, its name and size, where it is, its use across the card, then its buttons. */
-  .disk-cards { @apply flex max-w-[860px] flex-col gap-3; }
-  .disk-cards-head { @apply flex min-h-9 flex-wrap items-center gap-x-4 gap-y-2; }
-  .disk-cards-head > :last-child:not(:first-child) { @apply ml-auto; }
-  .disk-cards-add { @apply flex flex-wrap gap-2 max-sm:basis-full; }
-  .disk-cards-add > * { @apply max-sm:min-h-10 max-sm:flex-1 max-sm:justify-center; }
-  .disk-card { @apply @container list-none rounded-lg border border-line bg-white; }
-  .disk-card-row { @apply flex flex-col gap-2 px-4 py-3.5 @min-[600px]:grid @min-[600px]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_172px] @min-[600px]:items-center @min-[600px]:gap-x-5 @min-[600px]:gap-y-1 @min-[600px]:pl-5; }
-  .disk-card-name { @apply flex min-w-0 flex-wrap items-baseline justify-between gap-x-2.5 @min-[600px]:justify-start; }
-  .disk-card-name:not(:has(+ .disk-card-where)) { @apply @min-[600px]:row-span-2; }
-  .disk-card-name h2 { @apply font-semibold; }
-  .disk-card-where { @apply flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 @min-[600px]:col-start-1; }
-  .disk-card-use { @apply min-w-0 @min-[600px]:col-start-2 @min-[600px]:row-span-2 @min-[600px]:row-start-1; }
-  .disk-card-use .disk-bar { @apply max-w-none; }
-  .disk-card-act { @apply mt-1 flex flex-wrap items-center gap-2 @min-[600px]:col-start-3 @min-[600px]:row-span-2 @min-[600px]:row-start-1 @min-[600px]:mt-0; }
-  .disk-card-act .btn-sm2 { @apply max-sm:min-h-10; }
   /* An instance's quick actions (INSTANCE-REBOOT; mockups instance-actions.css): one status line under its header. */
   .act-why { @apply text-[13px] leading-[1.4] text-muted; }
   .act-why a { @apply text-primary underline underline-offset-2; }
@@ -1469,36 +1492,10 @@
   .chg-step-log ol { @apply m-0 list-none rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary; }
   .chg-step-log ol:empty { display: none; }
   /* Activity's lists (ACTIVITY-CHANGES; mockups activity-v2*.html with changes.css) and a run's page (run-v2.html). */
-  .acts-page { @apply flex flex-col gap-4; }
-  .acts { @apply m-0 list-none p-0; }
-  .acts li { @apply border-t border-[#eceff2] first:border-t-0; }
-  .acts a { @apply grid grid-cols-[minmax(0,1fr)_230px_190px_110px] items-center gap-x-5 gap-y-1 px-5 py-3.5 text-[#1b1f24] no-underline hover:bg-[#f8fafb] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary; }
-  .acts.quiet a { @apply grid-cols-[minmax(0,1fr)_130px_150px_80px_110px] py-2.5; }
-  .acts .ti { @apply text-[15px] font-semibold [overflow-wrap:anywhere]; }
-  .acts.quiet .ti { @apply text-sm font-medium; }
-  .acts .ti small { @apply mt-0.5 block text-[13px] font-normal text-muted empty:hidden; }
-  .acts .who, .acts .wh { @apply overflow-hidden text-[13.5px] text-ellipsis whitespace-nowrap text-muted; }
-  .acts .wh { @apply text-right; }
-  .acts .chg-pill { @apply flex-initial px-2.5 py-[3px] whitespace-normal; }
-  .acts .chg-pill::before { @apply flex-none; }
-  .acts-end { @apply inline-flex items-center gap-[7px] text-[13.5px] text-muted; }
-  .acts-end::before { content: ""; @apply size-2 flex-none rounded-full bg-[#1a7f37]; }
-  .acts-end.off::before { @apply bg-[#b7c0c9]; }
-  .acts-end.bad { @apply text-[#c62828]; }
-  .acts-end.bad::before { @apply bg-[#c62828]; }
-  .acts-none { @apply m-0 px-5 py-4; }
   .acts-foot { @apply flex flex-wrap justify-between gap-x-3.5 gap-y-1.5 text-[13.5px] text-muted; }
   .acts-foot a { @apply text-primary; }
   .acts-pager { @apply flex gap-3.5; }
   .acts-pager span { @apply opacity-45; }
-  .acts-head { @apply mb-2 flex flex-wrap items-baseline justify-between gap-2; }
-  .acts-head h2 { @apply text-base font-medium; }
-  .acts-head a { @apply text-xs text-primary; }
-  .card .acts a { @apply grid-cols-[minmax(0,1fr)_auto] px-0; }
-  .card .acts .who { @apply hidden; }
-  .card .acts .ti { @apply font-medium; }
-  .card .acts .wh { @apply col-start-2; }
-  .card .acts .st { @apply text-right; }
   .run-why { @apply text-[15px] text-[#c62828] [overflow-wrap:anywhere]; }
   .run-said { @apply text-[15px] whitespace-pre-wrap [overflow-wrap:anywhere]; }
   .run-part { @apply flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-7 py-4 text-[15px]; }
@@ -1521,9 +1518,6 @@
     .chg-tech .kv { @apply grid-cols-1 gap-y-0.5; }
     .chg-tech .kv dd { @apply mb-2; }
     .chg-tech .runs { @apply gap-x-3; }
-    .acts a, .acts.quiet a { @apply grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-2 px-4 py-3.5; }
-    .acts .ti { @apply col-span-full; }
-    .acts .who { @apply hidden; }
     .run-part { @apply px-[18px]; }
   }
 }

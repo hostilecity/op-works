@@ -1,0 +1,42 @@
+<%# Why a new tenant takes no instance yet, and the step that goes on with it (TENANT-CREATE, ADR 0021 section 5, ADR 0023
+    point 7; mockup tenant-creating.html), on every tab: being deleted, its interface to assign by hand, being made, or its
+    root to write. Request instance, off meanwhile, is described by it. %>
+<%# locals: (tenant:, name:, change:, page:) %>
+<section class="card stack" id="request_refused">
+  <% if tenant.state == "deleting" %>
+    <h2>Tenant <%= name %> is being deleted</h2>
+    <p>No instance can be requested into it. Follow the deletion in <%= link_to "Settings", tenant_path(name, tab: "settings", anchor: "delete"), class: "lk" %><% if change %> and on <%= link_to "change ##{change.id}", change_request_path(change), class: "lk" %><% end %>.</p>
+  <% elsif tenant.state == "awaiting_assignment" %>
+    <h2>Request instance opens when tenant <%= name %> is ready</h2>
+    <p>OPNsense refused the interface's assignment, so it waits for you to make it by hand: assign the VLAN device<%= " #{tenant.vlan_device}" if tenant.vlan_device %> with description <span class="mono"><%= tenant.interface_name %></span> and address <span class="mono"><%= tenant.gateway_cidr %></span>, and add it to Kea's interfaces.</p>
+    <% if tenant.note.present? %><p class="hint"><%= tenant.note %></p><% end %>
+    <%= render "tenants/assign", tenant:, verify: true %>
+  <% elsif !tenant.ready? %>
+    <h2>Request instance opens when tenant <%= name %> is ready</h2>
+    <p>
+      <% if tenant.assign_change_request %>
+        Its port group, VLAN device and OPNsense interface are in place. Its second change, for DHCP, the alias and the rules, is
+      <% elsif tenant.change_request&.applied? %>
+        Its port group, VLAN device<% if tenant.root_written? %> and empty root <span class="mono"><%= tenant.root %></span><% end %> are applied. The worker is assigning the OPNsense interface, then proposes the second change for DHCP, the alias and the rules. Follow it on
+      <% else %>
+        Its first change, for its port group and VLAN device, is
+      <% end %>
+      <% if change %><%= link_to "change ##{change.id}", change_request_path(change), class: "lk" %> (<%= change.state.humanize(capitalize: false) %>)<% else %>not open<% end %>.
+    </p>
+    <% if page.retry_assignment? %><%= render "tenants/assign", tenant:, verify: false %><% end %>
+  <% elsif !tenant.root_written? %>
+    <%# Write its root (TENANT-CREATE, ADR 0023 point 7): a tenant made before TENANT-CREATE, or mapped by TENANT-RENAME. %>
+    <% root_request = TenantRootRequest.new(tenant:) %>
+    <h2 id="root_heading" tabindex="-1">Its instance root isn't written yet</h2>
+    <p>Tenant <%= name %>'s network is ready, but its own Terraform root, <span class="mono"><%= tenant.root %></span>, isn't on main yet: no instance can be requested into it, or moved into it, until it's written.
+      Write its root opens one change with the root's four generated files, <span class="mono">backend.tf</span>, <span class="mono">providers.tf</span>, <span class="mono">variables.tf</span> and its provider lock, with state under <span class="mono"><%= tenant.state_prefix %></span>.
+      Its plan must show no changes; its apply writes the root's first, empty state.</p>
+    <% if (pending = root_request.pending) %>
+      <p id="root_pending"><%= link_to "Change ##{pending.id}", change_request_path(pending), class: "lk" %> is writing it (<%= pending.state.humanize(capitalize: false) %>).</p>
+    <% elsif (why = root_request.refusal) %>
+      <p id="root_refused"><strong>Can't write it now.</strong> <%= why %></p>
+    <% else %>
+      <%= button_to "Write its root", write_tenant_root_path(name), class: "btn", form: { data: { turbo: false } } %>
+    <% end %>
+  <% end %>
+</section>

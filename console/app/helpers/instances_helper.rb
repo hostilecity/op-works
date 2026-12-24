@@ -30,17 +30,7 @@ module InstancesHelper
   end
   # One row of Instances (INSTANCES-TABLE): the instance, its state, its signals at warning or failure, which show as
   # chips, and its disk signal, whose use the Size cell shows.
-  # It needs attention for a chip or a state at warning or failure; red when any is a failure.
   InstanceRow = Data.define(:instance, :state, :chips, :disk) do
-    def level
-      levels = [ state.first, *chips.map(&:level) ]
-      return :fail if levels.include?(:fail)
-
-      :warn if levels.include?(:warn)
-    end
-
-    def attention? = level.present?
-
     # Everything wrong with it, as [level, words, its signal, or nil for its state], its state first: being suspended or in a
     # state nobody knows, each signal, and each more reason of a signal's. Of one that no plan has read, only what its
     # checks found. One that is off isn't in trouble for that, and one not created or not in git is its Configuration's to say.
@@ -72,30 +62,6 @@ module InstancesHelper
   # Where a rail signal links: the tab where it is acted on.
   def instance_signal_path(instance, signal) = instance_path(instance, tab: signal.tab, anchor: signal.anchor)
 
-  # A Needs attention chip: the rail's label and value, linking to where it is explained, its level said in words.
-  def instance_chip(instance, signal)
-    link_to instance_signal_path(instance, signal), class: "attention-chip attention-#{signal.level}" do
-      safe_join([ tag.span(signal.level == :fail ? "Failure: " : "Warning: ", class: "sr-only"), "#{signal.label}: #{signal.value}" ])
-    end
-  end
-
-  # The Size cell: vCPU and memory, then the disk beneath, muted ("60 GB disk, 84% used"); "—" when the size isn't known.
-  # The use is the Disk signal's, which reads only the root filesystem, shown when the reading is current (a stale one
-  # is level :none). A hidden comma keeps the two lines apart for screen readers.
-  def instance_size(row)
-    instance = row.instance
-    return "—" unless instance.size
-
-    disk = row.disk
-    used = disk.value if disk.level.in?(%i[ok warn fail])
-    lines = [ "#{instance.num_cpus} vCPU, #{instance.memory_gb} GB memory" ]
-    lines += [ tag.span(", ", class: "sr-only"), tag.span([ "#{instance.disk_gb} GB disk", used ].compact.join(", "), class: "inst-sub") ] if instance.disk_gb
-    safe_join(lines)
-  end
-
-  # The Status cell: a dot and the state's words.
-  def instance_status_dot(row) = tag.span(row.state.last, class: "dot-status dot-#{row.state.first}")
-
   # Instances with these filters (the Tenant select's among them) and changes.
   def instances_list_path(filters, **changes) = instances_path(filters.merge(changes).compact)
 
@@ -123,14 +89,21 @@ module InstancesHelper
   # What it runs, and under it how old its image is, or that its support has ended. newer: whether its family's current
   # image is a newer one, where the page knows, as its Settings tab says.
   def instance_system(instance, images, newer: false)
+    name, words, bad = instance_system_words(instance, images, newer:)
+    safe_join([ name, (tag.small(words, class: ("bad" if bad)) if words) ].compact, " ")
+  end
+
+  # [ its name, the words under it or nil, whether they are bad news ].
+  def instance_system_words(instance, images, newer: false)
     family = ImageFamilies[instance.family]
     built = images[instance.ovf_path]&.built_at
     weeks = ((Time.current - built) / 1.week).floor if built
-    sub = if family && !family.supported? then tag.small("Support ended", class: "bad")
-    elsif newer then tag.small("Update available")
-    elsif weeks then tag.small(weeks.zero? ? "This week's image" : "#{pluralize(weeks, 'week')} old")
+    return [ family.label, "Support ended", true ] if family && !family.supported?
+
+    words = if newer then "Update available"
+    elsif weeks then weeks.zero? ? "This week's image" : "#{pluralize(weeks, 'week')} old"
     end
-    safe_join([ family&.label || "Unknown", sub ].compact, " ")
+    [ family&.label || "Unknown", words, false ]
   end
 
   # A row's status, a link when it is acted on elsewhere than at the top of the instance's page.
@@ -146,23 +119,6 @@ module InstancesHelper
 
   # The OS select's choices: each image family, and Unknown for an instance without one.
   def instance_os_options = ImageFamilies.all.values.map { [ _1.label, _1.key ] } + [ %w[Unknown unknown] ]
-
-  # The OS and image cell: the family (or Unknown) and the week of the console image it was created from, with a
-  # Support ended chip past the family's support end (UBI-MOCKUPS).
-  def instance_os(instance, images)
-    family = ImageFamilies[instance.family]
-    week = images[instance.ovf_path]&.version.to_s[/-(w\d+(?:-\d+)?)\z/, 1]
-    safe_join([ family&.label || "Unknown", (tag.span("Support ended", class: "attention-chip attention-fail ml-1.5") if family && !family.supported?),
-                (tag.span("Image #{week}", class: "inst-sub") if week) ].compact, " ")
-  end
-
-  # The Address cell: DNS name, the IP beneath, or why there is none.
-  def instance_address(instance)
-    ip = if instance.ipv4 then tag.span(instance.ipv4, class: "inst-sub font-mono")
-    elsif instance.power_state == "off" then tag.span("No IP while stopped", class: "inst-sub")
-    end
-    safe_join([ (tag.span(instance.dns_name, class: "font-mono text-xs") if instance.dns_name), ip ].compact, " ").presence || "—"
-  end
 
   # [status kind, words] for an instance's state, as Instances shows it and Overview counts it.
   def instance_state_of(instance)

@@ -1,0 +1,17 @@
+<%# locals: (page:, tenant:, name:) %>
+<% css, picture = TenantsHelper::TENANT_TILES.fetch(tenant.posture, %i[old lines]) %>
+<% refused = tenant.legacy? ? tenant_move_refusal(page) : page.refusal %>
+<%= render layout: "shared/page_top", locals: { title: name, facts: tenant_place(page), back: [ "Tenants", tenants_path ], tile: page_tile(picture, css) } do %>
+  <% if refused %>
+    <%# Shown, but refused: it stays focusable, so its reason is read with it. %>
+    <button type="button" class="btn cursor-not-allowed opacity-45 hover:bg-primary" aria-disabled="true" aria-describedby="<%= tenant.legacy? ? "move_refused" : "request_refused" %>"><% if tenant.legacy? %>Move instances out<% else %><%= icon(:plus, size: 18) %>Request instance<% end %></button>
+  <% elsif tenant.legacy? %>
+    <%= link_to "Move instances out", tenant_move_out_path(page), class: "btn" %>
+  <% else %>
+    <%= link_to new_vm_request_path(tenant: tenant.key), class: "btn" do %><%= icon(:plus, size: 18) %>Request instance<% end %>
+  <% end %>
+  <%= row_menu(tenant.label) do %>
+    <% if page.instances.any? %><li><%= link_to "Open in Instances", instances_path(tenant: tenant.key) %></li><% end %>
+    <li><%= link_to "Delete tenant", tenant_page_path(tenant, tab: "settings", anchor: "delete"), class: "bad" %></li>
+  <% end %>
+<% end %>
