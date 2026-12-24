@@ -213,6 +213,14 @@ module Runs
         effect("note", "The disk is #{gb(@change.grown_to)} already.#{' Approving grows its filesystem.' if @change.attached_volume?}")
       end
 
+      # The same for a Delete whose file is gone (Runs::ChangeRequestWork#gone_already?).
+      def carries_on_deleting
+        return if @actions.any? { _1.type == "vsphere_virtual_disk" && own_volume?(_1) }
+
+        @carries_on = true
+        effect("note", "The disk was deleted already.")
+      end
+
       # An Add or an Attach: the volume's own file created, or left alone, and the instance given that one disk.
       def volume_added?(action)
         return follows_address?(action) if own?(action, "cloudflare_record.this[0]")

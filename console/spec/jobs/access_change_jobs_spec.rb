@@ -199,6 +199,14 @@ RSpec.describe "Access change jobs" do
       change
     end
 
+    # The branch, as the next run finds it, holds the change's file.
+    def on_branch!(change, head = nil)
+      file = fake.join("files/tf-config/projects/network/access_tenant_fleet.tf")
+      FileUtils.mkdir_p(file.dirname)
+      file.write(change.file_operations.sole.last.content)
+      answer("fetch_head", head) if head
+    end
+
     def propose = Runs::ProposeJob.perform_now(Run.where(job_type: "propose").order(:id).last.id)
 
     it "pushes the new file as a commit on the change's branch, updates its pull request, and plans the head again" do
@@ -247,6 +255,7 @@ RSpec.describe "Access change jobs" do
       expect(aliases_of(change)).to contain_exactly("Sentry", "Stripe")
 
       plan_json(opnsense_plan) # applied by hand since: Plan again plans the pushed head, pushing nothing
+      on_branch!(change, "e" * 40)
       expect(change.plan_again!(actor: operator)).to be(true)
       propose
       expect(change.reload).to have_attributes(state: "waiting_for_approval", head_sha: "e" * 40, base_sha: main_sha, replan_head_sha: nil)
@@ -271,6 +280,7 @@ RSpec.describe "Access change jobs" do
       plan_json(opnsense_plan.merge("resource_changes" => opnsense_plan["resource_changes"] + [ change_of ]))
       propose
       plan_json(opnsense_plan)
+      on_branch!(change.reload, "e" * 40)
       change.plan_again!(actor: operator)
       propose
       expect(change.reload).to have_attributes(state: "waiting_for_approval", head_sha: "e" * 40, base_sha: main_sha)
@@ -286,7 +296,6 @@ RSpec.describe "Access change jobs" do
 
     # Owner, 2026-12-23: "Add outbound rule" was off for the minute the change was being planned.
     describe "while its run prepares it" do
-      let(:path) { "tf-config/projects/network/access_tenant_fleet.tf" }
 
       before do
         # The branch as it was last pushed.
@@ -354,6 +363,30 @@ RSpec.describe "Access change jobs" do
         expect(tool_calls("git", "commit").map { _1["args"][2] }).to eq([ "Allow fleet out to Stripe", "Allow fleet out to Github" ])
       end
 
+      it "takes a rule that joins while a pushed head is planned again" do
+        change = opened
+        during_plans(-> { raise Runs::Failure.new("refused", "main's network project isn't applied", plan_again: true) }, lambda do
+          expect(change.reload).to have_attributes(state: "proposing", joined_from: { "operations" => [] })
+          add("Github")
+          answer("next_head", "c" * 40)
+        end)
+        propose
+        expect(change.reload).to have_attributes(state: "failed", head_sha: "b" * 40, replan_head_sha: "b" * 40, joined_from: nil)
+        on_branch!(change)
+        expect(change.plan_again!(actor: operator)).to be(true)
+        propose
+        expect(change.reload).to have_attributes(state: "waiting_for_approval", head_sha: "c" * 40, base_sha: main_sha, replan_head_sha: nil, joined_from: nil)
+        expect(aliases_of(change)).to eq(%w[Stripe Github])
+        expect(tool_calls("git", "commit").map { _1["args"][2] }).to eq([ "Allow fleet out to Stripe", "Allow fleet out to Github" ])
+
+        change.update_columns(state: "failed", replan_head_sha: "c" * 40)
+        stub_request(:get, "https://api.github.com/repos/hostilecity/op-works/pulls/42")
+          .to_return(status: 200, body: pull.deep_merge(head: { ref: change.branch }, mergeable: false, mergeable_state: "dirty").to_json)
+        change.plan_again!(actor: operator)
+        propose
+        expect(change.reload).to have_attributes(state: "failed", plan_again?: false, failure: start_with("pull request #42 conflicts with main"))
+      end
+
       it "goes on from a first push whose answer never came, made or not, and from a pull request that wasn't opened" do
         change = opened
         FileUtils.touch(fake.join("push_fails"))
@@ -369,8 +402,7 @@ RSpec.describe "Access change jobs" do
 
         git = fake.join("git")
         git.write(git.read.sub("  push)", "  ls-remote) echo '#{'b' * 40} refs/heads/x' ;;\n  push)"))
-        FileUtils.mkdir_p(fake.join("files", File.dirname(path)))
-        fake.join("files", path).write(change.file_operations.sole.last.content) # the branch has it
+        on_branch!(change)
         stub_request(:post, "https://api.github.com/repos/hostilecity/op-works/pulls").to_return(status: 201, body: { number: 42, html_url: "https://github.com/hostilecity/op-works/pull/42" }.to_json, headers: { "Content-Type" => "application/json" })
         pushes = tool_calls("git", "push").size
         change.plan_again!(actor: operator)

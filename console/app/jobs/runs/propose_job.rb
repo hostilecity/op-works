@@ -5,7 +5,8 @@ module Runs
   # tenant's first change (the host root and the network project, ADR 0021). For a change merged but not
   # applied (its apply failed after the merge), it plans main instead, which already holds the change ("Plan again").
   # For one whose first plan was refused for something outside it (ChangeRequest#replan?), Plan again plans its pull
-  # request's head again, as it was pushed (CHANGE-PR-CLEANUP).
+  # request's head again, as it was pushed (CHANGE-PR-CLEANUP). A volume's Delete goes on by itself, with the approval it
+  # had, when its apply stopped before the merge and the plan is still the approved one, or when its volume is gone.
   # A tenant's rules (TenantAccessRequest) may join its change until it is approved, while this prepares it too:
   # prepare_rules.
   class ProposeJob < RunJob
@@ -26,9 +27,10 @@ module Runs
         next plan_main(change, run, log) if change.of_main? # an allow list's save: main as it is (ADR 0025)
         adopt_rename!(change, log)
         next prepare_rules(change, run, log) if change.joined_from && !change.merged?
-        next replan_head(change, run, log) if change.replan_head_sha && !change.merged?
+        next replan_head(change, run, log) if change.replan_head_sha && !change.merged? && !approved_delete?(change)
 
         recover_merge(change) if !change.merged? && change.pr_number
+        next replan_head(change, run, log, pushed: change.approved_head_sha, on: change.approved_base_sha) if !change.merged? && change.pr_number # an approved Delete's
         next settle_merged_deletion(change, run, log) if change.merged? && change.kind == "tenant_root"
         next plan_main(change, run, log) if change.merged?
         next propose_root_deletion(change, run, log) if change.kind == "tenant_root"
@@ -69,15 +71,30 @@ module Runs
 
     # Plan again for a change whose apply stopped around the merge: GitHub says whether it was merged at the approved head
     # (review R88-2). If it wasn't, there is nothing to plan again: the change fails for good, its pull request is closed
-    # by a worker run, and a new request is needed (CHANGE-PR-CLEANUP).
+    # by a worker run, and a new request is needed (CHANGE-PR-CLEANUP). But a Delete of an unattached volume is safe to
+    # repeat (VOLUME-DELETE-ATTACHED): it stays unmerged here, and its head is planned again.
     def recover_merge(change)
       merge = change.approved_head_sha && github.merged_commit(change.pr_number, head: change.approved_head_sha)
+      return if merge.nil? && approved_delete?(change)
+
       unless merge
         RootHold.release!(change) # a move whose merge's answer was lost kept its holds until now (Runs::MoveWork#merge_move!)
         raise Runs::Final.new("refused", "pull request ##{change.pr_number} wasn't merged: the console closes it; make a new request")
       end
 
       change.merged!(merge)
+    end
+
+    def approved_delete?(change) = change.kind == "volume_delete" && !change.attached_volume? && change.approved_head_sha.present?
+
+    # Whether an approved Delete goes on without a new approval, in an apply run of its own, which checks everything again:
+    # its volume is gone, or nothing is merged yet and the plan is the one approved.
+    def goes_on?(change, run, plan, log)
+      return false unless approved_delete?(change) && ((@volume_gone && nothing_else?(plan)) || (!change.merged? && plan.approved_as?(change.approved_plan_hash)))
+
+      change.go_on!(actor: run.starter)
+      log.console("#{plan.summary} #{@volume_gone ? "#{change.volume_path} was deleted already" : "It's the plan that was approved"}: the Delete goes on.")
+      true
     end
 
     # A plan refused for something outside the change (Runs::Failure#plan_again?, main's network project not applied):
@@ -95,20 +112,23 @@ module Runs
     # and mergeable, and its branch's head the one pushed, then that head is planned again in a clone of main with the
     # branch fetched. The plan binds to that head and its parent, the main it was made from, as the first plan did: if
     # main moved since, the apply finds it so after the merge and asks again (Runs::ApplyJob#moved). Anything else ends
-    # the change for good, and its pull request is closed.
-    def replan_head(change, run, log)
-      status = github.pull_status(change.pr_number, branch: change.branch)
-      raise Runs::Final.new("refused", "pull request ##{change.pr_number} #{PULL_GONE.fetch(status)} make a new request if it's still needed; nothing was planned") unless status == :open
-
+    # the change for good, and its pull request is closed. on: the main an approved Delete was approved on. Once main has
+    # moved, that head's plan would undo what was applied since, and be refused every time, with no way to reject it.
+    def replan_head(change, run, log, pushed: change.replan_head_sha, on: nil)
+      refuse_gone_pull!(change)
       in_workspace(run) do |workspace|
-        clone(log, workspace)
+        main = clone(log, workspace)
+        if on && main != on
+          raise Runs::Final.new("refused", "main changed after this was approved, so it can't go on: the console closes pull request ##{change.pr_number}. If the volume is still there, delete it again")
+        end
+
         repo = workspace.join("repo")
         before = main_file(change, repo)
         remote_git(log, workspace, [ "git", "fetch", "--depth", "2", "origin", "refs/heads/#{change.branch}" ], chdir: repo.to_s)
         git(log).run([ "git", "checkout", "--detach", "FETCH_HEAD" ], env: base_env(workspace), chdir: repo.to_s)
         head = rev_parse(log, workspace, "HEAD")
-        unless head == change.replan_head_sha
-          raise Runs::Final.new("refused", "#{change.branch} is at #{head.first(7)}, not the #{change.replan_head_sha.first(7)} the console pushed: nothing was changed; make a new request")
+        unless head == pushed
+          raise Runs::Final.new("refused", "#{change.branch} is at #{head.first(7)}, not the #{pushed.first(7)} the console pushed: nothing was changed; make a new request")
         end
 
         # The main the change's first commit stands on: a joined branch's head (ACCESS-V3) has the change's own earlier
@@ -118,9 +138,16 @@ module Runs
         refuse_taken_names!(change, log)
         plan = replannable(change, head) { plan_head(change, run, log, workspace) }
         run.update_columns(summary: plan.summary)
+        next if goes_on?(change, run, plan, log)
+
         waits_for_approval!(change, run, plan, head_sha: head, base_sha: base, workspace:, **head_facts(change, workspace, before))
         log.console("#{plan.summary} Pull request ##{change.pr_number}'s head, planned again, waits for approval.")
       end
+    end
+
+    def refuse_gone_pull!(change)
+      status = github.pull_status(change.pr_number, branch: change.branch)
+      raise Runs::Final.new("refused", "pull request ##{change.pr_number} #{PULL_GONE.fetch(status)} make a new request if it's still needed; nothing was planned") unless status == :open
     end
 
     # Its names, which it didn't hold while it was failed: another's by now, or with a record in Cloudflare. It still
@@ -147,11 +174,12 @@ module Runs
     #
     # The branch stands on the main its first commit was made from, so its base stays: the apply plans again if main moved.
     #
-    # A failure keeps every rule: on the branch, for Plan again to plan its head (replan_head), or still in the change, for
+    # A failure keeps every rule: on the branch, for Plan again to plan its head (replan_head_sha), or still in the change, for
     # Plan again to write first. joined_from: "operations", the titles not on the branch yet; "pushing" and "base", the
     # commit about to be pushed and its base, so one whose push was cut off is known again.
     def prepare_rules(change, run, log)
       @branch_files = nil
+      refuse_gone_pull!(change) if change.replan_head_sha # Plan again of a head that has every rule
       until rules_prepared?(change.reload, run, log)
         log.console("Rules were added meanwhile: preparing them all.")
       end
@@ -268,6 +296,8 @@ module Runs
         plan = on_main { plan_change(log, workspace, change) }
         refuse_stuck_volumes!(change, plan.new_volume_files)
         run.update_columns(summary: plan.summary)
+        next if goes_on?(change, run, plan, log)
+
         waits_for_approval!(change, run, plan, head_sha: main, base_sha: nil, workspace:)
         log.console("#{plan.summary} #{change.of_main? ? "Main as it is, with allow list #{change.access_list['name']}'s new addresses," : 'Main, with the change merged,'} waits for approval.")
       end

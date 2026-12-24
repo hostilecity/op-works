@@ -906,9 +906,23 @@ class ChangeRequest < ApplicationRecord
       next false if !merged? && self.class.pending.where(target_path:).where.not(id:).exists?
       next false if replan? && HostnameUse.refusal(self)
 
-      update!(state: "proposing", failure: nil, **(again && !merged? && !checks_main? ? { replan_head_sha: head_sha } : {}))
+      rules = replan? && joined_from.nil? && head_sha == replan_head_sha && files.any? { _1.key?("tenant_access") }
+      update!(state: "proposing", failure: nil, **(again && !merged? && !checks_main? ? { replan_head_sha: head_sha } : {}),
+              **(rules ? { joined_from: { "operations" => [] } } : {})) # more rules may join it meanwhile (joinable?)
       Runs.start!(job_type: PROPOSE_JOB[kind], parameters: { self.class.root_parameter(kind) => root, change_request: id }, actor:)
       true
+    end
+  end
+
+  # Planned again, a volume's Delete that needs no new approval (Runs::ProposeJob#goes_on?): its apply runs again, with the
+  # approval it has.
+  def go_on!(actor:)
+    self.class.transaction do
+      lock!
+      raise Runs::Ended unless proposing? && approved_plan_hash && approved_head_sha
+
+      update!(state: "applying", failure: nil, replan_head_sha: nil)
+      update!(apply_run: Runs.start!(job_type: APPLY_JOB[kind], parameters: { self.class.root_parameter(kind) => root, change_request: id }, actor:))
     end
   end
 

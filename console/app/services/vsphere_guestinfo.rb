@@ -10,6 +10,10 @@ class VsphereGuestinfo
   class Refused < Error; end
   # The host answered a request with a fault: it was not done. Any other Error, and no answer, leaves that open.
   class Fault < Error; end
+  # The account lacks a privilege the request needs: it was not done.
+  class Denied < Fault; end
+  # The same, said by a task that failed for it, rather than by the answer to a request.
+  class TaskDenied < Denied; end
   # A task that failed because the file or folder it names isn't there.
   class NotFound < Error; end
 
@@ -144,6 +148,22 @@ class VsphereGuestinfo
     end
   end
 
+  # Whether the datastore has anything of the disk: its file, or the one with its data (<name>-flat.vmdk), which a damaged or
+  # missing first one leaves behind. By name, as a search for disks leaves out one that isn't whole. Not there only when the
+  # host says what it found in that very folder, or that there is no such folder; any other answer raises Error.
+  def file?(path)
+    folder, file = File.split(path)
+    names = [ file, "#{file.delete_suffix('.vmdk')}-flat.vmdk" ]
+    connected do |content|
+      result = wait_task(content, search_names(datastore_browser(content), folder, names)).at_xpath("//vim25:result", NS)
+      raise Error, "the host didn't say what it found in #{folder}" unless result&.at_xpath("vim25:folderPath", NS)&.text.to_s.chomp("/") == "[#{DATASTORE}] #{folder}"
+
+      result.xpath("vim25:file/vim25:path", NS).any? { names.include?(_1.text) }
+    rescue NotFound
+      false
+    end
+  end
+
   # Makes a folder on the datastore, with those above it (FileManager's MakeDirectory, Datastore.FileManagement, as
   # Terraform's own creation of a disk file needs). Returns true when it made it, false when it was there already.
   def make_folder(path)
@@ -182,6 +202,14 @@ class VsphereGuestinfo
     folder, file = File.split(path)
     found = wait_task(content, search(browser, folder, file)).xpath("//vim25:file", NS).find { _1.at_xpath("vim25:path", NS)&.text == file }
     found && gb(found.at_xpath("vim25:capacityKb", NS)&.text)
+  end
+
+  # Starts a search of a folder for files of any kind with these names; returns the task.
+  def search_names(browser, folder, names)
+    soap("<vim25:SearchDatastore_Task><vim25:_this type=\"HostDatastoreBrowser\">#{x(browser)}</vim25:_this>" \
+         "<vim25:datastorePath>#{x("[#{DATASTORE}] #{folder}")}</vim25:datastorePath><vim25:searchSpec>" \
+         "<vim25:details><vim25:fileType>true</vim25:fileType><vim25:fileSize>false</vim25:fileSize><vim25:modification>false</vim25:modification><vim25:fileOwner>false</vim25:fileOwner></vim25:details>" \
+         "#{names.map { "<vim25:matchPattern>#{x(_1)}</vim25:matchPattern>" }.join}</vim25:searchSpec></vim25:SearchDatastore_Task>").at_xpath("//vim25:returnval", NS)&.text
   end
 
   # Starts a search of a folder for disk files of that name; returns the task.
@@ -237,13 +265,20 @@ class VsphereGuestinfo
       info = object_properties(content, "Task", task, "info")
       case info.at_xpath("//vim25:state", NS)&.text
       when "success" then return info
-      when "error" then raise (faults(info).include?("FileNotFound") ? NotFound : Error), "the host's task failed: #{info.at_xpath('//vim25:localizedMessage', NS)&.text.presence || 'no reason given'}"
+      when "error" then raise task_error(info), "the host's task failed: #{info.at_xpath('//vim25:localizedMessage', NS)&.text.presence || 'no reason given'}"
       end
       raise Error, "the host's task didn't finish within #{TASK_WAIT.inspect}" if Time.current > deadline
 
       @beat.call
       sleep(TASK_POLL)
     end
+  end
+
+  def task_error(info)
+    kinds = faults(info)
+    return NotFound if kinds.include?("FileNotFound")
+
+    kinds.include?("NoPermission") ? TaskDenied : Error
   end
 
   def find(search_index, inventory_path)
@@ -270,7 +305,12 @@ class VsphereGuestinfo
 
   def soap(body)
     response = raw_soap(body)
-    raise (fault_text(response) ? Fault : Error), "the host answered #{fault(response)}" unless response.ok?
+    unless response.ok?
+      kind = if faults(Nokogiri::XML(response.body)).include?("NoPermission") then Denied
+      else fault_text(response) ? Fault : Error
+      end
+      raise kind, "the host answered #{fault(response)}"
+    end
 
     Nokogiri::XML(response.body)
   end

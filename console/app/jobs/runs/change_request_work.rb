@@ -70,7 +70,11 @@ module Runs
     # Why the merged commit's plan needs a new approval, or nil: main moved, it isn't the plan approved, or it powers off an
     # instance and the approval didn't ask for that (ChangeRequest#needs_power_off). The last looks at the plan itself, so it
     # holds whatever the fingerprint covers.
+    #
+    # A Delete whose volume is gone already does less than was approved, wherever main is: its approval stands.
     def unapproved(change, plan, moved)
+      return if @volume_gone && nothing_else?(plan)
+
       why = [ moved ? "main moved after the approved plan" : (another_plan if @key_replaced || !plan.approved_as?(change.approved_plan_hash)), unasked_power_off(change, plan) ]
       why.compact.join(", and ").presence
     end
@@ -265,13 +269,16 @@ module Runs
     # deletes it, and nothing else (ADR 0017); one a VM has is refused before this (TerraformPlan#disk_refusals). Anything else on main is the owner's to apply first. A plan that leaves the disk alone is
     # refused: for a Grow, state already records that size, though vSphere may not have it (a grow that failed on ESXi's
     # lock, VOLUMES-SPIKE quirk 1), unless vSphere has the size asked already, as an earlier run grew it; for a Delete,
-    # nothing would delete it.
+    # nothing would delete it, unless it is gone already (gone_already?).
     def refuse_volume_plan!(plan, change)
+      @volume_gone = false
       path = change.volume_path
       grow = change.kind == "volume_grow"
       disk = volume_disk(plan, path)
       if disk.nil? || (!grow && disk.dig("change", "actions") != %w[delete])
-        refuse_untouched_volume!(change, path) unless grow && disk.nil? && grown_already?(change, plan)
+        done = disk.nil? && (grow ? grown_already?(change, plan) : gone_already?(change, plan))
+        refuse_untouched_volume!(change, path) unless done
+        @volume_gone = !grow
       end
 
       wrong = plan.managed_changes.filter_map do |resource|
@@ -348,6 +355,21 @@ module Runs
 
     # A Grow whose earlier run grew the disk and stopped after (a power-on that failed): vSphere has the size asked.
     def grown_already?(change, plan) = real_volume_gb(change, vm: plan.attached_instance(change.volume_path)) == change.grown_to
+
+    # A Delete with nothing left to delete: an earlier run deleted the file and stopped, or it was removed by hand. It takes
+    # all three: the commit doesn't declare the volume, Terraform's refreshed state doesn't have it, and the datastore has no
+    # such file. A file Terraform doesn't know is never deleted here: the Delete stops and says so.
+    def gone_already?(change, plan)
+      path = change.volume_path
+      return false if change.attached_volume? || plan.attached_instance(path) || plan.volumes.any? { _1.path == path }
+      return true unless volume_file?(path)
+
+      raise Runs::Failure.new("refused", "#{path} is on the datastore, but Terraform's state doesn't have it, so this Delete can't delete it. If nothing uses it, delete it in ESXi's " \
+                                         "host client, then try again. Nothing was changed", plan_again: true)
+    end
+
+    # Whether the plan does nothing beside its resources, which refuse_volume_plan! checked.
+    def nothing_else?(plan) = plan.output_changes.empty? && plan.unread_changes.empty? && plan.unfinished.nil?
 
     def refuse_untouched_volume!(change, path)
       if change.kind == "volume_grow"
