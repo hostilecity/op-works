@@ -12,7 +12,7 @@ class ApplicationController < ActionController::Base
   PAGE_REFRESH = "X-Page-Refresh".freeze
 
   # Only allow modern browsers supporting webp images, web push, badges, import maps, CSS nesting, and CSS :has.
-  allow_browser versions: :modern
+  allow_browser versions: :modern, block: -> { refuse_browser }
 
   # Changes to the importmap will invalidate the etag for HTML responses
   stale_when_importmap_changes
@@ -28,6 +28,14 @@ class ApplicationController < ActionController::Base
   end
 
   private
+
+  # The page for a browser that is too old. Its style is in the page, which this answer's policy allows by its hash alone.
+  def refuse_browser
+    page = Rails.public_path.join("406-unsupported-browser.html").read
+    style = page[%r{<style>(.*?)</style>}m, 1]
+    request.content_security_policy = request.content_security_policy.dup.tap { _1.style_src(:self, "'sha256-#{Digest::SHA256.base64digest(style)}'") }
+    render html: page.html_safe, layout: false, status: :not_acceptable
+  end
 
   def current_operator = Current.operator
 

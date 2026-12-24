@@ -98,9 +98,9 @@
     <div class="go">
       <% if refusal %>
         <%# Shown, but refused: focusable, and read with the reason above. The server refuses it again anyway. %>
-        <button type="button" class="btn cursor-not-allowed opacity-45 hover:bg-primary" aria-disabled="true" aria-describedby="tenant_request_refused">Open pull request</button>
+        <button type="button" class="btn cursor-not-allowed opacity-45 hover:bg-primary" aria-disabled="true" aria-describedby="tenant_request_refused">Open change</button>
       <% else %>
-        <button type="submit" class="btn">Open pull request</button>
+        <button type="submit" class="btn">Open change</button>
       <% end %>
       <%= link_to "Cancel", tenants_path, class: "btn-outline" %>
     </div>

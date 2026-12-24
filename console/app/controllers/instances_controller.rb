@@ -214,7 +214,7 @@ class InstancesController < ApplicationController
   # restart's page: Docker and its long-lived containers, or the one named. A worker run; the tab shows how it goes.
   def restart_services
     container = params[:container].presence
-    return redirect_to(docker_tab, alert: "Set up vSphere in Settings, Integrations first.") unless Integration.for("vsphere").set_up?
+    return redirect_to(docker_tab, alert: "Set up the ESXi host in Settings, Integrations first.") unless Integration.for("vsphere").set_up?
 
     found = DockerRead.for(@instance)&.container(container) if container
     problem = if container && found.nil? then "That container isn't on #{@instance.name} now."

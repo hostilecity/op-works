@@ -15,7 +15,7 @@
         <h2 id="containers_heading">Containers</h2>
         <% if read&.containers.present? %><small><%= docker_counts(read.containers) %></small><% end %>
         <% if docker_request.console? %><span class="act-why" id="docker_blocked">Runs this console: can't restart</span>
-        <% elsif blocked %><span class="act-why" id="docker_blocked"><%= blocked %></span>
+        <% elsif blocked %><span class="act-why" id="docker_blocked"><%= docker_blocked_words(blocked) %></span>
         <% elsif !restarting && read.restarted.any? %><%= link_to "Restart all", instance_path(instance, tab: "docker", dialog: "restart"), id: "docker_restart_all", class: "bs" %><% end %>
       </div>
       <% if read&.found_at && read.containers.empty? %><div class="blank"><strong>None yet.</strong></div><% end %>

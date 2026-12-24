@@ -84,7 +84,7 @@ class RebootRequest
     end
     return Stop.new(message: "#{name} runs this console: reboot it in ESXi.", short: "Runs this console: reboot it in ESXi", why: "it runs this console") if MoveRequest.console_vm?(instance)
 
-    Stop.new(message: "Set up vSphere first.", short: "Set up [vSphere] first", target: :integrations, why: "vSphere isn't set up") unless @board.vsphere?
+    Stop.new(message: "Set up the ESXi host first.", short: "Set up the [ESXi host] first", target: :integrations, why: "the ESXi host isn't set up") unless @board.vsphere?
   end
 
   # An apply on its root, this instance's or another's, or a move holding it.

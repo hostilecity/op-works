@@ -11,7 +11,7 @@
     <%= disk_tile(row) %>
     <div class="disk-card-name">
       <h2 id="<%= key %>_heading"><%= row.system? ? "System disk" : row.name %></h2>
-      <small><%= size ? "#{size} GB" : "Size not known" %>, at <%= row.mount %></small>
+      <small><%= size ? "#{size} GB" : "Size unknown" %>, at <%= row.mount %></small>
       <% if data.any? %><small class="disk-card-data">Holds <%= data.to_sentence %></small><% end %>
       <% if !row.system? && row.stale? %><small class="amb" id="<%= key %>_stale">State says <%= row.volume.recorded_gb %> GB</small><% end %>
     </div>

@@ -177,7 +177,7 @@ RSpec.describe "GitHub runner tab", :signed_in, type: :request do
     get instance_path(vm, tab: "github_runner")
     expect(rows.map { _1.last(3) }).to eq([
       [ "16 Dec 14:04 UTC Took 1 h 1 min", "Timed out", "On GitHub" ], [ "16 Dec 12:03 UTC Took 0 s", "Skipped", "On GitHub" ], [ "16 Dec 11:03 UTC Took 30 s", "Action required", "On GitHub" ],
-      [ "16 Dec 10:03 UTC Took 30 s", "Stale", "On GitHub" ], [ "—", "Queued", "On GitHub" ], [ "16 Dec 08:03 UTC Took 30 s", "Not known", "" ]
+      [ "16 Dec 10:03 UTC Took 30 s", "Stale", "On GitHub" ], [ "—", "Queued", "On GitHub" ], [ "16 Dec 08:03 UTC Took 30 s", "Unknown", "" ]
     ])
     expect(rows.last.first).to eq("Deploy / deploy")
   end

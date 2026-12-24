@@ -64,14 +64,14 @@ module Runs
     # Only a new instance's check needs vSphere, so any other goes on without it.
     def open_vsphere!(log)
       vsphere = Integration.for("vsphere")
-      raise Runs::Failure.new("error", "vSphere isn't set up in Settings, Integrations: nothing was measured") unless vsphere.set_up?
+      raise Runs::Failure.new("error", "The ESXi host isn't set up in Settings, Integrations: nothing was measured") unless vsphere.set_up?
 
       password = vsphere.credential
       log.add_secret("vsphere_password", password)
       @integrations = @integrations.merge("vsphere" => vsphere)
       @credentials = @credentials.merge("vsphere" => password)
     rescue CredentialBox::Unreadable, CredentialBox::NoKey
-      raise Runs::Failure.new("error", "the vSphere credential can't be opened by this worker: test it in Settings. Nothing was measured")
+      raise Runs::Failure.new("error", "the ESXi host's credential can't be opened by this worker: test it in Settings. Nothing was measured")
     end
 
     # The play's reports, one debug line per subject ("msg": "OP_WORKS_SIZE [kind, subject, bytes, capacity]"), each

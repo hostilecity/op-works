@@ -93,6 +93,13 @@ RSpec.describe "Console pages", :signed_in do
     get "/", headers: { "User-Agent" => "Mozilla/5.0 (Windows NT 6.1; Trident/7.0; rv:11.0) like Gecko" }
 
     expect(response).to have_http_status(:not_acceptable)
+    # Its own style is allowed by its hash, for this answer only.
+    style = Nokogiri::HTML5(response.body).at_css("style").text
+    allowed = response.headers["Content-Security-Policy"][/style-src ([^;]+)/, 1]
+    expect(allowed).to include("'sha256-#{Digest::SHA256.base64digest(style)}'").and match(/\A'self' /)
+    expect(allowed).not_to include("unsafe-inline")
+    get "/up"
+    expect(response.headers["Content-Security-Policy"].to_s).not_to include("sha256-")
   end
 
   it "answers the health check" do

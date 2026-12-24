@@ -8,9 +8,20 @@ export default class extends Controller {
   static values = { name: String, label: String, suffix: String }
 
   connect() {
+    this.read()
+    // A live refresh of a dialog nobody changed turns the button on, as the server's page has it.
+    this.refreshed = () => this.read()
+    document.addEventListener("turbo:morph", this.refreshed)
+  }
+
+  read() {
     this.own = this.editedTarget.value === "1" || this.typed(this.labelTarget) !== this.suggested()
     this.mark()
     this.show()
+  }
+
+  disconnect() {
+    document.removeEventListener("turbo:morph", this.refreshed)
   }
 
   follow() {

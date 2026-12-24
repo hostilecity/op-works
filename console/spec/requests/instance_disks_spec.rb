@@ -114,7 +114,7 @@ RSpec.describe "Disks tab", :signed_in, type: :request do
       expect(page.at_css("#system_disk rect.hot")).to be_present
       web.update!(disk_gb: nil)
       tab(web)
-      expect(text("#system_disk")).to include("Size not known")
+      expect(text("#system_disk")).to include("Size unknown")
     end
 
     it "offers Attach volume only while its tenant has an unattached one that no open change has" do

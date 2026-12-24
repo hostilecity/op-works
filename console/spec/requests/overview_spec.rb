@@ -285,7 +285,7 @@ RSpec.describe "Overview", :signed_in, type: :request do
       here = tenant_path("shop", tab: "settings", anchor: "delete")
       get root_path
       expect(things).to eq([ [ "Tenant shop waits for you", "Unassign its interface", "Open", here ] ])
-      expect(page.at_css(".bell-item").text.squish).to eq("Warning: Tenant shop: unassign its interface shop Open →")
+      expect(page.at_css(".bell-item").text.squish).to eq("Warning: Tenant shop: unassign its interface shop Open")
       shop.update!(note: nil)
       get root_path
       expect(things).to eq([ [ "Tenant shop waits for you", "Continue deleting it", "Open", here ] ])
@@ -336,7 +336,7 @@ RSpec.describe "Overview", :signed_in, type: :request do
       expect(rules).to be_plan_again
       get root_path
       expect(things.map { _1.values_at(2, 3) }).to eq([ [ "Look into it", change_request_path(rules) ] ])
-      expect(page.css(".bell-item").map { [ _1.at_css(".bell-go").text, _1["href"] ] }).to eq([ [ "Try again →", change_request_path(rules) ] ])
+      expect(page.css(".bell-item").map { [ _1.at_css(".bell-go").text, _1["href"] ] }).to eq([ [ "Try again", change_request_path(rules) ] ])
       rules.update_columns(state: "rejected")
       get root_path
       expect(things).to eq([ [ "Tenant shop waits for you", "Its setup stopped: clear it", "Open", tenant_path("shop", tab: "settings", anchor: "delete") ] ])
@@ -427,7 +427,7 @@ RSpec.describe "Overview", :signed_in, type: :request do
       overview_vm!("db-1", "shop", num_cpus: 56, memory_mb: 116 * 1024, disk_gb: 1740)
       get root_path
       meters = page.css("section[aria-labelledby=capacity_heading] li")
-      expect(meters.map { _1.text.squish }).to eq([ "CPU 58% 56 of 96 vCPU", "Memory 45% 116 of 256 GB", "Disk 42% 1.7 of 4 TB" ])
+      expect(meters.map { _1.text.squish }).to eq([ "vCPU 58% 56 of 96 vCPU", "Memory 45% 116 of 256 GB", "Disk 42% 1.7 of 4 TB" ])
       expect(meters.last.at_css("svg")["aria-valuetext"]).to eq("1740 of 4096 GB, 42%")
     end
 

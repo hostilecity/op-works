@@ -10,7 +10,7 @@
     <% fill = use.reserved.to_f.positive? ? exact.clamp(0.8, 100).round(1) : 0 %>
     <li class="flex min-w-0 flex-col gap-1.5">
       <div class="flex items-baseline justify-between gap-3">
-        <span class="<%= 'font-medium' unless stacked %> text-ink"><%= stacked ? use.label.delete_prefix("v") : use.label %></span>
+        <span class="<%= 'font-medium' unless stacked %> text-ink"><%= use.label %></span>
         <span class="tabular-nums"><span class="font-medium <%= use.warn? ? 'text-warn-text' : 'text-ink' %>"><%= use.percent %>%</span>
           <% unless stacked %><span class="hint text-xs"><%= "#{use.reserved} of #{use.total}#{use.unit}" %></span><% end %></span>
       </div>

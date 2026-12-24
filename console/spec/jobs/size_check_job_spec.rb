@@ -161,9 +161,9 @@ RSpec.describe Runs::SizeCheckJob do
       fake.join("out").write("PLAY RECAP ****\n#{host} : ok=0 changed=0 unreachable=1 failed=0\n")
       expect(lines(measure)).to include(a_string_starting_with("Failed: Can't reach web-1"))
       allow_any_instance_of(Integration).to receive(:credential).and_wrap_original { |credential| credential.receiver.provider == "vsphere" ? raise(CredentialBox::Unreadable) : credential.call } # rubocop:disable RSpec/AnyInstance
-      expect(lines(measure)).to include("Failed: the vSphere credential can't be opened by this worker: test it in Settings. Nothing was measured")
+      expect(lines(measure)).to include("Failed: the ESXi host's credential can't be opened by this worker: test it in Settings. Nothing was measured")
       Integration.where(provider: "vsphere").delete_all
-      expect(lines(measure)).to include("Failed: vSphere isn't set up in Settings, Integrations: nothing was measured")
+      expect(lines(measure)).to include("Failed: The ESXi host isn't set up in Settings, Integrations: nothing was measured")
       expect(SizeSample.count).to eq(0)
     end
 
