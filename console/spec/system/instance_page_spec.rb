@@ -14,7 +14,7 @@ RSpec.describe "Instance page", type: :system do
     db.update!(drift: [ { "kind" => "outside", "setting" => "Memory", "from" => "4 GB", "to" => "6 GB" } ])
     visit instance_path(db)
     find("#health_configuration .hit").click
-    expect(page.evaluate_script("location.hash")).to eq("#drift_heading")
+    expect(page).to have_current_path(/#drift_heading\z/, url: true)
     find("#health_disks .hit").click
     expect(page).to have_css(".tabs [aria-current]", text: "Disks")
     find(".top .mr summary").click
