@@ -34,7 +34,7 @@
                     <li data-pick-filter-target="item" data-text="<%= [ choice.label, choice.small ].compact.join(' ').downcase %>">
                       <label class="pick-opt<%= ' off' if choice.refusal %>">
                         <%= f.radio_button :destination, choice.value, checked: picked == choice.value, disabled: choice.refusal.present?, id: "outbound_dest_#{group}_#{i}",
-                                           "aria-describedby": "outbound_dest_#{group}_#{i}_why", data: { action: "tenant-rule#update", **choice.data } %>
+                                           "aria-describedby": "outbound_dest_#{group}_#{i}_why", data: { action: "tenant-rule#update#{' tenant-rule#describe' if group == 'alias'}", **choice.data } %>
                         <%= icon(choice.icon, size: 16) %>
                         <span class="nm"><%= choice.label %> <small id="outbound_dest_<%= group %>_<%= i %>_why"><%= choice.refusal || choice.small %></small></span>
                         <span class="meta"><%= choice.meta %></span>
@@ -66,7 +66,7 @@
         </div>
       </fieldset>
       <div class="fld-label text-ink"><label for="tenant_access_request_reason" class="lbl"><span class="stepn">3</span>Note <span class="opt-t">(optional)</span></label>
-        <%= f.text_field :reason, value: access_value("reason"), maxlength: 200, class: "fld w-full" %></div>
+        <%= f.text_field :reason, value: access_value("reason"), maxlength: 200, class: "fld w-full", data: { tenant_rule_target: "note" } %></div>
     </div>
     <%= render "access/foot", form:, close_url: %>
   <% end %>

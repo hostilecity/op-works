@@ -17,6 +17,14 @@ class OpnsenseAlias < ApplicationRecord
 
   def type_label = TYPE_LABELS.fetch(alias_type, alias_type.humanize)
 
+  # Its description as a rule's note: what a note keeps, with no character that can't be seen, since it is read in the field
+  # before it goes into the tenant's file. Cut as the field's maxlength counts, in UTF-16 units.
+  def note
+    text = Generated::TenantAccessFile.note(description.to_s.gsub(/\p{Cf}/, ""))
+    text = text.chop while text.encode("UTF-16LE").bytesize > Generated::AccessFile::REASON * 2
+    text.strip.presence
+  end
+
   def self.last_synced_at = maximum(:seen_at)
 
   # Whether OPNsense lists it as one of the owner's.

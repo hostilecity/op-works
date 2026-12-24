@@ -419,6 +419,7 @@ The owner asked for these on 2026-12-06, outside the console's phases. See [ADR 
 
 - An instance (with tenants, its tenant, ADR 0021) can be allowed outbound to an alias that already exists in OPNsense, on chosen ports and protocol, for example `fastly_public 443/tcp`. The grant is a pass rule from the instance's host alias to that alias, on its network's interface, through a change request like any grant.
 - Aliases are made and changed in OPNsense only. The console lists them read-only: the worker reads them with the OPNsense integration (the web app holds no credential) and keeps their names, types and descriptions, leaving out the console's own `opw_` aliases. The console never creates, edits or deletes one.
+- Choosing an alias for an outbound rule fills its note with the alias's description, as last synced, unless a note was typed. (Owner, 2026-12-23)
 - An alias that has gone from OPNsense since the last sync is flagged on every grant that uses it.
 
 ### FR-6.6 Default deny on protected and private (planned)

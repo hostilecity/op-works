@@ -185,6 +185,16 @@ RSpec.describe "Tenant access", :signed_in, type: :request do
     expect(ChangeRequest.order(:id).last).to have_attributes(target_path: "tf-config/projects/network/access_tenant_fleet.tf", title: "Remove tenant shadetree's rule in fleet")
   end
 
+  it "gives the script each alias's description as text the note takes, and leaves the note alone without it" do
+    OpnsenseAlias.sole.update!(description: %(Error "reports"\n<b>& traces</b>))
+    OpnsenseAlias.create!(name: "Zone", alias_type: "host", seen_at: 1.minute.ago)
+    tab(drawer: "outbound")
+    drawer = page.at_css("#add_outbound_drawer")
+    expect(drawer.css("input[value^='alias:']").map { _1["data-note"] }).to eq([ %(Error "reports" <b>& traces</b>), nil ])
+    expect(drawer.css("b").map(&:text)).not_to include("& traces")
+    expect(drawer.at_css("#tenant_access_request_reason")["value"]).to be_nil
+  end
+
   it "removes another tenant's whole rule from this one when its last target goes, from the outbound Remove" do
     api = placed_vm!("fleet", "fleet-api")
     exposed!(api, "https")

@@ -61,7 +61,7 @@ module AccessHelper
     allowed = rules.outbound.select { _1.kind == :alias && _1.status != :removing }.group_by(&:label)
     OpnsenseAlias.present.order(:name).map do |a|
       meta = allowed[a.name]&.map { _1.ports.split("/").first }&.uniq&.then { "#{_1.join(', ')} allowed" }
-      Choice.new(value: "alias:#{a.name}", label: a.name, small: [ a.type_label, a.description ].compact_blank.join(" · "), meta:, icon: :alias, refusal: nil, edit: nil, data: { label: a.name })
+      Choice.new(value: "alias:#{a.name}", label: a.name, small: [ a.type_label, a.description ].compact_blank.join(" · "), meta:, icon: :alias, refusal: nil, edit: nil, data: { label: a.name, note: a.note })
     end
   end
 
