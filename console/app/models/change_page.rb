@@ -22,7 +22,9 @@ class ChangePage
 
   # A status by what it asks of the owner, for a list's filter.
   GROUPS = { "needs_you" => "Needs you", "in_progress" => "In progress", "needs_attention" => "Needs attention", "done" => "Done", "not_done" => "Not done" }.freeze
-  GROUP_OF = { "run" => "in_progress", "bad" => "needs_attention", "ok" => "done", "off" => "not_done" }.freeze
+  # Every kind a status has, and its group. "" waits for the owner's approval; "held" is applied and goes on by itself once its
+  # instance is on, which nobody approves. What shows a status has each kind on purpose (spec/helpers/change_status_spec.rb).
+  GROUP_OF = { "" => "needs_you", "run" => "in_progress", "held" => "in_progress", "bad" => "needs_attention", "ok" => "done", "off" => "not_done" }.freeze
 
   # The pages of a list's changes, for their titles and statuses, in the same few queries however many: the steps are read
   # of only those whose status they decide or name, and what came after is read once for them all (ChangeHistory).
@@ -64,7 +66,10 @@ class ChangePage
     ChangeRequest.where(id: settled.select(:id)).or(ChangeRequest.where(id: ids))
   end
 
-  def group = GROUP_OF.fetch(status.first) { change.waiting_for_approval? ? "needs_you" : "in_progress" }
+  def group = GROUP_OF.fetch(status.first)
+
+  # Whether it only waits for its instance to be on.
+  def held? = status.first == "held"
 
   # The status as a list says it: the step it is on, or what went wrong in the page's own headline, where there is one.
   def brief
@@ -310,7 +315,7 @@ class ChangePage
     return [ "off", "Not finished" ] if past?
     return [ "bad", "Needs attention" ] if stopped
     return [ "run", "In progress" ] if following?
-    return [ "", "Waiting for #{@name}" ] if ungrown?
+    return [ "held", "Waiting for #{@name}" ] if ungrown?
 
     fleet_attention? ? [ "bad", "Needs attention" ] : [ "ok", "Done" ]
   end

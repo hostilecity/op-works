@@ -3,13 +3,15 @@ module Runs
   # (ADR 0020), from its latest point release. It records what was built on an Image. One build at a time: the queue
   # holds the next family's until this one ends (limits_concurrency), whatever the runs queue's threads.
   #
-  # - **The ISO.** Its SHA-256 is read from Debian's SHA256SUMS over HTTPS before the build and handed to Packer, which
-  #   checks the downloaded ISO against it before uploading it. A mismatch stops the build before anything is installed.
+  # - **The ISO** (Runs::ImageSource). Its SHA-256 is read from the OS's SHA256SUMS over HTTPS before the build (Ubuntu's
+  #   list is signed, and its signature is checked against the key in images/keys) and handed to Packer, which checks the
+  #   downloaded ISO against it before uploading it. A mismatch stops the build before anything is installed.
   # - **vSphere.** The password goes in Packer's environment only. The host's certificate is checked against the
   #   integration's pin, or the system's CAs, never skipped (insecure_connection = false).
   # - **Preseed.** The build VM fetches it over HTTP from the preseed server, a Kamal accessory on the console host, at
   #   IMAGE_BUILD_HTTP (a private LAN address and port). The worker publishes no port: it writes the preseed onto the
   #   accessory's volume under a random name for this build alone, and removes it when the build ends (review R93-1).
+  #   Ubuntu's installer reads a folder, with its autoinstall in user-data.
   #   The preseed holds only a SHA-512 crypt hash of the build user's password, which is new for each build, masked in
   #   the log, and never stored (R93-3).
   # - **Network.** The build VM and the test boot's are on the legacy protected port group, or the one IMAGE_BUILD_NETWORK
@@ -44,12 +46,8 @@ module Runs
     PACKER_PLUGINS = -> { Rails.root.join("storage/packer-plugins") }
     PACKER_CACHE = -> { Rails.root.join("storage/packer-cache") }
     PRESEEDS = -> { Rails.root.join("preseed") } # the preseed server's volume (config/deploy.yml)
-    PRESEED_TEMPLATE = "http/preseed.cfg.pkrtpl".freeze
-    # What a build needs on the volume: the ISO (under 1 GB), the exported disk and the OVA packed from it (R93-7).
-    FREE_NEEDED_GB = 8
+    PRESEED = /\A\h{32}(\.cfg)?\z/ # a build's there: Debian's file, or Ubuntu's folder
     HASH_CHUNK = 64.megabytes
-    SUMS_URL = "https://cdimage.debian.org/cdimage/release/current/amd64/iso-cd/SHA256SUMS".freeze
-    NETINST = /^(?<sha256>[0-9a-f]{64}) [ *]debian-(?<version>13\.\d{1,3}\.\d{1,3})-amd64-netinst\.iso$/
     HTTP = /\A(?<ip>(?:\d{1,3}\.){3}\d{1,3}):(?<port>\d{4,5})\z/
     NETWORK = /\A[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}\z/ # a port group's name in ESXi
     PRIVATE = [ IPAddr.new("10.0.0.0/8"), IPAddr.new("172.16.0.0/12"), IPAddr.new("192.168.0.0/16") ].freeze
@@ -89,17 +87,14 @@ module Runs
       family = ImageFamilies.fetch(run.parameters.fetch("image"))
       raise Runs::Failure.new("refused", "#{family.label} builds arrive with UBI-TEMPLATE: only Debian images build so far") unless ImageFamilies::BUILDS.include?(family.os)
 
+      source = Runs::ImageSource.for(family)
       http = preseed_address
       @network = image_network
-      enough_space!
+      enough_space!(family)
       named = nil
       image = Image.create!(version: Image.next_version(family.key, on_disk: IMAGES.().glob("*").map { _1.basename.to_s }), family: family.key, build_run: run)
       log.console("Building #{image.version}.")
       recording_failure(image) do
-        iso = latest_iso
-        image.update!(os_version: iso[:version], iso_url: iso[:url], iso_sha256: iso[:sha256])
-        log.console("Debian #{iso[:version]}: #{iso[:url]}, SHA-256 #{iso[:sha256]} (from Debian's SHA256SUMS).")
-        prune_iso_cache(iso[:version])
         agent_release!(image, log)
         in_workspace(run) do |workspace|
           commit = clone(log, workspace)
@@ -107,8 +102,12 @@ module Runs
           image.update!(commit_sha: commit)
           run.update_columns(commit_sha: commit)
           dir = images_dir(workspace, family)
+          iso = source.latest(beat: -> { @run.beat! }, repo: workspace.join("repo"), check: ->(argv, **options) { command(log).run(argv, allow_failure: true, **options) })
+          image.update!(os_version: iso.version, iso_url: iso.url, iso_sha256: iso.sha256)
+          log.console("#{source.os_name} #{iso.version}: #{iso.url}, SHA-256 #{iso.sha256} (from #{source.sums}).")
+          prune_iso_cache(family, iso.version)
           check_network!(image, http, workspace, log) if @network
-          with_preseed(dir, http) { packer(log, workspace, dir, image, iso, _1) }
+          with_preseed(dir, http, source) { packer(log, workspace, dir, image, source, iso, _1) }
           record!(image, dir, workspace)
           log.console("Packed #{image.version}: #{image.ova_path} (SHA-256 #{image.ova_sha256}), #{image.package_count} packages.")
           test_boot!(image, workspace, log)
@@ -131,7 +130,7 @@ module Runs
       building = Image.where(state: "building").joins(:build_run).where(runs: { state: %w[queued running] }).pluck(:version)
       keep = Image.built.pluck(:version) + building
       removed = IMAGES.().glob("*").select(&:directory?).reject { keep.include?(_1.basename.to_s) || ova_to_keep?(_1) }.each { FileUtils.rm_rf(_1) }
-      removed += PRESEEDS.().glob("*.cfg").each { FileUtils.rm_f(_1) } if building.empty? && PRESEEDS.().directory?
+      removed += PRESEEDS.().children.select { PRESEED.match?(_1.basename.to_s) }.each { FileUtils.rm_rf(_1) } if building.empty? && PRESEEDS.().directory?
       removed.size
     end
 
@@ -160,20 +159,25 @@ module Runs
       raise Runs::Failure.new("error", "IMAGE_BUILD_NETWORK isn't a port group's name (console/README.md, Deploy)")
     end
 
-    def enough_space!
+    # An ISO, the exported disk and the OVA packed from it (R93-7), by family.
+    def enough_space!(family)
       FileUtils.mkdir_p(self.class::IMAGES.())
       out, status = Open3.capture2("df", "-Pk", self.class::IMAGES.().to_s)
       free_kb = status.success? ? out.lines.last.to_s.split[3].to_i : 0
       free_gb = free_kb / 1024 / 1024
-      return if free_gb >= self.class::FREE_NEEDED_GB
+      return if free_gb >= family.free_needed_gb
 
-      raise Runs::Failure.new("error", "the worker's volume has #{free_gb} GB free; a build needs #{self.class::FREE_NEEDED_GB} GB: remove old OVAs from storage/images")
+      raise Runs::Failure.new("error", "the worker's volume has #{free_gb} GB free; #{family.label} needs #{family.free_needed_gb} GB to build: remove old OVAs from storage/images")
     end
 
-    # Packer keeps every ISO it downloads. Only the newest point release's is needed again: a new one empties the cache.
-    def prune_iso_cache(version)
-      cache = self.class::PACKER_CACHE.()
-      marker = cache.join(".debian-version")
+    # Packer keeps every ISO it downloads, each family's in its own folder. Only the newest point release's is needed again:
+    # a new one empties that family's.
+    def prune_iso_cache(family, version)
+      root = self.class::PACKER_CACHE.()
+      cache = root.join(family.key)
+      # What was kept beside the folders, before each family had its own.
+      root.children.reject { ImageFamilies.keys.include?(_1.basename.to_s) }.each { FileUtils.rm_rf(_1) } if root.directory?
+      marker = cache.join(".version")
       return if marker.file? && marker.read == version
 
       FileUtils.rm_rf(cache)
@@ -181,36 +185,24 @@ module Runs
       marker.write(version)
     end
 
-    # The preseed for this build alone, on the preseed server's volume under a random name, removed when the build ends.
-    # Rendered from the template at the commit with the one value it takes: the build password's SHA-512 crypt hash.
-    def with_preseed(dir, http)
-      template = dir.join(PRESEED_TEMPLATE)
-      raise Runs::Failure.new("error", "the repository has no images/#{PRESEED_TEMPLATE}") unless template.file?
+    # The installer's answers for this build alone, on the preseed server's volume under a random name, removed when the
+    # build ends. Rendered from the template at the commit with the one value it takes: the build password's SHA-512 crypt hash.
+    def with_preseed(dir, http, source)
+      template = dir.join(source.template)
+      raise Runs::Failure.new("error", "the repository has no images/#{source.template}") unless template.file?
 
       text = template.read.gsub("${build_password_hash}") { @build_password.crypt("$6$#{SecureRandom.alphanumeric(16)}$") }
-      raise Runs::Failure.new("error", "images/#{PRESEED_TEMPLATE} takes only build_password_hash") if text.include?("${") || text.include?("%{")
+      raise Runs::Failure.new("error", "images/#{source.template} takes only build_password_hash") if text.include?("${") || text.include?("%{")
 
-      name = "#{SecureRandom.hex(16)}.cfg"
-      path = self.class::PRESEEDS.().join(name)
-      FileUtils.mkdir_p(path.dirname)
-      File.write(path, text, perm: 0o644) # read by the preseed server, as another user
-      yield "http://#{http[:ip]}:#{http[:port]}/#{name}"
+      name = SecureRandom.hex(16)
+      source.answers(name, text).each do |file, content|
+        path = self.class::PRESEEDS.().join(file)
+        FileUtils.mkdir_p(path.dirname)
+        File.write(path, content, perm: 0o644) # read by the preseed server, as another user
+      end
+      yield "http://#{http[:ip]}:#{http[:port]}/#{source.answers_path(name)}"
     ensure
-      FileUtils.rm_f(path) if path
-    end
-
-    # The latest Debian 13 point release and its netinst ISO's SHA-256, from Debian's SHA256SUMS.
-    def latest_iso
-      response = Integrations::Http.new(beat: -> { @run.beat! }).get(SUMS_URL, headers: { "Accept" => "text/plain" })
-      raise Runs::Failure.new("error", "Debian's SHA256SUMS answered HTTP #{response.status}") unless response.ok?
-
-      found = response.body.each_line.filter_map { NETINST.match(_1.strip) }.first
-      raise Runs::Failure.new("error", "Debian's SHA256SUMS lists no Debian 13 netinst ISO (a new major release? images are Debian 13)") unless found
-
-      { version: found[:version], sha256: found[:sha256],
-        url: "https://cdimage.debian.org/cdimage/release/#{found[:version]}/amd64/iso-cd/debian-#{found[:version]}-amd64-netinst.iso" }
-    rescue Integrations::Http::Unreachable => e
-      raise Runs::Failure.new("error", "couldn't read Debian's SHA256SUMS: #{e.message}")
+      FileUtils.rm_rf([ self.class::PRESEEDS.().join(name), self.class::PRESEEDS.().join("#{name}.cfg") ]) if name
     end
 
     # images/ at the commit, with nothing that would set Packer variables behind the worker's back: an auto-loaded
@@ -225,20 +217,20 @@ module Runs
       dir
     end
 
-    def packer(log, workspace, dir, image, iso, preseed_url)
+    def packer(log, workspace, dir, image, source, iso, preseed_url)
       vsphere = @integrations["vsphere"].settings
-      env = packer_env(workspace, vsphere)
+      env = packer_env(workspace, vsphere, source.family)
       tool = command(log, timeout: self.class::PACKER_TIMEOUT)
       with_plugin_dir { tool.run(%w[packer init .], env:, chdir: dir.to_s) }
       started_after = @run.log_lines.unscope(:order).maximum(:position).to_i
-      status = tool.run([ "packer", "build", "-color=false", "-on-error=cleanup", "-var=image_version=#{image.version}", "-var=debian_version=#{iso[:version]}",
-                          "-var=iso_checksum=#{iso[:sha256]}", "-var=output_root=#{self.class::IMAGES.()}", "-var=insecure_connection=false",
+      status = tool.run([ "packer", "build", "-color=false", "-on-error=cleanup", "-var=image_version=#{image.version}", "-var=#{source.version_variable}=#{iso.version}",
+                          "-var=iso_checksum=#{iso.sha256}", "-var=output_root=#{self.class::IMAGES.()}", "-var=insecure_connection=false",
                           "-var=vsphere_server=#{vsphere.fetch('server')}", "-var=vsphere_user=#{vsphere.fetch('user')}",
                           "-var=preseed_url=#{preseed_url}", *("-var=network=#{@network}" if @network), *admin_user_var, "." ], env:, chdir: dir.to_s, allow_failure: true)
       return if status.zero?
 
       if checksum_mismatch?(started_after)
-        raise Runs::Failure.new("check_failed", "the ISO's SHA-256 didn't match Debian's SHA256SUMS: the build stopped before installing anything", exit_status: status)
+        raise Runs::Failure.new("check_failed", "the ISO's SHA-256 didn't match #{source.sums}: the build stopped before installing anything", exit_status: status)
       end
       raise Runs::Failure.new("exit_status", "packer build exited with status #{status}", exit_status: status)
     end
@@ -255,11 +247,11 @@ module Runs
       lines.where("text ~* ?", CHECKSUM_MISMATCH).exists? && !lines.where("text ~* ?", PROVISIONED).exists?
     end
 
-    def packer_env(workspace, vsphere)
-      FileUtils.mkdir_p([ workspace.join("tmp"), self.class::IMAGES.(), self.class::PACKER_PLUGINS.(), self.class::PACKER_CACHE.() ])
+    def packer_env(workspace, vsphere, family)
+      FileUtils.mkdir_p([ workspace.join("tmp"), self.class::IMAGES.(), self.class::PACKER_PLUGINS.(), self.class::PACKER_CACHE.().join(family.key) ])
       base_env(workspace).merge(
         "CHECKPOINT_DISABLE" => "1", "PACKER_NO_COLOR" => "1", "PACKER_CONFIG_DIR" => workspace.join("home").to_s, "TMPDIR" => workspace.join("tmp").to_s,
-        "PACKER_PLUGIN_PATH" => self.class::PACKER_PLUGINS.().to_s, "PACKER_CACHE_DIR" => self.class::PACKER_CACHE.().to_s,
+        "PACKER_PLUGIN_PATH" => self.class::PACKER_PLUGINS.().to_s, "PACKER_CACHE_DIR" => self.class::PACKER_CACHE.().join(family.key).to_s,
         "PKR_VAR_vsphere_password" => @credentials["vsphere"], "PKR_VAR_build_password" => @build_password
       ).merge(trust_vsphere(workspace, vsphere))
     end

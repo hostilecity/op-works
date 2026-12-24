@@ -20,7 +20,7 @@ module Runs
         path = action.after(*IMAGE)
         found = Image.find_by(ova_path: path.to_s)
         say(action, :after, *IMAGE) { found ? "Image #{found.version}" : path }
-        found ? row("System", ImageFamilies[found.family]&.label || found.family, note: "Image #{found.version}") : row("System", path.presence || "Not known")
+        found ? row("System", ImageFamilies[found.family]&.label || found.family, note: "Image #{found.version}") : row("System", path.presence || "Unknown")
         disks.each { |file, disk| attached(action, file) if disk["attach"] }
         true
       end
@@ -196,7 +196,7 @@ module Runs
       end
 
       # An image's version, or the whole path of one the console doesn't know: two folders may each have a debian13.ova.
-      def image_of(path) = Image.find_by(ova_path: path.to_s)&.version || path.presence || "Not known"
+      def image_of(path) = Image.find_by(ova_path: path.to_s)&.version || path.presence || "Unknown"
 
       # What approving a plan with nothing for the instance still does: its services and volumes are set up again (ApplyJob).
       def carries_on_rebuilding

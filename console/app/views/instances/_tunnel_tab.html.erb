@@ -114,11 +114,12 @@
       </section>
       <section class="card" aria-labelledby="tunnel_runs_heading" id="tunnel_runs">
         <div class="ch"><h2 id="tunnel_runs_heading">Recent changes</h2><span><%= link_to "All", filtered_path(activity_path, instance: "#{instance.tenant}/#{instance.name}"), class: "lk" %></span></div>
-        <% changes = tunnel_changes(instance) %>
+        <% changes = ChangePage.for(tunnel_changes(instance).to_a) %>
         <% if changes.any? %>
           <ul>
-            <% changes.each do |change| %>
-              <li class="it"><%= service_change_tile(change) %><div><strong><%= link_to change.title, change_request_path(change), class: "lk" %></strong> <small><%= change.state.humanize %> · by <%= change.requested_by_label %> · <%= clock(change.updated_at) %></small></div></li>
+            <% changes.each do |page| %>
+              <% change, (kind, words) = page.change, change_row_status(page) %>
+              <li class="it"><%= service_change_tile(kind) %><div><strong><%= link_to change.title, change_request_path(change), class: "lk" %></strong> <small><%= words %> · by <%= change.requested_by_label %> · <%= clock(change.updated_at) %></small></div></li>
             <% end %>
           </ul>
         <% else %>

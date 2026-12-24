@@ -90,7 +90,7 @@ module Runs
       instance = Instance.current.find_by(tenant: @run.root, name: @name) or not_rebooted!("it isn't in #{Tenants::Roots.label(@run.root)} now")
       stop = RebootRequest.new(instance:, place: @run).stop
       not_rebooted!(stop.why) if stop
-      not_rebooted!("the vSphere credential can't be opened: test it in Settings") unless @vsphere
+      not_rebooted!("the ESXi host's credential can't be opened: test it in Settings") unless @vsphere
 
       state = guest.power_state(@name) or not_rebooted!("vSphere has no instance of that name")
       not_rebooted!(state == "suspended" ? "it is suspended" : "it is powered off") unless state == "poweredOn"

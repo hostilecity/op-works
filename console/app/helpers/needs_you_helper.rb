@@ -47,13 +47,8 @@ module NeedsYouHelper
 
   # A mark for an item's level, with its level in words for screen readers when it's a warning or a failure.
   def needs_you_mark(level)
-    mark = if level == :wait
-      tag.circle(cx: 12, cy: 12, r: 10, fill: "var(--color-primary)") +
-        tag.path(d: "M12 7v5l3 2", fill: "none", stroke: "#fff", "stroke-width": "2.2", "stroke-linecap": "round", "stroke-linejoin": "round")
-    else
-      status_mark(level)
-    end
-    safe_join([ tag.svg(mark, class: "bell-mark", width: 16, height: 16, viewBox: "0 0 24 24", "aria-hidden": "true"), needs_you_level_words(level) ].compact)
+    css, name = OverviewHelper::OVERVIEW_MARKS.fetch(level)
+    tag.span(safe_join([ icon(name.to_sym, size: 16), needs_you_level_words(level) ].compact), class: "bell-mark #{css}")
   end
 
   def needs_you_level_words(level) = { warn: "Warning: ", fail: "Failure: " }[level]&.then { tag.span(_1, class: "sr-only") }
@@ -103,7 +98,7 @@ module NeedsYouHelper
   def needs_you_changes
     ChangePage.needing_attention.reject { needs_you_assignment?(_1.change.tenant_key) && _1.stopped }.map do |page|
       change = page.change
-      detail, action = if change.failed? then [ change.failure.to_s.truncate(160), change.resume? ? "Resume" : "Try again" ] else [ page.trouble, "Open" ] end
+      detail, action = if change.failed? then [ change.failure.to_s.truncate(160), change.resume? ? "Resume" : "Try again" ] else [ page.trouble, "Look into it" ] end
       needs_you_change_item(change, page:, level: :fail, detail: "#{clock(page.troubled_at)}: #{detail}", action:, brief: [ page.trouble, change_place(page), "Look into it" ])
     end
   end
@@ -136,7 +131,7 @@ module NeedsYouHelper
     title = RunTitle.new(run, change: nil, failure: nil).to_s
     why = run.job_type == "alias_sync" ? OpnsenseAlias.why_failed(run) : run.failure_text
     # OPNsense's own name keeps its capitals.
-    Item.new(level: :fail, title:, tenant: run.root, detail: "#{why.start_with?("OPNsense") ? why : why.downcase_first}, #{clock(run.finished_at || run.updated_at)}; not run again since", href: run_path(run), action: "Log",
+    Item.new(level: :fail, title:, tenant: run.root, detail: "#{why.start_with?("OPNsense") ? why : why.downcase_first}, #{clock(run.finished_at || run.updated_at)}; not run again since", href: run_path(run), action: "Look into it",
              brief: [ title, why.upcase_first, "Look into it" ])
   end
 
@@ -242,7 +237,7 @@ module NeedsYouHelper
     end
 
     title = format(trouble.one, first.instance.name)
-    Item.new(level: first.level, title:, tenant: first.instance.tenant, detail: first.detail, href: first.href, action: "Open",
+    Item.new(level: first.level, title:, tenant: first.instance.tenant, detail: first.detail, href: first.href, action: trouble.action || "Look into it",
              brief: [ title, first.detail || Tenants::Roots.label(first.instance.tenant), trouble.action || "Look into it" ])
   end
 

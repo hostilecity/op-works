@@ -161,9 +161,9 @@ jobs:
         run: test "ruby-$(ruby -e 'print RUBY_VERSION')" = "$(cat .ruby-version)"
 
       # age-keygen, which the Backup bucket's code runs as the worker image does (ADR 0018), and Chromium for the system
-      # specs (TOPBAR-BELL), which Cuprite drives headless.
-      - name: Install age and Chromium
-        run: apt-get update -qq && apt-get install --no-install-recommends -y age chromium
+      # specs (TOPBAR-BELL), which Cuprite drives headless. gpgv checks the lists in the image build's spec (UBI-TEMPLATE).
+      - name: Install age, Chromium and gpgv
+        run: apt-get update -qq && apt-get install --no-install-recommends -y age chromium gpgv
 
       - name: Install the gems
         run: bundle install --jobs 4
@@ -253,8 +253,8 @@ jobs:
 
       # age-keygen, as in bin/ci: spec/requests/vm_requests_spec.rb needs it (main's first short run failed without it,
       # 2026-12-22). No system spec runs here, so no Chromium.
-      - name: Install age
-        run: apt-get update -qq && apt-get install --no-install-recommends -y age
+      - name: Install age and gpgv
+        run: apt-get update -qq && apt-get install --no-install-recommends -y age gpgv
 
       - name: Install the gems
         run: bundle install --jobs 4
@@ -369,7 +369,7 @@ jobs:
           test "$(docker inspect -f '{{.State.Running}}' "$worker")" = true
           # The worker's tools run as the container's user in its read-only file system, at the versions the Dockerfile
           # pins (P1-RUNS). HOME is a writable place, as Runs::Command sets it to the run's workspace.
-          for tool in "terraform version" "packer version" "ansible-playbook --version" "age --version" "age-keygen --version"; do
+          for tool in "terraform version" "packer version" "ansible-playbook --version" "age --version" "age-keygen --version" "gpgv --version"; do
             docker exec -e HOME=/tmp "$worker" $tool
           done
 

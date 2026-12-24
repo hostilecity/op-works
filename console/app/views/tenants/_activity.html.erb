@@ -5,10 +5,10 @@
 <section aria-labelledby="changes_heading">
   <div class="ch lh"><h2 id="changes_heading">Changes</h2><span><%= link_to "All of #{name}'s changes", filtered_path(activity_path, tenant: tenant.key) %></span></div>
   <% if page.recent_changes.any? %><ul class="list" role="list"><% page.recent_changes.each do |change| %><%= render "activity/change_row", page: change, time: day_time(change.change.created_at) %><% end %></ul>
-  <% else %><div class="blank low"><span class="none">No changes yet</span></div><% end %>
+  <% else %><div class="blank low"><strong>No changes yet</strong></div><% end %>
 </section>
 <section aria-labelledby="runs_heading">
   <div class="ch lh"><h2 id="runs_heading">Checks and backups</h2><span><%= link_to "All of #{name}'s checks and backups", filtered_path(other_activity_path, tenant: tenant.key) %></span></div>
   <% if page.recent_runs.any? %><ul class="list" role="list"><% page.recent_runs.each do |title| %><%= render "activity/run_row", title:, time: day_time(title.run.created_at) %><% end %></ul>
-  <% else %><div class="blank low"><span class="none">Nothing yet</span></div><% end %>
+  <% else %><div class="blank low"><strong>Nothing yet</strong></div><% end %>
 </section>

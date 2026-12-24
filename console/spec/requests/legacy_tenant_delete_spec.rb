@@ -47,7 +47,7 @@ RSpec.describe "Deleting a legacy tenant", :signed_in, type: :request do
       get legacy_tenant_path("fleet", tab: "settings")
       dump("legacy-delete-refused")
       expect(card.at_css("h2").text).to eq("Delete legacy tenant fleet")
-      expect(card.text.squish).to include("Opens a pull request that deletes the whole folder tf-config/projects/fleet/ (backend.tf, providers.tf, variables.tf), hand-written files included.",
+      expect(card.text.squish).to include("Opens a change that deletes the whole folder tf-config/projects/fleet/ (backend.tf, providers.tf, variables.tf), hand-written files included.",
                                           "The empty state object projects/fleet/default.tfstate stays in the bucket for you to delete by hand if you want: the console never deletes state.",
                                           "Last read by plan ##{check_run.id}, 14 Dec 15:10 UTC.")
       expect(card.at_css("#legacy_delete_refused").text.squish).to eq("Can't delete now. fleet (Legacy) still has fleet, and sandbox's move (##{move.id}) isn't done: move or retire them first.")

@@ -56,7 +56,7 @@ module OverviewHelper
   end
 
   # A change's mark on Activity's card, by its page's status.
-  CHANGE_MARKS = { "ok" => %w[ok check], "bad" => %w[bad alert], "off" => %w[off minus], "" => %w[wait up] }.freeze
+  CHANGE_MARKS = { "ok" => %w[ok check], "bad" => %w[bad alert], "off" => %w[off minus], "" => %w[wait up], "held" => %w[off clock] }.freeze
 
   def recent_mark(page)
     kind = page.status.first

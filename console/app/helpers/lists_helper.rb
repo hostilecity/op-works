@@ -6,8 +6,8 @@ module ListsHelper
   # a look), :gry (off or no longer used); a tenant's is its posture's. The colour is never the only sign: words say it too.
   def list_tile(name, color, size: 20) = tag.span(icon(name, size:), class: "ico #{color}")
 
-  # What marks each kind of status. :run has a spinner, :off a dot.
-  STATUS_ICONS = { bad: :alert, wait: :up, warn: :warning, ok: :check, idle: :minus }.freeze
+  # What marks each kind of status. :run has a spinner, :off a dot; :held waits for something that isn't the owner's approval.
+  STATUS_ICONS = { bad: :alert, wait: :up, warn: :warning, ok: :check, idle: :minus, held: :clock }.freeze
 
   # A row's one status: what it is, and beneath it whose or why. path: where it is acted on, when that isn't the row's own page.
   def list_status(kind, label, detail: nil, path: nil)

@@ -1,7 +1,7 @@
 # Activity's lists (NEW-LOOK, FR-1.4; mockup activity-v3.html): changes, and the runs beside them, by the day they started.
 module ActivityHelper
   # A row's tile, by its status.
-  TILES = { ok: :grn, wait: :blu, run: :blu, off: :gry, bad: :red }.freeze
+  TILES = { ok: :grn, wait: :blu, run: :blu, held: :blu, off: :gry, bad: :red }.freeze
 
   # "2 changes need you", whatever the list is filtered to.
   def activity_facts
@@ -40,6 +40,11 @@ module ActivityHelper
     CHANGE_ICONS.fetch(ChangeList.type_of(change))
   end
 
+  # The kind of a change's status in a list (ListsHelper#list_status), for each its page has.
+  CHANGE_KINDS = { "" => :wait, "run" => :run, "held" => :held, "bad" => :bad, "ok" => :ok, "off" => :off }.freeze
+
+  def change_kind(page) = CHANGE_KINDS.fetch(page.status.first)
+
   # A change's status in the list: [the mark's kind, its words, what goes under them or nil]. Its page's own (ChangePage),
   # with the step it is on, or what went wrong, under it.
   def change_row_status(page)
@@ -48,8 +53,7 @@ module ActivityHelper
     when "" then [ :wait, "Approve it", nil ]
     when "run" then [ :run, "Under way", page.steps.doing || (words unless words == "In progress") ]
     when "bad" then [ :bad, "Didn't finish", (page.headline == "#{page.title.now} didn't finish" || !page.retitled? ? "See why" : page.headline) ]
-    when "ok" then [ :ok, words, nil ]
-    else [ :off, words, nil ]
+    else [ change_kind(page), words, nil ]
     end
   end
 

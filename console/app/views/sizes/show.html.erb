@@ -22,7 +22,7 @@
     <% else %>
       <%= render "shared/banner", kind: :warn, title: "No host totals yet", detail: "Requests are refused until they are set." %>
     <% end %>
-    <%= form_with model: host, url: host_capacity_path, method: :patch, scope: :host_capacity, class: "fields", data: { turbo: false, second_factor: true } do |f| %>
+    <%= form_with model: host, url: host_capacity_path, method: :patch, scope: :host_capacity, class: "set-fields", data: { turbo: false, second_factor: true } do |f| %>
       <% if host_errors.any? %><div class="notice-alert w-full" role="alert">Nothing was saved. <%= pluralize(host_errors.attribute_names.size, "field") %> to fix below.</div><% end %>
       <% [ [ :vcpus, "vCPU you allow to be reserved", "vCPU", "More than the host's threads overcommits." ], [ :memory_gb, "Memory", "GB", nil ], [ :disk_gb, "Disk (datastore)", "GB", nil ] ].each do |field, label, unit, hint| %>
         <div>
@@ -63,7 +63,7 @@
       </ul>
     <% end %>
     <%= render layout: "shared/card", locals: { title: "Add a size", id: "add_size_heading", css: "add" } do %>
-      <%= form_with url: instance_types_path, id: "new_instance_type", class: "fields", data: { turbo: false } do %>
+      <%= form_with url: instance_types_path, id: "new_instance_type", class: "set-fields", data: { turbo: false } do %>
         <% fields.each do |field, unit| %>
           <div><label for="new_instance_type_<%= field %>"><%= { name: "Name", vcpus: "vCPU", memory_gb: "Memory", disk_gb: "Default disk" }.fetch(field) %></label><% type_field.("new_instance_type", @new_type || InstanceType.new, field, unit) %></div>
         <% end %>

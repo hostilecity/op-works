@@ -4,7 +4,7 @@
 <div class="setting" id="resize">
   <div class="setting-row">
     <h3 id="resize_heading">Size</h3>
-    <div class="setting-state"><% if (size = size_words(resize.current)) %><%= size %><% else %><span class="text-muted">Not known</span><% end %></div>
+    <div class="setting-state"><% if (size = size_words(resize.current)) %><%= size %><% else %><span class="text-muted">Unknown</span><% end %></div>
     <%= render "setting_act", instance:, action: :resize, request: resize, label: "Resize" %>
   </div>
   <%= render "setting_status", instance:, action: :resize, request: resize %>

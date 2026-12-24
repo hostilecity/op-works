@@ -76,6 +76,7 @@ module CiScope
     "spec/models/tenants/roots_spec.rb" => [ "tf-config/projects/network/variables.tf" ],
     "spec/bin/tf_spec.rb" => [ "tf-config/bin/*" ],
     "spec/config/network_check_script_spec.rb" => [ "tf-config/modules/cloud-init/templates/test-boot.sh.tftpl" ],
+    "spec/services/runs/image_source_spec.rb" => [ "images/**/*" ],
     "spec/models/image_families_spec.rb" => [ "images/*.pkr.hcl" ],
     "spec/models/postgres_read_spec.rb" => [ "ansible/sql/*" ],
     "spec/models/restore_copy_database_settings_spec.rb" => [ "ansible/sql/*" ]

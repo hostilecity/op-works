@@ -74,7 +74,7 @@
                 <tr>
                   <td><b class="block font-medium text-ink"><%= row.label %></b> <span class="block text-xs text-muted"><%= row.detail %></span></td>
                   <td class="font-mono text-xs whitespace-nowrap"><%= row.ports %></td>
-                  <td><span class="svc-pill <%= { in_place: '', missing: 'warn', unknown: 'off' }.fetch(state) %>"><%= { in_place: "In place", missing: "Missing", unknown: "Not known" }.fetch(state) %></span></td>
+                  <td><span class="svc-pill <%= { in_place: '', missing: 'warn', unknown: 'off' }.fetch(state) %>"><%= { in_place: "In place", missing: "Missing", unknown: "Unknown" }.fetch(state) %></span></td>
                 </tr>
               <% end %>
             </tbody>

@@ -113,6 +113,14 @@ module DockerHelper
     container.ports.map { "#{_1['port']}#{', from the instance only' if _1['local']}" }.to_sentence.presence || "None"
   end
 
+  # Why nothing can be restarted, each integration it names linked to its page.
+  def docker_blocked_words(blocked)
+    links = { "Instance access" => "vm_access", "GitHub" => Integrations::GithubApp::KEY }
+    return blocked unless blocked.start_with?("Set up ")
+
+    safe_join(blocked.split(/(#{links.keys.join('|')})/).map { |part| links[part] ? link_to(part, edit_integration_path(links[part])) : part })
+  end
+
   def docker_restarts?(container) = container.restartable? && docker_request.stop.nil? && !docker_working?("services_restart")
 
   def docker_size(bytes) = DockerRead.size(bytes)

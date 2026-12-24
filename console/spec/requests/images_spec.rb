@@ -31,6 +31,15 @@ RSpec.describe "Images", :signed_in, type: :request do
     expect(facts_of("debian13")).to include("New instances use" => "None yet", "Last built" => "Never", "Instances" => "0")
   end
 
+  it "says whose list an image's ISO was checked against, and that Ubuntu's was signed" do
+    said = lambda do |family, version|
+      get image_path(Image.create!(**facts, family:, version:, state: "built", built_at: 1.hour.ago))
+      page.at_css(".only").text
+    end
+    expect(said.call("debian13", "debian13-2026-w47")).to eq("From Debian's SHA256SUMS; Packer checked the ISO against it before installing.")
+    expect(said.call("ubuntu2604", "ubuntu2604-2026-w47")).to eq("From Ubuntu's SHA256SUMS, whose signature was checked; Packer checked the ISO against it before installing.")
+  end
+
   it "lists builds newest first with their state, and shows one image's recorded facts and log (FR-3.1)" do
     built = Image.create!(family: "debian13", version: "debian13-2026-w47", state: "built", built_at: 1.day.ago, gates: Runs::ImageBuildJob::GATES.keys.index_with { "ok" }, **facts)
     failed = Image.create!(family: "debian13", version: "debian13-2026-w48", state: "failed", build_run: run, failure: "the ISO's SHA-256 didn't match Debian's SHA256SUMS")

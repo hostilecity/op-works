@@ -20,7 +20,7 @@
         <div class="notice-alert" role="alert" id="disk_problems"><div><% at.problems.each do |message| %><p><%= message %></p><% end %></div></div>
       <% end %>
       <% if at.field %>
-        <p class="text-[13px] text-muted">Now <%= at.now ? "#{at.now} GB" : "not known" %></p>
+        <p class="text-[13px] text-muted">Now <%= at.now ? "#{at.now} GB" : "unknown" %></p>
         <div class="svc-f">
           <%= f.label at.field, "New size" %>
           <span class="flex items-center gap-1.5 text-ink"><%= f.number_field at.field, min: at.floor.to_i + 1, step: 1, required: true, class: "fld w-28", **told.(at.field) %> GB</span>

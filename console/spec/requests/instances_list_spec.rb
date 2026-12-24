@@ -80,8 +80,8 @@ RSpec.describe "Instances list", :signed_in, type: :request do
                                                       [ "run", "Being created" ], %w[off Off], %w[ok Healthy], %w[ok Healthy] ])
     expect(names.map { status(_1).last }).to eq([ instance_path(Instance.find_by!(name: "runner-1"), tab: "disks"), instance_path(db, tab: "postgres", anchor: "backups"), change_request_path(resize), change_request_path(creating), nil, nil, nil ])
     expect(page.css(".tn .ico").map { _1["class"] }).to eq(%w[grn grn grn blu gry grn grn].map { "ico #{_1}" })
-    expect(item("stats-db").css(".who small, .u b, .ce").map { _1.text.squish }).to eq([ "analytics", "2", "8 GB", "160 GB", "10.28.192.19", "Debian 13 This week's image" ])
-    expect(item("stats-1").css(".ce").last.text.squish).to eq("Debian 13 3 weeks old")
+    expect(item("stats-db").css(".who small, .u b, .ce").map { _1.text.squish }).to eq([ "analytics", "2", "8 GB", "160 GB", "10.28.192.19", "System: Debian 13 This week's image" ])
+    expect(item("stats-1").css(".ce").last.text.squish).to eq("System: Debian 13 3 weeks old")
     expect(item("cdn-1").at_css(".ce.mono").text).to eq("—")
     expect(item("stats-db").at_css(".ce.mono")["title"]).to eq("stats-db-vm.example.net")
     expect(item("ledger-db").at_css("strong").text.squish).to eq("ledger-db Protected: can't be retired or shrunk")
@@ -163,10 +163,10 @@ RSpec.describe "Instances list", :signed_in, type: :request do
     instance("unknown", num_cpus: nil, memory_mb: nil, disk_gb: nil, family: nil)
     get instances_path
     expect([ item("nodisk"), item("unknown") ].map { |row| row.css(".u b, .use .none").map(&:text) }).to eq([ [ "2", "1.5 GB", "—" ], [ "Not read yet" ] ])
-    expect(item("unknown").css(".ce").last.text.squish).to eq("Unknown")
+    expect(item("unknown").css(".ce").last.text.squish).to eq("System: Unknown") # its label shows on a phone only
     allow(ImageFamilies).to receive(:[]).and_wrap_original { |original, key| original.call(key)&.with(support_ends: Date.yesterday) }
     get instances_path
-    expect(item("nodisk").css(".ce").last.text.squish).to eq("Debian 13 Support ended")
+    expect(item("nodisk").css(".ce").last.text.squish).to eq("System: Debian 13 Support ended")
   end
 
   it "reads the whole page in the same few queries, however many instances" do

@@ -19,7 +19,7 @@ class InstancesList
     stopped, waiting = [ stopped_changes, waiting_changes ].map { _1[[ row.instance.tenant, row.instance.name ]] }
     return RowStatus.stopped(stopped, all: :changes) if stopped
 
-    troubled(row, :fail, :bad) || (RowStatus.waiting(waiting, all: :changes) if waiting) || under_way(row) || troubled(row, :warn, :warn) || unread(row) || calm(row)
+    troubled(row, :fail, :bad) || (RowStatus.waiting(waiting, all: :changes) if waiting) || under_way(row) || troubled(row, :warn, :warn) || unread(row) || held(row) || calm(row)
   end
 
   # What is wrong, then what more of it, whether it is off too, and how much else is wrong.
@@ -33,11 +33,19 @@ class InstancesList
   def under_way(row)
     return RowStatus.new(kind: :run, label: "Rebooting") if row.state.last == "Rebooting"
 
-    change = changes_under_way[[ row.instance.tenant, row.instance.name ]]&.first or return
+    change = applying(row).reject(&:held?).first or return
     return RowStatus.new(kind: :run, label: "Being created", target: change.change) if change.change.kind == "request"
 
     RowStatus.new(kind: :run, label: "Change under way", detail: change.title.doing, target: change.change)
   end
+
+  # A change that goes on once it is on, in its page's words.
+  def held(row)
+    change = applying(row).find(&:held?) or return
+    RowStatus.new(kind: :held, label: change.status.last, detail: [ change.headline, ("off" if row.stopped?) ].compact.join("; "), target: change.change)
+  end
+
+  def applying(row) = changes_under_way.fetch([ row.instance.tenant, row.instance.name ], [])
 
   def unread(row) = (at = row.instance.observed_at)&.before?(TenantsList::STALE_AFTER.ago) ? RowStatus.unread(at) : nil
 

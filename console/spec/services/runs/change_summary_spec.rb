@@ -221,7 +221,7 @@ RSpec.describe Runs::ChangeSummary do
     it "lists a new instance with a setting nobody chose, one in another module, and says what it can of an unknown image" do
       odd = planned(vm("web-1"), "create", after: new_vm("web-1", wait_for_guest_net_routable: false, image: nil), unknown: ChangePlans::NEW_VM_LATER)
       expect(summary(request, plan_of(odd))["also"].sole["changes"]).to eq([ { "name" => "wait_for_guest_net_routable", "value" => "false" } ]) # its rows say the rest
-      expect(rows(summary(request, plan_of(planned(vm("web-1"), "create", after: new_vm("web-1", image: nil), unknown: ChangePlans::NEW_VM_LATER)))).last).to eq([ "System", "Not known" ])
+      expect(rows(summary(request, plan_of(planned(vm("web-1"), "create", after: new_vm("web-1", image: nil), unknown: ChangePlans::NEW_VM_LATER)))).last).to eq([ "System", "Unknown" ])
       two = planned(vm("web-1"), "create", after: new_vm("web-1", "disk" => [ vm_disk("a", 1), vm_disk("b", 1) ]))
       expect(summary(request, plan_of(two, planned(record_of("db-1"), "create", after: record("db-1-vm")), planned(record_of("web-1"), "create", after: record("web-1-vm", type: "CNAME")),
                                       planned("vsphere_virtual_disk.web-1_data", "create", after: volume_file("volumes/web-1/data.vmdk", 5).merge("adapter_type" => "ide"))))["also"].size).to eq(4)

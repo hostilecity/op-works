@@ -107,7 +107,7 @@ RSpec.describe "Tunnel tab", :signed_in, type: :request do
     expect(page.css("#tunnel_outbound tbody tr td:last-child").map(&:text)).to eq([ "Missing", "In place", "In place", "In place" ])
     legacy = Instance.create!(tenant: "legacy/shadetree", name: "edge", address: "module.edge", in_git: true, in_state: true, dns_name: "edge-vm.hostilecity.net")
     get instance_path(legacy, tab: "services", install: tab)
-    expect(page.css("#tunnel_outbound tbody tr td:last-child").map(&:text)).to eq([ "Not known" ] * 4)
+    expect(page.css("#tunnel_outbound tbody tr td:last-child").map(&:text)).to eq([ "Unknown" ] * 4)
     expect(page.at_css("#service_dialog").text).to include("Add the missing ones on the tenant's Access tab.")
   end
 
@@ -141,7 +141,7 @@ RSpec.describe "Tunnel tab", :signed_in, type: :request do
                                         "Credential" => "On the instance only0600 root, given to the service by systemd; not in git, logs or Activity",
                                         "Service" => "cloudflare_tunnel, version 1", "Package" => "cloudflared 2026.11.1, from Cloudflare's apt repository, key pinned",
                                         "Ansible check" => "In sync 17 Dec 13:40 UTC")
-    expect(page.css("#tunnel_runs li").map { _1.text.squish }.first).to start_with("Route console.hostilecity.net to console:443 on cloudflared's tunnel Waiting for approval · by")
+    expect(page.css("#tunnel_runs li").map { _1.text.squish }.first).to start_with("Route console.hostilecity.net to console:443 on cloudflared's tunnel Approve it · by")
     expect([ page.at_css("#tunnel_kept").text, page.at_css("#remove_cloudflare_tunnel") ]).to eq([ "Remove its routes first", nil ])
     expect(page.text).not_to include("VM")
   end
@@ -172,7 +172,7 @@ RSpec.describe "Tunnel tab", :signed_in, type: :request do
                                     **ChangeRequest.requested_by(operator))
     get instance_path(vm, tab:)
     expect(page.at_css("#tunnel_asof").text).to include("Older than 15 minutes.")
-    expect(tiles.first).to eq([ "Connections", "Not known", "The instance couldn't be reached" ])
+    expect(tiles.first).to eq([ "Connections", "Unknown", "The instance couldn't be reached" ])
     expect(rows.second.second).to eq("Pending Change ##{removal.id} removes it")
     expect(page.at_css("#tunnel_log").text).to include("The journal had no lines.")
     removal.update!(state: "rejected")
@@ -340,5 +340,14 @@ RSpec.describe "Tunnel tab", :signed_in, type: :request do
     get instance_path(vm, tab:, route: "edit", hostname: "gone.hostilecity.net")
     expect(page.at_css("#service_dialog .svc-callout").text).to eq("gone.hostilecity.net isn't one of cloudflared's routes on main.")
     expect(page.at_css("#service_dialog button[type=submit]")["disabled"]).to eq("disabled")
+  end
+
+  it "says of its latest changes what Activity does: one that was applied but whose follow-up failed didn't finish" do
+    change = installed!
+    recent = -> { get(instance_path(vm, tab:)) && Nokogiri::HTML(response.body).at_css("#tunnel_runs li").then { [ _1.text.squish[/tunnel on cloudflared in apps (.*?) ·/i, 1], _1.at_css(".ico")["class"] ] } }
+    expect(recent.call).to eq([ "Done", "ico grn" ])
+    change.update_columns(fleet_state: "retire_failed")
+    expect(ChangePage.new(change.reload).status.first).to eq("bad")
+    expect(recent.call).to eq([ "Didn't finish", "ico red" ])
   end
 end

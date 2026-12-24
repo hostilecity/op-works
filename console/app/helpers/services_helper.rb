@@ -97,10 +97,10 @@ module ServicesHelper
 
   def service_run_tile(run) = list_tile(*RUN_TILES.fetch(run.state, %i[minus gry]), size: 16)
 
-  # A change's, where a service's tab lists its latest ones: done, wrong, stopped, or still open.
-  CHANGE_TILES = { "applied" => %i[check grn], "failed" => %i[alert red], "rejected" => %i[minus gry], "superseded" => %i[minus gry] }.freeze
+  # A change's, by the kind of its status in Activity (ActivityHelper#change_row_status).
+  CHANGE_TILES = { ok: :check, bad: :alert, wait: :up, run: :refresh, held: :clock, off: :minus }.freeze
 
-  def service_change_tile(change) = list_tile(*CHANGE_TILES.fetch(change.state, %i[up blu]), size: 16)
+  def service_change_tile(kind) = list_tile(CHANGE_TILES.fetch(kind), ActivityHelper::TILES.fetch(kind), size: 16)
 
   # A status a tab's helper gives as [words, the dot's class], as a row's: its status, and its tile's colour.
   DOTS = { "warn" => %i[warn amb], "bad" => %i[bad red], "off" => %i[off gry], "busy" => %i[run blu], "info" => %i[run blu] }.freeze

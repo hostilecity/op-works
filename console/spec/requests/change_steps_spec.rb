@@ -457,6 +457,43 @@ RSpec.describe "A change's steps", :signed_in, type: :request do
     expect(text("#change_status")).to eq("Done")
   end
 
+  # Activity once read "Approve it" of one, though nothing waits for approval.
+  it "says on every screen that a Grow waits for its instance, never that there is something to approve" do
+    db = Instance.create!(tenant: "legacy/fleet", name: "db-1", address: "module.db-1", in_git: true, in_state: true, power_state: "off", observed_at: 5.minutes.ago)
+    %w[final_checks shut_down grow_disk].each { step!(grow, _1) }
+    ends!(grow, "applied", filesystem_ungrown_at: Time.current)
+    row = -> { page.css(".tn .stt").map { [ _1["class"], _1.text.squish, _1["href"] ] } }
+    get activity_path
+    expect(row.call).to eq([ [ "stt held", "Waiting for db-1", nil ] ])
+    get activity_path(status: "in_progress")
+    expect(row.call.size).to eq(1)
+    get activity_path(status: "needs_you")
+    expect(row.call).to eq([])
+    get run_path(grow.apply_run)
+    expect(page.at_css("#run_change .stt").then { [ _1["class"], _1.text.squish ] }).to eq([ "stt held", "Waiting for db-1" ])
+    get instances_path
+    expect(row.call).to eq([ [ "stt held", "Waiting for db-1 Volume data grew, its filesystem didn't yet; off", change_request_path(grow) ] ])
+    get instances_path(show: "attention")
+    expect(row.call).to eq([])
+    get instance_path(db)
+    expect(text("#recent_changes, [aria-labelledby=recent_heading]")).to include("Waiting for db-1")
+    get root_path
+    expect(page.at_css("section[aria-labelledby=recent_heading] .k")["class"]).to eq("k off")
+    expect(page.css(".you li, .bell-item").map { _1.text.squish }.grep(/data|approv/i)).to eq([])
+    get legacy_tenant_path("fleet", tab: "activity")
+    expect(row.call.map(&:second)).to include("Waiting for db-1")
+    get tenants_path
+    expect(response.body).not_to match(/Approve (it|a change)/)
+
+    db.update!(power_state: "on")
+    get instances_path
+    expect(row.call.sole.second).to eq("Waiting for db-1 Volume data grew, its filesystem didn't yet")
+    grow.update_columns(filesystem_ungrown_at: nil)
+    volumes!(grow, "succeeded")
+    get instances_path
+    expect(row.call.sole.second).to eq("Healthy")
+  end
+
   # The plans forget the filesystem once its volume is on no instance, which doesn't mean that it grew.
   it "doesn't wait for an instance that was off and is gone since, before and after a plan forgets it" do
     step!(grow, "final_checks")

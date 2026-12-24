@@ -28,7 +28,7 @@
     </ul>
   <% end %>
   <%= render layout: "shared/card", locals: { title: "Set a secret", id: "set_secret_heading", css: "add" } do %>
-    <%= form_with url: service_secrets_path, method: :post, scope: :service_secret, class: "fields", data: { turbo: false, second_factor: true } do |f| %>
+    <%= form_with url: service_secrets_path, method: :post, scope: :service_secret, class: "set-fields", data: { turbo: false, second_factor: true } do |f| %>
       <div class="wide">
         <%= f.label :name, "Name" %>
         <%= f.text_field :name, value: @typed_name, required: true, maxlength: 63, spellcheck: false, autocomplete: "off", class: "field-input font-mono",

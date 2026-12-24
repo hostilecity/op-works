@@ -51,7 +51,7 @@ module TunnelHelper
   # The Connections tile: [words, dot class, detail].
   def tunnel_connections(read)
     return [ "Not read yet", "off", "Read every #{TunnelRead::EVERY.in_minutes.to_i} minutes" ] unless read&.read?
-    return [ "Not known", "warn", read.unreachable? ? "The instance couldn't be reached" : "The last read failed" ] if read.unreachable? || read.failed?
+    return [ "Unknown", "warn", read.unreachable? ? "The instance couldn't be reached" : "The last read failed" ] if read.unreachable? || read.failed?
 
     vm = read.vm
     words = "#{vm['connections'] || 0} of #{TunnelRead::CONNECTIONS}"

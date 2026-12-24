@@ -1,5 +1,5 @@
 # A row's one status, on Tenants and Instances (TENANTS-LIST-V2, NEW-LOOK, FR-S.6), so both say the same thing in the same
-# words. kind: :bad, :wait, :warn, :run, :ok, :idle or :off (ListsHelper#list_status). label: what it is; detail: whose, or
+# words. kind: :bad, :wait, :warn, :run, :held, :ok, :idle or :off (ListsHelper#list_status). label: what it is; detail: whose, or
 # more of it. target: where it is acted on, when that isn't the row's own page: a change, an instance with its signal, or
 # what the row's own helper knows.
 # others: how many more things of it need a look.
@@ -23,5 +23,5 @@ RowStatus = Data.define(:kind, :label, :detail, :target, :others) do
   def needs_you? = %i[bad wait warn].include?(kind)
 
   # The most pressing first.
-  def rank = %i[bad wait warn run idle off ok].index(kind)
+  def rank = %i[bad wait warn run held idle off ok].index(kind)
 end
