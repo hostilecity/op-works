@@ -376,7 +376,7 @@ RSpec.describe "Disks tab", :signed_in, type: :request do
       expect(line).to eq("More space to use since it grew Grow filesystem")
       post grow_filesystem_instance_path(db)
       run = Run.order(:id).last
-      expect(run).to have_attributes(job_type: "system_disk", parameters: { "tenant" => "shop", "instance" => "db-1" })
+      expect(run).to have_attributes(job_type: "system_disk", parameters: { "tenant" => "shop", "instance" => "db-1", "keep_swap" => true })
       expect(response).to redirect_to(instance_path(db, tab: "disks"))
       expect(flash[:notice]).to eq("Growing db-1's filesystem.")
       post grow_filesystem_instance_path(db)
@@ -448,6 +448,23 @@ RSpec.describe "Disks tab", :signed_in, type: :request do
       allow(RebuildRequest).to receive(:busy_refusal).and_return("db-1 is being rebuilt.")
       expect { post grow_filesystem_instance_path(db) }.not_to change(Run, :count)
       expect(flash[:alert]).to eq("Its filesystem wasn't grown: db-1 is being rebuilt.")
+    end
+
+    # The instance was off at the apply, so nobody could say what is on its disk.
+    it "never moves swap from a page that didn't say so: the first press stops there, and the next one is told" do
+      grow_run!("failed")
+      expect(db.reload.system_disk).to be_nil
+      tab
+      expect(line).to eq("Filesystem not grown. Details Retry")
+      post grow_filesystem_instance_path(db)
+      first = Run.order(:id).last
+      expect(first.parameters).to include("keep_swap" => true)
+      first.update!(state: "failed", failure_reason: "exit_status", started_at: Time.current, finished_at: Time.current)
+      SystemDisk.record!(tenant: "shop", name: "db-1", reading: { "layout" => "swap", "unused" => 20.gigabytes, "why" => nil }) # as it leaves it
+      tab
+      expect(line).to eq("Filesystem not grown. Details #{SystemDisk::MOVES_SWAP}. Retry")
+      post grow_filesystem_instance_path(db)
+      expect(Run.order(:id).last.parameters).to eq("tenant" => "shop", "instance" => "db-1")
     end
 
     it "is tried again from a failed run's page" do

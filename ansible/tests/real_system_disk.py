@@ -361,17 +361,27 @@ class RealSystemDiskTest(unittest.TestCase):
         table = sh("sfdisk", "--dump", self.device).stdout
         stray = ROOT / "boot/initrd.img-old.new"
         stray.write_text("half\n")
+        self.stand_in("lsinitramfs", f'case "$1" in *old.new) python3 {self.dir}/busy.py >> {self.dir}/reading; esac; grep -q "^good" "$1" || exit 2; printf "init\\n"')
         words = "swap is in the way, and the boot file initrd.img-old.new can't be read: remove it if it is a leftover, or make it again"
         self.assertEqual(self.read()["why"], words)
         done = self.script()
         self.assertEqual((done.returncode, done.stderr), (1, f"opw-system-disk: {words}\n"))
         self.untouched(table)
         name = "lock-frontend"
+        self.assertEqual((self.dir / "reading").read_text().split(), ["free", "free", "held", "held", "held", "held"])  # a read looks, then with the locks; a run only with them
         with open(ROOT / "var/lib/dpkg" / name, "a") as lock:  # apt may be writing it right now: a read doesn't say so
             fcntl.lockf(lock, fcntl.LOCK_EX)
             self.assertIsNone(self.read()["why"])
         stray.unlink()
         self.grown(self.script(), FLEET_GB)
+
+    def test_a_read_lets_go_of_apts_locks(self):
+        self.lay_out(FLEET)
+        (ROOT / "boot/initrd.img-old.new").write_text("half\n")
+        look = (f"import importlib.util, subprocess; spec = importlib.util.spec_from_file_location('s', '{SCRIPT}'); s = importlib.util.module_from_spec(spec); spec.loader.exec_module(s); "
+                f"print(s.boot_file_refusal_now() is not None, len(s.HELD)); print(subprocess.run(['python3', '{self.dir}/busy.py'], capture_output=True, text=True).stdout)")
+        env = {**os.environ, "OPW_SYSTEM_ROOT": str(ROOT), "PATH": f"{self.bin}:{os.environ['PATH']}"}
+        self.assertEqual(sh("python3", "-c", look, env=env).stdout.split(), ["True", "0", "free", "free"])  # while it still runs
 
     def test_the_next_run_waits_for_boot_files_a_killed_one_left_being_made(self):
         self.lay_out(FLEET)

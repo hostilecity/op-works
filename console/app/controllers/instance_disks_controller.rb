@@ -41,7 +41,8 @@ class InstanceDisksController < ApplicationController
       return redirect_to(helpers.disks_tab_path(@instance), alert: "Its filesystem wasn't grown: #{busy}")
     end
 
-    run = Runs.grow_system_disk!(tenant: @instance.tenant, name: @instance.name, actor: Current.operator)
+    # Swap moves only from a page that said so: until its disk was read, the first press reads it and stops before that.
+    run = Runs.grow_system_disk!(tenant: @instance.tenant, name: @instance.name, actor: Current.operator, keep_swap: !SystemDisk.new(@instance).moves_swap?)
     redirect_to helpers.disks_tab_path(@instance), **(run ? { notice: "Growing #{@instance.name}'s filesystem." } : { alert: "#{@instance.name}'s filesystem is already being grown." })
   end
 

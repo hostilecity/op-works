@@ -66,7 +66,7 @@ The first run that matters is on `fleet`, which has no database backup. So:
 
 ## Said before
 
-"Its swap partition becomes a swap file" stands in the Grow dialog, on the change while it waits for approval, and beside Grow filesystem. The change keeps whether it said so (`moves_swap`). When the disk is first read at the apply, and swap is in the way, the change waits for approval again. When it couldn't be read then, the disk grows, and its filesystem's run stops before it moves swap: Grow filesystem and Try again say it, and start it.
+"Its swap partition becomes a swap file" stands in the Grow dialog, on the change while it waits for approval, and beside Grow filesystem. The change keeps whether it said so (`moves_swap`). When the disk is first read at the apply, and swap is in the way, the change waits for approval again. When it couldn't be read then, the disk grows, and its filesystem's run stops before it moves swap: the first press of Retry or Try again reads the disk and stops there too, and the next one, from a page that says it, moves it.
 
 ## The card
 
