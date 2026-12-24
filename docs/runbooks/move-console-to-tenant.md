@@ -1,5 +1,7 @@
 # Move the console's instance into a tenant (CONSOLE-MOVE-RUNBOOK)
 
+**Done on 2026-12-23:** the console is in `op-works`, at `10.27.192.19`. Two things that the real run showed are corrected below: how the target's apply ends (step 8), and Deploy turned off for the window (step 5). What comes next is [break-out-lb.md](break-out-lb.md).
+
 The console moves every other instance into a tenant from the instance's **Settings** tab (**Tenant**, **Move**; TENANT-MOVE, [ADR 0023](../decisions/0023-tenants-own-roots-cross-state-moves.md) point 5). Its own instance is different: the worker that would run the move runs on it. Step 1 of a move switches the VM's network card, which cuts the worker off from ESXi, OPNsense, GitHub and the state bucket in the middle of its own run, and the restart ends it. So the owner decided (2026-12-12, ADR 0021 section 4; again 2026-12-13, ADR 0023 point 5) that it moves **by hand, with this runbook**. The console's Settings tab says "Runs this console: move it by hand" and links here.
 
 It's the move the console runs for any other instance, across Terraform states, done from your laptop with `tf-config/bin/tf`:
@@ -97,7 +99,7 @@ The console's pages come through the Cloudflare tunnel (cloudflared on lb). They
   - **Other tenants:** finish a rename, an access rule, a move, or a tenant being made or deleted first: each changes the network project. A request, or a change of services, in another tenant harms nothing: finish it, or leave it waiting. Approved between steps 5 and 10, it only waits, and may then ask for your approval again because main moved.
   - No console change is merged and not deployed: the last **Deploy** on main succeeded at main's head. A Deploy in the window would start the worker you stopped, and deploy to the old address.
 - **The network project is applied:** a plan of it from main shows "No changes." (step 3 runs one).
-- **A maintenance window** of two hours, with no other work on the console. Merge nothing else to main from step 5 to step 10.
+- **A maintenance window** of two hours, with no other work on the console. Merge nothing else to main from step 5 to step 10, and turn Deploy off (step 5), so that a merge can't start one.
 - **Your laptop** has:
   - a checkout of op-works, Terraform 1.17.3, `jq` and `dig`;
   - the credentials `tf-config/bin/tf` uses: `tf-config/terraform.tfvars` (vSphere, Cloudflare, OPNsense) and the state bucket's;
@@ -302,7 +304,15 @@ An `ok` says only that the port answers. Sign-ins and credentials are checked af
 
 ### 5. Write them with the console's generator, and open the pull request
 
-The window starts here. Pause runs first, as a deploy does, so no run changes these roots while the files are written and reviewed. It refuses while an apply, an image build or anything else that changes infrastructure is running: wait, and run it again.
+The window starts here. **Turn Deploy off,** so that no merge starts the worker you stop, or deploys to the old address:
+
+```sh
+gh workflow disable deploy.yml
+gh workflow list --all | grep Deploy             # disabled_manually
+gh run list --workflow deploy.yml --limit 3      # wait for one that is still going
+```
+
+Step 12 turns it on again. Then pause runs, as a deploy does, so no run changes these roots while the files are written and reviewed. It refuses while an apply, an image build or anything else that changes infrastructure is running: wait, and run it again.
 
 ```sh
 ssh "$C" "docker exec $WEB bin/rails runner 'r = DeployPause.pause!(revision: %q(console-move)); puts r.paused ? %q(Paused.) : %q(Busy: runs ) + r.busy.map(&:id).join(%q(, ))'"
@@ -430,7 +440,9 @@ Apply each saved plan as it was read. `tf-config/bin/tf` adds variable files, wh
    ```
    **Check:** `terraform -chdir=tf-config/tenants/op-works state list` lists `module.console.vsphere_virtual_machine.this`, `module.console.cloudflare_record.this[0]` and `module.console.terraform_data.rebuild`, and the host client shows `console`'s Network adapter 1 on `t_op_works`. The console is now cut off: its guest still holds its old address, on the new VLAN.
 
-   **If it fails:** stopping point **C** if the host client still shows the card on Protected Network, else **D**. Fix the cause and plan and apply the target again (it plans what's left of the import, plus the card), or roll back.
+   **It ends with an error, and that one is expected:** "guest tools report no address that can be its own", on `module.console.cloudflare_record.this[0]`. The card has just moved, so the guest has no address in `op-works` yet. The VM is imported and moved all the same. Go on: step 9.4 sets the record. The record may be missing from the list above until then.
+
+   **If it fails with anything else:** stopping point **C** if the host client still shows the card on Protected Network, else **D**. Fix the cause and plan and apply the target again (it plans what's left of the import, plus the card), or roll back.
 
    Stopping point **D**.
 2. **The source.** It only forgets `module.console`; nothing is destroyed:
@@ -471,7 +483,7 @@ Apply each saved plan as it was read. `tf-config/bin/tf` adds variable files, wh
    touched tf-config/tenants/op-works "$M/dns.tfplan"; changed tf-config/tenants/op-works "$M/dns.tfplan"
    terraform -chdir=tf-config/tenants/op-works apply -lock-timeout=5m "$M/dns.tfplan"
    ```
-   The plan must change only `module.console.cloudflare_record.this[0]`, `k` `["content"]`, from the old address to the new one, in `10.27.192.18` to `10.27.192.30`. Anything else means stop: don't apply it. "guest tools report no address that can be its own" means VMware Tools reports only Docker bridges so far: wait a minute and plan again.
+   The plan must change only `module.console.cloudflare_record.this[0]`, `k` `["allow_overwrite","content"]`, since step 8's apply stopped before it (it may say `import` too). `content` goes from the old address to the new one, in `10.27.192.18` to `10.27.192.30`. Anything else means stop: don't apply it. "guest tools report no address that can be its own" means VMware Tools reports only Docker bridges so far: wait a minute and plan again.
 5. **Make OPNsense answer with the new address,** for lb and the tenants. The old one may be kept for up to an hour, by OPNsense or by a resolver it asks, and the tunnel is down as long as lb gets it. So say it by hand for that hour: **Services → Unbound DNS → Overrides**, **Host Overrides**, add:
    - Host `console-vm`, Domain `hostilecity.net`, Type `A`, IP address: the new one, Description `console move, remove after an hour`.
 
@@ -551,6 +563,7 @@ The console can't change these (`MoveRequest::HOLDERS`):
   - `TRUSTED_PROXIES` needs nothing: it names lb, not the console.
 - The tunnel's origin (`ORIGIN_HOST`), if it names the address rather than a name.
 - `known_hosts` on any machine that reaches the console by address.
+- **Deploy,** which step 5 turned off: `gh workflow enable deploy.yml`, once the variables above are right and before the next line's merge.
 - **`console_vm` in `console/config/console.yml`:** `{ tenant: op-works, name: console }`. Until this is deployed, the console knows its own instance only by the "Move by hand recorded" audit entry (`MoveRequest.console_vm?`). Open a pull request with this line and merge it once Console CI passes, **before you approve the tidy change**. Its Deploy goes to the new `DEPLOY_HOST`: the console VM pulls the image from GHCR and its layers from `pkg-containers.githubusercontent.com` (step 1's `GHCR` and `GitHub_content` rules), and the Deploy starts the preseed accessory on the new `IMAGE_BUILD_HTTP`.
 
 Once that Deploy has finished:
@@ -588,7 +601,7 @@ The console runs none of these for its own instance, and some for no instance ye
 
 ## Rollback
 
-From your laptop, at the stopping point you reached. Afterwards, start the worker and lift the pause (step 10.2) if they're stopped, and run step 11's checks.
+From your laptop, at the stopping point you reached. Afterwards, start the worker and lift the pause (step 10.2) if they're stopped, turn Deploy on again (`gh workflow enable deploy.yml`), and run step 11's checks.
 
 **A. The pull request is open.** Close it, and lift the pause:
 

@@ -2,7 +2,13 @@
 
 `lb` does two jobs today: GitHub's deploy runner, and the Cloudflare tunnel in front of every web app. Each gets an instance of its own in a public tenant of its own (ADR 0024, section 5), and then lb goes.
 
-**Start only when [move-console-to-tenant.md](move-console-to-tenant.md) is done,** its tidy change included: the console is in `op-works` (protected, `10.27.192.16/28`). **Nobody has run these steps yet.**
+**The console moved on 2026-12-23** ([move-console-to-tenant.md](move-console-to-tenant.md)): it's in `op-works` (protected, `10.27.192.16/28`), at `10.27.192.19`. **Nobody has run the steps below yet.**
+
+Look first that the move's last steps are finished. On main, `console_vm` in `console/config/console.yml` says `op-works`, the tidy change is applied, and Deploy is on again:
+
+```sh
+gh workflow list --all --repo hostilecity/op-works | grep Deploy   # active
+```
 
 ## At a glance
 
