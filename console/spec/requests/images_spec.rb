@@ -44,7 +44,7 @@ RSpec.describe "Images", :signed_in, type: :request do
     expect(facts_of("debian13")["Last built"]).to eq("Yesterday")
 
     get image_path(built)
-    expect(page.at_css("#image_facts").text).to eq("Debian 13 · built yesterday")
+    expect(page.at_css("#image_facts").text).to eq("Debian 13 · built yesterday by system")
     expect(page.text.squish).to include("Harden CIS-aligned role Applied")
     expect(page.text.squish).to include("Boots Passed", "cloud-init completes Passed", "Disk grows Passed", "Agent release verifies Passed")
     expect(page.text).not_to match(/score|scan|CVE/i) # no compliance in the console (FR-3.2)
@@ -54,6 +54,7 @@ RSpec.describe "Images", :signed_in, type: :request do
     expect(page.at_css("a[href='#{run_path(run)}']").text).to eq("View log →")
 
     get image_path(failed)
+    expect(page.at_css("#image_facts").text).to eq("Debian 13 · started today by system")
     expect(page.at_css("[role=alert]").text).to include("didn't match")
     expect(page.text).not_to include("Passed")
     failed.update!(gates: { "boots" => "ok", "cloud_init" => "ok", "disk" => "the root filesystem is 9 GB, not grown to the 20 GB disk", "agent" => "not reached" }, failed_gate: "disk")

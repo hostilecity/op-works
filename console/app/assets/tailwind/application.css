@@ -980,6 +980,7 @@
   .tl .kvs dd { overflow-wrap: anywhere; }
   .tl .kvs + .set, .tl .note + .set { margin-top: 18px; border-top: 1px solid #e9edf1; }
   .tl .card > .det { border-top: 1px solid #e9edf1; margin-top: 14px; padding-top: 14px; }
+  .tl .card > .det:first-child { border-top: 0; margin-top: 0; padding-top: 0; }
   .tl .checked { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin-bottom: 20px; }
   .tl .checked .do { margin-left: auto; display: flex; flex-wrap: wrap; gap: 10px; }
   .tl.tab, .tl .col { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; align-content: start; }

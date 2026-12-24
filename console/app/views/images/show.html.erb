@@ -8,7 +8,7 @@
 <% kv = ->(name, value, mono: false) { safe_join([ tag.dt(name), tag.dd(value.presence || "—", class: ("mono" if mono)) ]) } %>
 <div class="tl">
   <%= render layout: "shared/page_top", locals: { title: @image.version, facts_id: "image_facts", back: [ "Images", images_path ], tile: page_tile(:images, ImagesHelper::TILES.fetch(kind)),
-        facts: safe_join([ @image.family_label, safe_join([ @image.built? ? "built " : "started ", image_day(@image.built_at || @image.created_at, inline: true) ]) ], " · ") } do %>
+        facts: safe_join([ @image.family_label, safe_join([ @image.built? ? "built " : "started ", image_day(@image.built_at || @image.created_at, inline: true), " by #{@image.build_run.started_by_label}" ]) ], " · ") } do %>
     <%= list_status kind, words %>
   <% end %>
   <% if @image.failed? %>
@@ -39,7 +39,7 @@
     <%= render layout: "shared/card", locals: { title: "About it", id: "recorded_heading" } do %>
       <dl class="kv">
         <%= kv.("System", [ @image.family_label, @image.os_version ].compact.join(", ")) %>
-        <%= kv.("Built", @image.built_at && "#{clock(@image.built_at)}, by #{@image.build_run.started_by_label}") %>
+        <%= kv.("Built", @image.built_at && clock(@image.built_at)) %>
         <% if @image.promoted_at %><%= kv.("Approved", "#{clock(@image.promoted_at)}, by #{@image.promoted_by_label}") %><% end %>
         <% if @image.retired? %><%= kv.("Retired", "#{clock(@image.retired_at)}: nothing used it, so its file was deleted") %><% end %>
         <%= kv.("Used by", (pluralize(@image.instance_count, "instance") if @image.built?)) %>
