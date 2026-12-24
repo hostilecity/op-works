@@ -20,4 +20,5 @@ tenant_baseline = {
 # its OPNsense interface. The legacy protected /24 today; add (then drop this one for) their tenants once they move.
 tenant_management = {
   legacy_protected = { interface = "lan", net = "10.27.0.0/24" }
+  op-works         = { interface = "opt9", net = "10.27.192.16/28" } # the console's tenant (CONSOLE-MOVE-RUNBOOK)
 }

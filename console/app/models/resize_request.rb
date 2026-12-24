@@ -77,6 +77,8 @@ class ResizeRequest
   # asked for; nil when it can, or its disk wasn't read yet: then the apply looks before it merges anything.
   def disk_refusal = SystemDisk.new(instance).refusal
 
+  def moves_swap? = disk_only && SystemDisk.new(instance).moves_swap?
+
   def capacity = (@capacity ||= Capacity.new)
 
   # A grow keeps the memory it has, which needn't be a whole GB (Capacity#check takes it as it is): only the disk typed
@@ -92,6 +94,7 @@ class ResizeRequest
 
     under_request_lock do
       ChangeRequest.propose!(root: instance.tenant, title:, files: [ { "write" => file_values } ], actor:, kind: "resize")
+                   .tap { _1.update_columns(moves_swap: true) if moves_swap? }
     end
   end
 

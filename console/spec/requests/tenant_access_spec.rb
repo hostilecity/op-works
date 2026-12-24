@@ -97,6 +97,31 @@ RSpec.describe "Tenant access", :signed_in, type: :request do
     expect(rows("outbound_heading").first).to eq([ "Sentry alias", "443/tcp https", "Errors and traces", "Active" ])
   end
 
+  # Owner, 2026-12-23: the button was off for a minute after each rule, while the change was being planned.
+  it "goes on taking rules while the change is prepared, and once it couldn't be" do
+    tenant_file!("shadetree", { "vms" => vms, "rules" => [ lb_rule ], "egress" => egress })
+    post change_tenant_access_path("shadetree"), params: { origin: "shadetree", tenant_access_request: { operation: "unegress", id: "e000001" } }
+    change = ChangeRequest.order(:id).last
+    tab
+    expect(page.at_css("#add_outbound")).to have_attributes(name: "a")
+    expect(page.at_css("#add_outbound_refused")).to be_nil
+    expect(page.at_css(".pend-bar").text.squish).to start_with("Change ##{change.id} is being planned")
+    expect(page.css("#rule-r000001 .row-menu-button")).to be_present
+    tab(drawer: "outbound")
+    expect(page.at_css("#add_outbound_drawer button[type=submit]").text.squish).to eq("Add to change ##{change.id}")
+    post change_tenant_access_path("shadetree"), params: { origin: "shadetree", tenant_access_request: { operation: "note", id: "r000001", reason: "Tunnel" } }
+    expect(response).to redirect_to(change_request_path(change))
+
+    change.reload.failed!(from: "proposing", message: "git clone exited with status 128")
+    tab
+    expect(page.at_css(".pend-bar").text.squish).to start_with("Change ##{change.id} couldn't be checked").and include("git clone exited with status 128")
+    expect(page.at_css("#add_outbound")).to have_attributes(name: "a")
+    get change_request_path(change)
+    expect(page.css("#change_notice button").map(&:text)).to eq([ "Try again", "Reject" ])
+    post plan_again_change_request_path(change)
+    expect(flash[:notice]).to eq("Planning the change again. The new plan will wait for your approval.")
+  end
+
   it "says why there's no rule yet: nothing exposed, or no rules" do
     PortExposure.delete_all
     tab
@@ -167,7 +192,7 @@ RSpec.describe "Tenant access", :signed_in, type: :request do
     tab(drawer: "outbound")
     drawer = page.at_css("#add_outbound_drawer")
     expect(drawer.css("label.pick-opt").map { _1.text.squish }).to eq([ "Sentry Host", "fleet-api · https 443/tcp · tenant fleet" ])
-    post change_tenant_access_path("shadetree"), params: { origin: "shadetree", tenant_access_request: { operation: "outbound", destination: "alias:Sentry", ports: "443", protocol: "TCP" } }
+    post change_tenant_access_path("shadetree"), params: { origin: "shadetree", tenant_access_request: { operation: "outbound", aliases: [ "Sentry" ], ports: "443", protocol: "TCP" } }
     expect(ChangeRequest.order(:id).last).to have_attributes(target_path: "tf-config/projects/network/access_tenant_shadetree.tf", title: "Allow shadetree out to Sentry")
     post change_tenant_access_path("shadetree"), params: { origin: "shadetree", tenant_access_request: { operation: "outbound", destination: "port:fleet:fleet-api/https", reason: "webhooks" } }
     change = ChangeRequest.order(:id).last
@@ -183,6 +208,54 @@ RSpec.describe "Tenant access", :signed_in, type: :request do
     form = page.css(".r4o form").first
     post form["action"], params: Rack::Utils.parse_nested_query(form.css("input").map { "#{CGI.escape(_1['name'])}=#{CGI.escape(_1['value'].to_s)}" }.join("&"))
     expect(ChangeRequest.order(:id).last).to have_attributes(target_path: "tf-config/projects/network/access_tenant_fleet.tf", title: "Remove tenant shadetree's rule in fleet")
+  end
+
+  it "adds a rule for each alias in one change, with its description from the last sync as its note, whatever is sent" do
+    OpnsenseAlias.find_by!(name: "Sentry").update!(description: %(Error "reports"\n<b>& traces</b>))
+    OpnsenseAlias.create!(name: "Zone", alias_type: "host", seen_at: 1.minute.ago)
+    tab(drawer: "outbound")
+    drawer = page.at_css("#add_outbound_drawer")
+    # The list without script; no note to send, but for an exposed port.
+    expect(drawer.css("input[type=checkbox]").map { [ _1["name"], _1["value"] ] }).to eq([ [ "tenant_access_request[aliases][]", "Sentry" ], [ "tenant_access_request[aliases][]", "Zone" ] ])
+    expect(drawer.css("b").map(&:text)).not_to include("& traces")
+    expect(drawer.at_css("[data-kind=port] #tenant_access_request_reason").ancestors("[hidden]")).to be_present
+
+    post change_tenant_access_path("shadetree"), params: { origin: "shadetree", destination_type: "alias", tenant_access_request: { operation: "outbound", aliases: %w[Sentry Zone], ports: "443", protocol: "TCP", reason: "mine" } }
+    change = ChangeRequest.sole
+    expect(change.title).to eq("Allow shadetree out to Sentry and Zone")
+    egress = change.files.first.dig("tenant_access", "state", "egress")
+    expect(egress.map { _1.except("id") }).to eq([ { "alias" => "Sentry", "ports" => "443", "protocol" => "TCP", "reason" => %(Error "reports" <b>& traces</b>) }, { "alias" => "Zone", "ports" => "443", "protocol" => "TCP" } ])
+    expect(egress.map { _1["id"] }.uniq.size).to eq(2)
+  end
+
+  it "goes by the destination type picked, whatever is still selected under the other one" do
+    exposed!(placed_vm!("fleet", "fleet-api"), "https")
+    send_outbound = lambda do |type, **values|
+      post change_tenant_access_path("shadetree"), params: { origin: "shadetree", drawer: "outbound", destination_type: type, tenant_access_request: { operation: "outbound", ports: "443", protocol: "TCP", **values } }
+    end
+    both = { aliases: [ "Sentry" ], destination: "port:fleet:fleet-api/https" }
+    send_outbound.("alias", **both)
+    expect(ChangeRequest.sole.title).to eq("Allow shadetree out to Sentry")
+    send_outbound.("port", **both)
+    expect(ChangeRequest.order(:id).last.title).to eq("Allow tenant shadetree to fleet-api https in fleet")
+
+    expect { send_outbound.("port", aliases: [ "Sentry" ]) }.not_to change(ChangeRequest, :count)
+    expect(page.at_css("#add_outbound_drawer [role=alert]").text.squish).to eq("Nothing was opened. Choose an instance's exposed port")
+    expect(page.at_css("#outbound_type_port")["checked"]).to be_present
+    send_outbound.("alias", destination: "port:fleet:fleet-api/https")
+    expect(page.at_css("#add_outbound_drawer [role=alert]").text.squish).to eq("Nothing was opened. Choose at least one alias")
+    expect(page.at_css("#outbound_type_alias")["checked"]).to be_present
+  end
+
+  it "adds none when one is refused, names it, and keeps what was chosen" do
+    OpnsenseAlias.create!(name: "Zone", alias_type: "host", seen_at: 1.minute.ago)
+    expect do
+      post change_tenant_access_path("shadetree"), params: { origin: "shadetree", drawer: "outbound", destination_type: "alias", tenant_access_request: { operation: "outbound", aliases: %w[Sentry Zone Gone], ports: "22", protocol: "TCP" } }
+    end.not_to change(ChangeRequest, :count)
+    drawer = page.at_css("#add_outbound_drawer")
+    expect(drawer.at_css("[role=alert]").text.squish).to eq("Nothing was opened. Gone isn't an alias OPNsense listed at the last sync: make it in OPNsense, then Sync now")
+    expect(drawer.css("input[type=checkbox][checked]").map { _1["value"] }).to eq(%w[Sentry Zone])
+    expect(drawer.at_css("#tenant_access_request_ports")["value"]).to eq("22")
   end
 
   it "removes another tenant's whole rule from this one when its last target goes, from the outbound Remove" do

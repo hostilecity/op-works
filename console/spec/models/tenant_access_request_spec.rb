@@ -49,6 +49,7 @@ RSpec.describe TenantAccessRequest do
     ChangeRequest.where(kind: "access").delete_all
 
     change = request("add_rule", source: "tenant:fleet", targets: [ "stg-shadetree/https" ]).submit!(actor: operator)
+    change.update!(joined_from: nil) # one a worker from before 2026-12-23 is preparing, which wouldn't look for more
     expect(request("note").refusal).to eq("Change ##{change.id} for shadetree's rules is being planned: add to it once its plan waits for approval.")
     change.update!(state: "applying", approved_plan_hash: "p" * 64)
     expect(request("note").refusal).to eq("Change ##{change.id} for shadetree's rules is being applied: change them again once it's done.")
@@ -115,17 +116,52 @@ RSpec.describe TenantAccessRequest do
       expect(again.errors.full_messages).to eq([ "Lb has a rule already: edit it" ])
     end
 
+    it "adds a rule to each of several aliases as adding them one by one would, and none if any is refused" do
+      %w[Sentry Stripe Zone].each { OpnsenseAlias.create!(name: _1, alias_type: "host", description: "#{_1} API", seen_at: Time.current) }
+      kept = ->(change) { state_of(change).merge("egress" => state_of(change)["egress"].map { _1.except("id") }) }
+      ports = { ports: "8000-8010", protocol: "UDP" }
+      single = %w[Stripe Zone].map { |name| request("egress", aliases: [ name ], **ports).submit!(actor: operator).tap { _1.update_columns(state: "waiting_for_approval", pr_number: 7, head_sha: "b" * 40) } }.last
+      one_by_one = kept.(single)
+      single.update!(state: "rejected")
+      together = request("egress", aliases: [ "Stripe", "Zone", "Stripe", "" ], **ports).submit!(actor: operator)
+      expect(kept.(together)).to eq(one_by_one)
+      expect(together.title).to eq("Allow shadetree out to Stripe and Zone")
+      together.update!(state: "rejected")
+
+      refused = request("egress", aliases: %w[Sentry Stripe Nope], ports: "443", protocol: "TCP")
+      expect { expect(refused.submit!(actor: operator)).to be_nil }.not_to change(ChangeRequest, :count)
+      expect(refused.errors.full_messages).to eq([ "Tenant shadetree already reaches Sentry on 443/tcp; Nope isn't an alias OPNsense listed at the last sync: make it in OPNsense, then Sync now" ])
+      expect(request("egress", aliases: [], ports: "443", protocol: "TCP").tap(&:valid?).errors.full_messages).to eq([ "Choose at least one alias" ])
+    end
+
+    it "names the first of many aliases in the title" do
+      names = (1..15).map { "Some_long_alias_name_#{_1}" }
+      names.each { OpnsenseAlias.create!(name: _1, alias_type: "host", seen_at: Time.current) }
+      change = request("egress", aliases: names, ports: "443", protocol: "TCP").submit!(actor: operator)
+      expect(change.title).to eq("Allow shadetree out to Some_long_alias_name_1 and 14 more aliases")
+      expect(state_of(change)["egress"].size).to eq(16)
+    end
+
     it "adds and removes outbound rules to the aliases OPNsense listed" do
-      OpnsenseAlias.create!(name: "Stripe", alias_type: "host", seen_at: Time.current)
-      change = request("egress", alias: "Stripe", ports: "443", protocol: "TCP", reason: "Payments").submit!(actor: operator)
+      OpnsenseAlias.create!(name: "Stripe", alias_type: "host", description: "Payments", seen_at: Time.current)
+      change = request("egress", aliases: [ "Stripe" ], ports: "443", protocol: "TCP").submit!(actor: operator)
       expect(change.title).to eq("Allow shadetree out to Stripe")
       expect(state_of(change)["egress"].last).to include("alias" => "Stripe", "ports" => "443", "reason" => "Payments")
       change.update!(state: "rejected")
       OpnsenseAlias.create!(name: "Sentry", alias_type: "host", seen_at: Time.current)
-      held = request("egress", alias: "Sentry", ports: "443", protocol: "TCP")
+      held = request("egress", aliases: [ "Sentry" ], ports: "443", protocol: "TCP")
       expect(held.tap(&:valid?).errors.full_messages).to eq([ "Tenant shadetree already reaches Sentry on 443/tcp" ])
-      missing = request("egress", alias: "Nope", ports: "443", protocol: "TCP")
+      missing = request("egress", aliases: [ "Nope" ], ports: "443", protocol: "TCP")
       expect(missing.tap(&:valid?).errors.full_messages).to eq([ "Nope isn't an alias OPNsense listed at the last sync: make it in OPNsense, then Sync now" ])
+      OpnsenseAlias.record!([ { "name" => "Sentry", "type" => "host" } ]) # the last sync no longer lists Stripe
+      gone = request("egress", aliases: [ "Stripe" ], ports: "443", protocol: "TCP")
+      expect(gone.tap(&:valid?).errors.full_messages).to eq([ "Stripe isn't an alias OPNsense listed at the last sync: make it in OPNsense, then Sync now" ])
+      udp = request("egress", aliases: [ "Sentry" ], ports: "443", protocol: "UDP").submit!(actor: operator)
+      expect(state_of(udp)["egress"].map { _1.values_at("alias", "ports", "protocol") }).to eq([ %w[Sentry 443 TCP], %w[Sentry 443 UDP] ])
+      udp.update!(state: "rejected")
+      [ "", "https", "70000", "443,80", "8010-8000" ].each do |ports|
+        expect(request("egress", aliases: [ "Sentry" ], ports:, protocol: "TCP").tap(&:valid?).errors.full_messages).to eq([ "The port must be a port or a range" ])
+      end
       off = request("unegress", id: "e000001").submit!(actor: operator)
       expect(off.title).to eq("Stop shadetree's outbound rule to an alias")
       expect(state_of(off)["egress"]).to eq([])
@@ -141,12 +177,100 @@ RSpec.describe TenantAccessRequest do
       expect(form.submit!(actor: operator)).to eq(change)
       expect(change.reload).to have_attributes(state: "proposing", title: "Edit a note in shadetree's rules; edit lb's rule in shadetree")
       expect(state_of(change)["egress"].sole["reason"]).to eq("Errors") # the change's file, not main's
-      expect(change.joined_from).to include("operation_title" => "Edit lb's rule in shadetree")
+      expect(change.joined_from).to eq("operations" => [ "Edit a note in shadetree's rules", "Edit lb's rule in shadetree" ])
       expect(AuditEvent.where(action: Audit::Actions::CHANGE_JOINED).count).to eq(1)
-      expect(request("note").submit_label).to eq("Open change") # proposing again: not joinable
+      expect(request("note").submit_label).to eq("Add to change ##{change.id}") # and while it is prepared again
 
       change.update!(state: "waiting_for_approval", joined_from: nil, title: "y" * 110)
       expect(request("note", id: "r000001", reason: "z").submit!(actor: operator).title).to eq("Change tenant shadetree's rules")
+    end
+
+    it "joins the change while it is being prepared, starting no run of its own, by two operators at once and a dozen times" do
+      change = request("note", id: "e000001", reason: "Errors").submit!(actor: operator)
+      expect(change).to be_proposing
+      other = create(:operator, email: "other@example.com")
+      %w[One Two Three].each { OpnsenseAlias.create!(name: _1, alias_type: "host", seen_at: Time.current) }
+      first, second = %w[One Two].map { |name| request("egress", aliases: [ name ], ports: "443", protocol: "TCP").tap(&:valid?) } # both looked before either sent
+      expect([ first.submit!(actor: operator), second.submit!(actor: other) ]).to eq([ change, change ])
+      9.times { |i| request("egress", aliases: [ "Three" ], ports: (8000 + i).to_s, protocol: "TCP").submit!(actor: operator) }
+      expect(state_of(change.reload)["egress"].map { _1["alias"] }).to eq([ "Sentry", "One", "Two", *[ "Three" ] * 9 ])
+      expect(state_of(change)["egress"].first["reason"]).to eq("Errors")
+      gone = state_of(change)["egress"].last["id"]
+      expect(request("unegress", id: gone).submit!(actor: operator)).to eq(change)
+      expect(state_of(change.reload)["egress"].map { _1["id"] }).not_to include(gone)
+      expect(Run.where(job_type: "propose").count).to eq(1)
+      expect(change.approve!(actor: operator, plan_hash: "p" * 64)).to be(false)
+      expect(ChangeRequest.pending).to eq([ change ])
+    end
+
+    it "takes several aliases in one go while it is being prepared, or none when another operator took one just before" do
+      change = request("note", id: "e000001", reason: "Errors").submit!(actor: operator)
+      %w[One Two Three].each { OpnsenseAlias.create!(name: _1, alias_type: "host", description: "#{_1} API", seen_at: Time.current) }
+      several = -> { request("egress", aliases: %w[One Two], ports: "443", protocol: "TCP") }
+      late = request("egress", aliases: %w[Three Two], ports: "443", protocol: "TCP").tap(&:valid?)
+      expect(several.call.submit!(actor: operator)).to eq(change)
+      expect(change.reload.joined_from["operations"]).to eq([ "Edit a note in shadetree's rules", "Allow shadetree out to One and Two" ])
+      expect(Run.where(job_type: "propose").count).to eq(1)
+
+      expect(late.errors).to be_empty # it fitted when he looked
+      expect(late.submit!(actor: create(:operator, email: "other@example.com"))).to be_nil
+      expect(late.errors.full_messages).to eq([ "Tenant shadetree already reaches Two on 443/tcp" ])
+      expect(state_of(change.reload)["egress"].map { _1.values_at("alias", "reason") }).to eq([ %w[Sentry Errors], [ "One", "One API" ], [ "Two", "Two API" ] ])
+    end
+
+    it "takes back the approval of a plan without the rule: whichever of the two comes first, none is approved unseen" do
+      change = request("note", id: "e000001", reason: "Errors").submit!(actor: operator)
+      change.update!(state: "waiting_for_approval", pr_number: 74, head_sha: "a" * 40, base_sha: "b" * 40, plan_hash: "p" * 64, joined_from: nil)
+      page = ChangeRequest.find(change.id) # as the approver's page has it
+      form = request("note", id: "r000001", reason: "z")
+      form.submit!(actor: operator)
+      expect(page.approve!(actor: operator, plan_hash: "p" * 64)).to be(false)
+
+      change.reload.update!(state: "waiting_for_approval", joined_from: nil)
+      late = request("note", id: "e000001", reason: "later").tap(&:valid?)
+      expect(change.approve!(actor: operator, plan_hash: "p" * 64)).to be(true)
+      expect(late.submit!(actor: operator)).to be_nil
+      expect(late.errors.full_messages).to eq([ "Change ##{change.id} for shadetree's rules is being applied: change them again once it's done." ])
+    end
+
+    it "joins one that couldn't be prepared, whose rules a new change would leave behind, and tries it again" do
+      change = request("note", id: "e000001", reason: "Errors").submit!(actor: operator)
+      change.failed!(from: "proposing", message: "git clone exited with status 128")
+      expect(change.reload).to have_attributes(state: "failed", plan_again?: true, replan?: true)
+      expect(ChangeRequest.plan_again).to eq([ change ])
+      expect(request("note", id: "r000001", reason: "z").submit!(actor: operator)).to eq(change)
+      expect(change.reload).to have_attributes(state: "proposing", failure: nil)
+      expect(state_of(change)["egress"].sole["reason"]).to eq("Errors")
+      expect(Run.where(job_type: "propose").count).to eq(2)
+
+      change.update!(state: "failed", pr_number: 74, head_sha: "a" * 40, replan_head_sha: "a" * 40, joined_from: nil) # pushed, and its plan refused
+      expect(request("note", id: "r000001", reason: "y").submit!(actor: operator)).to eq(change)
+      expect(change.reload).to have_attributes(state: "proposing", replan_head_sha: nil, joined_from: { "operations" => [ "Edit a note in shadetree's rules" ] })
+      change.update!(state: "failed")
+      expect(change.reject!(actor: operator)).to be(true)
+      expect(change.reload.joined_from).to be_nil
+      expect(request("note").held.change).to be_nil
+    end
+
+    it "joins no approved or merged change, and leaves an approved one out of those that keep their rules" do
+      change = request("note", id: "e000001", reason: "Errors").submit!(actor: operator)
+      change.update!(state: "failed", pr_number: 74, head_sha: "a" * 40)
+      expect(change).to have_attributes(replan?: true)
+      expect(ChangeRequest.unprepared_tenant_access("shadetree")).to eq(change)
+      change.update!(approved_at: Time.current, approved_head_sha: "a" * 40) # its apply stopped around the merge
+      expect(change.replan?).to be(false)
+      expect(ChangeRequest.joinable?(change)).to be(false)
+      expect(ChangeRequest.unprepared_tenant_access("shadetree")).to be_nil
+      change.update!(approved_at: nil, state: "waiting_for_approval", merge_sha: "e" * 40, merged_at: Time.current)
+      expect(ChangeRequest.joinable?(change)).to be(false)
+    end
+
+    it "plans the pushed head of a change refused before it ever waited when it is tried again, and lets rules join it" do
+      change = request("note", id: "e000001", reason: "Errors").submit!(actor: operator)
+      change.update!(state: "failed", pr_number: 74, head_sha: nil, replan_head_sha: "a" * 40, joined_from: nil) # as a retire's, from before
+      expect(change.plan_again!(actor: operator)).to be(true)
+      expect(change.reload).to have_attributes(state: "proposing", head_sha: "a" * 40, replan_head_sha: "a" * 40, joined_from: { "operations" => [] })
+      expect(request("note", id: "r000001", reason: "z").submit!(actor: operator)).to eq(change)
     end
 
     it "refuses a join the open change moved on from in between" do
@@ -234,6 +358,10 @@ RSpec.describe TenantAccessRequest do
       expect(refused({ source: "internet:", targets: [ "shop-1/https" ] }, other)).to eq([ "Give shop-1's https a WAN port" ])
       expect(refused({ source: "internet:", targets: [ "shop-1/https" ], wan_ports: { "shop-1/https" => "8443" } }, other))
         .to eq([ "WAN port 8443 is forwarded already (tenant web's rules): two forwards of one port conflict" ])
+      unprepared = request_for(web, "edit_rule", { id: rule_id, targets: [ "web-1/https" ], wan_ports: { "web-1/https" => "8555" } }).submit!(actor: operator)
+      unprepared.failed!(from: "proposing", message: "git clone exited with status 128")
+      expect(state_of(unprepared)["rules"].sole["targets"].sole["wan_port"]).to eq(8555)
+      expect(refused({ source: "internet:", targets: [ "shop-1/https" ], wan_ports: { "shop-1/https" => "8555" } }, other)).to be_present
       vm_file!("legacy-web", { "network" => "public", "host" => "legacy-web.hostilecity.net", "exposures" => { "https" => { "ports" => [ "443" ], "protocol" => "TCP" } },
                                "grants" => [ { "id" => "g000001", "exposure" => "https", "from" => "internet", "wan_port" => 7443 } ], "egress" => [] })
       expect(refused({ source: "internet:", targets: [ "shop-1/https" ], wan_ports: { "shop-1/https" => "7443" } }, other))

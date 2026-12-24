@@ -405,6 +405,38 @@ RSpec.describe "Disks tab", :signed_in, type: :request do
       expect(text("#disk_problems")).to eq("Can't grow: partition sda2 is in the way.")
     end
 
+    it "says before it is asked for, on its change and beside Grow filesystem, that its swap moves" do
+      measured!
+      moves = "Its swap partition becomes a swap file"
+      disk!(layout: "swap")
+      tab(dialog: "grow")
+      dump("dialog-grow-swap")
+      expect(text("#disk_swap")).to eq("#{moves}.")
+      post grow_disk_instance_path(db), params: { resize_request: { disk_gb: "60" } }
+      change = ChangeRequest.order(:id).last
+      expect(change.moves_swap).to be(true)
+      change.update_columns(state: "waiting_for_approval", plan_hash: "f" * 64)
+      get change_request_path(change)
+      expect(text("#moves_swap")).to eq("#{moves}.")
+      change.update_columns(plan_summary: { "rows" => [], "also" => [], "effects" => [], "complete" => false, "nothing" => false, "destroys" => false, "power_off" => [], "log" => false, "plan_hash" => "f" * 64 })
+      get change_request_path(change)
+      dump("change-swap")
+      expect(text(".chg-effects #moves_swap")).to eq(moves)
+      change.update_columns(state: "rejected")
+      disk!(layout: "swap", unused: 20.gigabytes)
+      tab
+      dump("filesystem-room-swap")
+      expect(line).to eq("More space to use since it grew. #{moves} Grow filesystem")
+      grow_run!("failed")
+      tab
+      expect(line).to eq("Filesystem not grown. Details #{moves}. Retry")
+      disk!(layout: "last", unused: 20.gigabytes)
+      tab(dialog: "grow")
+      expect([ page.at_css("#disk_swap"), line ]).to eq([ nil, "Filesystem not grown. Details Retry" ])
+      post grow_disk_instance_path(db), params: { resize_request: { disk_gb: "60" } }
+      expect(ChangeRequest.order(:id).last.moves_swap).to be(false)
+    end
+
     it "isn't grown while a volume's change or a rebuild holds the instance" do
       disk!(unused: 20.gigabytes)
       change = grow!(200)

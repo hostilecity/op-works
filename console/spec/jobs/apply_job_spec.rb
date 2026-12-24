@@ -741,7 +741,7 @@ RSpec.describe Runs::ApplyJob do
         change.reload
       end
 
-      def reading(why = nil) = { "layout" => "swap", "unused" => 0, "why" => why }
+      def reading(why = nil, layout: "last") = { "layout" => layout, "unused" => 0, "why" => why }
 
       it "is grown in a run of its own once the disk is" do
         allow(disk).to receive(:read).and_return(reading)
@@ -761,6 +761,13 @@ RSpec.describe Runs::ApplyJob do
         expect(tool_calls("terraform")).to be_empty
         expect(web.reload.system_disk).to include("why" => "partition sda2 is in the way")
         expect(Run.where(job_type: "system_disk")).to be_empty
+      end
+
+      it "asks again, once, when its swap turns out to be in the way, which the approval didn't say" do
+        allow(disk).to receive(:read).and_return(reading(layout: "swap"))
+        expect(apply!).to have_attributes(state: "waiting_for_approval", merge_sha: nil, moves_swap: true, approved_at: nil, failure: "Its swap partition becomes a swap file. Nothing was changed yet: approve it to go on")
+        expect(merge).not_to have_been_requested
+        expect(apply!.state).to eq("applied")
       end
 
       it "doesn't stop it when the instance can't be asked, or is off" do

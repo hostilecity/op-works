@@ -55,6 +55,7 @@
         </div>
       <% end %>
       <% if (power = disk_power_words(form)) %><p id="disk_power"><%= power %></p><% end %>
+      <% if form.is_a?(ResizeRequest) && form.moves_swap? %><p id="disk_swap"><%= SystemDisk::MOVES_SWAP %>.</p><% end %>
     </div>
     <div class="svc-df">
       <span class="l">Needs approval</span>

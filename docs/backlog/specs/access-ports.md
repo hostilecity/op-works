@@ -52,7 +52,7 @@ As the mockups show:
 
 ## Changes and pending
 
-- One open change per tenant access file. A new rule, an edit or a removal joins it while it waits for approval (ACCESS-V3's join: a new commit on its branch, planned again); its button says "Add to change #N".
+- One open change per tenant access file. A new rule, an edit or a removal joins it while it waits for approval (ACCESS-V3's join: a new commit on its branch, planned again); its button says "Add to change #N". Since 2026-12-23 (owner) it joins one that is being prepared too: the run in progress takes every rule that joins, in one more plan for all of them, and puts none up for approval that lacks one. A failure keeps the rules, for **Try again** or for the next rule to go on from.
 - The tab shows a pending bar per open change; rows in it are marked with its number.
 
 ## Migration from today's per-VM grants

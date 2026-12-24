@@ -1,71 +1,74 @@
 <%# Add outbound rule (ACCESS-PORTS; mockup access-v3-add-outbound.html, as kept by access-v4-tenant.html): for every VM
-    of the tenant, to an OPNsense alias the last sync found, on a port; or to a VM's exposed port in another tenant, which
+    of the tenant, to OPNsense aliases the last sync found, a rule each, on one port; or to a VM's exposed port in another tenant, which
     that tenant's rule from this one holds (its file changes). Aliases are only ever made in OPNsense (ADR 0016). %>
 <%# locals: (rules:, attempt:) %>
 <% tenant = rules.tenant %>
 <% form = attempt.is_a?(TenantAccessRequest) && %w[egress allow_from].include?(attempt.operation) ? attempt : rules.form %>
 <% close_url = tenant_access_url(tenant) %>
 <% picked = access_value("destination") %>
-<% kind = picked.to_s.start_with?("port:") ? "port" : "alias" %>
+<% kind = (params[:destination_type].presence || picked.to_s.split(":").first) == "port" ? "port" : "alias" %>
+<% aliases = outbound_alias_choices(rules) %>
 <% preset = AccessHelper::OUTBOUND_PRESETS.find { _1.first == params[:preset].to_s } || AccessHelper::OUTBOUND_PRESETS.first %>
-<% lists = [ [ "alias", "Aliases in OPNsense", outbound_alias_choices(rules) ], [ "port", "Instances' exposed ports in other tenants", outbound_port_choices(rules) ] ] %>
+<% ports = outbound_port_choices(rules) %>
 <%= render layout: "access/drawer", locals: { id: "add_outbound_drawer", title: "Add outbound rule", sub: "From tenant #{tenant.name} (#{tenant.posture}), for all its instances", close_url:, opener: "add_outbound" } do %>
-  <%= form_with url: change_tenant_access_path(tenant.name), method: :post, scope: :tenant_access_request, class: "drawer-form", data: { turbo: false, controller: "tenant-rule" } do |f| %>
+  <%= form_with url: change_tenant_access_path(tenant.name), method: :post, scope: :tenant_access_request, class: "drawer-form", data: { turbo: false, controller: "tenant-rule alias-picker" } do |f| %>
     <%= hidden_field_tag :origin, tenant.key, id: nil %><%= hidden_field_tag :drawer, "outbound", id: nil %><%= f.hidden_field :operation, value: "outbound" %>
     <div class="drawer-body">
       <%= render "access/errors", attempt: (attempt if form == attempt || attempt&.operation == "allow_from") %>
-      <fieldset data-controller="pick-filter">
+      <fieldset>
         <legend><span class="stepn">1</span>Destination</legend>
         <div class="seg" role="radiogroup" aria-label="Destination type">
-          <label><%= radio_button_tag "destination_type", "alias", kind == "alias", id: "outbound_type_alias", data: { action: "tenant-rule#kind" } %>OPNsense alias</label>
-          <label><%= radio_button_tag "destination_type", "port", kind == "port", id: "outbound_type_port", data: { action: "tenant-rule#kind" } %>An instance's exposed port</label>
+          <label><%= radio_button_tag "destination_type", "alias", kind == "alias", id: "outbound_type_alias", data: { action: "tenant-rule#kind alias-picker#update", alias_picker_target: "alias" } %>OPNsense alias</label>
+          <label><%= radio_button_tag "destination_type", "port", kind == "port", id: "outbound_type_port", data: { action: "tenant-rule#kind alias-picker#update" } %>An instance's exposed port</label>
         </div>
-        <label class="fld-label mt-2.5"><span class="sr-only">Search destinations</span>
-          <input type="search" class="fld w-full" placeholder="Search aliases and instances" aria-controls="outbound_destinations" data-action="input->pick-filter#filter" data-pick-filter-target="input"></label>
-        <div id="outbound_destinations">
-          <% lists.each do |group, heading, choices| %>
-            <div class="pick-grp" role="group" aria-labelledby="outbound_grp_<%= group %>" data-pick-filter-target="group" data-tenant-rule-target="group" data-kind="<%= group %>" <%= "hidden" unless group == kind %>>
-              <h3 id="outbound_grp_<%= group %>"><%= heading %></h3>
-              <% if choices.empty? %>
-                <p class="tip"><%= icon(:info, size: 14) %><span><%= group == "alias" ? "OPNsense listed no aliases of yours at the last sync." : "No instance in another tenant exposes a port yet." %></span></p>
-              <% else %>
-                <ul class="pick">
-                  <% choices.each_with_index do |choice, i| %>
-                    <li data-pick-filter-target="item" data-text="<%= [ choice.label, choice.small ].compact.join(' ').downcase %>">
-                      <label class="pick-opt<%= ' off' if choice.refusal %>">
-                        <%= f.radio_button :destination, choice.value, checked: picked == choice.value, disabled: choice.refusal.present?, id: "outbound_dest_#{group}_#{i}",
-                                           "aria-describedby": "outbound_dest_#{group}_#{i}_why", data: { action: "tenant-rule#update", **choice.data } %>
-                        <%= icon(choice.icon, size: 16) %>
-                        <span class="nm"><%= choice.label %> <small id="outbound_dest_<%= group %>_<%= i %>_why"><%= choice.refusal || choice.small %></small></span>
-                        <span class="meta"><%= choice.meta %></span>
-                      </label>
-                    </li>
-                  <% end %>
-                </ul>
-              <% end %>
-              <% if group == "alias" %>
-                <div class="tip"><%= icon(:info, size: 14) %><span>Missing one? Make it in OPNsense under Firewall › Aliases, then Sync now. <%= (synced = OpnsenseAlias.last_synced_at) ? "Synced #{time_ago_in_words(synced)} ago." : "Not read yet." %></span></div>
-              <% else %>
-                <p class="mt-1.5 text-xs text-muted">The rule goes in that tenant's access file, as its rule from <%= tenant.name %>.</p>
-              <% end %>
-            </div>
-          <% end %>
+        <div class="pick-grp" role="group" aria-labelledby="outbound_grp_alias" data-tenant-rule-target="group" data-kind="alias" <%= "hidden" unless kind == "alias" %>>
+          <h3 id="outbound_grp_alias">Aliases</h3>
+          <% if aliases.empty? %>
+            <p class="tip"><%= icon(:info, size: 14) %><span>OPNsense listed no aliases of yours at the last sync.</span></p>
+          <% else %><%= render "access/alias_picker", choices: aliases, picked: Array(access_value("aliases")) %><% end %>
+          <div class="tip"><%= icon(:info, size: 14) %><span>Missing one? Make it in OPNsense under Firewall › Aliases, then Sync now. <%= (synced = OpnsenseAlias.last_synced_at) ? "Synced #{time_ago_in_words(synced)} ago." : "Not read yet." %></span></div>
+        </div>
+        <div data-controller="pick-filter" data-tenant-rule-target="group" data-kind="port" <%= "hidden" unless kind == "port" %>>
+          <label class="fld-label mt-2.5"><span class="sr-only">Search instances</span>
+            <input type="search" class="fld w-full" placeholder="Search instances" aria-controls="outbound_ports" data-action="input->pick-filter#filter" data-pick-filter-target="input"></label>
+          <div class="pick-grp" id="outbound_ports" role="group" aria-labelledby="outbound_grp_port" data-pick-filter-target="group">
+            <h3 id="outbound_grp_port">Instances' exposed ports in other tenants</h3>
+            <% if ports.empty? %>
+              <p class="tip"><%= icon(:info, size: 14) %><span>No instance in another tenant exposes a port yet.</span></p>
+            <% else %>
+              <ul class="pick">
+                <% ports.each_with_index do |choice, i| %>
+                  <li data-pick-filter-target="item" data-text="<%= [ choice.label, choice.small ].compact.join(' ').downcase %>">
+                    <label class="pick-opt<%= ' off' if choice.refusal %>">
+                      <%= f.radio_button :destination, choice.value, checked: picked == choice.value, disabled: choice.refusal.present?, id: "outbound_dest_port_#{i}",
+                                         "aria-describedby": "outbound_dest_port_#{i}_why", data: { action: "tenant-rule#update", **choice.data } %>
+                      <%= icon(choice.icon, size: 16) %>
+                      <span class="nm"><%= choice.label %> <small id="outbound_dest_port_<%= i %>_why"><%= choice.refusal || choice.small %></small></span>
+                      <span class="meta"><%= choice.meta %></span>
+                    </label>
+                  </li>
+                <% end %>
+              </ul>
+            <% end %>
+            <p class="mt-1.5 text-xs text-muted">The rule goes in that tenant's access file, as its rule from <%= tenant.name %>.</p>
+          </div>
         </div>
       </fieldset>
       <fieldset data-tenant-rule-target="portStep" <%= "hidden" if kind == "port" %>>
         <legend><span class="stepn">2</span>Port</legend>
         <div class="presets">
           <% AccessHelper::OUTBOUND_PRESETS.each do |key, label, port, protocol| %>
-            <label class="preset"><%= radio_button_tag "preset", key, key == preset.first, id: "outbound_preset_#{key}", data: { action: "tenant-rule#preset", port:, protocol: } %>
+            <label class="preset"><%= radio_button_tag "preset", key, key == preset.first, id: "outbound_preset_#{key}", data: { action: "tenant-rule#preset alias-picker#update", port:, protocol: } %>
               <b><%= label %></b><span><%= port ? "#{port}/#{protocol.downcase}" : "any port" %></span></label>
           <% end %>
         </div>
         <div class="row2">
-          <div class="fld-label"><%= f.label :ports, "Ports" %><%= f.text_field :ports, value: access_value("ports", preset[2].to_s), class: "fld w-28 font-mono", placeholder: "443 or 8000-8010", data: { tenant_rule_target: "ports" } %></div>
-          <div class="fld-label"><%= f.label :protocol, "Protocol" %><%= f.select :protocol, Generated::AccessFile::PROTOCOLS, { selected: access_value("protocol", preset[3] || "TCP") }, class: "fld", data: { tenant_rule_target: "protocol" } %></div>
+          <div class="fld-label"><%= f.label :ports, "Port" %><%= f.text_field :ports, value: access_value("ports", preset[2].to_s), class: "fld w-28 font-mono", placeholder: "443 or 8000-8010", data: { tenant_rule_target: "ports", alias_picker_target: "ports", action: "input->alias-picker#update" } %></div>
+          <div class="fld-label"><%= f.label :protocol, "Protocol" %><%= f.select :protocol, Generated::AccessFile::PROTOCOLS, { selected: access_value("protocol", preset[3] || "TCP") }, class: "fld", data: { tenant_rule_target: "protocol", alias_picker_target: "protocol", action: "alias-picker#update" } %></div>
         </div>
       </fieldset>
-      <div class="fld-label text-ink"><label for="tenant_access_request_reason" class="lbl"><span class="stepn">3</span>Note <span class="opt-t">(optional)</span></label>
+      <%# A rule to an alias takes the alias's description as its note. %>
+      <div class="fld-label text-ink" data-tenant-rule-target="group" data-kind="port" <%= "hidden" unless kind == "port" %>><label for="tenant_access_request_reason" class="lbl"><span class="stepn">2</span>Note <span class="opt-t">(optional)</span></label>
         <%= f.text_field :reason, value: access_value("reason"), maxlength: 200, class: "fld w-full" %></div>
     </div>
     <%= render "access/foot", form:, close_url: %>

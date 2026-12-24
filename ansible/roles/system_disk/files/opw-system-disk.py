@@ -32,7 +32,12 @@ machine starts with is right at every point:
   kernel   told the same, partition by partition, so nothing has to be unmounted
   grow     the filesystem, online: ext4 and XFS both take it up again after a crash
 
-Until the table is written, whatever fails is put back as it was. When the disk is too full for the swap file, it is made
+From before the first of them until after the last, it holds the locks that apt and dpkg take, and stops with nothing done
+while they have them: a kernel update at the same moment would write the same boot files. Every boot file must be readable
+before the table is written.
+
+Until the table is written, whatever fails is put back: only what this changed, as someone else may have changed the same
+files since. When the disk is too full for the swap file, it is made
 once root has grown, and resume comes last: then what is swapped out must fit in memory, the machine has no swap meanwhile,
 and a boot in between waits half a minute for the old partition, then goes on.
 
@@ -56,7 +61,10 @@ JOURNAL = ROOT / "var/lib/opw/system-disk.json"
 TABLE = ROOT / "var/lib/opw/system-disk.table"  # the partition table as it was, for a repair by hand
 SWAPFILE = "/swapfile-opw"
 FSTAB = ROOT / "etc/fstab"
+SWAP_LINE = f"{SWAPFILE} none swap sw,nofail 0 0"
 RESUME = ROOT / "etc/initramfs-tools/conf.d/resume"
+NO_RESUME = "RESUME=none"
+APT_LOCKS = [ROOT / "var/lib/dpkg/lock-frontend", ROOT / "var/lib/dpkg/lock"]
 MIB = 1024 * 1024
 # Less than this behind root is alignment, or a GPT's copy, not room to grow. More is needed before swap is moved for it.
 SPARE, SPARE_SWAP = 8 * MIB, 64 * MIB
@@ -234,7 +242,7 @@ class Layout:
 
     def swap_refusal(self):
         """Why the swap behind root can't be moved, or None. Asked before anything is, and again right before it is done."""
-        if shutil.which("update-initramfs") is None:
+        if shutil.which("update-initramfs") is None or shutil.which("lsinitramfs") is None:
             return "swap is in the way, and this system's boot files aren't made by initramfs-tools"
         cmdline = Path("/proc/cmdline").read_text()
         grub = ROOT / "etc/default/grub"
@@ -302,8 +310,9 @@ def rewrite(layout, longer, gone=()):
 
 
 def save_table(layout):
-    """Before anything of a run is written."""
-    durable(TABLE, run("sfdisk", "--dump", f"/dev/{layout.disk}") + "\n")
+    """Before anything of a run is written. A disk without one, whole or all LVM's, has none to save."""
+    if layout.partition:
+        durable(TABLE, run("sfdisk", "--dump", f"/dev/{layout.disk}") + "\n")
 
 
 def table_names(disk):
@@ -363,6 +372,66 @@ def grow_filesystem(layout):
     step("grow")
 
 
+# Files others change too: only the lines that are this script's go in or out
+
+def replace_lines(path, old, new):
+    """Each line of old out, and those of new where the first of them was, or at the end. None left: no file."""
+    had = path.read_text().splitlines() if path.exists() else []
+    places = [i for i, line in enumerate(had) if line in old]
+    at = places[0] if places else len(had)
+    kept = [line for line in had if line not in old]
+    before = len([line for line in had[:at] if line not in old])
+    now = kept[:before] + [line for line in new if line not in kept] + kept[before:]
+    if now == had:
+        return False
+    if now:
+        durable(path, "\n".join(now) + "\n", 0o644)
+    else:
+        path.unlink()
+        sync_folder(path.parent)
+    return True
+
+
+def swap_lines(names):
+    lines = FSTAB.read_text().splitlines() if FSTAB.exists() else []
+    return [line for line in lines if len(line.split()) >= 3 and line.split()[2] == "swap" and line.split()[0] in names]
+
+
+def resume_lines():
+    return [line for line in (RESUME.read_text().splitlines() if RESUME.exists() else []) if re.match(r"\s*RESUME=", line)]
+
+
+# The boot files
+
+HELD = []  # open for as long as this runs
+
+
+def lock_apt():
+    """What apt and dpkg hold while they install, a kernel's boot files included."""
+    if HELD:
+        return
+    taken = []
+    for path in APT_LOCKS:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        lock = open(path, "a")
+        taken.append(lock)
+        try:
+            fcntl.lockf(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            for one in taken:
+                one.close()
+            raise Refused("apt is installing something now: try again later") from None
+    HELD.extend(taken)
+
+
+def unreadable_boot_file():
+    for path in sorted((ROOT / "boot").glob("initrd.img-*")):
+        found = run("lsinitramfs", path, check=False)
+        if found.returncode != 0 or not any(line.removeprefix("./") == "init" for line in found.stdout.splitlines()):
+            return path.name
+    return None
+
+
 # Swap
 
 def move_swap(layout):
@@ -375,7 +444,7 @@ def move_swap(layout):
             fits_in_memory(layout)
         save_table(layout)
         journal = {"size": size, "first": first, "names": sorted(layout.names()), "gone": [number_of(p["node"]) for p in layout.gone],  # by number: after a restart the disk may have another name
-                   "fstab": FSTAB.read_text() if FSTAB.exists() else "", "resume": RESUME.read_text() if RESUME.exists() else None}
+                   "fstab": swap_lines(layout.names()), "resume": resume_lines()}
         durable(JOURNAL, json.dumps(journal))
         layout.journal = journal
     step("journal")
@@ -383,7 +452,7 @@ def move_swap(layout):
         try:
             if journal["first"]:
                 swap_to_file(journal)
-            fstab_to_file({**journal, "names": {*journal["names"], *layout.names()}})
+            fstab_to_file(journal, layout.names())
             step("fstab")
             for p in layout.swaps:
                 if str(Path(p["node"]).resolve()) in active_swaps():
@@ -393,8 +462,7 @@ def move_swap(layout):
                 forget_resume()
             rewrite(layout, layout.own, layout.gone)
         except (Refused, OSError):
-            if all(Path(p["node"]).name in table_names(layout.disk) for p in layout.gone):
-                put_back(layout)  # nothing was taken away
+            put_back(journal, layout.disk)
             raise
         step("table")
 
@@ -406,39 +474,33 @@ def fits_in_memory(layout):
         raise Refused(f"there is no room on it for a swap file, and {used // MIB} MB is swapped out, which doesn't fit in memory now")
 
 
-def put_back(layout):
-    """The swap partition is still there: used as before."""
-    journal = layout.journal
-    durable(FSTAB, journal["fstab"], 0o644)
-    reload_systemd()
-    for p in layout.swaps:
-        if str(Path(p["node"]).resolve()) not in active_swaps():
-            run("swapon", p["node"], check=False)
+def put_back(journal, disk):
+    """Undoes what was done so far, when the swap partition is still in the table: it is used as before."""
+    nodes = [Path("/dev") / partition_name(disk, number) for number in journal["gone"]]
+    if not all(node.name in table_names(disk) for node in nodes):
+        return
+    if replace_lines(FSTAB, [SWAP_LINE], journal["fstab"]):
+        reload_systemd()
+    for node in nodes:
+        if run("blkid", "-p", "-o", "value", "-s", "TYPE", node, check=False).stdout.strip() == "swap" and str(node.resolve()) not in active_swaps():
+            run("swapon", node, check=False)
     path = ROOT / SWAPFILE.lstrip("/")
     if str(path.resolve()) in active_swaps():
         run("swapoff", path)
     for made in (path, path.with_name(path.name + ".opw-new")):
         made.unlink(missing_ok=True)
-    if (RESUME.read_text() if RESUME.exists() else None) != journal["resume"]:
-        if journal["resume"] is None:
-            RESUME.unlink()
-        else:
-            durable(RESUME, journal["resume"], 0o644)
+    if resume_lines() == [NO_RESUME] and journal["resume"] != [NO_RESUME]:
+        replace_lines(RESUME, [NO_RESUME], journal["resume"])
+    if journal["first"]:  # it may have got as far as the boot files
         run("update-initramfs", "-u", "-k", "all", check=False)
+        broken = unreadable_boot_file()
+        if broken:
+            raise Refused(f"the boot file {broken} can't be read: don't restart the instance before update-initramfs -u -k all works there")
     JOURNAL.unlink()
 
 
-def fstab_to_file(journal):
-    line = f"{SWAPFILE} none swap sw,nofail 0 0"
-    kept = []
-    for had in (FSTAB.read_text() if FSTAB.exists() else "").splitlines():
-        words = had.split()
-        if had.strip() == line or (len(words) >= 3 and words[2] == "swap" and words[0] in journal["names"]):
-            continue
-        kept.append(had)
-    text = "\n".join([*kept, line]) + "\n"
-    if not FSTAB.exists() or FSTAB.read_text() != text:
-        durable(FSTAB, text, 0o644)
+def fstab_to_file(journal, names):
+    if replace_lines(FSTAB, [*journal["fstab"], *swap_lines({*journal["names"], *names})], [SWAP_LINE]):
         reload_systemd()
 
 
@@ -467,16 +529,23 @@ def swap_to_file(journal):
 
 
 def forget_resume():
-    if not RESUME.exists() or RESUME.read_text() != "RESUME=none\n":
-        durable(RESUME, "RESUME=none\n", 0o644)
+    replace_lines(RESUME, resume_lines(), [NO_RESUME])
     step("resume")
     run("update-initramfs", "-u", "-k", "all")
+    broken = unreadable_boot_file()
+    if broken:
+        raise Refused(f"the boot file {broken} can't be read after update-initramfs")
     step("initramfs")
 
 
 def grow():
     journal = json.loads(JOURNAL.read_text()) if JOURNAL.exists() else None
-    with locked(Layout(journal).disk):
+    try:
+        disk = Layout(journal).disk
+    except Refused:
+        give_up(journal)
+        raise
+    with locked(disk):
         layout = Layout(journal)  # as it is now that nothing else changes it
         if journal is None and layout.to_take() == 0:
             return False
@@ -491,6 +560,15 @@ def grow():
             forget_resume()
     JOURNAL.unlink(missing_ok=True)
     return True
+
+
+def give_up(journal):
+    """A run that stopped halfway, on a disk that has become one it can't grow: what it did before the table is undone."""
+    if journal is None or "gone" not in journal:
+        return
+    lock_apt()
+    holder = Path(run("findmnt", "-no", "SOURCE", "--mountpoint", ROOT)).resolve().name
+    put_back(journal, disk_of(holder))
 
 
 @contextlib.contextmanager
@@ -508,7 +586,9 @@ def grow_partition(layout):
     if moving:
         why = layout.swap_refusal() if layout.swaps else None
         if why:
+            give_up(journal)
             raise Refused(why)
+        lock_apt()
         move_swap(layout)
         layout_gone = layout.journal["gone"]
     else:

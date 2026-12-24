@@ -7,6 +7,8 @@ class SystemDisk
   # Less than this isn't worth a word: alignment, or a rounding of sizes.
   ROOM = 1.gigabyte
 
+  MOVES_SWAP = "Its swap partition becomes a swap file".freeze
+
   # The reading a play printed, or nil when it isn't one.
   def self.parse(message)
     found = JSON.parse(message.delete_prefix(MARKER))
@@ -28,6 +30,9 @@ class SystemDisk
   def why = @found["why"]
 
   def refusal = why && "Can't grow: #{why}"
+
+  # Whether growing it takes a swap partition out of the way (owner's to know before he asks for it).
+  def moves_swap? = @found["layout"] == "swap" && why.nil?
 
   # Where its filesystem stands since the disk last grew: :growing, :failed, :room (space it doesn't use) or nil.
   def state

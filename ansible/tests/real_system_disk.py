@@ -6,6 +6,7 @@ container; CI does (Infra CI, "Volume scripts on real mounts"). The name keeps i
     sudo python3 ansible/tests/real_system_disk.py
 
 The system is mounted at /mnt/opwsys. What would change the machine itself is stood in for: systemctl and update-initramfs."""
+import fcntl
 import json
 import os
 import shutil
@@ -33,6 +34,7 @@ GPT_LAST = ("gpt", "/dev/sda14 : start=1MiB, size=4MiB, type=21686148-6449-6E6F-
 DOS_LAST = ("dos", "start=1MiB, size=32MiB, type=83\nstart=33MiB, type=83\n", {"root": 2})
 DOS_LOGICAL = ("dos", "start=1MiB, size=32MiB, type=83\nstart=33MiB, type=5\nstart=34MiB, type=83\n", {"root": 5})
 LVM_LOGICAL = ("dos", "start=1MiB, size=32MiB, type=83\nstart=33MiB, type=5\nstart=34MiB, type=8e\n", {"pv": 5})
+LVM_WHOLE = (None, "", {"pv": None})  # no partition table at all
 LVM_GPT = ("gpt", "start=1MiB, size=32MiB, type=uefi\nstart=33MiB, type=lvm\n", {"pv": 2})
 # fleet's own (2026-12-23), to the sector: Debian's installer on 16 GB, then grown to 40 GB, its swap an odd size, its
 # extended partition two sectors before it.
@@ -61,7 +63,11 @@ class RealSystemDiskTest(unittest.TestCase):
         self.bin = self.dir / "bin"
         self.bin.mkdir()
         self.stand_in("systemctl", "exit 0")
-        self.stand_in("update-initramfs", f'echo "$*" >> {self.dir}/initramfs; cp {ROOT}/etc/initramfs-tools/conf.d/resume {self.dir}/booted 2>/dev/null; [ ! -e {self.dir}/initramfs-fails ]')
+        # Each boot file has what the last update wrote, and each update says whether apt could have been at work meanwhile.
+        self.stand_in("lsinitramfs", 'grep -q "^good" "$1" || { echo "cpio: premature end of archive" >&2; exit 2; }; printf ".\\nbin\\ninit\\n"')
+        (self.dir / "busy.py").write_text(f"import fcntl\nfor name in ('lock-frontend', 'lock'):\n    f = open('{ROOT}/var/lib/dpkg/' + name, 'a')\n    try:\n        fcntl.lockf(f, fcntl.LOCK_EX | fcntl.LOCK_NB)\n        print('free')\n    except OSError:\n        print('held')\n")
+        self.stand_in("update-initramfs", f'echo "$*" >> {self.dir}/initramfs; cp {ROOT}/etc/initramfs-tools/conf.d/resume {self.dir}/booted 2>/dev/null; python3 {self.dir}/busy.py >> {self.dir}/locks; [ ! -e {self.dir}/initramfs-fails ] || exit 1; '
+                      f'for f in {ROOT}/boot/initrd.img-*; do if [ -e {self.dir}/initramfs-breaks ]; then echo half > $f; else echo good > $f; fi; done; rm -f {self.dir}/initramfs-breaks')
 
     def stand_in(self, tool, body):
         (self.bin / tool).write_text(f"#!/bin/sh\n{body}\n")
@@ -72,18 +78,20 @@ class RealSystemDiskTest(unittest.TestCase):
         shutil.rmtree(self.dir)
 
     def part(self, number):
-        return f"{self.device}p{number}"
+        return f"{self.device}p{number}" if number else self.device
 
     def lay_out(self, layout, fs="ext4"):
         self.stop()  # one that failed before may have left its own
-        (self.dir / "initramfs").unlink(missing_ok=True)
+        for had in ("initramfs", "locks", "booted"):
+            (self.dir / had).unlink(missing_ok=True)
         self.fs, self.layout = fs, layout
         label, lines, self.numbers = layout[:3]
         self.small, self.big = layout[3] if len(layout) == 4 else (SMALL * (2 if fs == "xfs" else 1), BIG + (SMALL if fs == "xfs" else 0))  # XFS takes no less than 300 MB
         with open(self.image, "wb") as f:
             f.truncate(self.small)
         table = "\n".join(lines.splitlines()).replace("/dev/sda", f"{self.image}")
-        sh("sfdisk", self.image, input=f"label: {label}\n{table}\n")
+        if label:
+            sh("sfdisk", self.image, input=f"label: {label}\n{table}\n")
         self.code = None
         if label == "dos":  # GRUB's, in the first sector and between it and the first partition
             self.code = [(0, os.urandom(440)), (512, os.urandom(MIB - 512))]
@@ -104,6 +112,9 @@ class RealSystemDiskTest(unittest.TestCase):
         ROOT.mkdir(exist_ok=True)
         sh("mount", root, ROOT)
         (ROOT / "etc/initramfs-tools/conf.d").mkdir(parents=True)
+        (ROOT / "boot").mkdir()
+        for kernel in ("6.12.1", "6.12.9"):
+            (ROOT / f"boot/initrd.img-{kernel}").write_text("good\n")
         lines = ["# made by the installer", f"UUID={self.uuid(root)} / {fs} errors=remount-ro 0 1"]
         if "swap" in self.numbers:
             swap = self.part(self.numbers["swap"])
@@ -131,7 +142,7 @@ class RealSystemDiskTest(unittest.TestCase):
         if shutil.which("udevadm"):
             sh("udevadm", "settle", check=False)
         time.sleep(0.2)
-        if not list(Path("/sys/class/block").glob(Path(self.device).name + "p*")):  # a kernel that can't read tables itself
+        if self.layout[0] and not list(Path("/sys/class/block").glob(Path(self.device).name + "p*")):  # a kernel that can't read tables itself
             sh("partx", "--add", self.device)
 
     def bigger(self):
@@ -201,10 +212,10 @@ class RealSystemDiskTest(unittest.TestCase):
     def grown(self, done, at_least):
         self.assertEqual((done.returncode, done.stdout), (0, "changed\n"), done.stderr)
         self.whole(at_least)
-        table = sh("sfdisk", "--dump", self.device).stdout
+        table = sh("sfdisk", "--dump", self.device, check=False).stdout
         again = self.script()
         self.assertEqual((again.returncode, again.stdout), (0, ""), again.stderr)  # nothing left to do, so nothing is done
-        self.assertEqual(sh("sfdisk", "--dump", self.device).stdout, table)
+        self.assertEqual(sh("sfdisk", "--dump", self.device, check=False).stdout, table)
         self.assertEqual((self.read()["unused"], self.read()["why"]), (0, None))
 
     def whole(self, at_least):
@@ -221,6 +232,8 @@ class RealSystemDiskTest(unittest.TestCase):
         self.assertIn("-u -k all", (self.dir / "initramfs").read_text())
         self.assertFalse(Path(self.part(self.numbers["swap"])).exists())
         self.assertFalse(list(ROOT.glob("**/*.opw-new")))
+        self.assertEqual(set((self.dir / "locks").read_text().split()), {"held"})  # apt couldn't be writing the same files
+        self.assertEqual({f.read_text() for f in (ROOT / "boot").iterdir()}, {"good\n"})
 
     def killed(self, step):
         done = self.script(die=step)
@@ -318,7 +331,64 @@ class RealSystemDiskTest(unittest.TestCase):
         fails("sfdisk failed: no")
         self.assertEqual((self.dir / "booted").read_text(), self.resume)
         (self.bin / "sfdisk").unlink()
+        (self.dir / "initramfs-breaks").touch()
+        fails("the boot file initrd.img-6.12.1 can't be read after update-initramfs")
+        self.assertEqual({f.read_text() for f in (ROOT / "boot").iterdir()}, {"good\n"})
         self.grown(self.script(), FLEET_GB)
+
+    def test_stops_with_nothing_done_while_apt_is_at_work(self):
+        self.lay_out(FLEET)
+        self.bigger()
+        table = sh("sfdisk", "--dump", self.device).stdout
+        (ROOT / "var/lib/dpkg").mkdir(parents=True)
+        for name in ("lock-frontend", "lock"):
+            with open(ROOT / "var/lib/dpkg" / name, "a") as lock:
+                fcntl.lockf(lock, fcntl.LOCK_EX)
+                done = self.script()
+                self.assertEqual((done.returncode, done.stderr), (1, "opw-system-disk: apt is installing something now: try again later\n"))
+                self.assertEqual((self.swaps(), (ROOT / "etc/fstab").read_text(), sh("sfdisk", "--dump", self.device).stdout), ([self.part(5)], self.fstab, table))
+                self.assertFalse(SWAPFILE.exists() or (ROOT / "var/lib/opw").exists() or (self.dir / "initramfs").exists())
+        self.grown(self.script(), FLEET_GB)
+
+    def test_keeps_what_others_wrote_meanwhile(self):
+        """A volume added between two runs, whose line in fstab is its only way to be mounted, and a note in the resume file."""
+        volume = "LABEL=opw-data /srv/data ext4 defaults,nofail 0 2\n"
+        fstab, resume = ROOT / "etc/fstab", ROOT / "etc/initramfs-tools/conf.d/resume"
+        tools = {tool: shutil.which(tool) for tool in ("sfdisk", "blkid")}
+
+        def refused():
+            self.stand_in("sfdisk", f'case "$*" in *--no-act*) echo "no" >&2; exit 1 ;; esac; exec {tools["sfdisk"]} "$@"')
+            return "sfdisk failed: no"
+
+        def hibernating():
+            (ROOT / "etc/default").mkdir()
+            (ROOT / "etc/default/grub").write_text('GRUB_CMDLINE_LINUX="resume=UUID=x"\n')
+            return "swap is in the way, and is set up for hibernation"
+
+        def in_the_way():
+            self.stand_in("blkid", f'case "$*" in *"-s TYPE"*) echo ext4 ;; *) exec {tools["blkid"]} "$@" ;; esac')
+            return "is in the way"
+
+        for stops in (refused, hibernating, in_the_way):
+            with self.subTest(stops=stops.__name__):
+                self.lay_out(FLEET)
+                self.bigger()
+                self.killed("initramfs")
+                for path, line in ((fstab, volume), (resume, "# a note\n")):
+                    path.write_text(path.read_text() + line)
+                words = stops()
+                done = self.script()
+                for tool in tools:
+                    (self.bin / tool).unlink(missing_ok=True)
+                self.assertEqual((done.returncode, words in done.stderr), (1, True), done.stderr)
+                self.assertEqual((fstab.read_text(), resume.read_text()), (self.fstab + volume, self.resume + "# a note\n"))
+                self.assertFalse(SWAPFILE.exists() or (ROOT / "var/lib/opw/system-disk.json").exists())  # nor is it left halfway
+                if stops is not in_the_way:  # there the partition doesn't look like swap, so it isn't turned on
+                    self.assertEqual(self.swaps(), [self.part(5)])
+                shutil.rmtree(ROOT / "etc/default", ignore_errors=True)
+                self.assertEqual(self.script().returncode, 0)
+                self.assertEqual((fstab.read_text(), resume.read_text()), ("".join(self.fstab.splitlines(True)[:2]) + LINE + "\n" + volume, "RESUME=none\n# a note\n"))
+                self.stop()
 
     def each_step(self, layout, steps, then, at_least=600, killed=lambda: None, started=lambda: None):
         for step in steps:
@@ -390,7 +460,7 @@ class RealSystemDiskTest(unittest.TestCase):
 
     @unittest.skipUnless(os.environ.get("OPW_NEED_LVM") or lvm_works(), "no device-mapper in this kernel")
     def test_lvm(self):
-        for layout in (LVM_LOGICAL, LVM_GPT):
+        for layout in (LVM_LOGICAL, LVM_GPT, LVM_WHOLE):
             with self.subTest(layout=layout[1]):
                 self.lay_out(layout)
                 free = self.free()

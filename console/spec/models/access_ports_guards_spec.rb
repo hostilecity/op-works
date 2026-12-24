@@ -34,6 +34,12 @@ RSpec.describe "Tenants' access files elsewhere" do
       expect(retire.refusal).to eq("stg-shadetree already has a change waiting (##{ChangeRequest.find_by(kind: 'retire').id}): finish it first.")
       ChangeRequest.find_by(kind: "retire").update!(state: "rejected")
       expect(retire.refusal).to eq("Tenant shadetree's rules have a change waiting (##{change.id}) that stg-shadetree is in: finish it first, so it leaves them with it.")
+      # Failed, it keeps its rules: a new change of the file would drop them.
+      change.failed!(from: "proposing", message: "git clone exited with status 128")
+      expect(change.reload.replan?).to be(true)
+      expect(retire.refusal).to start_with("Tenant shadetree's rules have a change waiting (##{change.id})")
+      expect(RenameRequest.new(instance: placed_vm!("shadetree", "prod-shadetree"), name: "prod-2").send(:open_change)).to eq(change)
+      expect(TenantAccessRequest.new(tenant: shadetree)).to be_joining
     end
 
     it "waits for an open migration of its tenant's files, which deletes the VM's own file too" do

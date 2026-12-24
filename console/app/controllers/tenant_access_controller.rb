@@ -3,9 +3,9 @@
 # added to the one waiting for approval; and the one change that moves its VMs' own access files into it
 # (AccessMigration). A refused form is shown again on the Access tab it came from (origin: a tenant's key), drawer open.
 #
-# The drawers send a source as "tenant:fleet", targets as "<vm>/<port>" with each WAN port by target, and an outbound
-# destination as "alias:<name>" (this tenant's egress) or "port:<tenant>:<vm>/<port>" (a rule from this tenant in that
-# tenant's file).
+# The drawers send a source as "tenant:fleet", targets as "<vm>/<port>" with each WAN port by target, and an outbound rule's
+# aliases by name (this tenant's egress, a rule each) or its destination as "port:<tenant>:<vm>/<port>" (a rule from this
+# tenant in that tenant's file).
 class TenantAccessController < ApplicationController
   include ShowsTenantPage
 
@@ -13,7 +13,7 @@ class TenantAccessController < ApplicationController
 
   def change
     form = params[:tenant_access_request].is_a?(ActionController::Parameters) ? params[:tenant_access_request] : ActionController::Parameters.new
-    values = form.permit(:operation, :source, :id, :reason, :alias, :ports, :protocol, :destination, :source_tenant, :target, targets: [], wan_ports: {}).to_h
+    values = form.permit(:operation, :source, :id, :reason, :alias, :ports, :protocol, :destination, :source_tenant, :target, targets: [], aliases: [], wan_ports: {}).to_h
     tenant, operation = @tenant, values.delete("operation")
     tenant, operation, values = outbound(values) if operation == "outbound"
     @access_attempt = TenantAccessRequest.new(tenant:, operation:, params: values)
@@ -37,10 +37,11 @@ class TenantAccessController < ApplicationController
     @tenant = Tenant.current.networked.find_by(key: params[:name].to_s) or raise ActionController::RoutingError, "no tenant #{params[:name].to_s.first(64)}"
   end
 
-  # An outbound rule: to an alias, this tenant's egress; to another tenant's VM port, a rule from this tenant there.
+  # Outbound rules: to aliases, this tenant's egress; to another tenant's VM port, a rule from this tenant there. The
+  # destination type picked says which, whatever is left selected under the other one.
   def outbound(values)
     kind, rest = values.delete("destination").to_s.split(":", 2)
-    return [ @tenant, "egress", values.merge("alias" => rest.to_s) ] if kind == "alias"
+    return [ @tenant, "egress", values.slice("aliases", "ports", "protocol") ] unless (params[:destination_type].presence || kind) == "port"
 
     key, target = rest.to_s.split(":", 2)
     other = Tenant.current.networked.find_by(key: key.to_s) || @tenant

@@ -32,22 +32,30 @@ Also refused: RAID, encryption, another filesystem, a volume group on more than 
 1. The partition table is saved in `/var/lib/opw/system-disk.table`, and shown in the run's log.
 2. The swap file is made and turned on, when root has room for it and 200 MB more. So the instance is never without swap.
 3. fstab names the swap file, with `nofail`. The swap partition is turned off.
-4. The boot files stop looking for the swap partition (`RESUME=none`, `update-initramfs`).
+4. The boot files stop looking for the swap partition (`RESUME=none`, `update-initramfs`), and each is read (`lsinitramfs`).
 5. One write of the partition table takes the swap partition out, and its extended partition, and makes root longer.
 6. The kernel is told, and the filesystem grows.
 
-**Whatever fails before step 5 is put back as it was.** After it, the next run finishes.
+**Whatever fails before step 5 is put back.** So is what an earlier run left halfway, when this one is refused. Only the script's own lines in fstab and the resume file are touched: someone else may have added one meanwhile, such as a volume's. After step 5, the next run finishes.
+
+**It holds apt's and dpkg's locks** from before the first change until after the last, and stops with nothing done while they are taken ("apt is installing something now: try again later"). A kernel update at the same moment would write the same boot files.
 
 **When root is too full for the swap file,** the file and step 4 come last. The instance then has no swap while root grows, what is swapped out must fit in memory, and a restart in between waits half a minute for the old partition. It is refused when it doesn't fit.
 
 ## Before the first one on an instance that matters
 
-The first run is to be on `fleet`, which has no database backup behind it. So:
+The first run that matters is on `fleet`, which has no database backup. So:
 
-1. Take a snapshot of it in ESXi, without its memory. The run only signs in to the instance, so a snapshot doesn't stop it. **A snapshot does stop ESXi from making the disk itself bigger,** so take it after the Grow, not before.
-2. Press **Grow filesystem**, and check the size on its Disks tab and that the app works.
-3. Restart it once, while the snapshot is there. That is the one thing no test has shown.
-4. Remove the snapshot. Until then, leave its other changes: Terraform may see another disk file.
+1. **Try it on `testbox` first:** Grow its system disk, then restart it once.
+2. **Dump `fleet`'s database to another machine:** `ssh engineer@<its DNS name> 'sudo docker exec postgres pg_dumpall --username=postgres' > fleet.sql`. Going back to a snapshot also takes back everything written since. The file holds the data and password hashes, so keep it safe.
+3. **Take a snapshot of it in ESXi,** without its memory. The run only signs in to the instance, so a snapshot doesn't stop it. It does stop ESXi from making the disk itself bigger, so take it after the Grow, not before.
+4. Press **Grow filesystem**. Check the size on its Disks tab, and that the app works.
+5. **Restart it once,** while the snapshot is there.
+6. Remove the snapshot. Until then, leave its other changes: Terraform may see another disk file.
+
+## Said before
+
+"Its swap partition becomes a swap file" stands in the Grow dialog, on the change while it waits for approval, and beside Grow filesystem. The change keeps whether it said so (`moves_swap`). When the disk is first read at the apply, and swap is in the way, the change waits for approval again.
 
 ## The card
 
@@ -60,7 +68,7 @@ The first run is to be on `fleet`, which has no database backup behind it. So:
 
 ## Proven
 
-`ansible/tests/real_system_disk.py`, in Infra CI's "Volume scripts on real mounts": every layout above on loop devices, online, `fleet`'s own to the sector among them. Each is killed after every step, with and without a loss of power, then finished by the next run. After each, what a boot goes by is checked: the boot loader's code, the bootable partition, fstab, and what the boot files wait for. **It boots nothing.**
+`ansible/tests/real_system_disk.py`, in Infra CI's "Volume scripts on real mounts": every layout above on loop devices, online, `fleet`'s own to the sector among them. Root on LVM on a disk with no partition table is there too. Each is killed after every step, with and without a loss of power, then finished by the next run. After each, what a boot goes by is checked: the boot loader's code, the bootable partition, fstab, and what the boot files wait for. **It boots nothing.**
 
 ## Not here
 

@@ -17,6 +17,17 @@ class OpnsenseAlias < ApplicationRecord
 
   def type_label = TYPE_LABELS.fetch(alias_type, alias_type.humanize)
 
+  # Characters that show nothing: every kind of space, and those a font leaves out or draws as one.
+  BLANK = /[\p{Z}\p{C}\p{Default_Ignorable_Code_Point}\u2800]/
+
+  # Its description as an outbound rule's note: what a note keeps, with no character that can't be seen, since it goes into
+  # the tenant's file unread; nil where nothing would show. Cut as Edit note's maxlength counts, in UTF-16 units.
+  def note
+    text = Generated::TenantAccessFile.note(description.to_s.gsub(/\p{Cf}/, ""))
+    text = text.chop while text.encode("UTF-16LE").bytesize > Generated::AccessFile::REASON * 2
+    text.strip unless text.gsub(BLANK, "").empty?
+  end
+
   def self.last_synced_at = maximum(:seen_at)
 
   # Whether OPNsense lists it as one of the owner's.

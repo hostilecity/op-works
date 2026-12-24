@@ -415,6 +415,11 @@ module Runs
 
       SystemDisk.record!(tenant: change.root, name: change.instance_name, reading:)
       refuse_unmerged!(change, "#{change.instance_name}'s filesystem couldn't be grown: #{reading['why']}. Nothing was changed") if reading["why"]
+      return if change.moves_swap || !SystemDisk.new(instance.reload).moves_swap?
+
+      # Not known when it was asked for, so the approval didn't say it.
+      change.update_columns(moves_swap: true)
+      refuse_unmerged!(change, "#{SystemDisk::MOVES_SWAP}. Nothing was changed yet: approve it to go on")
     end
 
     # Once it is applied, its partition and filesystem are grown, in a run of their own (Runs::SystemDiskJob). A failure to

@@ -138,6 +138,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_23_220000) do
     t.string "rename_step", limit: 16
     t.jsonb "unmoved_files", default: [], null: false
     t.string "console_key", limit: 64
+    t.boolean "moves_swap", default: false, null: false
     t.index ["apply_run_id"], name: "index_change_requests_on_apply_run_id"
     t.index ["fleet_run_id"], name: "index_change_requests_on_fleet_run_id"
     t.index ["move_change_request_id"], name: "index_change_requests_on_move_change_request_id"
