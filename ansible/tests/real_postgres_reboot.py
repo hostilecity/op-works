@@ -13,18 +13,20 @@ import tempfile
 import time
 from pathlib import Path
 
-from real_postgres_move import BOOT, PLACED, STATE, SYSTEM, RealMoveTest, root, there
+from real_postgres_move import BOOT, PLACED, STATE, SYSTEM, UNIT, RealMoveTest, root, there
 
 HERE = Path(__file__).resolve()
 JOURNAL = f"{STATE}/journal.json"
 RUNNING = "[ \"$(docker inspect --format '{{.State.Running}}' postgres)\" = true ]"
 POWER = "echo b > /proc/sysrq-trigger"  # restarts at once: nothing is stopped, written out or unmounted
+# The script is held where it is until systemd ends it for the restart: it would be done by then otherwise.
+ORDERLY = f"systemctl kill --signal=STOP {UNIT}.service; systemctl reboot"
 # What to wait for, how it restarts, and where the data must be after it. The last one has moved, so it is the last.
 CUTS = {
     "the copy is tried": (f"grep -q stopping {JOURNAL} && docker ps --quiet --filter name=opw-postgres-move-trial | grep -q .", POWER, SYSTEM),
     "the old folder has its new name": ("[ -d {old} ]", POWER, SYSTEM),
     "PostgreSQL runs from the new place": (f"grep -q switching {JOURNAL} && {RUNNING}", POWER, SYSTEM),
-    "PostgreSQL runs from the new place, told to restart": (f"grep -q switching {JOURNAL} && {RUNNING}", "systemctl reboot", SYSTEM),
+    "PostgreSQL runs from the new place, told to restart": (f"grep -q switching {JOURNAL} && {RUNNING}", ORDERLY, SYSTEM),
     "the new place is accepted": (f"grep -q accepted {JOURNAL}", POWER, PLACED),
 }
 
