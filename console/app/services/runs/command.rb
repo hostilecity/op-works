@@ -16,8 +16,9 @@ module Runs
     # ssh-keygen (openssh-client, in the image): only a rebuild's own volumes run reads the key its first contact pinned
     # and, once that contact has succeeded, replaces one host's pinned key with it (VOLUME-REBUILD,
     # Runs::AnsibleWork#with_rebuilt_host_key).
+    # gpgv: whether a list of ISOs is signed by the key the repository keeps (Runs::ImageSource).
     # ssh: only a reboot's looks at its instance (Runs::RebootJob), one fixed command each.
-    TOOLS = %w[terraform packer ansible-playbook ansible-inventory ansible-galaxy age git ssh-keygen ssh].freeze
+    TOOLS = %w[terraform packer ansible-playbook ansible-inventory ansible-galaxy age git ssh-keygen ssh gpgv].freeze
     BASE_ENV = { "PATH" => "/usr/local/bin:/usr/bin:/bin", "LANG" => "C.UTF-8" }.freeze
     # git options that set configuration or programs: with them git can run anything (an alias with "!", a hook path).
     GIT_REFUSED = /\A(?:-c|--config-env|--exec-path|-C|--upload-pack|--receive-pack|-u)(?:=|\z)|\A-c./

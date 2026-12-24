@@ -8,7 +8,7 @@ module ImageFamilies
   BUILDS = %w[debian].freeze
   VERSION_NUMBER = /\A\d+\.\d+\.\d+\z/
 
-  Family = Data.define(:key, :label, :os, :release, :guest_id, :template, :support_ends, :enabled, :fleet_agent_since) do
+  Family = Data.define(:key, :label, :os, :release, :guest_id, :template, :support_ends, :enabled, :fleet_agent_since, :free_needed_gb) do
     def enabled? = enabled
 
     # Past its support end: not offered for new VMs, and its VMs are warned about.
@@ -77,10 +77,11 @@ module ImageFamilies
     support = Date.iso8601(support.to_s) unless support.is_a?(Date)
     since = values[:fleet_agent_since]
     bad.("fleet_agent_since must be a release like 0.4.2, or empty") unless since.nil? || VERSION_NUMBER.match?(since.to_s)
+    bad.("free_needed_gb must be a number of GB") unless values[:free_needed_gb].is_a?(Integer) && values[:free_needed_gb].positive?
     bad.("label and release are required") if values[:label].to_s.strip.empty? || values[:release].to_s.strip.empty?
 
     Family.new(key:, label: values[:label].to_s, os: values[:os].to_s, release: values[:release].to_s, guest_id: values[:guest_id].to_s,
-               template: values[:template].to_s, support_ends: support, enabled: values[:enabled], fleet_agent_since: since&.to_s)
+               template: values[:template].to_s, support_ends: support, enabled: values[:enabled], fleet_agent_since: since&.to_s, free_needed_gb: values[:free_needed_gb])
   rescue Date::Error
     raise ArgumentError, "config/image_families.yml #{key}: support_ends must be a date (YYYY-MM-DD)"
   end

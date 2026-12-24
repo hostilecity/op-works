@@ -67,7 +67,7 @@
         <tr><th scope="row">Family</th><td><%= @image.family_label %></td></tr>
         <tr><th scope="row">OS version</th><td><%= @image.os_version || "—" %></td></tr>
         <tr><th scope="row">ISO</th><td class="font-mono text-xs break-all"><%= @image.iso_url || "—" %></td></tr>
-        <tr><th scope="row">ISO SHA-256</th><td class="font-mono text-xs break-all"><%= @image.iso_sha256 || "—" %><% if @image.iso_sha256 %><div class="hint font-sans">From Debian's SHA256SUMS; Packer checked the ISO against it before installing.</div><% end %></td></tr>
+        <tr><th scope="row">ISO SHA-256</th><td class="font-mono text-xs break-all"><%= @image.iso_sha256 || "—" %><% if @image.iso_sha256 %><div class="hint font-sans">From <%= ImageFamilies.fetch(@image.family).os == "ubuntu" ? "Ubuntu's SHA256SUMS, whose signature was checked" : "Debian's SHA256SUMS" %>; Packer checked the ISO against it before installing.</div><% end %></td></tr>
         <tr><th scope="row">Template commit</th><td class="font-mono text-xs break-all">
           <% if (url = commit_url(@image.commit_sha)) %><%= link_to @image.commit_sha.first(7), url, class: "text-primary", rel: "noopener noreferrer", target: "_blank" %> <span class="hint font-sans">images/ at this commit</span><% else %><%= @image.commit_sha || "—" %><% end %>
         </td></tr>
