@@ -15,7 +15,7 @@
 <% elsif runner %>
   <%= render "runner_tab", instance:, marketplace:, entry:, read: (read = RunnerRead.for(instance)) %>
 <% else %>
-  <%= render "service_about", instance:, marketplace:, entry: %>
+  <div class="tl in"><%= render "service_about", instance:, marketplace:, entry: %></div>
 <% end %>
 <% if params[:edit] == entry.name && entry.runner? %>
   <%= render "runner_dialog", instance:, marketplace:, entry:, operation: "edit" %>

@@ -731,45 +731,18 @@
     .presets.presets-3 { @apply grid-cols-3; }
   }
 
-  /* A VM's Services tab as a marketplace, its install and remove dialogs, and Request VM's Services step
+  /* A service's install and remove dialogs, and Request VM's Services step
      (SERVICES-MARKETPLACE; mockups services-v3-*.html with services-v3.css). */
   .tab-link .tab-ico { @apply mr-1.5 inline-flex align-[-3px]; }
-  .mk-head { @apply flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1; }
-  .mk-head h2 { @apply text-base font-medium; }
-  .mk-head .aside { @apply flex flex-wrap items-center gap-x-1.5 text-[12.5px] text-muted; }
   .mk-top { @apply flex flex-wrap items-center gap-x-3 gap-y-2.5; }
   .mk-search { @apply relative max-w-[380px] flex-[1_1_260px] max-sm:max-w-none; }
   .mk-search svg { @apply absolute top-[9px] left-2.5 text-muted; }
   .mk-search input { @apply box-border h-9 w-full rounded-md border border-line bg-white pr-3 pl-[34px]; }
-  .mk-seg { @apply inline-flex overflow-hidden rounded-md border border-line bg-white; }
-  .mk-seg a { @apply border-l border-line px-3 py-[7px] text-[13px] whitespace-nowrap text-ink no-underline first:border-l-0; }
-  .mk-seg a[aria-current] { @apply bg-primary-soft font-medium text-primary; }
   .mk-cats { @apply flex flex-wrap gap-1.5; }
   .mk-cat { @apply inline-flex h-[30px] items-center gap-1.5 rounded-full border border-line bg-white px-3 text-[13px] whitespace-nowrap text-ink no-underline; }
   .mk-cat .c { @apply text-xs text-muted; }
   .mk-cat[aria-current] { @apply border-ink bg-ink text-white; }
   .mk-cat[aria-current] .c { @apply text-[#c9d1d9]; }
-  .mk-grp { @apply flex flex-col gap-2.5; }
-  .mk-grp-h { @apply flex items-baseline gap-2.5; }
-  .mk-grp-h h2 { @apply text-[15px] font-medium; }
-  .mk-grp-h span { @apply text-[12.5px] text-muted; }
-  .mk-cards { @apply grid grid-cols-[repeat(auto-fill,minmax(270px,1fr))] gap-3 max-sm:grid-cols-1; }
-  .svc-card { @apply relative flex flex-col gap-2.5 rounded-[10px] border border-line bg-white p-4; }
-  .svc-card.inst { @apply border-[#b9d3f7] shadow-[inset_0_3px_0_var(--color-primary)]; }
-  .svc-card.pend { @apply border-[#e9cf8a] shadow-[inset_0_3px_0_#d29b00]; }
-  .svc-card.fail { @apply border-[#f0c2c2] shadow-[inset_0_3px_0_var(--color-fail)]; }
-  .svc-card.off { @apply bg-[#fafbfc]; }
-  .svc-card-h { @apply flex items-start gap-3; }
-  .svc-card-t { @apply min-w-0 flex-1; }
-  .svc-card-t b { @apply block text-[15px] font-semibold; }
-  .svc-card-t span { @apply text-xs text-muted; }
-  .svc-desc { @apply text-[13px] leading-[1.45] text-[#3a424c]; }
-  .svc-meta { @apply flex flex-wrap gap-x-2.5 gap-y-1 text-[12.5px] text-muted empty:hidden; }
-  .svc-meta span { @apply inline-flex items-center gap-1; }
-  .svc-foot { @apply mt-auto flex flex-wrap items-center gap-2 border-t border-[#eceff2] pt-2.5; }
-  .svc-foot .note { @apply min-w-0 flex-[1_1_120px] text-[12.5px] text-muted; }
-  .svc-foot .act { @apply ml-auto; }
-  .svc-card.fail .svc-foot .note { @apply order-last basis-full; }
   .svc-ico { @apply inline-flex size-10 flex-none items-center justify-center rounded-[10px] bg-[#455a64] text-white; }
   .svc-ico.sm { @apply size-7 rounded-[7px]; }
   .svc-ico-container { @apply bg-[#1d63b8]; }
@@ -786,6 +759,25 @@
   .svc-pill.warn { @apply bg-[#fff4d6] text-warn-text; }
   .svc-pill.bad { @apply bg-[#fdecec] text-fail; }
   .svc-pill.info { @apply bg-primary-soft text-primary-dark; }
+  /* A tab of an instance's page in the approved look (NEW-LOOK): .tl without a page's margins, in the page's own. */
+  .tl.in { flex: none; margin: 0; padding: 0; background: none; }
+  .tl .note { color: #5f6368; font-size: 13px; }
+  .tl .note + *, .tl * + .note { margin-top: 10px; }
+  .tl .fa { display: grid; grid-template-columns: minmax(0, 34%) minmax(0, 1fr); gap: 9px 18px; }
+  .tl .fa dt { color: #5f6368; }
+  .tl .fa dd { overflow-wrap: anywhere; }
+  .tl .fa + .set, .tl .note + .set { margin-top: 18px; border-top: 1px solid #e9edf1; }
+  .tl .card > .det { border-top: 1px solid #e9edf1; margin-top: 14px; padding-top: 14px; }
+  .tl .checked { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin-bottom: 20px; }
+  .tl .checked .do { margin-left: auto; display: flex; flex-wrap: wrap; gap: 10px; }
+  .tl .c-sv { grid-template-columns: minmax(0, 1.9fr) minmax(130px, .8fr) minmax(170px, 1fr) 152px; }
+  .tl .c-sv .act { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+  .tl .c-sv .why { grid-column: 1 / -1; margin: 12px 0 0 56px; color: #3c4043; font-size: 13px; }
+  @media (max-width: 960px) {
+    .tl .c-sv .act { justify-content: flex-start; }
+    .tl .c-sv .why { order: 2; margin: 0; }
+    .tl .checked .do { margin-left: 0; }
+  }
   /* The Settings tab's cards (mockups settings-tab*.html): a setting's name, its state and its action on one line, and
      under a hairline what else to know, or its progress or failure. On a phone, the name is above the state. */
   .settings { @apply flex max-w-[760px] flex-col gap-3; }

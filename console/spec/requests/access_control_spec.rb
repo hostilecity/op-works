@@ -59,8 +59,8 @@ RSpec.describe "Cloudflare Access", :signed_in, type: :request do
   describe "the marketplace card and Install" do
     it "offers Install on a new tenant's instance, refusing it until the token is checked, has both permissions and the account has One-time PIN" do
       get instance_path(vm, tab: "services")
-      card = page.css("article.svc-card").find { _1.at_css("b").text == "Cloudflare Access" }
-      expect(card.at_css(".svc-pill").text).to eq("Available")
+      card = page.css("li.c-sv").find { _1.at_css("strong").text == "Cloudflare Access" }
+      expect(card.at_css(".stt").text).to eq("Available")
       expect(card.text).to include("Security", "a one-time PIN to allowed email addresses")
       expect(card.at_css("a#install_cloudflare_access")["href"]).to eq(instance_path(vm, tab: "services", install: "cloudflare_access"))
 
@@ -113,7 +113,7 @@ RSpec.describe "Cloudflare Access", :signed_in, type: :request do
       expect(AuditEvent.where(action: "access_list.saved").sole.changeset).to eq("addresses" => [ [], [ "owner@example.com" ] ])
 
       get instance_path(vm, tab: "services")
-      expect(page.css("article.svc-card").find { _1.at_css("b").text == "Cloudflare Access" }.at_css(".svc-pill").text).to eq("Installing")
+      expect(page.css("li.c-sv").find { _1.at_css("strong").text == "Cloudflare Access" }.at_css(".stt").text).to start_with("Installing")
       get instance_path(vm, tab: "services", install: "cloudflare_access")
       expect(dialog).to be_nil # only while it's available
 
@@ -133,8 +133,8 @@ RSpec.describe "Cloudflare Access", :signed_in, type: :request do
     it "isn't offered in a legacy tenant's root, and asks for the State bucket" do
       old = Instance.create!(tenant: "legacy/fleet", name: "fleet", address: "module.fleet", in_git: true, in_state: true, power_state: "on")
       get instance_path(old, tab: "services")
-      card = page.css("article.svc-card").find { _1.at_css("b").text == "Cloudflare Access" }
-      expect(card.at_css(".svc-pill").text).to eq("Not offered")
+      card = page.css("li.c-sv").find { _1.at_css("strong").text == "Cloudflare Access" }
+      expect(card.at_css(".stt").text).to start_with("Not offered")
       expect(card.text).to include("generated in a new tenant's root: move fleet into a tenant first")
 
       checked!
@@ -309,7 +309,7 @@ RSpec.describe "Cloudflare Access", :signed_in, type: :request do
                                    { "tenant_root" => { "tenant" => "shadetree", "file" => "variables.tf", "bucket" => "tf-state-example", "access" => false } } ])
       expect(change.roots).to eq([ "shadetree" ])
       get instance_path(vm, tab: "services")
-      expect(page.css("article.svc-card").find { _1.at_css("b").text == "Cloudflare Access" }.at_css(".svc-pill").text).to eq("Removing")
+      expect(page.css("li.c-sv").find { _1.at_css("strong").text == "Cloudflare Access" }.at_css(".stt").text).to start_with("Removing")
       change.update!(state: "applied", merge_sha: "f" * 40, merged_at: Time.current)
       get tab_path
       expect(page.css("nav[aria-label] a.tab-link").map { _1.text.squish }).not_to include("Access Control")

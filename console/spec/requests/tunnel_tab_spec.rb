@@ -77,9 +77,9 @@ RSpec.describe "Tunnel tab", :signed_in, type: :request do
     InstanceService.create!(tenant: "apps", name: "cloudflared", state: "generated", services: {}, commit_sha: "a" * 40, synced_at: now)
     get instance_path(vm, tab: "services")
     dump("tunnel-marketplace")
-    card = page.css("article.svc-card").find { _1.at_css("b").text == "Cloudflare Tunnel" }
-    expect(card.at_css(".svc-meta").text).to eq("Needs outbound to Cloudflare: 7844 tcp and udp, 443")
-    expect(card.at_css(".svc-card-t span").text).to eq("Networking")
+    card = page.css("li.c-sv").find { _1.at_css("strong").text == "Cloudflare Tunnel" }
+    expect(card.at_css(".ce small").text).to eq("Needs outbound to Cloudflare: 7844 tcp and udp, 443")
+    expect(card.at_css(".ce").text).to start_with("Networking")
 
     allow(ChangeRequest).to receive(:tenant_access_state).with("apps").and_return({ "egress" => [ { "alias" => "Cloudflare", "ports" => "443", "protocol" => "TCP" },
                                                                                                    { "alias" => "debian", "ports" => "80:443", "protocol" => "TCP" } ] })
