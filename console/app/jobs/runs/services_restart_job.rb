@@ -30,7 +30,7 @@ module Runs
 
     DOCKER_DOWN = "Docker didn't start again, so none of its containers run.".freeze
     # How the summary of one that stopped before it touched a container ends, or is.
-    NOTHING = /[Nn]othing was restarted\.\z|isn't there any more\.\z|so it wasn't restarted\.\z|was replaced by [^ ]+?(, which isn't running: .+)?\.\z|\ADocker isn't running\.\z/
+    NOTHING = /[Nn]othing was restarted\.\z|isn't there any more\.\z|so it wasn't restarted\.\z|was replaced by [^ ]+?(, which (isn't running|is paused): .+)?\.\z|\ADocker isn't running\.\z/
 
     # Whether a finished restart may have touched a container: its play began, as its log says however it ended, and it
     # isn't known to have stopped before that.

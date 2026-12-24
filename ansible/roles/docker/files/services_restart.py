@@ -16,8 +16,8 @@ OPNsense's Unbound answers through the tenant's DNS rule, so the check needs no 
 
 1. Lists the long-lived containers: running ones with a restart policy of always or unless-stopped, or Kamal's labels
    (service, and role for an app), never one started with --rm. Those an earlier run stopped and didn't start again
-   (it stopped part way, or a start failed) are kept in STATE and added, so a Retry starts them, unless a newer one took
-   their place (newer). The restart of one container keeps its own there too. When dockerd is down,
+   (it stopped part way, or a start failed) are kept in STATE and added, so a Retry starts them, unless another took
+   their place (replaced_by). The restart of one container keeps its own there too. When dockerd is down,
    nothing is listed or stopped: it is restarted first, and the list is taken once it runs.
 2. Stops them in reverse order: kamal-proxy, then the apps, then their dependencies.
 3. Restarts docker.service and waits until systemd says it's active and docker info answers. If it doesn't within
@@ -245,14 +245,17 @@ def created(container):
     return second, fraction.ljust(9, "0")
 
 
-def newer(container, everything, saved):
-    """The one that replaced it, or None. The one rule of what is never started: a container that is down, while a newer one of
-    the same identity is up, paused or saved (a restart left it down). A newer one that is only stopped is a deploy that
-    failed: Kamal stops it and leaves it there, and the older one is the release that works."""
+def replaced_by(container, everything, saved):
+    """The one in its place, or None. The one rule of what is never started: a container that is down, while another of the
+    same identity is up, or a newer one is paused or saved (a restart left it down). An older one that is up is a rollback.
+    A newer one that is only stopped is a deploy that failed: Kamal stops it and leaves it there, and the older one is the
+    release that works."""
     mine = identity(container)
     if not mine or is_up(container):
         return None
-    found = [c for c in everything if identity(c) == mine and created(c) > created(container) and (is_up(c) or status(c) == "paused" or c["Id"] in saved)]
+    others = [c for c in everything if c["Id"] != container["Id"] and identity(c) == mine]
+    found = [c for c in others if is_up(c)] or \
+        [c for c in others if created(c) > created(container) and (status(c) == "paused" or c["Id"] in saved)]
     return max(found, key=created, default=None)
 
 
@@ -260,7 +263,8 @@ def replaced_words(container, by):
     words = name_of(container) + " was replaced by " + name_of(by)
     if is_up(by):
         return words
-    return words + ", which isn't running: restart that one" + (", or deploy again" if kind(by) == "app" else "")
+    words += ", which is paused: unpause it by hand" if status(by) == "paused" else ", which isn't running: restart that one"
+    return words + (", or deploy again" if kind(by) == "app" else "")
 
 
 def every_container():
@@ -269,10 +273,10 @@ def every_container():
 
 def listed(ids, saved):
     """The long-lived containers among those running (ids) and those an earlier run stopped and didn't start (saved),
-    in order. None that a newer one replaced."""
+    in order. None that another replaced, which so leaves the list."""
     everything = every_container()
     wanted = {*ids, *saved}
-    return ordered(c for c in everything if c["Id"] in wanted and long_lived(c) and not newer(c, everything, saved))
+    return ordered(c for c in everything if c["Id"] in wanted and long_lived(c) and not replaced_by(c, everything, saved))
 
 
 def host_resolv():
@@ -293,12 +297,18 @@ def restart_one(name, wanted, retry=False):
     if not retry and not is_up(found[0]):
         return {"docker": {"active": True}, "containers": [], "error": wanted + " isn't running, so it wasn't restarted"}
     saved = load_state()
-    by = newer(found[0], every_container(), saved)
+    everything = every_container()
+    by = replaced_by(found[0], everything, saved)
     if by:
+        if is_up(by) and found[0]["Id"] in saved:
+            save_state([i for i in saved if i != found[0]["Id"]])
         return {"docker": {"active": True}, "containers": [], "error": replaced_words(found[0], by)}
     entry = {"name": wanted, "tier": tier(found[0]), "kind": kind(found[0]), "action": "restarted"}
-    # Saved as one that is down until it is back, for a Restart all or a Retry after this.
-    others = [i for i in saved if i != found[0]["Id"]]
+    # Saved as one that is down until it is back, for a Restart all or a Retry after this. One that is up is the release in
+    # use, after a rollback too, so no other of its identity stays saved: that one would be started in its place if this fails.
+    mine = identity(found[0]) if is_up(found[0]) else None
+    dropped = {found[0]["Id"], *(c["Id"] for c in everything if mine and identity(c) == mine)}
+    others = [i for i in saved if i not in dropped]
     save_state([*others, found[0]["Id"]])
     before = time.monotonic()
     done = sh(["docker", "restart", "--time", str(STOP_SECONDS), found[0]["Id"]], timeout=STOP_SECONDS + 120)
@@ -407,7 +417,7 @@ def read():
             continue
         disk[row.get("Type")] = {"bytes": size_of(row.get("Size")), "freed": size_of(row.get("Reclaimable"))}
     host_text = host_resolv()
-    containers = [dict(described(c, host_text), replaced=bool(newer(c, everything, saved)), digests=digests.get(c.get("Image"), [])) for c in ordered(kept)]
+    containers = [dict(described(c, host_text), replaced=bool(replaced_by(c, everything, saved)), digests=digests.get(c.get("Image"), [])) for c in ordered(kept)]
     return {"active": True, "version": sh(["docker", "version", "--format", "{{.Server.Version}}"]).stdout.strip(),
             "containers": containers[:MOST_CONTAINERS], "more_containers": max(len(containers) - MOST_CONTAINERS, 0), "disk": disk,
             "unused": [{"name": image_name(i), "bytes": i.get("Size")} for i in unused[:MOST_IMAGES]], "unused_count": len(unused)}
