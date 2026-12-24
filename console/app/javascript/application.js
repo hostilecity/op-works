@@ -28,3 +28,12 @@ document.addEventListener("turbo:before-fetch-request", ({ detail: { fetchOption
   if (performance.now() - active <= ACTIVE_MS || fetchOptions.method.toUpperCase() !== "GET" || fetchOptions.headers["X-Sec-Purpose"] === "prefetch") return
   fetchOptions.headers["X-Page-Refresh"] = "1"
 })
+
+// A live refresh leaves an open dialog as it is once the person has changed something in it: what they typed or chose, its
+// focus, and what its script shows for that. The server checks all of it when it is sent. Nothing is stored: it goes with
+// the dialog. One they haven't touched follows the refresh, as the page does.
+const touched = new WeakSet()
+const touch = ({ target }) => { const dialog = target.closest?.("dialog[open]"); if (dialog) touched.add(dialog) }
+for (const type of ["input", "change"]) document.addEventListener(type, touch, { capture: true, passive: true })
+document.addEventListener("click", (event) => { if (event.target.closest?.("button[type=button]")) touch(event) }, { capture: true, passive: true })
+document.addEventListener("turbo:before-morph-element", (event) => { if (touched.has(event.target)) event.preventDefault() })
