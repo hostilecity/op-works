@@ -242,6 +242,31 @@ class RetryTest(RunTest):
             restart.save_state(["a"])
         self.assertEqual(target.read_text(), "kept")
 
+    def test_one_that_started_and_died_at_once_is_kept_for_retry(self):
+        docker = Docker(self.containers())
+
+        def dies(argv, timeout=120):
+            done = docker(argv, timeout)
+            if argv[:2] == ["docker", "start"] and argv[-1] == "w":
+                docker.containers["w"]["State"]["Running"] = False
+            return done
+
+        report = self.run_with(dies)
+        self.assertEqual([c["problem"] for c in report["containers"]], [None, "it isn't running after its start", None])
+        self.assertEqual(restart.load_state(), ["w"])
+        self.assertIn("app-web-1", [c["name"] for c in self.run_with(docker)["containers"]])
+        self.assertFalse(Path(restart.STATE).exists())
+
+    def test_after_a_rollback_a_restart_of_all_leaves_the_newer_one_and_drops_it(self):
+        old, new = (container(cid, "app-web-" + cid, labels={"service": "app", "role": "web"}, resolv=self.good, running=cid == "old") for cid in ("old", "new"))
+        old["State"]["Status"], new["State"]["Status"] = "running", "exited"
+        old["Created"], new["Created"] = "2026-12-21T10:00:05Z", "2026-12-21T10:00:06Z"
+        restart.save_state(["new"])
+        docker = Docker([old, new])
+        self.assertEqual([c["name"] for c in self.run_with(docker)["containers"]], ["app-web-old"])
+        self.assertFalse(new["State"]["Running"])
+        self.assertFalse(Path(restart.STATE).exists())
+
     def test_one_that_failed_alone_comes_back_with_a_restart_of_all(self):
         docker = Docker(self.containers(), failing={"w"})
         real = docker.containers["w"]
@@ -419,7 +444,7 @@ class TabTest(unittest.TestCase):
         found["Created"] = at
         return found
 
-    def test_what_is_never_started_a_down_one_whose_newer_one_is_up_paused_or_saved(self):
+    def test_what_is_never_started_a_down_one_while_another_is_up_or_a_newer_one_paused_or_saved(self):
         """One table: "old" is down and was made at :05. Each case is another container, and whether old may start."""
         later, earlier = "2026-12-21T10:00:06.5Z", "2026-12-21T10:00:04Z"
         kamal, compose = self.KAMAL, self.COMPOSE
@@ -431,10 +456,12 @@ class TabTest(unittest.TestCase):
             ("newer and in a restart loop",             kamal, kamal, "restarting", later, False, False),
             ("newer and paused",                        kamal, kamal, "paused", later, False, False),
             ("newer, left down by a restart",           kamal, kamal, "exited", later, True, False),
-            ("older and running",                       kamal, kamal, "running", earlier, False, True),
+            ("older and running: a rollback",           kamal, kamal, "running", earlier, False, False),
+            ("older and in a restart loop",             kamal, kamal, "restarting", earlier, False, False),
+            ("older and paused",                        kamal, kamal, "paused", earlier, False, True),
             ("older, left down by a restart",           kamal, kamal, "exited", earlier, True, True),
-            ("newer by a fraction with fewer digits",   kamal, kamal, "running", "2026-12-21T10:00:05.13Z", False, False),
-            ("older by a fraction with fewer digits",   kamal, kamal, "running", "2026-12-21T10:00:05.12Z", False, True),
+            ("newer by a fraction with fewer digits",   kamal, kamal, "paused", "2026-12-21T10:00:05.13Z", False, False),
+            ("older by a fraction with fewer digits",   kamal, kamal, "paused", "2026-12-21T10:00:05.12Z", False, True),
             ("another role",                            kamal, {**kamal, "role": "job"}, "running", later, False, True),
             ("another destination",                     kamal, {**kamal, "destination": "staging"}, "running", later, False, True),
             ("a newer one by Compose",                  compose, compose, "running", later, False, False),
@@ -459,10 +486,38 @@ class TabTest(unittest.TestCase):
     def test_the_words_name_the_newer_one_and_the_way_on(self):
         for labels, state, words in ((self.KAMAL, "running", "old was replaced by new"),
                                      (self.KAMAL, "exited", "old was replaced by new, which isn't running: restart that one, or deploy again"),
+                                     (self.KAMAL, "paused", "old was replaced by new, which is paused: unpause it by hand, or deploy again"),
+                                     (self.COMPOSE, "paused", "old was replaced by new, which is paused: unpause it by hand"),
                                      (self.COMPOSE, "exited", "old was replaced by new, which isn't running: restart that one")):
-            restart.save_state(["new"])
+            # Refused while the newer one is paused or saved, it isn't forgotten; while one is up, it is.
+            saved = ["new"] if state == "running" else ["old"] if state == "paused" else ["old", "new"]
+            restart.save_state(["old", *(["new"] if state != "paused" else [])])
             answer, _ = self.docker([self.made("old", "exited", "2026-12-21T10:00:05Z", labels), self.made("new", state, "2026-12-21T10:00:06Z", labels)])
             self.assertEqual(self.run_with(answer, "x", "old", "retry")["error"], words)
+            self.assertEqual(restart.load_state(), saved)
+
+    def test_a_retry_after_a_rollback_drops_the_newer_one_from_the_list(self):
+        restart.save_state(["z", "new"])
+        answer, calls = self.docker([self.made("old", "running", "2026-12-21T10:00:05Z", self.KAMAL), self.made("new", "exited", "2026-12-21T10:00:06Z", self.KAMAL)])
+        self.assertEqual(self.run_with(answer, "x", "new", "retry")["error"], "new was replaced by old")
+        self.assertEqual(restart.load_state(), ["z"])
+        self.assertFalse([c for c in calls if "restart" in c])
+
+    def test_a_failed_restart_of_a_rolled_back_release_never_brings_the_newer_one_back(self):
+        old, new = self.made("old", "running", "2026-12-21T10:00:05Z", self.KAMAL), self.made("new", "exited", "2026-12-21T10:00:06Z", self.KAMAL)
+        restart.save_state(["z", "new"])
+        answer, _ = self.docker([old, new])
+
+        def fails(argv, timeout=120):
+            if argv[:2] == ["docker", "restart"]:
+                old["State"].update(Status="exited", Running=False)
+                return subprocess.CompletedProcess(argv, 1, "", "")
+            return answer(argv, timeout)
+
+        self.assertEqual(self.run_with(fails, "x", "old")["containers"][0]["problem"], "it didn't start again")
+        self.assertEqual(restart.load_state(), ["z", "old"])
+        with mock.patch.object(restart, "sh", answer):  # the next Restart all
+            self.assertEqual([c["Id"] for c in restart.listed([], restart.load_state())], ["old"])
 
     def test_after_a_cut_off_restart_of_all_the_newer_one_starts_and_the_older_one_never(self):
         restart.save_state(["old", "new"])  # both ran when it began, in the middle of a deploy

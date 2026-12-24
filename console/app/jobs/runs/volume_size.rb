@@ -24,6 +24,13 @@ module Runs
       raise Runs::Failure.new("error", "couldn't read #{change.volume_path}'s size from vSphere (#{e.message.first(200)}): nothing was changed")
     end
 
+    # Whether the datastore has the volume's file.
+    def volume_file?(path)
+      volume_guest.file?(path)
+    rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
+      raise Runs::Failure.new("error", "couldn't look for #{path} on the datastore (#{e.message.first(200)}): nothing was changed", plan_again: true)
+    end
+
     # A Grow, before anything is pushed or applied: the size asked must be more than the size vSphere has.
     def check_volume_size!(change, log, vm: (change.instance_name if change.attached_volume?))
       return unless change.kind == "volume_grow"

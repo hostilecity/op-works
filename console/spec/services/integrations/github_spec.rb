@@ -66,6 +66,19 @@ RSpec.describe Integrations::Github do
     expect { client.open_pull(branch: "b", title: "t", body: "b") }.to raise_error(Runs::Failure, /\AGitHub: couldn't reach api.github.com/)
   end
 
+  it "uses the branch's open pull request when GitHub opened it and its answer was lost" do
+    ours = { number: 7, head: { ref: "console/change-1", repo: { full_name: "hostilecity/op-works" } }, base: { ref: "main" }, state: "open", merged: false, html_url: "https://github.com/hostilecity/op-works/pull/7" }
+    stub_request(:post, "#{api}/pulls").to_return(status: 422, body: { message: "Validation Failed" }.to_json)
+    list = stub_request(:get, "#{api}/pulls?state=open&base=main&head=hostilecity:console/change-1")
+    list.to_return(status: 200, body: [ ours.deep_merge(head: { repo: { full_name: "someone/op-works" } }, number: 6), ours ].to_json)
+    stub_request(:get, "#{api}/pulls/7").to_return(status: 200, body: ours.to_json)
+    rename = stub_request(:patch, "#{api}/pulls/7").with(body: { title: "t", body: "b" }.to_json).to_return(status: 200, body: "{}")
+    expect(client.open_pull(branch: "console/change-1", title: "t", body: "b")).to eq(number: 7, url: "https://github.com/hostilecity/op-works/pull/7")
+    expect(rename).to have_been_requested
+    list.to_return(status: 200, body: "[]")
+    expect { client.open_pull(branch: "console/change-1", title: "t", body: "b") }.to raise_error(Runs::Failure, "GitHub wouldn't open the pull request (HTTP 422: Validation Failed)")
+  end
+
   it "renames the change's own open pull request, and refuses another's or a closed one (ACCESS-V3)" do
     ours = { head: { ref: "console/change-1", repo: { full_name: "hostilecity/op-works" } }, base: { ref: "main" }, state: "open", merged: false, html_url: "https://github.com/hostilecity/op-works/pull/7" }
     read = stub_request(:get, "#{api}/pulls/7").to_return(status: 200, body: ours.to_json)

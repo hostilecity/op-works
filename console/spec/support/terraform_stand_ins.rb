@@ -63,7 +63,8 @@ RSpec.shared_context "terraform stand-ins" do
       for last; do :; done
       case "$1" in
         clone) mkdir -p "$last/tf-config/projects/fleet" "$last/tf-config/projects/shadetree" && cp -R "#{fake}/files/." "$last/" 2>/dev/null; echo "Cloning into '$last'..." ;;
-        rev-parse) case "$3" in HEAD*) cat "#{fake}/head" ;; FETCH_HEAD*) cat "#{fake}/fetch_head" ;; *^1*) cat "#{fake}/parent" ;; esac ;;
+        rev-parse) case "$3" in HEAD*) cat "#{fake}/head" ;; FETCH_HEAD^1*) cat "#{fake}/parent" ;; FETCH_HEAD*) cat "#{fake}/fetch_head" ;; *^1*) cat "#{fake}/parent" ;; esac ;;
+        checkout) case "$*" in *FETCH_HEAD*) [ -f "#{fake}/branch_head" ] && cp "#{fake}/branch_head" "#{fake}/head" ;; esac; true ;;
         commit) cp "#{fake}/next_head" "#{fake}/head" ;;
         push) [ -f "#{fake}/push_fails" ] && { echo "rejected" >&2; exit 1; }; echo "pushed" ;;
       esac
