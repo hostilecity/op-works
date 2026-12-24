@@ -234,7 +234,7 @@ RSpec.describe "The bell", :signed_in, type: :request do
 
     # Review of #403, B: an assignment after the change's own succeeded.
     it "keeps a tenant's later failed assignment by itself, on Other activity and in its count too" do
-      new_tenant!("shop", state: "ready", interface_identifier: "opt9")
+      new_tenant!("shop", state: "ready", root_written: true, interface_identifier: "opt9")
       assign = ->(**attributes) { run(job_type: "tenant_assign", parameters: { "tenant" => "shop", "step" => "assign" }, **attributes) }
       create = change("shop", state: "applied", apply_run: apply)
       create.update_columns(kind: "tenant", root: "network", files: [ { "tenants" => { "tenant" => "shop", "step" => "create", "entries" => [] } } ])

@@ -68,6 +68,14 @@ module NeedsYouHelper
       Item.new(level: :warn, title: "Tenant #{tenant.name}: #{assign ? "assign #{tenant.interface_name} by hand" : step.downcase_first}", tenant: tenant.key,
                detail: ("OPNsense refused the assignment" if assign), href: tenant_path(tenant.name, anchor: target), action: assign ? "Assign" : "Open",
                brief: assign ? [ "Finish setting up #{tenant.name}", "Its network interface needs you", "Assign" ] : [ "Tenant #{tenant.name} waits for you", step, "Open" ])
+    end + needs_you_unprepared
+  end
+
+  # As Tenants says it: Not ready yet.
+  def needs_you_unprepared
+    Tenant.networked.where(state: "ready", root_written: false).includes(:root_change_request).order(:key).select(&:unprepared?).map do |tenant|
+      Item.new(level: :warn, title: "Tenant #{tenant.name}: prepare it for instances", tenant: tenant.key, href: tenant_path(tenant.name, anchor: "root_heading"), action: "Open",
+               brief: [ "Tenant #{tenant.name} isn't ready yet", "Prepare it for instances", "Open" ])
     end
   end
 
@@ -217,7 +225,9 @@ module NeedsYouHelper
     trouble = TROUBLES.fetch(kind)
     first = all.first
     if all.many?
-      return Item.new(level: first.level, title: format(trouble.several, all.size), detail: needs_you_names_of(all.map { _1.instance.name }), href: needs_you_list_path(trouble.list), action: "See them")
+      names = all.map { _1.instance.name }
+      # Every name when no list shows just them.
+      return Item.new(level: first.level, title: format(trouble.several, all.size), detail: trouble.list == :all ? names.to_sentence : needs_you_names_of(names), href: needs_you_list_path(trouble.list), action: "See them")
     end
 
     title = format(trouble.one, first.instance.name)
@@ -276,12 +286,40 @@ module NeedsYouHelper
   def needs_you_unchecked
     return :worker unless Heartbeat.at("worker")&.after?(HealthController::WORKER_STALE_AFTER.ago)
 
-    old = ->(time) { time.nil? || time < TenantsList::STALE_AFTER.ago }
+    old = ->(time, after = TenantsList::STALE_AFTER) { time.nil? || time < after.ago }
     needs_you_rows.select do |row|
       key = [ row.instance.tenant, row.instance.name ]
       services = needs_you_sources.services[key]
-      row.instance.observed_at.nil? || services.nil? || row.disk.level == :none ||
+      measured = needs_you_sources.sizes.fetch(key, []).to_h { [ _1.subject, _1.latest.taken_at ] }
+      mounts = SizeSample.monitored(needs_you_sources.volume_mounts.fetch(key, []))
+      row.instance.observed_at.nil? || services.nil? || mounts.any? { old.(measured[_1], SizeSample::STALE_AFTER) } ||
         (services.any? && services.state == "generated" && old.(needs_you_sources.service_checks[key]&.checked_at)) || (services.backup_policy? && old.(needs_you_sources.backup_checks[key]&.checked_at))
     end.map { _1.instance.name }.presence
+  end
+
+  # Checks whose latest one failed, which the bell leaves to the alerts and to the instances' own signals: what each is
+  # called, and what it is of. Only while there is something left to check: a service since removed isn't.
+  CHECKS = { "integration_check" => "connection test", "service_check" => "services check", "size_check" => "size check", "backup_check" => "backup check", "postgres_read" => "PostgreSQL read", "image_build" => "image build" }.freeze
+  LATER_CHECK = <<~SQL.squish.freeze
+    NOT EXISTS (SELECT 1 FROM runs later WHERE later.job_type = runs.job_type AND later.id > runs.id AND later.state IN ('succeeded', 'failed')
+                AND later.root IS NOT DISTINCT FROM runs.root AND later.parameters = runs.parameters)
+  SQL
+
+  # { "size check" => [ "web-1", "db-1" ] }
+  def needs_you_failed_checks
+    runs = Run.where(state: "failed", job_type: CHECKS.keys - [ "integration_check" ]).where(LATER_CHECK).order(:id).to_a
+    found = Integration.all_providers.select { _1.set_up? && _1.last_check_state == "failed" && _1.status != :untested }.map { [ "integration_check", _1.label ] }
+    found += runs.filter_map { |run| needs_you_check_of(run)&.then { [ run.job_type, _1 ] } }
+    CHECKS.filter_map { |type, words| found.select { _1.first == type }.map(&:last).uniq.presence&.then { [ words, _1 ] } }.to_h
+  end
+
+  # What a failed check is of, or nil when it has nothing left to say.
+  def needs_you_check_of(run)
+    return ImageFamilies.enabled.find { _1.key == run.parameters["image"] }&.label if run.job_type == "image_build"
+    return if needs_you_answered?(run)
+
+    name = needs_you_names.now(run.root, run.parameters["instance"], since: run.created_at)
+    services = needs_you_sources.services[[ run.root, name ]]
+    name if { "service_check" => services&.any?, "backup_check" => services&.backup_policy?, "postgres_read" => services&.services&.key?("postgres") }.fetch(run.job_type, true)
   end
 end

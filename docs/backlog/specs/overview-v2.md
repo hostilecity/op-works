@@ -23,7 +23,7 @@ On the way there he decided:
 
 - A lane each for Public, Protected and Private. One without tenants stays, and says "No tenants".
 - A tenant is a card: its name, its 13 places as on [Tenants](tenants-list-v2.md) and its first instances.
-- One line joins a pair of tenants, with its ports: "443", "443, 5432" or "3 ports". It comes from the inbound rules on main. The arrow points at the one that is reached.
+- One line joins a pair of tenants, with its ports: "443", "443, 5432" or "3 ports". Two that reach each other on different ports say which way each goes: "→5432 ←443". It comes from the inbound rules on main. The arrow points at the one that is reached.
 - Instances still on a legacy network are one card, Legacy, in that network's lane.
 - Pointing at a tenant, or reaching it with Tab, marks its lines.
 - On a phone there are no lines. Each card says "Reaches payments on 5432" or "Reached by shop on 5432". A screen reader gets the same words on any screen.
@@ -54,7 +54,9 @@ On the way there he decided:
 | Services that couldn't be checked; a fleet agent offline | | A fleet agent that hasn't reported lately |
 
 - **"3 instances need a restart" isn't built.** Nothing records that an instance needs one.
-- **Everything is running well** needs a worker that is there, and for each instance a plan, a disk measured and, where it has any, a services check and a backup check, all of the last three days.
+- **Everything is running well** needs a worker that is there, and for each instance a plan, every disk and volume measured and, where it has any, a services check and a backup check, all of the last three days. No integration's connection test, image build or check of an instance may have failed the last time either. What is missing is said under the heading, whatever the count.
+- **A tenant that isn't ready yet**, as Tenants says it, is a thing too.
+- **A change that can be planned again** leads to that change, never to clearing its tenant.
 - **Room for more instances** isn't said: no size is the default one, so there is nothing honest to count in.
 
 **The network** (`NetworkMap`, `NetworkMap::Drawing`) is laid out on the server, as SVG.

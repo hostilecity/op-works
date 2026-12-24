@@ -53,13 +53,23 @@ RSpec.describe "Overview", :signed_in, type: :request do
       expect(said.call).to eq(missed) # its services were never checked
       checked!("web-1")
       expect(said.call).to eq([ "Everything is running well", nil ])
+      ServiceCheck.update_all(checked_at: 4.days.ago) # nor lately
+      expect(said.call).to eq(missed)
+      ServiceCheck.update_all(checked_at: Time.current)
       row.update!(services: { "postgres" => {}, "backup_agent" => {} })
       expect(said.call).to eq(missed) # its backups neither
       BackupCheck.create!(tenant: "shop", name: "web-1", kind: "status", state: "ok", summary: "Fine.", checked_at: 1.hour.ago)
       expect(said.call).to eq([ "Everything is running well", nil ])
+      BackupCheck.update_all(checked_at: 4.days.ago)
+      expect(said.call).to eq(missed)
+      BackupCheck.update_all(checked_at: 1.hour.ago)
       SizeSample.update_all(taken_at: 1.week.ago)
       expect(said.call).to eq(missed)
       SizeSample.update_all(taken_at: Time.current)
+      Volume.create!(tenant: "shop", instance_name: "web-1", name: "data", address: "vsphere_virtual_disk.data", path: "volumes/web-1/data.vmdk", observed_at: Time.current)
+      expect(said.call).to eq(missed) # a volume of its never measured
+      SizeSample.create!(tenant: "shop", name: "web-1", kind: "filesystem", subject: "/srv/data", bytes: 1, capacity: 100, taken_at: SizeSample.maximum(:taken_at))
+      expect(said.call).to eq([ "Everything is running well", nil ])
       row.destroy!
       expect(said.call).to eq(missed)
 
@@ -68,7 +78,58 @@ RSpec.describe "Overview", :signed_in, type: :request do
       Heartbeat.delete_all
       expect(said.call.first).to eq("Nothing needs you")
       change!("web-1")
-      expect(said.call).to eq([ "1 thing needs you", nil ])
+      expect(said.call).to eq([ "1 thing needs you", "The console's worker isn't running, so nothing is being checked." ]) # whatever the count
+      Heartbeat.beat!("worker")
+      expect(said.call).to eq([ "1 thing needs you", missed.last ])
+    end
+
+    it "says which checks failed the last time, which the bell leaves to the alerts" do
+      overview_tenant!("shop")
+      overview_vm!("web-1", "shop")
+      overview_vm!("db-1", "shop")
+      said = lambda do
+        get root_path
+        expect(bell_count).to be_nil
+        [ heading.sole, page.at_css("#unchecked")&.text ]
+      end
+      check = lambda do |type, state = "failed", root: "shop", **parameters|
+        Run.create!(job_type: type, root:, parameters:, state:, failure_reason: ("error" if state == "failed"), finished_at: Time.current, **Run.starter_columns(Audit::SYSTEM))
+      end
+      well = [ "Everything is running well", nil ]
+      failed = ->(words) { [ "Nothing needs you", "The last #{words} failed." ] }
+
+      check.("size_check", tenant: "shop", instance: "web-1")
+      expect(said.call).to eq(failed.("size check of web-1"))
+      check.("size_check", tenant: "shop", instance: "db-1")
+      expect(said.call).to eq(failed.("size checks of web-1 and db-1"))
+      check.("size_check", "running", tenant: "shop", instance: "db-1").update!(finished_at: nil, heartbeat_at: Time.current)
+      expect(said.call).to eq(failed.("size checks of web-1 and db-1")) # one under way hasn't passed yet
+      %w[web-1 db-1].each { check.("size_check", "succeeded", tenant: "shop", instance: _1) }
+      check.("size_check", tenant: "shop", instance: "gone")
+      expect(said.call).to eq(well)
+
+      { "service_check" => "services check", "postgres_read" => "PostgreSQL read", "backup_check" => "backup check" }.each do |type, words|
+        check.(type, tenant: "shop", instance: "db-1")
+        expect(said.call).to eq(well), type # it has nothing of the kind any more
+        services!("db-1", services: { "postgres" => {}, "backup_agent" => {} })
+        checked!("db-1")
+        BackupCheck.create!(tenant: "shop", name: "db-1", kind: "status", state: "ok", summary: "Fine.", checked_at: Time.current)
+        expect(said.call).to eq(failed.("#{words} of db-1"))
+        check.(type, "succeeded", tenant: "shop", instance: "db-1")
+        expect(said.call).to eq(well)
+        InstanceService.find_by!(name: "db-1").update!(state: "none", services: {})
+      end
+
+      check.("image_build", root: nil, image: "ubuntu2604") # not enabled
+      expect(said.call).to eq(well)
+      check.("image_build", root: nil, image: "debian13")
+      expect(said.call).to eq(failed.("image build of Debian 13"))
+      check.("image_build", "succeeded", root: nil, image: "debian13")
+      cloudflare = Integration.for("cloudflare").tap { _1.update!(settings: { "zones" => "example.net" }, credential_box: "box", credential_set_at: 1.day.ago, last_checked_at: Time.current, last_check_state: "failed") }
+      expect(cloudflare).to be_set_up
+      expect(said.call).to eq(failed.("connection test of Cloudflare"))
+      cloudflare.update!(credential_set_at: Time.current + 1.second) # a new credential, not tested yet
+      expect(said.call).to eq(well)
     end
 
     it "counts what the bell counts, on every state" do
@@ -150,7 +211,14 @@ RSpec.describe "Overview", :signed_in, type: :request do
       end
       %w[web-3 web-4 web-5].each { overview_vm!(_1, "shop") && troubles.values.last.(_1) }
       get root_path
+      expect(things.sole[1]).to eq("web-1, web-2, web-3, web-4, and web-5") # its list shows every instance
+      %w[web-1 web-2 web-3 web-4 web-5].each { |name| BackupCheck.where(name:).delete_all && Instance.find_by!(name:).update!(power_state: "off") }
+      BackupCheck.create!(%w[web-1 web-2 web-3 web-4 web-5].map { { tenant: "shop", name: _1, kind: "status", state: "ok", summary: "Fine.", checked_at: Time.current } })
+      get root_path
       expect(things.sole[1]).to eq("web-1, web-2, web-3 and 2 more")
+      InstanceService.update_all(state: "edited", services: { "postgres" => {} })
+      get root_path
+      expect(things.map(&:first)).to eq([ "5 instances are off", "The services of 5 instances were edited by hand" ]) # what they back up isn't the console's to say
     end
 
     # From the review of the Tenants list: a step of his was hidden behind "Setting up" or "Deleting".
@@ -171,6 +239,28 @@ RSpec.describe "Overview", :signed_in, type: :request do
       run.update_columns(state: "running", failure_reason: nil, finished_at: nil)
       get root_path
       expect(things).to eq([])
+    end
+
+    it "leads to the change that can still be planned again, not to clearing its tenant, and to a tenant that isn't ready yet" do
+      shop = new_tenant!("shop", state: "creating")
+      rules = change!("x", root: "network", kind: "tenant", state: "failed", title: "Tenant shop: rules", pr_number: 7, approved_at: 1.hour.ago, failure: "GitHub didn't answer",
+                      files: [ { "tenants" => { "tenant" => "shop", "step" => "assign", "entries" => [] } } ]).tap { _1.update_columns(target_path: Generated::TenantsFile::PATH) }
+      shop.update!(assign_change_request: rules)
+      expect(rules).to be_plan_again
+      get root_path
+      expect(things.map { _1.values_at(2, 3) }).to eq([ [ "Look into it", change_request_path(rules) ] ])
+      expect(page.css(".bell-item").map { [ _1.at_css(".bell-go").text, _1["href"] ] }).to eq([ [ "Try again →", change_request_path(rules) ] ])
+      rules.update_columns(state: "rejected")
+      get root_path
+      expect(things).to eq([ [ "Tenant shop waits for you", "Its setup stopped: clear it", "Open", tenant_path("shop", anchor: "delete") ] ])
+
+      shop.update!(state: "ready", assign_change_request: nil, root_written: false)
+      get root_path
+      expect(things).to eq([ [ "Tenant shop isn't ready yet", "Prepare it for instances", "Open", tenant_path("shop", anchor: "root_heading") ] ])
+      root = change!("y", root: "shop", kind: "tenant_root", state: "applying", title: "Write shop's root", approved_plan_hash: "h")
+      shop.update!(root_change_request: root)
+      get root_path
+      expect(things).to eq([]) # on its way
     end
 
     it "names the tenant whose last rule a change takes away" do
@@ -211,7 +301,7 @@ RSpec.describe "Overview", :signed_in, type: :request do
       card = page.css(".stage .nd").find { _1.at_css("strong").text == "shop" }
       expect([ card["href"], card.at_css(".slots")["aria-label"], card.css(".slots i").size ]).to eq([ tenant_path("shop"), "5 of 13 places used: 5 running", 13 ])
       legacy = page.css(".stage .nd").find { _1.at_css("strong").text == "Legacy" }
-      expect([ legacy["href"], legacy.at_css(".slots")["aria-label"], legacy.css(".slots i").size ]).to eq([ instances_path, "2 instances: 2 running", 2 ])
+      expect([ legacy["href"], legacy.at_css(".slots")["aria-label"], legacy.css(".slots i").size ]).to eq([ legacy_tenant_path("platform"), "2 instances: 2 running", 2 ])
       expect(page.css(".stage .pts text").map(&:text)).to match_array(%w[5432 443 443 443 22])
       expect(page.css(".stage > g:not(.own)").map { _1["aria-hidden"] }).to all(eq("true"))
       # Each card's own lines come right after it, for pointing at it.

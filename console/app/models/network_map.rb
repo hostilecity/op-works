@@ -3,9 +3,10 @@
 # lane of that network's posture. The internet, tunnels and outbound rules to aliases aren't in it (owner, 2026-12-23).
 # Read for every tenant at once; NetworkMap::Drawing places the cards and the lines.
 class NetworkMap
-  # key: a tenant's, or "legacy:<network>". places: as TenantsList has them.
+  # key: a tenant's, or "legacy:<network>". tenant: its key; Legacy's when all of it is one legacy tenant's, else nil.
+  # places: as TenantsList has them.
   Card = Data.define(:key, :name, :posture, :tenant, :places) do
-    def legacy? = tenant.nil?
+    def legacy? = key.start_with?("legacy:")
 
     def names = places.map(&:name)
 
@@ -29,7 +30,7 @@ class NetworkMap
       legacy = @list.legacy_places
       # A network's card stays while a rule lets it in somewhere, or while a rule on one of its instances does.
       networks = Tenants::POSTURES.select { |network| legacy.key?(network) || allowed.any? { |from, to, _| [ from, to ].include?(legacy_key(network)) } }
-      tenants + networks.map { |network| Card.new(key: legacy_key(network), name: networks.many? ? "Legacy #{network}" : "Legacy", posture: network, tenant: nil, places: legacy.fetch(network, [])) }
+      tenants + networks.map { |network| Card.new(key: legacy_key(network), name: networks.many? ? "Legacy #{network}" : "Legacy", posture: network, tenant: @list.legacy_tenants[network], places: legacy.fetch(network, [])) }
     end
   end
 

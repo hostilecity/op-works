@@ -4,16 +4,22 @@ module OverviewHelper
   SHOWN = 8
   SHOWN_ON_PHONE = 4
 
-  # [the heading, the line under it or nil]. It says that all is well only when everything was checked, and lately.
+  # [the heading, the line under it or nil]. It says that all is well only when everything was checked, lately, and no
+  # check failed. What wasn't checked is said whatever the count.
   def overview_heading
     count = needs_you.count
-    return [ "#{pluralize(count, 'thing')} #{count == 1 ? 'needs' : 'need'} you", nil ] if count.positive?
+    under = overview_unchecked.presence
+    return [ "#{pluralize(count, 'thing')} #{count == 1 ? 'needs' : 'need'} you", under ] if count.positive?
 
-    case (unchecked = needs_you_unchecked)
-    when :worker then [ "Nothing needs you", "The console's worker isn't running, so nothing is being checked." ]
-    when Array then [ "Nothing needs you", "Not everything was checked lately on #{needs_you_names_of(unchecked)}." ]
-    else [ needs_you_rows.any? ? "Everything is running well" : "Nothing needs you", nil ]
-    end
+    [ needs_you_rows.any? && under.nil? ? "Everything is running well" : "Nothing needs you", under ]
+  end
+
+  def overview_unchecked
+    unchecked = needs_you_unchecked
+    return "The console's worker isn't running, so nothing is being checked." if unchecked == :worker
+
+    failed = needs_you_failed_checks.map { |check, of| of.one? ? "The last #{check} of #{of.first} failed." : "The last #{check.pluralize} of #{needs_you_names_of(of)} failed." }
+    [ *failed, ("Not everything was checked lately on #{needs_you_names_of(unchecked)}." if unchecked) ].compact.join(" ")
   end
 
   OVERVIEW_MARKS = { fail: %w[bad alert], wait: %w[wait up], warn: %w[warn alert] }.freeze
@@ -34,7 +40,7 @@ module OverviewHelper
   # A posture's [class, icon], as Tenants has them.
   def posture_tile(posture) = TenantsHelper::TENANT_TILES.fetch(posture)
 
-  def network_card_path(card) = card.legacy? ? instances_path : tenant_page_path(card.tenant)
+  def network_card_path(card) = card.tenant ? tenant_page_path(card.tenant) : instances_path
 
   def network_card_names(card) = card.places.empty? ? "No instances#{' yet' unless card.legacy?}" : tenant_names(card)
 

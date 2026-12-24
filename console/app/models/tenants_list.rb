@@ -67,6 +67,12 @@ class TenantsList
   # Instances still on a legacy /24, by its network; nil for those whose network no plan has read (OVERVIEW-V2).
   def legacy_places = (@legacy_places ||= @instances.select { Tenants::Roots.legacy?(_1.tenant) && placed.exclude?(_1.id) }.group_by { legacy_network(_1) }.transform_values { |all| all.map { place(_1) } })
 
+  # The one legacy tenant whose instances are still on a legacy /24, by its network; none for one that several share.
+  def legacy_tenants
+    keys = @instances.select { Tenants::Roots.legacy?(_1.tenant) && placed.exclude?(_1.id) }.group_by { legacy_network(_1) }.transform_values { |all| all.map(&:tenant).uniq }
+    keys.select { |_, all| all.one? }.transform_values(&:first)
+  end
+
   private
 
   def row(tenant)
@@ -132,13 +138,13 @@ class TenantsList
   end
 
   def under_way(tenant)
-    return Status.new(kind: :run, label: "Setting up") if %w[creating awaiting_assignment].include?(tenant.state)
+    return Status.new(kind: :run, label: "Setting up") if %w[creating awaiting_assignment].include?(tenant.state) || (tenant.ready? && !tenant.legacy? && !tenant.root_written? && !tenant.unprepared?)
 
     Status.new(kind: :run, label: "Deleting") if tenant.state == "deleting"
   end
 
   def warned(tenant, rows, places)
-    return Status.new(kind: :warn, label: "Not ready yet", detail: "Prepare it for instances", target: :root) unless tenant.legacy? || tenant.root_written?
+    return Status.new(kind: :warn, label: "Not ready yet", detail: "Prepare it for instances", target: :root) if tenant.unprepared?
 
     found = of_instances(rows, :warn, :warn) || stale(rows) and return found
     left = Tenants::VM_ADDRESSES - places.size

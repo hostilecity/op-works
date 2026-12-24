@@ -37,7 +37,10 @@ class NetworkMap::Drawing
 
     def right = x + (width / 2)
   end
-  Pair = Data.define(:from, :to, :both, :label)
+  # there and back: the ports each way; back is nil when only one reaches the other.
+  Pair = Data.define(:from, :to, :there, :back) do
+    def both = !back.nil?
+  end
 
   def initialize(lanes, reaches)
     @lanes = lanes.values
@@ -61,12 +64,23 @@ class NetworkMap::Drawing
     ports.size <= 2 && said.length <= 11 ? said : "#{ports.size} #{'port'.pluralize(ports.size)}"
   end
 
+  # A line's: its ports, and which way each go when the two ways differ, as "→5432 ←443", or how many each way when
+  # that is too wide for a gutter.
+  def self.words(pair, a, b)
+    return label(pair.there) if pair.back.nil? || pair.back == pair.there
+
+    there, back = a.lane == b.lane ? %w[↓ ↑] : %w[→ ←]
+    there, back = back, there if ([ a.lane, a.row ] <=> [ b.lane, b.row ]).positive?
+    said = [ pair.there, pair.back ].map { label(_1) }
+    said.sum(&:length) > 8 ? "#{pair.there.size} + #{pair.back.size} ports" : "#{there}#{said.first} #{back}#{said.last}"
+  end
+
   private
 
   # One for each two cards, with an arrowhead at both ends when each reaches the other.
   def pairs(reaches)
     reaches.group_by { [ _1.from, _1.to ].sort }.values.map do |both|
-      Pair.new(from: both.first.from, to: both.first.to, both: both.many?, label: self.class.label(both.flat_map(&:ports).uniq.sort_by { |port| [ port.to_i, port ] }))
+      Pair.new(from: both.first.from, to: both.first.to, there: both.first.ports, back: both.second&.ports)
     end
   end
 
@@ -116,9 +130,10 @@ class NetworkMap::Drawing
     # The straight ones first, as their labels have one place.
     routes.sort_by { |pair, a, b| [ stacked?(a, b) ? 0 : 1, (a.lane - b.lane).abs, a.lane, a.row, b.row, pair.to ] }.map do |pair, a, b|
       path, spots = route(pair, a, b, ends)
-      place = room(pair.label, spots, labels)
+      label = self.class.words(pair, a, b)
+      place = room(label, spots, labels)
       labels << place if place
-      Line.new(keys: [ pair.from, pair.to ], path:, ends: [ pair.both, true ], label: pair.label, x: place&.x, y: place&.y)
+      Line.new(keys: [ pair.from, pair.to ], path:, ends: [ pair.both, true ], label:, x: place&.x, y: place&.y)
     end
   end
 

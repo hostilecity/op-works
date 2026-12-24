@@ -46,6 +46,24 @@ RSpec.describe NetworkMap do
     expect(described_class.on(%w[1 2 3 4 5])).to eq("on 5 ports")
   end
 
+  it "leaves out a tenant's rule to itself, and shows an instance that has left the legacy network on its tenant alone" do
+    overview_tenant!("shop")
+    overview_vm!("web-1", "shop")
+    inbound!("shop", "web-1", "443", [ "tenant", "shop" ])
+    expect(map.reaches).to eq([])
+    expect(words).to eq("shop" => nil)
+    overview_tenant!("platform", posture: "protected")
+    overview_vm!("moved", "legacy/platform", network: "tenant")
+    list = TenantsList.new(tenants: Tenant.current.ordered.to_a, instance_rows: [], services: [])
+    expect([ list.legacy_places, list.legacy_tenants ]).to eq([ {}, {} ])
+    again = described_class.new(TenantsList.new(tenants: Tenant.current.ordered.to_a, instance_rows: Instance.current.map { Struct.new(:instance, :chips, :state) { def stopped? = false }.new(_1, [], [ :ok, "Running" ]) }, services: []))
+    expect(again.cards.to_h { [ _1.name, _1.names ] }).to eq("shop" => %w[web-1], "platform" => %w[moved])
+    overview_vm!("old", "legacy/platform", network: "protected")
+    overview_vm!("older", "legacy/fleet", network: "protected")
+    shared = TenantsList.new(tenants: Tenant.current.ordered.to_a, instance_rows: Instance.current.map { Struct.new(:instance, :chips, :state).new(_1, [], [ :ok, "Running" ]) }, services: [])
+    expect([ shared.legacy_places.transform_values(&:size), shared.legacy_tenants ]).to eq([ { "protected" => 2 }, {} ]) # two legacy tenants' own: neither's page
+  end
+
   it "counts an instance's own access file in a tenant as that tenant's" do
     overview_tenant!("shop")
     overview_tenant!("build", posture: "protected")
@@ -92,8 +110,8 @@ RSpec.describe NetworkMap do
 
     # Whether a label covers a card or another label.
     def covered(drawn)
-      labels = drawn.lines.reject { _1.x.nil? }.map { drawing::Label.new(x: _1.x, y: _1.y, width: _1.label.length * 6) }
-      labels.combination(2).select { |a, b| a.hits?(b) } + labels.select { |label| drawn.boxes.any? { label.right > _1.left && label.left < _1.right && label.y.between?(_1.top, _1.top + drawing::HEIGHT) } }
+      labels = drawn.lines.reject { _1.x.nil? }.map { drawing::Label.new(x: _1.x, y: _1.y, width: (_1.label.length * 6) + 16) } # as the page draws them
+      labels.combination(2).select { |a, b| a.hits?(b) } + labels.select { |label| drawn.boxes.any? { label.right > _1.left && label.left < _1.right && label.y + 9 > _1.top && label.y - 9 < _1.top + drawing::HEIGHT } }
     end
 
     it "never crosses a card with a line, nor covers one with a label, whatever the tenants and rules" do
@@ -123,7 +141,10 @@ RSpec.describe NetworkMap do
 
     it "draws one line for two that reach each other, with both arrowheads and all their ports" do
       one = draw([ %w[a b], [], [] ], [ %w[a b 443], %w[b a 22] ])
-      expect(one.lines.sole).to have_attributes(ends: [ true, true ], label: "22, 443", keys: %w[a b])
+      expect(one.lines.sole).to have_attributes(ends: [ true, true ], label: "↓443 ↑22", keys: %w[a b])
+      expect(draw([ %w[a], %w[b], [] ], [ %w[b a 443], %w[a b 5432] ]).lines.sole.label).to eq("←443 →5432") # never as if both went both ways
+      expect(draw([ %w[a], %w[b], [] ], [ %w[a b 443], %w[b a 443] ]).lines.sole).to have_attributes(ends: [ true, true ], label: "443")
+      expect(draw([ %w[a], %w[b], [] ], [ %w[a b 22 80 443], %w[b a 5432] ]).lines.sole.label).to eq("3 + 1 ports")
       expect(draw([ %w[a], %w[b], [] ], [ %w[a b 443] ]).lines.sole.ends).to eq([ false, true ])
       expect([ %w[443], %w[443 5432], %w[22 80 443], %w[8000-8010 9000-9010] ].map { drawing.label(_1) }).to eq([ "443", "443, 5432", "3 ports", "2 ports" ])
     end
