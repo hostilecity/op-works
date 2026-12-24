@@ -572,7 +572,7 @@ If it was closed without being applied, propose it again (once `console_vm` name
 docker exec $(docker ps -qf label=role=web | head -1) bin/rails runner 'p ConsoleMove.new(name: "console", target: "op-works").propose_tidy!(actor: ConsoleMove.actor(ENV["ACTOR"])).id'
 ```
 
-Then move the console's notes from `tf-config/projects/platform/README.md` to `op-works`'s tenant page. `legacy/platform` still holds lb, so it stays.
+Then move the console's notes from `tf-config/projects/platform/README.md` to `op-works`'s tenant page. `legacy/platform` still holds lb, so it stays until [break-out-lb.md](break-out-lb.md), which comes next.
 
 ## What's manual today
 
