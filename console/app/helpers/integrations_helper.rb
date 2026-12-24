@@ -8,9 +8,12 @@ module IntegrationsHelper
   # credential that is due for replacement says so, whatever its status.
   def integration_row_status(integration)
     kind, words, why = case integration.status
-    when :passed then [ :ok, "Connected" ]
+    when :passed then [ :ok, integration.provider == "vm_access" ? "Key is ready" : "Connected" ]
     when :failed then [ :bad, "Not working", integration.check_results.find { !_1["ok"] && !_1["optional"] }&.fetch("text") ]
-    when :untested then [ :warn, "Not tested", "It changed since its last test" ]
+    when :untested
+      if integration.last_checked_at.nil? then [ :warn, "Not tested yet" ]
+      else [ :warn, "Not tested", integration.test_unfinished? ? "Its last test didn't finish" : "It changed since its last test" ]
+      end
     when :expiring then [ :warn, "Expires #{integration_day(integration.credential_expires_at)}" ]
     when :checking then [ :run, "Testing" ]
     else [ :off, "Not set up", integration_missing(integration) ]
@@ -37,7 +40,14 @@ module IntegrationsHelper
 
   def integration_day(time) = time.utc.to_date == Time.current.utc.to_date ? "today" : time.utc.strftime("%-d %b %Y")
 
-  # When it last worked: the time today, else the day; whole on hover. Days are UTC, as every time is.
+  # When a test of it last passed. The test of instance access opens its key and signs in nowhere, so that says nothing.
+  def integration_last_worked(integration)
+    return tag.span("—", class: "none") if integration.provider == "vm_access"
+
+    integration.last_success_at ? integration_day_time(integration.last_success_at) : tag.span("Never", class: "none")
+  end
+
+  # The words for that: the time today, else the day; whole on hover. Days are UTC, as every time is.
   def integration_day_time(time)
     at, today = time.utc, Time.current.utc.to_date
     words = case today - at.to_date

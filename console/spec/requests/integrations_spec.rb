@@ -51,7 +51,7 @@ RSpec.describe "Integrations", :signed_in, type: :request do
     Integration.transaction { Integration.for("cloudflare").change!(settings: { zones: "example.net" }, secret: token, actor: operator) }
     Integration.for("cloudflare").update_columns(credential_set_at: 200.days.ago)
     get integrations_path
-    expect(row("cloudflare").last(2)).to eq([ "7 months", "Not tested It changed since its last test. Time to replace its key" ])
+    expect(row("cloudflare").last(2)).to eq([ "7 months", "Not tested yet Time to replace its key" ])
     expires = 3.days.from_now
     Integration.for("cloudflare").update!(last_check_state: "passed", last_checked_at: Time.current, credential_expires_at: expires)
     get integrations_path
@@ -360,6 +360,20 @@ x
     expect(row("vsphere")[3..4]).to eq([ "1 March 2025", "2 years" ])
     expect(Integrations::Catalog::PROVIDERS.map(&:purpose)).to all(be_present)
     expect(IntegrationsHelper::ICONS.keys).to match_array(Integrations::Catalog.keys)
+  end
+
+  it "says why one isn't tested, and of instance access only that its key is ready" do
+    opnsense = Integration.for("opnsense").tap { _1.update!(settings: { "url" => "https://firewall.example.net" }, credential_box: "box", credential_set_at: 1.day.ago) }
+    status = -> { get(integrations_path) && row("opnsense").last }
+    expect(status.call).to eq("Not tested yet")
+    run = Run.create!(job_type: "integration_check", parameters: { "integration" => "opnsense" }, state: "failed", failure_reason: "interrupted", finished_at: Time.current, **Run.starter_columns(operator))
+    opnsense.update!(last_check_state: "passed", last_checked_at: 1.hour.ago, last_success_at: 1.hour.ago, last_check_run: run)
+    expect(status.call).to eq("Not tested Its last test didn't finish")
+    opnsense.update!(last_check_run: nil, credential_set_at: Time.current)
+    expect(status.call).to eq("Not tested It changed since its last test")
+    vm_access!
+    get integrations_path
+    expect(row("vm_access").values_at(3, 5)).to eq([ "—", "Key is ready" ])
   end
 
   it "reads the list in the same few queries, however many are set up, and marks Settings on each tab" do

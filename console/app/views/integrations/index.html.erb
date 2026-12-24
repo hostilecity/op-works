@@ -14,7 +14,7 @@
       <%= render layout: "shared/list_row", locals: { css: "c-st", path: edit_integration_path(integration), label: "Open #{integration.label}", id: "integration_#{integration.provider}" } do %>
         <div class="who"><%= list_tile IntegrationsHelper::ICONS.fetch(integration.provider), IntegrationsHelper::TILES.fetch(kind) %><span><strong><%= integration.label %></strong><small><%= integration.catalog.purpose %></small></span></div>
         <div class="ce to"><%= integration_target(integration) || tag.span("—", class: "none") %></div>
-        <div class="ce at"><%= integration.last_success_at ? integration_day_time(integration.last_success_at) : tag.span("Never", class: "none") %></div>
+        <div class="ce at"><%= integration_last_worked(integration) %></div>
         <div class="ce ag"><%= integration_key_age(integration) || tag.span("—", class: "none") %></div>
         <div class="sta"><%= list_status kind, words, detail: why %></div>
         <%= row_arrow %>
