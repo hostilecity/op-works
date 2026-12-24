@@ -68,6 +68,7 @@ Agreed with him too:
 - **Connections** comes from the rules on main and is the Overview's map for one tenant. It adds the internet where a port forward lets it in, the web that a public tenant reaches, and one line for its rules to aliases.
 - **Room** is the places it uses, what its instances reserve and its public addresses. A tenant that is being made has neither card.
 - **A legacy tenant** has why it takes no instances in place of Connections, and Move instances out in place of Request instance.
+- **Access** has a row per rule: who or what, the ports, its note, one status and its menu. A rule being added, edited or removed says so, with its change, and so does each port. What a posture has built in comes last and quieter. Notes have no column where no rule has one. A change that waits for him is said once, by the page's banner.
 - **On a phone** both cards are on the Instances tab only, unless they say why the header's button is off.
 
 ## An instance's page, as built

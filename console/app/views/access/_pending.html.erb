@@ -1,9 +1,11 @@
-<%# The open access changes a page's lists show (ACCESS-V3): each with its state and a link to review it. %>
+<%# The open access changes a page's lists show (ACCESS-V3, NEW-LOOK): each with its state and a link to review it. %>
 <%# locals: (changes:) %>
 <% changes.each do |change| %>
-  <div class="pend-bar" role="status">
-    <%= icon(:clock, size: 18) %>
-    <span><b>Change #<%= change.id %></b> <%= change.waiting_for_approval? ? "is waiting for your approval" : (change.proposing? ? "is being planned" : (change.failed? && !change.merged? ? "couldn't be checked" : "is being applied")) %>: <%= change.title.downcase_first %>.<% if (change.waiting_for_approval? || change.replan?) && change.failure.present? %> <span class="block font-medium"><%= change.failure %></span><% end %></span>
-    <%= link_to "Review", change_request_path(change), class: "btn-outline btn-sm ml-auto", "aria-label": "Review change ##{change.id}" %>
+  <% kind = access_change_kind(change) %>
+  <div class="ask <%= kind %>" role="status">
+    <span class="q" aria-hidden="true"><% if kind == :run %><span class="spin"></span><% else %><%= icon(ListsHelper::STATUS_ICONS.fetch(kind), size: 17) %><% end %></span>
+    <span><strong>Change #<%= change.id %> <%= change.waiting_for_approval? ? "is waiting for your approval" : (change.proposing? ? "is being planned" : (change.failed? && !change.merged? ? "couldn't be checked" : "is being applied")) %></strong>
+      <small><%= change.title %></small><% if (change.waiting_for_approval? || change.replan?) && change.failure.present? %> <small><%= change.failure %></small><% end %></span>
+    <%= link_to "Review", change_request_path(change), class: "bs", "aria-label": "Review change ##{change.id}" %>
   </div>
 <% end %>
