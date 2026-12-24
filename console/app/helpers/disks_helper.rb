@@ -1,6 +1,9 @@
 # The Disks screen (VOLUME-DISKS; mockups instance-disks-overview.html, disks-states.html) and what an instance's Disks tab
 # shows as it does: a disk's use and the services with data on it.
 module DisksHelper
+  # The day a disk fills. Said only of one that fills within weeks (SizeSample::ALERT_WITHIN), so without its year.
+  def fills_on(time) = time.past? ? "today" : time.utc.strftime("%-d %B")
+
   # The Use cell: a bar and its percent, then how much of the disk is used, or when it fills when that is soon. Amber from
   # 80%, as the Disk signal.
   def disk_use(row)
@@ -9,7 +12,7 @@ module DisksHelper
 
     percent = row.percent
     level = row.filling? ? :fail : (:warn if percent >= 80)
-    words = row.filling? ? "#{percent}% · Fills by #{fs.full_at.utc.to_date.to_fs(:long)}" : "#{percent}% · #{number_to_human_size(fs.latest.bytes)} of #{number_to_human_size(fs.latest.capacity)}"
+    words = row.filling? ? "#{percent}% · Fills by #{fills_on(fs.full_at)}" : "#{percent}% · #{number_to_human_size(fs.latest.bytes)} of #{number_to_human_size(fs.latest.capacity)}"
     bar = tag.svg(role: "img", "aria-label": "#{percent}% used", class: "disk-bar", width: "100%", height: 6) do
       tag.rect(x: 0, y: 0, width: "100%", height: 6, rx: 3, class: "fill-line-soft") +
         tag.rect(x: 0, y: 0, width: "#{percent.clamp(0, 100)}%", height: 6, rx: 3, class: { fail: "fill-fail", warn: "fill-warn" }.fetch(level, "fill-primary"))
