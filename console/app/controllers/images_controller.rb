@@ -1,4 +1,4 @@
-# Images (P3-BUILD, FR-3.1, ADR 0020; mockup images.html): a card per image family, with its default and Build now, and
+# Images (NEW-LOOK, P3-BUILD, FR-3.1, ADR 0020; mockup images-v3.html): a card per image family, with its default and Build now, and
 # every family's builds, newest first, each with what it recorded and its log. Build now queues a family's build, as the
 # Sunday schedule does, unless that family's is already queued or running. Images serve every
 # project, so no Project select filters them (PROJECT-PAGES).
@@ -11,9 +11,11 @@ class ImagesController < ApplicationController
     @families = ImageFamilies.all.values
     @defaults = @families.to_h { [ _1.key, Image.default(_1.key) ] }
     @used = Instance.current.where.not(ovf_path: nil).group(:ovf_path).count
-    @last_built = @families.to_h { [ _1.key, Image.of_family(_1.key).newest_first.where.not(state: "building").first ] }
+    @instances = Instance.current.where.not(family: nil).group(:family).count
     @last_built_at = Image.built.group(:family).maximum(:built_at)
+    @failed = @families.filter_map { Image.of_family(_1.key).newest_first.where.not(state: "building").first }.select(&:failed?).index_by(&:family)
     @building = Run.where(job_type: "image_build", state: %w[queued running]).order(:id).to_a.index_by { _1.parameters["image"] }
+    @next_build_at = Image.next_build_at
   end
 
   def show

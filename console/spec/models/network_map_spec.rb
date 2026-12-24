@@ -25,6 +25,14 @@ RSpec.describe NetworkMap do
     expect(map.unplaced).to be_empty
   end
 
+  it "has the Legacy card's instances by name, whatever order they are read in" do
+    %w[proxy-1 lb web-9].each { |name| overview_vm!(name, "legacy/platform", network: "protected") }
+    lists = [ Instance.current.order(:name), Instance.current.order(name: :desc) ].map do |instances|
+      TenantsList.new(tenants: Tenant.current.ordered.to_a, instance_rows: instances.map { row(_1) }, services: [])
+    end
+    expect(lists.map { |list| described_class.new(list).cards.find(&:legacy?).names }).to eq([ %w[lb proxy-1 web-9] ] * 2)
+  end
+
   it "takes only what main has, joins every rule of two tenants, and names a legacy network when there are several" do
     overview_tenant!("shop")
     overview_tenant!("payments", posture: "protected")

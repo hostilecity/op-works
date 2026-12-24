@@ -505,6 +505,31 @@
     .tl .day input { flex: 1; }
   }
 
+  /* Images (NEW-LOOK; mockup images-v3.html): a card per family, then its builds. */
+  .tl .fam { display: flex; flex-wrap: wrap; align-items: center; gap: 16px 34px; border: 1px solid #dde2e8; border-radius: 12px; padding: 20px; }
+  .tl .fam + .fam { margin-top: 12px; }
+  .tl .fx { display: flex; flex: 1; flex-wrap: wrap; gap: 14px 34px; }
+  .tl .fx dt { font-size: 12.5px; color: #5f6368; line-height: 1.45; }
+  .tl .fx dd { font-weight: 500; }
+  .tl .fx a { color: #1967d2; }
+  .tl .fam .fa { display: flex; align-items: center; gap: 16px; margin-left: auto; }
+  .tl .c-im { grid-template-columns: minmax(190px,1.2fr) minmax(110px,.7fr) 80px 110px minmax(200px,1.2fr) 18px; }
+  @media (max-width: 1200px) {
+    .tl .c-im { grid-template-columns: minmax(150px,1.1fr) minmax(90px,.7fr) 95px minmax(150px,1.2fr) 18px; column-gap: 16px; }
+    .tl .cols.c-im span:nth-child(3), .tl .c-im .ver { display: none; }
+  }
+  @media (max-width: 960px) {
+    .tl .c-im .ce { color: #5f6368; font-size: 13px; }
+    .tl .c-im .lab { display: inline; }
+  }
+  @media (max-width: 760px) {
+    .tl .fam { flex-direction: column; align-items: stretch; }
+    .tl .fx { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    .tl .fam .fa { margin: 0; flex-wrap: wrap; }
+    .tl .fam .fa form { flex: 1; }
+    .tl .fam .fa .bo { width: 100%; justify-content: center; }
+  }
+
   /* Instances (NEW-LOOK; mockup instances-v3.html). Beside the menu, the system goes first, then the size. */
   .tl .c-in { grid-template-columns: minmax(170px,1.15fr) 210px minmax(105px,.6fr) minmax(130px,.75fr) minmax(165px,.95fr) 30px; }
   .tl .ce small.bad { color: #c5221f; }
