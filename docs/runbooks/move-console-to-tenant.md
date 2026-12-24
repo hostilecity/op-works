@@ -146,13 +146,13 @@ Each row is an outbound rule on `op-works`'s **Access** tab, to an OPNsense alia
 | Google: `storage.googleapis.com`, `oauth2.googleapis.com`, `www.googleapis.com` | **Every plan and apply** (Terraform's state bucket is GCS); the Backup bucket's checks, backups and restores; **operator sign-in** (the web role exchanges Google's code and reads the user, server side); the console VM's own backups, if it has a backup policy | `Google_IPv4_Ranges` (exists): URL Table in JSON format of `https://www.gstatic.com/ipranges/goog.json`, path `.prefixes[].ipv4Prefix` |
 | GitHub's API and git: `api.github.com`, `github.com` | Every run's clone, the console's pushes and pull requests, the GitHub integration's test; the fleet agent's release list (fleet-cmdb's `agent-v` tags), read by the install dialog, Request instance and each image build | New, for example `GitHub_api` and `GitHub_git`: URL Table in JSON format of `https://api.github.com/meta`, paths `.api[]` and `.git[]` |
 | GHCR: `ghcr.io` | Every Deploy: Kamal on the console VM pulls the console's image. The Docker tab asks it about once a day whether an image has a newer build | `GHCR` (exists): `https://api.github.com/meta`, path `.packages[]` |
-| GitHub's content hosts: `pkg-containers.githubusercontent.com`, `raw.githubusercontent.com`, release downloads | GHCR's image layers, a separate range from GHCR's API; Packer's vsphere plugin, if it isn't in the worker's cache yet | `GitHub_content` (exists): `185.199.108.0/22` |
+| GitHub's content hosts: `pkg-containers.githubusercontent.com`, `raw.githubusercontent.com`, `release-assets.githubusercontent.com` (release downloads) | GHCR's image layers, a separate range from GHCR's API; Packer's vsphere plugin, if it isn't in the worker's cache yet | `GitHub_content` (exists): `185.199.108.0/22` |
 | Cloudflare's API: `api.cloudflare.com` | Every tenant root's plan (the DNS records); the Cloudflare integration's test | `Cloudflare` (exists), if it holds Cloudflare's IP ranges: check its content in **Firewall → Aliases** |
 | Debian: `deb.debian.org`, **80/TCP** | The console VM's apt and unattended-upgrades, and the docker and postgres roles' packages | `Debian` (exists). The console VM was imported, not built from the image: check its sources (below) and add any other host they name, such as `security.debian.org` |
 | Docker's apt: `download.docker.com` | docker-ce updates on the console VM (the docker role) | `Docker_apt` (exists) |
-| Docker Hub: `registry-1.docker.io`, `auth.docker.io`, `production.cloudflare.docker.com` | Only when an image isn't on the VM yet: `postgres:17` (the postgres role), `busybox` (the preseed accessory), kamal-proxy's. And about once a day for each image, whether it has a newer build (the Docker tab; nothing breaks without it) | `Docker_Hub` (exists) |
+| Docker Hub: `registry-1.docker.io`, `auth.docker.io`, and its layers from `production.cloudflare.docker.com` or `production.cloudfront.docker.com` | Only when an image isn't on the VM yet: `postgres:17` (the postgres role), `busybox` (the preseed accessory), kamal-proxy's. And about once a day for each image, whether it has a newer build (the Docker tab; nothing breaks without it) | `Docker_Hub` (exists) |
 | Debian's ISOs: `cdimage.debian.org` | Image builds: the worker reads `SHA256SUMS` and downloads the netinst ISO | New host alias |
-| HashiCorp: `registry.terraform.io`, `releases.hashicorp.com` | Only when `terraform init` needs a provider version that isn't in the worker's plugin cache (`storage/terraform-plugins`) | New host alias, if you want a new provider version to install without a rule change |
+| HashiCorp: `registry.terraform.io`, `releases.hashicorp.com` | **Needed.** Each Terraform provider version the worker doesn't have yet, once: then it keeps it (`storage/terraform-providers`) and plans need no registry. A provider that isn't HashiCorp's, such as Cloudflare's or OPNsense's, is listed by the same registry and downloaded from `github.com` and `release-assets.githubusercontent.com` | New host alias with both names. GitHub's are in the rows above |
 | Sentry's ingest host | Error reports, only if `SENTRY_DSN` is set (below) | `Sentry` (exists), if it's the same host |
 | `SMTP_ADDRESS`, on `SMTP_PORT` (587 by default) | Alert mail (the worker) | The relay's alias. `AWS_SES_SMTP_USE2` (exists, 587) only if `SMTP_ADDRESS` is that relay |
 
@@ -239,7 +239,8 @@ The plan must only add `module.tenant["<key>"].opnsense_firewall_filter.ssh_from
    storage.googleapis.com:443 oauth2.googleapis.com:443 www.googleapis.com:443
    api.github.com:443 github.com:443 ghcr.io:443 pkg-containers.githubusercontent.com:443 raw.githubusercontent.com:443
    api.cloudflare.com:443 deb.debian.org:80 download.docker.com:443 registry-1.docker.io:443 auth.docker.io:443
-   production.cloudflare.docker.com:443 cdimage.debian.org:443
+   production.cloudflare.docker.com:443 production.cloudfront.docker.com:443 cdimage.debian.org:443
+   registry.terraform.io:443 releases.hashicorp.com:443 release-assets.githubusercontent.com:443
    lb.hostilecity.net:22
    shadetree-vm.hostilecity.net:22
    PUT-THE-PRINTED-LINES-HERE
@@ -253,7 +254,7 @@ The plan must only add `module.tenant["<key>"].opnsense_firewall_filter.ssh_from
    curl -4sIL --max-time 20 https://cdimage.debian.org/cdimage/release/current/amd64/iso-cd/SHA256SUMS | grep -iE '^(HTTP|location)'
    ```
 
-   Add to the list, with its port, every other host that step 1's apt command printed, and HashiCorp's two if you made that alias.
+   Add to the list, with its port, every other host that step 1's apt command printed.
 5. **Every line must say `ok`.** The last command must end in `HTTP/2 200` (or `HTTP/1.1 200`). Debian may send large files on to a mirror: a `location:` line names it.
 
    | It says | It means |

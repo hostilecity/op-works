@@ -530,8 +530,12 @@ class ServicesRequest
     end
   end
 
-  # No input on a volume an open change deletes (VOLUME-DISKS part 3): its data would go with the volume.
+  # No input on a volume an open change deletes (VOLUME-DISKS part 3): its data would go with the volume. While one is being
+  # detached no change of the instance's services at all: its containers could take the volume again (VOLUME-DELETE-ATTACHED).
   def volumes_kept
+    detach = ChangeRequest.pending.find_by(kind: "volume_detach", root: instance.tenant, target_path: instance.instance_file) || ChangeRequest.detaching_on(instance.tenant, instance.name)
+    return errors.add(:base, "#{detach.detach_first}.") if detach
+
     ChangeRequest.pending.where(kind: "volume_delete", root: instance.tenant, target_path: instance.instance_file).find_each do |change|
       mount = "/srv/#{File.basename(change.volume_path, '.vmdk')}"
       users = Volume.users(services, mount)

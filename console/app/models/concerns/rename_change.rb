@@ -254,7 +254,7 @@ module RenameChange
     update!(rename_facts: rename_facts.merge("rejecting" => { "run" => run.id, "by" => actor.email }))
   end
 
-  def rejecting? = (asked = rename_facts.to_h["rejecting"]).present? && Run.where(id: asked["run"], state: %w[queued running]).exists?
+  def rejecting? = (asked = (rename_facts || detach_facts).to_h["rejecting"]).present? && Run.where(id: asked["run"], state: %w[queued running]).exists?
 
   # What its Reject came to: rejected, or with why not, waiting as it was.
   def rejected_by_run!(actor:, failure: nil)

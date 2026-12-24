@@ -10,7 +10,7 @@ class ChangeList
   # What a change is about. Growing a system disk is a resize by kind and a disk to who asks for it.
   TYPES = { "instances" => "Instances", "disks" => "Disks", "services" => "Services", "access" => "Access", "tenants" => "Tenants" }.freeze
   KINDS = {
-    "instances" => %w[request rename resize rebuild retire move tidy revert], "disks" => %w[volume_add volume_attach volume_grow volume_delete], "services" => %w[services agent_version],
+    "instances" => %w[request rename resize rebuild retire move tidy revert], "disks" => %w[volume_add volume_attach volume_grow volume_detach volume_delete], "services" => %w[services agent_version],
     "access" => %w[access access_migrate access_control access_list], "tenants" => %w[tenant tenant_root]
   }.freeze
   SYSTEM_DISK = "kind = 'resize' AND title LIKE 'Grow %'".freeze
