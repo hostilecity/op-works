@@ -1,0 +1,29 @@
+#!/bin/sh
+# The hardening role applied for real, twice, in a throwaway container (Infra CI, "Hardening role in containers"): it
+# reaches its end, changes nothing the second time, and leaves only the distribution's security updates to install by
+# themselves. Never on a machine: it stops outside a container. What needs a running systemd, the test boot checks.
+set -eu
+[ -e /.dockerenv ] || { echo "Only in a container that is thrown away: it changes the system it runs on." >&2; exit 2; }
+
+export DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8 ANSIBLE_CONFIG=/images/ansible.cfg
+export SYSTEMD_OFFLINE=1 # units are enabled, and none is started
+apt-get update -qq
+# What base.sh and the installer have put on a real build VM, and Ansible itself.
+apt-get install -y -qq --no-install-recommends ansible-core python3-apt openssh-server sudo systemd unattended-upgrades > /dev/null
+mkdir -p /run/sshd
+
+role() { ansible-playbook -i localhost, -c local /images/harden.yml > /tmp/role.log 2>&1 || { cat /tmp/role.log; exit 1; }; }
+role
+tail -n 3 /tmp/role.log
+role
+grep -q ' changed=0 ' /tmp/role.log || { cat /tmp/role.log; echo "The second run changed something."; exit 1; }
+
+# shellcheck source=/dev/null
+. /etc/os-release
+case $ID in
+  debian) want="origin=Debian,codename=\${distro_codename}-security,label=Debian-Security" ;;
+  ubuntu) want="origin=Ubuntu,archive=\${distro_codename}-security,label=Ubuntu" ;;
+esac
+got=$(apt-config dump | sed -n 's/^Unattended-Upgrade::\(Origins-Pattern\|Allowed-Origins\):: "\(.*\)";$/\2/p')
+[ "$got" = "$want" ] || { echo "Updates would come from: $got"; exit 1; }
+echo "$PRETTY_NAME: applied, unchanged the second time, updates from $got"

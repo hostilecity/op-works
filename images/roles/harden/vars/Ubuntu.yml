@@ -1,0 +1,10 @@
+---
+# What differs on Ubuntu (UBI-HARDEN, ADR 0020 section 4). vars/Debian.yml has the same names. Not tried on an Ubuntu VM
+# yet: UBI-SPIKE runs the role on one, and the rest of fleet-cmdb's baseline comes after it.
+
+# Ubuntu's own settings fill Allowed-Origins, and unattended-upgrades adds the two lists up: both are cleared first.
+harden_update_lists:
+  - Origins-Pattern
+  - Allowed-Origins
+harden_update_origins:
+  - origin=Ubuntu,archive=${distro_codename}-security,label=Ubuntu
