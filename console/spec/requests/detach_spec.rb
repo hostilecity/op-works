@@ -62,7 +62,7 @@ RSpec.describe "Detach a volume", :signed_in, type: :request do
     it "is beside Grow, or a short reason is in its place" do
       tab
       dump("tab")
-      expect([ acts(db_data), acts(db_logs) ]).to eq([ [ "Grow", "In use" ], %w[Grow Detach] ])
+      expect([ acts(db_data), acts(db_logs) ]).to eq([ [ "Grow", "In use: can't detach" ], %w[Grow Detach] ])
       expect(page.at_css("#detach_volume_#{db_logs.id}")["aria-label"]).to eq("Detach logs")
       expect(page.at_css("#system_disk .disk-card-act").text.squish).to eq("Grow")
       db.update!(power_state: "off")

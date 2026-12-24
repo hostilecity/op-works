@@ -65,7 +65,7 @@ As today and not drawn: Grow anyway, past 80% of the host.
 | Button | Reason | When |
 |---|---|---|
 | Grow, of a volume | Runs the console | The console's own instance. Its system disk can grow |
-| Detach (#413) | In use | A service has data there. The card names it |
+| Detach (#413) | In use: can't detach | A service has data there. The card names it |
 | Detach (#413) | Start web-1 first | The instance is off |
 | Detach (#413) | Runs the console | The console's own instance |
 | Add volume | Runs the console | The console's own instance has no volume yet: its first would turn it off |
