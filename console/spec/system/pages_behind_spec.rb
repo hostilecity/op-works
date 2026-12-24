@@ -13,7 +13,7 @@ RSpec.describe "The pages behind the lists", type: :system do
     failed = Image.create!(family: "debian13", version: "debian13-2026-w51", state: "failed", failure: "The root filesystem is 9 GB, not grown to the 20 GB disk", gates: gates.merge(gates.keys.last => "the root filesystem is 9 GB, not grown to the 20 GB disk"), build_run: run)
     visit "/images/#{image.id}"
     page.all("details.det > summary", minimum: 2).each(&:click)
-    expect(page).to have_button("Approve and promote").and have_css("pre.pk")
+    expect(page).to have_button("Approve and promote").and have_css("pre.img-packages")
     expect_to_fit
     visit "/images/#{failed.id}"
     expect(page).to have_css(".ask.bad", text: "This build failed")

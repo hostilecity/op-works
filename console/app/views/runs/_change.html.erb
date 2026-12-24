@@ -4,7 +4,7 @@
 <div id="run_<%= run.id %>_change"<%= " hidden" unless change %>>
   <% if change %>
     <% page = ChangePage.new(change) %>
-    <section id="run_change" class="card part" aria-label="Change">
+    <section id="run_change" class="card run-part" aria-label="Change">
       <span>Part of <%= link_to page.title.now, change_request_path(change), class: "lk" %></span>
       <%= list_status page.brief.first.presence&.to_sym || :wait, page.brief.last %>
     </section>

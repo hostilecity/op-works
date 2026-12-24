@@ -558,27 +558,27 @@
 
   /* The pages behind Images, Activity and Integrations (NEW-LOOK): cards beside or under each other, steps with how each
      went, names with their values, and a run's log. */
-  .tl :is(.lead-card, .part, .part-of, .logs) { margin-bottom: 16px; }
+  .tl :is(.lead-card, .run-part, .run-result, .run-log) { margin-bottom: 16px; }
   .tl .lead-card { background: #eef4fe; border-color: #c9dcfb; }
-  .tl .going { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px 20px; }
-  .tl .part-of .going { justify-content: flex-start; }
-  .tl .said + .going { margin-top: 14px; }
-  .tl .part { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 20px; padding-top: 14px; padding-bottom: 14px; }
-  .tl .said { white-space: pre-wrap; overflow-wrap: anywhere; }
-  .tl .said strong { font-weight: 500; }
-  .tl .steps { margin-bottom: 10px; }
-  .tl .steps li { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 4px 16px; padding: 10px 0; border-top: 1px solid #e9edf1; }
-  .tl .steps li:first-child { border-top: 0; padding-top: 0; }
-  .tl .steps li :is(small, .stt) { overflow-wrap: anywhere; }
+  .tl .ask-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px 20px; }
+  .tl .run-result .ask-row { justify-content: flex-start; }
+  .tl .run-said + .ask-row { margin-top: 14px; }
+  .tl .run-part { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 20px; padding-top: 14px; padding-bottom: 14px; }
+  .tl .run-said { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .tl .run-said strong { font-weight: 500; }
+  .tl .img-steps { margin-bottom: 10px; }
+  .tl .img-steps li { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 4px 16px; padding: 10px 0; border-top: 1px solid #e9edf1; }
+  .tl .img-steps li:first-child { border-top: 0; padding-top: 0; }
+  .tl .img-steps li :is(small, .stt) { overflow-wrap: anywhere; }
   .tl .kv dd.only { grid-column: 2; }
   .tl .kv + .det, .tl .det + .det { margin-top: 14px; }
-  .tl .pk { max-height: 24rem; overflow: auto; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
-  .tl .logs { padding: 0; overflow: hidden; }
-  .tl .logs > .none { padding: 0 24px 16px; }
+  .tl .img-packages { max-height: 24rem; overflow: auto; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .tl .run-log { padding: 0; overflow: hidden; }
+  .tl .run-log > .none { padding: 0 24px 16px; }
   .tl .card.flex > .ch { margin-bottom: 2px; }
   @media (max-width: 480px) {
     .tl .kv dd.only { grid-column: 1; }
-    .tl .going .btn, .tl .lead-card form { width: 100%; justify-content: center; }
+    .tl .ask-row .btn, .tl .lead-card form { width: 100%; justify-content: center; }
   }
 
   /* Instances (NEW-LOOK; mockup instances-v3.html). Beside the menu, the system goes first, then the size. */

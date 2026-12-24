@@ -15,22 +15,22 @@
   <% retry_disk = system_disk_retry(@run) %>
   <% said = @run.summary.presence unless @run.failed? && @run.summary == title.failure %>
   <% if said || retry_instance || retry_volumes || retry_disk %>
-    <section class="card part-of" id="run_result" aria-labelledby="result_heading">
+    <section class="card run-result" id="run_result" aria-labelledby="result_heading">
       <% if said %>
         <div class="ch"><h2 id="result_heading">Result</h2></div>
         <% big, rest = run_result(said) %>
-        <% if big %><p class="said"><strong><%= big %></strong><% if rest %> <small><%= rest %></small><% end %></p><% else %><p class="said"><%= said %></p><% end %>
+        <% if big %><p class="run-said"><strong><%= big %></strong><% if rest %> <small><%= rest %></small><% end %></p><% else %><p class="run-said"><%= said %></p><% end %>
       <% else %><h2 class="sr-only" id="result_heading">Result</h2><% end %>
       <% if retry_instance %>
-        <div class="going">
+        <div class="ask-row">
           <%= button_to "Try again", restart_services_instance_path(retry_instance), params: @run.parameters.slice("container"), method: :post, id: "retry_services_restart", class: "btn",
                         form: { data: { turbo_confirm: @run.parameters["container"] ? "Restart #{@run.parameters['container']}? It is down until it's back." : "Restart Docker and the long-lived containers on #{retry_instance.name}? Each container is down briefly, and so is every connection through kamal-proxy." } } %>
           <small><%= @run.parameters["container"] ? "Restarts it again." : "Restarts them again. A move it followed stays done." %></small>
         </div>
       <% elsif retry_disk %>
-        <div class="going"><%= button_to "Try again", grow_filesystem_instance_path(retry_disk), id: "retry_system_disk", class: "btn" %><% if SystemDisk.new(retry_disk).moves_swap? %> <small><%= SystemDisk::MOVES_SWAP %></small><% end %></div>
+        <div class="ask-row"><%= button_to "Try again", grow_filesystem_instance_path(retry_disk), id: "retry_system_disk", class: "btn" %><% if SystemDisk.new(retry_disk).moves_swap? %> <small><%= SystemDisk::MOVES_SWAP %></small><% end %></div>
       <% elsif retry_volumes %>
-        <div class="going">
+        <div class="ask-row">
           <% if (rebuilt = volumes_retry_rebuild(@run)) %>
             <%= button_to "Try again", rebuild_volumes_instance_path(retry_volumes), params: { change_request: rebuilt.id }, method: :post, id: "retry_volumes", class: "btn" %>
           <% else %>
@@ -41,7 +41,7 @@
       <% end %>
     </section>
   <% end %>
-  <section class="card logs" aria-labelledby="log_heading">
+  <section class="card run-log" aria-labelledby="log_heading">
     <%= render "runs/log", id: "run_#{@run.id}_log", lines: @lines, hidden: @hidden_lines %>
     <% if @lines.empty? %><p class="none"><%= @run.queued? ? "The log starts when the worker picks this run up." : "Nothing was logged." %></p><% end %>
   </section>

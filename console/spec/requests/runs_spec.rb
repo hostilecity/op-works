@@ -38,13 +38,13 @@ RSpec.describe "Runs", :signed_in, type: :request do
     get run_path(run)
     expect(text("h1")).to eq("Checked backups on db-1")
     expect(text("#run_facts")).to match(/\AStarted automatically, .+ UTC · took 22s · tenant fleet/)
-    expect(page.css("#run_result h2, #run_result .said > *").map(&:text)).to eq([ "Result", "Backups are current", "pg_dump, newest today" ])
+    expect(page.css("#run_result h2, #run_result .run-said > *").map(&:text)).to eq([ "Result", "Backups are current", "pg_dump, newest today" ])
     run.update!(summary: "No changes.")
     get run_path(run)
-    expect(page.css("#run_result h2, #run_result .said > *").map(&:text)).to eq([ "Result", "No changes" ])
+    expect(page.css("#run_result h2, #run_result .run-said > *").map(&:text)).to eq([ "Result", "No changes" ])
     run.update!(summary: "Restored two databases:\napp, billing.")
     get run_path(run)
-    expect(page.at_css("#run_result .said").text).to eq("Restored two databases:\napp, billing.")
+    expect(page.at_css("#run_result .run-said").text).to eq("Restored two databases:\napp, billing.")
   end
 
   it "shows why a run failed, a link to an apply's plan, and an empty log plainly" do
