@@ -2,6 +2,8 @@
 
 Implementation details for the GitHub issue with this key. Requirements: FR-1.4 (what is waiting for approval), FR-S.6 (the top bar). Mockups: `docs/mockups/console/topbar-bell.html` (open), `topbar-bell-empty.html` (nothing waiting), and the closed bell on every PROJECT-PAGES mockup, with `topbar.css`. The owner decided this on 2026-12-12.
 
+**Changed by [OVERVIEW-V2](overview-v2.md) (2026-12-23):** Backups and Instances needing attention list each trouble once, with the instances that have it, not each instance with its chips; a database without a backup is one; failed drift checks of several tenants are one item. The Overview shows the same items.
+
 ## Scope
 
 - **The top bar** (`app/views/shared/_top_bar.html.erb`) keeps the logo link and the account menu, and loses:

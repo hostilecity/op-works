@@ -1,0 +1,46 @@
+<%# The network (OVERVIEW-V2; NetworkMap): drawn, and as cards for a phone or when there is too much to draw. The drawing
+    is SVG, whose places are attributes: the page's CSP allows no inline style. Each card's words say what its lines do.
+    After a card come its own lines again, which show while it is pointed at or has the focus. %>
+<%# locals: (map:) %>
+<% drawing = map.drawing %>
+<section class="net<%= ' drawn' if drawing.drawn? %>" aria-labelledby="network_heading">
+  <div class="mh"><h2 id="network_heading">Your network</h2><span class="key" aria-hidden="true"><i class="r"></i>Running<i class="o"></i>Off<i class="e"></i>Free</span></div>
+  <% if drawing.drawn? %>
+    <svg class="stage" viewBox="0 0 <%= NetworkMap::Drawing::WIDTH %> <%= drawing.height %>" role="group" aria-labelledby="network_heading">
+      <defs>
+        <marker id="net_tip" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1l5 3-5 3"/></marker>
+        <marker id="net_tip_on" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="5.6" markerHeight="5.6" orient="auto-start-reverse"><path d="M1 1l5 3-5 3"/></marker>
+      </defs>
+      <% line = ->(one, tip) { tag.path(d: one.path, class: "l", "marker-end": "url(##{tip})", "marker-start": ("url(##{tip})" if one.ends.first)) } %>
+      <% map.lanes.each_with_index do |(posture, cards), i| %>
+        <% css, name = posture_tile(posture) %>
+        <rect class="lane <%= css %>" x="<%= i * NetworkMap::Drawing::PITCH %>" y="0" width="<%= NetworkMap::Drawing::LANE %>" height="<%= drawing.height %>" rx="12"/>
+        <foreignObject x="<%= i * NetworkMap::Drawing::PITCH %>" y="0" width="<%= NetworkMap::Drawing::LANE %>" height="<%= cards.any? ? NetworkMap::Drawing::TOP : NetworkMap::Drawing::TOP + 40 %>">
+          <h3 class="<%= css %>"><%= icon(name, size: 15) %><%= posture.capitalize %></h3><% if cards.empty? %><p>No tenants</p><% end %>
+        </foreignObject>
+      <% end %>
+      <g aria-hidden="true"><%= safe_join(drawing.lines.map { line.(_1, "net_tip") }) %></g>
+      <% drawing.boxes.each do |box| %>
+        <foreignObject class="at" x="<%= box.left %>" y="<%= box.top %>" width="<%= NetworkMap::Drawing::CARD %>" height="<%= NetworkMap::Drawing::HEIGHT %>"><%= render "pages/network_card", card: box.card, words: map.words(box.card), drawn: true %></foreignObject>
+        <g class="own" aria-hidden="true"><%= safe_join(drawing.lines.select { _1.keys.include?(box.card.key) }.map { line.(_1, "net_tip_on") }) %></g>
+      <% end %>
+      <g class="pts" aria-hidden="true">
+        <% drawing.lines.each do |one| %>
+          <% width = (one.label.length * 6) + 16 %>
+          <rect x="<%= one.x - (width / 2) %>" y="<%= one.y - 9 %>" width="<%= width %>" height="18" rx="9"/><text x="<%= one.x %>" y="<%= one.y + 4 %>"><%= one.label %></text>
+        <% end %>
+      </g>
+    </svg>
+  <% end %>
+  <div class="cards">
+    <% map.lanes.each do |posture, cards| %>
+      <% css, name = posture_tile(posture) %>
+      <div class="band <%= css %>">
+        <h3 class="<%= css %>"><%= icon(name, size: 15) %><%= posture.capitalize %></h3>
+        <% if cards.empty? %><p>No tenants</p>
+        <% else %><ul><% cards.each do |card| %><li><%= render "pages/network_card", card:, words: map.words(card), drawn: false %></li><% end %></ul><% end %>
+      </div>
+    <% end %>
+  </div>
+  <% if map.unplaced.any? %><p class="unplaced">Not shown, as <%= map.unplaced.one? ? "its network isn't" : "their networks aren't" %> read yet: <%= needs_you_names_of(map.unplaced) %>.</p><% end %>
+</section>

@@ -16,7 +16,7 @@ RSpec.describe "Console pages", :signed_in do
       get path
 
       expect(response).to have_http_status(:ok)
-      expect(Nokogiri::HTML(response.body).css("main h1").map(&:text)).to eq([ title ])
+      expect(Nokogiri::HTML(response.body).css("main h1").map(&:text)).to eq([ path == "/" ? "Nothing needs you" : title ]) # the Overview's says how things are (OVERVIEW-V2)
       expect(response.body).to include("<title>#{title} · Homelab Cloud</title>")
       nav = response.body[/<nav[^>]*aria-label="Main".*?<\/nav>/m]
       expect(nav.scan('aria-current="page"').size).to eq(1)

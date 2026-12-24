@@ -31,16 +31,7 @@
                   <%= needs_you_mark(item.level) %>
                   <span class="bell-text">
                     <b><%= item.title %></b>
-                    <% if item.chips.any? %>
-                      <% if item.tenant %><span class="bell-tenant">· <%= tenant_label(item.tenant) %></span><% end %>
-                      <span class="bell-chips">
-                        <% item.chips.each do |level, words| %>
-                          <span class="attention-chip attention-<%= level %>"><%= needs_you_level_words(level) %><%= words %></span>
-                        <% end %>
-                      </span>
-                    <% else %>
-                      <span><%= safe_join([ item.tenant && tenant_label(item.tenant), item.detail ].compact, " · ") %></span>
-                    <% end %>
+                    <span><%= safe_join([ item.tenant && tenant_label(item.tenant), item.detail ].compact, " · ") %></span>
                   </span>
                   <span class="bell-go"><%= item.action %> →</span>
                 <% end %>
