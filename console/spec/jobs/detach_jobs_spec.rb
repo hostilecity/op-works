@@ -697,6 +697,17 @@ RSpec.describe "Detach runs" do
         expect([ off?, guest.calls ]).to eq([ true, [ [ :unmount, "--prove" ] ] ])
       end
 
+      it "looks at main last then too: one that has the volume on db-1 again keeps it there" do
+        host.errors[:having] = [ nil, VsphereGuestinfo::Error.new("the host answered HTTP 503: busy") ]
+        expect(apply!.detach_fact("proven")).to be(true)
+        turned_off
+        kept_on_main!(attached: [ data, logs ], at: "latest")
+        expect(try_again!.failure).to eq("Main still has logs on db-1. Put main right, then try again")
+        expect([ off?, host.calls.include?(:take_off), held? ]).to eq([ false, false, true ])
+        kept_on_main!(at: "latest")
+        expect(try_again!.state).to eq("applied")
+      end
+
       it "doesn't once the volume was to be mounted again, whether that failed or the worker died in it" do
         [ -> { guest.mounts = false }, -> { allow(guest).to receive(:mount) { raise Runs::Ended } } ].each do |mount|
           RootHold.delete_all
@@ -739,6 +750,12 @@ RSpec.describe "Detach runs" do
       guest.before_unmount = nil
       kept_on_main!(at: "latest")
       expect(try_again!.state).to eq("applied")
+    end
+
+    it "has Terraform read the merged commit again after that, never main as it is by then" do
+      expect(apply!.state).to eq("applied")
+      done = calls.filter_map { |call| call["tool"] == "git" && call["args"].first == "checkout" ? call["args"].last : ("plan" if call["tool"] == "terraform" && call["args"].first == "plan") }
+      expect(done.last(3)).to eq([ "FETCH_HEAD", merge_sha, "plan" ])
     end
 
     it "is over once the disk is off, though the datastore can't be read" do
