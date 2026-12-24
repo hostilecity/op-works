@@ -16,7 +16,8 @@ on "to", or null}. discard takes the id, from and from_volume of the move that k
 
 The rule: until the new place is accepted, everything goes back to the old one; from then on, everything goes forward.
 Accepted means that PostgreSQL answered for every database from there, before anything that uses it was started, so nothing
-has been written only there. The journal says which side of that a move is on, and is on disk before each thing it is about.
+has been written only there. Until then it runs held (HOLD): it archives no WAL, as the old place would then archive other WAL
+under the same names, which pgBackRest refuses from there on, and it never starts by itself. The journal says which side of that a move is on, and is on disk before each thing it is about.
 
 What a move keeps: the old data directory, as <from>.moved-<id>. It never deletes it. What it is copying is <to>.moving-<id>
 until the switch, and only that is ever deleted. The postgres role takes neither for a live cluster.
@@ -38,6 +39,7 @@ import time
 
 FOLDER = "/var/lib/op-works/postgres-move"
 SELF = "/usr/local/sbin/opw-postgres-move"
+HOLD = f"{FOLDER}/hold.json"
 BOOT_UNIT = "opw-postgres-move-recover.service"
 DROPIN = "/etc/systemd/system/docker.service.d/opw-postgres-volume.conf"
 CONTAINER = "postgres"
@@ -252,12 +254,14 @@ class Move:
         found = re.findall(r"^( *)- type: bind\n\1  source: (\S+)\n\1  target: " + re.escape(INSIDE) + r"$", text or "", re.M)
         return found[0][1] if len(found) == 1 else None
 
-    def compose(self, plan, *what):
+    def compose(self, plan, *what, held=False):
         argv = ["docker", "compose", "--project-name", "postgres", "--project-directory", self.at(plan["compose"])]
         for name in ("postgres.yml", "postgres.pgbackrest.yml"):
             if name == "postgres.yml" or os.path.exists(self.at(f"{plan['compose']}/{name}")):
                 argv += ["--file", self.at(f"{plan['compose']}/{name}")]
-        return self.on.run([*argv, *what], timeout=600)
+        if held:
+            argv += ["--file", self.at(HOLD)]
+        return self.on.run([*argv, *what], timeout=STOP_SECONDS + 600)
 
     def psql(self, container, database, sql):
         return self.on.run(["docker", "exec", "--user", "postgres", "--env", f"PGDATABASE={database}", container, "psql", "--no-psqlrc", "--tuples-only",
@@ -416,7 +420,7 @@ class Move:
             return found
         postgres = self.postgres()
         journal = dict(plan, bytes=found["bytes"], databases=self.databases(CONTAINER), stopped=self.dependents(postgres), compose_text=read(self.compose_path(plan)),
-                       policy=((postgres.get("HostConfig") or {}).get("RestartPolicy") or {}).get("Name") or "unless-stopped",
+                       command=(postgres.get("Config") or {}).get("Cmd") or ["postgres"],
                        timers=[t for t in TIMERS if self.on.run(["systemctl", "is-active", "--quiet", t]).returncode == 0])
         self.watch_boot()
         # Before the first thing it stops, so that whatever cuts it off from here on is undone.
@@ -501,12 +505,11 @@ class Move:
         self.on.rename(source, self.at(journal["old"]))
         self.on.rename(self.at(journal["staging"]), target)
         self.on.write(self.compose_path(journal), text)
-        made = self.compose(journal, "up", "--no-start", CONTAINER)
-        if made.returncode != 0:
-            raise Refused(f"couldn't make PostgreSQL's container again ({said(made)})")
-        # Not by itself at a boot, until it is accepted: it goes back then, and must not have been written to.
-        self.must("couldn't hold PostgreSQL's container", ["docker", "update", "--restart", "no", CONTAINER])
-        self.must("couldn't start PostgreSQL", ["docker", "start", CONTAINER])
+        held = [part.replace("$", "$$") for part in [*journal["command"], "-c", "archive_command="]]  # compose reads a $ as a variable
+        self.on.write(self.at(HOLD), json.dumps({"services": {CONTAINER: {"command": held, "restart": "no"}}}))
+        started = self.compose(journal, "up", "--detach", CONTAINER, held=True)
+        if started.returncode != 0:
+            raise Refused(f"couldn't start PostgreSQL ({said(started)})")
         self.wait_ready(CONTAINER)
         if self.bound(self.inspect(CONTAINER)) != journal["to"] or self.databases(CONTAINER) != journal["databases"]:
             raise Refused(f"PostgreSQL on {journal['to']} isn't as it was")
@@ -541,10 +544,11 @@ class Move:
     def forward(self, journal):
         """The rest of a move whose new place was accepted. Each step may have been done already."""
         self.start_docker()
-        self.must("couldn't let PostgreSQL's container start by itself again", ["docker", "update", "--restart", journal["policy"], CONTAINER])
-        if not self.running(self.inspect(CONTAINER)):
-            self.must("couldn't start PostgreSQL", ["docker", "start", CONTAINER])
-            self.wait_ready(CONTAINER)
+        # As its role runs it, no longer held. Nothing uses it yet.
+        started = self.compose(journal, "up", "--detach", "--timeout", str(STOP_SECONDS), CONTAINER)
+        if started.returncode != 0:
+            raise Refused(f"PostgreSQL couldn't be started from {journal['to']} ({said(started)}). Its data is there, whole")
+        self.wait_ready(CONTAINER)
         # Docker waits at boot for the volume its data is on now, and no longer for the one it was on.
         if journal.get("unit"):
             self.on.write(self.at(DROPIN), journal["unit"], 0o644)
@@ -566,6 +570,7 @@ class Move:
         self.must("couldn't have the next boot end a move that is cut off", ["systemctl", "enable", BOOT_UNIT])
 
     def end(self):
+        self.on.remove(self.at(HOLD))
         self.on.remove(self.journal_path)
         self.leave_boot()
 

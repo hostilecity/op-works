@@ -34,6 +34,7 @@ services:
         target: /run/pgpass
         read_only: true
 """
+COMMAND = ["postgres", "-c", "archive_mode=on", "-c", "archive_command=archive %p"]
 UNIT = "[Unit]\nRequiresMountsFor=/srv/data\n"
 
 
@@ -58,9 +59,10 @@ class Stand(script.Machine):
         self.enabled = set()
         self.dirty = False
         self.vanish = False
+        self.archives = []  # each place PostgreSQL ran from with its archiving on
         net = {"postgres_postgres_net": {}}
         self.containers = {
-            "postgres": self.container("postgres", "postgres:17", dict(net, kamal={}), SYSTEM, Cmd=["postgres", "-c", "archive_mode=on"]),
+            "postgres": self.container("postgres", "postgres:17", dict(net, kamal={}), SYSTEM, Cmd=COMMAND),
             "web": self.container("web", "ghcr.io/example/web:1", net), "worker": self.container("worker", "ghcr.io/example/web:1", net),
             "kamal-proxy": self.container("kamal-proxy", "basecamp/kamal-proxy:v0.9", {"kamal": {}}), "other": self.container("other", "redis:8", {"other": {}})}
 
@@ -125,6 +127,8 @@ class Stand(script.Machine):
 
     def start(self, name):
         found = self.containers[name]
+        if name == "postgres" and "archive_command=" not in found["Config"]["Cmd"]:
+            self.archives.append(self.data_of(name).removeprefix(self.root))
         if found["Mounts"] and (name in self.breaks or not os.path.exists(f"{self.data_of(name)}/pgdata/PG_VERSION")):
             found["State"] = {"Running": False, "ExitCode": 1}
         else:
@@ -194,9 +198,6 @@ class Stand(script.Machine):
             return (getattr(self, what)(name), "") if name in self.containers else (1, "")
         if what == "rm":
             return (0 if self.containers.pop(name, None) else 1), ""
-        if what == "update":
-            self.containers[name]["HostConfig"]["RestartPolicy"]["Name"] = argv[2]
-            return 0, ""
         if what == "run":
             source = re.search(r"source=([^,]+)", " ".join(argv))[1]
             self.containers[script.TRIAL] = self.container(script.TRIAL, "postgres:17", {}, source.removeprefix(self.root))
@@ -207,9 +208,12 @@ class Stand(script.Machine):
             file = next(a for a in argv if a.endswith("/postgres.yml"))
             wants = script.Move.deployed(Path(file).read_text())
             now = self.containers["postgres"]
-            if self.data_of("postgres") != self.root + wants or now["HostConfig"]["RestartPolicy"]["Name"] != "unless-stopped":
+            held = [json.loads(Path(a).read_text())["services"]["postgres"] for a in argv if a.endswith("/hold.json")]
+            made = held[0] if held else {"command": COMMAND, "restart": "unless-stopped"}
+            if self.data_of("postgres") != self.root + wants or now["HostConfig"]["RestartPolicy"]["Name"] != made["restart"]:
                 now["Mounts"][0]["Source"] = self.root + wants
-                now["HostConfig"]["RestartPolicy"]["Name"] = "unless-stopped"
+                now["HostConfig"]["RestartPolicy"]["Name"] = made["restart"]
+                now["Config"]["Cmd"] = made["command"]
                 now["State"] = {"Running": False, "ExitCode": 0}
             return (self.start("postgres") if "--detach" in argv else 0), ""
         assert what == "exec", argv
@@ -273,7 +277,10 @@ class MoveTest(unittest.TestCase):
         postgres = self.stand.containers["postgres"]
         self.assertTrue(postgres["State"]["Running"], "PostgreSQL is down")
         self.assertEqual(postgres["Mounts"][0]["Source"], str(self.root) + where)
-        self.assertEqual(postgres["HostConfig"]["RestartPolicy"]["Name"], "unless-stopped")
+        self.assertEqual((postgres["HostConfig"]["RestartPolicy"]["Name"], postgres["Config"]["Cmd"]), ("unless-stopped", COMMAND))
+        self.assertFalse(self.at(script.HOLD).exists())
+        if where == SYSTEM:
+            self.assertNotIn(VOLUME, self.stand.archives, "it archived WAL from the new place, and went back")
         self.assertEqual(self.at(f"{where}/pgdata/base/1").read_text(), "rows")
         self.assertNotIn(script.TRIAL, self.stand.containers)
         for name in ("web", "worker", "kamal-proxy", "other"):
@@ -306,7 +313,7 @@ class MoveTest(unittest.TestCase):
         self.assertEqual(self.at(script.DROPIN).read_text(), UNIT)
         trial = next(what for what in self.stand.log if what.startswith("docker run"))
         self.assertIn(" --network none ", trial)
-        self.assertTrue(trial.endswith("sha256:postgres postgres -c archive_mode=on -c archive_command= -c listen_addresses="), trial)
+        self.assertTrue(trial.endswith("sha256:postgres postgres -c archive_mode=on -c archive_command=archive %p -c archive_command= -c listen_addresses="), trial)
         self.assertEqual(self.do("check"), {"state": "moved", "old": f"{SYSTEM}.moved-7"})
         self.assertEqual(self.do()["state"], "moved")  # a second press
         self.assertEqual(self.do(plan=self.plan(back=True, number=8))["state"], "moved")
@@ -349,7 +356,7 @@ class MoveTest(unittest.TestCase):
     def test_cut_off_while_it_ends_a_cut_off_move_it_still_ends(self):
         self.do()
         starts = {what: number for number, what in enumerate(self.stand.log, 1)}
-        for number in (starts["docker start postgres"], starts[f"rename {self.root}{VOLUME}.moving-7"], starts[f"rename {self.root}{SYSTEM}"]):
+        for number in (next(n for what, n in starts.items() if "hold.json up " in what), starts[f"rename {self.root}{VOLUME}.moving-7"], starts[f"rename {self.root}{SYSTEM}"]):
             for again in range(1, 40):
                 self.fresh()
                 self.stand.cut = (number, "after")
