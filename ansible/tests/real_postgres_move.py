@@ -139,12 +139,12 @@ class RealMoveTest(unittest.TestCase):
         return done
 
     def role(self, volume):
-        """The postgres role with its data on the volume, or the system disk. Returns how many tasks changed."""
+        """The postgres role with its data on the volume, or the system disk. Returns the tasks that changed something."""
         play = self.dir / "role.yml"
         play.write_text(PLAY)
         placed = {"postgres_data_volume": volume, "postgres_data_volume_path": PLACED} if volume else {"postgres_data_volume_path": SYSTEM}
         done = RealMoveTest.play(self, play, {"postgres_app_user": "app", "postgres_app_databases": ["app"], "postgres_app_password": PASSWORD, **placed})
-        return int(re.search(r"changed=(\d+)", done.stdout)[1])
+        return re.findall(r"^TASK \[(.+?)\] \**\n(?:(?!TASK|PLAY).*\n)*?changed: ((?:(?!TASK|PLAY).*\n)*)", done.stdout, re.M)
 
     def step(self, step, to=VOLUME, number=None, check=True):
         there_, back = {"postgres_move_to_volume": VOLUME}, {"postgres_move_from_volume": VOLUME}
@@ -258,7 +258,7 @@ class RealMoveTest(unittest.TestCase):
             self.settled(where)
             self.assertEqual(sh("docker", "inspect", "--format", "{{.State.StartedAt}}", "apart").stdout, apart)
             self.assertTrue(there(f"{was}.moved-{number}/pgdata/PG_VERSION"))
-            self.assertEqual(self.role(to), 0, "the role finds nothing left to change")
+            self.assertEqual(self.role(to), [], "the role finds nothing left to change")
             self.assertEqual(self.step("move", to)[0]["state"], "moved")  # a second press
             self.archived()
             self.backed_up()
@@ -300,7 +300,7 @@ class RealMoveTest(unittest.TestCase):
             root("systemctl", "restart", "docker")  # what was stopped stays so, as at a boot
             root("systemctl", "start", BOOT)
         self.settled(SYSTEM)
-        self.assertEqual(self.role(""), 0)
+        self.assertEqual(self.role(""), [])
 
     def test_3_killed_as_it_stops_postgresql_it_runs_from_the_old_place(self):
         self.killed("stopping", boot=False)

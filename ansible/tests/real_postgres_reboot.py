@@ -61,7 +61,7 @@ def after(where):
     one = test()
     one.settled(where)
     changed = one.role("movetest" if where == PLACED else "")
-    one.assertEqual(changed, 0, "the role finds nothing left to change")
+    one.assertEqual(changed, [], "the role finds nothing left to change")
     one.archived()
 
 
