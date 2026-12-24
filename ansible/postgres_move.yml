@@ -1,0 +1,132 @@
+---
+# Move PostgreSQL's data directory to another disk of the same instance (MOUNT-MOVE, FR-7.3): the console's service_apply
+# run of a move, limited to one host. roles/postgres/files/opw-postgres-move.py does it, and says how a move that is cut off
+# ends. One postgres_move_step in each run:
+#   check    whether it can move, changing nothing on the instance
+#   copy     the first copy, while PostgreSQL runs. Before the change is merged
+#   move     stops PostgreSQL and what uses it, copies the rest, checks the copy, switches and starts them. After the merge
+#   cancel   drops a first copy that won't be used
+#   discard  deletes the old copy that one move kept, which no move does
+#
+#   ansible-playbook postgres_move.yml --limit <host> --extra-vars '{"postgres_move_step": "check", "postgres_move_id": 7,
+#     "postgres_move_from_volume": "", "postgres_move_to_volume": "data"}'
+#
+# An empty volume is the system disk. The places are the catalog's, as the postgres role has them. postgres_move_id is the
+# change's number: the old copy is kept as <place>.moved-<id>. Prints OP_WORKS_POSTGRES_MOVING {"doing": ...} while it
+# copies or moves, and at the end OP_WORKS_POSTGRES_MOVE {"state": ...}.
+- name: Move PostgreSQL's data
+  hosts: postgres
+  remote_user: engineer
+  gather_subset:
+    - min
+  become: true
+  vars:
+    postgres_move_from_volume: ""
+    postgres_move_to_volume: ""
+    postgres_move_data: "{{ (lookup('ansible.builtin.file', 'roles/postgres/meta/console.yml') | from_yaml).inputs.data_volume }}"
+    postgres_move_from: >-
+      {{ ('/srv/' ~ postgres_move_from_volume ~ '/' ~ postgres_move_data.folder) if postgres_move_from_volume
+         else postgres_move_data.default_path }}
+    postgres_move_to: >-
+      {{ ('/srv/' ~ postgres_move_to_volume ~ '/' ~ postgres_move_data.folder) if postgres_move_to_volume
+         else postgres_move_data.default_path }}
+    postgres_move_unit: >-
+      {{ lookup('ansible.builtin.template', 'roles/postgres/templates/opw-postgres-volume.conf.j2',
+                template_vars={'postgres_data_volume': postgres_move_to_volume}) }}
+    postgres_move_plan:
+      id: "{{ postgres_move_id | int }}"
+      from: "{{ postgres_move_from }}"
+      to: "{{ postgres_move_to }}"
+      from_volume: "{{ postgres_move_from_volume or none }}"
+      to_volume: "{{ postgres_move_to_volume or none }}"
+      compose: "/home/{{ ansible_facts['user_id'] }}/docker-compose"
+      unit: "{{ postgres_move_unit if postgres_move_to_volume else none }}"
+    postgres_move_script: /usr/local/sbin/opw-postgres-move
+    # In a unit of its own, the move goes on when this connection dies, and what is cut off is ended by `recover`.
+    postgres_move_in_unit:
+      - systemd-run
+      - --unit=opw-postgres-move
+      - --description=Move PostgreSQL's data to another disk
+      - --collect
+      - --wait
+      - "--property=ExecStopPost={{ postgres_move_script }} recover"
+      - --property=TimeoutStopSec=1800
+  tasks:
+    - name: Check what to do, on one host
+      ansible.builtin.assert:
+        that:
+          - ansible_limit is defined
+          - ansible_play_hosts_all | length == 1
+          - postgres_move_step in ['check', 'copy', 'move', 'cancel', 'discard']
+          - postgres_move_id | string is match('^[0-9]{1,18}$')
+          - postgres_move_from_volume is match('^([a-z]([a-z0-9-]{0,10}[a-z0-9])?)?$')
+          - postgres_move_to_volume is match('^([a-z]([a-z0-9-]{0,10}[a-z0-9])?)?$')
+        fail_msg: Name exactly one host with --limit, and postgres_move_step, postgres_move_id and the two volumes.
+        quiet: true
+
+    - name: Look whether it can move
+      ansible.builtin.script:
+        cmd: "roles/postgres/files/opw-postgres-move.py check {{ postgres_move_plan | to_json | quote }}"
+        executable: python3
+      register: postgres_move_looked
+      changed_when: false
+      when: postgres_move_step == 'check'
+
+    - name: Do it
+      when: postgres_move_step != 'check'
+      block:
+        - name: Install rsync
+          ansible.builtin.apt:
+            name: rsync
+            state: present
+          when: postgres_move_step in ['copy', 'move']
+
+        # Kept on the instance: a restart in the middle of a move needs it.
+        - name: Install the script
+          ansible.builtin.copy:
+            src: roles/postgres/files/opw-postgres-move.py
+            dest: "{{ postgres_move_script }}"
+            owner: root
+            group: root
+            mode: '0755'
+
+        # The script holds a lock, so this waits for an earlier one that still runs, as after the worker was interrupted.
+        - name: Start it
+          ansible.builtin.command:
+            argv: >-
+              {{ (postgres_move_in_unit if postgres_move_step == 'move' else []) + [postgres_move_script, postgres_move_step]
+              + ([postgres_move_plan | to_json] if postgres_move_step != 'cancel' else []) }}
+          async: 28800
+          poll: 0
+          register: postgres_move_started
+          changed_when: true
+
+        - name: Wait for it to end
+          ansible.builtin.include_tasks: roles/postgres/tasks/move_wait.yml
+          vars:
+            postgres_move_job: "{{ postgres_move_started.ansible_job_id }}"
+
+        - name: Read what became of it
+          ansible.builtin.command:
+            argv: [cat, /var/lib/op-works/postgres-move/result.json]
+          register: postgres_move_result
+          changed_when: false
+
+    - name: Report
+      ansible.builtin.debug:
+        msg: "OP_WORKS_POSTGRES_MOVE {{ (postgres_move_looked if postgres_move_step == 'check' else postgres_move_result).stdout | from_json | to_json }}"
+
+    - name: Stop unless it did what was asked
+      ansible.builtin.assert:
+        that:
+          - postgres_move_said.state in postgres_move_fine[postgres_move_step]
+        fail_msg: "{{ postgres_move_said.why | default('It was cut off, and PostgreSQL runs from where it was') }}"
+        quiet: true
+      vars:
+        postgres_move_said: "{{ (postgres_move_looked if postgres_move_step == 'check' else postgres_move_result).stdout | from_json }}"
+        postgres_move_fine:
+          check: [ready, moved]
+          copy: [copied, moved]
+          move: [moved]
+          cancel: [cancelled]
+          discard: [discarded]
