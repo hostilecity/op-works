@@ -1,8 +1,11 @@
 require "rails_helper"
 
-# Settings → Integrations (P1-INTEGRATIONS, FR-S.5; mockup integrations.html).
+# Settings → Integrations (P1-INTEGRATIONS, FR-S.5; NEW-LOOK, mockup settings-v3.html).
 RSpec.describe "Integrations", :signed_in, type: :request do
   def page = Nokogiri::HTML(response.body)
+
+  # An integration's row: [name, what it is for, connects to, last worked, key age, status].
+  def row(provider) = page.at_css("#integration_#{provider}").then { |row| [ "strong", ".who small", ".to", ".at", ".ag", ".stt" ].map { row.at_css(_1).text.squish } }
 
   let(:token) { "cf-token-#{'f' * 40}" }
   let!(:totp_secret) { enrol_second_factor(operator).first }
@@ -34,12 +37,13 @@ RSpec.describe "Integrations", :signed_in, type: :request do
     get integrations_path
     expect(response).to have_http_status(:ok)
     expect(page.at_css("nav[aria-label=Main] a[aria-current=page]").text.squish).to eq("Settings")
-    rows = page.css("tbody tr").map { |tr| tr.css("td").map { _1.text.squish } }
-    expect(rows.map(&:first)).to eq([ "ESXi host", "ESXi host networking", "GitHub", "Cloudflare", "State bucket", "fleet-cmdb", "OPNsense", "Instance access (SSH)", "Backup bucket" ])
-    expect(rows[2]).to eq([ "GitHub", "—", "Not set up", "never", "—" ]) # the GitHub App (RUNNER-REGISTRATION-SCOPE)
-    expect(rows[3]).to eq([ "Cloudflare", "example.net", "Failed Can also write to x/y", "2 Dec 09:15 UTC", "api token, 0 days" ])
-    expect(rows[0]).to eq([ "ESXi host", "—", "Not set up", "never", "—" ])
-    expect(rows[1]).to eq([ "ESXi host networking", "—", "Not set up", "never", "—" ]) # tenants' port groups (ADR 0021)
+    expect(page.css(".tn strong").map(&:text)).to eq([ "ESXi host", "ESXi host networking", "GitHub", "Cloudflare", "State bucket", "fleet-cmdb", "OPNsense", "Instance access (SSH)", "Backup bucket" ])
+    expect(page.at_css("h1 + p").text).to eq("9 integrations, 1 not working")
+    expect(row("cloudflare")).to eq([ "Cloudflare", "Names, tunnels and access", "example.net", "2 December", "Less than a minute", "Not working Can also write to x/y" ])
+    expect(page.at_css("#integration_cloudflare time")["title"]).to eq("2 Dec 09:15 UTC")
+    expect(page.at_css("#integration_cloudflare a.hit")["href"]).to eq(edit_integration_path("cloudflare"))
+    expect(row("vsphere")).to eq([ "ESXi host", "Creates and changes instances", "—", "Never", "—", "Not set up" ])
+    expect(page.css("turbo-cable-stream-source").size).to eq(1)
     expect(response.body).not_to include(token)
   end
 
@@ -47,18 +51,22 @@ RSpec.describe "Integrations", :signed_in, type: :request do
     Integration.transaction { Integration.for("cloudflare").change!(settings: { zones: "example.net" }, secret: token, actor: operator) }
     Integration.for("cloudflare").update_columns(credential_set_at: 200.days.ago)
     get integrations_path
-    expect(page.css("tbody tr")[3].text.squish).to include("Not tested since it changed", "200 days rotate")
+    expect(row("cloudflare").last(2)).to eq([ "7 months", "Not tested It changed since its last test. Time to replace its key" ])
     expires = 3.days.from_now
     Integration.for("cloudflare").update!(last_check_state: "passed", last_checked_at: Time.current, credential_expires_at: expires)
     get integrations_path
-    expect(page.css("tbody tr")[3].text.squish).to include("Expires #{expires.utc.strftime('%-d %b %Y')}")
+    expect(row("cloudflare").last).to eq("Expires #{expires.utc.strftime('%-d %b %Y')} Time to replace its key")
     Integration.for("cloudflare").update!(credential_expires_at: Time.current.utc.end_of_day)
     get integrations_path
-    expect(page.css("tbody tr")[3].text.squish).to include("Expires today")
+    expect(row("cloudflare").last).to start_with("Expires today")
     run = Runs.start!(job_type: "integration_check", parameters: { integration: "cloudflare" }, actor: operator)
     Integration.for("cloudflare").update!(last_check_run: run)
     get integrations_path
-    expect(page.css("tbody tr")[3].text.squish).to include("Checking")
+    expect(row("cloudflare").last).to start_with("Testing")
+    Integration.for("cloudflare").update!(last_check_run: nil, credential_expires_at: nil, credential_set_at: 1.day.ago, last_success_at: 2.minutes.ago)
+    get integrations_path
+    expect(row("cloudflare").last(3)).to match([ /\A(Today, \d\d:\d\d UTC|Yesterday)\z/, "1 day", "Connected" ])
+    expect(page.at_css("h1 + p").text).to eq("9 integrations")
   end
 
   it "edits one: settings shown, the credential never, the code box, and what the test checks" do
@@ -192,8 +200,7 @@ RSpec.describe "Integrations", :signed_in, type: :request do
     expect(Integrations::FleetCmdb.ready?).to be(false)
     hint = "Not set up: add the public dashboard address, which it was saved without. The saved credential is kept."
     get integrations_path
-    row = page.css("tbody tr").find { _1.at_css("a").text == "fleet-cmdb" }
-    expect(row.css("td")[2].text.squish).to eq("Not set up #{hint}")
+    expect(row("fleet_cmdb").last).to eq("Not set up Add the public dashboard address, which it was saved without. The saved credential is kept.")
     get edit_integration_path("fleet_cmdb")
     ENV["RUN_DUMPS"] && File.write(File.join(ENV["RUN_DUMPS"], "fleet-cmdb-integration.html"), response.body)
     expect(page.at_css("[role=status]").text.squish).to eq(hint)
@@ -265,7 +272,7 @@ RSpec.describe "Integrations", :signed_in, type: :request do
     expect(flash[:notice]).to eq("Saved OPNsense. Testing it now.")
     expect(Integration.for("opnsense").credential).to eq("#{'k' * 80}:#{'s' * 80}")
     get integrations_path
-    expect(page.css("tbody tr")[6].css("td")[1].text).to eq("https://opnsense.lan")
+    expect(row("opnsense")[2]).to eq("opnsense.lan")
   end
 
   # RUNNER-REGISTRATION-SCOPE (mockup integrations-github-app.html): the GitHub App, called GitHub, with its App ID, the
@@ -302,14 +309,13 @@ x
     expect(response.body).not_to include(GithubAppSupport.pem.lines[1].strip)
 
     get integrations_path
-    expect(page.css("tbody tr")[2].css("td").map { _1.text.squish }.first(2)).to eq([ "GitHub", "GitHub App 1048213" ])
+    expect(row("github_app").values_at(0, 2)).to eq([ "GitHub", "example-org/infra" ])
     integration.last_check_run.update!(state: "succeeded", finished_at: Time.current)
     github_app!(actor: operator)
     get integrations_path
     dump("integrations-github-app")
-    rows = page.css("tbody tr").map { |tr| tr.css("td").map { _1.text.squish } }
-    expect(rows[2].first(3)).to eq([ "GitHub", "GitHub App example-op-works, 2 accounts", "Working" ])
-    expect(rows.map(&:first)).not_to include("GitHub token")
+    expect(row("github_app").last).to eq("Connected")
+    expect(page.css(".tn strong").map(&:text)).not_to include("GitHub token")
     get "/settings/integrations/github/edit"
     expect(response).to have_http_status(:not_found)
 
@@ -342,5 +348,34 @@ x
   it "has no route for an unknown provider" do
     get "/settings/integrations/aws/edit"
     expect(response).to have_http_status(:not_found)
+  end
+
+  it "says for each provider only where it connects, leaving its user and prefixes to its page" do
+    saved = { "vsphere" => { "server" => "esxi.example.net", "user" => "console" }, "vsphere_network" => { "server" => "esxi.example.net", "user" => "net" }, "state_bucket" => { "bucket" => "example-state", "prefixes" => %w[tenants/] },
+              "backup_bucket" => { "bucket" => "example-backups" }, "vm_access" => { "user" => "ops" }, "fleet_cmdb" => { "url" => "https://fleet.example.net" } }
+    saved.each { |provider, settings| Integration.for(provider).update!(settings:, credential_box: "box", credential_set_at: 2.years.ago, last_success_at: Time.utc(2025, 3, 1)) }
+    get integrations_path
+    expect(saved.keys.to_h { [ _1, row(_1)[2] ] }).to eq("vsphere" => "esxi.example.net", "vsphere_network" => "esxi.example.net", "state_bucket" => "example-state", "backup_bucket" => "example-backups",
+                                                         "vm_access" => "SSH", "fleet_cmdb" => "fleet.example.net")
+    expect(row("vsphere")[3..4]).to eq([ "1 March 2025", "2 years" ])
+    expect(Integrations::Catalog::PROVIDERS.map(&:purpose)).to all(be_present)
+    expect(IntegrationsHelper::ICONS.keys).to match_array(Integrations::Catalog.keys)
+  end
+
+  it "reads the list in the same few queries, however many are set up, and marks Settings on each tab" do
+    count = lambda do
+      seen = 0
+      counter = ->(*, payload) { seen += 1 unless payload[:name].in?(%w[SCHEMA TRANSACTION]) }
+      ActiveSupport::Notifications.subscribed(counter, "sql.active_record") { get integrations_path }
+      seen
+    end
+    count.call
+    before = count.call
+    Integrations::Catalog.keys.each { |provider| Integration.for(provider).update!(settings: { "server" => "esxi.example.net" }, credential_box: "box", credential_set_at: 1.day.ago) }
+    expect(count.call).to be <= before
+    [ integrations_path, sizes_path, service_secrets_path ].each do |path|
+      get path
+      expect(page.at_css("nav[aria-label=Main] [aria-current]").text.squish).to eq("Settings")
+    end
   end
 end
