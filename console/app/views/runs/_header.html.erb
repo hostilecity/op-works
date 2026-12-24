@@ -7,7 +7,7 @@
   <%= render layout: "shared/page_top", locals: { title: title.to_s, back: change ? [ "Change ##{change.id}", change_request_path(change) ] : [ "Checks and backups", other_activity_path ],
         tile: page_tile(run_icon(run), ActivityHelper::TILES.fetch(kind)), facts_id: "run_facts",
         facts: safe_join([ run_started(run, title), ("took #{run_duration(run)}" if run.finished_at && run.started_at), run_place(run) ].compact, " · ") } do %>
-    <%= list_status kind, RunsHelper::STATUSES.fetch(run.state).last %>
+    <%= list_status kind, run_row_status(run).second %>
   <% end %>
   <% if run.failed? %><%= render "shared/banner", kind: :bad, title: title.failure, id: "run_failure" %><% end %>
 </header>

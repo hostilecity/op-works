@@ -742,7 +742,7 @@ RSpec.describe "A change's steps", :signed_in, type: :request do
       expect(page.at_css("[role=log]")["class"].split).to include("run_#{grow.apply_run_id}_log") # where RunLog appends
       expect(page.at_css("turbo-cable-stream-source")).to be_present
       expect(text("h1")).to eq("Shut down db-1, change ##{grow.id}")
-      expect(page.at_css("a[href='#{change_request_path(grow)}']").text).to eq("← Change ##{grow.id}")
+      expect(page.at_css("a[href='#{change_request_path(grow)}']").text).to eq("Change ##{grow.id}")
     end
 
     it "is the newest, with how many earlier ones there are" do

@@ -767,6 +767,14 @@ RSpec.describe Integrations::Check do
       expect(Integrations::Http::Response.new(status: 200, headers: {}, body: "<html>").then { |r| (r.json rescue $!.message) }).to eq("the answer (HTTP 200) wasn't JSON")
     end
 
+    it "marks only a failure to get an answer as one" do
+      flags = -> { Integrations::Check.for(integration, credential:, log:).call.results.map { _1["unreachable"] } }
+      stub_request(:get, %r{fleet.lan}).to_timeout
+      expect(flags.call).to eq([ true ])
+      stub_request(:get, %r{fleet.lan}).to_return(status: 403, body: "{}")
+      expect(flags.call.compact).to eq([])
+    end
+
     it "turns an unreachable host into a result" do
       stub_request(:get, %r{fleet.lan}).to_timeout
       expect(results).to eq([ [ false, "fleet.lan didn't answer within 10 seconds" ] ])

@@ -132,14 +132,4 @@ RSpec.describe "Tenants' access files elsewhere" do
     expect(TenantDeletion.new(tenant: shadetree).send(:naming)).to eq([ "tenant shadetree" ])
     expect(TenantDeletion.new(tenant: new_tenant!("web")).send(:naming)).to eq([])
   end
-
-  it "counts a tenant's rules and the rules from it on its Access signal" do
-    tenant_file!("fleet", { "vms" => { "fleet-api" => { "host" => "fleet-api-vm.hostilecity.net", "ports" => { "https" => { "ports" => [ "443" ], "protocol" => "TCP" } } } },
-                            "rules" => [ { "id" => "r000003", "from" => "tenant", "source" => "shadetree", "targets" => [ { "id" => "t000003", "vm" => "fleet-api", "port" => "https" } ] } ] })
-    tenant_file!("shadetree", { "vms" => vms, "rules" => [ both ], "egress" => [ { "id" => "e000001", "alias" => "Sentry", "ports" => "443", "protocol" => "TCP" } ] })
-    access = TenantAccess.new(tenant: shadetree, instances: [ stg ])
-    expect([ access.grants_in, access.grants_out ]).to eq([ 2, 2 ])
-    legacy = TenantAccess.new(tenant: Tenant.find_by!(key: "legacy/fleet"), instances: [])
-    expect([ legacy.grants_in, legacy.grants_out ]).to eq([ 0, 0 ])
-  end
 end

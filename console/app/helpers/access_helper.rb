@@ -25,6 +25,37 @@ module AccessHelper
 
   def rule_icon(kind, size: 16) = icon(RULE_ICONS.fetch(kind), size:)
 
+  # A rule's row (NEW-LOOK): its columns' class, quieter for one its posture has built in, or marked while it is being removed.
+  def rule_css(row, css) = [ css, { builtin: "built", removing: "going" }[row.status] ].compact.join(" ")
+
+  # What the rule is from or to, in the colour of its status.
+  def rule_tile(row)
+    color = if row.status == :gone || row.try(:warning) then :red
+    else { active: :grn, builtin: :gry, removing: :gry }.fetch(row.status) { row.change && access_change_kind(row.change) == :warn ? :amb : :blu }
+    end
+    list_tile(RULE_ICONS.fetch(row.kind), color)
+  end
+
+  # Its one status. A change that adds, edits or removes it is where that is acted on.
+  def rule_status(row)
+    case row.status
+    when :builtin then tag.span(safe_join([ icon(:lock, size: 15), tag.span("Built in") ]), class: "stt idle")
+    when :gone then list_status(:bad, "Source gone")
+    when :active then row.try(:warning) ? list_status(:bad, "Alias missing") : list_status(:ok, "Active")
+    else list_status(row.change ? access_change_kind(row.change) : :wait, row.status.to_s.humanize, detail: ("Change ##{row.change.id}" if row.change), path: (change_request_path(row.change) if row.change))
+    end
+  end
+
+  # An open access change's kind of status: it waits for the owner, couldn't be checked, or goes on by itself.
+  def access_change_kind(change)
+    return :wait if change.waiting_for_approval?
+
+    change.failed? && !change.merged? ? :warn : :run
+  end
+
+  # Whether any rule listed has a note, or a change that edits one: a list without has no column for it.
+  def rules_noted?(rows) = rows.any? { _1.note.present? || _1.note_change }
+
   # Links (or any HTML) as a sentence: "a, b and c".
   def html_sentence(items, last: " and ") = items.size > 1 ? safe_join([ safe_join(items[0..-2], ", "), last, items.last ]) : safe_join(items)
 

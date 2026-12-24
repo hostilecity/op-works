@@ -29,7 +29,7 @@ module Integrations
     rescue Stop
       Outcome.new(results: @results, expires_at: @expires_at)
     rescue Http::Unreachable => e
-      record(false, e.message)
+      record(false, e.message, unreachable: true)
       Outcome.new(results: @results, expires_at: @expires_at)
     rescue StandardError => e
       Rails.logger.error("[integrations] #{@integration.provider} test stopped: #{e.class}")
@@ -59,10 +59,11 @@ module Integrations
       raise Stop
     end
 
-    def record(ok, text, fields = {}, optional: false)
+    # unreachable: it got no answer, which says nothing about the credential's access (Integration#worked_since_test?).
+    def record(ok, text, fields = {}, optional: false, unreachable: false)
       text = @log.mask(text.to_s)
       @log.console("#{ok ? 'OK' : (optional ? 'NOT AVAILABLE' : 'FAILED')}: #{text}")
-      @results << { "ok" => ok, "text" => text, **masked(fields), **(optional ? { "optional" => true } : {}) }
+      @results << { "ok" => ok, "text" => text, **masked(fields), **(optional ? { "optional" => true } : {}), **(unreachable ? { "unreachable" => true } : {}) }
       @beat.call
     end
 

@@ -1,9 +1,14 @@
 <% content_for :title, "Make new recovery codes" %>
-<p><%= link_to "← Your account", account_path, class: "text-primary" %></p>
-<section class="card flex max-w-2xl flex-col gap-3" aria-labelledby="new_codes_heading">
-  <h2 id="new_codes_heading" class="text-base font-medium">Make new recovery codes</h2>
+<% content_for :own_header, "1" %>
+<div class="tl">
+  <%= render "shared/page_top", title: "Make new recovery codes", back: [ "Your account", account_path ], tile: page_tile(:key, :blu) %>
+  <div class="form-side">
+<section class="card flex flex-col gap-3" aria-labelledby="new_codes_heading">
+  <h2 id="new_codes_heading" class="sr-only">Make new recovery codes</h2>
   <p>You get 10 new codes, shown once. The old ones stop working.</p>
   <%= form_with url: recovery_codes_path, method: :post, class: "flex flex-col gap-3", data: { turbo: false, second_factor: true } do %>
-    <div class="flex gap-2"><button class="btn" type="submit">Make new codes</button><%= link_to "Cancel", account_path, class: "btn-outline" %></div>
+    <div class="flex gap-2"><button class="btn" type="submit">Make new codes</button><%= link_to "Cancel", account_path, class: "bo" %></div>
   <% end %>
 </section>
+  </div>
+</div>

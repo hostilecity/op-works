@@ -2,30 +2,33 @@
     no-store keeps it out of the HTTP cache, turbo_exempts_page_from_cache keeps it out of Turbo's snapshots. %>
 <% content_for :title, @factor ? "Move to a new phone" : "Set up an authenticator app" %>
 <% turbo_exempts_page_from_cache %>
-<p><%= link_to "← Your account", account_path, class: "text-primary" %></p>
+<% content_for :own_header, "1" %>
+<div class="tl">
+  <%= render "shared/page_top", title: content_for(:title), back: [ "Your account", account_path ], tile: page_tile(:key, :blu) %>
+  <div class="form-side">
 <% case @step %>
 <% when :replace %>
-  <section class="card flex max-w-2xl flex-col gap-3" aria-labelledby="replace_heading">
-    <h2 id="replace_heading" class="text-base font-medium">Move to a new phone</h2>
+  <section class="card flex flex-col gap-3" aria-labelledby="replace_heading">
+    <div class="ch"><h2 id="replace_heading">Get a new key</h2></div>
     <p>After a code from your current app and a fresh Google sign-in you get a new key to scan; the old app stops working as soon as the new one is checked, and you get 10 new recovery codes.</p>
     <% if @factor.locked? %><div role="alert"><%= status(:fail, "Too many wrong codes. Try again at #{clock(@factor.locked_until)}.") %></div><% end %>
     <%= form_with url: verify_second_factor_path, method: :post, class: "flex flex-col gap-3", data: { turbo: false, second_factor: true } do %>
-      <div class="flex gap-2"><button class="btn" type="submit">Continue</button><%= link_to "Cancel", account_path, class: "btn-outline" %></div>
+      <div class="flex gap-2"><button class="btn" type="submit">Continue</button><%= link_to "Cancel", account_path, class: "bo" %></div>
     <% end %>
   </section>
 <% when :reauth %>
-  <section class="card flex max-w-2xl flex-col gap-3" aria-labelledby="reauth_heading">
-    <h2 id="reauth_heading" class="text-base font-medium">First, sign in with Google again as <%= current_operator.email %></h2>
+  <section class="card flex flex-col gap-3" aria-labelledby="reauth_heading">
+    <div class="ch"><h2 id="reauth_heading">First, sign in with Google again as <%= current_operator.email %></h2></div>
     <p>This shows that whoever is setting up still controls the Google account, not just this browser session.</p>
     <div class="flex gap-2">
       <%= button_to "Sign in with Google again", "/auth/google_oauth2", method: :post, params: { intent: "second_factor", login_hint: current_operator.email }, class: "btn", form: { data: { turbo: false } } %>
-      <%= link_to "Cancel", account_path, class: "btn-outline" %>
+      <%= link_to "Cancel", account_path, class: "bo" %>
     </div>
     <p class="hint">Google may sign you in without asking for your password; it can't be made to ask (ADR 0006). The sign-in must be for the same account, within the last <%= SecondFactors::FRESH_SIGN_IN_WINDOW.in_minutes.to_i %> minutes.</p>
   </section>
 <% else %>
-  <section class="card flex max-w-3xl flex-col gap-3" aria-labelledby="scan_heading">
-    <div class="flex items-center justify-between gap-2"><h2 id="scan_heading" class="text-base font-medium">Set up your authenticator</h2><span class="hint">Homelab Cloud: <%= current_operator.email %></span></div>
+  <section class="card flex flex-col gap-3" aria-labelledby="scan_heading">
+    <div class="ch"><h2 id="scan_heading">Set up your authenticator</h2><span>Homelab Cloud: <%= current_operator.email %></span></div>
     <div class="flex flex-wrap items-start gap-5">
       <div class="w-42 rounded border border-line"><%= SecondFactors::QrCode.svg(SecondFactors::Totp.provisioning_uri(@secret, account: current_operator.email), label: "QR code of the key shown as text beside it") %></div>
       <div class="flex min-w-0 flex-[1_1_240px] flex-col gap-2.5">
@@ -45,3 +48,5 @@
     </div>
   </section>
 <% end %>
+  </div>
+</div>
