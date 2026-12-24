@@ -51,7 +51,7 @@ module Runs
       # row that exists by then).
       if appears
         request = ChangeRequest.creating_request(instance)
-        instance.assign_attributes(guest_grows_disk: request&.guest_grows_disk || false, console_key: request&.console_key)
+        instance.assign_attributes(guest_grows_disk: request&.guest_grows_disk || false, console_key: request&.console_key, system_disk: nil)
       end
       instance.protected = true if instance.new_record? && console_vm?(found.name) # its own VM (FR-1.2), as console.yml's console_vm names it
       instance.save!

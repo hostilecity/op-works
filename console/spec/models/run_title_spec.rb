@@ -20,6 +20,7 @@ RSpec.describe RunTitle do
     expect(title("image_build", image: "old9")).to eq("Built an image, old9")
     expect([ title("integration_check", integration: "github_app"), title("integration_check") ]).to eq([ "Tested the GitHub connection", "Tested the connection" ])
     expect([ title("backup_now", **on), title("volumes", "running", **on), title("tunnel_read", **on), title("size_check", **on) ]).to eq([ "Backed up db-1", "Setting up volumes on db-1", "Read the tunnel on db-1", "Measured disks on db-1" ])
+    expect([ title("system_disk", "running", **on), title("system_disk", "failed", **on) ]).to eq([ "Growing db-1's filesystem", "Couldn't grow db-1's filesystem" ])
     expect(title("apply", change_request: 12)).to eq("Carried out change #12")
     expect([ title("fleet_preregister"), title("backup_apply", **on) ]).to eq([ "Fleet preregister", "Backup apply on db-1" ]) # from before, kept for their rows
   end

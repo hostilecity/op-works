@@ -67,6 +67,7 @@ module Runs
         recheck_removable!(change, run, log)
         refuse_taken_names!(change, log)
         refuse_stuck_request!(change) unless change.merged?
+        refuse_stuck_disk!(change, run, log) unless change.merged?
         unmount_before_merge!(change, run, log) unless change.merged? # a volume's Delete (Runs::VolumeSequence)
         merged_now = remounting_unmerged(change, log) { merge!(change, log) } unless change.merged? || change.of_main?
 
@@ -102,6 +103,7 @@ module Runs
       refresh(change, log) unless change.kind == "tenant"
       install_services(change, log)
       mount_volumes(change, log)
+      grow_system_disk(change, log)
       measure_disks(change, log)
       retire_fleet_host(change, run, log)
       tenant_next(change, run, log)
@@ -391,6 +393,48 @@ module Runs
       log.console("Couldn't start the volumes step on #{change.instance_name} (#{e.class.name.demodulize}); retry it from its run.")
     end
 
+    # A system disk's Grow, before its merge (SYSTEM-DISK-GROW): what is behind its root filesystem now, as the daily check
+    # may not have looked yet. One that couldn't be grown stops here, with nothing done. An instance that is off or can't be
+    # asked goes on: its filesystem's own run says what became of it, and leaves swap alone unless the approval said it moves.
+    def refuse_stuck_disk!(change, run, log)
+      return unless change.grows_system_disk? && @credentials["vm_access"]
+
+      instance = Instance.current.find_by(tenant: change.root, name: change.instance_name)
+      return unless instance&.running?
+
+      reading = in_workspace(run) do |workspace|
+        clone(log, workspace)
+        Runs::SystemDiskAnsible.new(run:, credentials: @credentials, ssh_user: @ssh_user).read(log, workspace, change.root, change.instance_name)
+      rescue Runs::Final
+        raise
+      rescue Runs::Failure => e
+        log.console("#{e.message.upcase_first.delete_suffix('.')}.")
+        nil
+      end
+      return log.console("Couldn't read what is on #{change.instance_name}'s disk: it grows, and its filesystem's own run says whether that did.") unless reading
+
+      SystemDisk.record!(tenant: change.root, name: change.instance_name, reading:)
+      refuse_unmerged!(change, "#{change.instance_name}'s filesystem couldn't be grown: #{reading['why']}. Nothing was changed") if reading["why"]
+      return if change.moves_swap || !SystemDisk.new(instance.reload).moves_swap?
+
+      # Not known when it was asked for, so the approval didn't say it.
+      change.update_columns(moves_swap: true)
+      refuse_unmerged!(change, "#{SystemDisk::MOVES_SWAP}. Nothing was changed yet: approve it to go on")
+    end
+
+    # Once it is applied, its partition and filesystem are grown, in a run of their own (Runs::SystemDiskJob). A failure to
+    # start it is only logged: Try again on the change's page starts it.
+    def grow_system_disk(change, log)
+      return unless change.grows_system_disk? && change.applied?
+
+      steps.follows(:grow_root)
+      started = Runs.grow_system_disk!(tenant: change.root, name: change.instance_name, actor: Audit::SYSTEM, keep_swap: !change.moves_swap)
+      steps.following(:grow_root, started, root: change.root, instance: change.instance_name)
+      log.console(started ? "Growing #{change.instance_name}'s filesystem with Ansible, in a run of its own." : "#{change.instance_name}'s filesystem is already being grown, in a run from before this: try it again once that ends.")
+    rescue StandardError => e
+      log.console("Couldn't start growing #{change.instance_name}'s filesystem (#{e.class.name.demodulize}): try it again from the change's page.")
+    end
+
     # A request's instance (Runs::SizeCheckJob): its use shows on Disks at once, and the console has logged in to it, which a
     # rename needs. It takes its turn after its volumes and services runs, on the same key, and isn't a step of the change:
     # the instance is made, whatever it finds.
@@ -450,7 +494,7 @@ module Runs
     def made_with_on_instance(change)
       return unless %w[request rebuild].include?(change.kind)
 
-      Instance.find_by(tenant: change.root, name: change.instance_name)&.update!(guest_grows_disk: change.guest_grows_disk, console_key: change.console_key)
+      Instance.find_by(tenant: change.root, name: change.instance_name)&.update!(guest_grows_disk: change.guest_grows_disk, console_key: change.console_key, system_disk: nil)
     end
 
     def grows_disk?(change, workspace)

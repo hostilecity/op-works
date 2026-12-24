@@ -1642,6 +1642,23 @@
   - "It reads only what the console has recorded, in as many queries however many tenants there are; every action the old list had is still reachable, and the room left is on Create tenant."
   blocked_by: [TENANT-RENAME]
 
+- key: SYSTEM-DISK-GROW
+  title: "FR-2.3: grow a system disk's filesystem from the console"
+  milestone: 9
+  labels:
+  - "area:console"
+  - "area:worker"
+  - "area:ansible"
+  - "risk:high"
+  covers: [FR-2.3, FR-7.1]
+  spec: specs/system-disk-grow.md
+  goal: "After a system disk's Grow is applied, the console grows the partition and the root filesystem itself, online, on every instance it can sign in to."
+  done:
+  - "Root last on the disk, root on LVM and root with only swap behind it are each grown on real block devices in CI, and the swap case also after being killed, or losing power, at every step."
+  - "A layout that can't be grown is refused before the disk is, with the reason in the Grow button's place."
+  - "The disk's card says that its filesystem is being grown, or wasn't, with a way to try again; nothing tells the owner to do it by hand."
+  blocked_by: [INSTANCE-DISKS-TAB]
+
 - key: OVERVIEW-V2
   title: "FR-1.4, FR-S.6: the Overview, redrawn"
   milestone: 9
