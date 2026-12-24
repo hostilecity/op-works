@@ -76,17 +76,18 @@ module TenantsHelper
 
   def tenant_tile(row)
     css, name = TENANT_TILES.fetch(row.posture, %i[old lines])
-    tag.span(icon(name, size: 20), class: "ico #{css}")
+    list_tile(name, css)
   end
 
-  # The 13 places as blocks, those in use first, with the same in words.
+  # The 13 places as blocks, those in use first, with the same in words. Of instances on a legacy network, which has no
+  # places to be free, only those there are (OVERVIEW-V2).
   PLACES = { on: %w[r running], off: %w[o off], unread: [ "o", "not read yet" ], coming: [ "o", "on the way" ] }.freeze
 
   def tenant_places(row)
     words = PLACES.filter_map { |state, (_, word)| "#{row.count(state)} #{word}" if row.count(state).positive? }
     blocks = row.places.first(Tenants::VM_ADDRESSES).map { PLACES.fetch(_1.state).first }
-    tag.span(safe_join((blocks + [ nil ] * [ row.free, 0 ].max).map { tag.i(class: _1) }), class: "slots", role: "img",
-             "aria-label": "#{row.places.size} of #{Tenants::VM_ADDRESSES} places used#{": #{words.to_sentence}" if words.any?}")
+    count = row.legacy? ? pluralize(row.places.size, "instance") : "#{row.places.size} of #{Tenants::VM_ADDRESSES} places used"
+    tag.span(safe_join((blocks + [ nil ] * [ row.free, 0 ].max).map { tag.i(class: _1) }), class: "slots", role: "img", "aria-label": "#{count}#{": #{words.to_sentence}" if words.any?}")
   end
 
   # Under the count: what isn't simply running, then the first names.
@@ -106,17 +107,8 @@ module TenantsHelper
     found.map { |value, label| [ value || "—", label ] } if found.any?(&:first)
   end
 
-  STATUS_ICONS = { bad: :alert, wait: :up, warn: :warning, ok: :check, idle: :minus }.freeze
-
   # The status: what it is and whose, a link when it is acted on elsewhere than on the tenant's page.
-  def tenant_status(row)
-    status = row.status
-    mark = status.kind == :run ? tag.span(class: "spin", "aria-hidden": "true") : icon(STATUS_ICONS.fetch(status.kind), size: 15)
-    words = tag.span(safe_join([ status.label, (tag.small(status.detail) if status.detail) ].compact, " "))
-    path = tenant_status_path(row)
-    css = "stt #{status.kind}"
-    path ? link_to(safe_join([ mark, words ]), path, class: css) : tag.span(safe_join([ mark, words ]), class: css)
-  end
+  def tenant_status(row) = list_status(row.status.kind, row.status.label, detail: row.status.detail, path: tenant_status_path(row))
 
   def tenant_status_path(row)
     case (target = row.status.target)

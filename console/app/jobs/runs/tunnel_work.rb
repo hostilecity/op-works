@@ -111,7 +111,14 @@ module Runs
       before = lock.file? && !lock.symlink? ? lock.read : ""
       return [] if before.include?(RANDOM)
 
-      with_plugin_cache { terraform_tool(log).run(%w[terraform init -backend=false -input=false -no-color], env: state_env(workspace).except("GOOGLE_CREDENTIALS"), chdir: root.to_s) }
+      begin
+        terraform_init(log, root, state_env(workspace).except("GOOGLE_CREDENTIALS"), "-backend=false", locks: true)
+      rescue Runs::Failure => e
+        raise unless e.reason == "exit_status"
+
+        raise Runs::Failure.new("error", "terraform init couldn't add hashicorp/random to #{Tenants::Roots.path(change.root)}/#{LOCK}: if it couldn't connect, the worker needs outbound rules to " \
+                                         "registry.terraform.io and releases.hashicorp.com (443)", exit_status: e.exit_status)
+      end
       after = lock.file? ? lock.read : ""
       raise Runs::Failure.new("error", "terraform init didn't record hashicorp/random in #{Tenants::Roots.path(change.root)}/#{LOCK}") unless after.include?(RANDOM)
 

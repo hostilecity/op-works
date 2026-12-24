@@ -7,7 +7,7 @@
 <div class="chg">
   <nav class="chg-crumb" aria-label="Breadcrumb">
     <% if title.change %><%= link_to "Activity", activity_path %> <span aria-hidden="true">/</span> <%= link_to "Change ##{title.change.id}", change_request_path(title.change) %>
-    <% else %><%= link_to "Other activity", other_activity_path %><% end %>
+    <% else %><%= link_to "Checks and backups", other_activity_path %><% end %>
     <span aria-hidden="true">/</span> <span>Run #<%= @run.id %></span>
   </nav>
   <%# The header is replaced as the run changes state; the region around it stays, so the change is announced. %>
@@ -17,8 +17,9 @@
       from here: the same run again, which formats nothing that has data. %>
   <% retry_instance = services_restart_retry(@run) %>
   <% retry_volumes = volumes_retry(@run) %>
+  <% retry_disk = system_disk_retry(@run) %>
   <% said = @run.summary.presence unless @run.failed? && @run.summary == title.failure %>
-  <% if said || retry_instance || retry_volumes %>
+  <% if said || retry_instance || retry_volumes || retry_disk %>
     <section class="chg-card chg-story slim" id="run_result" aria-labelledby="result_heading">
       <% if said %>
         <div class="chg-diff">
@@ -33,6 +34,8 @@
                         form: { data: { turbo_confirm: @run.parameters["container"] ? "Restart #{@run.parameters['container']}? It is down until it's back." : "Restart Docker and the long-lived containers on #{retry_instance.name}? Each container is down briefly, and so is every connection through kamal-proxy." } } %>
           <span class="chg-small"><%= @run.parameters["container"] ? "Restarts it again." : "Restarts them again. A move it followed stays done." %></span>
         </div>
+      <% elsif retry_disk %>
+        <div class="chg-line"><%= button_to "Try again", grow_filesystem_instance_path(retry_disk), id: "retry_system_disk", class: "btn" %><% if SystemDisk.new(retry_disk).moves_swap? %> <span class="chg-small"><%= SystemDisk::MOVES_SWAP %></span><% end %></div>
       <% elsif retry_volumes %>
         <div class="chg-line">
           <% if (rebuilt = volumes_retry_rebuild(@run)) %>

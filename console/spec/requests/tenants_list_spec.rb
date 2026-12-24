@@ -269,6 +269,12 @@ RSpec.describe "Tenants list", :signed_in, type: :request do
       shop.update_columns(state: "creating", assign_change_request_id: rules.id)
       expect(status.first).to eq("wait")
       expect(status.last).to eq(change_request_path(rules))
+      rules.update_columns(state: "proposing")
+      expect(status).to eq([ "run", "Setting up", nil ]) # nothing stopped: its plan is still being made
+      rules.update_columns(state: "failed", pr_number: 7, approved_at: 1.hour.ago)
+      expect(status).to eq([ "bad", "Change didn't finish #{ChangeTitle.new(rules).now}", change_request_path(rules) ]) # it can be planned again
+      get tenant_path("shop")
+      expect(page.at_css("#request_refused a")["href"]).to eq(change_request_path(rules))
       rules.update_columns(state: "rejected")
       expect(status).to eq([ "wait", "Waiting for you Its setup stopped: clear it", tenant_path("shop", anchor: "delete") ])
       get tenant_path("shop")

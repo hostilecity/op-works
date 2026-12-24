@@ -78,7 +78,7 @@ RSpec.describe "Cloudflare Tunnel jobs" do
       "terraform" => <<~SH }.each do |tool, body|
         if [ -n "$GOOGLE_CREDENTIALS" ]; then ruby --disable-gems -rjson -e 'warn "bucket key: " + JSON.parse(ENV.fetch("GOOGLE_CREDENTIALS")).fetch("private_key").lines[1]'; fi
         case "$1" in
-          init) echo "Terraform has been successfully initialized!"; [ "$2" = "-backend=false" ] || touch .initialised; if [ "$2" = "-backend=false" ]; then cp "#{fake}/lock_after" .terraform.lock.hcl; fi ;;
+          init) echo "Terraform has been successfully initialized!"; case "$*" in *-backend=false*) [ -f "#{fake}/init_fails" ] && exit 1; cp "#{fake}/lock_after" .terraform.lock.hcl ;; *) touch .initialised ;; esac ;;
           plan) echo "Plan: 2 to add, 0 to change, 0 to destroy."; exit "$(cat "#{fake}/plan_exit")" ;;
           show) cat "#{fake}/plan.json" ;;
           apply) [ -f "#{fake}/apply_fails" ] && exit 1; echo "Apply complete!" ;;
@@ -126,7 +126,7 @@ RSpec.describe "Cloudflare Tunnel jobs" do
       expect(change).to have_attributes(state: "waiting_for_approval", plan_hash: fingerprint(services_file.content, tunnel_plan))
       expect(tool_calls("git", "add").sole["args"]).to eq([ "add", "--", "#{root}/instance_cloudflared.services.yml", "#{root}/instance_cloudflared.tunnel.tf", "#{root}/.terraform.lock.hcl" ])
       init = tool_calls("terraform", "init").first
-      expect(init["args"]).to eq(%w[init -backend=false -input=false -no-color])
+      expect(init["args"]).to eq(%w[init -input=false -no-color -backend=false])
       expect(init["env"]).not_to include("GOOGLE_CREDENTIALS", "TF_VAR_cloudflare_api_token")
       plan = tool_calls("terraform", "plan").sole
       expect(plan["dir"]).to end_with(root)
@@ -155,7 +155,7 @@ RSpec.describe "Cloudflare Tunnel jobs" do
       route_change = propose([ services([ route ]), { "tunnel" => tunnel.merge("routes" => [ "shadetree.hostilecity.net" ]) } ], title: "Route")
       run, route_change = proposed(route_change)
       expect(route_change.state).to eq("waiting_for_approval")
-      expect(tool_calls("terraform", "init").map { _1["args"] }).not_to include(%w[init -backend=false -input=false -no-color])
+      expect(tool_calls("terraform", "init").map { _1["args"] }).not_to include(%w[init -input=false -no-color -backend=false])
       expect(tool_calls("git", "add").sole["args"].last).to eq("#{root}/instance_cloudflared.tunnel.tf")
       expect(lines(run)).to include("No DNS record in Cloudflare for shadetree.hostilecity.net.")
     end
@@ -241,6 +241,11 @@ RSpec.describe "Cloudflare Tunnel jobs" do
       change = propose([ services, { "tunnel" => tunnel.merge("routes" => [], "install" => true) } ])
       _run, change = proposed(change)
       expect(change.failure).to eq("terraform init didn't record hashicorp/random in #{root}/.terraform.lock.hcl")
+      answer("init_fails", "")
+      _run, change = proposed(propose([ services, { "tunnel" => tunnel.merge("routes" => [], "install" => true) } ]))
+      expect(change.failure).to eq("terraform init couldn't add hashicorp/random to #{root}/.terraform.lock.hcl: if it couldn't connect, the worker needs outbound rules to " \
+                                   "registry.terraform.io and releases.hashicorp.com (443)")
+      fake.join("init_fails").delete
 
       Integration.for("state_bucket").destroy!
       change = propose([ services, { "tunnel" => tunnel.merge("routes" => [], "install" => true) } ])

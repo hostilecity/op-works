@@ -171,7 +171,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       expect(page.at_css("#migration").text.squish).to start_with("These rules are still in fleet's own access file.")
     end
 
-    it "shows the legacy tenant's Activity tab: its newest changes and other activity, and how many need you" do
+    it "shows the legacy tenant's Activity tab: its newest changes and checks and backups, and how many need you" do
       run = Run.create!(job_type: "plan", parameters: { "root" => "legacy/fleet" }, root: "legacy/fleet", state: "succeeded", **Run.starter_columns(Audit::SYSTEM))
       waiting = change(root: "legacy/fleet", kind: "resize", state: "waiting_for_approval", merged: false, target_path: "tf-config/projects/fleet/instance_fleet.tf")
       failed = change(root: "legacy/fleet", kind: "resize", state: "failed", target_path: "tf-config/projects/fleet/instance_sandbox.tf")
@@ -184,7 +184,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       expect(changes.map { _1.at_css(".st").text }).to eq([ "Done", "Resize sandbox didn't finish", "Needs you" ])
       expect(page.css("section[aria-labelledby=runs_heading] ol.acts a").map { [ _1["href"], _1.at_css(".ti").text.squish ] }).to eq([ [ run_path(run), "Checked for drift in fleet (Legacy)" ] ])
       expect(page.css("a[href='/activity?tenant=legacy%2Ffleet']").map(&:text)).to eq([ "All of fleet's changes" ])
-      expect(page.css("a[href='/activity/other?tenant=legacy%2Ffleet']").map(&:text)).to eq([ "All of fleet's other activity" ])
+      expect(page.css("a[href='/activity/other?tenant=legacy%2Ffleet']").map(&:text)).to eq([ "All of fleet's checks and backups" ])
 
       get tenant_path("fleet", tab: "activity") # the new tenant's own: its tenant change
       expect(page.css("section[aria-labelledby=changes_heading] ol.acts a").pluck("href")).to eq([ change_request_path(made) ])
@@ -212,7 +212,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       expect(page.at_css("#request_refused")).to be_nil
       expect(page.at_css(".callout-note")).to be_nil # no legacy namesake
       expect(rail).to eq([ [ "Instances", "2 of 13", "All in the tenant" ],
-                           [ "Needs attention", "1 instance (needs attention)", "db: services check failed" ],
+                           [ "Needs attention", "1 instance (needs attention)", "db: services couldn't be checked" ],
                            [ "Changes", "None waiting", "Nothing needs you" ],
                            [ "Access", "0 rules in, 0 out", "Enforced by OPNsense" ] ])
       expect(page.css("ul[aria-label='Tenant health'] a").pluck("href")).to eq(%w[vms vms activity access].map { tenant_path("web", tab: _1) })

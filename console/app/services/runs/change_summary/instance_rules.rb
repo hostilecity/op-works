@@ -262,6 +262,17 @@ module Runs
         true
       end
 
+      def volume_detached?(action)
+        return false unless own?(action, "vsphere_virtual_machine.this") && action.update?
+
+        path = TerraformPlan.volume_path(@change.volume_path)
+        row("Volume #{volume_name(path)}, #{gb(volume_sizes(action, side: "before")[path])}", "Unattached", was: "On #{@name}")
+        effect("warn", "#{@name} can't use /srv/#{volume_name(path)} any more")
+        effect("note", "Everything on the volume is kept")
+        effect("note", "#{@name} keeps running")
+        true
+      end
+
       def own_volume?(action) = TerraformPlan.volume_path(action.before("vmdk_path")) == @change.volume_path
 
       def volume_title = "Volume #{volume_name(@change.volume_path)}#{" on #{@name}" if @change.attached_volume?}"

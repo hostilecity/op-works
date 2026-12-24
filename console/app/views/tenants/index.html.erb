@@ -4,31 +4,22 @@
 <% content_for :title, "Tenants" %>
 <% content_for :own_header, "1" %>
 <div class="tl">
-  <div class="top">
-    <div>
-      <h1>Tenants</h1>
-      <p id="tenants_total"><%= pluralize(@list.instances, "instance") %> in <%= @list.networks == @list.rows.size ? pluralize(@list.networks, "isolated network") : pluralize(@list.rows.size, "tenant") %></p>
-    </div>
+  <%= render layout: "shared/page_top", locals: { title: "Tenants", facts_id: "tenants_total", beside: true,
+        facts: "#{pluralize(@list.instances, "instance")} in #{@list.networks == @list.rows.size ? pluralize(@list.networks, "isolated network") : pluralize(@list.rows.size, "tenant")}" } do %>
     <% if (refusal = TenantRequest.short_refusal) %><%# The page says it in full. %><%= link_to refusal, new_tenant_path, class: "act-why", id: "create_tenant_refused" %>
     <% else %><%= link_to new_tenant_path, class: "btn" do %><%= icon(:plus, size: 18) %>Create tenant<% end %><% end %>
-  </div>
+  <% end %>
   <% if @list.rows.empty? %>
     <div class="blank" id="no_tenants"><strong>No tenants yet</strong><small>A tenant is a group of instances with its own network.</small></div>
   <% else %>
-    <%= form_with url: tenants_path, method: :get, id: "tenant_filters", class: "tools", data: { turbo_action: "replace" } do %>
-      <% @filters.slice(:posture, :show).compact.each do |name, value| %><%= hidden_field_tag name, value, id: nil %><% end %>
-      <label class="find"><%= icon(:search, size: 18) %><%= search_field_tag :q, @filters[:q], id: "tenant_filter", placeholder: "Find a tenant, instance or address", "aria-label": "Find a tenant, instance or address" %></label>
-      <nav class="segs" aria-label="Network">
-        <% [ [ nil, "All" ], *Tenants::POSTURES.map { [ _1, _1.capitalize ] } ].each do |posture, label| %>
-          <%= link_to tenants_list_path(@filters, posture:), "aria-current": ("true" if @filters[:posture] == posture) do %><%= label %><b><%= @counts[posture] %></b><% end %>
-        <% end %>
-      </nav>
-      <%= link_to tenants_list_path(@filters, show: ("attention" unless @filters[:show])), class: "need", id: "needs_attention", "aria-current": ("true" if @filters[:show]) do %><span class="d" aria-hidden="true"></span>Needs attention<b><%= @needing_attention %></b><% end %>
-    <% end %>
+    <%= render "shared/filter_row", url: tenants_path, id: "tenant_filters", keep: @filters.slice(:posture, :show),
+          search: { value: @filters[:q], placeholder: "Find a tenant, instance or address", id: "tenant_filter" },
+          segments: { label: "Network", items: [ [ nil, "All" ], *Tenants::POSTURES.map { [ _1, _1.capitalize ] } ].map { |posture, label| [ label, tenants_list_path(@filters, posture:), @counts[posture], @filters[:posture] == posture ] } },
+          toggles: [ { label: "Needs attention", path: tenants_list_path(@filters, show: ("attention" unless @filters[:show])), count: @needing_attention, on: @filters[:show], id: "needs_attention" } ] %>
     <% if @rows.empty? %>
       <div class="blank" id="no_match"><strong>Nothing matches</strong><%= link_to "Show all", tenants_path, class: "text-primary" %></div>
     <% else %>
-      <div class="cols" aria-hidden="true"><span>Tenant</span><span>Instances</span><span>Reserved</span><span>Public addresses</span><span>Status</span></div>
+      <%= list_columns "c-tn", "Tenant", "Instances", "Reserved", "Public addresses", "Status" %>
       <ul class="list" role="list">
         <% @rows.each do |row| %><%= render "tenants/row", row: %><% end %>
       </ul>

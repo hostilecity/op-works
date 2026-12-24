@@ -84,7 +84,7 @@ module Runs
     ABOUT = { "services" => :about_services, "move" => :about_move, "rename" => :about_rename, "tenant" => :about_tenant, "tenant_root" => :about_tenant_root,
               "access_migrate" => :about_migration }.freeze
     RULES = { "request" => :request?, "resize" => :resize?, "retire" => :retire?, "volume_add" => :volume_added?, "volume_attach" => :volume_added?, "volume_grow" => :volume_grown?,
-              "volume_delete" => :volume_deleted?, "services" => :tunnel?, "access" => :access?, "access_migrate" => :migrated?, "access_control" => :access_control?,
+              "volume_delete" => :volume_deleted?, "volume_detach" => :volume_detached?, "services" => :tunnel?, "access" => :access?, "access_migrate" => :migrated?, "access_control" => :access_control?,
               "access_list" => :access_list?, "tenant" => :tenant?, "move" => :move?, "rename" => :rename?, "rebuild" => :rebuild? }.freeze
 
     # What the change is about besides its plan's actions.
@@ -103,6 +103,9 @@ module Runs
     # So a rule that takes an action and leaves a setting out can't make the summary say nothing else changes.
     def vouched?(action)
       return said?(action) if action.delete? || action.forget?
+      # A Detach's plan was checked to be that one disk gone and nothing else but what its place in the list gives the others
+      # (TerraformPlan#detach_refusal), which isn't a change of theirs.
+      return true if @change.detach? && said?(action)
       return false if action.create? && !said?(action)
       return false if action.update? && action.changed.all? { PlanSettings.provider_only?(action.type, _1) }
 

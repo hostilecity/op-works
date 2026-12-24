@@ -1,0 +1,14 @@
+<%# A screen's header (NEW-LOOK): its name, one line of facts and, as the block, its actions on the right. On a phone they go
+    under it, unless it is one short one (beside: true). The page sets content_for :own_header, and wraps itself in .tl.
+    A page behind a row has back: [ words, path ] over it and a large tile: (page_tile) beside its name. %>
+<%# locals: (title:, facts: nil, facts_id: nil, beside: false, back: nil, tile: nil) %>
+<% actions = yield %>
+<% if back %><%= link_to back.last, class: "back" do %><%= icon(:next, size: 15) %><%= back.first %><% end %><% end %>
+<div class="top<%= " one" if beside %><%= " hv" if tile %>">
+  <%= tile %>
+  <div>
+    <h1><%= title %></h1>
+    <% if facts %><%= tag.p facts, id: facts_id %><% end %>
+  </div>
+  <% if actions.present? %><div class="ax"><%= actions %></div><% end %>
+</div>

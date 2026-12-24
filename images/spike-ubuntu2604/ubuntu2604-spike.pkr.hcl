@@ -1,9 +1,9 @@
 # UBI-SPIKE (#163): a hand build of Ubuntu 26.04 LTS on this standalone ESXi host, to learn what the real template
-# (UBI-TEMPLATE) needs. Not run by the console, and not validated by Infra CI (which validates images/ only): it lives
-# in its own folder so its variables don't clash with debian13.pkr.hcl's. Follow docs/runbooks/ubuntu-spike.md.
+# (UBI-TEMPLATE) needs. spike.py runs it (docs/runbooks/ubuntu-spike.md); the console doesn't. It is in its own folder so
+# its variables don't clash with debian13.pkr.hcl's.
 #
-# It reuses images/'s scripts and hardening role unchanged on purpose: the spike records what breaks under Ubuntu's
-# sudo-rs and uutils.
+# It runs images/'s base.sh and generalize.sh unchanged on purpose: guest.sh records what breaks under Ubuntu's sudo-rs
+# and uutils. The hardening role runs on the clone instead, where its failures can't stop the build.
 
 packer {
   required_plugins {
@@ -11,12 +11,10 @@ packer {
       source  = "github.com/hashicorp/vsphere"
       version = ">= 1.4.0, < 2.2.0" # below 2.2.0 for standalone ESXi, as debian13.pkr.hcl
     }
-    ansible = {
-      source  = "github.com/hashicorp/ansible"
-      version = ">= 1.1.0, < 2.0.0"
-    }
   }
 }
+
+# spike.py passes every variable in the environment (PKR_VAR_<name>).
 
 variable "vsphere_server" {
   type      = string
@@ -33,6 +31,12 @@ variable "vsphere_password" {
   sensitive = true
 }
 
+variable "insecure_connection" {
+  description = "Skip the ESXi certificate check: as tf-config/terraform.tfvars' vsphere_allow_unverified_ssl."
+  type        = bool
+  default     = false
+}
+
 variable "host" {
   type    = string
   default = "rack.hostilecity.local"
@@ -44,32 +48,43 @@ variable "datastore" {
 }
 
 variable "network" {
-  description = "Protected, as the console's builds use: it reaches archive.ubuntu.com and security.ubuntu.com."
+  description = "Protected, as Debian's builds use: it reaches archive.ubuntu.com and security.ubuntu.com."
   type        = string
   default     = "Protected Network"
 }
 
+variable "vm_name" {
+  description = "The build VM's name, the run's own: spike.py's clean removes it by this name."
+  type        = string
+}
+
 variable "guest_id" {
-  description = "OQ-11: try ubuntu64Guest first; record the error if the host refuses it."
+  description = "OQ-11: spike.py tries several, ubuntu64Guest first."
   type        = string
   default     = "ubuntu64Guest"
 }
 
 variable "ubuntu_version" {
-  description = "The point release on releases.ubuntu.com/26.04/, such as 26.04.1."
+  description = "The ISO's point release, such as 26.04.1."
   type        = string
-  default     = "26.04.1"
+}
+
+variable "iso_path" {
+  description = "The ISO on this machine, under the run's own name: the datastore's copy gets the same name."
+  type        = string
 }
 
 variable "iso_checksum" {
-  description = "The ISO's SHA-256 from releases.ubuntu.com/26.04/SHA256SUMS (verify that file's signature first, as the runbook says)."
+  description = "The ISO's SHA-256 from Ubuntu's SHA256SUMS."
   type        = string
 }
 
-variable "insecure_connection" {
-  description = "Skip the ESXi certificate check, as hand builds of debian13.pkr.hcl do on the LAN; false if the host's certificate is trusted here."
-  type        = bool
-  default     = true
+variable "ssh_public_key" {
+  type = string
+}
+
+variable "ssh_private_key_file" {
+  type = string
 }
 
 variable "build_password" {
@@ -78,19 +93,22 @@ variable "build_password" {
   sensitive   = true
 }
 
-variable "run_harden" {
-  description = "Run images/roles/harden too. Its failures are expected (UBI-HARDEN fixes them) and stop the build there, after the findings are downloaded."
-  type        = bool
-  default     = false
+variable "output_dir" {
+  type = string
+}
+
+variable "findings_dir" {
+  type = string
 }
 
 locals {
-  version    = "ubuntu2604-spike"
-  root       = abspath(path.root)
-  images     = abspath("${path.root}/..")
-  output_dir = "${local.root}/output/${local.version}"
-  # Packer has bcrypt() only: the spike records whether the installer accepts a $2b$ hash (else use SHA-512 crypt).
-  user_data = templatefile("${path.root}/http/user-data.pkrtpl", { build_password_hash = bcrypt(var.build_password) })
+  root   = abspath(path.root)
+  images = abspath("${path.root}/..")
+  # Packer has bcrypt() only ($2a$). The installer takes any hash, so guest.sh tests whether it lets the user in.
+  user_data = templatefile("${path.root}/cd/user-data.pkrtpl", {
+    build_password_hash = bcrypt(var.build_password)
+    ssh_public_key      = var.ssh_public_key
+  })
 }
 
 source "vsphere-iso" "ubuntu2604" {
@@ -103,14 +121,14 @@ source "vsphere-iso" "ubuntu2604" {
   host       = var.host
   datastore  = var.datastore
 
-  vm_name              = local.version
+  vm_name              = var.vm_name
   guest_os_type        = var.guest_id
   firmware             = "bios"
   CPUs                 = 2
   RAM                  = 4096 # the live installer needs more than Debian's netinst
   disk_controller_type = ["pvscsi"]
   storage {
-    disk_size             = 10240
+    disk_size             = 15360 # more than Debian's 10 GB until the spike says what a build uses
     disk_thin_provisioned = true
   }
   network_adapters {
@@ -118,44 +136,45 @@ source "vsphere-iso" "ubuntu2604" {
     network_card = "vmxnet3"
   }
 
-  iso_url      = "https://releases.ubuntu.com/26.04/ubuntu-${var.ubuntu_version}-live-server-amd64.iso"
+  iso_url      = var.iso_path
   iso_checksum = "sha256:${var.iso_checksum}"
-  remove_cdrom = true
-
-  # One fixed port, so OPNsense needs one rule if protected can't already reach the build machine.
-  http_port_min = 8811
-  http_port_max = 8811
-  http_content = {
-    "/autoinstall/user-data" = local.user_data
-    "/autoinstall/meta-data" = ""
+  # The autoinstall, on a CD of its own that Packer makes here and uploads. Attached after the ISO, so the ISO boots.
+  cd_label = "cidata"
+  cd_content = {
+    "user-data" = local.user_data
+    "meta-data" = ""
   }
-  # GRUB's console, not menu positions (they differ between point releases). The ';' in ds= needs the quotes.
-  boot_wait = "5s"
+  remote_cache_cleanup = true # that CD; the ISO stays for a second try, and spike.py's clean deletes it
+  remove_cdrom         = true
+
+  # GRUB's console, not menu positions (they differ between point releases). Before the ---, so the installed system
+  # doesn't get them: IPv6 off, as Protected Network hands out IPv6 addresses with no route out, and a quoted ';', which
+  # the real template's ds=nocloud;s=... needs. guest.sh reads whether it got through.
+  boot_wait = "10s"
   boot_command = [
-    "c<wait3>",
-    "linux /casper/vmlinuz autoinstall 'ds=nocloud;s=http://{{ .HTTPIP }}:{{ .HTTPPort }}/autoinstall/' ---<enter><wait3>",
-    "initrd /casper/initrd<enter><wait3>",
+    "c<wait5>",
+    "linux /casper/vmlinuz autoinstall ipv6.disable=1 'spike=a;b' ---<enter><wait10>",
+    "initrd /casper/initrd<enter><wait15>",
     "boot<enter>"
   ]
 
-  # The live installer runs its own SSH server, as user "installer". Packer signs in as "packer", who exists only on the
-  # installed system, so it keeps failing (and retrying) until that system boots. Record whether this holds.
   communicator           = "ssh"
   ssh_username           = "packer"
-  ssh_password           = var.build_password
-  ssh_timeout            = "45m"
-  ssh_handshake_attempts = 1000 # every failed sign-in to the installer counts; ssh_timeout decides
+  ssh_private_key_file   = var.ssh_private_key_file
+  ssh_timeout            = "60m"
+  ip_wait_timeout        = "60m"
+  ssh_handshake_attempts = 1000 # ssh_timeout decides
 
   shutdown_command = "echo '${var.build_password}' | sudo -S /sbin/shutdown -P now"
 
   convert_to_template = false
   destroy             = true
   export {
-    name             = local.version
+    name             = var.vm_name
     force            = true
     output_format    = "ovf"
     manifest         = "sha256"
-    output_directory = local.output_dir
+    output_directory = var.output_dir
   }
   notes = "UBI-SPIKE hand build of Ubuntu ${var.ubuntu_version}. op-works images/spike-ubuntu2604."
 }
@@ -163,61 +182,55 @@ source "vsphere-iso" "ubuntu2604" {
 build {
   sources = ["source.vsphere-iso.ubuntu2604"]
 
-  # What the spike records (runbook step 3), first, before base.sh changes anything (it installs systemd-timesyncd,
-  # which replaces chrony, and upgrades the kernel). Every command may fail without stopping the build.
+  provisioner "file" {
+    sources = [
+      "${local.root}/guest.sh",
+      "${local.images}/scripts/base.sh",
+      "${local.images}/scripts/generalize.sh",
+      "${local.images}/files/99-homelab.cfg",
+    ]
+    destination = "/tmp/"
+  }
+
+  provisioner "file" {
+    content     = var.build_password
+    destination = "/tmp/build-password"
+  }
+
+  # Before base.sh changes anything: it replaces chrony with systemd-timesyncd and upgrades the kernel.
   provisioner "shell" {
-    execute_command = "echo '${var.build_password}' | sudo -S -E sh -ux '{{ .Path }}'"
+    execute_command = "sudo -n sh '{{ .Path }}' < /dev/null"
     inline = [
-      "mkdir -p /tmp/spike",
-      "{ ls -la /etc/cloud/cloud.cfg.d/ /etc/netplan/; cat /etc/netplan/*.yaml; ls -la /swap.img; } > /tmp/spike/leftovers.txt 2>&1 || true",
-      "cat /etc/apt/sources.list.d/*.sources /etc/apt/sources.list > /tmp/spike/sources.txt 2>&1 || true",
-      "apt-cache policy minisign age jq > /tmp/spike/universe.txt 2>&1 || true",
-      "dpkg -l 'linux-*' > /tmp/spike/kernel.txt 2>&1 || true",
-      "{ ls -la /var/lib/ubuntu-advantage/ /etc/ubuntu-advantage/; pro status --format json; } > /tmp/spike/pro.txt 2>&1 || true",
-      "ls -la /etc/needrestart/ /etc/needrestart/conf.d/ > /tmp/spike/needrestart.txt 2>&1 || true",
-      "{ ls -la /etc/chrony/ /etc/chrony/sources.d/; cat /etc/chrony/sources.d/*; chronyc -N sources; } > /tmp/spike/chrony.txt 2>&1 || true",
-      "snap list > /tmp/spike/snaps.txt 2>&1 || true",
-      "{ sudo --version; ls --version; cp --version; visudo --version; } > /tmp/spike/tools.txt 2>&1 || true",
-      "tar -C /tmp -czf /tmp/spike.tgz spike && chmod 644 /tmp/spike.tgz",
+      "install -d -m 0755 /run/spike",
+      "install -m 0600 /tmp/guest.sh /tmp/base.sh /tmp/generalize.sh /tmp/build-password /run/spike/",
+      "rm -f /tmp/build-password",
+      "sh /run/spike/guest.sh findings",
     ]
   }
 
   provisioner "file" {
     direction   = "download"
-    source      = "/tmp/spike.tgz"
-    destination = "${local.root}/spike-findings.tgz"
+    source      = "/run/spike/findings.txt"
+    destination = "${var.findings_dir}/findings.txt"
+  }
+
+  provisioner "shell" {
+    execute_command = "sudo -n sh '{{ .Path }}' < /dev/null"
+    inline          = ["sh /run/spike/guest.sh scripts"]
   }
 
   provisioner "file" {
-    source      = "${local.images}/files/99-homelab.cfg"
-    destination = "/tmp/99-homelab.cfg"
-  }
-
-  provisioner "shell" {
-    execute_command = "echo '${var.build_password}' | sudo -S -E sh -eux '{{ .Path }}'"
-    scripts         = ["${local.images}/scripts/base.sh"]
-  }
-
-  provisioner "ansible" {
-    playbook_file    = "${local.images}/harden.yml"
-    user             = "packer"
-    use_proxy        = true
-    ansible_env_vars = ["ANSIBLE_CONFIG=${local.images}/ansible.cfg"]
-    extra_arguments  = ["--scp-extra-args", "'-O'", "--skip-tags", var.run_harden ? "none" : "all"]
-  }
-
-  provisioner "shell" {
-    execute_command = "echo '${var.build_password}' | sudo -S -E sh -eux '{{ .Path }}'"
-    scripts         = ["${local.images}/scripts/generalize.sh"]
+    direction   = "download"
+    source      = "/run/spike/scripts.txt"
+    destination = "${var.findings_dir}/scripts.txt"
   }
 
   post-processor "shell-local" {
     inline = [
       "set -eu",
-      "cd '${local.output_dir}'",
-      "tar --format ustar -cf '${local.version}.ova' '${local.version}.ovf' '${local.version}.mf' *.vmdk",
-      "rm -f '${local.version}.ovf' '${local.version}.mf' *.vmdk",
-      "if command -v sha256sum >/dev/null; then sha256sum '${local.version}.ova'; else shasum -a 256 '${local.version}.ova'; fi > '${local.version}.ova.sha256'",
+      "cd '${var.output_dir}'",
+      "tar --format ustar -cf '${var.vm_name}.ova' '${var.vm_name}.ovf' '${var.vm_name}.mf' *.vmdk",
+      "rm -f '${var.vm_name}.ovf' '${var.vm_name}.mf' *.vmdk",
     ]
   }
 }

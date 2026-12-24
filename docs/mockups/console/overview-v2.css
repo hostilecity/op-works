@@ -1,5 +1,5 @@
 /* The Overview (OVERVIEW-V2; approved by the owner, 2026-12-23). */
-.ov{flex:999 1 560px;min-width:0;background:#f6f8fb;padding:28px 32px 40px;box-sizing:border-box}
+.ov{flex:999 1 560px;min-width:0;background:#fff;padding:28px 32px 40px;box-sizing:border-box}
 .ov small{display:block;font-size:12.5px;color:#5f6368;line-height:1.45}.ov strong{font-weight:500}.ov h2,.ov h3{margin:0;font-weight:500}.ov h2{font-size:16px}
 .ov .top{display:flex;align-items:center;gap:16px;margin-bottom:20px}.ov h1{margin:0;font-size:28px;font-weight:500;letter-spacing:-.3px;line-height:1.2}
 .ov .top .btn{margin-left:auto;display:inline-flex;align-items:center;gap:8px;height:40px;box-sizing:border-box;padding:0 18px 0 14px;border-radius:8px;white-space:nowrap}

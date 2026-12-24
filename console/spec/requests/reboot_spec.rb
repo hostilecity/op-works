@@ -94,10 +94,10 @@ RSpec.describe "Reboot", :signed_in, type: :request do
       expect(header).to eq([ nil, "Reboot after the backup" ])
       expect(page.at_css("#reboot_blocked a")["href"]).to eq(run_path(run))
       get instances_path
-      menu = ->(instance) { page.css("#actions_#{instance.id} a").map(&:text) }
+      menu = ->(instance) { page.css("#instance_#{instance.id} .mr a").map(&:text) }
       expect(menu.(web)).to eq(%w[Resize Services Retire])
       expect(menu.(db)).to eq(%w[Reboot Resize Services Retire])
-      expect(page.at_css("#actions_#{db.id} a")["href"]).to eq(instance_path(db, dialog: "reboot"))
+      expect(page.at_css("#instance_#{db.id} .mr a")["href"]).to eq(instance_path(db, dialog: "reboot"))
       run.update_columns(state: "succeeded")
       web.update!(power_state: "off")
       show
@@ -222,10 +222,9 @@ RSpec.describe "Reboot", :signed_in, type: :request do
 
       get instances_path
       dump("list")
-      row = page.css("tbody tr").find { _1.at_css(".c-name a").text == "web-1" }
-      expect(row.at_css(".c-status").text).to eq("Rebooting")
-      expect(row["class"].to_s).to eq("") # needs no attention
-      expect(page.css("#actions_#{web.id} a").map(&:text)).to eq(%w[Resize Services Retire])
+      expect(page.at_css("#instance_#{web.id} .stt").then { [ _1["class"], _1.text.squish ] }).to eq([ "stt run", "Rebooting" ])
+      expect(page.at_css("#needs_attention").text.squish).to eq("Needs attention0")
+      expect(page.css("#instance_#{web.id} .mr a").map(&:text)).to eq(%w[Resize Services Retire])
     end
 
     it "says it waits for a check that reads the instance" do

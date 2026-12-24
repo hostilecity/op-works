@@ -1,0 +1,16 @@
+<%# What needs the owner, most pressing first (OVERVIEW-V2; mockups overview-v2.html, overview-v2-many.html): the bell's items, in two columns, read down each. %>
+<%# locals: (items:, all:) %>
+<% if items.any? %>
+  <% shown = all ? items : items.first(OverviewHelper::SHOWN) %>
+  <% more, on_phone = (all ? [ 0, 0 ] : [ items.size - shown.size, items.size - OverviewHelper::SHOWN_ON_PHONE ]) %>
+  <div class="needs<%= ' all' if all %>">
+    <ul class="you<%= ' one' if items.one? %>" id="needs_you">
+      <% shown.each do |item| %>
+        <% title, detail, action = overview_thing(item) %>
+        <li><%= link_to item.href do %><%= overview_mark(item.level) %><span><strong><%= title %></strong><% if detail.present? %><small><%= detail %></small><% end %></span><b class="go"><%= action %></b><% end %></li>
+      <% end %>
+    </ul>
+    <% if more.positive? %><%= link_to "Show #{more} more", root_path(show: "all"), class: "more wide" %><% end %>
+    <% if on_phone.positive? %><%= link_to "Show #{on_phone} more", root_path(show: "all"), class: "more phone" %><% end %>
+  </div>
+<% end %>

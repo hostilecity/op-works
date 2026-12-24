@@ -33,7 +33,7 @@
       <% elsif form.attach? %>
         <div class="svc-f" data-controller="mount-path">
           <%= f.label :volume_id, "Volume" %>
-          <%= f.select :volume_id, instance_disks.attachable.map { [ "#{_1.name} · #{_1.size_gb} GB · from #{_1.volumes_file}, retired", _1.id, { data: { name: _1.name } } ] }, { include_blank: "Choose a volume" },
+          <%= f.select :volume_id, instance_disks.attachable.map { [ "#{_1.name} · #{_1.size_gb} GB · from #{volume_from(_1)}", _1.id, { data: { name: _1.name } } ] }, { include_blank: "Choose a volume" },
                 class: "fld", required: true, data: { mount_path_target: "from", action: "mount-path#show" }, **told.(:volume_id) %>
           <%= said.(:volume_id) %>
           <span class="text-xs text-muted" id="mount_path"><%= mount_words(instance_disks.attachable.find { _1.id.to_s == form.volume_id.to_s }&.name) %></span>
@@ -55,9 +55,7 @@
         </div>
       <% end %>
       <% if (power = disk_power_words(form)) %><p id="disk_power"><%= power %></p><% end %>
-      <% if form.is_a?(ResizeRequest) && !form.grows_in_guest? %>
-        <p id="disk_by_hand">Its filesystem needs growing by hand afterwards. <%= link_to "How", InstanceDisksHelper::BY_HAND, class: "text-primary", target: "_blank", rel: "noopener" %></p>
-      <% end %>
+      <% if form.is_a?(ResizeRequest) && form.moves_swap? %><p id="disk_swap"><%= SystemDisk::MOVES_SWAP %>.</p><% end %>
     </div>
     <div class="svc-df">
       <span class="l">Needs approval</span>

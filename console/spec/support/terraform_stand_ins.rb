@@ -66,6 +66,7 @@ RSpec.shared_context "terraform stand-ins" do
         rev-parse) case "$3" in HEAD*) cat "#{fake}/head" ;; FETCH_HEAD^1*) cat "#{fake}/parent" ;; FETCH_HEAD*) cat "#{fake}/fetch_head" ;; *^1*) cat "#{fake}/parent" ;; esac ;;
         checkout) case "$*" in *FETCH_HEAD*) [ -f "#{fake}/branch_head" ] && cp "#{fake}/branch_head" "#{fake}/head" ;; esac; true ;;
         commit) cp "#{fake}/next_head" "#{fake}/head" ;;
+        fetch) [ "$last" = main ] && [ -d "#{fake}/latest" ] && cp -R "#{fake}/latest/." .; true ;; # main as it is by then
         push) [ -f "#{fake}/push_fails" ] && { echo "rejected" >&2; exit 1; }; echo "pushed" ;;
       esac
     SH
@@ -85,9 +86,12 @@ RSpec.shared_context "terraform stand-ins" do
     FileUtils.chmod(0o755, [ fake.join("git"), fake.join("terraform") ])
     FileUtils.mkdir_p(fake.join("files"))
     stub_const("Runs::Command::BASE_ENV", Runs::Command::BASE_ENV.merge("PATH" => "#{fake}:/usr/local/bin:/usr/bin:/bin"))
+    # Every provider is on this worker already: a generated lock file has real packages' hashes, which no stand-in has.
+    allow_any_instance_of(Runs::TerraformProviders).to receive(:locked).and_return([]) # rubocop:disable RSpec/AnyInstance
     [ Runs::PlanJob, Runs::ProposeJob, Runs::ApplyJob ].each do |job|
       stub_const("#{job}::WORKSPACES", -> { workspaces })
       stub_const("#{job}::PLUGIN_CACHE", -> { workspaces.join("plugins") })
+      stub_const("#{job}::PROVIDER_PACKAGES", -> { workspaces.join("packages") })
     end
   end
 

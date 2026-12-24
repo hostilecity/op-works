@@ -26,12 +26,13 @@ class ChangeTitle
   def plain
     case @change.kind
     when "request" then "Create #{@name}"
-    when "resize" then stored.start_with?("Grow ") ? "Grow #{@name}'s system disk" : "Resize #{@name}"
+    when "resize" then @change.grows_system_disk? ? "Grow #{@name}'s system disk" : "Resize #{@name}"
     when "rebuild" then "Rebuild #{@name}"
     when "retire" then "Retire #{@name}"
     when "volume_add" then "Add #{(name = stored[/\AAdd volume (\S+)/, 1]) ? "volume #{name}" : 'a volume'} to #{@name}"
     when "volume_attach" then "Attach #{(name = stored[/\AAttach (\S+) to /, 1]) ? "volume #{name}" : 'a volume'} to #{@name}"
     when "volume_grow", "volume_delete" then "#{@change.kind == 'volume_grow' ? 'Grow' : 'Delete'} volume #{File.basename(@change.volume_path, '.vmdk')}#{" on #{@name}" if @change.attached_volume?}"
+    when "volume_detach" then "Detach volume #{@change.volume_name} from #{@name}"
     when "services" then services
     when "access" then access
     when "access_migrate" then "Move #{@change.files.first.dig('tenant_access', 'tenant')}'s rules together"

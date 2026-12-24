@@ -1,27 +1,17 @@
-<%# The Instances list's rows (INSTANCES-TABLE; mockup instances-v2.html with instances-table.css), also a tenant's VMs tab
-    (PROJECT-PAGES; mockup tenant.html), where Network takes Agent's place and nothing sorts. %>
-<%# locals: (rows:, images:, caption:, tenant: nil, filters: nil, network: false, empty: nil) %>
+<%# A tenant's instances, on its page's first tab (PROJECT-PAGES; mockup tenant.html). %>
+<%# locals: (rows:, images:, caption:, network:, empty: nil) %>
 <div class="inst-grid">
   <table class="inst-table" role="table">
     <caption class="sr-only"><%= caption %></caption>
     <thead role="rowgroup">
       <tr role="row">
-        <% if filters %>
-          <%= instances_sort_header(filters, "name", "Name") %>
-          <%= instances_sort_header(filters, "status", "Status") %>
-        <% else %>
-          <th scope="col" role="columnheader">Name</th>
-          <th scope="col" role="columnheader">Status</th>
-        <% end %>
+        <th scope="col" role="columnheader">Name</th>
+        <th scope="col" role="columnheader">Status</th>
         <th scope="col" role="columnheader">Needs attention</th>
-        <% if filters %>
-          <%= instances_sort_header(filters, "size", "Size", css: "text-right") %>
-        <% else %>
-          <th scope="col" role="columnheader" class="text-right">Size</th>
-        <% end %>
+        <th scope="col" role="columnheader" class="text-right">Size</th>
         <th scope="col" role="columnheader">Address</th>
         <th scope="col" role="columnheader">OS and image</th>
-        <th scope="col" role="columnheader"><%= network ? "Network" : "Agent" %></th>
+        <th scope="col" role="columnheader">Network</th>
         <th scope="col" role="columnheader"><span class="sr-only">Actions</span></th>
       </tr>
     </thead>
@@ -34,7 +24,6 @@
             <% if instance.protected %>
               <span class="inst-lock" title="Protected: can't be retired or shrunk"><%= icon(:lock, size: 14) %><span class="sr-only">Protected: can't be retired or shrunk</span></span>
             <% end %>
-            <% unless tenant %><span class="inst-sub"><%= tenant_label(instance.tenant) %></span><% end %>
           </td>
           <td role="cell" class="c-status"><%= instance_status_dot(row) %><% if maintenance_board.names.include?(instance.name) && (badge = maintenance_badge(maintenance_board.status(instance.name))) %><span class="mt-1 block"><%= badge %></span><% end %></td>
           <td role="cell" class="c-issues<%= " c-empty" if row.chips.empty? %>">
@@ -47,11 +36,7 @@
           <td role="cell" class="c-size"><%= instance_size(row) %></td>
           <td role="cell" class="c-addr"><%= instance_address(instance) %></td>
           <td role="cell" class="c-os"><%= instance_os(instance, images) %></td>
-          <% if network %>
-            <td role="cell" class="c-net"><%= tenant_vm_network(instance, network) %></td>
-          <% else %>
-            <td role="cell" class="c-agent"><%= instance_agent(row) %></td>
-          <% end %>
+          <td role="cell" class="c-net"><%= tenant_vm_network(instance, network) %></td>
           <td role="cell" class="c-act">
             <div class="row-menu" data-controller="disclosure">
               <button type="button" class="row-menu-button" aria-label="Actions for <%= instance.name %>" aria-expanded="false" aria-controls="actions_<%= instance.id %>"

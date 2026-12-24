@@ -58,6 +58,12 @@ class Image < ApplicationRecord
     end
   end
 
+  # When the weekly builds start next: Sundays at 03:00 UTC (config/recurring.yml's build_image).
+  def self.next_build_at(now = Time.current)
+    start = now.utc.beginning_of_week(:sunday) + 3.hours
+    start > now ? start : start + 1.week
+  end
+
   # When the last image was built, in a family or any, or nil.
   def self.last_built_at(family = nil) = (family ? built.of_family(family) : built).maximum(:built_at)
 

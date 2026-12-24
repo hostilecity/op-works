@@ -92,8 +92,8 @@ RSpec.describe "Disks tab", :signed_in, type: :request do
       expect(text("#system_disk")).to eq("System disk 40 GB Docker data root 45% · 18 GB of 40 GB Grow")
       expect(text("#volume_#{db_data.id}")).to start_with("data 100 GB /srv/data PostgreSQL data directory 85% · Fills by ")
       expect(page.at_css("#volume_#{db_data.id} rect.fill-fail")).to be_present
-      expect(text("#volume_#{db_logs.id}")).to eq("logs 10 GB /srv/logs 3% · 307 MB of 10 GB Grow")
-      expect(buttons).to eq([ "add_volume", "grow_system_disk", "grow_volume_#{db_data.id}", "grow_volume_#{db_logs.id}" ])
+      expect(text("#volume_#{db_logs.id}")).to eq("logs 10 GB /srv/logs 3% · 307 MB of 10 GB Grow Detach")
+      expect(buttons).to eq([ "add_volume", "grow_system_disk", "grow_volume_#{db_data.id}", "grow_volume_#{db_logs.id}", "detach_volume_#{db_logs.id}" ])
       expect(page.at_css("#grow_volume_#{db_logs.id}").then { [ _1["href"], _1["aria-label"] ] }).to eq([ instance_path(db, tab: "disks", dialog: "grow", volume: db_logs.id), "Grow logs" ])
       expect(text(".disk-cards-head")).to start_with("Measured ")
       expect(response.headers["Cache-Control"]).to include("no-store")
@@ -319,6 +319,168 @@ RSpec.describe "Disks tab", :signed_in, type: :request do
     end
   end
 
+  # SYSTEM-DISK-GROW (owner, 2026-12-23): "fully automated by the console".
+  describe "the system disk's filesystem" do
+    def disk!(**found) = db.update!(system_disk: { "layout" => "last", "unused" => 0, "why" => nil, "read_at" => Time.current.iso8601(6) }.merge(found.stringify_keys))
+
+    def grow_run!(state, **attributes)
+      Run.create!(job_type: "system_disk", root: "shop", parameters: { "tenant" => "shop", "instance" => "db-1" }, state:, failure_reason: ("exit_status" if state == "failed"),
+                  started_at: Time.current, finished_at: (Time.current if state != "running"), **Run.starter_columns(operator), **attributes)
+    end
+
+    def line = text("#system_disk_filesystem")
+
+    it "says when it is being grown, when that failed, and nothing once it is done" do
+      measured!
+      run = grow_run!("running")
+      tab
+      dump("filesystem-growing")
+      expect(line).to eq("Growing its filesystem… Details")
+      expect(page.at_css("#system_disk_filesystem a")["href"]).to eq(run_path(run))
+      expect(page.at_css("turbo-cable-stream-source")).to be_present # it follows the run
+      run.update!(state: "failed", failure_reason: "exit_status", finished_at: Time.current)
+      disk!(unused: 20.gigabytes)
+      tab
+      dump("filesystem-failed")
+      expect(line).to eq("Filesystem not grown. Details Retry")
+      expect(page.at_css("#grow_filesystem_system").ancestors("form").first["action"]).to eq(grow_filesystem_instance_path(db))
+      expect(buttons).to include("grow_system_disk")
+      grow_run!("succeeded")
+      disk!
+      tab
+      expect(line).to be_nil
+    end
+
+    it "no longer says that it failed once a later look found the whole disk in use" do
+      grow_run!("failed")
+      disk!(read_at: 1.hour.ago.iso8601(6))
+      tab
+      expect(line).to start_with("Filesystem not grown.")
+      disk!(read_at: 1.hour.from_now.iso8601(6))
+      tab
+      expect(line).to be_nil
+    end
+
+    it "says nothing of a run from before a rebuild" do
+      grow_run!("failed")
+      ChangeRequest.where(target_path: db.instance_file).update_all(kind: "rebuild", merged_at: 1.minute.from_now)
+      tab
+      expect(line).to be_nil
+    end
+
+    it "offers the space a disk grown before has, not a sliver of it, and only while the instance is on" do
+      measured!
+      disk!(unused: 20.gigabytes)
+      tab
+      dump("filesystem-room")
+      expect(line).to eq("More space to use since it grew Grow filesystem")
+      post grow_filesystem_instance_path(db)
+      run = Run.order(:id).last
+      expect(run).to have_attributes(job_type: "system_disk", parameters: { "tenant" => "shop", "instance" => "db-1", "keep_swap" => true })
+      expect(response).to redirect_to(instance_path(db, tab: "disks"))
+      expect(flash[:notice]).to eq("Growing db-1's filesystem.")
+      post grow_filesystem_instance_path(db)
+      expect(flash[:alert]).to eq("db-1's filesystem is already being grown.")
+      run.destroy!
+      db.update!(power_state: "off")
+      tab
+      expect(line).to eq("More space to use once db-1 is on")
+      db.update!(power_state: "on")
+      disk!(unused: 900.megabytes)
+      tab
+      expect(line).to be_nil
+    end
+
+    it "says in Grow's place why it can't be grown, before it is asked for, and refuses a form sent all the same" do
+      measured!
+      disk!(why: "partition sda2 is in the way")
+      tab
+      dump("filesystem-refused")
+      expect(text("#grow_system_disk_blocked")).to eq("Can't grow: partition sda2 is in the way")
+      expect(buttons).not_to include("grow_system_disk")
+      expect(buttons).to include("grow_volume_#{db_data.id}")
+      tab(dialog: "grow")
+      expect(dialog).to be_nil
+      expect { post grow_disk_instance_path(db), params: { resize_request: { disk_gb: "60" } } }.not_to change(ChangeRequest, :count)
+      expect(text("#disk_problems")).to eq("Can't grow: partition sda2 is in the way.")
+    end
+
+    it "says before it is asked for, on its change and beside Grow filesystem, that its swap moves" do
+      measured!
+      moves = "Its swap partition becomes a swap file"
+      disk!(layout: "swap")
+      tab(dialog: "grow")
+      dump("dialog-grow-swap")
+      expect(text("#disk_swap")).to eq("#{moves}.")
+      post grow_disk_instance_path(db), params: { resize_request: { disk_gb: "60" } }
+      change = ChangeRequest.order(:id).last
+      expect(change.moves_swap).to be(true)
+      change.update_columns(state: "waiting_for_approval", plan_hash: "f" * 64)
+      get change_request_path(change)
+      expect(text("#moves_swap")).to eq("#{moves}.")
+      change.update_columns(plan_summary: { "rows" => [], "also" => [], "effects" => [], "complete" => false, "nothing" => false, "destroys" => false, "power_off" => [], "log" => false, "plan_hash" => "f" * 64 })
+      get change_request_path(change)
+      dump("change-swap")
+      expect(text(".chg-effects #moves_swap")).to eq(moves)
+      change.update_columns(state: "rejected")
+      disk!(layout: "swap", unused: 20.gigabytes)
+      tab
+      dump("filesystem-room-swap")
+      expect(line).to eq("More space to use since it grew. #{moves} Grow filesystem")
+      grow_run!("failed")
+      tab
+      expect(line).to eq("Filesystem not grown. Details #{moves}. Retry")
+      disk!(layout: "last", unused: 20.gigabytes)
+      tab(dialog: "grow")
+      expect([ page.at_css("#disk_swap"), line ]).to eq([ nil, "Filesystem not grown. Details Retry" ])
+      post grow_disk_instance_path(db), params: { resize_request: { disk_gb: "60" } }
+      expect(ChangeRequest.order(:id).last.moves_swap).to be(false)
+    end
+
+    it "isn't grown while a volume's change or a rebuild holds the instance" do
+      disk!(unused: 20.gigabytes)
+      change = grow!(200)
+      tab
+      expect(line).to eq("More space to use since it grew")
+      expect { post grow_filesystem_instance_path(db) }.not_to change(Run, :count)
+      expect(flash[:alert]).to eq("Change ##{change.id} (#{change.title}) is open on db-1: grow its filesystem once it is done.")
+      change.update_columns(state: "rejected")
+      allow(RebuildRequest).to receive(:busy_refusal).and_return("db-1 is being rebuilt.")
+      expect { post grow_filesystem_instance_path(db) }.not_to change(Run, :count)
+      expect(flash[:alert]).to eq("Its filesystem wasn't grown: db-1 is being rebuilt.")
+    end
+
+    # The instance was off at the apply, so nobody could say what is on its disk.
+    it "never moves swap from a page that didn't say so: the first press stops there, and the next one is told" do
+      grow_run!("failed")
+      expect(db.reload.system_disk).to be_nil
+      tab
+      expect(line).to eq("Filesystem not grown. Details Retry")
+      post grow_filesystem_instance_path(db)
+      first = Run.order(:id).last
+      expect(first.parameters).to include("keep_swap" => true)
+      first.update!(state: "failed", failure_reason: "exit_status", started_at: Time.current, finished_at: Time.current)
+      SystemDisk.record!(tenant: "shop", name: "db-1", reading: { "layout" => "swap", "unused" => 20.gigabytes, "why" => nil }) # as it leaves it
+      tab
+      expect(line).to eq("Filesystem not grown. Details #{SystemDisk::MOVES_SWAP}. Retry")
+      post grow_filesystem_instance_path(db)
+      expect(Run.order(:id).last.parameters).to eq("tenant" => "shop", "instance" => "db-1")
+    end
+
+    it "is tried again from a failed run's page" do
+      run = grow_run!("failed")
+      get run_path(run)
+      expect(text("h1")).to eq("Couldn't grow db-1's filesystem")
+      expect(page.at_css("#retry_system_disk").ancestors("form").first["action"]).to eq(grow_filesystem_instance_path(db))
+      db.update!(system_disk: { "layout" => "swap", "unused" => 1, "why" => nil })
+      get run_path(run)
+      expect(page.at_css("#retry_system_disk").ancestors(".chg-line").first.text).to include(SystemDisk::MOVES_SWAP)
+      run.update!(state: "succeeded", failure_reason: nil)
+      get run_path(run)
+      expect(page.at_css("#retry_system_disk")).to be_nil
+    end
+  end
+
   describe "the dialogs" do
     it "grows the system disk, saying nothing turns off, and that an instance that is off turns on" do
       tab(dialog: "grow")
@@ -326,13 +488,13 @@ RSpec.describe "Disks tab", :signed_in, type: :request do
       expect(dialog.at_css("h2").text).to eq("Grow db-1's system disk")
       expect(dialog.text.squish).to include("Now 40 GB New size", "Needs approval")
       expect(dialog.at_css("input[type=number]")["min"]).to eq("41")
-      expect(dialog.at_css("#disk_power, #disk_by_hand")).to be_nil
+      expect(dialog.at_css("#disk_power")).to be_nil
       expect(dialog["data-drawer-close-url-value"]).to eq(instance_path(db, tab: "disks"))
       expect(dialog["data-drawer-opener-value"]).to eq("grow_system_disk")
       db.update!(power_state: "off", guest_grows_disk: false)
       tab(dialog: "grow")
       expect(text("#disk_power")).to eq("db-1 is off. This turns it on.")
-      expect(text("#disk_by_hand")).to eq("Its filesystem needs growing by hand afterwards. How")
+      expect(dialog.text).not_to include("by hand") # the console grows its filesystem, whatever made it (SYSTEM-DISK-GROW)
 
       post grow_disk_instance_path(db), params: { resize_request: { disk_gb: "60" } }
       change = ChangeRequest.order(:id).last
