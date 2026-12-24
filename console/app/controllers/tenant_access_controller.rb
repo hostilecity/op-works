@@ -37,10 +37,11 @@ class TenantAccessController < ApplicationController
     @tenant = Tenant.current.networked.find_by(key: params[:name].to_s) or raise ActionController::RoutingError, "no tenant #{params[:name].to_s.first(64)}"
   end
 
-  # Outbound rules: to aliases, this tenant's egress; to another tenant's VM port, a rule from this tenant there.
+  # Outbound rules: to aliases, this tenant's egress; to another tenant's VM port, a rule from this tenant there. The
+  # destination type picked says which, whatever is left selected under the other one.
   def outbound(values)
     kind, rest = values.delete("destination").to_s.split(":", 2)
-    return [ @tenant, "egress", values.slice("aliases", "ports", "protocol") ] unless kind == "port" || params[:destination_type] == "port"
+    return [ @tenant, "egress", values.slice("aliases", "ports", "protocol") ] unless (params[:destination_type].presence || kind) == "port"
 
     key, target = rest.to_s.split(":", 2)
     other = Tenant.current.networked.find_by(key: key.to_s) || @tenant
