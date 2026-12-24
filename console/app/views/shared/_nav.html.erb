@@ -1,4 +1,4 @@
-<nav class="flex w-full flex-row gap-0.5 overflow-x-auto border-b border-line px-2 py-1 md:w-64 md:flex-none md:flex-col md:border-r md:border-b-0 md:px-0 md:py-2" aria-label="Main">
+<nav class="flex w-full flex-row gap-0.5 overflow-x-auto border-b border-line px-2 py-1 md:w-64 md:flex-none md:flex-col md:border-r md:border-b-0 md:px-0 md:py-2" aria-label="Main" data-controller="tab-bar">
   <% ApplicationHelper::NAV.each do |label, path_helper, icon_name| %>
     <%= link_to public_send(path_helper), class: "nav-link",
           "aria-current": (current_nav?(path_helper) ? "page" : nil) do %>
