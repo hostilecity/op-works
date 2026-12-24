@@ -323,7 +323,8 @@ class RealMoveTest(unittest.TestCase):
         self.archived()
 
     def test_5b_whether_a_stopped_app_shows_as_running(self):
-        """The move once found the app running that it had just stopped. Says how: only listed so, or started again."""
+        """`docker ps` lists a container now and then after its stop has returned (once in 150 on 2026-12-24), though it isn't
+        running: the move once took its own app for a new one by it. So the script asks for each container's own state."""
         sh("docker", "run", "--detach", "--name", "brief", "--network", "postgres_postgres_net", "--restart", "always", "--env", f"PGPASSWORD={PASSWORD}", "postgres:17", "sh", "-c", WRITER.replace("INSERT INTO rows DEFAULT VALUES RETURNING n", "SELECT 1"))
         listed = running = 0
         for _ in range(150):
@@ -334,6 +335,7 @@ class RealMoveTest(unittest.TestCase):
             now = json.loads(sh("docker", "inspect", "brief").stdout)[0]
             listed += now["Id"] in seen
             running += now["State"]["Running"]
+            self.assertFalse(now["State"]["Running"])
         time.sleep(3)
         later = json.loads(sh("docker", "inspect", "brief").stdout)[0]["State"]["Running"]
         sh("docker", "rm", "--force", "brief")
@@ -370,7 +372,7 @@ class RealMoveTest(unittest.TestCase):
         """A cancel, of a move to the volume: every step says state, and nothing is copied, stopped or started."""
         def stands():
             started = [sh("docker", "inspect", "--format", "{{.Id}} {{.State.StartedAt}} {{.RestartCount}}", name).stdout for name in ("postgres", "web")]
-            return started, root("sh", "-c", f"ls -d {SYSTEM}* /srv/{VOLUME}/postgresql/*").stdout, (COMPOSE / "postgres.yml").read_text()
+            return started, sorted(root("find", "/opt/postgres", f"/srv/{VOLUME}", "-maxdepth", "2", "-not", "-path", "*/data/*").stdout.split()), (COMPOSE / "postgres.yml").read_text()
 
         was, rows = stands(), self.rows()
         for step, says in state.items():
