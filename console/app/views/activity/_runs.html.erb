@@ -1,7 +1,7 @@
 <%# Runs as rows, each a link to its page: what it did, one line of what came of it, its state, who or what started it,
-    how long it took and when. On Other activity and a tenant's page. %>
+    how long it took and when. On a tenant's page. %>
 <%# locals: (titles:) %>
-<ol class="acts quiet" aria-label="Other activity">
+<ol class="acts quiet" aria-label="Checks and backups">
   <% titles.each do |title| %>
     <% run = title.run %>
     <li id="<%= dom_id(run) %>">
