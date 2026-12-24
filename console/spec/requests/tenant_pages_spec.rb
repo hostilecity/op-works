@@ -812,7 +812,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       expect(page.css("input[name='tenant_request[posture]'][disabled]").pluck("value")).to eq(%w[public protected])
       expect(page.at_css("input[name='tenant_request[posture]'][checked]")["value"]).to eq("private")
       full = "Public is full: every /28 in 10.28.192.0/20 is taken. Delete a public tenant first, or choose protected or private."
-      expect(page.css("label.posture-choice .hint").map(&:text).first).to eq(full)
+      expect(page.css("label.pick small").map(&:text).first).to eq(full)
       post tenants_path, params: { tenant_request: { name: "web", posture: "public" } }
       expect(page.at_css("#tenant_request_posture_error").text).to eq(full)
       expect(ChangeRequest.count).to eq(0)
