@@ -723,6 +723,25 @@
   .hn-option svg { @apply flex-none text-primary; }
   .hn-option[aria-selected="false"] svg { @apply hidden; }
   .hn-option mark { @apply bg-transparent font-semibold text-primary; }
+  .ap-box { @apply flex cursor-text flex-wrap items-center gap-1.5 px-2 py-1.5; }
+  .ap-list { @apply absolute inset-x-0 top-full z-10 mt-1 overflow-hidden rounded-lg border border-line bg-white shadow-[0_8px_24px_rgba(27,31,36,.18)]; }
+  .ap-list[hidden] { @apply hidden; }
+  .ap-chips { @apply contents; }
+  .ap-chips[hidden] { @apply hidden; }
+  .ap-chip { @apply flex min-h-7 max-w-full items-center gap-0.5 rounded-md bg-[#e8f0fe] pl-2.5 text-[13px] font-medium text-ink; }
+  .ap-chip span { @apply min-w-0 break-all; }
+  .ap-chip button { @apply flex size-7 flex-none cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-muted hover:bg-[#d2e3fc] hover:text-ink focus-visible:outline-2 focus-visible:outline-primary; }
+  .ap-chip.bad { @apply bg-[#fdecec] text-[#7f1d1d]; }
+  .ap-box input { @apply h-7 min-w-32 flex-1 border-0 bg-transparent px-1 text-[14px] text-ink outline-none placeholder:text-muted; }
+  .ap-option .nm { @apply min-w-0 flex-1; }
+  .ap-option b { @apply font-medium break-all; }
+  .ap-option small { @apply block text-[12.5px] font-normal wrap-anywhere text-muted empty:hidden; }
+  .ap-option .meta { @apply flex-none font-mono text-xs text-muted; }
+  .ap-option.off { @apply cursor-not-allowed bg-[#fafbfc]; }
+  .ap-option.off b { @apply text-muted; }
+  .ap-option.off .meta { @apply hidden; }
+  .ap-option .why { @apply text-[#7a5300]; }
+  .ap-clash { @apply mt-1.5 text-[13px] text-[#a50e0e] empty:hidden; }
   .hn-more { @apply w-full cursor-pointer border-t border-line-soft px-3 py-2.5 text-left text-[13px] font-medium text-primary outline-none hover:bg-[#f6f8fa] focus-visible:bg-[#e8f0fe]; }
   .hn-none { @apply px-3 py-2.5 text-[14px] text-muted empty:hidden; }
   /* Said once it matters: while the list is open, or with a domain chosen. */
@@ -776,7 +795,8 @@
     .rs-steps li.now:not(:last-child) { @apply grow-[2.2]; }
     .rs-field { @apply max-w-none; }
     .rs-sizes { @apply grid-cols-2; }
-    .rs .field-input, .rs .pk-x .fld, .rs .mk-search input, .hn-search input { @apply text-base; }
+    .rs .field-input, .rs .pk-x .fld, .rs .mk-search input, .hn-search input, .ap-box input { @apply text-base; }
+    .ap-chip, .ap-chip button { @apply min-h-8; }
     .hn-row, .hn-option { @apply min-h-11; }
     .hn-options { @apply max-h-[344px]; }
     .rs .pk-x .fld { @apply h-10; }

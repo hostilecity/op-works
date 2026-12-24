@@ -259,3 +259,28 @@ run "egress_on_a_bad_port" {
   }
   expect_failures = [var.egress]
 }
+
+# A note is only ever text, whatever is before its ${ or %{: these are written as the console writes them
+# (Generated::TenantAccessFile#text, whose spec reads them here), and each must read back as it was typed.
+run "notes_are_text" {
+  command = plan
+
+  variables {
+    egress = [
+      { id = "e1", alias = "Sentry", ports = "443", protocol = "TCP", note = "$${x} %%{x}" },
+      { id = "e2", alias = "Sentry", ports = "444", protocol = "TCP", note = "$$${x} %%%{x}" },
+      { id = "e3", alias = "Sentry", ports = "445", protocol = "TCP", note = "$$$${x} %%%%{x}" },
+      { id = "e4", alias = "Sentry", ports = "446", protocol = "TCP", note = "%$${x} $%%{x} \\$${x}" },
+    ]
+  }
+
+  assert {
+    condition = tolist([for e in var.egress : e.note]) == tolist([
+      join("{x}", ["$", " %", ""]),
+      join("{x}", ["$$", " %%", ""]),
+      join("{x}", ["$$$", " %%%", ""]),
+      join("{x}", ["%$", " $%", " \\$", ""]),
+    ])
+    error_message = "A note's template sequences are text, however many $ or % come first."
+  }
+}

@@ -88,6 +88,13 @@ RSpec.describe Generated::TenantAccessFile do
     expect(described_class::PATH.match?("tf-config/projects/network/access_stg-shadetree.tf")).to be(false)
   end
 
+  it "writes a note with any number of $ or % before a brace as Infra CI's terraform test reads back as text" do
+    test = Rails.root.join("../tf-config/modules/tenant_access/tests/plan.tftest.hcl").read[/^run "notes_are_text".*/m]
+    notes = [ "${x} %{x}", "$${x} %%{x}", "$$${x} %%%{x}", "%${x} $%{x} \\${x}" ]
+    written = notes.map { |note| file("rules" => [], "egress" => [ state["egress"].first.merge("reason" => note) ], "moved" => []).body[/note = "[^\n]*"/] }
+    expect(test.scan(/note = "[^\n]*"/)).to eq(written)
+  end
+
   it "matches the rendered copy Infra CI checks with terraform fmt and validate (tf-config/test-tenant-access/example)" do
     fixture = Rails.root.join("../tf-config/test-tenant-access/example/access_tenant_shadetree.tf")
     expect(fixture.read).to eq(file.content), "render it again: File.write(fixture, file.content) from this spec's state"

@@ -116,16 +116,42 @@ RSpec.describe TenantAccessRequest do
       expect(again.errors.full_messages).to eq([ "Lb has a rule already: edit it" ])
     end
 
+    it "adds a rule to each of several aliases as adding them one by one would, and none if any is refused" do
+      %w[Sentry Stripe Zone].each { OpnsenseAlias.create!(name: _1, alias_type: "host", description: "#{_1} API", seen_at: Time.current) }
+      kept = ->(change) { state_of(change).merge("egress" => state_of(change)["egress"].map { _1.except("id") }) }
+      ports = { ports: "8000-8010", protocol: "UDP" }
+      single = %w[Stripe Zone].map { |name| request("egress", aliases: [ name ], **ports).submit!(actor: operator).tap { _1.update_columns(state: "waiting_for_approval", pr_number: 7, head_sha: "b" * 40) } }.last
+      one_by_one = kept.(single)
+      single.update!(state: "rejected")
+      together = request("egress", aliases: [ "Stripe", "Zone", "Stripe", "" ], **ports).submit!(actor: operator)
+      expect(kept.(together)).to eq(one_by_one)
+      expect(together.title).to eq("Allow shadetree out to Stripe and Zone")
+      together.update!(state: "rejected")
+
+      refused = request("egress", aliases: %w[Sentry Stripe Nope], ports: "443", protocol: "TCP")
+      expect { expect(refused.submit!(actor: operator)).to be_nil }.not_to change(ChangeRequest, :count)
+      expect(refused.errors.full_messages).to eq([ "Tenant shadetree already reaches Sentry on 443/tcp; Nope isn't an alias OPNsense listed at the last sync: make it in OPNsense, then Sync now" ])
+      expect(request("egress", aliases: [], ports: "443", protocol: "TCP").tap(&:valid?).errors.full_messages).to eq([ "Choose at least one alias" ])
+    end
+
+    it "names the first of many aliases in the title" do
+      names = (1..15).map { "Some_long_alias_name_#{_1}" }
+      names.each { OpnsenseAlias.create!(name: _1, alias_type: "host", seen_at: Time.current) }
+      change = request("egress", aliases: names, ports: "443", protocol: "TCP").submit!(actor: operator)
+      expect(change.title).to eq("Allow shadetree out to Some_long_alias_name_1 and 14 more aliases")
+      expect(state_of(change)["egress"].size).to eq(16)
+    end
+
     it "adds and removes outbound rules to the aliases OPNsense listed" do
-      OpnsenseAlias.create!(name: "Stripe", alias_type: "host", seen_at: Time.current)
-      change = request("egress", alias: "Stripe", ports: "443", protocol: "TCP", reason: "Payments").submit!(actor: operator)
+      OpnsenseAlias.create!(name: "Stripe", alias_type: "host", description: "Payments", seen_at: Time.current)
+      change = request("egress", aliases: [ "Stripe" ], ports: "443", protocol: "TCP").submit!(actor: operator)
       expect(change.title).to eq("Allow shadetree out to Stripe")
       expect(state_of(change)["egress"].last).to include("alias" => "Stripe", "ports" => "443", "reason" => "Payments")
       change.update!(state: "rejected")
       OpnsenseAlias.create!(name: "Sentry", alias_type: "host", seen_at: Time.current)
-      held = request("egress", alias: "Sentry", ports: "443", protocol: "TCP")
+      held = request("egress", aliases: [ "Sentry" ], ports: "443", protocol: "TCP")
       expect(held.tap(&:valid?).errors.full_messages).to eq([ "Tenant shadetree already reaches Sentry on 443/tcp" ])
-      missing = request("egress", alias: "Nope", ports: "443", protocol: "TCP")
+      missing = request("egress", aliases: [ "Nope" ], ports: "443", protocol: "TCP")
       expect(missing.tap(&:valid?).errors.full_messages).to eq([ "Nope isn't an alias OPNsense listed at the last sync: make it in OPNsense, then Sync now" ])
       off = request("unegress", id: "e000001").submit!(actor: operator)
       expect(off.title).to eq("Stop shadetree's outbound rule to an alias")
@@ -155,9 +181,9 @@ RSpec.describe TenantAccessRequest do
       expect(change).to be_proposing
       other = create(:operator, email: "other@example.com")
       %w[One Two Three].each { OpnsenseAlias.create!(name: _1, alias_type: "host", seen_at: Time.current) }
-      first, second = %w[One Two].map { |name| request("egress", alias: name, ports: "443", protocol: "TCP").tap(&:valid?) } # both looked before either sent
+      first, second = %w[One Two].map { |name| request("egress", aliases: [ name ], ports: "443", protocol: "TCP").tap(&:valid?) } # both looked before either sent
       expect([ first.submit!(actor: operator), second.submit!(actor: other) ]).to eq([ change, change ])
-      9.times { |i| request("egress", alias: "Three", ports: (8000 + i).to_s, protocol: "TCP").submit!(actor: operator) }
+      9.times { |i| request("egress", aliases: [ "Three" ], ports: (8000 + i).to_s, protocol: "TCP").submit!(actor: operator) }
       expect(state_of(change.reload)["egress"].map { _1["alias"] }).to eq([ "Sentry", "One", "Two", *[ "Three" ] * 9 ])
       expect(state_of(change)["egress"].first["reason"]).to eq("Errors")
       gone = state_of(change)["egress"].last["id"]
@@ -166,6 +192,21 @@ RSpec.describe TenantAccessRequest do
       expect(Run.where(job_type: "propose").count).to eq(1)
       expect(change.approve!(actor: operator, plan_hash: "p" * 64)).to be(false)
       expect(ChangeRequest.pending).to eq([ change ])
+    end
+
+    it "takes several aliases in one go while it is being prepared, or none when another operator took one just before" do
+      change = request("note", id: "e000001", reason: "Errors").submit!(actor: operator)
+      %w[One Two Three].each { OpnsenseAlias.create!(name: _1, alias_type: "host", description: "#{_1} API", seen_at: Time.current) }
+      several = -> { request("egress", aliases: %w[One Two], ports: "443", protocol: "TCP") }
+      late = request("egress", aliases: %w[Three Two], ports: "443", protocol: "TCP").tap(&:valid?)
+      expect(several.call.submit!(actor: operator)).to eq(change)
+      expect(change.reload.joined_from["operations"]).to eq([ "Edit a note in shadetree's rules", "Allow shadetree out to One and Two" ])
+      expect(Run.where(job_type: "propose").count).to eq(1)
+
+      expect(late.errors).to be_empty # it fitted when he looked
+      expect(late.submit!(actor: create(:operator, email: "other@example.com"))).to be_nil
+      expect(late.errors.full_messages).to eq([ "Tenant shadetree already reaches Two on 443/tcp" ])
+      expect(state_of(change.reload)["egress"].map { _1.values_at("alias", "reason") }).to eq([ %w[Sentry Errors], [ "One", "One API" ], [ "Two", "Two API" ] ])
     end
 
     it "takes back the approval of a plan without the rule: whichever of the two comes first, none is approved unseen" do

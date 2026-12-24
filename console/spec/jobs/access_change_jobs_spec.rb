@@ -189,7 +189,7 @@ RSpec.describe "Access change jobs" do
       Runs::ProposeJob.perform_now(Run.where(job_type: "propose").order(:id).last.id)
       expect(change.reload).to have_attributes(state: "waiting_for_approval", head_sha: "b" * 40, base_sha: main_sha, joined_from: nil)
       stub_request(:get, "https://api.github.com/repos/hostilecity/op-works/pulls/42").to_return(status: 200, body: pull.deep_merge(head: { ref: change.branch }).to_json)
-      form = TenantAccessRequest.new(tenant: fleet, operation: "egress", params: { alias: "Stripe", ports: "443", protocol: "TCP" })
+      form = TenantAccessRequest.new(tenant: fleet, operation: "egress", params: { aliases: [ "Stripe" ], ports: "443", protocol: "TCP" })
       expect(form.submit!(actor: operator)).to eq(change), form.errors.full_messages.to_sentence
       expect(change.reload).to have_attributes(state: "proposing", title: "Allow fleet out to Sentry; allow fleet out to Stripe")
       expect(change.joined_from).to eq("operations" => [ "Allow fleet out to Stripe" ])
@@ -302,7 +302,7 @@ RSpec.describe "Access change jobs" do
         git.write(git.read.sub('echo "pushed" ;;', %(cp "#{fake}/head" "#{fake}/fetch_head"; echo "pushed" ;;)))
       end
 
-      def add(name, **) = TenantAccessRequest.new(tenant: fleet, operation: "egress", params: { alias: name, ports: "443", protocol: "TCP", ** }).then { |form| form.submit!(actor: operator) || raise(form.errors.full_messages.to_sentence) }
+      def add(name, **) = TenantAccessRequest.new(tenant: fleet, operation: "egress", params: { aliases: [ name ], ports: "443", protocol: "TCP", ** }).then { |form| form.submit!(actor: operator) || raise(form.errors.full_messages.to_sentence) }
 
       def opened
         change = add("Stripe")
@@ -490,7 +490,7 @@ RSpec.describe "Access change jobs" do
     end
 
     def joined_again(change)
-      form = TenantAccessRequest.new(tenant: fleet, operation: "egress", params: { alias: "Github", ports: "443", protocol: "TCP" })
+      form = TenantAccessRequest.new(tenant: fleet, operation: "egress", params: { aliases: [ "Github" ], ports: "443", protocol: "TCP" })
       expect(form.submit!(actor: operator)).to eq(change), form.errors.full_messages.to_sentence
       change
     end
