@@ -120,19 +120,21 @@ module InstancesHelper
     [ [ instance.num_cpus, "vCPU" ], [ "#{instance.memory_gb} GB", "Memory" ], [ instance.disk_gb ? "#{instance.disk_gb} GB" : "—", "Disk" ] ]
   end
 
-  # What it runs, and under it how old its image is, or that its support has ended.
-  def instance_system(instance, images)
+  # What it runs, and under it how old its image is, or that its support has ended. newer: whether its family's current
+  # image is a newer one, where the page knows, as its Settings tab says.
+  def instance_system(instance, images, newer: false)
     family = ImageFamilies[instance.family]
     built = images[instance.ovf_path]&.built_at
     weeks = ((Time.current - built) / 1.week).floor if built
     sub = if family && !family.supported? then tag.small("Support ended", class: "bad")
+    elsif newer then tag.small("Update available")
     elsif weeks then tag.small(weeks.zero? ? "This week's image" : "#{pluralize(weeks, 'week')} old")
     end
     safe_join([ family&.label || "Unknown", sub ].compact, " ")
   end
 
   # A row's status, a link when it is acted on elsewhere than at the top of the instance's page.
-  def instance_list_status(row) = list_status(row.status.kind, row.status.label, detail: row.status.detail, path: instance_status_path(row))
+  def instance_list_status(row) = list_status(row.status.kind, row.status.label, detail: row.status.line, path: instance_status_path(row))
 
   def instance_status_path(row)
     case (target = row.status.target)
@@ -387,7 +389,7 @@ module InstancesHelper
     elsif percent >= 80 then :warn
     else :ok
     end
-    detail = level == :fail ? "Fills by #{disk.full_at.utc.to_date.to_fs(:long)}" : "#{number_to_human_size(disk.latest.bytes)} of #{number_to_human_size(disk.latest.capacity)}"
+    detail = level == :fail ? "Fills by #{fills_on(disk.full_at)}" : "#{number_to_human_size(disk.latest.bytes)} of #{number_to_human_size(disk.latest.capacity)}"
     words = { fail: "Almost out of disk", warn: "Disk filling up" }[level]
     InstanceSignal.new(label: "Disk", value: "#{percent}% used", detail:, level:, tab: "disks", subject: disk.subject, words:, more: "#{percent}% used")
   end

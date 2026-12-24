@@ -27,8 +27,7 @@ class InstancesList
     words, signal = row.trouble(level)
     return unless words
 
-    others = row.troubles.size - 1
-    RowStatus.new(kind:, label: words, detail: [ signal&.more, ("off" if row.stopped?), ("#{others} more" if others.positive?) ].compact.join("; ").presence, target: ([ row.instance, signal ] if signal))
+    RowStatus.new(kind:, label: words, detail: [ signal&.more, ("off" if row.stopped?) ].compact.join("; ").presence, others: row.troubles.size - 1, target: ([ row.instance, signal ] if signal))
   end
 
   def under_way(row)

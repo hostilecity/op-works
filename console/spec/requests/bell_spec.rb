@@ -430,7 +430,7 @@ RSpec.describe "The bell", :signed_in, type: :request do
       SizeSample.create!(tenant: "legacy/fleet", name: "data", kind: "database", subject: "app", bytes: 1.gigabyte, taken_at:)
     end
     load
-    expect(groups).to eq("Instances needing attention (1)" => [ "Failure: data is almost out of disk fleet (Legacy) Legacy · 89% used, fills by December 17, 2026 Open →" ])
+    expect(groups).to eq("Instances needing attention (1)" => [ "Failure: data is almost out of disk fleet (Legacy) Legacy · 89% used, fills by 17 December Open →" ])
     expect(item("data")["href"]).to eq(instance_path(vm, tab: "disks"))
     get instances_path
     expect(page.css("a.stt").map { _1.text.squish }).to eq([ "Almost out of disk 89% used" ])
