@@ -1,0 +1,43 @@
+require "rails_helper"
+
+# The Instances list in the browser (NEW-LOOK; mockup instances-v3.html): it fits at every width, and a row's menu opens
+# over the rows below it, by hand and by keyboard.
+RSpec.describe "Instances list", type: :system do
+  before do
+    { "shop" => 2801, "a-long-name-of-24-letters" => 2802 }.each_with_index { |(name, vlan_id), i| new_tenant!(name.first(24), posture: "public", vlan_id:, subnet: "10.28.192.#{i * 16}/28", root_written: true, interface_identifier: "opt#{i + 1}") }
+    { "web-1" => {}, "an-instance-with-a-name-as-long-as-one-may-be" => { drift: [ { "kind" => "outside", "setting" => "Memory", "from" => "4 GB", "to" => "6 GB" } ], num_cpus: 16, memory_mb: 131_072, disk_gb: 1200 }, "off-1" => { power_state: "off" } }.each do |name, more|
+      Instance.create!(tenant: name == "web-1" ? "shop" : "a-long-name-of-24-letter", name: name.first(40), address: "module.#{name}", in_git: true, in_state: true, power_state: "on", num_cpus: 2, memory_mb: 4096, disk_gb: 40, ipv4: "10.128.192.114", family: "debian13", observed_at: 1.hour.ago, **more)
+    end
+    sign_in_in_browser
+    visit instances_path
+  end
+
+  it "fits from 320 to 2000 px, its status in every row" do
+    expect_to_fit
+    shown = [ 1400, 1300, 1160, 960 ].index_with do |width|
+      page.driver.browser.resize(width:, height: 900)
+      page.evaluate_script("[...document.querySelectorAll('.tl .cols span')].filter((each) => each.getClientRects().length && !each.matches('.cols a span')).map((each) => each.textContent.split(' ')[0])")
+    end
+    expect(shown).to eq(1400 => %w[Instance Size Address System Status], 1300 => %w[Instance Size Address Status], 1160 => %w[Instance Address Status], 960 => [])
+  end
+
+  it "has each row's menu button on top of the link that covers the row, on a phone too, where a person presses it" do
+    found = [ 1400, 1000, 390, 320 ].index_with do |width|
+      page.driver.browser.resize(width:, height: 900)
+      page.evaluate_script("[...document.querySelectorAll('.mr summary')].map((each) => { each.scrollIntoView({ block: 'center' }); const at = each.getBoundingClientRect(); return each.contains(document.elementFromPoint(at.left + at.width / 2, at.top + at.height / 2)) && at.width >= 24 && at.height >= 24 })")
+    end
+    expect(found.values.flatten).to eq([ true ] * 12)
+    page.driver.browser.resize(width: 1400, height: 900)
+  end
+
+  it "opens a row's menu in reach, the last row's too, and closes it with Escape" do
+    within("#instance_#{Instance.find_by!(name: "web-1").id}") do
+      find("summary").click
+      expect(page).to have_link("Resize")
+    end
+    clear = page.evaluate_script("(() => { const at = document.querySelector('.mr[open] li:last-child a').getBoundingClientRect(); return document.elementFromPoint(at.left + 20, at.top + 8).textContent })()")
+    expect(clear).to eq("Retire")
+    page.send_keys(:escape)
+    expect(page).to have_no_css(".mr[open]")
+  end
+end

@@ -73,6 +73,7 @@
     <p class="more note">Installing or removing a service opens a change for you to approve.</p>
   <% end %>
 </section>
+<% content_for :dialogs do %>
 <% if (name = params[:install].presence) && (dialog_entry = marketplace.card(name.to_s)&.entry) && dialog_entry.ansible? %>
   <%= render dialog_entry.runner? ? "runner_dialog" : "service_dialog", instance:, marketplace:, entry: dialog_entry, operation: "install" %>
 <% elsif params[:install] == AccessControl::SERVICE && marketplace.card(AccessControl::SERVICE)&.state == :available %>
@@ -81,4 +82,5 @@
 <%# The fleet agent's Remove (FLEET-AGENT-SERVICE): it has no tab, so its dialog opens here. %>
 <% if (name = params[:remove].presence) && (remove_entry = marketplace.card(name.to_s)&.entry) && !remove_entry.tab? && marketplace.current.key?(remove_entry.name) %>
   <%= render "service_remove", instance:, marketplace:, entry: remove_entry %>
+<% end %>
 <% end %>
