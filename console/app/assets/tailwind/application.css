@@ -380,13 +380,13 @@
   .ov .unplaced { margin-top: 12px; font-size: 12.5px; color: #5f6368; }
   @container (width >= 820px) { .ov .drawn .cards { display: none; } }
   @container (width < 820px) { .ov .stage { display: none; } }
-  .ov .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  .ov .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
   .ov .pn { padding: 18px 20px; margin: 0; }
   .ov .pn .h { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 14px; }
   .ov .pn .h a, .ov .none a { color: #1967d2; }
   .ov .none { color: #5f6368; }
   .ov .ac { display: flex; flex-direction: column; gap: 3px; margin: -5px -8px; }
-  .ov .ac a { display: grid; grid-template-columns: 22px 1fr auto; gap: 10px; align-items: start; padding: 5px 8px; border-radius: 8px; color: #202124; text-decoration: none; }
+  .ov .ac a { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 10px; align-items: start; padding: 5px 8px; border-radius: 8px; color: #202124; text-decoration: none; }
   .ov .ac a:hover { background: #f8fafd; }
   .ov .ac strong { font-weight: 400; }
   .ov .ac time { color: #5f6368; font-size: 12.5px; white-space: nowrap; }
@@ -395,7 +395,11 @@
   .ov .k.bad { background: #fce8e6; color: #c5221f; }
   .ov .k.wait { background: #e8f0fe; color: #1967d2; }
   .ov .spin { width: 11px; height: 11px; border: 2px solid #c3d3ea; border-top-color: #1967d2; border-radius: 50%; box-sizing: border-box; }
-  @media (max-width: 1000px) { .ov .you { columns: 1; } }
+  .ov .ac strong { overflow-wrap: anywhere; }
+  @media (max-width: 1000px) {
+    .ov .you { columns: 1; }
+    .ov .pair { grid-template-columns: minmax(0, 1fr); }
+  }
   @media (max-width: 760px) {
     .ov { padding: 20px 14px 32px; }
     .ov h1 { font-size: 23px; }
@@ -407,7 +411,7 @@
     .ov .more.phone { display: flex; }
     .ov .net { padding: 16px; }
     .ov .slots i { height: 14px; }
-    .ov .pair { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+    .ov .pair { gap: 14px; }
   }
 
   /* Access tabs (ACCESS-V3; mockups access-v3*.html with access-v3.css): a pending-change bar, rule

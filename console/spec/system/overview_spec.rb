@@ -32,8 +32,14 @@ RSpec.describe "Overview", type: :system do
       page.current_window.resize_to(width, 900)
       visit root_path
       expect(page).to have_css(drawn ? ".stage" : ".cards"), width.to_s
-      cut = page.evaluate_script("(() => { const edge = document.querySelector('.ov').getBoundingClientRect().right; return [...document.querySelectorAll('.ov *')].filter((e) => !e.closest('.sr-only') && e.getBoundingClientRect().width && e.getBoundingClientRect().right > edge + 1).length + (document.documentElement.scrollWidth > innerWidth ? 1 : 0) })()")
-      expect(cut).to eq(0), "#{width}: #{cut} cut off"
+      cut = page.evaluate_script(<<~JS)
+        (() => {
+          const edge = document.querySelector(".ov").getBoundingClientRect().right
+          const out = [...document.querySelectorAll(".ov *")].filter((e) => !e.closest(".sr-only") && e.getBoundingClientRect().width && e.getBoundingClientRect().right > edge + 1)
+          return [...out.map((e) => `${e.tagName} ${e.getAttribute("class")}: ${e.textContent.slice(0, 40)}`), ...(document.documentElement.scrollWidth > innerWidth ? ["the page"] : [])]
+        })()
+      JS
+      expect(cut).to eq([]), "cut off at #{width}: #{cut}"
     end
   ensure
     page.current_window.resize_to(1400, 900)
