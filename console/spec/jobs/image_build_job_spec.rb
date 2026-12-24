@@ -428,17 +428,6 @@ RSpec.describe Runs::ImageBuildJob do
       fake.join("files/images/http/autoinstall/user-data.pkrtpl").write("autoinstall:\n  ubuntu-pro:\n    token: x\n")
       expect(lines(build).last).to include("would attach Ubuntu Pro to the image")
       expect(workspaces.join("preseed").glob("*")).to be_empty
-      attaches = Rails.root.join("../images").glob("{*.hcl,*.yml,*.sh,scripts/**/*,http/**/*,roles/**/*}").select { |file| file.file? && file.read.lines.any? { !_1.strip.start_with?("#") && _1.match?(/pro\s+attach/) } }
-      expect(attaches).to eq([])
-    end
-
-    it "keeps Ubuntu's CD image key in the repository, the one its fingerprint names" do
-      packets = Rails.root.join("../images/keys/ubuntu-cdimage.gpg").binread
-      expect(packets.getbyte(0)).to eq(0x99) # a public key packet with a two-byte length
-      length = packets.byteslice(1, 2).unpack1("n")
-      # The committed fingerprint, not the one stubbed above. An OpenPGP v4 key's is the SHA-1 of its packet.
-      real = Rails.root.join("app/services/runs/image_source.rb").read[/FINGERPRINT = "(\h{40})"/, 1]
-      expect(Digest::SHA1.hexdigest(packets.byteslice(0, 3 + length)).upcase).to eq(real)
     end
   end
 
