@@ -1,6 +1,6 @@
 # MOUNT-MOVE: move one mount point from one disk to another
 
-Implementation details for the GitHub issue with this key. Requirements: FR-7.3. Decision: [ADR 0017](../../decisions/0017-persistent-volumes.md) and its 2026-12-19 amendment. Builds on [VOLUME-DISKS](volume-disks.md) and [VOLUME-ROLES](volume-roles.md). No mockups yet: they come before any view is built.
+Implementation details for the GitHub issue with this key. Requirements: FR-7.3. Decision: [ADR 0017](../../decisions/0017-persistent-volumes.md) and its 2026-12-19 amendment. Builds on [VOLUME-DISKS](volume-disks.md) and [VOLUME-ROLES](volume-roles.md). Mockups, for the owner's review: [`mount-move.html`](../../mockups/console/mount-move.html) and the pages it leads to (`mount-move-*.html`). No view is built before he approves them.
 
 ## Goal
 

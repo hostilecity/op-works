@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>PostgreSQL: while its data moves</title><link rel="stylesheet" href="mount-move.css"></head><body class="bg-white font-sans text-sm text-ink">
+<div class="flex min-h-screen flex-col">
+<header class="relative flex min-h-14 flex-wrap items-center gap-3 border-b border-line px-3 py-2">
+<a class="flex items-center gap-2.5 pr-2 pl-1 text-lg text-muted no-underline" href="overview-v2.html">
+<svg aria-hidden="true" class="shrink-0" height="32" viewBox="0 0 64 64" width="32"><rect fill="#1967d2" height="64" rx="14" width="64"></rect><path d="M14 30 32 15l18 15" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="5"></path><rect fill="#fff" height="7" rx="2" width="26" x="19" y="34"></rect><rect fill="#fff" height="7" rx="2" width="26" x="19" y="44"></rect><circle cx="40" cy="37.5" fill="#1967d2" r="1.8"></circle><circle cx="40" cy="47.5" fill="#1967d2" r="1.8"></circle></svg>
+Homelab Cloud
+</a>
+<div class="ml-auto flex items-center gap-1">
+<details class="bell"><summary aria-label="Needs you: nothing">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="20"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"></path><path d="M10 21h4"></path></svg>
+</summary></details>
+<details class="relative ml-1.5"><summary aria-label="Account: jane@example.com" class="flex size-8 cursor-pointer list-none items-center justify-center rounded-full bg-primary font-medium text-white">J</summary></details>
+</div>
+</header>
+<div class="flex flex-1 flex-wrap content-start md:flex-nowrap md:content-stretch">
+<nav aria-label="Main" class="flex w-full flex-row gap-0.5 overflow-x-auto border-b border-line px-2 py-1 md:w-64 md:flex-none md:flex-col md:border-r md:border-b-0 md:px-0 md:py-2">
+<a class="nav-link" href="overview-v2.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="20"><rect height="7" rx="1" width="7" x="3" y="3"></rect><rect height="7" rx="1" width="7" x="14" y="3"></rect><rect height="7" rx="1" width="7" x="3" y="14"></rect><rect height="7" rx="1" width="7" x="14" y="14"></rect></svg>Overview
+</a> <a aria-current="page" class="nav-link" href="instances-v3.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="20"><rect height="7" rx="1.5" width="18" x="3" y="4"></rect><rect height="7" rx="1.5" width="18" x="3" y="13"></rect><path d="M7 7.5h.01M7 16.5h.01"></path></svg>Instances
+</a> <a class="nav-link" href="mount-move-list.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="20"><rect height="14" rx="2" width="18" x="3" y="5"></rect><path d="M3 14h18"></path><path d="M17 17h.01"></path></svg>Disks
+</a> <a class="nav-link" href="tenants-v2.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="20"><rect height="6" rx="1.5" width="18" x="3" y="3"></rect><rect height="6" rx="1.5" width="7" x="3" y="15"></rect><rect height="6" rx="1.5" width="7" x="14" y="15"></rect><path d="M12 9v3M6.5 15v-3h11v3"></path></svg>Tenants
+</a> <a class="nav-link" href="images-v3.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="20"><path d="M12 3l9 5-9 5-9-5 9-5z"></path><path d="M3 13l9 5 9-5"></path></svg>Images
+</a> <a class="nav-link" href="activity-v3.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="20"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"></path></svg>Activity
+</a> <a class="nav-link" href="#">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="20"><circle cx="12" cy="12" r="3"></circle><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"></path></svg>Settings
+</a></nav>
+<main class="flex min-w-0 flex-[999_1_560px] flex-col gap-5 px-6 pt-4 pb-7">
+<div class="tl">
+<a class="back" href="instances-v3.html"><svg aria-hidden="true" fill="none" height="15" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="15"><path d="M9 6l6 6-6 6"></path></svg>Instances</a>
+<div class="top hv">
+<span class="ico grn big"><svg aria-hidden="true" fill="none" height="27" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="27"><rect height="7" rx="1.5" width="18" x="3" y="4"></rect><rect height="7" rx="1.5" width="18" x="3" y="13"></rect><path d="M7 7.5h.01M7 16.5h.01"></path></svg></span>
+<div>
+<h1>db-1</h1>
+<p><span id="instance_state">Running</span> in <a href="#">shop</a></p>
+</div>
+<div class="ax">
+<details class="mr"><summary aria-label="Actions for db-1"><svg aria-hidden="true" fill="none" height="18" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="18"><circle cx="12" cy="5" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="12" cy="19" r="1"></circle></svg></summary><ul>
+<li><form action="#" class="contents" method="post"><button type="submit">Refresh</button></form></li>
+</ul></details></div>
+</div>
+<dl class="facts">
+<div><dt>Address</dt><dd>
+<span><span>db-1.example.net</span><button aria-label="Copy db-1.example.net" class="cp" hidden="" type="button"><svg aria-hidden="true" fill="none" height="15" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="15"><rect height="12" rx="2" width="12" x="8" y="8"></rect><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"></path></svg></button><span class="sr-only" role="status"></span></span>
+<small>10.28.192.4</small>
+</dd></div>
+<div><dt>Size</dt><dd>4 vCPU, 8 GB<small>200 GB in 3 disks</small></dd></div>
+<div><dt>System</dt><dd>Debian 13</dd></div>
+<div><dt>Tenant</dt><dd><a href="#">shop</a><small>Public network</small></dd></div>
+</dl>
+<nav aria-label="db-1" class="tabs">
+<a href="instance-page-v3.html">Overview</a><a href="#">Services</a><a href="#">Docker</a><a aria-current="page" href="mount-move-postgres.html">PostgreSQL</a><a href="mount-move.html">Disks</a><a href="#">Settings</a>
+</nav>
+<div class="tl in tab"><a class="ask" href="mount-move-change.html" role="status"><span aria-hidden="true" class="q"><span class="spin"></span></span><span><strong>Its data is moving to orders</strong><small>18 of 41 GB copied. PostgreSQL is running. Restores and settings wait until it is done.</small></span><b>Details</b></a>
+<div class="asof" id="pg_asof">
+<span>
+As of 13:50 UTC, read by <a class="lk" href="#">run #5</a>.
+Refreshed hourly; sizes daily.
+</span>
+<form action="#" class="button_to" method="post"><button class="bs" id="refresh_postgres" type="submit"><svg aria-hidden="true" fill="none" height="15" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="15"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"></path><path d="M21 3v5h-5"></path></svg>Refresh</button></form>
+</div>
+<dl aria-label="Overview" class="figs">
+<div><dt>Version</dt><dd>17.7
+<small>The newest 17 minor</small></dd></div>
+<div><dt>Up for</dt><dd>9 days <small>Since 15 Dec 14:02 UTC</small></dd></div>
+<div><dt>Connections</dt><dd>23 of 100 <small>At the last read</small></dd></div>
+<div><dt>Size</dt><dd>40.9 GB <small>1 database</small></dd></div>
+<div><dt>Data checksums</dt><dd>On <small>Set when the cluster was made</small></dd></div>
+</dl>
+<div class="duo">
+<div class="col">
+<section aria-labelledby="backups_heading" class="card scroll-mt-4" id="backups">
+<div class="ch"><h2 id="backups_heading">Backups</h2><span></span></div>
+<div class="it wide" role="status">
+<span class="ico grn"><svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="20"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></span>
+<div>
+<strong>Up to date.</strong>
+<small>
+</small>
+</div>
+</div>
+<dl class="figs in-card">
+<div><dt>Last backup</dt>
+<dd>Today 02:00 UTC</dd></div>
+<div><dt>Last full</dt>
+<dd>Sunday 02:00 UTC</dd></div>
+<div><dt>Next</dt><dd>Tomorrow 02:00 UTC <small>Differential</small></dd></div>
+</dl>
+<div class="set">
+<div><strong>Restore test</strong> <small>Passed on 21 December</small></div>
+<div class="do"></div>
+</div>
+<div class="set">
+<div><strong>Checked</strong> <small>Today 13:02 UTC</small></div>
+<div class="do"></div>
+</div>
+<div class="set">
+<div><strong>Schedule</strong> <small>Daily at 02:00 UTC, full on Sundays, kept about 4 weeks</small></div>
+<div class="do">
+</div>
+</div>
+<div class="set">
+<div><strong>Restore</strong> <small>To a new database, or over one that is there</small></div>
+<div class="do">
+</div>
+</div>
+<details class="det" id="backup_details">
+<summary>Details</summary>
+<dl class="kvs">
+<dt>Method</dt><dd>pgBackRest<small>Full on Sundays, differential other days, WAL continuously</small></dd>
+<dt>Kept</dt><dd>4 full backups, about 4 weeks</dd>
+<dt>Databases</dt><dd class="mono">shop_production</dd>
+<dt>Repository</dt><dd><span class="mono">gs://shop-backups/pgbackrest/db-1</span><small>Backup bucket integration</small></dd>
+<dt>Encryption</dt><dd>Encrypted (AES-256, pgBackRest)</dd>
+</dl>
+</details></section>
+<section aria-labelledby="pg_hygiene_heading" class="card scroll-mt-4" id="hygiene">
+<div class="ch"><h2 id="pg_hygiene_heading">Hygiene</h2><span>Nothing to look at</span></div>
+<ul>
+<li class="it"><span class="ico grn"><svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="20"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></span><div><strong>No long-running queries</strong> <small>None over 5 min at the last read.</small></div></li>
+</ul>
+</section>
+<section aria-labelledby="pg_databases_heading" class="card">
+<div class="ch"><h2 id="pg_databases_heading">Databases</h2><span><a class="lk" href="#">Download CSV</a></span></div>
+<div class="overflow-x-auto">
+<table class="pg-table">
+<thead><tr><th scope="col">Database</th><th class="r" scope="col">Size</th><th class="r hide-sm" scope="col">Tables</th><th class="hide-sm" scope="col">Last 90 days</th><th scope="col">Backups</th></tr></thead>
+<tbody>
+<tr>
+<td class="mono break-all">shop_production</td>
+<td class="r nw">40.9 GB</td>
+<td class="r hide-sm">61</td>
+<td class="nw hide-sm"><span class="note">Not enough samples</span></td>
+<td><span class="stt ok"><svg aria-hidden="true" fill="none" height="15" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="15"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg><span>Backed up</span></span></td>
+</tr>
+</tbody>
+</table>
+</div>
+<div class="mt-3 flex items-center gap-3" id="pg_disk_use"><span class="mono">/</span><svg aria-hidden="true" class="ub"><rect height="100%" width="100%"></rect><rect class="on" height="100%" rx="4" width="65.0%"></rect></svg><span class="whitespace-nowrap">65% used</span></div>
+<p class="note">The data is in <span class="mono" id="pg_data_dir">/opt/postgres/data</span> on the instance's 80 GB disk (<span class="mono">/</span>). At the last 90 days' rate the disk is not estimated yet: that needs a week of samples; an alert fires when it is due within 30 days.</p>
+</section>
+<section aria-labelledby="pg_tables_heading" class="card">
+<div class="ch"><h2 id="pg_tables_heading">Largest tables</h2><span>The 6 largest of all databases</span></div>
+<div class="overflow-x-auto">
+<table class="pg-table">
+<thead><tr><th scope="col">Table</th><th class="r hide-sm" scope="col">Rows, est.</th><th class="r" scope="col">Size with indexes</th><th class="r" scope="col">Dead rows</th><th class="hide-sm" scope="col">Last autovacuum</th><th class="hide-sm" scope="col">Last autoanalyze</th></tr></thead>
+<tbody>
+<tr class="">
+<td><b class="mono font-medium break-all">orders</b><span class="sub">shop_production</span></td>
+<td class="r nw hide-sm">3.9 M</td>
+<td class="r nw">16.9 GB</td>
+<td class="r">0%</td>
+<td class="nw hide-sm">Today 11:02</td>
+<td class="nw hide-sm">Today 11:02</td>
+</tr>
+<tr class="">
+<td><b class="mono font-medium break-all">line_items</b><span class="sub">shop_production</span></td>
+<td class="r nw hide-sm">12.4 M</td>
+<td class="r nw">13.2 GB</td>
+<td class="r">0%</td>
+<td class="nw hide-sm">Today 11:02</td>
+<td class="nw hide-sm">Today 11:02</td>
+</tr>
+<tr class="">
+<td><b class="mono font-medium break-all">customers</b><span class="sub">shop_production</span></td>
+<td class="r nw hide-sm">480 k</td>
+<td class="r nw">1.96 GB</td>
+<td class="r">0.2%</td>
+<td class="nw hide-sm">Today 11:02</td>
+<td class="nw hide-sm">Today 11:02</td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+</div>
+<div class="col">
+<section aria-labelledby="pg_runs_heading" class="card">
+<div class="ch"><h2 id="pg_runs_heading">Recent runs</h2><span><a class="lk" href="#">All</a></span></div>
+<p class="note">Backup, today at 02:00</p>
+</section>
+<section aria-labelledby="about_heading" class="card">
+<div class="ch"><h2 id="about_heading">Settings</h2><span></span></div>
+<dl class="kvs">
+<dt>Application user</dt><dd><span class="font-mono text-xs">shop</span></dd><dt>Databases</dt><dd><span class="font-mono text-xs">shop_production</span></dd><dt>Application user's password</dt><dd><span class="font-mono text-xs">secret SHOP_DB</span></dd>
+<dt>Data directory</dt><dd>System disk<small class="mono">/opt/postgres/data</small></dd>
+</dl>
+<div class="set">
+<div><strong>Remove PostgreSQL</strong> <small>The console stops managing it</small></div>
+<div class="do">
+</div>
+</div>
+<details class="det" id="about_details">
+<summary>Details</summary>
+<dl class="kvs">
+<dt>Service</dt><dd><span class="mono">postgres</span>, version 1</dd>
+<dt>Image</dt><dd class="mono">op-works/postgres-pgbackrest:17</dd>
+<dt>Password auth</dt><dd>scram-sha-256, set by the postgres role</dd>
+<dt>Needs</dt><dd>Docker</dd>
+<dt>Ansible check</dt><dd><span class="inline-flex items-start gap-1.5"><svg aria-hidden="true" class="mt-0.5 flex-none" height="16" viewBox="0 0 24 24" width="16"><circle cx="12" cy="12" fill="var(--color-ok)" r="10"></circle><path d="M7 12.5l3 3 7-7" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.4"></path></svg>In sync</span><small><a class="lk" href="#" id="about_check_run">24 Dec 13:42 UTC</a></small></dd>
+</dl>
+<p class="note">A PostgreSQL 17 container with the app's user and databases, and their backups. Its data is in /opt/postgres/data on the system disk, or on a volume chosen at install.</p>
+<p class="note">The container, its compose file, the user, its password and every database are present, checked with --check --diff.</p>
+<p class="note">Data files aren't encrypted by PostgreSQL; disk encryption would be an instance setting.</p>
+</details>
+</section>
+</div>
+</div>
+</div>
+</div>
+</main>
+</div>
+</div>
+</body></html>
