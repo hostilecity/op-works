@@ -26,7 +26,7 @@
       <% end %>
       <g class="pts" aria-hidden="true">
         <% drawing.lines.each do |one| %>
-          <% width = (one.label.length * 6) + 16 %>
+          <% width = NetworkMap::Drawing.width(one.label) %>
           <rect x="<%= one.x - (width / 2) %>" y="<%= one.y - 9 %>" width="<%= width %>" height="18" rx="9"/><text x="<%= one.x %>" y="<%= one.y + 4 %>"><%= one.label %></text>
         <% end %>
       </g>

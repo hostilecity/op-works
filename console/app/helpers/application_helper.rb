@@ -79,8 +79,8 @@ module ApplicationHelper
 
   # Status as an icon plus words, never colour alone (FR-S.6). kind is :ok, :warn, :fail or :off (an empty ring).
   def status(kind, text)
-    tag.span(class: "inline-flex items-center gap-1.5 whitespace-nowrap") do
-      tag.svg(status_mark(kind), width: 16, height: 16, viewBox: "0 0 24 24", "aria-hidden": "true") + text
+    tag.span(class: "inline-flex items-start gap-1.5") do
+      tag.svg(status_mark(kind), width: 16, height: 16, viewBox: "0 0 24 24", class: "mt-0.5 flex-none", "aria-hidden": "true") + text
     end
   end
 

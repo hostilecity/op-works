@@ -115,5 +115,30 @@ class Integration < ApplicationRecord
     :passed
   end
 
+  # Runs that can't succeed without the connection. A plan reaches vSphere and Cloudflare only for a root that has instances.
+  # fleet-cmdb isn't among them: a run goes on without it, so what it read last says so (Instance#fleet_read_at).
+  ON_THE_INSTANCE = %w[size_check service_check backup_check postgres_read docker_read].freeze
+  WORK = {
+    "vsphere" => ->(runs) { runs.where(job_type: "plan", root: Instance.current.where(in_state: true).select(:tenant)) },
+    "vsphere_network" => ->(runs) { runs.where(job_type: "plan", root: Tenants::Roots::HOST) },
+    "github_app" => ->(runs) { runs.where(job_type: "plan") },
+    "cloudflare" => ->(runs) { runs.where(job_type: "plan", root: Instance.current.where(in_state: true).where.not(dns_name: nil).select(:tenant)) },
+    "state_bucket" => ->(runs) { runs.where(job_type: "plan") },
+    "opnsense" => ->(runs) { runs.where(job_type: "alias_sync").or(runs.where(job_type: "plan", root: Tenants::Roots::NETWORK)) },
+    "vm_access" => ->(runs) { runs.where(job_type: ON_THE_INSTANCE) },
+    "backup_bucket" => ->(runs) { runs.where(job_type: "backup_check") }
+  }.freeze
+
+  # Whether what its last test failed on is over: it got no answer then, and has done its work since. Nothing tests one on a
+  # schedule. A permission that the test found missing, or too much, stays until the next test: work that needs less says
+  # nothing about it. So does a test from before its results said which it was.
+  def worked_since_test?
+    failures = check_results.reject { _1["ok"] || _1["optional"] }
+    return false unless last_checked_at && failures.any? && failures.all? { _1["unreachable"] }
+    return Instance.current.exists?(fleet_read_at: last_checked_at..) if provider == "fleet_cmdb"
+
+    WORK.fetch(provider).call(Run.where(state: "succeeded", created_at: last_checked_at..)).exists?
+  end
+
   def rotate?(now: Time.current) = credential_set_at.present? && credential_set_at < now - ROTATE_AFTER
 end

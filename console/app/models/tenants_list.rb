@@ -41,15 +41,23 @@ class TenantsList
     @services = services
   end
 
-  # A step of the tenant's own that goes on only once the owner takes it, as its page offers it. The bell and the Overview
-  # have it too (NeedsYouHelper).
+  # A step of the tenant's own that goes on only once the owner takes it, as its page offers it: [ words, where, why ]. The
+  # bell and the Overview have it too (NeedsYouHelper). why: what comes first, when he can't take it yet; where is :other
+  # when that is only another tenant being made or deleted, which goes on without him.
   def self.by_hand(tenant)
     if tenant.state == "awaiting_assignment" then ([ "Assign its interface", :assign ] unless tenant.assigning?)
     elsif tenant.unassign_by_hand? then [ "Unassign its interface", :delete ]
-    elsif tenant.deletion_stopped? then [ "Continue deleting it", :delete ]
-    elsif tenant.creation_stopped? then [ "Its setup stopped: clear it", :delete ]
+    elsif tenant.deletion_stopped? then deletion_step(tenant, "Continue deleting it")
+    elsif tenant.creation_stopped? then deletion_step(tenant, "Its setup stopped: clear it")
     end
   end
+
+  def self.deletion_step(tenant, words)
+    deletion = TenantDeletion.new(tenant:)
+    waits, why = deletion.waits
+    waits ? [ waits, deletion.other_goes_on? ? :other : :delete, why ] : [ words, :delete ]
+  end
+  private_class_method :deletion_step
 
   def rows = (@rows ||= @tenants.map { row(_1) })
 
@@ -126,7 +134,9 @@ class TenantsList
     changes = waiting_changes.fetch(tenant.key, [])
     return RowStatus.waiting(changes, all: :changes) if changes.any?
 
-    step, target = self.class.by_hand(tenant)
+    step, target, why = self.class.by_hand(tenant)
+    return RowStatus.new(kind: target == :other ? :run : :warn, label: step, detail: why, target: :delete) if why
+
     RowStatus.new(kind: :wait, label: "Waiting for you", detail: step, target:) if step
   end
 

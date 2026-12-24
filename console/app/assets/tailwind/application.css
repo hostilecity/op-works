@@ -32,13 +32,13 @@
   .data-table th { @apply border-b border-line px-3 py-2.5 text-left text-xs font-medium whitespace-nowrap text-ink; }
   .data-table td { @apply border-b border-line-soft px-3 py-2.5 text-ink-soft; }
   .data-table tr:hover td { @apply bg-row; }
-  .btn { @apply inline-flex cursor-pointer items-center justify-center gap-2.5 rounded bg-primary px-4.5 py-2 font-medium text-white no-underline hover:bg-primary-dark disabled:cursor-not-allowed disabled:opacity-45; }
-  .btn-outline { @apply inline-flex cursor-pointer items-center justify-center rounded border border-line bg-white px-4.5 py-2 font-medium text-primary no-underline hover:bg-primary-soft; }
-  .btn-danger-outline { @apply inline-flex cursor-pointer items-center justify-center rounded border border-[#f0c2c2] bg-white px-4.5 py-2 font-medium text-fail no-underline hover:bg-[#fdecec]; }
-  .btn-danger { @apply inline-flex cursor-pointer items-center justify-center rounded bg-fail px-4.5 py-2 font-medium text-white disabled:cursor-not-allowed disabled:opacity-45; }
-  .field-input { @apply w-full rounded border border-line bg-white px-3 py-2 text-ink aria-invalid:border-fail; }
-  .notice-alert { @apply flex items-start gap-1.5 rounded bg-[#fce8e6] px-3 py-2.5 text-[#a50e0e]; }
-  .notice-info { @apply flex items-start gap-1.5 rounded bg-hover px-3 py-2.5 text-ink; }
+  .btn { @apply inline-flex cursor-pointer items-center justify-center gap-2.5 rounded-lg bg-primary px-4.5 py-2 font-medium text-white no-underline hover:bg-primary-dark disabled:cursor-not-allowed disabled:opacity-45; }
+  .btn-outline { @apply inline-flex cursor-pointer items-center justify-center rounded-lg border border-line bg-white px-4.5 py-2 font-medium text-primary no-underline hover:bg-primary-soft; }
+  .btn-danger-outline { @apply inline-flex cursor-pointer items-center justify-center rounded-lg border border-[#f0c2c2] bg-white px-4.5 py-2 font-medium text-fail no-underline hover:bg-[#fdecec]; }
+  .btn-danger { @apply inline-flex cursor-pointer items-center justify-center rounded-lg bg-fail px-4.5 py-2 font-medium text-white disabled:cursor-not-allowed disabled:opacity-45; }
+  .field-input { @apply w-full rounded-lg border border-line bg-white px-3 py-2 text-ink aria-invalid:border-fail; }
+  .notice-alert { @apply flex items-start gap-1.5 rounded-lg bg-[#fce8e6] px-3 py-2.5 text-[#a50e0e]; }
+  .notice-info { @apply flex items-start gap-1.5 rounded-lg bg-hover px-3 py-2.5 text-ink; }
   .hint { @apply text-muted; }
   /* The top bar's bell (TOPBAR-BELL; mockups topbar-bell.html, topbar-bell-empty.html with topbar.css): a count badge,
      and a panel listing what needs the owner. On a phone the panel is a full-width sheet under the top bar, over a dimmed
@@ -75,8 +75,6 @@
   }
   /* A disk's bar on its instance's Disks tab. */
   /* Instances (INSTANCES-TABLE; mockup instances-v2.html with instances-table.css). On a phone each row is a card. */
-  .list-filters { @apply flex flex-wrap items-center gap-2; }
-  .list-select { @apply h-9 rounded-md border border-line bg-white px-2 text-ink; }
   .inst-sub { @apply mt-0.5 block text-xs text-muted; }
   .inst-lock { @apply ml-1.5 inline-flex align-[-2px] text-muted; }
   .dot-status { @apply inline-flex items-center gap-1.5 whitespace-nowrap; }
@@ -102,11 +100,12 @@
   .pill.off { @apply border-line bg-[#f1f3f4] text-ink-soft; }
   .callout-note { @apply flex items-start gap-3 rounded-lg border border-line bg-[#f8f9fa] px-4 py-3 text-ink; }
   .callout-note h2, .callout-note h3 { @apply text-sm font-medium; }
-  .posture-choice { @apply flex rounded-lg border border-line bg-white px-5 py-4 flex-[1_1_200px] cursor-pointer items-start gap-2 has-checked:border-2 has-checked:border-primary; }
   .feed-row { @apply flex items-baseline gap-3 border-b border-line-soft py-2 last:border-b-0; }
 
   /* The redrawn screens' page: its own headline, on white as every screen is (owner, 2026-12-24). Overview's is below. */
   .tl, .ov { flex: 1; min-width: 0; margin: -16px -24px -28px; padding: 28px 32px 40px; background: #fff; }
+  /* What an action answered, over the page and in line with it. */
+  main:has(> :is(.tl, .ov)) > :is(.notice-alert, .notice-info) { margin: 8px 8px 0; }
 
   /* The look every list shares (NEW-LOOK; mockups tenants-v2.html with tenants-v2.css, *-v3.html with new-look.css), under
      .tl: the header, tabs, the filter row, rows with a tile and one status. A list's own columns are its .c-* class's. */
@@ -212,6 +211,7 @@
   /* Beside the menu there is no room for columns: cards, the status under the name. */
   @media (max-width: 960px) {
     .tl { padding: 20px 14px 32px; }
+    main:has(> :is(.tl, .ov)) > :is(.notice-alert, .notice-info) { margin: 0 -10px; }
     .tl h1 { font-size: 24px; }
     .tl .top { flex-wrap: wrap; gap: 12px; margin-bottom: 16px; }
     .tl .ax { margin: 0; flex: 1 1 100%; }
@@ -489,8 +489,10 @@
   .tl .kv + .det, .tl .det + .det { margin-top: 14px; }
   .tl .img-packages { max-height: 24rem; overflow: auto; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
   .tl .run-log { padding: 0; overflow: hidden; }
+  .tl .run-log ol:not(:has(li)) { display: none; } /* until a line comes */
   .tl .run-log > .none { padding: 0 24px 16px; }
   .tl .card.flex > .ch { margin-bottom: 2px; }
+  .tl .form-side { max-width: 860px; }
   @media (max-width: 480px) {
     .tl .kv dd.only { grid-column: 1; }
     .tl .ask-row .btn, .tl .lead-card form { width: 100%; justify-content: center; }
@@ -599,6 +601,7 @@
   .tl .lh h2 { font-size: 15.5px; font-weight: 500; }
   .tl .list + .lh, .tl section + section > .lh { margin-top: 26px; }
   .tl .blank.low { padding: 26px 20px; }
+  .tl .sync-failed { display: flex; gap: 6px; margin-top: 12px; font-size: 13px; overflow-wrap: anywhere; }
   .tl .aside-note { max-width: 860px; margin-top: 14px; color: #3c4043; }
   .tl .aside-note strong { font-weight: 500; }
   .tl .facts-tab { max-width: 860px; }
@@ -610,6 +613,29 @@
     .tl .sum.first { display: none; }
     .tl .flow { grid-template-columns: minmax(0, 1fr); gap: 16px; }
     .tl .mid { display: none; }
+  }
+
+  /* Create tenant and Request instance (NEW-LOOK): what is asked, what it creates beside it, and the buttons under both on a
+     phone, so that it is read before it is asked for. */
+  .tl .new-tenant { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "fields what" "go what"; grid-template-rows: auto 1fr; gap: 20px; align-items: start; }
+  .tl .new-tenant .fields { grid-area: fields; }
+  .tl .new-tenant .what { grid-area: what; }
+  .tl .new-tenant .go { grid-area: go; display: flex; gap: 10px; }
+  .tl .new-tenant .go > *, .tl .rs-foot .btn, .tl .rs-foot .btn-outline { height: 40px; border-radius: 8px; }
+  .tl .what .kv { grid-template-columns: 110px minmax(0, 1fr); }
+  .tl .how { margin-top: 16px; }
+  .tl .how p { margin-bottom: 12px; }
+  .tl .postures { display: grid; gap: 10px; min-width: 0; }
+  .tl .pick { display: grid; grid-template-columns: auto 42px minmax(0, 1fr); gap: 14px; align-items: center; padding: 12px 14px; border: 1px solid #dde2e8; border-radius: 10px; cursor: pointer; }
+  .tl .pick:hover { border-color: #1967d2; }
+  .tl .pick:has(:checked) { border-color: #1967d2; background: #f5f9ff; box-shadow: inset 0 0 0 1px #1967d2; }
+  .tl .pick:has(:focus-visible) { outline: 2px solid #1967d2; outline-offset: 2px; }
+  .tl .pick.off { cursor: not-allowed; opacity: .6; }
+  .tl .pick strong { font-weight: 500; }
+  .tl .rs-panel { border-color: #dde2e8; border-radius: 12px; }
+  .tl .rs-sec h2 { font-size: 15.5px; font-weight: 500; }
+  @media (max-width: 1160px) {
+    .tl .new-tenant { grid-template-columns: minmax(0, 1fr); grid-template-areas: "fields" "what" "go"; gap: 14px; }
   }
 
   /* Disks (NEW-LOOK; mockup disks-v3.html). Beside the menu, what it holds goes first, then when it is full, unless that is soon. */
@@ -669,6 +695,7 @@
   .ov .top { display: flex; align-items: center; gap: 16px; margin-bottom: 20px; }
   .ov h1 { font-size: 28px; font-weight: 500; letter-spacing: -.3px; line-height: 1.2; }
   .ov .top p { margin: 4px 0 0; color: #5f6368; }
+  .ov .top p a { color: #1967d2; }
   .ov .top .btn { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 18px 0 14px; border-radius: 8px; white-space: nowrap; }
   .ov .needs, .ov .net, .ov .pn { background: #fff; border: 1px solid #dde2e8; border-radius: 12px; overflow: hidden; margin-bottom: 20px; }
   .ov .you { columns: 2; column-gap: 0; column-rule: 1px solid #e9edf1; overflow: hidden; }
