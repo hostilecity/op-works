@@ -1,0 +1,44 @@
+require "rails_helper"
+
+# An instance's page in a browser (NEW-LOOK; mockup instance-page-v3.html).
+RSpec.describe "Instance page", type: :system do
+  before do
+    sample_network!
+    inbound!("shop", "db-1", "5432", [ "tenant", "payments" ])
+    sign_in_in_browser
+  end
+
+  let(:db) { Instance.find_by!(name: "db-1") }
+
+  it "opens each part of its health from its row, and its menu's Refresh keeps the tab" do
+    db.update!(drift: [ { "kind" => "outside", "setting" => "Memory", "from" => "4 GB", "to" => "6 GB" } ])
+    visit instance_path(db)
+    find("#health_configuration .hit").click
+    expect(page.evaluate_script("location.hash")).to eq("#drift_heading")
+    find("#health_disks .hit").click
+    expect(page).to have_css(".tabs [aria-current]", text: "Disks")
+    find(".top .mr summary").click
+    click_on "Refresh"
+    expect(page).to have_css(".tabs [aria-current]", text: "Disks")
+    expect(Run.where(job_type: "plan", root: "shop")).to exist
+  end
+
+  it "copies the address, and says so" do
+    visit instance_path(db)
+    page.execute_script("Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => { window.copied = text } }, configurable: true })")
+    page.execute_script("document.querySelector('.cp').hidden = false") # the test's address isn't one the browser trusts with a clipboard
+    find(".cp").click
+    expect(page).to have_css("[data-copy-target=said]", text: "Copied", visible: :all)
+    expect(page.evaluate_script("window.copied")).to eq("db-1.example.net")
+  end
+
+  it "fits from 320 to 2000 px, its tabs scrolling sideways on a phone" do
+    [ 320, 390, 768, 1024, 2000 ].each do |width|
+      page.current_window.resize_to(width, 900)
+      visit instance_path(db)
+      expect(page).to have_css("#health_heading")
+      expect(page.evaluate_script("Math.max(0, ...[...document.querySelectorAll('.tl *')].filter(e => !e.closest('.tabs')).map(e => e.getBoundingClientRect().right))")).to be <= width
+      expect(page.evaluate_script("document.documentElement.scrollWidth")).to be <= width
+    end
+  end
+end

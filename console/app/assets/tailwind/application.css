@@ -346,9 +346,9 @@
   .tl .ask.bad .q { background: #d93025; }
   .tl .ask.warn .q { background: #b06000; }
   .tl .card { padding: 18px 20px; border: 1px solid #dde2e8; border-radius: 12px; }
-  .tl .ch { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 14px; }
+  .tl .ch { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px 12px; margin-bottom: 14px; }
   .tl .ch h2 { font-size: 15.5px; font-weight: 500; }
-  .tl .ch > :last-child:not(h2) { flex: none; font-size: 13.5px; color: #5f6368; }
+  .tl .ch > :last-child:not(h2) { font-size: 13.5px; color: #5f6368; }
   .tl .ch a { color: #1967d2; text-decoration: none; }
   .tl .ch a:hover { text-decoration: underline; }
   .tl .set { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 20px; align-items: center; padding: 14px 0; border-top: 1px solid #e9edf1; }

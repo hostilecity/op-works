@@ -14,6 +14,9 @@ RSpec.describe "Network card", :signed_in, type: :request do
 
   def page = Nokogiri::HTML(response.body)
 
+  # Each exposed port: [ its ports, its name and who reaches it ].
+  def ports = card.css(".po[id]").map { |row| [ row.at_css(".pt2").text, row.at_css("div").text.squish ] }
+
   def card = page.at_css("section[aria-labelledby=network_heading]")
 
   before { legacy_vm!("lb") }
@@ -23,13 +26,13 @@ RSpec.describe "Network card", :signed_in, type: :request do
     exposed!(stg, "postgres", "5432")
     tenant_file!("shadetree", { "vms" => vms, "rules" => rules })
     get instance_path(stg)
-    expect(page.css("nav.tab-bar a").map(&:text)).to eq(%w[Overview Services Disks Settings])
-    expect(card.css("tbody tr").map { |tr| tr.css("td").first(2).map { _1.text.squish } }).to eq([ [ "https 443/tcp", "lb Tenant fleet" ], [ "postgres 5432/tcp", "Nobody outside shadetree" ] ])
+    expect(page.css("nav.tabs a").map(&:text)).to eq(%w[Overview Services Disks Settings])
+    expect(ports).to eq([ [ "443", "https lb Tenant fleet" ], [ "5432", "postgres Nobody outside shadetree" ] ])
     expect(card.css(".np-source").map { _1["href"] }).to eq([ tenant_path("shadetree", tab: "access", anchor: "rule-r000001"), tenant_path("shadetree", tab: "access", anchor: "rule-r000002") ])
     expect(card.at_css("#expose_port")["href"]).to eq(instance_path(stg, dialog: "expose"))
-    expect(card.at_css("#port-menu-https a")["href"]).to eq(instance_path(stg, dialog: "unexpose", exposure: "https"))
+    expect(card.at_css("#port-https .mr a")["href"]).to eq(instance_path(stg, dialog: "unexpose", exposure: "https"))
     get instance_path(stg, tab: "access")
-    expect(page.at_css("nav.tab-bar a[aria-current=page]").text).to eq("Overview")
+    expect(page.at_css("nav.tabs a[aria-current=page]").text).to eq("Overview")
   end
 
   it "exposes a port from its dialog at once, with no change, and shows a refused one again" do
@@ -78,8 +81,8 @@ RSpec.describe "Network card", :signed_in, type: :request do
     ChangeRequest.create!(root: "network", title: "x", kind: "access", state: "waiting_for_approval", pr_number: 74, head_sha: "b" * 40,
                           files: [ { "tenant_access" => { "tenant" => "shadetree", "state" => { "tenant" => "shadetree", "vms" => vms, "rules" => rules, "egress" => [] } } } ], **ChangeRequest.requested_by(operator))
     get instance_path(stg)
-    expect(card.css("tbody tr").map { |tr| tr.css("td").first(2).map { _1.text.squish } }).to eq([ [ "https 443/tcp", "lb Tenant fleet (pending) Pending" ] ])
-    expect(card.css(".row-menu-button")).to be_empty
+    expect(ports).to eq([ [ "443", "https lb Tenant fleet (pending) Pending" ] ])
+    expect(card.css(".mr")).to be_empty
     get instance_path(stg, dialog: "unexpose", exposure: "https")
     expect(page.at_css("#unexpose_dialog")).to be_nil
   end
@@ -94,12 +97,12 @@ RSpec.describe "Network card", :signed_in, type: :request do
                           files: [ { "tenant_access" => { "tenant" => "shadetree", "state" => { "tenant" => "shadetree", "vms" => vms_both, "rules" => [ rules.first, edited ], "egress" => [] } } } ],
                           **ChangeRequest.requested_by(operator))
     get instance_path(stg)
-    expect(card.css("tbody tr").map { |tr| tr.css("td").first(2).map { _1.text.squish } }).to eq([ [ "https 443/tcp", "lb Tenant fleet" ], [ "postgres 5432/tcp", "Tenant fleet (pending) Pending" ] ])
+    expect(ports).to eq([ [ "443", "https lb Tenant fleet" ], [ "5432", "postgres Tenant fleet (pending) Pending" ] ])
   end
 
   it "offers quick presets when nothing is exposed, and is read-only on a legacy /24" do
     get instance_path(stg)
-    expect(card.at_css(".rules-empty").text.squish).to eq("No exposed ports Expose HTTPS 443 Expose SSH 22")
+    expect(card.text.squish).to eq("Who can reach itExpose a port No exposed ports. Expose HTTPS 443 Expose SSH 22 22SSHThe management network, always")
     lb = Instance.find_by!(name: "lb")
     get instance_path(lb, dialog: "expose")
     expect(card.at_css(".legacy-note").text.squish).to eq("lb is on a legacy /24: read-only.")
@@ -109,7 +112,7 @@ RSpec.describe "Network card", :signed_in, type: :request do
     vm_file!("lb", { "network" => "protected", "host" => "lb.hostilecity.net", "exposures" => { "https" => { "ports" => [ "443" ], "protocol" => "TCP" }, "ssh" => { "ports" => [ "22" ], "protocol" => "TCP" } },
                      "grants" => [ { "id" => "g000005", "exposure" => "https", "from" => "network", "source" => "public" } ], "egress" => [] })
     get instance_path(lb)
-    expect(card.css("tbody tr").map { |tr| tr.css("td").first(2).map { _1.text.squish } }).to eq([ [ "https 443/tcp", "The legacy public /24" ], [ "ssh 22/tcp", "Nobody outside platform (Legacy)" ] ])
+    expect(ports).to eq([ [ "443", "https The legacy public /24" ], [ "22", "ssh Nobody outside platform (Legacy)" ] ])
   end
 
   it "lists in the Retire dialog the rules a retire takes the VM out of" do

@@ -395,7 +395,7 @@ RSpec.describe "The bell", :signed_in, type: :request do
     )
     expect(item("alpha has no backup yet")["href"]).to eq(instance_path(waiting, tab: "postgres", anchor: "backups"))
     expect(item("instances are off")["href"]).to eq(instances_path(show: "stopped"))
-    expect(item("foxtrot")["href"]).to eq(instance_path(drifted, tab: "overview"))
+    expect(item("foxtrot")["href"]).to eq(instance_path(drifted, tab: "overview", anchor: "drift_heading"))
     expect(item("instances are off").css("svg.bell-mark + .sr-only").map(&:text)).to eq([ "Failure: " ])
     broken.update!(power_state: "on")
     load

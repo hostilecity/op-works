@@ -134,7 +134,7 @@ RSpec.describe "Instances list", :signed_in, type: :request do
     get instances_path
     dump("states")
     expect(status("changing")).to eq([ "run", "Change under way #{ChangePage.new(change).title.doing}", change_request_path(change) ])
-    expect(status("drifted")).to eq([ "warn", "Changed outside the console 1 difference", instance_path(drifted, tab: "overview") ])
+    expect(status("drifted")).to eq([ "warn", "Changed outside the console 1 difference", instance_path(drifted, tab: "overview", anchor: "drift_heading") ])
     expect(%w[early fresh old orphan paused twin].map { status(_1).first(2) }).to eq([ [ "warn", "Not created yet" ], [ "idle", "Not read yet" ], [ "warn", "Last read 9 days ago" ], [ "warn", "No longer in git" ], [ "warn", "Suspended" ], %w[off Off] ])
     expect(names).to eq(%w[drifted early old orphan paused changing fresh twin])
   end

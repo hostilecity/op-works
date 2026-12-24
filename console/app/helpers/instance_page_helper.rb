@@ -29,7 +29,7 @@ module InstancePageHelper
 
   # Under the name: "Running in shop", its badges after it.
   def instance_place
-    words = instance_header_state(@instance)
+    words = @instance.observed_at || instance_reboot ? instance_header_state(@instance) : "Not read yet"
     joined = words.in?([ "Running", "Stopped", "Suspended", "Rebooting" ]) ? " in " : ", in "
     chips = [ maintenance_badge(instance_maintenance), (tag.span(safe_join([ icon(:lock, size: 13), "Protected" ]), class: "lockd", title: "Can't be retired or shrunk") if @instance.protected) ].compact
     safe_join([ tag.span(words, id: "instance_state"), joined, tenant_label(@instance.tenant, link: true), *chips.flat_map { [ " ", _1 ] } ])
@@ -157,10 +157,10 @@ module InstancePageHelper
   def services_health(signal, checking)
     row = instance_sources.services[instance_key]
     reason = signal.reasons.find { _1.cause == :check }
-    words, level = if reason then [ [ reason.words, reason.more&.downcase_first ].compact.join(", "), reason.level ]
+    words, level = if reason then [ safe_join([ reason.level == :fail ? "Check failed " : "#{reason.value}, checked ", time_ago(reason.at) ]), reason.level ]
     elsif !row&.any? || row.state == "edited" then [ signal.value == "None" ? "None installed" : signal.value, signal.level ]
     elsif checking then [ "Checking now", :none ]
-    elsif instance_sources.service_checks[instance_key] then [ "As they should be", :ok ]
+    elsif (check = instance_sources.service_checks[instance_key]) then [ safe_join([ "As they should be, checked ", time_ago(check.checked_at) ]), :ok ]
     else [ "Not checked yet", :none ]
     end
     Health.new(key: :services, icon: :services, label: "Services", words:, level:, path: instance_path(@instance, tab: "services"))
