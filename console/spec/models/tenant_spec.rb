@@ -77,7 +77,7 @@ RSpec.describe Tenant do
       .to raise_error(ActiveRecord::StatementInvalid, /tenants_name_shape/)
     expect(described_class.by_key("../x")).to be_nil
     page = TenantPage.new(fleet)
-    expect([ page.state, page.current_change, page.vm_count, page.full?, page.refusal, page.rail?, page.retry_assignment? ]).to eq([ [ :off, "Legacy" ], nil, nil, false, nil, false, false ])
+    expect([ page.state, page.current_change, page.vm_count, page.full?, page.refusal, page.only_full?, page.made?, page.retry_assignment? ]).to eq([ [ :off, "Legacy" ], nil, nil, false, nil, false, true, false ])
     expect { TenantPage.new("legacy/fleet") }.to raise_error(ArgumentError, "a page needs a tenant")
   end
 

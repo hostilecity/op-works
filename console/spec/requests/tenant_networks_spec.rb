@@ -1,7 +1,7 @@
 require "rails_helper"
 
 # A new tenant's network and its deletion (ACCESS-SEGMENTS part 5): Delete, Cancel or Clear, once the tenant's name is
-# typed, on the tenant's page (PROJECT-PAGES, TENANT-RENAME), at the foot of its VMs tab.
+# typed, on the tenant's page (PROJECT-PAGES, TENANT-RENAME), at the foot of its Settings tab.
 RSpec.describe "Tenants", :signed_in, type: :request do
   include ActiveJob::TestHelper
 
@@ -18,8 +18,8 @@ RSpec.describe "Tenants", :signed_in, type: :request do
 
   it "shows the tenant, and deletes it once its name is typed, starting with the change that drops its rules" do
     main
-    get tenant_path("fleet")
-    expect(page.text.squish).to include("Ready", "VLAN 2701, 10.27.192.0/28", "10.27.192.1", "t_fleet, opt9")
+    get tenant_path("fleet", tab: "settings")
+    expect(page.text.squish).to include("VLAN 2701", "10.27.192.0/28", "10.27.192.1", "t_fleet, opt9")
     expect(card.at_css("h2").text).to eq("Delete tenant fleet")
     expect(card.css("ol li").map(&:text)).to eq([ "A change of the network project removes its rules, Kea subnet and alias from opt9.",
                                                    "The worker unassigns t_fleet in OPNsense and takes it out of Kea's interfaces.",
@@ -31,12 +31,12 @@ RSpec.describe "Tenants", :signed_in, type: :request do
     expect(response).to have_http_status(:unprocessable_content)
     expect(response.headers["Cache-Control"]).to include("no-store")
     expect(card.at_css("#confirm_tenant_name_error").text).to include("type fleet exactly")
-    expect(page.at_css("h1").text).to eq("fleet") # the tenant's page again, on its VMs tab
+    expect(page.at_css("h1").text).to eq("fleet") # the tenant's page again, on its Settings tab
     # The card is at the foot of the page: a note at the top links to it, and focus goes to the field.
     expect(page.at_css(".notice-alert[role=alert]").text.squish).to eq("Nothing was done, as it wasn't confirmed: see the tenant's card.")
     expect(page.at_css(".notice-alert a")["href"]).to eq("#delete")
     expect(card.at_css("input#confirm_tenant_name")["autofocus"]).to eq("autofocus")
-    expect(page.at_css("nav.tab-bar a[aria-current=page]").text.strip).to start_with("Instances")
+    expect(page.at_css("nav.tabs a[aria-current=page]").text).to eq("Settings")
     expect(tenant.reload.state).to eq("ready")
 
     post delete_tenant_path("fleet"), params: { confirm_name: "fleet" }
@@ -44,7 +44,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
     expect(response).to redirect_to(change_request_path(change))
     expect(flash[:notice]).to eq("Deleting tenant fleet. It needs your approval once it is ready.")
 
-    get tenant_path("fleet")
+    get tenant_path("fleet", tab: "settings")
     expect(card.at_css("h2").text).to eq("Continue deleting tenant fleet")
     expect(card.text.squish).to include("Deleting: change ##{change.id} (proposing)", "Can't continue deleting now", "Change ##{change.id} for the tenants file is still open")
     expect(card.at_css("form")).to be_nil
@@ -54,7 +54,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
     tenant.update!(state: "awaiting_assignment", interface_identifier: nil)
     main("create")
     Instance.create!(tenant: "legacy/fleet", name: "sandbox", address: "module.sandbox", in_git: true, in_state: true, network: "tenant")
-    get tenant_path("fleet")
+    get tenant_path("fleet", tab: "settings")
     expect(card.at_css("h2").text).to eq("Cancel tenant fleet")
     expect(card.text).to include("Gives up on the assignment OPNsense refused", "sandbox is in tenant fleet")
     post delete_tenant_path("fleet"), params: { confirm_name: "fleet" }
@@ -73,7 +73,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
   it "takes the owner's hand step after OPNsense refused the unassignment, and clears a row main never held" do
     tenant.update!(state: "deleting", interface_identifier: nil, note: "OPNsense refused. Unassign t_fleet by hand.")
     main("create")
-    get tenant_path("fleet")
+    get tenant_path("fleet", tab: "settings")
     expect(card.text).to include("Unassign t_fleet by hand")
     expect(card.at_css("form[action='#{unassigned_tenant_path('fleet')}'] button").text).to eq("I've unassigned t_fleet")
     post unassigned_tenant_path("fleet")
@@ -81,12 +81,12 @@ RSpec.describe "Tenants", :signed_in, type: :request do
     expect(run.parameters).to eq("tenant" => "fleet", "step" => "verify")
     expect(response).to redirect_to(run_path(run))
     post unassigned_tenant_path("fleet") # one at a time
-    expect(response).to redirect_to(tenant_path("fleet", anchor: "delete"))
+    expect(response).to redirect_to(tenant_path("fleet", tab: "settings", anchor: "delete"))
     expect(flash[:alert]).to eq("Tenant fleet isn't waiting for its interface to be unassigned.")
 
     Run.where(job_type: "tenant_unassign").update_all(state: "cancelled")
     tenant.update!(note: "#{Runs::TenantUnassignJob::UNCHECKED} OPNsense's key can't read its assignments or interfaces.")
-    get tenant_path("fleet")
+    get tenant_path("fleet", tab: "settings")
     expect(card.at_css("form[action='#{unassigned_tenant_path('fleet')}'] button").text).to eq("Confirm again: t_fleet is unassigned")
     expect(card.text).to include("Continue deleting below: the worker tries the unassignment itself again")
     post unassigned_tenant_path("fleet")
@@ -96,7 +96,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
     ChangeRequest.delete_all
     Run.delete_all
     tenant.update!(state: "creating", note: nil)
-    get tenant_path("fleet")
+    get tenant_path("fleet", tab: "settings")
     expect(card.at_css("h2").text).to eq("Clear tenant fleet")
     expect(card.css("ol li").size).to eq(1)
     post delete_tenant_path("fleet"), params: { confirm_name: "fleet" }

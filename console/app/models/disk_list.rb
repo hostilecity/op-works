@@ -9,6 +9,12 @@ class DiskList
     def filling? = filesystem&.full_at.present? && filesystem.full_at < Time.current + SizeSample::ALERT_WITHIN
 
     def percent = (filesystem.latest.bytes * 100.0 / filesystem.latest.capacity).round
+
+    # Whether its use is news: an old reading isn't.
+    def current? = filesystem.present? && filesystem.latest.taken_at >= SizeSample::STALE_AFTER.ago
+
+    # Filling within the alert's window, or 80% used or more: as the Disk signal warns, and the bell.
+    def nearly_full? = current? && (filling? || percent >= 80)
   end
 
   # An instance's system disk: its size as vSphere reports it, mounted at /.

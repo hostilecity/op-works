@@ -459,7 +459,7 @@ RSpec.describe "Move to another tenant", :signed_in, type: :request do
       get root_path
       expect(page.css(".bell-item").map(&:text).join).to include("Resume")
       get legacy_tenant_path("fleet", tab: "activity")
-      expect(page.at_css("ol.acts li").text.squish).to include("Move sandbox to ci fleet (Legacy) → ci Couldn't move sandbox's outbound rules")
+      expect(page.css("section[aria-labelledby=changes_heading] .tn").first.then { [ _1.at_css(".who").text.squish, _1.at_css(".stt").text.squish ] }).to eq([ "Move sandbox to cifleet (Legacy) → ci", "Didn't finish Couldn't move sandbox's outbound rules" ])
       expect(change.reject!(actor: operator)).to be(false)
     end
   end

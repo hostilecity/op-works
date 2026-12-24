@@ -64,7 +64,7 @@ RSpec.describe "Disks tab", :signed_in, type: :request do
 
   def tab(instance = db, **params) = get(instance_path(instance, tab: "disks", **params))
 
-  def buttons = page.css(".disk-cards a.btn-outline, .disk-cards button").map { _1["id"] || _1.text.squish }
+  def buttons = page.css(".disk-cards a.bo, .disk-cards a.bs, .disk-cards button").map { _1["id"] || _1.text.squish }
 
   def open!(kind, instance, write, more = [], **attributes)
     ChangeRequest.create!(root: "shop", title: "#{kind} on #{instance.name}", kind:, files: [ { "write" => write }, *more ], **{ state: "proposing", approved_plan_hash: ("f" * 64 if attributes[:state] == "applying") }.merge(attributes), **ChangeRequest.requested_by(operator))
@@ -89,10 +89,10 @@ RSpec.describe "Disks tab", :signed_in, type: :request do
       expect(page.css(".tabs a").map(&:text).last(2)).to eq([ "Disks1, 1 needs you", "Settings" ])
       expect(page.at_css(".tabs [aria-current=page]").text).to start_with("Disks")
       expect(page.css(".disk-card h2").map(&:text)).to eq([ "System disk", "data", "logs" ])
-      expect(text("#system_disk")).to eq("System disk 40 GB Docker data root 45% · 18 GB of 40 GB Grow")
-      expect(text("#volume_#{db_data.id}")).to start_with("data 100 GB /srv/data PostgreSQL data directory 85% · Fills by ")
-      expect(page.at_css("#volume_#{db_data.id} rect.fill-fail")).to be_present
-      expect(text("#volume_#{db_logs.id}")).to eq("logs 10 GB /srv/logs 3% · 307 MB of 10 GB Grow Detach")
+      expect(text("#system_disk")).to eq("System disk 40 GB, at / Holds Docker data root 18 of 40 GB Grow")
+      expect(text("#volume_#{db_data.id}")).to start_with("data 100 GB, at /srv/data Holds PostgreSQL data directory 85 of 100 GB Fills by ")
+      expect(page.at_css("#volume_#{db_data.id} rect.hot")).to be_present
+      expect(text("#volume_#{db_logs.id}")).to eq("logs 10 GB, at /srv/logs 307 MB of 10 GB Grow Detach")
       expect(buttons).to eq([ "add_volume", "grow_system_disk", "grow_volume_#{db_data.id}", "grow_volume_#{db_logs.id}", "detach_volume_#{db_logs.id}" ])
       expect(page.at_css("#grow_volume_#{db_logs.id}").then { [ _1["href"], _1["aria-label"] ] }).to eq([ instance_path(db, tab: "disks", dialog: "grow", volume: db_logs.id), "Grow logs" ])
       expect(text(".disk-cards-head")).to start_with("Measured ")
@@ -102,16 +102,16 @@ RSpec.describe "Disks tab", :signed_in, type: :request do
       dump("overview")
     end
 
-    it "has the system disk alone, amber from 80%, and says when nothing is measured" do
+    it "has the system disk alone, red from 80%, and says when nothing is measured" do
       tab(web)
       dump("unmeasured")
       expect(text(".disk-cards-head")).to eq("Not measured yet Add volume")
-      expect(page.css(".disk-card").map { _1.text.squish }).to eq([ "System disk 40 GB Not measured yet Grow" ])
+      expect(page.css(".disk-card").map { _1.text.squish }).to eq([ "System disk 40 GB, at / Not measured yet Grow" ])
       sample!("web-1", "/", 34, 40)
       tab(web)
       dump("one")
-      expect(text("#system_disk .disk-card-use")).to eq("85% · 34 GB of 40 GB")
-      expect(page.at_css("#system_disk rect.fill-warn")).to be_present
+      expect(text("#system_disk .disk-card-use")).to eq("34 of 40 GB")
+      expect(page.at_css("#system_disk rect.hot")).to be_present
       web.update!(disk_gb: nil)
       tab(web)
       expect(text("#system_disk")).to include("Size not known")
@@ -158,7 +158,7 @@ RSpec.describe "Disks tab", :signed_in, type: :request do
       add = open!("volume_add", web, web_values.merge("disk_uuid" => true, "volumes" => [ { "name" => "uploads", "size_gb" => 20, "unit" => 1, "path" => "volumes/web-1/uploads.vmdk" } ]), state: "applying")
       tab(web)
       dump("adding")
-      expect(text("#volume_new_uploads")).to eq("uploads 20 GB /srv/uploads Not there yet Adding… Details")
+      expect(text("#volume_new_uploads")).to eq("uploads 20 GB, at /srv/uploads Not there yet Adding… Details")
       add.update!(state: "waiting_for_approval")
       tab(web)
       expect(text("#volume_new_uploads_state")).to eq("Adding it is ready for your approval Review")
@@ -189,7 +189,7 @@ RSpec.describe "Disks tab", :signed_in, type: :request do
       tab
       dump("failed")
       expect(text("#volume_#{db_data.id}_state")).to eq("The grow failed. data was not changed. Details Retry")
-      expect(page.css("#volume_#{db_data.id} a.btn-outline").map(&:text)).to eq([ "Retry" ]) # in Grow's place
+      expect(page.css("#volume_#{db_data.id} a.bs").map(&:text)).to eq([ "Retry" ]) # in Grow's place
       lost = Run.create!(job_type: "propose", state: "failed", failure_reason: "not_queued", root: change.root, parameters: { "root" => change.root, "change_request" => change.id }, **Run.starter_columns(operator))
       tab
       expect(text("#volume_#{db_data.id}_state")).to eq("The console lost track of the grow: it may be done already. Details Retry")

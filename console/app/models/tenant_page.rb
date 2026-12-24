@@ -8,7 +8,7 @@
 class TenantPage
   # No Backups tab (owner, 2026-12-17): backups are on each VM's PostgreSQL tab, and its Services signal says when they
   # need attention.
-  TABS = { "vms" => "Instances", "access" => "Access", "activity" => "Activity" }.freeze
+  TABS = { "vms" => "Instances", "access" => "Access", "activity" => "Activity", "settings" => "Settings" }.freeze
   # The Activity tab's changes and its checks and backups, newest first; the rest are on Activity, filtered to the tenant.
   RECENT = 5
 
@@ -83,6 +83,12 @@ class TenantPage
     end
   end
 
+  # Whether it has a network with a room to show: not while it is being made.
+  def made? = legacy? || %w[ready deleting].include?(tenant.state)
+
+  # Whether only its room keeps an instance from being requested here.
+  def only_full? = !legacy? && tenant.ready? && tenant.root_written? && full?
+
   # Try again, beside the creating callout.
   def retry_assignment? = tenant.assignment_failed?
 
@@ -96,11 +102,6 @@ class TenantPage
     else VmRequest.refusal(tenant)
     end
   end
-
-  # The rail is a new tenant's, once it has VMs: its signals would all read none before.
-  def rail? = !legacy? && instances.any?
-
-  def access = (@access ||= TenantAccess.new(tenant:, instances:))
 
   # Retired VMs' names too, so their access changes stay in the tenant's activity.
   def changes = ChangeRequest.for_tenant(key, Instance.where(tenant: key).distinct.pluck(:name))

@@ -56,7 +56,7 @@ RSpec.describe "Tenant access", :signed_in, type: :request do
                                    files: [ { "tenant_access" => { "tenant" => "shadetree", "state" => { "tenant" => "shadetree", "vms" => vms, "rules" => [ edited, runner ], "egress" => [] } } } ],
                                    **ChangeRequest.requested_by(operator))
     tab
-    expect(page.at_css("nav.tab-bar a[aria-current=page]").text.squish).to eq("Access1 (1 pending)")
+    expect(page.at_css("nav.tabs a[aria-current=page]").text.squish).to eq("Access1, 1 needs you")
     expect(page.at_css(".pend-bar").text.squish).to include("Change ##{change.id} is waiting for your approval")
     expect(rows("inbound_heading").first(4)).to eq([
       [ "lb legacy instance · protected /24", "to stg-shadetree · https 443/tcp + prod-shadetree · https 443/tcp (adding)", "Cloudflare tunnel", "Editing ##{change.id}" ],
