@@ -812,7 +812,7 @@ def main(arguments=None):
     parser.add_argument("step", choices=STEPS)
     parser.add_argument("--insecure", action="store_true", help="don't check the ESXi host's certificate, as vsphere_allow_unverified_ssl = true")
     parser.add_argument("--network", help=f"the port group to build on, {NETWORK} by default")
-    parser.add_argument("--from", dest="beside", default="engineer@console-vm.hostilecity.net", help="a VM on that network, to see what it reaches")
+    parser.add_argument("--from", dest="beside", default="engineer@lb.hostilecity.net", help="a VM on that network, to see what it reaches")
     options = parser.parse_args(arguments)
     os.umask(0o077)
     try:

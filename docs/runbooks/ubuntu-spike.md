@@ -26,7 +26,7 @@ cd images/spike-ubuntu2604
 **Expect:** `Ready.` It changes nothing on the ESXi host. Fix each `MISSING` line and run it again. `not sure` doesn't stop you.
 
 - **"doesn't trust the ESXi host's certificate":** if you expect that, add `--insecure` to `preflight`, `build`, `clone` and `clean`.
-- **"not sure whether Protected Network reaches":** it looks from the console's VM. Name another on that network with `--from user@host`.
+- **"not sure whether Protected Network reaches":** it looks from lb, the load balancer. Name another VM on that network with `--from user@host`.
 
 Then one after the other:
 
