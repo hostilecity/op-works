@@ -237,7 +237,7 @@
   .tl .tn .pubs a:hover { text-decoration: underline; }
   .tl .tn>* { min-width: 0; }
   .tl .who { display: flex; align-items: center; gap: 14px; }
-  .tl .who strong { font-size: 16px; font-weight: 500; }
+  .tl .who strong { font-size: 16px; font-weight: 500; overflow-wrap: anywhere; }
   .tl .who small { white-space: nowrap; }
   .tl .who small .mono { margin-left: 7px; font-size: 11.5px; letter-spacing: -.2px; }
   .tl .ico { flex: none; width: 42px; height: 42px; border-radius: 10px; display: grid; place-items: center; }
