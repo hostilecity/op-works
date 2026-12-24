@@ -7,7 +7,7 @@
 <div class="chg">
   <nav class="chg-crumb" aria-label="Breadcrumb">
     <% if title.change %><%= link_to "Activity", activity_path %> <span aria-hidden="true">/</span> <%= link_to "Change ##{title.change.id}", change_request_path(title.change) %>
-    <% else %><%= link_to "Other activity", other_activity_path %><% end %>
+    <% else %><%= link_to "Checks and backups", other_activity_path %><% end %>
     <span aria-hidden="true">/</span> <span>Run #<%= @run.id %></span>
   </nav>
   <%# The header is replaced as the run changes state; the region around it stays, so the change is announced. %>

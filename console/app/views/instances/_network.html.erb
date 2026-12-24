@@ -32,7 +32,7 @@
               </ul>
             <% end %>
           </div>
-          <% if port.exposed && !refusal %><%= row_menu(port.name) do %><li><%= link_to "Remove", instance_path(instance, dialog: "unexpose", exposure: port.name), class: "bad" %></li><% end %><% end %>
+          <% if port.exposed && !refusal %><%= row_menu(port.name, id: "port_menu_#{port.name}") do %><li><%= link_to "Remove", instance_path(instance, dialog: "unexpose", exposure: port.name), class: "bad" %></li><% end %><% end %>
         </li>
       <% end %>
       <% if card.management.any? %>

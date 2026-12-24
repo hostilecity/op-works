@@ -1,5 +1,7 @@
 # ACTIVITY-CHANGES: Activity lists changes first
 
+**Since NEW-LOOK (owner, 2026-12-24)** Other activity is called Checks and backups, both lists are grouped by day with segments for what matters most, and the audit log has the same look. [`new-look.md`](new-look.md) has it.
+
 Implementation details for the GitHub issue with this key. Requirements: FR-1.4, FR-S.6. After [CHANGE-STEPS](change-steps.md). The owner's decision (owner, 2026-12-21): the change is the story, runs are its steps. The screens follow the [Screen principles](../../mockups/README.md) (owner, 2026-12-21). Mockups: `activity-v2.html`, `activity-v2-other.html`, `run-v2.html`.
 
 ## Activity
