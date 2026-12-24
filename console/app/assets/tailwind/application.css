@@ -192,9 +192,11 @@
     .tab-bar .tab-link { @apply px-2; }
   }
 
+  /* The redrawn screens' page: its own headline, on white as every screen is (owner, 2026-12-24). Overview's is below. */
+  .tl, .ov { flex: 1; min-width: 0; margin: -16px -24px -28px; padding: 28px 32px 40px; background: #fff; }
+
   /* The look every list shares (NEW-LOOK; mockups tenants-v2.html with tenants-v2.css, *-v3.html with new-look.css), under
      .tl: the header, tabs, the filter row, rows with a tile and one status. A list's own columns are its .c-* class's. */
-  .tl { flex: 1; margin: -16px -24px -28px; background: #fff; padding: 28px 32px 40px; min-width: 0; }
   .tl small { display: block; font-size: 12.5px; color: #5f6368; line-height: 1.45; }
   .tl .mono { font-family: var(--font-mono, monospace); }
   .tl .none { color: #80868b; }
@@ -373,7 +375,6 @@
   }
 
   /* Overview (OVERVIEW-V2; mockups overview-v2*.html with overview-v2.css), under .ov. */
-  .ov { flex: 1; margin: -16px -24px -28px; background: #f6f8fb; padding: 28px 32px 40px; min-width: 0; }
   .ov small { display: block; font-size: 12.5px; color: #5f6368; line-height: 1.45; }
   .ov strong { font-weight: 500; }
   .ov h2 { font-size: 16px; font-weight: 500; }
