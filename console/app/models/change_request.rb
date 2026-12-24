@@ -903,6 +903,18 @@ class ChangeRequest < ApplicationRecord
     end
   end
 
+  # Planned again, a volume's Delete that needs no new approval (Runs::ProposeJob#goes_on?): its apply runs again, with the
+  # approval it has.
+  def go_on!(actor:)
+    self.class.transaction do
+      lock!
+      raise Runs::Ended unless proposing? && approved_plan_hash && approved_head_sha
+
+      update!(state: "applying", failure: nil, replan_head_sha: nil)
+      update!(apply_run: Runs.start!(job_type: APPLY_JOB[kind], parameters: { self.class.root_parameter(kind) => root, change_request: id }, actor:))
+    end
+  end
+
   # A new plan waits for approval: after the propose run, or when main moved or the merged commit's plan differs.
   # summary: what the worker made of this plan (Runs::ChangeSummary), stored in the same update and marked with the plan's
   # fingerprint, so it can never be shown beside another one's (plan_facts); nil when it couldn't make one.

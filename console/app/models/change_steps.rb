@@ -446,7 +446,7 @@ class ChangeSteps
   end
 
   def note(name)
-    { "was_off" => "#{@name} was off already", "grown_already" => "It was grown already", "there_already" => "It was on the new network already", "no_rules" => "No outbound rules to move",
+    { "was_off" => "#{@name} was off already", "grown_already" => "It was grown already", "gone_already" => "It was deleted already", "there_already" => "It was on the new network already", "no_rules" => "No outbound rules to move",
       "restart_by_hand" => "vSphere wouldn't restart it", "another_going" => "Another run was already going" }[name]
   end
 

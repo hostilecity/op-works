@@ -20,7 +20,7 @@ class ChangeStep < ApplicationRecord
               "assign_interface" => "tenant_assign", "unassign_interface" => "tenant_unassign" }.freeze
   # Why a step had nothing to do; that vSphere wouldn't restart an instance, which the owner then does by hand; or that a
   # step has no run of its own because another was going that may not do its work.
-  NOTES = %w[was_off grown_already there_already no_rules restart_by_hand another_going].freeze
+  NOTES = %w[was_off grown_already gone_already there_already no_rules restart_by_hand another_going].freeze
 
   belongs_to :change_request
   belongs_to :apply_run, class_name: "Run"

@@ -624,6 +624,191 @@ RSpec.describe "Volume Grow and Delete runs" do
     expect(tool_calls("terraform", "apply").size).to eq(1)
   end
 
+  # Every way a Delete can stop and be tried again (VOLUME-DELETE-ATTACHED, its table).
+  describe "an unattached volume's Delete, tried again" do
+    let(:loose) { "volumes/web-old/data.vmdk" }
+    let(:deletes) { plan(%w[delete], attached: false, file_path: loose) }
+    let(:change) { approved("volume_delete", [ { "volumes" => { "name" => "web-old", "volumes" => [] } } ], deletes, volume: loose) }
+    let(:job) { Runs::ApplyJob.new }
+
+    # The volume neither in the commit nor in Terraform's refreshed state, and (gone) not on the datastore.
+    def nothing_left(gone: true, extra: [])
+      json = deletes.deep_dup
+      json["resource_changes"] = extra
+      json["prior_state"]["values"]["root_module"]["resources"] = []
+      esxi.gone = gone
+      json
+    end
+
+    def pull(**values)
+      body = { merged: false, state: "open", mergeable: true, base: { ref: "main" }, head: { sha: "b" * 40, ref: change.branch, repo: { full_name: "hostilecity/op-works" } } }.merge(values)
+      stub_request(:get, "https://api.github.com/repos/hostilecity/op-works/pulls/42").to_return(status: 200, body: body.to_json, headers: { "Content-Type" => "application/json" })
+    end
+
+    # The apply run ended without its job, as when the worker died.
+    def died(**values)
+      change.apply_run.update_columns(state: "failed", failure_reason: "interrupted", finished_at: Time.current)
+      change.update_columns(state: "failed", failure: "interrupted", **values)
+      change
+    end
+
+    def try_again!
+      expect(change.reload.plan_again!(actor: operator)).to be(true)
+      Runs::ProposeJob.perform_now(Run.where(job_type: "propose").last.id)
+      change.reload
+    end
+
+    # The pushed branch, checked out over main.
+    def at_branch(main: main_sha, branch: "b" * 40)
+      answer("head", main)
+      answer("branch_head", branch)
+      yield
+      answer("head", merge_sha)
+    end
+
+    it "goes on with its approval when the worker died before the merge and the plan is the same" do
+      first = died.apply_run
+      pull
+      at_branch { expect(try_again!).to have_attributes(state: "applying", approved_plan_hash: change.plan_hash, approved_by_label: operator.email, failure: nil, merge_sha: nil) }
+      expect(change.apply_run).not_to eq(first)
+      expect(lines(Run.where(job_type: "propose").last).last).to end_with("It's the plan that was approved: the Delete goes on.")
+      expect(merge).not_to have_been_requested
+      expect(apply!(change)).to have_attributes(state: "applied", merge_sha:)
+      expect(merge).to have_been_requested.once
+      expect(tool_calls("terraform", "apply").size).to eq(1)
+    end
+
+    it "waits for a new approval when the plan changed meanwhile" do
+      died
+      pull
+      plan_json(deletes.merge("output_changes" => { "address" => { "actions" => %w[update] } }))
+      at_branch { expect(try_again!).to have_attributes(state: "waiting_for_approval", approved_plan_hash: nil, approved_at: nil, head_sha: "b" * 40) }
+      expect(Run.where(job_type: "apply").count).to eq(1)
+    end
+
+    it "asks GitHub each time, also after a try whose plan was refused, and ends when its pull request was closed" do
+      died
+      pull
+      other = { "address" => "module.lb.cloudflare_record.this[0]", "module_address" => "module.lb", "mode" => "managed", "type" => "cloudflare_record", "change" => { "actions" => %w[update] } }
+      plan_json(plan(%w[delete], attached: false, file_path: loose, extra: [ other ]))
+      at_branch { expect(try_again!).to have_attributes(state: "failed", replan_head_sha: "b" * 40, plan_again?: true, failure: include("apply main first")) }
+      plan_json(deletes)
+      at_branch { expect(try_again!).to have_attributes(state: "applying", replan_head_sha: nil) }
+      died
+      pull(state: "closed")
+      expect(try_again!).to have_attributes(state: "failed", plan_again?: false, failure: start_with("pull request #42 was closed on GitHub"))
+    end
+
+    # Its head's plan would undo what was applied since, and be refused each time.
+    it "ends when main moved since the approval, rather than be tried again for nothing" do
+      died
+      pull
+      at_branch(main: "e" * 40) do
+        expect(try_again!).to have_attributes(state: "failed", plan_again?: false, approved_plan_hash: nil,
+                                              failure: "main changed after this was approved, so it can't go on: the console closes pull request #42. If the volume is still there, delete it again")
+      end
+      expect(tool_calls("terraform")).to be_empty
+      expect(Run.where(job_type: "pull_close").count).to eq(1)
+      expect(ChangeRequest.pending).to be_empty # so it can be deleted again
+    end
+
+    it "ends when its branch isn't at the commit that was approved" do
+      died
+      pull
+      at_branch(branch: "d" * 40) { expect(try_again!).to have_attributes(state: "failed", plan_again?: false, failure: start_with("console/change-1 is at ddddddd, not the bbbbbbb the console pushed")) }
+      expect(Run.where(job_type: "apply").count).to eq(1)
+    end
+
+    it "waits for a new approval when the volume is gone but the head's plan does something else" do
+      died
+      pull
+      plan_json(nothing_left.merge("output_changes" => { "address" => { "actions" => %w[update] } }))
+      at_branch { expect(try_again!).to have_attributes(state: "waiting_for_approval", approved_plan_hash: nil) }
+      expect(Run.where(job_type: "apply").count).to eq(1)
+    end
+
+    # One of an attached volume, from before that was refused, has its own ways (VolumeSequence): none of these.
+    it "is never one of an attached volume's" do
+      attached = change
+      attached.update_columns(files: [ { "write" => values.merge("volumes" => []) } ], target_path: "tf-config/projects/fleet/instance_db-1.tf")
+      allow(job).to receive(:volume_guest).and_return(esxi)
+      expect(job.send(:gone_already?, attached, Runs::TerraformPlan.new(nothing_left))).to be(false)
+      propose = Runs::ProposeJob.new
+      expect(propose.send(:approved_delete?, attached)).to be(false)
+      propose.instance_variable_set(:@volume_gone, true)
+      expect(propose.send(:goes_on?, attached, nil, Runs::TerraformPlan.new(nothing_left), nil)).to be(false)
+      died
+      pull
+      expect(try_again!).to have_attributes(state: "failed", plan_again?: false, failure: "pull request #42 wasn't merged: the console closes it; make a new request")
+    end
+
+    it "plans main when it turns out to be merged, or was merged and not applied" do
+      died
+      pull(merged: true, state: "closed", merge_commit_sha: merge_sha)
+      expect(try_again!).to have_attributes(state: "waiting_for_approval", merge_sha:, head_sha: merge_sha)
+      expect(change.approve!(actor: operator, plan_hash: change.plan_hash)).to be_truthy
+      expect(apply!(change).state).to eq("applied")
+      expect(merge).not_to have_been_requested
+    end
+
+    it "is done, with no new approval, when the file was deleted but Terraform's state wasn't saved, or it went between the plan and the apply", :records_steps do
+      answer("apply_fails", "")
+      expect(apply!(change)).to have_attributes(state: "failed", merge_sha:, plan_again?: true)
+      fake.join("apply_fails").delete
+      plan_json(nothing_left)
+      expect(try_again!).to have_attributes(state: "applying", merge_sha:, approved_by_label: operator.email)
+      expect(lines(Run.where(job_type: "propose").last).last).to end_with("#{loose} was deleted already: the Delete goes on.")
+      expect(apply!(change)).to have_attributes(state: "applied", failure: nil)
+      expect(lines(change.apply_run)).to include("#{loose} was deleted already: nothing is left to delete.")
+      expect(steps_of(change)).to eq([ "final_checks done", "delete_disk done gone_already" ])
+      expect(ChangeSteps.new(change).to_a.last.note).to eq("It was deleted already")
+      expect(merge).to have_been_requested.once
+    end
+
+    it "is done after its merge when the file was removed by hand after the approval" do
+      change
+      plan_json(nothing_left)
+      expect(apply!(change)).to have_attributes(state: "applied", merge_sha:)
+    end
+
+    it "asks again when the volume is gone but the plan does something else" do
+      change
+      plan_json(nothing_left.merge("output_changes" => { "address" => { "actions" => %w[update] } }))
+      expect(apply!(change)).to have_attributes(state: "waiting_for_approval", failure: nil)
+      expect(lines(change.apply_run).last).to include("the merged commit's plan isn't the approved one")
+    end
+
+    it "stops when the file is on the datastore but not in Terraform's state, and never deletes it" do
+      change
+      plan_json(nothing_left(gone: false))
+      expect(apply!(change)).to have_attributes(state: "failed", plan_again?: true, failure: "#{loose} is on the datastore, but Terraform's state doesn't have it, so this Delete can't delete it. " \
+                                                                                         "If nothing uses it, delete it in ESXi's host client, then try again. Nothing was changed")
+      expect(tool_calls("terraform", "apply")).to be_empty
+      expect(esxi.called.uniq).to eq(%i[file?])
+      esxi.gone = true
+      expect(try_again!.state).to eq("applying")
+      expect(apply!(change).state).to eq("applied")
+    end
+
+    it "fails, to be tried again, when vSphere can't say whether the file is there" do
+      change
+      plan_json(nothing_left)
+      esxi.errors = { file?: Integrations::Http::Unreachable.new("esxi.lan didn't answer") }
+      expect(apply!(change)).to have_attributes(state: "failed", plan_again?: true, failure: "couldn't look for #{loose} on the datastore (esxi.lan didn't answer): nothing was changed")
+    end
+
+    it "takes a volume for gone only when the commit, Terraform's state and every instance are without it" do
+      gone = ->(json) { job.send(:gone_already?, change, Runs::TerraformPlan.new(json)) }
+      allow(job).to receive(:volume_guest).and_return(esxi)
+      expect(gone.(nothing_left)).to be(true)
+      in_state = nothing_left.merge("prior_state" => deletes["prior_state"])
+      declared = nothing_left.merge("planned_values" => plan(%w[update], attached: false, file_path: loose)["planned_values"])
+      attached = nothing_left
+      attached["prior_state"]["values"]["root_module"]["child_modules"] = plan(%w[delete], file_path: loose).dig("prior_state", "values", "root_module", "child_modules")
+      expect([ in_state, declared, attached ].map(&gone)).to eq([ false, false, false ])
+    end
+  end
+
   describe "the plan check" do
     let(:other) { { "address" => "module.lb.cloudflare_record.this[0]", "module_address" => "module.lb", "mode" => "managed", "type" => "cloudflare_record", "change" => { "actions" => %w[update] } } }
 
@@ -887,6 +1072,25 @@ RSpec.describe "Volume Grow and Delete runs" do
       deleted.update!(state: "rejected")
       gone = propose("volume_delete", [ { "volumes" => { "name" => "web-old", "volumes" => [] } } ], "volumes/web-old/other.vmdk")
       expect(gone.failure).to eq("#{held.path} on main doesn't hold volumes/web-old/other.vmdk: nothing was pushed")
+    end
+
+    it "takes a Delete whose file was removed by hand, and one still on the datastore only once it is gone" do
+      loose = "volumes/web-old/data.vmdk"
+      json = plan(%w[delete], attached: false, file_path: loose)
+      json["resource_changes"] = []
+      json["prior_state"]["values"]["root_module"]["resources"] = []
+      plan_json(json)
+      files = [ { "volumes" => { "name" => "web-old", "volumes" => [] } } ]
+      expect(propose("volume_delete", files, loose)).to have_attributes(state: "failed", replan_head_sha: "b" * 40, replan?: true, failure: start_with("#{loose} is on the datastore"))
+      ChangeRequest.update_all(state: "rejected")
+      esxi.gone = true
+      deleted = propose("volume_delete", files, loose)
+      expect(deleted).to have_attributes(state: "waiting_for_approval", failure: nil)
+      expect(deleted.plan_facts["effects"].map { _1["text"] || _1.values.last }).to eq([ "The disk was deleted already." ])
+      expect(deleted.approve!(actor: operator, plan_hash: deleted.plan_hash)).to be_truthy
+      answer("head", merge_sha)
+      deleted.update_columns(branch: "console/change-1") # the one CI is stubbed for
+      expect(apply!(deleted)).to have_attributes(state: "applied", merge_sha:)
     end
 
     it "refuses a grow to no more than vSphere's size before pushing" do

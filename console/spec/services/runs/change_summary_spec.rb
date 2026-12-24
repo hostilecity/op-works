@@ -419,6 +419,12 @@ RSpec.describe Runs::ChangeSummary do
       expect(effects(summary(loose, plan_of))).to eq([ "The disk is 40 GB already." ])
     end
 
+    it "says that a Delete's disk is gone already" do
+      facts = summary(volume_change("volume_delete", attached: false), plan_of)
+      expect(effects(facts)).to eq([ "The disk was deleted already." ])
+      expect(facts).to include("nothing" => false, "complete" => true)
+    end
+
     it "describes a Delete with its detach, and lists a mixed one: another disk detached, or another volume deleted" do
       delete = planned("vsphere_virtual_disk.db-1_data", "delete", before: volume_file(path, 20))
       logs = vm_volume("volumes/db-1/logs.vmdk", 2)
