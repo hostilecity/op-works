@@ -294,7 +294,7 @@ RSpec.describe "Access change jobs" do
         git.write(git.read.sub('echo "pushed" ;;', %(cp "#{fake}/head" "#{fake}/fetch_head"; echo "pushed" ;;)))
       end
 
-      def add(name, **) = TenantAccessRequest.new(tenant: fleet, operation: "egress", params: { alias: name, ports: "443", protocol: "TCP", ** }).then { |form| form.submit!(actor: operator) || raise(form.errors.full_messages.to_sentence) }
+      def add(name, **) = TenantAccessRequest.new(tenant: fleet, operation: "egress", params: { aliases: [ name ], ports: "443", protocol: "TCP", ** }).then { |form| form.submit!(actor: operator) || raise(form.errors.full_messages.to_sentence) }
 
       def opened
         change = add("Stripe")
