@@ -20,6 +20,7 @@
 <div class="m" style="margin-top:auto;font-size:12px;padding:16px 24px">Sample data</div>
 </nav>
 <main style="flex:999 1 560px;min-width:0;padding:16px 24px 28px;display:flex;flex-direction:column;gap:20px">
+<p class="note"><strong>Superseded (owner, 2026-12-24):</strong> the page is <a href="tenant-page-v3.html">tenant-page-v3.html</a> now (NEW-LOOK).</p>
 <div class="ip">
 <p class="note">TENANT-CREATE (ADR 0023, owner, 2026-12-13): a new tenant's page, as PROJECT-PAGES drew a project's, with "tenant" throughout. The header adds its own Terraform root and state prefix. <strong>Request VM</strong> starts here and writes into that root; it's off while move #63 holds the root, with the DNS zone chosen per VM (<a href="tenant-request.html">tenant-request.html</a>). This tenant shares its name with a legacy tenant, so the header says which is which. The Access, Activity and Backups tabs are <code>tenant-access.html</code>, <code>tenant-activity.html</code> and <code>tenant-backups.html</code> with "Tenant" in place of "Project". Replaces <code>project.html</code>.</p>
 <nav class="crumb" aria-label="Breadcrumb"><a href="tenants.html">Tenants</a> / fleet</nav>
