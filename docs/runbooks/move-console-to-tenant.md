@@ -30,7 +30,10 @@ The VM keeps its disk, its image and its CIS-aligned settings: only its network 
 | Its state in the bucket | `projects/platform` | **`tenants/op-works`** |
 | Its port group in ESXi | `Protected Network` | **`t_op_works`**, with underscores |
 | Ansible's group | `tenant_legacy_platform` | **`tenant_op_works`**, with underscores |
-| Its interface in OPNsense | `lan` | **`optN`**, described `t_op_works` |
+| Its interface in OPNsense | `lan` | **`opt9`**, described `t_op_works` |
+| Its network | `10.27.0.0/24` | **`10.27.192.16/28`**, on VLAN 2702 |
+| Its gateway | OPNsense's address on `lan` | **`10.27.192.17`** |
+| The console's address | The one it has today | **one of `10.27.192.18` to `10.27.192.30`** |
 | Its rules in OPNsense | None of the console's own | **`opw t_op_works …`**, and `opw op-works …` for those from its Access tab |
 
 `op-works` alone is also this repository, and part of the console's own names (`op-works-console`, `op-works-deploy`): those don't change.
@@ -41,7 +44,7 @@ Each line is done before the next is started. Days may pass between them, up to 
 
 - [ ] #369 (Kea) is applied, and `tf-config/bin/tf network plan` says "No changes."
 - [ ] #488 is merged, and its Deploy is green.
-- [ ] Tenant `op-works` is made: protected, ready, with no instances ([What must be true](#what-must-be-true)).
+- [x] Tenant `op-works` is made (changes #79 and #80, 2026-12-23). Before the window, look again that it's ready and has no instances ([What must be true](#what-must-be-true)).
 - [ ] The aliases are in OPNsense and list addresses, and the outbound rules are applied ([step 1](#1-the-outbound-rules-the-console-needs-from-op-works)).
 - [ ] `op-works` is in `tenant_management`, applied ([step 3](#3-let-the-worker-ssh-into-tenants-from-its-new-place)).
 - [ ] **The outbound test passed** from a throwaway instance, which is retired again ([the test](#the-outbound-test)).
@@ -73,9 +76,9 @@ The console's pages come through the Cloudflare tunnel (cloudflared on lb). They
 
 - **ESXi's host client,** over the VPN: the restart, the VM's console window (log in there if SSH fails), and its network adapter for a rollback. The move doesn't change ESXi's management address.
 - **OPNsense's GUI,** for Kea's leases, Unbound and the rules. The move doesn't change it.
-- **SSH to the console VM.** Before the move, as you do today (`C` below). After the restart, at its new address in `op-works`'s /28:
+- **SSH to the console VM.** Before the move, as you do today (`C` below). After the restart, at its new address, `10.27.192.18` to `10.27.192.30`:
   - from a host on the legacy protected /24, which reaches every tenant through the LAN rule above: `ssh -J "$J" engineer@<new address>`;
-  - from the VPN directly only if your VPN interface's rules in OPNsense pass traffic to `op-works`'s /28. The console never writes rules on the VPN interface; if you're not sure, use the jump.
+  - from the VPN directly only if your VPN interface's rules in OPNsense pass traffic to `10.27.192.16/28`. The console never writes rules on the VPN interface; if you're not sure, use the jump.
 - **Your laptop** for every Terraform step. Never the console VM or a shell in its containers.
 
 ## Before you start
@@ -84,7 +87,7 @@ The console's pages come through the Cloudflare tunnel (cloudflared on lb). They
 
 - **lb, and the deploy runner if it's a VM of its own, are still on the legacy protected /24** (on main today: `tf-config/projects/platform/instance_lb.tf`, `network_id = module.placement.network_ids.protected`). The tunnel then reaches the console in `op-works` through the LAN rule, with no rule of `op-works`'s. **If lb has already left that /24, stop:** lb's tunnel would need an inbound rule into `op-works` that targets the console's HTTPS, which can only be added once the console is in `op-works`, through the console's pages, which come through that tunnel. This runbook doesn't cover that order.
 - **Instances still on legacy /24s** stay where they are, and step 1 gives the worker SSH to them. On main (2026-12-23) that's lb alone, on the protected /24: the others are in tenants, reached through `tenant_management` (step 3). `legacy/platform`'s spike VMs, on the public /24, exist only while they're switched on.
-- **The target tenant exists and holds nothing.** Make it from **Tenants → Create tenant**, posture **Protected** (below), and approve its two changes. The first writes its root too. Its page must show it ready, with its VLAN, its /28 and its OPNsense interface (`optN`), and no instances; `tf-config/tenants/op-works/` must be on main with `backend.tf`, `providers.tf`, `variables.tf` and its provider lock.
+- **The target tenant exists and holds nothing.** It was made on 2026-12-23, protected (below), by changes #79 and #80. Its page must show it ready, with VLAN 2702, `10.27.192.16/28` and `opt9`, and no instances; `tf-config/tenants/op-works/` must be on main with `backend.tf`, `providers.tf`, `variables.tf` and its provider lock.
 - **The console's instance file is in the generated form and the one VM shape:** `tf-config/projects/platform/instance_console.tf` has the generated header, `source = "../../modules/vm"`, `disk_label = "Hard disk 1"` and `dns_zone = "hostilecity.net"`. `legacy/platform`'s state holds the VM at `module.console.vsphere_virtual_machine.this` and its record at `module.console.cloudflare_record.this[0]` (step 5.1 checks).
 - **The console's guest takes its address from DHCP.** On the console VM, `ip -4 addr show` lists its address as `dynamic`, and its network configuration (`/etc/network/interfaces`, netplan or systemd-networkd) says `dhcp`. If it's static, switch it to DHCP and reboot before the window, while it's still on the protected /24. Its Kea reservation on the protected /24 (from the DHCP move) keeps its address there. It doesn't follow it into the tenant, and it's what a rollback comes back to: note it in OPNsense, **Services → Kea DHCP → Kea DHCPv4**, Reservations.
 - **#369 is merged and the network project applied after it,** before you make `op-works`. Without it, making a tenant leaves changes to every tenant's DHCP in the network project's plan (`domain_name`, `ntp_servers`), and step 3 and step 7 want none. It also takes the search domain `hostilecity.local` away from instances in tenants: check that the **ESXi host** and **OPNsense** integrations have an address or a full name, never a short one such as `rack`.
@@ -130,9 +133,7 @@ disks() { terraform -chdir="$1" show -json "$2" | jq '[.resource_changes[] | sel
 
 ### The tenant's posture: protected
 
-Pick **Protected** in Create tenant. The console needs inbound from lb's tunnel and the deploy runner: on the legacy protected /24 today, and in a public tenant of lb's own once that's done (ADR 0024 section 5). A protected tenant takes grants from any tenant and from the legacy /24s, never from the internet. A private tenant takes grants only from protected tenants, so it would refuse anything on a legacy /24 and lb in a public tenant. A public tenant would add HTTP and HTTPS to anywhere on the internet, and could take port forwards, for the instance that holds the ESXi, OPNsense and Cloudflare credentials. Protected's cost is step 1's explicit outbound list.
-
-If you'd rather have public's built-in web egress than step 1's internet rows, that's your call: the rest of this runbook is the same, and step 1's homelab rows still apply.
+`op-works` is **Protected** (owner, 2026-12-23). The console needs inbound from lb's tunnel and the deploy runner: on the legacy protected /24 today, and in a public tenant of lb's own once that's done (ADR 0024 section 5). A protected tenant takes grants from any tenant and from the legacy /24s, never from the internet. A private tenant takes grants only from protected tenants, so it would refuse anything on a legacy /24 and lb in a public tenant. A public tenant would add HTTP and HTTPS to anywhere on the internet, and could take port forwards, for the instance that holds the ESXi, OPNsense and Cloudflare credentials. Protected's cost is step 1's explicit outbound list.
 
 ### 1. The outbound rules the console needs from `op-works`
 
@@ -196,16 +197,16 @@ So `op-works`'s **Access** tab needs no inbound rule for the move, and the conso
 
 ### 3. Let the worker SSH into tenants from its new place
 
-`tenant_management` in `tf-config/projects/network/networks.auto.tfvars` lists where SSH into every tenant comes from. It's hand-written: the console doesn't change it. Add `op-works` beside `legacy_protected`, with its interface and /28 from its tenant page:
+`tenant_management` in `tf-config/projects/network/networks.auto.tfvars` lists where SSH into every tenant comes from. It's hand-written: the console doesn't change it. #495 adds `op-works` beside `legacy_protected`:
 
 ```
 tenant_management = {
   legacy_protected = { interface = "lan", net = "10.27.0.0/24" }
-  op-works         = { interface = "optN", net = "10.27.192.X/28" }
+  op-works         = { interface = "opt9", net = "10.27.192.16/28" }
 }
 ```
 
-Open a pull request and merge it once Infra CI passes. Then, from your laptop on main, with the helpers from "Before you start" defined in your shell:
+Merge it once Infra CI passes. Then, from your laptop on main, with the helpers from "Before you start" defined in your shell:
 
 ```sh
 tf-config/bin/tf network init -input=false
@@ -214,7 +215,7 @@ touched tf-config/projects/network "$M/mgmt.tfplan"; changed tf-config/projects/
 terraform -chdir=tf-config/projects/network apply "$M/mgmt.tfplan"
 ```
 
-The plan must only add `module.tenant["<key>"].opnsense_firewall_filter.ssh_from_management["op-works"]`, one per tenant, on `op-works`'s `optN`, and `changed` prints nothing. Anything else means main's network project wasn't applied: stop and find out why. Keep `legacy_protected`: the deploy runner, and you through it, reach tenants from there.
+The plan must only add `module.tenant["<key>"].opnsense_firewall_filter.ssh_from_management["op-works"]`, one for each of the five tenants (`op-works` itself too), on `opt9`, and `changed` prints nothing. Anything else means main's network project wasn't applied: stop and find out why. Keep `legacy_protected`: the deploy runner, and you through it, reach tenants from there.
 
 **Check:** **Firewall → Automation → Filter** lists `opw t_<tenant> ssh from op-works` for each tenant.
 
@@ -442,17 +443,17 @@ Apply each saved plan as it was read. `tf-config/bin/tf` adds variable files, wh
 ### 9. Restart, its address, Docker, its DNS record
 
 1. **Restart.** In the host client, open `console` and choose **Actions → Guest OS → Restart**. Use **Power → Reset** only if guest tools don't answer.
-2. **Its address.** Wait for an IP address in `op-works`'s DHCP range: the /28's address plus 2 to plus 14 (for `10.27.192.16/28`, `10.27.192.18` to `10.27.192.30`). The console runs Docker, so the summary may show a Docker bridge's address (`172.16.0.0/12`, such as `172.18.0.1`) first: look at the VM's full address list (**Networking**), not only the first. OPNsense's Kea leases (**Services → Kea DHCP → Leases DHCPv4**) list it too. No address after a few minutes means one of these:
+2. **Its address.** Wait for an IP address from `10.27.192.18` to `10.27.192.30`, `op-works`'s DHCP range. The console runs Docker, so the summary may show a Docker bridge's address (`172.16.0.0/12`, such as `172.18.0.1`) first: look at the VM's full address list (**Networking**), not only the first. OPNsense's Kea leases (**Services → Kea DHCP → Leases DHCPv4**) list it too. No address after a few minutes means one of these:
    - the guest has a static address: fix it in the VM's console window;
    - the uplink doesn't carry `op-works`'s VLAN: switch2's trunk to the ESXi host;
    - Kea doesn't serve `t_op_works`: its subnet should be under **Services → Kea DHCP → Kea DHCPv4**, made by the network project.
 3. **Docker, by hand.** MOVE-RESTARTS-SERVICES (#275) restarts Docker after a move the worker runs, but not on the console's own VM: restarting its Docker would stop the worker doing it, so its Services tab offers no **Restart services**. Docker fixes each container's upstream resolvers when it starts, and the console VM's Docker may have started before its DHCP lease, as stg-shadetree's did (2026-12-15). From a host on the legacy protected /24, or in the VM's console window:
    ```sh
    ssh -J "$J" engineer@<new address>
-   grep nameserver /etc/resolv.conf     # op-works's gateway: the /28's address plus 1
+   grep nameserver /etc/resolv.conf     # must be 10.27.192.17, op-works's gateway
    for c in $(docker ps -q); do printf '%s: ' "$(docker inspect -f '{{.Name}}' "$c")"; sudo grep -hE '^nameserver|ExtServers' "$(docker inspect -f '{{.ResolvConfPath}}' "$c")" | tr '\n' ' '; echo; done
    ```
-   Each container must list the gateway: `nameserver <gateway>`, or `nameserver 127.0.0.11` with `# ExtServers: [host(<gateway>)]` on the kamal network. If the host's `resolv.conf` has no gateway, renew its lease first (`sudo ifdown <nic> && sudo ifup <nic>` in the VM's console window, or restart again). If any container lists `127.0.0.1`, `::1` or nothing, restart Docker itself:
+   Each container must list the gateway: `nameserver 10.27.192.17`, or `nameserver 127.0.0.11` with `# ExtServers: [host(10.27.192.17)]` on the kamal network. If the host's `resolv.conf` has no gateway, renew its lease first (`sudo ifdown <nic> && sudo ifup <nic>` in the VM's console window, or restart again). If any container lists `127.0.0.1`, `::1` or nothing, restart Docker itself:
    ```sh
    sudo systemctl restart docker
    systemctl is-active docker && docker info --format '{{.ServerVersion}}'   # "active", then a version
@@ -468,7 +469,7 @@ Apply each saved plan as it was read. `tf-config/bin/tf` adds variable files, wh
    touched tf-config/tenants/op-works "$M/dns.tfplan"; changed tf-config/tenants/op-works "$M/dns.tfplan"
    terraform -chdir=tf-config/tenants/op-works apply -lock-timeout=5m "$M/dns.tfplan"
    ```
-   The plan must change only `module.console.cloudflare_record.this[0]`, `k` `["content"]`, from the old address to the new one in `op-works`'s /28. Anything else means stop: don't apply it. "guest tools report no address that can be its own" means VMware Tools reports only Docker bridges so far: wait a minute and plan again.
+   The plan must change only `module.console.cloudflare_record.this[0]`, `k` `["content"]`, from the old address to the new one, in `10.27.192.18` to `10.27.192.30`. Anything else means stop: don't apply it. "guest tools report no address that can be its own" means VMware Tools reports only Docker bridges so far: wait a minute and plan again.
 5. **Make OPNsense answer with the new address,** for lb and the tenants. The old one may be kept for up to an hour, by OPNsense or by a resolver it asks, and the tunnel is down as long as lb gets it. So say it by hand for that hour: **Services → Unbound DNS → Overrides**, **Host Overrides**, add:
    - Host `console-vm`, Domain `hostilecity.net`, Type `A`, IP address: the new one, Description `console move, remove after an hour`.
 
@@ -513,7 +514,7 @@ The worker is still stopped, so no plan has seen the move. Move the records firs
 
 1. **Outbound,** on the console VM: [the outbound test](#the-outbound-test)'s commands again. Every line `ok`. A `FAIL` is a missing outbound rule or alias: add it on `op-works`'s **Access** tab (step 1) and approve its change. That needs the worker to reach GitHub, OPNsense and the state bucket.
 
-   **If it can't reach those,** make a rule by hand for now, or roll back from stopping point **E**. In OPNsense, **Firewall → Automation → Filter**, not `t_op_works`'s own tab: the tenant's last rule blocks the rest before that tab is ever read. **Add:** Sequence `6000`, Action **Pass**, Quick on, Interface `op-works`'s `optN`, Direction **in**, Version IPv4, Protocol TCP, Source `op-works`'s /28, Destination the host's address or alias, its port, Description `console move, by hand`. **Save**, then **Apply**. Any sequence below 9000 is read before the block.
+   **If it can't reach those,** make a rule by hand for now, or roll back from stopping point **E**. In OPNsense, **Firewall → Automation → Filter**, not `t_op_works`'s own tab: the tenant's last rule blocks the rest before that tab is ever read. **Add:** Sequence `6000`, Action **Pass**, Quick on, Interface `opt9` (`t_op_works`), Direction **in**, Version IPv4, Protocol TCP, Source `10.27.192.16/28`, Destination the host's address or alias, its port, Description `console move, by hand`. **Save**, then **Apply**. Any sequence below 9000 is read before the block.
 
    **To remove it:** add the same rule on the **Access** tab and apply it, then delete the one by hand in **Firewall → Automation → Filter** and **Apply**, and run the test again. The console never touches a rule it didn't make.
 2. **Sign in** to the console again, in a private window: it proves the web role reaches Google.
@@ -543,7 +544,7 @@ The console can't change these (`MoveRequest::HOLDERS`):
 
 - The GitHub `console` environment's variables:
   - `DEPLOY_HOST` and `DEPLOY_KNOWN_HOSTS`, if they name the address rather than `console-vm.hostilecity.net`;
-  - `IMAGE_BUILD_HTTP`: the new address, the same port. It must be an IP address, so give the console a Kea reservation in `op-works`'s /28 (**Services → Kea DHCP → Kea DHCPv4**, Reservations, its MAC from the host client) to keep it. The preseed accessory still listens on the old address until the Deploy below starts it on the new one;
+  - `IMAGE_BUILD_HTTP`: the new address, the same port. It must be an IP address, so give the console a Kea reservation in `10.27.192.16/28` (**Services → Kea DHCP → Kea DHCPv4**, Reservations, its MAC from the host client) to keep it. The preseed accessory still listens on the old address until the Deploy below starts it on the new one;
   - `DB_HOST`, if it names the address;
   - `TRUSTED_PROXIES` needs nothing: it names lb, not the console.
 - The tunnel's origin (`ORIGIN_HOST`), if it names the address rather than a name.
@@ -622,9 +623,9 @@ ssh "$C" "docker exec $WEB bin/rails runner 'p DeployPause.resume!'"
 
 **E. The source forgot it** (step 8.2 ran). The VM is in `op-works`'s state alone, so neither a revert nor `state rm` takes it back. Going on is the way, and step 11's failures should be fixed toward it. To go back anyway, reverse the move by hand with a second pull request. Do the records first, while the VM still answers at its new address, then the card:
 
-1. **If step 10 ran,** on the console VM at its **new** address, through the jump host (not `ssh "$C"`: once step 9 ran, `console-vm.hostilecity.net` resolves to the new /28, and before it the VM may not answer there at all; give the address explicitly):
+1. **If step 10 ran,** on the console VM at its **new** address, through the jump host (not `ssh "$C"`: once step 9 ran, `console-vm.hostilecity.net` resolves to the new address, and before it the VM may not answer there at all; give the address explicitly):
    ```sh
-   N=<the console's new address in op-works's /28>
+   N=<the console's new address, 10.27.192.18 to .30>
    ssh -J "$J" "engineer@$N" "docker exec $WEB bin/rails runner 'r = DeployPause.pause!(revision: %q(console-move-back)); puts r.paused ? %q(Paused.) : %q(Busy: runs ) + r.busy.map(&:id).join(%q(, ))'"
    ```
    Wait for **Activity → Runs** to show nothing running (pause again if it said "Busy"), then stop the worker and note its name, as in step 6:
@@ -639,7 +640,7 @@ ssh "$C" "docker exec $WEB bin/rails runner 'p DeployPause.resume!'"
 2. **If step 12 ran,** put back what it changed, before the card moves:
    - open a pull request reverting the `console_vm` change (`{ tenant: legacy/platform, name: console }`), and merge it only at step 7 below: a merge to main deploys, and a Deploy now would start the worker;
    - set the GitHub `console` environment's `DEPLOY_HOST`, `DEPLOY_KNOWN_HOSTS` and `IMAGE_BUILD_HTTP` (and `DB_HOST`, `ORIGIN_HOST`) back to their old values;
-   - delete the console's Kea reservation in `op-works`'s /28 (**Services → Kea DHCP → Kea DHCPv4**, Reservations). Keep the one on the protected /24.
+   - delete the console's Kea reservation in `10.27.192.16/28` (**Services → Kea DHCP → Kea DHCPv4**, Reservations). Keep the one on the protected /24.
 3. **The card.** Put it back and restart, as in D.1: the guest takes its old address from its Kea reservation on the protected /24, and `ssh "$C"` works again once the record is fixed below. Check its containers' resolvers as in step 9.3. If step 9 ran, the record still gives the new address: the plans below fix it.
 4. On a new branch from main, revert the move's merge commit (`git revert -m 1 <merge sha>`), then add the reverse move's files from step 5.6:
    ```sh
