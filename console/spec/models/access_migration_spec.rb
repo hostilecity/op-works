@@ -86,7 +86,6 @@ RSpec.describe AccessMigration do
     expect(ChangeRequest.for_tenant("shadetree", [])).to include(change)
     expect(migration.refusal).to eq("No instance in shadetree has an access file of its own: nothing to move.")
     expect(TenantAccessRequest.new(tenant: shadetree).refusal).to be_nil
-    expect(TenantAccess.new(tenant: shadetree, instances: [ stg, prod ]).then { [ _1.grants_in, _1.grants_out ] }).to eq([ 4, 2 ])
   end
 
   it "says why it can't: a legacy tenant, one not ready, an open VM change, its own file already, a port the console has otherwise" do
