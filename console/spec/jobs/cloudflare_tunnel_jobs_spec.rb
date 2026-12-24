@@ -504,8 +504,10 @@ written = fake.join("files/#{root}/instance_cloudflared.tunnel.tf") # what main 
         expect(change).to have_attributes(state: "waiting_for_approval", failure: "#{host}'s DNS record changed in Cloudflare since this was planned: nothing was merged. Reject the change, then remove the route again")
         expect(merge).not_to have_been_made
         change.update!(merge_sha: "c" * 40, merged_at: Time.current)
+        main_has("#{root}/instance_cloudflared.services.yml", services_file.content)
         change.approve!(actor: operator, plan_hash: change.plan_hash)
         Runs::ServiceApplyJob.perform_now(change.reload.apply_run.id)
+        expect(change.reload.failure).to eq("#{host}'s DNS record points to another tunnel now, which isn't what was planned: no DNS record was changed. Put its target back in Cloudflare, then Plan again")
         expect(tool_calls("terraform", "apply")).to be_empty
       end
     end
