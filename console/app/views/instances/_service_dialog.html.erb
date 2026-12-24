@@ -27,6 +27,7 @@
       <%= link_to back, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %>
     </div>
     <div class="svc-db">
+      <% if operation == "install" %><p id="service_dialog_what"><%= entry.description %></p><% end %>
       <% if refused&.errors&.any? %>
         <div class="notice-alert" role="alert"><div>Nothing was opened. <%= refused.errors.full_messages.to_sentence %></div></div>
       <% elsif refusal %>

@@ -1,48 +1,43 @@
-<%# A service's About card (SERVICES-MARKETPLACE): what main has (inputs, version, what it needs, the latest Ansible
-    check), with Edit and Remove. PostgreSQL's adds its image and password auth (SERVICE-TABS-POSTGRES). %>
-<%# locals: (instance:, marketplace:, entry:, read: nil, edit_label: "Edit settings") %>
+<%# A service's settings (SERVICES-MARKETPLACE, NEW-LOOK): what main has, with Edit, then Remove; its role, version and the
+    latest Ansible check are in closed Details. PostgreSQL's adds its image and password auth (SERVICE-TABS-POSTGRES). %>
+<%# locals: (instance:, marketplace:, entry:, read: nil) %>
 <% inputs = marketplace.current[entry.name].to_h %>
 <% check = ServiceCheck.latest_for(instance) %>
 <% refusal = marketplace.request.refusal %>
-<section class="card flex max-w-3xl min-w-0 flex-col gap-3" aria-labelledby="about_heading">
-  <h2 id="about_heading" class="text-base font-medium">About</h2>
-  <p class="text-[13px] text-ink-soft"><%= entry.description %></p>
-  <dl class="svc-dl">
-    <dt>Service</dt><dd><span class="font-mono text-xs"><%= entry.name %></span>, version <%= entry.version %></dd>
-    <% if entry.name == "postgres" %>
-      <dt>Image</dt><dd class="font-mono text-xs"><%= marketplace.current.dig("backup_agent", "method") == "pgbackrest" ? "op-works/postgres-pgbackrest:17" : "postgres:17" %></dd>
-    <% end %>
-    <% entry.settings.each do |input, spec| %>
-      <% next unless inputs.key?(input) %>
-      <dt><%= spec["label"] %></dt><dd><%= service_input_value(inputs[input]) %></dd>
-    <% end %>
-    <%# Where its data is (VOLUME-ROLES), set at install. %>
-    <% entry.placements.each do |input, spec| %>
-      <dt><%= spec["label"] %></dt><dd><%= inputs[input] || "System disk" %> · <span class="font-mono text-xs"><%= entry.placed_path(input, inputs[input]) %></span></dd>
-    <% end %>
-    <% if entry.name == "postgres" %>
-      <dt>Password auth</dt><dd><%= read&.server&.dig("password_encryption") || "scram-sha-256" %>, set by the postgres role</dd>
-    <% end %>
-    <% if entry.depends_on.any? %><dt>Needs</dt><dd><%= entry.depends_on.map { marketplace.catalog.fetch(_1).title }.to_sentence %></dd><% end %>
-    <%# While a check is on its way, Checking and its run, as on the Services tab and the rail. %>
-    <% running = service_check_run(instance) %>
-    <dt>Ansible check</dt><dd><%= service_check_status(check, running:) %><% if running %> <span class="hint">· <%= link_to run_path(running), class: "text-primary", id: "about_check_run" do %>started <%= time_ago(running.started_at || running.created_at) %><% end %></span><% elsif check %> <span class="hint">· <%= link_to clock(check.checked_at), run_path(check.run), class: "text-primary", id: "about_check_run" %></span><% end %></dd>
-  </dl>
-  <p class="text-[12.5px] hint"><%= entry.check %></p>
-  <% if entry.name == "postgres" %>
-    <p class="text-[12.5px] hint">Data files aren't encrypted by PostgreSQL; disk encryption would be an instance setting.</p>
-  <% end %>
+<% kept = kept_on_console?(instance, entry.name) %>
+<% edit = (link_to("Edit settings", instance_path(instance, tab: entry.name, edit: entry.name), id: "edit_#{entry.name}", class: "bs") if entry.settings.any? && !kept) %>
+<%= render layout: "shared/card", locals: { title: entry.settings.any? ? "Settings" : entry.title, id: "about_heading", aside: edit } do %>
   <% if refusal %>
-    <p class="hint text-[12.5px]"><%= refusal %><% if (pending = marketplace.request.pending_change) %> <%= link_to "Open change ##{pending.id}", change_request_path(pending), class: "text-primary" %><% end %></p>
+    <p class="note"><%= refusal %><% if (pending = marketplace.request.pending_change) %> <%= link_to "Open change ##{pending.id}", change_request_path(pending), class: "lk" %><% end %></p>
   <% end %>
-  <div class="flex flex-wrap gap-2">
-    <% if kept_on_console?(instance, entry.name) %>
-      <span class="act-why self-center" id="<%= entry.name %>_kept">Runs this console: change it by hand</span>
-    <% else %>
-      <% if entry.settings.any? %>
-        <%= link_to edit_label, instance_path(instance, tab: entry.name, edit: entry.name), id: "edit_#{entry.name}", class: "btn-outline btn-sm2" %>
+  <% shown = entry.settings.select { |input, _| inputs.key?(input) } %>
+  <% if shown.any? || entry.placements.any? %>
+    <dl class="kvs">
+      <% shown.each do |input, spec| %><dt><%= spec["label"] %></dt><dd><%= service_input_value(inputs[input]) %></dd><% end %>
+      <%# Where its data is (VOLUME-ROLES), set at install. %>
+      <% entry.placements.each do |input, spec| %>
+        <dt><%= spec["label"] %></dt><dd><%= inputs[input] || "System disk" %><small class="mono"><%= entry.placed_path(input, inputs[input]) %></small></dd>
       <% end %>
-      <%= link_to "Remove #{entry.title}", instance_path(instance, tab: entry.name, remove: entry.name), id: "remove_#{entry.name}", class: "btn-outline btn-sm2 text-fail!" %>
-    <% end %>
-  </div>
-</section>
+    </dl>
+  <% end %>
+  <%= render layout: "shared/setting", locals: { title: "Remove #{entry.title}", state: ("The console stops managing it" unless entry.uninstalls?) } do %>
+    <% if kept %><span class="act-why" id="<%= entry.name %>_kept">Runs this console: change it by hand</span>
+    <% else %><%= link_to "Remove", instance_path(instance, tab: entry.name, remove: entry.name), id: "remove_#{entry.name}", class: "bs bad", "aria-label": "Remove #{entry.title}" %><% end %>
+  <% end %>
+  <%= render layout: "shared/details", locals: { id: "about_details" } do %>
+    <dl class="kvs">
+      <dt>Service</dt><dd><span class="mono"><%= entry.name %></span>, version <%= entry.version %></dd>
+      <% if entry.name == "postgres" %>
+        <dt>Image</dt><dd class="mono"><%= marketplace.current.dig("backup_agent", "method") == "pgbackrest" ? "op-works/postgres-pgbackrest:17" : "postgres:17" %></dd>
+        <dt>Password auth</dt><dd><%= read&.server&.dig("password_encryption") || "scram-sha-256" %>, set by the postgres role</dd>
+      <% end %>
+      <% if entry.depends_on.any? %><dt>Needs</dt><dd><%= entry.depends_on.map { marketplace.catalog.fetch(_1).title }.to_sentence %></dd><% end %>
+      <%# While a check is on its way, Checking and its run, as on the Services tab and the rail. %>
+      <% running = service_check_run(instance) %>
+      <dt>Ansible check</dt><dd><%= service_check_status(check, running:) %><% if running %><small><%= link_to run_path(running), class: "lk", id: "about_check_run" do %>started <%= time_ago(running.started_at || running.created_at) %><% end %></small><% elsif check %><small><%= link_to clock(check.checked_at), run_path(check.run), class: "lk", id: "about_check_run" %></small><% end %></dd>
+    </dl>
+    <p class="note"><%= entry.description %></p>
+    <p class="note"><%= entry.check %></p>
+    <% if entry.name == "postgres" %><p class="note">Data files aren't encrypted by PostgreSQL; disk encryption would be an instance setting.</p><% end %>
+  <% end %>
+<% end %>

@@ -47,15 +47,15 @@ RSpec.describe "GitHub runner tab", :signed_in, type: :request do
 
   def dump(name) = ENV["RUN_DUMPS"] && File.write(File.join(ENV["RUN_DUMPS"], "#{name}.html"), response.body)
 
-  def tiles = page.css(".rn-tile").map { |tile| tile.css("span.l, span.v, span.s").map { _1.text.squish } }
+  def tiles = page.css("#runner_tiles > div").map { |tile| [ tile.at_css("dt").text, tile.at_css("dd").xpath("node()[not(self::small)]").text, tile.at_css("dd > small").text ].map(&:squish) }
 
-  def card = page.at_css("#runner_card .pg-kv").css("dt, dd").map { _1.text.squish }.each_slice(2).to_h
+  def card = page.at_css("#runner_card").css("dt, dd").map { _1.text.squish }.each_slice(2).to_h
 
-  def cells(row) = row.css("td").map { |cell| cell.xpath(".//text()").map(&:text).join(" ").squish }
+  def cells(row) = row.css(".who, .ce, .sta, .act").map { |cell| cell.xpath(".//text()").map(&:text).join(" ").squish }
 
-  def runners = page.css("#runner_runners tbody tr").map { cells(_1) }
+  def runners = page.css("#runner_runners li.tn").map { cells(_1) }
 
-  def rows = page.css("#runner_jobs tbody tr").map { cells(_1) }
+  def rows = page.css("#runner_jobs li.tn").map { cells(_1) }
 
   def run!(job_type, state, summary: nil, failure_reason: nil)
     Run.create!(job_type:, parameters: { "tenant" => "runner", "instance" => "runner" }, root: "runner", state:, summary:, failure_reason:, **Run.starter_columns(Audit::SYSTEM))
@@ -80,25 +80,25 @@ RSpec.describe "GitHub runner tab", :signed_in, type: :request do
     expect(page.at_css("#runner_asof").text.squish).to eq("As of 16 Dec 14:01 UTC: status from the instance, jobs from GitHub, read by run ##{read.run_id}. Read every 5 minutes. Refresh")
     expect(tiles).to eq([ [ "Runners", "3", "2 busy, 1 online" ], [ "Running jobs", "2", "Longest 3 min 5 s" ], [ "Jobs, last 7 days", "5", "1 failed, 1 cancelled" ],
                           [ "Work folders", "31 GB", "39% of the disk; cleaned at 80%" ] ])
-    expect(runners).to eq([ [ "runner-1", "Busy", "Deploy / deploy example-org/web-app", "Running 3 min 5 s" ], [ "runner-2", "Busy", "CI / test example-org/api", "Running 1 min 10 s" ],
-                            [ "runner-3", "Online", "—", "" ] ])
+    expect(runners).to eq([ [ "runner-1 Deploy / deploy · example-org/web-app", "Busy Running 3 min 5 s" ], [ "runner-2 CI / test · example-org/api", "Busy Running 1 min 10 s" ],
+                            [ "runner-3", "Online" ] ])
     expect(rows).to eq([
-      [ "CI / test example-org/api", "runner-2", "Running", "1 min 10 s", "Started 16 Dec 14:01 UTC", "On GitHub" ],
-      [ "Deploy / deploy example-org/web-app", "runner-1", "Running", "3 min", "Started 16 Dec 14:00 UTC", "On GitHub" ],
-      [ "Deploy / deploy example-org/web-app", "runner-3", "Succeeded", "6 min 40 s", "16 Dec 11:09 UTC", "On GitHub" ],
-      [ "Deploy / deploy example-org/web-app", "runner-1", "Succeeded", "5 min 58 s", "16 Dec 09:08 UTC", "On GitHub" ],
-      [ "Deploy / deploy example-org/api", "runner-2", "Failed", "2 min 5 s", "15 Dec 18:05 UTC", "On GitHub" ],
-      [ "Deploy / deploy example-org/web-app", "runner-1", "Succeeded", "6 min 12 s", "15 Dec 16:09 UTC", "On GitHub" ],
-      [ "Deploy / deploy example-org/web-app", "runner-1", "Cancelled", "1 min", "13 Dec 14:04 UTC", "On GitHub" ]
+      [ "CI / test example-org/api · runner-2", "Started 16 Dec 14:01 UTC 1 min 10 s so far", "Running", "On GitHub" ],
+      [ "Deploy / deploy example-org/web-app · runner-1", "Started 16 Dec 14:00 UTC 3 min so far", "Running", "On GitHub" ],
+      [ "Deploy / deploy example-org/web-app · runner-3", "16 Dec 11:09 UTC Took 6 min 40 s", "Succeeded", "On GitHub" ],
+      [ "Deploy / deploy example-org/web-app · runner-1", "16 Dec 09:08 UTC Took 5 min 58 s", "Succeeded", "On GitHub" ],
+      [ "Deploy / deploy example-org/api · runner-2", "15 Dec 18:05 UTC Took 2 min 5 s", "Failed", "On GitHub" ],
+      [ "Deploy / deploy example-org/web-app · runner-1", "15 Dec 16:09 UTC Took 6 min 12 s", "Succeeded", "On GitHub" ],
+      [ "Deploy / deploy example-org/web-app · runner-1", "13 Dec 14:04 UTC Took 1 min", "Cancelled", "On GitHub" ]
     ]) # the job from 9 days ago is past the week
-    expect(page.at_css("#runner_jobs .pg-sec-h a")["href"]).to eq("https://github.com/organizations/example-org/settings/actions/runners")
+    expect(page.at_css("#runner_jobs .hd a")["href"]).to eq("https://github.com/organizations/example-org/settings/actions/runners")
     expect(card).to eq("Registered to" => "Organization example-org", "Runners" => "3", "Labels" => "self-hosted, Linux, X64, deploy", "Version" => "2.338.0",
                        "Runs as" => "runner", "Docker" => "Available to jobs")
     expect(page.at_css("#runner_card dd a")["href"]).to eq("https://github.com/example-org")
     expect(page.at_css("#edit_github_runner")["href"]).to eq(instance_path(vm, tab: "github_runner", edit: "github_runner"))
     expect(page.at_css("#restart_runner")).to have_attributes(text: "Restart runners").and(satisfy { _1["href"] == instance_path(vm, tab: "github_runner", restart: "runner") })
     expect(page.at_css("#remove_github_runner")).to have_attributes(text: "Remove GitHub runner")
-    expect(page.css("h2:not(#second_factor_dialog_title)").map(&:text).uniq).to eq([ "Needs you", "Runners", "Last jobs", "Registration", "About" ])
+    expect(page.css("h2:not(#second_factor_dialog_title)").map(&:text).uniq).to eq([ "Needs you", "Runners", "Last jobs", "Registration" ])
     expect(page.text).not_to include("VM")
   end
 
@@ -108,15 +108,15 @@ RSpec.describe "GitHub runner tab", :signed_in, type: :request do
     get instance_path(vm, tab: "github_runner")
     dump("runner-repository")
     expect(card.values_at("Registered to", "Runners", "Docker")).to eq([ "Repository jane-doe/side-project", "1", "Installed, not running" ])
-    expect(page.at_css("#runner_jobs .pg-sec-h a")["href"]).to eq("https://github.com/jane-doe/side-project/actions")
-    expect(runners).to eq([ [ "runner-1", "Busy", "build", "Running 40 s" ] ])
+    expect(page.at_css("#runner_jobs .hd a")["href"]).to eq("https://github.com/jane-doe/side-project/actions")
+    expect(runners).to eq([ [ "runner-1 build", "Busy Running 40 s" ] ])
     expect(tiles.first(2)).to eq([ [ "Runners", "1", "1 busy" ], [ "Running jobs", "1", "Longest 40 s" ] ])
     expect(page.at_css("#runner_jobs").text).to include("No jobs on these runners in the last 7 days.")
 
     RunnerRead.delete_all
     read!("online", vm: vm_read.merge("runners" => [ runner("runner-1", worker: 9) ], "docker" => "not_for_jobs"), jobs: [])
     get instance_path(vm, tab: "github_runner")
-    expect(runners.first[2]).to eq("A job")
+    expect(runners.first.first).to eq("runner-1 A job")
     expect(card["Docker"]).to eq("Installed, not available to jobs") # RUNNER-DOCKER-OPTIONAL: docker isn't in its services
     RunnerRead.update_all(vm: vm_read.merge("runners" => [ runner("runner-1") ], "docker" => "not_installed"))
     get instance_path(vm, tab: "github_runner")
@@ -166,7 +166,7 @@ RSpec.describe "GitHub runner tab", :signed_in, type: :request do
     InstanceService.update_all(services: { "github_runner" => { "runners" => 1 } })
     get instance_path(vm, tab: "github_runner")
     expect(card.values_at("Registered to", "Labels", "Runs as")).to eq([ "—", "self-hosted, Linux, X64", "runner" ]) # the read's user
-    expect(page.at_css("#runner_jobs .pg-sec-h a")).to be_nil
+    expect(page.at_css("#runner_jobs .hd a")).to be_nil
   end
 
   it "shows a job's other results and states, and a link only to GitHub" do
@@ -175,10 +175,9 @@ RSpec.describe "GitHub runner tab", :signed_in, type: :request do
                job(17, nil, 7.hours, 30, status: "waiting").merge("started_at" => nil) ]
     read!("online", jobs: others)
     get instance_path(vm, tab: "github_runner")
-    expect(rows.map { _1.values_at(1, 2, 3, 4, 5) }).to eq([
-      [ "runner-1", "Timed out", "1 h 1 min", "16 Dec 14:04 UTC", "On GitHub" ], [ "runner-1", "Skipped", "0 s", "16 Dec 12:03 UTC", "On GitHub" ],
-      [ "runner-1", "Action required", "30 s", "16 Dec 11:03 UTC", "On GitHub" ], [ "runner-1", "Stale", "30 s", "16 Dec 10:03 UTC", "On GitHub" ],
-      [ "runner-1", "Queued", "—", "—", "On GitHub" ], [ "—", "Not known", "30 s", "16 Dec 08:03 UTC", "" ]
+    expect(rows.map { _1.last(3) }).to eq([
+      [ "16 Dec 14:04 UTC Took 1 h 1 min", "Timed out", "On GitHub" ], [ "16 Dec 12:03 UTC Took 0 s", "Skipped", "On GitHub" ], [ "16 Dec 11:03 UTC Took 30 s", "Action required", "On GitHub" ],
+      [ "16 Dec 10:03 UTC Took 30 s", "Stale", "On GitHub" ], [ "—", "Queued", "On GitHub" ], [ "16 Dec 08:03 UTC Took 30 s", "Not known", "" ]
     ])
     expect(rows.last.first).to eq("Deploy / deploy")
   end

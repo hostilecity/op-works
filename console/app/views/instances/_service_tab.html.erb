@@ -15,8 +15,10 @@
 <% elsif runner %>
   <%= render "runner_tab", instance:, marketplace:, entry:, read: (read = RunnerRead.for(instance)) %>
 <% else %>
-  <%= render "service_about", instance:, marketplace:, entry: %>
+  <div class="tl in"><%= render "service_about", instance:, marketplace:, entry: %></div>
 <% end %>
+<%# Under the page, not in it: .tl's rules are for the page's own headings and cards. %>
+<% content_for :dialogs do %>
 <% if params[:edit] == entry.name && entry.runner? %>
   <%= render "runner_dialog", instance:, marketplace:, entry:, operation: "edit" %>
 <% elsif params[:edit] == entry.name && entry.settings.any? %>
@@ -27,4 +29,5 @@
   <%= render "tunnel_route_dialog", instance:, entry:, operation: params[:route] %>
 <% elsif runner && params[:restart] == "runner" %>
   <%= render "runner_restart", instance:, read: %>
+<% end %>
 <% end %>

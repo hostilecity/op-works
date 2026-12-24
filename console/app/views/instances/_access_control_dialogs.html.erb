@@ -7,6 +7,8 @@
 <% host = control.host(hostname) %>
 <% field = ->(name, fallback = nil) { form.respond_to?(name) ? form.public_send(name) : fallback } %>
 <% shown = false %>
+<%# Under the page, not in it: .tl's rules are for the page's own headings and cards. %>
+<% content_for :dialogs do %>
 <% case params[:dialog] %>
 <% when "protect" %>
   <% check_form = form.is_a?(AccessControlRequest) ? form : AccessControlRequest.new(instance:, operation: "protect") %>
@@ -132,6 +134,7 @@
       <%= render "access_confirm", name: list.name %>
     <% end %>
   <% end %>
+<% end %>
 <% end %>
 <%# A refusal whose dialog can't be drawn again (its hostname or list is gone): said on the tab instead. %>
 <% if !shown && form&.errors&.any? %>
