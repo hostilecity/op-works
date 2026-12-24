@@ -14,9 +14,10 @@
 <div class="tl">
   <%= render "tenants/header", page:, tenant:, name: %>
   <% if (banner = tenant_banner) %><%= render "shared/banner", id: "needs_you_banner", **banner %><% end %>
-  <% if !tenant.legacy? && page.refusal && !page.full? %><%= render "tenants/setup", tenant:, name:, change: page.current_change, page: %><% end %>
+  <% if !tenant.legacy? && page.refusal && !page.only_full? %><%= render "tenants/setup", tenant:, name:, change: page.current_change, page: %><% end %>
   <% if page.made? %>
-    <div class="sum">
+    <%# On a phone the other tabs open with their content in sight, unless this says why the header's button is off. %>
+    <div class="sum<%= " first" if tab != "vms" && !(tenant.legacy? ? tenant_move_refusal(page) : page.only_full?) %>">
       <%= render tenant.legacy? ? "tenants/legacy_why" : "tenants/connections", page:, tenant:, name: %>
       <%= render "tenants/room", page:, row: tenant_row %>
     </div>

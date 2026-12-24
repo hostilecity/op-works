@@ -568,6 +568,7 @@
     .tl .sum { grid-template-columns: minmax(0, 1fr); gap: 14px; }
   }
   @media (max-width: 640px) {
+    .tl .sum.first { display: none; }
     .tl .flow { grid-template-columns: minmax(0, 1fr); gap: 16px; }
     .tl .mid { display: none; }
   }

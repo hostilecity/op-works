@@ -6,7 +6,7 @@
     <p class="bn"><b><%= row.places.size %></b> of <%= Tenants::VM_ADDRESSES %> places used</p>
     <%= tenant_places(row) %>
     <% if (marks = { off: "off", coming: "on the way" }.filter_map { |state, word| "#{row.count(state)} #{word}" if row.count(state).positive? }).any? %><small><%= marks.to_sentence.upcase_first %></small><% end %>
-    <% if page.full? && row.tenant.ready? && row.tenant.root_written? %><small id="request_refused">Full: retire an instance to request another.</small><% end %>
+    <% if page.only_full? %><small id="request_refused">Full: retire an instance to request another.</small><% end %>
   <% end %>
   <% if (reserved = tenant_reserved(row)) %><div class="use"><% reserved.each do |value, label| %><span class="u"><b><%= value %></b><small><%= label %></small></span><% end %></div><% end %>
   <% if row.addresses.any? %><p class="pubs"><small>Public <%= "address".pluralize(row.addresses.size) %></small><% row.addresses.each do |address| %><%= link_to address, "https://#{address}", target: "_blank", rel: "noopener noreferrer", class: "lk" %> <% end %></p><% end %>

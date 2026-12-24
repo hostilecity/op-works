@@ -86,6 +86,9 @@ class TenantPage
   # Whether it has a network with a room to show: not while it is being made.
   def made? = legacy? || %w[ready deleting].include?(tenant.state)
 
+  # Whether only its room keeps an instance from being requested here.
+  def only_full? = !legacy? && tenant.ready? && tenant.root_written? && full?
+
   # Try again, beside the creating callout.
   def retry_assignment? = tenant.assignment_failed?
 

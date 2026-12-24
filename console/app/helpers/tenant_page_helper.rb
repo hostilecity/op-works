@@ -62,7 +62,7 @@ module TenantPageHelper
         Neighbour.new(name: card.name, css: posture_tile(card.posture).first, icon: posture_tile(card.posture).last, ports:, path: network_card_path(card))
       end
       reaches = overview_network.reaches
-      internet = on_main(tenant_rules.inbound).select { _1.kind == :internet }.flat_map(&:targets).filter_map { _1.wan_port&.to_s }.uniq
+      internet = on_main(tenant_rules.inbound).select { _1.kind == :internet }.flat_map(&:targets).reject { _1.mark == :add }.filter_map { _1.wan_port&.to_s }.uniq
       into = reaches.select { _1.to == @tenant.key }.map { beside.(_1.from, _1.ports) }
       into.unshift(Neighbour.new(name: "The internet", css: :gry, icon: :internet, ports: internet, path: access)) if internet.any?
       out = reaches.select { _1.from == @tenant.key }.map { beside.(_1.to, _1.ports) }

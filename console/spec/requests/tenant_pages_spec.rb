@@ -308,6 +308,26 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       expect(page.at_css("#request_refused").text).to eq("Full: retire an instance to request another.")
     end
 
+    it "offers to write its root though it is full, on every tab" do
+      web_tenant.update!(root_written: false)
+      allow_any_instance_of(Tenant).to receive(:vm_count).and_return(Tenants::VM_ADDRESSES)
+      TenantPage::TABS.each_key do |tab|
+        get tenant_path("web", tab:)
+        expect(page.css("#request_refused").map { _1.at_css("h2").text }).to eq([ "Its instance root isn't written yet" ])
+        expect(page.at_css("#request_refused form")["action"]).to eq(write_tenant_root_path("web"))
+      end
+    end
+
+    it "leaves out a port from the internet that a change only adds, and keeps one that it only removes" do
+      vms = { "api" => { "host" => "api.example.net", "ports" => %w[a b].zip(%w[443 444]).to_h { |name, port| [ name, { "ports" => [ port ], "protocol" => "TCP" } ] } } }
+      open_to = ->(*targets) { [ { "id" => "r000001", "from" => "internet", "targets" => targets.map { |id, port, wan| { "id" => id, "vm" => "api", "port" => port, "wan_port" => wan } } } ] }
+      tenant_file!("web", { "vms" => vms, "rules" => open_to.([ "t000001", "a", 8443 ]) })
+      ChangeRequest.create!(root: "network", title: "x", kind: "access", state: "waiting_for_approval", pr_number: 74, head_sha: "b" * 40, **ChangeRequest.requested_by(operator),
+                            files: [ { "tenant_access" => { "tenant" => "web", "state" => { "tenant" => "web", "vms" => vms, "rules" => open_to.([ "t000002", "b", 9443 ]), "egress" => [] } } } ])
+      get tenant_path("web")
+      expect(connections.first).to eq([ [ "The internet", "8443" ] ])
+    end
+
     it "shows its public addresses" do
       InstanceService.create!(tenant: "web", name: "api", state: "generated", commit_sha: "a" * 40, synced_at: Time.current, services: { "cloudflare_tunnel" => {} })
       allow(HostnameUse).to receive(:targets).and_return({ "www.example.net" => "api" })

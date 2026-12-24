@@ -30,13 +30,26 @@ RSpec.describe "Tenant page", type: :system do
     expect(page).to have_css(".tabs [aria-current]", text: "Access")
   end
 
+  it "opens each tab but Instances with its content in sight on a phone, and keeps why the header's button is off" do
+    page.current_window.resize_to(390, 844)
+    { "vms" => true, "access" => false, "activity" => false, "settings" => false }.each do |tab, shown|
+      visit tenant_path("shop", tab:)
+      expect(page).to have_css(".tabs")
+      expect(page).to have_css("#connections_heading", count: shown ? 1 : 0)
+      expect(page.evaluate_script("document.querySelector('.tabs').getBoundingClientRect().bottom")).to be < 420 unless shown
+    end
+    (Tenants::VM_ADDRESSES - 3).times { |i| overview_vm!("extra-#{i}", "payments") }
+    visit tenant_path("payments", tab: "settings")
+    expect(page).to have_css("#request_refused", text: "Full: retire an instance to request another.")
+  end
+
   it "fits from 320 to 2000 px on every tab" do
     long = overview_tenant!("a-long-name-for-a-tenant", posture: "protected")
     inbound!("shop", "web-1", %w[443 8443 9443 10443], [ "tenant", long.key ], [ "tenant", "identity" ])
     [ 320, 390, 768, 1024, 2000 ].product(TenantPage::TABS.keys).each do |width, tab|
       page.current_window.resize_to(width, 900)
       visit tenant_path("shop", tab:)
-      expect(page).to have_css("#connections_heading")
+      expect(page).to have_css(".tabs")
       expect(page.evaluate_script("document.documentElement.scrollWidth")).to be <= width, "#{tab} at #{width} px"
     end
   end
