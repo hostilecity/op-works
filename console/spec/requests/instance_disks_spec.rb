@@ -86,8 +86,8 @@ RSpec.describe "Disks tab", :signed_in, type: :request do
       measured!
       tab
       dump("tab")
-      expect(page.css(".tab-link").map(&:text).last(2)).to eq(%w[Disks Settings])
-      expect(page.at_css(".tab-link[aria-current=page]").text).to eq("Disks")
+      expect(page.css("nav.tabs a").map { _1.children.first.text }.last(2)).to eq(%w[Disks Settings])
+      expect(page.at_css("nav.tabs a[aria-current=page]").text).to eq("Disks")
       expect(page.css(".disk-card h2").map(&:text)).to eq([ "System disk", "data", "logs" ])
       expect(text("#system_disk")).to eq("System disk 40 GB Docker data root 45% · 18 GB of 40 GB Grow")
       expect(text("#volume_#{db_data.id}")).to start_with("data 100 GB /srv/data PostgreSQL data directory 85% · Fills by ")
@@ -519,7 +519,7 @@ RSpec.describe "Disks tab", :signed_in, type: :request do
       # A page from before the tab posts to Disks' address: taken the same.
       grow.("40", at: "/disks/#{web.id}/grow")
       expect(text("#resize_request_disk_gb_error")).to include("more than 40 GB")
-      expect(page.at_css(".tab-link[aria-current=page]").text).to eq("Disks")
+      expect(page.at_css("nav.tabs a[aria-current=page]").text).to eq("Disks")
       expect { grow.("440", at: "/disks/#{web.id}/grow", accept_warning: "1") }.to change(ChangeRequest, :count).by(1)
       grow.("450", accept_warning: "1") # a change is open now
       expect(text("#disk_problems")).to include("web-1 already has a change waiting")

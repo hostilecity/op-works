@@ -214,6 +214,11 @@ RSpec.describe "Settings tab", :signed_in, type: :request do
       expect(page.at_css("#restart_open")["href"]).to eq(instance_path(db, tab: "settings", dialog: "reboot"))
       details = page.at_css("details#instance_details")
       expect([ details["open"], details.css("dt").map(&:text), details.css("dd").map { _1.text.squish }.drop(1) ]).to eq([ nil, [ "Image", "vSphere guest ID", "File" ], %w[debian11_64Guest tf-config/tenants/fleet/instance_db-1.tf] ])
+      expect(details.css("dd").first.text.squish).to eq("debian13-2026-w47 built 7 days ago")
+      expect(details.at_css("dd a")["href"]).to eq(image_path(Image.find_by!(version: "debian13-2026-w47")))
+      db.update!(ovf_path: Image.find_by!(version: "debian13-2026-w51").ova_path)
+      settings
+      expect(page.css("#instance_details dd").first.text.squish).to eq("debian13-2026-w51 built 7 days ago, the default")
       db.update!(power_state: "off", guest_id: nil, ovf_path: nil)
       settings
       expect(text("#reboot")).to eq("Reboot Stopped Powered off: can't reboot")
