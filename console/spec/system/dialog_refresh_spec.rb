@@ -70,4 +70,12 @@ RSpec.describe "A live refresh while a dialog is open", type: :system do
     expect(page).to have_css("dialog[open]")
     expect([ field.value, focused ]).to eq([ "logs", field[:id] ])
   end
+
+  it "keeps the optional settings open, with nothing typed yet" do
+    StoredCatalog.record!(catalog: ServiceCatalog.new(Rails.root.join("..")), commit_sha: "a" * 40)
+    visit instance_path(instance, tab: "services", install: "postgres")
+    find("dialog summary", text: "Optional settings").click
+    refresh(size: 3)
+    expect(page).to have_css("dialog[open] details[open] > summary", text: "Optional settings")
+  end
 end

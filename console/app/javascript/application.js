@@ -35,5 +35,5 @@ document.addEventListener("turbo:before-fetch-request", ({ detail: { fetchOption
 const touched = new WeakSet()
 const touch = ({ target }) => { const dialog = target.closest?.("dialog[open]"); if (dialog) touched.add(dialog) }
 for (const type of ["input", "change"]) document.addEventListener(type, touch, { capture: true, passive: true })
-document.addEventListener("click", (event) => { if (event.target.closest?.("button[type=button]")) touch(event) }, { capture: true, passive: true })
+document.addEventListener("click", (event) => { if (event.target.closest?.("button[type=button], summary")) touch(event) }, { capture: true, passive: true })
 document.addEventListener("turbo:before-morph-element", (event) => { if (touched.has(event.target)) event.preventDefault() })
