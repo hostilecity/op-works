@@ -33,9 +33,14 @@ module Integrations
     end
 
     # Opens a pull request from branch to main. Returns { number:, url: }.
+    # GitHub refuses a second one for a branch (422): when it opened the first and its answer was lost, that one is used.
     def open_pull(branch:, title:, body:)
       using(GithubApp::PUSH) do
         response = call(:post, "/repos/#{@repository}/pulls", { title:, body:, head: branch, base: "main", maintainer_can_modify: false })
+        if response.status == 422 && (number = open_pull_from(branch))
+          next update_pull(number, branch:, title:, body:)
+        end
+
         refuse(response, "open the pull request") unless response.status == 201
         { number: Integer(response.json.fetch("number")), url: response.json.fetch("html_url").to_s }
       end
@@ -280,6 +285,14 @@ module Integrations
       raise Runs::Failure.new("refused", "pull request ##{number} isn't the change's own (from #{branch} in #{@repository} into main): nothing was #{what}") unless ours
 
       pull
+    end
+
+    # The number of the open pull request from branch into main, or nil.
+    def open_pull_from(branch)
+      head = ERB::Util.url_encode("#{@repository.split('/').first}:#{branch}")
+      response = call(:get, "/repos/#{@repository}/pulls?state=open&base=main&head=#{head}")
+      refuse(response, "list the branch's pull requests") unless response.ok?
+      Array(response.json).find { _1.dig("head", "ref") == branch && _1.dig("head", "repo", "full_name").to_s.casecmp?(@repository) }&.then { Integer(_1.fetch("number")) }
     end
 
     # Whether the console has said why already (CLOSE_MARK), on the first page of comments. Unread, it says it again.

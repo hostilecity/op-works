@@ -7,8 +7,8 @@ module Runs
   # For one whose first plan was refused for something outside it (ChangeRequest#replan?), Plan again plans its pull
   # request's head again, as it was pushed (CHANGE-PR-CLEANUP). A volume's Delete goes on by itself, with the approval it
   # had, when its apply stopped before the merge and the plan is still the approved one, or when its volume is gone.
-  # An access change that took another operation while it waited for approval (ACCESS-V3, TenantAccessRequest#join!) has its
-  # pull request already: the new file goes on its branch as a new commit, and the head is planned again.
+  # A tenant's rules (TenantAccessRequest) may join its change until it is approved, while this prepares it too:
+  # prepare_rules.
   class ProposeJob < RunJob
     include TerraformWork
     include ChangeRequestWork
@@ -26,8 +26,8 @@ module Runs
         restore_power!(change, log) # an instance an earlier run powered off for a Grow, before anything is planned
         next plan_main(change, run, log) if change.of_main? # an allow list's save: main as it is (ADR 0025)
         adopt_rename!(change, log)
+        next prepare_rules(change, run, log) if change.joined_from && !change.merged?
         next replan_head(change, run, log) if change.replan_head_sha && !change.merged? && !approved_delete?(change)
-        next propose_joined(change, run, log) if change.joined_from && !change.merged?
 
         recover_merge(change) if !change.merged? && change.pr_number
         next replan_head(change, run, log, pushed: change.approved_head_sha, on: change.approved_base_sha) if !change.merged? && change.pr_number # an approved Delete's
@@ -115,9 +115,7 @@ module Runs
     # the change for good, and its pull request is closed. on: the main an approved Delete was approved on. Once main has
     # moved, that head's plan would undo what was applied since, and be refused every time, with no way to reject it.
     def replan_head(change, run, log, pushed: change.replan_head_sha, on: nil)
-      status = github.pull_status(change.pr_number, branch: change.branch)
-      raise Runs::Final.new("refused", "pull request ##{change.pr_number} #{PULL_GONE.fetch(status)} make a new request if it's still needed; nothing was planned") unless status == :open
-
+      refuse_gone_pull!(change)
       in_workspace(run) do |workspace|
         main = clone(log, workspace)
         if on && main != on
@@ -147,6 +145,11 @@ module Runs
       end
     end
 
+    def refuse_gone_pull!(change)
+      status = github.pull_status(change.pr_number, branch: change.branch)
+      raise Runs::Final.new("refused", "pull request ##{change.pr_number} #{PULL_GONE.fetch(status)} make a new request if it's still needed; nothing was planned") unless status == :open
+    end
+
     # Its names, which it didn't hold while it was failed: another's by now, or with a record in Cloudflare. It still
     # offers Plan again, for once the name is free.
     def refuse_taken_names!(change, log)
@@ -163,69 +166,149 @@ module Runs
 
     def head_facts(_change, _workspace, _before) = {}
 
-    # An access change that took another operation while it waited for approval (ACCESS-V3, TenantAccessRequest#join!; marked
-    # by joined_from, what it was before): the new file as a commit on its branch, its pull request's title and body
-    # brought up to date, and its head planned again. The branch still stands on the main its first commit was made from,
-    # so its base stays: the apply plans again if main moved since.
+    # A tenant's rules (TenantAccessRequest; marked by joined_from), which may join the change until it is approved
+    # (ACCESS-V3; owner, 2026-12-23: while this run prepares it too). The change's file goes on its branch as a commit,
+    # its pull request says what it holds, and its head is planned. Then, under the change's row lock, which each rule that
+    # joins takes too: a plan waits for approval only when the file it was made from is still the change's. Rules that
+    # joined meanwhile go round again, all of them at once, so a dozen take a few plans and not one each.
     #
-    # If it fails before the push, nothing changed on GitHub: the change goes back to waiting for approval as it was,
-    # saying why the operation wasn't taken. After the push, the branch holds the new file: the change keeps it and fails
-    # with the pushed head kept for Plan again (replan_head).
-    def propose_joined(change, run, log)
-      pushed = nil
-      in_workspace(run) do |workspace|
-        clone(log, workspace)
-        repo = workspace.join("repo")
-        checkout_branch!(change, workspace, log)
-        write_files(change, repo, log)
-        git(log).run([ "git", "add", "--", *change.paths ], env: base_env(workspace), chdir: repo.to_s)
-        git(log).run([ "git", "commit", "-m", change.joined_from["operation_title"].to_s.presence || change.title, "-m", "Change ##{change.id}, from the Homelab Cloud console." ],
-                     env: committer_env(workspace), chdir: repo.to_s)
-        head = rev_parse(log, workspace, "HEAD")
-        remote_git(log, workspace, [ "git", "push", "origin", "HEAD:refs/heads/#{change.branch}" ], chdir: repo.to_s, push: true)
-        pushed = head
-        run.update_columns(commit_sha: head)
-        pull = github.update_pull(change.pr_number, branch: change.branch, title: change.title, body: pull_body(change))
-        plan = plan_change(log, workspace, change)
-        run.update_columns(summary: plan.summary)
-        waits_for_approval!(change, run, plan, head_sha: head, base_sha: change.base_sha, workspace:)
-        change.update_columns(joined_from: nil)
-        log.console("#{plan.summary} Waiting for approval: #{pull[:url]}")
+    # The branch stands on the main its first commit was made from, so its base stays: the apply plans again if main moved.
+    #
+    # A failure keeps every rule: on the branch, for Plan again to plan its head (replan_head_sha), or still in the change, for
+    # Plan again to write first. joined_from: "operations", the titles not on the branch yet; "pushing" and "base", the
+    # commit about to be pushed and its base, so one whose push was cut off is known again.
+    def prepare_rules(change, run, log)
+      @branch_files = nil
+      refuse_gone_pull!(change) if change.replan_head_sha # Plan again of a head that has every rule
+      until rules_prepared?(change.reload, run, log)
+        log.console("Rules were added meanwhile: preparing them all.")
       end
+    rescue Runs::Ended
+      raise
     rescue Runs::Failure, StandardError => e # a propose run never parks
-      pushed ? kept_join(change, pushed, e) : undo_join(change, e, log)
+      keep_rules!(change, e)
       raise
     end
 
-    # Nothing was pushed: the change as it was before the join, waiting for approval with its plan, saying why.
-    def undo_join(change, error, log)
-      before = change.joined_from
-      said = error.is_a?(Runs::Failure) ? error.message : "the worker hit an error (#{error.class.name.demodulize})"
-      ChangeRequest.where(id: change.id, state: "proposing").update_all(
-        files: before.fetch("files"), title: before.fetch("title"), plan_run_id: before["plan_run_id"], plan_hash: before["plan_hash"], head_sha: before["head_sha"],
-        needs_power_off: before["needs_power_off"] == true, state: "waiting_for_approval", joined_from: nil, updated_at: Time.current,
-        failure: "#{before['operation_title'].to_s.upcase_first} wasn't added: #{said}. The change waits for approval as it was.".first(1000)
-      )
-      log.console("Nothing was pushed: change ##{change.id} waits for approval as it was.")
+    def rules_prepared?(change, run, log)
+      files = change.files
+      in_workspace(run) do |workspace|
+        main = clone(log, workspace)
+        checkout_rules!(change, workspace, log)
+        next false unless push_rules!(change, workspace, log, main)
+
+        run.update_columns(commit_sha: change.head_sha)
+        pull = pull_for_rules(change)
+        next false if rules_joined?(change, files)
+
+        plan = plan_change(log, workspace, change)
+        run.update_columns(summary: plan.summary)
+        prepared = change.class.transaction do
+          change.reload(lock: true)
+          raise Runs::Ended unless change.proposing? # ended elsewhere: a plan never brings it back
+          next false unless change.files == files
+
+          waits_for_approval!(change, run, plan, head_sha: change.head_sha, base_sha: change.base_sha, workspace:)
+          change.update_columns(joined_from: nil)
+        end
+        log.console("#{plan.summary} Waiting for approval: #{pull[:url]}") if prepared
+        prepared
+      end
     end
 
-    # The branch holds the new file: kept, with its head as the one Plan again plans (replan_head_sha, ChangeRequest#replan?),
-    # unless the failure ends the change for good (Runs::Final, whose failure clears it).
-    def kept_join(change, pushed, error)
-      change.update_columns(head_sha: pushed, replan_head_sha: (pushed unless error.is_a?(Runs::Final)), joined_from: nil)
-    end
+    def rules_joined?(change, files) = ChangeRequest.where(id: change.id).pick(:files) != files
 
-    # A joined change's branch, as its last plan had it: fetched and checked out, so the new commit follows it. Anything
-    # pushed to it since that plan, by hand or otherwise, refuses the run, with nothing pushed.
-    def checkout_branch!(change, workspace, log)
+    # The change's branch as the console last pushed it, so the new commit follows it, or a new one from main. Anything
+    # pushed to it since, by hand or otherwise, refuses the run, with nothing pushed.
+    def checkout_rules!(change, workspace, log)
       repo = workspace.join("repo").to_s
-      remote_git(log, workspace, [ "git", "fetch", "--depth", "1", "origin", "refs/heads/#{change.branch}" ], chdir: repo)
+      pushing = change.joined_from["pushing"]
+      return git(log).run([ "git", "checkout", "-b", change.branch ], env: base_env(workspace), chdir: repo) unless change.head_sha || (pushing && pushed_before?(change, workspace, log))
+
+      remote_git(log, workspace, [ "git", "fetch", "--depth", "2", "origin", "refs/heads/#{change.branch}" ], chdir: repo)
       head = rev_parse(log, workspace, "FETCH_HEAD")
-      unless head == change.head_sha
-        raise Runs::Failure.new("refused", "#{change.branch} isn't at the commit its last plan was made from (#{change.head_sha.to_s.first(7)}): nothing was pushed")
+      unless [ change.head_sha, pushing ].compact.include?(head)
+        raise Runs::Failure.new("refused", "#{change.branch} isn't at the commit the console last pushed (#{(change.head_sha || pushing).first(7)}): nothing was pushed")
       end
 
       git(log).run([ "git", "checkout", "-B", change.branch, head ], env: base_env(workspace), chdir: repo)
+      # With no base known, its plan was refused before it ever waited: one commit, whose parent is the main it was made from.
+      change.update_columns(head_sha: head, base_sha: change.base_sha || change.joined_from["base"] || rev_parse(log, workspace, "FETCH_HEAD^1"))
+    end
+
+    # Whether the branch is on GitHub: a first push whose answer never came may have been made or not.
+    def pushed_before?(change, workspace, log)
+      out = workspace.join("branch")
+      remote_git(log, workspace, [ "git", "ls-remote", "origin", "refs/heads/#{change.branch}" ], chdir: workspace.join("repo").to_s, stdout_to: out.to_s)
+      out.read.present?
+    end
+
+    # The change's file as a commit on its branch, pushed; nothing when the branch has it already. False when there was
+    # nothing to push at all, and rules joined meanwhile.
+    def push_rules!(change, workspace, log, main)
+      repo = workspace.join("repo")
+      operations = change.joined_from["operations"] || [ change.joined_from["operation_title"] ].compact # from before 2026-12-23
+      written = write_files(change, repo, log, joined: true).any? { !%i[unchanged absent].include?(_1) }
+      return end_empty!(change) unless written || change.head_sha
+
+      if written
+        said = operations.one? ? operations.first : change.title
+        git(log).run([ "git", "add", "--", *change.paths ], env: base_env(workspace), chdir: repo.to_s)
+        git(log).run([ "git", "commit", "-m", said, "-m", "Change ##{change.id}, from the Homelab Cloud console." ], env: committer_env(workspace), chdir: repo.to_s)
+        head = rev_parse(log, workspace, "HEAD")
+        base = change.base_sha || main
+        joined_from!(change) { _1.merge("pushing" => head, "base" => base) }
+        remote_git(log, workspace, [ "git", "push", "origin", "HEAD:refs/heads/#{change.branch}" ], chdir: repo.to_s, push: true)
+        change.update_columns(head_sha: head, base_sha: base)
+      end
+      @branch_files = change.files
+      joined_from!(change) { _1.except("pushing", "base").merge("operations" => _1["operations"].to_a.drop(operations.size)) }
+      true
+    end
+
+    # Ends a change whose rules were all taken out before anything was pushed: under the row's lock, so a rule either joined
+    # before, and goes round again (false), or finds the change ended.
+    def end_empty!(change)
+      files = change.files
+      said = "every rule in it was taken out again, so there's nothing to change"
+      ended = change.class.transaction do
+        change.reload(lock: true)
+        raise Runs::Ended unless change.proposing?
+        next false unless change.files == files
+
+        change.update_columns(joined_from: nil, replan_head_sha: nil)
+        change.failed!(from: "proposing", message: said, final: true)
+      end
+      raise Runs::Final.new("refused", said) if ended
+
+      false
+    end
+
+    # A rule that joins writes joined_from too, so each write of it takes the row's lock and starts from what is there. The
+    # change this run works from keeps its own file and title.
+    def joined_from!(change)
+      ChangeRequest.transaction do
+        row = ChangeRequest.lock.find(change.id)
+        row.update_columns(joined_from: yield(row.joined_from.to_h))
+      end
+    end
+
+    def pull_for_rules(change)
+      return github.update_pull(change.pr_number, branch: change.branch, title: change.title, body: pull_body(change)) if change.pr_number
+
+      github.open_pull(branch: change.branch, title: change.title, body: pull_body(change)).tap { change.update!(pr_number: _1[:number]) }
+    end
+
+    # What a failure leaves, for Plan again, unless it ends the change for good (Runs::Final).
+    def keep_rules!(change, error)
+      ChangeRequest.transaction do
+        change.reload(lock: true)
+        next unless change.proposing?
+        next change.update_columns(replan_head_sha: nil, joined_from: nil) if error.is_a?(Runs::Final)
+        next unless change.pr_number && @branch_files == change.files # or it still holds rules its branch doesn't
+
+        change.update_columns(replan_head_sha: change.head_sha, joined_from: nil)
+      end
     end
 
     def plan_main(change, run, log)
@@ -483,15 +566,17 @@ module Runs
       Generated::VolumesFile.parse(text)
     end
 
-    def write_files(change, repo, log)
+    # joined: a tenant's rules, whose branch may have the file already. Returns what became of each file.
+    def write_files(change, repo, log, joined: false)
       drop_moved_blocks!(change, repo, log)
       writer = Generated::Writer.new(repo)
       operations = change.file_operations
-      operations.each_with_index do |(operation, target), i|
+      operations.each_with_index.map do |(operation, target), i|
         later = operations.drop(i + 1).map { |op, other| op == :write ? other.path : other }
         result = operation == :write ? writer.write(target, leaving: later) : writer.delete(target)
-        refuse_unexpected!(change, operation, target, result) unless root_file_expected?(change, operation, target, result)
+        refuse_unexpected!(change, operation, target, result) unless joined || root_file_expected?(change, operation, target, result)
         log.console("#{result.to_s.humanize} #{operation == :write ? target.path : target}")
+        result
       end
     rescue Generated::Refused => e
       log.console(e.diff) if e.diff
