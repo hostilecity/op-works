@@ -48,11 +48,12 @@
       <%# What approving brings; once it's approved, the page says what happened instead. %>
       <% bounds = change_bounds(change, facts) if waiting %>
       <% backup = change.rebuild_backup if waiting %>
-      <% if waiting && (facts["effects"].any? || bounds || backup) %>
+      <% if waiting && (facts["effects"].any? || bounds || backup || change.moves_swap) %>
         <ul class="chg-effects">
           <% facts["effects"].each do |effect| %>
             <li><%= effect_mark(effect["level"]) %><span class="<%= { "bad" => "d", "note" => "q" }[effect["level"]] %>"><%= effect["text"] %></span></li>
           <% end %>
+          <% if change.moves_swap %><li id="moves_swap"><%= effect_mark("warn") %><span><%= SystemDisk::MOVES_SWAP %></span></li><% end %>
           <% if backup %><li id="rebuild_backup"><%= render "rebuild_backup", backup: %></li><% end %>
           <% if bounds %><li id="nothing_else"><%= effect_mark("note") %><span class="q"><%= bounds %></span></li><% end %>
         </ul>
@@ -60,6 +61,7 @@
       <% if waiting && facts["log"] && change.plan_run %><p><%= link_to "View log", run_path(change.plan_run) %></p><% end %>
     <% else %>
       <p id="no_summary"><%= change.plan_run&.summary.presence || "The plan is in Technical details." %></p>
+      <% if waiting && change.moves_swap %><p id="moves_swap"><%= SystemDisk::MOVES_SWAP %>.</p><% end %>
       <% if change.access_list %><%= render "access_list", change: %><% end %>
       <% if (backup = change.rebuild_backup) %><p id="rebuild_backup" class="flex gap-2.5"><%= render "rebuild_backup", backup: %></p><% end %>
       <% if (lost = Array(change.rebuild_data_lost)).any? %><p id="rebuild_data_lost" class="font-medium text-fail"><%= lost.to_sentence %> will be lost.</p><% end %>

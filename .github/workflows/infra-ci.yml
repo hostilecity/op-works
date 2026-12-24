@@ -13,7 +13,7 @@
 #   Packer:    init and validate -syntax-only on images/ (no vSphere connection).
 #   Ansible:   ansible/ at the "production" profile now its tasks are roles (P4-ROLES), the inventory script's tests, and a
 #              syntax check with the generated inventory. The image's hardening role (images/roles/harden) at the
-#              "production" profile, with a syntax check.
+#              "production" profile, with a syntax check, and applied in a Debian and an Ubuntu container.
 # On GitHub's hosted runners, free for a public repository (owner, 2026-12-06). Each toolchain is in a
 # container, pinned the same way on any runner; no credentials or secrets are used. Actions are pinned to commit SHAs and tools to versions; the container images
 # are tags (python:3.12), so their patch releases arrive on their own. They come through Google's Docker Hub mirror
@@ -86,10 +86,12 @@ jobs:
           terraform_version: ${{ env.TERRAFORM_VERSION }}
           terraform_wrapper: false
       - name: terraform fmt -check
-        run: terraform -chdir=tf-config fmt -check -recursive -diff
+        run: |
+          terraform -chdir=tf-config fmt -check -recursive -diff
+          terraform -chdir=images/spike-ubuntu2604/clone fmt -check -diff
       - name: terraform validate (every root, legacy tenants' and system in projects/, new tenants' in tenants/, a generated tenant root's, instance file's, tenant access file's, tunnel file's and access-control file's fixtures, the image test boot's and the spikes')
         run: |
-          for root in tf-config/projects/*/ tf-config/tenants/*/ tf-config/test-tenant-root/*/ tf-config/test-instance-file/*/ tf-config/test-tenant-access/*/ tf-config/test-tunnel/*/ tf-config/test-access-control/*/ tf-config/test-boot/ tf-config/test-volumes/ tf-config/test-tenants/*/ tf-config/test-moves/*/ tf-config/test-rename/*/; do
+          for root in tf-config/projects/*/ tf-config/tenants/*/ tf-config/test-tenant-root/*/ tf-config/test-instance-file/*/ tf-config/test-tenant-access/*/ tf-config/test-tunnel/*/ tf-config/test-access-control/*/ tf-config/test-boot/ tf-config/test-volumes/ tf-config/test-tenants/*/ tf-config/test-moves/*/ tf-config/test-rename/*/ images/spike-ubuntu2604/clone/; do
             [ -d "$root" ] || continue # an unmatched glob: tf-config/tenants/ has no roots until the console creates the first tenant
             echo "== $root"
             terraform -chdir="$root" init -backend=false -input=false >/dev/null
@@ -155,6 +157,15 @@ jobs:
           common="-var vsphere_server=esxi.invalid -var vsphere_user=ci -var vsphere_password=ci -var build_password=ci -var debian_version=13.2.0 -var image_version=ci-check -var iso_checksum=$(printf 'a%.0s' $(seq 64))"
           packer validate $common .
           packer validate $common -var output_root=/tmp/images -var insecure_connection=false -var preseed_url=http://192.168.1.10:8800/$(printf '0%.0s' $(seq 32)).cfg .
+      # The Ubuntu spike's own template (UBI-SPIKE), as its spike.py runs it.
+      - name: packer validate, the Ubuntu spike
+        working-directory: images/spike-ubuntu2604
+        run: |
+          packer init . && packer fmt -check -diff .
+          ssh-keygen -q -t ed25519 -N "" -f /tmp/spike-key
+          packer validate -var vsphere_server=esxi.invalid -var vsphere_user=ci -var vsphere_password=ci -var build_password=ci -var vm_name=spike-ci -var ubuntu_version=26.04.1 \
+            -var iso_path=/tmp/spike-ci.iso -var iso_checksum=$(printf 'a%.0s' $(seq 64)) -var "ssh_public_key=$(cat /tmp/spike-key.pub)" -var ssh_private_key_file=/tmp/spike-key \
+            -var output_dir=/tmp/spike-image -var findings_dir=/tmp .
 
   ansible:
     name: ansible-lint
@@ -174,12 +185,12 @@ jobs:
           pip install "ansible-lint==$ANSIBLE_LINT_VERSION"
           # The scripts copied to a VM and run (ansible/roles/*/files): POSIX sh, checked as such.
           apt-get update -qq && apt-get install -y -qq --no-install-recommends shellcheck > /dev/null
-          shellcheck --shell=sh roles/*/files/*.sh
+          shellcheck --shell=sh roles/*/files/*.sh ../images/spike-ubuntu2604/guest.sh
           ansible-galaxy collection install -r requirements.yml
           ansible-lint --profile production
           python -m unittest discover -s tests -v
           ./inventory.py > /dev/null
-          ansible-playbook --syntax-check playbook.yml first_boot.yml sizes.yml backups.yml restore_test.yml restore.yml postgres_read.yml postgres_maintenance.yml backup_now.yml runner_read.yml runner_restart.yml services_restart.yml docker_read.yml docker_prune.yml fleet_agent_remove.yml github_runner_remove.yml tunnel_read.yml cloudflare_tunnel_remove.yml maintenance.yml volumes.yml hostname.yml
+          ansible-playbook --syntax-check playbook.yml first_boot.yml sizes.yml backups.yml restore_test.yml restore.yml postgres_read.yml postgres_maintenance.yml backup_now.yml runner_read.yml runner_restart.yml services_restart.yml docker_read.yml docker_prune.yml fleet_agent_remove.yml github_runner_remove.yml tunnel_read.yml cloudflare_tunnel_remove.yml maintenance.yml volumes.yml system_disk.yml hostname.yml
           # A services file edited by hand fails the run, not a run against no hosts (R116-4). This checkout is thrown away.
           # A VM of the step's own, in a tenant root it makes: main may have no VMs at all once every one is retired.
           python tests/edited_services_fixture.py ../tf-config/tenants/ci-edited
@@ -189,8 +200,27 @@ jobs:
       - name: ansible-lint (production profile) and syntax check, images/harden.yml
         working-directory: images
         run: |
-          ansible-lint --profile production harden.yml roles/harden
+          ansible-lint --profile production harden.yml roles/harden spike-ubuntu2604/harden-spike.yml
           ANSIBLE_CONFIG=ansible.cfg ansible-playbook --syntax-check -i localhost, harden.yml
+
+  # The image's hardening role on both distributions it knows (UBI-HARDEN), for real, each in a container thrown away after.
+  harden:
+    name: Hardening role in containers
+    needs: changes
+    if: needs.changes.outputs.packer == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # NET_ADMIN: nft checks the firewall's rules against the container's own network.
+      - name: Apply it twice
+        run: |
+          for image in debian:13 ubuntu:26.04; do
+            echo "== $image"
+            docker run --rm --cap-add NET_ADMIN -e HARDEN_TEST=1 -v "$PWD/images:/images:ro" "mirror.gcr.io/library/$image" sh /images/test-harden.sh
+          done
 
   # The volume scripts as root on real mounts (VOLUME-DELETE-ATTACHED): on the runner itself, not in a container, whose own
   # mount namespace is what the test is about.
@@ -199,12 +229,15 @@ jobs:
     needs: changes
     if: needs.changes.outputs.ansible == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: sudo python3 ansible/tests/real_volume_unmount.py
+      # Growing a system disk, on loop devices with every layout, killed after each of its steps (SYSTEM-DISK-GROW).
+      - run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends lvm2 xfsprogs
+      - run: sudo OPW_NEED_LVM=1 python3 ansible/tests/real_system_disk.py
 
   # The wording rule (FR-3.4, fleet-cmdb ADR 0010): hardening is CIS-aligned, never "compliant". On every run, over
   # everything that describes the image (review R94-8).
@@ -225,7 +258,7 @@ jobs:
 
   result:
     name: Infra CI
-    needs: [changes, terraform, packer, ansible, volumes, wording]
+    needs: [changes, terraform, packer, harden, ansible, volumes, wording]
     if: always()
     runs-on: ubuntu-24.04
     steps:
@@ -234,7 +267,7 @@ jobs:
         if: >-
           needs.changes.result != 'success' || needs.wording.result != 'success' ||
           (needs.changes.outputs.terraform != 'false' && needs.terraform.result != 'success') ||
-          (needs.changes.outputs.packer != 'false' && needs.packer.result != 'success') ||
+          (needs.changes.outputs.packer != 'false' && (needs.packer.result != 'success' || needs.harden.result != 'success')) ||
           (needs.changes.outputs.ansible != 'false' && (needs.ansible.result != 'success' || needs.volumes.result != 'success')) ||
           contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
         run: exit 1
