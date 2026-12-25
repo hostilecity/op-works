@@ -521,6 +521,34 @@ RSpec.describe "Moving a service's data" do
       expect(ChangePage.new(change).notice.now).to eq("It isn't known yet how it ended. PostgreSQL runs from the system disk or data.")
     end
 
+    it "is cancelled as well when it was the instance's second move, whose first keeps its old copy" do
+      first = applied(opened)
+      recorded(on_volume)
+      InstanceService.last.update!(synced_at: 1.minute.from_now)
+      on_media = { "docker" => {}, "postgres" => postgres.merge("data_volume" => "media") }
+      answers("move", { "state" => "back" })
+      answer("head", main_sha)
+      second = applied(proposed(request(to: "media").submit!(actor: operator)), main: on_media)
+      expect(second).to have_attributes(state: "failed", merged?: true)
+      expect(second.data_move).to include("from" => "data", "to" => "media")
+
+      expect(request(to: nil)).not_to be_valid # not to the disk of the move before
+      answers("check", { "state" => "moved", "old" => nil })
+      answers("copy", { "state" => "moved", "old" => nil })
+      answers("move", { "state" => "moved", "old" => nil, "left" => [ "/srv/media/postgresql/17.moving-#{second.id}" ] })
+      answer("head", main_sha)
+      cancel = proposed(request(to: "data").submit!(actor: operator))
+      expect(ChangeTitle.new(cancel).now).to eq("Cancel moving PostgreSQL's data to media")
+      expect(cancel.files.first.dig("services", "services")).to eq(on_volume)
+      expect(cancel.plan_facts["effects"].map { _1["text"] }).to eq([ "PostgreSQL stays on data. Nothing is copied, and nothing stops" ])
+      cancel = applied(cancel, main: on_volume)
+      expect(cancel).to have_attributes(state: "applied", failure: nil)
+      expect(lines(cancel.apply_run)).to include("The unfinished copy of the move this cancels wasn't removed (/srv/media/postgresql/17.moving-#{second.id}): the next move does it.")
+      expect(second.reload).to have_attributes(state: "superseded", superseded_by: cancel)
+      expect(ChangeRequest.unfinished_move(db)).to be_nil
+      expect(ChangeRequest.kept_copies(db)).to eq([ first ]) # on the system disk, to be removed as before
+    end
+
     it "lets go once a move back is applied" do
       stopped
       answers("check", { "state" => "moved" })

@@ -191,6 +191,7 @@ module Runs
       if said["state"] == "moved"
         change.note_data_move!(copying: nil, moved: { at: Time.current.iso8601, seconds: said["seconds"] }.compact)
         change.note_data_move!(kept: { path: said["old"], bytes: said["bytes"] }.compact) if said["old"] && change.data_move["kept"].nil?
+        log.console("The unfinished copy of the move this cancels wasn't removed (#{said['left'].to_sentence}): the next move does it.") if said["left"].present?
         log.console("#{said['came'].to_sentence} started during the move.") if said["came"].present?
         log.console("#{said['replaced'].to_sentence} stayed stopped: a deploy put another in its place.") if said["replaced"].present?
         log.console("#{said['not_started'].to_sentence} didn't start again: start #{said['not_started'].one? ? 'it' : 'them'} by hand.") if said["not_started"].present?

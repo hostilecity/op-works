@@ -17,7 +17,8 @@ or null for the system disk, "compose": the folder of PostgreSQL's compose files
 on "to", or null, "stays": whether nothing is to be copied or stopped}. discard takes those of the move that kept it.
 
 "stays" is a cancel's: the data is in "to" already, as far as is known, and only main is to be put right. When it isn't, as
-when the move that was cut off has ended by itself since, copy and move do nothing and say "elsewhere".
+when the move that was cut off has ended by itself since, copy and move do nothing and say "elsewhere". move also drops the
+first copy that the cancelled move left, or says as "left" what it couldn't drop.
 
 The rule: until the new place is accepted, everything goes back to the old one; from then on, everything goes forward.
 Accepted means that PostgreSQL answered for every database from there, before anything that uses it was started, so nothing
@@ -490,6 +491,32 @@ class Move:
                 if re.fullmatch(re.escape(base) + r"\.moving-\d+", name):
                     self.on.delete_tree(os.path.join(parent, name))
 
+    def drop_unused(self, plan):
+        """What the move that a cancel ends had copied before it was cut off: beside its target, by the name a first copy has
+        until it is accepted, and used by nothing. Returns those that are still there. The next move drops them too."""
+        if not self.is_mounted(plan.get("from_volume")):
+            return [f"{plan['from']}.moving-*, as {plan['from_volume']} isn't mounted"]
+        journal, left = self.journal(), []
+        parent, base = os.path.split(self.at(plan["from"]))
+        for name in sorted(os.listdir(parent)) if os.path.isdir(parent) else []:
+            path = os.path.join(parent, name)
+            if not re.fullmatch(re.escape(base) + r"\.moving-\d+", name):
+                continue
+            try:
+                if os.path.islink(path) or not os.path.isdir(path) or self.user_of(path):
+                    raise OSError
+                self.on.delete_tree(path)
+            except OSError:
+                left.append(path[len(self.root):])
+        # Its journal is that of a move that isn't finished, which holds what would remove an old copy.
+        if journal and journal["phase"] in ("copying", "copied") and journal["to"] == plan["from"] and not left:
+            self.on.remove(self.journal_path)
+        return left
+
+    def user_of(self, path):
+        """The first container, running or not, with something of path's in it, or None."""
+        return next((one["Name"].lstrip("/") for one in self.containers("--all") if any(f"{m.get('Source') or ''}/".startswith(f"{path}/") for m in one.get("Mounts") or [])), None)
+
     def copy(self, plan):
         found = self.look(plan)
         if found["state"] == "moved":
@@ -531,6 +558,8 @@ class Move:
         journal = self.journal()
         mine = journal and all(journal.get(key) == plan[key] for key in ("id", "from", "to"))
         found = self.look(plan) if mine else self.copy(plan)
+        if found["state"] == "moved" and plan.get("stays"):
+            return dict(found, left=self.drop_unused(plan))
         if found["state"] in ("moved", "elsewhere"):
             return found
         if plan.get("stays"):
@@ -798,9 +827,8 @@ class Move:
         self.mounted(plan.get("from_volume"))
         old = f"{plan['from']}.moved-{plan['id']}"
         self.runs_elsewhere(plan, old)
-        for one in self.containers("--all"):
-            if any(f"{m.get('Source') or ''}/".startswith(f"{self.at(old)}/") for m in one.get("Mounts") or []):
-                raise Refused(f"{one['Name'].lstrip('/')} uses {old}")
+        if user := self.user_of(self.at(old)):
+            raise Refused(f"{user} uses {old}")
         if os.path.islink(self.at(old)):
             raise Refused(f"{old} is a link")
         self.on.delete_tree(self.at(old))

@@ -388,6 +388,21 @@ class RealMoveTest(unittest.TestCase):
         self.cancelled({"check": "moved", "copy": "moved", "move": "moved"})
         self.settled(SYSTEM)
 
+    def test_6c_a_cancel_stops_nothing_and_drops_the_first_copy_that_was_left(self):
+        left = self.next()
+        self.step("copy")  # and then nobody goes on with it
+        self.assertTrue(there(f"{PLACED}.moving-{left}/pgdata/PG_VERSION"))
+        started = sh("docker", "inspect", "--format", "{{.State.StartedAt}}", "postgres", "web").stdout
+        self.next()
+        for step in ("check", "copy", "move"):
+            said, doing = self.step(step, "", postgres_move_stays=True)
+            self.assertEqual((said["state"], doing), ("moved", []))
+        self.assertEqual(said["left"], [])
+        self.assertFalse(there(f"{PLACED}.moving-{left}"))
+        self.assertEqual(sh("docker", "inspect", "--format", "{{.State.StartedAt}}", "postgres", "web").stdout, started)
+        self.settled(SYSTEM)
+        self.assertEqual(self.step("discard", number=left)[0]["state"], "discarded")  # no move is in the way
+
     def test_7_after_all_that_it_still_moves(self):
         self.next()
         self.step("copy")
