@@ -2,7 +2,6 @@
 """UBI-SPIKE (#163) without the ESXi host: the same install, clone and questions as spike.py, in QEMU on a GitHub-hosted
 runner (.github/workflows/ubuntu-spike.yml). Only there: it changes the machine's network, as root.
 
-  ./ci.py iso            the newest ISO's checksum, for the workflow's cache
   ./ci.py cidata|http    installs with the autoinstall on a CD, or fetched over HTTP as the real template will, then answers
 
 The VM has what the build VM has: BIOS, pvscsi, and vmxnet3 in PCI slot 192. It says that it is VMware's, and a stand-in
@@ -32,8 +31,9 @@ LEASES = OUT / "leases"
 MACS = {"build": "00:50:56:00:00:01", "clone": "00:50:56:00:00:02"}
 BUILD_DISK_GB = 15  # as the template's
 INSTALL_WAIT = 30 * 60
-QUESTION = ("Only asked in CI", ["installed-from", "autoinstall-asked", "packer-first-sign-in", "live-ssh-port", "live-address", "shutdown-command", "clone-test-boot", "clone-user-data", "hardened-restart", "hardened-updates", "hardened-firewall", "hardened-umask", "hardened-pwquality",
-                                  "sources-installer-file", "sources-no-file", "sources-preserved", "pro-attach-assume-yes", "pro-attach-options"])
+QUESTION = ("Only asked in CI", ["installed-from", "autoinstall-asked", "packer-first-sign-in", "live-ssh-port", "live-address", "shutdown-command", "clone-test-boot", "clone-user-data", "hardened-restart", "hardened-updates", "hardened-firewall", "hardened-sources", "hardened-prompt", "hardened-unwanted", "hardened-snaps",
+                                  "hardened-needrestart", "hardened-news", "hardened-umask", "hardened-pwquality",
+                                  "sources-installer-file", "sources-no-file", "sources-preserved", "pro-attach-assume-yes", "pro-attach-options", "pro-detach-assume-yes"])
 
 KEYS = {" ": "spc", "-": "minus", "/": "slash", ".": "dot", "=": "equal", "'": "apostrophe", ";": "semicolon", ":": "shift semicolon", "_": "shift minus"}
 KEYS |= {each: each for each in string.ascii_lowercase + string.digits}
@@ -402,8 +402,7 @@ def hardened(run, facts):
     failed = ssh(run, "systemctl --failed --no-legend --plain | cut -d' ' -f1")[1].split()
     facts["hardened-restart"] = f"it came back; failed units: {', '.join(failed) or 'none'}"
     facts["hardened-updates"] = ssh(run, "sudo unattended-upgrade --dry-run --debug 2>&1 | grep -i '^allowed origins'", timeout=600)[1].strip()
-    facts["hardened-umask"] = ssh(run, "grep -E '^UMASK' /etc/login.defs || echo 'no UMASK in login.defs'")[1].strip()
-    facts["hardened-pwquality"] = ssh(run, "dpkg-query -W -f='${db:Status-Status}' libpam-pwquality 2> /dev/null || echo 'not installed'")[1].strip()
+    facts.update(re.findall(r"^fact ([\w-]+): (.*)$", ssh(run, "sudo", "sh", "-s", "hardened", script=KIT / "guest.sh")[1], re.M))
     facts["hardened-firewall"] = ssh(run, "sudo nft list chain inet filter input | grep -E 'policy|dport' | tr -s '\\t\\n' ' '; echo \"; ufw $(systemctl is-active ufw)\"")[1].replace("\n", " ").strip()
     said = ssh(run, "sudo sh -c 'systemctl status --no-pager --lines=15 $(systemctl --failed --no-legend --plain | cut -d\" \" -f1); auditctl -s; ls /etc/ssh/sshd_config.d /etc/netplan /etc/cloud/cloud.cfg.d; ss -tulnH'")[1]
     with open(OUT / "clone.txt", "a") as record:
@@ -437,8 +436,9 @@ def sources(run, facts):
 
 
 def pro(run, facts):
-    """Whether the Pro client knows the option that UBI-PRO plans. Without root or a token, so nothing can be attached."""
+    """Whether the Pro client knows the options that UBI-PRO plans. It reads them before it looks for root. Without root or a token, so nothing can be attached."""
     facts["pro-attach-assume-yes"] = ssh(run, "pro attach --assume-yes 2>&1 | tail -n 1")[1].strip()
+    facts["pro-detach-assume-yes"] = ssh(run, "pro detach --assume-yes 2>&1 | tail -n 1")[1].strip()
     facts["pro-attach-options"] = " ".join(re.findall(r"--[a-z-]+", ssh(run, "pro attach --help 2>&1")[1]))
 
 
@@ -450,6 +450,11 @@ def questions(run, way):
     run.save(id="ci", started=time.strftime("%Y-%m-%d"), network="a bridge of its own", host=f"not asked: {output('qemu-system-x86_64', '--version')[1].splitlines()[0]}",
              guest_ids=["not asked: only the ESXi host knows"])
     spike.QUESTIONS.append(QUESTION)
+    run.save(iso="ubuntu.iso")
+    found = spike.Findings()
+    spike.find_iso(found, run)
+    if found.failed or not run["signature"].startswith("signed"):
+        raise Stop("Ubuntu's list of checksums can't be trusted.")
     spike.make_key()
     (OUT / "password").write_text(password)
     spike.get_iso(run)
@@ -476,17 +481,7 @@ def main(way):
     os.umask(0o077)
     try:
         with spike.alone():
-            run = spike.Run()
-            if way == "iso":
-                found = spike.Findings()
-                run.save(iso="ubuntu.iso")
-                spike.find_iso(found, run)
-                if found.failed or not run["signature"].startswith("signed"):
-                    raise Stop("Ubuntu's list of checksums can't be trusted.")
-                with open(os.environ.get("GITHUB_OUTPUT", os.devnull), "a") as given:
-                    given.write(f"sha256={run['sha256']}\n")
-            else:
-                questions(run, way)
+            questions(spike.Run(), way)
     except Stop as stop:
         say(str(stop))
         return 1
@@ -494,6 +489,6 @@ def main(way):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] not in (["iso"], ["cidata"], ["http"]):
-        sys.exit("Usage: ci.py iso|cidata|http")
+    if sys.argv[1:] not in (["cidata"], ["http"]):
+        sys.exit("Usage: ci.py cidata|http")
     sys.exit(main(sys.argv[1]))

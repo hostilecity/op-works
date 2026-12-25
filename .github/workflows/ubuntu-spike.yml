@@ -55,14 +55,7 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/ansible"
           "$RUNNER_TEMP/ansible/bin/pip" install --quiet "ansible-core==$ANSIBLE_CORE_VERSION"
           echo "$RUNNER_TEMP/ansible/bin" >> "$GITHUB_PATH"
-      - name: Find the newest ISO in Ubuntu's signed list
-        id: iso
-        run: images/spike-ubuntu2604/ci.py iso
-      # 2.7 GB, checked against the list again before it is used.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: images/spike-ubuntu2604/out/ubuntu.iso
-          key: ubuntu-iso-${{ steps.iso.outputs.sha256 }}
+      # It downloads the ISO each time: that is quicker than a cache's 2.7 GB.
       - name: Install, clone and ask
         run: images/spike-ubuntu2604/ci.py "$AUTOINSTALL"
         env:

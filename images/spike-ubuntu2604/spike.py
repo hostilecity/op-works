@@ -722,7 +722,7 @@ QUESTIONS = [
     ("Boot line and installer", ["os", "boot-line-semicolon", "live-ssh", "live-vmware-tools", "password-hash"]),
     ("Kernel", ["kernel-packages", "kernel-running", "kernel-hwe", "kernel-after-base", "clone-kernel"]),
     ("Disk", ["root-partition", "active-swap", "build-swap-img", "disk-used-after-base", "clone-root", "clone-swap"]),
-    ("Installer's leftovers, on the build VM, in the image and on the clone", [f"{where}-{what}" for what in ("cloud-files", "netplan-files", "netplan-has-mac", "machine-id", "host-key") for where in ("build", "image", "clone")]),
+    ("Installer's leftovers, on the build VM, in the image and on the clone", [f"{where}-{what}" for what in ("cloud-files", "netplan-files", "netplan-has-mac", "hostname", "machine-id", "host-key") for where in ("build", "image", "clone")]),
     ("base.sh and generalize.sh, unchanged", ["base.sh", "generalize.sh", "network-after-generalize", "sudo", "visudo", "coreutils"]),
     ("Ubuntu Pro and the login message", ["pro-package", "pro-attached", "pro-status-file", "pro-apt-news", "motd-news"]),
     ("needrestart", ["needrestart"]),
