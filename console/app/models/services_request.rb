@@ -186,15 +186,15 @@ class ServicesRequest
     @recorded = InstanceService.for(instance)
   end
 
-  # What main has now: the services file the worker last recorded. Or a route's takeover merged since that hasn't finished:
-  # no plan of its root records it once the DNS record it imports is gone (TUNNEL-ROUTE-TAKEOVER). Then as the last change
-  # merged since wrote it, such as a move of its data (MOUNT-MOVE).
+  # What main has now: the services file the worker last recorded. Or, while a route's takeover
+  # hasn't finished, as the last change merged since wrote it: that takeover, or one after it, such as a move of its data
+  # (MOUNT-MOVE). No plan of its root records it once the DNS record the takeover imports is gone (TUNNEL-ROUTE-TAKEOVER).
   def current
     return {} unless recorded&.state == "generated"
     return @current if defined?(@current)
 
-    unrecorded = ChangeRequest.unfinished_takeovers([ instance.tenant ]).any? { _1.instance_name == instance.name && _1.merged_at > recorded.synced_at }
-    last = ChangeRequest.where(kind: "services").merged_newest_first.find_by(target_path: Generated::ServicesFile.path_for(instance.tenant, instance.name)) if unrecorded
+    unrecorded = ChangeRequest.unfinished_takeovers([ instance.tenant ]).any? { _1.instance_name == instance.name }
+    last = ChangeRequest.where(kind: "services", merged_at: recorded.synced_at..).merged_newest_first.find_by(target_path: Generated::ServicesFile.path_for(instance.tenant, instance.name)) if unrecorded
     @current = last ? last.files.first.dig("services", "services") : recorded.services
   end
 

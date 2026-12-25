@@ -505,30 +505,33 @@ written = fake.join("files/#{root}/instance_cloudflared.tunnel.tf") # what main 
       end
 
       # MOUNT-MOVE: both are one open change of the instance's services file, and each keeps what the other put on main.
-      it "and a move of the instance's data each wait for the other, and neither is forgotten" do
-        postgres = { "app_user" => "shop", "app_databases" => [ "shop" ], "app_password" => { "secret" => "SHOP_DB_PASSWORD" } }
-        stopped.update!(files: stopped.files.map { |file| file.key?("services") ? file.deep_merge("services" => { "services" => { "docker" => {}, "postgres" => postgres } }) : file })
-        InstanceService.find_by!(name: "cloudflared").update!(services: services.merge("docker" => {}, "postgres" => postgres), synced_at: 1.hour.ago)
-        instance.update!(in_git: true, in_state: true, power_state: "on")
-        Volume.create!(tenant: "apps", address: "module.cloudflared.data", path: "volumes/cloudflared/data.vmdk", name: "data", instance_name: "cloudflared", observed_at: Time.current, declared_gb: 40)
-        ServiceSecret.put!(name: "SHOP_DB_PASSWORD", value: "a-password-for-the-shop", actor: operator)
-        move = -> { MountMoveRequest.new(instance:, to: "data") }
-        expect(move.call.refusal).to eq("Change ##{stopped.id} for cloudflared's services is still open.")
+      # recorded: when a plan last recorded main, before the takeover's merge or after it. None can later, once its record is gone.
+      { "before the takeover" => [ -1.hour, false ], "between the takeover and the move" => [ 30.seconds, true ] }.each do |recorded, (at, route_recorded)|
+        it "and a move of the instance's data each wait for the other, and neither is forgotten (main recorded #{recorded})" do
+          postgres = { "app_user" => "shop", "app_databases" => [ "shop" ], "app_password" => { "secret" => "SHOP_DB_PASSWORD" } }
+          stopped.update!(files: stopped.files.map { |file| file.key?("services") ? file.deep_merge("services" => { "services" => { "docker" => {}, "postgres" => postgres } }) : file })
+          InstanceService.find_by!(name: "cloudflared").update!(services: services(route_recorded ? [ route ] : []).merge("docker" => {}, "postgres" => postgres), synced_at: stopped.merged_at + at)
+          instance.update!(in_git: true, in_state: true, power_state: "on")
+          Volume.create!(tenant: "apps", address: "module.cloudflared.data", path: "volumes/cloudflared/data.vmdk", name: "data", instance_name: "cloudflared", observed_at: Time.current, declared_gb: 40)
+          ServiceSecret.put!(name: "SHOP_DB_PASSWORD", value: "a-password-for-the-shop", actor: operator)
+          move = -> { MountMoveRequest.new(instance:, to: "data") }
+          expect(move.call.refusal).to eq("Change ##{stopped.id} for cloudflared's services is still open.")
 
-        # The route's removal was rejected: main still has the route, and no plan has recorded it.
-        TunnelRoute.new(instance:, operation: "remove", params: { "route" => host }).tap { expect(_1.tap(&:valid?).errors.full_messages).to be_empty }.submit!(actor: operator).update!(state: "rejected")
-        change = move.call.submit!(actor: operator)
-        expect(change).to have_attributes(takes_over: {}, tunnel?: false, data_move: include("from" => nil, "to" => "data"))
-        expect(change.files.first.dig("services", "services")).to include(ServiceCatalog::TUNNEL => include("routes" => [ route ]), "postgres" => postgres.merge("data_volume" => "data"))
+          # The route's removal was rejected: main still has the route.
+          TunnelRoute.new(instance:, operation: "remove", params: { "route" => host }).tap { expect(_1.tap(&:valid?).errors.full_messages).to be_empty }.submit!(actor: operator).update!(state: "rejected")
+          change = move.call.submit!(actor: operator)
+          expect(change).to have_attributes(takes_over: {}, tunnel?: false, data_move: include("from" => nil, "to" => "data"))
+          expect(change.files.first.dig("services", "services")).to include(ServiceCatalog::TUNNEL => include("routes" => [ route ]), "postgres" => postgres.merge("data_volume" => "data"))
 
-        change.update!(state: "failed", merge_sha: "e" * 40, merged_at: 1.minute.from_now)
-        removal = -> { TunnelRoute.new(instance:, operation: "remove", params: { "route" => host }) }
-        expect(removal.call.refusal).to eq("Change ##{change.id} for cloudflared's services is still open.")
-        change.update!(state: "applied")
-        expect(ServicesRequest.new(instance:).current["postgres"]).to include("data_volume" => "data") # main's, though no plan has recorded it
-        last = removal.call.submit!(actor: operator)
-        expect(last.files.first.dig("services", "services", "postgres")).to include("data_volume" => "data")
-        expect(last.tunnel_values).to include("routes" => [], "leaving" => { host => kept })
+          change.update!(state: "failed", merge_sha: "e" * 40, merged_at: 1.minute.from_now)
+          removal = -> { TunnelRoute.new(instance:, operation: "remove", params: { "route" => host }) }
+          expect(removal.call.refusal).to eq("Change ##{change.id} for cloudflared's services is still open.")
+          change.update!(state: "applied")
+          expect(ServicesRequest.new(instance:).current["postgres"]).to include("data_volume" => "data") # main's, though no plan has recorded it
+          last = removal.call.submit!(actor: operator)
+          expect(last.files.first.dig("services", "services", "postgres")).to include("data_volume" => "data")
+          expect(last.tunnel_values).to include("routes" => [], "leaving" => { host => kept })
+        end
       end
 
       it "doesn't take its place while it runs again" do
