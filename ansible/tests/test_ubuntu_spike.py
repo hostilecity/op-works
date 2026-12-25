@@ -10,6 +10,7 @@ import re
 import ssl
 import stat
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -401,6 +402,35 @@ class SpikeTest(unittest.TestCase):
             for given in (spike.packer_env(run, settings), spike.terraform_env(run, settings)):
                 self.assertFalse({"TF_WORKSPACE", "TF_LOG", "PACKER_LOG", "TF_CLI_ARGS_destroy"} & set(given))
             self.assertEqual(spike.packer_env(run, settings)["PKR_VAR_vm_name"], run["vm"])
+
+
+class CiTest(unittest.TestCase):
+    """images/spike-ubuntu2604/ci.py: only what needs no VM. The Ubuntu spike workflow runs the rest."""
+    @classmethod
+    def setUpClass(cls):
+        with mock.patch.dict(sys.modules, spike=spike):
+            spec = importlib.util.spec_from_file_location("ubuntu_spike_ci", KIT / "ci.py")
+            cls.ci = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(cls.ci)
+
+    def typed(self, *arguments):
+        names = {name: key for key, name in self.ci.KEYS.items()} | {"ret": "\n"}
+        steps = self.ci.boot_command(*arguments)
+        return [wait for wait, _ in steps], "".join(names[key] for _, keys in steps for key in keys)
+
+    def test_it_types_the_templates_own_boot_command(self):
+        waits, line = self.typed()
+        self.assertEqual(waits, [10, 5, 10, 15])
+        self.assertEqual(line, "clinux /casper/vmlinuz autoinstall ipv6.disable=1 systemd.mask=open-vm-tools.service systemd.mask=ssh.service systemd.mask=ssh.socket 'spike=a;b' ---\ninitrd /casper/initrd\nboot\n")
+
+    def test_it_adds_the_real_templates_address_over_http(self):
+        url = "http://192.0.2.1:40123/0123456789abcdef0123456789abcdef/"
+        self.assertIn(f" 'spike=a;b' 'ds=nocloud;s={url}' ---\n", self.typed(url)[1])
+
+    def test_it_never_changes_the_network_of_anything_but_a_runner(self):
+        with mock.patch.dict(os.environ, GITHUB_ACTIONS=""), mock.patch.object(self.ci, "sudo") as sudo, self.assertRaises(spike.Stop):
+            self.ci.network()
+        sudo.assert_not_called()
 
 
 class GuestTest(unittest.TestCase):

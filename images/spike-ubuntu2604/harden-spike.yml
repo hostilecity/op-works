@@ -5,5 +5,9 @@
   become: true
   gather_facts: true
   ignore_errors: true # each failure is an answer, and the clone is thrown away
+  pre_tasks:
+    - name: Read the package lists, which generalize.sh emptied
+      ansible.builtin.apt:
+        update_cache: true
   roles:
     - harden

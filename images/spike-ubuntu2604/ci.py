@@ -1,0 +1,499 @@
+#!/usr/bin/env python3
+"""UBI-SPIKE (#163) without the ESXi host: the same install, clone and questions as spike.py, in QEMU on a GitHub-hosted
+runner (.github/workflows/ubuntu-spike.yml). Only there: it changes the machine's network, as root.
+
+  ./ci.py iso            the newest ISO's checksum, for the workflow's cache
+  ./ci.py cidata|http    installs with the autoinstall on a CD, or fetched over HTTP as the real template will, then answers
+
+The VM has what the build VM has: BIOS, pvscsi, and vmxnet3 in PCI slot 192. It says that it is VMware's, and a stand-in
+for vmware-rpctool gives the clone its guestinfo, so cloud-init's VMware datasource runs for real and only the way to the
+host is missing. A failed answer is an answer: this fails only when a question got none."""
+import base64
+import contextlib
+import http.server
+import json
+import os
+import re
+import secrets
+import socket
+import string
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import spike
+from spike import KIT, OUT, REPO, Stop, now, output, say, ssh
+
+GATEWAY = "192.0.2.1"  # a documentation network: it is on the runner only
+BRIDGE, TAP = "spike0", "spiketap0"
+LEASES = OUT / "leases"
+MACS = {"build": "00:50:56:00:00:01", "clone": "00:50:56:00:00:02"}
+BUILD_DISK_GB = 15  # as the template's
+INSTALL_WAIT = 30 * 60
+QUESTION = ("Only asked in CI", ["installed-from", "autoinstall-asked", "packer-first-sign-in", "live-ssh-port", "live-address", "shutdown-command", "clone-test-boot", "clone-user-data", "hardened-restart", "hardened-updates", "hardened-firewall", "hardened-umask", "hardened-pwquality",
+                                  "sources-installer-file", "sources-no-file", "sources-preserved", "pro-attach-assume-yes", "pro-attach-options"])
+
+KEYS = {" ": "spc", "-": "minus", "/": "slash", ".": "dot", "=": "equal", "'": "apostrophe", ";": "semicolon", ":": "shift semicolon", "_": "shift minus"}
+KEYS |= {each: each for each in string.ascii_lowercase + string.digits}
+
+# In the clone, in place of open-vm-tools' own: guestinfo from files, which "info-set" changes, as the host would.
+RPCTOOL = """#!/bin/sh
+# UBI-SPIKE's stand-in (images/spike-ubuntu2604/ci.py).
+set -f
+set -- $*
+at=/var/lib/spike-guestinfo/$2
+case $1 in
+  info-get) [ -f "$at" ] && cat "$at" || { printf 'No value found' >&2; exit 1; } ;;
+  info-set) shift 2; printf '%s' "$*" > "$at" ;;
+esac
+"""
+
+
+def sudo(*command):
+    code, said = output("sudo", *command)
+    if code:
+        raise Stop(f"{' '.join(map(str, command))}: {said.strip()[-500:]}")
+    return said
+
+
+def boot_command(url=None):
+    """The template's own, as (keys, seconds to wait) steps. With a URL, what the real template adds to the line."""
+    template = (KIT / "ubuntu2604-spike.pkr.hcl").read_text()
+    lines = re.findall(r'"((?:[^"\\]|\\.)*)"', re.search(r"boot_command = \[(.*?)\n  \]", template, re.S)[1])
+    typed = "".join(json.loads(f'"{line}"') for line in lines)
+    if url:
+        typed = typed.replace("'spike=a;b'", f"'spike=a;b' 'ds=nocloud;s={url}'")
+    steps = [(int(re.search(r'boot_wait = "(\d+)s"', template)[1]), [])]
+    for special, plain in re.findall(r"<(\w+)>|(.)", typed):
+        if special.startswith("wait"):
+            steps.append((int(special[4:] or 1), []))
+        else:
+            steps[-1][1].append("ret" if special == "enter" else KEYS[plain])
+    return steps
+
+
+class Vm:
+    def __init__(self, name, disk, cds=()):
+        self.path = OUT / f"{name}.qmp"
+        self.path.unlink(missing_ok=True)
+        command = [
+            "qemu-system-x86_64", "-name", name, "-machine", "q35,accel=kvm,vmport=on", "-cpu", "host,kvm=off", "-smp", "2", "-m", "4096", "-display", "none", "-vga", "std",
+            "-smbios", "type=1,manufacturer=VMware,, Inc.,product=VMware Virtual Platform", "-qmp", f"unix:{self.path},server=on,wait=off",
+            # Slot numbers as the host gives them, not ACPI's, so that the network card gets the name that it gets there.
+            "-global", "ICH9-LPC.acpi-pci-hotplug-with-bridge-support=off", "-device", "pcie-root-port,id=slot192,chassis=1,slot=192",
+            "-netdev", f"tap,id=net,ifname={TAP},script=no,downscript=no", "-device", f"vmxnet3,netdev=net,bus=slot192,mac={MACS[name]},romfile=",
+            "-device", "pvscsi,id=scsi", "-drive", f"if=none,id=disk,format=raw,cache=unsafe,discard=unmap,file={disk}", "-device", "scsi-hd,bus=scsi.0,drive=disk,bootindex=1",
+        ]
+        for number, cd in enumerate(cds):
+            command += ["-drive", f"if=none,id=cd{number},media=cdrom,readonly=on,format=raw,file={cd}", "-device", f"ide-cd,bus=ide.{number},drive=cd{number},bootindex={number + 2}"]
+        self.log = open(OUT / f"{name}-qemu.log", "w")
+        self.process = subprocess.Popen(command, stdout=self.log, stderr=subprocess.STDOUT)
+        self.qmp = None
+        for _ in range(50):
+            with contextlib.suppress(OSError):
+                connection = socket.socket(socket.AF_UNIX)
+                connection.settimeout(30)
+                connection.connect(str(self.path))
+                self.qmp = connection.makefile("rw")
+                break
+            time.sleep(0.2)
+        if not self.qmp:
+            raise Stop(f"QEMU didn't start: {(OUT / f'{name}-qemu.log').read_text()[-500:]}")
+        self.qmp.readline()
+        self.ask("qmp_capabilities")
+
+    def ask(self, command, **arguments):
+        self.qmp.write(json.dumps({"execute": command, "arguments": arguments}) + "\n")
+        self.qmp.flush()
+        while True:
+            answer = json.loads(self.qmp.readline())
+            if "error" in answer:
+                raise Stop(f"QEMU refused {command}: {answer['error'].get('desc')}")
+            if "return" in answer:
+                return answer["return"]
+
+    def type(self, steps):
+        for wait, keys in steps:
+            time.sleep(wait)
+            for key in keys:
+                self.ask("send-key", keys=[{"type": "qcode", "data": part} for part in key.split()], **{"hold-time": 20})
+                time.sleep(0.06)
+
+    def screen(self, name):
+        with contextlib.suppress(Exception):
+            path = OUT / f"{name}.png"
+            self.ask("screendump", filename=str(path), format="png")
+            return path
+
+    def running(self):
+        return self.process.poll() is None
+
+    def off(self, minutes):
+        """Whether it powered itself off in time. It is off afterwards either way."""
+        try:
+            self.process.wait(minutes * 60)
+            return True
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+            self.process.wait()
+            return False
+
+
+class Answers:
+    """The autoinstall over HTTP, in a folder with a random name, as the preseed server gives it."""
+    def __init__(self, folder):
+        self.asked = asked = []
+        name = secrets.token_hex(16)
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                file = folder / self.path.removeprefix(f"/{name}/")
+                found = file.name in ("user-data", "meta-data") and file.is_file()
+                asked.append(f"{file.name} {200 if found else 404}")
+                content = file.read_bytes() if found else b""
+                self.send_response(200 if found else 404)
+                self.send_header("Content-Length", str(len(content)))
+                self.end_headers()
+                self.wfile.write(content)
+
+            def log_message(self, *_):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer((GATEWAY, 0), Handler)
+        self.url = f"http://{GATEWAY}:{self.server.server_port}/{name}/"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+
+def network():
+    """A bridge with DHCP, DNS and a way out, so that a VM has an address of its own that SSH reaches at port 22."""
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        raise Stop("Only on a GitHub runner, thrown away after: it changes the machine's network.")
+    sudo("chmod", "0666", "/dev/kvm")
+    sudo("ip", "link", "add", BRIDGE, "type", "bridge")
+    sudo("ip", "address", "add", f"{GATEWAY}/24", "dev", BRIDGE)
+    sudo("ip", "tuntap", "add", "dev", TAP, "mode", "tap", "user", str(os.getuid()))
+    sudo("ip", "link", "set", TAP, "master", BRIDGE, "up")
+    sudo("ip", "link", "set", BRIDGE, "up")
+    sudo("sysctl", "-qw", "net.ipv4.ip_forward=1")
+    for rule in (["-I", "FORWARD", "-i", BRIDGE, "-j", "ACCEPT"], ["-I", "FORWARD", "-o", BRIDGE, "-j", "ACCEPT"], ["-t", "nat", "-A", "POSTROUTING", "-s", f"{GATEWAY}/24", "!", "-o", BRIDGE, "-j", "MASQUERADE"]):
+        sudo("iptables", *rule)
+    LEASES.touch()
+    LEASES.chmod(0o666)
+    sudo("dnsmasq", f"--interface={BRIDGE}", "--bind-interfaces", "--except-interface=lo", "--dhcp-range=192.0.2.10,192.0.2.99", f"--dhcp-leasefile={LEASES}", "--dhcp-authoritative", "--user=root", "--conf-file=/dev/null")
+
+
+def addresses(name):
+    """Every address that the VM was given, the newest first, with the client ID it asked with."""
+    found = [line.split() for line in LEASES.read_text().splitlines()]
+    return [(each[2], each[4]) for each in sorted(found, reverse=True) if len(each) > 4 and each[1] == MACS[name]]
+
+
+def client_kind(client):
+    return {"01": "made from the network card's MAC address", "ff": "a DUID", "*": "or rather none"}.get(client.split(":")[0], "of another kind")
+
+
+def port_open(address):
+    with contextlib.suppress(OSError), socket.create_connection((address, 22), timeout=2) as connection:
+        return connection.recv(4) == b"SSH-"
+    return False
+
+
+def user_data(password, form):
+    import crypt  # gone in Python 3.13; the runner has 3.12
+
+    salt = secrets.token_hex(11)
+    hashed = crypt.crypt(password, f"$2a$10${salt}" if form == "bcrypt" else f"$6${salt[:16]}$")
+    if not hashed or len(hashed) < 40:
+        raise Stop(f"This machine can't make a {form} hash.")
+    values = {"build_password_hash": hashed, "ssh_public_key": (OUT / "key.pub").read_text().strip()}
+    folder = OUT / "answers"
+    folder.mkdir(exist_ok=True)
+    (folder / "user-data").write_text(re.sub(r"\$\{(\w+)\}", lambda found: values[found[1]], (KIT / "cd" / "user-data.pkrtpl").read_text()))
+    (folder / "meta-data").write_text("")
+    return folder
+
+
+def packer(run, *command, **options):
+    """As the build user, over the one connection that connect() keeps, or a new one before that."""
+    (OUT / "known_hosts").unlink(missing_ok=True)  # Packer doesn't look at them either
+    return ssh(run, *command, user="packer", options=("-o", f"ControlPath={OUT}/ssh"), **options)
+
+
+def connect(run):
+    """Packer has one connection for everything, so what base.sh and generalize.sh do to SSH doesn't end it."""
+    subprocess.Popen(["ssh", "-F", "none", "-N", "-M", "-i", OUT / "key", "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
+                      "-o", f"ControlPath={OUT}/ssh", f"packer@{run['address']}"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for _ in range(30):
+        if (OUT / "ssh").exists():
+            return
+        time.sleep(1)
+    raise Stop("SSH's connection to the VM didn't stay.")
+
+
+def install(run, vm, facts):
+    """Until the build user can sign in, tried all along as Packer does."""
+    started, looks, answered, seen = time.monotonic(), 0, 0, set()
+    while time.monotonic() - started < INSTALL_WAIT:
+        if not vm.running():
+            raise Stop("The VM stopped during the install.")
+        for address, client in addresses("build"):
+            looks += 1
+            seen.add(client)
+            if not port_open(address):
+                continue
+            run.save(address=address)
+            if packer(run, "true", timeout=30)[0] == 0:
+                connect(run)
+                minutes = round((time.monotonic() - started) / 60, 1)
+                root = packer(run, "findmnt -n -o SOURCE,FSTYPE /")[1].strip()
+                facts["packer-first-sign-in"] = f"after {minutes} minutes, to a system on {root}"
+                facts["live-address"] = f"the live session and the installed system asked DHCP with {'the same client ID, ' + client_kind(client) if len(seen) == 1 else 'different client IDs, so a server that goes by them gives each its own address'}"
+                facts["live-ssh-port"] = f"answered {answered} of {looks - 1} looks before that, and never let the build user in"
+                return minutes
+            answered += 1
+        vm.screen("last")
+        time.sleep(5)
+    raise Stop(f"Nobody could sign in within {INSTALL_WAIT // 60} minutes.")
+
+
+def build(run, way, password, facts):
+    folder = user_data(password, "bcrypt" if way == "cidata" else "sha512")
+    disk, cds, answers = OUT / "disk.raw", [OUT / run["iso"]], None
+    with open(disk, "wb") as made:
+        made.truncate(BUILD_DISK_GB * 2**30)
+    if way == "cidata":
+        code, said = output("xorriso", "-as", "mkisofs", "-quiet", "-J", "-r", "-V", "cidata", "-o", OUT / "cidata.iso", folder)
+        if code:
+            raise Stop(f"xorriso: {said[-500:]}")
+        cds.append(OUT / "cidata.iso")
+    else:
+        answers = Answers(folder)
+    vm = Vm("build", disk, cds)
+    try:
+        say(f"{now()}  Typing the boot command")
+        vm.type(boot_command(answers and answers.url))
+        vm.screen("typed")
+        say(f"{now()}  Installing Ubuntu")
+        run.save(build_minutes=install(run, vm, facts))
+        facts["installed-from"] = "a CD labelled cidata" if way == "cidata" else "HTTP, with 'ds=nocloud;s=http://<address>:<port>/<folder>/' on the boot line, in single quotes"
+        facts["autoinstall-asked"] = "not over HTTP" if way == "cidata" else ", ".join(answers.asked)
+        say(f"{now()}  Installed. Reading what it has, then running base.sh and generalize.sh")
+        for path in (KIT / "guest.sh", REPO / "images/scripts/base.sh", REPO / "images/scripts/generalize.sh", REPO / "images/files/99-homelab.cfg", OUT / "password"):
+            code, said = packer(run, f"umask 077; cat > /tmp/{path.name}", script=path)
+            if code:
+                raise Stop(f"Copying {path.name} to the VM: {said.strip()}")
+        packer(run, "chmod 0644 /tmp/99-homelab.cfg; mv /tmp/password /tmp/build-password; sudo -n install -d -m 0755 /run/spike; "
+                    "sudo -n install -m 0600 /tmp/guest.sh /tmp/base.sh /tmp/generalize.sh /tmp/build-password /run/spike/; rm -f /tmp/build-password")
+        for step in ("findings", "scripts"):
+            code, said = packer(run, f"sudo -n sh /run/spike/guest.sh {step}", timeout=1500)
+            (OUT / f"{step}.txt").write_text(packer(run, f"cat /run/spike/{step}.txt")[1])
+            if code:
+                raise Stop(f"guest.sh {step} stopped: {said.strip()[-500:]}")
+            say(f"{now()}  {step}: done")
+        # The template's own shutdown command. generalize.sh has taken the sudo rule away by now.
+        code, said = packer(run, "sudo -S /sbin/shutdown -P now", script=OUT / "password", timeout=60)
+        ended = vm.off(3)
+        facts["shutdown-command"] = "the build user's password and sudo -S power it off" if ended else f"it didn't power off (exit {code}): {said.strip()[-200:]}"
+        run.save(built=True)
+    except Stop:
+        show(vm)
+        raise
+    finally:
+        vm.off(0)
+        output("ssh", "-O", "exit", "-o", f"ControlPath={OUT}/ssh", "x")
+        (OUT / "known_hosts").unlink(missing_ok=True)
+    return disk
+
+
+def guestinfo():
+    """What a new VM gets, from the console's own module, in the image test boot's mode (ADR 0014)."""
+    root = OUT / "guestinfo"
+    root.mkdir(exist_ok=True)
+    module = {"source": "../../../../tf-config/modules/cloud-init", "hostname": "spike-ci", "ssh_keys": [(OUT / "key.pub").read_text().strip()], "test_disk_gb": spike.CLONE_DISK_GB}
+    (root / "main.tf.json").write_text(json.dumps({"module": {"cloud_init": module}, "output": {"guestinfo": {"value": "${module.cloud_init.guestinfo}", "sensitive": True}}}))
+    for command in (["init", "-input=false"], ["apply", "-auto-approve", "-input=false"]):
+        code, said = output("terraform", f"-chdir={root}", *command, "-no-color", timeout=120)
+        if code:
+            raise Stop(f"terraform {command[0]}: {said[-800:]}")
+    values = json.loads(output("terraform", f"-chdir={root}", "output", "-json", "guestinfo")[1])
+    encoded = {f"guestinfo.{name}": base64.b64encode(values[name].encode()).decode() for name in ("metadata", "userdata")}  # as modules/vm
+    return {**encoded, "guestinfo.metadata.encoding": "base64", "guestinfo.userdata.encoding": "base64"}
+
+
+def make_clone(disk):
+    """The image's disk, made bigger, with the stand-in for the host's guestinfo. Nothing else of it is touched."""
+    with open(disk, "r+b") as made:
+        made.truncate(spike.CLONE_DISK_GB * 2**30)
+    loop = sudo("losetup", "--find", "--show", "--partscan", disk).strip()
+    at = OUT / "mnt"
+    at.mkdir(exist_ok=True)
+    (OUT / "rpctool").write_text(RPCTOOL)
+    try:
+        sudo("udevadm", "settle")
+        sudo("mount", f"{loop}p2", at)
+        try:
+            sudo("install", "-d", "-m", "0700", at / "var/lib/spike-guestinfo")
+            for name, value in guestinfo().items():
+                (OUT / "value").write_text(value)
+                sudo("install", "-m", "0600", OUT / "value", at / "var/lib/spike-guestinfo" / name)
+            sudo("rm", "-f", at / "usr/bin/vmware-rpctool")
+            sudo("install", "-m", "0755", OUT / "rpctool", at / "usr/bin/vmware-rpctool")
+        finally:
+            sudo("umount", at)
+    finally:
+        sudo("losetup", "--detach", loop)
+
+
+def show(vm):
+    """The VM's screen in the log, as text that is a picture: base64 -d turns it back. Nothing here is anyone's."""
+    vm.screen("now")
+    for name in ("typed", "last", "now"):
+        path = OUT / f"{name}.png"
+        if path.is_file():
+            say(f"--- screen {name} ---\n{base64.b64encode(path.read_bytes()).decode()}\n--- end ---")
+
+
+def wait_address(run, vm):
+    for _ in range(60):
+        found = addresses("clone")
+        if found:
+            return run.save(address=found[0][0])
+        time.sleep(5)
+    raise Stop("The clone got no address within 5 minutes.")
+
+
+def clone(run, disk, settings, facts):
+    make_clone(disk)
+    vm = Vm("clone", disk)
+    try:
+        say(f"{now()}  Starting the clone")
+        run.save(address=None)
+        wait_address(run, vm)
+        spike.wait_ssh(run)
+        # Until the test boot's own unit has reported, or cloud-init is long done.
+        for _ in range(60):
+            facts["clone-test-boot"] = ssh(run, "sudo cat /var/lib/spike-guestinfo/guestinfo.opworks.test 2> /dev/null")[1].strip() or "it reported nothing"
+            if "cloud_init" in facts["clone-test-boot"]:
+                break
+            time.sleep(5)
+        left = ssh(run, "sudo cat /var/lib/spike-guestinfo/guestinfo.userdata")[1].strip()
+        facts["clone-user-data"] = "cloud-init's VMware datasource read it and wrote over it" if len(left) < 10 else "still there after cloud-init"
+        spike.check(run, settings, None)
+        hardened(run, facts)
+        sources(run, facts)
+        pro(run, facts)
+    except Stop:
+        show(vm)
+        raise
+    finally:
+        vm.off(0)
+
+
+def hardened(run, facts):
+    """The role's settings take effect at the next start: whether the clone still comes back, and what is then in force."""
+    boot = spike.wait_ssh(run)
+    ssh(run, "sudo", "systemctl", "reboot")
+    try:
+        spike.wait_ssh(run, minutes=5, boot=boot)
+    except Stop:
+        raise Stop("The hardened clone didn't come back within 5 minutes.") from None
+    failed = ssh(run, "systemctl --failed --no-legend --plain | cut -d' ' -f1")[1].split()
+    facts["hardened-restart"] = f"it came back; failed units: {', '.join(failed) or 'none'}"
+    facts["hardened-updates"] = ssh(run, "sudo unattended-upgrade --dry-run --debug 2>&1 | grep -i '^allowed origins'", timeout=600)[1].strip()
+    facts["hardened-umask"] = ssh(run, "grep -E '^UMASK' /etc/login.defs || echo 'no UMASK in login.defs'")[1].strip()
+    facts["hardened-pwquality"] = ssh(run, "dpkg-query -W -f='${db:Status-Status}' libpam-pwquality 2> /dev/null || echo 'not installed'")[1].strip()
+    facts["hardened-firewall"] = ssh(run, "sudo nft list chain inet filter input | grep -E 'policy|dport' | tr -s '\\t\\n' ' '; echo \"; ufw $(systemctl is-active ufw)\"")[1].replace("\n", " ").strip()
+    said = ssh(run, "sudo sh -c 'systemctl status --no-pager --lines=15 $(systemctl --failed --no-legend --plain | cut -d\" \" -f1); auditctl -s; ls /etc/ssh/sshd_config.d /etc/netplan /etc/cloud/cloud.cfg.d; ss -tulnH'")[1]
+    with open(OUT / "clone.txt", "a") as record:
+        record.write(f"\n### the hardened clone after a restart\n{said}\n")
+
+
+def sources(run, facts):
+    """Whether a first boot writes the apt sources again. The image's are set to fleet-cmdb's baseline (B3) before each."""
+    listed = "sed -n 's/^\\(Suites\\|Components\\): *//p' /etc/apt/sources.list.d/*.sources | tr ' ' '\\n' | sort -u | tr '\\n' ' '"
+    settings = "/etc/cloud/cloud.cfg.d"
+    for name, change in {
+        "sources-installer-file": f"test -f {settings}/curtin-preserve-sources.cfg",  # generalize.sh leaves it
+        "sources-no-file": f"rm {settings}/curtin-preserve-sources.cfg",  # as ADR 0020 plans
+        "sources-preserved": f"printf 'apt:\\n  preserve_sources_list: true\\n' > {settings}/90-apt-sources.cfg",
+    }.items():
+        code, before = ssh(run, f"sudo sh -ec \"{change}; sed -i -e 's/ resolute-backports//' -e 's/ multiverse//' /etc/apt/sources.list.d/ubuntu.sources; cloud-init clean\"; {listed}")
+        if "backports" in before or "multiverse" in before:
+            raise Stop(f"The apt sources couldn't be set (exit {code}): {before.strip()}")
+        boot = spike.wait_ssh(run)
+        ssh(run, "sudo", "systemctl", "reboot")
+        for _ in range(60):  # cloud-init makes new host keys
+            (OUT / "known_hosts").unlink(missing_ok=True)
+            with contextlib.suppress(Stop):
+                spike.wait_ssh(run, minutes=0.1, boot=boot)
+                break
+        else:
+            raise Stop("The clone didn't come back from a second first boot.")
+        ssh(run, "cloud-init status --wait", timeout=300)
+        after = ssh(run, listed)[1].strip()
+        facts[name] = f"{'as the image had them' if after == before.strip() else 'WRITTEN AGAIN'}: {after}"
+
+
+def pro(run, facts):
+    """Whether the Pro client knows the option that UBI-PRO plans. Without root or a token, so nothing can be attached."""
+    facts["pro-attach-assume-yes"] = ssh(run, "pro attach --assume-yes 2>&1 | tail -n 1")[1].strip()
+    facts["pro-attach-options"] = " ".join(re.findall(r"--[a-z-]+", ssh(run, "pro attach --help 2>&1")[1]))
+
+
+def questions(run, way):
+    """The whole run, its answers in the log, and whether every question got one."""
+    password, facts, stopped = secrets.token_hex(16), {}, None
+    settings = spike.Settings()
+    settings.password = password  # so that the scrubber hides it
+    run.save(id="ci", started=time.strftime("%Y-%m-%d"), network="a bridge of its own", host=f"not asked: {output('qemu-system-x86_64', '--version')[1].splitlines()[0]}",
+             guest_ids=["not asked: only the ESXi host knows"])
+    spike.QUESTIONS.append(QUESTION)
+    spike.make_key()
+    (OUT / "password").write_text(password)
+    spike.get_iso(run)
+    network()
+    try:
+        disk = build(run, way, password, facts)
+        clone(run, disk, settings, facts)
+    except Stop as stop:
+        stopped = spike.scrub(str(stop), settings)
+    with open(OUT / "clone.txt", "a") as record:
+        record.writelines(f"\nfact {name}: {' '.join(value.split())}" for name, value in facts.items())
+    spike.collect(run, settings, None)
+    answers = (OUT / "answers.txt").read_text()
+    say(answers.replace("```text\n", "").replace("\n```\n", ""))
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        Path(os.environ["GITHUB_STEP_SUMMARY"]).write_text(f"### Autoinstall over {way}\n\n{answers}")
+    missing = re.findall(r"^  ([\w.-]+): no answer$", answers, re.M)
+    if stopped or missing:
+        raise Stop(f"\nIt couldn't find out everything. {stopped or ''} Without an answer: {', '.join(missing) or 'none'}.")
+    say("\nEvery question has an answer.")
+
+
+def main(way):
+    os.umask(0o077)
+    try:
+        with spike.alone():
+            run = spike.Run()
+            if way == "iso":
+                found = spike.Findings()
+                run.save(iso="ubuntu.iso")
+                spike.find_iso(found, run)
+                if found.failed or not run["signature"].startswith("signed"):
+                    raise Stop("Ubuntu's list of checksums can't be trusted.")
+                with open(os.environ.get("GITHUB_OUTPUT", os.devnull), "a") as given:
+                    given.write(f"sha256={run['sha256']}\n")
+            else:
+                questions(run, way)
+    except Stop as stop:
+        say(str(stop))
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] not in (["iso"], ["cidata"], ["http"]):
+        sys.exit("Usage: ci.py iso|cidata|http")
+    sys.exit(main(sys.argv[1]))

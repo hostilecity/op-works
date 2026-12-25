@@ -4,7 +4,7 @@
 #   guest.sh scripts    runs base.sh and generalize.sh as they are, and records what they did   -> /run/spike/scripts.txt
 #   guest.sh clone      on the clone, to standard output
 # "fact <name>: <value>" lines answer a question; "### <name>" starts raw output. No command's failure stops it.
-# shellcheck disable=SC2012,SC2013 # file names and server names here have no spaces
+# shellcheck disable=SC2012,SC2013,SC2016 # file and server names here have no spaces; $nrconf is needrestart's own
 set -u
 export LC_ALL=C DEBIAN_FRONTEND=noninteractive
 DIR=/run/spike
@@ -30,15 +30,35 @@ leftovers() {
   raw "$1 var-lib-cloud" ls -la /var/lib/cloud
 }
 
+# What UBI-HARDEN wants gone, what goes with it, and whether that is something the image needs. Simulated only.
+UNWANTED="snapd lxd-installer ufw multipath-tools open-iscsi apport popularity-contest landscape-common"
+NEEDED="openssh-server cloud-init open-vm-tools nftables unattended-upgrades needrestart ubuntu-pro-client linux-generic"
+purge_list() {
+  # shellcheck disable=SC2086 # lists of names
+  present=$(installed $UNWANTED | awk '{ print $1 }' | tr '\n' ' ')
+  fact purge-installed "$present"
+  # shellcheck disable=SC2086
+  apt-get -s --autoremove purge $present > "$DIR/purge.txt" 2>&1
+  gone=$(sed -n 's/^Purg \([^ ]*\) .*/\1/p' "$DIR/purge.txt" | sort -u)
+  fact purge-removes "$gone"
+  taken=
+  for package in $NEEDED; do if printf '%s\n' "$gone" | grep -qx "$package"; then taken="$taken $package"; fi; done
+  fact purge-takes-needed "$taken"
+}
+
+names() { installed | awk '{ print $1 }' | sort -u; }
+
 component() { apt-cache policy "$1" 2> /dev/null | sed -n 's#^ *[0-9]* [^ ]* [^/ ]*/\([a-z]*\) amd64 Packages$#\1#p' | sort -u; }
 
 findings() {
   # Nothing else may take apt's lock while this reads and base.sh installs.
   systemctl stop apt-daily.timer apt-daily-upgrade.timer apt-daily.service apt-daily-upgrade.service unattended-upgrades.service > /dev/null 2>&1
 
+  fact build-cloud-init "$(cloud-init status 2>&1 | head -n 1), when Packer can first sign in"
   fact os "$(sed -n 's/^PRETTY_NAME="\(.*\)"/\1/p' /etc/os-release)"
   fact boot-line-semicolon "$(if grep -q 'spike=a;b' /var/log/spike-live.txt; then echo "kept, with single quotes in GRUB's console"; else echo 'lost'; fi)"
-  fact live-ssh "$(sed 1d /var/log/spike-live.txt 2> /dev/null | tr '\n' ' ') (ssh.socket, ssh.service, before early-commands stopped them)"
+  fact live-ssh "$(sed '1d; /^tools:/d' /var/log/spike-live.txt 2> /dev/null | tr '\n' ' ') (ssh.socket, ssh.service, before early-commands stopped them)"
+  fact live-vmware-tools "$(sed -n 's/^tools: //p' /var/log/spike-live.txt)"
   raw "live session" cat /var/log/spike-live.txt
 
   fact kernel-running "$(uname -r)"
@@ -70,6 +90,15 @@ findings() {
 
   fact needrestart "$(installed needrestart)"
   raw "needrestart" ls -laR /etc/needrestart
+  fact needrestart-mode "set to: $(cat /etc/needrestart/needrestart.conf /etc/needrestart/conf.d/*.conf 2> /dev/null | sed -n 's/^ *\$nrconf{restart} *= *\(.*\);.*/\1/p' | tail -n 1); apt's hook: $(grep -ho 'needrestart.*' /etc/apt/apt.conf.d/*needrestart* 2> /dev/null | tr '\n' ' ')"
+
+  purge_list
+  raw "purge, simulated" cat "$DIR/purge.txt"
+  fact apparmor "enabled: $(aa-enabled 2>&1), apparmor.service $(systemctl is-active apparmor)"
+  fact login-umask "$(sed -n 's/^UMASK[[:space:]]*//p' /etc/login.defs)"
+  fact pwquality "$(installed libpam-pwquality)"
+  fact rpctool "$(command -v vmware-rpctool), of $(dpkg -S "$(readlink -f "$(command -v vmware-rpctool)")" 2> /dev/null | cut -d: -f1)"
+  raw "listening" ss -tulnH
 
   fact time-service "chrony $(systemctl is-active chrony 2> /dev/null), systemd-timesyncd $(systemctl is-active systemd-timesyncd 2> /dev/null)"
   fact chrony "$(installed chrony)"
@@ -123,17 +152,25 @@ script() {
 
 scripts() {
   password=$DIR/build-password
+  # 2a: bcrypt, as Packer's bcrypt() makes it. 6: SHA-512 crypt, as the console's worker makes it.
+  form=$(getent shadow packer | cut -d: -f2 | cut -d'$' -f2)
   if login "$password"; then
-    fact password-hash "bcrypt, as Packer makes it, lets the user in"
+    fact password-hash "$(case $form in 2?) echo "bcrypt (\$$form\$), as Packer makes it," ;; 6) echo "SHA-512 crypt (\$6\$), as the console's worker makes it," ;; *) echo "form $form" ;; esac) lets the user in"
   else
     usermod -p "$(openssl passwd -6 -stdin < "$password")" packer
-    if login "$password"; then fact password-hash "bcrypt refused, SHA-512 crypt works"; else fact password-hash "neither bcrypt nor SHA-512 crypt let the user in"; fi
+    if login "$password"; then fact password-hash "form $form refused, SHA-512 crypt works"; else fact password-hash "neither form $form nor SHA-512 crypt let the user in"; fi
   fi
   rm -f "$password"
 
+  names > "$DIR/before.txt"
   script base.sh
+  names > "$DIR/base.txt"
+  fact base-removed "$(comm -23 "$DIR/before.txt" "$DIR/base.txt")"
+  fact time-after-base "chrony $(systemctl is-active chrony 2> /dev/null), systemd-timesyncd $(systemctl is-active systemd-timesyncd 2> /dev/null)"
   fact disk-used-after-base "$(df -BM --output=used / | tail -n 1)"
   script generalize.sh
+  names > "$DIR/generalize.txt"
+  fact generalize-removed "$(comm -23 "$DIR/base.txt" "$DIR/generalize.txt")"
   leftovers image
 
   # The installer's own hook (/etc/cloud/clean.d/99-installer) takes its netplan file away in cloud-init clean, and

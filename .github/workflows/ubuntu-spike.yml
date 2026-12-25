@@ -1,0 +1,69 @@
+# The Ubuntu 26.04 spike without the ESXi host (UBI-SPIKE, #163): installs from Ubuntu's own ISO in a VM, with the autoinstall
+# on a CD and over HTTP, runs the image's scripts, starts a clone and tries the hardening role on it, and prints the answers
+# (images/spike-ubuntu2604/ci.py). It fails only when a question got no answer: read the answers in each job's summary or log.
+# docs/backlog/specs/ubi-spike.md records them, and docs/runbooks/ubuntu-spike.md says what is left for the host.
+#
+# On a pull request that changes the spike or what it runs, and by hand. On GitHub's hosted runners only: no secret, no
+# credential, and nothing of the homelab's is reached. Not a required check.
+name: Ubuntu spike
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/ubuntu-spike.yml
+      - images/spike-ubuntu2604/**
+      - images/scripts/**
+      - images/files/**
+      - images/roles/**
+      - images/check-clone.sh
+      - images/keys/ubuntu-cdimage.gpg
+      - tf-config/modules/cloud-init/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ubuntu-spike-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TERRAFORM_VERSION: "1.17.3" # these two as in infra-ci.yml
+  ANSIBLE_CORE_VERSION: "2.20.7"
+
+jobs:
+  spike:
+    name: Autoinstall over ${{ matrix.autoinstall }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        autoinstall: [cidata, http]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+      - name: Install QEMU, dnsmasq and Ansible
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 seabios dnsmasq-base xorriso > /dev/null
+          python3 -m venv "$RUNNER_TEMP/ansible"
+          "$RUNNER_TEMP/ansible/bin/pip" install --quiet "ansible-core==$ANSIBLE_CORE_VERSION"
+          echo "$RUNNER_TEMP/ansible/bin" >> "$GITHUB_PATH"
+      - name: Find the newest ISO in Ubuntu's signed list
+        id: iso
+        run: images/spike-ubuntu2604/ci.py iso
+      # 2.7 GB, checked against the list again before it is used.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: images/spike-ubuntu2604/out/ubuntu.iso
+          key: ubuntu-iso-${{ steps.iso.outputs.sha256 }}
+      - name: Install, clone and ask
+        run: images/spike-ubuntu2604/ci.py "$AUTOINSTALL"
+        env:
+          AUTOINSTALL: ${{ matrix.autoinstall }}
