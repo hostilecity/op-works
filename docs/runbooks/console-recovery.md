@@ -24,7 +24,9 @@ All of this must be true **before** you need it. Without the first two, the cons
 | **The tidy change of the console's move is applied.** On 2026-12-24 it isn't (#517 was closed). Until it is, step 3.2 removes its file | `ls tf-config/tenants/op-works/import_console.tf` finds nothing. If it's there: [move-console-to-tenant.md](move-console-to-tenant.md), step 13 |
 | **An image is on your laptop**, newer than the last big change to `images/` | `shasum -a 256 -c VERSION.ova.sha256` says OK. Copy one after each image you promote, below |
 | **The console's address is reserved** | OPNsense, **Services → Kea DHCP → Kea DHCPv4**, Reservations: `10.27.192.19` |
-| **Your laptop can run Terraform** | `tf-config/bin/tf tenants/op-works init -input=false`, then `plan`: "No changes." So does `network` |
+| **Your laptop has the tools:** Terraform 1.17.3, Packer 1.10 or newer, Ansible, age and gcloud | `terraform version; packer version; ansible --version; age --version; gcloud --version` |
+| **Google is signed in,** for gcloud (`gcloud auth login`) and for Terraform's state (`gcloud auth application-default login`) | `gcloud storage ls gs://tf-state-hostilecity/tenants/` lists `op-works`, and the next row works |
+| **Your laptop can run Terraform**, with its credentials in `tf-config/terraform.tfvars` | `tf-config/bin/tf tenants/op-works init -input=false`, then `plan`: "No changes." So does `network` |
 | **Your laptop reaches the console's tenant** | With the VPN on, `ssh engineer@console-vm.hostilecity.net true` prints no error |
 | **Deploy's runner is on** | GitHub, **Settings, Actions, Runners**: it shows Idle |
 
@@ -41,12 +43,14 @@ The file is a few MB, not 0. Step 6.2 restores it as it is.
 **Copy the image,** with its name from **Images**:
 
 ```sh
+cd ~/console-backup
 V=debian13-2026-w52
 ssh engineer@console-vm.hostilecity.net "docker exec \$(docker ps -qf label=role=worker | head -1) cat /rails/storage/images/$V/$V.ova" > $V.ova
-shasum -a 256 $V.ova
+shasum -a 256 $V.ova | tee $V.ova.sha256
+cd -
 ```
 
-The sum is the **OVA SHA-256** on the image's page. Then `shasum -a 256 $V.ova > $V.ova.sha256`.
+**You see** the same sum as **OVA SHA-256** on the image's page.
 
 ### What to have in your password manager
 
@@ -78,18 +82,44 @@ Lost with its disk: its database, its OVAs, the other instances' SSH host keys, 
 
 ## Names used here
 
-Run everything from the repository's top folder, on an up-to-date `main`, with the VPN on.
+Run everything in one window, from the repository's top folder, on an up-to-date `main`, with the VPN on.
 
 ```sh
-setopt no_bang_hist interactive_comments      # zsh only, a Mac's shell
-ROOT=tenants/op-works                         # the console's Terraform root (console_vm in console/config/console.yml)
-DIR=tf-config/tenants/op-works                # its folder
-HOST=console-vm.hostilecity.net               # its DNS name
-ADDRESS=10.27.192.19                          # its reserved address, in op-works (10.27.192.16/28)
-SAFE=~/console-recovery; mkdir -p "$SAFE"; chmod 700 "$SAFE"   # holds secrets: never in the repository
+setopt no_bang_hist interactive_comments
 ```
 
-If `ssh engineer@$HOST` times out, go through lb: put this in `~/.ssh/config`. Ansible uses it too.
+That line is for zsh, a Mac's shell. In bash, leave it out. Then:
+
+```sh
+ROOT=tenants/op-works                         # the console's Terraform root (console_vm in console/config/console.yml)
+DIR=tf-config/tenants/op-works                # its folder
+CONSOLE=console-vm.hostilecity.net            # its DNS name
+ADDRESS=10.27.192.19                          # its reserved address, in op-works (10.27.192.16/28)
+SAFE=~/console-recovery; mkdir -p "$SAFE"; chmod 700 "$SAFE"   # holds secrets: never in the repository
+echo "$ROOT $DIR $CONSOLE $ADDRESS $SAFE"
+```
+
+**You see** `tenants/op-works tf-config/tenants/op-works console-vm.hostilecity.net 10.27.192.19`, then `console-recovery` in your home folder. **A new window needs both blocks again.**
+
+**The two key files.** Copy each from your password manager, then run its line. `pbpaste` is what you copied.
+
+```sh
+(umask 077; { pbpaste; echo; } > "$SAFE/age.key")       # after copying the age identity
+```
+
+```sh
+(umask 077; { pbpaste; echo; } > "$SAFE/deploy.key")    # after copying SSH_PRIVATE_KEY
+```
+
+```sh
+age-keygen -y "$SAFE/age.key"
+ssh-keygen -y -f "$SAFE/deploy.key"
+ls -l "$SAFE"
+```
+
+**You see** a line that starts with `age1`, one that starts with `ssh-`, and `-rw-------` for both files. Part B needs only the first key. A dump you took by hand needs neither.
+
+If `ssh engineer@$CONSOLE` times out, go through lb: put this in `~/.ssh/config`. Ansible uses it too.
 
 ```
 Host console-vm.hostilecity.net
@@ -167,7 +197,7 @@ Use your copy. **With none, your laptop builds one,** in about an hour: [images/
 4. **Reserve its IP address for the new card, before it starts.** OPNsense, **Services → Kea DHCP → Kea DHCPv4**, Reservations: change `10.27.192.19`'s MAC address to `00:50:56:3f:00:01`, or add it in `10.27.192.16/28`. **Apply**. Then nothing that uses the old address has to change.
 
    **You see** under **Leases DHCPv4** no live lease of `10.27.192.19`. If there's one, wait until it has run out.
-5. **Keys.** The new instance trusts only those in `admin_ssh_public_keys` (`tf-config/shared.tfvars`). On main that is yours and the console's worker's. Add Deploy's, for this apply only: `ssh-keygen -y -f DEPLOY_KEY_FILE` prints it.
+5. **Keys.** The new instance trusts only those in `admin_ssh_public_keys` (`tf-config/shared.tfvars`). On main that is yours and the console's worker's. Add Deploy's, for this apply only: `ssh-keygen -y -f "$SAFE/deploy.key"` prints it.
 6. Plan it and read it:
 
    ```sh
@@ -175,19 +205,27 @@ Use your copy. **With none, your laptop builds one,** in about an hour: [images/
    tf-config/bin/tf $ROOT plan -target=module.console -out="$SAFE/console.tfplan"
    ```
 
-   **You see** it create `module.console.vsphere_virtual_machine.this` on `t_op_works`'s network, update or create its DNS record, and say **0 to destroy**. It may also create `terraform_data.rebuild`. Anything else: stop.
+   **You see** it create `module.console.vsphere_virtual_machine.this` on `t_op_works`'s network, update or create its DNS record, and say **0 to destroy**. It may also create `terraform_data.rebuild`. **It must create the instance:** if it changes one, or does nothing, Terraform still holds the old one, and nothing new would be made. Do 3.1 again. Anything else: stop.
 7. Apply it, and look:
 
    ```sh
    terraform -chdir=$DIR apply "$SAFE/console.tfplan"
-   dig +short $HOST
-   ssh-keygen -R $HOST
-   ssh engineer@$HOST 'hostname -f; ip -4 -br addr; sudo -n true && echo sudo works; df -h /'
+   dig +short $CONSOLE
+   ssh-keygen -R $CONSOLE
    ```
 
-   **You see** `10.27.192.19` twice, the right name, "sudo works" and a disk of about 60 GB. Another address: wait until the old lease has run out, restart the instance in ESXi, then plan and apply again so its DNS record follows.
+   **You see** `10.27.192.19`.
+8. **Sign in, and check it is the new instance.** Its database password and your records go there next. Open its window in ESXi's host client first: its first start prints "SSH HOST KEY FINGERPRINTS" there. Then:
 
-**Now the tenant's rules,** on the new instance (`ssh engineer@$HOST`). In the list, put OPNsense's `address:port` (`opnsense_url` in your `terraform.tfvars`) and the mail server's (`SMTP_ADDRESS` in GitHub's `console` environment):
+   ```sh
+   ssh engineer@$CONSOLE 'hostname -f; ip -4 -br addr; sudo -n true && echo sudo works; df -h /'
+   ```
+
+   **ssh asks** whether you trust an ED25519 key. Say yes only if its `SHA256:...` is the one in ESXi's window. If the window no longer shows it, nobody can sign in there to look, since the image has no passwords. Then say yes only if OPNsense's **Leases DHCPv4** gives `10.27.192.19` to `00:50:56:3f:00:01`.
+
+   **You see** the right name, `10.27.192.19`, "sudo works" and a disk of about 60 GB. **Another address** in 7 or 8: wait until the old lease has run out, restart the instance in ESXi, then plan and apply again so its DNS record follows.
+
+**Now the tenant's rules,** on the new instance (`ssh engineer@$CONSOLE`). In the list, put OPNsense's `address:port` (`opnsense_url` in your `terraform.tfvars`) and the mail server's (`SMTP_ADDRESS` in GitHub's `console` environment):
 
 ```sh
 targets='
@@ -238,15 +276,20 @@ Open a pull request and merge it. It must be on main before the console runs: ma
 
 ### 5. Docker and PostgreSQL
 
+Type or paste `DATABASE_PASSWORD`, as in GitHub, then Enter. Nothing shows:
+
+```sh
+read -rs CONSOLE_DB_PASSWORD; export CONSOLE_DB_PASSWORD
+```
+
 ```sh
 cd ansible
 ansible-galaxy collection install -r requirements.yml
-read -rs CONSOLE_DB_PASSWORD; export CONSOLE_DB_PASSWORD       # DATABASE_PASSWORD, as in GitHub
-ansible-playbook playbook.yml --limit $HOST --tags docker,postgres
+ansible-playbook playbook.yml --limit $CONSOLE --tags docker,postgres
 cd ..
 ```
 
-**You see** `failed=0` at the end, and `ssh engineer@$HOST 'docker exec -u postgres postgres psql -Atc "select datname from pg_database"'` lists `console_production` and its `_cache`, `_queue` and `_cable`.
+**You see** `failed=0` at the end, and `ssh engineer@$CONSOLE 'docker exec -u postgres postgres psql -Atc "select datname from pg_database"'` lists `console_production` and its `_cache`, `_queue` and `_cable`.
 
 ### 6. The database, before the console starts
 
@@ -257,21 +300,21 @@ The order matters. If Deploy runs first, it fills the database with empty tables
    ```sh
    gcloud storage ls gs://BUCKET/pgdump/daily/console/console_production/ | tail -3
    gcloud storage cp gs://BUCKET/pgdump/daily/console/console_production/TIME.dump.age "$SAFE/"
-   age -d -i AGE_IDENTITY_FILE "$SAFE/TIME.dump.age" > "$SAFE/console.dump"
+   age -d -i "$SAFE/age.key" "$SAFE/TIME.dump.age" > "$SAFE/console.dump"
    ```
 
    **You see** `ls -lh "$SAFE/console.dump"` say a few MB, not 0.
 2. Restore it:
 
    ```sh
-   ssh engineer@$HOST 'docker exec -i -u postgres postgres pg_restore --no-owner --exit-on-error --role=console --dbname=console_production' < "$SAFE/console.dump"
+   ssh engineer@$CONSOLE 'docker exec -i -u postgres postgres pg_restore --no-owner --exit-on-error --role=console --dbname=console_production' < "$SAFE/console.dump"
    ```
 
    **You see** nothing: it prints only errors.
 3. **When was the backup?** This must print a date and time. Everything newer is unknown to the console:
 
    ```sh
-   BACKUP=$(ssh engineer@$HOST "docker exec -u postgres postgres psql -d console_production -Atc \"select to_char(max(occurred_at), 'YYYY-MM-DD HH24:MI:SS+00') from audit_events\""); echo "$BACKUP"
+   BACKUP=$(ssh engineer@$CONSOLE "docker exec -u postgres postgres psql -d console_production -Atc \"select to_char(max(occurred_at), 'YYYY-MM-DD HH24:MI:SS+00') from audit_events\""); echo "$BACKUP"
    ```
 4. **Write down what it doesn't know:** every merge since that changed `tf-config`, with its files, by the console or by hand. You need the list in [After, 3](#after-either-part).
 
@@ -284,9 +327,7 @@ The order matters. If Deploy runs first, it fills the database with empty tables
 
    ```sh
    LAST=$(git ls-remote origin 'refs/heads/console/change-*' | sed 's/.*change-//' | sort -n | tail -1); LAST=${LAST:-0}; echo "$LAST"
-   ssh engineer@$HOST "docker exec -i -u postgres postgres psql -d console_production -v ON_ERROR_STOP=1" <<SQL
-   select setval('change_requests_id_seq', greatest($LAST, (select coalesce(max(id), 1) from change_requests)));
-   SQL
+   echo "select setval('change_requests_id_seq', greatest($LAST, (select coalesce(max(id), 1) from change_requests)));" | ssh engineer@$CONSOLE 'docker exec -i -u postgres postgres psql -d console_production -v ON_ERROR_STOP=1'
    ```
 
 **You see** a number that is `$LAST` or more.
@@ -299,13 +340,13 @@ The order matters. If Deploy runs first, it fills the database with empty tables
    (cd ansible && ansible all --list-hosts) | tail -n +2 | tr -d ' ' | while read -r h; do
      ssh-keygen -F "$h" | grep -v '^#' || echo "no key for $h" >&2
    done > "$SAFE/known_hosts"
-   ssh engineer@$HOST 'docker volume create console_worker > /dev/null; D=$(docker volume inspect -f "{{.Mountpoint}}" console_worker)
+   ssh engineer@$CONSOLE 'docker volume create console_worker > /dev/null; D=$(docker volume inspect -f "{{.Mountpoint}}" console_worker)
      sudo install -d -o 1000 -g 1000 "$D" "$D/ssh" && sudo tee "$D/ssh/known_hosts" > /dev/null && sudo chown 1000:1000 "$D/ssh/known_hosts"' < "$SAFE/known_hosts"
    ```
 
-   For each `no key for`, compare the key with the instance's window in ESXi, as below, and `ssh` to it once. Then run this again.
+   For each `no key for`, `ssh` to it once, and check the key it shows: on lb (`ssh-keygen -F NAME`), if lb knows it, or in the instance's window in ESXi, if you can sign in there. The image has no passwords, so instances made from it take no sign-in there. Then run this again.
 2. In GitHub, the `console` environment's **variables**:
-   - `DEPLOY_KNOWN_HOSTS`: the output of `ssh-keyscan -H $HOST`. First compare `ssh-keyscan $HOST 2>/dev/null | ssh-keygen -lf -` with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` in the instance's window in ESXi. If `ssh-keyscan` prints nothing, run it on lb.
+   - `DEPLOY_KNOWN_HOSTS`: the output of `ssh-keyscan -H $CONSOLE`. First compare the ED25519 line of `ssh-keyscan $CONSOLE 2>/dev/null | ssh-keygen -lf -` with `ssh-keygen -lF $CONSOLE`, the key you checked in 3.8. If `ssh-keyscan` prints nothing, run it on lb.
    - `IMAGE_BUILD_HTTP` starts with `10.27.192.19:`. Nothing else holds the address while it's the same. With another one, change `IMAGE_BUILD_HTTP`, and `DEPLOY_HOST`, `ORIGIN_HOST` and `DB_HOST` if they hold it.
 3. Actions, **Deploy**, **Run workflow** on `main`, with **skip pause** ticked. It runs on lb's runner. Waiting for a runner for more than a minute: start the runner on lb.
 
@@ -318,8 +359,8 @@ Go on to [After either part](#after-either-part).
 1. **Stop Deploys, then the console.** GitHub, Actions: cancel any waiting **Deploy**, and merge nothing until step 5 is done: a Deploy starts a new worker. Then stop web and worker, and note the two names:
 
    ```sh
-   ssh engineer@$HOST 'docker ps --filter label=service=console --format "{{.Names}}"'
-   ssh engineer@$HOST 'docker stop WORKER_NAME WEB_NAME'
+   ssh engineer@$CONSOLE 'docker ps --filter label=service=console --format "{{.Names}}"'
+   ssh engineer@$CONSOLE 'docker stop WORKER_NAME WEB_NAME'
    ```
 2. **Set the damaged data aside.** Never delete it yet.
    - **PostgreSQL answers** (`docker exec -u postgres postgres psql -c '\l'`): on the instance,
@@ -332,7 +373,7 @@ Go on to [After either part](#after-either-part).
      ```
 
      The queue goes too: its jobs belong to the lost records. A database that's already gone only needs `createdb`.
-   - **PostgreSQL doesn't start:** `docker stop postgres && sudo mv /opt/postgres/data /opt/postgres/data.broken` on the instance (its folder is on the PostgreSQL tab if you chose a volume), then [step A5](#5-docker-and-postgresql).
+   - **PostgreSQL doesn't start:** `docker stop postgres && sudo mv /opt/postgres/data /opt/postgres/data.broken` on the instance, then [step A5](#5-docker-and-postgresql). **If its data is on a volume** (`data_volume` in its services file), it's `sudo mv /srv/VOLUME/postgresql/17 /srv/VOLUME/postgres.broken` instead. Leave no copy inside `postgresql/`: step A5 would take it for a live database and stop.
 
    **You see** `docker exec -u postgres postgres psql -c '\l'` list an empty `console_production` and `console_production_queue`, owned by `console`.
 3. **Restore:** [step A6](#6-the-database-before-the-console-starts), all of it.
@@ -352,9 +393,26 @@ Then [After either part](#after-either-part).
    | A file in the list | Until it's put right | How |
    |---|---|---|
    | `instance_NAME.tf`, `instance_NAME.services.yml` | Change nothing on that instance | Press **Refresh** on Instances (5, below): the plan reads both from main |
+   | `instance_NAME.services.yml`, where `data_volume` changed: PostgreSQL's data was moved | **Don't rebuild or retire that instance, or detach or delete its volumes.** The console doesn't know of the move, so it wouldn't refuse, and the data may still be on the old disk | Below |
    | `access_tenant_NAME.tf` | Change no rule of that tenant | Add every missing rule again, all in **one** waiting change. Approve it only when its pull request takes out no rule you still want. Replacing one with the same rule is fine |
    | `generated/tenants.tfvars`, and a tenant's own `backend.tf` | Create and delete no tenant | No way yet. The console would write the file without that tenant, but the plan check refuses to remove its network, so the request fails and nothing changes. Ask for help on #174 |
    | Anything else (`*.tunnel.tf`, `access_control_*`, `volumes_*`) | Change nothing it's about | No way yet. The same |
+
+   **A PostgreSQL move newer than the backup.** This lists the changes that moved one, or placed a new one:
+
+   ```sh
+   git log origin/main --since="$BACKUP" --first-parent -m -G'data_volume' --format='%n%h %s' --name-only -- 'tf-config/*.services.yml'
+   ```
+
+   For each instance it names, ask the instance where the data is, with its DNS name for `NAME`:
+
+   ```sh
+   ssh engineer@NAME 'systemctl is-active opw-postgres-move opw-postgres-move-recover; docker inspect postgres' | grep -E '^[a-z]+$|"Source": "(/srv|/opt/postgres/data)'
+   ```
+
+   - **You see** `active` or `activating` on either of the first two lines: a move still runs. Wait, and ask again.
+   - **Neither, and `Source` fits main:** `/srv/VOLUME/postgresql/17` for `data_volume: VOLUME`, `/opt/postgres/data` for none. There's nothing to put right.
+   - **Neither, and `Source` doesn't fit main:** the move stopped, and the data never left. On GitHub, **Revert** the move's pull request and merge that, then press **Refresh**. Until it's merged, change nothing on that instance.
 
    The console's list of static MAC addresses is as old as the backup too, but it skips any that an instance on main has.
 
@@ -363,7 +421,7 @@ Then [After either part](#after-either-part).
 
    ```sh
    grep -hoE '/rails/storage/images/[^"]+\.ova' tf-config/projects/*/instance_*.tf tf-config/tenants/*/instance_*.tf | sort -u | while read -r p; do
-     ssh engineer@$HOST "docker exec -i \$(docker ps -qf label=role=worker | head -1) sh -c 'mkdir -p ${p%/*} && cat > $p'" < /absolute/path/VERSION.ova
+     ssh engineer@$CONSOLE "docker exec -i \$(docker ps -qf label=role=worker | head -1) sh -c 'mkdir -p ${p%/*} && cat > $p'" < /absolute/path/VERSION.ova
    done
    ```
 
@@ -376,7 +434,7 @@ Then [After either part](#after-either-part).
 8. **The fleet agent.** The old one was enrolled by hand, so retire its host in fleet-cmdb yourself. Then install it from the console's Services tab.
 9. **Autostart.** In part A, turn it on for the new instance in ESXi (**Actions**, **Autostart**, **Enable**), or the console stays off when the host restarts.
 10. **An image on your laptop,** if you used the last one: [Before a disaster](#before-a-disaster).
-11. After a normal day: delete `console-old`, the `_broken` databases or `data.broken`, and `$SAFE`. Add how long this took, and what was wrong here, to #174.
+11. After a normal day: delete `console-old`, the `_broken` databases, `data.broken` or `postgres.broken`, and `$SAFE`. Add how long this took, and what was wrong here, to #174.
 
 ## No backup
 
@@ -400,11 +458,12 @@ A rehearsal is a second instance made by this runbook, never on the console's ad
 | Your saved keys | | That each is there, complete, and the one in use |
 | An image from your laptop (A2) | The console builds with the same template | That a build VM on Protected Network reaches your laptop, on the VPN or your home network |
 | Making it from your laptop (A3) | The console makes instances from an image the same way, with a static MAC address | From your laptop, in `op-works`, and that it takes its reserved address the first time |
+| Checking the new SSH key (A3.8) | cloud-init prints its fingerprint at the first start, by default | That ESXi's window shows it long enough to read |
 | Taking `ovf_path` out (A4) | A spike (#239) saw the plan run without the image | That it says "No changes." |
 | Docker, PostgreSQL, Deploy (A5, A7) | Each works on its own | On a console made from today's hardened image: its firewall, the page through the tunnel, the preseed server |
 | The restore (A6) | The console's own **Restore** runs the same command | Into `console_production`, and the web container starting on it |
 | The change numbers (A6) | The command, on a scratch database | On a real one |
 | SSH keys (A7), a new queue and a new PostgreSQL folder (B2) | From reading the code | All of it |
-| Rules put back (After, 3), stand-in images (After, 4) | From reading the code, and the same spike | All of it |
+| Rules put back, and a PostgreSQL move the console doesn't know (After, 3), stand-in images (After, 4) | From reading the code, and the same spike | All of it |
 | Provider packages fetched on an empty disk (After, 5) | The worker does it for one new version | For every provider at once, through `op-works`'s rules |
 | No backup | | All of it |
