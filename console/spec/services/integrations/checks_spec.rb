@@ -73,7 +73,19 @@ RSpec.describe Integrations::Check do
       stub_request(:get, "#{api}/zones/id-hostilecity.com/dns_records?name=*.hostilecity.com").to_return(json({ result: [ { name: "*.hostilecity.com", type: "MX" }, { name: "a.hostilecity.com", type: "A" } ] }))
       expect(outcome.results.filter_map { _1["zone"] }.to_h { _1.values_at("name", "wildcard") }).to eq("homealert.app" => "yes", "hostilecity.com" => nil)
       expect(wildcard).to have_been_requested.once
-      expect(a_request(:get, %r{/dns_records})).to have_been_made.twice
+      expect(a_request(:get, %r{/dns_records\?name=})).to have_been_made.twice
+    end
+
+    it "records the hostnames a tunnel serves, for Add route, and nothing when it can't read them all (TUNNEL-ROUTE-TAKEOVER)" do
+      zones("homealert.app", "hostilecity.com")
+      target = "11111111-2222-3333-4444-555555555555.cfargotunnel.com"
+      listed = ->(zone, body, **more) { stub_request(:get, "#{api}/zones/id-#{zone}/dns_records?per_page=1000&proxied=true&type=CNAME").to_return(json(body, **more)) }
+      listed.("homealert.app", { result: [ { name: "app.homealert.app", content: target, proxied: true }, { name: "x.homealert.app", content: "example.net", proxied: true }, { name: "y.homealert.app", content: target, proxied: false } ], result_info: { total_pages: 1 } })
+      listed.("hostilecity.com", { result: [ { name: "a.hostilecity.com", content: target, proxied: true } ], result_info: { total_pages: 2 } })
+      expect(outcome.results.filter_map { _1["zone"] }.to_h { _1.values_at("name", "tunneled") }).to eq("homealert.app" => { "app.homealert.app" => target }, "hostilecity.com" => nil)
+      listed.("homealert.app", { errors: [] }, status: 403)
+      again = described_class.for(integration, credential:, log:).call
+      expect(again.results.filter_map { _1["zone"] }.map { _1["tunneled"] }).to eq([ nil, nil ])
     end
 
     it "fails a zone it can't look up by name: the token lacks Zone Read, which every plan needs" do

@@ -12,6 +12,7 @@ route of an instance in maintenance goes to the maintenance page on this instanc
     tunnel_state.py look  <json>    before a maintenance run: whether the page is needed, changing nothing
     tunnel_state.py turn  <json>    a maintenance run: one name added or removed, cloudflared restarted
     tunnel_state.py read            what is so now, changing nothing
+    tunnel_state.py serves <json>   whether cloudflared serves these hostnames and is connected, changing nothing
 
 plan and apply take {"tunnel", "routes", "copy", "renamed"}. copy: the names the console has in maintenance, or null from
 a laptop. It is used only for an instance that had no route here before, and when there is no file (a rebuilt instance).
@@ -358,8 +359,21 @@ def read():
     return {"file": "there", "names": state["maintenance"], "renamed": state["renamed"], "matches": config == render(state), "loaded": loaded(), "ready": ready(), "page": page_answers()}
 
 
+def serves(given):
+    """Before a hostname's DNS record moves to this tunnel: cloudflared here has its route loaded, and is connected."""
+    state = load()
+    missing = sorted(set(given["hostnames"]) - {route["hostname"] for route in (state or {"routes": []})["routes"]})
+    if missing:
+        raise Stop("no_route", f"no route on this tunnel for {', '.join(missing)}")
+    if read_config() != render(state):
+        raise Stop("not_loaded", "cloudflared's configuration isn't what the routes say")
+    if not wait_for(lambda: loaded() and ready(), READY_WAIT):
+        raise Stop("not_connected", "cloudflared isn't connected with its routes as they are now")
+    return {"serves": True}
+
+
 def main(argv):
-    commands = {"plan": plan, "apply": apply, "look": look, "turn": turn}
+    commands = {"plan": plan, "apply": apply, "look": look, "turn": turn, "serves": serves}
     try:
         found = read() if argv[1:] == ["read"] else {"stale": not loaded()} if argv[1:] == ["stale"] else commands[argv[1]](json.loads(argv[2]))
     except Stop as stop:

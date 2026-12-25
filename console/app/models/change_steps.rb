@@ -441,11 +441,13 @@ class ChangeSteps
     [ ("shut_down" if restarts), "grow_disk", ("start_instance" if restarts), "grow_filesystem" ].compact
   end
 
+  # A move of data has steps of its own (MOUNT-MOVE). A record taken over moves last, once the tunnel serves its hostname (TUNNEL-ROUTE-TAKEOVER).
   def services_plan
     return data_move.cancel? ? %w[update_services] : %w[copy_data stop_service copy_changes start_moved] if @change.moves_data?
+    return [ "update_services", "check_tunnel", ("update_tunnel" unless @change.tunnel_settled?) ].compact if @change.takes_over.any?
 
     [ *([ "uninstall_agent", FLEET ] if @change.removes_agent?), ("stop_tunnel" if @change.removes_tunnel?), ("remove_runner" if @change.removes_runner?),
-      ((@change.removes_tunnel? ? "delete_tunnel" : "update_tunnel") if @change.tunnel?), "update_services" ].compact
+      ((@change.removes_tunnel? ? "delete_tunnel" : "update_tunnel") if @change.tunnel? && !@change.tunnel_settled?), "update_services" ].compact
   end
 
   # The instance's services as main has them: in the source until a move's records have moved.
@@ -518,7 +520,8 @@ class ChangeSteps
     "copy_changes" => [ "Copy the last changes" ],
     "rename_rules" => [ "Update access rules" ],
     "final_checks" => [ "Final checks", "finish the final checks" ], "grow_disk" => [ "Grow the disk" ], "grow_filesystem" => [ "Grow the filesystem" ], "grow_root" => [ "Grow the filesystem" ], "delete_disk" => [ "Delete the disk" ],
-    "uninstall_agent" => [ "Uninstall the agent" ], "stop_tunnel" => [ "Stop the tunnel" ], "remove_runner" => [ "Remove the runner" ], "update_tunnel" => [ "Update the tunnel in Cloudflare" ],
+    "uninstall_agent" => [ "Uninstall the agent" ], "stop_tunnel" => [ "Stop the tunnel" ], "remove_runner" => [ "Remove the runner" ], "check_tunnel" => [ "Check that the tunnel is connected" ],
+    "update_tunnel" => [ "Update the tunnel in Cloudflare" ],
     "delete_tunnel" => [ "Delete it in Cloudflare", "delete the tunnel in Cloudflare" ], "update_firewall" => [ "Update the firewall" ], "save_list" => [ "Save the list" ],
     FLEET => [ "Retire its host in fleet-cmdb" ], "delete_tenant" => [ "Delete the tenant" ], "tidy_up" => [ "Finish tidying up" ], "release_hold" => [ "Release the hold" ]
   }.freeze

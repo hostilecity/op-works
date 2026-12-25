@@ -641,6 +641,46 @@ class MaintenanceRunTest(unittest.TestCase):
         self.assertEqual(self.on.state.read(), {"file": "there", "names": ["web-1"], "renamed": "", "matches": True, "loaded": True, "ready": True, "page": True})
 
 
+class ServesTest(unittest.TestCase):
+    """Before a hostname's DNS record moves to this tunnel (TUNNEL-ROUTE-TAKEOVER)."""
+
+    def setUp(self):
+        self.instance = Instance(self)
+
+    def refused(self, *hostnames):
+        with self.assertRaises(self.instance.state.Stop) as stop:
+            self.instance.state.serves({"hostnames": list(hostnames)})
+        return stop.exception.outcome
+
+    def test_only_what_cloudflared_has_loaded_and_is_connected_with(self):
+        self.assertEqual(self.refused("app.example.net"), "no_route")  # nothing applied yet
+        self.instance.services([SHOP])
+        self.assertEqual(self.refused("shop.example.net", "app.example.net"), "no_route")
+        self.instance.services([SHOP, APP])
+        steps = list(self.instance.steps)
+        self.assertEqual(self.instance.state.serves({"hostnames": ["shop.example.net", "app.example.net"]}), {"serves": True})
+        self.assertEqual(self.instance.steps, steps)
+
+    def test_not_before_its_restart_nor_while_it_isnt_connected(self):
+        self.instance.services([SHOP])
+        self.instance.state.apply({"tunnel": TUNNEL, "routes": [SHOP, APP], "copy": None, "renamed": []})
+        self.assertEqual(self.refused("app.example.net"), "not_connected")
+        self.instance.restart()
+        self.instance.connects = lambda text: False
+        self.assertEqual(self.refused("app.example.net"), "not_connected")
+        self.instance.connects = lambda text: True
+        self.instance.state.write_config(self.instance.config.replace("app.example.net", "old.example.net"))
+        self.assertEqual(self.refused("app.example.net"), "not_loaded")
+
+    def test_the_play_fails_unless_it_says_so(self):
+        play = yaml.safe_load((ROOT / "tunnel_ready.yml").read_text())[0]
+        task = play["tasks"][-1]
+        self.assertIn("tunnel_state.py serves", task["ansible.builtin.script"]["cmd"])
+        for stdout, fails in {'{"serves": true}': False, '{"outcome": "not_connected", "why": "x"}': True, "": True}.items():
+            found = Templar(loader=DataLoader(), variables={"tunnel_ready_found": {"stdout": stdout}}).template(trust_as_template("{{ " + task["failed_when"] + " }}"))
+            self.assertIs(found, fails, stdout)
+
+
 class CommandTest(unittest.TestCase):
     def test_prints_one_object_and_fails_only_a_services_run(self):
         on = Instance(self)

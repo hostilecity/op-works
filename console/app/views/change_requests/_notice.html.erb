@@ -37,6 +37,9 @@
       <%# A step has its own log, below. %>
       <% if page.steps.none? && (log = change.latest_run) %><%= link_to "View log", run_path(log) %><% end %>
       <% if page.try_again? %><span class="chg-small"><%= page.detach ? page.detach.beside : page.power_off_at ? "Starts #{page.name} first, then asks you to approve the rest." : "Checks it again, then asks you to approve." %></span><% end %>
+      <% if change.stopped_takeover? && (instance = Instance.current.find_by(tenant: change.root, name: change.instance_name)) %>
+        <%= link_to "Remove the route", instance_path(instance, tab: ServiceCatalog::TUNNEL, route: "remove", hostname: change.takes_over.keys.first), id: "remove_stopped_route" %>
+      <% end %>
     </div>
   <% end %>
 </section>

@@ -42,10 +42,11 @@
           <ul class="list" role="list">
             <% routes.each do |route| %>
               <% going = removed.include?(route["hostname"]) %>
-              <% words, css, note = tunnel_dns(read, route["hostname"], pending: ("Change ##{pending.id} removes it" if going)) %>
+              <% stopped = pending&.stopped_takeover? && pending.takes_over.key?(route["hostname"]) %>
+              <% words, css, note = stopped ? [ "Not finished", "warn", "Change ##{pending.id} stopped" ] : tunnel_dns(read, route["hostname"], pending: ("Change ##{pending.id} removes it" if going)) %>
               <li class="tn c-rt" id="route_<%= route["hostname"].parameterize %>">
                 <div class="who"><%= list_tile(:internet, service_dot_color(css)) %><span><strong><%= route["hostname"] %></strong> <small>to <%= route["vm"] %> · <%= route["port"] %>, <%= route["scheme"].upcase %><%= " · retired" if current_names.exclude?(maintenance_board.renaming.fetch(route["vm"], route["vm"])) %></small></span></div>
-                <div class="sta"><%= service_dot(words, css, detail: note, path: (change_request_path(pending) if going)) %></div>
+                <div class="sta"><%= service_dot(words, css, detail: note, path: (change_request_path(pending) if going || stopped)) %></div>
                 <div class="act"><%= row_menu(route["hostname"]) do %>
                   <li><%= link_to "Edit", instance_path(instance, tab: entry.name, route: "edit", hostname: route["hostname"]), id: "route_#{route["hostname"].parameterize}_edit", "aria-label": "Edit #{route['hostname']}" %></li>
                   <li><%= link_to "Remove", instance_path(instance, tab: entry.name, route: "remove", hostname: route["hostname"]), id: "route_#{route["hostname"].parameterize}_remove", class: "bad", "aria-label": "Remove #{route['hostname']}" %></li>

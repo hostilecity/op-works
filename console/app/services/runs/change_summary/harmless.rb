@@ -131,13 +131,13 @@ module Runs
         id.present? && [ plan.variable("cloudflare_account_id"), @change.tunnel_values.to_h["account_id"] ].compact.include?(id)
       end
 
-      def route?(action) = action.address.match?(/\Amodule\.tunnel_[^.]+\.cloudflare_record\.route\[/)
+      def route?(action) = action.address.match?(/\Amodule\.tunnel_[^.]+\.cloudflare_record\.route\[/) || Generated::TunnelFile.hostname_at(action.address).present?
 
       def allows?(action) = action.address.match?(/\.cloudflare_zero_trust_access_policy\.allow\[/)
 
-      # Whether a record's content is the ID of the tunnel in its own module.
+      # Whether a record's content is the ID of the tunnel in its own module, or for one taken over, of the change's.
       def this_tunnel?(action, content)
-        id = plan_of(action).resources_of("cloudflare_zero_trust_tunnel_cloudflared")["#{action.address[/\Amodule\.[^.]+/]}.cloudflare_zero_trust_tunnel_cloudflared.this"].to_h["id"]
+        id = plan_of(action).resources_of("cloudflare_zero_trust_tunnel_cloudflared")["#{action.address[/\Amodule\.[^.]+/] || "module.tunnel_#{@name}"}.cloudflare_zero_trust_tunnel_cloudflared.this"].to_h["id"]
         id.present? && content == "#{id}.cfargotunnel.com"
       end
 

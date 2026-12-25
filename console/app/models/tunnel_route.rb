@@ -33,6 +33,14 @@ class TunnelRoute
 
   def request = (@request ||= ServicesRequest.new(instance:))
 
+  # Why the dialog can't open a change, or nil. Remove may, of a route whose takeover stopped (TUNNEL-ROUTE-TAKEOVER).
+  def refusal = blocked.refusal
+
+  def open_change = blocked.pending_change
+
+  # The stopped change that a Remove takes the place of, or nil.
+  def stopped = blocked.stopped_takeover
+
   # The tunnel's inputs as main has them, and its routes, sorted by hostname.
   def tunnel = request.current[ServiceCatalog::TUNNEL]
 
@@ -45,6 +53,13 @@ class TunnelRoute
 
   # The zones Add route offers: the tunnel's, when the Cloudflare token can edit it.
   def zones = Integrations::Cloudflare.zones.to_a.map(&:name) & [ dns_zone ].compact
+
+  # The zone's hostnames on another tunnel when Cloudflare was last tested: { hostname => target }. Adding one moves it here
+  # (TUNNEL-ROUTE-TAKEOVER); the change says what its record is when it is planned.
+  def elsewhere = Integrations::Cloudflare.zones.to_a.find { _1.name == dns_zone }&.tunneled.to_h.except(*routes.map { _1["hostname"] })
+
+  # Where the route's record pointed before it was taken over, or nil for one the console made.
+  def pointed_to = request.tunnel_on_main.to_h.dig("takeovers", hostname, "from")
 
   # The instances a route may reach: every current one.
   def targets = Instance.current.order(:name).pluck(:name).uniq
@@ -71,6 +86,10 @@ class TunnelRoute
 
   private
 
+  def blocked = operation == "remove" && existing ? changed : request
+
+  def changed = @changed ||= ServicesRequest.new(instance:, services: request.current.merge(ServiceCatalog::TUNNEL => tunnel.except("routes").merge(new_routes.any? ? { "routes" => new_routes } : {})))
+
   def operation_known
     errors.add(:base, "That isn't a route operation.") unless OPERATIONS.include?(operation)
     errors.add(:base, "Cloudflare Tunnel isn't on #{instance.name}.") unless tunnel
@@ -94,7 +113,7 @@ class TunnelRoute
   end
 
   def request_fits
-    @request = ServicesRequest.new(instance:, services: request.current.merge(ServiceCatalog::TUNNEL => tunnel.except("routes").merge(new_routes.any? ? { "routes" => new_routes } : {})))
+    @request = changed
     @request.errors.each { errors.add(:base, _1.message) } unless @request.valid?
   end
 

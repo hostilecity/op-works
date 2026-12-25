@@ -183,7 +183,8 @@ class ChangeRequest < ApplicationRecord
         [ :write, Generated::TenantAccessFile.new(tenant: values.fetch("tenant"), state: values.fetch("state")) ]
       elsif file.key?("tunnel")
         values = file.fetch("tunnel")
-        [ :write, Generated::TunnelFile.new(tenant: root, **values.slice("name", "tunnel_name", "account_id", "dns_zone", "routes").symbolize_keys, **moved_from(file)) ]
+        [ :write, Generated::TunnelFile.new(tenant: root, **values.slice("name", "tunnel_name", "account_id", "dns_zone", "routes").symbolize_keys, **moved_from(file),
+                                             takeovers: values["takeovers"].to_h.transform_values { _1["record"] }, let_go: values["leaving"].to_h.select { |_, record| record["kept"] }.keys) ]
       elsif file.key?("volumes")
         values = file.fetch("volumes")
         volumes = Array(values.fetch("volumes"))
@@ -489,6 +490,62 @@ class ChangeRequest < ApplicationRecord
 
   # The tunnel file's values a services change writes, or nil.
   def tunnel_values = %w[services rename].include?(kind) ? files.find { _1.key?("tunnel") }&.fetch("tunnel") : nil
+
+  # The DNS records a services change takes over from another tunnel (TUNNEL-ROUTE-TAKEOVER), as Cloudflare had them when it was
+  # planned: { hostname => { "record" => their import ID, "from" => the target they had } }. The worker finds them.
+  def takes_over = tunnel_values.to_h["takeovers"].to_h.slice(*Array(tunnel_values.to_h["taking"]))
+
+  # The records taken over before whose routes this change removes: the same, with "kept", whether the record is left as it
+  # is, since it points to another tunnel again ("now").
+  def leaves_records = tunnel_values.to_h["leaving"].to_h
+
+  # A merged takeover whose apply stopped: Plan again finishes it, or a change that removes its routes takes its place
+  # (ServicesRequest#stopped_takeover).
+  def stopped_takeover? = failed? && merged? && takes_over.any?
+
+  # The changes of these roots whose routes are on main while their records may not have moved: merged, never applied, and
+  # still what wrote their tunnel's file. Superseded ones too, until the change that takes the routes out is merged.
+  def self.unfinished_takeovers(roots)
+    where(kind: "services", root: roots).where.not(merged_at: nil).where.not(state: "applied").order(:id)
+      .select { |change| change.takes_over.any? && ServicesRequest.tunnel_change_on_main(change.root, change.instance_name) == change && !change.tunnel_retired? }
+  end
+
+  # Whether a retire of its instance took its tunnel's file off main since: the import went with it.
+  def tunnel_retired? = self.class.where(kind: "retire", root:, merged_at: merged_at..).any? { _1.instance_name == instance_name && _1.deletes_tunnel? }
+
+  # The takeovers a retire's apply ends: those of its instance that stopped, also one that was planned again and waits.
+  def stopped_takeovers_retired
+    return [] unless kind == "retire" && deletes_tunnel?
+
+    self.class.where(kind: "services", state: %w[failed waiting_for_approval], target_path: Generated::ServicesFile.path_for(root, instance_name)).select(&:stopped_or_retried_takeover?)
+  end
+
+  # Merged and planned again, or stopped.
+  def stopped_or_retried_takeover? = merged? && !applied? && takes_over.any?
+
+  # Whether Terraform has nothing to do for its tunnel, as its last plan found (Runs::TunnelWork#settled?).
+  def tunnel_settled? = tunnel_values.to_h["settled"] == true
+
+  # Those of these that this change could finish unseen: there may be several in a root. Not the takeover itself, one that takes its routes out, or a
+  # retire of its instance, whose tunnel file goes, and the import with it.
+  def unfinished_takeovers = self.class.unfinished_takeovers(roots).reject { _1 == self || ends_takeover?(_1) }
+
+  def ends_takeover?(open)
+    return open.root == root && open.instance_name == instance_name if kind == "retire" && deletes_tunnel?
+
+    open.target_path == target_path && (open.takes_over.keys - leaves_records.keys).empty?
+  end
+
+  # Why this change must wait for one of them, or nil.
+  def unfinished_takeover_refusal(open = unfinished_takeovers.first)
+    return unless open
+
+    hosts = open.takes_over.keys.to_sentence
+    return "Change ##{open.id} hasn't finished moving #{hosts} to #{open.instance_name}'s tunnel: finish it first, or remove the route there" unless open.superseded?
+    return "Change ##{open.superseded_by_id} takes #{hosts} off #{open.instance_name}'s tunnel: finish it first" if open.superseded_by&.then { OPEN.include?(_1.state) }
+
+    "#{hosts} hasn't moved to #{open.instance_name}'s tunnel: remove its route there first"
+  end
 
   # Whether it is a services change that removes Cloudflare Tunnel: its apply stops cloudflared, then Terraform destroys the tunnel.
   def removes_tunnel? = uninstalls.include?(ServiceCatalog::TUNNEL)
@@ -977,8 +1034,9 @@ class ChangeRequest < ApplicationRecord
   def superseded!(by:, actor:, close: true)
     said = failure.to_s.strip
     said += "." unless said.empty? || said.end_with?(".")
+    was = superseded? ? state_previously_was : state # its file's one place among the open changes was given up first
     update!(state: "superseded", superseded_by: by, replan_head_sha: nil, joined_from: nil, failure: "#{said} Superseded by change ##{by.id}.".strip.first(1000))
-    Audit.record(actor:, action: Audit::Actions::CHANGE_SUPERSEDED, target: self, changes: { "state" => %w[failed superseded], "superseded_by" => by.id })
+    Audit.record(actor:, action: Audit::Actions::CHANGE_SUPERSEDED, target: self, changes: { "state" => [ was, "superseded" ], "superseded_by" => by.id })
     close_pull!(actor:) if close
     mount_by_run!(actor:) if unmounted?
   end

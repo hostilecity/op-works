@@ -387,6 +387,7 @@ RSpec.describe "Moving a service's data" do
       expect(back.from).to eq("data")
       change = back.submit!(actor: operator)
       expect(stopped.reload).to have_attributes(state: "superseded", superseded_by: change)
+      expect(AuditEvent.where(action: Audit::Actions::CHANGE_SUPERSEDED).last.changeset["state"]).to eq(%w[failed superseded])
       expect(change.files.first.dig("services", "services")).to eq(services)
       answers("check", { "state" => "moved", "old" => nil })
       answers("copy", { "state" => "moved", "old" => nil })

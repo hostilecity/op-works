@@ -191,16 +191,5 @@ class MountMoveRequest
     private
 
     def moves?(role, input) = role == @service_moved && input == @input
-
-    def open_change
-      return @open_change if defined?(@open_change)
-
-      @open_change = ServicesRequest.instance_method(:pending_change).bind_call(self)
-    end
-
-    def reset_checks
-      super
-      remove_instance_variable(:@open_change) if defined?(@open_change)
-    end
   end
 end

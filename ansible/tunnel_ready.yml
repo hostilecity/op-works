@@ -1,0 +1,32 @@
+---
+# Whether cloudflared on one host serves the hostnames it is given and is connected to Cloudflare (TUNNEL-ROUTE-TAKEOVER):
+# the console's worker asks after it has applied the routes, before it moves the hostnames' DNS records to this tunnel.
+#
+#   ansible-playbook tunnel_ready.yml --limit <host> --extra-vars '{"tunnel_ready_hostnames": ["app.example.net"]}'
+#
+# It changes nothing, and fails when it isn't so within a minute.
+- name: Check that the tunnel serves its new routes
+  hosts: cloudflare_tunnel
+  remote_user: engineer
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Refuse more than one host, or no hostname
+      ansible.builtin.assert:
+        that:
+          - ansible_limit is defined
+          - ansible_play_hosts_all | length == 1
+          - tunnel_ready_hostnames | length > 0
+          - tunnel_ready_hostnames | reject('match', '^[a-z0-9.-]{1,253}$') | list | length == 0
+        fail_msg: Name exactly one host with --limit, and tunnel_ready_hostnames, the hostnames it must serve.
+        quiet: true
+
+    - name: Wait until cloudflared serves them and is connected
+      ansible.builtin.script:
+        cmd: >-
+          roles/cloudflare_tunnel/files/tunnel_state.py serves
+          {{ {'hostnames': tunnel_ready_hostnames} | to_json | quote }}
+        executable: python3
+      register: tunnel_ready_found
+      changed_when: false
+      failed_when: (tunnel_ready_found.stdout | default('{}', true) | from_json).serves | default(false) is not true

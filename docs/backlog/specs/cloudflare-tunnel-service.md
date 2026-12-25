@@ -99,7 +99,7 @@ Each add, edit or remove of a route is **one change** to two generated files in 
 2. **Remove:** Terraform destroys the record; Ansible renders the configuration without it.
 3. **Edit** (target or scheme): the services file only; Terraform has nothing to change. To change a hostname, add a new route and remove the old one.
 
-**An existing record is refused.** Before planning, the change's plan run looks each new hostname up in Cloudflare with the root's token. A record that isn't in this root's state refuses the change: "<hostname> already has a DNS record that doesn't point at this tunnel. Remove it in Cloudflare first." If one appears between plan and apply, Cloudflare refuses the duplicate and the apply fails. Nothing is imported and nothing is overwritten.
+**An existing record is refused,** but for one that points to another tunnel, which the route takes over ([TUNNEL-ROUTE-TAKEOVER](tunnel-route-takeover.md), 2026-12-23, awaiting the owner). Before planning, the change's plan run looks each new hostname up in Cloudflare with the root's token. A record that isn't in this root's state refuses the change: "<hostname> already has a DNS record that doesn't point at this tunnel. Remove it in Cloudflare first." If one appears between plan and apply, Cloudflare refuses the duplicate and the apply fails. Nothing is imported and nothing is overwritten.
 
 Add route also refuses:
 - a hostname another route has (it opens that route's Edit);

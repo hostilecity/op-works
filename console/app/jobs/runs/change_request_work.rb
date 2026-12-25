@@ -132,13 +132,25 @@ module Runs
     # its own home, so a saved plan, which holds that root's sensitive variables in clear, is never in the other root's
     # tree. The boundary is the environment plus separate directories: every root runs as the worker's one user, so code
     # on main, reviewed before the merge, is trusted not to read across them.
-    def plan_change(log, workspace, change, lock: false)
+    def plan_change(log, workspace, change, lock: false) = checked_plan(log, change, plan_roots(log, workspace, change, lock:))
+
+    # { root key => its plan }, not checked yet. Terraform can't plan a root whose import names a DNS record that is gone.
+    def plan_roots(log, workspace, change, lock: false)
       # An allow list's save (ADR 0025): its plans pass the list's new addresses in place of the console's own.
       @access_list_override = change.kind == "access_list" ? { change.access_list["name"] => change.access_list["addresses"] } : {}
       @root_workspaces = root_workspaces(workspace, change.roots)
       roots = @root_workspaces.to_h { |key, dir| [ key, root_dir(dir, key) ] }
       roots.each { |key, root| refuse_bound_values!(@root_workspaces[key], root) }
-      plans = roots.to_h { |key, root| [ key, terraform_plan(log, @root_workspaces[key], root, lock:) ] }
+      roots.to_h { |key, root| [ key, terraform_plan(log, @root_workspaces[key], root, lock:) ] }
+    rescue Runs::Failure => e
+      why = change.unfinished_takeover_refusal if e.reason == "exit_status"
+      raise unless why
+
+      raise Runs::Failure.new("refused", "#{why}. Nothing was changed", exit_status: e.exit_status, plan_again: true)
+    end
+
+    def checked_plan(log, change, plans)
+      why = takeover_moved_by(plans, change) and raise Runs::Failure.new("refused", "#{why}. Nothing was changed", plan_again: true)
       plan = plans.size == 1 ? plans.values.first : Runs::CombinedPlan.new(plans)
       refuse_protected!(plan, change.root) unless change.kind == "rename" # its own check refuses a destroy of any instance, and the new address isn't the protected one's
       refuse_console_loss!(plan, change)
@@ -148,6 +160,36 @@ module Runs
       refuse_keyless!(log, plan)
       record_console_key(change, plan)
       plan
+    end
+
+    # Why the change can't be applied: its plan would move the DNS record of a route on main whose takeover hasn't finished
+    # (TUNNEL-ROUTE-TAKEOVER), without saying that a site moves or looking whether the tunnel serves it. Nil once the record
+    # is where the route needs it: then the plan leaves it alone, and this change can clear what holds the takeover up.
+    # Every such takeover counts: one whose record is in place says nothing of another's.
+    def takeover_moved_by(plans, change)
+      change.unfinished_takeovers.each do |open|
+        moved = plans.fetch(open.root).managed_changes.find { |record| open.takes_over.key?(Generated::TunnelFile.hostname_at(record["address"])) } or next
+        return [ change.unfinished_takeover_refusal(open), by_hand(moved) ].compact.join(". ")
+      end
+      nil
+    end
+
+    # What frees the root when Terraform has the record already, but not where the route needs it, or nil. The provider never
+    # reads back a target that its import left empty, so pointing the record by hand doesn't help then.
+    def by_hand(moved)
+      return if moved.dig("change", "importing")
+
+      host, was, target = Generated::TunnelFile.hostname_at(moved["address"]), *%w[before after].map { moved.dig("change", _1).to_h["content"] }
+      return "Terraform has the record but not its target: delete the record in Cloudflare, then remove the route. #{host} is down until it has a record again" if was.blank?
+
+      "Or set its target in Cloudflare to #{target} yourself: Terraform has the record already, so other changes can then go on"
+    end
+
+    # What main's root has left to apply, before a merge that would be held up by it.
+    def main_plan(log, workspace, key)
+      root = root_dir(workspace, key)
+      refuse_bound_values!(workspace, root)
+      terraform_plan(log, workspace, root)
     end
 
     # A hostname whose Access application the plan would create, when Cloudflare already has one for it that isn't in the
@@ -432,11 +474,30 @@ module Runs
     # never touches it.
     def refuse_tunnel_retire!(plan, change)
       deleted = { "module.tunnel_#{change.instance_name}." => change.deletes_tunnel?, "module.access_control_#{change.instance_name}." => change.deletes_access_control? }
+      refuse_taken_over_retire!(plan, change)
       wrong = plan.resource_actions.select { |address, actions| (prefix = deleted.keys.find { address.start_with?(_1) }) && !(actions == %w[delete] && deleted[prefix]) }
       return if wrong.empty?
 
       raise Runs::Failure.new("refused", "the plan would #{wrong.first(3).map { |address, actions| "#{actions.join(' and ')} #{address}" }.to_sentence}, " \
                                          "which this retire never does: nothing was changed")
+    end
+
+    # The records its tunnel took over (TUNNEL-ROUTE-TAKEOVER) go with it only while they point at it: one sent back to another
+    # tunnel in Cloudflare isn't its to delete. Any other tunnel's are never a retire's.
+    def refuse_taken_over_retire!(plan, change)
+      own = change.deletes_tunnel? ? ServicesRequest.tunnel_on_main(change.root, change.instance_name).to_h["takeovers"].to_h : {}
+      tunnel = plan.resources_of("cloudflare_zero_trust_tunnel_cloudflared", side: "before")["module.tunnel_#{change.instance_name}.cloudflare_zero_trust_tunnel_cloudflared.this"].to_h["id"]
+      plan.managed_changes.each do |record|
+        host = Generated::TunnelFile.hostname_at(record["address"]) or next
+        unless own.key?(host) && record.dig("change", "actions") == %w[delete]
+          raise Runs::Failure.new("refused", "the plan would #{Array(record.dig('change', 'actions')).join(' and ')} #{record['address']}, which this retire never does: nothing was changed")
+        end
+        target = record.dig("change", "before").to_h["content"].presence || own.dig(host, "from") # none read back since the import
+        next if tunnel.present? && target == "#{tunnel}.cfargotunnel.com"
+
+        raise Runs::Failure.new("refused", "#{host}'s DNS record points to another tunnel now, and this retire would delete it: remove its route on #{change.instance_name}'s Tunnel tab first, which leaves the record as it is. " \
+                                           "If #{change.instance_name} can't be reached, delete the record in Cloudflare and make it again with the target #{target} instead: a new one isn't Terraform's to delete. #{host} is down in between. Nothing was changed", plan_again: true)
+      end
     end
 
     # A move's three plans (TENANT-MOVE): the move check (Runs::MoveCheck) on each root's, all imports due, as the approval

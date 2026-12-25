@@ -42,7 +42,7 @@ module Runs
         in_workspace(run) do |workspace|
           base = clone(log, workspace)
           repo = workspace.join("repo")
-          refuse_existing_records!(change, workspace, log) if change.tunnel?
+          look_at_records!(change, workspace, log) if change.tunnel_values
           git(log).run([ "git", "checkout", "-b", change.branch ], env: base_env(workspace), chdir: repo.to_s)
           before = main_file(change, repo) # before the change writes over it
           refuse_console_restart!(change, change.files.first.dig("services", "services").to_h, before: YAML.safe_load(before) || {})
@@ -70,7 +70,10 @@ module Runs
       file.file? ? file.read : ""
     end
 
-    def plan_head(change, run, log, workspace) = check(change, run, log, workspace)
+    def plan_head(change, run, log, workspace)
+      look_again!(change)
+      check(change, run, log, workspace)
+    end
 
     def head_facts(change, workspace, before) = { terraform: @terraform, services: services_facts(change, workspace, before, @recaps) }
 
@@ -83,6 +86,7 @@ module Runs
       in_workspace(run) do |workspace|
         main = clone(log, workspace)
         run.update_columns(commit_sha: main)
+        look_again!(change)
         plan = on_main { check(change, run, log, workspace) }
         waits_for_approval!(change, run, plan, head_sha: main, base_sha: nil, workspace:, terraform: @terraform, services: services_facts(change, workspace, nil, @recaps))
         log.console("#{plan.summary} #{change.checks_main? ? "Main's services file and Ansible roles, as they are now," : 'Main, with the change merged,'} waits for approval.")

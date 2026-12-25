@@ -87,7 +87,7 @@ module Runs
         ChangeRequest.transaction do
           RequestLock.take if change.kind == "rename" # no request that would name either of its names lands in between
           change.lock!
-          blocked = { "rename" => -> { change.rename_refusal }, "volume_detach" => -> { ChangeRequest.hold_refusal(change.roots, except: change.id) } }.fetch(change.kind) { -> { move_blocked(change) } }.call
+          blocked = { "rename" => -> { change.rename_refusal }, "volume_detach" => -> { ChangeRequest.hold_refusal(change.roots, except: change.id) } }.fetch(change.kind) { -> { move_blocked(change) } }.call || change.unfinished_takeover_refusal
           RootHold.take!(change, change.held_roots) unless blocked
           change.detach_step!("merging") if change.detach? && !blocked
           blocked

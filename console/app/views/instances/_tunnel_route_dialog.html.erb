@@ -6,7 +6,7 @@
 <% refused = @tunnel_route if @tunnel_route&.operation == operation %>
 <% form = refused || TunnelRoute.new(instance:, operation:, params: { "route" => params[:hostname].to_s }) %>
 <% back = instance_path(instance, tab: entry.name) %>
-<% refusal = form.request.refusal %>
+<% refusal = form.refusal %>
 <% missing = operation != "add" && form.existing.nil? %>
 <% title = { "add" => "Add a route to #{form.request.tunnel_on_main&.fetch('tunnel_name', nil) || instance.name}", "edit" => "Edit #{form.hostname}", "remove" => "Remove #{form.hostname}?" }.fetch(operation) %>
 <div class="svc-scrim" aria-hidden="true"></div>
@@ -24,17 +24,25 @@
       <% if refused&.errors&.any? %>
         <div class="svc-callout bad" role="alert">Nothing was opened. <%= refused.errors.full_messages.to_sentence %></div>
       <% elsif refusal %>
-        <p class="svc-callout"><%= refusal %><% if form.request.pending_change %> <%= link_to "Open change ##{form.request.pending_change.id}", change_request_path(form.request.pending_change), class: "underline" %><% end %></p>
+        <p class="svc-callout"><%= refusal %><% if form.open_change %> <%= link_to "Open change ##{form.open_change.id}", change_request_path(form.open_change), class: "underline" %><% end %></p>
       <% elsif missing %>
         <p class="svc-callout"><%= form.hostname.presence || "That route" %> isn't one of <%= instance.name %>'s routes on main.</p>
       <% end %>
       <% if operation == "remove" %>
-        <p>Terraform deletes its DNS record, so the hostname stops resolving, and cloudflared stops serving it.</p>
+        <% if form.stopped %>
+          <p id="route_stopped">Takes the place of <%= link_to "change ##{form.stopped.id}", change_request_path(form.stopped), class: "underline" %>, which stopped. If its DNS record still points to another tunnel, it is left as it is.</p>
+        <% elsif form.pointed_to %>
+          <p>Its DNS record is deleted, so the hostname stops working. It pointed to another tunnel before.</p>
+          <p class="svc-callout" id="route_pointed_to">To send it back instead, first set its target in Cloudflare to <span class="font-mono text-xs break-all"><%= form.pointed_to %></span>. Its record is then left as it is.</p>
+        <% else %>
+          <p>Terraform deletes its DNS record, so the hostname stops resolving, and cloudflared stops serving it.</p>
+        <% end %>
       <% else %>
         <% if operation == "add" %>
-          <div class="svc-grid2">
-            <div class="svc-f"><label for="tunnel_route_hostname">Hostname</label><%= text_field_tag "tunnel_route[hostname]", form.label, id: "tunnel_route_hostname", class: "fld font-mono", autocomplete: "off", spellcheck: false, placeholder: "shadetree" %></div>
-            <div class="svc-f"><label for="tunnel_route_zone">Zone</label><%= select_tag "tunnel_route[zone]", options_for_select(form.zones, form.zone), id: "tunnel_route_zone", class: "fld" %></div>
+          <div class="svc-grid2" data-controller="route-takeover" data-route-takeover-elsewhere-value="<%= form.elsewhere.to_json %>" data-action="input->route-takeover#show change->route-takeover#show">
+            <div class="svc-f"><label for="tunnel_route_hostname">Hostname</label><%= text_field_tag "tunnel_route[hostname]", form.label, id: "tunnel_route_hostname", data: { route_takeover_target: "label" }, class: "fld font-mono", autocomplete: "off", spellcheck: false, placeholder: "shadetree" %></div>
+            <div class="svc-f"><label for="tunnel_route_zone">Zone</label><%= select_tag "tunnel_route[zone]", options_for_select(form.zones, form.zone), id: "tunnel_route_zone", class: "fld", data: { route_takeover_target: "zone" } %></div>
+            <p class="svc-callout sm:col-span-2" id="route_elsewhere" role="status" data-route-takeover-target="words" hidden>Points to another tunnel today. This change moves it here.</p>
           </div>
         <% else %>
           <dl class="svc-dl"><dt>Hostname</dt><dd class="font-mono text-xs"><%= form.hostname %></dd></dl>
@@ -52,7 +60,7 @@
           <p id="route_maintenance">You can put <%= form.vm.presence || "the instance" %> in maintenance from its page once this is live.</p>
         <% end %>
         <% if operation == "edit" %><p class="text-[12.5px] text-muted">To change the hostname, add a new route and remove this one.</p><% end %>
-        <% if operation == "add" %><p class="text-[12.5px] text-muted">Refused: a hostname that already has a DNS record in Cloudflare, one another route has, and a zone the token can't edit.</p><% end %>
+        <% if operation == "add" %><p class="text-[12.5px] text-muted">A hostname on another tunnel moves here. One with any other DNS record is refused.</p><% end %>
       <% end %>
     </div>
     <div class="svc-df">

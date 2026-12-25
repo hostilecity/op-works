@@ -229,6 +229,53 @@ RSpec.describe "Tunnel tab", :signed_in, type: :request do
     expect(flash[:notice]).to eq("A read of cloudflared's tunnel is already on its way.")
   end
 
+  # TUNNEL-ROUTE-TAKEOVER.
+  it "gives Add route the hostnames that are on another tunnel, and Remove where a record taken over pointed" do
+    installed!
+    target = "11111111-2222-3333-4444-555555555555.cfargotunnel.com"
+    integration = Integration.for("cloudflare")
+    zones = integration.check_results.map { _1["zone"] ? _1.merge("zone" => _1["zone"].merge("tunneled" => { "app.hostilecity.net" => target, "fleet.hostilecity.net" => target })) : _1 }
+    integration.update_columns(check_results: zones)
+    get instance_path(vm, tab:, route: "add")
+    expect(JSON.parse(page.at_css("[data-controller=route-takeover]")["data-route-takeover-elsewhere-value"])).to eq("app.hostilecity.net" => target) # its own route is left out
+    expect(page.at_css("#route_elsewhere")).to have_attributes(text: "Points to another tunnel today. This change moves it here.").and(satisfy { _1.key?("hidden") })
+    expect(page.at_css("#service_dialog").text).to include("A hostname on another tunnel moves here. One with any other DNS record is refused.")
+    dump("takeover-add")
+
+    get instance_path(vm, tab:, route: "remove", hostname: "fleet.hostilecity.net")
+    expect(page.at_css("#route_pointed_to")).to be_nil
+    ChangeRequest.last.then { |change| change.update!(files: [ change.files.first, { "tunnel" => change.files.last["tunnel"].merge("routes" => [ "fleet.hostilecity.net" ], "takeovers" => { "fleet.hostilecity.net" => { "record" => "#{'a' * 32}/#{'b' * 32}", "from" => target } }) } ]) }
+    get instance_path(vm, tab:, route: "remove", hostname: "fleet.hostilecity.net")
+    expect(page.at_css("#route_pointed_to").text.squish).to eq("To send it back instead, first set its target in Cloudflare to #{target}. Its record is then left as it is.")
+    dump("takeover-remove")
+  end
+
+  it "shows a route whose takeover stopped, and lets Remove take its place, from the tab and from the change's page" do
+    installed!
+    host = "app.hostilecity.net"
+    record = { "record" => "#{'a' * 32}/#{'b' * 32}", "from" => "11111111-2222-3333-4444-555555555555.cfargotunnel.com" }
+    values = ChangeRequest.last.files.last["tunnel"].merge("routes" => [ *routes.map { _1["hostname"] }, host ], "takeovers" => { host => record }, "taking" => [ host ])
+    services = { tab => { "tunnel_name" => "apps", "routes" => [ *routes, routes.last.merge("hostname" => host) ] } }
+    change = ChangeRequest.create!(root: "apps", title: "Route #{host}", kind: "services", state: "failed", failure: "It stopped", pr_number: 42, merge_sha: "d" * 40, merged_at: now + 1.minute, approved_at: now,
+                                   files: [ { "services" => { "name" => "cloudflared", "services" => services } }, { "tunnel" => values } ], **ChangeRequest.requested_by(operator))
+    remove = instance_path(vm, tab:, route: "remove", hostname: host)
+    get change_request_path(change)
+    expect(page.at_css("#remove_stopped_route")).to have_attributes(text: "Remove the route").and(satisfy { _1["href"] == remove })
+    dump("takeover-stopped")
+
+    get instance_path(vm, tab:)
+    expect(page.at_css("#route_app-hostilecity-net .sta").text.squish).to include("Not finished", "Change ##{change.id} stopped")
+    get instance_path(vm, tab:, route: "edit", hostname: host)
+    expect(page.at_css("#service_dialog").text.squish).to include("Change ##{change.id} for cloudflared's services is still open. Open change ##{change.id}")
+    get remove
+    expect(page.at_css("#route_stopped").text.squish).to eq("Takes the place of change ##{change.id}, which stopped. If its DNS record still points to another tunnel, it is left as it is.")
+    expect(page.at_css("#service_dialog button[type=submit]")).not_to be_key("disabled")
+    dump("takeover-stopped-remove")
+    post tunnel_route_instance_path(vm), params: { tunnel_route: { operation: "remove", route: host } }
+    expect(response).to redirect_to(change_request_path(ChangeRequest.last))
+    expect(change.reload).to have_attributes(state: "superseded", superseded_by: ChangeRequest.last)
+  end
+
   it "adds, edits and removes routes in dialogs, each opening a change, and refuses in the dialog" do
     installed!
     read!
