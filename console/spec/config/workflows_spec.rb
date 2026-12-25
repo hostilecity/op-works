@@ -267,7 +267,7 @@ RSpec.describe "GitHub workflows" do
   it "is green for Infra CI only when each job it needed passed" do
     jobs = WORKFLOWS.dig("infra-ci.yml", "jobs")
     checks = %w[terraform packer ansible]
-    needing = checks.index_with { [ _1 ] }.merge("terraform" => %w[terraform providers], "packer" => %w[packer harden], "ansible" => %w[ansible volumes]) # each output's jobs
+    needing = checks.index_with { [ _1 ] }.merge("terraform" => %w[terraform providers], "packer" => %w[packer harden], "ansible" => %w[ansible volumes postgres reboot]) # each output's jobs
     expect(jobs.keys).to match_array(%w[changes wording result] + needing.values.flatten)
     needing.each { |output, names| names.each { expect(jobs.dig(_1, "if")).to eq("needs.changes.outputs.#{output} == 'true'") } }
     expect(jobs["wording"]).not_to include("if", "needs")
@@ -282,7 +282,7 @@ RSpec.describe "GitHub workflows" do
       condition(result["steps"].first["if"], needs)
     end
     expect(fails.()).to be(false) # nothing it checks changed
-    expect(fails.(needed: { terraform: "true", packer: "true", ansible: "true" }, terraform: "success", providers: "success", packer: "success", harden: "success", ansible: "success", volumes: "success")).to be(false)
+    expect(fails.(needed: { terraform: "true", packer: "true", ansible: "true" }, terraform: "success", providers: "success", packer: "success", harden: "success", ansible: "success", volumes: "success", postgres: "success", reboot: "success")).to be(false)
     needing.each do |output, names|
       passed = names.to_h { [ _1.to_sym, "success" ] }
       expect(fails.(needed: { output.to_sym => "true" }, **passed)).to be(false), output

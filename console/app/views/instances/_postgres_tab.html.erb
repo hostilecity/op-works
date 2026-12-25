@@ -9,6 +9,16 @@
 <% databases = series.select { _1.kind == "database" }.index_by(&:subject) %>
 <% inputs = marketplace.current["backup_agent"].is_a?(Hash) ? marketplace.current["backup_agent"] : nil %>
 <div class="tl in tab">
+  <%# While its data moves (MOUNT-MOVE; mockups mount-move-postgres*.html), nothing else is offered here. %>
+  <% if data_moving %>
+    <% down = data_moving_page.down? %>
+    <%= link_to change_request_path(data_moving), class: "ask#{' warn' if down}", id: "data_moving", role: "status" do %>
+      <span class="q" aria-hidden="true"><% if down %><%= icon(:alert, size: 17) %><% else %><span class="spin"></span><% end %></span>
+      <span><strong><%= data_moving_heading %></strong>
+        <small><%= down ? "Copying the last changes. It starts again from #{data_moving_page.to} in a moment." : [ data_moving_doing, "PostgreSQL is running", "Restores and settings wait until it is done." ].compact.join(". ") %></small></span>
+      <b>Details</b>
+    <% end %>
+  <% end %>
   <%= render layout: "instances/asof", locals: { id: "pg_asof", url: refresh_postgres_instance_path(instance), button_id: "refresh_postgres" } do %>
     <% if read %>
       As of <%= read.read_at.utc.strftime("%H:%M UTC") %><%= ", #{read.read_at.utc.strftime('%-d %b')}" unless read.read_at.utc.to_date == Time.current.utc.to_date %>, read by <%= link_to "run ##{read.run_id}", run_path(read.run_id), class: "lk" if read.run_id %>.
@@ -22,7 +32,7 @@
     <% growth = databases.values.sum(&:change) %>
     <dl class="figs" aria-label="Overview">
       <div><dt>Version</dt><dd><%= read.version || "Unknown" %>
-        <small><% if (newer = read.newer_version) %><%= newer %> is out · <% if MoveRequest.console_vm?(instance) %><span id="pg_upgrade_blocked">Runs this console: can't be upgraded</span><% else %><%= link_to "Upgrade", instance_path(instance, tab: "postgres", dialog: "upgrade"), id: "pg_upgrade", class: "lk" %><% end %>
+        <small><% if (newer = read.newer_version) %><%= newer %> is out · <% if data_moving %>Upgrade after the move<% elsif data_move_stopped %><%= data_move_stopped %><% elsif MoveRequest.console_vm?(instance) %><span id="pg_upgrade_blocked">Runs this console: can't be upgraded</span><% else %><%= link_to "Upgrade", instance_path(instance, tab: "postgres", dialog: "upgrade"), id: "pg_upgrade", class: "lk" %><% end %>
           <% elsif read.data["latest_version"] %>The newest 17 minor<% else %>Couldn't ask the registry<% end %></small></dd></div>
       <div><dt>Up for</dt><dd><%= read.started_at ? distance_of_time_in_words(read.started_at, read.read_at) : "Unknown" %> <small><%= "Since #{read.started_at.utc.strftime('%-d %b %H:%M UTC')}" if read.started_at %></small></dd></div>
       <div><dt>Connections</dt><dd><%= read.server["connections"] %> of <%= read.server["max_connections"] %> <small>At the last read</small></dd></div>
@@ -141,7 +151,7 @@
   </div>
 </div>
 <% content_for :dialogs do %>
-<% if params[:dialog].in?(PostgresHelper::DIALOGS) || params[:run].present? || @backup_policy&.errors&.any? || @restore %>
+<% if !data_moving && (params[:dialog].in?(PostgresHelper::DIALOGS) || params[:run].present? || @backup_policy&.errors&.any? || @restore) %>
   <%= render "postgres_dialogs", instance:, inputs:, read: %>
 <% end %>
 <% end %>

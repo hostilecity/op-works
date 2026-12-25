@@ -14,7 +14,9 @@
   <%# While a plan reads it again, runs too: a plan that fails changes no instance, and the notice below must still go. So
       too while a services check is on its way: Health and the Services tab show its result when it ends. %>
   <%# And while a setting's change is on its way, or a disk's, whose status line follows its runs (SETTINGS-TAB, INSTANCE-DISKS-TAB). %>
-  <%= turbo_stream_from :runs if request.get? && (@planning_run || checking || (instance_tab == "settings" && instance_settings.under_way) || (instance_tab == "disks" && instance_disks.under_way?)) %>
+  <%= turbo_stream_from :runs if request.get? && (@planning_run || checking || (instance_tab == "settings" && instance_settings.under_way) || (instance_tab == "disks" && instance_disks.under_way?) || data_moving) %>
+  <%# How far a move of its data is (MOUNT-MOVE), as its change's page has it. %>
+  <%= turbo_stream_from "change", data_moving.id, :steps if request.get? && data_moving && instance_tab.in?(%w[disks postgres]) %>
   <%= render "header", instance: @instance, tab: %>
   <% if instance_reboot || instance_maintenance.state || @planning_run %>
     <div class="under-way">

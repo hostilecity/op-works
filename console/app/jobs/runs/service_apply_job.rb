@@ -26,6 +26,7 @@ module Runs
     include TunnelWork
     include TunnelCredential
     include RunnerRegistration
+    include DataMove
 
     job_type "service_apply"
     NEEDED = %w[github_app vm_access].freeze
@@ -34,7 +35,7 @@ module Runs
     parameter :tenant, :tenant
     parameter :change_request, :change_request, state: %w[applying]
     validate_parameters { |values| { "change_request" => "is for another tenant" } unless ChangeRequest.find(values["change_request"]).root == values["tenant"] }
-    limits_concurrency to: 1, key: ->(run_id) { Runs::ServiceProposeJob.ansible_key(run_id) }, duration: 8.hours # longer than its commands' timeouts together
+    limits_concurrency to: 1, key: ->(run_id) { Runs::ServiceProposeJob.ansible_key(run_id) }, duration: 16.hours # longer than its commands' timeouts together
 
     def secrets_for(run) = failing_change(change_request(run), from: CHANGE_STATE) { super.merge(fleet_secrets, tunnel_secrets(change_request(run).root, change_request(run).instance_name)) }
 
@@ -59,7 +60,8 @@ module Runs
         recheck_records!(change, run, log)
         refuse_leftovers!(change, run, log) if change.takes_over.any?
         refuse_unfinished_takeover_unmerged!(change, run, log) if change.tunnel? && change.leaves_records.empty?
-        merge!(change, log) unless change.merged? || change.checks_main?
+        copy_data!(change, run, log) if change.moves_data?
+        with_first_copy(change, run, log) { merge!(change, log) } unless change.merged? || change.checks_main?
         in_workspace(run) do |workspace|
           main = clone(log, workspace)
           run.update_columns(commit_sha: main)
@@ -74,7 +76,8 @@ module Runs
           services = ServicesPlan.for(content, tree, nil)
           unless (terraform ? TunnelPlan.for(services, terraform) : services).approved_as?(change.approved_plan_hash)
             # Checked again first, so what waits for approval is a check of main as it is now.
-            recap = playbook(log, workspace, host, env, check: true)
+            drop_first_copy(change, log, workspace, host) if change.moves_data?
+            recap = change.moves_data? ? check_move!(change, log, workspace, host) : playbook(log, workspace, host, env, check: true)
             refuse_unreached!(change.instance_name)
             recheck = check_summary(recap)
             services = ServicesPlan.for(content, tree, "Main changed since the approved check. #{recheck}")
@@ -99,9 +102,9 @@ module Runs
             remove_runner!(log, workspace, host, env, change) if change.removes_runner?
             taking = change.takes_over.any?
             move_records!(change, log, workspace) if terraform && !taking
-            steps.start(:update_services)
+            change.moves_data? ? move_data!(change, log, workspace, host) : steps.start(:update_services)
             env = env.merge(tunnel_credential(log, workspace, change.root, change.instance_name)) if change.tunnel_values
-            recap = playbook(log, workspace, host, env.merge(fleet_env(log, change.root, change.instance_name, content)), check: false)
+            recap = playbook(log, workspace, host, env.merge(fleet_env(log, change.root, change.instance_name, content)), check: false, tags: (MOVED_TAGS if change.moves_data?))
             drop_unused_host(run, log, change.root, change.instance_name)
             unless recap&.finished?
               refuse_unreached!(change.instance_name)
@@ -169,8 +172,9 @@ module Runs
     # Every play but a check, a removal's too, recorded before it starts (ApplyJob#terraform_apply). Taken back when it was
     # the first thing done and never got into the instance: no task ran there (Runs::Reach). @runner_played likewise, so a
     # play that raises (stopped at the time limit) is still swept after.
+    # Nor a move's first copy, which leaves everything as it was (Runs::DataMove).
     def playbook(*, check:, **)
-      return super if check
+      return super if check || @only_copies
 
       change = change_request(@run)
       first = change.touched_at.nil?

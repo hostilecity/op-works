@@ -6,7 +6,7 @@
 <% newer = read.newer_version %>
 <% console = MoveRequest.console_vm?(instance) %>
 <% count = read.dead.size + read.bloat.size + read.sessions.size + read.unused.size + (newer ? 1 : 0) %>
-<% act = ->(text, dialog, **params) { link_to text, instance_path(instance, tab: "postgres", dialog:, **params, anchor: "hygiene"), class: "bs" } %>
+<% act = ->(text, dialog, **params) { data_move_stopped || link_to(text, instance_path(instance, tab: "postgres", dialog:, **params, anchor: "hygiene"), class: "bs") unless data_moving } %>
 <section class="card scroll-mt-4" id="hygiene" aria-labelledby="pg_hygiene_heading">
   <div class="ch"><h2 id="pg_hygiene_heading">Hygiene</h2><span><%= count.zero? ? "Nothing to look at" : "#{count} to look at" %></span></div>
   <ul>

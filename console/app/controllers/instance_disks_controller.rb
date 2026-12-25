@@ -36,13 +36,38 @@ class InstanceDisksController < ApplicationController
     submit(form, "Attaching #{form.volume_name} to #{@instance.name}", dialog: "attach")
   end
 
+  # Moves PostgreSQL's data to another of the instance's disks (MOUNT-MOVE; mockup mount-move-dialog.html). With a backup set
+  # up, that comes first, and its run opens the change once it succeeded; without one, the change opens now. So does one
+  # that takes a stopped move back: the data is there.
+  def move_data
+    choice = fields(:mount_move_request, :to)[:to].presence
+    form = MountMoveRequest.new(instance: @instance, to: (choice unless choice == MountMoveRequest::SYSTEM_DISK))
+    return refused_move(form) { form.errors.add(:to, "Choose a disk") } unless choice
+    return submit(form, "Moving PostgreSQL's data to #{DataMovePage.disk(form.to)}", dialog: "move") if form.taken_back? || !form.backup?
+    return refused_move(form) unless form.back_up!(actor: Current.operator)
+
+    redirect_to helpers.disks_tab_path(@instance), notice: "Backing up #{@instance.name} first. The move needs your approval after that."
+  end
+
+  # Removes the old copy that a move kept: confirmed in its dialog, with no approval, as a run of its own.
+  def remove_old_copy
+    change = helpers.instance_disks.all_old_copies.find { _1.key == params[:change_id] }&.change
+    return redirect_to(helpers.disks_tab_path(@instance), notice: "That old copy is gone already.") unless change
+    if (why = helpers.old_copy_blocked)
+      return redirect_to(helpers.disks_tab_path(@instance), alert: "Nothing was removed: #{why}")
+    end
+
+    run = Runs.remove_old_copy!(change:, actor: Current.operator)
+    redirect_to helpers.disks_tab_path(@instance), **(run ? { notice: "Removing the old copy." } : { alert: "An old copy is being removed already." })
+  end
+
   # Grows its root filesystem to the disk (SYSTEM-DISK-GROW): from the system disk's card, a failed run's page or its
   # change's. Not while a volume's change or a rebuild holds the instance, as the volumes step.
   def grow_filesystem
     if (open = ChangeRequest.open_volume_change(@instance.tenant, @instance.name))
       return redirect_to(helpers.disks_tab_path(@instance), alert: "Change ##{open.id} (#{open.title}) is open on #{@instance.name}: grow its filesystem once it is done.")
     end
-    if (busy = RebuildRequest.busy_refusal(@instance))
+    if (busy = RebuildRequest.busy_refusal(@instance) || DataMoveHold.refusal(@instance.tenant, @instance.name))
       return redirect_to(helpers.disks_tab_path(@instance), alert: "Its filesystem wasn't grown: #{busy}")
     end
 
@@ -69,6 +94,15 @@ class InstanceDisksController < ApplicationController
     change = form.submit!(actor: Current.operator)
     return redirect_to(change_request_path(change), notice: "#{words}. It needs your approval once it is ready.") if change
 
+    show_refused(form, **dialog)
+  end
+
+  def refused_move(form)
+    yield if block_given?
+    show_refused(form, dialog: "move")
+  end
+
+  def show_refused(form, **dialog)
     @disk_form = form
     params.merge!(tab: "disks", **dialog)
     render "instances/show", status: :unprocessable_content

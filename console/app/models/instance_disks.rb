@@ -13,7 +13,7 @@ class InstanceDisks
     @list = DiskList.new([ instance ])
   end
 
-  delegate :rows, :data, :ungrown?, to: :@list
+  delegate :rows, :held, :ungrown?, to: :@list
 
   def measured_at = rows.filter_map { _1.filesystem&.latest&.taken_at }.max
 
@@ -36,7 +36,53 @@ class InstanceDisks
   # Its root filesystem, after its system disk grew (SYSTEM-DISK-GROW).
   def system_disk = (@system_disk ||= SystemDisk.new(instance))
 
-  def under_way? = system_disk.state == :growing || rows.any? { status(_1)&.under_way? }
+  # Where the latest move of its service data stands (MOUNT-MOVE), or nil.
+  def data_move
+    return @data_move if defined?(@data_move)
+
+    @data_move = DataMoveStatus.for(instance, changes: @settings.changes)
+  end
+
+  # The old copies on a disk, each with the run that removes it, when one is under way or failed.
+  # change: the one whose move kept it, or a FoundCopy, which none did.
+  OldCopy = Data.define(:change, :run) do
+    delegate :id, to: :change
+
+    # On the page and in its address: a found one's number may be a change's of another console.
+    def key = change.is_a?(FoundCopy) ? "found_#{id}" : id.to_s
+
+    def kept_at = change.is_a?(FoundCopy) ? change.kept_at : change.data_move.dig("moved", "at")&.then { Time.iso8601(_1) } || change.updated_at
+
+    def bytes = change.data_move.dig("kept", "bytes")
+
+    def name = "Old copy of #{DataMovePage.new(change, []).data}"
+
+    def removing? = run.present? && !run.finished?
+
+    def failed? = run&.failed? || false
+
+    # Why the instance didn't remove it, in its own words.
+    def why = run.failure_said || "It wasn't removed."
+  end
+
+  def old_copies(row)
+    return [] if !row.system? && row.volume.nil?
+
+    all_old_copies.select { _1.change.data_move["from"] == (row.name unless row.system?) }
+  end
+
+  # The disk PostgreSQL's data is on, in words, or nil when there is none.
+  def data_on = rows.find { |row| held(row).any? { MountMoveRequest::MOVABLE.key?(_1.role) && _1.placed } }&.then { DataMovePage.disk(_1.system? ? nil : _1.name) }
+
+  def all_old_copies
+    @all_old_copies ||= ChangeRequest.kept_copies(instance).map do |change|
+      runs = Run.where(job_type: "old_copy", root: change.root)
+      runs = change.is_a?(FoundCopy) ? runs.where("parameters->>'found_copy' = ? AND parameters->>'instance' = ?", change.id.to_s, instance.name) : runs.where("parameters->>'change_request' = ?", change.id.to_s)
+      OldCopy.new(change:, run: runs.order(:id).last)
+    end
+  end
+
+  def under_way? = data_move&.under_way? || all_old_copies.any?(&:removing?) || system_disk.state == :growing || rows.any? { status(_1)&.under_way? }
 
   # Its tenant's unattached volumes, but those an open change has: what Attach volume offers.
   def attachable

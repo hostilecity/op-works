@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>A move: PostgreSQL is stopped</title><link rel="stylesheet" href="mount-move.css"></head><body class="bg-white font-sans text-sm text-ink">
+<div class="flex min-h-screen flex-col">
+<header class="relative flex min-h-14 flex-wrap items-center gap-3 border-b border-line px-3 py-2">
+<a class="flex items-center gap-2.5 pr-2 pl-1 text-lg text-muted no-underline" href="overview-v2.html">
+<svg aria-hidden="true" class="shrink-0" height="32" viewBox="0 0 64 64" width="32"><rect fill="#1967d2" height="64" rx="14" width="64"></rect><path d="M14 30 32 15l18 15" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="5"></path><rect fill="#fff" height="7" rx="2" width="26" x="19" y="34"></rect><rect fill="#fff" height="7" rx="2" width="26" x="19" y="44"></rect><circle cx="40" cy="37.5" fill="#1967d2" r="1.8"></circle><circle cx="40" cy="47.5" fill="#1967d2" r="1.8"></circle></svg>
+Homelab Cloud
+</a>
+<div class="ml-auto flex items-center gap-1">
+<details class="bell"><summary aria-label="Needs you: nothing">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="20"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"></path><path d="M10 21h4"></path></svg>
+</summary></details>
+<details class="relative ml-1.5"><summary aria-label="Account: jane@example.com" class="flex size-8 cursor-pointer list-none items-center justify-center rounded-full bg-primary font-medium text-white">J</summary></details>
+</div>
+</header>
+<div class="flex flex-1 flex-wrap content-start md:flex-nowrap md:content-stretch">
+<nav aria-label="Main" class="flex w-full flex-row gap-0.5 overflow-x-auto border-b border-line px-2 py-1 md:w-64 md:flex-none md:flex-col md:border-r md:border-b-0 md:px-0 md:py-2">
+<a class="nav-link" href="overview-v2.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="20"><rect height="7" rx="1" width="7" x="3" y="3"></rect><rect height="7" rx="1" width="7" x="14" y="3"></rect><rect height="7" rx="1" width="7" x="3" y="14"></rect><rect height="7" rx="1" width="7" x="14" y="14"></rect></svg>Overview
+</a> <a class="nav-link" href="instances-v3.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="20"><rect height="7" rx="1.5" width="18" x="3" y="4"></rect><rect height="7" rx="1.5" width="18" x="3" y="13"></rect><path d="M7 7.5h.01M7 16.5h.01"></path></svg>Instances
+</a> <a class="nav-link" href="mount-move-list.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="20"><rect height="14" rx="2" width="18" x="3" y="5"></rect><path d="M3 14h18"></path><path d="M17 17h.01"></path></svg>Disks
+</a> <a class="nav-link" href="tenants-v2.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="20"><rect height="6" rx="1.5" width="18" x="3" y="3"></rect><rect height="6" rx="1.5" width="7" x="3" y="15"></rect><rect height="6" rx="1.5" width="7" x="14" y="15"></rect><path d="M12 9v3M6.5 15v-3h11v3"></path></svg>Tenants
+</a> <a class="nav-link" href="images-v3.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="20"><path d="M12 3l9 5-9 5-9-5 9-5z"></path><path d="M3 13l9 5 9-5"></path></svg>Images
+</a> <a aria-current="page" class="nav-link" href="activity-v3.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="20"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"></path></svg>Activity
+</a> <a class="nav-link" href="#">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="20"><circle cx="12" cy="12" r="3"></circle><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"></path></svg>Settings
+</a></nav>
+<main class="flex min-w-0 flex-[999_1_560px] flex-col gap-5 px-6 pt-4 pb-7">
+<div class="chg">
+<nav aria-label="Breadcrumb" class="chg-crumb"><a href="activity-v3.html"><svg aria-hidden="true" fill="none" height="15" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="15"><path d="M9 6l6 6-6 6"></path></svg>Activity</a> <span>Change #218</span></nav>
+<header class="chg-head">
+<div class="chg-title">
+<h1>Moving PostgreSQL's data to orders</h1>
+<span id="change_status" role="status"><span class="chg-pill run">In progress</span></span>
+</div>
+<p class="chg-meta">Approved by jane@example.com, 24 Dec 13:47 UTC · db-1 in <a href="#">shop</a></p>
+</header><section aria-label="What happens now" class="chg-card chg-alert warn"><p class="now">PostgreSQL is stopped for the last changes.</p></section>
+<section aria-label="What changes" class="chg-card" id="change_story">
+<div class="chg-story slim">
+<div class="chg-diff">
+<span class="what">PostgreSQL's data, 41 GB</span>
+<div class="big"><span class="was">System disk</span> <span aria-hidden="true" class="to">→</span><span class="sr-only"> becomes </span> <span class="">orders</span></div>
+</div>
+</div>
+</section>
+<section aria-label="Steps" class="chg-card" id="change_steps">
+<ol class="chg-run"><li class="done"><details><summary class="rw"><span class="ic"><svg aria-hidden="true" fill="none" height="12" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="4" viewBox="0 0 24 24" width="12"><path d="M5 13l5 5 9-11"></path></svg></span><span class="nm"><span class="sr-only">Done: </span>Final checks<small>orders has room</small></span><span class="tm">8s</span><span class="vl"></span></summary></details></li><li class="done"><details><summary class="rw"><span class="ic"><svg aria-hidden="true" fill="none" height="12" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="4" viewBox="0 0 24 24" width="12"><path d="M5 13l5 5 9-11"></path></svg></span><span class="nm"><span class="sr-only">Done: </span>Copy the data<small>41 GB</small></span><span class="tm">14m 3s</span><span class="vl"></span></summary></details></li><li class="done"><details><summary class="rw"><span class="ic"><svg aria-hidden="true" fill="none" height="12" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="4" viewBox="0 0 24 24" width="12"><path d="M5 13l5 5 9-11"></path></svg></span><span class="nm"><span class="sr-only">Done: </span>Stop PostgreSQL</span><span class="tm">4s</span><span class="vl"></span></summary></details></li><li class="run"><details><summary class="rw"><span class="ic"></span><span class="nm"><span class="sr-only">In progress: </span>Copy the last changes</span><span class="tm">12s</span><span class="vl"></span></summary></details></li><li class="wait"><div class="rw"><span class="ic"></span><span class="nm"><span class="sr-only">Not started: </span>Start PostgreSQL from orders</span><span class="tm"></span></div></li></ol>
+</section>
+<details class="chg-card chg-tech" id="technical_details">
+<summary>Technical details</summary>
+</details>
+</div>
+</main>
+</div>
+</div>
+</body></html>

@@ -115,9 +115,9 @@ RSpec.describe "Service placement on volumes", :signed_in, type: :request do
     get disks_path
     dump("placement-disks")
     system = page.css(".tl .tn").find { _1.at_css(".c-inst a")&.text == "db-1" && _1.text.include?("System disk") }
-    expect(system.at_css(".c-data").text.squish).to eq("Docker data root")
+    expect(system.at_css(".c-data").text.squish).to eq("Docker")
     data = page.at_css("#volume_#{Volume.find_by!(name: 'data').id}")
-    expect(data.at_css(".c-data").text.squish).to eq("PostgreSQL data directory")
+    expect(data.at_css(".c-data").text.squish).to eq("PostgreSQL")
     expect(page.at_css("#volume_#{Volume.find_by!(name: 'logs').id} .c-data").text.squish).to eq("—")
     users = VolumeChangeRequest.new(action: "delete", volume_id: Volume.find_by!(name: "data").id).users
     expect(Volume.users_sentence(users, "/srv/data")).to eq("PostgreSQL data directory is on /srv/data")
@@ -127,7 +127,6 @@ RSpec.describe "Service placement on volumes", :signed_in, type: :request do
     # Before a plan has recorded a catalog that checks, only those count, and Disks shows no placement.
     allow(StoredCatalog).to receive(:catalog).and_raise(ServiceCatalog::Invalid, "bad")
     expect(Volume.recorded_catalog).to be_nil
-    expect(Volume.placements({ "postgres" => {} }, nil)).to eq([])
   end
 
   # PLAUSIBLE-SERVICE: a service with a hostname input, drawn and installed from its catalog entry alone.

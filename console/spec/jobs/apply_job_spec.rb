@@ -460,6 +460,15 @@ RSpec.describe Runs::ApplyJob do
     expect(lines(run).last).to eq("Retiring old's host in fleet-cmdb in a run of its own.")
   end
 
+  it "ends the move of its data that never finished, with it (MOUNT-MOVE)" do
+    move = ChangeRequest.new(id: change.id - 1, root: "legacy/fleet", title: "Move", kind: "services", state: "failed", merge_sha: "d" * 40, merged_at: 1.day.ago, target_path: Generated::ServicesFile.path_for("legacy/fleet", "old"),
+                             files: [ { "services" => { "name" => "old", "services" => {}, "move" => { "service" => "postgres", "input" => "data_volume", "from" => nil, "to" => "data" } } } ], **ChangeRequest.requested_by(operator)).tap { _1.save!(validate: false) }
+    approve
+    described_class.perform_now(run.id)
+    expect(change.reload).to be_applied
+    expect(move.reload).to have_attributes(state: "superseded", superseded_by: change)
+  end
+
   it "says when a retired VM in a tenant held some of its tenant's egress (review of #230)" do
     new_tenant!("fleet", posture: "public", vlan_id: 2801, subnet: "10.28.192.0/28", state: "ready", interface_identifier: "opt9")
     Instance.create!(tenant: "legacy/fleet", name: "old", address: "module.old", in_git: true, in_state: true, network: "tenant")

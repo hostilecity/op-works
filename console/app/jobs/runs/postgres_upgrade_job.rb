@@ -30,6 +30,8 @@ module Runs
       return "PostgreSQL hasn't been read yet: press Refresh first." unless read
       return "The last read found no newer minor version of postgres:17." unless read.newer_version
       return RebuildRequest.busy_refusal(instance) if RebuildRequest.busy_refusal(instance) # VOLUME-REBUILD: a rebuild holds it
+      held = DataMoveHold.refusal(instance.tenant, instance.name, stopped: true)
+      return held if held
 
       request = ServicesRequest.new(instance:)
       return request.refusal if request.refusal

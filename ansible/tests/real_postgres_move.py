@@ -1,0 +1,452 @@
+"""A real PostgreSQL moved to a volume and back (MOUNT-MOVE), as the console's worker does it: the postgres role and
+postgres_move.yml with a local connection, on a loop device with a volume's label, with rows written all the while. Run as a
+user with sudo, on a machine that is thrown away: it installs, mounts and writes /opt/postgres, /srv, /etc and ~/docker-compose.
+CI does (Infra CI, "PostgreSQL moved for real"); the name keeps it out of unittest's discovery.
+
+    python3 ansible/tests/real_postgres_move.py
+
+It is backed up by pgBackRest as the backup_agent role sets it up, from that role's own files, with one difference: the
+repository is a folder here, not a bucket. real_postgres_reboot.py runs the rest of this file in a VM, a part at a time."""
+import json
+import os
+import re
+import subprocess
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+ANSIBLE = Path(__file__).resolve().parent.parent
+VOLUME = "movetest"
+SYSTEM, PLACED = "/opt/postgres/data", f"/srv/{VOLUME}/postgresql/17"
+STATE = "/var/lib/op-works/postgres-move"
+DROPIN = "/etc/systemd/system/docker.service.d/opw-postgres-volume.conf"
+UNIT, BOOT = "opw-postgres-move", "opw-postgres-move-recover.service"
+COMPOSE = Path.home() / "docker-compose"
+PASSWORD = "only-for-this-test"
+REPOSITORY = "/etc/op-works-backup/pgbackrest/repo"  # under the folder that restore_test.yml gives its own containers
+# What backup_agent's tasks do with its files, but for the bucket. The stanza is made by the test.
+BACKUPS = """- hosts: postgres
+  gather_subset: [min]
+  vars:
+    role: "{{ lookup('env', 'ANSIBLE_ROLES_PATH') }}/backup_agent"
+    dockerfile: "{{ (lookup('file', role ~ '/tasks/pgbackrest.yml') | from_yaml | selectattr('name', 'search', 'Dockerfile$') | first).vars.backup_agent_dockerfile_text }}"
+    backup_agent_folder: here
+    backup_agent_at: "03:00"
+  tasks:
+    - become: true
+      file: {path: "{{ item.path }}", state: directory, owner: "{{ item.owner }}", group: "{{ item.owner }}", mode: "0700"}
+      loop:
+        - {path: /etc/op-works-backup/image, owner: root}
+        - {path: /var/lib/op-works-backup, owner: root}
+        - {path: /etc/op-works-backup/pgbackrest, owner: "999"}
+        - {path: /etc/op-works-backup/pgbackrest/repo, owner: "999"}
+    - become: true
+      copy: {dest: /etc/op-works-backup/image/Dockerfile, content: "{{ dockerfile }}"}
+    - become: true
+      command: docker build --quiet --tag op-works/postgres-pgbackrest:17 /etc/op-works-backup/image
+    - become: true
+      copy:
+        dest: /etc/op-works-backup/pgbackrest/pgbackrest.conf
+        owner: "999"
+        content: "{{ lookup('template', role ~ '/templates/pgbackrest.conf.j2') | regex_replace('repo1-type=gcs', 'repo1-type=posix') | regex_replace('(?m)^repo1-gcs-.*\\n', '') | regex_replace('(?m)^repo1-path=.*$', 'repo1-path=/etc/pgbackrest/repo') }}"
+    - copy:
+        dest: "{{ ansible_facts['user_dir'] }}/docker-compose/postgres.pgbackrest.yml"
+        content: |
+          {{ lookup('file', role ~ '/templates/postgres.pgbackrest.yml.j2') }}
+                - type: bind
+                  source: /etc/op-works-backup/pgbackrest/repo
+                  target: /etc/pgbackrest/repo
+    - become: true
+      template: {src: "{{ role }}/templates/{{ item.src }}", dest: "{{ item.dest }}", mode: "{{ item.mode }}"}
+      loop:
+        - {src: op-works-backup-pgbackrest.sh.j2, dest: /usr/local/sbin/op-works-backup, mode: "0700"}
+        - {src: op-works-backup-pgbackrest.service.j2, dest: /etc/systemd/system/op-works-backup-full.service, mode: "0644", type: full}
+        - {src: op-works-backup-pgbackrest.service.j2, dest: /etc/systemd/system/op-works-backup-diff.service, mode: "0644", type: diff}
+        - {src: op-works-backup-pgbackrest.timer.j2, dest: /etc/systemd/system/op-works-backup-full.timer, mode: "0644", type: full}
+        - {src: op-works-backup-pgbackrest.timer.j2, dest: /etc/systemd/system/op-works-backup-diff.timer, mode: "0644", type: diff}
+"""
+AGENT = {"backup_agent_method": "pgbackrest", "backup_agent_databases": ["app"]}
+PLAY = """- hosts: postgres
+  gather_subset: [min]
+  roles: [postgres]
+"""
+# Says each row's number only once PostgreSQL has said that it is committed.
+WRITER = """while :; do psql -qtAX -h postgres -U app -d app -c "INSERT INTO rows DEFAULT VALUES RETURNING n" 2>/dev/null; sleep 0.02; done"""
+
+
+def sh(*argv, check=True, **kwargs):
+    done = subprocess.run([str(a) for a in argv], capture_output=True, text=True, check=False, **kwargs)
+    if check and done.returncode != 0:
+        raise AssertionError(f"{' '.join(map(str, argv))}: {done.stdout[-3000:]}{done.stderr[-3000:]}")
+    return done
+
+
+def root(*argv, **kwargs):
+    return sh("sudo", *argv, **kwargs)
+
+
+def there(path):
+    return root("test", "-e", path, check=False).returncode == 0
+
+
+class RealMoveTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = Path(tempfile.mkdtemp())
+        cls.number = 100
+        image = cls.dir / "volume"
+        with open(image, "wb") as handle:
+            handle.truncate(10 * 1024 ** 3)
+        cls.device = root("losetup", "-f", "--show", image).stdout.strip()
+        cls.prepare()
+
+    @classmethod
+    def prepare(cls):
+        """PostgreSQL on the system disk, a volume beside it, an app that writes, and pgBackRest's first backup."""
+        root("mkfs.ext4", "-q", "-L", f"opw-{VOLUME}", cls.device)
+        root("mkdir", "-p", f"/srv/{VOLUME}")
+        root("tee", "--append", "/etc/fstab", input=f"LABEL=opw-{VOLUME} /srv/{VOLUME} ext4 defaults,nofail 0 2\n")  # opw-volume's own line
+        root("systemctl", "daemon-reload")
+        root("udevadm", "settle")
+        root("mount", f"/srv/{VOLUME}")
+        # The owner's own copy from a move by hand, which the role must leave alone.
+        root("mkdir", "-p", f"{SYSTEM}.before-volume/pgdata")
+        root("tee", f"{SYSTEM}.before-volume/pgdata/PG_VERSION", input="17\n")
+        COMPOSE.mkdir(exist_ok=True)
+        (cls.dir / "backups.yml").write_text(BACKUPS)
+        cls.play(cls, cls.dir / "backups.yml", {})
+        cls.role(cls, "")
+        root("systemctl", "enable", "--now", "op-works-backup-full.timer", "op-works-backup-diff.timer")
+        cls.pgbackrest("stanza-create")
+        cls.pgbackrest("check")
+        cls.psql(cls, "SELECT pg_stat_reset_shared('archiver')")  # what it failed to send before there was a stanza
+        cls.psql(cls, "CREATE TABLE rows (n int GENERATED ALWAYS AS IDENTITY PRIMARY KEY); ALTER TABLE rows OWNER TO app; CREATE TABLE filler AS SELECT g, repeat(md5(g::text), 20) AS t FROM generate_series(1, 200000) g; CREATE DATABASE \"Second one\"")
+        sh("docker", "run", "--detach", "--name", "web", "--network", "postgres_postgres_net", "--restart", "always", "--env", f"PGPASSWORD={PASSWORD}", "postgres:17", "sh", "-c", WRITER)
+        sh("docker", "network", "create", "elsewhere", check=False)
+        cls.play(cls, "backup_now.yml", AGENT)
+        sh("docker", "run", "--detach", "--name", "apart", "--network", "elsewhere", "postgres:17", "sleep", "infinity")
+
+    # As the worker runs them, but for the connection.
+    def play(self, file, variables, check=True):
+        inventory = self.dir / "hosts.json"
+        inventory.write_text(json.dumps({group: {"hosts": {"here": {"ansible_connection": "local", "ansible_python_interpreter": "/usr/bin/python3"}}} for group in ("postgres", "backup_agent")}))
+        env = dict(os.environ, ANSIBLE_CONFIG=str(self.dir / "ansible.cfg"), ANSIBLE_ROLES_PATH=str(ANSIBLE / "roles"), ANSIBLE_CALLBACK_RESULT_FORMAT="json", ANSIBLE_NOCOLOR="1", OP_WORKS_PGBACKREST_PASSPHRASE="only-for-this-test-" * 2)
+        (self.dir / "ansible.cfg").write_text("")
+        try:
+            done = sh("ansible-playbook", "-i", inventory, "--limit", "here", "--extra-vars", json.dumps(variables), file, check=False, cwd=ANSIBLE, env=env, timeout=780)
+        except subprocess.TimeoutExpired as late:
+            stands = root("sh", "-c", f"cat {STATE}/journal.json {STATE}/progress.json | cut -c1-600; docker ps --all; ps -eo pid,etime,args | grep -v ']$' | tail -60; "
+                                      f"journalctl --no-pager --lines 40 --unit {UNIT} --unit {BOOT}; docker logs --tail 20 postgres 2>&1", check=False).stdout
+            raise AssertionError(f"{file} {variables} didn't end: {(late.stdout or b'')[-3000:].decode()}\n{stands}") from None
+        if check and done.returncode != 0:
+            raise AssertionError(done.stdout[-6000:] + done.stderr[-3000:])
+        return done
+
+    def role(self, volume):
+        """The postgres role with its data on the volume, or the system disk. Returns the tasks that changed something."""
+        play = self.dir / "role.yml"
+        play.write_text(PLAY)
+        placed = {"postgres_data_volume": volume, "postgres_data_volume_path": PLACED} if volume else {"postgres_data_volume_path": SYSTEM}
+        done = RealMoveTest.play(self, play, {"postgres_app_user": "app", "postgres_app_databases": ["app"], "postgres_app_password": PASSWORD, **placed})
+        return re.findall(r"^TASK \[(.+?)\] \**\n(?:(?!TASK|PLAY).*\n)*?changed: ((?:(?!TASK|PLAY).*\n)*)", done.stdout, re.M)
+
+    def step(self, step, to=VOLUME, number=None, check=True, **more):
+        there_, back = {"postgres_move_to_volume": VOLUME}, {"postgres_move_from_volume": VOLUME}
+        done = self.play("postgres_move.yml", {"postgres_move_step": step, "postgres_move_id": number or self.number, **more, **(there_ if to else back)}, check=check)
+        said = [json.loads(json.loads("{" + line.strip().rstrip(",") + "}")["msg"].split(" ", 1)[1]) for line in done.stdout.splitlines() if '"msg": "OP_WORKS_POSTGRES_MOV' in line]
+        return said[-1], [one["doing"] for one in said if "doing" in one]
+
+    def psql(self, sql, database="app"):
+        for statement in sql.split("; "):
+            done = sh("docker", "exec", "--user", "postgres", "postgres", "psql", "-qtAX", "-v", "ON_ERROR_STOP=1", "-d", database, "-c", statement)
+        return done.stdout.strip()
+
+    @staticmethod
+    def pgbackrest(*what):
+        return sh("docker", "exec", "--user", "postgres", "postgres", "pgbackrest", "--stanza=main", *what).stdout
+
+    @staticmethod
+    def told():
+        """The rows that the writer was told are committed."""
+        return {int(n) for n in sh("docker", "logs", "web").stdout.split() if n.isdigit()}
+
+    def rows(self):
+        """Every row the writer was told is committed is there."""
+        said = self.told()
+        self.assertGreater(len(said), 0)
+        have = {int(n) for n in self.psql("SELECT n FROM rows").split()}
+        self.assertEqual(said - have, set(), "rows that were committed are gone")
+        return len(said)
+
+    def where(self):
+        return next(m["Source"] for m in json.loads(sh("docker", "inspect", "postgres").stdout)[0]["Mounts"] if m["Destination"] == "/var/lib/postgresql/data")
+
+    def up(self, name):
+        return sh("docker", "inspect", "--format", "{{.State.Running}} {{.HostConfig.RestartPolicy.Name}}", name).stdout.strip()
+
+    def settled(self, where):
+        self.assertEqual(self.where(), where)
+        self.assertEqual((self.up("postgres"), self.up("web")), ("true unless-stopped", "true always"))
+        self.assertEqual(self.psql("SELECT count(*) FROM filler"), "200000")
+        self.assertEqual(self.psql("SELECT 1", "Second one"), "1")
+        self.assertEqual(root("systemctl", "is-active", "op-works-backup-full.timer", "op-works-backup-diff.timer").stdout.split(), ["active"] * 2)
+        self.assertFalse(there(f"{STATE}/journal.json"))
+        self.assertFalse(there(f"/etc/systemd/system/{BOOT}"))
+        self.assertEqual(there(DROPIN), where == PLACED)
+        self.assertEqual(root("sh", "-c", f"ls -d {SYSTEM}.moving-* {PLACED}.moving-* 2>/dev/null; true").stdout, "")
+        self.assertEqual(sh("docker", "ps", "--all", "--quiet", "--filter", "name=opw-postgres-move-trial").stdout, "")
+        before = self.rows()
+        time.sleep(3)
+        self.assertGreater(self.rows(), before, "the app writes again")
+
+    def archived(self):
+        """pgBackRest gets WAL, and has every segment once: it keeps one that comes again with other content as a second file."""
+        self.pgbackrest("check")  # switches WAL and waits until the repository has it
+        self.assertEqual(self.psql("SELECT failed_count FROM pg_stat_archiver"), "0", sh("docker", "logs", "--tail", "20", "postgres").stderr)
+        files = root("find", f"{REPOSITORY}/archive", "-type", "f", "-printf", "%f\\n").stdout.split()
+        names = sorted(m[1] for m in (re.match(r"([0-9A-F]{24})-[0-9a-f]{40}", n) for n in files) if m)
+        self.assertEqual({n[:8] for n in names}, {"00000001"})
+        counted = [int(n[8:16], 16) * 256 + int(n[16:], 16) for n in names]
+        self.assertEqual(counted, list(range(counted[0], counted[-1] + 1)), "a WAL segment is missing, or is there twice")
+
+    def replayed(self):
+        """The backup from before any move, and the WAL since, give every row again: archiving has no gap across a move."""
+        told = self.told()
+        self.pgbackrest("check")
+        first = json.loads(self.pgbackrest("info", "--output=json"))[0]["backup"][0]["label"]
+        place = "/var/lib/op-works-backup/replayed"
+        root("install", "-d", "-o", "999", "-g", "999", "-m", "0700", place, f"{place}/pgdata")
+        with_it = ("--volume", "/etc/op-works-backup/pgbackrest:/etc/pgbackrest:ro", "--volume", f"{place}:/var/lib/postgresql/data")
+        sh("docker", "run", "--rm", "--user", "postgres", *with_it, "op-works/postgres-pgbackrest:17", "pgbackrest", "--stanza=main", f"--set={first}", "--archive-mode=off", "restore")
+        sh("docker", "run", "--detach", "--name", "replayed", "--env", "PGDATA=/var/lib/postgresql/data/pgdata", *with_it, "op-works/postgres-pgbackrest:17", "postgres", "-c", "archive_mode=off", "-c", "hot_standby=off")
+        ask = ("docker", "exec", "--user", "postgres", "replayed", "psql", "-qtAX", "-d", "app", "-c")
+        for _ in range(150):
+            if sh(*ask, "SELECT pg_is_in_recovery()", check=False).stdout.strip() == "f":
+                break
+            time.sleep(2)
+        have = {int(n) for n in sh(*ask, "SELECT n FROM rows").stdout.split()}
+        self.assertEqual(told - have, set(), "rows that were committed can't be restored")
+        sh("docker", "rm", "--force", "--volumes", "replayed")
+        root("rm", "-rf", place)
+
+    def backed_up(self):
+        """Back up now, and the console's restore test of that backup, as its runs do them."""
+        told = len(self.told())
+        done = self.play("backup_now.yml", AGENT).stdout
+        self.assertIn('\\"result\\": \\"success\\"', done)
+        done = self.play("restore_test.yml", {**AGENT, "backup_agent_restore_tables": ["rows", "filler"]}).stdout
+        said = json.loads(json.loads("{" + next(line for line in done.splitlines() if '"msg": "OP_WORKS_RESTORE_TEST' in line).strip().rstrip(",") + "}")["msg"].split(" ", 1)[1])
+        tables, counts = said["app"]
+        self.assertEqual((tables, counts["filler"]), (2, 200000))
+        self.assertGreaterEqual(counts["rows"], told)
+
+    def next(self):
+        type(self).number += 1
+        return self.number
+
+    def test_1_to_the_volume_and_back_with_rows_written_all_the_while(self):
+        for to, where, was in ((VOLUME, PLACED, SYSTEM), ("", SYSTEM, PLACED)):
+            number = self.next()
+            ready, _ = self.step("check", to)
+            self.assertEqual(ready["waits_for"], [])
+            self.assertEqual((ready["state"], ready["stops"], sorted(ready["databases"])), ("ready", ["web"], ["Second one", "app", "postgres", "template1"]))
+            before = self.rows()
+            copied, doing = self.step("copy", to)
+            self.assertEqual(copied["state"], "copied")
+            self.assertLessEqual(set(doing), {"copying", "comparing"})
+            self.assertGreater(self.rows(), before, "it wrote during the first copy")
+            self.assertEqual(self.where(), was)
+            apart = sh("docker", "inspect", "--format", "{{.State.StartedAt}}", "apart").stdout
+            moved, doing = self.step("move", to)
+            self.assertLessEqual(set(doing), {"comparing", "waiting", "stopping", "finishing", "starting"})
+            self.assertEqual((moved["state"], moved["old"], moved["not_started"]), ("moved", f"{was}.moved-{number}", []))
+            print(f"moved to {where}: {moved['bytes'] / 1e6:.0f} MB, stopped for {moved['seconds']} s")
+            self.settled(where)
+            self.assertEqual(sh("docker", "inspect", "--format", "{{.State.StartedAt}}", "apart").stdout, apart)
+            self.assertTrue(there(f"{was}.moved-{number}/pgdata/PG_VERSION"))
+            self.assertEqual(self.role(to), [], "the role finds nothing left to change")
+            self.assertEqual(self.step("move", to)[0]["state"], "moved")  # a second press
+            self.archived()
+            self.backed_up()
+        self.replayed()
+        self.assertTrue(there(f"{SYSTEM}.before-volume/pgdata/PG_VERSION"))
+
+    def test_2_the_volume_is_in_use_until_its_old_copy_is_discarded(self):
+        unmount = ("/bin/sh", ANSIBLE / "roles/volumes/files/opw-volume-unmount.sh", VOLUME, "postgresql")
+        refused = root(*unmount, check=False)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("holds a service's data", refused.stderr)
+        self.assertEqual(self.step("discard", "", number=self.number)[0]["state"], "discarded")
+        self.assertEqual(root(*unmount).returncode, 0)
+        root("mount", self.device, f"/srv/{VOLUME}")
+
+    def start(self, number, recovers=True):
+        """The first copy, then the move in its unit, as postgres_move.yml starts it."""
+        self.step("copy", number=number)
+        unit = (ANSIBLE / "roles/postgres/templates/opw-postgres-volume.conf.j2").read_text()
+        plan = json.dumps({"id": number, "from": SYSTEM, "to": PLACED, "from_volume": None, "to_volume": VOLUME, "compose": str(COMPOSE), "unit": unit.replace("{{ postgres_data_volume }}", VOLUME)})
+        after = ["--property=ExecStopPost=/usr/local/sbin/opw-postgres-move recover", "--property=TimeoutStopSec=1800"] if recovers else []
+        root("systemd-run", f"--unit={UNIT}", "--collect", *after, "/usr/local/sbin/opw-postgres-move", "move", plan)
+
+    # The script killed once its journal says phase, with `recover` run as systemd does after it, or only by a boot.
+    def killed(self, phase, boot):
+        self.start(self.next(), recovers=not boot)
+        # The phase lasts for as long as PostgreSQL takes to start from the new place: seconds, and this looks many times in each.
+        while root("systemctl", "is-active", UNIT, check=False).stdout.strip() in ("active", "activating"):
+            if f'"phase": "{phase}"' in root("cat", f"{STATE}/journal.json", check=False).stdout:
+                break
+            time.sleep(0.02)
+        else:
+            self.fail(f"it was never {phase}: {root('journalctl', '--no-pager', '--lines', '30', '--unit', UNIT, '--unit', BOOT).stdout}")
+        root("systemctl", "kill", "--signal=KILL", f"{UNIT}.service", check=False)
+        for _ in range(300):
+            if root("systemctl", "is-active", UNIT, check=False).stdout.strip() in ("inactive", "failed", "unknown"):
+                break
+            time.sleep(1)
+        if boot:
+            self.assertTrue(there(f"/etc/systemd/system/multi-user.target.wants/{BOOT}"), "the next boot ends it")
+            root("systemctl", "restart", "docker")  # what was stopped stays so, as at a boot
+            root("systemctl", "start", BOOT)
+        self.settled(SYSTEM)
+        self.assertEqual(self.role(""), [])
+
+    def test_3_killed_as_it_stops_postgresql_it_runs_from_the_old_place(self):
+        self.killed("stopping", boot=False)
+
+    def test_4_killed_as_it_switches_it_runs_from_the_old_place(self):
+        for _ in range(5):
+            self.killed("switching", boot=False)
+
+    def test_5_cut_off_by_a_restart_as_it_switches_the_next_boot_runs_it_from_the_old_place(self):
+        self.killed("switching", boot=True)
+        self.archived()
+
+    def test_5b_whether_a_stopped_app_shows_as_running(self):
+        """`docker ps` lists a container now and then after its stop has returned (once in 150 on 2026-12-24), though it isn't
+        running: the move once took its own app for a new one by it. So the script asks for each container's own state."""
+        sh("docker", "run", "--detach", "--name", "brief", "--network", "postgres_postgres_net", "--restart", "always", "--env", f"PGPASSWORD={PASSWORD}", "postgres:17", "sh", "-c", WRITER.replace("INSERT INTO rows DEFAULT VALUES RETURNING n", "SELECT 1"))
+        listed = running = 0
+        for _ in range(150):
+            sh("docker", "start", "brief")
+            time.sleep(0.2)
+            sh("docker", "stop", "--time", "30", "brief")
+            seen = sh("docker", "ps", "--quiet", "--no-trunc", "--filter", "name=brief").stdout.split()
+            now = json.loads(sh("docker", "inspect", "brief").stdout)[0]
+            listed += now["Id"] in seen
+            running += now["State"]["Running"]
+            self.assertFalse(now["State"]["Running"])
+        time.sleep(3)
+        later = json.loads(sh("docker", "inspect", "brief").stdout)[0]["State"]["Running"]
+        sh("docker", "rm", "--force", "brief")
+        print(f"of 150 stops: listed after it {listed} times, running after it {running} times, running 3 s after the last: {later}")
+
+    def test_5c_a_new_move_waits_for_the_last_ones_recovery(self):
+        """Try again at once, as the last move is killed and still being recovered: never refused for what that does."""
+        self.start(self.next())
+        while '"phase": "switching"' not in root("cat", f"{STATE}/journal.json", check=False).stdout:
+            self.assertIn(root("systemctl", "is-active", UNIT, check=False).stdout.strip(), ("active", "activating"))
+            time.sleep(0.02)
+        root("systemctl", "kill", "--signal=KILL", f"{UNIT}.service")
+        said, _ = self.step("move")
+        self.assertEqual(said["state"], "moved")
+        self.settled(PLACED)
+        self.assertEqual(self.step("move", "", number=self.next())[0]["state"], "moved")
+        self.settled(SYSTEM)
+        self.step("discard", "", number=self.number)
+        self.step("discard", number=self.number - 1)
+
+    def test_6_without_room_nothing_stops(self):
+        started = sh("docker", "inspect", "--format", "{{.State.StartedAt}}", "postgres").stdout
+        root("fallocate", "-l", "9G", f"/srv/{VOLUME}/filler")
+        self.next()
+        for step in ("check", "copy", "move"):
+            said, _ = self.step(step, check=False)
+            self.assertEqual(said["state"], "refused")
+            self.assertIn(f"Not enough free disk on {VOLUME}", said["why"])
+        root("rm", f"/srv/{VOLUME}/filler")
+        self.assertEqual(sh("docker", "inspect", "--format", "{{.State.StartedAt}}", "postgres").stdout, started)
+        self.settled(SYSTEM)
+
+    def cancelled(self, state):
+        """A cancel, of a move to the volume: every step says state, and nothing is copied, stopped or started."""
+        def stands():
+            started = [sh("docker", "inspect", "--format", "{{.Id}} {{.State.StartedAt}} {{.RestartCount}}", name).stdout for name in ("postgres", "web")]
+            return started, sorted(root("find", "/opt/postgres", f"/srv/{VOLUME}", "-maxdepth", "2", "-not", "-path", "*/data/*").stdout.split()), (COMPOSE / "postgres.yml").read_text()
+
+        was, rows = stands(), self.rows()
+        for step, says in state.items():
+            said, _ = self.step(step, "", number=self.number + 50, check=False, postgres_move_stays=True)
+            self.assertEqual(said["state"], says, step)
+            self.assertEqual(stands(), was, step)
+            self.assertFalse(there(f"{STATE}/journal.json"))
+        self.assertGreater(self.rows(), rows, "the app wrote all the while")
+        return said
+
+    def test_6b_a_cancel_with_the_data_on_the_old_disk_touches_nothing(self):
+        self.assertEqual(self.where(), SYSTEM)
+        self.cancelled({"check": "moved", "copy": "moved", "move": "moved"})
+        self.settled(SYSTEM)
+
+    def test_6c_a_cancel_stops_nothing_and_drops_the_first_copy_that_was_left(self):
+        left = self.next()
+        self.step("copy")  # and then nobody goes on with it
+        self.assertTrue(there(f"{PLACED}.moving-{left}/pgdata/PG_VERSION"))
+        started = sh("docker", "inspect", "--format", "{{.State.StartedAt}}", "postgres", "web").stdout
+        self.next()
+        for step in ("check", "copy", "move"):
+            said, doing = self.step(step, "", postgres_move_stays=True)
+            self.assertEqual((said["state"], doing), ("moved", []))
+        self.assertEqual(said["left"], [])
+        self.assertFalse(there(f"{PLACED}.moving-{left}"))
+        self.assertEqual(sh("docker", "inspect", "--format", "{{.State.StartedAt}}", "postgres", "web").stdout, started)
+        self.settled(SYSTEM)
+        self.assertEqual(self.step("discard", number=left)[0]["state"], "discarded")  # no move is in the way
+
+    def test_7_after_all_that_it_still_moves(self):
+        self.next()
+        self.step("copy")
+        self.assertEqual(self.step("move")[0]["state"], "moved")
+        self.settled(PLACED)
+        self.archived()
+        self.replayed()
+
+
+    def test_7b_a_cancel_with_the_data_on_the_new_disk_says_so_and_touches_nothing(self):
+        self.assertEqual(self.where(), PLACED)
+        said = self.cancelled({"check": "ready", "copy": "elsewhere", "move": "elsewhere"})
+        self.assertIn(f"is in {PLACED}", said["why"])
+        self.settled(PLACED)
+
+    def test_8_the_stop_goes_with_what_changed_and_not_with_how_much_there_is(self):
+        self.step("discard", number=self.number)
+        # Its files have no WAL, and stay as they are from here on.
+        self.psql("CREATE UNLOGGED TABLE bulk AS SELECT g, repeat(md5(g::text), 30) AS t FROM generate_series(1, 3300000) g; CHECKPOINT")
+        time.sleep(150)  # what is younger than the script's margin is compared again
+        number = self.next()
+        began = time.time()
+        self.step("copy", "")
+        copied = time.time() - began
+        moved, _ = self.step("move", "")
+        self.assertEqual(moved["state"], "moved")
+        print(f"{moved['bytes'] / 1e9:.1f} GB: copied and compared in {copied:.0f} s while it ran, stopped for {moved['seconds']} s")
+        self.assertGreater(moved["bytes"], 3e9)
+        self.assertLess(moved["seconds"], 12)
+        self.assertEqual(self.psql("SELECT count(*) FROM bulk"), "3300000")
+        self.settled(SYSTEM)
+        root("test", "-d", f"{PLACED}.moved-{number}")
+
+    def test_9_a_container_that_removes_itself_is_waited_for_and_never_stopped(self):
+        self.step("discard", "", number=self.number)
+        self.psql("DROP TABLE bulk")
+        self.next()
+        sh("docker", "run", "--detach", "--rm", "--name", "dump", "--network", "postgres_postgres_net", "--volume", "/tmp:/out", "postgres:17", "sh", "-c", "sleep 100; echo done > /out/dumped")
+        self.assertEqual(self.step("check")[0]["waits_for"], ["dump (postgres:17)"])
+        self.step("copy")
+        self.assertEqual(self.step("move")[0]["state"], "moved")
+        self.assertEqual(root("cat", "/tmp/dumped").stdout, "done\n")
+        self.settled(PLACED)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

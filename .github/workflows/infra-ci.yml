@@ -45,6 +45,7 @@ env:
   TERRAFORM_VERSION: "1.17.3"
   PACKER_VERSION: "1.16.3"
   ANSIBLE_LINT_VERSION: "26.11.1"
+  ANSIBLE_CORE_VERSION: "2.20.7" # the worker's needs a newer Python than the runner has
 
 jobs:
   changes:
@@ -210,7 +211,7 @@ jobs:
           ansible-lint --profile production
           python -m unittest discover -s tests -v
           ./inventory.py > /dev/null
-          ansible-playbook --syntax-check playbook.yml first_boot.yml sizes.yml backups.yml restore_test.yml restore.yml postgres_read.yml postgres_maintenance.yml backup_now.yml runner_read.yml runner_restart.yml services_restart.yml docker_read.yml docker_prune.yml fleet_agent_remove.yml github_runner_remove.yml tunnel_read.yml cloudflare_tunnel_remove.yml maintenance.yml volumes.yml system_disk.yml hostname.yml tunnel_ready.yml
+          ansible-playbook --syntax-check playbook.yml first_boot.yml sizes.yml backups.yml restore_test.yml restore.yml postgres_read.yml postgres_maintenance.yml backup_now.yml runner_read.yml runner_restart.yml services_restart.yml docker_read.yml docker_prune.yml fleet_agent_remove.yml github_runner_remove.yml tunnel_read.yml cloudflare_tunnel_remove.yml maintenance.yml volumes.yml system_disk.yml hostname.yml tunnel_ready.yml postgres_move.yml
           # A services file edited by hand fails the run, not a run against no hosts (R116-4). This checkout is thrown away.
           # A VM of the step's own, in a tenant root it makes: main may have no VMs at all once every one is retired.
           python tests/edited_services_fixture.py ../tf-config/tenants/ci-edited
@@ -259,6 +260,45 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends lvm2 xfsprogs
       - run: sudo OPW_NEED_LVM=1 python3 ansible/tests/real_system_disk.py
 
+  # PostgreSQL's data moved to a volume and back for real (MOUNT-MOVE): Docker, systemd and a loop device, on the runner itself.
+  postgres:
+    name: PostgreSQL moved for real
+    needs: changes
+    if: needs.changes.outputs.ansible == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the worker's ansible-core and PostgreSQL's image
+        run: |
+          python3 -m venv /tmp/ansible
+          /tmp/ansible/bin/pip install --quiet "ansible-core==$ANSIBLE_CORE_VERSION"
+          /tmp/ansible/bin/ansible-galaxy collection install -r ansible/requirements.yml
+          docker pull --quiet mirror.gcr.io/library/postgres:17
+          docker tag mirror.gcr.io/library/postgres:17 postgres:17
+      - run: PATH="/tmp/ansible/bin:$PATH" python3 -u ansible/tests/real_postgres_move.py
+
+  # The same move cut off by a real restart: a Debian VM on the runner, which loses its power in the middle of the switch.
+  reboot:
+    name: PostgreSQL's move cut off by a restart
+    needs: changes
+    if: needs.changes.outputs.ansible == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install QEMU and get Debian's cloud image
+        run: |
+          sudo apt-get update && sudo apt-get install --yes --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --remote-name-all https://cloud.debian.org/images/cloud/trixie/latest/{debian-13-genericcloud-amd64.qcow2,SHA512SUMS}
+          sha512sum --check --ignore-missing --strict SHA512SUMS
+      - run: python3 ansible/tests/real_postgres_reboot.py "$RUNNER_TEMP/debian-13-genericcloud-amd64.qcow2"
+
   # The wording rule (FR-3.4, fleet-cmdb ADR 0010): hardening is CIS-aligned, never "compliant". On every run, over
   # everything that describes the image (review R94-8).
 
@@ -278,7 +318,7 @@ jobs:
 
   result:
     name: Infra CI
-    needs: [changes, terraform, providers, packer, harden, ansible, volumes, wording]
+    needs: [changes, terraform, providers, packer, harden, ansible, volumes, postgres, reboot, wording]
     if: always()
     runs-on: ubuntu-24.04
     steps:
@@ -288,7 +328,7 @@ jobs:
           needs.changes.result != 'success' || needs.wording.result != 'success' ||
           (needs.changes.outputs.terraform != 'false' && (needs.terraform.result != 'success' || needs.providers.result != 'success')) ||
           (needs.changes.outputs.packer != 'false' && (needs.packer.result != 'success' || needs.harden.result != 'success')) ||
-          (needs.changes.outputs.ansible != 'false' && (needs.ansible.result != 'success' || needs.volumes.result != 'success')) ||
+          (needs.changes.outputs.ansible != 'false' && (needs.ansible.result != 'success' || needs.volumes.result != 'success' || needs.postgres.result != 'success' || needs.reboot.result != 'success')) ||
           contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
         run: exit 1
       - run: echo "Infra CI passed (or nothing it checks changed)."

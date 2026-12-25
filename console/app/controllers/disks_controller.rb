@@ -73,7 +73,7 @@ class DisksController < ApplicationController
     end
 
     # Nor while a rebuild holds it, whose own volumes run comes first (VOLUME-REBUILD; review of #359).
-    if (busy = RebuildRequest.busy_refusal(instance))
+    if (busy = RebuildRequest.busy_refusal(instance) || DataMoveHold.refusal(instance.tenant, instance.name))
       return redirect_to(helpers.disks_tab_path(instance), alert: "The volumes step wasn't started: #{busy}")
     end
 

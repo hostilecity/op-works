@@ -18,6 +18,8 @@ class RebootRequest
   NOUNS = { "services" => "services change", "tidy" => "move", "revert" => "move", "access_control" => "access change", "access_list" => "access change", "tenant" => "tenant change",
             "tenant_root" => "tenant change", "volume_add" => "volume change", "volume_attach" => "volume change", "volume_grow" => "volume change", "volume_delete" => "volume change", "volume_detach" => "volume change" }.freeze
 
+  MOVES_DATA = "data move".freeze
+
   attr_reader :instance
 
   # place: the reboot's own run, on the worker.
@@ -90,7 +92,7 @@ class RebootRequest
   # An apply on its root, this instance's or another's, or a move holding it.
   def stopped_by_change
     change = @board.change_on(instance.tenant) or return
-    doing, noun = DOING[change.kind] || [ nil, NOUNS.fetch(change.kind, "change") ]
+    doing, noun = DOING[change.kind] || [ nil, change.moves_data? ? MOVES_DATA : NOUNS.fetch(change.kind, "change") ]
     named = File.basename(change.target_path.to_s).start_with?("instance_") ? change.instance_name : nil
     named = instance.name if named && change.try(:renamed_from) == instance.name # its rename's file has its new name (INSTANCE-RENAME)
     return running(noun, change, of: named) unless doing && named
@@ -100,11 +102,16 @@ class RebootRequest
 
   # Something that writes on it, copies its data, or is a reboot already.
   def stopped_by_run
-    if (run = @board.writer_on(instance)) then running(RebootBoard::WRITERS.fetch(run.job_type), run.job_type == "service_apply" ? @board.change_of(run) : run)
+    if (run = @board.writer_on(instance)) then written_by(run)
     elsif (run = @board.switch_on(instance)) then running("maintenance switch", run)
     elsif (run = @board.copy_on(instance)) then running(RebootBoard::COPIES.fetch(run.job_type), run)
     elsif (run = @board.reboot_on(instance)) then running(Reboot.new(run).look_only? ? "check" : "reboot", run)
     end
+  end
+
+  def written_by(run)
+    change = @board.change_of(run) if run.job_type == "service_apply"
+    running(change&.moves_data? ? MOVES_DATA : RebootBoard::WRITERS.fetch(run.job_type), change || run)
   end
 
   def running(noun, target, of: nil, message: nil)

@@ -14,6 +14,7 @@ class ChangeStep < ApplicationRecord
     prepare_tenant host_network firewall_network tenant_rules remove_tenant_rules delete_firewall_network delete_host_network delete_tenant
     connect release outbound_rules restart_instance new_address dns_name move_records tidy_up put_files_back release_hold
     rename_instance rename_rules rename_hostnames rename_hostname
+    copy_data stop_service copy_changes start_moved
   ].freeze
   # The steps that are runs of their own, by the job type of each.
   FOLLOWS = { "check_volumes" => "volumes", "set_up_volume" => "volumes", "grow_filesystem" => "volumes", "grow_root" => "system_disk", "install_services" => "service_install", "restart_containers" => "services_restart",

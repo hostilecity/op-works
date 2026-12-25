@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Disks: the old copy after a move</title><link rel="stylesheet" href="mount-move.css"></head><body class="bg-white font-sans text-sm text-ink">
+<div class="flex min-h-screen flex-col">
+<header class="relative flex min-h-14 flex-wrap items-center gap-3 border-b border-line px-3 py-2">
+<a class="flex items-center gap-2.5 pr-2 pl-1 text-lg text-muted no-underline" href="overview-v2.html">
+<svg aria-hidden="true" class="shrink-0" height="32" viewBox="0 0 64 64" width="32"><rect fill="#1967d2" height="64" rx="14" width="64"></rect><path d="M14 30 32 15l18 15" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="5"></path><rect fill="#fff" height="7" rx="2" width="26" x="19" y="34"></rect><rect fill="#fff" height="7" rx="2" width="26" x="19" y="44"></rect><circle cx="40" cy="37.5" fill="#1967d2" r="1.8"></circle><circle cx="40" cy="47.5" fill="#1967d2" r="1.8"></circle></svg>
+Homelab Cloud
+</a>
+<div class="ml-auto flex items-center gap-1">
+<details class="bell"><summary aria-label="Needs you: nothing">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="20"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"></path><path d="M10 21h4"></path></svg>
+</summary></details>
+<details class="relative ml-1.5"><summary aria-label="Account: jane@example.com" class="flex size-8 cursor-pointer list-none items-center justify-center rounded-full bg-primary font-medium text-white">J</summary></details>
+</div>
+</header>
+<div class="flex flex-1 flex-wrap content-start md:flex-nowrap md:content-stretch">
+<nav aria-label="Main" class="flex w-full flex-row gap-0.5 overflow-x-auto border-b border-line px-2 py-1 md:w-64 md:flex-none md:flex-col md:border-r md:border-b-0 md:px-0 md:py-2">
+<a class="nav-link" href="overview-v2.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="20"><rect height="7" rx="1" width="7" x="3" y="3"></rect><rect height="7" rx="1" width="7" x="14" y="3"></rect><rect height="7" rx="1" width="7" x="3" y="14"></rect><rect height="7" rx="1" width="7" x="14" y="14"></rect></svg>Overview
+</a> <a aria-current="page" class="nav-link" href="instances-v3.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="20"><rect height="7" rx="1.5" width="18" x="3" y="4"></rect><rect height="7" rx="1.5" width="18" x="3" y="13"></rect><path d="M7 7.5h.01M7 16.5h.01"></path></svg>Instances
+</a> <a class="nav-link" href="mount-move-list.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="20"><rect height="14" rx="2" width="18" x="3" y="5"></rect><path d="M3 14h18"></path><path d="M17 17h.01"></path></svg>Disks
+</a> <a class="nav-link" href="tenants-v2.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="20"><rect height="6" rx="1.5" width="18" x="3" y="3"></rect><rect height="6" rx="1.5" width="7" x="3" y="15"></rect><rect height="6" rx="1.5" width="7" x="14" y="15"></rect><path d="M12 9v3M6.5 15v-3h11v3"></path></svg>Tenants
+</a> <a class="nav-link" href="images-v3.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="20"><path d="M12 3l9 5-9 5-9-5 9-5z"></path><path d="M3 13l9 5 9-5"></path></svg>Images
+</a> <a class="nav-link" href="activity-v3.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="20"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"></path></svg>Activity
+</a> <a class="nav-link" href="#">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="20"><circle cx="12" cy="12" r="3"></circle><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"></path></svg>Settings
+</a></nav>
+<main class="flex min-w-0 flex-[999_1_560px] flex-col gap-5 px-6 pt-4 pb-7">
+<div class="tl">
+<a class="back" href="instances-v3.html"><svg aria-hidden="true" fill="none" height="15" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="15"><path d="M9 6l6 6-6 6"></path></svg>Instances</a>
+<div class="top hv">
+<span class="ico grn big"><svg aria-hidden="true" fill="none" height="27" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="27"><rect height="7" rx="1.5" width="18" x="3" y="4"></rect><rect height="7" rx="1.5" width="18" x="3" y="13"></rect><path d="M7 7.5h.01M7 16.5h.01"></path></svg></span>
+<div>
+<h1>db-1</h1>
+<p><span id="instance_state">Running</span> in <a href="#">shop</a></p>
+</div>
+<div class="ax">
+<a class="bo" href="#" id="reboot_open"><svg aria-hidden="true" fill="none" height="18" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="18"><path d="M12 3v8M6.5 6.5a8 8 0 1 0 11 0"></path></svg>Reboot</a>
+<details class="mr"><summary aria-label="Actions for db-1"><svg aria-hidden="true" fill="none" height="18" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="18"><circle cx="12" cy="5" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="12" cy="19" r="1"></circle></svg></summary><ul>
+<li><form action="#" class="contents" method="post"><button type="submit">Refresh</button></form></li>
+</ul></details></div>
+</div>
+<dl class="facts">
+<div><dt>Address</dt><dd>
+<span><span>db-1.example.net</span><button aria-label="Copy db-1.example.net" class="cp" hidden="" type="button"><svg aria-hidden="true" fill="none" height="15" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="15"><rect height="12" rx="2" width="12" x="8" y="8"></rect><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"></path></svg></button><span class="sr-only" role="status"></span></span>
+<small>10.28.192.4</small>
+</dd></div>
+<div><dt>Size</dt><dd>4 vCPU, 8 GB<small>200 GB in 3 disks</small></dd></div>
+<div><dt>System</dt><dd>Debian 13</dd></div>
+<div><dt>Tenant</dt><dd><a href="#">shop</a><small>Public network</small></dd></div>
+</dl>
+<nav aria-label="db-1" class="tabs">
+<a href="instance-page-v3.html">Overview</a><a href="#">Services</a><a href="#">Docker</a><a href="mount-move-postgres.html">PostgreSQL</a><a aria-current="page" href="mount-move.html">Disks</a><a href="#">Settings</a>
+</nav>
+<div class="disk-cards">
+<div class="disk-cards-head">
+<small>Measured 24 Dec 14:02 UTC</small>
+<div class="disk-cards-add">
+<a class="bo" href="#" id="add_volume"><svg aria-hidden="true" fill="none" height="16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="16"><path d="M12 5v14M5 12h14"></path></svg>Add volume</a>
+</div>
+</div>
+<ul aria-label="Disks">
+<li aria-labelledby="system_disk_heading" class="disk-card" id="system_disk">
+<div class="disk-card-row">
+<span class="ico blu"><svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="20"><rect height="14" rx="2" width="18" x="3" y="5"></rect><path d="M3 14h18"></path><path d="M17 17h.01"></path></svg></span>
+<div class="disk-card-name">
+<h2 id="system_disk_heading">System disk</h2>
+<small>80 GB, at /</small>
+</div>
+<div class="disk-card-use"><svg aria-label="System disk: 65% used" class="ub" role="img"><rect height="100%" width="100%"></rect><rect class="on" height="100%" rx="4" width="65.0%"></rect></svg><small>52 of 80 GB</small></div>
+<div class="disk-card-act">
+<a aria-label="Grow the system disk" class="bs" href="#" id="grow_system_disk">Grow</a>
+</div>
+</div>
+<div class="holds-all"><div class="holds"><svg aria-hidden="true" fill="none" height="16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="16"><path d="M21 8l-9-5-9 5v8l9 5 9-5z"></path><path d="M3 8l9 5 9-5M12 13v8"></path></svg><span class="hn"><strong>Docker's data</strong></span></div><div class="holds old"><svg aria-hidden="true" fill="none" height="16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="16"><rect height="12" rx="2" width="12" x="8" y="8"></rect><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"></path></svg><span class="hn"><strong>Old copy of PostgreSQL's data</strong> <small>41 GB</small></span><a aria-label="Remove the old copy of PostgreSQL's data" class="bs bad" href="mount-move-remove.html">Remove</a></div></div></li><li aria-labelledby="volume_3_heading" class="disk-card" id="volume_3">
+<div class="disk-card-row">
+<span class="ico blu"><svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="20"><ellipse cx="12" cy="6" rx="8" ry="3"></ellipse><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"></path></svg></span>
+<div class="disk-card-name">
+<h2 id="volume_3_heading">orders</h2>
+<small>100 GB, at /srv/orders</small>
+</div>
+<div class="disk-card-use"><svg aria-label="orders: 53% used" class="ub" role="img"><rect height="100%" width="100%"></rect><rect class="on" height="100%" rx="4" width="53.0%"></rect></svg><small>53 of 100 GB</small></div>
+<div class="disk-card-act">
+<a aria-label="Grow orders" class="bs" href="#" id="grow_volume_3">Grow</a>
+<span class="act-why">In use: can't detach</span>
+</div>
+</div>
+<div class="holds-all"><div class="holds"><svg aria-hidden="true" fill="none" height="16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="16"><ellipse cx="12" cy="6" rx="8" ry="3"></ellipse><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"></path></svg><span class="hn"><strong>PostgreSQL's data</strong> <small>41 GB</small></span><a aria-label="Move PostgreSQL's data" class="bs" href="mount-move-dialog.html">Move</a></div></div></li>
+<li aria-labelledby="volume_4_heading" class="disk-card" id="volume_4">
+<div class="disk-card-row">
+<span class="ico blu"><svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24" width="20"><ellipse cx="12" cy="6" rx="8" ry="3"></ellipse><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"></path></svg></span>
+<div class="disk-card-name">
+<h2 id="volume_4_heading">logs</h2>
+<small>20 GB, at /srv/logs</small>
+</div>
+<div class="disk-card-use"><svg aria-label="logs: 45% used" class="ub" role="img"><rect height="100%" width="100%"></rect><rect class="on" height="100%" rx="4" width="45.0%"></rect></svg><small>9 of 20 GB</small></div>
+<div class="disk-card-act">
+<a aria-label="Grow logs" class="bs" href="#" id="grow_volume_4">Grow</a>
+<a aria-label="Detach logs" class="bs" href="#" id="detach_volume_4">Detach</a>
+</div>
+</div>
+</li>
+</ul>
+</div>
+</div>
+</main>
+</div>
+</div>
+</body></html>

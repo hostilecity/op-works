@@ -97,6 +97,7 @@ module Runs
           ChangeRequest.transaction do # a revert's holds and its move go with it, all or none
             change.update!(state: "applied", guest_grows_disk: grows_disk?(change, workspace), services_plan_hash:)
             reverted(change, log) if change.kind == "revert"
+            ChangeRequest.end_moves_of!(change, actor: Audit::SYSTEM) if change.kind == "retire"
             ChangeRequest.settle_renames!(rebuilt: [ change.root, change.instance_name ]) if change.kind == "rebuild" # it starts with its own name
             change.stopped_takeovers_retired.each { _1.superseded!(by: change, actor: run.starter) }
             list_saved(change, run, log)
@@ -585,18 +586,23 @@ module Runs
     # then on (runs.turn_roots) no instance in them is rebooted until this run ends. While a reboot is there first, it
     # parks and looks again, as for CI: an instance that is booting can fail this apply or show as drift. A rename waits the
     # same for a switch of maintenance on the instance or a tunnel of its (INSTANCE-MAINTENANCE), which waits for it from
-    # then on (Runs::MaintenanceJob). A change of an instance waits the same for a restart of its containers (DockerRequest).
+    # then on (Runs::MaintenanceJob). A change of an instance waits the same for a restart of its containers (DockerRequest), and
+    # for a move of its service data, which waits for it too (DataMoveHold).
     def take_turn!(change, run, log)
       roots = turn_roots(change)
       first = Run.transaction do
-        Runs::RootTurn.take(roots)
-        first = Reboot.on(roots).first || (Maintenance.switches_of(change).first if change.kind == "rename") || DockerRequest.at_work(change)
+        Runs::RootTurn.take(change.moves_data? ? [ change.root ] : roots)
+        first = DataMoveHold.at_work(change) || Reboot.on(roots).first || (Maintenance.switches_of(change).first if change.kind == "rename") || DockerRequest.at_work(change)
         next first if first
 
         raise Runs::Ended if Run.where(id: run.id, state: "running").update_all(turn_roots: roots.presence).zero?
+
+        change.note_data_move!(turn: run.id) if change.moves_data?
+        nil
       end
       case first
       when nil then ci_waited(run)
+      when ChangeRequest then ci_wait!(run, log, { "state" => "runs", "said" => "Waiting for change ##{first.id} on #{change.instance_name} to end first." })
       when MaintenanceSwitch then ci_wait!(run, log, { "state" => "switch", "said" => "Waiting for #{first.app}'s maintenance to be turned #{first.turn} first." })
       when ->(run) { DockerRequest::JOBS.include?(run.job_type) }
         ci_wait!(run, log, { "state" => "docker", "said" => "Waiting for the #{first.job_type == 'docker_prune' ? 'image clean-up' : 'container restart'} on #{first.parameters['instance']} to end first." })

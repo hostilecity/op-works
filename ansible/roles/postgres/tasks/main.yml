@@ -60,7 +60,8 @@
     # Its data stays where its install put it (nothing ever moves): a cluster at another of its places (the system
     # disk's, or any major version's folder on any volume) means PostgreSQL was there before, and starting it here would
     # start an empty one beside it. As would a compose file already deployed with another data directory, or with none
-    # this role can read.
+    # this role can read. Not what a move (MOUNT-MOVE, postgres_move.yml) kept, <place>.moved-<n>, or was copying,
+    # <place>.moving-<n>: neither is ever a live cluster.
     - name: Look for a cluster where its data isn't
       ansible.builtin.command:
         argv:
@@ -68,6 +69,7 @@
           - -c
           - >-
             for f in "$1"/pgdata/PG_VERSION /srv/*/"$2"/*/pgdata/PG_VERSION; do
+            case "${f%/pgdata/PG_VERSION}" in *.moved-[0-9]*|*.moving-[0-9]*) continue ;; esac;
             [ -e "$f" ] && [ "${f%/pgdata/PG_VERSION}" != "$3" ] && echo "${f%/pgdata/PG_VERSION}"; done; true
           - sh
           - "{{ postgres_catalog_data.default_path }}"
@@ -121,16 +123,20 @@
       when: postgres_data_volume is defined
 
     - name: Start Docker only once PostgreSQL's volume is mounted
-      ansible.builtin.copy:
+      ansible.builtin.template:
+        src: opw-postgres-volume.conf.j2
         dest: /etc/systemd/system/docker.service.d/opw-postgres-volume.conf
-        content: |
-          # Written by the console's postgres role (VOLUME-ROLES): PostgreSQL's data is on this volume.
-          [Unit]
-          RequiresMountsFor=/srv/{{ postgres_data_volume }}
         owner: root
         group: root
         mode: '0644'
       when: postgres_data_volume is defined
+      notify: Read Docker's unit again
+
+    - name: Don't have Docker wait for a volume PostgreSQL's data isn't on
+      ansible.builtin.file:
+        path: /etc/systemd/system/docker.service.d/opw-postgres-volume.conf
+        state: absent
+      when: postgres_data_volume is not defined
       notify: Read Docker's unit again
 
     - name: Create host data directory
