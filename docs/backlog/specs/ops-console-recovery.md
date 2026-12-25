@@ -6,6 +6,8 @@ Blocked by P5-ACCEPT, which turns on the console's own backup and proves it rest
 
 **Status (2026-12-23):** the runbook is written and nobody has tried it: the rehearsal is left. It differs from the steps below in three places. It forgets a lost instance with `state rm`, not a `removed` block, so its address stays the same. It takes `ovf_path` out again before the file goes to main, since the image is on the laptop. It moves the change numbers past the branches on GitHub before the console starts. It also covers losing only the database. It gives no deploy from the laptop.
 
+**After the console's move (2026-12-24):** the runbook is for tenant `op-works`. The new instance gets a static MAC address, so that its address can be reserved before it starts.
+
 ## Scope
 
 `docs/runbooks/console-recovery.md`, for the owner at a workstation with the repository, Terraform, Packer, Ansible, the state bucket's credentials, the Kamal secrets and the age identity for backups. The steps, in this order:
