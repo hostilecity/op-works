@@ -2,7 +2,7 @@
 
 **You probably don't need this.** CI now does the same install, clone and checks in a VM on GitHub, in 12 to 16 minutes and with nothing for you to do. [UBI-SPIKE](../backlog/specs/ubi-spike.md#answers) has its answers. To run it again: Actions, Ubuntu spike, Run workflow.
 
-Only the ESXi host can answer the rest, and the console's first Ubuntu build answers nearly all of that ([what is left](../backlog/specs/ubi-spike.md#what-is-left-for-the-esxi-host)). Three looks take five minutes and save that build a surprise. Neither changes anything:
+Only the ESXi host can answer the rest, and the console's first Ubuntu build answers nearly all of that ([what is left](../backlog/specs/ubi-spike.md#what-is-left-for-the-esxi-host)). Three looks take five minutes and save that build a surprise. None changes anything:
 
 1. **The guest ID.** In ESXi's host client: Virtual Machines, Create / Register VM, Create a new virtual machine, Next. Choose Linux as the guest OS family. **Expect:** the version list has "Ubuntu Linux (64-bit)", which is `ubuntu64Guest`. Then Cancel.
 2. **Room on the datastore.** In the host client: Storage, datastore1. **Expect:** 25 GB free or more. The console doesn't check this, and a full datastore can stop other VMs.
@@ -14,7 +14,7 @@ Only the ESXi host can answer the rest, and the console's first Ubuntu build ans
 
    **Expect:** four `ok` lines. A `FAIL` on 80 stops the install. One on 4460 leaves chrony without NTS, so OPNsense must allow it.
 
-   If `IMAGE_BUILD_NETWORK` is set, builds are on that tenant's network, with rules of its own, and this says nothing about it. The tenant then needs rules for `archive.ubuntu.com` and `security.ubuntu.com` on port 80, and for the time servers on TCP 4460 ([image-tenant.md](image-tenant.md) has Debian's).
+   If `IMAGE_BUILD_NETWORK` is set, builds are on that tenant's network, with rules of its own, and this says nothing about it. The tenant then needs rules for `archive.ubuntu.com` and `security.ubuntu.com` on port 80 ([image-tenant.md](image-tenant.md) has Debian's). The time servers are already allowed from every tenant.
 
 Post what you saw on #163. The rest of this page is the whole hand run, for when the console's build can't be used.
 

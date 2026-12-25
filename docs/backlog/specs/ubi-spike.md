@@ -64,7 +64,7 @@ Measured in CI on 2026-12-25 with Ubuntu 26.04.1 (cloud-init 26.2, sudo-rs 0.2.1
 
 **The network the builds are on,** `IMAGE_BUILD_NETWORK` or else Protected Network:
 
-- Rules out to `archive.ubuntu.com` and `security.ubuntu.com` on port 80, and to the NTS servers above on UDP 123 and TCP 4460. The image tenant's (`docs/runbooks/image-tenant.md`) let it reach `deb.debian.org` only.
+- Rules out to `archive.ubuntu.com` and `security.ubuntu.com` on port 80. Every tenant already has one for the NTS servers above (UDP 123 and TCP 4460, `tf-config/modules/tenant`); Protected Network needs its own. The image tenant's (`docs/runbooks/image-tenant.md`) let it reach `deb.debian.org` only.
 - The network check (`tf-config/test-boot/main.tf`) tries only `deb.debian.org:80`: it needs Ubuntu's two hosts for Ubuntu. It also needs an image of the same family to make its VM from, so before the first Ubuntu build it says "isn't checked". Check by hand then ([runbook](../../runbooks/ubuntu-spike.md)).
 
 **The ESXi datastore:**
