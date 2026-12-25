@@ -1,6 +1,26 @@
 # Ubuntu 26.04 spike
 
-One session that builds Ubuntu 26.04 on the ESXi host, starts one clone and writes down what the real image needs ([UBI-SPIKE](../backlog/specs/ubi-spike.md), #163). **Nobody has run it yet.** If a step stops, that is an answer too.
+**You probably don't need this.** CI now does the same install, clone and checks in a VM on GitHub, in 12 to 16 minutes and with nothing for you to do. [UBI-SPIKE](../backlog/specs/ubi-spike.md#answers) has its answers. To run it again: Actions, Ubuntu spike, Run workflow.
+
+Only the ESXi host can answer the rest, and the console's first Ubuntu build answers nearly all of that ([what is left](../backlog/specs/ubi-spike.md#what-is-left-for-the-esxi-host)). Three looks take five minutes and save that build a surprise. None changes anything:
+
+1. **The guest ID.** In ESXi's host client: Virtual Machines, Create / Register VM, Create a new virtual machine, Next. Choose Linux as the guest OS family. **Expect:** the version list has "Ubuntu Linux (64-bit)", which is `ubuntu64Guest`. Then Cancel.
+2. **Room on the datastore.** In the host client: Storage, datastore1. **Expect:** 25 GB free or more. The console doesn't check this, and a full datastore can stop other VMs.
+3. **What the network lets through.** This looks from lb, on Protected Network, so it counts only while `IMAGE_BUILD_NETWORK` is unset. On the VPN:
+
+   ```
+   ssh engineer@lb.hostilecity.net 'for at in archive.ubuntu.com/80 security.ubuntu.com/80 1.ntp.ubuntu.com/4460 ntp-bootstrap.ubuntu.com/4460; do timeout 8 bash -c "exec 3<>/dev/tcp/$at" 2>/dev/null && echo "ok $at" || echo "FAIL $at"; done'
+   ```
+
+   **Expect:** four `ok` lines. A `FAIL` on 80 stops the install. One on 4460 leaves chrony without NTS, so OPNsense must allow it.
+
+   If `IMAGE_BUILD_NETWORK` is set, builds are on that tenant's network, with rules of its own, and this says nothing about it. The tenant then needs rules for `archive.ubuntu.com` and `security.ubuntu.com` on port 80 ([image-tenant.md](image-tenant.md) has Debian's). The time servers are already allowed from every tenant.
+
+Post what you saw on #163. The rest of this page is the whole hand run, for when the console's build can't be used.
+
+## The hand run
+
+One session that builds Ubuntu 26.04 on the ESXi host, starts one clone and writes down what the real image needs (#163). **Nobody has run it yet.** If a step stops, that is an answer too.
 
 About 1.5 to 2.5 hours, nearly all of it waiting. Your VPN's upload speed decides: 2.7 GB goes to the ESXi host, and the image comes back and goes up once more.
 

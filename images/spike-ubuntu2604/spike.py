@@ -44,7 +44,7 @@ TFVARS = REPO / "tf-config" / "terraform.tfvars"
 RELEASES = "https://releases.ubuntu.com/26.04"
 # "Ubuntu CD Image Automatic Signing Key (2012)", as Ubuntu's page on verifying a download gives it.
 SIGNING_KEY = "843938DF228D22F7B3742BC0D94AA3F0EFE21092"
-KEYSERVER = "hkps://keyserver.ubuntu.com"
+KEYRING = REPO / "images" / "keys" / "ubuntu-cdimage.gpg"
 GUEST_IDS = ["ubuntu64Guest", "otherLinux64Guest", "debian11_64Guest"]  # OQ-11, in this order
 DATASTORE = "datastore1"
 NETWORK = "Protected Network"
@@ -357,9 +357,9 @@ def terraform(*arguments):
     return ["terraform", f"-chdir={KIT / 'clone'}", *arguments]
 
 
-def ssh(run, *command, script=None, timeout=120):
+def ssh(run, *command, script=None, timeout=120, user="engineer", options=()):
     arguments = ["ssh", "-F", "none", "-i", OUT / "key", "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15",
-                 "-o", "StrictHostKeyChecking=accept-new", "-o", f"UserKnownHostsFile={OUT / 'known_hosts'}", f"engineer@{run['address']}", *command]
+                 "-o", "StrictHostKeyChecking=accept-new", "-o", f"UserKnownHostsFile={OUT / 'known_hosts'}", *options, f"{user}@{run['address']}", *command]
     if script:
         with open(script) as opened:
             return output(*arguments, timeout=timeout, stdin=opened)
@@ -431,7 +431,7 @@ def find_iso(found, run):
         signature = "not checked"
         if shutil.which("gpg"):
             gpg = ["gpg", "--homedir", folder, "--batch", "--status-fd", "1"]
-            code, _ = output(*gpg, "--keyserver", KEYSERVER, "--recv-keys", SIGNING_KEY)
+            code, _ = output(*gpg, "--import", KEYRING)
             if code == 0:
                 _, said = output(*gpg, "--verify", f"{folder}/SHA256SUMS.gpg", f"{folder}/SHA256SUMS")
                 if not re.search(rf"^\[GNUPG:\] VALIDSIG {SIGNING_KEY} ", said, re.M):
@@ -443,7 +443,7 @@ def find_iso(found, run):
     run.save(version=version, sha256=sha256, signature=signature)
     found.ok(f"Ubuntu {version}, its checksum {signature}")
     if signature == "not checked":
-        found.unsure("the checksum's signature: gpg isn't installed (brew install gnupg) or got no key, so it is trusted for coming from releases.ubuntu.com over HTTPS")
+        found.unsure("the checksum's signature: gpg isn't installed (brew install gnupg) or can't read the key, so it is trusted for coming from releases.ubuntu.com over HTTPS")
 
 
 REACH = """hostname -I
@@ -719,15 +719,17 @@ def scrub(content, settings):
 
 QUESTIONS = [
     ("OQ-12: where minisign, age and jq come from", ["component-minisign", "component-age", "component-jq", "apt-components", "apt-suites", "apt-update"]),
-    ("Boot line and installer", ["os", "boot-line-semicolon", "live-ssh", "password-hash"]),
+    ("Boot line and installer", ["os", "boot-line-semicolon", "live-ssh", "live-vmware-tools", "password-hash"]),
     ("Kernel", ["kernel-packages", "kernel-running", "kernel-hwe", "kernel-after-base", "clone-kernel"]),
     ("Disk", ["root-partition", "active-swap", "build-swap-img", "disk-used-after-base", "clone-root", "clone-swap"]),
-    ("Installer's leftovers, on the build VM, in the image and on the clone", [f"{where}-{what}" for what in ("cloud-files", "netplan-files", "netplan-has-mac", "machine-id", "host-key") for where in ("build", "image", "clone")]),
+    ("Installer's leftovers, on the build VM, in the image and on the clone", [f"{where}-{what}" for what in ("cloud-files", "netplan-files", "netplan-has-mac", "hostname", "machine-id", "host-key") for where in ("build", "image", "clone")]),
     ("base.sh and generalize.sh, unchanged", ["base.sh", "generalize.sh", "network-after-generalize", "sudo", "visudo", "coreutils"]),
     ("Ubuntu Pro and the login message", ["pro-package", "pro-attached", "pro-status-file", "pro-apt-news", "motd-news"]),
     ("needrestart", ["needrestart"]),
     ("Time (OQ-13)", ["time-service", "chrony", "time-servers", "nts-port-4460", "chrony-synced", "clone-time"]),
     ("Snaps", ["snaps"]),
+    ("For UBI-HARDEN, before anything is changed", ["purge-installed", "purge-removes", "purge-takes-needed", "needrestart-mode", "apparmor", "login-umask", "pwquality", "build-cloud-init"]),
+    ("What base.sh and generalize.sh changed", ["base-removed", "generalize-removed", "time-after-base", "rpctool"]),
     ("The clone", ["clone-interface", "clone-datasource", "clone-boot", "clone-cloud-init", "clone-build-user", "clone-ssh-passwords", "clone-restart"]),
     ("Hardening role", ["hardening"]),
 ]

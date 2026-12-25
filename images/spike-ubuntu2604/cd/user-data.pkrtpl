@@ -4,8 +4,10 @@
 autoinstall:
   version: 1
   early-commands:
-    # The live session's own SSH, so that Packer can't sign in before the installed system is up. Its state first.
+    # The live session's own SSH, so that Packer can't sign in before the installed system is up. Its state first, and
+    # whether it has VMware's tools, which would tell Packer the live session's address.
     - "{ cat /proc/cmdline; systemctl is-active ssh.socket ssh.service; } > /run/spike-live.txt 2>&1 || true"
+    - "echo tools: $(command -v vmtoolsd || echo not there), $(systemctl is-active open-vm-tools.service) >> /run/spike-live.txt || true"
     - "systemctl stop ssh.socket ssh.service || true"
   locale: en_US.UTF-8
   keyboard:

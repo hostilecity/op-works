@@ -149,11 +149,12 @@ source "vsphere-iso" "ubuntu2604" {
 
   # GRUB's console, not menu positions (they differ between point releases). Before the ---, so the installed system
   # doesn't get them: IPv6 off, as Protected Network hands out IPv6 addresses with no route out, and a quoted ';', which
-  # the real template's ds=nocloud;s=... needs. guest.sh reads whether it got through.
+  # the real template's ds=nocloud;s=... needs. guest.sh reads whether it got through. The live session starts neither
+  # VMware's tools nor SSH: Packer keeps the first address that the tools report, so let it be the installed system's.
   boot_wait = "10s"
   boot_command = [
     "c<wait5>",
-    "linux /casper/vmlinuz autoinstall ipv6.disable=1 'spike=a;b' ---<enter><wait10>",
+    "linux /casper/vmlinuz autoinstall ipv6.disable=1 systemd.mask=open-vm-tools.service systemd.mask=ssh.service systemd.mask=ssh.socket 'spike=a;b' ---<enter><wait10>",
     "initrd /casper/initrd<enter><wait15>",
     "boot<enter>"
   ]
