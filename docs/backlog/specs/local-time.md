@@ -4,7 +4,7 @@ Implementation details for the GitHub issue with this key. Requirements: FR-S.6.
 
 From an isolated QA of the console on 2026-12-26, which the owner asked for: main at 515973e6, run on its own with made-up data, in Chromium at 320 to 1400 px. No real host, integration or worker took part.
 
-**A proposal.** The owner asked for ideas; he hasn't decided on this one. New screens get mockups first, which he approves.
+The owner approved it with [its mockups](../../mockups/console/local-time-account.html) on 2026-12-26.
 
 ## Why
 
@@ -13,4 +13,10 @@ Every time is in UTC. In New York in winter, "Today" ends at 7pm, a backup "at 0
 ## To do
 
 - Each time becomes a `<time>` element that keeps the exact UTC time (many are plain text today), so a script or a screen reader still has it.
-- Decide per schedule whether it is kept in UTC, and so moves by an hour twice a year, or in the zone.
+- Each schedule is kept in the zone, not in UTC.
+
+## Decided (owner, 2026-12-26)
+
+- **The zone is each person's.** It is taken from the browser the first time, and is UTC while that can't be read. Your account changes it.
+- **A schedule keeps its local time all year.** It is typed and shown in the zone, and its dialog says that it stays at its time when the clocks change.
+- **On the night when the clocks skip its hour it runs once, an hour later:** a backup at 02:00 runs at 03:00.

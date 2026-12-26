@@ -1,0 +1,10 @@
+<%# Asks before a step goes past 80% of a host's total. problem: the error that asks, or nil; accepted: whether it was said yes to;
+    of: the id of what it asks about, whose change takes it away. %>
+<%# locals: (problem:, accepted:, of:) %>
+<% if problem || accepted %>
+  <div class="rs-callout" id="vm_request_warning" data-of="<%= of %>">
+    <%= status(:warn, "") %>
+    <div><%= problem&.message || "This goes past 80% of the host." %>
+      <label class="mt-1.5 flex items-center gap-2 font-medium"><%= check_box_tag "vm_request[accept_warning]", "1", accepted, id: "vm_request_accept_warning", autofocus: (true if problem && focus_first_problem) %> Go ahead anyway</label></div>
+  </div>
+<% end %>

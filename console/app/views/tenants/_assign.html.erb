@@ -7,10 +7,10 @@
     <div class="flex flex-col gap-1">
       <label for="assign_interface" class="font-medium">Identifier OPNsense gave it</label>
       <%= text_field_tag :interface, params[:interface], id: "assign_interface", class: "field-input w-40 font-mono", pattern: "opt[0-9]+", maxlength: 16,
-                         placeholder: "opt9", autocomplete: "off", spellcheck: false, autofocus: @assign_error.present?,
-                         "aria-invalid": (@assign_error ? "true" : nil), "aria-describedby": [ "assign_interface_hint", ("assign_interface_error" if @assign_error) ].compact.join(" ") %>
-      <span class="hint text-xs" id="assign_interface_hint">As Interfaces, Assignments lists it, such as opt9. The worker checks it with a read; it never writes on this path.</span>
-      <% if @assign_error %><span id="assign_interface_error" role="alert" class="text-xs"><%= status(:fail, @assign_error) %></span><% end %>
+                         placeholder: "opt9", autocomplete: "off", spellcheck: false, data: { rule: "Use opt and a number, such as opt9" },
+                         **field_error_attributes(@assign_error, "assign_interface", hint: "assign_interface_hint") %>
+      <%= field_error(@assign_error, "assign_interface") %>
+      <span class="hint field-hint text-xs" id="assign_interface_hint">As Interfaces, Assignments lists it, such as opt9. The worker checks it with a read; it never writes on this path.</span>
     </div>
   <% end %>
   <div class="flex flex-wrap gap-2">

@@ -19,7 +19,7 @@
     </nav>
   <% end %>
   <% selects.each do |select| %>
-    <label class="sel"><span class="sr-only"><%= select[:label] %></span><%= select_tag select[:name], select[:options], id: select[:id] || select[:name], data: { action: "change->autosubmit#submit" } %><%= icon(:down, size: 16) %></label>
+    <label class="sel"><span class="sr-only"><%= select[:label] %></span><%= select_tag select[:name], select[:options], id: select[:id] || select[:name], data: { action: "change->autosubmit#submit" } %></label>
   <% end %>
   <% if selects.any? %><noscript><%= submit_tag "Filter", name: nil, class: "bo" %></noscript><% end %>
   <% if clear %><%= link_to "Clear", clear, class: "clear" %><% end %>

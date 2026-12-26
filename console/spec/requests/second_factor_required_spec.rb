@@ -91,8 +91,8 @@ RSpec.describe "Actions that need a second factor (require_second_factor)", type
     it "says what was wrong with a code, never shows it, and does the action once one is right" do
       approve(second_factor_code: "000000")
       expect(response).to have_http_status(:forbidden)
-      expect(page.at_css("main [role=alert]").text).to include("That code didn't match. 4 tries left.")
-      expect(page.at_css("#second_factor_code").to_h).to include("aria-invalid" => "true", "aria-describedby" => "second_factor_problem")
+      expect(page.at_css("main .field-error").text).to include("That code didn't match. 4 tries left.")
+      expect(page.at_css("#second_factor_code").to_h).to include("aria-invalid" => "true", "aria-describedby" => "second_factor_code_error")
       expect(response.body).not_to include("000000")
 
       code = totp_code(secret)

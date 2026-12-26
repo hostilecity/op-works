@@ -14,7 +14,7 @@ RSpec.describe "Request instance: volumes", :request_steps, :signed_in, type: :r
 
   def names = page.css(".rs-row input[name$='[name]']").map { _1["value"] }
 
-  def problems(css = ".rs-sec") = page.css("#{css} .rs-err").map { _1.text.squish }
+  def problems(css = ".rs-sec") = page.css("#{css} .field-error > span").map { _1.text.squish }
 
   def kept!(name, file, tenant: "orchard", **rest)
     Volume.create!(tenant:, address: "vsphere_virtual_disk.#{file}_#{name}", path: "volumes/#{file}/#{name}.vmdk", name:, volumes_file: file, observed_at: Time.current,
@@ -87,6 +87,36 @@ RSpec.describe "Request instance: volumes", :request_steps, :signed_in, type: :r
     expect(change.needs_power_off).to be(false) # disk UUIDs from its creation: nothing powers off
   end
 
+  # The instance's 40 GB, its new volumes, and the 60 GB of volumes there already (QA-VOLUME-CAPACITY, FR-2.1).
+  it "is refused when its disk and volumes together pass the host's total, and asks past 80% of it, for that much alone" do
+    uploads = kept!("uploads", "web-old", recorded_gb: 60)
+    kept = { volume_id: uploads.id.to_s }
+    ask(volumes: volume_rows({ name: "data", size_gb: "300" }, { name: "logs", size_gb: "101" }, kept))
+    expect(response.request.path).to end_with("/volumes")
+    expect(problems("")).to include("Disk would need 501 GB. The host has 500 GB.")
+    expect(page.at_css("#vm_request_warning")).to be_nil
+    ask(volumes: volume_rows({ name: "data", size_gb: "300" }, { name: "logs", size_gb: "100" }, kept))
+    expect(page.at_css("#vm_request_warning").text.squish).to eq("Disk would reach 500 of 500 GB (100%). Go ahead anyway")
+    expect(page.at_css("#vm_request_accept_warning")["checked"]).to be_nil
+    rows = [ { name: "data", size_gb: "300" }, { name: "logs", size_gb: "100" }, kept ]
+    press("volumes", volume_rows(*rows).merge(accept_warning: "1"))
+    expect(response.location).to end_with("/services")
+    open_step("volumes")
+    expect(page.at_css("#vm_request_accept_warning")["checked"]).to be_present
+    press("instance", { **defaults, size: "custom", vcpus: "1", memory_gb: "2", disk_gb: "39" }) # another total than the one said yes to
+    open_step("volumes")
+    expect(page.at_css("#vm_request_accept_warning")["checked"]).to be_nil
+    expect(ChangeRequest.count).to eq(0)
+    ask(volumes: volume_rows(*rows).merge(accept_warning: "1"))
+    expect(ChangeRequest.sole.title).to eq("Request web-2 in orchard and volumes data, logs, uploads")
+  end
+
+  it "adds nothing to the host's disk for a volume it attaches" do
+    uploads = kept!("uploads", "web-old", recorded_gb: 350)
+    ask(volumes: volume_rows({ volume_id: uploads.id }))
+    expect(ChangeRequest.count).to eq(1)
+  end
+
   it "checks new volumes as Add does and attached ones as Attach does, each on its row" do
     other = kept!("cache", "web-old", tenant: "quarry")
     Volume.create!(tenant: "quarry", address: "vsphere_virtual_disk.web-2_taken", path: "volumes/web-2/taken.vmdk", name: "taken", instance_name: "x", attached_to: "x", observed_at: Time.current, declared_gb: 1)
@@ -94,7 +124,7 @@ RSpec.describe "Request instance: volumes", :request_steps, :signed_in, type: :r
     naming = "Use 1 to 12 lowercase letters, digits and hyphens, starting with a letter"
     sizing = "Type a size from 1 to 65,536 GB"
     {
-      [ { name: "Data", size_gb: "1" } ] => [ naming ], [ { name: "averylongname", size_gb: "1" } ] => [ naming ], [ { name: "", size_gb: "5" } ] => [ naming ],
+      [ { name: "Data", size_gb: "1" } ] => [ naming ], [ { name: "averylongname", size_gb: "1" } ] => [ naming ], [ { name: "", size_gb: "5" } ] => [ "Enter a name" ],
       [ { name: "data", size_gb: "0" } ] => [ sizing ], [ { name: "Data 1", size_gb: "" } ] => [ naming, sizing ], [ { name: "data", size_gb: "65537" } ] => [ sizing ],
       [ { name: "data", size_gb: "1" }, { name: "data", size_gb: "2" } ] => [ "data is used twice. Choose another name" ],
       [ { name: "taken", size_gb: "1" } ] => [ "A volume taken of web-2 is there already. Choose another name" ]

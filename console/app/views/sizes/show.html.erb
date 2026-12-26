@@ -6,11 +6,12 @@
 <% host_errors = @host_errors || host.errors %>
 <%# One field of a size: named by its row, so the new size and the one being edited don't read the same (review R86-5). %>
 <% type_field = lambda do |form_id, record, field, unit = nil| %>
-  <% errors, label = record.errors[field], InstanceType.human_attribute_name(field) %>
+  <% label, id = InstanceType.human_attribute_name(field), "#{form_id}_#{field}" %>
+  <% problem = record.errors[field].first&.then { ask_if_empty("#{label} #{_1}", record.public_send("#{field}_before_type_cast"), field == :name ? "Enter a name" : "Enter a number") } %>
   <% name = record.new_record? ? "New size: #{label}" : "#{label} of #{record.name_was || record.name}" %>
-  <% options = { form: form_id, id: "#{form_id}_#{field}", required: true, class: "field-input", "aria-label": name, "aria-invalid": ("true" if errors.any?), "aria-describedby": ("#{form_id}_#{field}_error" if errors.any?) } %>
+  <% options = { form: form_id, id:, required: true, class: "field-input", "aria-label": name, data: { ask: ("Enter a name" if field == :name) }, **field_error_attributes(problem, id) } %>
   <span class="fd"><%= field == :name ? text_field_tag("instance_type[name]", record.name, maxlength: 40, placeholder: ("Name" if record.new_record?), **options) : number_field_tag("instance_type[#{field}]", record.public_send(field), min: 1, step: 1, **options) %><%= unit %><% if !record.new_record? && { memory_gb: "memory", disk_gb: "disk" }.key?(field) %><span class="lab"><%= { memory_gb: "memory", disk_gb: "disk" }[field] %></span><% end %></span>
-  <% if errors.any? %><small id="<%= form_id %>_<%= field %>_error"><%= status(:fail, "#{label} #{errors.first}") %></small><% end %>
+  <%= field_error(problem, id) %>
 <% end %>
 <% fields = { name: nil, vcpus: "vCPU", memory_gb: "GB", disk_gb: "GB" } %>
 <div class="tl">
@@ -18,17 +19,19 @@
   <%= render layout: "shared/card", locals: { title: "Host capacity", id: "host_heading", aside: ("Set by #{@host.set_by_label}, #{clock(@host.updated_at)}" if @host), css: "cap" } do %>
     <% if @capacity.host_set? %>
       <%= render "shared/capacity_meters", capacity: @capacity %>
-      <small>Reserved by <%= pluralize(@capacity.instance_count, "instance") %>, running or stopped. A request past a total is refused; past 80% it is warned.</small>
+      <small>Reserved by <%= pluralize(@capacity.instance_count, "instance") %>, running or stopped<%= ", and #{pluralize(@capacity.volume_count, "volume")}" if @capacity.volume_count.positive? %>. A request past a total is refused; past 80% it is warned.</small>
     <% else %>
       <%= render "shared/banner", kind: :warn, title: "No host totals yet", detail: "Requests are refused until they are set." %>
     <% end %>
     <%= form_with model: host, url: host_capacity_path, method: :patch, scope: :host_capacity, class: "set-fields", data: { turbo: false, second_factor: true } do |f| %>
-      <% if host_errors.any? %><div class="notice-alert w-full" role="alert">Nothing was saved. <%= pluralize(host_errors.attribute_names.size, "field") %> to fix below.</div><% end %>
       <% [ [ :vcpus, "vCPU you allow to be reserved", "vCPU", "More than the host's threads overcommits." ], [ :memory_gb, "Memory", "GB", nil ], [ :disk_gb, "Disk (datastore)", "GB", nil ] ].each do |field, label, unit, hint| %>
+        <% id = "host_capacity_#{field}" %>
+        <% problem = host_errors[field].first&.then { ask_if_empty("#{label} #{_1}", host.public_send("#{field}_before_type_cast"), "Enter a number") } %>
         <div>
           <%= f.label field, label %>
-          <span class="fd"><%= f.number_field field, min: 1, step: 1, required: true, class: "field-input", "aria-invalid": (host_errors[field].any? ? "true" : nil), "aria-describedby": "host_capacity_#{field}_hint" %><%= unit %></span>
-          <small id="host_capacity_<%= field %>_hint"><%= host_errors[field].any? ? status(:fail, "#{label} #{host_errors[field].first}") : hint %></small>
+          <span class="fd"><%= f.number_field field, min: 1, step: 1, required: true, class: "field-input", **field_error_attributes(problem, id, hint: ("#{id}_hint" if hint)) %><%= unit %></span>
+          <%= field_error(problem, id) %>
+          <% if hint %><small class="field-hint" id="<%= id %>_hint"><%= hint %></small><% end %>
         </div>
       <% end %>
       <button type="submit" class="btn">Save totals</button>

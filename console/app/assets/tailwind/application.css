@@ -37,9 +37,19 @@
   .btn-danger-outline { @apply inline-flex cursor-pointer items-center justify-center rounded-lg border border-[#f0c2c2] bg-white px-4.5 py-2 font-medium text-fail no-underline hover:bg-[#fdecec]; }
   .btn-danger { @apply inline-flex cursor-pointer items-center justify-center rounded-lg bg-fail px-4.5 py-2 font-medium text-white disabled:cursor-not-allowed disabled:opacity-45; }
   .field-input { @apply w-full rounded-lg border border-line bg-white px-3 py-2 text-ink aria-invalid:border-fail; }
+  /* Focused, it keeps its red inside the ring. */
+  .field-input[aria-invalid="true"]:focus-visible, .fld[aria-invalid="true"]:focus-visible { @apply outline-2 outline-offset-2 outline-primary; }
   .notice-alert { @apply flex items-start gap-1.5 rounded-lg bg-[#fce8e6] px-3 py-2.5 text-[#a50e0e]; }
   .notice-info { @apply flex items-start gap-1.5 rounded-lg bg-hover px-3 py-2.5 text-ink; }
   .hint { @apply text-muted; }
+  /* What is wrong with a field, under it and in place of its hint (QA-FORMS, field_errors_helper.rb). */
+  .field-error { @apply flex min-w-0 flex-col gap-1 text-[13px] leading-[1.4] font-normal text-[#a50e0e]; }
+  .field-error.ask { @apply text-ink; }
+  .field-error > span { @apply flex items-start gap-[7px]; }
+  .field-error svg { @apply flex-none; }
+  .field-error > span > span { @apply min-w-0 wrap-anywhere; }
+  .field-error ~ .field-hint { @apply hidden; }
+  legend + .field-error { @apply mb-2; }
   /* The top bar's bell (TOPBAR-BELL; mockups topbar-bell.html, topbar-bell-empty.html with topbar.css): a count badge,
      and a panel listing what needs the owner. On a phone the panel is a full-width sheet under the top bar, over a dimmed
      page, scrolling with it. */
@@ -134,8 +144,7 @@
   .tl .segs [aria-current=true] { background: #e8f0fe; color: #174ea6; font-weight: 500; }
   .tl .segs [aria-current=true] b { color: #174ea6; }
   .tl .sel { position: relative; display: inline-flex; align-items: center; height: 40px; box-sizing: border-box; border: 1px solid #d3d9e0; border-radius: 8px; background: #fff; color: #3c4043; }
-  .tl .sel select { appearance: none; font: inherit; color: inherit; background: none; border: 0; outline: 0; height: 100%; width: 100%; max-width: 190px; padding: 0 32px 0 13px; border-radius: 8px; cursor: pointer; text-overflow: ellipsis; }
-  .tl .sel svg { position: absolute; right: 10px; pointer-events: none; }
+  .tl .sel select { font: inherit; color: inherit; background-color: transparent; border: 0; outline: 0; height: 100%; width: 100%; max-width: 190px; padding: 0 0 0 13px; border-radius: 8px; cursor: pointer; text-overflow: ellipsis; }
   .tl .need { background: #fff; border: 1px solid #d3d9e0; border-radius: 8px; height: 40px; }
   .tl .tools > .need:not(.need ~ .need) { margin-left: auto; }
   .tl .need .d { width: 8px; height: 8px; border-radius: 50%; background: #e37400; }
@@ -879,7 +888,7 @@
   .preset .ex { @apply absolute top-1.5 right-2 font-sans text-[11px] font-medium text-ok; }
   .row2 { @apply mt-2.5 flex flex-wrap gap-2.5; }
   .fld-label { @apply flex flex-col gap-1 text-[12.5px] text-muted; }
-  .fld { @apply box-border h-9 rounded-md border border-line bg-white px-2.5 text-[13.5px] text-ink; }
+  .fld { @apply box-border h-9 rounded-md border border-line bg-white px-2.5 text-[13.5px] text-ink aria-invalid:border-fail; }
   .pick-grp { @apply mt-2.5; }
   .pick-grp h3 { @apply mb-1 text-xs font-semibold tracking-[.02em] text-muted uppercase; }
   .pick { @apply m-0 list-none overflow-hidden rounded-lg border border-line p-0; }
@@ -1184,7 +1193,7 @@
   .code-dialog h2 { @apply text-balance wrap-anywhere; }
   .code-field { @apply box-border h-13 w-full rounded-md border border-line bg-white px-2.5 text-2xl tracking-[.22em] text-ink tabular-nums read-only:bg-[#f6f8fa] read-only:text-muted focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary aria-[invalid=true]:border-fail; }
   .code-field.recovery { @apply text-[19px] tracking-[.08em]; }
-  .code-problem { @apply flex items-start gap-1 text-[13.5px] text-fail; }
+  .code-problem { @apply flex items-start gap-1 text-[13px] text-[#a50e0e]; }
   .code-status { @apply text-[13.5px] text-muted; }
   .code-status:has(> [hidden]) { @apply -mt-3.5; }
   .code-checking::before, [data-busy]::before { content: ""; @apply mr-2 inline-block size-3.5 flex-none animate-spin rounded-full border-2 border-current border-r-transparent align-[-2px] motion-reduce:animate-none; }
@@ -1268,7 +1277,7 @@
   .rs .field-input { @apply h-10; }
   /* The hostname (HOSTNAME-FIELD): the name and its domain in one box, whose list opens inside it. */
   .hn-box { @apply overflow-hidden rounded-lg border border-line bg-white focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/25; }
-  .hn-box.bad { @apply border-fail; }
+  .hn-box:has([aria-invalid="true"]) { @apply border-fail; }
   .hn-name { @apply box-border block w-full border-0 bg-transparent px-3 pt-2.5 pb-2 text-[18px] font-medium text-ink outline-none placeholder:font-normal placeholder:text-muted; }
   .hn-row { @apply box-border flex min-h-10 w-full items-center gap-2 border-0 border-t border-line-soft bg-[#f6f8fa] px-3 py-2 text-left text-[15px] break-all text-ink; }
   .hn-row[hidden] { @apply hidden; }
@@ -1319,9 +1328,6 @@
   .rs-num { @apply flex flex-col gap-[5px]; }
   .rs-num .field-input { @apply w-24; }
   .rs:not(:has(.rs-sizes input[value=custom]:checked)) .rs-nums { @apply hidden; }
-  .rs-err { @apply flex items-start gap-[7px] text-[13px] leading-[1.4] text-[#a50e0e]; }
-  .rs-err svg { @apply flex-none; }
-  .rs-err > span { @apply min-w-0 wrap-anywhere; }
   .rs-callout { @apply flex gap-3 rounded-lg bg-[#fff4d6] px-3.5 py-3 text-[13.5px] text-[#3d2c00]; }
   .rs-link { @apply cursor-pointer font-medium text-primary hover:underline; }
   .rs-foot { @apply flex items-center gap-3 border-t border-line px-5 py-3.5; }
@@ -1347,7 +1353,7 @@
   .rs-disk .o label { @apply flex min-h-9 cursor-pointer items-center gap-2 px-2.5; }
   .rs-disk .o input { @apply m-0 accent-primary; }
   .rs-disk .o .hint { @apply ml-auto; }
-  .rs-disk.bad .o { @apply border-fail shadow-[0_0_0_1px_var(--color-fail)]; }
+  .rs-disk:has(> .field-error) .o { @apply border-fail shadow-[0_0_0_1px_var(--color-fail)]; }
   .rs-kv { @apply grid grid-cols-[120px_1fr] gap-x-4 gap-y-2.5 text-[13.5px]; }
   .rs-kv dt { @apply min-w-0 wrap-anywhere text-muted; }
   .rs-kv dd { @apply min-w-0 wrap-anywhere; }
@@ -1561,3 +1567,6 @@
     .chg-tech .runs { @apply gap-x-3; }
   }
 }
+
+/* Every select has the console's arrow, not the browser's (QA-FORMS). Outside the layers, so no field's own padding covers it. */
+select { appearance: none; padding-right: 32px; text-overflow: ellipsis; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%235f6368' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 10px center; background-size: 16px; }

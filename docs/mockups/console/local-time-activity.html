@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"/><meta content="width=device-width, initial-scale=1" name="viewport"/><title>Activity, in the owner's time zone</title><link href="time-setup.css" rel="stylesheet"/></head>
+<body class="bg-white font-sans text-sm text-ink">
+<div class="flex min-h-screen flex-col">
+<header class="relative flex min-h-14 flex-wrap items-center gap-3 border-b border-line px-3 py-2">
+<a class="flex items-center gap-2.5 pr-2 pl-1 text-lg text-muted no-underline" href="overview-v2.html">
+<svg aria-hidden="true" class="shrink-0" height="32" viewbox="0 0 64 64" width="32"><rect fill="#1967d2" height="64" rx="14" width="64"></rect><path d="M14 30 32 15l18 15" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="5"></path><rect fill="#fff" height="7" rx="2" width="26" x="19" y="34"></rect><rect fill="#fff" height="7" rx="2" width="26" x="19" y="44"></rect><circle cx="40" cy="37.5" fill="#1967d2" r="1.8"></circle><circle cx="40" cy="47.5" fill="#1967d2" r="1.8"></circle></svg>
+Homelab Cloud
+</a>
+<div class="ml-auto flex items-center gap-1">
+<details class="bell">
+<summary aria-label="Needs you: nothing">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"></path><path d="M10 21h4"></path></svg>
+</summary>
+<div aria-labelledby="bell_heading" class="bell-panel" role="region">
+<div class="bell-head">
+<h2 id="bell_heading">Needs you</h2>
+<span class="bell-total">Nothing</span>
+</div>
+<div class="bell-empty">
+<svg aria-hidden="true" height="40" viewbox="0 0 24 24" width="40"><circle cx="12" cy="12" fill="var(--color-ok)" r="10"></circle><path d="M7 12.5l3 3 7-7" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.4"></path></svg>
+<h3>Nothing needs you</h3>
+<p>No change waits for approval or needs attention, no failed run is waiting to be run again, no backup has a problem and no instance needs attention.</p>
+</div>
+<div class="bell-foot">
+Read from the console's own records when this page loaded.
+<a href="activity-v3.html">All activity</a>
+</div>
+</div>
+</details>
+<details class="relative ml-1.5">
+<summary aria-label="Account: jane@example.com" class="flex size-8 cursor-pointer list-none items-center justify-center rounded-full bg-primary font-medium text-white">J</summary>
+<div class="absolute right-0 z-10 mt-2 w-64 rounded-lg border border-line bg-white py-2 shadow-md">
+<div class="px-4 py-2">
+<div class="truncate font-medium">jane@example.com</div>
+<div class="text-xs text-muted">Second factor on</div>
+</div>
+<a class="nav-link md:pl-4" href="#">Your account</a>
+<form class="button_to" method="post"><button class="nav-link w-full cursor-pointer md:pl-4" type="submit">Sign out</button></form>
+</div>
+</details>
+</div>
+</header>
+<div class="flex flex-1 flex-wrap content-start md:flex-nowrap md:content-stretch">
+<nav aria-label="Main" class="flex w-full flex-row gap-0.5 overflow-x-auto border-b border-line px-2 py-1 md:w-64 md:flex-none md:flex-col md:border-r md:border-b-0 md:px-0 md:py-2">
+<a class="nav-link" href="overview-v2.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><rect height="7" rx="1" width="7" x="3" y="3"></rect><rect height="7" rx="1" width="7" x="14" y="3"></rect><rect height="7" rx="1" width="7" x="3" y="14"></rect><rect height="7" rx="1" width="7" x="14" y="14"></rect></svg>Overview
+</a> <a class="nav-link" href="instances-v3.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><rect height="7" rx="1.5" width="18" x="3" y="4"></rect><rect height="7" rx="1.5" width="18" x="3" y="13"></rect><path d="M7 7.5h.01M7 16.5h.01"></path></svg>Instances
+</a> <a class="nav-link" href="disks-v3.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><rect height="14" rx="2" width="18" x="3" y="5"></rect><path d="M3 14h18"></path><path d="M17 17h.01"></path></svg>Disks
+</a> <a class="nav-link" href="tenants-v2.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><rect height="6" rx="1.5" width="18" x="3" y="3"></rect><rect height="6" rx="1.5" width="7" x="3" y="15"></rect><rect height="6" rx="1.5" width="7" x="14" y="15"></rect><path d="M12 9v3M6.5 15v-3h11v3"></path></svg>Tenants
+</a> <a class="nav-link" href="images-v3.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><path d="M12 3l9 5-9 5-9-5 9-5z"></path><path d="M3 13l9 5 9-5"></path></svg>Images
+</a> <a aria-current="page" class="nav-link" href="activity-v3.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"></path></svg>Activity
+</a> <a class="nav-link" href="#">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><circle cx="12" cy="12" r="3"></circle><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"></path></svg>Settings
+</a></nav>
+<main class="flex min-w-0 flex-[999_1_560px] flex-col gap-5 px-6 pt-4 pb-7">
+<div hidden=""></div>
+<div class="tl">
+<div class="top">
+<div>
+<h1>Activity</h1>
+<p>Nothing needs you</p>
+</div>
+</div>
+<nav aria-label="Activity" class="tabs">
+<a aria-current="page" href="activity-v3.html">Changes</a><a href="#">Checks and backups</a><a href="#">Audit log</a>
+</nav>
+<form accept-charset="UTF-8" class="tools" id="activity_filters" method="get">
+<nav aria-label="Status" class="segs">
+<a aria-current="true" href="activity-v3.html">All</a>
+<a href="#">Needs you<b>0</b></a>
+<a href="#">Under way<b>0</b></a>
+<a href="#">Didn't finish<b>0</b></a>
+</nav>
+<label class="sel"><span class="sr-only">Tenant</span><select id="tenant" name="tenant"><option selected="selected" value="">Any tenant</option>
+<option value="analytics">analytics</option>
+<option value="build">build</option>
+<option value="identity">identity</option>
+<option value="payments">payments</option>
+<option value="shop">shop</option></select><svg aria-hidden="true" fill="none" height="16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="16"><path d="M6 9l6 6 6-6"></path></svg></label>
+<label class="sel"><span class="sr-only">Instance</span><select id="instance" name="instance"><option value="">Any instance</option>
+<option value="analytics/stats-1">stats-1 (analytics)</option>
+<option value="analytics/stats-db">stats-db (analytics)</option>
+<option value="build/runner-1">runner-1 (build)</option>
+<option value="build/tunnel-1">tunnel-1 (build)</option>
+<option value="identity/auth-1">auth-1 (identity)</option>
+<option value="payments/ledger-1">ledger-1 (payments)</option>
+<option value="payments/ledger-db">ledger-db (payments)</option>
+<option value="shop/db-1">db-1 (shop)</option>
+<option value="shop/web-1">web-1 (shop)</option>
+<option value="shop/web-2">web-2 (shop)</option>
+<option value="shop/worker-1">worker-1 (shop)</option></select><svg aria-hidden="true" fill="none" height="16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="16"><path d="M6 9l6 6 6-6"></path></svg></label>
+<label class="sel"><span class="sr-only">Type</span><select id="type" name="type"><option value="">Any type</option>
+<option value="instances">Instances</option>
+<option value="disks">Disks</option>
+<option value="services">Services</option>
+<option value="access">Access</option>
+<option value="tenants">Tenants</option></select><svg aria-hidden="true" fill="none" height="16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="16"><path d="M6 9l6 6 6-6"></path></svg></label>
+<label class="sel"><span class="sr-only">Status</span><select id="status" name="status"><option value="">Any status</option>
+<option value="needs_you">Needs you</option>
+<option value="in_progress">Under way</option>
+<option value="needs_attention">Didn't finish</option>
+<option value="done">Done</option>
+<option value="not_done">Not done</option></select><svg aria-hidden="true" fill="none" height="16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="16"><path d="M6 9l6 6 6-6"></path></svg></label>
+</form>
+<h2 class="sh">Today</h2>
+<ul class="list" role="list">
+<li class="tn c-ac" id="change_request_7">
+<a aria-label="Open Resize web-1" class="hit" href="#"></a>
+<div class="who"><span class="ico grn"><svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><path d="M12 19V6M6 11l6-6 6 6"></path></svg></span><span><strong>Resize web-1</strong><small>shop</small></span></div>
+<div class="sta"><span class="stt ok"><svg aria-hidden="true" fill="none" height="15" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="15"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg><span>Done</span></span></div>
+<div class="by"><span title="operator@example.com">jane</span></div>
+<div class="tm"><time datetime="2026-12-26T14:05:00Z" title="26 Dec 14:05 UTC">09:05</time></div>
+<span aria-hidden="true" class="chev"><svg aria-hidden="true" fill="none" height="18" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="18"><path d="M9 6l6 6-6 6"></path></svg></span>
+</li>
+</ul>
+<h2 class="sh">Yesterday</h2>
+<ul class="list" role="list">
+<li class="tn c-ac" id="change_request_8">
+<a aria-label="Open Resize ledger-db" class="hit" href="#"></a>
+<div class="who"><span class="ico grn"><svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><path d="M12 19V6M6 11l6-6 6 6"></path></svg></span><span><strong>Resize ledger-db</strong><small>payments</small></span></div>
+<div class="sta"><span class="stt ok"><svg aria-hidden="true" fill="none" height="15" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="15"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg><span>Done</span></span></div>
+<div class="by"><span title="operator@example.com">jane</span></div>
+<div class="tm"><time datetime="2026-12-26T01:12:00Z" title="26 Dec 01:12 UTC">20:12</time></div>
+<span aria-hidden="true" class="chev"><svg aria-hidden="true" fill="none" height="18" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="18"><path d="M9 6l6 6-6 6"></path></svg></span>
+</li>
+<li class="tn c-ac" id="change_request_6">
+<a aria-label="Open Resize db-1" class="hit" href="#"></a>
+<div class="who"><span class="ico grn"><svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><path d="M12 19V6M6 11l6-6 6 6"></path></svg></span><span><strong>Resize db-1</strong><small>shop</small></span></div>
+<div class="sta"><span class="stt ok"><svg aria-hidden="true" fill="none" height="15" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="15"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg><span>Done</span></span></div>
+<div class="by"><span title="operator@example.com">jane</span></div>
+<div class="tm"><time datetime="2026-12-25T16:40:00Z" title="25 Dec 16:40 UTC">11:40</time></div>
+<span aria-hidden="true" class="chev"><svg aria-hidden="true" fill="none" height="18" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="18"><path d="M9 6l6 6-6 6"></path></svg></span>
+</li>
+</ul>
+<h2 class="sh">Sunday, 20 December</h2>
+<ul class="list" role="list">
+<li class="tn c-ac" id="change_request_9">
+<a aria-label="Open Resize stats-1" class="hit" href="#"></a>
+<div class="who"><span class="ico grn"><svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><path d="M12 19V6M6 11l6-6 6 6"></path></svg></span><span><strong>Resize stats-1</strong><small>analytics</small></span></div>
+<div class="sta"><span class="stt ok"><svg aria-hidden="true" fill="none" height="15" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="15"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg><span>Done</span></span></div>
+<div class="by"><span title="operator@example.com">jane</span></div>
+<div class="tm"><time datetime="2026-12-20T15:30:00Z" title="20 Dec 15:30 UTC">10:30</time></div>
+<span aria-hidden="true" class="chev"><svg aria-hidden="true" fill="none" height="18" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="18"><path d="M9 6l6 6-6 6"></path></svg></span>
+</li>
+</ul>
+<h2 class="sh">Thursday, 17 December</h2>
+<ul class="list" role="list">
+<li class="tn c-ac" id="change_request_5">
+<a aria-label="Open Create web-1" class="hit" href="#"></a>
+<div class="who"><span class="ico grn"><svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><rect height="7" rx="1.5" width="18" x="3" y="4"></rect><rect height="7" rx="1.5" width="18" x="3" y="13"></rect><path d="M7 7.5h.01M7 16.5h.01"></path></svg></span><span><strong>Create web-1</strong><small>shop</small></span></div>
+<div class="sta"><span class="stt ok"><svg aria-hidden="true" fill="none" height="15" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="15"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg><span>Done</span></span></div>
+<div class="by"><span title="operator@example.com">jane</span></div>
+<div class="tm"><time datetime="2026-12-17T15:30:00Z" title="17 Dec 15:30 UTC">10:30</time></div>
+<span aria-hidden="true" class="chev"><svg aria-hidden="true" fill="none" height="18" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="18"><path d="M9 6l6 6-6 6"></path></svg></span>
+</li>
+</ul>
+<div class="acts-foot">
+<a href="#" id="other_activity_today">Checks and backups: 1 today</a>
+<nav aria-label="Pages" class="acts-pager">
+<span aria-disabled="true">← Newer</span>
+<span aria-disabled="true">Older →</span>
+</nav>
+</div>
+</div>
+</main>
+</div>
+</div>
+</body>
+</html>

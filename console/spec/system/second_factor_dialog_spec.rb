@@ -243,7 +243,8 @@ RSpec.describe "The authenticator code dialog", type: :system do
     expect_asked "change GitHub"
     expect(find_field("Private key").value).to include("PRIVATE KEY") # the form behind is as it was
     fill_code totp_code(secret)
-    expect(page).to have_css("[role=alert]", text: "Nothing was saved. 1 field to fix below.")
+    expect(page).to have_css("#integration_settings_app_id_error", text: "App ID must")
+    expect(focused).to eq("integration_settings_app_id")
     expect(page).to have_css("#second_factor_dialog", visible: :hidden, count: 1)
     expect(find_field("App ID").value).to eq("12x")
     expect(find_field("Private key").value).to eq("") # never sent back

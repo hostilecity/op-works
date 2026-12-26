@@ -15,7 +15,8 @@
     <%= javascript_importmap_tags %>
   </head>
 
-  <body class="bg-white font-sans text-sm text-ink">
+  <body class="bg-white font-sans text-sm text-ink" data-controller="field-errors" data-action="invalid->field-errors#invalid:capture input->field-errors#changed change->field-errors#changed">
+    <template data-field-errors-target="line"><%= tag.div(field_error_line(""), class: "field-error") %></template>
     <div class="flex min-h-screen flex-col">
       <%= render "shared/top_bar" %>
       <div class="flex flex-1 flex-wrap content-start md:flex-nowrap md:content-stretch">

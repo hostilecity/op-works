@@ -514,13 +514,14 @@ RSpec.describe "Disks tab", :signed_in, type: :request do
       end
       grow.("600")
       expect(text("#disk_problems")).to include("Disk would need")
-      grow.("440")
+      grow.("330")
       expect(dialog.text).to include("Grow anyway, past 80% of the host")
+      expect(text("#resize_request_accept_warning_error")).to eq("Disk would reach 480 of 500 GB (96%).")
       # A page from before the tab posts to Disks' address: taken the same.
       grow.("40", at: "/disks/#{web.id}/grow")
       expect(text("#resize_request_disk_gb_error")).to include("more than 40 GB")
       expect(page.at_css(".tabs [aria-current=page]").text).to eq("Disks")
-      expect { grow.("440", at: "/disks/#{web.id}/grow", accept_warning: "1") }.to change(ChangeRequest, :count).by(1)
+      expect { grow.("330", at: "/disks/#{web.id}/grow", accept_warning: "1") }.to change(ChangeRequest, :count).by(1)
       grow.("450", accept_warning: "1") # a change is open now
       expect(text("#disk_problems")).to include("web-1 already has a change waiting")
     end
@@ -576,6 +577,36 @@ RSpec.describe "Disks tab", :signed_in, type: :request do
       expect(flash[:notice]).to start_with("Adding uploads to db-1.")
       post add_volume_instance_path(db) # no form at all, and a change is open
       expect(text("#disk_problems")).to include("already has a change waiting")
+    end
+
+    # Reserved: both system disks, 80 GB, and db-1's volumes, 110 GB (QA-VOLUME-CAPACITY, FR-2.1).
+    it "refuses a volume, or a volume's grow, past the host's disk total and asks past 80% of it" do
+      add = ->(gb, **form) { post add_volume_instance_path(db), params: { volume_request: { name: "uploads", size_gb: gb }.merge(form) } }
+      grow = ->(gb, **form) { post grow_attached_volume_instance_path(db, volume_id: db_data.id), params: { volume_change_request: { size_gb: gb }.merge(form) } }
+      add.("311")
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(text("#disk_problems")).to eq("Adds 311 GB disk. Disk would need 501 GB: 190 reserved + 311 requested, over the host's 500 GB by 1 GB.")
+      expect(dialog.at_css("#volume_request_accept_warning")).to be_nil
+      add.("310")
+      dump("dialog-add-past-80")
+      expect(dialog.text).to include("Add it anyway, past 80% of the host")
+      expect(text("#volume_request_accept_warning_error")).to eq("Disk would reach 500 of 500 GB (100%).")
+      expect(dialog.at_css("#volume_request_size_gb")["value"]).to eq("310")
+      grow.("411")
+      dump("dialog-grow-refused")
+      expect(text("#disk_problems")).to eq("Adds 311 GB disk. Disk would need 501 GB: 190 reserved + 311 requested, over the host's 500 GB by 1 GB.")
+      grow.("311")
+      expect(dialog.text).to include("Grow anyway, past 80% of the host")
+      expect(text("#volume_change_request_accept_warning_error")).to eq("Disk would reach 401 of 500 GB (80%).")
+      expect(ChangeRequest.where(kind: %w[volume_add volume_grow])).to be_empty
+      expect { grow.("311", accept_warning: "1") }.to change(ChangeRequest.where(kind: "volume_grow"), :count).by(1)
+      ChangeRequest.where(kind: "volume_grow").delete_all
+      expect { add.("310", accept_warning: "1") }.to change(ChangeRequest.where(kind: "volume_add"), :count).by(1)
+    end
+
+    it "attaches a volume whatever the host's disk total: it counts already" do
+      cache = volume!("cache", "volumes/web-old/cache.vmdk", file: "web-old", gb: 400)
+      expect { post attach_volume_instance_path(web), params: { volume_request: { volume_id: cache.id } } }.to change(ChangeRequest.where(kind: "volume_attach"), :count).by(1)
     end
 
     it "attaches one of the tenant's unattached volumes, chosen when there is more than one" do

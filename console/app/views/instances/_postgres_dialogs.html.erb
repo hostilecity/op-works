@@ -119,9 +119,9 @@
     </dl>
     <% error = @confirm_name_error %>
     <div class="svc-f"><label for="confirm_name"><span>Type <span class="font-mono"><%= chosen %></span> to confirm</span></label>
-      <%= text_field_tag ConfirmsName::PARAM, nil, id: "confirm_name", class: "fld font-mono", autocomplete: "off", spellcheck: false, required: true, "aria-invalid": (error ? "true" : nil),
+      <%= text_field_tag ConfirmsName::PARAM, nil, id: "confirm_name", class: "fld font-mono", autocomplete: "off", spellcheck: false, required: true, **field_error_attributes(error, "confirm_name"),
             data: { confirm_name_target: "input", action: "input->confirm-name#check" } %>
-      <% if error %><div role="alert"><%= status(:fail, error) %></div><% end %></div>
+      <%= field_error(error, "confirm_name") %></div>
   <% end %>
   <% foot = safe_join([ tag.span(safe_join([ icon(:activity, size: 14), " Worker run, recorded in Activity" ]), class: "mr-auto inline-flex items-center gap-1 text-[12.5px] text-muted max-sm:basis-full"),
                         link_to("Back", instance_path(instance, tab: "postgres", dialog: "restore", database: chosen, restore_mode: "replace", restore_time: @restore["time"].presence), class: "btn-outline"),

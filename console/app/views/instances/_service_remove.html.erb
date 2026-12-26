@@ -65,9 +65,9 @@
           <div class="svc-f">
             <label for="confirm_remove">Type <span class="font-mono"><%= instance.name %></span> to confirm</label>
             <%= text_field_tag ConfirmsName::PARAM, nil, id: "confirm_remove", class: "fld font-mono", autocomplete: "off", spellcheck: false, required: true,
-                  "aria-invalid": (error ? "true" : nil), "aria-describedby": (error ? "confirm_remove_error" : nil), autofocus: (error ? true : nil),
+                  **field_error_attributes(error, "confirm_remove"),
                   data: { confirm_name_target: "input", action: "input->confirm-name#check" } %>
-            <% if error %><div role="alert" id="confirm_remove_error"><%= status(:fail, error) %></div><% end %>
+            <%= field_error(error, "confirm_remove") %>
           </div>
         <% end %>
       </div>

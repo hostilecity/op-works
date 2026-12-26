@@ -43,7 +43,7 @@ RSpec.describe "Settings", type: :system do
     fill_in "API address", with: "http://somewhere"
     click_on "Save and test"
     find("#second_factor_dialog input", match: :first).set(totp_code(secret))
-    expect(page).to have_css("[role=alert]", text: "Nothing was saved")
+    expect(page).to have_css("#integration_settings_url_error", text: "API address must")
     expect_to_fit
   end
 end

@@ -4,6 +4,7 @@ import { Controller } from "@hotwired/stimulus"
 // - Add volume, Attach, Remove and a tenant's Change put their answer in place of the form, so each isn't one more page
 //   for the browser's Back;
 // - Services' button says Skip while nothing is ticked;
+// - the step's red mark goes with the last problem on its page;
 // - a page the browser brings back whole from its memory is read again: another page may have saved since.
 export default class extends Controller {
   static targets = ["forward"]
@@ -20,6 +21,14 @@ export default class extends Controller {
 
   name() {
     if (this.hasForwardTarget) this.forwardTarget.textContent = this.element.querySelector(".pk-top input:checked") ? "Continue" : "Skip"
+  }
+
+  cleared() {
+    const step = this.element.querySelector(".rs-steps .now.bad")
+    if (!step || this.element.querySelector(".field-error, .act-line.fail")) return
+    step.classList.remove("bad")
+    step.querySelector(".n").textContent = ""
+    step.querySelector(".sr-only")?.remove()
   }
 
   async send(event) {

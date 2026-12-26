@@ -26,6 +26,8 @@ class TenantRequest
     "new" => "it's Create tenant's own page, /tenants/new"
   }.freeze
 
+  NAME_RULE = "Use lower-case letters, digits and hyphens, starting with a letter, 24 at most: for example fleet-db.".freeze
+
   def initialize(name: nil, posture: nil)
     @name = name.to_s.strip
     @posture = posture.to_s
@@ -108,7 +110,7 @@ class TenantRequest
   def creatable
     reason = self.class.refusal
     return errors.add(:base, reason) if reason
-    return errors.add(:name, "Use lower-case letters, digits and hyphens, starting with a letter, 24 at most: for example fleet-db.") unless Tenants::Roots::NAME.match?(name)
+    return errors.add(:name, NAME_RULE) unless Tenants::Roots::NAME.match?(name)
     return errors.add(:name, reserved_message) if Tenant.reserved?(name)
     if (taken = Tenant.find_by(key: name))
       return errors.add(:name, "#{name} is a tenant already (#{taken.state.humanize(capitalize: false)}). A new name can match a legacy tenant's, never another new tenant's.")

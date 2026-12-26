@@ -7,6 +7,7 @@
 # can't be a name (a pasted password) isn't kept (not_names says which field it was in).
 #
 #   tenant, fixed, name, dns_zone, size, vcpus, memory_gb, disk_gb: as typed. accepted_for: the size that may go past 80%
+#   volumes_accepted_for: the same for its disk with its volumes
 #   rows: [{ "id", "name", "size_gb" }] a new volume, or [{ "id", "name", "volume_id" }] an attached one
 #   selected: [role]. inputs: { role => { input => text } }. backups: { "choice", "at" }
 #   disks: { role => { input => { "on" => "system" } or { "on" => "row", "row" => id } or { "on" => "gone", "name" => name } } }
@@ -99,7 +100,7 @@ class InstanceDraft < ApplicationRecord
 
   # The form as the checks read it.
   def request
-    VmRequest.new(**form.slice(*FIELDS, "accepted_for", "rows", "disks", "not_names").symbolize_keys,
+    VmRequest.new(**form.slice(*FIELDS, "accepted_for", "volumes_accepted_for", "rows", "disks", "not_names").symbolize_keys,
                   services: { "selected" => Array(form["selected"]).index_with { "1" }, "inputs" => form["inputs"], "backups" => form["backups"] })
   end
 
@@ -155,7 +156,7 @@ class InstanceDraft < ApplicationRecord
       mine = held[id] if held[id]&.fetch("volume_id", nil) == values["volume_id"]
       mine ? mine.merge(values.except("volume_id")) : new_row(values)
     end
-    {}
+    { "volumes_accepted_for" => (request.volumes_key if given["accept_warning"] == "1") }
   end
 
   def attached_values(id)
