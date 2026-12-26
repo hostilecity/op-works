@@ -1,7 +1,8 @@
 # What the host has reserved, and whether a request fits (P2-SIZES, FR-2.1; mockup sizes.html). Every current instance
 # counts, running or stopped: its size as vSphere last reported it, or for one not created yet, as its instance file
-# declares. A request that would pass a total is refused; one that would pass 80% of a total fits with a warning.
-# Request a VM (P2-REQUEST) and Resize (P2-RESIZE) run check; Settings and Overview show usage.
+# declares. So does every current volume, attached or not (Volume.reserved). A request that would pass a total is refused;
+# one that would pass 80% of a total fits with a warning. Request a VM (P2-REQUEST), Resize (P2-RESIZE), and Add and Grow
+# volume (QA-VOLUME-CAPACITY) run check; Settings and Overview show usage.
 class Capacity
   WARN_AT = 0.8
   Use = Data.define(:resource, :label, :unit, :reserved, :total) do
@@ -21,20 +22,23 @@ class Capacity
   LABELS = { vcpus: [ "vCPU", "" ], memory_gb: [ "Memory", " GB" ], disk_gb: [ "Disk", " GB" ] }.freeze
   WORDS = { vcpus: "vCPU", memory_gb: "GB memory", disk_gb: "GB disk" }.freeze
 
-  def initialize(host: HostCapacity.current, instances: Instance.current)
+  def initialize(host: HostCapacity.current, instances: Instance.current, volumes: Volume.current)
     @host = host
     @instances = instances
+    @volumes = volumes
   end
 
   def host_set? = !@host.nil?
 
   def instance_count = @instances.count
 
+  def volume_count = volumes.size
+
   # One Use per resource, totals nil until the host's totals are set.
   def usage
     @usage ||= begin
       cpus, memory_mb, disk = @instances.pick(Arel.sql("COALESCE(SUM(num_cpus), 0), COALESCE(SUM(memory_mb), 0), COALESCE(SUM(disk_gb), 0)"))
-      reserved = { vcpus: cpus.to_i, memory_gb: (memory_mb.to_i / 1024.0).round(1), disk_gb: disk.to_i }
+      reserved = { vcpus: cpus.to_i, memory_gb: (memory_mb.to_i / 1024.0).round(1), disk_gb: disk.to_i + volumes.values.compact.sum }
       LABELS.map { |resource, (label, unit)| Use.new(resource:, label:, unit:, reserved: tidy(reserved[resource]), total: @host&.public_send(resource)) }
     end
   end
@@ -65,6 +69,8 @@ class Capacity
   end
 
   private
+
+  def volumes = (@volumes_by_path ||= Volume.reserved(@volumes))
 
   # "Adds 1 vCPU, 2 GB memory, 40 GB disk." with what the request adds net; what it gives back reads as "frees".
   def summary(net)

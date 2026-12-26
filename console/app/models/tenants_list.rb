@@ -5,8 +5,8 @@ class TenantsList
   # A place in a tenant's /28. state: :on, :off, :unread (its power isn't known) or :coming (requested, or moving here).
   Place = Data.define(:name, :state)
   # status: a RowStatus. Its target may be :changes, :assign, :delete or :root, of the tenant's own page.
-  # networks: a legacy tenant's instances' legacy /24s. addresses: public hostnames, by name.
-  Row = Data.define(:tenant, :instances, :places, :networks, :addresses, :status) do
+  # volumes_gb: what its volumes take, or nil without one. networks: a legacy tenant's instances' legacy /24s. addresses: public hostnames, by name.
+  Row = Data.define(:tenant, :instances, :volumes_gb, :places, :networks, :addresses, :status) do
     delegate :name, :key, :legacy?, to: :tenant
 
     def posture = tenant.posture
@@ -19,7 +19,7 @@ class TenantsList
     def free = Tenants::VM_ADDRESSES - places.size
 
     # The sum of what is known, nil when nothing is.
-    def reserved(column) = instances.filter_map(&column).then { _1.sum if _1.any? }
+    def reserved(column) = [ *instances.filter_map(&column), *(volumes_gb if column == :disk_gb) ].then { _1.sum if _1.any? }
 
     # Whether q is part of the tenant's name, an instance's name or address, or an address of the tenant's.
     def matches?(q)
@@ -80,8 +80,10 @@ class TenantsList
     own = @by_tenant.fetch(tenant.key, [])
     places = tenant.legacy? ? own.map { place(_1.instance) } : places_in(tenant)
     networks = tenant.legacy? ? own.filter_map { legacy_network(_1.instance) }.uniq.sort : []
-    Row.new(tenant:, instances: own.map(&:instance), places:, networks:, addresses: addresses.fetch(tenant.key, []).uniq.sort, status: status(tenant, own, places))
+    Row.new(tenant:, instances: own.map(&:instance), volumes_gb: volumes_gb[tenant.key], places:, networks:, addresses: addresses.fetch(tenant.key, []).uniq.sort, status: status(tenant, own, places))
   end
+
+  def volumes_gb = (@volumes_gb ||= Volume.reserved(Volume.current, :tenant).group_by { |(tenant, _), _| tenant }.transform_values { |all| all.sum { |_, gb| gb.to_i } })
 
   # As Tenant#vm_count has them, each once: the instances on its network, those a legacy tenant of its name still holds
   # there included, and the ones on their way.

@@ -10,3 +10,4 @@ en:
         memory_gb: "Memory"
         disk_gb: "Disk"
         accept_warning: "Going ahead past 80%"
+        accept_volumes: "Going ahead past 80%"

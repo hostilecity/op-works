@@ -17,7 +17,7 @@ class InstanceDisksController < ApplicationController
 
   def grow_volume
     volume = Volume.current.find_by!(id: params[:volume_id], tenant: @instance.tenant, instance_name: @instance.name)
-    submit(VolumeChangeRequest.new(action: "grow", volume_id: volume.id, **fields(:volume_change_request, :size_gb)), "Growing #{volume.name}", dialog: "grow", volume: volume.id)
+    submit(VolumeChangeRequest.new(action: "grow", volume_id: volume.id, **fields(:volume_change_request, :size_gb, :accept_warning)), "Growing #{volume.name}", dialog: "grow", volume: volume.id)
   end
 
   # Keeps the volume's file (VOLUME-DELETE-ATTACHED).
@@ -27,7 +27,7 @@ class InstanceDisksController < ApplicationController
   end
 
   def add
-    form = VolumeRequest.new(action: "add", instance_id: @instance.id, **fields(:volume_request, :name, :size_gb))
+    form = VolumeRequest.new(action: "add", instance_id: @instance.id, **fields(:volume_request, :name, :size_gb, :accept_warning))
     submit(form, "Adding #{form.volume_name} to #{@instance.name}", dialog: "add")
   end
 

@@ -20,17 +20,20 @@
 class VolumeChangeRequest
   include ActiveModel::Model
   include ActiveModel::Attributes
+  include PastCapacity
 
   ACTIONS = %w[grow detach delete].freeze
 
   attribute :action, :string
   attribute :volume_id, :integer
   attribute :size_gb, :integer
+  attribute :accept_warning, :boolean, default: false
 
   validates :action, inclusion: { in: ACTIONS }
   validate :volume_allowed
   validate :disk_removable, if: :detach?
   validate :size_allowed, if: -> { errors.none? && grow? }
+  validate -> { warn_or_refuse(disk_result(size_gb, releasing: volume.reserved_gb)) }, if: -> { errors.none? && grow? }
 
   def grow? = action == "grow"
 
