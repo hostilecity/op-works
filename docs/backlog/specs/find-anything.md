@@ -11,3 +11,10 @@ From an isolated QA of the console on 2026-12-26, which the owner asked for: mai
 ## Why
 
 Instances, Disks and Tenants each search only themselves, and Activity has filters but no search. Going from an address in a firewall log to its instance takes picking the right list first. Runs and changes can be opened only by paging or by knowing the number's address.
+
+## Questions for the owner
+
+Open, from drawing [the mockups](../../mockups/console/search-closed.html), which are for review:
+
+- Does the top bar get a search box again? He removed it on 2026-12-12.
+- Does it find runs too? The reason above mentions them; the issue's list doesn't.
