@@ -40,11 +40,15 @@ if grep -q '^ID=ubuntu$' /etc/os-release; then
   sed -i -e 's/^Suites: resolute resolute-updates.*/& resolute-backports/' -e 's/^Components:.*/Components: main restricted universe multiverse/' /etc/apt/sources.list.d/ubuntu.sources
   apt-get update -qq
   # shellcheck disable=SC2086 # lists of names
-  apt-get install -y -qq --no-install-recommends ubuntu-server minisign $unwanted > /dev/null
+  apt-get install -y -qq --no-install-recommends ubuntu-server $kept $unwanted > /dev/null
+  # Harder than the installer: nothing but the role says that any of these is wanted for itself.
+  # shellcheck disable=SC2086
+  apt-mark auto $kept > /dev/null
   # In place of the real kernel, which a container has no use for.
   mkdir -p /tmp/kernel/DEBIAN
   printf 'Package: linux-generic\nVersion: 1\nArchitecture: all\nMaintainer: nobody <nobody@example.com>\nDescription: stand-in\n' > /tmp/kernel/DEBIAN/control
   dpkg-deb --build /tmp/kernel /tmp/kernel.deb > /dev/null
+  # shellcheck disable=SC2086
   echo "Installed as by the installer: $(installed ubuntu-server $unwanted $kept | tr '\n' ' ')"
   stops 'would also remove ubuntu-server. Nothing was removed.' -e '{"harden_ubuntu_kept_packages": ["ubuntu-server"]}'
   [ -n "$(installed snapd)" ] || { echo "It removed something before it stopped."; exit 1; }
@@ -85,7 +89,7 @@ is 'needrestart' "$(cat /etc/needrestart/needrestart.conf /etc/needrestart/conf.
 is 'Release upgrades' "$(grep '^Prompt' /etc/update-manager/release-upgrades)" 'Prompt=never'
 is 'News' "$(pro config show apt_news | tr -s ' ') $(grep ENABLED /etc/default/motd-news) $(systemctl is-enabled motd-news.timer)" 'apt_news False ENABLED=0 disabled'
 # shellcheck disable=SC2086 # a list of names
-is 'Left of what it purges' "$(dpkg-query -W -f='${Package}\n' $unwanted popularity-contest 2> /dev/null || true)$(ls -d /snap /var/snap /var/lib/snapd 2> /dev/null || true)" ''
+is 'Left of what it purges' "$(dpkg-query -W -f='${db:Status-Status} ${Package}\n' $unwanted popularity-contest 2> /dev/null | grep -v '^not-installed' || true)$(ls -d /snap /var/snap /var/lib/snapd 2> /dev/null || true)" ''
 # shellcheck disable=SC2086
 is 'Kept' "$(installed $kept | sort | tr '\n' ' ' | sed 's/ $//')" "$kept"
 is 'snapd that apt would install' "$(apt-cache policy snapd | sed -n 's/^ *Candidate: //p')" '(none)'
