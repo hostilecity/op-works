@@ -41,12 +41,17 @@ class ApplicationController < ActionController::Base
 
   def require_operator!
     Current.operator = operator_from_session
-    return if Current.operator
+    return take_browser_zone if Current.operator
     return answer_session_ended if script_asking?
 
     # A page asked for while signed out (a link to a run waiting for approval) is shown after sign-in.
     session[:return_to] = request.fullpath if request.get? && safe_return_path?(request.fullpath)
     redirect_to sign_in_path
+  end
+
+  # The person's time zone, which their browser left in a cookie (app/javascript/application.js), until they have one.
+  def take_browser_zone
+    current_operator.take_browser_zone!(cookies.delete(:time_zone)) if current_operator.time_zone.nil? && cookies[:time_zone]
   end
 
   # Only a path on this site: no scheme, no host, no protocol-relative "//", and not too long.

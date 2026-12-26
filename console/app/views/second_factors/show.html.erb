@@ -8,23 +8,29 @@
   <div class="side form-side">
     <section class="card flex flex-col gap-3" aria-labelledby="signed_in_heading">
       <div class="ch"><h2 id="signed_in_heading">Signed in</h2></div>
-      <p class="hint">Google account. Signed in <%= clock(Current.operator_session.created_at) %>. This session ends after <%= ActiveSupport::Duration.build(OperatorSession.idle_timeout.to_i).inspect %> idle or <%= ActiveSupport::Duration.build(OperatorSession.absolute_timeout.to_i).inspect %>, whichever comes first.</p>
+      <p class="hint">Google account. Signed in <%= local_time(Current.operator_session.created_at) %>. This session ends after <%= ActiveSupport::Duration.build(OperatorSession.idle_timeout.to_i).inspect %> idle or <%= ActiveSupport::Duration.build(OperatorSession.absolute_timeout.to_i).inspect %>, whichever comes first.</p>
+    </section>
+
+    <section class="card flex flex-col gap-3" aria-labelledby="time_zone_heading">
+      <%= render layout: "shared/setting", locals: { title: "Time zone", state: TimeZones.label(Current.zone.name), id: "time_zone_heading" } do %>
+        <%= link_to "Change", account_path(dialog: "time_zone"), id: "time_zone_open", class: "bs", "aria-label": "Change time zone" %>
+      <% end %>
     </section>
 
     <section class="card flex flex-col gap-3" aria-labelledby="second_factor_heading">
       <div class="ch"><h2 id="second_factor_heading">Second factor</h2></div>
       <% if @factor %>
         <%= status(:ok, "On: authenticator app") %>
-        <p class="hint">Set up <%= clock(@factor.enrolled_at) %>.
-          <% if @factor.last_accepted_at %>Last code accepted <%= clock(@factor.last_accepted_at) %>.<% end %>
-          <%= @codes.count { |code| code.used_at.nil? } %> of <%= @codes.size %> recovery codes left.<% if @last_recovery_use %> Last one used <%= clock(@last_recovery_use) %>.<% end %></p>
+        <p class="hint">Set up <%= local_time(@factor.enrolled_at) %>.
+          <% if @factor.last_accepted_at %>Last code accepted <%= local_time(@factor.last_accepted_at) %>.<% end %>
+          <%= @codes.count { |code| code.used_at.nil? } %> of <%= @codes.size %> recovery codes left.<% if @last_recovery_use %> Last one used <%= local_time(@last_recovery_use) %>.<% end %></p>
         <% if @factor.locked? %>
-          <%= status(:fail, "Locked until #{clock(@factor.locked_until)} after #{SecondFactors::MAX_FAILURES} wrong codes.") %>
+          <%= status(:fail, safe_join([ "Locked until ", local_time(@factor.locked_until), " after #{SecondFactors::MAX_FAILURES} wrong codes." ])) %>
         <% end %>
         <%# The one place that shows the time left (owner, 2026-12-22). %>
         <% if (valid_until = SecondFactors.valid_until(Current.operator_session)) %>
           <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2" id="second_factor_session">
-            <span>No code needed until <%= clock(valid_until) %></span>
+            <span>No code needed until <%= local_time(valid_until) %></span>
             <%= button_to "Ask again now", ask_again_second_factor_path, class: "bo" %>
           </div>
         <% end %>
@@ -42,3 +48,4 @@
     </section>
   </div>
 </div>
+<%= render "time_zone_dialog" if params[:dialog] == "time_zone" %>

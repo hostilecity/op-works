@@ -129,7 +129,7 @@ class InstancesController < ApplicationController
   # Backup policy (P5-POLICIES, FR-5.1): the backup_agent service's inputs, opened as a services change.
   def change_backups
     form = params[:backup_policy].is_a?(ActionController::Parameters) ? params[:backup_policy] : ActionController::Parameters.new
-    @backup_policy = BackupPolicy.new(instance: @instance, params: form.permit(:backup_method, :databases, :interval, :at, :keep_full, :restore_tables).to_h)
+    @backup_policy = BackupPolicy.new(instance: @instance, params: form.permit(:backup_method, :databases, :interval, :at, :zone, :keep_full, :restore_tables).to_h)
     change = @backup_policy.submit!(actor: Current.operator)
     return render(:show, status: :unprocessable_content) unless change
 
@@ -522,7 +522,7 @@ class InstancesController < ApplicationController
   def service_form
     form = params[:services_request].is_a?(ActionController::Parameters) ? params[:services_request] : ActionController::Parameters.new
     { service: form[:service].to_s, inputs: form[:inputs].is_a?(ActionController::Parameters) ? form[:inputs].permit!.to_h : {},
-      backups: form[:backups].is_a?(ActionController::Parameters) ? form[:backups].permit(:method, :interval, :at).to_h : {} }
+      backups: form[:backups].is_a?(ActionController::Parameters) ? form[:backups].permit(:method, :interval, :at, :zone).to_h : {} }
   end
 
   def submit_service(request, tab:, dialog:)

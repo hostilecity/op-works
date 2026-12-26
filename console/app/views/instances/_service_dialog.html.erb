@@ -97,7 +97,7 @@
           <% end %>
         </fieldset>
         <div class="svc-grid2">
-          <div class="svc-f"><label for="services_request_backups_at">At (UTC)</label><%= text_field_tag "services_request[backups][at]", choice["at"], id: "services_request_backups_at", class: "fld font-mono", placeholder: "HH:MM", autocomplete: "off" %></div>
+          <%= render "shared/schedule_time", scope: "services_request[backups]", at: choice["at"], zone: choice["zone"] %>
           <div class="svc-f"><label for="services_request_backups_interval">How often (pg_dump)</label><%= select_tag "services_request[backups][interval]", options_for_select(BackupPolicy::INTERVALS.map { [ _1.capitalize, _1 ] }, choice["interval"]), id: "services_request_backups_interval", class: "fld" %></div>
         </div>
       <% end %>

@@ -21,6 +21,7 @@ import os
 import re
 import subprocess
 import sys
+import zoneinfo
 from pathlib import Path
 
 
@@ -198,6 +199,8 @@ def value(path, role, key, spec, given, volumes=()):
     if kind == "choice" and isinstance(given, str) and given in (spec.get("choices") or []):
         return given
     if kind == "time" and isinstance(given, str) and TIME.match(given):
+        return given
+    if kind == "time_zone" and isinstance(given, str) and given in zoneinfo.available_timezones():
         return given
     if kind == "release" and isinstance(given, str) and RELEASE.match(given):
         return given

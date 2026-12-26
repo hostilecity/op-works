@@ -1,4 +1,6 @@
 ---
+# The zone of at (LOCAL-TIME). A services file without one is from before there was one, or was given UTC.
+backup_agent_zone: UTC
 # Set only by the console's postgres_upgrade run (SERVICE-TABS-POSTGRES), never by a services file: build the pgBackRest
 # image again from a freshly pulled postgres:17, without the cache, and redeploy postgres on it. Otherwise the image is
 # rebuilt only when its Dockerfile changes.

@@ -9,13 +9,13 @@ class BackupPolicy
   METHODS = %w[pg_dump pgbackrest none].freeze
   INTERVALS = %w[daily weekly monthly].freeze
   # The backup_agent inputs this form sets; any other is carried over as main has it (review R156-3).
-  OWNED = %w[method databases interval at keep_full restore_tables].freeze
-  LABELS = { "method" => "Method", "databases" => "Databases", "interval" => "Every", "at" => "At", "keep_full" => "Full backups kept", "restore_tables" => "Tables to count" }.freeze
+  OWNED = %w[method databases interval at zone keep_full restore_tables].freeze
+  LABELS = { "method" => "Method", "databases" => "Databases", "interval" => "Every", "at" => "At", "zone" => "Time zone", "keep_full" => "Full backups kept", "restore_tables" => "Tables to count" }.freeze
   # Rails' Solid Queue, Cache and Cable databases: rebuilt or disposable, so left out unless chosen (FR-5.1).
   SOLID = /_(?:queue|cache|cable)\z/
   DEFAULT_AT = "02:00".freeze
 
-  attr_reader :instance, :backup_method, :databases, :interval, :at, :keep_full, :restore_tables
+  attr_reader :instance, :backup_method, :databases, :interval, :at, :zone, :keep_full, :restore_tables
 
   validate :allowed
   validate :backup_method_known, if: -> { errors.none? }
@@ -23,7 +23,7 @@ class BackupPolicy
   validate :databases_named, if: -> { errors.none? }
   validate :services_change, if: -> { errors.none? }
 
-  # params: as typed (backup_method, databases, interval, at, keep_full); nil shows what main has.
+  # params: as typed (backup_method, databases, interval, at, zone, keep_full); nil shows what main has.
   def initialize(instance:, params: nil)
     @instance = instance
     @services_request = ServicesRequest.new(instance:)
@@ -32,6 +32,7 @@ class BackupPolicy
     @databases = values["databases"].to_s
     @interval = values["interval"].presence || "daily"
     @at = values["at"].presence || DEFAULT_AT
+    @zone = values["zone"].presence
     @keep_full = values["keep_full"].to_s
     @restore_tables = values["restore_tables"].to_s
   end
@@ -70,13 +71,13 @@ class BackupPolicy
     ServicesRequest.console_refusal(instance.tenant, instance.name, services).present?
   end
 
-  def summary = self.class.describe("method" => backup_method, "interval" => interval, "at" => at)
+  def summary = self.class.describe("method" => backup_method, "interval" => interval, "at" => at, "zone" => zone)
 
   # A policy's inputs in words, for the card and the pull request's title.
   def self.describe(inputs)
     case inputs["method"]
-    when "pg_dump" then "pg_dump #{inputs['interval']} at #{inputs['at']} UTC"
-    when "pgbackrest" then "pgBackRest, full on Sundays at #{inputs['at']} UTC"
+    when "pg_dump" then "pg_dump #{inputs['interval']} at #{BackupSchedule.new(inputs).named}"
+    when "pgbackrest" then "pgBackRest, full on Sundays at #{BackupSchedule.new(inputs).named}"
     when "none" then "none"
     else "backup_agent with method #{inputs['method'].inspect}, which the console doesn't know"
     end
@@ -87,7 +88,7 @@ class BackupPolicy
   def from_main
     inputs = applied || {}
     { "backup_method" => inputs["method"] || "none", "databases" => Array(inputs["databases"].presence || default_databases).join(", "),
-      "interval" => inputs["interval"], "at" => inputs["at"], "keep_full" => inputs["keep_full"], "restore_tables" => Array(inputs["restore_tables"]).join(", ") }
+      "interval" => inputs["interval"], "at" => inputs["at"], "zone" => (inputs["zone"] || TimeZones::UTC if applied), "keep_full" => inputs["keep_full"], "restore_tables" => Array(inputs["restore_tables"]).join(", ") }
   end
 
   def allowed
@@ -123,7 +124,7 @@ class BackupPolicy
   end
 
   def inputs
-    found = (applied || {}).except(*OWNED).merge("method" => backup_method, "databases" => database_list, "at" => at.strip)
+    found = (applied || {}).except(*OWNED).merge("method" => backup_method, "databases" => database_list, "at" => at.strip, **BackupSchedule.zone_input(zone))
     found["interval"] = interval if backup_method == "pg_dump"
     tables = restore_tables.split(/[\s,]+/).reject(&:empty?).uniq
     found["restore_tables"] = tables if tables.any?

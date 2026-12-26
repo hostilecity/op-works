@@ -19,7 +19,7 @@ class ServiceCatalog
   # out when it stays on the system disk at its default_path; on a volume it is /srv/<volume>/<folder>, a folder no other
   # input in the catalog has, so services share a volume. Always fixed (set at install only) and never required.
   # hostname (PLAUSIBLE-SERVICE): one public hostname a service is opened at, as a route's (HOSTNAME).
-  TYPES = %w[identifier identifiers labels label repository subnet24 secret choice time count routes release runner_target unix_user volume hostname].freeze
+  TYPES = %w[identifier identifiers labels label repository subnet24 secret choice time count routes release runner_target unix_user volume hostname time_zone].freeze
   TIME = /\A(?:[01]\d|2[0-3]):[0-5]\d\z/
   IDENTIFIER = /\A[a-z_][a-z0-9_]{0,62}\z/
   LABEL = /\A[a-z][a-z0-9-]{0,62}\z/
@@ -262,6 +262,7 @@ class ServiceCatalog
     case type
     when "choice" then value.is_a?(String) && Array(spec["choices"]).include?(value)
     when "time" then value.is_a?(String) && TIME.match?(value)
+    when "time_zone" then value.is_a?(String) && TimeZones.names.include?(value)
     when "release" then value.is_a?(String) && RELEASE.match?(value)
     when "count" then value.is_a?(Integer) && (1..spec.fetch("max", MAX_COUNT)).cover?(value)
     when "runner_target" then value.is_a?(String) && RUNNER_TARGET.match?(value)

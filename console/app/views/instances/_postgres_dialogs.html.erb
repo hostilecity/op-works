@@ -77,7 +77,7 @@
         <div class="svc-f pg-time-only"><label for="restore_time">Time (UTC)</label><%= text_field_tag "restore[time]", params[:restore_time], id: "restore_time", class: "fld font-mono", placeholder: "YYYY-MM-DD HH:MM:SS", autocomplete: "off" %></div>
       <% else %>
         <% dump = check&.details.to_h[chosen] %>
-        <p>From the latest dump<% if dump.is_a?(Hash) && dump["at"] %>: <b><%= pg_day(Time.zone.parse(dump["at"])) %></b>, <%= pg_bytes(dump["bytes"]) %><% end %>. pg_dump has no point in time.</p>
+        <p>From the latest dump<% if dump.is_a?(Hash) && dump["at"] %>: <b><%= local_time(Time.zone.parse(dump["at"]), :near) %></b>, <%= pg_bytes(dump["bytes"]) %><% end %>. pg_dump has no point in time.</p>
       <% end %>
       <h3>Into</h3>
       <label class="svc-opt"><%= radio_button_tag "restore[mode]", "new", console || params[:restore_mode] != "replace", id: "restore_mode_new" %><b>A new database beside it</b><span>Nothing is overwritten. A name that exists is refused. Check it, then switch the app over yourself.</span>
@@ -146,7 +146,7 @@
       <label class="svc-opt"><%= radio_button_tag "backup_policy[backup_method]", value, policy.backup_method == value && !blocked, id: "backup_policy_backup_method_#{value}", disabled: blocked %><b><%= label %></b><span><%= blocked ? "Runs this console: can't be chosen" : words %></span></label>
     <% end %>
     <div class="svc-grid2">
-      <div class="svc-f"><label for="backup_policy_at">At (UTC)</label><%= text_field_tag "backup_policy[at]", policy.at, id: "backup_policy_at", class: "fld font-mono", placeholder: "HH:MM", autocomplete: "off" %></div>
+      <%= render "shared/schedule_time", scope: "backup_policy", at: policy.at, zone: policy.zone %>
       <div class="svc-f"><label for="backup_policy_keep_full">Full backups kept (pgBackRest)</label><%= number_field_tag "backup_policy[keep_full]", policy.keep_full, id: "backup_policy_keep_full", min: 1, max: 3650, placeholder: "4", class: "fld font-mono" %></div>
       <div class="svc-f"><label for="backup_policy_interval">How often (pg_dump)</label><%= select_tag "backup_policy[interval]", options_for_select(BackupPolicy::INTERVALS.map { [ _1.capitalize, _1 ] }, policy.interval), id: "backup_policy_interval", class: "fld" %></div>
     </div>

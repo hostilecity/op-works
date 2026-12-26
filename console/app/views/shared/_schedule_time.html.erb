@@ -1,0 +1,20 @@
+<%# When a schedule runs (LOCAL-TIME; mockup local-time-schedule.html): its time, in the zone of whoever types it. One that
+    has another zone keeps it until another is chosen here, so nothing moves by itself. %>
+<%# locals: (scope:, at:, zone:) %>
+<% id = scope.delete("]").tr("[", "_") %>
+<% mine = BackupSchedule.zoned? ? Current.zone.name : TimeZones::UTC %>
+<% zone = zone.presence || mine %>
+<% zones = [ zone, mine ].uniq %>
+<% utc = zone == TimeZones::UTC %>
+<%= tag.div class: "svc-f", data: { controller: "schedule-time", schedule_time_zone_value: zone } do %>
+  <%= label_tag "#{id}_at", zones == [ TimeZones::UTC ] ? "At (UTC)" : "At" %>
+  <%= text_field_tag "#{scope}[at]", at, id: "#{id}_at", class: "fld font-mono", placeholder: "HH:MM", autocomplete: "off",
+                     data: { schedule_time_target: "at", action: "schedule-time#show" }, "aria-describedby": ("#{id}_clocks" if zones != [ TimeZones::UTC ]) %>
+  <% if zones.many? %>
+    <%= select_tag "#{scope}[zone]", options_for_select(zones.map { [ TimeZones.label(_1), _1 ] }, zone), id: "#{id}_zone", class: "fld", "aria-label": "Time zone",
+                   data: { schedule_time_target: "zone", action: "schedule-time#show" } %>
+  <% else %>
+    <%= hidden_field_tag "#{scope}[zone]", zone, id: nil %>
+  <% end %>
+  <% if zones != [ TimeZones::UTC ] %><%= tag.span "Stays at #{at} when the clocks change", id: "#{id}_clocks", class: "h", hidden: utc, data: { schedule_time_target: "clocks" } %><% end %>
+<% end %>

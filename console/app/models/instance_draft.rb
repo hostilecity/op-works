@@ -9,7 +9,7 @@
 #   tenant, fixed, name, dns_zone, size, vcpus, memory_gb, disk_gb: as typed. accepted_for: the size that may go past 80%
 #   volumes_accepted_for: the same for its disk with its volumes
 #   rows: [{ "id", "name", "size_gb" }] a new volume, or [{ "id", "name", "volume_id" }] an attached one
-#   selected: [role]. inputs: { role => { input => text } }. backups: { "choice", "at" }
+#   selected: [role]. inputs: { role => { input => text } }. backups: { "choice", "at", "zone" }
 #   disks: { role => { input => { "on" => "system" } or { "on" => "row", "row" => id } or { "on" => "gone", "name" => name } } }
 #
 # A row's id is given once and never again, also after the row is removed, and a disk choice is kept by it: a renamed
@@ -175,7 +175,7 @@ class InstanceDraft < ApplicationRecord
 
     inputs, not_names = take_inputs(entries, self.class.hash_of(given["inputs"]))
     { "selected" => ticked & entries.keys, "inputs" => inputs, "not_names" => not_names,
-      "disks" => take_disks(entries, self.class.hash_of(given["disks"])), "backups" => self.class.hash_of(given["backups"]).slice("choice", "at").transform_values { text(_1) } }
+      "disks" => take_disks(entries, self.class.hash_of(given["disks"])), "backups" => self.class.hash_of(given["backups"]).slice("choice", "at", "zone").transform_values { text(_1) } }
   end
 
   def take_inputs(entries, given)
