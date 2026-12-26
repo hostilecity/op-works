@@ -1,12 +1,15 @@
 ---
 # cloudflared's version, pinned here and held, so unattended-upgrades doesn't move it; a bump is a reviewed pull request
-# (CLOUDFLARE-TUNNEL-SERVICE). cloudflared's own updater is off too (no-autoupdate).
-cloudflare_tunnel_version: "2026.11.1"
+# (CLOUDFLARE-TUNNEL-SERVICE). cloudflared's own updater is off too (no-autoupdate). Cloudflare's repository seems to
+# list only its newest release, so an older pin can't be installed anew: bump this before an install or a rebuild.
+cloudflare_tunnel_version: "2026.12.2"
 
 # Cloudflare's apt signing key, pinned in the role (files/cloudflare-main.gpg) and written as the repository's
 # signed-by keyring: never fetched when the role runs, which refuses without it. To add or replace it, in a reviewed
 # pull request: download the key Cloudflare's install instructions name for pkg.cloudflare.com over HTTPS, check its
-# fingerprint (gpg --show-keys) against the one Cloudflare publishes, and commit it as files/cloudflare-main.gpg.
+# fingerprint (gpg --show-keys), check with gpgv that it signed the repository's current InRelease, and commit it as
+# files/cloudflare-main.gpg. Cloudflare publishes no fingerprint of its own to compare with. The key here, "CloudFlare
+# Software Packaging 2025": CC94 B39C 77AE 7342 A68B 8962 8A68 2D30 8D4E 5E73.
 cloudflare_tunnel_keyring: /usr/share/keyrings/cloudflare-main.gpg
 
 # The inputs, from the services file through the inventory (inventory.py): the tunnel's name and its routes, each

@@ -15,7 +15,7 @@ Rebuilding an instance that has Cloudflare Tunnel leaves its tunnel down. Every 
 
 **How it was checked.** Two throwaway specs on main, both failing: a rebuild of an instance whose services list `cloudflare_tunnel` has no refusal, and the play of a rebuild's `service_install` gets no `OP_WORKS_TUNNEL_CREDENTIAL`. The rest is read from the code; no playbook was run.
 
-**Nothing is affected today:** no services file on main lists `cloudflare_tunnel`. The role can't be installed yet either: it refuses without `files/cloudflare-main.gpg`, which isn't in the repository.
+**Nothing is affected today:** no services file on main lists `cloudflare_tunnel`. When this was written, the role couldn't be installed either: it refuses without `files/cloudflare-main.gpg`, which wasn't in the repository yet.
 
 ## The fix
 
