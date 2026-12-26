@@ -44,10 +44,10 @@ RSpec.describe "The bell", :signed_in, type: :request do
     end
   end
 
-  it "has the logo link, the bell and the account menu, and no search box or Help button" do
+  it "has the logo link, the search box (FIND-ANYTHING), the bell and the account menu, and no Help button" do
     load
     header = page.at_css("header")
-    expect(header.css("input[type=search]")).to be_empty
+    expect(header.css("input[type=search]").map { _1["aria-label"] }).to eq([ "Search the console" ])
     expect(header.css("[aria-label=Help], [aria-label=Notifications]")).to be_empty
     expect(header.css("details").map { _1["data-controller"] }).to eq(%w[top-menu top-menu])
     expect(header.css("details").map { _1["data-action"] }.uniq).to eq([ "toggle->top-menu#toggled turbo:before-morph-attribute->top-menu#keep" ])
