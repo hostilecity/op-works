@@ -6,7 +6,7 @@
 <% many = zones.to_a.many? %>
 <div class="rs-field hn" role="group" aria-labelledby="vm_request_hostname_label"<% if many %> data-controller="hostname" data-action="focusout->hostname#left"<% end %>>
   <%= label_tag :vm_request_name, "Hostname", id: "vm_request_hostname_label" %>
-  <div class="hn-box<%= " bad" if name_errors.any? || domain_errors.any? %>">
+  <div class="hn-box">
     <%= text_field_tag "vm_request[name]", request.name, id: "vm_request_name", class: "hn-name", maxlength: 63, placeholder: "name", autocomplete: "off", autocapitalize: "none", spellcheck: false,
                        **request_field(name_errors, "vm_request_name", hint: ("vm_request_domain" if zones&.one?)) %>
     <% if zones&.one? %>

@@ -28,8 +28,8 @@
           <% end %>
         </div>
         <div class="row2">
-          <div class="fld-label"><%= f.label :name, "Name" %><%= f.text_field :name, value: value.("name", preset[2] ? preset.first : ""), required: true, maxlength: 31, pattern: "[a-z][a-z0-9-]{0,30}", class: "fld w-36", data: { expose_target: "name" } %></div>
-          <div class="fld-label"><%= f.label :ports, "Ports" %><%= f.text_field :ports, value: value.("ports", preset[2]), required: true, class: "fld w-28 font-mono", placeholder: "5432 or 8000-8010", data: { expose_target: "ports" } %></div>
+          <div class="fld-label"><%= f.label :name, "Name" %><%= f.text_field :name, value: value.("name", preset[2] ? preset.first : ""), required: true, maxlength: 31, pattern: "[a-z][a-z0-9\\-]{0,30}", class: "fld w-36", data: { expose_target: "name", ask: "Enter a name", rule: "Use lowercase letters, digits and hyphens, starting with a letter" } %></div>
+          <div class="fld-label"><%= f.label :ports, "Ports" %><%= f.text_field :ports, value: value.("ports", preset[2]), required: true, class: "fld w-28 font-mono", placeholder: "5432 or 8000-8010", data: { expose_target: "ports", ask: "Enter a port" } %></div>
           <div class="fld-label"><%= f.label :protocol, "Protocol" %><%= f.select :protocol, Generated::AccessFile::PROTOCOLS, { selected: value.("protocol", preset[3] || "TCP") }, class: "fld", data: { expose_target: "protocol" } %></div>
         </div>
       </fieldset>

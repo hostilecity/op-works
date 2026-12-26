@@ -36,9 +36,10 @@
     <% end %>
     <%= render "hostname", request: @request, name_errors: on.(:name), domain_errors: on.(:dns_zone) %>
     <% types = InstanceType.by_size.to_a %>
+    <div class="contents" id="vm_request_sizing">
     <% size = types.empty? ? VmRequest::CUSTOM : @request.size.to_s %>
     <% bad_size = on.(:size).any? %>
-    <fieldset class="rs-set" <%= tag.attributes("aria-describedby": "vm_request_size_error") if bad_size %>>
+    <fieldset class="rs-set" id="vm_request_size" <%= tag.attributes("aria-describedby": "vm_request_size_error") if bad_size %>>
       <legend>Size</legend>
       <div class="rs-sizes">
         <% types.each_with_index do |type, i| %>
@@ -58,10 +59,11 @@
         </div>
       <% end %>
     </div>
+    </div>
     <% if types.empty? %><p class="text-[12.5px]"><%= link_to "Add sizes in Settings", sizes_path, target: "_blank", rel: "noopener", class: "text-primary underline" %></p><% end %>
-    <%= request_errors(on.(:capacity), id: "vm_request_capacity_error") %>
+    <%= request_errors(on.(:capacity), id: "vm_request_capacity_error", of: "vm_request_sizing") %>
     <% if on.(:accept_warning).any? || @request.accept_warning %>
-      <div class="rs-callout" id="vm_request_warning">
+      <div class="rs-callout" id="vm_request_warning" data-of="vm_request_sizing">
         <%= status(:warn, "") %>
         <div><%= on.(:accept_warning).first&.message || "This goes past 80% of the host." %>
           <label class="mt-1.5 flex items-center gap-2 font-medium"><%= check_box_tag "vm_request[accept_warning]", "1", @request.accept_warning, id: "vm_request_accept_warning", autofocus: (true if on.(:accept_warning).any? && focus_first_problem) %> Go ahead anyway</label></div>

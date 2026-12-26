@@ -25,9 +25,9 @@
           <%= f.label :size_gb, "New size" %>
           <span class="flex items-center gap-1.5 text-ink">
             <%= f.number_field :size_gb, min: form.floor_gb.to_i + 1, step: 1, required: true, class: "fld w-28",
-                               "aria-invalid": ("true" if errors[:size_gb].any?), "aria-describedby": ("volume_change_request_size_gb_error" if errors[:size_gb].any?) %> GB
+                               **field_error_attributes(errors[:size_gb].first, "volume_change_request_size_gb") %> GB
           </span>
-          <% if errors[:size_gb].any? %><span id="volume_change_request_size_gb_error" class="text-xs text-fail"><%= errors[:size_gb].first %></span><% end %>
+          <%= field_error(errors[:size_gb].first, "volume_change_request_size_gb") %>
         </div>
       <% else %>
         <div class="notice-alert" role="note"><p>This deletes <%= volume.name %> and everything on it, <span class="font-mono"><%= volume.path %></span>. It can't be undone.</p></div>

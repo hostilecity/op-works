@@ -4,8 +4,8 @@
 <% at = disk_dialog(form) %>
 <% errors = form.errors %>
 <% error_for = ->(name) { form.is_a?(ResizeRequest) ? errors.full_messages_for(name).first : errors[name].first } %>
-<% told = ->(name) { error_for.(name) ? { "aria-invalid": "true", "aria-describedby": "#{at.scope}_#{name}_error", autofocus: true } : {} } %>
-<% said = ->(name) { error_for.(name) ? tag.span(error_for.(name), id: "#{at.scope}_#{name}_error", class: "text-xs text-fail") : nil } %>
+<% told = ->(name) { field_error_attributes(error_for.(name), "#{at.scope}_#{name}") } %>
+<% said = ->(name) { field_error(error_for.(name), "#{at.scope}_#{name}") } %>
 <% back = disks_tab_path(instance) %>
 <div class="svc-scrim" aria-hidden="true"></div>
 <dialog id="disk_dialog" class="svc-dialog" open aria-labelledby="disk_dialog_title" data-controller="drawer" data-drawer-close-url-value="<%= back %>"

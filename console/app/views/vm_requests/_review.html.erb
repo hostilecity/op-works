@@ -1,6 +1,7 @@
 <%# Review: the whole request, and where each service's data will live, before it is sent (mockups request-steps-review*.html).
     seen: what this page shows, so nothing else is requested. %>
 <% review = @request.review %>
+<% wrong = InstanceDraft::STEPS.select { |step| @request.problems_on(step).any? { _1.attribute != :accept_warning } } %>
 <% bad = InstanceDraft::STEPS.select { @request.problems_on(_1).any? } %>
 <%= hidden_field_tag :seen, review.fingerprint, id: nil %>
 <% head = lambda do |step| %>
@@ -11,7 +12,7 @@
 <% unset = tag.span("Not chosen", class: "hint") %>
 <%= request_errors(@request.problems_on("review"), id: "review_error") %>
 <div class="rs-panel">
-  <section class="rs-sec<%= " bad" if bad.include?("instance") %>" id="review_instance" aria-label="Instance">
+  <section class="rs-sec<%= " bad" if wrong.include?("instance") %>" id="review_instance" aria-label="Instance">
     <% head.("instance") %>
     <dl class="rs-kv">
       <dt>Hostname</dt><dd class="break-all"><b><%= review.facts[:hostname] || review.facts[:name].presence || unset %></b><% if review.facts[:wildcard] %><br><span class="hint text-[12.5px]" id="review_wildcard">This domain has a wildcard record, <%= review.facts[:wildcard] %>. This name gets its own.</span><% end %></dd>
@@ -21,7 +22,7 @@
       <dt>Image</dt><dd><%= review.facts[:system] %> <span class="hint"><%= review.facts[:image] %></span></dd>
     </dl>
   </section>
-  <section class="rs-sec<%= " bad" if bad.include?("volumes") %>" id="review_volumes" aria-label="Volumes">
+  <section class="rs-sec<%= " bad" if wrong.include?("volumes") %>" id="review_volumes" aria-label="Volumes">
     <% head.("volumes") %>
     <% if review.volumes.empty? %><p class="hint">None</p><% else %>
       <dl class="rs-kv">
@@ -32,7 +33,7 @@
       </dl>
     <% end %>
   </section>
-  <section class="rs-sec<%= " bad" if bad.include?("services") %>" id="review_services" aria-label="Services">
+  <section class="rs-sec<%= " bad" if wrong.include?("services") %>" id="review_services" aria-label="Services">
     <% head.("services") %>
     <% if review.services.empty? %><p class="hint">None</p><% else %>
       <ul class="rs-services">

@@ -9,7 +9,6 @@
 <% chosen = resize_choice(resize) unless blocked %>
 <%# A catalog size's problems are said at the top: the custom fields, where a custom size's are, don't show for it. %>
 <% problems = errors[:base] + (resize.custom? ? %i[size] : %i[size vcpus memory_gb]).flat_map { errors.full_messages_for(_1) } %>
-<% invalid = resize.custom? ? %i[vcpus memory_gb].find { errors[_1].any? } : nil %>
 <% past = resize.capacity_result.past if errors[:accept_warning].any? %>
 <div class="svc-scrim" aria-hidden="true"></div>
 <dialog id="resize_dialog" class="svc-dialog" open aria-labelledby="resize_dialog_title" data-controller="drawer" data-drawer-close-url-value="<%= back %>"
@@ -42,8 +41,8 @@
             <% error = errors.full_messages_for(field).first if resize.custom? %>
             <div class="svc-f">
               <%= f.label field, label %>
-              <%= f.number_field field, min: 1, step: 1, class: "fld", autofocus: (true if field == invalid), "aria-invalid": ("true" if error), "aria-describedby": ("resize_request_#{field}_error" if error) %>
-              <% if error %><span id="resize_request_<%= field %>_error" class="text-fail"><%= error %></span><% end %>
+              <%= f.number_field field, min: 1, step: 1, class: "fld", **field_error_attributes(error, "resize_request_#{field}") %>
+              <%= field_error(error, "resize_request_#{field}") %>
             </div>
           <% end %>
         </div>

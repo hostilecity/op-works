@@ -184,7 +184,7 @@ RSpec.describe "Request instance", :request_steps, :signed_in, type: :request do
       Integration.for("cloudflare").then { |row| row.update_columns(check_results: row.check_results.each { _1["zone"]&.store("wildcard", "yes") }) }
       ask(review: true)
       expect(page.at_css("#review_wildcard").text).to eq("This domain has a wildcard record, *.example.net. This name gets its own.")
-      expect(page.css(".rs-err")).to be_empty
+      expect(page.css(".rs .field-error > span")).to be_empty
     end
 
     it "refuses a service here a public hostname that is an instance's, this one's too" do
@@ -194,7 +194,7 @@ RSpec.describe "Request instance", :request_steps, :signed_in, type: :request do
       { "stg-fleet.example.net" => "stg-fleet.example.net is this instance's own hostname. Choose another here, or another name for it",
         "web.example.net" => "web.example.net is web's DNS name. Choose another. Open it" }.each do |hostname, words|
         ask(services: cards("plausible", inputs: { plausible: { hostname: } }))
-        expect(page.css("#card_plausible .rs-err").map { _1.text.squish }).to eq([ words ])
+        expect(page.css("#card_plausible .field-error > span").map { _1.text.squish }).to eq([ words ])
       end
       ask(services: cards("plausible", inputs: { plausible: { hostname: "stats.example.net" } }))
       expect(ChangeRequest.sole.files.last.dig("services", "services", "plausible", "hostname")).to eq("stats.example.net")
@@ -302,7 +302,7 @@ RSpec.describe "Request instance", :request_steps, :signed_in, type: :request do
     expect(problem("vm_request_size")).to eq("Size isn't in the catalog")
     ask(name: "x1", size: "custom", vcpus: "0", memory_gb: "", disk_gb: "1.5")
     expect([ problem("vm_request_vcpus"), problem("vm_request_memory_gb"), problem("vm_request_disk_gb") ])
-      .to match([ "vCPU must be a whole number from 1 to 256", "Memory must be a whole number from 1 to 4,096", a_string_starting_with("Disk must be a whole number") ])
+      .to match([ "vCPU must be a whole number from 1 to 256", "Enter the memory in GB", a_string_starting_with("Disk must be a whole number") ])
     expect(page.at_css("#vm_request_disk_gb")["value"]).to eq("1.5") # as typed, to put right
     InstanceType.delete_all
     open_step("instance")
@@ -468,7 +468,7 @@ RSpec.describe "Request instance", :request_steps, :signed_in, type: :request do
       StoredCatalog.record!(catalog:, commit_sha: "c" * 40)
       problems = lambda do |inputs, backups = { choice: "none" }|
         ask(services: cards("postgres", inputs: { postgres: inputs }, backups:))
-        page.css("#card_postgres .rs-err").map { _1.text.squish }
+        page.css("#card_postgres .field-error > span").map { _1.text.squish }
       end
       expect(problems.(postgres.except(:app_user))).to eq([ "Application user is required", "STG_FLEET_DB isn't set. Set it in Settings" ])
       expect(problems.(postgres.merge(app_password: "ANSIBLE_X"))).to eq([ "ANSIBLE_X can't be a service secret's name: Ansible, ssh, git or Python reads it" ])
@@ -511,7 +511,7 @@ RSpec.describe "Request instance", :request_steps, :signed_in, type: :request do
       show_services!
       expect(page.at_css("#vm_request_services_fleet_agent")["disabled"]).to be_nil
       ask(services: cards("fleet_agent"))
-      expect(card("fleet_agent").at_css(".rs-err").text.squish).to eq("The fleet agent needs fleet-cmdb. Set it up, or untick it")
+      expect(card("fleet_agent").at_css(".field-error > span").text.squish).to eq("The fleet agent needs fleet-cmdb. Set it up, or untick it")
       expect(ChangeRequest.count).to eq(0)
 
       Integration.transaction { Integration.for("fleet_cmdb").change!(settings: { url: "https://fleet.example.lan", dashboard_url: "https://fleet.example.com" }, secret: "svc_#{'a' * 20}.#{'s' * 43}", actor: operator) }

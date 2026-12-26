@@ -37,7 +37,7 @@ RSpec.describe "Your second factor", :signed_in, type: :request do
 
     post setup_second_factor_path, params: { second_factor_code: "000000" }
     expect(response).to have_http_status(:unprocessable_content)
-    expect(page.at_css("#enrol_error").text).to include("That code doesn't match")
+    expect(page.at_css("#second_factor_code_error").text).to include("That code doesn't match")
     expect(shown_key).to eq(key) # the same key, so the phone that scanned it still works
     expect(operator.reload.second_factor).to be_nil
 

@@ -78,7 +78,7 @@ RSpec.describe "Request instance: its steps", :request_steps, :signed_in, type: 
     press("volumes", { rows: { "1" => { name: "data", size_gb: "1" } } }, button: { go: "review" })
     follow
     expect(step).to eq("instance") # a step on the way to Review has a problem: it is opened
-    expect(page.css(".rs-err").map { _1.text.squish }).to match([ a_string_starting_with("Hostname must be 2 to 63"), a_string_starting_with("vCPU must be"), a_string_starting_with("Disk must be") ])
+    expect(page.css(".rs .field-error > span").map { _1.text.squish }).to match([ a_string_starting_with("Hostname must be 2 to 63"), a_string_starting_with("vCPU must be"), "Enter the disk’s size in GB" ])
     open_step("review")
     expect(marks.first).to eq([ "Instance, has a problem", "bad" ])
     expect(page.at_css("#review_instance button").text).to eq("Fix")
