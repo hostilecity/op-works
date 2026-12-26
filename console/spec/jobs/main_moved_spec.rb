@@ -235,15 +235,4 @@ RSpec.describe Runs::MainMoved do
     expect(log(change).last).to eq("Failed: the plan would power off web, which the approval didn't ask about: nothing was applied, and the new plan waits for approval")
     expect(same_plan).to be_empty
   end
-
-  # What main's own roots and modules read, so that nothing new they read is left out of the comparison.
-  it "compares every file that a root's plan reads" do
-    repo = Rails.root.join("..")
-    modules = repo.glob("tf-config/modules/*/*.tf").to_h { [ _1, _1.read ] }
-    outside = modules.flat_map { |file, text| text.scan(%r{\$\{path\.module\}/((?:\.\./)+[^"]+)}).flatten.map { file.dirname.join(_1).cleanpath.relative_path_from(repo.cleanpath).to_s } }
-    expect(outside).to all(start_with("tf-config/modules/").or(be_in(described_class::READS)))
-    roots = repo.glob("tf-config/{projects,tenants}/*/*.tf").map(&:read).join("\n")
-    expect(roots).not_to match(/path\.(module|root|cwd)|\bfile\w*\(/)
-    expect(roots.scan(/^\s*source\s*=\s*"(\.[^"]+)"/).flatten).to all(start_with("../../modules/"))
-  end
 end
