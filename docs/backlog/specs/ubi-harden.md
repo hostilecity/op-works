@@ -45,7 +45,7 @@ Implementation details for the GitHub issue with this key. Requirements: FR-8.3,
 - `ansible-playbook --syntax-check` for both distributions' vars.
 - A recorded build of each family in UBI-GATES.
 - CI applies the role for real, twice, in a `debian:13` and an `ubuntu:26.04` container (`images/test-harden.sh`). Ubuntu's has the `ubuntu-server` metapackage, everything the role purges, and backports and multiverse on. It checks each row of the table that needs no running system, and that the role stops in time when the purge would take something needed.
-- CI's Ubuntu VM (`images/spike-ubuntu2604/ci.py`) applies it to a clone of an installed 26.04, restarts it, reads each setting again and applies the role once more.
+- CI's Ubuntu VM (`images/spike-ubuntu2604/ci.py`), over HTTP, applies the role where the image's build does: after `base.sh` and before `generalize.sh`. It starts a clone, where the role must change nothing, restarts it, reads each setting and applies the role once more. It fails when one of them is wrong. The other job, from a CD, applies the role to a clone that isn't hardened yet.
 
 ## Open questions
 

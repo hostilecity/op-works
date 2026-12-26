@@ -2,6 +2,7 @@
 # What UBI-SPIKE reads inside a VM, as root. spike.py and its Packer template run it; never by hand on a real VM.
 #   guest.sh findings   on the build VM, before anything is changed   -> /run/spike/findings.txt
 #   guest.sh scripts    runs base.sh and generalize.sh as they are, and records what they did   -> /run/spike/scripts.txt
+#   guest.sh base, then guest.sh generalize   the same in two, so that the hardening role can run between them as in the image's build
 #   guest.sh clone      on the clone, to standard output
 #   guest.sh hardened   on the clone after the hardening role, to standard output: what findings read before it, again
 # "fact <name>: <value>" lines answer a question; "### <name>" starts raw output. No command's failure stops it.
@@ -156,7 +157,7 @@ script() {
   grep -iE '(warn|error|invalid|unrecognized|unexpected|not found|No such file|cannot|failed)' "$DIR/$1.log" | grep -v '^+' | sort -u | head -n 30
 }
 
-scripts() {
+base() {
   password=$DIR/build-password
   # 2a: bcrypt, as Packer's bcrypt() makes it. 6: SHA-512 crypt, as the console's worker makes it.
   form=$(getent shadow packer | cut -d: -f2 | cut -d'$' -f2)
@@ -174,6 +175,10 @@ scripts() {
   fact base-removed "$(comm -23 "$DIR/before.txt" "$DIR/base.txt")"
   fact time-after-base "chrony $(systemctl is-active chrony 2> /dev/null), systemd-timesyncd $(systemctl is-active systemd-timesyncd 2> /dev/null)"
   fact disk-used-after-base "$(df -BM --output=used / | tail -n 1)"
+}
+
+generalize() {
+  names > "$DIR/base.txt" # again: the hardening role may have run since
   script generalize.sh
   names > "$DIR/generalize.txt"
   fact generalize-removed "$(comm -23 "$DIR/base.txt" "$DIR/generalize.txt")"
@@ -224,8 +229,10 @@ hardened() {
 
 case ${1:-} in
   findings) findings > "$DIR/findings.txt" 2>&1; chmod 0644 "$DIR/findings.txt" ;;
-  scripts) scripts > "$DIR/scripts.txt" 2>&1; chmod 0644 "$DIR/scripts.txt" ;;
+  scripts) { base; generalize; } > "$DIR/scripts.txt" 2>&1; chmod 0644 "$DIR/scripts.txt" ;;
+  base) base > "$DIR/scripts.txt" 2>&1; chmod 0644 "$DIR/scripts.txt" ;;
+  generalize) generalize >> "$DIR/scripts.txt" 2>&1 ;;
   clone) clone ;;
   hardened) hardened ;;
-  *) echo "Usage: guest.sh findings|scripts|clone|hardened" >&2; exit 2 ;;
+  *) echo "Usage: guest.sh findings|scripts|base|generalize|clone|hardened" >&2; exit 2 ;;
 esac
