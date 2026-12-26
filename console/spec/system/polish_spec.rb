@@ -30,6 +30,24 @@ RSpec.describe "Small things", type: :system do
     end
   end
 
+  it "stops a field reached with Tab clear of the title and the buttons, however tall they are" do
+    page.current_window.resize_to(390, 420)
+    visit instance_path(db, tab: "services", install: "github_runner")
+    expect(page).to have_css("dialog:modal .svc-df")
+    expect(box("dialog .svc-df").then { _1["bottom"] - _1["top"] }).to be > 80 # its buttons take two lines here
+    fields = page.evaluate_script("[...document.querySelectorAll('dialog .svc-db :is(input, select):not([type=hidden])')].filter((f) => f.getClientRects().length && !f.disabled).length")
+    page.execute_script("document.querySelector('dialog .x').focus()")
+    seen = Array.new(fields + 1) do
+      page.driver.browser.keyboard.type(:Tab)
+      next unless page.evaluate_script("document.activeElement.matches('.svc-db input, .svc-db select')")
+
+      field = page.evaluate_script("(({ top, bottom }) => ({ top, bottom }))(document.activeElement.getBoundingClientRect())")
+      expect(field["top"]).to be >= box("dialog .svc-dh")["bottom"]
+      expect(field["bottom"]).to be <= box("dialog .svc-df")["top"]
+    end
+    expect(seen.compact.size).to be >= 2
+  end
+
   it "has the volumes' headings over their columns" do
     allow(Rails.configuration.x.console).to receive(:[]).and_call_original
     allow(Rails.configuration.x.console).to receive(:[]).with(:default_image).and_return({ label: "debian13-2026-w50", ovf_path: "/rails/storage/images/debian13-2026-w50.ova" })

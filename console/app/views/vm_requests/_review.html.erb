@@ -24,6 +24,7 @@
   </section>
   <section class="rs-sec<%= " bad" if wrong.include?("volumes") %>" id="review_volumes" aria-label="Volumes">
     <% head.("volumes") %>
+    <% if (gone = Array(@draft.form["gone"])).any? %><p id="review_gone"><%= and_list(gone) %> <%= gone.one? ? "is" : "are" %> gone, so <%= gone.one? ? "it isn’t" : "they aren’t" %> attached.</p><% end %>
     <% if review.volumes.empty? %><p class="hint">None</p><% else %>
       <dl class="rs-kv">
         <% review.volumes.each do |volume| %>

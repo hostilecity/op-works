@@ -1578,6 +1578,6 @@
 }
 
 /* A link inside text is underlined: its color alone doesn't tell it apart (QA-ACCESSIBILITY). Outside the layers, over each screen's own links. */
-:is(p, dd, li, small, .hint, .msg, .note, .svc-callout, .svc-f > span) > a:is(.lk, .text-primary), .tl .top.hv p a { text-decoration: underline; text-underline-offset: 2px; }
+:is(p, dd, li, small, .hint, .msg, .note, .svc-callout, .svc-f > span, li > span) > a:is(.lk, .text-primary), .tl .top.hv p a { text-decoration: underline; text-underline-offset: 2px; }
 /* Every select has the console's arrow, not the browser's (QA-FORMS). Outside the layers, so no field's own padding covers it. */
 select { appearance: none; padding-right: 32px; text-overflow: ellipsis; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%235f6368' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 10px center; background-size: 16px; }

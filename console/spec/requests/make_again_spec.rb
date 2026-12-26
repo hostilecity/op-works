@@ -85,8 +85,65 @@ RSpec.describe "Making a failed change again", :signed_in, type: :request do
     expect(draft.form["disks"]["postgres"]).to eq("data_volume" => { "on" => "row", "row" => draft.rows.first["id"] })
     expect(draft.form["backups"]).to eq("choice" => "pg_dump:weekly", "at" => "03:00")
 
+    get response.location
+    expect(page.at_css("#review_gone")).to be_nil
+
     change.update_columns(state: "applied")
     post vm_request_path(again: change.id)
     expect(response).to have_http_status(:not_found)
+  end
+
+  def request!(*volumes, services: nil)
+    files = [ { "write" => { **WRITE, "name" => "web-2", "dns_name" => "web-2", "volumes" => volumes } } ]
+    files << { "services" => { "name" => "web-2", "services" => services } } if services
+    failed!("request", title: "Request web-2", files:, target_path: "tf-config/tenants/shop/instance_web-2.tf")
+  end
+
+  def again!(change)
+    post vm_request_path(again: change.id)
+    follow_redirect!
+    InstanceDraft.order(:created_at).last
+  end
+
+  it "says on Review which volumes are gone, until Volumes is saved, and asks again where what was on one goes" do
+    Integration.for("vm_access").update!(settings: { user: "engineer" }, credential_box: "box", credential_set_at: Time.current)
+    services = { "docker" => {}, "postgres" => { "app_user" => "shop", "app_databases" => %w[shop], "app_password" => { "secret" => "SHOP_DB_PASSWORD" }, "data_volume" => "uploads" } }
+    draft = again!(request!({ "name" => "uploads", "size_gb" => 20, "unit" => 1, "path" => "volumes/web-old/uploads.vmdk" }, services:))
+    expect(page.at_css("#review_gone").text).to eq("uploads is gone, so it isn’t attached.")
+    expect(page.at_css("#review_volumes .hint").text).to eq("None")
+    expect(draft.form["disks"]["postgres"]).to eq("data_volume" => { "on" => "gone", "name" => "" })
+    expect(page.at_css("#review_services_error").text).to include("Choose again")
+    post vm_request_step_path(draft, "volumes"), params: { vm_request: { rows: {} }, revision: draft.revision }
+    get vm_request_step_path(draft, "review")
+    expect(page.at_css("#review_gone")).to be_nil
+
+    again!(request!({ "name" => "a", "size_gb" => 1, "unit" => 1, "path" => "volumes/web-old/a.vmdk" }, { "name" => "b", "size_gb" => 1, "unit" => 2, "path" => "volumes/web-old/b.vmdk" }))
+    expect(page.at_css("#review_gone").text).to eq("a and b are gone, so they aren’t attached.")
+  end
+
+  it "attaches the volumes a retired instance of its name left, as it did" do
+    kept = Volume.create!(tenant: "shop", address: "vsphere_virtual_disk.web-2_data", name: "data", path: "volumes/web-2/data.vmdk", volumes_file: "web-2", declared_gb: 30, observed_at: Time.current)
+    draft = again!(request!({ "name" => "data", "size_gb" => 30, "unit" => 1, "path" => kept.path }))
+    expect(draft.rows.map { _1.slice("name", "size_gb", "volume_id") }).to eq([ { "name" => "data", "volume_id" => kept.id } ])
+    expect(page.at_css("#review_volumes_error")).to be_nil
+    expect(page.at_css("#review_volumes dd").text).to start_with("30 GB, from web-2")
+  end
+
+  it "leads to the Services tab once, after a Check and approve that failed" do
+    check = failed!("services", files: [ { "services" => { "name" => "web-1", "services" => {}, "main" => true } } ])
+    expect(way(check)).to be_nil
+    expect(page.css("#change_notice a").map(&:text)).to eq([ "web-1's Services tab" ])
+  end
+
+  it "asks for another tenant when the request's is gone" do
+    change = request!
+    web.update!(removed_at: Time.current)
+    shop.destroy!
+    draft = again!(change)
+    expect(response).to have_http_status(:ok)
+    expect(page.at_css("#review_instance").text.squish).to include("isn't a tenant", "web-2.example.net", "2 vCPU, 4 GB memory")
+    get vm_request_step_path(draft, "instance")
+    expect(page.at_css("#vm_request_tenant option[selected], #vm_request_tenant option").text).to eq("Choose a tenant")
+    expect(page.at_css("#vm_request_name")["value"]).to eq("web-2")
   end
 end

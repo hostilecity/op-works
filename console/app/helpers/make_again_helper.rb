@@ -4,6 +4,7 @@ module MakeAgainHelper
   # [ path, method ] or nil where no form makes that kind of change.
   def make_again(change)
     kind = change.kind
+    return if change.checks_main? # Check and approve: the page leads to its Services tab already
     return [ vm_request_path(again: change.id), :post ] if kind == "request"
     return [ new_tenant_path(name: change.tenant_key, posture: Tenant.find_by(change_request: change)&.posture || change.title[/\((\w+)\)\z/, 1]), :get ] if kind == "tenant" && change.tenant_step == "create"
     return ChangePage.new(change).tenant&.then { [ tenant_page_path(_1, tab: "access"), :get ] } if kind == "access"

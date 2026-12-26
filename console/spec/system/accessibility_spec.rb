@@ -7,6 +7,7 @@ RSpec.describe "Accessibility", type: :system do
   let(:operator) { Operator.find_by!(email: "operator@example.com") }
   let(:db) { Instance.find_by!(name: "db-1") }
   let(:web) { Instance.find_by!(name: "web-1") }
+  let(:settled) { Instance.find_by!(name: "stats-db") }
   let(:volume) { Volume.find_by!(name: "uploads") }
 
   before do
@@ -34,16 +35,32 @@ RSpec.describe "Accessibility", type: :system do
     build = Run.create!(job_type: "image_build", parameters: { "image" => "debian13" }, state: "failed", failure_reason: "error", started_at: 1.hour.ago, finished_at: Time.current, **Run.starter_columns(operator))
     RunLog.new(build).console("Failed: not enough room for the image")
     Image.create!(family: "debian13", version: "debian13-2026-w50-2", state: "failed", build_run: build, os_version: "13.2.0", failure: "the root filesystem was not grown")
+    # One with nothing in the way of what its Settings can do, so that each of their dialogs opens.
+    docker_access!(actor: operator)
+    Image.create!(family: "debian13", version: "debian13-2026-w51", state: "built", built_at: 1.day.ago, build_run: build, commit_sha: "a" * 40, os_version: "13.2.0", iso_sha256: "b" * 64, ova_sha256: "c" * 64,
+                  ova_path: "/rails/storage/images/debian13-2026-w51/debian13-2026-w51.ova", gates: Runs::ImageBuildJob::GATES.keys.index_with { "ok" }, promoted_at: 1.day.ago, promoted_by_label: "jane@example.com")
+    declared!(settled, "image_ovf" => "/rails/storage/images/debian13-2026-w50/debian13-2026-w50.ova", "mac_address" => "00:50:56:00:00:01")
+    data = { "name" => "data", "size_gb" => 100, "unit" => 1, "path" => "volumes/db-1/data.vmdk" }
+    declared!(db, "volumes" => [ data ])
+    Volume.create!(tenant: "shop", address: "module.db-1.data", path: data["path"], name: "data", instance_name: "db-1", attached_to: "db-1", observed_at: Time.current, declared_gb: 100, recorded_gb: 100, real_gb: 100)
+    SizeSample.create!(tenant: "shop", name: "db-1", kind: "filesystem", subject: "/srv/data", bytes: 5.gigabytes, capacity: 100.gigabytes, taken_at: Time.current)
     { "waiting_for_approval" => "web-1", "failed" => "queue-1", "applied" => "cache-1" }.each do |state, name|
       tenant = Instance.find_by!(name:).tenant
       ChangeRequest.new(root: tenant, title: "Retire #{name}", kind: "retire", state:, files: [ { "delete" => "tf-config/tenants/#{tenant}/instance_#{name}.tf" } ], target_path: "tf-config/tenants/#{tenant}/instance_#{name}.tf", **ChangeRequest.requested_by(operator)).save!(validate: false)
     end
   end
 
+  # As the console wrote its file, which its dialogs need.
+  def declared!(instance, **more)
+    values = { "name" => instance.name, "network" => "tenant", "num_cpus" => 2, "memory_mb" => 4096, "disk_gb" => 40, "guest_id" => ImageFamilies.fetch("debian13").guest_id, "dns_zone" => "example.net",
+               "dns_name" => instance.name, "disk_label" => "disk0", "disk_uuid" => true, **more }
+    instance.update!(family: "debian13", guest_id: values["guest_id"], disk_count: 1 + Array(values["volumes"]).size, ovf_path: values["image_ovf"], mac_address: values["mac_address"], file_values: values)
+  end
+
   # Where to start: what no link leads to from here, or only for an instance with nothing open.
   def screens
-    dialogs = %w[resize rename rebuild retire reboot].map { instance_path(Instance.find_by!(name: "stats-1"), tab: "settings", dialog: _1) }
-    [ root_path, instance_path(db), instance_path(db, tab: "settings"), *dialogs, tenant_path("shop"), legacy_tenant_path("fleet"), new_tenant_path,
+    dialogs = %w[resize rename rebuild move retire reboot].map { instance_path(settled, tab: "settings", dialog: _1) }
+    [ root_path, instance_path(db), instance_path(db, tab: "settings"), instance_path(db, tab: "disks", dialog: "grow"), *dialogs, tenant_path("shop"), legacy_tenant_path("fleet"), new_tenant_path,
       *%w[cloudflare opnsense github_app fleet_cmdb backup_bucket].map { edit_integration_path(_1) }, *request_steps ]
   end
 
@@ -63,9 +80,16 @@ RSpec.describe "Accessibility", type: :system do
     return if route[:format] || route[:controller] == "old_paths"
 
     asked = Rack::Utils.parse_query(uri.query)
+    asked.delete("tab") if asked["dialog"].in?(%w[reboot maintenance]) # the same over every tab
     [ route.slice(:controller, :action, :step, :legacy), (route[:id] if route[:controller] == "integrations"), asked.slice("tab", "dialog", "drawer"), asked.keys & %w[edit remove attach grow_volume delete_volume route install] ]
   rescue ActionController::RoutingError
     nil # another method's
+  end
+
+  # Whether it opens a dialog or a drawer over its page; sizes?edit= edits a row in place.
+  def dialog?(path)
+    asked = Rack::Utils.parse_query(URI(path).query).keys
+    (asked & %w[dialog drawer remove attach grow_volume delete_volume route install edit]).any? && !path.start_with?(sizes_path)
   end
 
   def problems_at_both_widths(where)
@@ -85,6 +109,7 @@ RSpec.describe "Accessibility", type: :system do
 
       shown[key] = path
       visit path
+      expect(page).to have_css("dialog:modal"), "#{path} opens no dialog" if dialog?(path)
       queue.concat page.evaluate_script("[...document.querySelectorAll('a[href]')].filter((a) => a.origin === location.origin).map((a) => a.pathname + a.search)")
       found += problems_at_both_widths(path)
     end
