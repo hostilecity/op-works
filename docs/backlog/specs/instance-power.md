@@ -16,3 +16,23 @@ A stopped instance's page says "stats-1 is off" and "Powered off: can't reboot",
 - **A protected instance can be stopped.**
 - **A change that finds an instance off leaves it off.** Reboot's and volume grow's rules apply.
 - **One stopped from the console isn't among what needs the owner,** nor are checks that fail only because it is off. One that goes off in any other way still is.
+
+## As built (2026-12-26)
+
+One job type, `power`, built on Reboot's: `PowerRequest` and `Power` in `console/app/models`, `Runs::PowerJob` on the worker, and what both jobs do in `Runs::GuestWork`. ADR 0001 has the exception and ADR 0003 the job.
+
+**Stop** is in the page's menu and each row's, with a dialog that says what goes down with it: its services, "GitHub jobs wait for its runner until then." for a runner, and the hostnames of a tunnel. **Start** takes Reboot's place while it is off, without a dialog. Both ask for a code once in 8 hours.
+
+**What blocks it** is what blocks a reboot: a change, a backup, or another run on the instance, and the console's own instance ("Runs this console: stop it in ESXi"). Another tenant's work doesn't. An apply on the same tenant waits for it. A press that hasn't started after 15 minutes does nothing.
+
+**Its power is never cut.** A guest that hasn't shut down after 10 minutes stays on, and its page says so. If it goes off later, it still counts as stopped from the console.
+
+**Stopped from the console** is `instances.stopped_at`, saved when the guest is asked. A start clears it. So does the first plan that sees the instance running, which the hourly plan does for one started in ESXi. One started and stopped again in ESXi between two plans stays marked.
+
+**While it is off** its services, backups and sizes aren't checked, and its last readings are grey with "Last read 2 hours ago, before it stopped". A disk warning from before stays. Backups that were due while it was off don't alert.
+
+**A change that finds it off:** by the vSphere provider's source, a plan doesn't compare the power and every update ends with turning the instance on. After such an apply the worker stops it again, in a run of its own, once the change's other runs are done. The approval says "web-1 is off. It is turned on for this, then off again." If that run fails, the instance stays on and its page says so.
+
+**Not covered:** a rebuild of an instance that is off leaves the new one on, since its services are installed over SSH afterwards.
+
+**Not tested:** a real ESXi host, guest or apply.
