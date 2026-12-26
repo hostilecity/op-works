@@ -12,9 +12,6 @@
   <div class="side">
     <section class="card flex flex-col gap-3" aria-labelledby="edit_heading">
       <div class="ch"><h2 id="edit_heading">Connection</h2></div>
-      <% if errors.any? %>
-        <div class="notice-alert" role="alert">Nothing was saved. <%= pluralize(errors.size, "field") %> to fix below.</div>
-      <% end %>
       <% if errors.none? && (missing = integration_missing(@integration)) %>
         <div class="notice-alert" role="status">Not set up: <%= missing.downcase_first %></div>
       <% end %>
@@ -29,6 +26,7 @@
         <%= tag.div(class: catalog.compact ? "flex flex-wrap gap-4" : "contents") do %>
           <% catalog.fields.each do |field| %>
             <% id = "integration_settings_#{field.name}" %>
+            <% problem = "#{field.label} #{errors[field.name]}" if errors[field.name] %>
             <% if field.kind == :boolean %>
               <label class="flex items-start gap-2">
                 <%= check_box_tag "integration[settings][#{field.name}]", "1", @integration.settings[field.name], id:, "aria-describedby": "#{id}_hint" %>
@@ -39,35 +37,39 @@
                 <label for="<%= id %>"><%= field.label %></label>
                 <%= text_field_tag "integration[settings][#{field.name}]", (@typed || {})[field.name] || integration_setting_value(@integration, field),
                       id:, class: "field-input max-w-[480px]#{' font-mono' if catalog.compact}", spellcheck: false, autocomplete: "off", placeholder: (field.hint if catalog.compact),
-                      "aria-invalid": (errors[field.name] ? "true" : nil), "aria-describedby": ("#{id}_hint" if errors[field.name] || !catalog.compact) %>
-                <% if errors[field.name] || !catalog.compact %>
-                  <span class="hint" id="<%= id %>_hint"><%= errors[field.name] ? status(:fail, "#{field.label} #{errors[field.name]}") : field.hint %></span>
-                <% end %>
+                      **field_error_attributes(problem, id, hint: ("#{id}_hint" unless catalog.compact)) %>
+                <%= field_error(problem, id) %>
+                <% unless catalog.compact %><span class="hint field-hint" id="<%= id %>_hint"><%= field.hint %></span><% end %>
               </div>
             <% end %>
           <% end %>
         <% end %>
         <% secret = catalog.secret %>
+        <% problem = "#{secret.label} #{errors[secret.name]}" if errors[secret.name] %>
         <% placeholder = @integration.credential? ? "Saved #{time_ago_in_words(@integration.credential_set_at)} ago. Leave blank to keep it." : "Not saved yet" %>
-        <%= tag.public_send(secret.kind == :key_secret ? :fieldset : :div, class: "flex flex-col gap-1") do %>
+        <%= tag.public_send(secret.kind == :key_secret ? :fieldset : :div, id: "integration_secret_part", class: "flex flex-col gap-1") do %>
           <% case secret.kind %>
           <% when :key_secret %>
             <legend class="sr-only"><%= secret.label %></legend>
+            <% labels = Integrations::Catalog::KEY_SECRET.values.map(&:first) %>
+            <%# What is wrong with one of the two names it; the rest is of both. %>
+            <% wrong = labels.select { errors[secret.name]&.include?(_1) }.presence || labels %>
             <% Integrations::Catalog::KEY_SECRET.each do |part, (label, _)| %>
               <label for="integration_secret_<%= part %>"><%= label %></label>
               <%= password_field_tag "integration[secret][#{part}]", nil, id: "integration_secret_#{part}", class: "field-input mb-2 max-w-[480px]", placeholder:, data: { secret: true },
-                    autocomplete: "new-password", "aria-invalid": (errors[secret.name]&.include?(label) ? "true" : nil), "aria-describedby": "integration_secret_hint" %>
+                    autocomplete: "new-password", **field_error_attributes((problem if wrong.include?(label)), "integration_secret", hint: "integration_secret_hint") %>
             <% end %>
           <% when :json, :ssh_private_key, :backup_bundle, :pem %>
             <label for="integration_secret"><%= secret.label %></label>
             <%= text_area_tag "integration[secret]", nil, id: "integration_secret", rows: secret.kind == :pem ? 3 : 5, class: "field-input max-w-[480px] font-mono text-xs", placeholder:, data: { secret: true },
-                  spellcheck: false, autocomplete: "off", "aria-invalid": (errors[secret.name] ? "true" : nil), "aria-describedby": "integration_secret_hint" %>
+                  spellcheck: false, autocomplete: "off", **field_error_attributes(problem, "integration_secret", hint: "integration_secret_hint") %>
           <% else %>
             <label for="integration_secret"><%= secret.label %></label>
             <%= password_field_tag "integration[secret]", nil, id: "integration_secret", class: "field-input max-w-[480px]", placeholder:, data: { secret: true },
-                  autocomplete: "new-password", "aria-invalid": (errors[secret.name] ? "true" : nil), "aria-describedby": "integration_secret_hint" %>
+                  autocomplete: "new-password", **field_error_attributes(problem, "integration_secret", hint: "integration_secret_hint") %>
           <% end %>
-          <span class="hint" id="integration_secret_hint"><%= errors[secret.name] ? status(:fail, "#{secret.label} #{errors[secret.name]}") : secret.hint %></span>
+          <%= field_error(problem, "integration_secret", of: "integration_secret_part") %>
+          <span class="hint field-hint" id="integration_secret_hint"><%= secret.hint %></span>
         <% end %>
         <% if catalog.note %><p class="hint" id="integration_note"><%= catalog.note %></p><% end %>
         <div class="flex flex-wrap gap-2">

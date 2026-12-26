@@ -4,6 +4,10 @@
     the record check is the change's plan run, which refuses a hostname that already has a record in Cloudflare. %>
 <%# locals: (instance:, entry:, operation:) %>
 <% refused = @tunnel_route if @tunnel_route&.operation == operation %>
+<% problem = ->(field) { refused&.errors&.full_messages_for(field)&.first } %>
+<% told = ->(field) { field_error_attributes(problem.(field), "tunnel_route_#{field}") } %>
+<% said = ->(field) { field_error(problem.(field), "tunnel_route_#{field}") } %>
+<% elsewhere = refused ? refused.errors.reject { operation != "remove" && (_1.attribute.in?(%i[vm port]) || (operation == "add" && _1.attribute.in?(%i[hostname zone]))) }.map(&:full_message) : [] %>
 <% form = refused || TunnelRoute.new(instance:, operation:, params: { "route" => params[:hostname].to_s }) %>
 <% back = instance_path(instance, tab: entry.name) %>
 <% refusal = form.refusal %>
@@ -22,7 +26,7 @@
     </div>
     <div class="svc-db">
       <% if refused&.errors&.any? %>
-        <div class="svc-callout bad" role="alert">Nothing was opened. <%= refused.errors.full_messages.to_sentence %></div>
+        <% if elsewhere.any? %><div class="notice-alert" role="alert"><div>Nothing was opened. <%= elsewhere.to_sentence %></div></div><% end %>
       <% elsif refusal %>
         <p class="svc-callout"><%= refusal %><% if form.open_change %> <%= link_to "Open change ##{form.open_change.id}", change_request_path(form.open_change), class: "underline" %><% end %></p>
       <% elsif missing %>
@@ -40,16 +44,16 @@
       <% else %>
         <% if operation == "add" %>
           <div class="svc-grid2" data-controller="route-takeover" data-route-takeover-elsewhere-value="<%= form.elsewhere.to_json %>" data-action="input->route-takeover#show change->route-takeover#show">
-            <div class="svc-f"><label for="tunnel_route_hostname">Hostname</label><%= text_field_tag "tunnel_route[hostname]", form.label, id: "tunnel_route_hostname", data: { route_takeover_target: "label" }, class: "fld font-mono", autocomplete: "off", spellcheck: false, placeholder: "shadetree" %></div>
-            <div class="svc-f"><label for="tunnel_route_zone">Zone</label><%= select_tag "tunnel_route[zone]", options_for_select(form.zones, form.zone), id: "tunnel_route_zone", class: "fld", data: { route_takeover_target: "zone" } %></div>
+            <div class="svc-f"><label for="tunnel_route_hostname">Hostname</label><%= text_field_tag "tunnel_route[hostname]", form.label, id: "tunnel_route_hostname", data: { route_takeover_target: "label" }, class: "fld font-mono", autocomplete: "off", spellcheck: false, placeholder: "shadetree", **told.(:hostname) %><%= said.(:hostname) %></div>
+            <div class="svc-f"><label for="tunnel_route_zone">Zone</label><%= select_tag "tunnel_route[zone]", options_for_select(form.zones, form.zone), id: "tunnel_route_zone", class: "fld", data: { route_takeover_target: "zone" }, **told.(:zone) %><%= said.(:zone) %></div>
             <p class="svc-callout sm:col-span-2" id="route_elsewhere" role="status" data-route-takeover-target="words" hidden>Points to another tunnel today. This change moves it here.</p>
           </div>
         <% else %>
           <dl class="svc-dl"><dt>Hostname</dt><dd class="font-mono text-xs"><%= form.hostname %></dd></dl>
         <% end %>
         <div class="svc-grid2">
-          <div class="svc-f"><label for="tunnel_route_vm">Instance</label><%= select_tag "tunnel_route[vm]", options_for_select(form.targets, form.vm), include_blank: form.vm.blank?, id: "tunnel_route_vm", class: "fld" %></div>
-          <div class="svc-f"><label for="tunnel_route_port">Port</label><%= text_field_tag "tunnel_route[port]", form.port || "443", id: "tunnel_route_port", class: "fld font-mono", inputmode: "numeric", autocomplete: "off" %></div>
+          <div class="svc-f"><label for="tunnel_route_vm">Instance</label><%= select_tag "tunnel_route[vm]", options_for_select(form.targets, form.vm), include_blank: form.vm.blank?, id: "tunnel_route_vm", class: "fld", **told.(:vm) %><%= said.(:vm) %></div>
+          <div class="svc-f"><label for="tunnel_route_port">Port</label><%= text_field_tag "tunnel_route[port]", form.port || "443", id: "tunnel_route_port", class: "fld font-mono", inputmode: "numeric", autocomplete: "off", **told.(:port) %><%= said.(:port) %></div>
         </div>
         <div class="svc-f"><label for="tunnel_route_scheme">Origin</label><%= select_tag "tunnel_route[scheme]", options_for_select([ [ "HTTPS, verifying the origin's certificate", "https" ], [ "HTTP", "http" ] ], form.scheme), id: "tunnel_route_scheme", class: "fld" %></div>
         <%# Where the owner learns of maintenance (INSTANCE-MAINTENANCE): an instance no tunnel routes to says nothing of it. %>

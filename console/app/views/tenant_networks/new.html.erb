@@ -6,6 +6,9 @@
 <% content_for :title, "Create tenant" %>
 <% content_for :own_header, "1" %>
 <% errors = @request.errors %>
+<% name_error = ask_if_empty(errors[:name].first, @request.name, "Enter a name") %>
+<%# A name that can't be one is not shown in what it would create. %>
+<% shown_name = @request.name if errors[:name].none? %>
 <% refusal = TenantRequest.refusal %>
 <%# The posture rules (ADR 0024, AccessPosture) in one line each. %>
 <% descriptions = { "public" => "Other tenants, legacy networks and the internet (port forwards) can be granted access. HTTP and HTTPS out built in.",
@@ -25,14 +28,11 @@
     <section class="card flex flex-col gap-2" aria-labelledby="name_heading">
       <div class="ch"><h2 id="name_heading">Name</h2><span>Fixed for the tenant's life</span></div>
       <%= f.label :name, "Tenant name", class: "font-medium" %>
-      <%= f.text_field :name, class: "field-input w-72", required: true, maxlength: 24, autocomplete: "off", spellcheck: false, pattern: "[a-z][a-z0-9-]{0,23}",
-                       "aria-describedby": [ "tenant_request_name_hint", ("tenant_request_name_error" if errors[:name].any?), ("legacy_namesake_#{@request.name}" if legacy.any? { _1.name == @request.name }) ].compact.join(" "),
-                       "aria-invalid": (errors[:name].any? ? "true" : nil),
-                       data: { posture_preview_target: "nameInput", action: "input->posture-preview#update" } %>
-      <span class="hint" id="tenant_request_name_hint">Lower-case letters, digits and hyphens, starting with a letter; 24 at most. It names the VLAN's port group and OPNsense interface (<span class="mono" data-posture-preview-target="name"><%= "t_#{@request.name.presence&.tr('-', '_') || '<name>'}" %></span>) and the root folder. Not legacy, network, host or new, and not starting legacy-.</span>
-      <% if errors[:name].any? %>
-        <%= tag.span(status(:fail, errors[:name].first), id: "tenant_request_name_error", class: "block text-xs") %>
-      <% end %>
+      <%= f.text_field :name, class: "field-input w-72", required: true, maxlength: 24, autocomplete: "off", spellcheck: false, pattern: "[a-z][a-z0-9\\-]{0,23}",
+                       **field_error_attributes(name_error, "tenant_request_name", hint: [ "tenant_request_name_hint", ("legacy_namesake_#{@request.name}" if legacy.any? { _1.name == @request.name }) ].compact.join(" ")),
+                       data: { ask: "Enter a name", rule: TenantRequest::NAME_RULE, posture_preview_target: "nameInput", action: "input->posture-preview#update" } %>
+      <%= field_error(name_error, "tenant_request_name") %>
+      <span class="hint field-hint" id="tenant_request_name_hint">Lower-case letters, digits and hyphens, starting with a letter; 24 at most. It names the VLAN's port group and OPNsense interface (<span class="mono" data-posture-preview-target="name"><%= "t_#{shown_name.presence&.tr('-', '_') || '<name>'}" %></span>) and the root folder. Not legacy, network, host or new, and not starting legacy-.</span>
       <%# Announced as it appears: a polite live region around the notes, so typing a legacy tenant's name is said. %>
       <div aria-live="polite">
       <% legacy.each do |namesake| %>
@@ -46,7 +46,7 @@
     </section>
     <section class="card" aria-labelledby="posture_heading">
       <div class="ch"><h2 id="posture_heading">Posture</h2><span>Decides the addresses and what may reach it</span></div>
-      <fieldset class="postures"<%= ' aria-describedby="tenant_request_posture_error"'.html_safe if errors[:posture].any? %>>
+      <fieldset class="postures" id="tenant_request_posture"<%= ' aria-describedby="tenant_request_posture_error"'.html_safe if errors[:posture].any? %>>
         <legend class="sr-only">Posture</legend>
         <% Tenants::POSTURES.each do |posture| %>
           <% full = TenantRequest.full(posture) %>
@@ -57,15 +57,13 @@
           </label>
         <% end %>
       </fieldset>
-      <% if errors[:posture].any? %>
-        <%= tag.span(status(:fail, errors[:posture].first), id: "tenant_request_posture_error", class: "block text-xs") %>
-      <% end %>
+      <%= field_error(errors[:posture].first, "tenant_request_posture") %>
     </section>
     </div>
     <section class="card what" aria-labelledby="creates_heading">
       <div class="ch"><h2 id="creates_heading">What this creates</h2></div>
-      <% port_group = "t_#{@request.name.presence&.tr('-', '_') || '<name>'}" %>
-      <% root_name = @request.name.presence || "<name>" %>
+      <% port_group = "t_#{shown_name.presence&.tr('-', '_') || '<name>'}" %>
+      <% root_name = shown_name.presence || "<name>" %>
       <% Tenants.postures.each do |name, settings| %>
         <% free = tenant_preview(name) %>
         <div data-posture-preview-target="preview" data-posture="<%= name %>"<%= " hidden" unless name == @request.posture %>>

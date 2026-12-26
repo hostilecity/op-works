@@ -9,7 +9,6 @@
 <% chosen = resize_choice(resize) unless blocked %>
 <%# A catalog size's problems are said at the top: the custom fields, where a custom size's are, don't show for it. %>
 <% problems = errors[:base] + (resize.custom? ? %i[size] : %i[size vcpus memory_gb]).flat_map { errors.full_messages_for(_1) } %>
-<% invalid = resize.custom? ? %i[vcpus memory_gb].find { errors[_1].any? } : nil %>
 <% past = resize.capacity_result.past if errors[:accept_warning].any? %>
 <div class="svc-scrim" aria-hidden="true"></div>
 <dialog id="resize_dialog" class="svc-dialog" open aria-labelledby="resize_dialog_title" data-controller="drawer" data-drawer-close-url-value="<%= back %>"
@@ -26,6 +25,7 @@
         <% if problems.any? %>
           <div class="notice-alert" role="alert" id="resize_problems"><div><% problems.each do |message| %><p><%= message %></p><% end %></div></div>
         <% end %>
+        <div class="contents" id="resize_sizing">
         <fieldset class="size-opts">
           <legend class="sr-only">Size</legend>
           <% InstanceType.by_size.each do |type| %>
@@ -42,16 +42,19 @@
             <% error = errors.full_messages_for(field).first if resize.custom? %>
             <div class="svc-f">
               <%= f.label field, label %>
-              <%= f.number_field field, min: 1, step: 1, class: "fld", autofocus: (true if field == invalid), "aria-invalid": ("true" if error), "aria-describedby": ("resize_request_#{field}_error" if error) %>
-              <% if error %><span id="resize_request_<%= field %>_error" class="text-fail"><%= error %></span><% end %>
+              <%= f.number_field field, min: 1, step: 1, class: "fld", **field_error_attributes(error, "resize_request_#{field}") %>
+              <%= field_error(error, "resize_request_#{field}") %>
             </div>
           <% end %>
+        </div>
         </div>
         <% if instance.protected %><p class="text-[13px] text-muted" id="resize_protected"><%= instance.name %> is protected, so it can only grow.</p><% end %>
         <p id="resize_restart"><%= instance.name %> turns off and on again to change size.</p>
         <% if past %>
+          <div class="contents" id="resize_ask" data-of="resize_sizing">
           <p class="svc-callout" role="alert" id="resize_past">The host would use <%= and_list(past) %>.</p>
-          <label class="flex items-start gap-2 text-[13px]"><%= f.check_box :accept_warning, { class: "mt-0.5", autofocus: true, "aria-invalid": "true", "aria-describedby": "resize_past" } %> Resize anyway</label>
+          <label class="flex items-start gap-2 text-[13px]"><%= f.check_box :accept_warning, { class: "mt-0.5", autofocus: true, "aria-describedby": "resize_past" } %> Resize anyway</label>
+          </div>
         <% end %>
         <p class="text-[13px] text-muted">Need more disk? Grow it on <%= link_to "Disks", disks_tab_path(instance), class: "text-primary" %>.</p>
       <% end %>

@@ -48,7 +48,7 @@ RSpec.describe "Typing the name to confirm", :signed_in, type: :request do
       post "/retire-probe", params: { confirm_name: typed }
       expect(response).to have_http_status(:unprocessable_content), typed.inspect
       expect(response.media_type).to eq("text/html")
-      expect(page.at_css("#confirm_name_error[role=alert]").text).to include("Nothing was done: type stg-fleet exactly to confirm.")
+      expect(page.at_css("#confirm_name_error.field-error").text).to include("Nothing was done: type stg-fleet exactly to confirm.")
       expect(page.at_css("input#confirm_name")["aria-invalid"]).to eq("true")
     end
   end
