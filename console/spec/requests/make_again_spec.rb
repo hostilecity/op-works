@@ -55,6 +55,12 @@ RSpec.describe "Making a failed change again", :signed_in, type: :request do
     expect(page.css("#resize_dialog input[type=number]").pluck("value")).to eq(%w[6 12])
   end
 
+  it "opens Move with the tenant it was to go to" do
+    new_tenant!("media", root_written: true)
+    move = failed!("move", root: "media", source_root: "shop", target_path: "tf-config/tenants/media/instance_web-1.tf")
+    expect(ApplicationController.helpers.make_again(move)).to eq([ instance_path(web, tab: "settings", dialog: "move", move_target: "media"), :get ])
+  end
+
   it "opens Create tenant with the name and the posture" do
     change = failed!("tenant", root: "network", title: "Create tenant media (private)", files: [ { "tenants" => { "tenant" => "media", "step" => "create", "entries" => [] } } ])
     get way(change)
