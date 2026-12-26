@@ -178,17 +178,29 @@ RSpec.describe "Tenant change jobs" do
       expect(Run.where(job_type: "plan")).to be_empty # neither root has instances to refresh
     end
 
-    it "applies nothing when main moved after the approved plans" do
+    it "applies nothing when main moved after the approved plans and changed one of its roots" do
       change = proposed
       check_runs(change)
       answer("head", merge_sha)
       answer("parent", "e" * 40)
+      answer("diff", "tf-config/projects/host/main.tf")
       change.approve!(actor: operator, plan_hash: change.plan_hash)
       Runs::ApplyJob.perform_now(change.reload.apply_run_id)
       expect(change.reload).to have_attributes(state: "waiting_for_approval", merge_sha:, head_sha: merge_sha)
       expect(lines(change.apply_run).last).to eq("Failed: main moved after the approved plan: nothing was applied, and the new plan waits for approval")
       expect(tool_calls("terraform", "apply")).to be_empty
       expect(Tenant.find_by!(key: "fleet").state).to eq("creating") # merged: kept
+    end
+
+    it "goes on when main moved after the approved plans, with every root's plan the approved one" do
+      change = proposed
+      check_runs(change)
+      answer("head", merge_sha)
+      answer("parent", "e" * 40)
+      change.approve!(actor: operator, plan_hash: change.plan_hash)
+      Runs::ApplyJob.perform_now(change.reload.apply_run_id)
+      expect(change.reload.state).to eq("applied")
+      expect(lines(change.apply_run).join("\n")).to include("Its new plan is the one that was approved, so the change goes on.")
     end
 
     it "applies neither root when one root's merged plan isn't the approved one" do

@@ -352,6 +352,22 @@ RSpec.describe "Move jobs" do
       expect(tool_calls("terraform", "apply")).to be_empty
     end
 
+    it "goes on when main moved elsewhere since the approval, and waits for a new one when it changed one of the three roots (owner, 2026-12-26)" do
+      answer("diff", "tf-config/projects/network/access_other.tf")
+      change = approved(proposed.tap { answer("parent", "e" * 40) })
+      expect(change).to have_attributes(state: "waiting_for_approval", move_step: nil)
+      expect(lines(change.apply_run)).to include("Main had moved since the approval, and tf-config/projects/network/access_other.tf changed.")
+      expect(tool_calls("terraform", "apply")).to be_empty
+
+      show("ci", 4, move_dns_plan) # its record's, after the two plans of its three roots and the proposal's
+      fake.join("diff").delete # main moves again, elsewhere, after the new approval
+      change.approve!(actor: operator, plan_hash: change.plan_hash)
+      answer("head", "f" * 40)
+      Runs::ApplyJob.perform_now(change.reload.apply_run_id)
+      expect(change.reload).to have_attributes(state: "applied", move_step: "done")
+      expect(AuditEvent.where(action: "change_request.same_plan").sole.target_id).to eq(change.id)
+    end
+
     it "refuses at merge when a change opened on a held root meanwhile, holding nothing" do
       change = proposed
       other = ChangeRequest.create!(root: "network", title: "runner's access", kind: "access", state: "waiting_for_approval", **ChangeRequest.requested_by(operator),

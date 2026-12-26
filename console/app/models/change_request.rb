@@ -5,7 +5,7 @@
 #   proposing             a propose run writes the files on a branch, opens the pull request and plans its head
 #   waiting_for_approval  an operator approves the plan with a second factor, or rejects it
 #   applying              an apply run merges the pull request if its checks passed, plans the merged commit on main,
-#                         and applies only if main didn't move and the plan is the one approved; otherwise the new plan
+#                         and applies only if the plan is the one approved (Runs::MainMoved); otherwise the new plan
 #                         waits for a new approval
 #   applied, rejected, failed
 #
@@ -1097,11 +1097,11 @@ class ChangeRequest < ApplicationRecord
     end
   end
 
-  # A new plan waits for approval: after the propose run, or when main moved or the merged commit's plan differs.
+  # A new plan waits for approval: after the propose run, or when the merged commit's plan differs or can't be told to be the same.
   # summary: what the worker made of this plan (Runs::ChangeSummary), stored in the same update and marked with the plan's
   # fingerprint, so it can never be shown beside another one's (plan_facts); nil when it couldn't make one.
   def waiting_on!(plan_run:, plan:, head_sha:, base_sha:, summary: nil)
-    update!(state: "waiting_for_approval", plan_run:, plan_hash: plan.fingerprint, plan_summary: summary&.merge("plan_hash" => plan.fingerprint), head_sha:, base_sha:, needs_power_off: plan.power_off?,
+    update!(state: "waiting_for_approval", plan_run:, plan_hash: plan.fingerprint, plan_exact_hash: plan.try(:exact_fingerprint), plan_summary: summary&.merge("plan_hash" => plan.fingerprint), head_sha:, base_sha:, needs_power_off: plan.power_off?,
             approved_plan_hash: nil, approved_head_sha: nil, approved_base_sha: nil, approved_by_label: nil, approved_at: nil, replan_head_sha: nil)
   end
 

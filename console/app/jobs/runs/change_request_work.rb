@@ -67,7 +67,8 @@ module Runs
       change.update_columns(console_key: @console_key.fingerprint)
     end
 
-    # Why the merged commit's plan needs a new approval, or nil: main moved, it isn't the plan approved, or it powers off an
+    # Why the merged commit's plan needs a new approval, or nil: main moved and the approval doesn't stand as it is now
+    # (moved, Runs::MainMoved#still_approved?), it isn't the plan approved, or it powers off an
     # instance and the approval didn't ask for that (ChangeRequest#needs_power_off). The last looks at the plan itself, so it
     # holds whatever the fingerprint covers.
     #

@@ -15,6 +15,12 @@ module Runs
     # is another fingerprint.
     def fingerprint(whole: false) = OpenSSL::HMAC.hexdigest("SHA256", TerraformPlan.fingerprint_key, plans.map { |key, plan| [ key, plan.fingerprint(whole:) ] }.to_json)
 
+    # nil as soon as one root's is.
+    def exact_fingerprint
+      each = plans.map { |key, plan| [ key, plan.exact_fingerprint ] }
+      OpenSSL::HMAC.hexdigest("SHA256", TerraformPlan.fingerprint_key, each.to_json) if each.all?(&:last)
+    end
+
     def approved_as?(hash) = [ fingerprint, fingerprint(whole: true) ].include?(hash) # as TerraformPlan's
 
     def power_off? = plans.values.any?(&:power_off?)
