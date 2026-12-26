@@ -44,9 +44,8 @@ class Finder
 
   def instances
     @instances ||= begin
-      led = hostnames.keys
       found = Instance.current.where("name ILIKE :like OR dns_name ILIKE :like OR ipv4 ILIKE :like", like:)
-      found = found.or(Instance.current.where("(tenant, name) IN (#{led.map { '(?, ?)' }.join(', ')})", *led.flatten)) if led.any?
+      hostnames.keys.group_by(&:first).each { |tenant, led| found = found.or(Instance.current.where(tenant:, name: led.map(&:last))) }
       whole, rest = found.to_a.partition { address && _1.ipv4 == text }
       (whole + rest.sort_by { rank(_1.name) }).first(SHOWN)
     end
