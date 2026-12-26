@@ -207,7 +207,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 ### FR-1.2 Instances, imported
 
 - The console lists every VM in the Terraform root, read from git and from Terraform state, with its observed state from vSphere: power state, CPU, memory, disk, IP address, DNS name, image.
-- Each instance shows drift: a difference between git, state and vSphere is flagged with what differs. An instance or a tenant that differs from `main` has **Put it back**: a change with no pull request, whose plan is of `main` as it is, for the whole tenant, and lists every difference. It never deletes, replaces or creates an instance or a disk, and never turns on an instance that is off. A merged change that wasn't applied is finished on its own page, and network rules aren't covered yet. (Owner, 2026-12-26; APPLY-MAIN)
+- Each instance shows drift: a difference between git, state and vSphere is flagged with what differs. An instance or a tenant that differs from `main` has **Put it back**: a change with no pull request, whose plan is of `main` as it is, for the whole tenant, and lists every difference. A merged change that wasn't applied is finished on its own page, and network rules aren't covered yet. (Owner, 2026-12-26; APPLY-MAIN) For safety it never deletes, replaces or creates an instance or a disk, and doesn't change an instance that is off, which would turn it on. (APPLY-MAIN's design)
 - Each instance can be marked **protected**; the console never offers to retire or shrink a protected instance, and refuses any plan that destroys one.
 - The six VMs that exist today are moved into the `vm` module and generated files in their legacy tenant's root (FR-0.4), each with a plan that shows no changes.
 
