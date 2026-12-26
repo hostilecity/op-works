@@ -204,7 +204,7 @@ RSpec.describe "Integrations", :signed_in, type: :request do
     expect(row("fleet_cmdb").last).to eq("Not set up Add the public dashboard address, which it was saved without. The saved credential is kept.")
     get edit_integration_path("fleet_cmdb")
     ENV["RUN_DUMPS"] && File.write(File.join(ENV["RUN_DUMPS"], "fleet-cmdb-integration.html"), response.body)
-    expect(page.at_css("[role=status]").text.squish).to eq(hint)
+    expect(page.at_css("main [role=status]").text.squish).to eq(hint)
     expect(page.at_css("#integration_settings_dashboard_url_hint").text).to start_with("fleet-cmdb's public dashboard name, https://")
     expect(page.at_css("form[action='#{test_integration_path('fleet_cmdb')}']")).to be_nil # nothing to test until it is set up
 
