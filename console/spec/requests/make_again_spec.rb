@@ -49,6 +49,14 @@ RSpec.describe "Making a failed change again", :signed_in, type: :request do
     expect(page.at_css("#change_notice .now").text).to eq("Nothing was done. Make the change again.")
   end
 
+  it "comes second to what must be put back first" do
+    change = failed!("resize", title: "Resize web-1", put_back_root: "shop")
+    expect(way(change)).to eq(instance_path(web, tab: "settings", dialog: "resize"))
+    expect(page.css("#change_notice .chg-line a").map { [ _1.text, _1["class"] ] }.first(2)).to eq([ [ "See what changed", "btn" ], [ "Make it again", "btn-outline" ] ])
+    expect(page.at_css("#change_notice .why").text).to eq("Put it back first, then make the change again.")
+    expect(way(failed!("put_back", files: [ { "put_back" => { "name" => "web-1" } } ], target_path: "put_back/shop"))).to be_nil
+  end
+
   it "has what was asked for in the dialog it opens" do
     failed!("request", title: "Request web-1", files: [ { "write" => { **WRITE, "disk_label" => "disk0" } } ]).update_columns(state: "applied", merge_sha: "c" * 40, merged_at: 1.day.ago)
     get way(failed!("resize", title: "Resize web-1", files: [ { "write" => { **WRITE, "disk_label" => "disk0", "num_cpus" => 6, "memory_mb" => 12_288 } } ]))

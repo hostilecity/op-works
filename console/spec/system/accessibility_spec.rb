@@ -80,7 +80,7 @@ RSpec.describe "Accessibility", type: :system do
     return if route[:format] || route[:controller] == "old_paths"
 
     asked = Rack::Utils.parse_query(uri.query)
-    asked.delete("tab") if asked["dialog"].in?(%w[reboot maintenance]) # the same over every tab
+    asked.delete("tab") if asked["dialog"].in?(%w[reboot stop maintenance]) # the same over every tab
     [ route.slice(:controller, :action, :step, :legacy), (route[:id] if route[:controller] == "integrations"), asked.slice("tab", "dialog", "drawer"), asked.keys & %w[edit remove attach grow_volume delete_volume route install] ]
   rescue ActionController::RoutingError
     nil # another method's
