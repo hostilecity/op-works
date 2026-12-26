@@ -3,7 +3,7 @@
 <%# locals: (instance:, checking:) %>
 <div class="two">
   <div class="side">
-    <%= render layout: "shared/card", locals: { title: "Health", id: "health_heading", aside: (safe_join([ "Read ", time_ago(instance.observed_at) ]) if instance.observed_at) } do %>
+    <%= render layout: "shared/card", locals: { title: "Health", id: "health_heading", aside: instance_health_read } do %>
       <ul class="hrs">
         <% instance_health(checking:).each do |row| %><%= render "health_row", instance:, row: %><% end %>
       </ul>

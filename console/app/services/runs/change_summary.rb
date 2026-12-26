@@ -48,6 +48,7 @@ module Runs
       @also = []
       @power_off = plan ? plan.powering_off : []
       @off_already = plan ? plan.off_already : []
+      @found_off = plan ? plan.found_off : []
       @texts = Hash.new { |held, action| held[action] = [] }.compare_by_identity # what each action's rule wrote
       @said = Hash.new { |held, action| held[action] = {} }.compare_by_identity # each setting's words, by side
       @parts = {}.compare_by_identity
@@ -287,9 +288,10 @@ module Runs
     # one changed on main's behalf is named too. One that is off already
     # stays off, unless it is turned on before the worker gets to it.
     def restarts
-      on = @power_off - @off_already
+      on = @power_off - @off_already - @found_off
       effect("warn", "#{on.to_sentence} #{on.one? ? 'restarts' : 'restart'}") if on.any?
-      @off_already.each { effect("note", "#{_1} is off. If it's turned on before this, it restarts") }
+      @found_off.each { effect("note", "#{_1} is off. It is turned on for this, then off again") }
+      (@off_already - @found_off).each { effect("note", "#{_1} is off. If it's turned on before this, it restarts") }
       @effects.sort_by!.with_index { |found, i| [ %w[warn bad note].index(found["level"]), i ] }
     end
 

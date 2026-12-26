@@ -81,7 +81,7 @@ module Runs
       "tunnel_read" => Runs::TunnelReadJob, "volumes" => Runs::VolumesJob,
       "reboot" => Runs::RebootJob, "maintenance" => Runs::MaintenanceJob,
       "docker_read" => Runs::DockerReadJob, "docker_prune" => Runs::DockerPruneJob, "container_logs" => Runs::ContainerLogsJob,
-      "system_disk" => Runs::SystemDiskJob, "old_copy" => Runs::OldCopyJob
+      "system_disk" => Runs::SystemDiskJob, "old_copy" => Runs::OldCopyJob, "power" => Runs::PowerJob
     }
   end
 
@@ -209,7 +209,9 @@ module Runs
   def back_up_now!(tenant:, name:, actor:, **extra)
     Run.transaction do
       RootTurn.take([ tenant ])
-      raise Rebooting, "#{name} is rebooting: back it up when that's done." if Reboot.under_way?(tenant, name)
+      if (run = Reboot.on([ tenant ]).find { _1.parameters["instance"] == name })
+        raise Rebooting, "#{name} is #{{ 'reboot' => 'rebooting', 'stop' => 'stopping', 'start' => 'starting' }.fetch(Reboot.noun(run))}: back it up when that's done."
+      end
 
       start_once!("backup_now", tenant:, name:, actor:, **extra)
     end
@@ -230,12 +232,48 @@ module Runs
     end
   end
 
+  # The instances a change's apply finds off and turns on, by name: undoing a move leaves one in the other tenant. Each is
+  # owed a stop (INSTANCE-POWER; owner, 2026-12-26) until its run has started or someone presses Stop or Start.
+  def owe_stops!(change, names) = Instance.current.where(name: names).update_all(stop_owed_for: change.id)
+
+  # Starts that stop, unless one or a look at its power is queued or running. Returns the run, or nil. What becomes of it is
+  # the run's to say: one that fails is among what needs the owner.
+  def stop_again!(instance)
+    Run.transaction do
+      run = start_once!("power", tenant: instance.tenant, name: instance.name, actor: Audit::SYSTEM, turn: "off", change_request: instance.stop_owed_for)
+      instance.update_columns(stop_owed_for: nil) if run
+      run
+    end
+  end
+
+  # Every minute, after recover_interrupted!: the stops still owed whose change has no apply left, because its worker was killed or
+  # the stop couldn't start then, and a rebuild's once its services are installed. Returns how many it started.
+  def start_owed_stops!
+    Instance.current.where.not(stop_owed_for: nil).order(:id).to_a.count do |instance|
+      change = ChangeRequest.find(instance.stop_owed_for)
+      next false if Run.where(job_type: "apply", state: %w[queued running]).where("parameters->>'change_request' = ?", change.id.to_s).exists?
+      next false if change.kind == "rebuild" && !rebuild_finished?(change)
+
+      stop_again!(instance)
+    end
+  end
+
+  # Whether a rebuilt instance has its volumes and services again, so it can be stopped as it was (owner, 2026-12-26). Until
+  # then it stays on, also after an install that failed: its Retry, or a services change applied since, puts them in.
+  def rebuild_finished?(change)
+    succeeded = Run.where(state: "succeeded").where("parameters->>'change_request' = ?", change.id.to_s)
+    return false unless change.applied? && succeeded.exists?(job_type: "volumes")
+    return true if change.services_plan_hash.nil? || succeeded.exists?(job_type: "service_install")
+
+    ChangeRequest.where(kind: "services", state: "applied", root: change.root, id: (change.id + 1)..).any? { _1.instance_name == change.instance_name }
+  end
+
   # Ends every running run whose worker stopped sending heartbeats as failed, with the reason interrupted (NFR-2). Runs
   # at worker start and every minute (config/recurring.yml). Another worker's live run keeps its heartbeat and is left
   # alone, so a deploy that starts the new worker before the old one finishes does not end the old one's run.
   #
-  # Also ends a queued run that never got its job (review R71-13), one whose job the queue lost, and a reboot or a switch
-  # of maintenance that waited too long (Reboot.expire!, MaintenanceSwitch.expire!), and a restart of containers (DockerRequest.expire!). Every apply
+  # Also ends a queued run that never got its job (review R71-13), one whose job the queue lost, and a reboot, a stop or start, or a switch
+  # of maintenance that waited too long (Reboot.expire!, Power.expire!, MaintenanceSwitch.expire!), and a restart of containers (DockerRequest.expire!). Every apply
   # on a root would wait for its reboot (INSTANCE-REBOOT), and a rename for a switch. A database restored from a backup (OPS-CONSOLE-RECOVERY) has
   # the runs queued when it was taken, with a queue that has none of their jobs: left queued, each would refuse every
   # later run like it. They end, and never start by themselves: an apply approved then may be long out of date.
@@ -257,7 +295,7 @@ module Runs
     lost = Run.where(state: "queued").where.not(queued_job_id: nil).to_a.count do |waiting|
       job_lost?(waiting.queued_job_id) && end_run(waiting.id, now:, reason: "not_queued", note: ->(_) { "Not started: its job was lost while it waited." }, &:queued?)
     end
-    ended + unqueued + lost + Reboot.expire!(now:) + MaintenanceSwitch.expire!(now:) + DockerRequest.expire!(now:)
+    ended + unqueued + lost + Reboot.expire!(now:) + Power.expire!(now:) + MaintenanceSwitch.expire!(now:) + DockerRequest.expire!(now:)
   end
 
   def interrupted_note(run)
