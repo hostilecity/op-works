@@ -26,7 +26,7 @@ The console is meant for other people's homelabs too. A new one shows "Nothing n
 
 **A step under way says so** in place of its purpose, and opens what it waits for: "Testing", "Its test failed", "Building now", "Built: ready to promote", "Needs you", "Starting". A worker that isn't running is said above the steps.
 
-**Other pages, until then:** a button that couldn't work yet is replaced by what to do first, with a link to it, and the server refuses it too.
+**Other pages, until then:** a button that couldn't work yet is replaced by what to do first, with a link to it. The server refuses Create tenant and Build now too. Refresh and a request aren't refused there: a Refresh sent anyway starts plans that fail, and the request's form says what is wrong.
 
 | Page | Needs |
 |---|---|
