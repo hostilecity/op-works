@@ -65,6 +65,7 @@ RSpec.shared_context "terraform stand-ins" do
         clone) mkdir -p "$last/tf-config/projects/fleet" "$last/tf-config/projects/shadetree" && cp -R "#{fake}/files/." "$last/" 2>/dev/null; echo "Cloning into '$last'..." ;;
         rev-parse) case "$3" in HEAD*) cat "#{fake}/head" ;; FETCH_HEAD^1*) cat "#{fake}/parent" ;; FETCH_HEAD*) cat "#{fake}/fetch_head" ;; *^1*) cat "#{fake}/parent" ;; esac ;;
         checkout) case "$*" in *FETCH_HEAD*) [ -f "#{fake}/branch_head" ] && cp "#{fake}/branch_head" "#{fake}/head" ;; esac; true ;;
+        diff) [ -f "#{fake}/diff" ] && tr '\\n' '\\0' < "#{fake}/diff"; true ;; # the watched files that main changed since the approval: none, unless a spec says so
         commit) cp "#{fake}/next_head" "#{fake}/head" ;;
         fetch) [ "$last" = main ] && [ -d "#{fake}/latest" ] && cp -R "#{fake}/latest/." .; true ;; # main as it is by then
         push) [ -f "#{fake}/push_fails" ] && { echo "rejected" >&2; exit 1; }; echo "pushed" ;;

@@ -30,7 +30,7 @@ Only a tenant change's pull request was closed by the console (`pull_close`, ACC
   - Plan again runs the propose job, which plans that head again rather than writing a new branch:
     - GitHub must say the pull request is open and not conflicting.
     - The branch is fetched into a clone of main, and its head must be the one pushed.
-    - The plan binds to that head and its parent, as the first plan did. If main moved since, the apply finds it so after the merge, and the new plan waits for approval (FR-S.2).
+    - The plan binds to that head and its parent, as the first plan did. If main moved since, the apply finds it so after the merge, and a plan that isn't identical waits for approval (FR-S.2).
     - Anything else (closed, merged outside the console, conflicting, moved) fails the change for good and closes the pull request.
   - The change's page offers Plan again, and Reject beside it (`reject!` takes a `replan?` change). Rejecting closes the pull request.
   - If the owner makes a new request instead, the refused change is superseded by it.
@@ -77,4 +77,4 @@ A change that was already stuck when this shipped has an ended run, which `recov
 ## Decisions for the owner
 
 - ADR 0003 lists the worker's job types. `pull_close` (ACCESS-SEGMENTS part 5) and now `pull_reconcile` aren't in its list. Both open GitHub's token alone and take one change, or nothing. The ADR's list could be amended to name them.
-- Plan again on an unmerged change re-plans its pushed head. It doesn't rebuild the branch on a newer main, since that would need a force-push. A change whose head is behind main gets a second approval after its merge, and one that conflicts is closed and must be made again.
+- Plan again on an unmerged change re-plans its pushed head. It doesn't rebuild the branch on a newer main, since that would need a force-push. A change whose head is behind main gets a second approval after its merge when its plan isn't identical (owner, 2026-12-26), and one that conflicts is closed and must be made again.

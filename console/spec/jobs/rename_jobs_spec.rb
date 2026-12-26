@@ -136,6 +136,29 @@ RSpec.describe "Rename jobs" do
       expect(names).to eq("hostname_name" => "shop-1", "hostname_fqdn" => "shop-1-vm.example.net", "hostname_old_names" => [ "web-1" ], "hostname_old_fqdns" => [ "web-1-vm.example.net" ])
     end
 
+    it "goes on when main moved elsewhere since the approval (owner, 2026-12-26)" do
+      change = approved { answer("parent", "e" * 40) }
+      expect(change.state).to eq("applied")
+      expect(lines(change.apply_run).join("\n")).to include("Its new plan is the one that was approved, so the change goes on.")
+      watched = tool_calls("git", "diff").sole["args"]
+      expect(watched).to include(":(literal)tf-config/tenants/shop", ":(literal)tf-config/projects/network", ":(literal)ansible", ":(glob)tf-config/**/*.services.yml", ":(glob)tf-config/projects/*/instance_*.tf", ":(glob)tf-config/tenants/*/instance_*.tf")
+    end
+
+    it "waits for a new approval when main moved and a tunnel's services file, or another tenant's instance file, changed" do
+      %w[instance_edge-1.services.yml instance_edge-1.tf].each_with_index do |file, i|
+        answer("diff", "tf-config/tenants/ci/#{file}")
+        change = i.zero? ? approved { answer("parent", "e" * 40) } : ChangeRequest.where(kind: "rename").sole
+        if i == 1 # approved again, merged by now, and main moves again
+          change.approve!(actor: operator, plan_hash: change.plan_hash)
+          answer("head", "f" * 40)
+          perform(Runs::ApplyJob, change.reload.apply_run_id, change)
+        end
+        expect(change.state).to eq("waiting_for_approval")
+        expect(lines(change.apply_run)).to include("Main had moved since the approval, and tf-config/tenants/ci/#{file} changed.")
+      end
+      expect(applied_roots).to be_empty
+    end
+
     it "changes a DNS name alone with no look at the hostname" do
       records!("store.example.net")
       plans(shop: rename_plan("web-1", "web-1", dns: %w[web-1-vm store]), network: no_plan)

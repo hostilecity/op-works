@@ -616,4 +616,60 @@ RSpec.describe Runs::TerraformPlan do
       expect(described_class.new({ "prior_state" => { "values" => { "root_module" => { "child_modules" => [ bare ] } } } }).marker_in_state("module.db")).to be_nil
     end
   end
+
+  # What an approval also rests on once main has moved (FR-S.2; owner, 2026-12-26).
+  describe "#exact_fingerprint" do
+    let(:base) do
+      { "terraform_version" => "1.17.3", "variables" => { "vsphere_server" => { "value" => "esxi.lan" }, "tenants" => { "value" => {} } },
+        "resource_changes" => [
+          { "address" => "a.kept", "mode" => "managed", "type" => "cloudflare_record", "change" => { "actions" => [ "no-op" ], "before" => { "name" => "x" }, "after" => { "name" => "x" } } },
+          { "address" => "a.gone", "mode" => "managed", "type" => "vsphere_virtual_machine", "change" => { "actions" => [ "delete" ], "before" => { "id" => "uuid-1", "default_ip_address" => "192.0.2.1" }, "after" => nil } },
+          { "address" => "data.a.read", "mode" => "data", "type" => "cloudflare_zone", "change" => { "actions" => [ "read" ], "before" => nil, "after" => { "name" => "example.net" }, "after_unknown" => { "id" => true } } }
+        ],
+        "output_changes" => { "ip" => { "actions" => [ "create" ], "after" => nil, "after_unknown" => true } } }
+    end
+
+    def with(&change) = described_class.new(base.deep_dup.tap(&change))
+
+    def resource(json, address) = json["resource_changes"].find { _1["address"] == address }
+
+    it "differs for what an apply acts on and the fingerprint leaves out" do
+      same = described_class.new(base)
+      {
+        "what is imported" => ->(json) { resource(json, "a.kept")["change"]["importing"] = { "id" => "1" } },
+        "a record that moves" => ->(json) { resource(json, "a.kept")["previous_address"] = "a.old" },
+        "which thing is deleted" => ->(json) { resource(json, "a.gone")["change"]["before"]["id"] = "uuid-2" },
+        "which provider" => ->(json) { resource(json, "a.gone")["provider_name"] = "example.net/other/vsphere" },
+        "what is read as it applies" => ->(json) { resource(json, "data.a.read")["change"]["after"]["name"] = "example.com" },
+        "what is unknown of an output" => ->(json) { json["output_changes"]["ip"]["after_unknown"] = false },
+        "a credential" => ->(json) { json["variables"]["cloudflare_api_token"] = { "value" => "another" } },
+        "an allow list" => ->(json) { json["variables"]["access_allow_lists"] = { "value" => { "family" => [ "jane@example.com" ] } } },
+        "where it goes" => ->(json) { json["variables"]["vsphere_server"]["value"] = "other.lan" },
+        "Terraform itself" => ->(json) { json["terraform_version"] = "1.18.0" }
+      }.each do |what, change|
+        other = with(&change)
+        expect(other.fingerprint).to eq(same.fingerprint), what
+        expect(other.exact_fingerprint).not_to eq(same.exact_fingerprint), what
+      end
+      imported = ->(id) { with { |json| resource(json, "a.kept")["change"]["importing"] = { "id" => id } }.exact_fingerprint }
+      expect(imported.call("1")).not_to eq(imported.call("2"))
+      expect(with { |json| resource(json, "a.gone")["change"]["actions"] = [ "forget" ] }.exact_fingerprint).not_to eq(same.exact_fingerprint)
+    end
+
+    it "is the same whatever moves by itself, or is another tenant's" do
+      same = described_class.new(base).exact_fingerprint
+      expect(with { |json| resource(json, "a.gone")["change"]["before"]["default_ip_address"] = "192.0.2.9" }.exact_fingerprint).to eq(same)
+      expect(with { |json| resource(json, "a.kept")["change"].each_value { |value| value["ttl"] = 1 if value.is_a?(Hash) } }.exact_fingerprint).to eq(same)
+      expect(with { |json| json["resource_changes"].reverse! }.exact_fingerprint).to eq(same)
+      expect(with { |json| json["variables"]["tenants"]["value"] = { "web" => {} } }.exact_fingerprint).to eq(same) # compared in git (Runs::MainMoved)
+    end
+
+    it "is none for a plan that isn't whole or has a part that isn't read, so for several roots when one's is" do
+      [ { "errored" => true }, { "complete" => false }, { "deferred_changes" => [ {} ] } ].each { |more| expect(described_class.new(base.merge(more)).exact_fingerprint).to be_nil }
+      whole, part = described_class.new(base), described_class.new(base.merge("complete" => false))
+      combined = ->(**plans) { Runs::CombinedPlan.new(plans).exact_fingerprint }
+      expect(combined.call(shop: whole, network: part)).to be_nil
+      expect(combined.call(shop: whole, network: whole)).to eq(combined.call(shop: whole, network: whole)).and(satisfy { _1 != combined.call(network: whole, shop: whole) })
+    end
+  end
 end

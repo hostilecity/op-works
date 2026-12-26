@@ -1,8 +1,8 @@
 module Runs
   # Applies an approved change (P2-APPROVE-APPLY, FR-S.2, ADR 0001). Merges its pull request if CI passed and its head
   # is the approved commit (waiting first while CI runs, holding nothing and parked between looks: await_checks!), then
-  # plans the merged commit on main and applies only when main didn't move under it and the plan's fingerprint is the
-  # approved one. Otherwise the new plan waits for a new approval and nothing is applied. One apply at a time per
+  # plans the merged commit on main and applies only when the plan's fingerprint is the approved one and, once main has
+  # moved under it, everything the plan rests on is the same too (Runs::MainMoved). Otherwise the new plan waits for a new approval and nothing is applied. One apply at a time per
   # Terraform root: Solid Queue's concurrency limit queues the others (await_checks! keeps that order while one waits,
   # parked), the apply holds each root's TerraformLock, and Terraform's state lock is the backstop (FR-S.1).
   #
@@ -28,6 +28,7 @@ module Runs
   class ApplyJob < RunJob
     include TerraformWork
     include ChangeRequestWork
+    include MainMoved
     include MoveWork
     include VolumeSequence
     include RenameWork
@@ -79,11 +80,10 @@ module Runs
         in_workspace(run) do |workspace|
           main = clone(log, workspace, depth: HISTORY)
           run.update_columns(commit_sha: main)
-          moved = moved(change, merged_now, main, log, workspace)
           plan = on_main { plan_change(log, workspace, change, lock: true) }
           run.update_columns(summary: plan.summary)
 
-          if (reason = unapproved(change, plan, moved))
+          if (reason = asks_again(change, plan, merged_now, main, log, workspace))
             waits_for_approval!(change, run, plan, head_sha: main, base_sha: nil, workspace:)
             raise Runs::Failure.new("needs_approval", "#{reason}: nothing was applied, and the new plan waits for approval#{unmounted_note(change)}")
           end
@@ -767,6 +767,15 @@ module Runs
       change.update!(state: "waiting_for_approval", approved_plan_hash: nil, approved_head_sha: nil, approved_base_sha: nil, approved_by_label: nil, approved_at: nil,
                      failure: message.to_s.first(1000))
       raise Runs::Failure.new("refused", message)
+    end
+
+    # Why the plan of main needs a new approval, or nil. One that goes on though main had moved is recorded so.
+    def asks_again(change, plan, merged_now, main, log, workspace)
+      moved = moved(change, merged_now, main, log, workspace)
+      stands = moved && still_approved?(change, plan, main, log, workspace)
+      reason = unapproved(change, plan, moved && !stands)
+      goes_on_moved!(change, main, log) if stands && reason.nil?
+      reason
     end
 
     # Whether main moved after the approved plan (FR-S.2). Just merged: main must be the merge commit, and the commit under
