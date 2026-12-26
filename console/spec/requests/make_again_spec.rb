@@ -50,7 +50,8 @@ RSpec.describe "Making a failed change again", :signed_in, type: :request do
   end
 
   it "has what was asked for in the dialog it opens" do
-    get way(failed!("resize", title: "Resize web-1", files: [ { "write" => { **WRITE, "num_cpus" => 6, "memory_mb" => 12_288 } } ]))
+    failed!("request", title: "Request web-1", files: [ { "write" => { **WRITE, "disk_label" => "disk0" } } ]).update_columns(state: "applied", merge_sha: "c" * 40, merged_at: 1.day.ago)
+    get way(failed!("resize", title: "Resize web-1", files: [ { "write" => { **WRITE, "disk_label" => "disk0", "num_cpus" => 6, "memory_mb" => 12_288 } } ]))
     expect(page.css("#resize_dialog input[type=number]").pluck("value")).to eq(%w[6 12])
   end
 
