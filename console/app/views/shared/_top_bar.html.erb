@@ -1,14 +1,26 @@
-<header class="relative flex min-h-14 flex-wrap items-center gap-3 border-b border-line px-3 py-2">
-  <%# The logo link, the bell and the account menu (TOPBAR-BELL, FR-S.6; mockup topbar-bell.html): the search box, never
-      built, and the Help button, which did nothing, are gone. So is the project chooser (PROJECT-PAGES): each project has
+<% searching = controller_name == "searches" %>
+<header class="top-bar relative flex min-h-14 flex-wrap items-center gap-3 border-b border-line px-3 py-2 max-[359px]:gap-x-1 max-[359px]:px-2<%= " finding" if searching %>"<% if current_operator %> data-controller="find" data-find-url-value="<%= found_path %>" data-action="keydown->find#key turbo:before-morph-element->find#keep turbo:before-morph-attribute->find#keep"<% end %>>
+  <%# The logo link, the bell and the account menu (TOPBAR-BELL, FR-S.6; mockup topbar-bell.html), and between them the
+      search (FIND-ANYTHING; mockups search-*.html). The Help button, which did nothing, is gone. So is the project chooser (PROJECT-PAGES): each project has
       its own page, and each list filters by tenant in its own filters. %>
+  <%# Below 360 px everything is closer together, so the name and the three buttons stay on one row. %>
   <%# The mark and the name, one link home (owner, 2026-12-12: the menu button did nothing, and the nav is always shown). %>
-  <%= link_to root_path, class: "flex items-center gap-2.5 pr-2 pl-1 text-lg text-muted no-underline" do %>
+  <%= link_to root_path, class: "flex items-center gap-2.5 pr-2 pl-1 text-lg text-muted no-underline max-[359px]:gap-2 max-[359px]:px-0 max-[359px]:text-base" do %>
     <%= render "shared/logo", size: 32 %>Homelab Cloud
   <% end %>
 
+  <% if current_operator %>
+    <%# A form, so it works without script: Enter then opens the page of what was found. %>
+    <%= form_with url: search_path, method: :get, class: "find-any", html: { role: "search" }, data: { find_target: "form", action: "submit->find#open" } do %>
+      <label><%= icon(:search, size: 18) %><%= search_field_tag :q, (params[:q] if searching && params[:q].is_a?(String)), id: "find_q", placeholder: "Search", autocomplete: "off", maxlength: Finder::LONGEST, "aria-label": "Search the console",
+                                                              data: { find_target: "box", action: "input->find#typed focus->find#typed" } %></label>
+      <div class="find-pop" data-find-target="found" hidden></div>
+      <div class="sr-only" role="status" data-find-target="said"></div>
+    <% end %>
+  <% end %>
   <div class="ml-auto flex items-center gap-1">
     <% if current_operator %>
+      <%= link_to search_path, class: "find-open", "aria-label": "Search", data: { find_target: "opener", action: "find#toggle" } do %><%= icon(:search, size: 20) %><%= icon(:close, size: 20) %><% end %>
       <%= render "shared/bell" %>
       <%# The account menu (mockup account.html): a disclosure, so it needs no script. %>
       <%# top-menu: one menu open at a time, Escape and a click outside close it, and a live refresh leaves it open (TOPBAR-BELL). %>
