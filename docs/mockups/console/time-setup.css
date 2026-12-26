@@ -559,11 +559,12 @@ body:has(.svc-scrim){position:relative}
 @keyframes spin{to{transform:rotate(360deg)}}
 /* New here: a new console's steps. */
 .tl .sus { list-style: none; margin: 0; padding: 0; max-width: 860px; border: 1px solid #dde2e8; border-radius: 12px; }
-.tl .su { display: flex; align-items: center; gap: 16px; min-height: 68px; box-sizing: border-box; padding: 12px 20px; }
+.tl .su { position: relative; display: flex; align-items: center; gap: 16px; min-height: 68px; box-sizing: border-box; padding: 12px 20px; }
 .tl .su + .su { border-top: 1px solid #e9edf1; }
 .tl .su > div { flex: 1; min-width: 0; }
 .tl .su strong { font-size: 16px; font-weight: 500; }
-.tl .su:not(.ok, .nx) strong { color: #5f6368; }
+.tl .su .hit { position: absolute; inset: 0; }
+.tl .su:has(.hit):hover { background: #f8fafd; }
 .tl .su small { display: block; }
 .tl .su .no { flex: none; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: #eef1f4; color: #5f6b78; font-size: 13px; font-weight: 500; }
 .tl .su.ok .no { background: #e3f3ea; color: #137a4a; }
