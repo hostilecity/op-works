@@ -6,17 +6,19 @@
 <% turbo_refreshes_with method: :morph, scroll: :preserve %>
 <div hidden><%= turbo_stream_from :instances %></div>
 <% tenant = @filters[:tenant] %>
+<% unreadable, missing = first_run.missing(:refresh), first_run.missing(:instance) %><%# only on a new console %>
 <div class="tl">
   <% where = tenant ? link_to(tenant_label(tenant), tenant_page_path(tenant)) : pluralize(@tenants_total, "tenant") %>
   <%= render layout: "shared/page_top", locals: { title: "Instances", facts_id: "instances_total",
         facts: safe_join([ pluralize(@total, "instance"), " in ", where, (". Reading #{@planning.one? ? "it" : "them"} now" if @planning.any?) ].compact) } do %>
-    <%= button_to refresh_instances_path(tenant:), class: "bo", form_class: "inline" do %><%= icon(:refresh, size: 17) %>Refresh<% end %>
+    <% unless unreadable %><%= button_to refresh_instances_path(tenant:), class: "bo", form_class: "inline" do %><%= icon(:refresh, size: 17) %>Refresh<% end %><% end %>
     <%# Filtered to one new tenant, a request opens in it (refused there if it can't take one); else the form's own Tenant
         select. Filtered to a legacy tenant, none is offered: a legacy tenant takes no new instances. %>
-    <% unless tenant && Tenants::Roots.legacy?(tenant) %><%= link_to new_vm_request_path(tenant:), class: "btn" do %><%= icon(:plus, size: 18) %>Request instance<% end %><% end %>
+    <% if missing %><%= setup_first(missing) %>
+    <% elsif !(tenant && Tenants::Roots.legacy?(tenant)) %><%= link_to new_vm_request_path(tenant:), class: "btn" do %><%= icon(:plus, size: 18) %>Request instance<% end %><% end %>
   <% end %>
   <% if @total.zero? && tenant.nil? %>
-    <div class="blank" id="no_instances"><strong>No instances yet</strong><small>Refresh reads the ones that are there.</small></div>
+    <div class="blank" id="no_instances"><strong>No instances yet</strong><% unless unreadable %><small>Refresh reads the ones that are there.</small><% end %></div>
   <% else %>
     <%= render "shared/filter_row", url: instances_path, id: "instance_filters", keep: @filters.slice(:power, :show, :sort, :dir),
           search: { value: @filters[:q], placeholder: "Find an instance, address or tenant", id: "instance_filter" },

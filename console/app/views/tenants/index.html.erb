@@ -6,7 +6,7 @@
 <div class="tl">
   <%= render layout: "shared/page_top", locals: { title: "Tenants", facts_id: "tenants_total", beside: true,
         facts: "#{pluralize(@list.instances, "instance")} in #{@list.networks == @list.rows.size ? pluralize(@list.networks, "isolated network") : pluralize(@list.rows.size, "tenant")}" } do %>
-    <% if (refusal = TenantRequest.short_refusal) %><%# The page says it in full. %><%= link_to refusal, new_tenant_path, class: "act-why", id: "create_tenant_refused" %>
+    <% if (refusal = TenantRequest.short_refusal) %><%# The page says it in full. %><%= link_to refusal, setup_step_path(first_run.missing(:tenant)) || new_tenant_path, class: "act-why", id: "create_tenant_refused" %>
     <% else %><%= link_to new_tenant_path, class: "btn" do %><%= icon(:plus, size: 18) %>Create tenant<% end %><% end %>
   <% end %>
   <% if @list.rows.empty? %>

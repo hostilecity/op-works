@@ -43,13 +43,14 @@ class TenantRequest
       return "Change ##{open.id} for the tenants file is still open."
     end
 
-    state_bucket_refusal
+    FirstRun.missing(:tenant)&.then { "#{_1.first}." } || state_bucket_refusal
   end
 
   # The same in the button's place on the list, or nil.
   def self.short_refusal
     if (busy = Tenant.networked.where.not(state: "ready").order(:id).first) then "Finish #{busy.state == 'deleting' ? 'deleting' : 'creating'} #{busy.name} first"
     elsif (open = ChangeRequest.pending.find_by(target_path: Generated::TenantsFile::PATH)) then "Finish change ##{open.id} first"
+    elsif (missing = FirstRun.missing(:tenant)) then missing.first
     elsif state_bucket_refusal then "Set up the state bucket first"
     end
   end

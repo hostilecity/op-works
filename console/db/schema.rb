@@ -340,6 +340,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_26_230000) do
     t.string "console_key", limit: 64
     t.jsonb "system_disk"
     t.jsonb "old_copies", default: [], null: false
+    t.datetime "first_in_state_at"
     t.datetime "stopped_at"
     t.string "stopped_by_label"
     t.datetime "power_seen_at"

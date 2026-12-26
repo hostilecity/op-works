@@ -9,6 +9,9 @@ class Instance < ApplicationRecord
   validates :tenant, inclusion: { in: ->(_) { Tenants::Roots.tenants } }
   validates :name, presence: true, uniqueness: { scope: :tenant }
 
+  # When it was first seen to exist, whoever recorded it: never unset (FIRST-RUN).
+  before_save { self.first_in_state_at ||= Time.current if in_state? }
+
   scope :current, -> { where(removed_at: nil) }
   # Off because someone stopped it from the console (INSTANCE-POWER): nothing about that needs the owner. stopped_at is when
   # it was asked to, so one still going down isn't yet; it is cleared once the instance is seen running, whoever started it.
