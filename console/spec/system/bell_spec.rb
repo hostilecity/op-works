@@ -18,6 +18,7 @@ RSpec.describe "The top bar's menus", type: :system do
   def focused = page.evaluate_script("document.activeElement.closest('details')?.className ?? document.activeElement.tagName")
 
   before do
+    Heartbeat.beat!("worker")
     failed_plan("fleet")
     sign_in_in_browser
     visit other_activity_path
