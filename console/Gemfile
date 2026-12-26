@@ -68,6 +68,8 @@ group :test do
   # System specs (TOPBAR-BELL): a page in headless Chrome over the DevTools protocol, with no driver binary to install
   gem "capybara", "~> 3.40"
   gem "cuprite", "~> 1.0"
+  # The accessibility check of every screen (QA-ACCESSIBILITY): only the axe-core script that the gem holds is used
+  gem "axe-core-api", "~> 4.14", require: false
 end
 
 # Operator sign-in (P1-ACCESS, ADR 0006), as in fleet-cmdb: Google OAuth with a POST-only, CSRF-protected request
