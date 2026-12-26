@@ -14,6 +14,11 @@ Instances, Disks and Tenants each search only themselves, and Activity has filte
 
 ## Questions for the owner
 
+Proposed, not decided, until he approves [the mockups](../../mockups/console/search-closed.html):
+
+- Results show while typing, by kind. Enter opens the first, and / or Cmd+K opens the search.
+- It finds instances, tenants, disks, changes, addresses and settings, and never starts an action.
+
 Open, from drawing [the mockups](../../mockups/console/search-closed.html), which are for review:
 
 - Does the top bar get a search box again? He removed it on 2026-12-12.
