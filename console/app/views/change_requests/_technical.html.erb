@@ -37,7 +37,7 @@
       <h2 id="files_heading">Changed files</h2>
       <% if change.of_main? %><p class="chg-small" id="no_files"><%= change.kind == "access_list" ? "None: an allow list's addresses are kept in the console." : "None: main's own file is checked." %> There's nothing to merge.</p><% end %>
       <ul class="fl">
-        <% change.files.reject { _1.key?("access_list") }.zip(change.paths).each do |file, path| %>
+        <% change.files.reject { _1.key?("access_list") }.zip(change.recorded_paths).each do |file, path| %>
           <li><span class="font-mono"><%= path %><%= "/" if change.kind == "tenant_root" %></span>
             <span class="chip"><%= if change.kind == "tenant_root" then "deleted, the whole folder" elsif file.key?("delete") then "deleted" elsif change.checks_main? then "not written" else "generated" end %></span></li>
         <% end %>

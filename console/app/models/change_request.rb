@@ -205,6 +205,10 @@ class ChangeRequest < ApplicationRecord
   # The name a rename's file moves from (INSTANCE-RENAME), or nothing for any other file.
   def moved_from(file) = file["moved_from"] ? { moved_from: file["moved_from"] } : {}
 
+  # The path of each of its files but an allow list's, from what it recorded alone: for its page. Nothing is generated again as
+  # for paths, so it opens after its tenant is deleted, or once the catalog no longer has a service it wrote.
+  def recorded_paths = legacy? ? [ target_path ].compact : files.reject { _1.key?("access_list") }.map { recorded_path(_1) }
+
   def paths = legacy? ? [ target_path ].compact : file_operations.map { |operation, target| operation == :write ? target.path : target }
 
   # Why a legacy tenant's deletion can't be approved or merged now (LEGACY-TENANT-DELETE), or nil: its refusals again,
@@ -1167,6 +1171,25 @@ class ChangeRequest < ApplicationRecord
   end
 
   private
+
+  def recorded_path(file)
+    kind, values = file.find { |key, _| key != "tenant" && key != "moved_from" }
+    name, tenant = values.is_a?(Hash) ? values.values_at("name", "tenant") : nil
+    case kind
+    when "write" then Generated::Writer.path_for(file["tenant"] || root, name)
+    when "import" then Generated::MoveFiles::ImportFile.path_for(root, name)
+    when "removed" then Generated::MoveFiles::RemovedFile.path_for(source_root, name)
+    when "tenants" then Generated::TenantsFile::PATH
+    when "tenant_root" then [ Tenants::Roots.path(tenant), values["file"] ].compact.join("/") # none: the whole folder
+    when "access_control" then Generated::AccessControlFile.path_for(tenant, name)
+    when "access" then Generated::AccessFile.path_for(name)
+    when "tenant_access" then Generated::TenantAccessFile.path_for(tenant)
+    when "tunnel" then Generated::TunnelFile.path_for(root, name)
+    when "volumes" then Generated::VolumesFile.path_for(root, name)
+    when "services" then Generated::ServicesFile.path_for(tenant || root, name)
+    else values # deleted
+    end
+  end
 
   def roots_checked? = new_record? || will_save_change_to_root? || will_save_change_to_source_root?
 
