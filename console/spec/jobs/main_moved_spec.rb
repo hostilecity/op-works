@@ -1,0 +1,249 @@
+require "rails_helper"
+
+# An approved change once main has moved (FR-S.2; owner, 2026-12-26), with a real git repository in place of GitHub's: its
+# merges are real ones, and what main changed is git's own answer (Runs::MainMoved).
+RSpec.describe Runs::MainMoved do
+  include_context "terraform stand-ins"
+
+  let(:github) { Pathname(Dir.mktmpdir) }
+
+  after { FileUtils.rm_rf(github) }
+
+  def git(*args)
+    out, status = Open3.capture2e({ "GIT_CONFIG_GLOBAL" => "/dev/null" }, "/usr/bin/git", "-c", "user.name=x", "-c", "user.email=x@example.com", "-c", "commit.gpgsign=false", *args, chdir: github.to_s)
+    raise out unless status.success?
+
+    out.strip
+  end
+
+  def write(files)
+    files.each do |path, content|
+      next github.join(path).delete unless content
+
+      FileUtils.mkdir_p(github.join(path).dirname)
+      github.join(path).write(content)
+    end
+    git("add", "--all")
+    git("commit", "--quiet", "--message", "x")
+    git("rev-parse", "HEAD")
+  end
+
+  def tenants(*names) = Generated::TenantsFile.new(entries: names.each_with_index.map { |name, i| { tenant: name, name: "t_#{name}", posture: "protected", vlan: 2700 + i, subnet: "10.27.#{i}.0/28", gateway: "10.27.#{i}.1", pool: %w[a b], parent: "vmx0", vswitch: "vs0", interface: "opt#{i + 5}" } }).content
+
+  TENANTS = Generated::TenantsFile::PATH
+
+  before do
+    git("init", "--quiet", "--initial-branch", "main")
+    %w[shop ci].each_with_index { |name, i| new_tenant!(name, vlan_id: 2701 + i, subnet: "10.27.19#{i}.0/28", root_written: true) }
+    write(%w[shop ci].to_h { [ "tf-config/tenants/#{_1}/providers.tf", %(p = try(var.tenants["#{_1}"].interface, null)\n) ] }
+      .merge(%w[shop ci].to_h { [ "tf-config/tenants/#{_1}/instance_old.tf", "old\n" ] })
+      .merge("tf-config/modules/vm/main.tf" => "vm\n", "tf-config/shared.tfvars" => "a = 1\n", TENANTS => tenants("shop", "ci"), "ansible/roles/docker/tasks/main.yml" => "[]\n",
+             "tf-config/projects/network/main.tf" => "n\n", "README.md" => "x\n"))
+    fake.join("git").write(<<~SH)
+      #!/bin/sh
+      if [ "$1" = clone ]; then exec /usr/bin/git clone --quiet --depth 50 --branch main "file://#{github}" repo; fi
+      exec /usr/bin/git "$@"
+    SH
+    fake.join("terraform").write(<<~SH)
+      #!/bin/sh
+      case "$1" in
+        plan) exit 2 ;;
+        show) cat "#{fake}/plan_$(basename "$PWD").json" ;;
+        apply) basename "$PWD" >> "#{fake}/applied" ;;
+      esac
+    SH
+    %w[shop ci].each { plans(_1) }
+  end
+
+  def plans(root, json = fleet_plan_with("old", "delete")) = answer("plan_#{root}.json", json.to_json)
+
+  def plan(root) = Runs::TerraformPlan.parse(fake.join("plan_#{root}.json").read)
+
+  def applied = fake.join("applied").exist? ? fake.join("applied").read.split : []
+
+  # The change on its branch, planned and waiting for approval, as the propose run leaves it. files: what its branch changes.
+  def proposed(root, number, kind: "retire", files: { "tf-config/tenants/#{root}/instance_old.tf" => nil }, change_files: nil)
+    base = git("rev-parse", "main")
+    git("switch", "--quiet", "--create", "console/change-#{number}")
+    head = write(files)
+    git("switch", "--quiet", "main")
+    change = ChangeRequest.create!(root:, title: "Retire old", kind:, state: "proposing", pr_number: number, branch: "console/change-#{number}",
+                                   files: change_files || files.map { |path, _| { "delete" => path } }, **ChangeRequest.requested_by(operator))
+    change.waiting_on!(plan_run: nil, plan: plan(root), head_sha: head, base_sha: base)
+    stub_ci(ci_passed, branch: change.branch, head:)
+    stub_request(:put, "https://api.github.com/repos/hostilecity/op-works/pulls/#{number}/merge").to_return do
+      git("merge", "--quiet", "--no-ff", "--message", "Merge", change.branch)
+      { status: 200, body: { merged: true, sha: git("rev-parse", "main") }.to_json, headers: { "Content-Type" => "application/json" } }
+    end
+    change
+  end
+
+  def approve(change) = change.approve!(actor: operator, plan_hash: change.plan_hash) || raise("not approved")
+
+  def apply(change)
+    Runs::ApplyJob.perform_now(change.reload.apply_run_id)
+    change.reload
+  end
+
+  def log(change) = lines(change.apply_run)
+
+  # An approved change, main changed by someone else's files before it is merged. Returns it once it ran.
+  def after(files, **)
+    change = proposed("shop", 1, **)
+    write(files)
+    approve(change)
+    apply(change)
+  end
+
+  def same_plan = AuditEvent.where(action: "change_request.same_plan")
+
+  ASKS = "main moved after the approved plan: nothing was applied, and the new plan waits for approval".freeze
+
+  it "finishes two changes in different tenants, approved together, with one approval each" do
+    shop, ci = proposed("shop", 1), proposed("ci", 2)
+    [ shop, ci ].each { approve(_1) }
+    expect([ shop, ci ].map { apply(_1).state }).to eq(%w[applied applied])
+    expect(applied).to eq(%w[shop ci])
+    expect(AuditEvent.where(action: "change_request.approved").count).to eq(2)
+
+    # The first found main where it was; the second says that it had moved, in its log and in the activity record.
+    expect(log(shop).grep(/moved/)).to eq([])
+    main = git("rev-parse", "main")
+    expect(log(ci)).to include("Main had moved since the approval, from #{ci.approved_head_sha.first(7)} to #{main.first(7)}. Its new plan is the one that was approved, so the change goes on.")
+    expect(same_plan.sole).to have_attributes(actor_type: "system", target_id: ci.id, changeset: { "commit" => [ ci.approved_head_sha, main ], "plan_hash" => ci.approved_plan_hash })
+  end
+
+  it "asks again for the second when its plan isn't the approved one any more" do
+    shop, ci = proposed("shop", 1), proposed("ci", 2)
+    [ shop, ci ].each { approve(_1) }
+    apply(shop)
+    other = fleet_plan_with("old", "delete")
+    other["resource_changes"] << { "address" => "module.sandbox.cloudflare_record.this", "mode" => "managed", "type" => "cloudflare_record", "change" => { "actions" => [ "create" ], "after" => { "name" => "x" } } }
+    plans("ci", other)
+    expect(apply(ci)).to have_attributes(state: "waiting_for_approval", approved_plan_hash: nil, head_sha: git("rev-parse", "main"), plan_exact_hash: plan("ci").exact_fingerprint)
+    expect(applied).to eq(%w[shop])
+    expect(log(ci).last(2)).to eq([ "Main had moved since the approval, and its plan isn't the approved one.", "Failed: #{ASKS}" ])
+    expect(same_plan).to be_empty
+
+    approve(ci) # merged by now: main moves again, elsewhere, and this approval stands too
+    write("README.md" => "y\n")
+    expect(apply(ci).state).to eq("applied")
+    expect(same_plan.count).to eq(1)
+  end
+
+  it "goes on when a tenant was made meanwhile, and when main moved right after the merge" do
+    change = after({ TENANTS => tenants("shop", "ci", "web"), "tf-config/tenants/web/providers.tf" => "new\n", "tf-config/projects/network/main.tf" => "n2\n", "console/app/a.rb" => "1\n", "ansible/roles/docker/tasks/main.yml" => "[1]\n" })
+    expect(change.state).to eq("applied")
+    change = proposed("ci", 2)
+    approve(change)
+    stub_request(:put, "https://api.github.com/repos/hostilecity/op-works/pulls/2/merge").to_return do
+      git("merge", "--quiet", "--no-ff", "--message", "Merge", change.branch)
+      merge = git("rev-parse", "main")
+      write("README.md" => "after the merge\n")
+      { status: 200, body: { merged: true, sha: merge }.to_json, headers: { "Content-Type" => "application/json" } }
+    end
+    expect(apply(change).state).to eq("applied")
+  end
+
+  it "asks again when main changed anything the plan is made from, whatever the plan says" do
+    { "tf-config/tenants/shop/instance_web.tf" => "its own root", "tf-config/tenants/shop/.terraform.lock.hcl" => "its providers", "tf-config/modules/vm/main.tf" => "a module",
+      "tf-config/shared.tfvars" => "the shared values", "ansible/roles/volumes/files/opw-volume.sh" => "cloud-init's script" }.each_with_index do |(path, what), i|
+      change = proposed("shop", i + 1, files: { "tf-config/tenants/shop/instance_old.tf" => "gone #{i}\n" })
+      write(path => "changed #{i}\n")
+      approve(change)
+      expect(apply(change).state).to eq("waiting_for_approval"), what
+      change.update_columns(state: "rejected")
+      expect(log(change).last(2)).to eq([ "Main had moved since the approval, and #{path} changed.", "Failed: #{ASKS}" ])
+    end
+    expect(applied).to be_empty
+  end
+
+  it "asks again when its own tenant's entry changed, or the root reads more of the tenants file than that" do
+    moved = tenants("shop", "ci").sub("opt5", "opt9")
+    expect(after({ TENANTS => moved }).state).to eq("waiting_for_approval")
+    write("tf-config/tenants/ci/variables.tf" => "x = keys(var.tenants)\n")
+    change = proposed("ci", 2)
+    write(TENANTS => tenants("shop", "ci", "web"))
+    approve(change)
+    expect(apply(change).state).to eq("waiting_for_approval")
+    expect(log(change)).to include("Main had moved since the approval, and #{TENANTS} changed.")
+  end
+
+  it "asks again when a file of its own was changed on main, in whichever folder" do
+    own = "tf-config/projects/network/access_old.tf"
+    shop, ci = [ proposed("shop", 1), proposed("ci", 2) ].each { approve(_1) }
+    allow_any_instance_of(ChangeRequest).to receive(:file_operations).and_return([ [ :delete, own ] ]) # rubocop:disable RSpec/AnyInstance
+    allow_any_instance_of(ChangeRequest).to receive(:files_are_generated_files) # rubocop:disable RSpec/AnyInstance
+    write("tf-config/projects/network/main.tf" => "beside it\n")
+    expect(apply(shop).state).to eq("applied")
+    write(own => "rule\n")
+    expect(apply(ci).state).to eq("waiting_for_approval")
+    expect(log(ci)).to include("Main had moved since the approval, and #{own} changed.")
+  end
+
+  it "asks again when ansible/ changed, for a change that Ansible goes on with, a resize's filesystem say" do
+    plans("shop", fleet_plan_with("old", "update"))
+    values = { "name" => "old", "num_cpus" => 2, "memory_mb" => 2048, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "disk_label" => "disk0", "image_ovf" => "/rails/storage/images/d.ova" }
+    path = "tf-config/tenants/shop/instance_old.tf"
+    change = proposed("shop", 1, kind: "resize", files: { path => "new\n" }, change_files: [ { "write" => values } ])
+    write("ansible/roles/docker/tasks/main.yml" => "[1]\n")
+    change.approve!(actor: operator, plan_hash: change.plan_hash, power_off: true)
+    expect(apply(change).state).to eq("waiting_for_approval")
+    expect(log(change)).to include("Main had moved since the approval, and ansible/roles/docker/tasks/main.yml changed.")
+    write("README.md" => "z\n")
+    change.approve!(actor: operator, plan_hash: change.plan_hash, power_off: true)
+    write("README.md" => "zz\n")
+    expect(apply(change).state).to eq("applied")
+  end
+
+  it "asks again when git can't compare the two, and for a plan from before this was kept" do
+    change = proposed("shop", 1)
+    write("README.md" => "y\n")
+    approve(change)
+    change.update_columns(approved_head_sha: "9" * 40, merge_sha: git("rev-parse", "main"), merged_at: Time.current)
+    expect(apply(change).state).to eq("waiting_for_approval")
+    expect(log(change)).to include("Main had moved since the approval, and what changed can't be told: the approved plan's commit isn't in main's last 50 commits.")
+
+    change = proposed("ci", 2)
+    write("README.md" => "z\n")
+    change.update_columns(plan_exact_hash: nil)
+    approve(change)
+    expect(apply(change).state).to eq("waiting_for_approval")
+  end
+
+  it "asks again when only what the fingerprint leaves out differs, a record that moves say" do
+    change = proposed("shop", 1)
+    approved = plan("shop").fingerprint
+    plans("shop", fleet_plan_with("old", "delete").tap { |json| json["resource_changes"] << { "address" => "a.new", "previous_address" => "a.old", "mode" => "managed", "type" => "cloudflare_record", "change" => { "actions" => [ "no-op" ] } } })
+    expect(plan("shop").fingerprint).to eq(approved)
+    write("README.md" => "y\n")
+    approve(change)
+    expect(apply(change).state).to eq("waiting_for_approval")
+    expect(applied).to be_empty
+  end
+
+  it "asks as before about a power-off nobody was asked about, though the plan is the same" do
+    plans("shop", fleet_plan_with("old", "delete").tap do |json|
+      json["resource_changes"] << { "address" => "module.web.vsphere_virtual_machine.this", "module_address" => "module.web", "mode" => "managed", "type" => "vsphere_virtual_machine",
+                                    "change" => { "actions" => [ "update" ], "before" => { "num_cpus" => 1 }, "after" => { "num_cpus" => 8 } } }
+    end)
+    change = proposed("shop", 1)
+    change.update_columns(needs_power_off: false)
+    write("README.md" => "y\n")
+    approve(change)
+    expect(apply(change).state).to eq("waiting_for_approval")
+    expect(log(change).last).to eq("Failed: the plan would power off web, which the approval didn't ask about: nothing was applied, and the new plan waits for approval")
+    expect(same_plan).to be_empty
+  end
+
+  # What main's own roots and modules read, so that nothing new they read is left out of the comparison.
+  it "compares every file that a root's plan reads" do
+    repo = Rails.root.join("..")
+    modules = repo.glob("tf-config/modules/*/*.tf").to_h { [ _1, _1.read ] }
+    outside = modules.flat_map { |file, text| text.scan(%r{\$\{path\.module\}/((?:\.\./)+[^"]+)}).flatten.map { file.dirname.join(_1).cleanpath.relative_path_from(repo.cleanpath).to_s } }
+    expect(outside).to all(start_with("tf-config/modules/").or(be_in(described_class::READS)))
+    roots = repo.glob("tf-config/{projects,tenants}/*/*.tf").map(&:read).join("\n")
+    expect(roots).not_to match(/path\.(module|root|cwd)|\bfile\w*\(/)
+    expect(roots.scan(/^\s*source\s*=\s*"(\.[^"]+)"/).flatten).to all(start_with("../../modules/"))
+  end
+end

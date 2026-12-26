@@ -15,7 +15,7 @@ Implementation details for the GitHub issue with this key. The issue states only
 ## Acceptance criteria
 
 - [ ] An apply cannot run from an unmerged branch, and an approval without a valid second factor is refused (AC-2.4).
-- [ ] If `main` moved after the plan, the apply waits for a new plan and approval.
+- [ ] If `main` moved after the plan, the apply plans again. An identical plan no longer needs a second approval when main has moved (owner, 2026-12-26); any other waits for one.
 
 ## Notes from implementation
 
@@ -31,7 +31,12 @@ Implementation details for the GitHub issue with this key. The issue states only
 - **Apply run:**
   - **Merge.** It merges the pull request only when the required check (`Infra CI`, the workflow's final job) passed on the approved head, and only that head (GitHub refuses if the branch moved). Other apps' check runs don't count. Otherwise the change waits for a new approval with the same plan. If the merge's answer is lost, GitHub's record of the pull request decides whether it was merged at the approved head.
   - **Plan the merge.** It clones main and plans holding the state lock. **Main moved** if main isn't the merge commit, or the merge commit's first parent isn't the approved base. For a change approved again after merging, it moved if main isn't the approved commit.
-  - **Apply or wait.** If main moved, the fingerprint differs, or the plan powers off an instance and the approval didn't ask about it, the new plan waits for approval and nothing is applied (the run fails with `needs_approval`). Otherwise it applies the saved plan file exactly and starts a plan of main to refresh the instances.
+  - **Main moved, and the plan is identical** (owner, 2026-12-26; `Runs::MainMoved`). The change goes on under the approval it has, and the run's log and the activity record say so. How the console tells, and when in doubt it asks:
+    - **What the plan is made from** is the same in git as in the approved plan's commit: each of the change's roots, its lock file included; `tf-config/modules`; `tf-config/shared.tfvars`; the volumes' script that cloud-init embeds; and the change's own files, wherever they are. A value only "known after apply" is in no plan, so the code behind it must be the same. The tenants file counts whole for the host root and the network project, and only by its own entry for a tenant's root, so a tenant made meanwhile asks nothing of the others.
+    - **What Ansible does after it.** `ansible/` is the same too, for each kind of change that Ansible may follow. For a rename, so is every services file, since it points tunnels at the instance.
+    - **The plan.** Its fingerprint is the approved one, and so is a second one kept beside it (`plan_exact_hash`), of what an apply acts on and the first leaves out: what is imported, the records that move, what exactly is deleted, made again or forgotten, data read during the apply, which provider and which Terraform, what is unknown of an output, and every variable but the tenants file's. A plan that isn't whole, or has a part the console doesn't read, never matches.
+    - A plan from before this, and an approved commit that isn't in main's last 50, ask. A power-off nobody was asked about, a replaced console key and every refusal are looked at as before, on the new plan.
+  - **Apply or wait.** If main moved otherwise, the fingerprint differs, or the plan powers off an instance and the approval didn't ask about it, the new plan waits for approval and nothing is applied (the run fails with `needs_approval`). Otherwise it applies the saved plan file exactly and starts a plan of main to refresh the instances.
 - **Protection.** A plan that destroys or replaces a protected instance is refused at propose and at apply (`refused`).
 - **Plan again.** A change merged but not applied, or whose apply stopped around the merge, offers "Plan again". That asks GitHub whether the merge happened, plans main, and waits for a new approval. A change that failed before its merge needs a new request; its pull request stays open for the owner to close.
 - **Recovery.** A propose or apply run the worker stopped during (`recover_interrupted!`) fails its change too.
