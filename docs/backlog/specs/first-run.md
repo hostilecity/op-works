@@ -12,6 +12,11 @@ The console is meant for other people's homelabs too. A new one shows "Nothing n
 
 ## Questions for the owner
 
+Proposed, not decided, until he approves [the mockups](../../mockups/console/first-run.html):
+
+- The steps take the Overview's place until an instance exists.
+- Each step that is left opens where it is done, and only the next one has a button.
+
 Open, with what [the mockup](../../mockups/console/first-run.html), which is for review, draws:
 
 - The runbook says that a tenant's network needs the OPNsense and ESXi host networking integrations, which aren't among the nine steps. Are they steps too? Drawn: the nine, in the order above.

@@ -17,8 +17,13 @@ Every time is in UTC. In New York in winter, "Today" ends at 7pm, a backup "at 0
 
 ## Questions for the owner
 
+Proposed, not decided, until he approves [the mockups](../../mockups/console/local-time-account.html):
+
+- The zone is each person's. It is taken from the browser the first time, and Your account changes it.
+- A schedule is typed and shown in that zone, and its dialog says that it stays at its time when the clocks change.
+
 Open, with what [the mockups](../../mockups/console/local-time-account.html), which are for review, draw:
 
 - Is a schedule kept in UTC or in the zone? Drawn: in the zone, so a backup at 02:00 stays at 02:00 all year.
 - What if the browser's zone can't be read the first time? Recommended: UTC until one is chosen. Not drawn.
-- Where does a schedule say what happens when the clocks change? Recommended: under its time, where it is edited. Not drawn.
+- When does a backup at 02:00 run on the night when the clocks skip that hour? Recommended: once, at 03:00. Not drawn.
