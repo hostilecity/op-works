@@ -8,14 +8,15 @@ module Runs
   # sensitive. Any other attribute that differs is listed by name alone: some hold tokens (a VM's extra_config carries
   # its agent's enrollment token), and the plan's JSON marks only some values sensitive.
   #
-  # Each entry: { "kind", "resource" (its address), "setting", and "from"/"to", or "names", or "change" }.
+  # Each entry: { "kind", "resource" (its address), "setting", and "from"/"to", or "names", or "change" }. An outside one that
+  # main doesn't say anything of, which applying main leaves as it is, has "stays" too (APPLY-MAIN).
   class Drift
     Setting = Data.define(:label, :read)
 
     GB = ->(mb) { mb && "#{mb % 1024 == 0 ? mb / 1024 : (mb / 1024.0).round(1)} GB" }
     SETTINGS = {
       "vsphere_virtual_machine" => {
-        "num_cpus" => Setting.new("CPUs", ->(v) { v&.to_s }),
+        "num_cpus" => Setting.new("vCPU", ->(v) { v&.to_s }),
         "memory" => Setting.new("Memory", GB),
         "disk" => Setting.new("Disk", ->(v) { Array(v).first&.dig("size")&.then { "#{_1} GB" } }),
         "guest_id" => Setting.new("Guest OS ID", ->(v) { v }),
@@ -55,22 +56,40 @@ module Runs
 
     def initialize(plan) = @plan = plan
 
-    def for(address)
-      outside = changes("resource_drift", address)
-      put_back = outside.to_h { [ _1["address"], _1.dig("change", "before") || {} ] }
-      outside.flat_map { entries(_1, "outside") } + changes("resource_changes", address).flat_map { entries(_1, "unapplied", put_back) }
-    end
+    def for(address) = found { _1["module_address"] == address }
+
+    # What differs in the rest of the root, outside these modules: its volumes, tunnels and access. Only what applying main
+    # puts right, as nothing else shows it.
+    def elsewhere(addresses) = found { addresses.exclude?(_1["module_address"]) }.reject { _1["stays"] }
 
     private
 
-    def changes(key, address)
-      Array(@plan[key]).select { _1["module_address"] == address && _1["mode"] != "data" && !QUIET.include?(_1.dig("change", "actions")) && !TerraformPlan.marker_create?(_1) }
+    def found(&)
+      outside, planned = changes("resource_drift", &), changes("resource_changes", &)
+      put_back = outside.to_h { [ _1["address"], _1.dig("change", "before") || {} ] }
+      by_address = planned.index_by { _1["address"] }
+      outside.flat_map { entries(_1, "outside", back: by_address[_1["address"]]) } + planned.flat_map { entries(_1, "unapplied", put_back) }
     end
 
-    def entries(change, kind, put_back = {})
+    def changes(key)
+      Array(@plan[key]).select { yield(_1) && _1["mode"] != "data" && !QUIET.include?(_1.dig("change", "actions")) && !TerraformPlan.marker_create?(_1) }
+    end
+
+    # Whether what the plan does to an outside change's thing (back) sets any of these again.
+    def sets?(back, keys)
+      return false unless back
+      return true unless back.dig("change", "actions") == %w[update]
+
+      before, after, unknown = back["change"].values_at("before", "after", "after_unknown").map { _1 || {} }
+      keys.any? { before[_1] != after[_1] || marked?(unknown[_1]) }
+    end
+
+    # back: what the plan does to an outside change's thing, or nil.
+    def entries(change, kind, put_back = {}, back: nil)
       actions = change.dig("change", "actions")
       row = { "kind" => kind, "resource" => change["address"] }
-      return [ row.merge("setting" => "Whole resource", "change" => "Deleted outside Terraform") ] if kind == "outside" && actions == %w[delete]
+      stays = ->(entry, keys) { kind == "outside" && !sets?(back, keys) ? entry.merge("stays" => true) : entry }
+      return [ stays.(row.merge("setting" => "Whole resource", "change" => "Deleted outside Terraform"), []) ] if kind == "outside" && actions == %w[delete]
       return [ whole(row, actions) ] unless actions == %w[update] || REPLACE.include?(actions)
 
       before, after, unknown = change.fetch("change").values_at("before", "after", "after_unknown").map { _1 || {} }
@@ -84,8 +103,9 @@ module Runs
       named = SETTINGS.fetch(change["type"], {})
       settings = differing.filter_map { |key| named[key] && setting(row, named[key], key, before, after, unknown, sensitive) }
       shown = settings.map { _1.delete(:key) }
+      settings = settings.zip(shown).map { |entry, key| stays.(entry, [ key ]) }
       others = (differing - shown).sort
-      (REPLACE.include?(actions) ? [ whole(row, actions) ] : []) + settings + (others.any? ? [ row.merge("setting" => "Other settings", "names" => others) ] : [])
+      (REPLACE.include?(actions) ? [ whole(row, actions) ] : []) + settings + (others.any? ? [ stays.(row.merge("setting" => "Other settings", "names" => others), others) ] : [])
     end
 
     def whole(row, actions)

@@ -38,7 +38,10 @@
 # the list it empties when the last address of a list is removed ({ "access_list" => { "name", "addresses" => [] } });
 # its roots are its files' tenants'. An access_list change saves a list's addresses with no file and no pull request
 # ([{ "access_list" => { "name", "addresses", "roots" } }]): its plans are of main as it is, with the new addresses
-# passed in, and its apply plans main again and applies those plans (of_main?).
+# passed in, and its apply plans main again and applies those plans (of_main?). A put_back change (APPLY-MAIN, PutBackRequest)
+# has no file and no pull request either ([{ "put_back" => { "name" => the instance it was asked for on, or nil } }]): it plans
+# its whole root from main as it is, so what was changed outside the console, and what main has that was never applied,
+# becomes as main says.
 # target_path
 # is that file's path: an instance has at most one pending change, which the database enforces
 # (review R91-1).
@@ -66,7 +69,7 @@ class ChangeRequest < ApplicationRecord
   # The later change of the same file that took this one's place (CHANGE-PR-CLEANUP).
   belongs_to :superseded_by, class_name: "ChangeRequest", optional: true
 
-  KINDS = %w[request resize retire services access access_migrate tenant move tidy revert tenant_root access_control access_list volume_add volume_attach volume_grow volume_delete rebuild rename volume_detach].freeze
+  KINDS = %w[request resize retire services access access_migrate tenant move tidy revert tenant_root access_control access_list volume_add volume_attach volume_grow volume_delete rebuild rename volume_detach put_back].freeze
   # A rename (INSTANCE-RENAME) writes an instance's files under its new name and every other file that names it; RenameChange
   # has its files, its steps and the names.
   # A rebuild (VOLUME-REBUILD, ADR 0017) writes the instance's file again with the current image and its rebuild marker
@@ -93,7 +96,7 @@ class ChangeRequest < ApplicationRecord
   # The kinds a later change of the same file supersedes when they failed unmerged (CHANGE-PR-CLEANUP): one instance's
   # file, which nothing else follows. A tenant's changes are its tenant's to end (Tenant.release!,
   # TenantDeletion), and a move's are its own (Resume, Revert, Abandon); a tenant_root change holds a whole folder.
-  SUPERSEDABLE_KINDS = %w[request resize retire services access access_migrate access_control volume_add volume_attach volume_grow volume_delete rebuild rename volume_detach].freeze
+  SUPERSEDABLE_KINDS = %w[request resize retire services access access_migrate access_control volume_add volume_attach volume_grow volume_delete rebuild rename volume_detach put_back].freeze
   TENANT_STEPS = %w[create assign drop remove root].freeze
   # The job types each kind proposes and applies with: Terraform's, or Ansible's for a change of services (P4-INSTALL).
   PROPOSE_JOB = Hash.new("propose").merge("services" => "service_propose").freeze
@@ -160,7 +163,7 @@ class ChangeRequest < ApplicationRecord
     return [] if legacy? # its file is gone; its path stays in target_path
     return [ [ :delete_root, Tenants::Roots.path(root) ] ] if kind == "tenant_root" # the whole folder (LEGACY-TENANT-DELETE)
 
-    files.reject { _1.key?("access_list") }.map do |file|
+    files.reject { _1.key?("access_list") || _1.key?("put_back") }.map do |file|
       if file.key?("write")
         [ :write, Generated::InstanceFile.new(**file.fetch("write").symbolize_keys.merge(tenant: file["tenant"] || root, **moved_from(file))) ]
       elsif file.key?("import")
@@ -261,7 +264,8 @@ class ChangeRequest < ApplicationRecord
   def pending? = OPEN.include?(state) || (failed? && merged?)
 
   # The instance this change is for, by its file's name: also the VM's hostname.
-  def instance_name = File.basename(target_path.to_s).sub(/(?:\.services\.yml|\.tf)\z/, "").sub(/\A(?:instance|access_control|access|import|removed)_/, "")
+  # A put_back's is the one it was asked for on, or "" for its whole tenant.
+  def instance_name = puts_back? ? files.first["put_back"]["name"].to_s : File.basename(target_path.to_s).sub(/(?:\.services\.yml|\.tf)\z/, "").sub(/\A(?:instance|access_control|access|import|removed)_/, "")
 
   # Whether the volume a Grow or Delete acts on is attached: its instance's file is the change's.
   def attached_volume? = VOLUME_CHANGE_KINDS.include?(kind) && files.first.to_h.key?("write")
@@ -387,8 +391,17 @@ class ChangeRequest < ApplicationRecord
   # request and merges nothing: its file is main's already, as a merged change's is.
   def checks_main? = kind == "services" && files.first.to_h.dig("services", "main") == true
 
-  # A change of main as it is, with nothing to merge: Check and approve's, or an allow list's save (ADR 0025).
-  def of_main? = checks_main? || kind == "access_list"
+  # A change of main as it is, with nothing to merge: Check and approve's, an allow list's save (ADR 0025), or Put it back's.
+  def of_main? = checks_main? || kind == "access_list" || puts_back?
+
+  # Put it back (APPLY-MAIN).
+  def puts_back? = kind == "put_back"
+
+  # One that failed once its apply had started: part of it may be done, so it is tried again, or rejected.
+  def unfinished_put_back? = puts_back? && failed? && touched_at.present?
+
+  # Why one can't go on now, or nil: a change that is merged and not applied, whose own page finishes it.
+  def put_back_refusal = (PutBackRequest.unapplied_words(root) if puts_back?)
 
   # The list an access_list change saves, or an access_control change empties: { "name", "addresses" }, or nil.
   def access_list = files.find { _1.is_a?(Hash) && _1.key?("access_list") }&.fetch("access_list")
@@ -689,7 +702,7 @@ class ChangeRequest < ApplicationRecord
       next false unless waiting_with?(plan_hash)
       next false if needs_power_off && !power_off
       next false if kind == "tidy" && !tidy_plans_empty?
-      next false if volume_in_use || rebuild_unconfirmed || unreached_check || rename_refusal
+      next false if volume_in_use || rebuild_unconfirmed || unreached_check || rename_refusal || put_back_refusal
       if kind == "tenant_root" # its refusals again, under the request lock (LEGACY-TENANT-DELETE)
         RequestLock.take
         next false if root_deletion_refusal
@@ -728,7 +741,7 @@ class ChangeRequest < ApplicationRecord
       next false if unfinished_save? # some root may have its addresses: approve it, or save the list again (ADR 0025)
       next false if rejecting?
       next reject_detach!(actor) if detach? && pr_number
-      next false unless waiting_for_approval? || replan? || put_back? || (stopped = stop_waiting_apply!(actor))
+      next false unless waiting_for_approval? || replan? || put_back? || unfinished_put_back? || (stopped = stop_waiting_apply!(actor))
       if kind == "rename" && pr_number # GitHub is asked first (RenameChange#ask_to_reject!)
         update!(state: "waiting_for_approval", **APPROVAL_CLEARED) if stopped
         next ask_to_reject!(actor)
@@ -954,7 +967,7 @@ class ChangeRequest < ApplicationRecord
   # again (CHANGE-PR-CLEANUP).
   # Not a merged move: Resume continues it from its first step not done (MoveChange#resume?).
   # An allow list's save whose apply ran (ADR 0025) is planned again too, to finish it: some of its roots may have applied.
-  def plan_again? = !legacy? && failed? && (merged? || (pr_number.present? && (approved_at.present? || replan_head_sha.present?)) || unfinished_save? || replan?) && !(kind == "move" && merged?)
+  def plan_again? = !legacy? && failed? && (merged? || (pr_number.present? && (approved_at.present? || replan_head_sha.present?)) || unfinished_save? || unfinished_put_back? || replan?) && !(kind == "move" && merged?)
 
   # An allow list's save whose apply ran but didn't finish (ADR 0025): a root may have applied the new addresses while
   # the console still has the old ones.
@@ -1018,12 +1031,12 @@ class ChangeRequest < ApplicationRecord
   # per file), so these can't go on as they are: one whose Plan again was still offered had its pull request built on an
   # older main. Not an approved one (review of #273): its apply stopped around the merge, so whether it merged is
   # unknown until Plan again asks GitHub, or the sweep finds its pull request still open (supersede_passed!). Check and
-  # approve's change (checks_main?) has nothing to merge, so it is superseded approved or not. Returns them.
+  # approve's change (checks_main?) and Put it back's have nothing to merge, so they are superseded approved or not. Returns them.
   def supersede_earlier!(actor:)
     return [] unless SUPERSEDABLE_KINDS.include?(kind)
 
     failed = self.class.where(target_path:, kind: SUPERSEDABLE_KINDS, state: "failed", merge_sha: nil)
-    failed.where(approved_at: nil).or(failed.checking_main).where(id: ...id).order(:id).lock.map do |earlier|
+    failed.where(approved_at: nil).or(failed.checking_main).or(failed.where(kind: "put_back")).where(id: ...id).order(:id).lock.map do |earlier|
       earlier.superseded!(by: self, actor:)
       earlier
     end
@@ -1044,12 +1057,12 @@ class ChangeRequest < ApplicationRecord
   # Failed, unmerged changes that a later change of the same file has passed (CHANGE-PR-CLEANUP): those made before
   # superseding was recorded, such as changes #13 and #15 on stg-shadetree's access file. Each is superseded by the first
   # change after it. An approved one, whose merge is otherwise unknown, only when GitHub has just listed its pull request
-  # open (open: the open pull requests' numbers), so not merged (review of #273), or Check and approve's, which has nothing
-  # to merge (SERVICES-CHECK-APPROVE). The sweep closes their pull requests
+  # open (open: the open pull requests' numbers), so not merged (review of #273), or one of main as it is, which has nothing
+  # to merge (SERVICES-CHECK-APPROVE, APPLY-MAIN). The sweep closes their pull requests
   # itself, so no pull_close run is started. Returns them.
   def self.supersede_passed!(actor:, open:)
     where(kind: SUPERSEDABLE_KINDS, state: "failed", merge_sha: nil).order(:id).filter_map do |earlier|
-      next if earlier.approved_at && !earlier.checks_main? && !open.include?(earlier.pr_number)
+      next if earlier.approved_at && !earlier.of_main? && !open.include?(earlier.pr_number)
 
       later = where(target_path: earlier.target_path).where("id > ?", earlier.id).order(:id).first or next
       transaction do
@@ -1063,7 +1076,7 @@ class ChangeRequest < ApplicationRecord
   end
 
   # The failed changes plan_again? is true of, in SQL (the top bar's bell, TOPBAR-BELL).
-  scope :plan_again, -> { where(state: "failed").where.not(kind: LEGACY_KINDS).where("merge_sha IS NOT NULL OR (pr_number IS NOT NULL AND (approved_at IS NOT NULL OR replan_head_sha IS NOT NULL)) OR (kind = 'access_list' AND apply_run_id IS NOT NULL) OR (joined_from IS NOT NULL AND approved_at IS NULL)") }
+  scope :plan_again, -> { where(state: "failed").where.not(kind: LEGACY_KINDS).where("merge_sha IS NOT NULL OR (pr_number IS NOT NULL AND (approved_at IS NOT NULL OR replan_head_sha IS NOT NULL)) OR (kind = 'access_list' AND apply_run_id IS NOT NULL) OR (kind = 'put_back' AND touched_at IS NOT NULL) OR (joined_from IS NOT NULL AND approved_at IS NULL)") }
 
   def plan_again!(actor:)
     self.class.transaction do
@@ -1150,10 +1163,11 @@ class ChangeRequest < ApplicationRecord
   # its approval is cleared and Plan again isn't offered. Failed for good, unmerged, its pull request is closed by a
   # worker run, whatever its kind (CHANGE-PR-CLEANUP).
   # A rename whose Terraform is all done isn't failed by what is left of it (RenameChange#end_rename!).
-  def failed!(from:, message:, final: false)
+  # put_back_root: the root its plan found to differ from main, which is put back first (APPLY-MAIN).
+  def failed!(from:, message:, final: false, put_back_root: nil)
     return end_rename!(message) if from == "applying" && rename_applied?
 
-    values = { state: "failed", failure: message.to_s.first(1000), updated_at: Time.current }
+    values = { state: "failed", failure: message.to_s.first(1000), put_back_root:, updated_at: Time.current }
     values.merge!(APPROVAL_CLEARED) if final && !merged?
     failed = self.class.where(id:, state: from).update_all(values).positive?
     if failed && !reload.plan_again?
@@ -1216,6 +1230,7 @@ class ChangeRequest < ApplicationRecord
 
   # Malformed files leave it empty: files_are_generated_files says why.
   def set_target_path
+    return self.target_path = "put_back/#{root}" if puts_back?
     return self.target_path = (files_shaped? ? "access_list/#{access_list.to_h['name']}" : nil) if kind == "access_list"
 
     self.target_path = files_shaped? ? paths.first : nil
@@ -1248,6 +1263,7 @@ class ChangeRequest < ApplicationRecord
     return root_deletion_matches(shape) if kind == "tenant_root"
     return access_list_matches(shape) if kind == "access_list"
     return access_control_matches(shape) if kind == "access_control"
+    return put_back_matches(shape) if puts_back?
 
     errors.add(:files, "must create an instance from an image for a request") if kind == "request" && files.first.dig("write", "image_ovf").blank?
     tenant_file_matches if kind == "tenant"
@@ -1327,6 +1343,14 @@ class ChangeRequest < ApplicationRecord
     return errors.add(:files, "must list the addresses as the console takes them") unless addresses?(values["addresses"]) && values["addresses"].any?
 
     errors.add(:files, "must name the tenant roots that use the list") unless values["roots"].is_a?(Array) && values["roots"].any? && (values["roots"] - Tenants::Roots.vm).empty? && values["roots"].first == root
+  end
+
+  # Put it back: no file, only the instance it was asked for on, if any.
+  def put_back_matches(shape)
+    values = files.first["put_back"]
+    return if shape == [ [ "put_back" ] ] && values.is_a?(Hash) && values.keys == [ "name" ] && (values["name"].nil? || Generated::InstanceFile::NAME.match?(values["name"].to_s))
+
+    errors.add(:files, "must only say which instance it was asked for on, for a put_back")
   end
 
   # Instances' access-control files, written or deleted, then the variables.tf of roots it adds or takes Access out of,

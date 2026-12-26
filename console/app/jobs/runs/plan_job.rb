@@ -23,6 +23,7 @@ module Runs
         # The network project has OPNsense's rules and the host root tenants' port groups; neither has VMs (ADR 0016, 0021).
         unless Tenants::Roots.without_vms?(run.root)
           Runs::InstanceSync.new(run:, tenant: run.root, plan:, now: Time.current, repo: workspace.join("repo")).call
+          Tenant.where(key: run.root).update_all(drift: plan.drift_elsewhere, updated_at: Time.current) # the rest of its root (APPLY-MAIN)
           # Its volumes, attached or not, for the Disks screen (VOLUME-DISKS).
           Runs::VolumeSync.new(run:, tenant: run.root, plan:, now: Time.current, repo: workspace.join("repo")).call
           read_volume_sizes(run, log)

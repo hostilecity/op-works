@@ -32,6 +32,8 @@ class ChangeRequestsController < ApplicationController
 
   def approve
     if @change.approve!(actor: Current.operator, plan_hash: params[:plan_hash], power_off: params[:power_off] == "1")
+      return redirect_to(change_request_path(@change), notice: "Approved. #{ChangeTitle.new(@change).doing}.") if @change.puts_back?
+
       redirect_to change_request_path(@change), notice: @change.checks_main? ? "Approved. The worker applies main with Ansible." : "Approved. The worker merges the pull request and applies the merged commit."
     else
       redirect_to change_request_path(@change), alert: OTHER_PLAN
@@ -128,7 +130,7 @@ class ChangeRequestsController < ApplicationController
   # What may have changed since the plan: a volume in use, what a rebuild loses, and a move's, a rename's or a legacy tenant's own
   # refusals (ADR 0023 points 3 and 5). The reason, and nothing approved. approve! checks a deletion once more under the request lock.
   def refuse_rechecked
-    reason = @change.volume_in_use || @change.rebuild_unconfirmed || @change.move_refusal || (@change.rename_refusal if @change.waiting_for_approval?) || (@change.root_deletion_refusal if @change.waiting_for_approval?) || @change.unreached_check or return
+    reason = @change.volume_in_use || @change.rebuild_unconfirmed || @change.move_refusal || (@change.rename_refusal if @change.waiting_for_approval?) || (@change.root_deletion_refusal if @change.waiting_for_approval?) || @change.unreached_check || @change.put_back_refusal or return
     redirect_to change_request_path(@change), alert: "Nothing was approved: #{reason}"
   end
 

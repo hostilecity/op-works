@@ -22,3 +22,11 @@ At least six refusals tell the owner to "apply main", and an instance's drift sa
 - **A tenant that differs gets the same card and button** on its own page.
 - **A merged change that was never applied doesn't get it:** it has Try again on its own page.
 - **Network rules come later.**
+
+## Built
+
+- **The change** is of kind `put_back` (`PutBackRequest`), on the tenant's root, with no file, branch or pull request. One is open for a tenant at a time.
+- **What it is offered for:** drift the last plan found and applying `main` puts right. Something changed outside that `main` doesn't set is shown without the button. The rest of a tenant's root (volumes, tunnels) is recorded by the hourly plan too (`tenants.drift`).
+- **`main` ahead of what was applied:** a console change that is merged and not applied is named, and the button waits for it. Anything else on `main`, such as an edit by hand, is in the plan, and the change's page says that it was never applied.
+- **An instance that is off** is refused, before the plan, at the plan and again at the apply: the provider starts a VM once it has changed it.
+- **The refusals:** a volume's Grow and Delete, a rebuild, and Cloudflare Access changes say what to put back and link to the button. It doesn't apply in four places, so the words are different there: once the refused change is merged, the rest is put right by hand; the network rules (later); and the two about deleting a legacy tenant, whose root is fixed by hand.
