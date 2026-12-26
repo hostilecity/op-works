@@ -32,7 +32,7 @@ MACS = {"build": "00:50:56:00:00:01", "clone": "00:50:56:00:00:02"}
 BUILD_DISK_GB = 15  # as the template's
 INSTALL_WAIT = 30 * 60
 QUESTION = ("Only asked in CI", ["installed-from", "autoinstall-asked", "packer-first-sign-in", "live-ssh-port", "live-address", "shutdown-command", "clone-test-boot", "clone-user-data", "hardened-restart", "hardened-updates", "hardened-firewall", "hardened-sources", "hardened-prompt", "hardened-unwanted", "hardened-snaps",
-                                  "hardened-needrestart", "hardened-news", "hardened-umask", "hardened-pwquality",
+                                  "hardened-needrestart", "hardened-news", "hardened-umask", "hardened-pwquality", "hardened-kept", "hardened-time", "hardened-again",
                                   "sources-installer-file", "sources-no-file", "sources-preserved", "pro-attach-assume-yes", "pro-attach-options", "pro-detach-assume-yes"])
 
 KEYS = {" ": "spc", "-": "minus", "/": "slash", ".": "dot", "=": "equal", "'": "apostrophe", ";": "semicolon", ":": "shift semicolon", "_": "shift minus"}
@@ -410,6 +410,11 @@ def hardened(run, facts):
     facts["hardened-restart"] = f"it came back; failed units: {', '.join(failed) or 'none'}"
     facts["hardened-updates"] = ssh(run, "sudo unattended-upgrade --dry-run --debug 2>&1 | grep -i '^allowed origins'", timeout=600)[1].strip()
     facts.update(re.findall(r"^fact ([\w-]+): (.*)$", ssh(run, "sudo", "sh", "-s", "hardened", script=KIT / "guest.sh")[1], re.M))
+    said = spike.harden(run)[1]
+    recap = re.search(r"changed=\d+.*?failed=\d+.*?ignored=\d+", said)
+    facts["hardened-again"] = " ".join(recap[0].split()) if recap else "it didn't reach its end"
+    changed = re.findall(r"^TASK \[([^\]]*)\][^\n]*\n(?:(?!^TASK )[^\n]*\n)*?changed: ", said, re.M)
+    facts["hardened-again"] += f": {'; '.join(changed)}" if changed else ""
     facts["hardened-firewall"] = ssh(run, "sudo nft list chain inet filter input | grep -E 'policy|dport' | tr -s '\\t\\n' ' '; echo \"; ufw $(systemctl is-active ufw)\"")[1].replace("\n", " ").strip()
     said = ssh(run, "sudo sh -c 'systemctl status --no-pager --lines=15 $(systemctl --failed --no-legend --plain | cut -d\" \" -f1); auditctl -s; ls /etc/ssh/sshd_config.d /etc/netplan /etc/cloud/cloud.cfg.d; ss -tulnH'")[1]
     with open(OUT / "clone.txt", "a") as record:
