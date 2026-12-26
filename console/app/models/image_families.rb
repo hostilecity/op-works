@@ -3,13 +3,17 @@
 module ImageFamilies
   KEY = /\A[a-z][a-z0-9]{1,15}\z/
   OSES = %w[debian ubuntu].freeze
-  # What Runs::ImageBuildJob can build so far: UBI-TEMPLATE adds ubuntu. An enabled family of another OS is refused at
-  # boot, so the schedule never queues a build that can only fail.
-  BUILDS = %w[debian].freeze
+  # What Runs::ImageBuildJob can build. An enabled family of another OS is refused at boot, so the schedule never queues a
+  # build that can only fail.
+  BUILDS = %w[debian ubuntu].freeze
   VERSION_NUMBER = /\A\d+\.\d+\.\d+\z/
 
   Family = Data.define(:key, :label, :os, :release, :guest_id, :template, :support_ends, :enabled, :fleet_agent_since, :free_needed_gb) do
+    # On: built every Sunday, watched by the alerts, and its images can be promoted and used.
     def enabled? = enabled
+
+    # What the worker can build when asked, on or off.
+    def buildable? = BUILDS.include?(os)
 
     # Past its support end: not offered for new VMs, and its VMs are warned about.
     def supported?(on: Date.current) = on <= support_ends
@@ -38,8 +42,10 @@ module ImageFamilies
 
   def enabled = all.values.select(&:enabled?)
 
-  # The keys Runs::ImageBuildJob accepts: the enabled families.
   def enabled_keys = enabled.map(&:key)
+
+  # The keys Runs::ImageBuildJob accepts. One that is off builds only when somebody asks.
+  def buildable_keys = all.values.select(&:buildable?).map(&:key)
 
   # The families a guest ID can only mean one of, guest ID => key (a request or a plan never needs it; kept for the
   # backfill of hand-built VMs, which leaves a shared ID unknown).
@@ -50,7 +56,7 @@ module ImageFamilies
   # console's image has no images/ folder (the worker clones the repository to build).
   def check!
     all.each_value do |family|
-      raise ArgumentError, "config/image_families.yml #{family.key}: #{family.os} images can't be built yet, so it can't be enabled" if family.enabled? && !BUILDS.include?(family.os)
+      raise ArgumentError, "config/image_families.yml #{family.key}: #{family.os} images can't be built yet, so it can't be enabled" if family.enabled? && !family.buildable?
     end
     used = (Image.distinct.pluck(:family) + Instance.where.not(family: nil).distinct.pluck(:family)).uniq - keys
     raise ArgumentError, "config/image_families.yml no longer has #{used.sort.to_sentence}, which images or instances still use: retire them first" if used.any?
@@ -71,7 +77,7 @@ module ImageFamilies
     bad.("the key must be 2 to 16 lowercase letters and digits, starting with a letter") unless KEY.match?(key)
     bad.("os must be one of #{OSES.join(', ')}") unless OSES.include?(values[:os].to_s)
     bad.("guest_id must be a vSphere guest ID") unless Generated::InstanceFile::GUEST_ID.match?(values[:guest_id].to_s)
-    bad.("template must be a .pkr.hcl file in images/") unless values[:template].to_s.match?(/\A[a-z0-9_-]+\.pkr\.hcl\z/)
+    bad.("template must be a .pkr.hcl file in images/, or in a folder there") unless values[:template].to_s.match?(%r{\A([a-z0-9_-]+/)?[a-z0-9_-]+\.pkr\.hcl\z})
     bad.("enabled must be true or false") unless [ true, false ].include?(values[:enabled])
     support = values[:support_ends]
     support = Date.iso8601(support.to_s) unless support.is_a?(Date)

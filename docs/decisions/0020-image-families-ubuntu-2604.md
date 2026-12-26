@@ -68,9 +68,11 @@ The weekly schedule queues one build per enabled family, Debian first. "Build no
 
 Builds run one at a time because `Runs::ImageBuildJob` gets a concurrency limit of one (Solid Queue's `limits_concurrency`, keyed `image_build`, lasting longer than a build and its test boot), not because of the `images.build` advisory lock: that lock only guards queueing. `Image.build!` refuses a second build for the same family, and queues one for another family, which waits; it is never skipped. Each family keeps its own version sequence (`ubuntu2604-2026-w49`).
 
+*(Owner, 2026-12-25: Ubuntu has a Build now button on Images, and a Debian build may start while an Ubuntu one is running. UBI-TEMPLATE's spec has how it is built.)*
+
 ### 3. Ubuntu is installed by autoinstall, served like the preseed
 
-`images/ubuntu2604.pkr.hcl` boots the live ISO in BIOS mode, like Debian. GRUB's boot line gets `autoinstall ds=nocloud;s=http://<preseed server>/<random>/`. The worker writes `user-data` and `meta-data` into a random folder on the existing `preseed` accessory (P3-BUILD), and removes them when the build ends; the worker's start-up sweep also removes any such folder left by a killed build. Hand builds use Packer's HTTP server, as for Debian.
+`images/ubuntu2604/ubuntu2604.pkr.hcl` boots the live ISO in BIOS mode, like Debian. GRUB's boot line gets `autoinstall ds=nocloud;s=http://<preseed server>/<random>/`. The worker writes `user-data` and `meta-data` into a random folder on the existing `preseed` accessory (P3-BUILD), and removes them when the build ends; the worker's start-up sweep also removes any such folder left by a killed build. Hand builds use Packer's HTTP server, as for Debian.
 
 The autoinstall pins the parts that make the image what fleet-cmdb assumes:
 
@@ -107,7 +109,7 @@ The role's README maps each task to the CIS Ubuntu Linux 26.04 LTS benchmark (v1
 
 `generalize.sh` checks `/etc/os-release` and also does the following on Ubuntu:
 
-- **cloud-init leftovers.** Removes the installer's cloud-init files, which would otherwise override `datasource_list: [VMware, None]`: `99-installer.cfg`, `00-subiquity-disable-cloudinit-networking.cfg` and `20-disable-cc-dpkg-grub.cfg`, which `cloud-init clean` takes away through the installer's own hook, and `curtin-preserve-sources.cfg`. Its setting stays, in a file of our own (`apt: preserve_sources_list: true`): without it, a first boot writes backports and multiverse back.
+- **cloud-init leftovers** (names as measured, UBI-SPIKE, 2026-12-25). Removes the installer's cloud-init files, which would otherwise override `datasource_list: [VMware, None]`: `99-installer.cfg`, `00-subiquity-disable-cloudinit-networking.cfg` and `20-disable-cc-dpkg-grub.cfg`, which `cloud-init clean` takes away through the installer's own hook, and `curtin-preserve-sources.cfg`. Its setting stays, in our own `90-apt-sources.cfg` (`apt: preserve_sources_list: true`): without it, a first boot writes backports and multiverse back.
 - **Networking.** Replaces the installer's netplan file with one that matches any `en*` interface by name with DHCP. The installer's file may name the build VM's MAC address, and then a clone would come up with no network.
 
 `base.sh` and `generalize.sh` must work with Ubuntu's uutils and `sudo-rs` (`visudo -cf` is `visudo-rs`). UBI-SPIKE runs them on 26.04 before anything else is built on them.

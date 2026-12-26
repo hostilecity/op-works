@@ -104,7 +104,7 @@ class VmRequest
   # The family's promoted image (FR-3.3), else console.yml's default_image from before the first promotion, which is
   # Debian 13's.
   def self.image(family = FAMILY)
-    promoted = Image.default(family)
+    promoted = Image.offered(family)
     return { label: promoted.version, ovf_path: promoted.ova_path } if promoted
 
     Rails.configuration.x.console[:default_image].to_h.symbolize_keys.slice(:label, :ovf_path)

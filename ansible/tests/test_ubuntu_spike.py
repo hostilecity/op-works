@@ -18,6 +18,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
+import yaml
+
 KIT = Path(__file__).resolve().parents[2] / "images/spike-ubuntu2604"
 SPEC = importlib.util.spec_from_file_location("ubuntu_spike", KIT / "spike.py")
 spike = importlib.util.module_from_spec(SPEC)
@@ -423,9 +425,33 @@ class CiTest(unittest.TestCase):
         self.assertEqual(waits, [10, 5, 10, 15])
         self.assertEqual(line, "clinux /casper/vmlinuz autoinstall ipv6.disable=1 systemd.mask=open-vm-tools.service systemd.mask=ssh.service systemd.mask=ssh.socket 'spike=a;b' ---\ninitrd /casper/initrd\nboot\n")
 
-    def test_it_adds_the_real_templates_address_over_http(self):
+    def test_it_types_the_images_own_boot_command_over_http(self):
         url = "http://192.0.2.1:40123/0123456789abcdef0123456789abcdef/"
-        self.assertIn(f" 'spike=a;b' 'ds=nocloud;s={url}' ---\n", self.typed(url)[1])
+        waits, line = self.typed(url)
+        self.assertEqual(waits, [10, 5, 10, 15])
+        self.assertEqual(line, f"clinux /casper/vmlinuz autoinstall ipv6.disable=1 systemd.mask=open-vm-tools.service systemd.mask=ssh.service systemd.mask=ssh.socket 'ds=nocloud;s={url}' ---\ninitrd /casper/initrd\nboot\n")
+
+    def test_it_answers_the_installer_with_the_images_own_autoinstall_and_a_key(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(self.ci, "OUT", Path(folder)), mock.patch.dict(sys.modules, crypt=mock.Mock(crypt=lambda _, salt: salt + "h" * 40)):
+            Path(folder, "key.pub").write_text("ssh-ed25519 AAAA build\n")
+            given = yaml.safe_load((self.ci.user_data("secret", "http") / "user-data").read_text())["autoinstall"]
+        self.assertTrue(given["identity"].pop("password").startswith("$6$"))
+        self.assertEqual(given["ssh"].pop("authorized-keys"), ["ssh-ed25519 AAAA build"])
+        own = yaml.safe_load((KIT.parent / "ubuntu2604/http/user-data.pkrtpl").read_text())["autoinstall"]
+        self.assertEqual(own["identity"].pop("password"), "${build_password_hash}")
+        self.assertEqual(given, own)
+
+    def test_it_looks_only_for_answers_that_it_asks_for(self):
+        asked = {name for _, names in [*spike.QUESTIONS, self.ci.QUESTION] for name in names}
+        self.assertEqual(set(self.ci.WANTED) - asked, set())
+
+    def test_the_images_template_takes_nothing_else_from_the_spikes(self):
+        """What both must say the same: the machine that CI's stands in for, and how long an install may take."""
+        own, spikes = [(KIT.parent / path).read_text() for path in ("ubuntu2604/ubuntu2604.pkr.hcl", "spike-ubuntu2604/ubuntu2604-spike.pkr.hcl")]
+        for setting in ("firmware", "CPUs", "RAM", "disk_controller_type", "network_card", "ip_wait_timeout", "ssh_timeout", "ssh_handshake_attempts", "boot_wait"):
+            found = [re.search(rf"^ +{setting} += ([^#\n]*?) *(?:#.*)?$", text, re.M)[1] for text in (own, spikes)]
+            self.assertEqual(found[0], found[1], setting)
+        self.assertRegex(own, r'variable "disk_gb" \{[^}]*default     = 15\n')
 
     def test_it_never_changes_the_network_of_anything_but_a_runner(self):
         with mock.patch.dict(os.environ, GITHUB_ACTIONS=""), mock.patch.object(self.ci, "sudo") as sudo, self.assertRaises(spike.Stop):

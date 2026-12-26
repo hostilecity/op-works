@@ -33,6 +33,11 @@ images/*.pkrvars.hcl
 # The Ubuntu spike (docs/runbooks/ubuntu-spike.md): its image, key, state and answers.
 images/spike-ubuntu2604/out/
 !images/spike-ubuntu2604/*.pkr.hcl
+# Ubuntu's own template (UBI-TEMPLATE) and what a build leaves beside it.
+!images/ubuntu2604/*.pkr.hcl
+images/ubuntu2604/*.pkrvars.hcl
+images/ubuntu2604/manifest.json
+images/ubuntu2604/output/
 images/manifest.json
 images/output/
 

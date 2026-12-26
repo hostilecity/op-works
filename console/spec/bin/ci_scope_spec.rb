@@ -240,7 +240,7 @@ RSpec.describe "bin/ci-scope" do
     "spec/jobs/backup_folder_spec.rb" => { 'Rails.root.join("../ansible/roles/backup_agent")' => "ansible/roles/backup_agent/**/*" },
     "spec/jobs/service_change_jobs_spec.rb" => { 'Rails.root.join("../ansible/roles")' => CATALOG },
     "spec/jobs/volume_change_jobs_spec.rb" => { 'Rails.root.join("../ansible/roles/#{role}/meta/console.yml")' => CATALOG },
-    "spec/models/image_families_spec.rb" => { 'Rails.root.join("../images", _1.template)' => "images/*.pkr.hcl" },
+    "spec/models/image_families_spec.rb" => { 'Rails.root.join("../images", family.template)' => "images/{,*/}*.pkr.hcl" },
     "spec/models/postgres_read_spec.rb" => { 'Rails.root.join("../ansible/sql")' => "ansible/sql/*.sql" },
     "spec/models/reboot_request_spec.rb" => { 'Rails.root.join("..").glob("tf-config/{projects,tenants}/*/instance_console.tf")' => "tf-config/{projects,tenants}/*/instance_console.tf" },
     "spec/models/service_catalog_spec.rb" => { "repo" => CATALOG },

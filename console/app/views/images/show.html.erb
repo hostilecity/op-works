@@ -44,7 +44,7 @@
         <% if @image.retired? %><%= kv.("Retired", "#{clock(@image.retired_at)}: nothing used it, so its file was deleted") %><% end %>
         <%= kv.("Used by", (pluralize(@image.instance_count, "instance") if @image.built?)) %>
         <%= kv.("Fleet agent", @image.agent_version ? "fleet-agent #{@image.agent_version}" : ("Not recorded" if @image.built?)) %>
-        <%= kv.("Schedule", "Sundays at 03:00 UTC, one build at a time") %>
+        <% if @image.offered? %><%= kv.("Schedule", "Sundays at 03:00 UTC, one build at a time") %><% end %>
         <%= kv.("Kept", "While an instance or new instances use it, else for #{pluralize(Image.retention.in_weeks.to_i, 'week')}") %>
       </dl>
       <%= render layout: "shared/details", locals: { title: "Files and checksums", id: "image_files" } do %>

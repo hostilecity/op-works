@@ -1,7 +1,12 @@
 module Runs
-  # The weekly image (P3-BUILD, FR-3.1, ADR 0005): packer build of images/ at main's current commit, for one image family
-  # (ADR 0020), from its latest point release. It records what was built on an Image. One build at a time: the queue
-  # holds the next family's until this one ends (limits_concurrency), whatever the runs queue's threads.
+  # The weekly image (P3-BUILD, FR-3.1, ADR 0005): packer build of images/, or of a family's folder there, at main's
+  # current commit, for one image family (ADR 0020), from its latest point release. It records
+  # what was built on an Image. The weekly families build one at a time: the queue holds the next one's until this one ends
+  # (limits_concurrency), whatever the runs queue's threads.
+  #
+  # - **A family that is off** builds only when somebody asks (Images, Build now), and gives way to the weekly ones: it waits
+  #   while one of theirs runs, and theirs never waits for it. It has a queue key of its own, starts only with room left for
+  #   theirs too, and cleans up only its own family's old images. What it needs is checked before anything is made (ready!).
   #
   # - **The ISO** (Runs::ImageSource). Its SHA-256 is read from the OS's SHA256SUMS over HTTPS before the build (Ubuntu's
   #   list is signed, and its signature is checked against the key in images/keys) and handed to Packer, which checks the
@@ -16,7 +21,7 @@ module Runs
   #   the log, and never stored (R93-3).
   # - **Network.** The build VM and the test boot's are on the legacy protected port group, or the one IMAGE_BUILD_NETWORK
   #   names: a tenant of their own (docs/runbooks/image-tenant.md). A named one is checked before each build, from a
-  #   throwaway VM made from an image there is already: a build that can't reach its preseed or Debian's mirror would
+  #   throwaway VM made from an image there is already: a build that can't reach its preseed or its OS's mirror would
   #   otherwise only stop when Packer has waited half an hour for it.
   # - **Output.** The OVA lands on the worker's volume (storage/images/<version>/), and its SHA-256 is checked again
   #   after packing. A failed build removes its partial output, and Packer removes the build VM (-on-error=cleanup).
@@ -32,12 +37,12 @@ module Runs
     include TerraformWork
 
     job_type "image_build"
-    parameter :image, :choice, in: -> { ImageFamilies.enabled_keys }
+    parameter :image, :choice, in: -> { ImageFamilies.buildable_keys }
 
     PACKER_TIMEOUT = 3.hours
     # Solid Queue holds this from the moment a build is queued, so it covers time waiting in the queue too. Should one
     # outlast it, perform still waits for the running build rather than failing (BUSY_RETRY).
-    limits_concurrency to: 1, key: ->(*) { "image_build" }, duration: 12.hours
+    limits_concurrency to: 1, key: ->(run_id) { self.class.weekly?(run_id) ? "image_build" : "image_build:#{Run.find(run_id).parameters['image']}" }, duration: 12.hours
     BUSY_RETRY = 5.minutes
 
     # cloudflare: the test boot's Terraform configures its provider (modules/vm), though the test VM gets no record.
@@ -55,7 +60,10 @@ module Runs
     # a mismatch counts only when no provisioning ran, so a guest's output can't pass for one (review R93-5).
     CHECKSUM_MISMATCH = "^==> [a-z0-9.-]+: .*checksums? (did not|didn't) match"
     PROVISIONED = "^==> [a-z0-9.-]+: (Provisioning with|Uploading)"
-    # The test boot (P3-GATES): its disk is bigger than the image's 10 GB, so the root filesystem must grow.
+    # Its words when the build VM's tools never told the host an address (ip_wait_timeout).
+    NO_ADDRESS_YET = "timeout waiting for IP address".freeze
+    # The test boot (P3-GATES): its disk is bigger than any image's (Debian's has 10 GB, Ubuntu's 15), so the root
+    # filesystem must grow.
     TEST_ROOT = "repo/tf-config/test-boot".freeze
     TEST_DISK_GB = 20
     TEST_TIMEOUT = 20.minutes
@@ -68,9 +76,12 @@ module Runs
     GATES = { "boots" => "Boots", "cloud_init" => "cloud-init completes", "disk" => "Disk grows", "agent" => "Agent release verifies",
               "cleanup" => "Test instance removed" }.freeze
 
+    # Whether the run builds one of the families that Sunday's schedule does.
+    def self.weekly?(run_id) = ImageFamilies.enabled_keys.include?(Run.find(run_id).parameters["image"])
+
     # A family's build that reaches a thread while another build runs stays queued and is tried again, as during a deploy.
     def perform(run_id)
-      return retry_job(wait: BUSY_RETRY) if Run.where(job_type: "image_build", state: "running").where.not(id: run_id).exists?
+      return retry_job(wait: BUSY_RETRY) if busy?(run_id)
 
       super
     end
@@ -82,15 +93,14 @@ module Runs
     end
 
     def execute(run, log)
-      raise Runs::Failure.new("refused", "another image build is running: one at a time") if Run.where(job_type: "image_build", state: "running").where.not(id: run.id).exists?
+      raise Runs::Failure.new("refused", "another image build is running: one at a time") if busy?(run.id)
 
       family = ImageFamilies.fetch(run.parameters.fetch("image"))
-      raise Runs::Failure.new("refused", "#{family.label} builds arrive with UBI-TEMPLATE: only Debian images build so far") unless ImageFamilies::BUILDS.include?(family.os)
-
       source = Runs::ImageSource.for(family)
       http = preseed_address
       @network = image_network
       enough_space!(family)
+      ready!(run, family, source, log) unless family.enabled?
       named = nil
       image = Image.create!(version: Image.next_version(family.key, on_disk: IMAGES.().glob("*").map { _1.basename.to_s }), family: family.key, build_run: run)
       log.console("Building #{image.version}.")
@@ -117,7 +127,7 @@ module Runs
           log.console("Built #{image.version}: it passed every gate.")
         end
       end
-      retire_unused(log, named) # after the build is recorded: a retirement error never fails it (R114-5)
+      retire_unused(log, named, family) # after the build is recorded: a retirement error never fails it (R114-5)
     end
 
     # When the worker starts: removes what builds a stopped worker left on the volume, an image folder no built Image
@@ -159,15 +169,35 @@ module Runs
       raise Runs::Failure.new("error", "IMAGE_BUILD_NETWORK isn't a port group's name (console/README.md, Deploy)")
     end
 
-    # An ISO, the exported disk and the OVA packed from it (R93-7), by family.
+    # Whether another build runs that this one waits for: any, for a family that is off; only the weekly families', for one
+    # of them.
+    def busy?(run_id)
+      running = Run.where(job_type: "image_build", state: "running").where.not(id: run_id)
+      self.class.weekly?(run_id) ? running.where("parameters ->> 'image' IN (?)", ImageFamilies.enabled_keys).exists? : running.exists?
+    end
+
+    # For a family that is off: that main has what its build reads, before an image is recorded or anything is downloaded.
+    def ready!(run, family, source, log)
+      in_workspace(run) do |workspace|
+        clone(log, workspace)
+        needs = [ family.template, *source.needs.map { Pathname(family.template).dirname.join(_1).to_s } ].map { "images/#{_1}" }
+        missing = needs.reject { workspace.join("repo", _1).file? }
+        raise Runs::Failure.new("error", "main has no #{missing.map { Pathname(_1).cleanpath.to_s }.to_sentence}, which a #{family.label} build needs. Merge it, then build again") if missing.any?
+      end
+    end
+
+    # An ISO, the exported disk and the OVA packed from it (R93-7), by family. One that is off leaves the weekly families'
+    # room too, since one of theirs may start meanwhile.
     def enough_space!(family)
       FileUtils.mkdir_p(self.class::IMAGES.())
       out, status = Open3.capture2("df", "-Pk", self.class::IMAGES.().to_s)
       free_kb = status.success? ? out.lines.last.to_s.split[3].to_i : 0
       free_gb = free_kb / 1024 / 1024
-      return if free_gb >= family.free_needed_gb
+      needed = family.free_needed_gb + (family.enabled? ? 0 : ImageFamilies.enabled.map(&:free_needed_gb).max.to_i)
+      return if free_gb >= needed
 
-      raise Runs::Failure.new("error", "the worker's volume has #{free_gb} GB free; #{family.label} needs #{family.free_needed_gb} GB to build: remove old OVAs from storage/images")
+      also = ", with room for a weekly build beside it" if needed > family.free_needed_gb
+      raise Runs::Failure.new("error", "the worker's volume has #{free_gb} GB free; #{family.label} needs #{needed} GB to build#{also}: remove old OVAs from storage/images")
     end
 
     # Packer keeps every ISO it downloads, each family's in its own folder. Only the newest point release's is needed again:
@@ -189,10 +219,11 @@ module Runs
     # build ends. Rendered from the template at the commit with the one value it takes: the build password's SHA-512 crypt hash.
     def with_preseed(dir, http, source)
       template = dir.join(source.template)
-      raise Runs::Failure.new("error", "the repository has no images/#{source.template}") unless template.file?
+      shown = Pathname("images").join(source.family.template).dirname.join(source.template)
+      raise Runs::Failure.new("error", "the repository has no #{shown}") unless template.file?
 
       text = template.read.gsub("${build_password_hash}") { @build_password.crypt("$6$#{SecureRandom.alphanumeric(16)}$") }
-      raise Runs::Failure.new("error", "images/#{source.template} takes only build_password_hash") if text.include?("${") || text.include?("%{")
+      raise Runs::Failure.new("error", "#{shown} takes only build_password_hash") if text.include?("${") || text.include?("%{")
 
       name = SecureRandom.hex(16)
       source.answers(name, text).each do |file, content|
@@ -205,13 +236,14 @@ module Runs
       FileUtils.rm_rf([ self.class::PRESEEDS.().join(name), self.class::PRESEEDS.().join("#{name}.cfg") ]) if name
     end
 
-    # images/ at the commit, with nothing that would set Packer variables behind the worker's back: an auto-loaded
-    # variable file outranks the environment the passwords are given in.
+    # The folder of the family's template at the commit, images/ or one in it, where Packer runs, with nothing that would
+    # set Packer variables behind the worker's back: an auto-loaded variable file outranks the environment the passwords are given in.
     def images_dir(workspace, family)
-      dir = workspace.join("repo/images")
-      raise Runs::Failure.new("error", "the repository has no images/#{family.template}") unless dir.join(family.template).file?
+      template = workspace.join("repo/images", family.template)
+      raise Runs::Failure.new("error", "the repository has no images/#{family.template}") unless template.file?
 
-      auto = dir.glob("*.auto.pkrvars.{hcl,json}").map { "images/#{_1.basename}" }
+      dir = template.dirname
+      auto = dir.glob("*.auto.pkrvars.{hcl,json}").map { _1.relative_path_from(workspace.join("repo")).to_s }
       raise Runs::Failure.new("error", "#{auto.to_sentence} would set build variables from git: values come from the worker (ADR 0012)") if auto.any?
 
       dir
@@ -232,7 +264,8 @@ module Runs
       if checksum_mismatch?(started_after)
         raise Runs::Failure.new("check_failed", "the ISO's SHA-256 didn't match #{source.sums}: the build stopped before installing anything", exit_status: status)
       end
-      raise Runs::Failure.new("exit_status", "packer build exited with status #{status}", exit_status: status)
+      why = ": #{source.stalled}" if source.stalled && @run.log_lines.where("position > ?", started_after).where("text ~* ?", NO_ADDRESS_YET).exists?
+      raise Runs::Failure.new("exit_status", "packer build exited with status #{status}#{why}", exit_status: status)
     end
 
     # The VM access user, whom the image gives passwordless sudo (tasks/sudo.yml). Unset: the template's default.
@@ -324,8 +357,25 @@ module Runs
     # whatever happened. Records each gate on the image; a failed one fails the build, naming it.
     def test_boot!(image, workspace, log)
       name = "test-#{image.version}"
-      gates, destroyed = throwaway_vm(name, image, workspace, log, title: "Test boot")
+      source = Runs::ImageSource.for(ImageFamilies.fetch(image.family))
+      gates, destroyed = throwaway_vm(name, image, workspace, log, title: "Test boot") do |reader, report|
+        next unless source.checks_user_data? && report["cloud_init"] == "ok"
+
+        report["cloud_init"] = user_data_left(reader, name)
+      end
       record_gates!(image, gates.merge("cleanup" => destroyed ? "ok" : "#{name} couldn't be removed: remove it in the ESXi host client"))
+    end
+
+    # "ok", or that the VM's user data can still be read on the host: cloud-init writes over it in the first boot (redact),
+    # as it holds what a new instance is given. Never what it says.
+    def user_data_left(reader, name)
+      reading = reader.read(name, prefix: "userdata")
+      return "couldn't check that the user data was written over: the host has no #{name}" unless reading
+
+      left = reading.values["guestinfo.userdata"].to_s
+      [ "", "---" ].include?(left) ? "ok" : "the host can still read the user data it gave the instance: cloud-init didn't write over it"
+    rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
+      "couldn't check that the user data was written over: #{e.message}"
     end
 
     # What a build on IMAGE_BUILD_NETWORK needs, tried from a VM there and to it, and said plainly before Packer starts.
@@ -337,7 +387,9 @@ module Runs
 
       name = "check-#{image.version}"
       address = ssh = unread = nil
-      found, destroyed = throwaway_vm(name, from, workspace, log, title: "Network check", agent_version: image.agent_version, vars: [ "-var=check_preseed=#{http[:ip]}:#{http[:port]}" ]) do |reader|
+      found, destroyed = throwaway_vm(name, from, workspace, log, title: "Network check", agent_version: image.agent_version, vars: [ "-var=check_preseed=#{http[:ip]}:#{http[:port]}" ]) do |reader, report|
+        next unless report["reach"]
+
         address = reader.ipv4(name)
         ssh = address && ssh_opens?(address)
       rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
@@ -372,7 +424,7 @@ module Runs
     end
 
     # Makes a VM from the image with tf-config/test-boot, reads its report and destroys it, whatever happened. Returns
-    # [ what it reported, whether it is gone ]. The block runs once it has reported, while it is there.
+    # [ what it reported, whether it is gone ]. The block is given the report, which it may add to, while the VM is there.
     def throwaway_vm(name, image, workspace, log, title:, agent_version: image.agent_version, vars: [])
       root = workspace.join(TEST_ROOT)
       raise Runs::Failure.new("error", "the repository has no tf-config/test-boot: the image can't be test-booted") unless root.join("main.tf").file?
@@ -381,6 +433,7 @@ module Runs
       vsphere = @integrations["vsphere"].settings
       vars = [ *var_files(workspace, root), "-var=name=#{name}", "-var=image_ovf=#{image.ova_path}", "-var=disk_gb=#{self.class::TEST_DISK_GB}",
                *("-var=fleet_agent_version=#{agent_version}" if agent_version), *("-var=image_network=#{@network}" if @network), *vars,
+               *Runs::ImageSource.for(ImageFamilies.fetch(image.family)).test_boot_vars,
                "-var=vsphere_server=#{vsphere.fetch('server')}", "-var=vsphere_user=#{vsphere.fetch('user')}" ]
       env = terraform_env(workspace).compact # local state: no state bucket credential
       tool = terraform_tool(log)
@@ -389,7 +442,7 @@ module Runs
       before = @run.log_lines.unscope(:order).maximum(:position).to_i
       found = begin
         if tool.run([ "terraform", "apply", "-input=false", "-no-color", "-auto-approve", *vars ], env:, chdir: root.to_s, allow_failure: true).zero?
-          watch(name, vsphere, log, title).tap { |report| yield guest_reader(vsphere) if block_given? && report["reach"] }
+          watch(name, vsphere, log, title).tap { |report| yield guest_reader(vsphere), report if report["boots"] == "ok" }
         elsif @run.log_lines.where("position > ?", before).where("text LIKE ?", "%timeout waiting for an available IP address%").exists?
           { "boots" => NO_ADDRESS } # the vSphere provider's words: it waits five minutes for one, then fails the create
         else
@@ -483,8 +536,8 @@ module Runs
     # error is logged and leaves the build that just passed alone (R114-5).
     # named: the OVAs main's files name (images_named). After a restore from a backup (OPS-CONSOLE-RECOVERY) the records
     # may not know an instance that runs from one yet, and without its file no plan of its tenant works.
-    def retire_unused(log, named)
-      Image.retirable.each do |old|
+    def retire_unused(log, named, family)
+      Image.retirable(family: family.key).each do |old|
         next log.console("Kept #{old.version}: a file on main names it.") if named.include?(old.ova_path)
 
         folder = self.class::IMAGES.().join(old.version)

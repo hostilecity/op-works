@@ -1,9 +1,8 @@
 # UBI-SPIKE (#163): a hand build of Ubuntu 26.04 LTS on this standalone ESXi host, to learn what the real template
-# (UBI-TEMPLATE) needs. spike.py runs it (docs/runbooks/ubuntu-spike.md); the console doesn't. It is in its own folder so
+# (UBI-TEMPLATE) needs. That run is dropped (docs/runbooks/ubuntu-spike.md), and CI still takes its boot command from here. It is in its own folder so
 # its variables don't clash with debian13.pkr.hcl's.
 #
-# It runs images/'s base.sh and generalize.sh unchanged on purpose: guest.sh records what breaks under Ubuntu's sudo-rs
-# and uutils. The hardening role runs on the clone instead, where its failures can't stop the build.
+# It runs images/'s base.sh and generalize.sh as they are: guest.sh records what breaks under Ubuntu's sudo-rs and uutils. The hardening role runs on the clone instead, where its failures can't stop the build.
 
 packer {
   required_plugins {
@@ -198,7 +197,7 @@ build {
     destination = "/tmp/build-password"
   }
 
-  # Before base.sh changes anything: it replaces chrony with systemd-timesyncd and upgrades the kernel.
+  # Before base.sh changes anything: it upgrades the kernel.
   provisioner "shell" {
     execute_command = "sudo -n sh '{{ .Path }}' < /dev/null"
     inline = [

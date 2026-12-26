@@ -1,6 +1,6 @@
 # Images
 
-Packer builds the Debian 13 image that new VMs are deployed from (P0-IMAGE-LAYOUT, #12; [ADR 0005](../docs/decisions/0005-weekly-image-from-iso.md)). It replaces the manual "ISO Management" steps in the top-level README for new VMs. Existing VMs keep their OVF until they are rebuilt.
+Packer builds the images that new VMs are deployed from (P0-IMAGE-LAYOUT, #12; [ADR 0005](../docs/decisions/0005-weekly-image-from-iso.md)). This page is about Debian 13's unless it says otherwise; [Ubuntu 26.04](#ubuntu-2604-ubi-template) has its own section. They replace the manual "ISO Management" steps in the top-level README for new VMs. Existing VMs keep their OVF until they are rebuilt.
 
 ## What the image is
 
@@ -51,11 +51,29 @@ The passwords (vSphere's and the build user's) reach Packer through its environm
 
 The console records the build's facts on its Images page: the Debian release, the ISO and its SHA-256, the template commit, the OVA and its SHA-256 (checked again after packing), the package list (`packages.txt`, taken before `generalize.sh`), and the fleet agent release pinned in `tf-config/shared.tfvars`.
 
-**Each family builds its own way** (`Runs::ImageSource`), in `console/config/image_families.yml`'s order. An ISO is cached per family, and `free_needed_gb` is what its build needs free on the worker's volume. For Ubuntu 26.04 the worker takes the newest point release from `https://releases.ubuntu.com/26.04/SHA256SUMS`, once `gpgv` finds it signed by the key in `keys/ubuntu-cdimage.gpg`: "Ubuntu CD Image Automatic Signing Key (2012)", `8439 38DF 228D 22F7 B374 2BC0 D94A A3F0 EFE2 1092`, as [Ubuntu publishes it](https://ubuntu.com/tutorials/how-to-verify-ubuntu). Its installer reads a folder from the preseed server, `<32 hex>/user-data` and `meta-data`. Ubuntu's own template isn't here yet, so its builds are off (UBI-TEMPLATE).
+**Each family builds its own way** (`Runs::ImageSource`), in `console/config/image_families.yml`'s order. An ISO is cached per family, and `free_needed_gb` is what its build needs free on the worker's volume. For Ubuntu 26.04 the worker takes the newest point release from `https://releases.ubuntu.com/26.04/SHA256SUMS`, once `gpgv` finds it signed by the key in `keys/ubuntu-cdimage.gpg`: "Ubuntu CD Image Automatic Signing Key (2012)", `8439 38DF 228D 22F7 B374 2BC0 D94A A3F0 EFE2 1092`, as [Ubuntu publishes it](https://ubuntu.com/tutorials/how-to-verify-ubuntu). Its installer reads a folder from the preseed server, `<32 hex>/user-data` and `meta-data`.
 
 **A worker stopped mid-build** (killed, or the host went down) leaves its build VM on the host, named after the image version (`debian13-<year>-w<week>`). Delete it in the ESXi host client. The console fails that build's image, and removes its partial output when the worker starts again.
 
 **The test boot** (P3-GATES, ADR 0014): after the build, the worker makes a throwaway VM, `test-<image version>`, from the OVA with `tf-config/test-boot`, reads the gates it reports through guestinfo, and destroys it. A worker stopped during the test, or the network check, leaves that VM: delete it in the ESXi host client too. A build whose test VM couldn't be destroyed fails, saying so.
+
+## Ubuntu 26.04 (UBI-TEMPLATE)
+
+`ubuntu2604/` has the template and its autoinstall. It has a folder of its own because Packer builds every template in the folder it runs in. The scripts, `files/`, `harden.yml` and the hardening role are the ones Debian's image uses. What differs:
+
+- **Installer:** the live server ISO, answered by `ubuntu2604/http/user-data.pkrtpl`. 4 GB of memory and a 15 GB disk.
+- **Disk:** GPT, so GRUB has a 1 MB partition of its own before the root.
+- **First boot:** `scripts/wait-first-boot.sh` waits for it to end before `base.sh`.
+- **Clock:** chrony over NTS, Ubuntu's own, not `systemd-timesyncd`.
+- **apt:** `90-apt-sources.cfg` keeps a clone's first boot from writing Ubuntu's default sources over the image's. User data with an `apt:` block must repeat its `preserve_sources_list: true`.
+- **Network:** `generalize.sh` writes `/etc/netplan/01-homelab.yaml`, DHCP on any `en*` card.
+- **Test boot:** the worker also checks that the host can't read the VM's user data any more.
+
+The family is off (`enabled: false`), so Sunday's schedule leaves it out and its images can't be promoted or used. Images, **Build now** still builds one when asked. Such a build gives way to Debian's: it isn't started while one of Debian's is queued or running, and Debian's never waits for it. It needs 20 GB free on the worker's volume, its own 12 and Debian's 8.
+
+[docs/runbooks/ubuntu-image.md](../docs/runbooks/ubuntu-image.md) is for the first one. The Ubuntu spike workflow installs from this template in a VM and fails when the image isn't right (`spike-ubuntu2604/ci.py`, `WANTED`).
+
+`ansible/tests/test_image_scripts.py` holds the shared scripts to what they do on Debian, command by command.
 
 ## Check a VM from the image (for #16)
 

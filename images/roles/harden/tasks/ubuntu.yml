@@ -144,7 +144,8 @@
       would also remove {{ harden_purged_kept | join(', ') }}. Nothing was removed.
     quiet: true
   vars:
-    harden_purged_kept: "{{ harden_purge.stdout | regex_findall('^Purg (\\S+)|^Remv (\\S+)', multiline=True) | flatten | intersect(harden_ubuntu_kept_packages) }}"
+    harden_purged: "{{ harden_purge.stdout | regex_findall('^(?:Purg|Remv) (\\S+)', multiline=True) }}"
+    harden_purged_kept: "{{ harden_purged | intersect(harden_ubuntu_kept_packages) }}"
 
 - name: Purge what an Ubuntu VM never needs
   ansible.builtin.apt:

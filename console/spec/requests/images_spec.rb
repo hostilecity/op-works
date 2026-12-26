@@ -104,17 +104,73 @@ RSpec.describe "Images", :signed_in, type: :request do
     expect(flash[:notice]).to include("Queued a Debian 13 build")
     post images_path(family: "debian13")
     expect(flash[:alert]).to eq("A Debian 13 build is already queued or running.")
-    expect { post images_path(family: "ubuntu2604") }.not_to(change { Run.count })
-    expect(flash[:alert]).to eq("Choose an image family that builds.")
     expect { post images_path }.not_to(change { Run.count })
+    expect(flash[:alert]).to eq("Choose an image family that builds.")
+    stub_const("ImageFamilies::BUILDS", %w[debian])
+    expect { post images_path(family: "ubuntu2604") }.not_to(change { Run.count })
     get images_path
-    expect(family("ubuntu2604").text.squish).to include("Not built, and not offered for new instances")
-    expect(family("ubuntu2604").at_css("button")).to be_nil
-    expect(facts_of("ubuntu2604")).not_to have_key("Next build")
+    expect(family("ubuntu2604").at_css(".fa").text.squish).to eq("Not offered for new instances")
     expect(page.at_css("form[action='#{images_path(family: 'debian13')}'] button")["disabled"]).to be_present
     Run.last.update_columns(state: "running", started_at: Time.current)
     get images_path
     expect(family("debian13").at_css("a.stt").text).to eq("Building now")
+  end
+
+  describe "a family that is off" do
+    before { allow_any_instance_of(Integration).to receive(:set_up?).and_return(true) }
+
+    def card = family("ubuntu2604").at_css(".fa").text.squish
+
+    it "builds only when asked, with no next build and nothing said of when" do
+      get images_path
+      expect(card).to eq("Not offered for new instances Build now")
+      expect(facts_of("ubuntu2604")).not_to have_key("Next build")
+      expect { post images_path(family: "ubuntu2604") }.to change { Run.where(job_type: "image_build").count }.by(1)
+      expect(Run.last).to have_attributes(state: "queued", started_by_label: operator.email, parameters: { "image" => "ubuntu2604" })
+      get images_path
+      expect(card).to eq("Not offered for new instances Queued Build now")
+      expect(family("debian13").at_css("button")["disabled"]).to be_nil
+      expect { post images_path(family: "debian13") }.to change { Run.where(job_type: "image_build").count }.by(1) # Debian's isn't held up
+    end
+
+    it "gives way to a weekly family's build, and says what isn't set up" do
+      debian = Image.build!(family: "debian13", actor: operator)
+      expect { post images_path(family: "ubuntu2604") }.not_to(change { Run.count })
+      expect(flash[:alert]).to eq("Debian 13 is building. Build Ubuntu 26.04 LTS when it's done.")
+      debian.update_columns(state: "succeeded", finished_at: Time.current)
+      allow_any_instance_of(Integration).to receive(:set_up?) { |integration| integration.provider != "vsphere" }
+      expect { post images_path(family: "ubuntu2604") }.not_to(change { Run.count })
+      expect(flash[:alert]).to eq("Set up #{Integration.for('vsphere').label} in Settings first.")
+    end
+
+    it "links to a build that stopped before it made an image, until the next" do
+      failed = Image.build!(family: "ubuntu2604", actor: operator)
+      failed.update_columns(state: "failed", failure_reason: "error", finished_at: Time.current)
+      get images_path
+      expect(family("ubuntu2604").at_css("a.stt")).to have_attributes(text: "Build didn't start").and(satisfy { _1["href"] == run_path(failed) })
+      Image.create!(**facts, family: "ubuntu2604", version: "ubuntu2604-2026-w47", state: "failed", build_run: failed, failure: "x")
+      get images_path
+      expect(family("ubuntu2604").css("a.stt").map(&:text)).to eq([ "Last build failed" ])
+    end
+
+    it "keeps its image out of everything that instances are made from" do
+      secret = enrol_second_factor(operator).first
+      image = Image.create!(**facts, family: "ubuntu2604", version: "ubuntu2604-2026-w47", state: "built", built_at: 1.day.ago)
+      get images_path
+      expect(builds["2026-w47"].last).to eq("Not offered")
+      get image_path(image)
+      expect(page.at_css("form[data-second-factor]")).to be_nil
+      expect(page.css("dt").map(&:text)).not_to include("Schedule")
+      post promote_image_path(image), params: { second_factor_code: totp_code(secret) }
+      expect(flash[:alert]).to eq("ubuntu2604-2026-w47 can't be promoted: Ubuntu 26.04 LTS isn't offered for new instances.")
+      expect(image.reload.promoted_at).to be_nil
+
+      image.update!(promoted_at: Time.current) # one promoted before its family was turned off
+      expect(Image.offered("ubuntu2604")).to be_nil
+      expect(VmRequest.image("ubuntu2604")[:ovf_path]).not_to eq(image.ova_path)
+      instance = Instance.create!(tenant: "legacy/fleet", name: "web-1", address: "module.web-1", ovf_path: image.ova_path, family: "ubuntu2604")
+      expect(RebuildRequest.new(instance:).image).to be_nil
+    end
   end
 
   describe "promotion (P3-PROMOTE, FR-3.3)" do

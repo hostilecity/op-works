@@ -1,7 +1,8 @@
-# The Ubuntu 26.04 spike without the ESXi host (UBI-SPIKE, #163): installs from Ubuntu's own ISO in a VM, with the autoinstall
-# on a CD and over HTTP, runs the image's scripts, starts a clone and tries the hardening role on it, and prints the answers
-# (images/spike-ubuntu2604/ci.py). It fails only when a question got no answer: read the answers in each job's summary or log.
-# docs/backlog/specs/ubi-spike.md records them, and docs/runbooks/ubuntu-spike.md says what is left for the host.
+# The Ubuntu 26.04 image without the ESXi host (UBI-SPIKE, #163; UBI-TEMPLATE, #166): installs from Ubuntu's own ISO in a VM,
+# runs the image's scripts, starts a clone and tries the hardening role on it, and prints the answers
+# (images/spike-ubuntu2604/ci.py). Over HTTP it installs from the image's own template (images/ubuntu2604), and fails when the
+# image isn't what it should be. From a CD it uses the spike's, and fails only when a question got no answer.
+# docs/backlog/specs/ubi-spike.md records them, and docs/runbooks/ubuntu-image.md says what is left for the host.
 #
 # On a pull request that changes the spike or what it runs, and by hand. On GitHub's hosted runners only: no secret, no
 # credential, and nothing of the homelab's is reached. Not a required check.
@@ -12,6 +13,7 @@ on:
     paths:
       - .github/workflows/ubuntu-spike.yml
       - images/spike-ubuntu2604/**
+      - images/ubuntu2604/**
       - images/scripts/**
       - images/files/**
       - images/roles/**

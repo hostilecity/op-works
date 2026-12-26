@@ -179,21 +179,7 @@ scripts() {
   fact generalize-removed "$(comm -23 "$DIR/base.txt" "$DIR/generalize.txt")"
   leftovers image
 
-  # The installer's own hook (/etc/cloud/clean.d/99-installer) takes its netplan file away in cloud-init clean, and
-  # 99-homelab.cfg stops cloud-init from writing another: without this, a clone has no network.
-  fact network-after-generalize "$(if grep -rq dhcp4 /etc/netplan 2> /dev/null; then echo 'still set up'; else echo 'none left: the spike writes its own'; fi)"
-  cat > /etc/netplan/01-homelab.yaml << 'NETPLAN'
-network:
-  version: 2
-  ethernets:
-    homelab:
-      match:
-        name: "en*"
-      dhcp4: true
-      dhcp-identifier: mac
-NETPLAN
-  chmod 0600 /etc/netplan/01-homelab.yaml
-  rm -f /etc/netplan/00-installer-config.yaml /etc/netplan/50-cloud-init.yaml
+  fact network-after-generalize "$(if grep -rq dhcp4 /etc/netplan 2> /dev/null; then echo 'set up by generalize.sh'; else echo 'none: a clone gets no address'; fi)"
   raw "netplan check" netplan generate
   fact kernel-after-base "$(installed 'linux-image-[0-9]*')"
   rm -f /var/log/spike-live.txt
