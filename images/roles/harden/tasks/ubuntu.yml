@@ -181,9 +181,10 @@
     regexp: '^\s*UMASK\s'
     line: "UMASK\t\t{{ harden_ubuntu_umask }}"
 
+# cracklib-runtime makes the dictionary they look in: without it they refuse every password.
 - name: Install the password checks
   ansible.builtin.apt:
-    name: libpam-pwquality
+    name: [libpam-pwquality, cracklib-runtime]
     state: present
     install_recommends: false
 

@@ -95,7 +95,7 @@ is 'Kept' "$(installed $kept | sort | tr '\n' ' ' | sed 's/ $//')" "$kept"
 is 'snapd that apt would install' "$(apt-cache policy snapd | sed -n 's/^ *Candidate: //p')" '(none)'
 is 'umask' "$(sed -n 's/^UMASK[[:space:]]*//p' /etc/login.defs)" '027'
 is 'Password checks in PAM' "$(grep -c '^password.*pam_pwquality.so' /etc/pam.d/common-password)" 1
-apt-get install -y -qq --no-install-recommends libpwquality-tools > /dev/null
+apt-get install -y -qq --no-install-recommends libpwquality-tools > /dev/null 2>&1
 for password in 'aB3$efgh' 'abcdefghijklmnopqrst' 'aB3$eeeeWq7!zXv'; do
   if printf '%s\n' "$password" | pwscore > /dev/null 2>&1; then echo "The password checks let $password through."; exit 1; fi
 done

@@ -637,6 +637,14 @@ def wait_ssh(run, minutes=10, boot=None):
     raise Stop("The clone doesn't answer SSH as engineer. Is the VPN on? If it is, that's an answer: ./spike.py collect, then clean.")
 
 
+def harden(run):
+    """The image's hardening role on the clone."""
+    return output(
+        "ansible-playbook", "-i", f"{run['address']},", "-u", "engineer", "--private-key", OUT / "key",
+        "--ssh-common-args", f"-F none -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile={OUT / 'known_hosts'}", KIT / "harden-spike.yml",
+        timeout=1800, env=clean_env(ANSIBLE_CONFIG=str(REPO / "images" / "ansible.cfg"), ANSIBLE_ROLES_PATH=str(REPO / "images" / "roles")))
+
+
 def check(run, settings, options):
     run.need("address", "clone")
     lines = []
@@ -663,10 +671,7 @@ def check(run, settings, options):
     if shutil.which("ansible-playbook"):
         # Last: the role's firewall and SSH settings may lock this out, and that is an answer.
         say(f"{now()}  Trying the hardening role: its failures are answers")
-        code, said = note("hardening role", output(
-            "ansible-playbook", "-i", f"{run['address']},", "-u", "engineer", "--private-key", OUT / "key",
-            "--ssh-common-args", f"-F none -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile={OUT / 'known_hosts'}", KIT / "harden-spike.yml",
-            timeout=1800, env=clean_env(ANSIBLE_CONFIG=str(REPO / "images" / "ansible.cfg"), ANSIBLE_ROLES_PATH=str(REPO / "images" / "roles"))))
+        code, said = note("hardening role", harden(run))
         failed = re.findall(r"^TASK \[([^\]]*)\][^\n]*\n(?:(?!^TASK )[^\n]*\n)*?(?:fatal|failed): ", said, re.M)
         lines.append(f"fact hardening: {len(failed)} tasks failed{': ' + '; '.join(failed) if failed else ''} (exit {code})\n")
         note("after the hardening role", ssh(run, "sudo -n true && echo sudo works; systemctl --failed --no-pager --plain"))
