@@ -18,6 +18,10 @@ At least six refusals tell the owner to "apply main", and an instance's drift sa
 
 ## Questions for the owner
 
+Proposed, not decided, until he approves [the mockups](../../mockups/console/put-back.html):
+
+- A tenant that differs offers Put it back too, with the same card and button as an instance. Not drawn.
+
 Open, from drawing [the mockups](../../mockups/console/put-back.html), which are for review:
 
 - Does Put it back on an instance act on that one, or on everything in its tenant, as a plan of main does? Drawn with one instance changed; every difference would be listed before he approves.
