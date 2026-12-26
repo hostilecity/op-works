@@ -45,7 +45,7 @@ The console's part, on its own: the signed ISO lookup, a folder per build on the
 - The test boot is given the family's guest ID, and Ubuntu's two archives for the network check. For Ubuntu the worker also reads `guestinfo.userdata` on the host after the first boot, and fails the image's cloud-init gate when it wasn't written over. Debian's test boot is as it was.
 - CI installs from this template in a VM (`images/spike-ubuntu2604/ci.py http`) and fails when the image isn't right. No build on the ESXi host has been made yet ([runbook](../../runbooks/ubuntu-image.md)).
 
-**A first build while the family is off** (proposed; the owner hasn't approved it). `enabled` alone decided both whether a family may be built and whether Sunday builds it:
+**A first build while the family is off.** The owner approved two things on 2026-12-25: Ubuntu's Build now button on Images, and that a Debian build may start while an Ubuntu one is running. The rest is how it is built. `enabled` alone decided both whether a family may be built and whether Sunday builds it:
 
 - `ImageFamilies::BUILDS` has `ubuntu`, and Build now works for every family in it, on or off. The schedule and the alerts stay with `enabled`.
 - Nothing can be made from an image of a family that is off: `Image#promote!` refuses it, and requests and Rebuild take only `Image.offered`.
@@ -58,7 +58,7 @@ The console's part, on its own: the signed ISO lookup, a folder per build on the
 - **SHA256SUMS lists several point releases** (26.04 and 26.04.1 side by side). Take the highest. A file with no 26.04 server ISO stops the build with "no Ubuntu 26.04 live-server ISO in SHA256SUMS".
 - **A signature that fails to verify** stops the build before downloading the ISO, with the key's fingerprint and gpgv's message in the log. A keyring that is missing or expired does too.
 - **An old point release's ISO moves** off `releases.ubuntu.com`. Cached ISOs aren't re-downloaded; a missing one is fetched again only when it is the newest.
-- **Size.** The ISO is about 2.7 GB, against Debian's netinst of about 700 MB. Before downloading, the worker checks its volume against the family's free-space value and refuses with the free space it found. The datastore copy Packer uploads stays in `packer_cache`: Packer removes only a CD it made itself. Each point release leaves 2.7 GB, which somebody deletes, and somebody looks for 25 GB free before the first build ([runbook](../../runbooks/ubuntu-image.md)).
+- **Size.** The ISO is about 2.7 GB, against Debian's netinst of about 700 MB. Before downloading, the worker checks its volume against the family's free-space value and refuses with the free space it found. The datastore copy Packer uploads stays in `packer_cache`: Packer removes only a CD it made itself. Each point release leaves 2.7 GB, which somebody deletes, and somebody looks for about 40 GB free before the first build ([runbook](../../runbooks/ubuntu-image.md)).
 - **Packer reaching the live session.** Its SSH must not reach the installer's SSH. The `systemd.mask=` words keep that and VMware's tools from starting there.
 - **Archive reachability.** The build VM reaches the archive. If OPNsense blocks `archive.ubuntu.com`, the install fails with `fallback: abort`. Packer sees only that no address came, so after an hour the run says to check that the network reaches the two archives.
 - **No Pro token, ever.** The template and the job refuse a `pro attach` anywhere (a test greps for it).
