@@ -94,19 +94,18 @@ class Finder
 
   # What the text's first word asks for when it is one that titles have, in any of its forms, or nil: a change is stored as
   # "Resize web-1" and shown as "Resized web-1".
-  def verb
-    first = text.split.first.upcase_first
-    @verb ||= Wording::FORMS.find { |word, forms| [ word, *forms ].include?(first) }&.first
-  end
+  def verb = @verb ||= plain(text.split.first)
+
+  def plain(word) = Wording::FORMS.find { |plain, forms| [ plain, *forms ].include?(word.upcase_first) }&.first
 
   # Shown with that word, where the title doesn't begin with it.
-  SHOWN_AS = { "Change" => "services", "Undo" => "revert" }.freeze
+  SHOWN_AS = { "Create" => "request", "Change" => "services", "Undo" => "revert" }.freeze
 
   # The changes whose title begins with it and that have every other word typed, in the title, the file or the kind.
   def as_shown
     begun = ChangeRequest.where("title ILIKE ?", "#{verb} %").or(ChangeRequest.where(kind: SHOWN_AS[verb]))
     text.split.drop(1).reduce(begun) do |found, word|
-      found.where("concat_ws(' ', title, target_path, kind) ILIKE ?", "%#{ActiveRecord::Base.sanitize_sql_like(word)}%")
+      found.where("concat_ws(' ', title, target_path, kind) ILIKE ?", "%#{ActiveRecord::Base.sanitize_sql_like(plain(word) || word)}%")
     end
   end
 

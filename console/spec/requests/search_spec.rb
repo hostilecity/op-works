@@ -80,6 +80,13 @@ RSpec.describe "Search", :signed_in, type: :request do
     expect(found("changed services on web-1")["Changes"].map(&:last)).to eq([ change_request_path(services) ])
     expect(found("attached volume data")["Changes"].map(&:last)).to eq([ change_request_path(attach) ])
     expect(shown.("resized 100%")).to be_nil
+
+    request = change!("web-1", title: "Request web-1 in shop", kind: "request")
+    tenant = change!("tenants", title: "Create tenant media (public)", kind: "tenant", root: "network", files: [ { "tenants" => { "tenant" => "media", "step" => "create", "entries" => [] } } ])
+    undone = change!("web-1", title: "Revert move #7: web-1 back in legacy/fleet", kind: "revert")
+    { "Created web-1" => request, "Created tenant media" => tenant, "Undid moving web-1" => undone }.each do |text, change|
+      expect(found(text)["Changes"]).to match([ [ text, anything, change_request_path(change) ] ])
+    end
     expect(resize).to be_persisted
   end
 
