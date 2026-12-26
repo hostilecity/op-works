@@ -213,7 +213,7 @@ module Runs
     # One the plan sets again is in its own action already, from what it was changed to.
     def list_drift(action)
       again = @actions.find { _1.root == action.root && _1.address == action.address }.changed.map(&:path)
-      leaves = action.delete? ? [] : action.changed.reject { PlanSettings.provider_only?(action.type, _1) || again.include?(_1.path) || (action.type == "vsphere_virtual_machine" && _1.key == "disk[].size" && harmless?(action, _1)) }
+      leaves = action.delete? ? [] : action.changed.reject { Drift.same_outside?(_1.before, _1.after) || PlanSettings.provider_only?(action.type, _1) || again.include?(_1.path) || (action.type == "vsphere_virtual_machine" && _1.key == "disk[].size" && harmless?(action, _1)) }
       return if leaves.empty? && !action.delete?
 
       @also << { "address" => action.address, "root" => Tenants::Roots.label(action.root), "action" => action.delete? ? "was deleted outside Terraform" : "was changed outside Terraform", "own" => own_thing?(action.address),

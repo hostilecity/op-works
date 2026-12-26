@@ -25,6 +25,21 @@ RSpec.describe Runs::Drift do
     expect(described_class.new(plan).for("module.fleet")).to eq([])
   end
 
+  # What the first apply of a new instance leaves: hashicorp/vsphere 2.12.0 and cloudflare/cloudflare 4.52.8 set both to
+  # the empty list they read, which the plugin SDK writes as the planned null on an apply, and as it is on a refresh.
+  it "doesn't take what nobody set, read as null at first and as empty afterwards, for a change made outside" do
+    made = vm.merge("pci_device_id" => nil, "annotation" => nil, "vapp" => {})
+    record = { "content" => "192.0.2.22", "tags" => nil }
+    drift = ->(*changes) { described_class.new({ "resource_drift" => changes }).for("module.sandbox") }
+    expect(drift.(change("vsphere_virtual_machine", made, made.merge("pci_device_id" => [], "annotation" => "", "vapp" => nil)), change("cloudflare_record", record, record.merge("tags" => [])))).to eq([])
+
+    names = ->(before, after) { drift.(change("cloudflare_record", { "tags" => before }, { "tags" => after })).flat_map { _1["names"] } }
+    expect([ names.(nil, [ "by-hand" ]), names.([], [ "by-hand" ]), names.([ "ours" ], []), names.([ "ours" ], nil), names.(nil, false), names.(nil, 0) ]).to all(eq([ "tags" ]))
+    expect(drift.(change("vsphere_virtual_machine", made, made.merge("pci_device_id" => [ "0000:03:00.0" ], "annotation" => ""))))
+      .to eq([ { "kind" => "outside", "resource" => vm_at, "setting" => "Other settings", "names" => [ "pci_device_id" ] } ])
+    expect(described_class.new({ "resource_changes" => [ change("cloudflare_record", { "tags" => nil }, { "tags" => [] }) ] }).for("module.sandbox").sole["names"]).to eq([ "tags" ]) # git's own is as before
+  end
+
   it "names other differing attributes without their values, which may hold tokens" do
     token = "fleet-pre-registration-token-1234567890"
     plan = { "resource_changes" => [ change("vsphere_virtual_machine", vm.merge("extra_config" => { "guestinfo.userdata" => "old" }, "annotation" => "a"),
