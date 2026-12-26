@@ -16,12 +16,13 @@
   </head>
 
   <body class="bg-white font-sans text-sm text-ink" data-controller="field-errors" data-action="invalid->field-errors#invalid:capture input->field-errors#changed change->field-errors#changed">
+    <a href="#main" class="skip" data-turbo="false">Skip to content</a>
     <template data-field-errors-target="line"><%= tag.div(field_error_line(""), class: "field-error") %></template>
     <div class="flex min-h-screen flex-col">
       <%= render "shared/top_bar" %>
       <div class="flex flex-1 flex-wrap content-start md:flex-nowrap md:content-stretch">
         <%= render "shared/nav" %>
-        <main class="flex min-w-0 flex-[999_1_560px] flex-col gap-5 px-6 pt-4 pb-7">
+        <main id="main" tabindex="-1" class="outline-none flex min-w-0 flex-[999_1_560px] flex-col gap-5 px-6 pt-4 pb-7">
           <%# A page with its own headline (CHANGE-PAGE) has the page's h1 itself. %>
           <% unless content_for?(:own_header) %>
             <div class="-mx-6 flex min-h-12 flex-wrap items-center gap-2 border-b border-line px-6 pb-2">

@@ -13,3 +13,5 @@ From an isolated QA of the console on 2026-12-26, which the owner asked for: mai
 | No way past the menu | 10 presses of Tab before a page's first own control | a Skip to content link |
 
 **Already right:** every button and field has a name, every page has one h1 and no repeated id, focus is visible, dialogs close with Escape, and nothing scrolls sideways from 320 px up.
+
+**The check in CI:** `console/spec/system/accessibility_spec.rb` follows every link from the Overview, so a new screen that something links to is checked by itself, at 1400 and 390 px. axe-core comes with the `axe-core-api` gem, pinned with its checksum in `console/Gemfile.lock`. A screen that no link leads to is added to the spec's list.
