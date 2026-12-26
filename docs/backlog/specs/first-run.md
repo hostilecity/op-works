@@ -9,3 +9,11 @@ From an isolated QA of the console on 2026-12-26, which the owner asked for: mai
 ## Why
 
 The console is meant for other people's homelabs too. A new one shows "Nothing needs you", three tall empty columns, and Request instance as the main button, which leads to a form with three errors: no domain, no instance access and no image. The order that works (vSphere, GitHub, state bucket, Cloudflare, instance access, host totals, first image, first tenant, first instance) is written nowhere in that order: `docs/runbooks/console-setup.md` covers later features, and `console/README.md` only lists the integrations.
+
+## Questions for the owner
+
+Open, with what [the mockup](../../mockups/console/first-run.html), which is for review, draws:
+
+- When do the steps go away? Drawn: they take the Overview's place for as long as one is left.
+- Can a later step be done before the next one? Drawn: only the next one has a button.
+- The runbook says that a tenant's network needs the OPNsense and ESXi host networking integrations, which aren't among the nine steps. Are they steps too? Drawn: the nine, in the order above.

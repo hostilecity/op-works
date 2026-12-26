@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"/><meta content="width=device-width, initial-scale=1" name="viewport"/><title>Backups, in the owner's time zone</title><link href="time-setup.css" rel="stylesheet"/></head>
+<body class="bg-white font-sans text-sm text-ink">
+<div class="flex min-h-screen flex-col">
+<header class="relative flex min-h-14 flex-wrap items-center gap-3 border-b border-line px-3 py-2">
+<a class="flex items-center gap-2.5 pr-2 pl-1 text-lg text-muted no-underline" href="overview-v2.html">
+<svg aria-hidden="true" class="shrink-0" height="32" viewbox="0 0 64 64" width="32"><rect fill="#1967d2" height="64" rx="14" width="64"></rect><path d="M14 30 32 15l18 15" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="5"></path><rect fill="#fff" height="7" rx="2" width="26" x="19" y="34"></rect><rect fill="#fff" height="7" rx="2" width="26" x="19" y="44"></rect><circle cx="40" cy="37.5" fill="#1967d2" r="1.8"></circle><circle cx="40" cy="47.5" fill="#1967d2" r="1.8"></circle></svg>
+Homelab Cloud
+</a>
+<div class="ml-auto flex items-center gap-1">
+<details class="bell">
+<summary aria-label="Needs you: nothing">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"></path><path d="M10 21h4"></path></svg>
+</summary>
+<div aria-labelledby="bell_heading" class="bell-panel" role="region">
+<div class="bell-head">
+<h2 id="bell_heading">Needs you</h2>
+<span class="bell-total">Nothing</span>
+</div>
+<div class="bell-empty">
+<svg aria-hidden="true" height="40" viewbox="0 0 24 24" width="40"><circle cx="12" cy="12" fill="var(--color-ok)" r="10"></circle><path d="M7 12.5l3 3 7-7" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.4"></path></svg>
+<h3>Nothing needs you</h3>
+<p>No change waits for approval or needs attention, no failed run is waiting to be run again, no backup has a problem and no instance needs attention.</p>
+</div>
+<div class="bell-foot">
+Read from the console's own records when this page loaded.
+<a href="activity-v3.html">All activity</a>
+</div>
+</div>
+</details>
+<details class="relative ml-1.5">
+<summary aria-label="Account: jane@example.com" class="flex size-8 cursor-pointer list-none items-center justify-center rounded-full bg-primary font-medium text-white">J</summary>
+<div class="absolute right-0 z-10 mt-2 w-64 rounded-lg border border-line bg-white py-2 shadow-md">
+<div class="px-4 py-2">
+<div class="truncate font-medium">jane@example.com</div>
+<div class="text-xs text-muted">Second factor not set up</div>
+</div>
+<a class="nav-link md:pl-4" href="#">Your account</a>
+<form class="button_to" method="post"><button class="nav-link w-full cursor-pointer md:pl-4" type="submit">Sign out</button></form>
+</div>
+</details>
+</div>
+</header>
+<div class="flex flex-1 flex-wrap content-start md:flex-nowrap md:content-stretch">
+<nav aria-label="Main" class="flex w-full flex-row gap-0.5 overflow-x-auto border-b border-line px-2 py-1 md:w-64 md:flex-none md:flex-col md:border-r md:border-b-0 md:px-0 md:py-2">
+<a class="nav-link" href="overview-v2.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><rect height="7" rx="1" width="7" x="3" y="3"></rect><rect height="7" rx="1" width="7" x="14" y="3"></rect><rect height="7" rx="1" width="7" x="3" y="14"></rect><rect height="7" rx="1" width="7" x="14" y="14"></rect></svg>Overview
+</a> <a aria-current="page" class="nav-link" href="instances-v3.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><rect height="7" rx="1.5" width="18" x="3" y="4"></rect><rect height="7" rx="1.5" width="18" x="3" y="13"></rect><path d="M7 7.5h.01M7 16.5h.01"></path></svg>Instances
+</a> <a class="nav-link" href="disks-v3.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><rect height="14" rx="2" width="18" x="3" y="5"></rect><path d="M3 14h18"></path><path d="M17 17h.01"></path></svg>Disks
+</a> <a class="nav-link" href="tenants-v2.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><rect height="6" rx="1.5" width="18" x="3" y="3"></rect><rect height="6" rx="1.5" width="7" x="3" y="15"></rect><rect height="6" rx="1.5" width="7" x="14" y="15"></rect><path d="M12 9v3M6.5 15v-3h11v3"></path></svg>Tenants
+</a> <a class="nav-link" href="images-v3.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><path d="M12 3l9 5-9 5-9-5 9-5z"></path><path d="M3 13l9 5 9-5"></path></svg>Images
+</a> <a class="nav-link" href="activity-v3.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"></path></svg>Activity
+</a> <a class="nav-link" href="#">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><circle cx="12" cy="12" r="3"></circle><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"></path></svg>Settings
+</a></nav>
+<main class="flex min-w-0 flex-[999_1_560px] flex-col gap-5 px-6 pt-4 pb-7">
+<div class="tl">
+<a class="back" href="instances-v3.html"><svg aria-hidden="true" fill="none" height="15" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="15"><path d="M9 6l6 6-6 6"></path></svg>Instances</a>
+<div class="top hv">
+<span class="ico grn big"><svg aria-hidden="true" fill="none" height="27" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="27"><rect height="7" rx="1.5" width="18" x="3" y="4"></rect><rect height="7" rx="1.5" width="18" x="3" y="13"></rect><path d="M7 7.5h.01M7 16.5h.01"></path></svg></span>
+<div>
+<h1>db-1</h1>
+<p><span id="instance_state">Running</span> in <a href="#">shop</a></p>
+</div>
+<div class="ax">
+<a class="bo" href="#" id="reboot_open"><svg aria-hidden="true" fill="none" height="18" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="18"><path d="M12 3v8M6.5 6.5a8 8 0 1 0 11 0"></path></svg>Reboot</a>
+<details class="mr"><summary aria-label="Actions for db-1"><svg aria-hidden="true" fill="none" height="18" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="18"><circle cx="12" cy="5" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="12" cy="19" r="1"></circle></svg></summary><ul>
+<li><form class="contents" method="post"><button type="submit">Refresh</button></form></li>
+</ul></details></div>
+</div>
+<dl class="facts">
+<div><dt>Address</dt><dd>
+<span><span>db-1.example.net</span><button aria-label="Copy db-1.example.net" class="cp" hidden="" type="button"><svg aria-hidden="true" fill="none" height="15" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="15"><rect height="12" rx="2" width="12" x="8" y="8"></rect><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"></path></svg></button><span class="sr-only" role="status"></span></span>
+<small>10.28.192.6</small>
+</dd></div>
+<div><dt>Size</dt><dd>4 vCPU, 8 GB<small>120 GB disk</small></dd></div>
+<div><dt>System</dt><dd>Debian 13<small>This week's image</small></dd></div>
+<div><dt>Tenant</dt><dd><a href="#">shop</a><small>Public network</small></dd></div>
+</dl>
+<nav aria-label="db-1" class="tabs">
+<a href="#">Overview</a><a href="#">Services</a><a href="#">Docker</a><a aria-current="page" href="#">PostgreSQL</a><a href="#">Disks</a><a href="#">Settings</a>
+</nav>
+<div class="tl in tab">
+<div class="asof" id="pg_asof">
+<span>
+As of 10:30, read by <a class="lk" href="#">run #3</a>.
+Refreshed hourly; sizes daily.
+</span>
+<form class="button_to" method="post"><button class="bs" id="refresh_postgres" type="submit"><svg aria-hidden="true" fill="none" height="15" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="15"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"></path><path d="M21 3v5h-5"></path></svg>Refresh</button></form>
+</div>
+<dl aria-label="Overview" class="figs">
+<div><dt>Version</dt><dd>17.6
+<small>17.7 is out · <a class="lk" href="#" id="pg_upgrade">Upgrade</a>
+</small></dd></div>
+<div><dt>Up for</dt><dd>9 days <small>Since 17 Dec 06:30</small></dd></div>
+<div><dt>Connections</dt><dd>23 of 100 <small>At the last read</small></dd></div>
+<div><dt>Size</dt><dd>19.9 GB <small>4 databases · +1.93 GB in 90 days</small></dd></div>
+<div><dt>Data checksums</dt><dd>Off <small>Set when the cluster was made</small></dd></div>
+</dl>
+<div class="duo">
+<div class="col">
+<section aria-labelledby="backups_heading" class="card scroll-mt-4" id="backups">
+<div class="ch"><h2 id="backups_heading">Backups</h2><span><form class="button_to" method="post"><button class="bs" type="submit">Back up now</button></form></span></div>
+<div class="it wide" role="status">
+<span class="ico grn"><svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></span>
+<div>
+<strong>Up to date.</strong>
+<small>
+Can restore to any moment since Sun 29 Nov 02:00.
+WAL last archived 21 minutes ago.
+</small>
+</div>
+<span aria-label="Last 14 nights: 14 with a backup" class="nt" role="img"><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i><i class="ok"></i></span>
+</div>
+<dl class="figs in-card">
+<div><dt>Last backup</dt>
+<dd>Differential, today 02:06 <small>1.68 GB, took 6 min 12 s</small></dd></div>
+<div><dt>Last full</dt>
+<dd>Sun 20 Dec 02:41 <small>16.7 GB, took 41 min</small></dd></div>
+<div><dt>Next</dt><dd>Tomorrow 02:00 <small>Full</small></dd></div>
+</dl>
+<div class="set">
+<div><strong>Restore test</strong> <small>Passed Mon 21 Dec 09:52, jobs, invoices, users counted · <a class="lk" href="#">result</a></small></div>
+<div class="do"><form class="button_to" method="post"><button class="bs" type="submit">Test restore</button></form></div>
+</div>
+<div class="set">
+<div><strong>Checked</strong> <small><a class="lk" href="#">about 8 hours ago</a></small></div>
+<div class="do"><form class="button_to" method="post"><button class="bs" type="submit">Check backups now</button></form></div>
+</div>
+<div class="set">
+<div><strong>Schedule</strong> <small>Daily at 02:00, full on Sundays, kept about 4 weeks</small></div>
+<div class="do">
+<a class="bs" href="#" id="pg_backup_settings">Edit schedule</a>
+</div>
+</div>
+<div class="set">
+<div><strong>Restore</strong> <small>To a new database, or over one that is there</small></div>
+<div class="do">
+<a class="bs bad" href="#" id="pg_restore">Restore…</a>
+</div>
+</div>
+<details class="det" id="backup_details">
+<summary>Details</summary>
+<dl class="kvs">
+<dt>Method</dt><dd>pgBackRest<small>Full on Sundays, differential other days, WAL continuously</small></dd>
+<dt>Kept</dt><dd>4 full backups, about 4 weeks</dd>
+<dt>Databases</dt><dd class="mono">shop_production</dd>
+<dt>Repository</dt><dd><span class="mono">gs://example-backups/pgbackrest/db-1</span><small>Backup bucket integration</small></dd>
+<dt>Encryption</dt><dd>Encrypted (AES-256, pgBackRest)</dd>
+</dl>
+</details></section>
+<section aria-labelledby="pg_hygiene_heading" class="card scroll-mt-4" id="hygiene">
+<div class="ch"><h2 id="pg_hygiene_heading">Hygiene</h2><span>5 to look at</span></div>
+<ul>
+<li class="it">
+<span class="ico amb"><svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><path d="M12 3l9.5 17h-19z"></path><path d="M12 10v4M12 17h.01"></path></svg></span>
+<div><strong><span class="mono">solid_queue_jobs</span> is 31% dead rows</strong>
+<small>shop_production_queue · autovacuum last finished 6 days ago.</small></div>
+<a class="bs" href="#">VACUUM ANALYZE</a>
+</li>
+<li class="it">
+<span class="ico amb"><svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><path d="M12 3l9.5 17h-19z"></path><path d="M12 10v4M12 17h.01"></path></svg></span>
+<div><strong><span class="mono">index_jobs_on_status</span> is about 38% bloat (391 MB)</strong>
+<small>On <span class="mono">jobs</span> in shop_production. Estimated from the catalog's statistics, not measured.</small></div>
+<a class="bs" href="#">Reindex concurrently</a>
+</li>
+<li class="it">
+<span class="ico amb"><svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg></span>
+<div><strong>A session idle in a transaction for 14 min</strong>
+<small><span class="mono">shop-job</span> · pid 48211 · shop_production_queue · <span class="mono">UPDATE solid_queue_jobs SET finished_at = $1 WHERE id = $2</span> (values hidden)</small>
+</div>
+<a class="bs" href="#">End session</a>
+</li>
+<li class="it"><span class="ico grn"><svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></span><div><strong>No long-running queries</strong> <small>None over 5 min at the last read.</small></div></li>
+<li class="it">
+<span class="ico gry"><svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><circle cx="12" cy="12" r="9"></circle><path d="M12 11v5M12 8h.01"></path></svg></span>
+<div><strong><span class="mono">index_invoices_on_legacy_number</span>: 267 MB, no scans in about 1 month</strong>
+<small>On <span class="mono">invoices</span> in shop_production, since the statistics were reset. Drop it in the app's migrations; the console doesn't drop indexes.</small></div>
+</li>
+<li class="it"><span class="ico gry"><svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><circle cx="12" cy="12" r="9"></circle><path d="M12 11v5M12 8h.01"></path></svg></span>
+<div><strong>PostgreSQL 17.7 is out</strong> <small>17.6 runs now. Upgrade from Version above.</small></div></li>
+</ul>
+</section>
+<section aria-labelledby="pg_databases_heading" class="card">
+<div class="ch"><h2 id="pg_databases_heading">Databases</h2><span><a class="lk" href="#">Download CSV</a></span></div>
+<div class="overflow-x-auto">
+<table class="pg-table">
+<thead><tr><th scope="col">Database</th><th class="r" scope="col">Size</th><th class="r hide-sm" scope="col">Tables</th><th class="hide-sm" scope="col">Last 90 days</th><th scope="col">Backups</th></tr></thead>
+<tbody>
+<tr>
+<td class="mono break-all">shop_production</td>
+<td class="r nw">17.1 GB</td>
+<td class="r hide-sm">61</td>
+<td class="nw hide-sm"><svg aria-hidden="true" class="inline-block align-middle" height="20" viewbox="0 0 90 20" width="90"><polyline fill="none" points="2.0,18.0 3.0,17.8 3.9,17.6 4.9,17.5 5.8,17.3 6.8,17.1 7.7,16.9 8.7,16.8 9.6,16.6 10.6,16.4 11.6,16.2 12.5,16.0 13.5,15.9 14.4,15.7 15.4,15.5 16.3,15.3 17.3,15.2 18.2,15.0 19.2,14.8 20.2,14.6 21.1,14.4 22.1,14.3 23.0,14.1 24.0,13.9 24.9,13.7 25.9,13.6 26.8,13.4 27.8,13.2 28.8,13.0 29.7,12.8 30.7,12.7 31.6,12.5 32.6,12.3 33.5,12.1 34.5,12.0 35.4,11.8 36.4,11.6 37.4,11.4 38.3,11.2 39.3,11.1 40.2,10.9 41.2,10.7 42.1,10.5 43.1,10.4 44.0,10.2 45.0,10.0 46.0,9.8 46.9,9.6 47.9,9.5 48.8,9.3 49.8,9.1 50.7,8.9 51.7,8.8 52.6,8.6 53.6,8.4 54.6,8.2 55.5,8.0 56.5,7.9 57.4,7.7 58.4,7.5 59.3,7.3 60.3,7.2 61.2,7.0 62.2,6.8 63.2,6.6 64.1,6.4 65.1,6.3 66.0,6.1 67.0,5.9 67.9,5.7 68.9,5.6 69.8,5.4 70.8,5.2 71.8,5.0 72.7,4.8 73.7,4.7 74.6,4.5 75.6,4.3 76.5,4.1 77.5,4.0 78.4,3.8 79.4,3.6 80.4,3.4 81.3,3.2 82.3,3.1 83.2,2.9 84.2,2.7 85.1,2.5 86.1,2.4 87.0,2.2 88.0,2.0" stroke="var(--color-primary)" stroke-width="1.5" vector-effect="non-scaling-stroke"></polyline></svg> <span class="note">+1.93 GB</span></td>
+<td><span class="stt ok"><svg aria-hidden="true" fill="none" height="15" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="15"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg><span>Backed up</span></span></td>
+</tr>
+<tr>
+<td class="mono break-all">shop_production_cable</td>
+<td class="r nw">85.8 MB</td>
+<td class="r hide-sm">—</td>
+<td class="nw hide-sm"><svg aria-hidden="true" class="inline-block align-middle" height="20" viewbox="0 0 90 20" width="90"><polyline fill="none" points="2.0,18.0 3.0,18.0 3.9,18.0 4.9,18.0 5.8,18.0 6.8,18.0 7.7,18.0 8.7,18.0 9.6,18.0 10.6,18.0 11.6,18.0 12.5,18.0 13.5,18.0 14.4,18.0 15.4,18.0 16.3,18.0 17.3,18.0 18.2,18.0 19.2,18.0 20.2,18.0 21.1,18.0 22.1,18.0 23.0,18.0 24.0,18.0 24.9,18.0 25.9,18.0 26.8,18.0 27.8,18.0 28.8,18.0 29.7,18.0 30.7,18.0 31.6,18.0 32.6,18.0 33.5,18.0 34.5,18.0 35.4,18.0 36.4,18.0 37.4,18.0 38.3,18.0 39.3,18.0 40.2,18.0 41.2,18.0 42.1,18.0 43.1,18.0 44.0,18.0 45.0,18.0 46.0,18.0 46.9,18.0 47.9,18.0 48.8,18.0 49.8,18.0 50.7,18.0 51.7,18.0 52.6,18.0 53.6,18.0 54.6,18.0 55.5,18.0 56.5,18.0 57.4,18.0 58.4,18.0 59.3,18.0 60.3,18.0 61.2,18.0 62.2,18.0 63.2,18.0 64.1,18.0 65.1,18.0 66.0,18.0 67.0,18.0 67.9,18.0 68.9,18.0 69.8,18.0 70.8,18.0 71.8,18.0 72.7,18.0 73.7,18.0 74.6,18.0 75.6,18.0 76.5,18.0 77.5,18.0 78.4,18.0 79.4,18.0 80.4,18.0 81.3,18.0 82.3,18.0 83.2,18.0 84.2,18.0 85.1,18.0 86.1,18.0 87.0,18.0 88.0,18.0" stroke="var(--color-primary)" stroke-width="1.5" vector-effect="non-scaling-stroke"></polyline></svg> <span class="note">Steady</span></td>
+<td><span class="stt ok"><svg aria-hidden="true" fill="none" height="15" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="15"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg><span>Backed up</span></span></td>
+</tr>
+<tr>
+<td class="mono break-all">shop_production_cache</td>
+<td class="r nw">1.12 GB</td>
+<td class="r hide-sm">—</td>
+<td class="nw hide-sm"><svg aria-hidden="true" class="inline-block align-middle" height="20" viewbox="0 0 90 20" width="90"><polyline fill="none" points="2.0,18.0 3.0,18.0 3.9,18.0 4.9,18.0 5.8,18.0 6.8,18.0 7.7,18.0 8.7,18.0 9.6,18.0 10.6,18.0 11.6,18.0 12.5,18.0 13.5,18.0 14.4,18.0 15.4,18.0 16.3,18.0 17.3,18.0 18.2,18.0 19.2,18.0 20.2,18.0 21.1,18.0 22.1,18.0 23.0,18.0 24.0,18.0 24.9,18.0 25.9,18.0 26.8,18.0 27.8,18.0 28.8,18.0 29.7,18.0 30.7,18.0 31.6,18.0 32.6,18.0 33.5,18.0 34.5,18.0 35.4,18.0 36.4,18.0 37.4,18.0 38.3,18.0 39.3,18.0 40.2,18.0 41.2,18.0 42.1,18.0 43.1,18.0 44.0,18.0 45.0,18.0 46.0,18.0 46.9,18.0 47.9,18.0 48.8,18.0 49.8,18.0 50.7,18.0 51.7,18.0 52.6,18.0 53.6,18.0 54.6,18.0 55.5,18.0 56.5,18.0 57.4,18.0 58.4,18.0 59.3,18.0 60.3,18.0 61.2,18.0 62.2,18.0 63.2,18.0 64.1,18.0 65.1,18.0 66.0,18.0 67.0,18.0 67.9,18.0 68.9,18.0 69.8,18.0 70.8,18.0 71.8,18.0 72.7,18.0 73.7,18.0 74.6,18.0 75.6,18.0 76.5,18.0 77.5,18.0 78.4,18.0 79.4,18.0 80.4,18.0 81.3,18.0 82.3,18.0 83.2,18.0 84.2,18.0 85.1,18.0 86.1,18.0 87.0,18.0 88.0,18.0" stroke="var(--color-primary)" stroke-width="1.5" vector-effect="non-scaling-stroke"></polyline></svg> <span class="note">Steady</span></td>
+<td><span class="stt ok"><svg aria-hidden="true" fill="none" height="15" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="15"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg><span>Backed up</span></span></td>
+</tr>
+<tr>
+<td class="mono break-all">shop_production_queue</td>
+<td class="r nw">1.58 GB</td>
+<td class="r hide-sm">9</td>
+<td class="nw hide-sm"><svg aria-hidden="true" class="inline-block align-middle" height="20" viewbox="0 0 90 20" width="90"><polyline fill="none" points="2.0,18.0 3.0,18.0 3.9,18.0 4.9,18.0 5.8,18.0 6.8,18.0 7.7,18.0 8.7,18.0 9.6,18.0 10.6,18.0 11.6,18.0 12.5,18.0 13.5,18.0 14.4,18.0 15.4,18.0 16.3,18.0 17.3,18.0 18.2,18.0 19.2,18.0 20.2,18.0 21.1,18.0 22.1,18.0 23.0,18.0 24.0,18.0 24.9,18.0 25.9,18.0 26.8,18.0 27.8,18.0 28.8,18.0 29.7,18.0 30.7,18.0 31.6,18.0 32.6,18.0 33.5,18.0 34.5,18.0 35.4,18.0 36.4,18.0 37.4,18.0 38.3,18.0 39.3,18.0 40.2,18.0 41.2,18.0 42.1,18.0 43.1,18.0 44.0,18.0 45.0,18.0 46.0,18.0 46.9,18.0 47.9,18.0 48.8,18.0 49.8,18.0 50.7,18.0 51.7,18.0 52.6,18.0 53.6,18.0 54.6,18.0 55.5,18.0 56.5,18.0 57.4,18.0 58.4,18.0 59.3,18.0 60.3,18.0 61.2,18.0 62.2,18.0 63.2,18.0 64.1,18.0 65.1,18.0 66.0,18.0 67.0,18.0 67.9,18.0 68.9,18.0 69.8,18.0 70.8,18.0 71.8,18.0 72.7,18.0 73.7,18.0 74.6,18.0 75.6,18.0 76.5,18.0 77.5,18.0 78.4,18.0 79.4,18.0 80.4,18.0 81.3,18.0 82.3,18.0 83.2,18.0 84.2,18.0 85.1,18.0 86.1,18.0 87.0,18.0 88.0,18.0" stroke="var(--color-primary)" stroke-width="1.5" vector-effect="non-scaling-stroke"></polyline></svg> <span class="note">Steady</span></td>
+<td><span class="stt ok"><svg aria-hidden="true" fill="none" height="15" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="15"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg><span>Backed up</span></span></td>
+</tr>
+</tbody>
+</table>
+</div>
+<figure class="mt-3.5">
+<figcaption class="note mb-1.5">shop_production, daily size for 90 days, against the disk</figcaption>
+<svg aria-label="shop_production went from 15.2 GB to 17.1 GB in 90 days; the 112 GB disk has 46.5 GB free" class="pg-chart" height="150" role="img" viewbox="0 0 640 150" width="100%"><line stroke="var(--color-fail)" stroke-dasharray="4 4" x1="40" x2="630" y1="20" y2="20"></line><text fill="var(--color-fail)" text-anchor="end" x="630" y="14">Disk: 112 GB, 65.3 GB used</text><line stroke="var(--color-line)" x1="40" x2="630" y1="130" y2="130"></line><text text-anchor="end" x="34" y="134">0</text><text text-anchor="end" x="34" y="24">112 GB</text><polyline fill="none" points="40.0,115.1 46.6,115.0 53.1,115.0 59.7,115.0 66.2,115.0 72.8,115.0 79.3,114.9 85.9,114.9 92.4,114.9 99.0,114.9 105.6,114.8 112.1,114.8 118.7,114.8 125.2,114.8 131.8,114.8 138.3,114.7 144.9,114.7 151.4,114.7 158.0,114.7 164.6,114.7 171.1,114.6 177.7,114.6 184.2,114.6 190.8,114.6 197.3,114.6 203.9,114.5 210.4,114.5 217.0,114.5 223.6,114.5 230.1,114.4 236.7,114.4 243.2,114.4 249.8,114.4 256.3,114.4 262.9,114.3 269.4,114.3 276.0,114.3 282.6,114.3 289.1,114.3 295.7,114.2 302.2,114.2 308.8,114.2 315.3,114.2 321.9,114.2 328.4,114.1 335.0,114.1 341.6,114.1 348.1,114.1 354.7,114.0 361.2,114.0 367.8,114.0 374.3,114.0 380.9,114.0 387.4,113.9 394.0,113.9 400.6,113.9 407.1,113.9 413.7,113.9 420.2,113.8 426.8,113.8 433.3,113.8 439.9,113.8 446.4,113.8 453.0,113.7 459.6,113.7 466.1,113.7 472.7,113.7 479.2,113.6 485.8,113.6 492.3,113.6 498.9,113.6 505.4,113.6 512.0,113.5 518.6,113.5 525.1,113.5 531.7,113.5 538.2,113.5 544.8,113.4 551.3,113.4 557.9,113.4 564.4,113.4 571.0,113.4 577.6,113.3 584.1,113.3 590.7,113.3 597.2,113.3 603.8,113.2 610.3,113.2 616.9,113.2 623.4,113.2 630.0,113.2" stroke="var(--color-primary)" stroke-width="2"></polyline><text fill="var(--color-primary)" text-anchor="end" x="630" y="107.2">17.1 GB</text><text x="40" y="146">27 Sep</text><text text-anchor="end" x="630" y="146">26 Dec</text></svg>
+</figure>
+<div class="mt-3 flex items-center gap-3" id="pg_disk_use"><span class="mono">/</span><svg aria-hidden="true" class="ub"><rect height="100%" width="100%"></rect><rect class="on" height="100%" rx="4" width="58.4%"></rect></svg><span class="whitespace-nowrap">58% used</span></div>
+<p class="note">The data is in <span class="mono" id="pg_data_dir">/opt/postgres/data</span> on the instance's 112 GB disk (<span class="mono">/</span>). At the last 90 days' rate (all databases +1.93 GB) the disk is full in almost 6 years; an alert fires when it is due within 30 days.</p>
+<details class="det" id="pg_daily_sizes">
+<summary>Daily sizes of shop_production</summary>
+<table class="data-table">
+<thead><tr><th scope="col">Day</th><th class="text-right" scope="col">Size</th></tr></thead>
+<tbody><tr><td>2026-12-26</td><td class="text-right">17.1 GB</td></tr><tr><td>2026-12-25</td><td class="text-right">17.1 GB</td></tr><tr><td>2026-12-24</td><td class="text-right">17.1 GB</td></tr><tr><td>2026-12-23</td><td class="text-right">17 GB</td></tr><tr><td>2026-12-22</td><td class="text-right">17 GB</td></tr><tr><td>2026-12-21</td><td class="text-right">17 GB</td></tr><tr><td>2026-12-20</td><td class="text-right">17 GB</td></tr><tr><td>2026-12-19</td><td class="text-right">17 GB</td></tr><tr><td>2026-12-18</td><td class="text-right">16.9 GB</td></tr><tr><td>2026-12-17</td><td class="text-right">16.9 GB</td></tr><tr><td>2026-12-16</td><td class="text-right">16.9 GB</td></tr><tr><td>2026-12-15</td><td class="text-right">16.9 GB</td></tr><tr><td>2026-12-14</td><td class="text-right">16.9 GB</td></tr><tr><td>2026-12-13</td><td class="text-right">16.8 GB</td></tr><tr><td>2026-12-12</td><td class="text-right">16.8 GB</td></tr><tr><td>2026-12-11</td><td class="text-right">16.8 GB</td></tr><tr><td>2026-12-10</td><td class="text-right">16.8 GB</td></tr><tr><td>2026-12-09</td><td class="text-right">16.7 GB</td></tr><tr><td>2026-12-08</td><td class="text-right">16.7 GB</td></tr><tr><td>2026-12-07</td><td class="text-right">16.7 GB</td></tr><tr><td>2026-12-06</td><td class="text-right">16.7 GB</td></tr><tr><td>2026-12-05</td><td class="text-right">16.7 GB</td></tr><tr><td>2026-12-04</td><td class="text-right">16.6 GB</td></tr><tr><td>2026-12-03</td><td class="text-right">16.6 GB</td></tr><tr><td>2026-12-02</td><td class="text-right">16.6 GB</td></tr><tr><td>2026-12-01</td><td class="text-right">16.6 GB</td></tr><tr><td>2026-11-30</td><td class="text-right">16.6 GB</td></tr><tr><td>2026-11-29</td><td class="text-right">16.5 GB</td></tr><tr><td>2026-11-28</td><td class="text-right">16.5 GB</td></tr><tr><td>2026-11-27</td><td class="text-right">16.5 GB</td></tr><tr><td>2026-11-26</td><td class="text-right">16.5 GB</td></tr><tr><td>2026-11-25</td><td class="text-right">16.4 GB</td></tr><tr><td>2026-11-24</td><td class="text-right">16.4 GB</td></tr><tr><td>2026-11-23</td><td class="text-right">16.4 GB</td></tr><tr><td>2026-11-22</td><td class="text-right">16.4 GB</td></tr><tr><td>2026-11-21</td><td class="text-right">16.4 GB</td></tr><tr><td>2026-11-20</td><td class="text-right">16.3 GB</td></tr><tr><td>2026-11-19</td><td class="text-right">16.3 GB</td></tr><tr><td>2026-11-18</td><td class="text-right">16.3 GB</td></tr><tr><td>2026-11-17</td><td class="text-right">16.3 GB</td></tr><tr><td>2026-11-16</td><td class="text-right">16.3 GB</td></tr><tr><td>2026-11-15</td><td class="text-right">16.2 GB</td></tr><tr><td>2026-11-14</td><td class="text-right">16.2 GB</td></tr><tr><td>2026-11-13</td><td class="text-right">16.2 GB</td></tr><tr><td>2026-11-12</td><td class="text-right">16.2 GB</td></tr><tr><td>2026-11-11</td><td class="text-right">16.1 GB</td></tr><tr><td>2026-11-10</td><td class="text-right">16.1 GB</td></tr><tr><td>2026-11-09</td><td class="text-right">16.1 GB</td></tr><tr><td>2026-11-08</td><td class="text-right">16.1 GB</td></tr><tr><td>2026-11-07</td><td class="text-right">16.1 GB</td></tr><tr><td>2026-11-06</td><td class="text-right">16 GB</td></tr><tr><td>2026-11-05</td><td class="text-right">16 GB</td></tr><tr><td>2026-11-04</td><td class="text-right">16 GB</td></tr><tr><td>2026-11-03</td><td class="text-right">16 GB</td></tr><tr><td>2026-11-02</td><td class="text-right">16 GB</td></tr><tr><td>2026-11-01</td><td class="text-right">15.9 GB</td></tr><tr><td>2026-10-31</td><td class="text-right">15.9 GB</td></tr><tr><td>2026-10-30</td><td class="text-right">15.9 GB</td></tr><tr><td>2026-10-29</td><td class="text-right">15.9 GB</td></tr><tr><td>2026-10-28</td><td class="text-right">15.8 GB</td></tr><tr><td>2026-10-27</td><td class="text-right">15.8 GB</td></tr><tr><td>2026-10-26</td><td class="text-right">15.8 GB</td></tr><tr><td>2026-10-25</td><td class="text-right">15.8 GB</td></tr><tr><td>2026-10-24</td><td class="text-right">15.8 GB</td></tr><tr><td>2026-10-23</td><td class="text-right">15.7 GB</td></tr><tr><td>2026-10-22</td><td class="text-right">15.7 GB</td></tr><tr><td>2026-10-21</td><td class="text-right">15.7 GB</td></tr><tr><td>2026-10-20</td><td class="text-right">15.7 GB</td></tr><tr><td>2026-10-19</td><td class="text-right">15.7 GB</td></tr><tr><td>2026-10-18</td><td class="text-right">15.6 GB</td></tr><tr><td>2026-10-17</td><td class="text-right">15.6 GB</td></tr><tr><td>2026-10-16</td><td class="text-right">15.6 GB</td></tr><tr><td>2026-10-15</td><td class="text-right">15.6 GB</td></tr><tr><td>2026-10-14</td><td class="text-right">15.5 GB</td></tr><tr><td>2026-10-13</td><td class="text-right">15.5 GB</td></tr><tr><td>2026-10-12</td><td class="text-right">15.5 GB</td></tr><tr><td>2026-10-11</td><td class="text-right">15.5 GB</td></tr><tr><td>2026-10-10</td><td class="text-right">15.5 GB</td></tr><tr><td>2026-10-09</td><td class="text-right">15.4 GB</td></tr><tr><td>2026-10-08</td><td class="text-right">15.4 GB</td></tr><tr><td>2026-10-07</td><td class="text-right">15.4 GB</td></tr><tr><td>2026-10-06</td><td class="text-right">15.4 GB</td></tr><tr><td>2026-10-05</td><td class="text-right">15.4 GB</td></tr><tr><td>2026-10-04</td><td class="text-right">15.3 GB</td></tr><tr><td>2026-10-03</td><td class="text-right">15.3 GB</td></tr><tr><td>2026-10-02</td><td class="text-right">15.3 GB</td></tr><tr><td>2026-10-01</td><td class="text-right">15.3 GB</td></tr><tr><td>2026-09-30</td><td class="text-right">15.2 GB</td></tr><tr><td>2026-09-29</td><td class="text-right">15.2 GB</td></tr><tr><td>2026-09-28</td><td class="text-right">15.2 GB</td></tr><tr><td>2026-09-27</td><td class="text-right">15.2 GB</td></tr></tbody>
+</table>
+</details> </section>
+<section aria-labelledby="pg_tables_heading" class="card">
+<div class="ch"><h2 id="pg_tables_heading">Largest tables</h2><span>The 6 largest of all databases</span></div>
+<div class="overflow-x-auto">
+<table class="pg-table">
+<thead><tr><th scope="col">Table</th><th class="r hide-sm" scope="col">Rows, est.</th><th class="r" scope="col">Size with indexes</th><th class="r" scope="col">Dead rows</th><th class="hide-sm" scope="col">Last autovacuum</th><th class="hide-sm" scope="col">Last autoanalyze</th></tr></thead>
+<tbody>
+<tr class="">
+<td><b class="mono font-medium break-all">jobs</b><span class="sub">shop_production</span></td>
+<td class="r nw hide-sm">1.24 M</td>
+<td class="r nw">5.68 GB</td>
+<td class="r">1.9%</td>
+<td class="nw hide-sm">Today 07:30</td>
+<td class="nw hide-sm">Today 07:30</td>
+</tr>
+<tr class="">
+<td><b class="mono font-medium break-all">invoices</b><span class="sub">shop_production</span></td>
+<td class="r nw hide-sm">642 k</td>
+<td class="r nw">3.17 GB</td>
+<td class="r">4%</td>
+<td class="nw hide-sm">Yesterday 19:30</td>
+<td class="nw hide-sm">Yesterday 19:30</td>
+</tr>
+<tr class="">
+<td><b class="mono font-medium break-all">line_items</b><span class="sub">shop_production</span></td>
+<td class="r nw hide-sm">3.9 M</td>
+<td class="r nw">2.05 GB</td>
+<td class="r">1%</td>
+<td class="nw hide-sm">Today 02:30</td>
+<td class="nw hide-sm">Today 02:30</td>
+</tr>
+<tr class="warn">
+<td><b class="mono font-medium break-all">solid_queue_jobs</b><span class="sub">shop_production_queue</span></td>
+<td class="r nw hide-sm">2.1 M</td>
+<td class="r nw">1.49 GB</td>
+<td class="r">31%</td>
+<td class="nw hide-sm">6 days ago</td>
+<td class="nw hide-sm">6 days ago</td>
+</tr>
+<tr class="">
+<td><b class="mono font-medium break-all">users</b><span class="sub">shop_production</span></td>
+<td class="r nw hide-sm">48 k</td>
+<td class="r nw">200 MB</td>
+<td class="r">0.4%</td>
+<td class="nw hide-sm">3 days ago</td>
+<td class="nw hide-sm">3 days ago</td>
+</tr>
+<tr class="">
+<td><b class="mono font-medium break-all">active_storage_blobs</b><span class="sub">shop_production</span></td>
+<td class="r nw hide-sm">210 k</td>
+<td class="r nw">91.6 MB</td>
+<td class="r">1%</td>
+<td class="nw hide-sm">9 days ago</td>
+<td class="nw hide-sm">2 days ago</td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+</div>
+<div class="col">
+<section aria-labelledby="pg_runs_heading" class="card">
+<div class="ch"><h2 id="pg_runs_heading">Recent runs</h2><span><a class="lk" href="#">All</a></span></div>
+<ul>
+<li class="it"><span class="ico grn"><svg aria-hidden="true" fill="none" height="16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="16"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></span>
+<div><strong>VACUUM ANALYZE jobs</strong> <small><a class="lk" href="#">run #6</a> · done · by jane@example.com · 25 days ago</small></div></li>
+<li class="it"><span class="ico grn"><svg aria-hidden="true" fill="none" height="16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="16"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></span>
+<div><strong>Restore test</strong> <small><a class="lk" href="#">run #5</a> · done · 5 days ago</small></div></li>
+</ul>
+</section>
+<section aria-labelledby="about_heading" class="card">
+<div class="ch"><h2 id="about_heading">Settings</h2><span><a class="bs" href="#" id="edit_postgres">Edit settings</a></span></div>
+<dl class="kvs">
+<dt>Application user</dt><dd><span class="font-mono text-xs">shop</span></dd><dt>Databases</dt><dd><span class="font-mono text-xs">shop_production, shop_production_queue</span></dd><dt>Application user's password</dt><dd><span class="font-mono text-xs">secret SHOP_DB</span></dd>
+<dt>Data directory</dt><dd>System disk<small class="mono">/opt/postgres/data</small></dd>
+</dl>
+<div class="set">
+<div><strong>Remove PostgreSQL</strong> <small>The console stops managing it</small></div>
+<div class="do">
+<a aria-label="Remove PostgreSQL" class="bs bad" href="#" id="remove_postgres">Remove</a>
+</div>
+</div>
+<details class="det" id="about_details">
+<summary>Details</summary>
+<dl class="kvs">
+<dt>Service</dt><dd><span class="mono">postgres</span>, version 1</dd>
+<dt>Image</dt><dd class="mono">op-works/postgres-pgbackrest:17</dd>
+<dt>Password auth</dt><dd>scram-sha-256, set by the postgres role</dd>
+<dt>Needs</dt><dd>Docker</dd>
+<dt>Ansible check</dt><dd><span class="hint">Not checked yet</span></dd>
+</dl>
+<p class="note">A PostgreSQL 17 container with the app's user and databases, and their backups. Its data is in /opt/postgres/data on the system disk, or on a volume chosen at install.</p>
+<p class="note">The container, its compose file, the user, its password and every database are present, checked with --check --diff.</p>
+<p class="note">Data files aren't encrypted by PostgreSQL; disk encryption would be an instance setting.</p>
+</details>
+</section>
+</div>
+</div>
+</div>
+</div>
+</main>
+</div>
+</div>
+</body>
+</html>

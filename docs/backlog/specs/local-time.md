@@ -14,3 +14,11 @@ Every time is in UTC. In New York in winter, "Today" ends at 7pm, a backup "at 0
 
 - Each time becomes a `<time>` element that keeps the exact UTC time (many are plain text today), so a script or a screen reader still has it.
 - Decide per schedule whether it is kept in UTC, and so moves by an hour twice a year, or in the zone.
+
+## Questions for the owner
+
+Open, with what [the mockups](../../mockups/console/local-time-account.html), which are for review, draw:
+
+- Is a schedule kept in UTC or in the zone? Drawn: in the zone, so a backup at 02:00 stays at 02:00 all year.
+- Is the zone each person's, or the whole console's? Drawn: each person's.
+- What does someone see who hasn't chosen one? UTC, as today, or their browser's zone. Not drawn.
