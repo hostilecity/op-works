@@ -34,7 +34,7 @@ leftovers() {
 
 # What UBI-HARDEN wants gone, what goes with it, and whether that is something the image needs. Simulated only.
 UNWANTED="snapd lxd-installer ufw multipath-tools open-iscsi apport popularity-contest landscape-common"
-NEEDED="openssh-server cloud-init open-vm-tools nftables unattended-upgrades needrestart ubuntu-pro-client linux-generic"
+NEEDED="openssh-server cloud-init cloud-guest-utils open-vm-tools chrony netplan.io nftables unattended-upgrades needrestart ubuntu-pro-client linux-generic minisign apparmor sudo"
 purge_list() {
   # shellcheck disable=SC2086 # lists of names
   present=$(installed $UNWANTED | awk '{ print $1 }' | tr '\n' ' ')
@@ -229,8 +229,11 @@ hardened() {
   fact hardened-snaps "$(snap list 2> /dev/null | awk 'NR > 1 { print $1 }')"
   fact hardened-needrestart "$(needrestart_mode)"
   fact hardened-news "$(pro config show apt_news 2> /dev/null), motd-news $(sed -n 's/^ENABLED=//p' /etc/default/motd-news 2> /dev/null)"
-  fact hardened-umask "$(sed -n 's/^UMASK[[:space:]]*//p' /etc/login.defs)"
-  fact hardened-pwquality "$(installed libpam-pwquality)"
+  fact hardened-umask "$(sed -n 's/^UMASK[[:space:]]*//p' /etc/login.defs), in this session $(umask)"
+  fact hardened-pwquality "$(installed libpam-pwquality), $(sed -n 's/^\([a-z]* = -*[0-9]*\)$/\1,/p' /etc/security/pwquality.conf.d/*.conf | tr '\n' ' ') $(grep -c '^password.*pam_pwquality.so' /etc/pam.d/common-password) line in common-password"
+  # shellcheck disable=SC2086 # a list of names
+  fact hardened-kept "$(installed $NEEDED | awk '{ print $1 }')"
+  fact hardened-time "chrony $(systemctl is-active chrony 2> /dev/null), systemd-timesyncd $(systemctl is-active systemd-timesyncd 2> /dev/null)"
 }
 
 case ${1:-} in
