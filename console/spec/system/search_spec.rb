@@ -156,7 +156,7 @@ RSpec.describe "The top bar's search", type: :system do
 
   it "has nothing for axe to find: closed, open with something and with nothing, and as a page" do
     found = [ 1400, 390 ].flat_map do |width|
-      visit instances_path
+      visit account_path # no list's rows, whose contrast can't be measured under the open box
       page.driver.browser.resize(width:, height: 900)
       closed = accessibility_problems
       find("a[aria-label='Search']").click if width == 390
