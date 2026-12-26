@@ -15,3 +15,24 @@ The console is meant for other people's homelabs too. A new one shows "Nothing n
 - **The steps take the Overview's place until the first instance runs.**
 - **Every step that is left can be opened,** where it is done. Only the next one has a button.
 - **There are 11 steps:** ESXi host, GitHub, state bucket, Cloudflare, instance access, host totals, first image, OPNsense, ESXi host networking, first tenant, first instance. OPNsense and ESXi host networking are there because a tenant's network needs both.
+
+## As built (2026-12-26)
+
+`FirstRun` (`console/app/models/first_run.rb`) has the steps and what each page needs, read from what the console has recorded.
+
+**When it is over:** once any instance was seen to exist. `instances.first_in_state_at` is set then and never cleared, and the migration sets it for every instance recorded before. So instances that are all off or retired, or that a plan failed to read, never bring the steps back.
+
+**When a step is done:** a connection, once its last test passed; host totals, once saved; the first image, once one is promoted; the first tenant, once it is ready with its root written; the first instance, once it exists.
+
+**A step under way says so** in place of its purpose, and opens what it waits for: "Testing", "Its test failed", "Building now", "Built: ready to promote", "Needs you", "Starting". A worker that isn't running is said above the steps.
+
+**Other pages, until then:** a button that couldn't work yet is replaced by what to do first, with a link to it, and the server refuses it too.
+
+| Page | Needs |
+|---|---|
+| Instances: Refresh | ESXi host, GitHub, state bucket, Cloudflare |
+| Images: Build now | ESXi host, GitHub, Cloudflare |
+| Tenants: Create tenant | what Refresh needs, OPNsense, ESXi host networking |
+| Request instance | every other step |
+
+**Not covered:** the weekly image build still starts on Sunday on a new console, and fails while its connections are missing, as before.

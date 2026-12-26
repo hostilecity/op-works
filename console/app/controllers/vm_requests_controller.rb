@@ -9,7 +9,12 @@ class VmRequestsController < ApplicationController
   before_action -> { response.headers["Cache-Control"] = "no-store" }
 
   # tenant: the link's that opened the form (a tenant's page, or a list filtered to one tenant).
-  def new = redirect_to(vm_request_step_path(SecureRandom.uuid, "instance", tenant: params[:tenant].presence))
+  # On a new console it says what to set up first (FIRST-RUN).
+  def new
+    return if (@missing = helpers.first_run.missing(:instance))
+
+    redirect_to vm_request_step_path(SecureRandom.uuid, "instance", tenant: params[:tenant].presence)
+  end
 
   # The one page the form was, posted from a browser that had it open during the deploy that brought the steps: kept, and
   # shown on Review. It never requests anything. To be removed with InstanceDraft.from_one_page.

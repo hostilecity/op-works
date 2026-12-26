@@ -9,6 +9,9 @@ class Instance < ApplicationRecord
   validates :tenant, inclusion: { in: ->(_) { Tenants::Roots.tenants } }
   validates :name, presence: true, uniqueness: { scope: :tenant }
 
+  # When it was first seen to exist, whoever recorded it: never unset (FIRST-RUN).
+  before_save { self.first_in_state_at ||= Time.current if in_state? }
+
   scope :current, -> { where(removed_at: nil) }
   # Differs between git, state and vSphere (P1-DRIFT): settings that differ, or one of the three missing it.
   scope :drifted, -> { current.where("jsonb_array_length(drift) > 0 OR NOT in_git OR NOT in_state") }
