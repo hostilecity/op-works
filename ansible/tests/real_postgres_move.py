@@ -281,13 +281,14 @@ class RealMoveTest(unittest.TestCase):
         self.assertEqual(root(*unmount).returncode, 0)
         root("mount", self.device, f"/srv/{VOLUME}")
 
-    def start(self, number, recovers=True):
-        """The first copy, then the move in its unit, as postgres_move.yml starts it."""
+    def start(self, number, recovers=True, runs="/usr/local/sbin/opw-postgres-move", ready=lambda: None):
+        """The first copy, then the move in its unit, as postgres_move.yml starts it. ready is called in between."""
         self.step("copy", number=number)
+        ready()
         unit = (ANSIBLE / "roles/postgres/templates/opw-postgres-volume.conf.j2").read_text()
         plan = json.dumps({"id": number, "from": SYSTEM, "to": PLACED, "from_volume": None, "to_volume": VOLUME, "compose": str(COMPOSE), "unit": unit.replace("{{ postgres_data_volume }}", VOLUME)})
         after = ["--property=ExecStopPost=/usr/local/sbin/opw-postgres-move recover", "--property=TimeoutStopSec=1800"] if recovers else []
-        root("systemd-run", f"--unit={UNIT}", "--collect", *after, "/usr/local/sbin/opw-postgres-move", "move", plan)
+        root("systemd-run", f"--unit={UNIT}", "--collect", *after, runs, "move", plan)
 
     # The script killed once its journal says phase, with `recover` run as systemd does after it, or only by a boot.
     def killed(self, phase, boot):

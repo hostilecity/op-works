@@ -799,6 +799,9 @@ class Move:
             if os.path.exists(self.at(f"/etc/systemd/system/{BOOT_UNIT}")):  # cut off as it wrote it, or took it away
                 self.leave_boot()
             return {"state": "nothing"}
+        # What it says may not be on disk yet, when the script was killed as it wrote it. Before anything goes on from there: a
+        # power cut would send an accepted move back, without what was written in the new place meanwhile.
+        self.on.sync(os.path.dirname(self.journal_path))
         if journal["phase"] == "copying":
             return self.cancel()
         if journal["phase"] == "back":

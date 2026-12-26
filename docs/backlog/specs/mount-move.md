@@ -112,7 +112,7 @@ A deploy isn't held off. What it does decides:
 
 - To a volume and back, with rows written all the while. After each: a backup, WAL reaching the archive, and the console's restore test.
 - The backup from before any move, with the WAL since, gives back every committed row.
-- A Debian VM loses its power as the copy is tried, as the folders are renamed, once PostgreSQL runs from the new place, and once that is accepted. It is also told to restart in the middle, and comes back once without the volume. Each time it comes back in the place the table says, and archives WAL.
+- A Debian VM loses its power as the copy is tried, as the folders are renamed, once PostgreSQL runs from the new place, and once that is accepted, on a disk that is late to have it. It is also told to restart in the middle, and comes back once without the volume. Each time it comes back in the place the table says, and archives WAL.
 
 ## Acceptance criteria
 
