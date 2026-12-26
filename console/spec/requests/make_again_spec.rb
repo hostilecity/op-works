@@ -58,7 +58,8 @@ RSpec.describe "Making a failed change again", :signed_in, type: :request do
   it "opens Move with the tenant it was to go to" do
     new_tenant!("media", root_written: true)
     move = failed!("move", root: "media", source_root: "shop", target_path: "tf-config/tenants/media/instance_web-1.tf")
-    expect(ApplicationController.helpers.make_again(move)).to eq([ instance_path(web, tab: "settings", dialog: "move", move_target: "media"), :get ])
+    get tenants_path # any page: the way is asked of its helpers, since a move's own page wants a whole move
+    expect(controller.helpers.make_again(move)).to eq([ instance_path(web, tab: "settings", dialog: "move", move_target: "media"), :get ])
   end
 
   it "opens Create tenant with the name and the posture" do
