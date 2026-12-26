@@ -100,6 +100,13 @@ RSpec.describe "Search", :signed_in, type: :request do
     { "put back" => [ shop, web ], "Put web-1 back" => [ web ], "putting shop back" => [ shop, web ] }.each { |text, changes| expect(found(text)["Changes"].map(&:last)).to eq(changes.map { change_request_path(_1) }), text }
   end
 
+  it "still finds a change whose tenant was deleted since" do
+    changes = %w[request resize retire access move tenant].map { |kind| change!("gone-1", title: "#{kind.humanize} gone-1", kind:, root: "ended", **({ source_root: "shop" } if kind == "move").to_h) }
+    expect(found("gone-1")["Changes"].map(&:last)).to match_array(changes.last(5).map { change_request_path(_1) })
+    back = change!("x", title: "Put gone-2 back as it should be", kind: "put_back", root: "ended", files: [ { "put_back" => { "name" => "gone-2" } } ], target_path: "put_back/ended")
+    expect(found("gone-2")["Changes"].map(&:last)).to eq([ change_request_path(back) ])
+  end
+
   it "finds Settings' pages, every one of which opens" do
     expect(found("opnsense")).to eq("Settings" => [ [ "OPNsense", "Networks and firewall rules", edit_integration_path("opnsense") ] ])
     expect(names("second factor")).to eq("Settings" => [ "Your account" ])
