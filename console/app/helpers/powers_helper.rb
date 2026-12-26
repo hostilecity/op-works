@@ -22,6 +22,14 @@ module PowersHelper
     button_to(start_instance_path(instance), params: { tab: }.compact, form: { data: { turbo: false, second_factor: true } }, **, &)
   end
 
+  # What the page says while a change that found the instance off has it on, or nil.
+  def power_owed_words(instance)
+    change = instance.stop_owed_for && !instance_powering? && instance.running? && ChangeRequest.find_by(id: instance.stop_owed_for) or return
+    return "#{instance.name} was off before it was rebuilt. It stays on until its services are installed, then it is stopped again." if change.kind == "rebuild"
+
+    safe_join([ "#{instance.name} was off before ", link_to("change ##{change.id}", change_request_path(change)), ". It is stopped again once that is done." ])
+  end
+
   # The status line's words while it goes on.
   def power_progress(power)
     return "Checking whether #{power.name} is #{power.on? ? 'running' : 'off'}…" if power.look_only?

@@ -41,7 +41,7 @@ RSpec.describe "Accessibility", type: :system do
 
   # Where to start: what no link leads to from here, or only for an instance with nothing open.
   def screens
-    dialogs = %w[resize rename rebuild retire reboot].map { instance_path(Instance.find_by!(name: "stats-1"), tab: "settings", dialog: _1) }
+    dialogs = %w[resize rename rebuild retire reboot stop].map { instance_path(Instance.find_by!(name: "stats-1"), tab: "settings", dialog: _1) }
     [ root_path, instance_path(db), instance_path(db, tab: "settings"), *dialogs, tenant_path("shop"), legacy_tenant_path("fleet"), new_tenant_path,
       *%w[cloudflare opnsense github_app fleet_cmdb backup_bucket].map { edit_integration_path(_1) }, *request_steps ]
   end

@@ -519,6 +519,8 @@ module Runs
     # change found off too. One that can't start now is started within minutes (Runs.start_owed_stops!).
     def left_off(change, log)
       Instance.current.where(stop_owed_for: change.id).order(:name).each do |instance|
+        next log.console("#{instance.name} was off before this: it is stopped again once its services are installed.") if change.kind == "rebuild"
+
         run = Runs.stop_again!(instance)
         log.console("#{instance.name} was off before this: #{run ? 'it is stopped again, in a run of its own' : "something else is looking at its power, so it is stopped again in a few minutes"}.")
       end

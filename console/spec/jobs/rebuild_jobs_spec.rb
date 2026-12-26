@@ -202,6 +202,43 @@ RSpec.describe "Rebuild runs" do
       expect(change).to have_attributes(state: "applied", volume_powered_off_at: nil)
       expect(esxi.called).not_to include(:shutdown_guest)
       expect(lines(change.apply_run)).to include("db-1 was off before the rebuild: the new instance starts once it is created.", "Powered db-1 on.")
+      expect(Instance.find_by!(name: "db-1").stop_owed_for).to be_nil # by the plan it was on
+    end
+
+    # INSTANCE-POWER (owner, 2026-12-26).
+    it "stops the new instance again once its services are installed, and not before" do
+      esxi.state = "poweredOff"
+      off = plan.deep_dup.tap { |found| found["resource_changes"].find { _1["type"] == "vsphere_virtual_machine" }["change"]["before"]["power_state"] = "off" }
+      allow_any_instance_of(Runs::ApplyJob).to receive(:terraform_apply).and_call_original # rubocop:disable RSpec/AnyInstance
+      change = apply!(approved(off))
+      stops = Run.where(job_type: "power")
+      expect(lines(change.apply_run)).to include("db-1 was off before this: it is stopped again once its services are installed.")
+      expect([ change.state, Instance.find_by!(name: "db-1").stop_owed_for ]).to eq([ "applied", change.id ])
+      ended = ->(type, state) { Run.create!(job_type: type, root: change.root, state:, failure_reason: ("exit_status" if state == "failed"), parameters: { "tenant" => change.root, "instance" => "db-1", "change_request" => change.id }, **Run.starter_columns(Audit::SYSTEM)) }
+      later = -> { Runs.start_owed_stops! }
+      change.update_columns(services_plan_hash: "a" * 64)
+      ended.("volumes", "failed")
+      expect(later.call).to eq(0)
+      ended.("volumes", "succeeded")
+      ended.("service_install", "failed")
+      expect(later.call).to eq(0) # it stays on, to be tried again
+      expect(stops).to be_empty
+
+      ended.("service_install", "succeeded")
+      expect([ later.call, later.call ]).to eq([ 1, 0 ])
+      expect(stops.sole.parameters).to include("instance" => "db-1", "turn" => "off", "change_request" => change.id)
+
+      # A services change that put them in counts too, and so do no services at all.
+      Run.where(job_type: %w[power service_install]).delete_all
+      Runs.owe_stops!(change, [ "db-1" ])
+      ChangeRequest.new(root: change.root, kind: "services", title: "Services on db-1", state: "applied", files: [], target_path: "tf-config/tenants/#{change.root}/instance_db-1.services.yml", **ChangeRequest.requested_by(Audit::SYSTEM)).save!(validate: false)
+      expect(later.call).to eq(1)
+      stops.delete_all
+      Runs.owe_stops!(change, [ "db-1" ])
+      ChangeRequest.where(kind: "services").delete_all
+      expect(later.call).to eq(0)
+      change.update_columns(services_plan_hash: nil)
+      expect(later.call).to eq(1)
     end
 
     it "only logs a power state it can't read once applied" do

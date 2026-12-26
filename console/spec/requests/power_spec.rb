@@ -185,6 +185,19 @@ RSpec.describe "Stop and Start", :signed_in, type: :request do
     expect(things.call).to be_empty
   end
 
+  it "says on its page that a change has it on, until it is stopped again" do
+    change = ChangeRequest.new(root: "shop", title: "Rebuild web-1", kind: "rebuild", state: "applied", files: [], target_path: "tf-config/tenants/shop/instance_web-1.tf", **ChangeRequest.requested_by(operator)).tap { _1.save!(validate: false) }
+    web.update!(stop_owed_for: change.id)
+    show
+    expect(text("#power_owed")).to eq("web-1 was off before it was rebuilt. It stays on until its services are installed, then it is stopped again.")
+    change.update_columns(kind: "resize")
+    show
+    expect(text("#power_owed")).to eq("web-1 was off before change ##{change.id}. It is stopped again once that is done.")
+    power!(state: "running", at: Time.current)
+    show
+    expect(page.at_css("#power_owed")).to be_nil
+  end
+
   describe "one stopped from the console" do
     before { SizeSample.where(name: "web-1").update_all(taken_at: 5.hours.ago) }
 

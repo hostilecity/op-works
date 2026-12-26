@@ -247,13 +247,25 @@ module Runs
   end
 
   # Every minute, after recover_interrupted!: the stops still owed whose change has no apply left, because its worker was killed or
-  # the stop couldn't start then. Returns how many it started.
+  # the stop couldn't start then, and a rebuild's once its services are installed. Returns how many it started.
   def start_owed_stops!
     Instance.current.where.not(stop_owed_for: nil).order(:id).to_a.count do |instance|
-      next false if Run.where(job_type: "apply", state: %w[queued running]).where("parameters->>'change_request' = ?", instance.stop_owed_for.to_s).exists?
+      change = ChangeRequest.find(instance.stop_owed_for)
+      next false if Run.where(job_type: "apply", state: %w[queued running]).where("parameters->>'change_request' = ?", change.id.to_s).exists?
+      next false if change.kind == "rebuild" && !rebuild_finished?(change)
 
       stop_again!(instance)
     end
+  end
+
+  # Whether a rebuilt instance has its volumes and services again, so it can be stopped as it was (owner, 2026-12-26). Until
+  # then it stays on, also after an install that failed: its Retry, or a services change applied since, puts them in.
+  def rebuild_finished?(change)
+    succeeded = Run.where(state: "succeeded").where("parameters->>'change_request' = ?", change.id.to_s)
+    return false unless change.applied? && succeeded.exists?(job_type: "volumes")
+    return true if change.services_plan_hash.nil? || succeeded.exists?(job_type: "service_install")
+
+    ChangeRequest.where(kind: "services", state: "applied", root: change.root, id: (change.id + 1)..).any? { _1.instance_name == change.instance_name }
   end
 
   # Ends every running run whose worker stopped sending heartbeats as failed, with the reason interrupted (NFR-2). Runs

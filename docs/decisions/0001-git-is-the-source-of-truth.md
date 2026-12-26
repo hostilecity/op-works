@@ -47,7 +47,7 @@ Proposed on 2026-12-17 in [ADR 0025](0025-cloudflare-access-allow-lists.md) and 
 
 > **Exception: stopping and starting an instance (INSTANCE-POWER).** On an operator's request, with a second factor, the worker asks one instance's guest to shut down (`ShutdownGuest`) or turns the instance on (`PowerOnVM_Task`), with no commit and no approval. It covers these two calls: no power off and no reset. That an instance was stopped from the console, when and by whom is kept only in the console's database, and cleared once the instance is seen running. Git doesn't say whether an instance should run, and Terraform's plans don't compare it. Lost without the console: which instances are off on purpose. They then count as needing the owner.
 >
-> The vSphere provider turns an instance on at the end of every update. When an apply finds one off, the worker stops it again in a run of its own, the same way. A rebuild makes a new instance, which stays on.
+> The vSphere provider turns an instance on at the end of every update. When an apply finds one off, the worker stops it again in a run of its own, the same way. After a rebuild that is once the new instance's services are installed.
 
 ## Exception: maintenance mode (INSTANCE-MAINTENANCE, for the owner's approval)
 

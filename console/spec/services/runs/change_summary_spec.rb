@@ -305,6 +305,11 @@ RSpec.describe Runs::ChangeSummary do
   end
 
   describe "a rebuild" do
+    it "says that one that is off is turned off again" do
+      off = summary(rebuild, plan_of(marker, planned(vm("db-1"), %w[delete create], before: before.merge("power_state" => "off"), after:, unknown: ChangePlans::NEW_VM_LATER), new_address, held:))
+      expect(effects(off)).to include("db-1 is off. It is turned on for this, then off again")
+    end
+
     let(:volume) { "volumes/db-1/data.vmdk" }
     let(:rebuild) { change("rebuild", name: "db-1", rebuild_data_lost: [ "Docker data root" ]) }
     let(:before) { old_vm("db-1", volumes: [ volume ]).tap { _1["network_interface"] = [ _1["network_interface"].first.merge("mac_address" => "00:0c:29:aa:bb:cc", "use_static_mac" => false) ] } }

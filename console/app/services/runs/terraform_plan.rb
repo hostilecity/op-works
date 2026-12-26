@@ -162,10 +162,10 @@ module Runs
     # Of those, the VMs whose power goes off only for a grow and which are off already: the worker leaves them off.
     def off_already = growing_attached_volumes.select { attached_volumes.dig(_1.path, :power_state) == "off" }.map(&:instance).uniq
 
-    # The VMs the plan changes in place that are off. The provider turns each on once it has changed it, whatever it was
+    # The VMs the plan changes in place, or makes again, that are off. The provider turns each on once it has, whatever it was
     # before; the worker stops it again (Runs::ApplyJob#left_off).
     def found_off
-      managed_changes.select { _1["type"] == "vsphere_virtual_machine" && _1.dig("change", "actions") == %w[update] && _1.dig("change", "before", "power_state") == "off" }.map { vm_name(_1) }.compact.uniq
+      managed_changes.select { _1["type"] == "vsphere_virtual_machine" && (Array(_1.dig("change", "actions")) & %w[update create]).any? && _1.dig("change", "before", "power_state") == "off" }.map { vm_name(_1) }.compact.uniq
     end
 
     # The volumes the plan grows while they are attached to a VM: the worker powers each VM off for the apply.

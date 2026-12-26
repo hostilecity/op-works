@@ -53,7 +53,8 @@ RSpec.describe Runs::InstanceSync do
       Run.create!(job_type: "power", state: "running", root: "legacy/fleet", parameters: { "tenant" => "legacy/fleet", "instance" => "fleet", "turn" => "off" }, **Run.starter_columns(operator))
       expect(synced(stopped_at: 15.minutes.ago).stopped_at).to be_present
       Run.where(job_type: "power").delete_all
-      expect(synced(stopped_at: 15.minutes.ago).stopped_at).to be_nil
+      expect(synced(stopped_at: 15.minutes.ago, stop_owed_for: 7).stopped_at).to be_present # a change has it on, and stops it again
+      expect(synced(stopped_at: 15.minutes.ago, stop_owed_for: nil).stopped_at).to be_nil
     end
 
     it "isn't a new one's under its name" do
