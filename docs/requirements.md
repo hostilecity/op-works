@@ -244,7 +244,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 ### FR-2.1 Size catalog and capacity
 
 - Instances pick a size from a catalog (`InstanceType`: name, vCPU, memory, default disk) or a custom size. The catalog is a setting. (OQ-1)
-- The operator enters the host's total vCPU, memory and disk once. A request that would exceed it is refused, and one that would pass 80% shows a warning.
+- The operator enters the host's total vCPU, memory and disk once. A request that would exceed it is refused, and one that would pass 80% shows a warning. Every current instance counts, and every current volume, attached or not, at the larger of its declared and recorded size; a grow counts what it adds. (QA-VOLUME-CAPACITY)
 
 ### FR-2.2 Request a VM
 

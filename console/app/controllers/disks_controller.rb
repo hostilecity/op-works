@@ -52,7 +52,7 @@ class DisksController < ApplicationController
   # Grow an unattached volume: a larger size only. A refused one shows its dialog again, with the reason. An attached one's
   # is a form opened before it moved to the instance's tab, as an Add's above.
   def grow_volume
-    form = params[:volume_change_request].is_a?(ActionController::Parameters) ? params[:volume_change_request].permit(:size_gb) : {}
+    form = params[:volume_change_request].is_a?(ActionController::Parameters) ? params[:volume_change_request].permit(:size_gb, :accept_warning) : {}
     @volume_change = VolumeChangeRequest.new(action: "grow", volume_id: params[:id], **form.to_h.symbolize_keys)
     submit_volume_change("Growing") do
       if (instance = @volume_change.instance)
@@ -114,7 +114,7 @@ class DisksController < ApplicationController
   end
 
   # A refused form's reasons, as sentences.
-  def refused_words(form) = "Nothing was done. #{form.errors.map(&:message).uniq.map { "#{_1.delete_suffix('.')}." }.join(' ')}"
+  def refused_words(form) = "Nothing was done. #{form.errors.map { _1.attribute == :accept_warning ? _1.full_message : _1.message }.uniq.map { "#{_1.delete_suffix('.')}." }.join(' ')}"
 
   # Addresses from before the tab: a dialog of an attached disk's opens there, whatever the list is narrowed to.
   def to_instance_tab

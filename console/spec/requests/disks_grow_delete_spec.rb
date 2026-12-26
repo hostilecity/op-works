@@ -24,6 +24,7 @@ RSpec.describe "Disks: grow and delete volumes", :signed_in, type: :request do
   let!(:kept_logs) { volume!("logs", path: "volumes/web-old/logs.vmdk", file: "web-old", declared_gb: 3, recorded_gb: 3, real_gb: 3) }
 
   before do
+    HostCapacity.create!(vcpus: 16, memory_gb: 32, disk_gb: 1000, set_by_label: "owner@example.com")
     ChangeRequest.create!(root: "legacy/fleet", title: "Request db-1", state: "applied", files: [ { "write" => values.merge("volumes" => [ data, logs ]) } ], merge_sha: "c" * 40,
                           merged_at: 1.day.ago, **ChangeRequest.requested_by(operator))
   end
@@ -60,6 +61,34 @@ RSpec.describe "Disks: grow and delete volumes", :signed_in, type: :request do
       get disks_path
       expect(page.at_css("#volume_#{db_data.id} .c-disk").text).to include("Growing")
       expect(page.at_css("#volume_#{db_data.id} .c-size").text.squish).to eq("100 → 200 GB")
+    end
+
+    # Reserved: db-1's 60 GB and its 110 GB of volumes, and the 53 GB kept (QA-VOLUME-CAPACITY, FR-2.1).
+    it "is refused past the host's disk total, asks past 80% of it, and counts only what it adds" do
+      kept.update!(recorded_gb: 60) # a grow that failed: the larger counts, so 233 GB
+      HostCapacity.current.update!(disk_gb: 300)
+      grow(kept, "128")
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(dialog.at_css("#volume_change_problems").text.squish).to eq("Adds 68 GB disk. Disk would need 301 GB: 233 reserved + 68 requested, over the host's 300 GB by 1 GB.")
+      expect(dialog.at_css("#volume_change_request_accept_warning")).to be_nil
+      grow(kept, "127")
+      expect(dialog.at_css("#volume_change_problems")).to be_nil
+      expect(dialog.at_css("#volume_change_request_size_gb")["value"]).to eq("127")
+      expect(dialog.at_css("#volume_change_request_accept_warning_error").text).to eq("Going ahead is needed: Disk would reach 300 of 300 GB (100%).")
+      expect(dialog.text).to include("Grow anyway, past 80% of the host")
+      expect(ChangeRequest.where(kind: "volume_grow")).to be_empty
+      expect { post grow_volume_path(kept), params: { volume_change_request: { size_gb: "127", accept_warning: "1" } } }.to change(ChangeRequest.where(kind: "volume_grow"), :count).by(1)
+      grow(db_data, "160") # an attached one's old address: on to its tab, with why
+      expect(flash[:alert]).to eq("Nothing was done. Going ahead is needed: Disk would reach 293 of 300 GB (98%).")
+    end
+
+    it "is refused while the host has no totals, as Resize is; Detach and Delete aren't" do
+      HostCapacity.delete_all
+      db.update!(power_state: "on")
+      grow(kept, "80")
+      expect(dialog.at_css("#volume_change_problems").text).to include("Requests are refused until the host's totals are set in Settings → Sizes and capacity.")
+      expect(VolumeChangeRequest.new(action: "detach", volume_id: db_data.id)).to be_valid
+      expect(VolumeChangeRequest.new(action: "delete", volume_id: kept.id)).to be_valid
     end
 
     it "grows an unattached volume in its volumes file" do
