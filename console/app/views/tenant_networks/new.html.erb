@@ -19,7 +19,7 @@
   <%= form_with model: @request, scope: :tenant_request, url: tenants_path, method: :post, class: "new-tenant", data: { turbo: false, controller: "posture-preview" } do |f| %>
     <div class="side fields">
     <% if refusal %>
-      <div class="notice-alert" role="alert" id="tenant_request_refused"><p><strong>Can't create a tenant now.</strong> <%= refusal %></p></div>
+      <div class="notice-alert" role="alert" id="tenant_request_refused"><p><strong>Can't create a tenant now.</strong> <% if (step = first_run.missing(:tenant)) && refusal.start_with?(step.first) %><%= link_to refusal, setup_step_path(step), class: "underline" %><% else %><%= refusal %><% end %></p></div>
     <% elsif errors[:base].any? %>
       <div class="notice-alert" role="alert"><% errors[:base].each do |message| %><p><%= message %></p><% end %></div>
     <% end %>

@@ -27,7 +27,6 @@
                         runner_target_count_value: current["runners"].to_i, runner_target_labels_value: Array(current["labels"]).join(",") } do %>
     <%= hidden_field_tag "services_request[service]", entry.name, id: nil %>
     <div class="svc-dh">
-      <%= service_icon(entry, size: 16, small: true) %>
       <h2 id="service_dialog_title"><%= install ? "Install #{entry.title} on #{instance.name}" : "Change #{instance.name}'s registration" %></h2>
       <%= link_to back, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %>
     </div>

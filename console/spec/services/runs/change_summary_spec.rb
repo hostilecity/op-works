@@ -32,6 +32,14 @@ RSpec.describe Runs::ChangeSummary do
       expect(effects(facts)).to eq([ "web-1 restarts" ])
     end
 
+    it "says of one that is off that it is turned on for this and then off again, not that it restarts" do
+      off = planned(vm("web-1"), "update", before: old_vm("web-1", power: "off"), after: old_vm("web-1", power: "off").merge("num_cpus" => 4))
+      plan = plan_of(off, resize_of("cache-1", memory: 8192))
+      expect(plan.found_off).to eq(%w[web-1])
+      expect(Runs::CombinedPlan.new("app" => plan, "network" => plan_of).found_off).to eq(%w[web-1])
+      expect(effects(summary(resize, plan))).to eq([ "cache-1 restarts", "web-1 is off. It is turned on for this, then off again" ])
+    end
+
     it "lists another instance's change in full, and names it among those that restart" do
       facts = summary(resize, plan_of(resize_of("web-1", num_cpus: 4), resize_of("cache-1", memory: 8192)))
       expect(facts["complete"]).to be(false)
@@ -297,6 +305,11 @@ RSpec.describe Runs::ChangeSummary do
   end
 
   describe "a rebuild" do
+    it "says that one that is off is turned off again" do
+      off = summary(rebuild, plan_of(marker, planned(vm("db-1"), %w[delete create], before: before.merge("power_state" => "off"), after:, unknown: ChangePlans::NEW_VM_LATER), new_address, held:))
+      expect(effects(off)).to include("db-1 is off. It is turned on for this, then off again")
+    end
+
     let(:volume) { "volumes/db-1/data.vmdk" }
     let(:rebuild) { change("rebuild", name: "db-1", rebuild_data_lost: [ "Docker data root" ]) }
     let(:before) { old_vm("db-1", volumes: [ volume ]).tap { _1["network_interface"] = [ _1["network_interface"].first.merge("mac_address" => "00:0c:29:aa:bb:cc", "use_static_mac" => false) ] } }

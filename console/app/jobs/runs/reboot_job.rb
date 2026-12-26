@@ -3,8 +3,7 @@ module Runs
   # vSphere API (RebootGuest, and nothing else: no power off, power on or reset) and waits until it is back. In order:
   #
   # 1. checks that the press still stands (Reboot::STANDS_FOR) and again what the button checked (RebootRequest, with this
-  #    run as its place), then reads its power and its guest
-  #    tools live;
+  #    run as its place), then reads its power and its guest tools live;
   # 2. looks over SSH, when Instance access is set up, for a backup its own timer started, and reads its boot id, which is
   #    new at every boot. No answer stops nothing: that may be why it is being rebooted;
   # 3. saves when it asks, and the boot id, then asks: saved first, so a run cut off at any point is never taken for one
@@ -17,28 +16,13 @@ module Runs
   #
   # Each look is one fixed command over ssh, not a play: one every 5 seconds is how long the instance was away is known.
   class RebootJob < RunJob
+    include GuestWork
+
     job_type "reboot"
     parameter :tenant, :tenant
     parameter :instance, :name
     parameter :look_only, :choice, in: [ true ], optional: true
     limits_concurrency to: 1, key: ->(run_id) { "ansible:#{Run.find(run_id).parameters['instance']}" }, duration: 1.hour
-
-    LOOK_EVERY = 5.seconds
-    BOOT = "cat /proc/sys/kernel/random/boot_id /proc/uptime".freeze
-    # As ansible/backup_now.yml looks for one: a oneshot unit is "activating" while it runs.
-    BACKUPS = "#{BOOT}; systemctl show --property=ActiveState --value op-works-backup.service op-works-backup-full.service op-works-backup-diff.service".freeze
-    BOOT_ID = /\A\h{8}(?:-\h{4}){3}-\h{12}\z/
-    UPTIME = /\A(\d+(?:\.\d+)?) \d/
-
-    # at: just before it was asked. uptime in seconds.
-    Look = Data.define(:at, :boot_id, :uptime, :backup)
-
-    # What is set up and can be opened; the rest is said when it is needed.
-    def secrets_for(_run)
-      @vsphere = opened("vsphere")
-      @access = opened("vm_access")
-      { "vsphere_password" => @vsphere&.last }.compact.merge(@access ? Integrations::Checks::VmAccess.secrets(@access.last, "vm_access_key") : {})
-    end
 
     def execute(run, log)
       @reboot = Reboot.new(run)
@@ -60,29 +44,6 @@ module Runs
     end
 
     private
-
-    # [settings, credential], or nil.
-    def opened(provider)
-      integration = Integration.for(provider)
-      [ integration.settings, integration.credential ] if integration.set_up?
-    rescue CredentialBox::Unreadable, CredentialBox::NoKey
-      (@unopened ||= []) << provider
-      nil
-    end
-
-    def guest = @guest ||= VsphereGuestinfo.new(settings: @vsphere.first, password: @vsphere.last, beat: -> { beat! })
-
-    def beat! = @run.beat! || raise(Runs::Ended)
-
-    # The same rule as every sign-in's (HostKeyRule): no look while the instance's pinned key isn't under
-    # its new DNS name yet, which would pin whatever answers there, and after a rename only the pinned one is taken.
-    def known_key!
-      host = @access && Instance.current.find_by(tenant: @run.root, name: @name)&.dns_name or return
-      rule = HostKeyRule.for(@run.root, @name, host)
-      @pinned_only = rule.pinned
-      @unfinished = rule.unfinished
-      @access = nil if @unfinished
-    end
 
     # Step 1. The console's own instance is among what stops it (RebootRequest#stop).
     def ready!
@@ -111,14 +72,6 @@ module Runs
       not_asked!("vSphere refused it")
     rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
       say("vSphere: #{e.message}. The restart may have been asked for: waiting to see.")
-    end
-
-    # Why it wasn't looked at over SSH before the restart.
-    def no_look
-      return "No answer over SSH" if @access
-      return "Its DNS name is being changed (change ##{@unfinished.id}), so the console doesn't sign in to it" if @unfinished
-
-      Array(@unopened).include?("vm_access") ? "The Instance access key can't be opened by this worker (test it in Settings, Integrations)" : "Instance access isn't set up"
     end
 
     def not_asked!(why)
@@ -187,17 +140,7 @@ module Runs
       @reboot.note!(outcome: Reboot::BACK, back_at: Time.current.utc.iso8601, away_seconds: last && (first - last).round)
       @run.update_columns(summary: @reboot.words(Reboot::BACK))
       say(@reboot.words(Reboot::BACK))
-      check_services
-    end
-
-    def check_services
-      if InstanceService.find_by(tenant: @run.root, name: @name)&.any?
-        Runs.check_services!(tenant: @run.root, name: @name, actor: Audit::SYSTEM)
-        say("Its services are checked next, in a run of its own.")
-      end
-      @reboot.note!(checked: true)
-    rescue StandardError => e
-      say("Couldn't start the check of its services (#{e.class.name.demodulize}): Check now on its Services tab does.")
+      @reboot.note!(checked: true) if check_services
     end
 
     def not_rebooted!(why) = raise_ended(Reboot::NOT_REBOOTED, why:)
@@ -207,49 +150,5 @@ module Runs
       @run.update_columns(summary: @reboot.words(outcome))
       raise Runs::Failure.new(outcome, @reboot.words(outcome))
     end
-
-    # One look over SSH, or nil when it wasn't answered: Instance access not set up, no DNS name, no answer, no sign-in.
-    def look(script)
-      host = @access && Instance.current.find_by(tenant: @run.root, name: @name)&.dns_name
-      return nil unless host && AnsibleWork::HOST_NAME.match?(host)
-
-      out = File.join(@dir, "look")
-      at = Time.current
-      command(@log, timeout: 20.seconds).run([ *ssh, host, script ], chdir: @dir, allow_failure: true, stdout_to: out, quiet: true)
-      read(at, File.read(out).scrub.lines(chomp: true))
-    rescue Runs::Failure => e
-      raise if e.reason == "interrupted" # the worker is stopping
-
-      nil # it took too long
-    end
-
-    def read(at, lines)
-      boot_id, uptime, *units = lines
-      return nil unless BOOT_ID.match?(boot_id.to_s) && UPTIME.match?(uptime.to_s)
-
-      Look.new(at:, boot_id:, uptime: uptime.to_f, backup: units.intersect?(%w[active activating]))
-    end
-
-    # The connection as Ansible's (AnsibleWork): the same user, key and pinned host keys, under the inventory's name. A
-    # connection of its own each time: a kept one would outlive the restart.
-    def ssh
-      known = AnsibleWork::KNOWN_HOSTS.()
-      FileUtils.mkdir_p(known.dirname, mode: 0o700)
-      options = { "UserKnownHostsFile" => known, "StrictHostKeyChecking" => HostKeyRule.checking(@pinned_only), "IdentitiesOnly" => "yes", "BatchMode" => "yes", "ControlPath" => "none",
-                  "ConnectTimeout" => 3, "ServerAliveInterval" => 2, "ServerAliveCountMax" => 2 }
-      [ "ssh", "-F", "/dev/null", "-T", "-p", "22", "-i", File.join(@dir, "key"), "-l", @access.first.fetch("user"), *options.flat_map { |name, value| [ "-o", "#{name}=#{value}" ] }, "--" ]
-    end
-
-    def with_key
-      Dir.mktmpdir("reboot") do |dir|
-        @dir = dir
-        File.write(File.join(dir, "key"), @access.last, perm: 0o600) if @access
-        yield
-      end
-    end
-
-    def say(text) = @log.console(text)
-
-    def pause(seconds) = sleep(seconds)
   end
 end

@@ -29,8 +29,8 @@ module InstancePageHelper
 
   # Under the name: "Running in shop", its badges after it.
   def instance_place
-    words = @instance.observed_at || instance_reboot ? instance_header_state(@instance) : "Not read yet"
-    joined = words.in?([ "Running", "Stopped", "Suspended", "Rebooting" ]) ? " in " : ", in "
+    words = @instance.observed_at || instance_reboot || instance_power ? instance_header_state(@instance) : "Not read yet"
+    joined = words.in?([ "Running", "Stopped", "Suspended", "Rebooting", "Starting", "Stopping" ]) ? " in " : ", in "
     chips = [ maintenance_badge(instance_maintenance), (tag.span(safe_join([ icon(:lock, size: 13), "Protected" ]), class: "lockd", title: "Can't be retired or shrunk") if @instance.protected) ].compact
     safe_join([ tag.span(words, id: "instance_state"), joined, tenant_label(@instance.tenant, link: true), *chips.flat_map { [ " ", _1 ] } ])
   end
@@ -78,11 +78,21 @@ module InstancePageHelper
     def needs_you? = %i[warn fail].include?(level)
   end
 
-  # The Health card's rows: Backups only where there is a database or a policy, Fleet agent only where it is installed.
+  # The Health card's rows: Backups only where there is a database or a policy, Fleet agent only where it is installed. Of
+  # one stopped from the console it is what was last known, in grey (INSTANCE-POWER; mockup power-stopped.html).
   def instance_health(checking:)
     configuration, services, disk = instance_signals(@instance, planning: @planning, checking:, sources: instance_sources)
     row = instance_sources.services[instance_key]
-    [ backups_health(row), disks_health(disk), services_health(services, checking), (agent_health if fleet_agent_listed?(row)), configuration_health(configuration) ].compact
+    rows = [ backups_health(row), disks_health(disk), services_health(services, checking), (agent_health if fleet_agent_listed?(row)), configuration_health(configuration) ].compact
+    @instance.stopped_here? ? rows.map { _1.level == :ok ? _1.with(level: :none) : _1 } : rows
+  end
+
+  # When Health was read. Of one stopped from the console, the last look at it from before.
+  def instance_health_read
+    return (safe_join([ "Read ", time_ago(@instance.observed_at) ]) if @instance.observed_at) unless @instance.stopped_here?
+
+    looks = [ instance_sources.service_checks[instance_key]&.checked_at, instance_sources.backup_checks[instance_key]&.checked_at, *instance_disk_series.values.compact.map { _1.latest.taken_at } ]
+    safe_join([ "Last read ", time_ago(looks.compact.select { _1 <= @instance.stopped_at }.max || @instance.stopped_at), ", before it stopped" ])
   end
 
   # The last 14 nights' backups, from what the console recorded.
@@ -93,7 +103,7 @@ module InstancePageHelper
     instance_disk_series.map do |mount, series|
       latest = series&.latest
       percent = (latest.bytes * 100.0 / latest.capacity).round if latest&.capacity.to_i.positive?
-      [ mount == "/" ? "System" : mount.delete_prefix("/srv/"), percent, ({ warn: :warm, fail: :hot }[disk_signal([ series ], [ mount ]).level] if percent) ]
+      [ mount == "/" ? "System" : mount.delete_prefix("/srv/"), percent, ({ warn: :warm, fail: :hot }[disk_signal([ series ], [ mount ]).level] || (:was if @instance.stopped_here?) if percent) ]
     end
   end
 
@@ -160,7 +170,7 @@ module InstancePageHelper
     words, level = if reason then [ safe_join([ reason.level == :fail ? "Check failed " : "#{reason.value}, checked ", time_ago(reason.at) ]), reason.level ]
     elsif !row&.any? || row.state == "edited" then [ signal.value == "None" ? "None installed" : signal.value, signal.level ]
     elsif checking then [ "Checking now", :none ]
-    elsif (check = instance_sources.service_checks[instance_key]) then [ safe_join([ "As they should be, checked ", time_ago(check.checked_at) ]), :ok ]
+    elsif (check = instance_sources.service_checks[instance_key]) then [ @instance.stopped_here? ? "As they should be" : safe_join([ "As they should be, checked ", time_ago(check.checked_at) ]), :ok ]
     else [ "Not checked yet", :none ]
     end
     Health.new(key: :services, icon: :services, label: "Services", words:, level:, path: instance_path(@instance, tab: "services"))

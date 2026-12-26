@@ -43,6 +43,7 @@ module Runs
       instance = Instance.find_or_initialize_by(tenant: @tenant, name: found.name)
       appears = instance.new_record? || instance.removed_at
       instance.assign_attributes(**found.to_h.except(:name, :declared), file_values: file_values(found), observed_at: @now, last_plan_run: @run, removed_at: nil)
+      instance.assign_attributes(power_of(instance, found, appears))
       instance.assign_attributes(FLEET_HOST_CLEARED) if instance.removed_at_was # seen again: a new VM, whatever an old row kept
       instance.os ||= console.fetch(:imported_os) if instance.new_record? && imported?(found.name)
       instance.family ||= family_of(instance)
@@ -55,6 +56,17 @@ module Runs
       end
       instance.protected = true if instance.new_record? && console_vm?(found.name) # its own VM (FR-1.2), as console.yml's console_vm names it
       instance.save!
+    end
+
+    # Its power, unless a stop, a start or a look at one saw it after this plan began (INSTANCE-POWER). Seen running by a later
+    # plan, whoever started it, it isn't stopped from the console any more; nor is a new one under an old one's name.
+    # While a stop is on its way it is still running for a while, and so is one that a change turned on until it is stopped again.
+    def power_of(instance, found, appears)
+      return Instance::NOT_STOPPED.merge(power_seen_at: nil, stop_owed_for: nil) if appears
+      return { power_state: instance.power_state_was } if instance.power_seen_at&.after?(@run.started_at)
+      return {} if instance.stopped_at.nil? || instance.stop_owed_for || found.power_state == "off" || @run.started_at < instance.stopped_at || Reboot.on([ @tenant ]).exists?([ "parameters->>'instance' = ?", found.name ])
+
+      Instance::NOT_STOPPED
     end
 
     # Its image family (ADR 0020): the console build its OVA came from; console.yml's default_image, which requests used

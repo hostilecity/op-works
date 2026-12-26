@@ -1,0 +1,13 @@
+<%# What goes down with an instance that reboots or stops, only where it applies (INSTANCE-REBOOT, INSTANCE-POWER). The words
+    before it say until when. request: the RebootRequest or PowerRequest; id: the dialog's, for each line's. %>
+<%# locals: (instance:, request:, id:) %>
+<% paged = reboot_maintenance(instance) %>
+<% if paged.kept.any? %><p id="<%= id %>_page_kept">Visitors to <%= hostname_list(paged.kept) %> keep seeing the maintenance page.</p><% end %>
+<% if paged.lost.any? %><p id="<%= id %>_page_lost">Its tunnel stops too, so visitors to <%= hostname_list(paged.lost) %> get Cloudflare's error until then, not the maintenance page.</p><% end %>
+<% if (routed = request.routed_hostnames - paged.kept).any? %>
+  <p id="<%= id %>_routed"><%= hostname_list(routed) %> <%= routed.one? ? "is" : "are" %> down until then.</p>
+<% end %>
+<% if (carried = request.tunnel_hostnames - paged.lost).any? %>
+  <p class="svc-callout" id="<%= id %>_tunnel">Its tunnel carries <%= hostname_list(carried) %>. <%= carried.one? ? "It is" : "They are all" %> down until then<% if paged.others.any? %>, and so is <%= and_list(paged.others.map { "#{_1}'s" }) %> maintenance page<% end %>.</p>
+<% end %>
+<% if request.job_running? %><p class="svc-callout" id="<%= id %>_job">A GitHub job is running on it and will be cut off.</p><% end %>

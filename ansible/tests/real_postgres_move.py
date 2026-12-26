@@ -110,10 +110,11 @@ class RealMoveTest(unittest.TestCase):
         root("systemctl", "daemon-reload")
         root("udevadm", "settle")
         root("mount", f"/srv/{VOLUME}")
+        COMPOSE.mkdir(exist_ok=True)
+        cls.new_on_the_volume(cls)
         # The owner's own copy from a move by hand, which the role must leave alone.
         root("mkdir", "-p", f"{SYSTEM}.before-volume/pgdata")
         root("tee", f"{SYSTEM}.before-volume/pgdata/PG_VERSION", input="17\n")
-        COMPOSE.mkdir(exist_ok=True)
         (cls.dir / "backups.yml").write_text(BACKUPS)
         cls.play(cls, cls.dir / "backups.yml", {})
         cls.role(cls, "")
@@ -126,6 +127,20 @@ class RealMoveTest(unittest.TestCase):
         sh("docker", "network", "create", "elsewhere", check=False)
         cls.play(cls, "backup_now.yml", AGENT)
         sh("docker", "run", "--detach", "--name", "apart", "--network", "elsewhere", "postgres:17", "sleep", "infinity")
+
+    def new_on_the_volume(self):
+        """A new instance's PostgreSQL with its data on a volume from the start, then gone without a trace. Before
+        anything else makes /opt/postgres, which hid that the role didn't."""
+        if there("/opt/postgres"):
+            raise AssertionError("/opt/postgres is there already, so this would try nothing")
+        self.role(self, VOLUME)
+        if RealMoveTest.psql(self, "SELECT 1", "app").strip() != "1" or not there(f"{PLACED}/pgdata/PG_VERSION") or there(SYSTEM):
+            raise AssertionError("PostgreSQL's data isn't on the volume, and only there")
+        if (again := self.role(self, VOLUME)):
+            raise AssertionError(f"a second run changed something: {again}")
+        sh("docker", "compose", "--project-name", "postgres", "--file", COMPOSE / "postgres.yml", "down")
+        root("rm", "-r", "/opt/postgres", f"/srv/{VOLUME}/postgresql", COMPOSE / "postgres.yml", DROPIN)
+        root("systemctl", "daemon-reload")
 
     # As the worker runs them, but for the connection.
     def play(self, file, variables, check=True):

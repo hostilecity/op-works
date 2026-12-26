@@ -691,7 +691,7 @@ RSpec.describe "Volume Grow and Delete runs" do
       pull
       other = { "address" => "module.lb.cloudflare_record.this[0]", "module_address" => "module.lb", "mode" => "managed", "type" => "cloudflare_record", "change" => { "actions" => %w[update] } }
       plan_json(plan(%w[delete], attached: false, file_path: loose, extra: [ other ]))
-      at_branch { expect(try_again!).to have_attributes(state: "failed", replan_head_sha: "b" * 40, plan_again?: true, failure: include("apply main first")) }
+      at_branch { expect(try_again!).to have_attributes(state: "failed", replan_head_sha: "b" * 40, plan_again?: true, failure: include("put fleet (Legacy) back as it should be first, then try again"), put_back_root: "legacy/fleet") }
       plan_json(deletes)
       at_branch { expect(try_again!).to have_attributes(state: "applying", replan_head_sha: nil) }
       died
@@ -826,7 +826,7 @@ RSpec.describe "Volume Grow and Delete runs" do
       ChangeRequest.update_all(state: "rejected")
       change = grow_attached(plan(%w[update], after: 300, extra: [ other ]))
       expect(apply!(change).failure).to eq("a volume's Grow changes only #{path}, but the plan would update vsphere_virtual_disk.db-1_data and update module.lb.cloudflare_record.this[0]: " \
-                                           "apply main first, then Plan again; nothing was changed")
+                                           "put the rest right by hand first, then try again; nothing was changed")
     end
 
     # Every VM's marker, created by the first plan of a root not applied since modules/vm took it, is harmless: a create
@@ -856,7 +856,7 @@ RSpec.describe "Volume Grow and Delete runs" do
     end
 
     it "refuses a Delete that deletes nothing, changes anything else, or deletes a file a VM still has" do
-      tail = "apply main first, then Plan again; nothing was changed"
+      tail = "put the rest right by hand first, then try again; nothing was changed"
       expect(refused(plan(%w[delete], attached: false, extra: [ other ]))).to eq("a volume's Delete changes only #{path}, but the plan would update module.lb.cloudflare_record.this[0]: #{tail}")
       expect(refused(plan(%w[delete]))).to eq("The plan would delete volume #{path} while it is attached to db-1: refused. Nothing was changed.")
       other_disk = { "address" => "vsphere_virtual_disk.db-1_logs", "mode" => "managed", "type" => "vsphere_virtual_disk",

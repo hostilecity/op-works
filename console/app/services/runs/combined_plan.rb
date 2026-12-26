@@ -29,6 +29,8 @@ module Runs
 
     def off_already = plans.values.flat_map(&:off_already).uniq
 
+    def found_off = plans.values.flat_map(&:found_off).uniq
+
     def instances = plans.values.flat_map(&:instances)
 
     def destroying = plans.values.flat_map(&:destroying)

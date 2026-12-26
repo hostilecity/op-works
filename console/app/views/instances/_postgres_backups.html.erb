@@ -2,9 +2,11 @@
     check found with the last two weeks' nights, the last and next backup, then a line for each thing to do, each once:
     Back up now, Test restore, Restore, Check now and Edit settings. The backup_agent settings main has are in closed Details. %>
 <%# locals: (instance:, inputs:, read:) %>
-<% policy = @backup_policy || BackupPolicy.new(instance:) %>
+<% policy = @backup_policy || BackupPolicy.new(instance:, services_request: instance_marketplace.request) %>
+<%# While a services change is open, no other can be made: said once, under the card's lines. %>
+<% refusal = policy.refusal unless data_moving %>
+<% edit = ->(words) { refusal ? tag.button(words, type: "button", class: "bs", disabled: true, id: "pg_backup_settings", "aria-describedby": "pg_backups_refused") : link_to(words, instance_path(instance, tab: "postgres", dialog: "backup_settings", anchor: "backups"), id: "pg_backup_settings", class: "bs") unless data_moving } %>
 <% known = inputs && inputs["method"].in?(%w[pg_dump pgbackrest]) %>
-<% settings = instance_path(instance, tab: "postgres", dialog: "backup_settings", anchor: "backups") %>
 <section class="card scroll-mt-4" id="backups" aria-labelledby="backups_heading">
   <div class="ch"><h2 id="backups_heading">Backups</h2><% if known && !data_moving %><span><%= button_to "Back up now", back_up_now_instance_path(instance), class: "bs" %></span><% end %></div>
   <% if known %>
@@ -54,20 +56,20 @@
     <% kept = (inputs["keep_full"].presence || 4).to_i %>
     <%= render layout: "shared/setting", locals: { title: "Schedule",
           state: pgbackrest ? "Daily at #{inputs['at']} UTC, full on Sundays, kept about #{pluralize(kept, 'week')}" : "#{(inputs['interval'] || 'daily').capitalize} at #{inputs['at']} UTC" } do %>
-      <%= link_to "Edit schedule", settings, id: "pg_backup_settings", class: "bs" unless data_moving %>
+      <%= edit.("Edit schedule") %>
     <% end %>
     <%= render layout: "shared/setting", locals: { title: "Restore", state: "To a new database, or over one that is there" } do %>
       <%= data_move_stopped || link_to("Restore…", instance_path(instance, tab: "postgres", dialog: "restore", anchor: "backups"), id: "pg_restore", class: "bs bad") unless data_moving %>
     <% end %>
   <% else %>
     <div class="it"><%= list_tile(:warning, :amb) %><strong><%= inputs ? "backup_agent's method #{inputs['method'].inspect} isn't one the console knows" : "No backup policy on main" %></strong>
-      <%= link_to "Edit settings", settings, id: "pg_backup_settings", class: "bs" unless data_moving %></div>
+      <%= edit.("Edit settings") %></div>
   <% end %>
   <% unless policy.bucket.set_up? %>
     <p class="note">Backups need the Backup bucket: <%= link_to "set it up in Settings, Integrations", integrations_path, class: "lk" %> before applying a policy.</p>
   <% end %>
-  <% if !data_moving && (reason = policy.refusal) %>
-    <p class="note"><%= reason %><% if policy.pending_change %> <%= link_to "Open change ##{policy.pending_change.id}", change_request_path(policy.pending_change), class: "lk" %><% end %></p>
+  <% if refusal %>
+    <p class="note" id="pg_backups_refused"><%= refusal %><% if policy.pending_change %> <%= link_to "Open change ##{policy.pending_change.id}", change_request_path(policy.pending_change), class: "lk" %><% end %></p>
   <% end %>
   <% if known %>
     <%= render layout: "shared/details", locals: { id: "backup_details" } do %>

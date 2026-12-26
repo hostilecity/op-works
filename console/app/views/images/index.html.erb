@@ -6,6 +6,7 @@
 <div hidden><%= turbo_stream_from :images %></div>
 <div class="tl">
   <%= render layout: "shared/page_top", locals: { title: "Images", facts: "A new build every Sunday" } do %><% end %>
+  <% missing = first_run.missing(:image) %>
   <% @families.each do |family| %>
     <% default, built_at, run = @defaults[family.key], @last_built_at[family.key], @building[family.key] %>
     <section class="fam" aria-labelledby="family_<%= family.key %>">
@@ -26,7 +27,8 @@
           <% if run.nil? && (failed = @failed[family.key]) %><%= list_status :bad, "Last build failed", path: image_path(failed) %><% end %>
           <% if run.nil? && (unstarted = @unstarted[family.key]) %><%= list_status :bad, "Build didn't start", path: run_path(unstarted) %><% end %>
           <% if run %><%= list_status :run, run.running? ? "Building now" : "Queued", path: run_path(run) %><% end %>
-          <%= button_to images_path(family: family.key), class: "bo", disabled: run.present? do %><%= icon(:refresh, size: 17) %>Build now<% end %>
+          <% if missing %><%= setup_first(missing, id: "build_blocked_#{family.key}") %>
+          <% else %><%= button_to images_path(family: family.key), class: "bo", disabled: run.present? do %><%= icon(:refresh, size: 17) %>Build now<% end %><% end %>
         </div>
       <% else %>
         <small class="fa">Not offered for new instances</small>
@@ -35,7 +37,7 @@
   <% end %>
   <h2 class="sh">Builds</h2>
   <% if @images.empty? %>
-    <div class="blank" id="no_images"><strong>No images yet</strong><small>The first is built on Sunday, or now with Build now.</small></div>
+    <div class="blank" id="no_images"><strong>No images yet</strong><% unless missing %><small>The first is built on Sunday, or now with Build now.</small><% end %></div>
   <% else %>
     <%= list_columns "c-im", "Build", "Built", "System", "Instances on it", "Status" %>
     <ul class="list" role="list">

@@ -2,6 +2,7 @@
     for a legacy tenant the network each is on, and the instances on its network that another root still holds. %>
 <%# locals: (page:, tenant:, name:) %>
 <% namesakes = page.namesake_vms %>
+<%= render "tenants/differences", tenant: %>
 <% if @rows.any? %>
   <%= list_columns "c-in", "Instance", "Size", "Address", tenant.legacy? ? "Network" : "Runs", "Status", "" %>
   <ul class="list" aria-label="<%= tenant.label %>'s instances"><% @rows.each do |row| %><%= render "instances/row", row:, images: @images, page:, services: @services %><% end %></ul>

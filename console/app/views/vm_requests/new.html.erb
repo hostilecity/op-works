@@ -1,0 +1,7 @@
+<%# Request instance on a new console (FIRST-RUN): what to do before one can be requested, instead of a form that can't be sent. %>
+<% content_for :title, "Request instance" %>
+<% content_for :own_header, "1" %>
+<div class="tl">
+  <%= render "shared/page_top", title: "Request instance", back: [ "Instances", instances_path ] %>
+  <div class="blank" id="request_blocked"><strong><%= @missing.first %></strong><%= link_to "Open #{@missing.label}", setup_step_path(@missing), class: "text-primary" %></div>
+</div>

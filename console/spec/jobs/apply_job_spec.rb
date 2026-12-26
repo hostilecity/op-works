@@ -738,6 +738,72 @@ RSpec.describe Runs::ApplyJob do
       expect(change.reload.state).to eq("applied")
     end
 
+    # INSTANCE-POWER: Terraform's provider turns on every VM it changes.
+    describe "of an instance that is off" do
+      let(:plan) { grow(power: "off") }
+
+      before { Instance.create!(tenant: "legacy/fleet", name: "web", address: "module.web", in_git: true, in_state: true, power_state: "off") }
+
+      def apply!
+        approve
+        described_class.perform_now(change.reload.apply_run_id)
+        change.reload
+      end
+
+      def again = Run.where(job_type: "power").order(:id)
+
+      it "is stopped again after it, behind the runs that need it up" do
+        expect(apply!.state).to eq("applied")
+        expect(again.sole).to have_attributes(root: "legacy/fleet", started_by_type: "system", parameters: { "tenant" => "legacy/fleet", "instance" => "web", "turn" => "off", "change_request" => change.id })
+        expect(again.sole.id).to be > Run.where(job_type: "system_disk").maximum(:id)
+        expect(lines(run)).to include("web was off before this: it is stopped again, in a run of its own.")
+      end
+
+      it "is stopped again when the apply failed, as it may have been turned on, and not when nothing was applied" do
+        allow_any_instance_of(described_class).to receive(:apply_roots).and_raise(Runs::Failure.new("exit_status", "terraform exited with status 1"))
+        expect(apply!.state).to eq("failed")
+        expect(again.count).to eq(1)
+        again.delete_all
+        change.update_columns(state: "applying", merge_sha: nil)
+        run.update_columns(state: "queued")
+        allow_any_instance_of(described_class).to receive(:refuse_held!).and_raise(Runs::Failure.new("refused", "held"))
+        described_class.perform_now(run.id)
+        expect(again.count).to eq(0)
+      end
+
+      it "says so when that can't be started" do
+        allow(Runs).to receive(:start_once!).and_call_original
+        allow(Runs).to receive(:start_once!).with("power", any_args).and_raise(ActiveRecord::ConnectionTimeoutError)
+        expect(apply!.state).to eq("applied")
+        expect(lines(run)).to include("Couldn't start stopping web again (ConnectionTimeoutError): it is tried again in a few minutes.")
+        expect(Instance.find_by!(name: "web").stop_owed_for).to eq(change.id)
+      end
+
+      it "says that it waits while something else looks at its power, and finds it in whichever tenant it is" do
+        new_tenant!("other", root_written: true)
+        Instance.find_by!(name: "web").update!(tenant: "other")
+        look = Runs.start_once!("power", tenant: "other", name: "web", actor: operator, turn: "off", look_only: true)
+        apply!
+        expect(lines(run)).to include("web was off before this: something else is looking at its power, so it is stopped again in a few minutes.")
+        look.update_columns(state: "succeeded")
+        Runs.start_owed_stops!
+        expect(again.last).to have_attributes(root: "other", parameters: include("tenant" => "other", "turn" => "off", "change_request" => change.id))
+      end
+
+      it "is owed that from before the apply, so a worker killed during it leaves it to be done, and so does the next try" do
+        killed = Class.new(Exception) # rubocop:disable Lint/InheritException -- a kill is no StandardError
+        allow_any_instance_of(described_class).to receive(:left_off) # nothing of its code goes on
+        allow_any_instance_of(described_class).to receive(:apply_roots).and_raise(killed)
+        approve
+        expect { described_class.perform_now(change.reload.apply_run_id) }.to raise_error(killed)
+        expect(Instance.find_by!(name: "web").stop_owed_for).to eq(change.id)
+        expect(Runs.start_owed_stops!).to eq(0) # its run is taken for running yet
+        run.update_columns(state: "failed", failure_reason: "interrupted")
+        expect(Runs.start_owed_stops!).to eq(1)
+        expect(again.sole.parameters).to include("instance" => "web", "turn" => "off")
+      end
+    end
+
     # SYSTEM-DISK-GROW: the disk is looked at before anything is merged, and its filesystem grown after.
     describe "and its filesystem", :records_steps do
       let(:disk) { instance_double(Runs::SystemDiskAnsible) }

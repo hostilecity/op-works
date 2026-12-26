@@ -86,7 +86,7 @@ RSpec.describe "Disks tab", :signed_in, type: :request do
       measured!
       tab
       dump("tab")
-      expect(page.css(".tabs a").map(&:text).last(2)).to eq([ "Disks1, 1 needs you", "Settings" ])
+      expect(page.css(".tabs a").map(&:text).last(2)).to eq([ "Disks, 1 needs you", "Settings" ])
       expect(page.at_css(".tabs [aria-current=page]").text).to start_with("Disks")
       expect(page.css(".disk-card h2").map(&:text)).to eq([ "System disk", "data", "logs" ])
       expect(text("#system_disk")).to eq("System disk 40 GB, at / 18 of 40 GB Grow Docker's data")
@@ -493,7 +493,7 @@ RSpec.describe "Disks tab", :signed_in, type: :request do
       expect(dialog["data-drawer-opener-value"]).to eq("grow_system_disk")
       db.update!(power_state: "off", guest_grows_disk: false)
       tab(dialog: "grow")
-      expect(text("#disk_power")).to eq("db-1 is off. This turns it on.")
+      expect(text("#disk_power")).to eq("db-1 is off. This turns it on, then off again.")
       expect(dialog.text).not_to include("by hand") # the console grows its filesystem, whatever made it (SYSTEM-DISK-GROW)
 
       post grow_disk_instance_path(db), params: { resize_request: { disk_gb: "60" } }
@@ -561,7 +561,7 @@ RSpec.describe "Disks tab", :signed_in, type: :request do
       expect(text("#disk_power")).to eq("web-1 turns off and on again.")
       web.update!(power_state: "off")
       tab(web, dialog: "add")
-      expect(text("#disk_power")).to eq("web-1 is off. This turns it on.")
+      expect(text("#disk_power")).to eq("web-1 is off. This turns it on, then off again.")
       tab(dialog: "add")
       dump("dialog-add")
       expect(dialog.at_css("#disk_power")).to be_nil

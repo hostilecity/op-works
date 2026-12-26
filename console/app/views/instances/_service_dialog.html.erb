@@ -22,7 +22,6 @@
   <%= form_with url: operation == "install" ? install_service_instance_path(instance) : edit_service_instance_path(instance), method: :post, scope: :services_request, data: { turbo: false } do %>
     <%= hidden_field_tag "services_request[service]", entry.name, id: nil %>
     <div class="svc-dh">
-      <%= service_icon(entry, size: 16, small: true) %>
       <h2 id="service_dialog_title"><%= title %></h2>
       <%= link_to back, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %>
     </div>
