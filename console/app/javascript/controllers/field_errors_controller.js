@@ -24,7 +24,9 @@ export default class extends Controller {
 
   changed(event) {
     this.element.querySelectorAll("[data-of]").forEach((error) => {
-      if (document.getElementById(error.dataset.of)?.contains(event.target)) this.clear(error)
+      if (!document.getElementById(error.dataset.of)?.contains(event.target)) return
+      this.clear(error)
+      this.dispatch("cleared")
     })
   }
 

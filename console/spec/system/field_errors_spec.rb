@@ -24,6 +24,7 @@ RSpec.describe "A form's errors", type: :system do
     expect(errors).to eq([ [ "tenant_request_name_error", "Enter a name" ] ])
     expect(focused).to eq("tenant_request_name")
     expect_marked("tenant_request_name", true)
+    expect(page.evaluate_script("(({ borderColor, outlineStyle, outlineOffset }) => [borderColor, outlineStyle, outlineOffset])(getComputedStyle(document.activeElement))")).to eq([ "rgb(217, 48, 37)", "solid", "2px" ]) # red inside the ring
 
     fill_in "Tenant name", with: "Shop!"
     expect(errors).to be_empty
@@ -115,8 +116,10 @@ RSpec.describe "A form's errors", type: :system do
       expect(errors).to be_empty
       find_by_id("continue").click
       expect(page).to have_css("#vm_request_name_error", text: "Hostname must be 2 to 63")
+      expect(page).to have_css(".rs-steps li.now.bad", text: "has a problem")
       fill_in "Hostname", with: "web-1"
       expect(errors).to be_empty
+      expect(page).to have_css(".rs-steps li.now:not(.bad)", exact_text: "Instance")
     end
 
     it "asks past 80% of the host with no red mark on the step or on Review" do

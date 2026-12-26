@@ -37,6 +37,8 @@
   .btn-danger-outline { @apply inline-flex cursor-pointer items-center justify-center rounded-lg border border-[#f0c2c2] bg-white px-4.5 py-2 font-medium text-fail no-underline hover:bg-[#fdecec]; }
   .btn-danger { @apply inline-flex cursor-pointer items-center justify-center rounded-lg bg-fail px-4.5 py-2 font-medium text-white disabled:cursor-not-allowed disabled:opacity-45; }
   .field-input { @apply w-full rounded-lg border border-line bg-white px-3 py-2 text-ink aria-invalid:border-fail; }
+  /* Focused, it keeps its red inside the ring. */
+  .field-input[aria-invalid="true"]:focus-visible, .fld[aria-invalid="true"]:focus-visible { @apply outline-2 outline-offset-2 outline-primary; }
   .notice-alert { @apply flex items-start gap-1.5 rounded-lg bg-[#fce8e6] px-3 py-2.5 text-[#a50e0e]; }
   .notice-info { @apply flex items-start gap-1.5 rounded-lg bg-hover px-3 py-2.5 text-ink; }
   .hint { @apply text-muted; }
