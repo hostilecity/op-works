@@ -49,12 +49,12 @@ module InstancesHelper
 
   # Every instance's row, its signals read for all of them at once.
   # sources: the signals' rows when the caller has read them already (the bell reads them once for its two groups).
-  # One that is rebooting says so in place of its state (INSTANCE-REBOOT), and one in maintenance has a badge under it.
+  # One that is rebooting, stopping or starting says so in place of its state (INSTANCE-REBOOT, INSTANCE-POWER), and one in maintenance has a badge under it.
   def instance_rows(instances, planning: [], sources: instance_signal_sources(instances))
-    rebooting = Reboot.on(instances.map(&:tenant).uniq).where(state: "running").map { [ _1.root, _1.parameters["instance"] ] }
+    turning = Reboot.on(instances.map(&:tenant).uniq).where(state: "running").to_h { [ [ _1.root, _1.parameters["instance"] ], { "reboot" => "Rebooting", "stop" => "Stopping", "start" => "Starting" }.fetch(Reboot.noun(_1)) ] }
     instances.map do |instance|
       signals = instance_signals(instance, planning: planning.include?(instance.tenant), sources:)
-      InstanceRow.new(instance:, state: rebooting.include?([ instance.tenant, instance.name ]) ? [ :off, "Rebooting" ] : instance_state_of(instance), chips: signals.select { _1.level.in?(%i[warn fail]) },
+      InstanceRow.new(instance:, state: turning[[ instance.tenant, instance.name ]]&.then { [ :off, _1 ] } || instance_state_of(instance), chips: signals.select { _1.level.in?(%i[warn fail]) },
                       disk: signals.find { _1.label == "Disk" })
     end
   end
@@ -301,7 +301,7 @@ module InstancesHelper
   end
 
   def agent_reason(instance, row)
-    value, level, words = AGENT_REASONS[instance_fleet_liveness(instance)]
+    value, level, words = AGENT_REASONS[instance_fleet_liveness(instance)] unless instance.stopped_here? && instance.fleet_read_at&.after?(instance.stopped_at)
     return unless value && fleet_agent_listed?(row)
 
     InstanceSignal.new(label: "Services", value:, detail: "As fleet-cmdb reports", level:, tab: "overview", anchor: "agent_heading", cause: :agent, words:)

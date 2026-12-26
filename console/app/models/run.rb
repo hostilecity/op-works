@@ -19,6 +19,12 @@ class Run < ApplicationRecord
     "not_known" => "Whether the instance restarted isn't known",
     "not_back" => "The instance didn't come back in time",
     "lost" => "Whether the instance is back isn't known",
+    # How a stop or start ended, when it isn't as asked (Power).
+    "not_stopped" => "The instance was not stopped",
+    "still_on" => "The instance was asked to stop and is still running",
+    "not_started" => "The instance was not started",
+    "not_up" => "The instance is on, but didn't answer in time",
+    "power_not_known" => "Whether the instance is on isn't known",
     # How a switch of maintenance ended, when it didn't switch (MaintenanceSwitch).
     "not_switched" => "Maintenance wasn't switched",
     "switch_not_known" => "What visitors see now isn't known",
@@ -188,9 +194,9 @@ class Run < ApplicationRecord
 
   private
 
-  # Instances and an instance's page too, for a reboot and a switch of maintenance, which they show.
+  # Instances and an instance's page too, for a reboot, a stop or start and a switch of maintenance, which they show.
   def refresh_lists
     Turbo::StreamsChannel.broadcast_refresh_later_to(:runs)
-    Turbo::StreamsChannel.broadcast_refresh_later_to(:instances) if %w[reboot maintenance].include?(job_type)
+    Turbo::StreamsChannel.broadcast_refresh_later_to(:instances) if %w[reboot power maintenance].include?(job_type)
   end
 end

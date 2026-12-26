@@ -1,0 +1,24 @@
+<%# The one status line under an instance's header (INSTANCE-POWER), as a reboot's: its stop or start under way, done for 10
+    minutes, or how it failed until the next one. %>
+<%# locals: (instance:, power:) %>
+<% details = link_to("Details", run_path(power.run)) %>
+<% if power.under_way? %>
+  <div class="act-line" role="status" id="power_line">
+    <span class="setting-spin" aria-hidden="true"></span>
+    <span class="msg"><%= power_progress(power) %></span>
+    <span class="end"><%= details %></span>
+  </div>
+<% else %>
+  <% retrying = power.retry? && power_request(power.turn).stop.nil? %>
+  <% button = retrying || power.check_again? %>
+  <div class="act-line <%= power.level %>" role="<%= power.level == :fail ? "alert" : "status" %>" id="power_line">
+    <%= status(power.level, "") %>
+    <span class="msg"><%= power.words %><% if button %> <%= details %><% end %></span>
+    <span class="end">
+      <% if retrying && power.on? %><%= start_button(instance, tab: instance_tab, id: "start", class: "btn-outline btn-sm2") { "Retry" } %>
+      <% elsif retrying %><%= link_to "Retry", stop_dialog_path(instance, tab: instance_tab), id: "stop_open", class: "btn-outline btn-sm2" %>
+      <% elsif power.check_again? %><%= button_to "Check again", check_power_instance_path(instance, tab: instance_tab, turn: power.turn), id: "check_power", class: "btn-outline btn-sm2" %>
+      <% else %><%= details %><% end %>
+    </span>
+  </div>
+<% end %>

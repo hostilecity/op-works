@@ -273,10 +273,13 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 - Generated files carry a header saying so and a checksum of their content. If a generated file was edited by hand, the console refuses to overwrite it and shows the difference.
 - The console never edits a file it did not generate. Besides instance files, it generates a new tenant's `backend.tf`, `providers.tf` and `variables.tf`, and a move's `import_<name>.tf` and `removed_<name>.tf`. It deletes an emptied legacy tenant's whole root, hand-written files included, only when that root's state is empty and through a pull request the owner approves, and nothing else it didn't write (DEC-23).
 
-### FR-2.5 Reboot
+### FR-2.5 Reboot, stop and start
 
 - An operator can reboot an instance from its page: a clean restart of its guest, confirmed in a dialog, with a second factor (FR-S.2), no pull request and no approval. It is refused while a change or a backup runs on it, and for the console's own instance. The page shows when it is back. (Owner, 2026-12-22)
 - A reboot and an apply on the same tenant's root never overlap: the earlier one goes first.
+- An operator can stop an instance and start it again, each with a second factor and no approval, and refused as a reboot is. A stop shuts the guest down cleanly and never cuts its power: one that doesn't shut down in time stays on, and the page says so. A protected instance can be stopped. (Owner, 2026-12-26)
+- An instance stopped from the console isn't among what needs the owner, nor are checks that fail only because it is off, until it is started by any means. One that goes off in any other way is. (Owner, 2026-12-26)
+- A change that finds an instance off leaves it off, a rebuild once its services are installed. The stop after it waits for a backup, and one that fails is among what needs the owner. (Owner, 2026-12-26)
 
 ### Phase 2 acceptance criteria
 

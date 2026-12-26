@@ -77,6 +77,10 @@ Rails.application.routes.draw do
     post :check_reboot, on: :member
     # Put it back (APPLY-MAIN): a change of its whole tenant.
     post "put-back" => "put_back#instance", as: :put_back, on: :member
+    # Stop and Start (INSTANCE-POWER), as Reboot; and Check again, which only looks.
+    post :stop, on: :member
+    post :start, on: :member
+    post :check_power, on: :member
     post :check_services, on: :member
     # The Services tab's marketplace (SERVICES-MARKETPLACE): each opens a change of the VM's services file; install_services
     # retries a requested VM's first install.

@@ -96,12 +96,13 @@ RSpec.describe "Reboot", :signed_in, type: :request do
       get instances_path
       menu = ->(instance) { page.css("#instance_#{instance.id} .mr a").map(&:text) }
       expect(menu.(web)).to eq(%w[Resize Services Retire])
-      expect(menu.(db)).to eq(%w[Reboot Resize Services Retire])
+      expect(menu.(db)).to eq(%w[Reboot Stop Resize Services Retire])
       expect(page.at_css("#instance_#{db.id} .mr a")["href"]).to eq(instance_path(db, dialog: "reboot"))
       run.update_columns(state: "succeeded")
       web.update!(power_state: "off")
       show
-      expect(header).to eq([ nil, "Powered off: can't reboot" ])
+      expect(header).to eq([ nil, nil ])
+      expect(text("#start")).to eq("Start") # in its place (INSTANCE-POWER)
     end
 
     it "refuses the console's own instance on the page and on the post" do
@@ -315,7 +316,8 @@ RSpec.describe "Reboot", :signed_in, type: :request do
       web.update!(power_state: "off")
       show
       expect(line).to eq([ "web-1 was not rebooted: it is powered off.", [ "Details" ] ])
-      expect(header).to eq([ nil, "Powered off: can't reboot" ])
+      expect(header).to eq([ nil, nil ])
+      expect(text("#start")).to eq("Start") # what it needs first (INSTANCE-POWER)
     end
 
     it "looks again without restarting anything, and says so while it looks" do

@@ -7,6 +7,7 @@ the middle of the switch, and must come back with PostgreSQL in the place that t
 The VM runs this file too, for each part, with real_postgres_move.py's PostgreSQL, app and pgBackRest."""
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -112,7 +113,7 @@ class Vm:
         self.dir = Path(tempfile.mkdtemp())
         subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", self.dir / "key"], check=True)
         user = {"name": "engineer", "shell": "/bin/bash", "sudo": "ALL=(ALL) NOPASSWD:ALL", "ssh_authorized_keys": [(self.dir / "key.pub").read_text().strip()]}
-        (self.dir / "user-data").write_text("#cloud-config\n" + json.dumps({"users": [user], "package_update": True, "packages": ["python3-venv", "python3-requests", "rsync"]}))
+        (self.dir / "user-data").write_text("#cloud-config\n" + json.dumps({"users": [user], "package_update": True, "packages": ["git", "python3-venv", "python3-requests", "rsync"]}))
         subprocess.run(["cloud-localds", self.dir / "seed.iso", self.dir / "user-data"], check=True)
         subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-F", "qcow2", "-b", Path(image).resolve(), self.dir / "system.qcow2", "20G"], check=True)
         subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", self.dir / "volume.qcow2", "4G"], check=True)
@@ -152,8 +153,10 @@ def main(image):
         packed = subprocess.run(["tar", "--create", "--gzip", "--directory", HERE.parents[2], "ansible"], check=True, capture_output=True).stdout
         vm.ssh("tar --extract --gzip", input=packed)
         play = json.dumps([{"hosts": "all", "roles": ["docker"]}])
+        # The worker's collection, from its repository rather than Galaxy (infra-ci.yml).
+        commit = re.search(r"^ARG COMMUNITY_DOCKER_COMMIT=([0-9a-f]{40})$", (HERE.parents[2] / "console/Dockerfile").read_text(), re.M)[1]
         vm.ssh(f"""set -e; python3 -m venv venv; . venv/bin/activate; pip install --quiet ansible-core=={os.environ['ANSIBLE_CORE_VERSION']}
-                   ansible-galaxy collection install -r ansible/requirements.yml > /dev/null; echo '{play}' > docker.json
+                   ansible-galaxy collection install --no-deps git+https://github.com/ansible-collections/community.docker.git,{commit} > /dev/null; echo '{play}' > docker.json
                    ANSIBLE_ROLES_PATH=ansible/roles ansible-playbook -i here, -c local -e ansible_python_interpreter=/usr/bin/python3 docker.json; sudo usermod --append --groups docker engineer""")
         vm.ssh("docker pull --quiet mirror.gcr.io/library/postgres:17 && docker tag mirror.gcr.io/library/postgres:17 postgres:17")
         vm.part("prepare")

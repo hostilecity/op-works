@@ -6,7 +6,7 @@ class ServiceChecksJob < ApplicationJob
   def perform
     return unless Integration.for("vm_access").set_up?
 
-    current = Instance.current.pluck(:tenant, :name).to_set
+    current = Instance.checkable
     InstanceService.where(state: "generated").where.not(services: {}).find_each do |row|
       next unless current.include?([ row.tenant, row.name ])
 
