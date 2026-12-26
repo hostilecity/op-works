@@ -355,6 +355,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
   - **pg_dump**: a full logical dump (`pg_dump -Fc`) every day, week or month at a set time, for small databases, kept as long as the bucket's lifecycle rule for that period says (set by the owner; the console holds no key that can change the bucket). Restores into any Postgres version.
   - **pgBackRest**: a full physical backup weekly (Sundays at a set time), differentials on the other days, and WAL archived continuously, kept for a number of full backups. For large databases, or where losing more than a minute or so of data isn't acceptable; restores to any point in the kept window, on the same major version.
   - **None.**
+- A schedule runs at its time in its zone all year, and once, an hour later, on the night when the clocks skip its hour (LOCAL-TIME, owner, 2026-12-26). One from before schedules had a zone keeps running at the same moment, in UTC, until it is edited.
 - Only an app's own databases are backed up; Solid Queue, Cache and Cable databases (`*_queue`, `*_cache`, `*_cable`) are left out unless chosen.
 - Volumes aren't backed up as files (ADR 0017): what matters on them is the database, taken by its policy.
 - Applying a policy applies the backup-agent service with Ansible (FR-4.2); it is not a Terraform change. pgBackRest switches the postgres service to an image with pgBackRest in it.

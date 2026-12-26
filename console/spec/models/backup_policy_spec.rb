@@ -92,6 +92,19 @@ RSpec.describe BackupPolicy do
     expect(services["backup_agent"]).to eq("method" => "pg_dump", "databases" => %w[shadetree_production], "at" => "02:30", "interval" => "weekly")
   end
 
+  # LOCAL-TIME: main's schedule is in UTC until another zone is chosen, and one in UTC is written as it always was.
+  it "keeps a schedule in UTC until it is given a zone, which the title names" do
+    old = { "method" => "pg_dump", "databases" => %w[shadetree_production], "interval" => "daily", "at" => "02:00" }
+    recorded("docker" => {}, "postgres" => postgres, "backup_agent" => old)
+    expect(described_class.new(instance:)).to have_attributes(zone: "UTC")
+    given = { backup_method: "pg_dump", databases: "shadetree_production", interval: "daily", at: "02:00" }
+    expect(policy(**given, zone: "UTC").tap(&:valid?).errors.full_messages.to_sentence).to include("nothing to change")
+    expect(policy(**given, zone: "New York").tap(&:valid?).errors.full_messages).to eq([ "Time zone isn't valid" ])
+    change = policy(**given, zone: "America/New_York").submit!(actor: operator)
+    expect(change.title).to end_with("pg_dump daily at 02:00 New York time")
+    expect(change.files.sole.dig("services", "services", "backup_agent")).to eq(old.merge("zone" => "America/New_York"))
+  end
+
   it "applies pgBackRest with a count kept, and none removes the service" do
     recorded("docker" => {}, "postgres" => postgres, "backup_agent" => { "method" => "pg_dump", "databases" => %w[shadetree_production], "interval" => "daily", "at" => "02:00" })
     change = policy(backup_method: "pgbackrest", databases: "shadetree_production", interval: "daily", at: "02:00", keep_full: "8").submit!(actor: operator)
