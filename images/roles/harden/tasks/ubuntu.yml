@@ -139,7 +139,9 @@
 - name: Stop if it would take something the image needs
   ansible.builtin.assert:
     that: harden_purged_kept | length == 0
-    fail_msg: "Purging {{ harden_ubuntu_unwanted_packages | join(', ') }} would also remove {{ harden_purged_kept | join(', ') }}. Nothing was removed."
+    fail_msg: >-
+      Purging {{ harden_ubuntu_unwanted_packages | join(', ') }}
+      would also remove {{ harden_purged_kept | join(', ') }}. Nothing was removed.
     quiet: true
   vars:
     harden_purged_kept: "{{ harden_purge.stdout | regex_findall('^Purg (\\S+)|^Remv (\\S+)', multiline=True) | flatten | intersect(harden_ubuntu_kept_packages) }}"
@@ -174,7 +176,9 @@
     that:
       - "'linux-generic' in ansible_facts['packages']"
       - ansible_facts['packages'].keys() | select('search', '^linux-.*-hwe-') | length == 0
-    fail_msg: "The kernel must come from linux-generic, with no -hwe- package: {{ ansible_facts['packages'].keys() | select('match', '^linux-(generic|virtual|.*-hwe-)') | join(', ') or 'neither is installed' }}"
+    fail_msg: >-
+      The kernel must come from linux-generic, with no -hwe- package:
+      {{ ansible_facts['packages'].keys() | select('match', '^linux-(generic|virtual|.*-hwe-)') | join(', ') or 'neither is installed' }}
     quiet: true
 
 - name: Read whether AppArmor starts at boot # noqa: command-instead-of-module
