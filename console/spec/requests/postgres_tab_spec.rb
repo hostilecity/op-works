@@ -404,7 +404,7 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
       expect_second_factor_form(dialog.at_css("form"), "replace database shadetree_production on shadetree", fill: { "confirm_name" => "shadetree_production" })
       post restore_instance_path(vm), params: confirm.merge(confirm_name: "shadetree", second_factor_code: totp_code(totp_secret))
       expect(response).to have_http_status(:unprocessable_content)
-      expect(dialog.at_css("[role=alert]").text).to include("Nothing was done: type shadetree_production exactly to confirm.")
+      expect(dialog.at_css("#confirm_name_error").text).to include("Nothing was done: type shadetree_production exactly to confirm.")
       post restore_instance_path(vm), params: confirm.merge(confirm_name: "shadetree_production", second_factor_code: "000000")
       expect(response).to have_http_status(:forbidden)
       expect(Run.where(job_type: "restore")).to be_empty

@@ -453,7 +453,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       expect(response).to have_http_status(:unprocessable_content)
       expect(page.at_css("#assign_interface_error").text).to include("Must be the identifier OPNsense gave the interface, such as opt9")
       expect(page.at_css("input#assign_interface")["autofocus"]).to eq("autofocus")
-      expect(page.at_css("input#assign_interface")["aria-describedby"]).to eq("assign_interface_hint assign_interface_error")
+      expect(page.at_css("input#assign_interface")["aria-describedby"]).to eq("assign_interface_error assign_interface_hint")
       expect(page.at_css(".notice-alert a[href='#assign']")).to be_present
       expect(Run.count).to eq(0)
 
@@ -701,7 +701,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       get new_tenant_path
       expect(response.headers["Cache-Control"]).to include("no-store")
       field = page.at_css("input#tenant_request_name")
-      expect(field.attributes.slice("maxlength", "pattern", "required").transform_values(&:value)).to eq("maxlength" => "24", "pattern" => "[a-z][a-z0-9-]{0,23}", "required" => "required")
+      expect(field.attributes.slice("maxlength", "pattern", "required").transform_values(&:value)).to eq("maxlength" => "24", "pattern" => "[a-z][a-z0-9\\-]{0,23}", "required" => "required")
       expect(field["aria-describedby"]).to eq("tenant_request_name_hint")
       expect(page.at_css("#tenant_request_name_hint").text).to include("Not legacy, network, host or new, and not starting legacy-.")
       # The legacy-namesake notes sit in a polite live region, so one shown as the name is typed is announced.
@@ -751,7 +751,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       expect(page.at_css("#tenant_request_name_error").text).to eq("web is a tenant already (ready). A new name can match a legacy tenant's, never another new tenant's.")
       field = page.at_css("input#tenant_request_name")
       expect(field.attributes.slice("aria-invalid", "aria-describedby", "value").transform_values(&:value))
-        .to eq("aria-invalid" => "true", "aria-describedby" => "tenant_request_name_hint tenant_request_name_error", "value" => "web")
+        .to eq("aria-invalid" => "true", "aria-describedby" => "tenant_request_name_error tenant_request_name_hint", "value" => "web")
       post tenants_path, params: { tenant_request: { name: "network", posture: "public" } }
       expect(page.at_css("#tenant_request_name_error").text).to eq("network is reserved: it's the root that holds the console's OPNsense rules. legacy, host and new are reserved too.")
       post tenants_path, params: { tenant_request: { name: "Fleet DB", posture: "public" } }

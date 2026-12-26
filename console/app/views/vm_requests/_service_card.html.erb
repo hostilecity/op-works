@@ -34,7 +34,7 @@
         <% errors = on.(input) %>
         <% field = "vm_request[disks][#{entry.name}][#{input}]" %>
         <% error_id = "#{id}_#{input}_error" %>
-        <fieldset class="rs-disk<%= " bad" if errors.any? %>" id="<%= id %>_<%= input %>" <%= tag.attributes("aria-describedby": error_id) if errors.any? %>>
+        <fieldset class="rs-disk" id="<%= id %>_<%= input %>" <%= tag.attributes("aria-describedby": error_id) if errors.any? %>>
           <legend>Store <span aria-hidden="true">its</span><span class="sr-only"><%= entry.title %>’s</span> <%= VmRequest.kept_words(entry.name) %> on</legend>
           <%= request_errors(errors, id: error_id) %>
           <div class="o">
@@ -48,7 +48,7 @@
       <% if asked.any? && entry.name == "docker" %><span class="hint text-[12.5px]">Includes the files of apps you run in Docker.</span><% end %>
       <% if backups %>
         <% errors = on.("backups") %>
-        <div class="rs-g2">
+        <div class="rs-g2" id="vm_request_backups">
           <div class="svc-f"><%= label_tag :vm_request_backups_choice, "Backups" %><%= select_tag "vm_request[backups][choice]", options_for_select(VmRequest::BACKUP_CHOICES.map { |value, words| [ words, value ] }, @request.backup_choice), id: "vm_request_backups_choice", class: "fld", **request_field(errors, "vm_request_backups") %></div>
           <div class="svc-f"><%= label_tag :vm_request_backups_at, "At (UTC)" %><%= text_field_tag "vm_request[backups][at]", @request.backups["at"], id: "vm_request_backups_at", class: "fld font-mono", placeholder: "HH:MM", autocomplete: "off" %></div>
         </div>

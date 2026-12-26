@@ -35,12 +35,11 @@
         <p>1. Scan this with your authenticator app, or type the key (time-based, 6 digits, 30 seconds):</p>
         <span class="font-mono text-[15px]" id="totp_key"><%= SecondFactors::Totp.display_secret(@secret) %></span>
         <%= form_with url: setup_second_factor_path, method: :post, class: "flex flex-col gap-2.5", data: { turbo: false } do %>
+          <% wrong = "That code doesn't match. Check that your phone sets its time automatically, then type the newest code. Nothing is set up until a code matches." if @wrong_code %>
           <label for="second_factor_code">2. Enter the 6-digit code it shows</label>
           <%= text_field_tag SecondFactorRequired::PARAM, nil, id: "second_factor_code", class: "field-input w-40", inputmode: "numeric", autocomplete: "one-time-code",
-                maxlength: 7, required: true, placeholder: "123456", "aria-invalid": (@wrong_code ? "true" : nil), "aria-describedby": (@wrong_code ? "enrol_error enrol_hint" : "enrol_hint") %>
-          <% if @wrong_code %>
-            <p class="text-fail" id="enrol_error">That code doesn't match. Check that your phone sets its time automatically, then type the newest code. Nothing is set up until a code matches.</p>
-          <% end %>
+                maxlength: 7, required: true, placeholder: "123456", data: { ask: "Enter the code" }, **field_error_attributes(wrong, "second_factor_code", hint: "enrol_hint") %>
+          <%= field_error(wrong, "second_factor_code") %>
           <button class="btn self-start" type="submit">Turn on</button>
         <% end %>
         <p class="hint" id="enrol_hint">The key is shown once and works for <%= SecondFactors::FRESH_SIGN_IN_WINDOW.in_minutes.to_i %> minutes after the Google sign-in. It's stored encrypted and never shown again; leaving this page makes a new one.</p>
