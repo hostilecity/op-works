@@ -42,6 +42,8 @@
   .notice-alert { @apply flex items-start gap-1.5 rounded-lg bg-[#fce8e6] px-3 py-2.5 text-[#a50e0e]; }
   .notice-info { @apply flex items-start gap-1.5 rounded-lg bg-hover px-3 py-2.5 text-ink; }
   .hint { @apply text-muted; }
+  /* The first thing Tab reaches (QA-ACCESSIBILITY): past the top bar and the menu. */
+  .skip { @apply fixed top-2 left-2 z-50 -translate-y-20 rounded-lg bg-primary px-4 py-2.5 font-medium text-white focus:translate-y-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary; }
   /* What is wrong with a field, under it and in place of its hint (QA-FORMS, field_errors_helper.rb). */
   .field-error { @apply flex min-w-0 flex-col gap-1 text-[13px] leading-[1.4] font-normal text-[#a50e0e]; }
   .field-error.ask { @apply text-ink; }
@@ -120,7 +122,7 @@
      .tl: the header, tabs, the filter row, rows with a tile and one status. A list's own columns are its .c-* class's. */
   .tl small { display: block; font-size: 12.5px; color: #5f6368; line-height: 1.45; }
   .tl .mono { font-family: var(--font-mono, monospace); }
-  .tl .none { color: #80868b; }
+  .tl .none { color: #5f6368; }
   .tl .top { display: flex; align-items: flex-start; gap: 16px; margin-bottom: 22px; }
   .tl h1 { margin: 0; font-size: 28px; font-weight: 500; letter-spacing: -.3px; line-height: 1.2; }
   .tl .top p { margin: 4px 0 0; color: #5f6368; }
@@ -180,6 +182,9 @@
   /* Above the row's own link, so it goes where it says. */
   .tl .tn .ce a, .tl .tn a.stt { position: relative; text-decoration: none; }
   .tl .tn .ce a { color: #1967d2; }
+  /* At least 24 px high to tap (WCAG 2.2), with the row as high as before. */
+  .tl .tn :is(.ce a, a.stt, .pubs a) { padding-block: 4px; margin-block: -4px; }
+  .tl .tn :is(.ce a, .pubs a) { display: inline-block; min-width: 24px; }
   .tl .tn .ce a:hover, .tl .tn a.stt:hover { text-decoration: underline; }
   .tl .bs { position: relative; display: inline-block; border: 1px solid #d3d9e0; border-radius: 7px; padding: 5px 13px; background: #fff; color: #1967d2; font-weight: 500; text-decoration: none; cursor: pointer; }
   .tl .stt { display: inline-flex; gap: 8px; align-items: flex-start; font-weight: 500; line-height: 1.4; }
@@ -993,7 +998,7 @@
   .svc-pill { @apply inline-block rounded-full bg-[#e9f6ec] px-2 py-0.5 text-xs font-medium whitespace-nowrap text-ok; }
   .svc-pill.off { @apply bg-[#eef1f4] text-muted; }
   .svc-pill.warn { @apply bg-[#fff4d6] text-warn-text; }
-  .svc-pill.bad { @apply bg-[#fdecec] text-fail; }
+  .svc-pill.bad { @apply bg-[#fdecec] text-[#c5221f]; }
   .svc-pill.info { @apply bg-primary-soft text-primary-dark; }
   /* A tab of an instance's page in the approved look (NEW-LOOK): .tl without a page's margins, in the page's own. */
   .tl.in { flex: none; margin: 0; padding: 0; background: none; }
@@ -1581,5 +1586,7 @@
   }
 }
 
+/* A link inside text is underlined: its color alone doesn't tell it apart (QA-ACCESSIBILITY). Outside the layers, over each screen's own links. */
+:is(p, dd, li, small, .hint, .msg, .note, .svc-callout, .svc-f > span) > a:is(.lk, .text-primary), .tl .top.hv p a { text-decoration: underline; text-underline-offset: 2px; }
 /* Every select has the console's arrow, not the browser's (QA-FORMS). Outside the layers, so no field's own padding covers it. */
 select { appearance: none; padding-right: 32px; text-overflow: ellipsis; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%235f6368' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 10px center; background-size: 16px; }
