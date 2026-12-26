@@ -639,6 +639,15 @@ def wait_ssh(run, minutes=10, boot=None):
 
 def harden(run):
     """The image's hardening role on the clone."""
+    look = lambda when: say(f"LOOK {when}: " + ssh(run, "ls /etc/netplan /etc/udev/rules.d | tr '\\n' ' '; for i in $(ls /boot/initrd.img-*); do echo; echo $i $(sudo stat -c %y $i); sudo lsinitrd -m $i 2>&1 | tr '\\n' ' '; sudo lsinitrd $i | grep -c hotplug; done")[1])
+    look("before")
+    try:
+        return harden_(run)
+    finally:
+        look("after")
+
+
+def harden_(run):
     return output(
         "ansible-playbook", "-i", f"{run['address']},", "-u", "engineer", "--private-key", OUT / "key",
         "--ssh-common-args", f"-F none -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile={OUT / 'known_hosts'}", KIT / "harden-spike.yml",
