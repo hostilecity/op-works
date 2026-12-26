@@ -32,7 +32,7 @@
                                          data: { action: "tenant-rule#source", tenant_rule_target: "source", **choice.data } %>
                       <% first = false if choice.refusal.nil? %>
                       <%= icon(choice.icon, size: 16) %>
-                      <span class="nm"><%= choice.label %> <small id="inbound_source_<%= g %>_<%= i %>_why"><% if choice.edit %>has a rule: <%= link_to "edit it", choice.edit %><% else %><%= choice.refusal || choice.small %><% end %></small></span>
+                      <span class="nm"><%= choice.label %> <small id="inbound_source_<%= g %>_<%= i %>_why"><% if choice.edit %>has a rule: <%= link_to "edit it", choice.edit, class: "underline" %><% else %><%= choice.refusal || choice.small %><% end %></small></span>
                       <span class="meta"><%= choice.meta %></span>
                     </label>
                   </li>
