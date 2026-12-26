@@ -230,6 +230,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
     it "shows the header, its room and its instances, the most pressing first, with Request VM fixed to the tenant" do
       get tenant_path("web")
       dump("tenant")
+      expect(page.css(".tn .ico").size).to eq(2) # only the lists have none
       expect(place).to eq("Public network, 10.28.192.0/28")
       expect(page.at_css("a.btn[href='#{new_vm_request_path(tenant: 'web')}']").text).to eq("Request instance")
       expect(page.at_css("#request_refused, #not_the_same")).to be_nil # ready, and no legacy namesake

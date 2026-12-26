@@ -56,13 +56,8 @@ module TenantsHelper
   # The list with these filters and changes.
   def tenants_list_path(filters, **changes) = tenants_path(filters.merge(changes).compact)
 
-  # A row's tile: [its class, its icon], by posture; a legacy tenant has none.
+  # A tenant's tile: [its class, its icon], by posture; a legacy tenant has none.
   TENANT_TILES = { "public" => %i[pub internet], "protected" => %i[pro shield], "private" => %i[pri lock] }.freeze
-
-  def tenant_tile(row)
-    css, name = TENANT_TILES.fetch(row.posture, %i[old lines])
-    list_tile(name, css)
-  end
 
   # The 13 places as blocks, those in use first, with the same in words. Of instances on a legacy network, which has no
   # places to be free, only those there are (OVERVIEW-V2).

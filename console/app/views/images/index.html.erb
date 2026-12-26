@@ -10,7 +10,6 @@
     <% default, built_at, run = @defaults[family.key], @last_built_at[family.key], @building[family.key] %>
     <section class="fam" aria-labelledby="family_<%= family.key %>">
       <div class="who">
-        <%= list_tile :images, family.enabled? ? :blu : :gry, size: 22 %>
         <span><strong id="family_<%= family.key %>"><%= family.label %></strong><small><%= family.supported? ? "Supported until" : "Support ended in" %> <%= family.support_ends.strftime("%B %Y") %></small></span>
       </div>
       <dl class="fx">
@@ -43,7 +42,7 @@
       <% @images.each do |image| %>
         <% kind, words, why = image_row_status(image, default: @defaults[image.family]) %>
         <%= render layout: "shared/list_row", locals: { css: "c-im", path: image_path(image), label: "Open #{image.version}", id: dom_id(image) } do %>
-          <div class="who"><%= list_tile :images, ImagesHelper::TILES.fetch(kind) %><span><strong><%= image_name(image) %></strong><small><%= image.family_label %></small></span></div>
+          <div class="who"><span><strong><%= image_name(image) %></strong><small><%= image.family_label %></small></span></div>
           <div class="ce bt"><span class="lab"><%= image.built? ? "Built" : "Started" %> </span><%= image_day(image.built_at || image.created_at) %></div>
           <div class="ce ver"><%= image.os_version || tag.span("—", class: "none") %></div>
           <div class="ce on"><span class="lab">Instances on it: </span><%= @used[image.ova_path] || tag.span("None", class: "none") %></div>

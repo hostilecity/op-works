@@ -42,8 +42,8 @@ module DisksHelper
       ((read.size == attached.size ? "#{used} of it used" : "#{used} used on the #{read.size} measured") if read.any?) ].compact.join(", ")
   end
 
-  # A disk's tile: red when nearly full, grey for one no instance has.
-  def disk_tile(row) = list_tile(row.system? ? :disks : :volume, row.instance.nil? ? :gry : (row.nearly_full? ? :red : :blu))
+  # A disk's tile on its instance's tab: red when nearly full.
+  def disk_tile(row) = list_tile(row.system? ? :disks : :volume, row.nearly_full? ? :red : :blu)
 
   # A bar of a disk's use and, under it, how much of what is used, or why there is none.
   def disk_bar(row)

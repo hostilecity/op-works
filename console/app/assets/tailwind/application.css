@@ -158,6 +158,7 @@
   .tl .tn .hit { position: absolute; inset: 0; }
   .tl .tn .hit:focus-visible { outline: 2px solid #1967d2; outline-offset: -3px; border-radius: 10px; }
   .tl .who { display: flex; align-items: center; gap: 14px; }
+  .tl .tn .who { min-height: 42px; } /* a tile's, so a row without one is as tall and its arrow or menu lines up */
   .tl .who strong { font-size: 16px; font-weight: 500; overflow-wrap: anywhere; }
   .tl .ico { flex: none; width: 42px; height: 42px; border-radius: 10px; display: grid; place-items: center; }
   .tl .ico.grn { background: #e3f3ea; color: #137a4a; }
@@ -359,7 +360,6 @@
   }
   @media (max-width: 960px) {
     .tl .tn.c-tn { padding: 16px; gap: 12px; }
-    .tl .tn.c-tn .who { padding-right: 0; }
     .tl .tn.c-tn .chev { top: 28px; }
     .tl .tn .ins { order: 3; }
     .tl .tn .pubs { order: 4; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; }
@@ -404,7 +404,7 @@
   /* Images (NEW-LOOK; mockup images-v3.html): a card per family, then its builds. */
   .tl .fam { display: flex; flex-wrap: wrap; align-items: center; gap: 16px 34px; border: 1px solid #dde2e8; border-radius: 12px; padding: 20px; }
   .tl .fam + .fam { margin-top: 12px; }
-  .tl .fx { display: flex; flex: 1; flex-wrap: wrap; gap: 14px 34px; }
+  .tl .fx { display: flex; flex: 1 1 300px; flex-wrap: wrap; gap: 14px 34px; }
   .tl .fx dt { font-size: 12.5px; color: #5f6368; line-height: 1.45; }
   .tl .fx dd { font-weight: 500; }
   .tl .fx a { color: #1967d2; }
@@ -420,7 +420,7 @@
   }
   @media (max-width: 760px) {
     .tl .fam { flex-direction: column; align-items: stretch; }
-    .tl .fx { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    .tl .fx { display: grid; flex: none; grid-template-columns: 1fr 1fr; gap: 14px; }
     .tl .fam .fa { margin: 0; flex-wrap: wrap; }
     .tl .fam .fa form { flex: 1; }
     .tl .fam .fa .bo { width: 100%; justify-content: center; }

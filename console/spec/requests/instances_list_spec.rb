@@ -79,7 +79,7 @@ RSpec.describe "Instances list", :signed_in, type: :request do
     expect(names.map { status(_1).first(2) }).to eq([ [ "bad", "Almost out of disk 94% used" ], [ "bad", "Backup check failed Checked about 8 hours ago" ], [ "wait", "Approve a change Resize db-1" ],
                                                       [ "run", "Being created" ], %w[off Off], %w[ok Healthy], %w[ok Healthy] ])
     expect(names.map { status(_1).last }).to eq([ instance_path(Instance.find_by!(name: "runner-1"), tab: "disks"), instance_path(db, tab: "postgres", anchor: "backups"), change_request_path(resize), change_request_path(creating), nil, nil, nil ])
-    expect(page.css(".tn .ico").map { _1["class"] }).to eq(%w[grn grn grn blu gry grn grn].map { "ico #{_1}" })
+    expect(page.css(".tl .ico")).to be_empty # the owner's choice, 2026-12-26
     expect(item("stats-db").css(".who small, .u b, .ce").map { _1.text.squish }).to eq([ "analytics", "2", "8 GB", "160 GB", "10.28.192.19", "System: Debian 13 This week's image" ])
     expect(item("stats-1").css(".ce").last.text.squish).to eq("System: Debian 13 3 weeks old")
     expect(item("cdn-1").at_css(".ce.mono").text).to eq("—")
@@ -127,6 +127,46 @@ RSpec.describe "Instances list", :signed_in, type: :request do
     troubled("zulu", power_state: "suspended")
     get instances_path
     expect(status("zulu").first(2)).to eq([ "bad", "Services couldn't be checked Checked about 2 hours ago; 3 more" ]) # a failure first; suspended, its backup and its disk are the rest
+  end
+
+  describe "one that is off too, which its status alone doesn't say" do
+    let!(:dark) { instance("dark", power_state: "off") }
+
+    def said(name = "dark") = (get instances_path) && status(name).first(2)
+
+    it "says so under a change that didn't finish" do
+      change = change!("dark", state: "failed", merge_sha: "b" * 40, failure: "It stopped.")
+      expect(said).to eq([ "bad", "Change didn't finish #{ChangeTitle.new(change).now}; off" ])
+    end
+
+    it "says so under a change to approve" do
+      change!("dark")
+      expect(said).to eq([ "wait", "Approve a change Resize dark; off" ])
+      dump("off-too")
+      expect(item("dark").at_css(".stt small").text).to eq("Resize dark; off")
+    end
+
+    it "says so under a change that is under way" do
+      change = change!("dark", state: "applying", merge_sha: "b" * 40)
+      expect(said).to eq([ "run", "Change under way #{ChangePage.new(change).title.doing}; off" ])
+    end
+
+    it "says so under an old reading" do
+      dark.update!(observed_at: 9.days.ago)
+      expect(said).to eq([ "warn", "Last read 9 days ago off" ])
+    end
+
+    it "says it once under what is wrong with it, and not under Off, or of one that runs or was never read" do
+      filled("dark", 85)
+      expect(said).to eq([ "warn", "Disk filling up 85% used; off" ])
+      SizeSample.delete_all
+      expect(said).to eq(%w[off Off])
+      dark.update!(observed_at: nil)
+      expect(said).to eq([ "idle", "Not read yet" ])
+      instance("web-1")
+      change!("web-1")
+      expect(said("web-1")).to eq([ "wait", "Approve a change Resize web-1" ])
+    end
   end
 
   it "says what is under way, and of the rest only what has been read" do

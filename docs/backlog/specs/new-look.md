@@ -33,6 +33,7 @@ Agreed with him too:
 - **What the console doesn't know is left out,** such as since when an instance is off.
 - **The status words in the drawings are examples.** The bell and Tenants have the real ones.
 - **Without JavaScript** the filter row has a Filter button.
+- **The rows of Tenants, Instances, Disks and Images have no tile,** nor do Images' cards. The owner took them off on 2026-12-26: "redundant". Activity and Settings keep theirs.
 
 ## Instances, as built
 
@@ -44,7 +45,7 @@ Agreed with him too:
 4. A warning, then "Last read 9 days ago" from three days on.
 5. Not read yet, Off, or Healthy.
 
-- Under it is what more to say, "off" for an instance that is off too, and "2 more" when more is wrong. All of it is on the instance's page. Suspended, or a state nobody knows, comes before another warning.
+- Under it is what more to say, "off" for an instance that is off too, whatever the status is (owner, 2026-12-26), and "2 more" when more is wrong. All of it is on the instance's page. Suspended, or a state nobody knows, comes before another warning.
 - **Needs attention** shows 1, 2 and 4. An instance that is off isn't among them: Off shows it.
 - **Sorting** is on the heads: Instance, Size and Status, which is the order without a choice, the most pressing first.
 - **The row's menu** has Reboot, Resize, Services and Retire, as before.
@@ -54,7 +55,7 @@ Agreed with him too:
 
 ## Disks, as built
 
-- **Nearly full** is what the bell and an instance's status call it: 80% used or more, or full within 30 days, measured in the last three days. Its bar and tile are red, it has Grow, and it comes first. The bell's "See them" leads to just these.
+- **Nearly full** is what the bell and an instance's status call it: 80% used or more, or full within 30 days, measured in the last three days. Its bar is red, it has Grow, and it comes first. The bell's "See them" leads to just these.
 - **Full by** is a day when that is soon, else a month, or "Not soon" past a year. Under a week of readings there is nothing to go by, so it says nothing.
 - **A row** opens its instance's Disks tab. Its menu has Grow and Detach, which open there, where a reason is said when they can't be done. An unattached volume has Attach, with Grow and Delete in its menu. While a change of a disk is open, "See change" takes the place of both.
 - **The size** is beside System or Volume, as the bar's is the filesystem's, which is smaller.

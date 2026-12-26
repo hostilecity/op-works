@@ -6,6 +6,13 @@ class InstancesList
     delegate :instance, :stopped?, to: :signals
 
     def running? = instance.power_state == "on"
+
+    # Under its status in a list, with "off" for one that is off too where the status doesn't say so (owner, 2026-12-26).
+    # Not of one never read, which claims nothing.
+    def line
+      said = status.kind.in?(%i[off idle]) || status.detail.to_s.split("; ").last == "off"
+      stopped? && !said ? [ status.line, "off" ].compact.join("; ") : status.line
+    end
   end
 
   # rows: each instance's, with its signals (InstancesHelper#instance_rows).

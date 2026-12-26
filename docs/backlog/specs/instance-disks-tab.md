@@ -92,7 +92,7 @@ These then open the tab: the Disk signal, the Instances table's disk chip, the d
 
 ## In the new look
 
-Since [NEW-LOOK](new-look.md) the tab is one list instead of a card per disk, with the main page's tile and bar. Its texts, buttons, reasons, status lines and dialogs are as above. A bar is red when the disk is nearly full, by the bell's rule. Its size, mount and what it holds are under its name.
+Since [NEW-LOOK](new-look.md) the tab is one list instead of a card per disk, with a tile and the main page's bar. Its texts, buttons, reasons, status lines and dialogs are as above. A bar is red when the disk is nearly full, by the bell's rule. Its size, mount and what it holds are under its name.
 
 ## Without Detach
 
