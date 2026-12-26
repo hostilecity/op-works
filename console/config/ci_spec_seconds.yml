@@ -2,6 +2,7 @@
 # help: a file that isn't here runs too. bin/ci-specs merge prints this list from a run (Console CI's "bin/ci" job).
 spec/jobs/rename_jobs_spec.rb: 161
 spec/jobs/move_jobs_spec.rb: 155
+spec/system/accessibility_spec.rb: 123
 spec/jobs/tenant_change_jobs_spec.rb: 82
 spec/jobs/maintenance_rename_spec.rb: 75
 spec/system/second_factor_dialog_spec.rb: 45

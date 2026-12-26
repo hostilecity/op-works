@@ -1,0 +1,135 @@
+require "rails_helper"
+
+# Every screen, checked by axe-core at desktop and phone width (QA-ACCESSIBILITY, FR-S.6; WCAG 2.2 AA). A new screen is
+# added to its list here. What axe can't see is below it: the keyboard's way past the menu.
+RSpec.describe "Accessibility", type: :system do
+  let(:operator) { Operator.find_by!(email: "operator@example.com") }
+  let(:db) { Instance.find_by!(name: "db-1") }
+  let(:web) { Instance.find_by!(name: "web-1") }
+  let(:volume) { Volume.find_by!(name: "uploads") }
+
+  before do
+    allow(Rails.configuration.x.console).to receive(:[]).and_call_original
+    allow(Rails.configuration.x.console).to receive(:[]).with(:default_image).and_return({ label: "debian13-2026-w50", ovf_path: "/rails/storage/images/debian13-2026-w50.ova" })
+    sample_network!
+    legacy_vm!("app-1", tenant: "legacy/fleet")
+    StoredCatalog.record!(catalog: ServiceCatalog.new(Rails.root.join("..")), commit_sha: "a" * 40)
+    InstanceService.for(db).update!(state: "generated", services: { "docker" => {}, "postgres" => { "app_user" => "shop", "app_databases" => %w[shop_production], "app_password" => { "secret" => "SHOP_DB_PASSWORD" } },
+                                "backup_agent" => { "method" => "pg_dump", "databases" => %w[shop_production], "interval" => "daily", "at" => "02:00" } })
+    InstanceService.for(web).update!(state: "generated", services: tunnel_services(route("shop.example.net", "web-1")))
+    docker_read!("db-1", tenant: "shop")
+    exposed!(web, "https", "443")
+    db.update!(drift: [ { "kind" => "outside", "setting" => "Memory", "from" => "4 GB", "to" => "6 GB" } ])
+    Instance.find_by!(name: "web-2").update!(power_state: "off")
+    SizeSample.where(name: "db-1").update_all("bytes = capacity * 0.9")
+    Volume.create!(tenant: "shop", address: "vsphere_virtual_disk.old_uploads", path: "volumes/web-old/uploads.vmdk", name: "uploads", volumes_file: "web-old", observed_at: Time.current, declared_gb: 20, recorded_gb: 20, real_gb: 20)
+    HostCapacity.create!(vcpus: 64, memory_gb: 256, disk_gb: 4000, set_by_label: "jane@example.com")
+    InstanceType.create!(name: "S", vcpus: 1, memory_gb: 2, disk_gb: 40)
+    cloudflare_checked!("example.net")
+    sign_in_in_browser
+    infrastructure_app!("example/infra", actor: operator)
+    vm_access!
+    ServiceSecret.put!(name: "SHOP_DB_PASSWORD", value: "a long enough value", actor: operator)
+    build = Run.create!(job_type: "image_build", parameters: { "image" => "debian13" }, state: "failed", failure_reason: "error", started_at: 1.hour.ago, finished_at: Time.current, **Run.starter_columns(operator))
+    RunLog.new(build).console("Failed: not enough room for the image")
+    Image.create!(family: "debian13", version: "debian13-2026-w50-2", state: "failed", build_run: build, os_version: "13.2.0", failure: "the root filesystem was not grown")
+    { "waiting_for_approval" => "web-1", "failed" => "queue-1", "applied" => "cache-1" }.each do |state, name|
+      tenant = Instance.find_by!(name:).tenant
+      ChangeRequest.new(root: tenant, title: "Retire #{name}", kind: "retire", state:, files: [ { "delete" => "tf-config/tenants/#{tenant}/instance_#{name}.tf" } ], target_path: "tf-config/tenants/#{tenant}/instance_#{name}.tf", **ChangeRequest.requested_by(operator)).save!(validate: false)
+    end
+  end
+
+  # Where to start: what no link leads to from here, or only for an instance with nothing open.
+  def screens
+    dialogs = %w[resize rename rebuild retire reboot].map { instance_path(Instance.find_by!(name: "stats-1"), tab: "settings", dialog: _1) }
+    [ root_path, instance_path(db), instance_path(db, tab: "settings"), *dialogs, tenant_path("shop"), legacy_tenant_path("fleet"), new_tenant_path,
+      *%w[cloudflare opnsense github_app fleet_cmdb backup_bucket].map { edit_integration_path(_1) }, *request_steps ]
+  end
+
+  def request_steps
+    visit new_vm_request_path(tenant: "shop")
+    fill_in "Hostname", with: "shop-1"
+    choose "S"
+    find_by_id("continue").click
+    expect(page).to have_css(".rs-steps [aria-current=step]", text: "Volumes")
+    %w[instance volumes services review].map { current_path.sub("volumes", _1) }
+  end
+
+  # What makes a link another screen: its page, step, tab, dialog or drawer, not which record it shows.
+  def screen(path)
+    uri = URI(path)
+    route = Rails.application.routes.recognize_path(uri.path)
+    return if route[:format] || route[:controller] == "old_paths"
+
+    asked = Rack::Utils.parse_query(uri.query)
+    [ route.slice(:controller, :action, :step, :legacy), (route[:id] if route[:controller] == "integrations"), asked.slice("tab", "dialog", "drawer"), asked.keys & %w[edit remove attach grow_volume delete_volume route install] ]
+  rescue ActionController::RoutingError
+    nil # another method's
+  end
+
+  def problems_at_both_widths(where)
+    [ 1400, 390 ].flat_map do |width|
+      page.driver.browser.resize(width:, height: 900)
+      accessibility_problems.map { "#{where} at #{width}: #{_1}" }
+    end
+  ensure
+    page.driver.browser.resize(width: 1400, height: 900)
+  end
+
+  it "finds nothing on any screen, at 1400 and 390 px, following every link" do
+    shown, found = {}, []
+    queue = screens
+    while (path = queue.shift)
+      next if (key = screen(path)).nil? || shown.key?(key)
+
+      shown[key] = path
+      visit path
+      queue.concat page.evaluate_script("[...document.querySelectorAll('a[href]')].filter((a) => a.origin === location.origin).map((a) => a.pathname + a.search)")
+      found += problems_at_both_widths(path)
+    end
+    expect(found).to eq([])
+    expect(shown.size).to be >= 70 # every one of them was reached
+  end
+
+  it "finds nothing on a form that says what is wrong, or asks to go past 80% of the host" do
+    Integration.for("state_bucket").update!(settings: { "bucket" => "homelab-state", "prefixes" => %w[projects/ tenants/] }, credential_box: "box", credential_set_at: Time.current)
+    refused = lambda do |where, css = ".field-error", &press|
+      press.call
+      expect(page).to have_css(css), where
+      problems_at_both_widths(where)
+    end
+    found = refused.("Create tenant") { visit(new_tenant_path) && fill_in("Tenant name", with: "network") && click_on("Open change") }
+    found += refused.("Sizes") { visit(sizes_path) && click_on("Add size") }
+    found += refused.("Service secrets") { visit(service_secrets_path) && click_on("Save") }
+    found += refused.("Add inbound rule") { visit(tenant_path("shop", tab: "access", drawer: "inbound")) && click_on("Open change") }
+    found += refused.("Attach") { visit(disks_path(attach: volume.id)) && within("dialog") { click_on "Attach" } }
+    found += refused.("Grow, past 80%", ".field-error.ask") do
+      visit disks_path(grow_volume: volume.id)
+      fill_in "New size", with: "2700"
+      within("dialog") { click_on "Grow" }
+    end
+    found += refused.("Request instance") do
+      visit new_vm_request_path(tenant: "shop")
+      choose "Custom"
+      find_by_id("continue").click
+    end
+    found += refused.("Request instance, past 80%", "#vm_request_warning") do
+      fill_in "Hostname", with: "shop-2"
+      { "vCPU" => 1, "Memory" => 110, "System disk" => 40 }.each { |field, value| fill_in field, with: value }
+      find_by_id("continue").click
+    end
+    expect(found).to eq([])
+  end
+
+  it "lets the first Tab skip the top bar and the menu" do
+    visit disks_path
+    keys = page.driver.browser.keyboard
+    keys.type(:Tab)
+    expect(page.evaluate_script("document.activeElement.textContent")).to eq("Skip to content")
+    expect(page.evaluate_script("document.activeElement.getBoundingClientRect().top")).to be >= 0
+    keys.type(:Enter)
+    expect(page).to have_css("main:focus")
+    keys.type(:Tab)
+    expect(page.evaluate_script("document.querySelector('main').contains(document.activeElement)")).to be(true)
+  end
+end
