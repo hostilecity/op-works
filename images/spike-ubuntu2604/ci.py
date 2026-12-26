@@ -391,10 +391,21 @@ def clone(run, disk, settings, facts):
         vm.off(0)
 
 
+def restart(run):
+    """systemd refuses while an automatic upgrade is at work, so this asks again until it does."""
+    for _ in range(60):
+        code, said = ssh(run, "sudo", "systemctl", "reboot")
+        if code in (0, 255):  # 255: SSH was cut off by it
+            return
+        say(f"{now()}  Not restarted yet (exit {code}): {' '.join(said.split())[:300]}")
+        time.sleep(10)
+    raise Stop("The clone couldn't be restarted.")
+
+
 def hardened(run, facts):
     """The role's settings take effect at the next start: whether the clone still comes back, and what is then in force."""
     boot = spike.wait_ssh(run)
-    ssh(run, "sudo", "systemctl", "reboot")
+    restart(run)
     try:
         spike.wait_ssh(run, minutes=5, boot=boot)
     except Stop:
@@ -427,7 +438,7 @@ def sources(run, facts):
         if "backports" in before or "multiverse" in before:
             raise Stop(f"The apt sources couldn't be set (exit {code}): {before.strip()}")
         boot = spike.wait_ssh(run)
-        ssh(run, "sudo", "systemctl", "reboot")
+        restart(run)
         for _ in range(60):  # cloud-init makes new host keys
             (OUT / "known_hosts").unlink(missing_ok=True)
             with contextlib.suppress(Stop):
