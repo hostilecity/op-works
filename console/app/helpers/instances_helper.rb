@@ -107,7 +107,7 @@ module InstancesHelper
   end
 
   # A row's status, a link when it is acted on elsewhere than at the top of the instance's page.
-  def instance_list_status(row) = list_status(row.status.kind, row.status.label, detail: row.status.line, path: instance_status_path(row))
+  def instance_list_status(row) = list_status(row.status.kind, row.status.label, detail: row.line, path: instance_status_path(row))
 
   def instance_status_path(row)
     case (target = row.status.target)
