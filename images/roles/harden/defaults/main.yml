@@ -24,3 +24,44 @@ harden_admin_user: engineer
 
 # Security updates install on their own; the VM is never rebooted by them (the owner decides when, ADR 0005).
 harden_automatic_reboot: false
+
+# On Ubuntu only (tasks/ubuntu.yml): what its server install adds that a VM never needs, and snaps. Purged with it.
+harden_ubuntu_unwanted_packages:
+  - snapd
+  - lxd-installer
+  - ufw
+  - multipath-tools
+  - open-iscsi
+  - apport
+  - popularity-contest
+  - landscape-common
+
+# What the image needs of what Ubuntu's server install brings. Purging the packages above takes the ubuntu-server
+# metapackages with it, so each of these that is installed is marked as installed on purpose, and the role stops if the
+# purge would take one.
+harden_ubuntu_kept_packages:
+  - apparmor
+  - ca-certificates
+  - chrony
+  - cloud-guest-utils
+  - cloud-init
+  - curl
+  - gnupg
+  - grub-pc
+  - linux-generic
+  - minisign
+  - needrestart
+  - netplan.io
+  - nftables
+  - open-vm-tools
+  - openssh-server
+  - python3-apt
+  - sudo
+  - sudo-rs
+  - systemd-resolved
+  - ubuntu-pro-client
+  - ubuntu-release-upgrader-core
+  - unattended-upgrades
+
+# The umask of a session on Ubuntu, and of what sudo runs there. Debian's stays its own.
+harden_ubuntu_umask: "027"

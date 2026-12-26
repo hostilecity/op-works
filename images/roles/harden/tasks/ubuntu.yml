@@ -1,0 +1,234 @@
+---
+# What fleet-security's baseline and the CIS Ubuntu Linux 26.04 LTS Benchmark ask of Ubuntu beyond the tasks it shares with
+# Debian (UBI-HARDEN, ADR 0020 section 4). The baseline is fleet-security's docs/operations/ubuntu-image.md: B1 to B10 below
+# are its. It never runs on Debian.
+
+# B3. cloud-init writes the sources again at a first boot unless the image tells it not to (preserve_sources_list).
+- name: Take packages from Ubuntu's own archive only, without backports and multiverse
+  ansible.builtin.template:
+    src: ubuntu.sources.j2
+    dest: /etc/apt/sources.list.d/ubuntu.sources
+    owner: root
+    group: root
+    mode: "0644"
+  register: harden_sources
+
+- name: Look for sources in the old one-line file
+  ansible.builtin.command:
+    argv: [grep, -qE, '^[[:space:]]*deb', /etc/apt/sources.list]
+  register: harden_old_sources
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Remove the old one-line file if it has any
+  ansible.builtin.file:
+    path: /etc/apt/sources.list
+    state: absent
+  when: harden_old_sources.rc == 0
+
+- name: Read the package lists of the new sources
+  ansible.builtin.apt:
+    update_cache: true
+  when: harden_sources is changed or harden_old_sources.rc == 0
+
+# B6. Before anything is installed or purged: on Ubuntu, apt's hook otherwise restarts services by itself.
+- name: Install needrestart
+  ansible.builtin.apt:
+    name: needrestart
+    state: present
+
+- name: Have needrestart list the services to restart, and restart none
+  ansible.builtin.copy:
+    dest: /etc/needrestart/conf.d/90-homelab.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # Written by the image's hardening role (UBI-HARDEN). fleet-security reads this line as it stands.
+      $nrconf{restart} = 'l';
+
+# cloud-init otherwise takes a network card that udev announces late in a start for a new one, and writes a netplan file of its
+# own for it, though the image turns its network settings off. The VM then asks DHCP under another client ID, and gets another
+# address. Purging makes the initramfs anew, and after that it happened in 7 of 12 CI VMs; with this, in none of 8.
+- name: Keep cloud-init from setting up the network again when a card is announced
+  ansible.builtin.copy:
+    dest: /etc/cloud/cloud.cfg.d/98-homelab-hotplug.cfg
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # Written by the image's hardening role (UBI-HARDEN).
+      updates:
+        network:
+          when: [boot-new-instance]
+
+- name: Remove cloud-init's own rule for it, on a VM that has started before
+  ansible.builtin.file:
+    path: /etc/udev/rules.d/90-cloud-init-hook-hotplug.rules
+    state: absent
+
+# B1. A VM that was upgraded in place leaves fleet-security's profile.
+- name: Never offer a release upgrade
+  ansible.builtin.lineinfile:
+    path: /etc/update-manager/release-upgrades
+    regexp: '^\s*Prompt\s*='
+    line: Prompt=never
+
+# B4 keeps the Pro client, unattached: its status file is what fleet-security reads.
+- name: Read whether apt shows Ubuntu Pro's news
+  ansible.builtin.command:
+    argv: [pro, config, show, apt_news]
+  register: harden_apt_news
+  changed_when: false
+  check_mode: false
+
+- name: Turn Ubuntu Pro's news in apt off
+  ansible.builtin.command:
+    argv: [pro, config, set, apt_news=false]
+  changed_when: true
+  when: harden_apt_news.stdout.split() | last != 'False'
+
+- name: Look for the news shown at sign-in
+  ansible.builtin.stat:
+    path: /etc/default/motd-news
+  register: harden_motd_news
+
+- name: Turn the news shown at sign-in off
+  ansible.builtin.lineinfile:
+    path: /etc/default/motd-news
+    regexp: '^\s*ENABLED\s*='
+    line: ENABLED=0
+  when: harden_motd_news.stat.exists
+
+- name: Don't fetch the news shown at sign-in
+  ansible.builtin.systemd_service:
+    name: motd-news.timer
+    enabled: false
+  when: harden_motd_news.stat.exists
+
+# B7, and what a server never uses. What the image needs is checked before anything goes.
+- name: Read what is installed
+  ansible.builtin.package_facts:
+    manager: apt
+
+- name: Read which packages came only because another needed them
+  ansible.builtin.command:
+    argv: [apt-mark, showauto]
+  register: harden_automatic
+  changed_when: false
+  check_mode: false
+
+- name: Keep what the image needs when a metapackage goes
+  ansible.builtin.command:
+    argv: "{{ ['apt-mark', 'manual'] + harden_automatic_kept }}"
+  vars:
+    harden_automatic_kept: "{{ harden_ubuntu_kept_packages | intersect(harden_automatic.stdout_lines) }}"
+  changed_when: true
+  when: harden_automatic_kept | length > 0
+
+- name: See what the purge would take # noqa: command-instead-of-module
+  ansible.builtin.command:
+    argv: "{{ ['apt-get', '--simulate', 'purge'] + (harden_ubuntu_unwanted_packages | intersect(ansible_facts['packages'].keys())) }}"
+  environment:
+    LC_ALL: C
+  register: harden_purge
+  changed_when: false
+  check_mode: false
+
+- name: Stop if it would take something the image needs
+  ansible.builtin.assert:
+    that: harden_purged_kept | length == 0
+    fail_msg: "Purging {{ harden_ubuntu_unwanted_packages | join(', ') }} would also remove {{ harden_purged_kept | join(', ') }}. Nothing was removed."
+    quiet: true
+  vars:
+    harden_purged_kept: "{{ harden_purge.stdout | regex_findall('^Purg (\\S+)|^Remv (\\S+)', multiline=True) | flatten | intersect(harden_ubuntu_kept_packages) }}"
+
+- name: Purge what an Ubuntu VM never needs
+  ansible.builtin.apt:
+    name: "{{ harden_ubuntu_unwanted_packages }}"
+    state: absent
+    purge: true
+
+- name: Remove what snaps leave
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: [/snap, /var/snap, /var/lib/snapd, /var/cache/snapd, /root/snap]
+
+- name: Never let another package bring snapd back
+  ansible.builtin.copy:
+    dest: /etc/apt/preferences.d/90-homelab-no-snapd
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # Written by the image's hardening role (UBI-HARDEN): no snaps (fleet-security's B7).
+      Package: snapd
+      Pin: release a=*
+      Pin-Priority: -10
+
+# B2 and B8: the installer's to set, so a wrong one stops the build.
+- name: Check the kernel is Ubuntu's own release kernel
+  ansible.builtin.assert:
+    that:
+      - "'linux-generic' in ansible_facts['packages']"
+      - ansible_facts['packages'].keys() | select('search', '^linux-.*-hwe-') | length == 0
+    fail_msg: "The kernel must come from linux-generic, with no -hwe- package: {{ ansible_facts['packages'].keys() | select('match', '^linux-(generic|virtual|.*-hwe-)') | join(', ') or 'neither is installed' }}"
+    quiet: true
+
+- name: Read whether AppArmor starts at boot # noqa: command-instead-of-module
+  ansible.builtin.command:
+    argv: [systemctl, is-enabled, apparmor.service]
+  register: harden_apparmor
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Check AppArmor is on
+  ansible.builtin.assert:
+    that:
+      - harden_apparmor.stdout == 'enabled'
+      - ansible_facts['cmdline'].get('apparmor', '1') | string != '0'
+    fail_msg: "AppArmor must be on, as Ubuntu ships it: apparmor.service is {{ harden_apparmor.stdout or 'not there' }}"
+    quiet: true
+
+# Reference: "Configure user default umask" and "Configure PAM". People sign in with keys, so no account has a password: these
+# are for one somebody sets later.
+- name: Keep new files from others
+  ansible.builtin.lineinfile:
+    path: /etc/login.defs
+    regexp: '^\s*UMASK\s'
+    line: "UMASK\t\t{{ harden_ubuntu_umask }}"
+
+# cracklib-runtime makes the dictionary they look in: without it they refuse every password.
+- name: Install the password checks
+  ansible.builtin.apt:
+    name: [libpam-pwquality, cracklib-runtime]
+    state: present
+    install_recommends: false
+
+- name: Make the folder for its settings
+  ansible.builtin.file:
+    path: /etc/security/pwquality.conf.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Set what a new password must have
+  ansible.builtin.copy:
+    dest: /etc/security/pwquality.conf.d/50-homelab.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # Written by the image's hardening role (UBI-HARDEN).
+      minlen = 14
+      minclass = 4
+      maxrepeat = 3
+      # No kind of character makes up for a shorter password.
+      dcredit = 0
+      ucredit = 0
+      lcredit = 0
+      ocredit = 0

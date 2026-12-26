@@ -19,7 +19,7 @@ Measured in CI on 2026-12-25 with Ubuntu 26.04.1 (cloud-init 26.2, sudo-rs 0.2.1
 | First sign-in | Packer can sign in while cloud-init is still at work: its status was `running` in about a third of the jobs and `disabled` in the others, although it ran in those too. So UBI-TEMPLATE runs `cloud-init status --wait` before `base.sh`, and checks that it does wait when the status is `disabled` |
 | OQ-12 | `minisign` and `age` come from universe, `jq` from main (installed already) |
 | Kernel | `linux-generic` 7.0.0-56, no HWE package. The ISO's own 7.0.0-30 packages stay until `autoremove` in `generalize.sh` |
-| Disk | GPT: `sda1` 1 MB BIOS boot, `sda2` ext4 root, no swap and no `/swap.img` on the build VM. 3.6 GB used after `base.sh`. The clone's root grew from 15 to 30 GB. The clone has swap: `/swapfile`, which `modules/cloud-init` makes on every VM ([open question](#open-questions)) |
+| Disk | GPT: `sda1` 1 MB BIOS boot, `sda2` ext4 root, no swap and no `/swap.img` on the build VM. 3.6 GB used after `base.sh`. The clone's root grew from 15 to 30 GB. The clone has swap: `/swapfile`, which `modules/cloud-init` makes on every VM |
 | `base.sh`, `generalize.sh` | Both run to their end. Nothing broke under sudo-rs (`visudo -cf`, `sudo -S`) or uutils, and Packer's shutdown command works. What they do wrong on Ubuntu is in the next four rows |
 | Network | **A clone would have none.** `cloud-init clean` runs the installer's hook (`/etc/cloud/clean.d/99-installer`), which deletes its netplan file, and `99-homelab.cfg` stops cloud-init from writing one. That file also names the build VM's MAC address. The spike's own `01-homelab.yaml` (`match: name: "en*"`, `dhcp4`, `dhcp-identifier: mac`) works |
 | Time | `base.sh` installs `systemd-timesyncd`, which removes chrony. Before it, chrony runs with NTS: `1` to `4.ntp.ubuntu.com` and `ntp-bootstrap.ubuntu.com`, UDP 123 and TCP 4460 (OQ-13's allowances) |
@@ -32,13 +32,13 @@ Measured in CI on 2026-12-25 with Ubuntu 26.04.1 (cloud-init 26.2, sudo-rs 0.2.1
 | needrestart | 3.11 with nothing set in `conf.d`; apt's hook runs it with `-m u` |
 | Time it takes | 6 to 10 minutes to install, 1 to 2 for the scripts, under one for the clone's first boot |
 
-**For UBI-HARDEN,** what the role leaves as it was, read again after the role and a restart:
+**For UBI-HARDEN,** what the role left as it was before UBI-HARDEN, read again after the role and a restart. The role sets all of it now:
 
 - `/etc/apt/sources.list.d/ubuntu.sources` with backports and multiverse, and `Prompt=lts`.
 - snapd with three snaps (`snapd`, `core24`, `hwctl`), `lxd-installer`, `ufw`, `multipath-tools`, `open-iscsi`, `apport`, `landscape-common`. Purging all of them (simulated) also removes the `ubuntu-server` metapackages and nothing the image needs. `popularity-contest` isn't installed.
 - needrestart's mode, `apt_news` and `motd-news`.
 - No `UMASK` in `/etc/login.defs`, and no `libpam-pwquality`.
-- `unattended-upgrades` takes `resolute-security` and `resolute`, as `vars/Ubuntu.yml` means it to ([open question](#open-questions)).
+- `unattended-upgrades` takes `resolute-security` and `resolute`, as `vars/Ubuntu.yml` means it to. This one stays.
 
 ## What is left for the ESXi host
 
@@ -83,8 +83,6 @@ What this found wrong elsewhere. Each is corrected by the change that builds on 
 
 | File | Now | Should be |
 |---|---|---|
-| `ubi-pro.md`, Attach, and ADR 0022, "Token delivery" | `pro attach --attach-config … --assume-yes --format json` | Without `--assume-yes`. `pro detach --assume-yes` is right in both |
-| ADR 0020, section 5 | Removes `curtin-preserve-sources.cfg`, with nothing in its place | Our own `apt: preserve_sources_list: true` replaces it. The other names there are `00-subiquity-disable-cloudinit-networking.cfg`, `20-disable-cc-dpkg-grub.cfg` and `99-installer.cfg`, which `cloud-init clean` removes, with the netplan file |
 | `ubi-template.md`, "removes the installer's cloud-init files (UBI-SPIKE's list)" | Points to that list | The same: `preserve_sources_list: true`, and the netplan file written after `cloud-init clean` |
 | `ubi-template.md`, "The boot command" | No masks | The three `systemd.mask=` words before the `---` |
 | `ubi-template.md`, "Size" | "The datastore copy Packer uploads is removed by Packer" | It stays in `packer_cache` |
@@ -127,7 +125,4 @@ CI's answers are above; a hand run's go in the issue. Record the commands and ou
 
 OQ-12 is answered above. OQ-11, the guest ID, waits for the host.
 
-For the owner, both about UBI-GATES' baseline gate, which would fail every Ubuntu build as it is written:
-
-- **Swap.** The gate wants no swap file or swap partition. Its test VM gets the user data of any new VM, which makes `/swapfile`, and `check-clone.sh` requires that file.
-- **Automatic updates.** The gate wants the security pocket only. UBI-HARDEN and the role take the release pocket too, for a security update's new dependencies.
+The owner answered both questions about UBI-GATES' baseline gate on 2026-12-25: it allows the one `/swapfile` that every instance gets, and no other swap, and it allows Ubuntu's release pocket beside security for automatic updates.

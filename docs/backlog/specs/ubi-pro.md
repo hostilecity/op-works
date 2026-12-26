@@ -18,7 +18,7 @@ Implementation details for the GitHub issue with this key. Requirements: FR-8.8,
     - The role reads it with `lookup('env', 'OP_WORKS_PRO_TOKEN')`. It never goes on the worker's disk or on Ansible's command line.
   - **Attach:**
     - Write `/run/op-works-pro.yaml` (mode 0600, root) with `token:` and `enable_services: [esm-infra, esm-apps]`. Listing the services keeps a personal subscription from turning on Livepatch.
-    - Run `pro attach --attach-config /run/op-works-pro.yaml --assume-yes --format json` with `no_log: true` and `register`, then remove the file in an `always` block.
+    - Run `pro attach --attach-config /run/op-works-pro.yaml --format json` (26.04's `pro attach` refuses `--assume-yes`) with `no_log: true` and `register`, then remove the file in an `always` block.
     - A separate task prints only `errors[].message_code` and `errors[].message` from the parsed JSON, which never hold the token.
   - **Verify:** `pro status --format json` shows `attached: true`, and the services whose status is `enabled` or `warning` are exactly `esm-infra` and `esm-apps`. Others may be `disabled` or `n/a`. The images' snapd pin at -10 makes any attempt to enable Livepatch fail rather than install snapd.
   - **Unattended upgrades:** `/etc/apt/apt.conf.d/53op-works-pro` adds `origin=UbuntuESM,archive=${distro_codename}-infra-security` and `origin=UbuntuESMApps,archive=${distro_codename}-apps-security` to `Unattended-Upgrade::Origins-Pattern`. It sorts after the harden role's `52homelab-unattended-upgrades`, which clears the lists. `unattended-upgrade --dry-run --debug` confirms the ESM origins are allowed.
