@@ -13,8 +13,8 @@ Implementation details for the GitHub issue with this key. Requirements: FR-8.4,
     - no snapd;
     - needrestart's effective mode is `l`, read the way fleet-cmdb reads it: explicit settings first, then the apt hook;
     - the Pro client's status file says not attached (the same file fleet-cmdb reads; `pro status` may call Canonical's contract server);
-    - unattended-upgrades' effective origins, from `apt-config dump`, are the security pocket only;
-    - there is no swap file or swap partition;
+    - unattended-upgrades' effective origins, from `apt-config dump`, are the security and release pockets only, and never `-updates` (owner, 2026-12-25): a security fix can need a package from the release pocket;
+    - the only swap is `/swapfile`, which `modules/cloud-init` makes on every instance (owner, 2026-12-25): no swap partition and no other swap file, such as the installer's `/swap.img`;
     - AppArmor is enabled;
     - unattended-upgrades is enabled.
   - **Debian:** its package sources match fleet-cmdb's `debian-13.yml` (the suites, the components, and the hosts Debian's archive and the two vendor repositories use).

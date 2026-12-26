@@ -386,6 +386,13 @@ def clone(run, disk, settings, facts):
         pro(run, facts)
     except Stop:
         show(vm)
+        if run["probe"]:
+            vm.ask("system_powerdown")
+            vm.off(2)
+            loop = sudo("losetup", "--find", "--show", "--partscan", disk).strip()
+            sudo("udevadm", "settle"); sudo("mount", "-o", "ro,noload", f"{loop}p2", OUT / "mnt")
+            for b in ("-1", "0"):
+                say(f"PROBE journal {b}\n" + output("sudo", "journalctl", "-D", OUT / "mnt/var/log/journal", "-b", b, "--no-pager", "-o", "short-precise", "-p", "info", "-n", "900")[1])
         raise
     finally:
         vm.off(0)
@@ -434,6 +441,9 @@ def sources(run, facts):
                 spike.wait_ssh(run, minutes=0.1, boot=boot)
                 break
         else:
+            say("PROBE " + output("ssh", "-vv", "-F", "none", "-i", OUT / "key", "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", f"engineer@{run['address']}", "cat /proc/sys/kernel/random/boot_id; uptime")[1])
+            say(f"PROBE boot before {boot}; leases {addresses('clone')}")
+            run.save(probe=True)
             raise Stop("The clone didn't come back from a second first boot.")
         ssh(run, "cloud-init status --wait", timeout=300)
         after = ssh(run, listed)[1].strip()
