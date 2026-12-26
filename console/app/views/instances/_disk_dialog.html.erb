@@ -3,7 +3,7 @@
 <%# locals: (instance:, form:) %>
 <% at = disk_dialog(form) %>
 <% errors = form.errors %>
-<% error_for = ->(name) { form.is_a?(ResizeRequest) || name == :accept_warning ? errors.full_messages_for(name).first : errors[name].first } %>
+<% error_for = ->(name) { form.is_a?(ResizeRequest) && name != :accept_warning ? errors.full_messages_for(name).first : errors[name].first } %>
 <% told = ->(name) { error_for.(name) ? { "aria-invalid": "true", "aria-describedby": "#{at.scope}_#{name}_error", autofocus: true } : {} } %>
 <% said = ->(name) { error_for.(name) ? tag.span(error_for.(name), id: "#{at.scope}_#{name}_error", class: "text-xs text-fail") : nil } %>
 <% back = disks_tab_path(instance) %>

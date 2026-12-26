@@ -32,7 +32,7 @@
         </div>
         <% if errors[:accept_warning].any? %>
           <label class="flex items-start gap-2 text-[13px]"><%= f.check_box :accept_warning, { class: "mt-0.5", autofocus: true, "aria-invalid": "true", "aria-describedby": "volume_change_request_accept_warning_error" } %> Grow anyway, past 80% of the host</label>
-          <span id="volume_change_request_accept_warning_error" class="text-xs text-fail"><%= errors.full_messages_for(:accept_warning).first %></span>
+          <span id="volume_change_request_accept_warning_error" class="text-xs text-fail"><%= errors[:accept_warning].first %></span>
         <% end %>
       <% else %>
         <div class="notice-alert" role="note"><p>This deletes <%= volume.name %> and everything on it, <span class="font-mono"><%= volume.path %></span>. It can't be undone.</p></div>

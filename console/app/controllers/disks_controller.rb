@@ -114,7 +114,7 @@ class DisksController < ApplicationController
   end
 
   # A refused form's reasons, as sentences.
-  def refused_words(form) = "Nothing was done. #{form.errors.map { _1.attribute == :accept_warning ? _1.full_message : _1.message }.uniq.map { "#{_1.delete_suffix('.')}." }.join(' ')}"
+  def refused_words(form) = "Nothing was done. #{form.errors.map(&:message).uniq.map { "#{_1.delete_suffix('.')}." }.join(' ')}"
 
   # Addresses from before the tab: a dialog of an attached disk's opens there, whatever the list is narrowed to.
   def to_instance_tab

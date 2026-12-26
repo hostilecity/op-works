@@ -1,7 +1,0 @@
-en:
-  activemodel:
-    attributes:
-      volume_request:
-        accept_warning: "Going ahead"
-      volume_change_request:
-        accept_warning: "Going ahead"

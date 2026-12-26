@@ -516,6 +516,7 @@ RSpec.describe "Disks tab", :signed_in, type: :request do
       expect(text("#disk_problems")).to include("Disk would need")
       grow.("330")
       expect(dialog.text).to include("Grow anyway, past 80% of the host")
+      expect(text("#resize_request_accept_warning_error")).to eq("Disk would reach 480 of 500 GB (96%).")
       # A page from before the tab posts to Disks' address: taken the same.
       grow.("40", at: "/disks/#{web.id}/grow")
       expect(text("#resize_request_disk_gb_error")).to include("more than 40 GB")
@@ -589,14 +590,14 @@ RSpec.describe "Disks tab", :signed_in, type: :request do
       add.("310")
       dump("dialog-add-past-80")
       expect(dialog.text).to include("Add it anyway, past 80% of the host")
-      expect(text("#volume_request_accept_warning_error")).to eq("Going ahead is needed: Disk would reach 500 of 500 GB (100%).")
+      expect(text("#volume_request_accept_warning_error")).to eq("Disk would reach 500 of 500 GB (100%).")
       expect(dialog.at_css("#volume_request_size_gb")["value"]).to eq("310")
       grow.("411")
       dump("dialog-grow-refused")
       expect(text("#disk_problems")).to eq("Adds 311 GB disk. Disk would need 501 GB: 190 reserved + 311 requested, over the host's 500 GB by 1 GB.")
       grow.("311")
       expect(dialog.text).to include("Grow anyway, past 80% of the host")
-      expect(text("#volume_change_request_accept_warning_error")).to eq("Going ahead is needed: Disk would reach 401 of 500 GB (80%).")
+      expect(text("#volume_change_request_accept_warning_error")).to eq("Disk would reach 401 of 500 GB (80%).")
       expect(ChangeRequest.where(kind: %w[volume_add volume_grow])).to be_empty
       expect { grow.("311", accept_warning: "1") }.to change(ChangeRequest.where(kind: "volume_grow"), :count).by(1)
       ChangeRequest.where(kind: "volume_grow").delete_all
