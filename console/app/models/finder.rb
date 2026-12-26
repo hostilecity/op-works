@@ -88,7 +88,26 @@ class Finder
   def changes
     found = ChangeRequest.where("title ILIKE :like OR target_path ILIKE :file OR renamed_from ILIKE :like", like:, file: "%/instance\\_#{like.delete_prefix('%').delete_suffix('%')}%")
     found = found.or(ChangeRequest.where(id: number)) if number
+    found = found.or(ChangeRequest.where(id: as_shown.select(:id))) if verb
     ChangePage.for(found.order(Arel.sql(ChangeRequest.sanitize_sql_array([ "id = ? DESC, id DESC", number.to_i ]))).limit(SHOWN).to_a)
+  end
+
+  # What the text's first word asks for when it is one that titles have, in any of its forms, or nil: a change is stored as
+  # "Resize web-1" and shown as "Resized web-1".
+  def verb
+    first = text.split.first.upcase_first
+    @verb ||= Wording::FORMS.find { |word, forms| [ word, *forms ].include?(first) }&.first
+  end
+
+  # Shown with that word, where the title doesn't begin with it.
+  SHOWN_AS = { "Change" => "services", "Undo" => "revert" }.freeze
+
+  # The changes whose title begins with it and that have every other word typed, in the title, the file or the kind.
+  def as_shown
+    begun = ChangeRequest.where("title ILIKE ?", "#{verb} %").or(ChangeRequest.where(kind: SHOWN_AS[verb]))
+    text.split.drop(1).reduce(begun) do |found, word|
+      found.where("concat_ws(' ', title, target_path, kind) ILIKE ?", "%#{ActiveRecord::Base.sanitize_sql_like(word)}%")
+    end
   end
 
   # Every page of Settings, and the owner's account.

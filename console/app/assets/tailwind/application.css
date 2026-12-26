@@ -1129,7 +1129,7 @@
   }
   /* An instance's quick actions (INSTANCE-REBOOT; mockups instance-actions.css): one status line under its header. */
   /* The top bar's search (FIND-ANYTHING; mockups search-*.html). On a phone it is behind a button. */
-  .find-any { position: relative; flex: 0 1 460px; margin-left: 76px; }
+  .find-any { position: relative; flex: 1 1 0; min-width: 0; max-width: 460px; margin-left: 76px; }
   .find-any label { display: flex; align-items: center; gap: 10px; box-sizing: border-box; height: 40px; padding: 0 12px; background: #fff; border: 1px solid #d3d9e0; border-radius: 8px; color: #5f6368; }
   .find-any label:focus-within { border-color: #1967d2; box-shadow: 0 0 0 3px #d2e3fc; }
   .find-any input { flex: 1; min-width: 0; border: 0; outline: 0; font: inherit; color: #202124; background: none; appearance: none; }
@@ -1152,7 +1152,7 @@
   @media (max-width: 767px) {
     .find-any { display: none; }
     .find-open { display: grid; }
-    .finding .find-any { display: block; order: 3; flex: 1 1 100%; margin: 0; }
+    .finding .find-any { display: block; order: 3; flex: 1 1 100%; max-width: none; margin: 0; }
     .find-any input { font-size: 16px; } /* iOS zooms in on a smaller one */
   }
 

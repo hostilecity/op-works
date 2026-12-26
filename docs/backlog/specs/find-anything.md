@@ -27,10 +27,10 @@ Instances, Disks and Tenants each search only themselves, and Activity has filte
 | Instances | name, DNS name, IP address, public hostname | its page |
 | Tenants | name, network; the tenant whose network a whole address is in, when no instance has it | its page |
 | Disks | a volume's name, an instance's name | its instance's Disks tab, or Disks |
-| Changes | number (12 or #12), title, instance name, also from before a rename | its page |
+| Changes | number (12 or #12), title, also in the words it is shown with ("Resized web-1"), instance name, also from before a rename | its page |
 | Settings | an integration, Sizes and capacity, Service secrets, Your account | its page |
 
 - **From 2 characters, up to 5 of a kind:** the exact match first, then what begins with the text, then what holds it; changes newest first.
 - **Nothing removed is found,** nor any run. Every operator can open every page, so results aren't filtered by person. Of a service's settings only its public hostnames are looked at.
-- **Keyboard:** / or Cmd+K or Ctrl+K opens it, not from a field (for /) or a dialog. The arrow keys move through the results, which are links with real focus. Escape closes the list, and a second one empties the box. How many were found is said to a screen reader.
+- **Keyboard:** / or Cmd+K or Ctrl+K opens it, not from a field (for /) or a dialog. The arrow keys move through the results, which are links with real focus. Escape closes the list, and a second one empties the box, or on a phone closes it and goes back to its button. How many were found is said to a screen reader.
 - **The same number of queries** whatever there is.

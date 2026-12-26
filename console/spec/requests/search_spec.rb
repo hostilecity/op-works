@@ -68,6 +68,21 @@ RSpec.describe "Search", :signed_in, type: :request do
     expect(found("ledger-1")["Changes"].map(&:last)).to eq([ change_request_path(newer), change_request_path(old) ])
   end
 
+  it "finds a change by the words it is shown with, whichever form its title is stored in" do
+    resize = change!("web-1", title: "Resize web-1 in shop to 4 vCPU, 8 GB")
+    change!("db-1", title: "Resize db-1 in shop to 4 vCPU, 8 GB")
+    services = change!("web-1", title: "Services on web-1 in shop", kind: "services", files: [])
+    attach = change!("web-1", title: "Attach data to web-1 in shop", kind: "volume_attach")
+    shown = ->(text) { found(text)["Changes"]&.map(&:first) }
+    expect(shown.("resized")).to eq([ "Resized db-1", "Resized web-1" ])
+    expect(shown.("Resized web-1")).to eq([ "Resized web-1" ])
+    expect(shown.("resizing web-1")).to eq([ "Resized web-1" ])
+    expect(found("changed services on web-1")["Changes"].map(&:last)).to eq([ change_request_path(services) ])
+    expect(found("attached volume data")["Changes"].map(&:last)).to eq([ change_request_path(attach) ])
+    expect(shown.("resized 100%")).to be_nil
+    expect(resize).to be_persisted
+  end
+
   it "finds Settings' pages, every one of which opens" do
     expect(found("opnsense")).to eq("Settings" => [ [ "OPNsense", "Networks and firewall rules", edit_integration_path("opnsense") ] ])
     expect(names("second factor")).to eq("Settings" => [ "Your account" ])

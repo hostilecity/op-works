@@ -2,7 +2,7 @@ import { Controller } from "@hotwired/stimulus"
 
 // The top bar's search (FIND-ANYTHING): lists what matches under the box while typing. Enter opens the first; the arrow
 // keys move through the list, whose links have real focus, so a screen reader reads each as a link; Escape closes it.
-// / and Cmd+K or Ctrl+K open it from anywhere but a field or a dialog. On a phone the box is behind a button.
+// / and Cmd+K or Ctrl+K open it from anywhere but a field or a dialog, and close the bell and the account menu. On a phone the box is behind a button.
 const WAIT_MS = 150
 
 export default class extends Controller {
@@ -44,6 +44,7 @@ export default class extends Controller {
   }
 
   show() {
+    document.querySelectorAll("details[data-controller~='top-menu'][open]").forEach((menu) => { menu.open = false })
     this.element.classList.add("finding")
     this.openerTarget.setAttribute("aria-label", "Close search")
     this.boxTarget.focus()
@@ -72,7 +73,8 @@ export default class extends Controller {
     this.timer = setTimeout(() => this.look(), WAIT_MS)
   }
 
-  // What came back for an earlier text is never shown. One that fails leaves the form: Enter opens the page.
+  // What came back for an earlier text is never shown. One that fails leaves the form: Enter opens the page. False when more
+  // was typed meanwhile, which looks again.
   async look() {
     this.stop()
     const text = this.text
@@ -81,14 +83,15 @@ export default class extends Controller {
       const answer = await fetch(`${this.urlValue}?${new URLSearchParams({ q: text })}`, { signal: request.signal, credentials: "same-origin" })
       if (!answer.ok || answer.redirected) return this.clear()
       const page = new DOMParser().parseFromString(await answer.text(), "text/html")
-      if (request.signal.aborted) return
+      if (request.signal.aborted) return false
       this.foundTarget.replaceChildren(...page.body.children)
       this.asked = text
       this.reveal()
       const count = Number(this.foundTarget.firstElementChild?.dataset.count)
       this.saidTarget.textContent = count === 0 ? "Nothing found" : `${count} found`
     } catch (error) {
-      if (error.name !== "AbortError") this.clear()
+      if (request.signal.aborted) return false
+      this.clear()
     } finally {
       if (this.request === request) this.request = null
     }
@@ -98,7 +101,7 @@ export default class extends Controller {
   async open(event) {
     event.preventDefault()
     if (this.text.length < 2) return
-    if (this.asked !== this.text) await this.look()
+    if (this.asked !== this.text && await this.look() === false) return
     const first = this.asked === this.text && this.foundTarget.querySelector("a")
     if (first) return first.click()
     if (this.asked === this.text) return this.reveal()
@@ -112,7 +115,10 @@ export default class extends Controller {
       const listed = !this.foundTarget.hidden
       this.boxTarget.focus()
       if (listed) this.hide()
-      else this.close()
+      else {
+        this.close()
+        if (this.openerTarget.offsetParent) this.openerTarget.focus() // a phone's box is hidden now
+      }
     } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       const at = this.links.indexOf(document.activeElement)
       if (!this.links.length || (at < 0 && event.key === "ArrowUp")) return

@@ -63,6 +63,53 @@ RSpec.describe "The top bar's search", type: :system do
     expect([ focused, find("#instance_filter").value ]).to eq([ "instance_filter", "a/b" ])
     find("#instance_filter").send_keys([ :control, "k" ])
     expect(focused).to eq("find_q")
+
+    find("details.bell > summary").click
+    expect(page).to have_css("details.bell[open]")
+    find("details.bell > summary").send_keys("/")
+    expect(page).to have_no_css("details.bell[open]")
+    expect(focused).to eq("find_q")
+  end
+
+  it "does nothing while a dialog is open, in it or behind it" do
+    visit instance_path(db, dialog: "expose")
+    expect(page).to have_css("dialog:modal")
+    before = focused
+    [ "/", [ :control, "k" ] ].each { |keys| page.driver.browser.keyboard.type(*keys) }
+    page.evaluate_script("document.activeElement.blur()")
+    [ "/", [ :control, "k" ] ].each { |keys| page.driver.browser.keyboard.type(*keys) }
+    expect(focused).not_to eq("find_q")
+    expect(before).not_to eq("find_q")
+    expect(page).to have_css("dialog:modal")
+    expect(page).to have_no_css("header.finding")
+  end
+
+  it "keeps the top bar on one row at every width" do
+    [ 320, 390, 768, 800, 850, 1400 ].each do |width|
+      page.driver.browser.resize(width:, height: 844)
+      expect(page.evaluate_script("document.querySelector('.top-bar').getBoundingClientRect().height")).to be_between(56, 58), "at #{width}"
+      expect(page.evaluate_script("document.documentElement.scrollWidth")).to be <= width
+    end
+    page.driver.browser.resize(width: 768, height: 844)
+    expect(page.evaluate_script("document.querySelector('.find-any').offsetWidth")).to be > 250
+    picture("closed-768")
+    page.driver.browser.resize(width: 320, height: 844)
+    picture("closed-320")
+  end
+
+  it "opens nothing when more is typed before a slow answer to Enter" do
+    page.execute_script(<<~JS)
+      const real = window.fetch
+      window.fetch = (url, options = {}) => String(url).includes("q=db-1&") || String(url).endsWith("q=db-1")
+        ? new Promise((_, reject) => options.signal.addEventListener("abort", () => reject(new DOMException("", "AbortError")))) : real(url, options)
+    JS
+    box.send_keys("db-1", :enter)
+    sleep 0.3
+    box.send_keys("0")
+    expect(page).to have_css(".find-pop p", text: "Nothing found")
+    sleep 0.5
+    expect(page).to have_current_path(instances_path)
+    expect(box.value).to eq("db-10")
   end
 
   it "closes on a click or focus elsewhere, and a live refresh leaves it open" do
@@ -91,6 +138,13 @@ RSpec.describe "The top bar's search", type: :system do
     expect(page).to have_css(".find-pop a", minimum: 2)
     picture("results-390")
     expect(page.evaluate_script("document.documentElement.scrollWidth")).to eq(390)
+    box.send_keys(:escape)
+    expect(page).to have_no_css(".find-pop")
+    expect(focused).to eq("find_q")
+    box.send_keys(:escape)
+    expect(page).to have_no_css(".find-any")
+    expect(focused).to eq("Search")
+    find("a[aria-label='Search']").click
     find("a[aria-label='Close search']").click
     expect(page).to have_no_css(".find-any")
     expect(focused).to eq("Search")

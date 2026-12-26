@@ -1,10 +1,11 @@
 <% searching = controller_name == "searches" %>
-<header class="relative flex min-h-14 flex-wrap items-center gap-3 border-b border-line px-3 py-2<%= " finding" if searching %>"<% if current_operator %> data-controller="find" data-find-url-value="<%= found_path %>" data-action="keydown->find#key turbo:before-morph-element->find#keep turbo:before-morph-attribute->find#keep"<% end %>>
+<header class="top-bar relative flex min-h-14 flex-wrap items-center gap-3 border-b border-line px-3 py-2 max-[359px]:gap-x-1 max-[359px]:px-2<%= " finding" if searching %>"<% if current_operator %> data-controller="find" data-find-url-value="<%= found_path %>" data-action="keydown->find#key turbo:before-morph-element->find#keep turbo:before-morph-attribute->find#keep"<% end %>>
   <%# The logo link, the bell and the account menu (TOPBAR-BELL, FR-S.6; mockup topbar-bell.html), and between them the
       search (FIND-ANYTHING; mockups search-*.html). The Help button, which did nothing, is gone. So is the project chooser (PROJECT-PAGES): each project has
       its own page, and each list filters by tenant in its own filters. %>
+  <%# Below 360 px everything is closer together, so the name and the three buttons stay on one row. %>
   <%# The mark and the name, one link home (owner, 2026-12-12: the menu button did nothing, and the nav is always shown). %>
-  <%= link_to root_path, class: "flex items-center gap-2.5 pr-2 pl-1 text-lg text-muted no-underline" do %>
+  <%= link_to root_path, class: "flex items-center gap-2.5 pr-2 pl-1 text-lg text-muted no-underline max-[359px]:gap-2 max-[359px]:px-0 max-[359px]:text-base" do %>
     <%= render "shared/logo", size: 32 %>Homelab Cloud
   <% end %>
 
