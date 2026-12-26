@@ -37,7 +37,21 @@ module Runs
                                                         ide_controller_count nvme_controller_count] }.freeze
     REPLACE = [ %w[delete create], %w[create delete] ].freeze
     WHOLE = { %w[create] => "Would be created", %w[delete] => "Would be deleted" }.freeze
+    NOTHING = [ nil, "", [], {} ].freeze
     QUIET = [ %w[no-op], %w[read] ].freeze
+
+    # Whether a setting changed outside Terraform. The apply that makes a thing records what git doesn't set as null, and the
+    # next refresh reads the same nothing as an empty list or text (a record's tags, a VM's pci_device_id). A value that
+    # was there and is gone, or came from nothing, is a change; so is false or 0.
+    def self.same_outside?(before, after) = before == after || [ before, after ].all? { NOTHING.include?(_1) }
+
+    # Whether such an entry of resource_drift says anything but that.
+    def self.outside?(change)
+      before, after = change["change"].to_h.values_at("before", "after")
+      return true unless before.is_a?(Hash) && after.is_a?(Hash) && before != after
+
+      (before.keys | after.keys).any? { !same_outside?(before[_1], after[_1]) }
+    end
 
     def initialize(plan) = @plan = plan
 
@@ -64,7 +78,8 @@ module Runs
       restored = put_back.fetch(change["address"], {})
       ignored = IGNORED + (kind == "outside" ? IGNORED_OUTSIDE.fetch(change["type"], []) : [])
       differing = (before.keys | after.keys).reject do |key|
-        ignored.include?(key) || (before[key] == after[key] && !marked?(unknown[key])) || (restored.key?(key) && restored[key] == after[key])
+        same = kind == "outside" ? self.class.same_outside?(before[key], after[key]) : before[key] == after[key]
+        ignored.include?(key) || (same && !marked?(unknown[key])) || (restored.key?(key) && restored[key] == after[key])
       end
       named = SETTINGS.fetch(change["type"], {})
       settings = differing.filter_map { |key| named[key] && setting(row, named[key], key, before, after, unknown, sensitive) }

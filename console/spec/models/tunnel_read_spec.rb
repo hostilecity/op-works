@@ -71,4 +71,14 @@ RSpec.describe TunnelRead do
     ])
     expect(described_class.find_by(name: "cloudflared")).to have_attributes(state: nil, read?: false, dns_read_at: now)
   end
+
+  it "doesn't call a route's new record drifted because its tags, which nobody set, are read as an empty list" do
+    record = { "address" => 'module.tunnel_edge.cloudflare_record.route["a.example.net"]' }
+    state = lambda do |before, after, actions = "update"|
+      drift = record.merge("change" => { "actions" => [ actions ], "before" => before, "after" => after })
+      Runs::TerraformPlan.new("prior_state" => { "values" => { "root_module" => { "child_modules" => [ { "resources" => [ record ] } ] } } }, "resource_drift" => [ drift ], "resource_changes" => []).tunnel_records.dig("edge", "a.example.net")
+    end
+    expect(state.({ "tags" => nil }, { "tags" => [] })).to eq("in_place")
+    expect([ state.({ "tags" => nil }, { "tags" => [ "by-hand" ] }), state.({ "tags" => [ "ours" ] }, { "tags" => [] }), state.({ "content" => "a", "tags" => nil }, { "content" => "b", "tags" => [] }), state.({ "tags" => nil }, nil, "delete") ]).to all(eq("drifted"))
+  end
 end
