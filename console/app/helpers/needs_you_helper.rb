@@ -32,6 +32,7 @@ module NeedsYouHelper
     @needs_you ||= begin
       waiting = ChangeRequest.waiting.includes(:plan_run).order(:id).to_a
       groups = [
+        Group.new(key: "worker", title: "The console", items: needs_you_worker),
         Group.new(key: "wait", title: "Waiting for your approval", items: waiting.sort_by { [ needs_you_plan_ready_at(_1), _1.id ] }.map { needs_you_waiting_item(_1) }),
         Group.new(key: "tenant", title: "Tenant waiting for you", items: needs_you_tenants),
         Group.new(key: "apply", title: "Needs attention", items: needs_you_changes),
@@ -53,7 +54,23 @@ module NeedsYouHelper
 
   def needs_you_level_words(level) = { warn: "Warning: ", fail: "Failure: " }[level]&.then { tag.span(_1, class: "sr-only") }
 
+  # Without its worker nothing is checked, applied or mailed, so it comes before all else (QA-WORKER-DOWN). A deploy doesn't
+  # raise it: Kamal starts the new worker before it stops the old one, and each beats every minute.
+  def needs_you_worker_down?
+    return @needs_you_worker_down if defined?(@needs_you_worker_down)
+
+    @needs_you_worker_down = !Heartbeat.at("worker")&.after?(HealthController::WORKER_STALE_AFTER.ago)
+  end
+
   private
+
+  def needs_you_worker
+    return [] unless needs_you_worker_down?
+
+    instance = needs_you_instances.find { MoveRequest.console_vm?(_1) }
+    [ Item.new(level: :fail, title: "The console's worker isn't running", detail: "Nothing runs until you start it on the console's instance",
+               href: instance ? instance_path(instance) : instances_path, action: "Open") ]
+  end
 
   # A tenant with a step only the owner can take (TenantsList.by_hand): mostly an interface that OPNsense refused to assign
   # (ADR 0021 section 5's fallback), which he assigns and enters on the tenant's page (PROJECT-PAGES).
@@ -287,11 +304,9 @@ module NeedsYouHelper
 
   def needs_you_found(row, signal, kind, detail) = Found.new(kind:, level: signal.level, instance: row.instance, detail:, href: instance_signal_path(row.instance, signal))
 
-  # What keeps the Overview from saying that everything is running well, or nil: the worker isn't there to check, or the
-  # names of the instances that something hasn't been checked on, ever or lately.
+  # What keeps the Overview from saying that everything is running well, or nil: the names of the instances that something
+  # hasn't been checked on, ever or lately.
   def needs_you_unchecked
-    return :worker unless Heartbeat.at("worker")&.after?(HealthController::WORKER_STALE_AFTER.ago)
-
     old = ->(time, after = TenantsList::STALE_AFTER) { time.nil? || time < after.ago }
     needs_you_rows.select do |row|
       key = [ row.instance.tenant, row.instance.name ]
