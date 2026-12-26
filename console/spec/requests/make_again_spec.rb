@@ -149,7 +149,7 @@ RSpec.describe "Making a failed change again", :signed_in, type: :request do
     shop.destroy!
     draft = again!(change)
     expect(response).to have_http_status(:ok)
-    expect(page.at_css("#review_instance").text.squish).to include("isn't a tenant", "web-2.example.net", "2 vCPU, 4 GB memory")
+    expect(page.at_css("#review_instance").text.squish).to include("Tenant shop was deleted. Choose another tenant", "web-2.example.net", "2 vCPU, 4 GB memory")
     get vm_request_step_path(draft, "instance")
     expect(page.at_css("#vm_request_tenant option[selected], #vm_request_tenant option").text).to eq("Choose a tenant")
     expect(page.at_css("#vm_request_name")["value"]).to eq("web-2")
