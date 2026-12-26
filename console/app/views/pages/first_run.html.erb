@@ -1,0 +1,24 @@
+<%# A new console's Overview (FIRST-RUN, FR-1.4; mockup first-run.html): what to set up, in order, until the first instance
+    runs. The next one has a button; every other that is left opens too. What needs the owner beside it is in the bell, but a
+    worker that is down is said here, since no step can finish without it. %>
+<% content_for :title, "Overview" %>
+<% content_for :own_header, "1" %>
+<% turbo_refreshes_with method: :morph, scroll: :preserve %>
+<div hidden><%= turbo_stream_from :runs %><%= turbo_stream_from :change_steps %><%= turbo_stream_from :instances %><%= turbo_stream_from :images %></div>
+<% if needs_you_worker_down? %><div class="ov mb-5"><%= render "pages/needs_you", items: needs_you.by_urgency.first(1), all: false %></div><% end %>
+<div class="tl">
+  <%= render "shared/page_top", title: "Set up your console", facts: "#{first_run.done_count} of #{first_run.steps.size} done", facts_id: "setup_done" %>
+  <ol class="sus" id="setup_steps">
+    <% first_run.steps.each.with_index(1) do |step, number| %>
+      <% done, following = first_run.done?(step), step == first_run.next_step %>
+      <% now = first_run.now(step) unless done %>
+      <%= tag.li class: [ "su", ("ok" if done), ("nx" if following) ], id: "setup_#{step.key}", "aria-current": ("step" if following) do %>
+        <span class="no" aria-hidden="true"><%= done ? icon(:check, size: 16) : number %></span>
+        <div><strong><%= step.label %></strong><% if now %> <%= list_status now.kind, now.words %><% elsif step.purpose %> <small><%= step.purpose %></small><% end %></div>
+        <% if done %><%= list_status :ok, "Done" %>
+        <% elsif following %><%= link_to now ? "Open" : "Set up", setup_step_path(step), class: "btn", "aria-label": "#{now ? "Open" : "Set up"}: #{step.label}" %>
+        <% else %><%= link_to "", setup_step_path(step), class: "hit", "aria-label": "#{now ? "Open" : "Set up"}: #{step.label}" %><%= row_arrow %><% end %>
+      <% end %>
+    <% end %>
+  </ol>
+</div>

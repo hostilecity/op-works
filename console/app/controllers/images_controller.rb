@@ -41,7 +41,7 @@ class ImagesController < ApplicationController
     return redirect_to(images_path, alert: "Choose an image family that builds.") unless family&.buildable?
 
     # One that is off is refused here for what the console can tell; the worker checks the rest before it builds.
-    why = family.enabled? ? nil : Image.unready(family)
+    why = FirstRun.missing(:image)&.then { "#{_1.first}." } || (Image.unready(family) unless family.enabled?)
     return redirect_to(images_path, alert: why) if why
 
     if Image.build!(family: family.key, actor: Current.operator)
