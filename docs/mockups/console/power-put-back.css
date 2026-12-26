@@ -742,3 +742,5 @@ body:has(.svc-scrim){position:relative}
 @property --tw-drop-shadow-size{syntax:"*";inherits:false}
 @property --tw-divide-y-reverse{syntax:"*";inherits:false;initial-value:0}
 @keyframes spin{to{transform:rotate(360deg)}}
+/* New here: a bar of something last read before its instance stopped. */
+.tl .ub .was { fill: #9aa5b1; }
