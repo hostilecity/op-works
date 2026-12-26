@@ -160,6 +160,7 @@ RSpec.describe "Images", :signed_in, type: :request do
       expect(builds["2026-w47"].last).to eq("Not offered")
       get image_path(image)
       expect(page.at_css("form[data-second-factor]")).to be_nil
+      expect(page.css("dt").map(&:text)).not_to include("Schedule")
       post promote_image_path(image), params: { second_factor_code: totp_code(secret) }
       expect(flash[:alert]).to eq("ubuntu2604-2026-w47 can't be promoted: Ubuntu 26.04 LTS isn't offered for new instances.")
       expect(image.reload.promoted_at).to be_nil
