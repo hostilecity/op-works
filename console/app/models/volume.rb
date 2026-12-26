@@ -10,6 +10,10 @@ class Volume < ApplicationRecord
   scope :current, -> { where(removed_at: nil) }
   scope :unattached, -> { current.where(instance_name: nil) }
 
+  # What each of these takes of the host's disk total, by keys and its file: once, however many roots have it while it moves
+  # from one to another. nil for one whose size nothing says.
+  def self.reserved(volumes = current, *keys) = volumes.group(*keys, :path).maximum(Arel.sql("GREATEST(declared_gb, recorded_gb)"))
+
   # Each instance's attached volumes' mounts, by [tenant, instance name], for those among these: what the Disk signal,
   # the disk chip and the disk-fill alert watch beside / (SizeSample.monitored).
   def self.mounts_by_instance(tenants:, names:)
@@ -92,6 +96,9 @@ class Volume < ApplicationRecord
   # The size shown: vSphere's when known; else, for an attached volume, the one its file declares, and for an unattached
   # one what state records.
   def size_gb = real_gb || (declared_gb if instance_name) || recorded_gb || declared_gb
+
+  # The same for this one (reserved): the larger of git's size and state's, so a grow counts from its merge on.
+  def reserved_gb = [ declared_gb, recorded_gb ].compact.max.to_i
 
   # Terraform's state records a size vSphere doesn't have: a grow that failed on ESXi's lock (VOLUMES-SPIKE quirk 1).
   def stale? = real_gb.present? && recorded_gb.present? && real_gb != recorded_gb

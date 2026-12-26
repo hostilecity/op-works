@@ -29,6 +29,7 @@ RSpec.describe "Disks: volumes", :signed_in, type: :request do
 
   before do
     freeze_time
+    HostCapacity.create!(vcpus: 16, memory_gb: 32, disk_gb: 1000, set_by_label: "owner@example.com")
     merged!(web, values)
     merged!(db, db_values)
     merged!(other, values.merge("name" => "app-1"))
