@@ -56,7 +56,7 @@ RSpec.describe "Tenant access", :signed_in, type: :request do
                                    files: [ { "tenant_access" => { "tenant" => "shadetree", "state" => { "tenant" => "shadetree", "vms" => vms, "rules" => [ edited, runner ], "egress" => [] } } } ],
                                    **ChangeRequest.requested_by(operator))
     tab
-    expect(page.at_css("nav.tabs a[aria-current=page]").text.squish).to eq("Access1, 1 needs you")
+    expect(page.at_css("nav.tabs a[aria-current=page]").text.squish).to eq("Access, 1 needs you")
     expect(page.css(".ask").map { [ _1.text.squish, _1["href"] ] }).to eq([ [ "Approve a change Edit lb's rule in shadetree Review", change_request_path(change) ] ]) # the page's banner, once
     change.update!(failure: "Main changed since")
     tab

@@ -9,6 +9,10 @@ export default class extends Controller {
   connect() {
     this.element.close()
     this.element.showModal()
+    // Its title and buttons stay over what scrolls: a field reached with Tab stops clear of them, however tall they are.
+    this.room = new ResizeObserver(() => this.clear())
+    this.element.querySelectorAll(".svc-dh, .svc-df").forEach((part) => this.room.observe(part))
+    this.clear()
     // The field a refused form marks, else the first one: of a group of choices, the one chosen.
     const first = this.element.querySelector("[autofocus]") ||
       this.element.querySelector("input:not([type=hidden]):not([disabled]), select, textarea")
@@ -18,7 +22,13 @@ export default class extends Controller {
     this.element.addEventListener("click", this.backdrop)
   }
 
+  clear() {
+    const [head, foot] = [".svc-dh", ".svc-df"].map((css) => this.element.querySelector(css)?.offsetHeight || 0)
+    this.element.style.scrollPaddingBlock = `${head + 8}px ${foot + 8}px`
+  }
+
   disconnect() {
+    this.room?.disconnect()
     this.element.removeEventListener("click", this.backdrop)
   }
 
