@@ -48,6 +48,25 @@
       # Written by the image's hardening role (UBI-HARDEN). fleet-security reads this line as it stands.
       $nrconf{restart} = 'l';
 
+# cloud-init otherwise takes a network card that udev announces late in a start for a new one, and writes a netplan file of its
+# own for it, though the image turns its network settings off. The VM then asks DHCP as somebody else and changes its address.
+- name: Keep cloud-init from setting up the network again when a card is announced
+  ansible.builtin.copy:
+    dest: /etc/cloud/cloud.cfg.d/98-homelab-hotplug.cfg
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # Written by the image's hardening role (UBI-HARDEN).
+      updates:
+        network:
+          when: [boot-new-instance]
+
+- name: Remove cloud-init's own rule for it, on a VM that has started before
+  ansible.builtin.file:
+    path: /etc/udev/rules.d/90-cloud-init-hook-hotplug.rules
+    state: absent
+
 # B1. A VM that was upgraded in place leaves fleet-security's profile.
 - name: Never offer a release upgrade
   ansible.builtin.lineinfile:
