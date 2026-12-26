@@ -2,7 +2,7 @@
 <%# locals: (back: nil, forward: "Continue", say: nil, skip: false) %>
 <div class="rs-foot">
   <% if back %><button type="submit" name="go" value="<%= back %>" class="btn-outline" formnovalidate id="go_back">Back</button>
-  <% else %><%= link_to "Cancel", @draft.fixed? ? tenant_page_path(@request.tenant) : instances_path, class: "btn-outline" %><% end %>
+  <% else %><%= link_to "Cancel", @draft.fixed? && @request.tenant_record ? tenant_page_path(@request.tenant) : instances_path, class: "btn-outline" %><% end %>
   <span class="say"><%= say %></span>
   <% if forward %><button type="submit" class="btn" formnovalidate id="continue" <%= tag.attributes(data: { request_step_target: "forward" }) if skip %>><%= forward %></button><% end %>
 </div>
