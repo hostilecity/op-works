@@ -90,7 +90,7 @@ The ISO's SHA-256 is read from `SHA256SUMS`. Its signature (`SHA256SUMS.gpg`) is
 **fleet-cmdb baseline (B1 to B10):**
 
 - **Package sources.** Writes `/etc/apt/sources.list.d/ubuntu.sources` with suites `resolute resolute-updates resolute-security` and components `main restricted universe` only: no backports, no multiverse, no PPA (B3).
-- **Unattended upgrades.** Configured for the `-security` pocket, with `Automatic-Reboot` false (B5).
+- **Unattended upgrades.** Configured for the `-security` pocket and the release pocket, which a security fix can need a package from (owner, 2026-12-25), with `Automatic-Reboot` false (B5).
 - **needrestart.** Sets `$nrconf{restart} = 'l';` in `/etc/needrestart/conf.d/90-homelab.conf` (B6).
 - **snapd.** Purges `snapd` and `lxd-installer`, and pins `snapd` at priority -10 so nothing brings it back (B7).
 - **Ubuntu Pro.** Leaves the Pro client installed but unattached, so the agent can read "not attached" (B4); removing it would leave the fact unreadable. Turns off `apt_news` and `motd-news`.
@@ -109,8 +109,7 @@ The role's README maps each task to the CIS Ubuntu Linux 26.04 LTS benchmark (v1
 
 `generalize.sh` checks `/etc/os-release` and also does the following on Ubuntu:
 
-- **cloud-init leftovers.** Removes the installer's cloud-init files (`99-installer.cfg`, `90-installer-network.cfg`, `subiquity-disable-cloudinit-networking.cfg`, `curtin-preserve-sources.cfg`), which would otherwise override `datasource_list: [VMware, None]`.
-  *(Measured 2026-12-25, UBI-SPIKE: on 26.04.1 `cloud-init clean` removes these itself: `99-installer.cfg`, `00-subiquity-disable-cloudinit-networking.cfg`, `20-disable-cc-dpkg-grub.cfg` and the netplan file. `curtin-preserve-sources.cfg` kept a first boot from writing the default apt sources back, so our own `90-apt-sources.cfg` with `preserve_sources_list: true` replaces it.)*
+- **cloud-init leftovers** (names as measured, UBI-SPIKE, 2026-12-25). Removes the installer's cloud-init files, which would otherwise override `datasource_list: [VMware, None]`: `99-installer.cfg`, `00-subiquity-disable-cloudinit-networking.cfg` and `20-disable-cc-dpkg-grub.cfg`, which `cloud-init clean` takes away through the installer's own hook, and `curtin-preserve-sources.cfg`. Its setting stays, in our own `90-apt-sources.cfg` (`apt: preserve_sources_list: true`): without it, a first boot writes backports and multiverse back.
 - **Networking.** Replaces the installer's netplan file with one that matches any `en*` interface by name with DHCP. The installer's file may name the build VM's MAC address, and then a clone would come up with no network.
 
 `base.sh` and `generalize.sh` must work with Ubuntu's uutils and `sudo-rs` (`visudo -cf` is `visudo-rs`). UBI-SPIKE runs them on 26.04 before anything else is built on them.
@@ -127,7 +126,7 @@ A build that drifts from fleet-cmdb's baseline then fails before promotion, inst
 ### 7. The fleet agent per family, and fleet-cmdb's baseline file follows each image change
 
 - **Enrollment waits for the agent.** Opting into the fleet agent is offered only on a family whose first supporting agent release is set and no newer than the release op-works pins (`tf-config/generated/fleet_agent.tfvars`, ADR 0013). *(Owner, 2026-12-17: no release is pinned any more. The install offers only the releases fleet-cmdb serves that are no older than the family's first supporting release, the latest by default; ADR 0008 as amended.)* Until fleet-cmdb ships its Ubuntu installer (its UB-AGENT-INSTALL, #381), Ubuntu VMs are requested without the agent, and the request page says why. The test boot's agent gate (the release downloads and its signature verifies) runs on every family regardless, since it installs nothing.
-- **Baseline changes are paired.** fleet-cmdb's baseline files (`cmdb/config/baselines/ubuntu-26.04.yml`, `debian-13.yml`) are its own. A pull request here that changes what an image's baseline covers links the matching fleet-cmdb pull request (fleet-cmdb's decision 14). CI asks for the link, or for "no baseline change", on pull requests that touch `images/`, `ansible/roles/` or `config/image_families.yml`.
+- **Baseline changes are paired.** fleet-cmdb's baseline files (`server/config/baselines/ubuntu-26.04.yml`, `debian-13.yml`) are its own. A pull request here that changes what an image's baseline covers links the matching fleet-cmdb pull request (fleet-cmdb's decision 14). CI asks for the link, or for "no baseline change", on pull requests that touch `images/`, `ansible/roles/` or `config/image_families.yml`.
 - **Vendor repositories.** Docker's and PostgreSQL PGDG's are the only vendor repositories, on both families (fleet-cmdb's decision 13). Catalog roles keep to that list.
 
 ### 8. Services declare the families they support

@@ -36,8 +36,8 @@ LEASES = OUT / "leases"
 MACS = {"build": "00:50:56:00:00:01", "clone": "00:50:56:00:00:02"}
 BUILD_DISK_GB = 15  # as both templates'
 INSTALL_WAIT = 30 * 60
-QUESTION = ("Only asked in CI", ["installed-from", "autoinstall-asked", "packer-first-sign-in", "first-boot-wait", "wait-without-result", "live-ssh-port", "live-address", "shutdown-command", "clone-test-boot", "clone-user-data", "check-clone", "hardened-restart", "hardened-updates", "hardened-firewall", "hardened-sources", "hardened-prompt", "hardened-unwanted", "hardened-snaps",
-                                  "hardened-needrestart", "hardened-news", "hardened-umask", "hardened-pwquality",
+QUESTION = ("Only asked in CI", ["installed-from", "autoinstall-asked", "packer-first-sign-in", "first-boot-wait", "wait-without-result", "live-ssh-port", "live-address", "shutdown-command", "clone-test-boot", "clone-user-data", "check-clone", "build-hardening", "hardened-restart", "hardened-updates", "hardened-firewall", "hardened-sources", "hardened-prompt", "hardened-unwanted", "hardened-snaps",
+                                  "hardened-needrestart", "hardened-news", "hardened-umask", "hardened-pwquality", "hardened-kept", "hardened-time", "hardened-again",
                                   "sources-preserved", "sources-no-file", "pro-attach-assume-yes", "pro-attach-options", "pro-detach-assume-yes"])
 
 # What the image must have, in the run that installs as its template does: { answer: what it must match }.
@@ -47,6 +47,12 @@ WANTED = {
     "image-cloud-files": r"(?!.*(99-installer|subiquity|curtin)).*\b90-apt-sources\.cfg\b", "kernel-hwe": "no$", "active-swap": "none$", "shutdown-command": "the build user's password", "clone-interface": "en",
     "clone-datasource": "vmware$", "clone-boot": "cloud-init ended well", "clone-build-user": "removed", "clone-test-boot": r'\{"started":"ok","cloud_init":"ok","disk":"ok",', "clone-user-data": ".*wrote over it", "check-clone": "passes",
     "clone-time": ".*chrony active", "sources-preserved": "as the image had them",
+    # Hardened as it is built (UBI-HARDEN): on its clone the role finds nothing to change, at first and after a restart.
+    "build-hardening": "ran to its end", "purge-takes-needed": "none$", "hardening": r"0 tasks failed, 0 changed \(exit 0\)", "hardened-again": r"0 changed \(exit 0\)", "hardened-restart": "it came back",
+    "hardened-sources": "main resolute resolute-security resolute-updates restricted universe$", "hardened-prompt": "never$", "hardened-unwanted": "none$", "hardened-snaps": "none$",
+    "hardened-needrestart": "set to: 'l';", "hardened-news": "apt_news False, motd-news 0$", "hardened-umask": "027, in this session 0027$", "hardened-pwquality": "libpam-pwquality .*minlen = 14, minclass = 4, .* 1 line",
+    "hardened-kept": "apparmor chrony cloud-guest-utils cloud-init linux-generic minisign needrestart netplan.io nftables open-vm-tools openssh-server sudo ubuntu-pro-client unattended-upgrades$",
+    "hardened-time": "chrony active", "hardened-firewall": ".*policy drop;.*ufw inactive$",
 }
 
 KEYS = {" ": "spc", "-": "minus", "/": "slash", ".": "dot", "=": "equal", "'": "apostrophe", ";": "semicolon", ":": "shift semicolon", "_": "shift minus"}
@@ -275,6 +281,18 @@ def first_boot(run, facts):
     facts["wait-without-result"] = f"{'the script waits for it' if code == 0 and script >= 8 else 'THE SCRIPT DOES NOT WAIT'}: {script} s, and cloud-init status --wait alone {alone} s"
 
 
+def harden_image(run, facts):
+    """The hardening role on the build VM, where the image's template runs it: as the build user, after base.sh and before generalize.sh."""
+    code, said = output(
+        "ansible-playbook", "-i", f"{run['address']},", "-u", "packer", "--private-key", OUT / "key", "--extra-vars", "harden_admin_user=engineer",
+        "--ssh-common-args", "-F none -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null", REPO / "images" / "harden.yml",
+        timeout=1800, env=spike.clean_env(ANSIBLE_CONFIG=str(REPO / "images" / "ansible.cfg")))
+    if code:
+        raise Stop(f"The hardening role stopped on the build VM: {said.strip()[-1500:]}")
+    facts["build-hardening"] = f"ran to its end: {spike.changes(said).split(':')[0]}"
+    say(f"{now()}  hardening role: done")
+
+
 def install(run, vm, facts):
     """Until the build user can sign in, tried all along as Packer does."""
     started, looks, answered, seen = time.monotonic(), 0, 0, set()
@@ -325,6 +343,8 @@ def build(run, way, password, facts):
         if way == "http":  # the spike's autoinstall writes these down; the image's has no such lines
             facts["boot-line-semicolon"] = "kept: the installer fetched its answers from the address after it"
             facts["live-ssh"] = facts["live-vmware-tools"] = "not asked: the image's template has both masked"
+        else:
+            facts["build-hardening"] = "not here: the role is tried on the clone"
         first_boot(run, facts)
         say(f"{now()}  Installed. Reading what it has, then running base.sh and generalize.sh")
         for path in (KIT / "guest.sh", SCRIPTS / "base.sh", SCRIPTS / "generalize.sh", REPO / "images/files/99-homelab.cfg", OUT / "password"):
@@ -333,9 +353,11 @@ def build(run, way, password, facts):
                 raise Stop(f"Copying {path.name} to the VM: {said.strip()}")
         packer(run, "chmod 0644 /tmp/99-homelab.cfg; mv /tmp/password /tmp/build-password; sudo -n install -d -m 0755 /run/spike; "
                     "sudo -n install -m 0600 /tmp/guest.sh /tmp/base.sh /tmp/generalize.sh /tmp/build-password /run/spike/; rm -f /tmp/build-password")
-        for step in ("findings", "scripts"):
+        for step, record in (("findings", "findings.txt"), ("base", "scripts.txt"), ("generalize", "scripts.txt")):
+            if step == "generalize" and way == "http":
+                harden_image(run, facts)
             code, said = packer(run, f"sudo -n sh /run/spike/guest.sh {step}", timeout=1500)
-            (OUT / f"{step}.txt").write_text(packer(run, f"cat /run/spike/{step}.txt")[1])
+            (OUT / record).write_text(packer(run, f"cat /run/spike/{record}")[1])
             if code:
                 raise Stop(f"guest.sh {step} stopped: {said.strip()[-500:]}")
             say(f"{now()}  {step}: done")
@@ -452,6 +474,8 @@ def hardened(run, facts):
     facts["hardened-restart"] = f"it came back; failed units: {', '.join(failed) or 'none'}"
     facts["hardened-updates"] = ssh(run, "sudo unattended-upgrade --dry-run --debug 2>&1 | grep -i '^allowed origins'", timeout=600)[1].strip()
     facts.update(re.findall(r"^fact ([\w-]+): (.*)$", ssh(run, "sudo", "sh", "-s", "hardened", script=KIT / "guest.sh")[1], re.M))
+    code, said = spike.harden(run)
+    facts["hardened-again"] = f"{spike.changes(said)} (exit {code})"
     facts["hardened-firewall"] = ssh(run, "sudo nft list chain inet filter input | grep -E 'policy|dport' | tr -s '\\t\\n' ' '; echo \"; ufw $(systemctl is-active ufw)\"")[1].replace("\n", " ").strip()
     said = ssh(run, "sudo sh -c 'systemctl status --no-pager --lines=15 $(systemctl --failed --no-legend --plain | cut -d\" \" -f1); auditctl -s; ls /etc/ssh/sshd_config.d /etc/netplan /etc/cloud/cloud.cfg.d; ss -tulnH'")[1]
     with open(OUT / "clone.txt", "a") as record:

@@ -24,7 +24,37 @@ if grep -q '^ID=ubuntu$' /etc/os-release; then
 ${distro_id}:${distro_codename}-security' ] || { echo "Ubuntu's own origins are now: $shipped"; exit 1; }
 fi
 
-role() { ansible-playbook -i localhost, -c local /images/harden.yml > /tmp/role.log 2>&1 || { cat /tmp/role.log; exit 1; }; }
+try() { ansible-playbook -i localhost, -c local /images/harden.yml "$@" > /tmp/role.log 2>&1; }
+role() { try "$@" || { cat /tmp/role.log; exit 1; }; }
+# What it says when it must stop.
+stops() {
+  said=$1; shift
+  if try "$@" || ! grep -qF "$said" /tmp/role.log; then cat /tmp/role.log; echo "It didn't stop with: $said"; exit 1; fi
+}
+installed() { dpkg-query -W -f='${db:Status-Status} ${Package}\n' "$@" 2> /dev/null | sed -n 's/^installed //p'; }
+unwanted='snapd lxd-installer ufw multipath-tools open-iscsi apport landscape-common'
+kept='apparmor chrony cloud-init curl minisign needrestart netplan.io openssh-server sudo ubuntu-pro-client unattended-upgrades'
+
+# As Ubuntu's installer leaves a server: its metapackage and what comes with it, and every source it turns on.
+if grep -q '^ID=ubuntu$' /etc/os-release; then
+  sed -i -e 's/^Suites: resolute resolute-updates.*/& resolute-backports/' -e 's/^Components:.*/Components: main restricted universe multiverse/' /etc/apt/sources.list.d/ubuntu.sources
+  apt-get update -qq
+  # shellcheck disable=SC2086 # lists of names
+  apt-get install -y -qq --no-install-recommends ubuntu-server $kept $unwanted > /dev/null
+  # Harder than the installer: nothing but the role says that any of these is wanted for itself.
+  # shellcheck disable=SC2086
+  apt-mark auto $kept > /dev/null
+  # In place of the real kernel, which a container has no use for.
+  mkdir -p /tmp/kernel/DEBIAN
+  printf 'Package: linux-generic\nVersion: 1\nArchitecture: all\nMaintainer: nobody <nobody@example.com>\nDescription: stand-in\n' > /tmp/kernel/DEBIAN/control
+  dpkg-deb --build /tmp/kernel /tmp/kernel.deb > /dev/null
+  # shellcheck disable=SC2086
+  echo "Installed as by the installer: $(installed ubuntu-server $unwanted $kept | tr '\n' ' ')"
+  stops 'would also remove ubuntu-server. Nothing was removed.' -e '{"harden_ubuntu_kept_packages": ["ubuntu-server"]}'
+  [ -n "$(installed snapd)" ] || { echo "It removed something before it stopped."; exit 1; }
+  stops 'with no -hwe- package: neither is installed'
+  dpkg -i /tmp/kernel.deb > /dev/null
+fi
 role
 tail -n 3 /tmp/role.log
 role
@@ -40,3 +70,36 @@ esac
 got=$(apt-config dump | sed -n 's/^Unattended-Upgrade::\(Origins-Pattern\|Allowed-Origins\):: "\(.*\)";$/\2/p')
 [ "$got" = "$want" ] || { echo "Updates would come from: $got"; exit 1; }
 echo "$PRETTY_NAME: applied, unchanged the second time, updates from $got"
+[ "$ID" = ubuntu ] || exit 0
+
+# What only Ubuntu has (tasks/ubuntu.yml), as fleet-security reads it.
+is() { [ "$2" = "$3" ] || { printf '%s:\n%s\nwanted:\n%s\n' "$1" "$2" "$3"; exit 1; }; echo "$1: $(printf '%s' "$2" | tr '\n' ' ')"; }
+role --check
+is 'A dry run after it' "$(sed -n 's/.*\(changed=[0-9]*\).*\(failed=[0-9]*\).*/\1 \2/p' /tmp/role.log)" 'changed=0 failed=0'
+is 'Sources' "$(apt-get indextargets --format '$(SITE) $(RELEASE) $(COMPONENT)' 'Created-By: Packages' | sort -u)" 'http://archive.ubuntu.com/ubuntu resolute main
+http://archive.ubuntu.com/ubuntu resolute restricted
+http://archive.ubuntu.com/ubuntu resolute universe
+http://archive.ubuntu.com/ubuntu resolute-updates main
+http://archive.ubuntu.com/ubuntu resolute-updates restricted
+http://archive.ubuntu.com/ubuntu resolute-updates universe
+http://security.ubuntu.com/ubuntu resolute-security main
+http://security.ubuntu.com/ubuntu resolute-security restricted
+http://security.ubuntu.com/ubuntu resolute-security universe'
+is 'needrestart' "$(cat /etc/needrestart/needrestart.conf /etc/needrestart/conf.d/*.conf | grep '^ *\$nrconf{restart}')" "\$nrconf{restart} = 'l';"
+is 'Release upgrades' "$(grep '^Prompt' /etc/update-manager/release-upgrades)" 'Prompt=never'
+is 'News' "$(pro config show apt_news | tr -s ' ') $(grep ENABLED /etc/default/motd-news) $(systemctl is-enabled motd-news.timer)" 'apt_news False ENABLED=0 disabled'
+# shellcheck disable=SC2086 # a list of names
+is 'Left of what it purges' "$(dpkg-query -W -f='${db:Status-Status} ${Package}\n' $unwanted popularity-contest 2> /dev/null | grep -v '^not-installed' || true)$(ls -d /snap /var/snap /var/lib/snapd 2> /dev/null || true)" ''
+# shellcheck disable=SC2086
+is 'Kept' "$(installed $kept | sort | tr '\n' ' ' | sed 's/ $//')" "$kept"
+is 'snapd that apt would install' "$(apt-cache policy snapd | sed -n 's/^ *Candidate: //p')" '(none)'
+is 'cloud-init sets up the network for' "$(sed -n 's/^ *when: //p' /etc/cloud/cloud.cfg.d/98-homelab-hotplug.cfg)" '[boot-new-instance]'
+is 'umask' "$(sed -n 's/^UMASK[[:space:]]*//p' /etc/login.defs)" '027'
+is 'Password checks in PAM' "$(grep -c '^password.*pam_pwquality.so' /etc/pam.d/common-password)" 1
+apt-get install -y -qq --no-install-recommends libpwquality-tools > /dev/null 2>&1
+for password in 'aB3$efgh' 'abcdefghijklmnopqrst' 'aB3$eeeeWq7!zXv'; do
+  if printf '%s\n' "$password" | pwscore > /dev/null 2>&1; then echo "The password checks let $password through."; exit 1; fi
+done
+printf '%s\n' 'vK7$mQz2!pLw9#Rt' | pwscore > /dev/null || { echo "The password checks refuse a good one."; exit 1; }
+(umask 027; apt-get update -qq; apt-get install -y -qq --reinstall minisign > /dev/null) 2>&1 | grep -iE '^[WE]:' && { echo "apt fails with that umask."; exit 1; }
+echo 'Password checks refuse a short, a plain and a repeating one. apt works with that umask.'

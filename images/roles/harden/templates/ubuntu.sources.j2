@@ -1,0 +1,12 @@
+# Written by the image's hardening role (UBI-HARDEN), to fleet-security's baseline (B3): no backports, proposed or multiverse.
+Types: deb
+URIs: http://archive.ubuntu.com/ubuntu/
+Suites: {{ ansible_facts['distribution_release'] }} {{ ansible_facts['distribution_release'] }}-updates
+Components: main restricted universe
+Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+
+Types: deb
+URIs: http://security.ubuntu.com/ubuntu/
+Suites: {{ ansible_facts['distribution_release'] }}-security
+Components: main restricted universe
+Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg

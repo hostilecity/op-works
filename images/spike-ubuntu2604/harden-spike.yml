@@ -9,5 +9,6 @@
     - name: Read the package lists, which generalize.sh emptied
       ansible.builtin.apt:
         update_cache: true
+      changed_when: false # the role's changes alone are counted
   roles:
     - harden

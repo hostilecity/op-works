@@ -13,7 +13,7 @@ import yaml
 ROLE = Path(__file__).resolve().parents[2] / "images/roles/harden"
 
 SETTINGS = """// Written by the image's hardening role (P3-HARDEN). APT lists add up across files, so {name}'s own patterns in
-// 50unattended-upgrades are cleared first (review R94-3): only {name}'s security archive is left. Other updates
+// 50unattended-upgrades are cleared first (review R94-3): only {name}'s security archive {left} left. Other updates
 // arrive with the next weekly image.
 {cleared}
 Unattended-Upgrade::Origins-Pattern {{
@@ -55,10 +55,10 @@ class HardenRoleTest(unittest.TestCase):
             self.assertEqual("This role hardens Debian and Ubuntu, not Fedora" in done.stdout + done.stderr, stops)
 
     def test_debians_upgrade_settings_are_as_they_were(self):
-        self.assertEqual(self.upgrades("Debian"), SETTINGS.format(name="Debian", cleared="#clear Unattended-Upgrade::Origins-Pattern;", origins='        "origin=Debian,codename=${distro_codename}-security,label=Debian-Security";'))
+        self.assertEqual(self.upgrades("Debian"), SETTINGS.format(name="Debian", left="is", cleared="#clear Unattended-Upgrade::Origins-Pattern;", origins='        "origin=Debian,codename=${distro_codename}-security,label=Debian-Security";'))
 
     def test_ubuntu_takes_its_security_and_release_pockets(self):
-        self.assertEqual(self.upgrades("Ubuntu"), SETTINGS.format(name="Ubuntu", cleared="#clear Unattended-Upgrade::Origins-Pattern;\n#clear Unattended-Upgrade::Allowed-Origins;", origins='        "origin=Ubuntu,archive=${distro_codename}-security,label=Ubuntu";\n        "origin=Ubuntu,archive=${distro_codename},label=Ubuntu";'))
+        self.assertEqual(self.upgrades("Ubuntu"), SETTINGS.format(name="Ubuntu", left="and its release pocket are", cleared="#clear Unattended-Upgrade::Origins-Pattern;\n#clear Unattended-Upgrade::Allowed-Origins;", origins='        "origin=Ubuntu,archive=${distro_codename}-security,label=Ubuntu";\n        "origin=Ubuntu,archive=${distro_codename},label=Ubuntu";'))
 
     def test_both_distributions_set_the_same_names(self):
         self.assertTrue(names("Debian"))

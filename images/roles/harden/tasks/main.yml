@@ -1,5 +1,5 @@
 ---
-# Debian and Ubuntu share every task below; what differs is in vars/<distribution>.yml.
+# Debian and Ubuntu share every task but tasks/ubuntu.yml's; what differs in the shared ones is in vars/<distribution>.yml.
 - name: Check that the distribution is one this role knows
   ansible.builtin.assert:
     that: ansible_facts['distribution'] in ['Debian', 'Ubuntu']
@@ -8,6 +8,10 @@
 
 - name: Read what differs on this distribution
   ansible.builtin.include_vars: "{{ ansible_facts['distribution'] }}.yml"
+
+- name: Set what only Ubuntu has
+  ansible.builtin.include_tasks: ubuntu.yml
+  when: ansible_facts['distribution'] == 'Ubuntu'
 
 - name: Remove packages a VM never needs
   ansible.builtin.import_tasks: packages.yml

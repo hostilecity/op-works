@@ -2,6 +2,7 @@
 # What UBI-SPIKE reads inside a VM, as root. spike.py and its Packer template run it; never by hand on a real VM.
 #   guest.sh findings   on the build VM, before anything is changed   -> /run/spike/findings.txt
 #   guest.sh scripts    runs base.sh and generalize.sh as they are, and records what they did   -> /run/spike/scripts.txt
+#   guest.sh base, then guest.sh generalize   the same in two, so that the hardening role can run between them as in the image's build
 #   guest.sh clone      on the clone, to standard output
 #   guest.sh hardened   on the clone after the hardening role, to standard output: what findings read before it, again
 # "fact <name>: <value>" lines answer a question; "### <name>" starts raw output. No command's failure stops it.
@@ -34,7 +35,7 @@ leftovers() {
 
 # What UBI-HARDEN wants gone, what goes with it, and whether that is something the image needs. Simulated only.
 UNWANTED="snapd lxd-installer ufw multipath-tools open-iscsi apport popularity-contest landscape-common"
-NEEDED="openssh-server cloud-init open-vm-tools nftables unattended-upgrades needrestart ubuntu-pro-client linux-generic"
+NEEDED="openssh-server cloud-init cloud-guest-utils open-vm-tools chrony netplan.io nftables unattended-upgrades needrestart ubuntu-pro-client linux-generic minisign apparmor sudo"
 purge_list() {
   # shellcheck disable=SC2086 # lists of names
   present=$(installed $UNWANTED | awk '{ print $1 }' | tr '\n' ' ')
@@ -156,7 +157,7 @@ script() {
   grep -iE '(warn|error|invalid|unrecognized|unexpected|not found|No such file|cannot|failed)' "$DIR/$1.log" | grep -v '^+' | sort -u | head -n 30
 }
 
-scripts() {
+base() {
   password=$DIR/build-password
   # 2a: bcrypt, as Packer's bcrypt() makes it. 6: SHA-512 crypt, as the console's worker makes it.
   form=$(getent shadow packer | cut -d: -f2 | cut -d'$' -f2)
@@ -174,6 +175,10 @@ scripts() {
   fact base-removed "$(comm -23 "$DIR/before.txt" "$DIR/base.txt")"
   fact time-after-base "chrony $(systemctl is-active chrony 2> /dev/null), systemd-timesyncd $(systemctl is-active systemd-timesyncd 2> /dev/null)"
   fact disk-used-after-base "$(df -BM --output=used / | tail -n 1)"
+}
+
+generalize() {
+  names > "$DIR/base.txt" # again: the hardening role may have run since
   script generalize.sh
   names > "$DIR/generalize.txt"
   fact generalize-removed "$(comm -23 "$DIR/base.txt" "$DIR/generalize.txt")"
@@ -215,14 +220,19 @@ hardened() {
   fact hardened-snaps "$(snap list 2> /dev/null | awk 'NR > 1 { print $1 }')"
   fact hardened-needrestart "$(needrestart_mode)"
   fact hardened-news "$(pro config show apt_news 2> /dev/null), motd-news $(sed -n 's/^ENABLED=//p' /etc/default/motd-news 2> /dev/null)"
-  fact hardened-umask "$(sed -n 's/^UMASK[[:space:]]*//p' /etc/login.defs)"
-  fact hardened-pwquality "$(installed libpam-pwquality)"
+  fact hardened-umask "$(sed -n 's/^UMASK[[:space:]]*//p' /etc/login.defs), in this session $(umask)"
+  fact hardened-pwquality "$(installed libpam-pwquality), $(sed -n 's/^\([a-z]* = -*[0-9]*\)$/\1,/p' /etc/security/pwquality.conf.d/*.conf | tr '\n' ' ') $(grep -c '^password.*pam_pwquality.so' /etc/pam.d/common-password) line in common-password"
+  # shellcheck disable=SC2086 # a list of names
+  fact hardened-kept "$(installed $NEEDED | awk '{ print $1 }')"
+  fact hardened-time "chrony $(systemctl is-active chrony 2> /dev/null), systemd-timesyncd $(systemctl is-active systemd-timesyncd 2> /dev/null)"
 }
 
 case ${1:-} in
   findings) findings > "$DIR/findings.txt" 2>&1; chmod 0644 "$DIR/findings.txt" ;;
-  scripts) scripts > "$DIR/scripts.txt" 2>&1; chmod 0644 "$DIR/scripts.txt" ;;
+  scripts) { base; generalize; } > "$DIR/scripts.txt" 2>&1; chmod 0644 "$DIR/scripts.txt" ;;
+  base) base > "$DIR/scripts.txt" 2>&1; chmod 0644 "$DIR/scripts.txt" ;;
+  generalize) generalize >> "$DIR/scripts.txt" 2>&1 ;;
   clone) clone ;;
   hardened) hardened ;;
-  *) echo "Usage: guest.sh findings|scripts|clone|hardened" >&2; exit 2 ;;
+  *) echo "Usage: guest.sh findings|scripts|base|generalize|clone|hardened" >&2; exit 2 ;;
 esac
