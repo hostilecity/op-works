@@ -14,7 +14,7 @@ class RunTitle
     "tenant_assign" => [ "Interface assignment", "Assign %{tenant}'s interface" ], "tenant_unassign" => [ "Interface removal", "Unassign %{tenant}'s interface" ],
     "propose" => [ "Change check", "Check %{change}" ], "service_propose" => [ "Services change check", "Check %{change}" ], "apply" => [ "Change", "Carry out %{change}" ], "service_apply" => [ "Services change", "Carry out %{change}" ],
     "service_install" => [ "Services install", "Install services for %{change}" ], "fleet_retire" => [ "Host retirement", "Retire a host in fleet-cmdb for %{change}" ],
-    "reboot" => [ "Reboot", "Reboot %{on}" ], "maintenance" => [ "Maintenance", "Turn %{turn} maintenance for %{app}" ], "docker_read" => [ "Docker read", "Read Docker on %{on}" ],
+    "reboot" => [ "Reboot", "Reboot %{on}" ], "power" => [ "Stop or start", "Stop %{on}" ], "maintenance" => [ "Maintenance", "Turn %{turn} maintenance for %{app}" ], "docker_read" => [ "Docker read", "Read Docker on %{on}" ],
     "docker_prune" => [ "Image clean-up", "Remove unused images on %{on}" ], "container_logs" => [ "Container logs", "Show %{container}'s logs on %{on}" ], "pull_close" => [ "Close a change", "Close the pull request of %{change}" ], "abandon" => [ "Abandoned move", "Abandon %{change}" ]
   }.freeze
   # Those the system starts only on a schedule. Another of its runs may follow something else, which no run records.
@@ -66,15 +66,16 @@ class RunTitle
 
   private
 
-  # A reboot that was asked for, or a look at one (INSTANCE-REBOOT): its failure says how it ended, not that it wasn't.
-  def rebooted_or_looked? = run.job_type == "reboot" && Reboot.new(run).asked?
+  # A reboot, stop or start that was asked for, or a look at one (INSTANCE-REBOOT, INSTANCE-POWER): its failure says how it ended, not that it wasn't.
+  def rebooted_or_looked? = { "reboot" => Reboot, "power" => Power }[run.job_type]&.new(run)&.asked? || false
 
   # A switch of maintenance that ended without knowing (INSTANCE-MAINTENANCE): it may have worked.
   def unsure? = run.job_type == "maintenance" && MaintenanceSwitch.new(run).unknown?
 
   # A type from before, kept for its rows, has no words of its own.
   def base
-    return "Check whether #{on} is back" if run.parameters["look_only"]
+    return "Check whether #{on} is #{run.parameters.fetch('turn', 'back')}" if run.parameters["look_only"]
+    return "Start #{on}" if run.job_type == "power" && run.parameters["turn"] == "on"
     return "Restart #{run.parameters['container']} on #{on}" if run.job_type == "services_restart" && run.parameters["container"]
 
     _, words = TYPES[run.job_type]

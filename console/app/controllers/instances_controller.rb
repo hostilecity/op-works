@@ -7,7 +7,7 @@ class InstancesController < ApplicationController
   include ShowsTenantPage
 
   before_action -> { refuse_unknown_tenant(instances_path) }
-  before_action :load_instance, only: %i[show rename resize retire rebuild rebuild_volumes move reboot check_reboot check_services install_service edit_service remove_service install_services check_approve_services expose unexpose change_backups sizes check_backups refresh_tunnel tunnel_route maintenance test_restore restore refresh_runner restart_runner restart_services refresh_docker prune_docker container_logs]
+  before_action :load_instance, only: %i[show rename resize retire rebuild rebuild_volumes move reboot check_reboot stop start check_power check_services install_service edit_service remove_service install_services check_approve_services expose unexpose change_backups sizes check_backups refresh_tunnel tunnel_route maintenance test_restore restore refresh_runner restart_runner restart_services refresh_docker prune_docker container_logs]
   before_action -> { response.headers["Cache-Control"] = "no-store" }, only: %i[show rename resize retire rebuild move restore]
   before_action :refuse_console_replace, only: :restore # before it asks for a name or a code
   # Replacing a database (SERVICE-TABS-POSTGRES, FR-5.4): its name typed, checked before the code so a wrong name doesn't
@@ -23,6 +23,11 @@ class InstancesController < ApplicationController
   # under its root's lock.
   before_action :refuse_stopped_reboot, only: :reboot
   require_second_factor "reboot_instance", only: :reboot, words: -> { "reboot #{@instance.name}" }, button: "Reboot", back: -> { instance_path(@instance, tab: helpers.instance_tab) }, carry: %i[tab]
+
+  # Stop and Start (INSTANCE-POWER): the same.
+  before_action :refuse_stopped_power, only: %i[stop start]
+  require_second_factor "stop_instance", only: :stop, words: -> { "stop #{@instance.name}" }, button: "Stop", back: -> { instance_path(@instance, tab: helpers.instance_tab) }, carry: %i[tab]
+  require_second_factor "start_instance", only: :start, words: -> { "start #{@instance.name}" }, button: "Start", back: -> { instance_path(@instance, tab: helpers.instance_tab) }, carry: %i[tab]
 
   # Maintenance (INSTANCE-MAINTENANCE): the same.
   before_action :refuse_stopped_maintenance, only: :maintenance
@@ -370,6 +375,18 @@ class InstancesController < ApplicationController
     redirect_to instance_path(@instance, tab: helpers.instance_tab)
   end
 
+  # Stop and Start (INSTANCE-POWER, FR-2.5; mockups power-*.html): the guest shut down cleanly, or the instance turned on, by
+  # the worker, with no change.
+  def stop = turn_power("off")
+
+  def start = turn_power("on")
+
+  # Looks whether it stopped or started, and asks for nothing.
+  def check_power
+    power_request(params[:turn] == "on" ? "on" : "off").check_again!(actor: Current.operator)
+    redirect_to instance_path(@instance, tab: helpers.instance_tab)
+  end
+
   # Maintenance (INSTANCE-MAINTENANCE, FR-6.8; mockups instance-maintenance*.html): turned on or off by the worker, with no
   # change. From a tunnel's Routes it is another instance's (app), which may be retired.
   def maintenance
@@ -414,6 +431,25 @@ class InstancesController < ApplicationController
   # The dialog again, with why.
   def show_stopped_reboot
     params[:dialog] = "reboot"
+    render(:show, status: :unprocessable_content)
+  end
+
+  # The page's too (PowersHelper#power_request), with what its form was refused for.
+  def power_request(turn) = (@power_requests ||= {})[turn] ||= PowerRequest.new(instance: @instance, turn:)
+
+  def turn_power(turn)
+    return show_stopped_power unless power_request(turn).submit!(actor: Current.operator)
+
+    redirect_to instance_path(@instance, tab: helpers.instance_tab)
+  end
+
+  def refuse_stopped_power = power_request(action_name == "start" ? "on" : "off").stop && show_stopped_power
+
+  # Stop's dialog again, with why. Start has none, so the page says it.
+  def show_stopped_power
+    return redirect_to(instance_path(@instance, tab: helpers.instance_tab), alert: "Not started. #{power_request('on').stop.message}") if action_name == "start"
+
+    params[:dialog] = "stop"
     render(:show, status: :unprocessable_content)
   end
 

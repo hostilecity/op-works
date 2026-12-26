@@ -25,6 +25,9 @@ module Audit
     INSTANCE_UNPROTECTED = "instance.unprotected"
     # INSTANCE-REBOOT: who asked for it, beside its run's own entries.
     INSTANCE_REBOOT_REQUESTED = "instance.reboot_requested"
+    # INSTANCE-POWER: the same.
+    INSTANCE_STOP_REQUESTED = "instance.stop_requested"
+    INSTANCE_START_REQUESTED = "instance.start_requested"
     # INSTANCE-MAINTENANCE: on or off for visitors, once it is so, and by whom; and ended without anyone asking.
     MAINTENANCE_TURNED_ON = "maintenance.turned_on"
     MAINTENANCE_TURNED_OFF = "maintenance.turned_off"
@@ -92,6 +95,8 @@ module Audit
       INSTANCE_PROTECTED => "Instance protected",
       INSTANCE_UNPROTECTED => "Instance no longer protected",
       INSTANCE_REBOOT_REQUESTED => "Reboot requested",
+      INSTANCE_STOP_REQUESTED => "Stop requested",
+      INSTANCE_START_REQUESTED => "Start requested",
       MAINTENANCE_TURNED_ON => "Maintenance turned on",
       MAINTENANCE_TURNED_OFF => "Maintenance turned off",
       MAINTENANCE_ENDED => "Maintenance ended",

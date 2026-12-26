@@ -271,6 +271,9 @@ RSpec.describe "Settings tab", :signed_in, type: :request do
       expect(dialog.css("#resize_past, #resize_protected, input[type=checkbox], [role=alert], input[disabled]")).to be_empty
       expect(dialog.at_css("form")["novalidate"]).to be_present # a hidden custom field never holds the form
       expect(dialog["data-drawer-close-url-value"]).to eq(instance_path(db, tab: "settings", anchor: "resize_heading"))
+      db.update!(power_state: "off")
+      settings(dialog: "resize")
+      expect(text("#resize_restart")).to eq("db-1 is off. This turns it on, then off again.") # INSTANCE-POWER
     end
 
     it "only grows a protected instance, in the dialog and on the server" do

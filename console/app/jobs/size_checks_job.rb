@@ -7,7 +7,7 @@ class SizeChecksJob < ApplicationJob
     SizeSample.prune!
     return unless Integration.for("vm_access").set_up?
 
-    Instance.current.where(in_git: true, in_state: true).pluck(:tenant, :name).each do |tenant, name|
+    (Instance.current.where(in_git: true, in_state: true).pluck(:tenant, :name) & Instance.checkable.to_a).each do |tenant, name|
       Runs.check_sizes!(tenant:, name:, actor: Audit::SYSTEM)
     end
   end
