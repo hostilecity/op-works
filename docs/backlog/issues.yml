@@ -1702,3 +1702,126 @@
   - "Every action, filter, sort and link the screens had is still reachable, without JavaScript too."
   - "A row's status is the most urgent one, in the words of the bell and Tenants, and the number of queries doesn't grow with the rows."
   blocked_by: [TENANTS-LIST-V2, OVERVIEW-V2]
+
+- key: QA-VOLUME-CAPACITY
+  title: "FR-2.1, FR-7.1: count volumes in the host's disk total"
+  milestone: 7
+  labels:
+  - "area:console"
+  covers: [FR-2.1, FR-7.1]
+  spec: specs/qa-volume-capacity.md
+  goal: "The host's reserved disk counts every volume, attached or not, and asking for more than the host has is refused wherever a volume is made or grown."
+  done:
+  - "Overview, Settings and Tenants show instances' disks and volumes added together, and an unattached volume still counts."
+  - "A volume that would pass the total is refused, and one that passes 80% asks first, in Request instance, Add volume and Grow, covered by specs."
+
+- key: QA-WORKER-DOWN
+  title: "FR-1.4, NFR-3: a stopped worker is the first thing that needs the owner"
+  milestone: 7
+  labels:
+  - "area:console"
+  covers: [FR-1.4, NFR-3]
+  spec: specs/qa-worker-down.md
+  goal: "When the worker isn't running, the Overview's heading, its list and the bell all say so, before anything else."
+  done:
+  - "With no heartbeat for 3 minutes, the Overview never says \"Nothing needs you\", and the worker is first in its list and in the bell."
+  - "It goes by itself once the worker beats again."
+
+- key: QA-FORMS
+  title: "FR-S.6: every form shows its errors the same way"
+  milestone: 7
+  labels:
+  - "area:console"
+  covers: [FR-S.6]
+  spec: specs/qa-forms.md
+  goal: "A form that is refused says what is wrong in red beside the field, moves there, and stops saying it once it is put right."
+  done:
+  - "Create tenant, Request instance, Sizes, Service secrets and the integrations show errors in the same place, color and words, and focus goes to the first wrong field."
+  - "An empty field is asked for in a few words; the full rule shows only for a wrong value."
+  - "An error goes once its field is changed."
+
+- key: QA-ACCESSIBILITY
+  title: "FR-S.6: contrast, tap targets and keyboard use"
+  milestone: 7
+  labels:
+  - "area:console"
+  covers: [FR-S.6]
+  spec: specs/qa-accessibility.md
+  goal: "The console passes an automated WCAG 2.2 AA check on every screen, and that check runs in CI."
+  done:
+  - "axe finds nothing at 1400 and 390 px on the screens the spec lists, and CI fails when it does."
+  - "A Skip to content link is the first thing Tab reaches."
+
+- key: QA-POLISH
+  title: "FR-S.6: small fixes that make the console look finished"
+  milestone: 7
+  labels:
+  - "area:console"
+  covers: [FR-S.6]
+  spec: specs/qa-polish.md
+  goal: "The small inconsistencies the QA found are gone."
+  done:
+  - "Each row of the spec's table is fixed or crossed out with a reason."
+  - "Pictures at 1400 and 390 px before and after, for the owner."
+
+- key: INSTANCE-POWER
+  title: "FR-2.5: start and stop an instance"
+  milestone: 7
+  labels:
+  - "area:console"
+  - "area:worker"
+  covers: [FR-2.5]
+  spec: specs/instance-power.md
+  goal: "An instance can be stopped and started from its page, and one that is off on purpose isn't reported as a problem."
+  done:
+  - "Start on a stopped instance and Stop on a running one work as Reboot does: a worker run, no change, audited; Stop shuts the system down and asks first."
+  - "An instance stopped from the console shows Off without being counted among what needs the owner; one that stopped by itself still is."
+
+- key: LOCAL-TIME
+  title: "FR-S.6: times in the owner's own time zone"
+  milestone: 7
+  labels:
+  - "area:console"
+  covers: [FR-S.6]
+  spec: specs/local-time.md
+  goal: "Every time on a screen or in an email is in the operator's time zone, and UTC is one hover away."
+  done:
+  - "Each time shows in the zone set on Your account, taken from the browser the first time; days such as Today and Yesterday follow it."
+  - "Schedules are typed and shown in that zone and say what happens when the clocks change; logs and files stay in UTC."
+
+- key: FIND-ANYTHING
+  title: "FR-S.6: find anything from any page"
+  milestone: 7
+  labels:
+  - "area:console"
+  covers: [FR-S.6]
+  spec: specs/find-anything.md
+  goal: "One search box in the top bar finds an instance, tenant, disk, change, address or setting by name."
+  done:
+  - "Typing part of a name, hostname or address lists what matches by kind, and Enter opens the first; / or Cmd+K opens it, and it works on a phone."
+  - "It finds pages and never starts an action, and shows nothing the operator couldn't open."
+
+- key: APPLY-MAIN
+  title: "FR-1.2, FR-S.2: put an instance back as it should be, from the console"
+  milestone: 7
+  labels:
+  - "area:console"
+  - "area:worker"
+  covers: [FR-1.2, FR-S.2]
+  spec: specs/apply-main.md
+  goal: "When something was changed outside the console, one button plans putting it back, for the owner to approve like any change."
+  done:
+  - "An instance or tenant that differs from git offers Put it back, whose plan shows each difference and needs the usual approval and second factor."
+  - "A plan refused because something else would change says what, and links to that same button."
+
+- key: FIRST-RUN
+  title: "FR-1.4: a new console says what to set up, in order"
+  milestone: 7
+  labels:
+  - "area:console"
+  covers: [FR-1.4]
+  spec: specs/first-run.md
+  goal: "A console with nothing in it opens on a short setup list instead of an empty network."
+  done:
+  - "The Overview of a new console lists the steps left, each linking to where it is done, and goes back to normal once an instance exists."
+  - "Nothing else points to a page that can't be used yet: each says what is missing and links to the step."

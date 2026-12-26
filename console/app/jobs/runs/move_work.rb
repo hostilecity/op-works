@@ -54,10 +54,9 @@ module Runs
     # The approved run: the three roots planned from main, each checked (ChangeRequestWork#refuse_move_plan!), and the
     # fingerprint the approved one, or the new plan waits for a new approval. A rename's too, whose plan it returns.
     def approved_plans(change, run, log, workspace, main, merged_now)
-      moved = moved(change, merged_now, main, log, workspace)
       plan = plan_change(log, workspace, change, lock: true)
       run.update_columns(summary: plan.summary)
-      reason = unapproved(change, plan, moved) or return plan
+      reason = asks_again(change, plan, merged_now, main, log, workspace) or return plan
 
       waits_for_approval!(change, run, plan, head_sha: main, base_sha: nil, workspace:)
       raise Runs::Failure.new("needs_approval", "#{reason}: nothing was applied, and the new plan waits for approval")

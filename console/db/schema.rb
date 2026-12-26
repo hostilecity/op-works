@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_24_190000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_26_190000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -141,6 +141,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_24_190000) do
     t.string "detach_step", limit: 16
     t.jsonb "detach_facts"
     t.boolean "moves_swap", default: false, null: false
+    t.string "plan_exact_hash", limit: 64
     t.index ["apply_run_id"], name: "index_change_requests_on_apply_run_id"
     t.index ["fleet_run_id"], name: "index_change_requests_on_fleet_run_id"
     t.index ["move_change_request_id"], name: "index_change_requests_on_move_change_request_id"

@@ -114,6 +114,29 @@ module Runs
       OpenSSL::HMAC.hexdigest("SHA256", self.class.fingerprint_key, [ changes.sort, outputs ].to_json)
     end
 
+    # Everything an apply of the plan acts on, for an approval to stand once main has moved (Runs::MainMoved): the
+    # fingerprint, and what it leaves out. That is each resource Terraform imports, or whose record moves, though nothing
+    # is done to the thing itself; what it is that is deleted, made again or forgotten; the data it reads as it applies; which
+    # provider, and which Terraform; what is unknown of an output; and every variable it was given, but the tenants file's,
+    # which is compared in git. What only reports on a thing is left out, as it moves by itself. nil, which never matches, for
+    # a plan that isn't whole or has a part that nothing here reads.
+    def exact_fingerprint
+      return if unfinished || unread_changes.any?
+
+      acted = Array(@plan["resource_changes"]).filter_map do |change|
+        actions, importing = change.fetch("change").values_at("actions", "importing")
+        next if actions == %w[no-op] && !importing && change["previous_address"].blank?
+
+        gone = change.dig("change", "before") if actions.intersect?(%w[delete forget])
+        gone = gone.reject { |key, _| PlanSettings.reported?(change["type"], key) } if gone.is_a?(Hash)
+        read = change["change"].values_at("after", "after_unknown") if change["mode"] == "data"
+        [ *change.values_at("address", "previous_address", "mode", "type", "provider_name", "deposed", "index"), actions, importing, gone, read ].to_json
+      end
+      outputs = output_changes.sort.map { |name, change| [ name, *change.values_at("actions", "after_unknown", "after_sensitive") ] }
+      given = (@plan["variables"] || {}).except("tenants").sort
+      OpenSSL::HMAC.hexdigest("SHA256", self.class.fingerprint_key, [ "exact", fingerprint, acted.sort, outputs, given, @plan["terraform_version"] ].to_json)
+    end
+
     # Whether this is the plan an approval bound to. One from before the reported values were left out bound to them as
     # well, so it holds only while they are the same too: never for less than was approved.
     def approved_as?(hash) = [ fingerprint, fingerprint(whole: true) ].include?(hash)

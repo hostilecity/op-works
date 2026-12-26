@@ -1,7 +1,7 @@
 require "rails_helper"
 
 # The apply job (P2-APPROVE-APPLY, FR-S.2, AC-2.4): merge the approved head once Infra CI passed, plan the merged commit
-# on main, and apply only if main didn't move and the plan is the approved one.
+# on main, and apply only if it is the approved one. spec/jobs/main_moved_spec.rb has what holds once main has moved.
 RSpec.describe Runs::ApplyJob do
   include_context "terraform stand-ins"
 
@@ -352,7 +352,8 @@ RSpec.describe Runs::ApplyJob do
     expect(merge).to have_been_made.once
   end
 
-  it "applies nothing when main moved again after the merge, or after a later plan" do
+  it "applies nothing when main moved again after the merge, or after a later plan, and changed what the plan is made from" do
+    answer("diff", "tf-config/modules/vm/main.tf")
     answer("head", "f" * 40)
     approve
     described_class.perform_now(run.id)

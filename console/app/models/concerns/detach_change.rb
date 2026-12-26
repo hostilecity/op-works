@@ -114,7 +114,7 @@ module DetachChange
     fingerprint = Digest::SHA256.hexdigest([ "detach", volume_path, vm, unit, head ].join(" "))
     facts = detach_facts.to_h.merge("vm" => vm, "unit" => unit)
     facts = facts.except("unmounted", "proven", "holder", "mount_failed") if moved
-    update!(state: "waiting_for_approval", plan_hash: fingerprint, plan_summary: plan_summary&.merge("plan_hash" => fingerprint), head_sha: head, base_sha: nil, needs_power_off: false, replan_head_sha: nil,
+    update!(state: "waiting_for_approval", plan_hash: fingerprint, plan_exact_hash: nil, plan_summary: plan_summary&.merge("plan_hash" => fingerprint), head_sha: head, base_sha: nil, needs_power_off: false, replan_head_sha: nil,
             failure: why, detach_step: (detach_step unless moved), detach_facts: facts, **ChangeRequest::APPROVAL_CLEARED)
   end
 

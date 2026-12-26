@@ -111,7 +111,7 @@ docs/
 - A fresh second factor is a new code given for that action. It is always needed to request deleting a volume, replace a database, request removing Cloudflare Access protection, change an integration, or change the authenticator (a new phone, new recovery codes). No approval needs one. (Owner, 2026-12-22)
 - The console asks for a code in one dialog, when an action needs it. Pages and forms have no code box (owner, 2026-12-22), but for setting up a new authenticator and without JavaScript.
 - The audit log records which code an action relied on. (Owner, 2026-12-22)
-- An apply runs only from a merged commit on `main`, and only if that commit's plan is the one that was approved. If `main` moved, the plan is re-run and approved again.
+- An apply runs only from a merged commit on `main`, and only if that commit's plan is the one that was approved. If `main` moved, the plan is re-run. An identical plan no longer needs a second approval when main has moved (owner, 2026-12-26); any other is approved again.
 
 ### FR-S.3 Operator access
 

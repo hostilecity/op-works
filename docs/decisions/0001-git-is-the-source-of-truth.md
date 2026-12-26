@@ -21,7 +21,7 @@ Rejected: the console as the source of truth with state written directly (loses 
 - Every change is reviewable on GitHub and revertible with `git revert` and an apply.
 - Requests take as long as a plan plus a merge; that is accepted.
 - The worker needs a GitHub credential limited to this repository (NFR-1).
-- If someone pushes to `main` between plan and apply, the plan is re-run (FR-S.2).
+- If someone pushes to `main` between plan and apply, the plan is re-run (FR-S.2). *(Amended 2026-12-26, owner: an identical plan no longer needs a second approval when main has moved.)*
 
 ## Exception: exposed ports (ACCESS-PORTS, approved)
 

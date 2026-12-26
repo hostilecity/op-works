@@ -99,7 +99,7 @@ A kind or attribute without a rule falls to "shown in full", never to silence.
 | The same, `checks_main?` or `access_list` | The same page; Technical details says there's nothing to merge |
 | The same, `unfinished_save?` | No Reject, and one line: "This was started before, so it can't be rejected" |
 | The same, after a refusal before the merge (CI failed, cancelled, not started, too slow; GitHub refused; a root held; a deletion's recheck) | **Needs you**, "Tests failed, so nothing was done", or that refusal's own sentence, and Approve |
-| The same, after main moved or the plan differed | **Needs you**, "Something changed since you approved, so nothing was done. Check it and approve again" |
+| The same, after the plan differed, or main moved and it can't be told to be identical | **Needs you**, "Something changed since you approved, so nothing was done. Check it and approve again" |
 | The same, a delete's volume left unmounted | That sentence, and "Volume logs is disconnected from db-1 until this is approved" |
 | The same, a services change whose check never got into the instance (from before such a check failed the change) | **Needs you**, what to do in one line ("Can't sign in to db-1: …"), Try again and Reject, no Approve |
 | Approve from a stale page | "Something changed since you opened this page. Check it and approve again" |
