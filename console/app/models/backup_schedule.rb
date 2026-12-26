@@ -32,6 +32,15 @@ class BackupSchedule
     at_on(day)
   end
 
+  # The latest run due by then, or nil when the inputs don't say when.
+  def last_due(by)
+    return if @inputs["at"].blank?
+
+    day = by.in_time_zone(zone).to_date
+    day -= 1 until due?(day) && at_on(day) <= by
+    at_on(day)
+  end
+
   # What runs then: "Full", "Differential" or "pg_dump".
   def kind_at(time)
     return "pg_dump" unless pgbackrest?

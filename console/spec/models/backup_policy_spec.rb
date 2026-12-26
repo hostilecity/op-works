@@ -100,6 +100,7 @@ RSpec.describe BackupPolicy do
     given = { backup_method: "pg_dump", databases: "shadetree_production", interval: "daily", at: "02:00" }
     expect(policy(**given, zone: "UTC").tap(&:valid?).errors.full_messages.to_sentence).to include("nothing to change")
     expect(policy(**given, zone: "New York").tap(&:valid?).errors.full_messages).to eq([ "Time zone isn't valid" ])
+    expect(policy(**given, zone: "/").tap(&:valid?).errors.full_messages).to eq([ "Time zone isn't valid" ])
     change = policy(**given, zone: "America/New_York").submit!(actor: operator)
     expect(change.title).to end_with("pg_dump daily at 02:00 New York time")
     expect(change.files.sole.dig("services", "services", "backup_agent")).to eq(old.merge("zone" => "America/New_York"))

@@ -23,6 +23,12 @@ RSpec.describe BackupSchedule do
     expect(runs(3, Time.utc(2027, 11, 6), zone: "America/New_York", at: "01:30")).to eq([ Time.utc(2027, 11, 6, 5, 30), Time.utc(2027, 11, 7, 5, 30), Time.utc(2027, 11, 8, 6, 30) ])
   end
 
+  it "finds the last run due by a time, or none without a time of its own" do
+    daily = described_class.new("method" => "pg_dump", "interval" => "daily", "at" => "02:00", "zone" => "America/New_York")
+    expect([ Time.utc(2026, 12, 22, 7), Time.utc(2026, 12, 22, 6, 59), Time.utc(2027, 3, 14, 7) ].map { daily.last_due(_1) }).to eq([ Time.utc(2026, 12, 22, 7), Time.utc(2026, 12, 21, 7), Time.utc(2027, 3, 14, 7) ])
+    expect(described_class.new("method" => "pg_dump").last_due(Time.utc(2026, 12, 22))).to be_nil
+  end
+
   it "says whose time it is to anyone in another zone" do
     schedule = described_class.new("at" => "02:00", "zone" => "America/New_York")
     expect(schedule).to have_attributes(words: "02:00 New York time", named: "02:00 New York time")

@@ -15,7 +15,7 @@ module TimeZones
   module_function
 
   # UTC, then every zone by its city.
-  def names = (@names ||= [ UTC, *listed.sort_by { [ label(_1), _1 ] } ].freeze)
+  def names = (@names ||= [ UTC, *listed.sort_by { [ city(_1), _1 ] } ].freeze)
 
   # The name of the list for what a browser calls it, or nil.
   def known(name)
@@ -23,10 +23,12 @@ module TimeZones
     name if names.include?(name)
   end
 
-  def [](name) = (ActiveSupport::TimeZone[name] if name.present?)
+  def [](name) = (ActiveSupport::TimeZone[name] if names.include?(name))
 
-  # "New York" for America/New_York.
-  def label(name) = name.split("/").last.tr("_", " ")
+  # "New York" for America/New_York; a name that isn't of the list, which a form refuses, as it was given.
+  def label(name) = names.include?(name) ? city(name) : name.to_s
+
+  def city(name) = name.split("/").last.tr("_", " ")
 
   # The names in zone.tab, which has each zone by the name in use now.
   def listed

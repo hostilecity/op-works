@@ -88,6 +88,13 @@ RSpec.describe "Your time zone", :signed_in, type: :request do
       expect(field.at_css("#backup_policy_at")["aria-describedby"]).to eq("backup_policy_clocks")
     end
 
+    it "is refused in a zone that isn't one, with the form as it was typed" do
+      backups(policy)
+      typed = { backup_policy: { backup_method: "pgbackrest", databases: "shop", at: "02:00", zone: "/" } }
+      post change_backups_instance_path(instance), params: typed
+      expect([ response.status, field.css("option").map(&:text) ]).to eq([ 422, [ "/", "New York" ] ])
+    end
+
     it "is asked for in UTC until main's backup role takes a zone" do
       allow(BackupSchedule).to receive(:zoned?).and_return(false)
       backups(policy, dialog: "backup_settings")

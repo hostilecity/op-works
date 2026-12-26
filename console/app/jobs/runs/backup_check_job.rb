@@ -14,9 +14,9 @@ module Runs
 
     MARKER = "OP_WORKS_BACKUPS ".freeze
     READS_REPORTS = true
-    # How old a policy's newest backup may be before it is overdue: its interval, the hour more when clocks go back
-    # (LOCAL-TIME), and a margin for a late run.
-    ALLOWED_AGE = { "daily" => 27.hours, "weekly" => 8.days, "monthly" => 32.days, "pgbackrest" => 27.hours }.freeze
+    # How old a policy's newest backup may be, at most, before it is overdue, whatever its last run was due: its interval
+    # and a margin for a late run. A schedule in a zone has an hour more, for the night when the clocks go back.
+    ALLOWED_AGE = { "daily" => 26.hours, "weekly" => 8.days, "monthly" => 32.days, "pgbackrest" => 26.hours }.freeze
     TIMERS = { "pg_dump" => %w[op-works-backup.timer], "pgbackrest" => %w[op-works-backup-full.timer op-works-backup-diff.timer] }.freeze
 
     def execute(run, log)
@@ -25,13 +25,15 @@ module Runs
         run.update_columns(commit_sha: clone(log, workspace))
         host = ansible_host(log, workspace, tenant, name)
         inputs = backup_inputs!
+        @deadline = BackupDeadline.new(tenant:, name:, inputs:)
         reader = bucket_reader(log) if inputs["method"] == "pg_dump"
         recap = playbook(log, workspace, host, {}, check: false, file: "backups.yml")
         raise Runs::Failure.new("check_failed", "The backup check didn't finish#{": #{recap.unreachable} unreachable, #{recap.failed} failed" if recap}.") unless recap&.finished?
 
         report = reported(run)
+        @running = running?(report, inputs["method"])
         problems = unit_problems(report, inputs["method"])
-        found = inputs["method"] == "pg_dump" ? pg_dump_state(reader, inputs) : pgbackrest_state(report)
+        found = inputs["method"] == "pg_dump" ? pg_dump_state(reader, inputs) : pgbackrest_state(report, inputs)
         problems.concat(found[:problems])
         state = problems.any? ? "problem" : (found[:last] ? "ok" : "waiting")
         summary = summarize(state, inputs["method"], found[:last], problems)
@@ -58,9 +60,21 @@ module Runs
       raise Runs::Failure.new("error", "The play's report isn't the shape backups.yml prints.")
     end
 
+    def units_of(report) = report["units"].split(/\n\s*\n/).map { |block| block.lines.to_h { _1.chomp.split("=", 2) } }.index_by { _1["Id"] }
+
+    # A oneshot service is activating for as long as it runs.
+    def running?(report, method) = units_of(report).values_at(*TIMERS.fetch(method).map { _1.sub(/\.timer\z/, ".service") }).any? { _1.to_h["ActiveState"] == "activating" }
+
+    # Older than its interval allows, or from before the last run that should have ended by now, unless that one still runs.
+    def overdue?(newest, inputs)
+      allowed = ALLOWED_AGE.fetch(inputs["method"] == "pgbackrest" ? "pgbackrest" : inputs["interval"].to_s, ALLOWED_AGE["daily"])
+      allowed += 1.hour if inputs["zone"]
+      newest < Time.current - allowed || (!@running && @deadline.due.present? && newest < @deadline.due)
+    end
+
     # systemctl show's blocks: each timer the method runs must be active, and each service's last run must have succeeded.
     def unit_problems(report, method)
-      units = report["units"].split(/\n\s*\n/).map { |block| block.lines.to_h { _1.chomp.split("=", 2) } }.index_by { _1["Id"] }
+      units = units_of(report)
       problems = TIMERS.fetch(method).reject { units.dig(_1, "ActiveState") == "active" }.map { "#{_1} isn't running: no backups are being taken." }
       problems + TIMERS.fetch(method).filter_map do |timer|
         service = timer.sub(/\.timer\z/, ".service")
@@ -71,9 +85,8 @@ module Runs
 
     def pg_dump_state(reader, inputs)
       dumps = latest_dumps(reader, inputs["databases"])
-      allowed = ALLOWED_AGE.fetch(inputs["interval"].to_s, ALLOWED_AGE["daily"])
       problems = dumps.filter_map do |db, dump|
-        "#{db}'s newest dump is from #{dump.updated_at.utc.to_fs(:db)} UTC: overdue for a #{inputs['interval']} backup." if dump && dump.updated_at < Time.current - allowed
+        "#{db}'s newest dump is from #{dump.updated_at.utc.to_fs(:db)} UTC: overdue for a #{inputs['interval']} backup." if dump && overdue?(dump.updated_at, inputs)
       end
       problems += dumps.select { |_, dump| dump.nil? }.keys.map { "#{_1} has no dump in the bucket yet." } if dumps.values.any?
       details = dumps.transform_values { _1 && { "name" => _1.name, "bytes" => _1.bytes, "at" => _1.updated_at.utc.iso8601 } }
@@ -85,7 +98,7 @@ module Runs
     # WAL may sit unarchived this long with segments waiting before it is a problem; an idle server makes none.
     ARCHIVE_LAG = 1.hour
 
-    def pgbackrest_state(report)
+    def pgbackrest_state(report, inputs)
       problems = []
       errors = report["errors"].is_a?(Hash) ? report["errors"] : {}
       problems << "pgBackRest couldn't read its repository: #{errors['info']}" if errors["info"].present?
@@ -98,7 +111,7 @@ module Runs
       newest = backups.max_by { _1[0].to_i }
       last = newest && Time.zone.at(newest[0].to_i)
       problems << "The newest pgBackRest backup, from #{last.utc.to_fs(:db)} UTC, ended in an error." if newest && newest[3]
-      problems << "The newest pgBackRest backup is from #{last.utc.to_fs(:db)} UTC: overdue." if last && last < Time.current - ALLOWED_AGE["pgbackrest"]
+      problems << "The newest pgBackRest backup is from #{last.utc.to_fs(:db)} UTC: overdue." if last && overdue?(last, inputs)
       mode, archived, failed, _count, now, archived_wal, current_wal = Array(report["archiver"])
       problems << "WAL archiving is #{mode.inspect}, not on: no point-in-time restore past the last backup." if mode && mode != "on"
       problems << "WAL archiving has failed since #{Time.zone.at(failed.to_i).utc.to_fs(:db)} UTC." if failed.to_i.positive? && failed.to_i > archived.to_i

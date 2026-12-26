@@ -411,7 +411,7 @@ class ServicesRequest
   def operate(operation, service, backups)
     @operation = operation
     @service = service
-    @backups = BACKUP_DEFAULTS.merge(backups.to_h.transform_keys(&:to_s).slice(*BACKUP_DEFAULTS.keys).compact_blank)
+    @backups = BACKUP_DEFAULTS.merge(backups.to_h.transform_keys(&:to_s).slice(*BACKUP_DEFAULTS.keys, "zone").compact_blank)
     @services = current
     return unless entry
 
