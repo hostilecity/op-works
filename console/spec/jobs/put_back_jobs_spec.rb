@@ -195,6 +195,14 @@ RSpec.describe "Put it back's runs" do
     expect { Runs::ProposeJob.new.send(:refuse_volume_plan!, plan, grow) }.to raise_error(Runs::Failure, /put the rest right by hand first/) { expect(_1.put_back).to be_nil }
   end
 
+  it "names one instance at most, and no file" do
+    [ {}, { "name" => "../x" }, { "name" => "db-1", "more" => 1 } ].each do |values|
+      made = ChangeRequest.new(root: "shop", kind: "put_back", title: "Put it back", files: [ { "put_back" => values } ], **ChangeRequest.requested_by(operator))
+      expect(made).not_to be_valid
+      expect(made.errors[:files]).to include("must only say which instance it was asked for on, for a put_back")
+    end
+  end
+
   it "takes its turn after a restart or a data move on any instance of the tenant" do
     propose!
     restart = Run.create!(job_type: "services_restart", root: "shop", parameters: { "tenant" => "shop", "instance" => "web-1" }, state: "running", **Run.starter_columns(operator))
