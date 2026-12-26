@@ -291,7 +291,9 @@ RSpec.describe "Cloudflare Access runs" do
     main!([ host("shadetree.example.com") ])
     drifted = { "address" => app_address, "module_address" => "module.access_control_shadetree", "mode" => "managed", "type" => "cloudflare_zero_trust_access_application",
                 "change" => { "actions" => %w[update], "before" => { "session_duration" => "24h" }, "after" => { "session_duration" => "6h" } } }
-    plan_json(access_plan(%w[no-op], drift: [ drifted ]))
+    json = access_plan(%w[update], drift: [ drifted ])
+    json["resource_changes"].first["change"].merge!("before" => { "session_duration" => "6h" }, "after" => { "session_duration" => "24h" }) # which applying main puts back
+    plan_json(json)
     run = Run.create!(job_type: "plan", parameters: { "root" => "shadetree" }, root: "shadetree", **Run.starter_columns(Audit::SYSTEM))
     Runs::PlanJob.perform_now(run.id)
     expect(run.reload.state).to eq("succeeded")
