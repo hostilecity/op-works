@@ -1,7 +1,12 @@
 module Runs
   # The weekly image (P3-BUILD, FR-3.1, ADR 0005): packer build of images/, or of a family's folder there, at main's
-  # current commit, for one image family (ADR 0020), from its latest point release. It records what was built on an Image. One build at a time: the queue
-  # holds the next family's until this one ends (limits_concurrency), whatever the runs queue's threads.
+  # current commit, for one image family (ADR 0020), from its latest point release. It records
+  # what was built on an Image. The weekly families build one at a time: the queue holds the next one's until this one ends
+  # (limits_concurrency), whatever the runs queue's threads.
+  #
+  # - **A family that is off** builds only when somebody asks (Images, Build now), and gives way to the weekly ones: it waits
+  #   while one of theirs runs, and theirs never waits for it. It has a queue key of its own, starts only with room left for
+  #   theirs too, and cleans up only its own family's old images. What it needs is checked before anything is made (ready!).
   #
   # - **The ISO** (Runs::ImageSource). Its SHA-256 is read from the OS's SHA256SUMS over HTTPS before the build (Ubuntu's
   #   list is signed, and its signature is checked against the key in images/keys) and handed to Packer, which checks the
@@ -32,12 +37,12 @@ module Runs
     include TerraformWork
 
     job_type "image_build"
-    parameter :image, :choice, in: -> { ImageFamilies.enabled_keys }
+    parameter :image, :choice, in: -> { ImageFamilies.buildable_keys }
 
     PACKER_TIMEOUT = 3.hours
     # Solid Queue holds this from the moment a build is queued, so it covers time waiting in the queue too. Should one
     # outlast it, perform still waits for the running build rather than failing (BUSY_RETRY).
-    limits_concurrency to: 1, key: ->(*) { "image_build" }, duration: 12.hours
+    limits_concurrency to: 1, key: ->(run_id) { self.class.weekly?(run_id) ? "image_build" : "image_build:#{Run.find(run_id).parameters['image']}" }, duration: 12.hours
     BUSY_RETRY = 5.minutes
 
     # cloudflare: the test boot's Terraform configures its provider (modules/vm), though the test VM gets no record.
@@ -71,9 +76,12 @@ module Runs
     GATES = { "boots" => "Boots", "cloud_init" => "cloud-init completes", "disk" => "Disk grows", "agent" => "Agent release verifies",
               "cleanup" => "Test instance removed" }.freeze
 
+    # Whether the run builds one of the families that Sunday's schedule does.
+    def self.weekly?(run_id) = ImageFamilies.enabled_keys.include?(Run.find(run_id).parameters["image"])
+
     # A family's build that reaches a thread while another build runs stays queued and is tried again, as during a deploy.
     def perform(run_id)
-      return retry_job(wait: BUSY_RETRY) if Run.where(job_type: "image_build", state: "running").where.not(id: run_id).exists?
+      return retry_job(wait: BUSY_RETRY) if busy?(run_id)
 
       super
     end
@@ -85,15 +93,14 @@ module Runs
     end
 
     def execute(run, log)
-      raise Runs::Failure.new("refused", "another image build is running: one at a time") if Run.where(job_type: "image_build", state: "running").where.not(id: run.id).exists?
+      raise Runs::Failure.new("refused", "another image build is running: one at a time") if busy?(run.id)
 
       family = ImageFamilies.fetch(run.parameters.fetch("image"))
-      raise Runs::Failure.new("refused", "#{family.label} builds arrive with UBI-TEMPLATE: only Debian images build so far") unless ImageFamilies::BUILDS.include?(family.os)
-
       source = Runs::ImageSource.for(family)
       http = preseed_address
       @network = image_network
       enough_space!(family)
+      ready!(run, family, source, log) unless family.enabled?
       named = nil
       image = Image.create!(version: Image.next_version(family.key, on_disk: IMAGES.().glob("*").map { _1.basename.to_s }), family: family.key, build_run: run)
       log.console("Building #{image.version}.")
@@ -120,7 +127,7 @@ module Runs
           log.console("Built #{image.version}: it passed every gate.")
         end
       end
-      retire_unused(log, named) # after the build is recorded: a retirement error never fails it (R114-5)
+      retire_unused(log, named, family) # after the build is recorded: a retirement error never fails it (R114-5)
     end
 
     # When the worker starts: removes what builds a stopped worker left on the volume, an image folder no built Image
@@ -162,15 +169,35 @@ module Runs
       raise Runs::Failure.new("error", "IMAGE_BUILD_NETWORK isn't a port group's name (console/README.md, Deploy)")
     end
 
-    # An ISO, the exported disk and the OVA packed from it (R93-7), by family.
+    # Whether another build runs that this one waits for: any, for a family that is off; only the weekly families', for one
+    # of them.
+    def busy?(run_id)
+      running = Run.where(job_type: "image_build", state: "running").where.not(id: run_id)
+      self.class.weekly?(run_id) ? running.where("parameters ->> 'image' IN (?)", ImageFamilies.enabled_keys).exists? : running.exists?
+    end
+
+    # For a family that is off: that main has what its build reads, before an image is recorded or anything is downloaded.
+    def ready!(run, family, source, log)
+      in_workspace(run) do |workspace|
+        clone(log, workspace)
+        needs = [ family.template, *source.needs.map { Pathname(family.template).dirname.join(_1).to_s } ].map { "images/#{_1}" }
+        missing = needs.reject { workspace.join("repo", _1).file? }
+        raise Runs::Failure.new("error", "main has no #{missing.map { Pathname(_1).cleanpath.to_s }.to_sentence}, which a #{family.label} build needs. Merge it, then build again") if missing.any?
+      end
+    end
+
+    # An ISO, the exported disk and the OVA packed from it (R93-7), by family. One that is off leaves the weekly families'
+    # room too, since one of theirs may start meanwhile.
     def enough_space!(family)
       FileUtils.mkdir_p(self.class::IMAGES.())
       out, status = Open3.capture2("df", "-Pk", self.class::IMAGES.().to_s)
       free_kb = status.success? ? out.lines.last.to_s.split[3].to_i : 0
       free_gb = free_kb / 1024 / 1024
-      return if free_gb >= family.free_needed_gb
+      needed = family.free_needed_gb + (family.enabled? ? 0 : ImageFamilies.enabled.map(&:free_needed_gb).max.to_i)
+      return if free_gb >= needed
 
-      raise Runs::Failure.new("error", "the worker's volume has #{free_gb} GB free; #{family.label} needs #{family.free_needed_gb} GB to build: remove old OVAs from storage/images")
+      also = ", with room for a weekly build beside it" if needed > family.free_needed_gb
+      raise Runs::Failure.new("error", "the worker's volume has #{free_gb} GB free; #{family.label} needs #{needed} GB to build#{also}: remove old OVAs from storage/images")
     end
 
     # Packer keeps every ISO it downloads, each family's in its own folder. Only the newest point release's is needed again:
@@ -509,8 +536,8 @@ module Runs
     # error is logged and leaves the build that just passed alone (R114-5).
     # named: the OVAs main's files name (images_named). After a restore from a backup (OPS-CONSOLE-RECOVERY) the records
     # may not know an instance that runs from one yet, and without its file no plan of its tenant works.
-    def retire_unused(log, named)
-      Image.retirable.each do |old|
+    def retire_unused(log, named, family)
+      Image.retirable(family: family.key).each do |old|
         next log.console("Kept #{old.version}: a file on main names it.") if named.include?(old.ova_path)
 
         folder = self.class::IMAGES.().join(old.version)

@@ -66,8 +66,9 @@ RSpec.describe Image do
     expect { ScheduledImageBuildJob.perform_now }.not_to(change { Run.count }) # each still queued
   end
 
-  it "is built every Sunday by the schedule, one per enabled family" do
+  it "is built every Sunday by the schedule, one per enabled family: Debian's alone" do
     expect { ScheduledImageBuildJob.perform_now }.to change { Run.where(job_type: "image_build", started_by_type: "system").count }.by(1)
+    expect(Run.where(job_type: "image_build").pluck(:parameters)).to eq([ { "image" => "debian13" } ])
     schedule = YAML.load_file(Rails.root.join("config/recurring.yml")).dig("production", "build_image")
     expect(schedule).to eq("class" => "ScheduledImageBuildJob", "schedule" => "0 3 * * 0 Etc/UTC")
     expect(Fugit.parse(schedule["schedule"]).next_time(Time.utc(2026, 11, 18)).to_t.utc).to eq(Time.utc(2026, 11, 22, 3))

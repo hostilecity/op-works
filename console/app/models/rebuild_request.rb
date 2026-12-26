@@ -154,7 +154,7 @@ class RebuildRequest
   def image
     return @image if defined?(@image)
 
-    promoted = family && Image.default(family)
+    promoted = family && Image.offered(family)
     @image = if promoted then { label: promoted.version, ovf_path: promoted.ova_path }
     elsif family && family == VmRequest::FAMILY then VmRequest.image.presence
     end

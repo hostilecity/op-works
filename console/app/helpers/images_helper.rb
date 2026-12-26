@@ -14,6 +14,7 @@ module ImagesHelper
     end
     return [ :ok, "In use for new instances", nil ] if default&.id == image.id
     return [ :off, "Retired", nil ] if image.retired?
+    return [ :off, "Not offered", nil ] unless image.offered?
     return [ :off, "Replaced", nil ] if image.promoted_at
 
     default.nil? || image.built_at > default.built_at ? [ :wait, "Ready to approve", nil ] : [ :off, "Not approved", nil ]

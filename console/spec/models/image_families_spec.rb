@@ -17,6 +17,7 @@ RSpec.describe ImageFamilies do
   it "reads the committed file: Debian 13 builds, Ubuntu 26.04 waits for its gates and the fleet agent" do
     expect(described_class.keys).to eq(%w[debian13 ubuntu2604])
     expect(described_class.enabled_keys).to eq(%w[debian13])
+    expect(described_class.buildable_keys).to eq(%w[debian13 ubuntu2604]) # Ubuntu only when asked
     debian = described_class.fetch("debian13")
     expect(debian).to have_attributes(label: "Debian 13", os: "debian", guest_id: "debian11_64Guest", template: "debian13.pkr.hcl", support_ends: Date.new(2028, 8, 31))
     expect(debian.to_s).to eq("Debian 13")
@@ -75,6 +76,7 @@ RSpec.describe ImageFamilies do
 
   it "checks at boot that no enabled family is one the worker can't build yet, and that no family in use was removed" do
     expect { described_class.check! }.not_to raise_error
+    stub_const("ImageFamilies::BUILDS", %w[debian])
     with_families(valid.merge(ubuntu2604: valid[:debian13].merge(label: "Ubuntu 26.04 LTS", os: "ubuntu", release: "26.04", template: "ubuntu2604/ubuntu2604.pkr.hcl")))
     expect { described_class.check! }.to raise_error(ArgumentError, /ubuntu2604: ubuntu images can't be built yet, so it can't be enabled/)
     described_class.reset!

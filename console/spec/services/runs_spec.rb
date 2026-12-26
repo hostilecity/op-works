@@ -66,7 +66,7 @@ RSpec.describe Runs do
         expect(_1.keys).to eq(%w[instance])
         expect(_1.values).to all(include("lowercase letters"))
       end
-      refused("image_build", { image: "ubuntu" }) { expect(_1).to eq("image" => "must be one of debian13") }
+      refused("image_build", { image: "ubuntu" }) { expect(_1).to eq("image" => "must be one of debian13, ubuntu2604") }
       refused("plan", "root=legacy/fleet") { expect(_1).to eq("parameters" => "must be a set of named values") }
       refused("plan", { root: "legacy/fleet" }, commit_sha: "main") { expect(_1).to eq("commit_sha" => "must be a full commit id") }
     end

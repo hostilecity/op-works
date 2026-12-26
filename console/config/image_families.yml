@@ -22,5 +22,5 @@ shared:
       template: ubuntu2604/ubuntu2604.pkr.hcl # in a folder of its own: Packer reads every template in the one it runs in
       free_needed_gb: 12 # its ISO is about 2.7 GB
       support_ends: 2031-05-31 # standard security maintenance, main only
-      enabled: false # until UBI-GATES passes on the homelab
+      enabled: false # until UBI-GATES passes on the homelab; Build now works while it is off
       fleet_agent_since: # set when fleet-cmdb releases its Ubuntu installer (#381)

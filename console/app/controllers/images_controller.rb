@@ -15,6 +15,7 @@ class ImagesController < ApplicationController
     @last_built_at = Image.built.group(:family).maximum(:built_at)
     @failed = @families.filter_map { Image.of_family(_1.key).newest_first.where.not(state: "building").first }.select(&:failed?).index_by(&:family)
     @building = Run.where(job_type: "image_build", state: %w[queued running]).order(:id).to_a.index_by { _1.parameters["image"] }
+    @unstarted = @families.reject(&:enabled?).filter_map { |family| Image.unstarted_build(family.key)&.then { [ family.key, _1 ] } }.to_h
     @next_build_at = Image.next_build_at
   end
 
@@ -29,13 +30,19 @@ class ImagesController < ApplicationController
     if image.promote!(actor: Current.operator)
       redirect_to image_path(image), notice: "#{image.version} is the default: new requests use it. Instances already made keep their image."
     else
+      return redirect_to(image_path(image), alert: "#{image.version} can't be promoted: #{image.family_label} isn't offered for new instances.") unless image.offered?
+
       redirect_to image_path(image), alert: "#{image.version} can't be promoted: only a built image that isn't retired or promoted already."
     end
   end
 
   def create
     family = ImageFamilies[params[:family]]
-    return redirect_to(images_path, alert: "Choose an image family that builds.") unless family&.enabled?
+    return redirect_to(images_path, alert: "Choose an image family that builds.") unless family&.buildable?
+
+    # One that is off is refused here for what the console can tell; the worker checks the rest before it builds.
+    why = family.enabled? ? nil : Image.unready(family)
+    return redirect_to(images_path, alert: why) if why
 
     if Image.build!(family: family.key, actor: Current.operator)
       redirect_to images_path, notice: "Queued a #{family.label} build. Builds run one at a time; its log is on Activity, under Checks and backups, and this page shows it when it ends."

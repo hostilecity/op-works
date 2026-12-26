@@ -21,14 +21,16 @@
         <% end %>
         <div><dt>Instances</dt><dd><%= @instances[family.key].to_i %></dd></div>
       </dl>
-      <% if family.enabled? %>
+      <% if family.buildable? %>
         <div class="fa">
+          <% unless family.enabled? %><small>Not offered for new instances</small><% end %>
           <% if run.nil? && (failed = @failed[family.key]) %><%= list_status :bad, "Last build failed", path: image_path(failed) %><% end %>
+          <% if run.nil? && (unstarted = @unstarted[family.key]) %><%= list_status :bad, "Build didn't start", path: run_path(unstarted) %><% end %>
           <% if run %><%= list_status :run, run.running? ? "Building now" : "Queued", path: run_path(run) %><% end %>
           <%= button_to images_path(family: family.key), class: "bo", disabled: run.present? do %><%= icon(:refresh, size: 17) %>Build now<% end %>
         </div>
       <% else %>
-        <small class="fa">Not built, and not offered for new instances</small>
+        <small class="fa">Not offered for new instances</small>
       <% end %>
     </section>
   <% end %>
