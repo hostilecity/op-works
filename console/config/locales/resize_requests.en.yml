@@ -7,4 +7,3 @@ en:
         vcpus: "vCPU"
         memory_gb: "Memory"
         disk_gb: "Disk"
-        accept_warning: "Going ahead"

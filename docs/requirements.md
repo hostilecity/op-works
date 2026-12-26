@@ -146,7 +146,7 @@ Renamed from Projects (owner, 2026-12-13, DEC-23): "project" becomes "tenant" in
 
 ### FR-S.6 Look and feel
 
-- The console looks like a light cloud console: a top bar with the bell, which lists what needs you live, and the account menu (no search box or Help button: TOPBAR-BELL; no tenant picker, since each tenant has its own page and each list its own Tenant filter: PROJECT-PAGES; owner, 2026-12-12), a left navigation (Overview, Instances, Tenants, Images, Activity; Projects became Tenants, DEC-23; no Backups or Services area, since backups are part of each VM's PostgreSQL tab and services are managed on each instance's page: owner, 2026-12-17), tables with status icons, and blue text actions in each page header. The approved screens are in [`mockups/console/`](mockups/console/index.html).
+- The console looks like a light cloud console: a top bar with a search box (FIND-ANYTHING, owner, 2026-12-26, who had it removed on 2026-12-12), the bell, which lists what needs you live, and the account menu (no Help button: TOPBAR-BELL; no tenant picker, since each tenant has its own page and each list its own Tenant filter: PROJECT-PAGES; owner, 2026-12-12), a left navigation (Overview, Instances, Tenants, Images, Activity; Projects became Tenants, DEC-23; no Backups or Services area, since backups are part of each VM's PostgreSQL tab and services are managed on each instance's page: owner, 2026-12-17), tables with status icons, and blue text actions in each page header. The approved screens are in [`mockups/console/`](mockups/console/index.html).
 - Times are in each person's own time zone, taken from the browser the first time and changed on Your account; the exact UTC time stays one hover away. A schedule keeps its local time when the clocks change. Logs and files stay in UTC. (LOCAL-TIME, owner, 2026-12-26)
 - Every page works at phone width: the navigation stacks and wide tables scroll inside their box.
 - **The change is the story, runs are its steps** (owner, 2026-12-21): one change page is followed from start to finish, and its runs are steps inside it. (CHANGE-PAGE, CHANGE-STEPS, ACTIVITY-CHANGES)
@@ -246,7 +246,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 ### FR-2.1 Size catalog and capacity
 
 - Instances pick a size from a catalog (`InstanceType`: name, vCPU, memory, default disk) or a custom size. The catalog is a setting. (OQ-1)
-- The operator enters the host's total vCPU, memory and disk once. A request that would exceed it is refused, and one that would pass 80% shows a warning.
+- The operator enters the host's total vCPU, memory and disk once. A request that would exceed it is refused, and one that would pass 80% shows a warning. Every current instance counts, and every current volume, attached or not, at the larger of its declared and recorded size; a grow counts what it adds. (QA-VOLUME-CAPACITY)
 
 ### FR-2.2 Request a VM
 

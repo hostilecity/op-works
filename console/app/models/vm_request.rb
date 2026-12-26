@@ -44,6 +44,8 @@ class VmRequest
   # The most volumes an instance takes: one per SCSI unit a volume can have.
   MAX_VOLUMES = Generated::InstanceFile::VOLUME_UNITS.size
 
+  VOLUME_SIZES = (1..65_536)
+
   # The domains the list shows before Show more, and the most it has without a search.
   FIRST_ZONES = 4
   ZONES_UNSEARCHED = 5
@@ -56,13 +58,14 @@ class VmRequest
   attribute :memory_gb, :integer
   attribute :disk_gb, :integer
   attribute :accepted_for, :string # the size (size_key) that may go past 80% of a host's total
+  attribute :volumes_accepted_for, :string # the same for its disk with its volumes (volumes_key)
   attribute :rows, default: -> { [] } # the volumes, new and attached, as InstanceDraft keeps them
   attribute :disks, default: -> { {} } # each placeable path's disk, as InstanceDraft keeps it
   attribute :not_names, default: -> { [] } # secret inputs ("role.input") given something that can't be a secret's name
 
   # Where a problem's attribute is put right. RequestLock's own refusals are on base.
   STEP_OF = { tenant: "instance", name: "instance", dns_zone: "instance", size: "instance", vcpus: "instance", memory_gb: "instance", disk_gb: "instance", capacity: "instance",
-              accept_warning: "instance", image: "instance", access: "instance", volumes: "volumes", services: "services", base: "review" }.freeze
+              accept_warning: "instance", image: "instance", access: "instance", volumes: "volumes", accept_volumes: "volumes", services: "services", base: "review" }.freeze
 
   # What Review showed isn't what would be requested now: another tab's save, a new image, a changed size.
   class Changed < StandardError; end
@@ -82,7 +85,7 @@ class VmRequest
     validate :console_can_sign_in
     validate :fits_capacity
   end
-  validate :volumes_fit, :kept_volumes_are_taken, if: -> { checking?("volumes") }
+  validate :volumes_fit, :kept_volumes_are_taken, :fits_with_volumes, if: -> { checking?("volumes") }
   validate :services_fit, if: -> { checking?("services") }
 
   def self.step_of(error) = STEP_OF.fetch(error.attribute)
@@ -289,6 +292,19 @@ class VmRequest
 
   def accept_warning = accepted_for.present? && accepted_for == size_key
 
+  # Its system disk and the new volumes together, as the Volumes step checks them: one it attaches is counted already. nil
+  # without a new one, or while a size isn't known. The size alone past a total is the Instance step's.
+  def volumes_result
+    @volumes_result ||= disk_result(volumes_key.to_i) if volumes_key && capacity_result&.allowed?
+  end
+
+  def volumes_key
+    sizes = new_rows.map { _1["size_gb"].to_s.strip }
+    (resources[:disk_gb] + sizes.sum(&:to_i)).to_s if resources_known? && sizes.any? && sizes.all? { volume_size?(_1) }
+  end
+
+  def accept_volumes = volumes_accepted_for.present? && volumes_accepted_for == volumes_key
+
   # What Review shows, and its fingerprint.
   def review = RequestReview.new(self)
 
@@ -383,6 +399,7 @@ class VmRequest
     @name_holder = nil
     @zones = nil
     @volumes_of = nil
+    @volumes_result = nil
   end
 
   # The Volumes step, checked as Add and Attach are on Disks (VolumeRequest): names of 1 to 12 characters, none twice,
@@ -398,12 +415,14 @@ class VmRequest
     end
   end
 
+  def volume_size?(typed) = typed.match?(/\A\d{1,5}\z/) && VOLUME_SIZES.cover?(typed.to_i)
+
   def new_row_fits(row)
     on = { row: row["id"] }
     name_ok = Generated::InstanceFile::VOLUME_NAME.match?(row_name(row))
     errors.add(:volumes, "Use 1 to 12 lowercase letters, digits and hyphens, starting with a letter", field: "name", **on) unless name_ok
     size = row["size_gb"].to_s.strip
-    errors.add(:volumes, "Type a size from 1 to 65,536 GB", field: "size_gb", **on) unless size.match?(/\A\d{1,5}\z/) && size.to_i.between?(1, 65_536)
+    errors.add(:volumes, "Type a size from 1 to 65,536 GB", field: "size_gb", **on) unless volume_size?(size)
     return unless name_ok && Generated::InstanceFile::NAME.match?(name) && Volume.current.exists?(path: "volumes/#{name}/#{row_name(row)}.vmdk")
 
     errors.add(:volumes, "A volume #{row_name(row)} of #{name} is there already. Choose another name", field: "name", **on)
@@ -577,6 +596,13 @@ class VmRequest
     when :unset then errors.add(:capacity, "The host's totals aren't set", fix: :sizes)
     when :refused then capacity_result.short.each { errors.add(:capacity, _1) }
     when :warn then errors.add(:accept_warning, capacity_result.short.join(" ")) unless accept_warning
+    end
+  end
+
+  def fits_with_volumes
+    case volumes_result&.status
+    when :refused then volumes_result.short.each { errors.add(:volumes, _1) }
+    when :warn then errors.add(:accept_volumes, volumes_result.short.join(" ")) unless accept_volumes
     end
   end
 

@@ -46,6 +46,7 @@
         <% end %>
       </ul>
     <% end %>
+    <%= render "past_capacity", problem: @request.errors.where(:accept_volumes).first, accepted: @request.accept_volumes %>
     <div class="rs-add">
       <% if rows.size < VmRequest::MAX_VOLUMES %><button type="submit" name="add_volume" value="1" class="btn-outline gap-2" formnovalidate data-in-place><%= icon(:plus, size: 16) %>Add volume</button><% end %>
       <% if attachable.any? %>

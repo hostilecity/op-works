@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"/><meta content="width=device-width, initial-scale=1" name="viewport"/><title>Search in the top bar</title><link href="search.css" rel="stylesheet"/></head>
+<body class="bg-white font-sans text-sm text-ink">
+<div class="flex min-h-screen flex-col">
+<header class="relative flex min-h-14 flex-wrap items-center gap-3 border-b border-line px-3 py-2">
+<a class="flex items-center gap-2.5 pr-2 pl-1 text-lg text-muted no-underline" href="overview-v2.html">
+<svg aria-hidden="true" class="shrink-0" height="32" viewbox="0 0 64 64" width="32"><rect fill="#1967d2" height="64" rx="14" width="64"></rect><path d="M14 30 32 15l18 15" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="5"></path><rect fill="#fff" height="7" rx="2" width="26" x="19" y="34"></rect><rect fill="#fff" height="7" rx="2" width="26" x="19" y="44"></rect><circle cx="40" cy="37.5" fill="#1967d2" r="1.8"></circle><circle cx="40" cy="47.5" fill="#1967d2" r="1.8"></circle></svg>
+Homelab Cloud
+</a>
+<form class="find-any" role="search"><label><svg aria-hidden="true" fill="none" height="18" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="18"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg><input aria-label="Search the console" autocomplete="off" name="q" placeholder="Search" type="search"/></label></form><div class="ml-auto flex items-center gap-1"><a aria-label="Search" class="find-open" href="search-results.html"><svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg></a>
+<details class="bell">
+<summary aria-label="Needs you: nothing">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"></path><path d="M10 21h4"></path></svg>
+</summary>
+<div aria-labelledby="bell_heading" class="bell-panel" role="region">
+<div class="bell-head">
+<h2 id="bell_heading">Needs you</h2>
+<span class="bell-total">Nothing</span>
+</div>
+<div class="bell-empty">
+<svg aria-hidden="true" height="40" viewbox="0 0 24 24" width="40"><circle cx="12" cy="12" fill="var(--color-ok)" r="10"></circle><path d="M7 12.5l3 3 7-7" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.4"></path></svg>
+<h3>Nothing needs you</h3>
+<p>No change waits for approval or needs attention, no failed run is waiting to be run again, no backup has a problem and no instance needs attention.</p>
+</div>
+<div class="bell-foot">
+Read from the console's own records when this page loaded.
+<a href="activity-v3.html">All activity</a>
+</div>
+</div>
+</details>
+<details class="relative ml-1.5">
+<summary aria-label="Account: jane@example.com" class="flex size-8 cursor-pointer list-none items-center justify-center rounded-full bg-primary font-medium text-white">J</summary>
+<div class="absolute right-0 z-10 mt-2 w-64 rounded-lg border border-line bg-white py-2 shadow-md">
+<div class="px-4 py-2">
+<div class="truncate font-medium">jane@example.com</div>
+<div class="text-xs text-muted">Second factor on</div>
+</div>
+<a class="nav-link md:pl-4" href="#">Your account</a>
+<form class="button_to" method="post"><button class="nav-link w-full cursor-pointer md:pl-4" type="submit">Sign out</button></form>
+</div>
+</details>
+</div>
+</header>
+<div class="flex flex-1 flex-wrap content-start md:flex-nowrap md:content-stretch">
+<nav aria-label="Main" class="flex w-full flex-row gap-0.5 overflow-x-auto border-b border-line px-2 py-1 md:w-64 md:flex-none md:flex-col md:border-r md:border-b-0 md:px-0 md:py-2">
+<a aria-current="page" class="nav-link" href="overview-v2.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><rect height="7" rx="1" width="7" x="3" y="3"></rect><rect height="7" rx="1" width="7" x="14" y="3"></rect><rect height="7" rx="1" width="7" x="3" y="14"></rect><rect height="7" rx="1" width="7" x="14" y="14"></rect></svg>Overview
+</a> <a class="nav-link" href="instances-v3.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><rect height="7" rx="1.5" width="18" x="3" y="4"></rect><rect height="7" rx="1.5" width="18" x="3" y="13"></rect><path d="M7 7.5h.01M7 16.5h.01"></path></svg>Instances
+</a> <a class="nav-link" href="disks-v3.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><rect height="14" rx="2" width="18" x="3" y="5"></rect><path d="M3 14h18"></path><path d="M17 17h.01"></path></svg>Disks
+</a> <a class="nav-link" href="tenants-v2.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><rect height="6" rx="1.5" width="18" x="3" y="3"></rect><rect height="6" rx="1.5" width="7" x="3" y="15"></rect><rect height="6" rx="1.5" width="7" x="14" y="15"></rect><path d="M12 9v3M6.5 15v-3h11v3"></path></svg>Tenants
+</a> <a class="nav-link" href="images-v3.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><path d="M12 3l9 5-9 5-9-5 9-5z"></path><path d="M3 13l9 5 9-5"></path></svg>Images
+</a> <a class="nav-link" href="activity-v3.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"></path></svg>Activity
+</a> <a class="nav-link" href="#">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><circle cx="12" cy="12" r="3"></circle><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"></path></svg>Settings
+</a></nav>
+<main class="flex min-w-0 flex-[999_1_560px] flex-col gap-5 px-6 pt-4 pb-7">
+<div hidden=""></div>
+<div class="ov">
+<div class="top">
+<div><h1>Everything is running well</h1></div>
+<a class="btn" href="#"><svg aria-hidden="true" fill="none" height="18" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="18"><path d="M12 5v14M5 12h14"></path></svg>Request instance</a>
+</div>
+<section aria-labelledby="network_heading" class="net drawn">
+<div class="mh"><h2 id="network_heading">Your network</h2><span aria-hidden="true" class="key"><i class="r"></i>Running<i class="o"></i>Off<i class="e"></i>Free</span></div>
+<svg aria-labelledby="network_heading" class="stage" role="group" viewbox="0 0 1048 444">
+<defs>
+<marker id="net_tip" markerheight="7" markerwidth="7" orient="auto-start-reverse" refx="6" refy="4" viewbox="0 0 8 8"><path d="M1 1l5 3-5 3"></path></marker>
+<marker id="net_tip_on" markerheight="5.6" markerwidth="5.6" orient="auto-start-reverse" refx="6" refy="4" viewbox="0 0 8 8"><path d="M1 1l5 3-5 3"></path></marker>
+</defs>
+<rect class="lane pub" height="444" rx="12" width="296" x="0" y="0"></rect>
+<foreignobject height="56" width="296" x="0" y="0">
+<h3 class="pub"><svg aria-hidden="true" fill="none" height="15" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="15"><circle cx="12" cy="12" r="9"></circle><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"></path></svg>Public</h3>
+</foreignobject>
+<rect class="lane pro" height="444" rx="12" width="296" x="376" y="0"></rect>
+<foreignobject height="56" width="296" x="376" y="0">
+<h3 class="pro"><svg aria-hidden="true" fill="none" height="15" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="15"><path d="M12 3l8 3v6c0 5-3.5 7.8-8 9-4.5-1.2-8-4-8-9V6z"></path></svg>Protected</h3>
+</foreignobject>
+<rect class="lane pri" height="444" rx="12" width="296" x="752" y="0"></rect>
+<foreignobject height="56" width="296" x="752" y="0">
+<h3 class="pri"><svg aria-hidden="true" fill="none" height="15" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="15"><rect height="10" rx="2" width="14" x="5" y="11"></rect><path d="M8 11V8a4 4 0 0 1 8 0v3"></path></svg>Private</h3>
+</foreignobject>
+<g aria-hidden="true"><path class="l" d="M280 84C336 84 336 100 383 100" marker-end="url(#net_tip)"></path><path class="l" d="M656 100C712 100 712 84 759 84" marker-end="url(#net_tip)"></path><path class="l" d="M392 240C336 240 336 240 289 240" marker-end="url(#net_tip)"></path><path class="l" d="M768 116C712 116 712 170 656 170H392C336 170 336 116 289 116" marker-end="url(#net_tip)"></path></g>
+<foreignobject class="at" height="88" width="264" x="16" y="56"><a class="nd" href="#"><strong>shop</strong><span aria-label="4 of 13 places used: 4 running" class="slots" role="img"><i class="r"></i><i class="r"></i><i class="r"></i><i class="r"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><small>db-1, web-1, web-2 and 1 more</small><span class="sr-only"> Reaches payments on 5432. Reached by identity on 443</span></a>
+</foreignobject>
+<g aria-hidden="true" class="own"><path class="l" d="M280 84C336 84 336 100 383 100" marker-end="url(#net_tip_on)"></path><path class="l" d="M768 116C712 116 712 170 656 170H392C336 170 336 116 289 116" marker-end="url(#net_tip_on)"></path></g>
+<foreignobject class="at" height="88" width="264" x="16" y="196"><a class="nd" href="#"><strong>analytics</strong><span aria-label="2 of 13 places used: 2 running" class="slots" role="img"><i class="r"></i><i class="r"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><small>stats-1, stats-db</small><span class="sr-only"> Reached by build on 443</span></a>
+</foreignobject>
+<g aria-hidden="true" class="own"><path class="l" d="M392 240C336 240 336 240 289 240" marker-end="url(#net_tip_on)"></path></g>
+<foreignobject class="at" height="88" width="264" x="392" y="56"><a class="nd" href="#"><strong>payments</strong><span aria-label="2 of 13 places used: 2 running" class="slots" role="img"><i class="r"></i><i class="r"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><small>ledger-1, ledger-db</small><span class="sr-only"> Reaches identity on 443. Reached by shop on 5432</span></a>
+</foreignobject>
+<g aria-hidden="true" class="own"><path class="l" d="M280 84C336 84 336 100 383 100" marker-end="url(#net_tip_on)"></path><path class="l" d="M656 100C712 100 712 84 759 84" marker-end="url(#net_tip_on)"></path></g>
+<foreignobject class="at" height="88" width="264" x="392" y="196"><a class="nd" href="#"><strong>build</strong><span aria-label="2 of 13 places used: 2 running" class="slots" role="img"><i class="r"></i><i class="r"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><small>runner-1, tunnel-1</small><span class="sr-only"> Reaches analytics on 443</span></a>
+</foreignobject>
+<g aria-hidden="true" class="own"><path class="l" d="M392 240C336 240 336 240 289 240" marker-end="url(#net_tip_on)"></path></g>
+<foreignobject class="at" height="88" width="264" x="768" y="56"><a class="nd" href="#"><strong>identity</strong><span aria-label="1 of 13 places used: 1 running" class="slots" role="img"><i class="r"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><small>auth-1</small><span class="sr-only"> Reaches shop on 443. Reached by payments on 443</span></a>
+</foreignobject>
+<g aria-hidden="true" class="own"><path class="l" d="M656 100C712 100 712 84 759 84" marker-end="url(#net_tip_on)"></path><path class="l" d="M768 116C712 116 712 170 656 170H392C336 170 336 116 289 116" marker-end="url(#net_tip_on)"></path></g>
+<g aria-hidden="true" class="pts">
+<rect height="18" rx="9" width="42" x="314" y="83"></rect><text x="335" y="96">5432</text>
+<rect height="18" rx="9" width="36" x="693" y="83"></rect><text x="711" y="96">443</text>
+<rect height="18" rx="9" width="36" x="319" y="231"></rect><text x="337" y="244">443</text>
+<rect height="18" rx="9" width="36" x="506" y="161"></rect><text x="524" y="174">443</text>
+</g>
+</svg>
+<div class="cards">
+<div class="band pub">
+<h3 class="pub"><svg aria-hidden="true" fill="none" height="15" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="15"><circle cx="12" cy="12" r="9"></circle><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"></path></svg>Public</h3>
+<ul><li><a class="nd" href="#"><strong>analytics</strong><span aria-label="2 of 13 places used: 2 running" class="slots" role="img"><i class="r"></i><i class="r"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><small>stats-1, stats-db</small><small class="co">Reached by build on 443</small></a>
+</li><li><a class="nd" href="#"><strong>shop</strong><span aria-label="4 of 13 places used: 4 running" class="slots" role="img"><i class="r"></i><i class="r"></i><i class="r"></i><i class="r"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><small>db-1, web-1, web-2 and 1 more</small><small class="co">Reaches payments on 5432. Reached by identity on 443</small></a>
+</li></ul>
+</div>
+<div class="band pro">
+<h3 class="pro"><svg aria-hidden="true" fill="none" height="15" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="15"><path d="M12 3l8 3v6c0 5-3.5 7.8-8 9-4.5-1.2-8-4-8-9V6z"></path></svg>Protected</h3>
+<ul><li><a class="nd" href="#"><strong>build</strong><span aria-label="2 of 13 places used: 2 running" class="slots" role="img"><i class="r"></i><i class="r"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><small>runner-1, tunnel-1</small><small class="co">Reaches analytics on 443</small></a>
+</li><li><a class="nd" href="#"><strong>payments</strong><span aria-label="2 of 13 places used: 2 running" class="slots" role="img"><i class="r"></i><i class="r"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><small>ledger-1, ledger-db</small><small class="co">Reaches identity on 443. Reached by shop on 5432</small></a>
+</li></ul>
+</div>
+<div class="band pri">
+<h3 class="pri"><svg aria-hidden="true" fill="none" height="15" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="15"><rect height="10" rx="2" width="14" x="5" y="11"></rect><path d="M8 11V8a4 4 0 0 1 8 0v3"></path></svg>Private</h3>
+<ul><li><a class="nd" href="#"><strong>identity</strong><span aria-label="1 of 13 places used: 1 running" class="slots" role="img"><i class="r"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><small>auth-1</small><small class="co">Reaches shop on 443. Reached by payments on 443</small></a>
+</li></ul>
+</div>
+</div>
+</section>
+<div class="pair">
+<section aria-labelledby="capacity_heading" class="pn">
+<div class="h"><h2 id="capacity_heading">Capacity</h2><a aria-label="Capacity details" href="#">Details</a></div>
+<ul class="grid gap-x-8 grid-cols-1 gap-y-4">
+<li class="flex min-w-0 flex-col gap-1.5">
+<div class="flex items-baseline justify-between gap-3">
+<span class="text-ink">vCPU</span>
+<span class="tabular-nums"><span class="font-medium text-ink">23%</span>
+</span>
+</div>
+<svg aria-label="vCPU reserved" aria-valuemax="100" aria-valuemin="0" aria-valuenow="23" aria-valuetext="22 of 96, 23%" class="block h-2 w-full overflow-visible" height="8" role="meter" width="100%">
+<rect class="fill-line-soft" height="8" rx="4" width="100%" x="0" y="0"></rect>
+<rect class="fill-primary" height="8" rx="4" width="22.9%" x="0" y="0"></rect>
+<line class="stroke-muted" opacity="0.45" stroke-width="1" x1="80%" x2="80%" y1="-2" y2="10"></line>
+</svg>
+<small>22 of 96 vCPU</small>
+</li>
+<li class="flex min-w-0 flex-col gap-1.5">
+<div class="flex items-baseline justify-between gap-3">
+<span class="text-ink">Memory</span>
+<span class="tabular-nums"><span class="font-medium text-ink">17%</span>
+</span>
+</div>
+<svg aria-label="Memory reserved" aria-valuemax="100" aria-valuemin="0" aria-valuenow="17" aria-valuetext="44 of 256 GB, 17%" class="block h-2 w-full overflow-visible" height="8" role="meter" width="100%">
+<rect class="fill-line-soft" height="8" rx="4" width="100%" x="0" y="0"></rect>
+<rect class="fill-primary" height="8" rx="4" width="17.2%" x="0" y="0"></rect>
+<line class="stroke-muted" opacity="0.45" stroke-width="1" x1="80%" x2="80%" y1="-2" y2="10"></line>
+</svg>
+<small>44 of 256 GB</small>
+</li>
+<li class="flex min-w-0 flex-col gap-1.5">
+<div class="flex items-baseline justify-between gap-3">
+<span class="text-ink">Disk</span>
+<span class="tabular-nums"><span class="font-medium text-ink">11%</span>
+</span>
+</div>
+<svg aria-label="Disk reserved" aria-valuemax="100" aria-valuemin="0" aria-valuenow="11" aria-valuetext="440 of 4096 GB, 11%" class="block h-2 w-full overflow-visible" height="8" role="meter" width="100%">
+<rect class="fill-line-soft" height="8" rx="4" width="100%" x="0" y="0"></rect>
+<rect class="fill-primary" height="8" rx="4" width="10.7%" x="0" y="0"></rect>
+<line class="stroke-muted" opacity="0.45" stroke-width="1" x1="80%" x2="80%" y1="-2" y2="10"></line>
+</svg>
+<small>0.4 of 4 TB</small>
+</li>
+</ul>
+</section>
+<section aria-labelledby="recent_heading" class="pn">
+<div class="h"><h2 id="recent_heading">Activity</h2><a aria-label="All activity" href="activity-v3.html">All</a></div>
+<ol class="ac">
+<li><a href="#"><span aria-hidden="true" class="k ok"><svg aria-hidden="true" fill="none" height="13" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="13"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></span><span><strong>Resized web-1</strong><small>shop</small></span><time datetime="2026-12-25T15:30:00Z" title="25 Dec 15:30 UTC">Yesterday</time></a></li>
+<li><a href="#"><span aria-hidden="true" class="k ok"><svg aria-hidden="true" fill="none" height="13" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="13"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></span><span><strong>Resized ledger-db</strong><small>payments</small></span><time datetime="2026-12-24T15:30:00Z" title="24 Dec 15:30 UTC">24 Dec</time></a></li>
+<li><a href="#"><span aria-hidden="true" class="k ok"><svg aria-hidden="true" fill="none" height="13" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="13"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></span><span><strong>Resized db-1</strong><small>shop</small></span><time datetime="2026-12-23T15:30:00Z" title="23 Dec 15:30 UTC">23 Dec</time></a></li>
+<li><a href="#"><span aria-hidden="true" class="k ok"><svg aria-hidden="true" fill="none" height="13" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="13"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></span><span><strong>Resized stats-1</strong><small>analytics</small></span><time datetime="2026-12-20T15:30:00Z" title="20 Dec 15:30 UTC">20 Dec</time></a></li>
+<li><a href="#"><span aria-hidden="true" class="k ok"><svg aria-hidden="true" fill="none" height="13" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="13"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></span><span><strong>Created web-1</strong><small>shop</small></span><time datetime="2026-12-17T15:30:00Z" title="17 Dec 15:30 UTC">17 Dec</time></a></li>
+</ol>
+</section>
+</div>
+</div>
+</main>
+</div>
+</div>
+</body>
+</html>

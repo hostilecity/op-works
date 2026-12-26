@@ -49,6 +49,22 @@ RSpec.describe "Tenants list", :signed_in, type: :request do
 
   def blocks(name) = page.css(".tl .tn").find { _1.at_css(".who strong").text.squish == name }.css(".slots i").map { _1["class"].presence || "-" }.join
 
+  # As Overview and Settings count them (QA-VOLUME-CAPACITY).
+  it "counts a tenant's volumes in its disk, attached or not, there and on its Room card" do
+    tenant!("shop")
+    tenant!("media", nth: 1)
+    vm("db-1", disk: 40)
+    { "data" => [ "shop", 100, 80 ], "old" => [ "shop", nil, 10 ], "film" => [ "media", 500, 500 ] }.each do |name, (tenant, declared_gb, recorded_gb)|
+      Volume.create!(tenant:, name:, address: "vsphere_virtual_disk.#{name}", path: "volumes/x/#{name}.vmdk", declared_gb:, recorded_gb:, instance_name: ("db-1" if name == "data"), observed_at: Time.current)
+    end
+    get tenants_path
+    expect(row("shop")[:reserved]).to eq([ "2", "4 GB", "150 GB" ])
+    expect(row("media")[:reserved]).to eq([ "—", "—", "500 GB" ])
+    get tenant_path("shop")
+    expect(page.at_css("[aria-labelledby=room_heading] .use").text.squish).to include("150 GB")
+    expect(Capacity.new.usage.last.reserved).to eq(650)
+  end
+
   it "is as drawn: what each tenant is, its places, what it reserves, what is public and one status" do
     Tenant.where(legacy: true).delete_all
     tenant!("shop")

@@ -4,6 +4,8 @@ Implementation details for the GitHub issue with this key. Requirements: FR-1.4 
 
 **Changed by [OVERVIEW-V2](overview-v2.md) (2026-12-23):** Backups and Instances needing attention list each trouble once, with the instances that have it, not each instance with its chips; a database without a backup is one; failed drift checks of several tenants are one item. The Overview shows the same items.
 
+**Changed by [FIND-ANYTHING](find-anything.md) (2026-12-26):** the owner chose to have a search box in the top bar again, one that works. It isn't built yet.
+
 ## Scope
 
 - **The top bar** (`app/views/shared/_top_bar.html.erb`) keeps the logo link and the account menu, and loses:

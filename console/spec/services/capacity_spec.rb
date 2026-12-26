@@ -52,6 +52,24 @@ RSpec.describe Capacity do
     expect(described_class.new(host:).check(vcpus: 1, memory_gb: 0, disk_gb: 10, releasing: { memory_gb: 2 }).messages.first).to start_with("Adds 1 vCPU, 10 GB disk; frees 2 GB memory:")
   end
 
+  # QA-VOLUME-CAPACITY. Two roots have one file while it moves from one to the other.
+  it "counts every current volume's file once, attached or not, at the larger of its declared and recorded size" do
+    volume = lambda do |name, tenant: "legacy/fleet", **attributes|
+      Volume.create!(tenant:, name:, address: "vsphere_virtual_disk.#{name}", path: "volumes/a/#{name}.vmdk", observed_at: Time.current, **attributes)
+    end
+    volume.("grown", declared_gb: 50, recorded_gb: 20, instance_name: "a")
+    volume.("failed", declared_gb: 5, recorded_gb: 10, real_gb: 5)
+    volume.("new", declared_gb: 7)
+    volume.("moving", recorded_gb: 30)
+    volume.("moving", tenant: "shop", declared_gb: 30)
+    volume.("unknown")
+    volume.("gone", declared_gb: 400, removed_at: Time.current)
+    capacity = described_class.new(host:)
+    expect(capacity.usage.map(&:reserved)).to eq([ 8, 19, 397 ])
+    expect(capacity.volume_count).to eq(5)
+    expect(capacity.check(vcpus: 0, memory_gb: 0, disk_gb: 104).status).to eq(:refused)
+  end
+
   it "warns past 80% exactly as the meter turns amber, and not at 80% itself (review R86-2)" do
     capacity = described_class.new(host: HostCapacity.new(vcpus: 10, memory_gb: 100, disk_gb: 1000))
     expect(capacity.check(vcpus: 0, memory_gb: 0, disk_gb: 500).status).to eq(:fits) # 800 of 1000: 80%
