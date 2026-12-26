@@ -15,3 +15,8 @@ A stopped instance's page says "stats-1 is off" and "Powered off: can't reboot",
 - Should Stop need the second factor, as Reboot does, or only a confirmation?
 - Should a protected instance be stoppable?
 - Does an apply that finds it off leave it off? Reboot's and volume grow's rules apply.
+
+Open too, from drawing [the mockups](../../mockups/console/power-running.html), which are for review:
+
+- What is off on purpose: only what was stopped with Stop, or anything the owner marks so? Drawn: only with Stop, and one found off in any other way still needs him.
+- While it is stopped on purpose, do checks that fail only because it is off still need him? Drawn: no.

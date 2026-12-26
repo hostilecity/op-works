@@ -15,3 +15,11 @@ At least six refusals tell the owner to "apply main", and an instance's drift sa
 - A change with no pull request, as an allow list's save already is: it plans main as it is.
 - Everything a plan may not do without asking today stays refused or asked about: deletes, replacements, power-off, protected instances.
 - The other way, keeping the outside change by writing it to git, is left out.
+
+## Questions for the owner
+
+Open, from drawing [the mockups](../../mockups/console/put-back.html), which are for review:
+
+- Does Put it back act on one instance, or on everything in its tenant, as a plan of main does? Drawn with one instance changed; every difference would be listed before he approves.
+- Does a merged change that was never applied get the button too, or only Try again on its own page, as today?
+- Are the network rules included, or tenants first?
