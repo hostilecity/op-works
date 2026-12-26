@@ -19,11 +19,12 @@
       <dt>Tenant</dt><dd><%= @request.tenant.present? ? tenant_label(@request.tenant) : unset %></dd>
       <dt>Size</dt><dd><%= review.facts[:size] || unset %></dd>
       <dt>System disk</dt><dd><%= review.facts[:disk_gb] ? "#{review.facts[:disk_gb]} GB" : unset %></dd>
-      <dt>Image</dt><dd><%= review.facts[:system] %> <span class="hint"><%= review.facts[:image] %></span></dd>
+      <dt>Image</dt><dd><%= review.facts[:system] %> <span class="hint"><%= review.facts[:image].to_s.delete_prefix("#{VmRequest::FAMILY}-") %></span></dd>
     </dl>
   </section>
   <section class="rs-sec<%= " bad" if wrong.include?("volumes") %>" id="review_volumes" aria-label="Volumes">
     <% head.("volumes") %>
+    <% if (gone = Array(@draft.form["gone"])).any? %><p id="review_gone"><%= and_list(gone) %> <%= gone.one? ? "is" : "are" %> gone, so <%= gone.one? ? "it isn’t" : "they aren’t" %> attached.</p><% end %>
     <% if review.volumes.empty? %><p class="hint">None</p><% else %>
       <dl class="rs-kv">
         <% review.volumes.each do |volume| %>

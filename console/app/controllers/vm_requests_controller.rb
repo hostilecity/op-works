@@ -12,9 +12,10 @@ class VmRequestsController < ApplicationController
   def new = redirect_to(vm_request_step_path(SecureRandom.uuid, "instance", tenant: params[:tenant].presence))
 
   # The one page the form was, posted from a browser that had it open during the deploy that brought the steps: kept, and
-  # shown on Review. It never requests anything. To be removed with InstanceDraft.from_one_page.
+  # shown on Review. It never requests anything. Or again: a request that failed, filled in as it was (MakeAgainHelper).
   def create
-    draft = InstanceDraft.from_one_page(given.merge("fixed" => params[:fixed].to_s), operator: current_operator)
+    asked = params[:again] ? InstanceDraft.asked_by(ChangeRequest.where(kind: "request", state: "failed").find(params[:again])) : given.merge("fixed" => params[:fixed].to_s)
+    draft = InstanceDraft.from_one_page(asked, operator: current_operator)
     redirect_to vm_request_step_path(draft, "review")
   rescue InstanceDraft::TooLarge
     redirect_to new_vm_request_path, alert: TOO_LARGE

@@ -9,6 +9,7 @@
 #   tenant, fixed, name, dns_zone, size, vcpus, memory_gb, disk_gb: as typed. accepted_for: the size that may go past 80%
 #   volumes_accepted_for: the same for its disk with its volumes
 #   rows: [{ "id", "name", "size_gb" }] a new volume, or [{ "id", "name", "volume_id" }] an attached one
+#   gone: the names of volumes a request made again had and that are no more, until Volumes is saved
 #   selected: [role]. inputs: { role => { input => text } }. backups: { "choice", "at" }
 #   disks: { role => { input => { "on" => "system" } or { "on" => "row", "row" => id } or { "on" => "gone", "name" => name } } }
 #
@@ -49,7 +50,7 @@ class InstanceDraft < ApplicationRecord
   end
 
   # What a page open since before the steps posts, the whole form at once: kept as a draft to look at on Review, never
-  # sent. For the release that brings the steps only.
+  # sent. A request made again takes this way too (asked_by).
   def self.from_one_page(given, operator:)
     given = given.to_h
     draft = new(id: SecureRandom.uuid, operator:)
@@ -58,11 +59,45 @@ class InstanceDraft < ApplicationRecord
     services = hash_of(given["services"])
     draft.take("instance", given)
     draft.take("volumes", { "rows" => (typed + attached).each_with_index.to_h { |row, i| [ (i + 1).to_s, row ] } })
-    rows = draft.rows.to_h { [ _1["name"], "row:#{_1['id']}" ] }.except("")
+    # What was on a volume that is gone says so and asks again: it never becomes the system disk by itself.
+    gone = Array(given["gone"])
+    draft.form = draft.form.merge("gone" => gone) if gone.any?
+    rows = gone.index_with("row:gone").merge(draft.rows.to_h { [ _1["name"], "row:#{_1['id']}" ] }).except("")
     draft.take("services", services.merge("shown" => "1", "disks" => hash_of(services["inputs"]).transform_values { |inputs| hash_of(inputs).transform_values { rows[_1] } }))
     draft.update!(reached: STEPS.index("review"), tried: STEPS)
     draft
   end
+
+  # What a request's change asked for, as the one page posted it: its own size, its volumes and its services, each with its
+  # volume. A volume that is kept at its path is attached, one under the request's own name too: a retired instance's of
+  # that name. Else it is a new one, or one it attached and that has gone since.
+  def self.asked_by(change)
+    asked = change.files.first.fetch("write")
+    services = change.files.find { _1.key?("services") }.to_h.dig("services", "services").to_h
+    volumes = Array(asked["volumes"])
+    kept = Volume.unattached.where(path: volumes.pluck("path")).index_by(&:path)
+    added, gone = volumes.reject { kept.key?(_1["path"]) }.partition { _1["path"].to_s.start_with?("volumes/#{asked['name']}/") }
+    { "tenant" => change.root, "name" => asked["name"], "dns_zone" => asked["dns_zone"], "size" => VmRequest::CUSTOM, "vcpus" => asked["num_cpus"].to_s,
+      "memory_gb" => (asked["memory_mb"] / 1024).to_s, "disk_gb" => asked["disk_gb"].to_s,
+      "volumes" => added.each_with_index.to_h { |volume, i| [ i.to_s, { "name" => volume["name"], "size_gb" => volume["size_gb"].to_s } ] },
+      "attach_ids" => volumes.filter_map { kept[_1["path"]]&.id&.to_s }, "gone" => gone.pluck("name"),
+      "services" => { "selected" => services.keys.index_with("1"), "inputs" => services.transform_values { |inputs| hash_of(inputs).transform_values { typed(_1) } }, "backups" => backups_of(services) } }
+  end
+
+  # An input as its field has it: a secret by its name, a list with commas.
+  def self.typed(value)
+    case value
+    when Hash then value["secret"].to_s
+    when Array then value.join(", ")
+    else value.to_s
+    end
+  end
+
+  def self.backups_of(services)
+    agent = hash_of(services[ServicesRequest::BACKUP_ROLE])
+    { "choice" => [ agent["method"], (agent["interval"] if agent["method"] == "pg_dump") ].compact.join(":").presence || "none", "at" => agent["at"].to_s }
+  end
+  private_class_method :typed, :backups_of
 
   def self.hash_of(value) = value.is_a?(Hash) ? value : {}
 
@@ -156,6 +191,7 @@ class InstanceDraft < ApplicationRecord
       mine = held[id] if held[id]&.fetch("volume_id", nil) == values["volume_id"]
       mine ? mine.merge(values.except("volume_id")) : new_row(values)
     end
+    self.form = form.except("gone")
     { "volumes_accepted_for" => (request.volumes_key if given["accept_warning"] == "1") }
   end
 

@@ -18,7 +18,7 @@
     </p>
     <div class="chg-line">
       <% if change.rejectable_while_waiting? %>
-        <%= button_to "Reject", reject_change_request_path(change), class: "btn-outline", form: { data: { turbo_confirm: "Reject this change? It stops here. #{page.reject_words}" } } %>
+        <%= button_to "Cancel", reject_change_request_path(change), class: "btn-outline", form: { data: { turbo_confirm: "Cancel this change? It stops here. #{page.reject_words}" } } %>
       <% end %>
       <% if page.steps.none? && (run = change.latest_run) %><%= link_to "View log", run_path(run) %><% end %>
     </div>

@@ -129,6 +129,15 @@ RSpec.describe "Instances list", :signed_in, type: :request do
     expect(status("zulu").first(2)).to eq([ "bad", "Services couldn't be checked Checked about 2 hours ago; 3 more" ]) # a failure first; suspended, its backup and its disk are the rest
   end
 
+  it "says that it is suspended under a change to approve, and off under one no longer in git" do
+    instance("paused", power_state: "suspended")
+    change!("paused")
+    instance("left", power_state: "off", in_git: false)
+    get instances_path
+    expect(status("paused").first(2)).to eq([ "wait", "Approve a change Resize paused; suspended" ])
+    expect(status("left").first(2).last).to eq("No longer in git off")
+  end
+
   describe "one that is off too, which its status alone doesn't say" do
     let!(:dark) { instance("dark", power_state: "off") }
 
