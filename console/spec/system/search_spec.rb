@@ -100,6 +100,24 @@ RSpec.describe "The top bar's search", type: :system do
     expect(page).to have_no_css(".find-any")
   end
 
+  it "has nothing for axe to find: closed, open with something and with nothing, and as a page" do
+    found = [ 1400, 390 ].flat_map do |width|
+      visit instances_path
+      page.driver.browser.resize(width:, height: 900)
+      closed = accessibility_problems
+      find("a[aria-label='Search']").click if width == 390
+      box.send_keys("db")
+      expect(page).to have_css(".find-pop a", minimum: 4)
+      listed = accessibility_problems
+      box.send_keys("-9")
+      expect(page).to have_css(".find-pop p", text: "Nothing found")
+      none = accessibility_problems
+      visit search_path(q: "db")
+      closed + listed + none + accessibility_problems
+    end
+    expect(found).to eq([])
+  end
+
   it "opens the page of what was found when the list can't be read here" do
     page.execute_script("const real = window.fetch; window.fetch = (url, ...rest) => String(url).includes('/search/found') ? Promise.reject(new TypeError('offline')) : real(url, ...rest)")
     box.send_keys("db-1", :enter)
