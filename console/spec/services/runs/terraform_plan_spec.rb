@@ -642,6 +642,8 @@ RSpec.describe Runs::TerraformPlan do
         "which provider" => ->(json) { resource(json, "a.gone")["provider_name"] = "example.net/other/vsphere" },
         "what is read as it applies" => ->(json) { resource(json, "data.a.read")["change"]["after"]["name"] = "example.com" },
         "what is unknown of an output" => ->(json) { json["output_changes"]["ip"]["after_unknown"] = false },
+        "a credential" => ->(json) { json["variables"]["cloudflare_api_token"] = { "value" => "another" } },
+        "an allow list" => ->(json) { json["variables"]["access_allow_lists"] = { "value" => { "family" => [ "jane@example.com" ] } } },
         "where it goes" => ->(json) { json["variables"]["vsphere_server"]["value"] = "other.lan" },
         "Terraform itself" => ->(json) { json["terraform_version"] = "1.18.0" }
       }.each do |what, change|

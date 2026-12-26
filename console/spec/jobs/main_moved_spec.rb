@@ -196,6 +196,34 @@ RSpec.describe Runs::MainMoved do
     expect(apply(change).state).to eq("applied")
   end
 
+  # A tunnel's routes get their addresses from the instance files they point to, in any tenant (ansible/inventory.py).
+  it "asks again when another tenant's instance file changed, for a request or a rebuild whose services include a tunnel" do
+    job = Runs::ApplyJob.new(0)
+    changed = lambda do |kind, services|
+      change = proposed("shop", 1, files: { "tf-config/tenants/shop/instance_edge.tf" => "edge\n", "tf-config/tenants/shop/instance_edge.services.yml" => services })
+      change.assign_attributes(kind:, approved_head_sha: change.head_sha, files: [ { "write" => { "name" => "edge" } } ])
+      allow(change).to receive_messages(instance_name: "edge", file_operations: [])
+      git("merge", "--quiet", "--no-ff", "--message", "Merge", change.branch)
+      main = write("tf-config/tenants/ci/instance_old.tf" => "#{kind} #{services.inspect}\n")
+      workspace = Pathname(Dir.mktmpdir(nil, workspaces))
+      git("clone", "--quiet", github.to_s, workspace.join("repo").to_s)
+      log = instance_double(RunLog)
+      allow(job).to receive_messages(git: instance_double(Runs::Command).tap { |tool| allow(tool).to receive(:run) { |argv, chdir:, stdout_to:, **| system(*argv, chdir:, out: stdout_to) && 0 } }, base_env: {})
+      job.send(:moved_inputs, change, main, log, workspace)
+    ensure
+      change.destroy!
+      git("reset", "--quiet", "--hard", "main~2")
+      git("branch", "--quiet", "--delete", "--force", "console/change-1")
+    end
+    %w[request rebuild].each do |kind|
+      expect(changed.call(kind, "cloudflare_tunnel: {}\n")).to eq([ "tf-config/tenants/ci/instance_old.tf" ]), kind
+      expect(changed.call(kind, "docker: {}\n")).to eq([]), kind
+      expect(changed.call(kind, nil.to_s)).to eq([ "tf-config/tenants/ci/instance_old.tf" ]), "#{kind}, a file that says nothing"
+      expect(changed.call(kind, "{ not: yaml\n")).to eq([ "tf-config/tenants/ci/instance_old.tf" ]), "#{kind}, a file that can't be read"
+    end
+    expect(changed.call("resize", "cloudflare_tunnel: {}\n")).to eq([])
+  end
+
   it "asks again when git can't compare the two, and for a plan from before this was kept" do
     change = proposed("shop", 1)
     write("README.md" => "y\n")
