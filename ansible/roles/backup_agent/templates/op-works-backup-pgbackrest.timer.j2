@@ -1,9 +1,11 @@
-# Written by the console's backup_agent role (ADR 0018): full on Sundays, differential on the other days, at {{ backup_agent_at }} UTC.
+# Written by the console's backup_agent role (ADR 0018): full on Sundays, differential on the other days, at {{ backup_agent_at }} {{ backup_agent_zone }}.
 [Unit]
 Description=op-works database backup, pgBackRest {{ item.type }}
 
 [Timer]
-OnCalendar={{ 'Sun' if item.type == 'full' else 'Mon..Sat' }} *-*-* {{ backup_agent_at }}:00 UTC
+{% for when in backup_agent_at | backup_on_calendar(item.type, backup_agent_zone) %}
+OnCalendar={{ when }}
+{% endfor %}
 Persistent=true
 RandomizedDelaySec=300
 

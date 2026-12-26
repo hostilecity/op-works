@@ -23,6 +23,7 @@ Rails.application.routes.draw do
   # authenticator without recovery codes is reset on the console VM (bin/rails second_factor:reset).
   scope "account", controller: "second_factors" do
     get "", action: :show, as: :account
+    patch "time-zone", action: :change_time_zone, as: :time_zone
     get "second-factor/setup", action: :setup, as: :setup_second_factor
     post "second-factor/setup", action: :enrol
     post "second-factor/verify", action: :verify, as: :verify_second_factor

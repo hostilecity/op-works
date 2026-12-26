@@ -115,7 +115,7 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
                                                          "Size 19.9 GB 4 databases · +1.93 GB in 90 days", "Data checksums Off Set when the cluster was made" ])
 
     backups = words(page.at_css("section#backups"))
-    expect(backups).to include("Up to date. Can restore to any moment since Sun 22 Nov 02:00 UTC.", "WAL last archived about 8 hours ago.", "Last backup Differential, today 02:06 UTC 1.68 GB, took 6 min 12 s",
+    expect(backups).to include("Up to date. Can restore to any moment since Sun 22 Nov 02:00 UTC .", "WAL last archived about 8 hours ago.", "Last backup Differential, today 02:06 UTC 1.68 GB, took 6 min 12 s",
                                "Last full Sun 13 Dec 02:41 UTC 16.7 GB, took 41 min", "Next Tomorrow 02:00 UTC Differential", "Restore test Passed Mon 14 Dec 06:52",
                                "jobs, invoices, users counted", "Method pgBackRest", "Kept 4 full backups, about 4 weeks", "gs://hostilecity-backups/pgbackrest/shadetree",
                                "Encryption Encrypted (AES-256, pgBackRest)")

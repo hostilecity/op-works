@@ -272,6 +272,8 @@ jobs:
         with:
           persist-credentials: false
       - run: sudo python3 ansible/tests/real_volume_unmount.py
+      # The backup timers in a time zone, read by the systemd of each distribution an instance can have (LOCAL-TIME).
+      - run: python3 ansible/tests/real_backup_timers.py debian:13 ubuntu:26.04
       # Growing a system disk, on loop devices with every layout, killed after each of its steps (SYSTEM-DISK-GROW).
       - run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends lvm2 xfsprogs
       - run: sudo OPW_NEED_LVM=1 python3 ansible/tests/real_system_disk.py

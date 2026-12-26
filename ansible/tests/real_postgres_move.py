@@ -33,6 +33,7 @@ BACKUPS = """- hosts: postgres
     dockerfile: "{{ (lookup('file', role ~ '/tasks/pgbackrest.yml') | from_yaml | selectattr('name', 'search', 'Dockerfile$') | first).vars.backup_agent_dockerfile_text }}"
     backup_agent_folder: here
     backup_agent_at: "03:00"
+    backup_agent_zone: UTC
   tasks:
     - become: true
       file: {path: "{{ item.path }}", state: directory, owner: "{{ item.owner }}", group: "{{ item.owner }}", mode: "0700"}
@@ -131,7 +132,7 @@ class RealMoveTest(unittest.TestCase):
     def play(self, file, variables, check=True):
         inventory = self.dir / "hosts.json"
         inventory.write_text(json.dumps({group: {"hosts": {"here": {"ansible_connection": "local", "ansible_python_interpreter": "/usr/bin/python3"}}} for group in ("postgres", "backup_agent")}))
-        env = dict(os.environ, ANSIBLE_CONFIG=str(self.dir / "ansible.cfg"), ANSIBLE_ROLES_PATH=str(ANSIBLE / "roles"), ANSIBLE_CALLBACK_RESULT_FORMAT="json", ANSIBLE_NOCOLOR="1", OP_WORKS_PGBACKREST_PASSPHRASE="only-for-this-test-" * 2)
+        env = dict(os.environ, ANSIBLE_CONFIG=str(self.dir / "ansible.cfg"), ANSIBLE_ROLES_PATH=str(ANSIBLE / "roles"), ANSIBLE_FILTER_PLUGINS=str(ANSIBLE / "filter_plugins"), ANSIBLE_CALLBACK_RESULT_FORMAT="json", ANSIBLE_NOCOLOR="1", OP_WORKS_PGBACKREST_PASSPHRASE="only-for-this-test-" * 2)
         (self.dir / "ansible.cfg").write_text("")
         try:
             done = sh("ansible-playbook", "-i", inventory, "--limit", "here", "--extra-vars", json.dumps(variables), file, check=False, cwd=ANSIBLE, env=env, timeout=780)

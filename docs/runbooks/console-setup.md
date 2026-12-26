@@ -187,7 +187,7 @@ The `backup_agent` service backs up an instance's databases to a Cloud Storage b
 7. **Turn backups on for an instance.** They're part of PostgreSQL: choose them when you install it, or on its **PostgreSQL** tab, **Backups**, **Edit settings**:
    - **Method:** `pg_dump` for small databases; `pgbackrest` for large ones or point-in-time restores. pgBackRest restarts postgres once, on a postgres image with pgBackRest in it.
    - **Databases:** the app's own, not `*_queue`, `*_cache` or `*_cable`.
-   - **How often** (pg_dump only) and **At (UTC)**. pgBackRest runs a full backup on Sundays and a differential on other days, at that time.
+   - **How often** (pg_dump only) and **At**, in your own time zone all year; one set before schedules had a zone stays in UTC until you choose yours beside it. pgBackRest runs a full backup on Sundays and a differential on other days, at that time.
    - **Full backups kept** (pgBackRest only, 4 if blank).
 
    Approve the pull request as usual. Check the VM with `systemctl list-timers 'op-works-backup*'`; after the first run, `/var/lib/op-works-backup/succeeded` has a line per backup, and objects appear in the bucket.

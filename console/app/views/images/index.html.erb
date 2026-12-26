@@ -16,7 +16,7 @@
         <div><dt>New instances use</dt><dd><%= default ? link_to(image_name(default), image_path(default)) : "None yet" %></dd></div>
         <div><dt>Last built</dt><dd><%= built_at ? image_day(built_at) : "Never" %></dd></div>
         <% if family.enabled? %>
-          <div><dt>Next build</dt><dd><%= tag.time(@next_build_at.strftime("%A, %-d %B"), datetime: @next_build_at.iso8601, title: clock(@next_build_at)) %></dd></div>
+          <div><dt>Next build</dt><dd><%= local_time(@next_build_at, :day) %></dd></div>
         <% end %>
         <div><dt>Instances</dt><dd><%= @instances[family.key].to_i %></dd></div>
       </dl>

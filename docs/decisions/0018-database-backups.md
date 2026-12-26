@@ -43,3 +43,11 @@ Rejected:
 - **pgBackRest's passphrase is derived from the folder's name,** so the repository stays readable and no new full backup is needed.
 - **No other instance takes that name while its backups go there:** a new one's would go to the same folder.
 - Turning the backups off and on again starts a new folder, under the name the instance has then.
+
+## Amendment: a schedule in a time zone (LOCAL-TIME; owner, 2026-12-26)
+
+The owner decided that a schedule keeps its local time all year, and that on the night when the clocks skip its hour it runs once, an hour later. How that is done is design:
+
+- **The services file holds the zone** (`backup_agent`'s `zone`, an IANA name). Without one the time is in UTC, so a schedule from before keeps its timer as it was.
+- **The timer names the zone, and each night it would miss has a line of its own.** systemd runs a time that comes twice once, at the first, but skips a night that hasn't that time, and with it a weekly timer's week. The role writes those nights in UTC, to 2050, from the zone's rules. CI has the systemd of Debian 13 and Ubuntu 26.04 read them.
+- **The month's first pg_dump,** which also goes to `monthly/`, is by the day in the schedule's zone.

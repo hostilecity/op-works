@@ -14,8 +14,9 @@ module Runs
 
     MARKER = "OP_WORKS_BACKUPS ".freeze
     READS_REPORTS = true
-    # How old a policy's newest backup may be before it is overdue: its interval and a margin for a late run.
-    ALLOWED_AGE = { "daily" => 26.hours, "weekly" => 8.days, "monthly" => 32.days, "pgbackrest" => 26.hours }.freeze
+    # How old a policy's newest backup may be before it is overdue: its interval, the hour more when clocks go back
+    # (LOCAL-TIME), and a margin for a late run.
+    ALLOWED_AGE = { "daily" => 27.hours, "weekly" => 8.days, "monthly" => 32.days, "pgbackrest" => 27.hours }.freeze
     TIMERS = { "pg_dump" => %w[op-works-backup.timer], "pgbackrest" => %w[op-works-backup-full.timer op-works-backup-diff.timer] }.freeze
 
     def execute(run, log)

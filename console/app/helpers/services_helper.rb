@@ -43,7 +43,7 @@ module ServicesHelper
   # What a field for an input says under it, by the input's type.
   def service_input_hint(spec)
     { "identifiers" => "Names separated by commas.", "labels" => "Labels separated by commas.", "secret" => "The name of a service secret (Settings, Service secrets), never the value.",
-      "subnet24" => "A private /24, such as 172.30.5.0/24.", "repository" => "owner/name.", "time" => "UTC, as HH:MM. #{spec['description']}".strip,
+      "subnet24" => "A private /24, such as 172.30.5.0/24.", "repository" => "owner/name.", "time" => "As HH:MM. #{spec['description']}".strip,
       "count" => "A whole number. #{spec['description']}".strip }.fetch(spec["type"], spec["description"].to_s)
   end
 

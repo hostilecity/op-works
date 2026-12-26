@@ -22,7 +22,7 @@ RSpec.describe "Which routes need a second factor" do
     },
     "runs again what was approved, or a restart or upkeep confirmed in its dialog" => { "instances" => %w[install_services rebuild_volumes restart_services restart_runner prune_docker], "change_requests" => %w[retry_rename], "disks" => %w[mount], "instance_disks" => %w[grow_filesystem remove_old_copy], "postgres" => %w[maintain] },
     "is the console's own list, and changes nothing outside it" => { "instances" => %w[expose unexpose], "instance_types" => %w[create update destroy] },
-    "is the session's own, or sets up the authenticator itself" => { "sessions" => %w[destroy], "second_factors" => %w[enrol ask_again] },
+    "is the session's own, or sets up the authenticator itself" => { "sessions" => %w[destroy], "second_factors" => %w[enrol ask_again change_time_zone] },
     "has a credential of its own, or is gone" => { "deploys" => %w[pause resume], "old_paths" => %w[gone] }
   }
   names = ->(lists) { lists.flat_map { |controller, actions| actions.map { "#{controller}##{_1}" } } }

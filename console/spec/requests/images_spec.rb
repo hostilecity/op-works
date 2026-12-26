@@ -253,6 +253,9 @@ RSpec.describe "Images", :signed_in, type: :request do
       get images_path
       expect(builds.values.map(&:first)).to eq([ "Yesterday", "Tuesday", "13 December", "1 December 2025" ])
       expect(facts_of("debian13")).to include("Next build" => "Sunday, 3 January", "Instances" => "2")
+      Operator.sole.update!(time_zone: "America/New_York")
+      get images_path
+      expect(facts_of("debian13")).to include("Next build" => "Saturday, 2 January") # 22:00 there
       expect(family("debian13").css("time").last["title"]).to eq("3 Jan 03:00 UTC")
     end
 

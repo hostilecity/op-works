@@ -116,7 +116,7 @@ class VmRequest
   def self.image_set? = image[:ovf_path].to_s.match?(Generated::InstanceFile::IMAGE)
 
   # The Services step's fields: selected ({ role => "1" }), inputs ({ role => { input => text } }) and backups (method,
-  # interval, at), as ServicesRequest takes them.
+  # interval, at, zone), as ServicesRequest takes them.
   def services=(form)
     form = form.to_h.stringify_keys
     @service_selected = form["selected"].to_h.select { |_, on| on.to_s == "1" }.keys.map(&:to_s)
@@ -125,7 +125,7 @@ class VmRequest
     # The step's one select says the method and, for pg_dump, how often ("pg_dump:weekly").
     @backup_choice = backups.delete("choice")
     method, interval = @backup_choice.to_s.split(":", 2)
-    @service_backups = backups.slice(*ServicesRequest::BACKUP_DEFAULTS.keys).merge({ "method" => method.presence, "interval" => interval.presence }.compact)
+    @service_backups = backups.slice(*ServicesRequest::BACKUP_DEFAULTS.keys, "zone").merge({ "method" => method.presence, "interval" => interval.presence }.compact)
   end
 
   # The catalog as the worker last recorded it from main, or nil before a plan has recorded one.

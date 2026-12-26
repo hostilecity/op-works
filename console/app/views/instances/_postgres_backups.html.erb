@@ -20,7 +20,7 @@
         <% elsif check.state == "ok" %>
           <strong>Up to date.</strong>
           <small>
-            <% if (from = check.details&.dig("restore_from")) %>Can restore to any moment since <%= Time.zone.parse(from).utc.strftime("%a %-d %b %H:%M UTC") %>.<% end %>
+            <% if (from = check.details&.dig("restore_from")) %>Can restore to any moment since <%= local_time(Time.zone.parse(from), :weekday) %>.<% end %>
             <% if (archived = check.details&.dig("last_archived_at")) %>WAL last archived <%= time_ago_in_words(Time.zone.parse(archived)) %> ago.<% end %>
           </small>
         <% else %>
@@ -36,24 +36,25 @@
         <% last = backups.last %>
         <% full = backups.reverse.find { _1["type"] == "full" } %>
         <div><dt>Last backup</dt>
-          <dd><% if last %><%= { "full" => "Full", "diff" => "Differential", "incr" => "Incremental" }.fetch(last["type"], last["type"].to_s.capitalize) %>, <%= pg_day(Time.zone.parse(last["at"])) %> <small><%= pg_bytes(last["bytes"]) %><%= ", took #{pg_duration(last['seconds'])}" if last["seconds"] %></small><% else %>None yet<% end %></dd></div>
+          <dd><% if last %><%= { "full" => "Full", "diff" => "Differential", "incr" => "Incremental" }.fetch(last["type"], last["type"].to_s.capitalize) %>, <%= local_time(Time.zone.parse(last["at"]), :near) %> <small><%= pg_bytes(last["bytes"]) %><%= ", took #{pg_duration(last['seconds'])}" if last["seconds"] %></small><% else %>None yet<% end %></dd></div>
         <div><dt>Last full</dt>
-          <dd><% if full %><%= pg_day(Time.zone.parse(full["at"])).upcase_first %> <small><%= pg_bytes(full["bytes"]) %><%= ", took #{pg_duration(full['seconds'])}" if full["seconds"] %></small><% else %>None in the last five<% end %></dd></div>
+          <dd><% if full %><%= local_time(Time.zone.parse(full["at"]), :near, capital: true) %> <small><%= pg_bytes(full["bytes"]) %><%= ", took #{pg_duration(full['seconds'])}" if full["seconds"] %></small><% else %>None in the last five<% end %></dd></div>
       <% else %>
         <% dumps = check&.details.to_h.values.select { _1.is_a?(Hash) && _1["at"] } %>
         <div><dt>Last backup</dt>
-          <dd><% if dumps.any? %><%= pg_day(Time.zone.parse(dumps.map { _1["at"] }.max)).upcase_first %> <small>pg_dump, <%= pg_bytes(dumps.sum { _1["bytes"].to_i }) %>, <%= pluralize(dumps.size, "database") %>, encrypted</small><% else %>None yet<% end %></dd></div>
+          <dd><% if dumps.any? %><%= local_time(Time.zone.parse(dumps.map { _1["at"] }.max), :near, capital: true) %> <small>pg_dump, <%= pg_bytes(dumps.sum { _1["bytes"].to_i }) %>, <%= pluralize(dumps.size, "database") %>, encrypted</small><% else %>None yet<% end %></dd></div>
       <% end %>
-      <% next_at, next_what = pg_next_backup(inputs) %>
-      <div><dt>Next</dt><dd><%= pg_day(next_at).upcase_first %> <small><%= next_what.sub(/\A(?!pg_)./, &:upcase) %></small></dd></div>
+      <% schedule = BackupSchedule.new(inputs) %>
+      <% next_at = schedule.next_at %>
+      <div><dt>Next</dt><dd><%= local_time(next_at, :near, capital: true) %> <small><%= schedule.kind_at(next_at) %></small></dd></div>
     </dl>
-    <% tested = capture do %><% if test %><%= test.state == "ok" ? "Passed" : tag.b("Failed", class: "bad") %> <%= test.checked_at.utc.strftime("%a %-d %b %H:%M") %><%= ", #{Array(inputs["restore_tables"]).join(', ')} counted" if test.state == "ok" && Array(inputs["restore_tables"]).any? %> · <%= link_to "result", instance_path(instance, tab: "postgres", dialog: "restore_test", anchor: "backups"), class: "lk" %><% else %>None yet: one runs weekly<% end %><% end %>
+    <% tested = capture do %><% if test %><%= test.state == "ok" ? "Passed" : tag.b("Failed", class: "bad") %> <%= local_time(test.checked_at, :weekday) %><%= ", #{Array(inputs["restore_tables"]).join(', ')} counted" if test.state == "ok" && Array(inputs["restore_tables"]).any? %> · <%= link_to "result", instance_path(instance, tab: "postgres", dialog: "restore_test", anchor: "backups"), class: "lk" %><% else %>None yet: one runs weekly<% end %><% end %>
     <%= render layout: "shared/setting", locals: { title: "Restore test", state: tested } do %><%= data_move_stopped || button_to("Test restore", test_restore_instance_path(instance), class: "bs") unless data_moving %><% end %>
     <% checked = capture do %><% if check&.run %><%= link_to "#{time_ago_in_words(check.checked_at)} ago", run_path(check.run), class: "lk" %><% else %>Not yet<% end %><% end %>
     <%= render layout: "shared/setting", locals: { title: "Checked", state: checked } do %><%= button_to "Check backups now", check_backups_instance_path(instance), class: "bs" unless data_moving %><% end %>
     <% kept = (inputs["keep_full"].presence || 4).to_i %>
     <%= render layout: "shared/setting", locals: { title: "Schedule",
-          state: pgbackrest ? "Daily at #{inputs['at']} UTC, full on Sundays, kept about #{pluralize(kept, 'week')}" : "#{(inputs['interval'] || 'daily').capitalize} at #{inputs['at']} UTC" } do %>
+          state: pgbackrest ? "Daily at #{schedule.words}, full on Sundays, kept about #{pluralize(kept, 'week')}" : "#{(inputs['interval'] || 'daily').capitalize} at #{schedule.words}" } do %>
       <%= link_to "Edit schedule", settings, id: "pg_backup_settings", class: "bs" unless data_moving %>
     <% end %>
     <%= render layout: "shared/setting", locals: { title: "Restore", state: "To a new database, or over one that is there" } do %>
