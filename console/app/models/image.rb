@@ -58,6 +58,22 @@ class Image < ApplicationRecord
     end
   end
 
+  # Why a build of a family that is off can't start now, or nil: it gives way to the weekly families' builds, and what the
+  # worker signs in with must be set up.
+  def self.unready(family)
+    ahead = Run.where(job_type: "image_build", state: %w[queued running]).order(:id).filter_map { ImageFamilies[_1.parameters["image"]] }.find(&:enabled?)
+    return "#{ahead.label} is building. Build #{family.label} when it's done." if ahead
+
+    missing = Runs::ImageBuildJob::NEEDED.map { Integration.for(_1) }.reject(&:set_up?).map(&:label)
+    "Set up #{missing.to_sentence} in Settings first." if missing.any?
+  end
+
+  # A family's last build when it failed before it made an image, so nothing else on Images shows it, or nil.
+  def self.unstarted_build(family)
+    last = Run.where(job_type: "image_build").where("parameters ->> 'image' = ?", family.to_s).order(:id).last
+    last if last&.state == "failed" && !exists?(build_run_id: last.id)
+  end
+
   # When the weekly builds start next: Sundays at 03:00 UTC (config/recurring.yml's build_image).
   def self.next_build_at(now = Time.current)
     start = now.utc.beginning_of_week(:sunday) + 3.hours
@@ -69,6 +85,9 @@ class Image < ApplicationRecord
 
   # The image Request a VM creates a family's VMs from: its last promoted (FR-3.3), or nil before any is.
   def self.default(family) = built.current.of_family(family).where.not(promoted_at: nil).order(promoted_at: :desc, id: :desc).first
+
+  # The same for what may be made from it: nil while the family is off.
+  def self.offered(family) = (default(family) if ImageFamilies[family]&.enabled?)
 
   # How long an unused build is kept (console.yml image_retention_weeks, default 8).
   def self.retention = Rails.configuration.x.console.fetch(:image_retention_weeks, 8).to_i.weeks
@@ -87,8 +106,9 @@ class Image < ApplicationRecord
   end
 
   # Built, current images to retire now: not their family's default, not its newest built, no longer in use, and older
-  # than the retention.
-  def self.retirable(now: Time.current)
+  # than the retention. family: only that one's.
+  def self.retirable(family: nil, now: Time.current)
+    built = family ? self.built.of_family(family) : self.built
     keep = built.current.distinct.pluck(:family).flat_map { [ default(_1)&.id, built.current.of_family(_1).order(built_at: :desc, id: :desc).first&.id ] }.compact
     in_use = paths_in_use
     built.current.where.not(id: keep).where(built_at: ..(now - retention)).reject { in_use.include?(_1.ova_path) }
@@ -104,7 +124,7 @@ class Image < ApplicationRecord
     self.class.transaction do
       self.class.lock_use!
       lock!
-      next false unless VERSION.match?(version) && self.class.retirable(now:).include?(self)
+      next false unless VERSION.match?(version) && self.class.retirable(family:, now:).include?(self)
 
       update!(retired_at: now)
       Audit.record(actor: Audit::SYSTEM, action: Audit::Actions::IMAGE_RETIRED, target: self, changes: { "ova_path" => [ ova_path, nil ] })
@@ -121,8 +141,11 @@ class Image < ApplicationRecord
 
   def retired? = retired_at.present?
 
-  # Built, not retired, not the default: what an operator may promote.
-  def candidate? = built? && !retired? && promoted_at.nil?
+  # Built, not retired, not the default, of a family that is on: what an operator may promote.
+  def candidate? = built? && !retired? && promoted_at.nil? && offered?
+
+  # Whether its family is on, so that instances may be made from it.
+  def offered? = ImageFamilies[family]&.enabled? || false
 
   # Makes this image the default for new requests (FR-3.3), audited. The caller checked a second factor: promoting
   # is an approval (FR-S.2). Returns false when it isn't a candidate any more.

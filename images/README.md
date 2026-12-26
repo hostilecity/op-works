@@ -69,7 +69,9 @@ The console records the build's facts on its Images page: the Debian release, th
 - **Network:** `generalize.sh` writes `/etc/netplan/01-homelab.yaml`, DHCP on any `en*` card.
 - **Test boot:** the worker also checks that the host can't read the VM's user data any more.
 
-Its builds are off in the console (`ImageFamilies::BUILDS`). [docs/runbooks/ubuntu-image.md](../docs/runbooks/ubuntu-image.md) is for the first one. The Ubuntu spike workflow installs from this template in a VM and fails when the image isn't right (`spike-ubuntu2604/ci.py`, `WANTED`).
+The family is off (`enabled: false`), so Sunday's schedule leaves it out and its images can't be promoted or used. Images, **Build now** still builds one when asked. Such a build gives way to Debian's: it isn't started while one of Debian's is queued or running, and Debian's never waits for it. It needs 20 GB free on the worker's volume, its own 12 and Debian's 8.
+
+[docs/runbooks/ubuntu-image.md](../docs/runbooks/ubuntu-image.md) is for the first one. The Ubuntu spike workflow installs from this template in a VM and fails when the image isn't right (`spike-ubuntu2604/ci.py`, `WANTED`).
 
 `ansible/tests/test_image_scripts.py` holds the shared scripts to what they do on Debian, command by command.
 

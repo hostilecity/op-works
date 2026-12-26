@@ -68,6 +68,8 @@ The weekly schedule queues one build per enabled family, Debian first. "Build no
 
 Builds run one at a time because `Runs::ImageBuildJob` gets a concurrency limit of one (Solid Queue's `limits_concurrency`, keyed `image_build`, lasting longer than a build and its test boot), not because of the `images.build` advisory lock: that lock only guards queueing. `Image.build!` refuses a second build for the same family, and queues one for another family, which waits; it is never skipped. Each family keeps its own version sequence (`ubuntu2604-2026-w49`).
 
+*(Proposed, not decided: a family that is off can be built by hand from Images, outside this limit, so that it never holds up a weekly build. UBI-TEMPLATE's spec has the details.)*
+
 ### 3. Ubuntu is installed by autoinstall, served like the preseed
 
 `images/ubuntu2604/ubuntu2604.pkr.hcl` boots the live ISO in BIOS mode, like Debian. GRUB's boot line gets `autoinstall ds=nocloud;s=http://<preseed server>/<random>/`. The worker writes `user-data` and `meta-data` into a random folder on the existing `preseed` accessory (P3-BUILD), and removes them when the build ends; the worker's start-up sweep also removes any such folder left by a killed build. Hand builds use Packer's HTTP server, as for Debian.

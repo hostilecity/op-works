@@ -275,15 +275,28 @@ RSpec.describe Runs::ImageBuildJob do
     expect(lines(unreachable).last).to include("couldn't read Debian's SHA256SUMS")
   end
 
-  it "builds one family's image at a time, and refuses a family whose builds haven't arrived yet (ADR 0020)" do
-    expect(described_class.parameter_schema.validate({ "image" => "ubuntu2604" }).last).to eq("image" => "must be one of debian13")
-    expect(described_class.new.concurrency_key).to eq("Runs::ImageBuildJob/image_build")
-    allow(ImageFamilies).to receive(:enabled_keys).and_return(%w[debian13 ubuntu2604])
+  it "builds the weekly families one at a time, and one that is off beside them (ADR 0020)" do
+    expect(described_class.parameter_schema.validate({ "image" => "arch" }).last).to eq("image" => "must be one of debian13, ubuntu2604")
     ubuntu = Image.build!(family: "ubuntu2604", actor: operator)
-    described_class.perform_now(ubuntu.id)
-    expect(ubuntu.reload.failure_reason).to eq("refused")
-    expect(lines(ubuntu).last).to include("Ubuntu 26.04 LTS builds arrive with UBI-TEMPLATE")
-    expect(Image.count).to eq(0)
+    expect(described_class.new(run.id).concurrency_key).to eq("Runs::ImageBuildJob/image_build")
+    expect(described_class.new(ubuntu.id).concurrency_key).to eq("Runs::ImageBuildJob/image_build:ubuntu2604")
+    allow(ImageFamilies).to receive(:enabled_keys).and_return(%w[debian13 ubuntu2604])
+    expect(described_class.new(ubuntu.id).concurrency_key).to eq("Runs::ImageBuildJob/image_build")
+  end
+
+  it "never makes Debian's build wait for one of a family that is off, which waits for Debian's" do
+    ubuntu = Image.build!(family: "ubuntu2604", actor: operator)
+    ubuntu.update_columns(state: "running", started_at: Time.current, heartbeat_at: Time.current)
+    run # queued
+    expect { described_class.perform_now(run.id) }.not_to have_enqueued_job(described_class)
+    expect(run.reload.state).to eq("succeeded")
+    expect(image).to have_attributes(family: "debian13", state: "built")
+    expect(ubuntu.reload.state).to eq("running") # nor ended for it
+
+    ubuntu.update_columns(state: "queued", started_at: nil)
+    run.update_columns(state: "running", finished_at: nil)
+    expect { described_class.perform_now(ubuntu.id) }.to have_enqueued_job(described_class).with(ubuntu.id)
+    expect(ubuntu.reload.state).to eq("queued")
   end
 
   it "keeps a build queued, tried again later, while another family's build is running" do
@@ -357,7 +370,7 @@ RSpec.describe Runs::ImageBuildJob do
     expect(cache.join("debian13/current.iso")).to exist
   end
 
-  # UBI-TEMPLATE. No Ubuntu build is offered yet (ImageFamilies::BUILDS).
+  # UBI-TEMPLATE. The family is off: only Build now builds it.
   describe "Ubuntu 26.04" do
     let(:signed) { file_fixture("ubuntu_sums") }
     let(:base) { "https://releases.ubuntu.com/26.04" }
@@ -373,10 +386,9 @@ RSpec.describe Runs::ImageBuildJob do
     def build = Image.build!(family: "ubuntu2604", actor: operator).tap { described_class.perform_now(_1.id) }.reload
 
     before do
-      stub_const("ImageFamilies::BUILDS", %w[debian ubuntu])
       stub_const("Runs::ImageSource::Ubuntu::FINGERPRINT", "6DB53019418D436D0C1FE3A0EF67AF19097A0424")
-      allow(ImageFamilies).to receive(:enabled_keys).and_return(%w[debian13 ubuntu2604])
-      FileUtils.mkdir_p(fake.join("files/images/ubuntu2604/http"))
+      FileUtils.mkdir_p([ fake.join("files/images/ubuntu2604/http"), fake.join("files/images/scripts") ])
+      fake.join("files/images/scripts/wait-first-boot.sh").write("#!/bin/sh\n")
       fake.join("files/images/ubuntu2604/ubuntu2604.pkr.hcl").write("# the template\n")
       fake.join("files/images/ubuntu2604/http/user-data.pkrtpl").write("#cloud-config\nautoinstall:\n  identity:\n    password: \"${build_password_hash}\"\n")
       signed_by("signed")
@@ -427,7 +439,7 @@ RSpec.describe Runs::ImageBuildJob do
     it "says what is missing: the key, the signature, a server ISO of this release, or room for its larger ISO" do
       said = -> { lines(build).last }
       fake.join("files/images/keys/ubuntu-cdimage.gpg").delete
-      expect(said.call).to include("the repository has no images/keys/ubuntu-cdimage.gpg")
+      expect(said.call).to include("main has no images/keys/ubuntu-cdimage.gpg, which a Ubuntu 26.04 LTS build needs. Merge it, then build again")
       signed_by("signed")
       stub_request(:get, "#{base}/SHA256SUMS.gpg").to_return(status: 404)
       expect(said.call).to include("Ubuntu's SHA256SUMS.gpg answered HTTP 404")
@@ -435,7 +447,7 @@ RSpec.describe Runs::ImageBuildJob do
       stub_request(:get, "#{base}/SHA256SUMS").to_return(status: 200, body: "#{'a' * 64} *ubuntu-26.10-live-server-amd64.iso\n")
       expect(said.call).to include("no Ubuntu 26.04 live-server ISO in SHA256SUMS")
       allow(Open3).to receive(:capture2).with("df", "-Pk", anything).and_return([ "x\n/dev/sda1 1 1 #{10 * 1024 * 1024} 1% /\n", instance_double(Process::Status, success?: true) ])
-      expect(said.call).to include("has 10 GB free; Ubuntu 26.04 LTS needs 12 GB to build")
+      expect(said.call).to include("has 10 GB free; Ubuntu 26.04 LTS needs 20 GB to build, with room for a weekly build beside it: remove old OVAs")
     end
 
     it "says what to look at when the install never finished, which Packer sees only as no address" do
@@ -481,9 +493,25 @@ RSpec.describe Runs::ImageBuildJob do
       expect(lines(build).last).to include("images/ubuntu2604/x.auto.pkrvars.hcl would set build variables from git")
       auto.delete
       fake.join("files/images/ubuntu2604/http/user-data.pkrtpl").delete
-      expect(lines(build).last).to include("the repository has no images/ubuntu2604/http/user-data.pkrtpl")
+      expect(Image.sole.failure).to include("would set build variables")
+      expect(lines(build).last).to include("main has no images/ubuntu2604/http/user-data.pkrtpl, which")
       fake.join("files/images/ubuntu2604/ubuntu2604.pkr.hcl").delete
-      expect(lines(build).last).to include("the repository has no images/ubuntu2604/ubuntu2604.pkr.hcl")
+      expect(lines(build).last).to include("main has no images/ubuntu2604/ubuntu2604.pkr.hcl and images/ubuntu2604/http/user-data.pkrtpl, which")
+      expect(Image.count).to eq(1) # neither recorded an image
+      expect(tool_calls("packer")).to be_empty
+    end
+
+    it "cleans up only its own old images, and leaves Debian's to Debian's builds" do
+      old = lambda do |family|
+        Image.create!(family:, version: "#{family}-2026-w01", build_run: run, state: "built", commit_sha: "a" * 40, iso_sha256: "b" * 64, ova_sha256: "c" * 64, ova_path: "/x/#{family}.ova", built_at: 30.weeks.ago).tap do
+          Image.create!(family:, version: "#{family}-2026-w02", build_run: run, state: "built", commit_sha: "a" * 40, iso_sha256: "b" * 64, ova_sha256: "c" * 64, ova_path: "/x/#{family}-2.ova", built_at: 29.weeks.ago)
+        end
+      end
+      debian, ubuntu = old.call("debian13"), old.call("ubuntu2604")
+      expect(build.state).to eq("succeeded")
+      expect([ debian, ubuntu ].map { _1.reload.retired? }).to eq([ false, true ])
+      described_class.perform_now(run.id)
+      expect(debian.reload).to be_retired
     end
 
     it "never puts an Ubuntu Pro token in an image (ADR 0022)" do

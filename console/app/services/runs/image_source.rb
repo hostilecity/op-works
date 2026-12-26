@@ -22,6 +22,9 @@ module Runs
       Iso.new(version: found[:version], sha256: found[:sha256], url: url(found[:version]))
     end
 
+    # What a build reads of the repository beside its template, from the template's folder.
+    def needs = [ template ]
+
     # What the test boot is told of the family, past its own defaults (tf-config/test-boot): none for Debian's.
     def test_boot_vars = []
 
@@ -100,6 +103,8 @@ module Runs
       def test_boot_vars = [ "-var=guest_id=#{family.guest_id}", "-var=archives=#{ARCHIVES.to_json}" ]
 
       def checks_user_data? = true
+
+      def needs = [ *super, "../keys/ubuntu-cdimage.gpg", "../scripts/wait-first-boot.sh" ]
 
       # The installer stops on its error, and Packer sees only that no address came.
       def stalled = "the install didn't finish. The VM's screen showed why, until it was removed. Look first at whether its network reaches #{ARCHIVES.to_sentence}: docs/runbooks/ubuntu-image.md"

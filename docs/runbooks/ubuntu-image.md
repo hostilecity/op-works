@@ -2,7 +2,7 @@
 
 What to check before the console's first Ubuntu build (UBI-TEMPLATE, #166), and what to do if it stops. **Nobody has built one on the ESXi host yet.** In CI the same template installs, and its clone starts, on every pull request that changes it.
 
-**Don't promote an Ubuntu image yet.** That waits for UBI-HARDEN and UBI-GATES.
+**An Ubuntu image can't be promoted or used yet.** That waits for UBI-HARDEN and UBI-GATES.
 
 ## Before the first build
 
@@ -14,9 +14,15 @@ What to check before the console's first Ubuntu build (UBI-TEMPLATE, #166), and 
    ssh engineer@lb.hostilecity.net 'for at in archive.ubuntu.com/80 security.ubuntu.com/80 1.ntp.ubuntu.com/4460 ntp-bootstrap.ubuntu.com/4460; do timeout 8 bash -c "exec 3<>/dev/tcp/$at" 2>/dev/null && echo "ok $at" || echo "FAIL $at"; done'
    ```
 
-   **Expect:** four `ok` lines. A `FAIL` on 80 stops the install. One on 4460 leaves the clock without NTS.
+   **Expect:** four `ok` lines. A `FAIL` on 80 stops the install. One on 4460 leaves the clock without NTS. From the second build on, the console tries the network by itself: it needs an Ubuntu image for that.
 
-The console tries the network by itself from the second build on: it needs an Ubuntu image for that.
+4. **Room on the worker.** The build stops at once, saying so, when the worker's volume has less than 20 GB free.
+
+## Start it
+
+**Images**, **Build now** on Ubuntu 26.04 LTS. It isn't in Sunday's schedule, and its image can't be used for instances. If Debian is building, wait for that. A Debian build started later runs beside it.
+
+"Build didn't start" on the card links to the reason.
 
 ## While it installs
 
