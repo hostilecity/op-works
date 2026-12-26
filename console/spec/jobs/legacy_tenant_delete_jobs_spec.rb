@@ -162,7 +162,7 @@ RSpec.describe "Legacy tenant deletion jobs" do
       plan_json(fleet_plan_with("security", "update")) # main changed after the card's reading
       change = propose(change)
       expect(change.failure).to start_with("homealert (Legacy)'s plan shows \"")
-      expect(change.failure).to end_with(%(", not "No changes.": apply main or fix its root by hand first; nothing was deleted))
+      expect(change.failure).to end_with(%(", not "No changes.": fix its root by hand first; nothing was deleted))
     end
 
     it "is refused while the folder still holds a VM's file or passes a port group, or the state can't be read" do

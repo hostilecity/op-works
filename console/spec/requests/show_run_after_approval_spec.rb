@@ -96,7 +96,7 @@ RSpec.describe "The run after approving a change", :signed_in, type: :request do
     expect(response).to redirect_to(change_request_path(change))
   end
 
-  it "says on the change's page and the run's that the apply waits for CI, and offers Reject meanwhile, which stops it" do
+  it "says on the change's page and the run's that the apply waits for CI, and offers Cancel meanwhile, which stops it" do
     said = "Waiting for CI on pull request #7: Infra CI running."
     apply = Run.create!(job_type: "apply", parameters: { "root" => "legacy/fleet", "change_request" => change.id }, root: "legacy/fleet", state: "running",
                         started_at: 1.minute.ago, summary: said, ci_wait: { "state" => "pending", "said" => said }, parked_until: 20.seconds.from_now,
@@ -108,6 +108,8 @@ RSpec.describe "The run after approving a change", :signed_in, type: :request do
     expect(page.at_css("#change_progress p").text.squish).to eq("Waiting for tests to pass. Nothing has been done yet.")
     expect(page.css("turbo-cable-stream-source").size).to eq(2) # live: it moves on by itself
     expect(page.at_css("#change_progress form")["action"]).to eq(reject_change_request_path(change))
+    expect(page.at_css("#change_progress button").text).to eq("Cancel") # it was approved, so it isn't rejected now
+    expect(page.at_css("#change_progress form")["data-turbo-confirm"]).to start_with("Cancel this change?")
     get run_path(apply)
     expect(card.text.squish).to eq("Part of Create stg-fleet Final checks")
     first = ChangeRequest.create!(root: "legacy/fleet", title: "Resize web-1", kind: "resize", files: [ { "write" => change.files.first["write"].merge("name" => "web-1") } ], state: "rejected", **ChangeRequest.requested_by(operator))

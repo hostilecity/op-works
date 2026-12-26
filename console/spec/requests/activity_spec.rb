@@ -104,7 +104,7 @@ RSpec.describe "Activity", :signed_in, type: :request do
     end
 
     it "filters by type, every kind being of one, and a system disk's growth a disk's" do
-      kinds = { "instances" => %w[request rename resize rebuild retire move tidy revert], "disks" => %w[volume_add volume_attach volume_grow volume_detach volume_delete], "services" => %w[services agent_version],
+      kinds = { "instances" => %w[request rename resize rebuild retire move tidy revert put_back], "disks" => %w[volume_add volume_attach volume_grow volume_detach volume_delete], "services" => %w[services agent_version],
                 "access" => %w[access access_migrate access_control access_list], "tenants" => %w[tenant tenant_root] }
       expect(kinds.values.flatten).to match_array(ChangeRequest::KINDS + ChangeRequest::LEGACY_KINDS)
       expect(ChangeList::KINDS).to eq(kinds)

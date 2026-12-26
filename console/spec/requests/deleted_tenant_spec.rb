@@ -38,6 +38,7 @@ RSpec.describe "After a tenant is deleted", :signed_in, type: :request do
       "services" => [ {}, [ listed, { "tunnel" => tunnel } ], [ services, "#{folder(key)}/instance_web-1.tunnel.tf" ] ],
       "access_control" => [ {}, [ { "access_control" => control } ], [ "#{folder(key)}/access_control_web-1.tf" ] ],
       "access_list" => [ { target_path: "access_list/office" }, [ { "access_list" => { "name" => "office", "addresses" => [ "jane@example.com" ], "roots" => [ key ] } } ], [] ],
+      "put_back" => [ { target_path: "put_back/#{key}" }, [ { "put_back" => { "name" => "web-1" } } ], [] ],
       "volume_add" => [ {}, [ { "write" => write(**{ "volumes" => [ disk ] }) } ], [ file ] ],
       "volume_attach" => [ {}, [ { "write" => write(**{ "volumes" => [ disk ] }) }, left ], [ file, volumes ] ],
       "volume_grow" => [ volume, [ left ], [ volumes ] ],

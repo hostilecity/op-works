@@ -26,6 +26,42 @@ RSpec.describe Runs::InstanceSync do
     end
   end
 
+  describe "one that was stopped or started from the console (INSTANCE-POWER)" do
+    let(:fleet) { Instance.find_by!(name: "fleet") }
+
+    before do
+      sync
+      run.update_columns(started_at: 10.minutes.ago)
+    end
+
+    def synced(**was)
+      fleet.update!(was)
+      sync
+      fleet.reload
+    end
+
+    it "isn't stopped any more once a later plan sees it running, whoever started it" do
+      expect(synced(power_state: "off", stopped_at: 1.hour.ago, stopped_by_label: "jane@example.com", power_seen_at: 1.hour.ago)).to have_attributes(power_state: "on", stopped_at: nil, stopped_by_label: nil)
+    end
+
+    it "keeps what a stop or a start saw after the plan began" do
+      expect(synced(power_state: "off", stopped_at: 5.minutes.ago, power_seen_at: 4.minutes.ago)).to have_attributes(power_state: "off", stopped_here?: true)
+    end
+
+    it "stays one that was asked to stop while that is on its way, and when the plan began before it was asked" do
+      expect(synced(stopped_at: 5.minutes.ago)).to have_attributes(power_state: "on", stopped_at: be_present)
+      Run.create!(job_type: "power", state: "running", root: "legacy/fleet", parameters: { "tenant" => "legacy/fleet", "instance" => "fleet", "turn" => "off" }, **Run.starter_columns(operator))
+      expect(synced(stopped_at: 15.minutes.ago).stopped_at).to be_present
+      Run.where(job_type: "power").delete_all
+      expect(synced(stopped_at: 15.minutes.ago, stop_owed_for: 7).stopped_at).to be_present # a change has it on, and stops it again
+      expect(synced(stopped_at: 15.minutes.ago, stop_owed_for: nil).stopped_at).to be_nil
+    end
+
+    it "isn't a new one's under its name" do
+      expect(synced(power_state: "off", stopped_at: 1.minute.ago, power_seen_at: 1.minute.ago, removed_at: 1.minute.ago)).to have_attributes(power_state: "on", stopped_at: nil, power_seen_at: nil)
+    end
+  end
+
   it "keeps protection and the OS, marks instances gone from git and state as removed, and brings one back" do
     sync
     fleet = Instance.find_by!(name: "fleet")

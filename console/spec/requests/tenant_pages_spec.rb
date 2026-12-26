@@ -200,7 +200,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       grant = access("sandbox", network: "protected", tenant: nil)
       change(root: "legacy/shadetree", kind: "resize", state: "applied", target_path: "tf-config/projects/shadetree/instance_web.tf")
       get legacy_tenant_path("fleet", tab: "activity")
-      expect(page.at_css("nav.tabs a[aria-current=page]").text.squish).to eq("Activity2, 2 need you")
+      expect(page.at_css("nav.tabs a[aria-current=page]").text.squish).to eq("Activity, 2 need you")
       changes = page.css("section[aria-labelledby=changes_heading] .tn")
       expect(changes.map { _1.at_css(".hit")["href"] }).to eq([ grant, failed, waiting ].map { change_request_path(_1) })
       expect(changes.map { _1.at_css(".stt").text.squish }).to eq([ "Done", "Didn't finish See why", "Approve it" ])
@@ -237,7 +237,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       expect(banner).to eq([ "bad", "Services couldn't be checked", "db", instance_path(db, tab: "services") ])
       expect(page.at_css(".cap").text.squish).to include("2 of 13 places used", "4vCPU", "8 GBMemory", "80 GBDisk")
       expect(page.at_css(".cap .slots")["aria-label"]).to eq("2 of 13 places used: 2 running")
-      expect(tabs).to eq([ "Instances1, 1 needs you", "Access", "Activity", "Settings" ])
+      expect(tabs).to eq([ "Instances, 1 needs you", "Access", "Activity", "Settings" ])
       expect(names).to eq(%w[db api])
       expect(fourth).to eq([ "Backup agent", "Not read yet" ]) # no catalog read: the role's name; api's file hasn't been read
       StoredCatalog.create!(entries: { "backup_agent" => ": not yaml: [" }, commit_sha: "a" * 40, synced_at: Time.current)
@@ -281,7 +281,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
                             files: [ { "tenant_access" => { "tenant" => "web", "state" => { "tenant" => "web", **state, "rules" => state["rules"] + [ rule.("r000003", "tenant", "api", "reports") ] } } } ])
       get tenant_path("web")
       expect(connections.first.map(&:first)).to eq([ "The internet", "billing" ])
-      expect(tabs).to include("Access1, 1 needs you")
+      expect(tabs).to include("Access, 1 needs you")
     end
 
     it "says an instance's backups as its status, and counts it, but not one that is only off" do
@@ -292,7 +292,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       BackupCheck.create!(tenant: "web", name: "db", kind: "status", state: "problem", summary: "Overdue.", checked_at: Time.current)
       get tenant_path("web")
       expect(banner).to eq([ "bad", "Backup problem", "db", instance_path(db, tab: "postgres", anchor: "backups") ])
-      expect(tabs.first).to eq("Instances1, 1 needs you")
+      expect(tabs.first).to eq("Instances, 1 needs you")
       BackupCheck.delete_all
       InstanceService.delete_all
       db.update!(power_state: "off")
@@ -308,7 +308,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
       allow_any_instance_of(Tenant).to receive(:vm_count).and_return(Tenants::VM_ADDRESSES)
       get tenant_path("web")
       expect(banner).to eq([ "bad", "Change didn't finish", "Resize db", change_request_path(failed) ])
-      expect(tabs).to eq([ "Instances", "Access", "Activity2, 2 need you", "Settings" ])
+      expect(tabs).to eq([ "Instances", "Access", "Activity, 2 need you", "Settings" ])
       expect(page.at_css("button[aria-disabled=true][aria-describedby=request_refused]").text).to eq("Request instance")
       expect(page.at_css("#request_refused").text).to eq("Full: retire an instance to request another.")
     end
@@ -412,7 +412,7 @@ RSpec.describe "Tenants", :signed_in, type: :request do
     get tenant_path("old", tab: "settings")
     expect(banner).to eq([ "wait", "Waiting for you", "Continue deleting it", tenant_path("old", tab: "settings", anchor: "delete") ])
     expect(page.at_css(".ask b").text).to eq("Continue")
-    expect(tabs.last).to eq("Settings1, 1 needs you")
+    expect(tabs.last).to eq("Settings, 1 needs you")
     card = page.at_css("section#delete")
     expect(card.text).not_to include("Next:") # the list has its steps
     expect(card.css("ol li").first["aria-current"]).to eq("step")

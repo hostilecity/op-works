@@ -1,6 +1,6 @@
 # ADR 0001: Git is the source of truth
 
-- Status: Proposed; one exception made by [ADR 0023](0023-tenants-own-roots-cross-state-moves.md), approved by the owner on 2026-12-13: abandoning a half-imported move between tenants runs `terraform state rm` of exactly its import addresses, under the target root's lock, as a console run the owner starts with a second factor, followed by a reviewed Revert; **a second exception made by ACCESS-PORTS (owner's decision of 2026-12-16, option A), approved by the owner on 2026-12-16 (merged in pull requests #299 and #302; mockups #284): the ports a VM exposes live only in the console's database** (below, "Exception: exposed ports"); **a third exception made by CLOUDFLARE-ACCESS-SERVICE ([ADR 0025](0025-cloudflare-access-allow-lists.md)), approved by the owner on 2026-12-17 (mockup pull request #317): the email addresses on Cloudflare Access allow lists live only in the console's database** (below, "Exception: Cloudflare Access allow lists"); **a fourth exception made by INSTANCE-REBOOT, for the owner's approval with its build: rebooting an instance** (below, "Exception: rebooting an instance"); **a fifth exception made by INSTANCE-MAINTENANCE, for the owner's approval with its build: which instances are in maintenance** (below, "Exception: maintenance mode"); **a sixth exception, whose design the owner approved on 2026-12-23 and which is not built yet: the worker takes a volume's disk off its VM through the vSphere API** (below, "Exception: detaching a volume")
+- Status: Proposed; one exception made by [ADR 0023](0023-tenants-own-roots-cross-state-moves.md), approved by the owner on 2026-12-13: abandoning a half-imported move between tenants runs `terraform state rm` of exactly its import addresses, under the target root's lock, as a console run the owner starts with a second factor, followed by a reviewed Revert; **a second exception made by ACCESS-PORTS (owner's decision of 2026-12-16, option A), approved by the owner on 2026-12-16 (merged in pull requests #299 and #302; mockups #284): the ports a VM exposes live only in the console's database** (below, "Exception: exposed ports"); **a third exception made by CLOUDFLARE-ACCESS-SERVICE ([ADR 0025](0025-cloudflare-access-allow-lists.md)), approved by the owner on 2026-12-17 (mockup pull request #317): the email addresses on Cloudflare Access allow lists live only in the console's database** (below, "Exception: Cloudflare Access allow lists"); **a fourth exception made by INSTANCE-REBOOT, for the owner's approval with its build: rebooting an instance** (below, "Exception: rebooting an instance"); **a fifth exception made by INSTANCE-MAINTENANCE, for the owner's approval with its build: which instances are in maintenance** (below, "Exception: maintenance mode"); **a sixth exception, whose design the owner approved on 2026-12-23 and which is not built yet: the worker takes a volume's disk off its VM through the vSphere API** (below, "Exception: detaching a volume"); **a seventh exception made by INSTANCE-POWER, whose rules the owner decided on 2026-12-26: stopping and starting an instance** (below, "Exception: stopping and starting an instance"); **an amendment made by APPLY-MAIN, approved by the owner on 2026-12-26: a change made with Put it back applies `main` as it is, with no commit or pull request of its own** (below, "Amendment: applying main as it is")
 - Decision issue: DEC-01
 - Requirements: `FR-S.1`, `FR-S.2`, `FR-2.2`, `FR-2.3`, `FR-4.2`, `NFR-1`
 
@@ -43,6 +43,12 @@ Proposed on 2026-12-17 in [ADR 0025](0025-cloudflare-access-allow-lists.md) and 
 
 > **Exception: rebooting an instance (INSTANCE-REBOOT).** On an operator's request the worker asks one instance's guest to restart, through vSphere's `RebootGuest`, with no commit and no approval. It changes no configuration: git, Terraform's state and the instance's settings are the same before and after. It covers this one call: no power off, power on or reset.
 
+## Exception: stopping and starting an instance (INSTANCE-POWER; the owner's decisions of 2026-12-26)
+
+> **Exception: stopping and starting an instance (INSTANCE-POWER).** On an operator's request, with a second factor, the worker asks one instance's guest to shut down (`ShutdownGuest`) or turns the instance on (`PowerOnVM_Task`), with no commit and no approval. It covers these two calls: no power off and no reset. That an instance was stopped from the console, when and by whom is kept only in the console's database, and cleared once the instance is seen running. Git doesn't say whether an instance should run, and Terraform's plans don't compare it. Lost without the console: which instances are off on purpose. They then count as needing the owner.
+>
+> The vSphere provider turns an instance on at the end of every update. When an apply finds one off, the worker stops it again in a run of its own, the same way. After a rebuild that is once the new instance's services are installed.
+
 ## Exception: maintenance mode (INSTANCE-MAINTENANCE, for the owner's approval)
 
 > **Exception: maintenance mode (INSTANCE-MAINTENANCE).** Which instances are in maintenance is kept in a file on the tunnel's instance, with a copy in the console's database, and never in git. Turning it on or off changes cloudflared's configuration there with no commit and no approval. It can only send a hostname that an approved change already routes to one fixed page on that instance, and back. DNS, access rules and Cloudflare are not touched. Lost without the console: who turned it on.
@@ -55,3 +61,23 @@ The owner chose "the console detaches for you" on 2026-12-22, after a hand test 
 - **Git still comes first.** The change is a pull request with an approval, as any other. The worker takes the disk off only once it is merged and main says the volume is unattached. Terraform applies nothing for it, but an empty plan that saves what it read.
 - **Terraform state is still never written by the console,** other than by Terraform's own apply.
 - The worker's shutdown and power-on around a Grow or a rebuild (ADR 0017) change a VM's power, not its configuration, and are as they were.
+
+## Amendment: applying main as it is (APPLY-MAIN; owner, 2026-12-26)
+
+The owner approved on 2026-12-26 that a change made with **Put it back** has no commit of its own:
+
+> **Amendment: applying main as it is (APPLY-MAIN).** The worker may apply a tenant's root from `main` with no new commit and no pull request, when an operator asks for it with **Put it back** and approves its plan. Git doesn't change; what differs from it does.
+
+What he decided the same day:
+
+- **It still needs his approval and his code,** as any change does (FR-S.2).
+- **It covers the whole tenant,** and lists every difference before he approves.
+- **Not for a merged change that was never applied:** that one has Try again on its own page.
+- **Network rules come later.**
+
+How it is built, which is design and not his decision:
+
+- **Why it is needed:** the decision above has every change begin with a commit. This one begins with a difference: something was changed outside the console, or `main` was edited and never applied. Until now that meant a `terraform apply` from a laptop, with none of the console's checks.
+- **The approval binds to the plan.** The apply plans `main` again and applies only the approved plan (FR-S.2).
+- **Safety refusals:** it never deletes, replaces or forgets anything; never creates an instance or a disk, which would come back empty; and doesn't change an instance that is off, which the provider would turn on.
+- **`main` ahead of what was applied:** when no change of the console's is responsible, the plan includes it, and the change's page says so.

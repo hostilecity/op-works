@@ -162,6 +162,12 @@ module Runs
     # Of those, the VMs whose power goes off only for a grow and which are off already: the worker leaves them off.
     def off_already = growing_attached_volumes.select { attached_volumes.dig(_1.path, :power_state) == "off" }.map(&:instance).uniq
 
+    # The VMs the plan changes in place, or makes again, that are off. The provider turns each on once it has, whatever it was
+    # before; the worker stops it again (Runs::ApplyJob#left_off).
+    def found_off
+      managed_changes.select { _1["type"] == "vsphere_virtual_machine" && (Array(_1.dig("change", "actions")) & %w[update create]).any? && _1.dig("change", "before", "power_state") == "off" }.map { vm_name(_1) }.compact.uniq
+    end
+
     # The volumes the plan grows while they are attached to a VM: the worker powers each VM off for the apply.
     def growing_attached_volumes = volumes.select { _1.instance && _1.actions == %w[update] && _1.planned_gb.to_i > _1.recorded_gb.to_i }
 
@@ -362,6 +368,34 @@ module Runs
     # The managed resources the root's state held when it was planned (prior_state), by address: none for a root that
     # holds nothing, such as a new tenant's empty root (TENANT-CREATE), whose data sources aren't counted.
     def state_resources = managed_in_state.map { |_, resource| resource["address"] }
+
+    # What differs in the root outside its instances and their Cloudflare Access (Drift#elsewhere).
+    def drift_elsewhere = Drift.new(@plan).elsewhere(instances.flat_map { [ _1.address, "module.access_control_#{_1.name}" ] })
+
+    # What an apply would do that wasn't changed outside Terraform: what main has that was never applied. Each thing by its
+    # instance's name, or its address. What only the apply will know isn't one.
+    def ahead
+      outside = Array(@plan["resource_drift"]).index_by { _1["address"] }
+      managed_changes.filter_map do |change|
+        drift = outside[change["address"]]
+        next if drift && change.dig("change", "actions") != %w[update]
+
+        changed = PlanAction.new(change, root: nil).changed.reject { _1.unknown || PlanSettings.provider_only?(change["type"], _1) }.map(&:top)
+        moved = drift ? PlanAction.new(drift, root: nil).changed.map(&:top) : []
+        change["address"].to_s[ADDRESS_OF_VM, 1] || change["address"] if changed.empty? ? change.dig("change", "actions") != %w[update] : (changed - moved).any?
+      end.uniq
+    end
+
+    ADDRESS_OF_VM = /\Amodule\.([^.\[]+)\.(?:vsphere_virtual_machine|cloudflare_record)\./
+
+    # Whether an apply would do nothing at all to anything it manages.
+    def no_changes? = resource_changes.empty? && unread_changes.empty? && unfinished.nil?
+
+    # The instances an update of whose VM would turn it on: the provider starts one that isn't on once it has changed it.
+    def updated_while_off
+      off = instances.select { _1.power_state && _1.power_state != "on" }.to_h { [ _1.address, _1.name ] }
+      managed_changes.filter_map { off[_1["module_address"]] if _1["type"] == "vsphere_virtual_machine" && _1.dig("change", "actions") == %w[update] }
+    end
 
     # The managed resources the plan changes in one module instance (module.<name>), as resource_changes has them.
     def module_changes(address) = changes.select { _1["mode"] == "managed" && _1["module_address"] == address }

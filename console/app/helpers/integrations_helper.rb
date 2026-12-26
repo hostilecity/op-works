@@ -24,7 +24,7 @@ module IntegrationsHelper
   # "9 integrations, 1 not working".
   def integrations_total(integrations)
     failed = integrations.count { _1.status == :failed }
-    [ pluralize(integrations.size, "integration"), ("#{failed} not working" if failed.positive?) ].compact.join(", ")
+    [ "#{integrations.count(&:set_up?)} of #{integrations.size} set up", ("#{failed} not working" if failed.positive?) ].compact.join(", ")
   end
 
   # Why a saved integration isn't set up, when a required field was added since it was saved (fleet-cmdb's public

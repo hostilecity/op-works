@@ -246,7 +246,7 @@ module Runs
       raise # waiting, not failing: the change stays as it is
     rescue Runs::Failure, StandardError => e
       message = e.is_a?(Runs::Failure) ? e.message : "the worker hit an error (#{e.class.name.demodulize})"
-      change.failed!(from:, message: change.reload.with_power_note(message), final: e.is_a?(Runs::Final))
+      change.failed!(from:, message: change.reload.with_power_note(message), final: e.is_a?(Runs::Final), put_back_root: (e.put_back if e.is_a?(Runs::Failure)))
       raise
     end
 
@@ -299,6 +299,7 @@ module Runs
     ALLOWED_ACTIONS = { "request" => %w[create], "resize" => %w[update no-op], "retire" => %w[delete], "volume_add" => %w[update], "volume_attach" => %w[update] }.freeze
 
     def refuse_unexpected_plan!(plan, change)
+      return refuse_put_back_plan!(plan, change) if change.puts_back?
       return refuse_access_control_plan!(plan, change) if %w[access_control access_list].include?(change.kind)
       return refuse_access_plan!(plan) if change.kind == "access" # the network project has OPNsense's objects and no VMs (ADR 0016)
       return refuse_migration_plan!(plan, change) if change.kind == "access_migrate"
@@ -344,7 +345,45 @@ module Runs
       return if wrong.empty?
 
       raise Runs::Failure.new("refused", "a volume's #{grow ? 'Grow' : 'Delete'} changes only #{path}, but the plan would " \
-                                         "#{wrong.first(3).to_sentence}: apply main first, then Plan again; nothing was changed", plan_again: true)
+                                         "#{wrong.first(3).to_sentence}: #{put_back_first(change)}; nothing was changed", plan_again: true, put_back: (change.root unless change.merged?))
+    end
+
+    # What to do about something else that the plan would do. Once the change is merged, main as it is has it too, and its own
+    # way of doing it is this change's, so the rest is put right where it was changed (APPLY-MAIN).
+    def put_back_first(change, root = change.root)
+      return "put the rest right by hand first, then try again" if change.merged?
+
+      "put #{Tenants::Roots.label(root)} back as it should be first, then try again"
+    end
+
+    # Put it back (APPLY-MAIN) applies main as it is to its whole root, so its plan is only refused what no plan may do
+    # unasked. It never deletes, replaces or forgets anything, never makes an instance or a disk (one that is gone would come back
+    # empty), and never touches an instance that is off, which the provider turns on once it has changed it. The
+    # disks, the protected and the console's own instance were looked at before this.
+    MADE_EMPTY = %w[vsphere_virtual_machine vsphere_virtual_disk].freeze
+
+    def refuse_put_back_plan!(plan, change)
+      wrong = plan.managed_changes.filter_map do |resource|
+        actions = resource.dig("change", "actions")
+        "#{actions.join(' and ')} #{resource['address']}" if actions.intersect?(%w[delete forget]) || (actions.include?("create") && MADE_EMPTY.include?(resource["type"]))
+      end
+      what = "putting #{Tenants::Roots.label(change.root)} back only changes what is there"
+      raise Runs::Failure.new("refused", "#{what}, but the plan would #{wrong.first(3).to_sentence}: nothing was changed") if wrong.any?
+
+      off = plan.updated_while_off
+      raise Runs::Failure.new("refused", "#{off.to_sentence} #{off.one? ? 'is' : 'are'} off, and this would turn #{off.one? ? 'it' : 'them'} on: start #{off.one? ? 'it' : 'them'} first, then put it back. Nothing was changed") if off.any?
+    end
+
+    # Nothing left to put back: somebody did, or it never was a difference.
+    def as_it_should_be?(change, plan) = change.puts_back? && plan.no_changes?
+
+    # Such a change that did some of it is done; one that did nothing ends, and the instances are read again.
+    def nothing_to_put_back!(change, log)
+      Runs.refresh_plans!(roots: [ change.root ], actor: Audit::SYSTEM)
+      raise Runs::Final.new("refused", "there is nothing to put back: #{Tenants::Roots.label(change.root)} is as it should be") unless change.applying? || change.touched_at
+
+      change.update!(state: "applied", failure: nil)
+      log.console("Nothing is left to put back: #{Tenants::Roots.label(change.root)} is as it should be.")
     end
 
     # A Detach's plan (VOLUME-DELETE-ATTACHED), which is never applied while it changes anything: the VM loses this one disk,
@@ -378,8 +417,8 @@ module Runs
     def refuse_rebuild_plan!(plan, change)
       address = "module.#{change.instance_name}"
       if plan.marker_created?(address)
-        raise Runs::Failure.new("refused", "#{change.instance_name}'s rebuild marker isn't in Terraform's state yet, so this plan would replace nothing: apply main first, " \
-                                           "then Plan again; nothing was changed", plan_again: true)
+        raise Runs::Failure.new("refused", "#{change.instance_name}'s rebuild marker isn't in Terraform's state yet, so this plan would replace nothing: " \
+                                           "#{put_back_first(change)}; nothing was changed", plan_again: true, put_back: (change.root unless change.merged?))
       end
       return finishing_rebuild!(plan, change, address) if plan.marker_in_state(address) == change.id.to_s
 
@@ -417,7 +456,7 @@ module Runs
       return if wrong.empty?
 
       raise Runs::Failure.new("refused", "a rebuild replaces only #{change.instance_name}'s instance, but the plan would also #{wrong.first(3).to_sentence}: " \
-                                         "apply main first, then Plan again; nothing was changed", plan_again: true)
+                                         "#{put_back_first(change)}; nothing was changed", plan_again: true, put_back: (change.root unless change.merged?))
     end
 
     # The plan's change of the volume's own vsphere_virtual_disk, or nil.
@@ -462,12 +501,13 @@ module Runs
         fits = if change.kind == "access_list" then actions == [ "update" ] && ACCESS_LIST_POLICY.match(address)&.[](:list) == change.access_list["name"]
         else own.any? { address.start_with?(_1) }
         end
-        "#{actions.join(' and ')} #{address}" unless fits
+        [ address, "#{actions.join(' and ')} #{address}" ] unless fits
       end
       return if wrong.empty?
 
+      root = plan.respond_to?(:plans) ? plan.plans.find { |_, one| one.managed_changes.any? { |resource| wrong.map(&:first).include?(resource["address"]) } }.first : change.root
       what = change.kind == "access_list" ? "an allow list's save only updates its Allow policies" : "this change only changes its instances' Cloudflare Access"
-      raise Runs::Failure.new("refused", "#{what}, but the plan would also #{wrong.first(3).to_sentence}: apply main first, then Plan again; nothing was changed", plan_again: true)
+      raise Runs::Failure.new("refused", "#{what}, but the plan would also #{wrong.first(3).map(&:last).to_sentence}: #{put_back_first(change, root)}; nothing was changed", plan_again: true, put_back: (root unless change.merged?))
     end
 
     # A retire of an instance with Cloudflare Tunnel deletes its tunnel file, and one with Cloudflare Access its
@@ -530,8 +570,8 @@ module Runs
       other = plan.resource_actions.keys.reject { ACCESS_OBJECTS.match?(_1) }
       return if other.empty?
 
-      raise Runs::Failure.new("refused", "the plan also changes #{other.first(3).to_sentence}, outside the access files: apply main's network project first " \
-                                         "(tf-config/bin/tf network), then Plan again; nothing was changed", plan_again: true)
+      raise Runs::Failure.new("refused", "the plan also changes #{other.first(3).to_sentence}, outside the access files: put the network rules back as main has them first " \
+                                         "(tf-config/bin/tf network), then try again; nothing was changed", plan_again: true)
     end
 
     # A migration of a tenant's VMs' access files into its own (ACCESS-PORTS, AccessMigration) moves every object the old
@@ -678,7 +718,7 @@ module Runs
                                            "(#{resources.first(3).to_sentence}): retire or move them out first; nothing was deleted")
       end
       unless plan.summary == "No changes." && plan.state_resources.empty?
-        raise Runs::Failure.new("refused", "#{tenant.label}'s plan shows \"#{plan.summary}\", not \"No changes.\": apply main or fix its root by hand first; nothing was deleted")
+        raise Runs::Failure.new("refused", "#{tenant.label}'s plan shows \"#{plan.summary}\", not \"No changes.\": fix its root by hand first; nothing was deleted")
       end
       log.console("#{tenant.label}'s state holds no managed resource and its plan shows no changes: its folder can go.")
       plan

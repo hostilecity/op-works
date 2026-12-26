@@ -150,7 +150,7 @@ module DockerHelper
     return "#{what} starts after the #{RebootRequest::DOING.fetch(change.kind).last}" if change
 
     ahead = Run.where(state: %w[queued running], root: run.root, id: ...run.id).where("parameters->>'instance' = ?", @instance.name).order(:id).last
-    noun = ahead && (RebootBoard::WRITERS[ahead.job_type] || { "reboot" => "reboot", "maintenance" => "maintenance switch" }[ahead.job_type] || ("check" if RebootBoard::READS.include?(ahead.job_type)))
+    noun = ahead && (RebootBoard::WRITERS[ahead.job_type] || (Reboot.noun(ahead) if Reboot::JOBS.include?(ahead.job_type)) || { "maintenance" => "maintenance switch" }[ahead.job_type] || ("check" if RebootBoard::READS.include?(ahead.job_type)))
     "#{what} starts after the running #{noun}" if noun
   end
 

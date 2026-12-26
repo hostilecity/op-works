@@ -1,0 +1,32 @@
+# What differs in a tenant from what main says, as its last plan found it (APPLY-MAIN): its instances' drift, and the rest of
+# its root's (tenants.drift). Only what applying main puts right, which is what Put it back is offered for.
+class TenantDifferences
+  # Rows that no plan of Put it back may do: it only changes what is there.
+  NEVER = [ "Would be replaced", "Would be deleted" ].freeze
+
+  def initialize(tenant) = @tenant = tenant
+
+  # { instance => its rows }, by name, for those that have any.
+  def instances = (@instances ||= Instance.current.where(tenant: @tenant.key).order(:name).index_with { self.class.of(_1) }.select { |_, rows| rows.any? })
+
+  # The rows of nothing that is an instance's.
+  def others = @tenant.drift
+
+  def any? = instances.any? || others.any? || waiting.any?
+
+  # How many differences there are to see.
+  def size = instances.values.sum(&:size) + others.size
+
+  # The changes that can be tried again once this is put back, whatever the plans since have found.
+  def waiting = (@waiting ||= ChangeRequest.where(state: "failed", put_back_root: @tenant.key).order(:id).select { _1.replan? && !PutBackFirst.done?(_1) })
+
+  # The names of the instances that are off, and whose VM would be changed, which turns it on.
+  def turned_on = instances.select { |instance, rows| instance.power_state.in?(%w[off suspended]) && rows.any? { _1["resource"].to_s.include?(".vsphere_virtual_machine.") } }.keys.map(&:name)
+
+  # An instance's rows that Put it back is for. One that git or vSphere doesn't have is made or removed by a change of its own.
+  def self.of(instance)
+    return [] unless instance.in_git && instance.in_state
+
+    instance.drift.reject { _1["stays"] || NEVER.include?(_1["change"]) }
+  end
+end

@@ -49,7 +49,7 @@
         </div>
         </div>
         <% if instance.protected %><p class="text-[13px] text-muted" id="resize_protected"><%= instance.name %> is protected, so it can only grow.</p><% end %>
-        <p id="resize_restart"><%= instance.name %> turns off and on again to change size.</p>
+        <p id="resize_restart"><%= instance.name %> <%= instance.power_state == "off" ? "is off. This turns it on, then off again." : "turns off and on again to change size." %></p>
         <% if past %>
           <div class="contents" id="resize_ask" data-of="resize_sizing">
           <p class="svc-callout" role="alert" id="resize_past">The host would use <%= and_list(past) %>.</p>
