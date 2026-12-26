@@ -1,0 +1,39 @@
+name: Harden proof
+on: { push: { branches: [ubi-harden-proof] } }
+permissions: { contents: read }
+jobs:
+  ubuntu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - run: docker run --rm --cap-add NET_ADMIN -e HARDEN_TEST=1 -v "$PWD/images:/images:ro" mirror.gcr.io/library/ubuntu:26.04 sh /images/test-harden.sh
+  debian:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - name: The same Debian, hardened by main's role and by this one
+        run: |
+          git worktree add -q /tmp/main cc3fe743
+          cat > /tmp/look.sh <<'X'
+          set -eu
+          export HARDEN_TEST=1
+          sh /images/test-harden.sh
+          out=/out/$1; mkdir -p "$out"
+          dpkg-query -W -f='${db:Status-Abbrev} ${Package} ${Version}\n' > "$out/packages"
+          apt-mark showauto | sort > "$out/automatic"
+          apt-config dump > "$out/apt-config"
+          find / -xdev \( -path /proc -o -path /sys -o -path /tmp -o -path /out -o -path /images -o -path /dev -o -path /root/.ansible \) -prune -o -printf '%M %U:%G %l %p\n' | sort -k4 > "$out/tree"
+          find / -xdev \( -path /proc -o -path /sys -o -path /tmp -o -path /out -o -path /images -o -path /dev -o -path /root/.ansible \) -prune -o -type f -print0 | xargs -0 sha256sum | sort -k2 > "$out/content"
+          grep -E '^(TASK|ok:|changed:|skipping:|localhost)' /tmp/role.log > "$out/second-run" || true
+          X
+          docker pull -q mirror.gcr.io/library/debian:13
+          for each in before after; do
+            [ $each = before ] && images=/tmp/main/images || images=$PWD/images
+            docker run --rm --cap-add NET_ADMIN -e HARDEN_TEST=1 -v "$images:/images:ro" -v /tmp/look.sh:/look.sh:ro -v /tmp/out:/out mirror.gcr.io/library/debian:13 sh /look.sh $each
+          done
+          cd /tmp/out; wc -l before/* | tail -7
+          for f in packages automatic apt-config tree content second-run; do echo "== $f"; diff before/$f after/$f && echo same || true; done
