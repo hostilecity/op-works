@@ -25,8 +25,8 @@ Every list has the look of [`tenants-v2.html`](console/tenants-v2.html), on a wh
 
 - **Header.** The screen's name at 28 px, one line of facts under it, its actions on the right. Tabs, when there are any, go under it.
 - **Filter row.** Search, then the main choice with its counts, then the other filters, then Needs attention. Nothing that isn't a filter.
-- **Rows.** A tile, the name with one line under it, a few facts, one status. The row opens its page. An action shows only on the row that needs it; the rest are in its menu.
-- **Tile colours.** Green: it works. Blue: it is on its way, or in ordinary use. Red: it failed or is nearly full. Grey: it is off or no longer used. A tenant's tile has its network's colour. Words always say it too.
+- **Rows.** The name with one line under it, a few facts, one status. The row opens its page. An action shows only on the row that needs it; the rest are in its menu.
+- **Tiles.** Activity and Settings have one on each row, and so do a tenant's and an instance's own pages. Tenants, Instances, Disks and Images don't, as there it only repeats the row's words (owner, 2026-12-26); their drawings still show it. Green: it works. Blue: it is on its way, or in ordinary use. Red: it failed or is nearly full. Grey: it is off or no longer used. A tenant's tile has its network's colour. Words always say it too.
 - **One status.** The most urgent, in the same words as the bell and Tenants, leading to where it is acted on.
 - **On a phone** each row is a card, with its status under the name.
 

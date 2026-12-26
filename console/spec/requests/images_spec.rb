@@ -48,6 +48,7 @@ RSpec.describe "Images", :signed_in, type: :request do
     expect(builds.transform_values(&:last)).to eq("2026-w49" => "Being built", "2026-w48" => "Failed The ISO's SHA-256 didn't match Debian's SHA256SUMS", "2026-w47" => "Ready to approve")
     expect(builds["2026-w47"]).to eq([ "Yesterday", "13.2.0", "None", "Ready to approve" ])
     expect(builds["2026-w49"].first(2)).to eq([ "Today", "—" ])
+    expect(page.css(".tl .ico")).to be_empty # the owner's choice, 2026-12-26
     expect(page.css(".tn .bt .lab").map { _1.text.strip }).to eq(%w[Started Started Built])
     expect(page.css(".tn a.hit").map { [ _1["href"], _1["aria-label"] ] }).to include([ image_path(built), "Open debian13-2026-w47" ])
     expect(facts_of("debian13")["Last built"]).to eq("Yesterday")

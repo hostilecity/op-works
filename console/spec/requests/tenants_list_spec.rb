@@ -73,6 +73,7 @@ RSpec.describe "Tenants list", :signed_in, type: :request do
     dump("list")
     expect([ text("h1"), text("#tenants_total"), page.at_css("title").text ]).to eq([ "Tenants", "23 instances in 6 isolated networks", "Tenants · Homelab Cloud" ])
     expect(names).to eq(%w[analytics build identity media payments shop])
+    expect(page.css(".tl .ico")).to be_empty # the owner's choice, 2026-12-26
     expect(row("shop")).to eq(who: "Public10.28.192.0/28", instances: [ "5", "cache-1, db-1, web-1 and 2 more" ], places: "5 of 13 places used: 5 running", reserved: [ "14", "28 GB", "420 GB" ],
                               public: [ "api.example.com", "and 2 more" ], status: [ "wait", "Approve a change Resize db-1", change_request_path(resize) ])
     expect(row("payments")).to include(who: "Protected10.27.192.0/28", reserved: [ "10", "24 GB", "360 GB" ], public: [ "None" ], status: [ "ok", "Healthy", nil ])

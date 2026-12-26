@@ -79,7 +79,7 @@ RSpec.describe "Instances list", :signed_in, type: :request do
     expect(names.map { status(_1).first(2) }).to eq([ [ "bad", "Almost out of disk 94% used" ], [ "bad", "Backup check failed Checked about 8 hours ago" ], [ "wait", "Approve a change Resize db-1" ],
                                                       [ "run", "Being created" ], %w[off Off], %w[ok Healthy], %w[ok Healthy] ])
     expect(names.map { status(_1).last }).to eq([ instance_path(Instance.find_by!(name: "runner-1"), tab: "disks"), instance_path(db, tab: "postgres", anchor: "backups"), change_request_path(resize), change_request_path(creating), nil, nil, nil ])
-    expect(page.css(".tn .ico").map { _1["class"] }).to eq(%w[grn grn grn blu gry grn grn].map { "ico #{_1}" })
+    expect(page.css(".tl .ico")).to be_empty # the owner's choice, 2026-12-26
     expect(item("stats-db").css(".who small, .u b, .ce").map { _1.text.squish }).to eq([ "analytics", "2", "8 GB", "160 GB", "10.28.192.19", "System: Debian 13 This week's image" ])
     expect(item("stats-1").css(".ce").last.text.squish).to eq("System: Debian 13 3 weeks old")
     expect(item("cdn-1").at_css(".ce.mono").text).to eq("—")

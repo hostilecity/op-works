@@ -10,7 +10,6 @@
 <% full_by = disk_full_by(row) %>
 <%= render layout: "shared/list_row", locals: { css:, path: (disks_tab_path(instance) if instance), label: ("#{name} on #{instance.name}" if instance), id: key } do %>
   <div class="who c-disk">
-    <%= disk_tile(row) %>
     <span>
       <strong><%= name %><% if state %> <span class="pill <%= state == "deleting" ? "bad" : "off" %>"><%= DisksHelper::VOLUME_STATES.fetch(state) %></span><% end %></strong>
       <small><%= row.system? ? "System" : "Volume" %><% if size %>, <span class="c-size"><%= state == "growing" ? "#{size} → #{change.grown_to} GB" : "#{size} GB" %></span><% end %><% if instance %>, at <%= row.mount %><% end %></small>

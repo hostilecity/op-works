@@ -62,7 +62,7 @@ RSpec.describe "Disks: volumes", :signed_in, type: :request do
     expect(attached.at_css(".hit")["href"]).to eq(instance_path(db, tab: "disks"))
     unattached = page.at_css("#volume_#{kept.id}")
     expect(cells(unattached)[2..]).to eq([ "Not in use" ])
-    expect([ unattached.at_css(".hit"), unattached.at_css(".ico")["class"] ]).to eq([ nil, "ico gry" ])
+    expect(unattached.at_css(".hit")).to be_nil
     expect(unattached.at_css("a#attach_#{kept.id}")["href"]).to eq(disks_path(attach: kept.id))
     expect(counts).to eq([ "All5", "System3", "Volumes2", "Nearly full0", "Not attached1" ])
     expect([ unattached.css(".c-act a").map(&:text), unattached.css(".mr a").map(&:text) ]).to eq([ %w[Attach], %w[Grow Delete] ])

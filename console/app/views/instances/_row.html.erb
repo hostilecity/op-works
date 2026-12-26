@@ -1,11 +1,11 @@
 <%# One instance on Instances (NEW-LOOK; mockup instances-v3.html), and on its tenant's page (mockup tenant-page-v3.html), where
-    its system is under its name and what runs on it, or for a legacy tenant its network, has the system's column.
+    it has a tile, its system is under its name and what runs on it, or for a legacy tenant its network, has the system's column.
     page: the TenantPage. services: { [tenant, name] => InstanceService }. %>
 <%# locals: (row:, images:, page: nil, services: {}) %>
 <% instance = row.instance %>
 <%= render layout: "shared/list_row", locals: { css: "c-in", path: instance_path(instance), label: "Open #{instance.name}", id: dom_id(instance) } do %>
   <div class="who">
-    <%= instance_tile(instance) %>
+    <% if page %><%= instance_tile(instance) %><% end %>
     <span>
       <strong><%= instance.name %><% if instance.protected %> <span class="inst-lock" title="Protected: can't be retired or shrunk"><%= icon(:lock, size: 14) %><span class="sr-only">Protected: can't be retired or shrunk</span></span><% end %></strong>
       <small><% if page %><% name, words, bad = instance_system_words(instance, images) %><%= name %><% if words %>, <%= tag.span words.downcase_first, class: ("bad" if bad) %><% end %><% else %><%= tenant_label(instance.tenant) %><% end %><% if maintenance_board.names.include?(instance.name) && (badge = maintenance_badge(maintenance_board.status(instance.name))) %> <%= badge %><% end %></small>

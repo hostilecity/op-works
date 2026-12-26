@@ -3,7 +3,6 @@
 <% tenant = row.tenant %>
 <%= render layout: "shared/list_row", locals: { css: "c-tn", path: tenant_page_path(tenant), label: "Open #{tenant.label}", id: dom_id(tenant) } do %>
   <div class="who">
-    <%= tenant_tile(row) %>
     <span><strong><%= tenant_label(tenant) %></strong><small><% if tenant.legacy? %><% if row.networks.any? %><%= row.networks.to_sentence.capitalize %><span class="mono"><%= Tenants.legacy_subnet(row.networks.first) if row.networks.one? %></span><% end %><% else %><%= row.posture.capitalize %><span class="mono"><%= tenant.cidr %></span><% end %></small></span>
   </div>
   <div class="ins"><span class="lab">Instances</span><span class="n"><b><%= row.places.size %></b></span><%= tenant.legacy? ? tag.span : tenant_places(row) %><small><%= tenant_names(row) %></small></div>

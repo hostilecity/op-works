@@ -10,7 +10,7 @@ The owner approved the redrawn list on 2026-12-23: "Tenant screen looks great". 
 
 | Part | What it says |
 |---|---|
-| Tenant | A tile for its posture (globe, shield, lock), its name, posture and /28 |
+| Tenant | Its name, posture and /28. The drawing's tile went on 2026-12-26 (owner) |
 | Instances | How many, and 13 blocks: running, off, free. Under them how many are off, and their names, three at most |
 | Reserved | vCPU, memory and disk of its instances, or "Nothing yet" |
 | Public addresses | The first, and how many more, or "None" |

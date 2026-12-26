@@ -74,7 +74,7 @@ module InstancesHelper
     end
   end
 
-  # An instance's tile: it runs, it is off, or it isn't known to be either.
+  # An instance's tile on its tenant's page and its own: it runs, it is off, or it isn't known to be either.
   def instance_tile(instance) = list_tile(:instances, instance_tile_color(instance))
 
   def instance_tile_color(instance) = { "on" => :grn, "off" => :gry, "suspended" => :gry }.fetch(instance.power_state, :blu)

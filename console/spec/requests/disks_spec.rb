@@ -120,8 +120,8 @@ RSpec.describe "Disks", :signed_in, type: :request do
     expect(row("web-1").at_css("svg.ub").then { [ _1["aria-label"], _1.at_css("rect.hot")["width"] ] }).to eq([ "System disk: 85% used", "85.0%" ])
     expect(row("web-1").at_css(".c-use small").text).to eq("79.2 of 93.1 GB")
     expect(row("web-1").at_css(".c-full").then { [ _1["class"], _1.text ] }).to eq([ "ce c-full hot", 20.days.from_now.utc.strftime("%-d %B") ])
-    expect(row("web-1").at_css(".ico")["class"]).to eq("ico red")
-    expect([ row("db-1").at_css(".ico")["class"], row("db-1").at_css(".c-full").text ]).to eq([ "ico blu", "—" ])
+    expect(row("db-1").at_css(".c-full").text).to eq("—")
+    expect(page.css(".tl .ico")).to be_empty # the owner's choice, 2026-12-26
     expect(page.at_css("#disks_total").text).to eq("100 GB on 2 disks, 79.2 GB used on the 1 measured. Measured #{Time.current.utc.strftime('%-d %b %H:%M UTC')}")
     expect(row("db-1").at_css(".c-use").text.squish).to eq("Not measured yet")
     expect(page.text).not_to include("/boot/efi")
@@ -140,7 +140,7 @@ RSpec.describe "Disks", :signed_in, type: :request do
     expect(row("db-1").at_css("svg.ub rect.hot")["width"]).to eq("80.0%")
     SizeSample.update_all(taken_at: 5.days.ago) # an old reading isn't news
     get disks_path
-    expect([ row("db-1").at_css(".c-use small").text, row("db-1").at_css(".ico")["class"], row("db-1").at_css(".c-act").text.squish ]).to eq([ "29.8 of 37.3 GB, 5 days ago", "ico blu", "" ])
+    expect([ row("db-1").at_css(".c-use small").text, row("db-1").at_css("svg.ub rect.hot"), row("db-1").at_css(".c-act").text.squish ]).to eq([ "29.8 of 37.3 GB, 5 days ago", nil, "" ])
   end
 
   it "says when each is full: a day when it is soon, else a month, and not when there is too little to tell" do

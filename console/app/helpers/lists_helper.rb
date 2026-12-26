@@ -2,8 +2,9 @@
 # arrow or its menu, and the columns' heads. The rest are partials: shared/_page_top, _page_tabs, _filter_row and _list_row, and
 # for the page behind a row shared/_banner, _card, _setting and _details.
 module ListsHelper
-  # A row's tile. color: :grn (it works), :blu (on its way, or in ordinary use), :red (failed or nearly full), :amb (needs
-  # a look), :gry (off or no longer used); a tenant's is its posture's. The colour is never the only sign: words say it too.
+  # A row's tile. Tenants, Instances, Disks and Images have none (owner, 2026-12-26). color: :grn (it works), :blu (on its
+  # way, or in ordinary use), :red (failed or nearly full), :amb (needs a look), :gry (off or no longer used); a tenant's is
+  # its posture's. The colour is never the only sign: words say it too.
   def list_tile(name, color, size: 20) = tag.span(icon(name, size:), class: "ico #{color}")
 
   # What marks each kind of status. :run has a spinner, :off a dot; :held waits for something that isn't the owner's approval.

@@ -1,5 +1,5 @@
 module ImagesHelper
-  # A build's tile, by its status: in use, waiting for its approval or being built, no longer used, or failed.
+  # The tile on a build's page, by its status: in use, waiting for its approval or being built, no longer used, or failed.
   TILES = { ok: :grn, wait: :blu, run: :blu, off: :gry, bad: :red }.freeze
 
   # A build's name beside its family's: debian13-2026-w48 as 2026-w48. Its page has it whole.
