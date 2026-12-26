@@ -86,7 +86,7 @@ RSpec.describe "Disks tab", :signed_in, type: :request do
       measured!
       tab
       dump("tab")
-      expect(page.css(".tabs a").map(&:text).last(2)).to eq([ "Disks1, 1 needs you", "Settings" ])
+      expect(page.css(".tabs a").map(&:text).last(2)).to eq([ "Disks, 1 needs you", "Settings" ])
       expect(page.at_css(".tabs [aria-current=page]").text).to start_with("Disks")
       expect(page.css(".disk-card h2").map(&:text)).to eq([ "System disk", "data", "logs" ])
       expect(text("#system_disk")).to eq("System disk 40 GB, at / 18 of 40 GB Grow Docker's data")

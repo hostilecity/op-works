@@ -18,7 +18,7 @@
       <dt>Tenant</dt><dd><%= @request.tenant.present? ? tenant_label(@request.tenant) : unset %></dd>
       <dt>Size</dt><dd><%= review.facts[:size] || unset %></dd>
       <dt>System disk</dt><dd><%= review.facts[:disk_gb] ? "#{review.facts[:disk_gb]} GB" : unset %></dd>
-      <dt>Image</dt><dd><%= review.facts[:system] %> <span class="hint"><%= review.facts[:image] %></span></dd>
+      <dt>Image</dt><dd><%= review.facts[:system] %> <span class="hint"><%= review.facts[:image].to_s.delete_prefix("#{VmRequest::FAMILY}-") %></span></dd>
     </dl>
   </section>
   <section class="rs-sec<%= " bad" if bad.include?("volumes") %>" id="review_volumes" aria-label="Volumes">

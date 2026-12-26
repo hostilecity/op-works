@@ -8,7 +8,6 @@
         data-action="cancel->drawer#cancel">
   <%= form_with url:, method: :post, data: { turbo: false, second_factor: second_factor || nil, **confirming } do %>
     <div class="svc-dh">
-      <%= service_icon(AccessControl::ENTRY, size: 16, small: true) %>
       <h2 id="service_dialog_title"><%= title %></h2>
       <%= link_to back, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %>
     </div>

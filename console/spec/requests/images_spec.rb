@@ -61,7 +61,7 @@ RSpec.describe "Images", :signed_in, type: :request do
     expect(page.text).to include("Build from its ISO", "debian-13.2.0-amd64-netinst.iso", "b" * 64, "c" * 64, "fleet-agent 0.4.2",
                                  "4 packages", "cloud-init 25.1-1", "by system", "Sundays at 03:00 UTC, one build at a time", "else for 8 weeks")
     expect(page.at_css("a[href='https://github.com/hostilecity/op-works/commit/#{'a' * 40}']").text).to eq("aaaaaaa")
-    expect(page.at_css("a[href='#{run_path(run)}']").text).to eq("View log →")
+    expect(page.at_css("a[href='#{run_path(run)}']").text).to eq("View log")
 
     get image_path(failed)
     expect(page.at_css("#image_facts").text).to eq("Debian 13 · started today by system")
@@ -192,10 +192,10 @@ RSpec.describe "Images", :signed_in, type: :request do
 
       get image_path(candidate)
       expect(page.at_css("form[data-second-factor]")["action"]).to eq(promote_image_path(candidate))
-      expect(page.at_css("form[data-second-factor] p").text).to eq("It passed every check. debian13-2026-w46 stays on the instances made from it.")
+      expect(page.at_css("form[data-second-factor] p").text).to eq("It passed every check. 2026-w46 stays on the instances made from it.")
       candidate.update!(packages: "base-files 13.8")
       get image_path(candidate)
-      expect(page.at_css("form[data-second-factor] p").text).to eq("It passed every check, but hardening wasn't in this build. debian13-2026-w46 stays on the instances made from it.")
+      expect(page.at_css("form[data-second-factor] p").text).to eq("It passed every check, but hardening wasn't in this build. 2026-w46 stays on the instances made from it.")
       promote(candidate, code: "000000")
       expect(response).to have_http_status(:forbidden)
       expect(Image.default("debian13")).to eq(old)

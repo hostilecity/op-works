@@ -49,7 +49,7 @@ class InstanceDraft < ApplicationRecord
   end
 
   # What a page open since before the steps posts, the whole form at once: kept as a draft to look at on Review, never
-  # sent. For the release that brings the steps only.
+  # sent. A request made again takes this way too (asked_by).
   def self.from_one_page(given, operator:)
     given = given.to_h
     draft = new(id: SecureRandom.uuid, operator:)
@@ -63,6 +63,34 @@ class InstanceDraft < ApplicationRecord
     draft.update!(reached: STEPS.index("review"), tried: STEPS)
     draft
   end
+
+  # What a request's change asked for, as the one page posted it: its own size, its volumes, new or attached, and its
+  # services, each with its volume. Not a volume that has gone since.
+  def self.asked_by(change)
+    asked = change.files.first.fetch("write")
+    services = change.files.find { _1.key?("services") }.to_h.dig("services", "services").to_h
+    added, attached = Array(asked["volumes"]).partition { _1["path"].to_s.start_with?("volumes/#{asked['name']}/") }
+    { "tenant" => change.root, "name" => asked["name"], "dns_zone" => asked["dns_zone"], "size" => VmRequest::CUSTOM, "vcpus" => asked["num_cpus"].to_s,
+      "memory_gb" => (asked["memory_mb"] / 1024).to_s, "disk_gb" => asked["disk_gb"].to_s,
+      "volumes" => added.each_with_index.to_h { |volume, i| [ i.to_s, { "name" => volume["name"], "size_gb" => volume["size_gb"].to_s } ] },
+      "attach_ids" => Volume.unattached.where(path: attached.pluck("path")).ids.map(&:to_s),
+      "services" => { "selected" => services.keys.index_with("1"), "inputs" => services.transform_values { |inputs| hash_of(inputs).transform_values { typed(_1) } }, "backups" => backups_of(services) } }
+  end
+
+  # An input as its field has it: a secret by its name, a list with commas.
+  def self.typed(value)
+    case value
+    when Hash then value["secret"].to_s
+    when Array then value.join(", ")
+    else value.to_s
+    end
+  end
+
+  def self.backups_of(services)
+    agent = hash_of(services[ServicesRequest::BACKUP_ROLE])
+    { "choice" => [ agent["method"], (agent["interval"] if agent["method"] == "pg_dump") ].compact.join(":").presence || "none", "at" => agent["at"].to_s }
+  end
+  private_class_method :typed, :backups_of
 
   def self.hash_of(value) = value.is_a?(Hash) ? value : {}
 

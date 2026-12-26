@@ -67,7 +67,7 @@ RSpec.describe ListsHelper, type: :helper do
     top = html(helper.render(layout: "shared/page_top", locals: { title: "db-1", back: [ "Instances", "/instances" ], tile: helper.page_tile(:instances, :grn) }) { "" })
     expect([ top.at_css("a.back").text.strip, top.at_css("a.back")["href"], top.at_css(".top")["class"], top.at_css(".top > .ico")["class"] ]).to eq([ "Instances", "/instances", "top hv", "ico grn big" ])
     tabs = html(helper.render("shared/page_tabs", label: "db-1", tabs: [ [ "Overview", "/a", true, 0 ], [ "PostgreSQL", "/b", false, 1 ], [ "Disks", "/c", false, 2 ] ])).css("a").map(&:text)
-    expect(tabs).to eq([ "Overview", "PostgreSQL1, 1 needs you", "Disks2, 2 need you" ])
+    expect(tabs).to eq([ "Overview", "PostgreSQL, 1 needs you", "Disks, 2 need you" ])
   end
 
   it "has a banner that leads to where it is acted on, or only says what is so" do

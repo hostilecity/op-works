@@ -16,7 +16,6 @@
     <%= hidden_field_tag "tunnel_route[operation]", operation, id: nil %>
     <% if operation != "add" %><%= hidden_field_tag "tunnel_route[route]", form.hostname, id: nil %><% end %>
     <div class="svc-dh">
-      <%= service_icon(entry, size: 16, small: true) %>
       <h2 id="service_dialog_title"><%= title %></h2>
       <%= link_to back, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %>
     </div>

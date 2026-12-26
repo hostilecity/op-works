@@ -236,7 +236,7 @@ RSpec.describe "Changes", :signed_in, type: :request do
     expect(page.at_css("h1").text).to eq("Create stg-fleet can't go ahead")
     expect(page.at_css("title").text.strip).to eq("Create stg-fleet can't go ahead · Homelab Cloud")
     expect(page.at_css("#change_status").text).to eq("Not done")
-    expect(page.at_css("#change_notice").text.squish).to eq("Nothing was done. Make the change again. GitHub wouldn't open the pull request (HTTP 422)")
+    expect(page.at_css("#change_notice").text.squish).to eq("Nothing was done. GitHub wouldn't open the pull request (HTTP 422) Make it again")
     expect(page.css("form[action='#{plan_again_change_request_path(change)}']")).to be_empty
     change.update!(approved_at: Time.current)
     get change_request_path(change)

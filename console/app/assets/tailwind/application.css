@@ -18,6 +18,8 @@
   --color-warn: #f9ab00;
   --color-warn-text: #8a5300;
   --color-fail: #d93025;
+  /* A page or form that isn't a list: one width, from the left. */
+  --container-narrow: 860px;
 }
 
 @layer components {
@@ -249,7 +251,7 @@
   .tl .top.hv p a, .tl .lk { color: #1967d2; text-decoration: none; }
   .tl .top.hv p a:hover, .tl .lk:hover { text-decoration: underline; }
   .tl .ico.big { width: 58px; height: 58px; border-radius: 14px; }
-  .tl .tabs em { margin-left: 7px; padding: 1px 6px; border-radius: 9px; background: #1967d2; color: #fff; font-style: normal; font-size: 12px; font-weight: 500; }
+  .tl .tabs em { display: inline-block; width: 7px; height: 7px; margin-left: 6px; border-radius: 50%; background: #1967d2; vertical-align: 1px; }
   .tl .ask { display: flex; align-items: center; gap: 14px; margin-bottom: 20px; padding: 13px 18px; border-radius: 12px; background: #eef4fe; color: #202124; text-decoration: none; }
   .tl .ask.bad { background: #fdf0ef; }
   .tl .ask.warn { background: #fef7e6; }
@@ -300,7 +302,7 @@
   }
 
   /* An instance's Settings tab (SETTINGS-TAB, NEW-LOOK): its lines in cards. The dialogs keep their own look. */
-  .tl .settings { display: grid; gap: 20px; max-width: 860px; }
+  .tl .settings { display: grid; gap: 20px; max-width: var(--container-narrow); }
   .tl .settings .card { padding: 4px 20px; }
   .tl .settings .card:has(.det) { padding: 14px 20px; }
   .tl .settings .gone { border-color: #f0c2c2; }
@@ -491,7 +493,7 @@
   .tl .run-log ol:not(:has(li)) { display: none; } /* until a line comes */
   .tl .run-log > .none { padding: 0 24px 16px; }
   .tl .card.flex > .ch { margin-bottom: 2px; }
-  .tl .form-side { max-width: 860px; }
+  .tl .form-side { max-width: var(--container-narrow); }
   @media (max-width: 480px) {
     .tl .kv dd.only { grid-column: 1; }
     .tl .ask-row .btn, .tl .lead-card form { width: 100%; justify-content: center; }
@@ -602,9 +604,9 @@
   .tl .list + .lh, .tl section + section > .lh { margin-top: 26px; }
   .tl .blank.low { padding: 26px 20px; }
   .tl .sync-failed { display: flex; gap: 6px; margin-top: 12px; font-size: 13px; overflow-wrap: anywhere; }
-  .tl .aside-note { max-width: 860px; margin-top: 14px; color: #3c4043; }
+  .tl .aside-note { max-width: var(--container-narrow); margin-top: 14px; color: #3c4043; }
   .tl .aside-note strong { font-weight: 500; }
-  .tl .facts-tab { max-width: 860px; }
+  .tl .facts-tab { max-width: var(--container-narrow); }
   .tl .card.gone { border-color: #f0c2c2; }
   @media (max-width: 1160px) {
     .tl .sum { grid-template-columns: minmax(0, 1fr); gap: 14px; }
@@ -995,9 +997,9 @@
   .tl .asof > span { flex: 1 1 200px; }
   .tl .asof .bs { display: inline-flex; align-items: center; gap: 7px; font-size: 14px; }
   .tl .bs:disabled { cursor: not-allowed; opacity: .55; }
-  .tl .hd { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-bottom: 10px; min-height: 32px; }
-  .tl .hd h2 { font-size: 15.5px; font-weight: 500; }
-  .tl .hd > :last-child:not(small, h2) { margin-left: auto; }
+  .tl .hd:not(.rs-row) { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-bottom: 10px; min-height: 32px; }
+  .tl .hd:not(.rs-row) h2 { font-size: 15.5px; font-weight: 500; }
+  .tl .hd:not(.rs-row) > :last-child:not(small, h2) { margin-left: auto; }
   /* A few figures side by side, each with its name over it and a line under it. */
   .tl .figs { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); border: 1px solid #dde2e8; border-radius: 12px; }
   .tl .figs > div { padding: 14px 20px; }
@@ -1174,7 +1176,10 @@
   .svc-scrim { @apply absolute inset-0 z-30 hidden bg-[rgba(27,31,36,.42)]; }
   .svc-scrim:has(+ dialog[open]:not(:modal)) { @apply block; }
   .svc-dialog { @apply absolute inset-x-0 top-[84px] z-40 mx-auto box-border w-[560px] max-w-[calc(100%-16px)] rounded-xl border-0 bg-white p-0 text-[14px] text-ink shadow-[0_12px_40px_rgba(27,31,36,.28)] max-sm:top-[72px]; }
-  .svc-dialog:modal { @apply fixed max-h-[calc(100dvh-110px)] overflow-y-auto; }
+  .svc-dialog:modal { @apply fixed max-h-[calc(100dvh-110px)] scroll-py-16 overflow-y-auto; }
+  /* A tall one scrolls between its title and its buttons. */
+  .svc-dialog:modal .svc-dh { @apply sticky top-0 z-10 bg-white; }
+  .svc-dialog:modal .svc-df { @apply sticky bottom-0 z-10; }
   .svc-dialog:not([open]) { @apply hidden; }
   .svc-dialog::backdrop { background: rgba(27, 31, 36, .42); }
   /* The dialog that asks for a code (CODE-DIALOG): narrower, and lower, so a dialog under it still shows. */
@@ -1242,7 +1247,7 @@
   .pk-x .svc-f { @apply text-xs; }
 
   /* Request instance's steps (REQUEST-STEPS; mockups request-steps-*.html with request-steps.css). */
-  .rs { @apply flex max-w-[820px] flex-col gap-5; }
+  .rs { @apply flex max-w-narrow flex-col gap-5; }
   .rs-steps { @apply flex; }
   .rs-steps li { @apply relative flex min-w-0 flex-1 items-center last:flex-none; }
   .rs-steps li:not(:last-child)::after { content: ""; @apply mx-3 h-0.5 flex-1 bg-line; }
@@ -1421,10 +1426,10 @@
   .pg-form:has(#restore_from_latest:checked) .pg-time-only { @apply hidden; }
 
   /* A change's page (CHANGE-PAGE; mockups change-*.html with changes.css): one column, on the white ground every screen has. */
-  .chg { @apply mx-auto flex w-full max-w-[820px] flex-col gap-5 pt-2 pb-6 text-[#1b1f24]; }
+  .chg { @apply flex w-full max-w-narrow flex-col gap-5 pt-2 pb-6 text-[#1b1f24]; }
   .chg a:not(.btn, .btn-outline) { @apply text-primary; }
   .chg p { @apply m-0 leading-normal; }
-  .chg-crumb { @apply flex flex-wrap gap-x-3 gap-y-1 text-[13.5px] text-muted; }
+  .chg-crumb { @apply flex flex-wrap gap-x-2 gap-y-1 text-[13.5px] text-muted; }
   .chg-crumb a { @apply -ml-1 inline-flex items-center gap-[3px]; }
   .chg-crumb svg { @apply rotate-180; }
   .chg .chg-crumb a, .chg .chg-meta a { @apply text-muted underline hover:text-primary; }
