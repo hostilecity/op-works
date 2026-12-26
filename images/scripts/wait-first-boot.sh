@@ -2,8 +2,8 @@
 # Ubuntu's build VM alone (UBI-TEMPLATE): until the first boot has ended, so that base.sh doesn't share apt with it or
 # change files that cloud-init still writes. Packer can sign in long before.
 #
-# cloud-init's own status isn't enough. The installer has cloud-init write /etc/cloud/cloud-init.disabled as one of its last
-# steps, and from then on `cloud-init status --wait` says "disabled" and returns at once, though the final stage still runs.
+# cloud-init's own status isn't enough. Near the end of the first boot the installer's settings write /etc/cloud/cloud-init.disabled
+# and from then on `cloud-init status --wait` says "disabled" and returns at once, whether or not the final stage still runs.
 # result.json is what that stage writes at its end.
 set -eu
 cloud-init status --wait || true

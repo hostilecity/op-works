@@ -36,14 +36,14 @@ LEASES = OUT / "leases"
 MACS = {"build": "00:50:56:00:00:01", "clone": "00:50:56:00:00:02"}
 BUILD_DISK_GB = 15  # as both templates'
 INSTALL_WAIT = 30 * 60
-QUESTION = ("Only asked in CI", ["installed-from", "autoinstall-asked", "packer-first-sign-in", "first-boot-wait", "live-ssh-port", "live-address", "shutdown-command", "clone-test-boot", "clone-user-data", "check-clone", "hardened-restart", "hardened-updates", "hardened-firewall", "hardened-sources", "hardened-prompt", "hardened-unwanted", "hardened-snaps",
+QUESTION = ("Only asked in CI", ["installed-from", "autoinstall-asked", "packer-first-sign-in", "first-boot-wait", "wait-without-result", "live-ssh-port", "live-address", "shutdown-command", "clone-test-boot", "clone-user-data", "check-clone", "hardened-restart", "hardened-updates", "hardened-firewall", "hardened-sources", "hardened-prompt", "hardened-unwanted", "hardened-snaps",
                                   "hardened-needrestart", "hardened-news", "hardened-umask", "hardened-pwquality",
                                   "sources-preserved", "sources-no-file", "pro-attach-assume-yes", "pro-attach-options", "pro-detach-assume-yes"])
 
 # What the image must have, in the run that installs as its template does: { answer: what it must match }.
 WANTED = {
     "first-boot-wait": r".*after it the last stage was (active|inactive) and had written its result", "base.sh": "ran to its end", "generalize.sh": "ran to its end", "network-after-generalize": "set up by",
-    "time-after-base": r"chrony active, systemd-timesyncd (inactive|none)?$", "image-hostname": "localhost$", "image-netplan-files": r"01-homelab\.yaml$", "image-netplan-has-mac": "no$", "build-swap-img": "no$",
+    "wait-without-result": "the script waits for it", "time-after-base": r"chrony active, systemd-timesyncd (inactive|none)?$", "image-hostname": "localhost$", "image-netplan-files": r"01-homelab\.yaml$", "image-netplan-has-mac": "no$", "build-swap-img": "no$",
     "image-cloud-files": r"(?!.*(99-installer|subiquity|curtin)).*\b90-apt-sources\.cfg\b", "kernel-hwe": "no$", "active-swap": "none$", "shutdown-command": "the build user's password", "clone-interface": "en",
     "clone-datasource": "vmware$", "clone-boot": "cloud-init ended well", "clone-build-user": "removed", "clone-test-boot": r'\{"started":"ok","cloud_init":"ok","disk":"ok",', "clone-user-data": ".*wrote over it", "check-clone": "passes",
     "clone-time": ".*chrony active", "sources-preserved": "as the image had them",
@@ -257,7 +257,7 @@ def as_packer(run, path):
 
 def first_boot(run, facts):
     """What cloud-init says at the first sign-in, and whether the image's own wait outlasts it."""
-    look = "echo \"$(cloud-init status | head -n 1), last stage $(systemctl show -p ActiveState --value cloud-final.service), $(test -s /run/cloud-init/result.json && echo result || echo 'no result'), $(test -e /etc/cloud/cloud-init.disabled && echo 'disabled by a file' || echo 'no file disables it')\""
+    look = "echo \"$(sudo -n cloud-init status 2> /dev/null | head -n 1), last stage $(systemctl show -p ActiveState --value cloud-final.service), $(test -s /run/cloud-init/result.json && echo result || echo 'no result'), $(test -e /etc/cloud/cloud-init.disabled && echo 'disabled by a file' || echo 'no file disables it')\""
     before, started = packer(run, look)[1].strip(), time.monotonic()
     facts["build-cloud-init"] = f"{before}, when Packer can first sign in"
     code, said = as_packer(run, SCRIPTS / "wait-first-boot.sh")
@@ -266,6 +266,13 @@ def first_boot(run, facts):
     after = packer(run, look)[1].strip()
     state = re.search(r"last stage (\w+), result", after)
     facts["first-boot-wait"] = f"{round(time.monotonic() - started)} s; before it: {before}; " + (f"after it the last stage was {state[1]} and had written its result" if state else f"after it: {after}")
+    # The first boot has mostly ended by the first sign-in. So once more without its result, which comes back after ten seconds.
+    said = packer(run, """at=/run/cloud-init/result.json; sudo -n mv $at $at.kept
+        from=$(date +%s); sudo -n cloud-init status --wait > /dev/null 2>&1; alone=$(($(date +%s) - from))
+        (sleep 10; sudo -n mv $at.kept $at) > /dev/null 2>&1 &
+        from=$(date +%s); sudo -n sh /tmp/wait-first-boot.sh > /dev/null 2>&1; echo "$? $alone $(($(date +%s) - from))" """, timeout=120)[1].split()
+    code, alone, script = map(int, said) if len(said) == 3 else (1, -1, -1)
+    facts["wait-without-result"] = f"{'the script waits for it' if code == 0 and script >= 8 else 'THE SCRIPT DOES NOT WAIT'}: {script} s, and cloud-init status --wait alone {alone} s"
 
 
 def install(run, vm, facts):
