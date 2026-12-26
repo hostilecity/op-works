@@ -8,7 +8,7 @@ from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parents[2] / "images/scripts"
 WAIT = "wait-first-boot.sh"
-COMMANDS = {"apt-get", "awk", "cat", "chmod", "cloud-init", "find", "grep", "install", "ln", "rm", "sed", "sleep", "sort", "sync", "systemctl", "truncate", "update-grub", "visudo"}
+COMMANDS = {"apt-get", "awk", "cat", "chmod", "cloud-init", "find", "grep", "install", "ln", "rm", "sed", "sh", "sleep", "sort", "sync", "systemctl", "timeout", "truncate", "update-grub", "visudo"}
 
 DEBIAN = {
     "base.sh": r"""
@@ -82,7 +82,7 @@ def run(text, os_id="debian", stand_ins=None):
         (top / "etc/os-release").write_text(f'NAME="Some name"\nID={os_id}\n')
         for name in COMMANDS:
             path = top / "bin" / name
-            path.write_text(f'#!/bin/sh\necho "{name}${{*:+ $*}}" >> {top}/calls\n' + (stand_ins or {}).get(name, "exec /bin/cat" if name == "cat" else "") + "\n")
+            path.write_text(f'#!/bin/sh\necho "{name}${{*:+ $*}}" >> {top}/calls\n' + (stand_ins or {}).get(name, {"cat": "exec /bin/cat", "sh": 'exec /bin/sh "$@"', "timeout": 'shift; exec "$@"'}.get(name, "")) + "\n")
             path.chmod(0o755)
         # Not a path of this machine's is left, but in the commands that only write themselves down.
         moved = re.sub(r"(?<![\w.$])/(etc|run)/", rf"{top}/\1/", text)
@@ -130,16 +130,17 @@ class ImageScripts(unittest.TestCase):
 
     def test_the_wait_goes_on_when_cloud_init_says_disabled_and_returns_at_once(self):
         text = (SCRIPTS / WAIT).read_text()
-        done, said = run(text, "ubuntu", {"cloud-init": "echo 'status: disabled'; exit 2", "sleep": '[ "$(/usr/bin/wc -l < ../calls)" -lt 5 ] || echo "{}" > cloud-init/result.json'})
+        done, said = run(text, "ubuntu", {"cloud-init": "echo 'status: disabled'; exit 2", "sleep": '[ "$(/usr/bin/wc -l < ../calls)" -lt 6 ] || echo "{}" > cloud-init/result.json'})
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(said.splitlines()[:-1], ["cloud-init status --wait"] + ["sleep 2"] * 4)
+        lines = [line for line in said.splitlines() if not line.startswith("sh ")]
+        self.assertTrue(lines[0].startswith("timeout 600 sh -c cloud-init status --wait; "))
+        self.assertEqual(lines[1:-1], ["cloud-init status --wait"] + ["sleep 2"] * 3)
         self.assertTrue(said.splitlines()[-1].startswith("systemctl stop apt-daily.timer "))
 
-    def test_the_wait_ends_when_the_first_boot_never_does(self):
-        done, said = run((SCRIPTS / WAIT).read_text(), "ubuntu")
-        self.assertEqual(done.returncode, 1)
-        self.assertIn("didn't end within 10 minutes", done.stderr)
-        self.assertNotIn("systemctl", said)
+    def test_the_wait_ends_when_cloud_init_is_stuck(self):
+        done, said = run((SCRIPTS / WAIT).read_text(), "ubuntu", {"timeout": '[ "$1" = 600 ] && exit 124; shift; exec "$@"', "cloud-init": "echo 'status: running'"})
+        self.assertEqual((done.returncode, done.stderr), (1, "The first boot didn't end within 10 minutes. cloud-init says:\nstatus: running\n"))
+        self.assertEqual(said.splitlines()[1:], ["timeout 30 cloud-init status --long", "cloud-init status --long"])
 
 
 if __name__ == "__main__":

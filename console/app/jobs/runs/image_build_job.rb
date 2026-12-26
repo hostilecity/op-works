@@ -342,7 +342,10 @@ module Runs
     # "ok", or that the VM's user data can still be read on the host: cloud-init writes over it in the first boot (redact),
     # as it holds what a new instance is given. Never what it says.
     def user_data_left(reader, name)
-      left = reader.read(name, prefix: "userdata")&.values&.[]("guestinfo.userdata").to_s
+      reading = reader.read(name, prefix: "userdata")
+      return "couldn't check that the user data was written over: the host has no #{name}" unless reading
+
+      left = reading.values["guestinfo.userdata"].to_s
       [ "", "---" ].include?(left) ? "ok" : "the host can still read the user data it gave the instance: cloud-init didn't write over it"
     rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
       "couldn't check that the user data was written over: #{e.message}"

@@ -73,7 +73,7 @@ UBI-TEMPLATE (#166) did the template's part, the network check's two hosts, the 
 
 **The ESXi datastore:**
 
-- 25 GB free, looked at by hand before the first build. The worker checks only its own volume, and a full datastore can stop other VMs.
+- About 40 GB free (25 for this build alone), looked at by hand before the first build. The worker checks only its own volume, and a full datastore can stop other VMs.
 - Somebody deletes old ISOs. Packer leaves the ISO in `packer_cache`: it removes only a CD that it made itself. Each point release leaves 2.7 GB more.
 
 **The console:**

@@ -456,6 +456,7 @@ RSpec.describe Runs::ImageBuildJob do
         reads << [ name, prefix ]
         next readings_last if prefix == "opworks.test"
         raise VsphereGuestinfo::Error, "the host answered HTTP 500" if left == :error
+        next if left == :gone
 
         VsphereGuestinfo::Reading.new(tools_running: true, values: { "guestinfo.userdata" => left, "guestinfo.userdata.encoding" => "" })
       end
@@ -467,6 +468,10 @@ RSpec.describe Runs::ImageBuildJob do
       left = :error
       build
       expect(Image.newest_first.first.failure).to include("couldn't check that the user data was written over: the host answered HTTP 500")
+      left = :gone # no VM by that name
+      build
+      gone = Image.newest_first.first
+      expect(gone).to have_attributes(state: "failed", failed_gate: "cloud_init", failure: include("couldn't check that the user data was written over: the host has no test-#{gone.version}"))
       left = "---"
       build
       expect(Image.newest_first.first).to be_built

@@ -6,7 +6,7 @@ What to check before the console's first Ubuntu build (UBI-TEMPLATE, #166), and 
 
 ## Before the first build
 
-1. **Room on the datastore.** ESXi's host client: Storage, datastore1. **Expect:** 25 GB free or more. The console doesn't check this, and a full datastore can stop other instances.
+1. **Room on the datastore.** ESXi's host client: Storage, datastore1. **Expect:** about 40 GB free or more: up to 22 GB for this build, and 13 GB if a Debian one runs beside it. The console doesn't check the datastore, and a full one can stop other instances.
 2. **The guest ID.** Virtual Machines, Create / Register VM, Create a new virtual machine, Next. Choose Linux. **Expect:** the version list has "Ubuntu Linux (64-bit)". Then Cancel.
 3. **The network.** If `IMAGE_BUILD_NETWORK` is set, that tenant needs the two Ubuntu rules in [image-tenant.md](image-tenant.md). If not, builds are on Protected Network. This looks from lb, which is on it. On the VPN:
 
@@ -17,6 +17,11 @@ What to check before the console's first Ubuntu build (UBI-TEMPLATE, #166), and 
    **Expect:** four `ok` lines. A `FAIL` on 80 stops the install. One on 4460 leaves the clock without NTS.
 
 The console tries the network by itself from the second build on: it needs an Ubuntu image for that.
+
+## When to start it
+
+- **Not when a Debian build is due before this one can end.** Allow several hours. So not on a Saturday evening ET: Sunday's schedule starts at 03:00 UTC, which is Saturday 10pm in New York, 11pm in summer.
+- **Not when you want to deploy the console soon.** A running image build holds a deploy back until it ends.
 
 ## While it installs
 
@@ -30,6 +35,8 @@ If the screen shows an error or asks something, save a picture of it and post it
 |---|---|
 | "the install didn't finish" | The screen. Most likely the network can't reach `archive.ubuntu.com` or `security.ubuntu.com` on port 80, or the preseed server |
 | "configSpec.guestId" | ESXi refuses the guest ID. Nothing was installed |
+| "it got no address" in the test boot | The image's network settings are for cards named `en…`, such as `ens192`. A card named `eth0` gets no network |
+| "couldn't check that the user data was written over" | The build's log. The image isn't kept: build again |
 | "The first boot didn't end within 10 minutes" | The build's log, just below it |
 | "the host can still read the user data" | Post it on #166. Don't use the image |
 

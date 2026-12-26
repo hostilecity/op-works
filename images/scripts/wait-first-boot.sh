@@ -6,16 +6,10 @@
 # and from then on `cloud-init status --wait` says "disabled" and returns at once, whether or not the final stage still runs.
 # result.json is what that stage writes at its end.
 set -eu
-cloud-init status --wait || true
-tries=0
-until [ -s /run/cloud-init/result.json ]; do
-  tries=$((tries + 1))
-  if [ "$tries" -gt 300 ]; then
-    echo "The first boot didn't end within 10 minutes. cloud-init says:" >&2
-    cloud-init status --long >&2 || true
-    exit 1
-  fi
-  sleep 2
-done
+if ! timeout 600 sh -c 'cloud-init status --wait; until [ -s /run/cloud-init/result.json ]; do sleep 2; done'; then
+  echo "The first boot didn't end within 10 minutes. cloud-init says:" >&2
+  timeout 30 cloud-init status --long >&2 || true
+  exit 1
+fi
 # And nothing that runs by itself may take apt's lock from here on. They start again on each clone.
 systemctl stop apt-daily.timer apt-daily-upgrade.timer apt-daily.service apt-daily-upgrade.service unattended-upgrades.service
