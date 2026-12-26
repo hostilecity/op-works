@@ -126,6 +126,7 @@ RSpec.describe "Disks: volumes", :signed_in, type: :request do
     logs = page.at_css("#change_#{adding.id}_logs")
     expect(cells(logs)).to eq([ "logs Adding Volume, 10 GB, at /srv/logs", "db-1 fleet (Legacy) Legacy", "Not there yet" ])
     expect(logs.css(".c-act a, .mr a").map { [ _1.text, _1["href"] ] }).to eq([ [ "See change", change_request_path(adding) ] ])
+    expect(logs.at_css(".c-act a")["aria-label"]).to eq("See change to #{logs.at_css("strong").text.split.first}") # its name starts with its words
     expect(logs.at_css(".hit")["href"]).to eq(instance_path(db, tab: "disks"))
     taking = page.at_css("#change_#{attaching.id}_data")
     expect(cells(taking)).to eq([ "data Attaching Volume, 50 GB, at /srv/data", "web-1 fleet (Legacy) Legacy", "Not there yet" ])
