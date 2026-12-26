@@ -1,0 +1,30 @@
+<%# What differs, and what it should be (APPLY-MAIN; mockup put-back.html): what was changed outside the console, then what main has
+    that isn't applied. rows: [a name or nil, one of Runs::Drift's entries]; named: whether each says whose it is. %>
+<%# locals: (rows:, named: false) %>
+<% [ [ "outside", nil ], [ "unapplied", "Not applied yet" ] ].each do |kind, title| %>
+  <% of_kind = rows.select { |_, row| row["kind"] == kind } %>
+  <% next if of_kind.empty? %>
+  <% if title %><h3 class="font-medium"><%= title %></h3><% end %>
+  <div class="overflow-x-auto">
+    <table class="data-table table-fixed">
+      <thead><tr><% if named %><th scope="col">Instance</th><% end %><th scope="col">Setting</th><th scope="col">Should be</th><th scope="col">Is now</th></tr></thead>
+      <tbody>
+        <% of_kind.each do |name, row| %>
+          <% whole = row["names"] || row["change"] || name.nil? %>
+          <tr>
+            <% if named %><td><%= name || "—" %></td><% end %>
+            <td><%= row["setting"] %><% if whole && row["resource"] %><div class="hint font-mono text-xs break-all"><%= row["resource"] %></div><% end %></td>
+            <% if row["names"] %>
+              <td colspan="2" class="font-mono text-xs break-all"><%= row["names"].join(", ") %></td>
+            <% elsif row["change"] %>
+              <td colspan="2"><%= row["change"].sub("outside Terraform", "outside the console") %></td>
+            <% else %>
+              <% is, should = kind == "outside" ? row.values_at("to", "from") : row.values_at("from", "to") %>
+              <td class="break-all"><%= should.presence || "None" %></td><td class="break-all"><%= is.presence || "None" %></td>
+            <% end %>
+          </tr>
+        <% end %>
+      </tbody>
+    </table>
+  </div>
+<% end %>

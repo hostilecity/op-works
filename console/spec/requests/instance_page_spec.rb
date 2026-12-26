@@ -278,7 +278,7 @@ RSpec.describe "Instance page", :signed_in, type: :request do
     services("docker" => {})
     get instance_path(fleet)
     expect(health[:configuration].first(2)).to eq([ :warn, "No longer in git (needs attention)" ])
-    expect(page.at_css("[aria-labelledby=drift_heading]").text).to include("applying main would destroy it. A protected instance never is")
+    expect(page.at_css("[aria-labelledby=drift_heading]").text).to include("Its instance file was removed. It is protected, so no plan may remove it.")
     fleet.update!(protected: false, in_git: true, in_state: false)
     InstanceService.for(fleet).update!(state: "edited", problem: "edited by hand")
     get instance_path(fleet)
