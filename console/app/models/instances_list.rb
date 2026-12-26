@@ -7,11 +7,13 @@ class InstancesList
 
     def running? = instance.power_state == "on"
 
-    # Under its status in a list, with "off" for one that is off too where the status doesn't say so (owner, 2026-12-26).
-    # Not of one never read, which claims nothing.
+    # Under its status in a list, with "off" or "suspended" for one that is that too where the status doesn't say so (owner,
+    # 2026-12-26), one no longer in git among them. Not of one never read or not created, which claims nothing.
     def line
-      said = status.kind.in?(%i[off idle]) || status.detail.to_s.split("; ").last == "off"
-      stopped? && !said ? [ status.line, "off" ].compact.join("; ") : status.line
+      power = instance.power_state if instance.in_state && instance.observed_at && instance.power_state.in?(%w[off suspended])
+      power = nil if power == "suspended" && instance.in_git && !(status.target == :changes || status.target.is_a?(ChangeRequest)) # one of what is wrong, which is said or counted
+      said = status.kind.in?(%i[off idle]) || status.label == "Rebooting" || status.detail.to_s.split("; ").last == power
+      power && !said ? [ status.line, power ].compact.join("; ") : status.line
     end
   end
 

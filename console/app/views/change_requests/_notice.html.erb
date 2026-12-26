@@ -1,7 +1,8 @@
 <%# What happened, what state things are in, and the way on: a failure's buttons, and the power confirmation. %>
 <%# locals: (change:, page:, notice:) %>
+<% again = make_again(change) if change.failed? && !page.attention? && !page.past? && !page.power_off_at && !change.put_back? && !change.undone_add? %>
 <section class="chg-card chg-alert <%= notice.tone %>" id="change_notice" aria-label="What happened">
-  <p class="now"><%= notice.now %></p>
+  <p class="now"><%= again ? notice.now.delete_suffix(" Make the change again.") : notice.now %></p>
   <% if notice.why.present? && notice.why != notice.now %><p class="why"><%= notice.why %></p><% end %>
   <% if page.guide %><p><%= link_to "Instance access", edit_integration_path("vm_access") %> · <%= link_to "How to set it up", page.guide %></p><% end %>
   <% if page.power_off_at && notice.now != page.power_sentence %><p><%= page.power_sentence %></p><% end %>
@@ -22,6 +23,8 @@
     <%= render "move_ways", change:, page: %>
   <% else %>
     <div class="chg-line">
+      <% if again && again.last == :post %><%= button_to "Make it again", again.first, class: "btn", form: { id: "make_again", data: { turbo: false } } %>
+      <% elsif again %><%= link_to "Make it again", again.first, class: "btn", id: "make_again" %><% end %>
       <% if change.rejecting? %><p role="status">Rejecting…</p>
       <% elsif page.try_again? %><%= button_to "Try again", plan_again_change_request_path(change), class: "btn" %><% end %>
       <% if change.failed? && (instance = page.move_back_on) %><%= button_to page.move_back_words, move_data_instance_path(instance), params: { mount_move_request: { to: change.data_move["from"] || MountMoveRequest::SYSTEM_DISK } }, class: "btn-outline", form: { id: "move_back" } %><% end %>

@@ -559,7 +559,8 @@ class InstancesController < ApplicationController
     @planning = @planning_run.present?
     @retire = RetireRequest.new(instance: @instance)
     @rebuild = RebuildRequest.new(instance: @instance)
-    @move = MoveRequest.new(instance: @instance, target: move_target)
+    # Which tenant a move would go to is asked of each of them, so only where the Settings tab shows it.
+    @move = MoveRequest.new(instance: @instance, target: (move_target if !request.get? || params[:tab] == "settings"))
     @resize = default_resize
     @reboot = RebootRequest.new(instance: @instance)
     @maintenance = asked_maintenance

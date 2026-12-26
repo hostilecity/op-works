@@ -1,13 +1,13 @@
 <%# One image (NEW-LOOK, P3-BUILD, P3-PROMOTE, FR-3.1, FR-3.3): whether new instances use it, its approval, how its build and
     its checks went, and what the build recorded. %>
-<% content_for :title, @image.version %>
+<% content_for :title, image_name(@image) %>
 <% content_for :own_header, "1" %>
 <% turbo_refreshes_with method: :morph, scroll: :preserve %>
 <div hidden><%= turbo_stream_from :images %></div>
 <% kind, words = image_row_status(@image, default: @default) %>
 <% kv = ->(name, value, mono: false) { safe_join([ tag.dt(name), tag.dd(value.presence || "—", class: ("mono" if mono)) ]) } %>
 <div class="tl">
-  <%= render layout: "shared/page_top", locals: { title: @image.version, facts_id: "image_facts", back: [ "Images", images_path ], tile: page_tile(:images, ImagesHelper::TILES.fetch(kind)),
+  <%= render layout: "shared/page_top", locals: { title: image_name(@image), facts_id: "image_facts", back: [ "Images", images_path ], tile: page_tile(:images, ImagesHelper::TILES.fetch(kind)),
         facts: safe_join([ @image.family_label, safe_join([ @image.built? ? "built " : "started ", image_day(@image.built_at || @image.created_at, inline: true), " by #{@image.build_run.started_by_label}" ]) ], " · ") } do %>
     <%= list_status kind, words %>
   <% end %>
@@ -18,13 +18,13 @@
   <% if @image.candidate? %>
     <%= render layout: "shared/card", locals: { title: "Use it for new instances", id: "approve_heading", css: "lead-card" } do %>
       <%= form_with url: promote_image_path(@image), method: :post, class: "ask-row", data: { turbo: false, second_factor: true } do %>
-        <p>It passed every check<%= ", but hardening wasn't in this build" unless @image.hardened? %>.<%= " #{@default.version} stays on the instances made from it." if @default %></p>
+        <p>It passed every check<%= ", but hardening wasn't in this build" unless @image.hardened? %>.<%= " #{image_name(@default)} stays on the instances made from it." if @default %></p>
         <button type="submit" class="btn">Approve and promote</button>
       <% end %>
     <% end %>
   <% end %>
   <div class="two">
-    <%= render layout: "shared/card", locals: { title: "Build and checks", id: "pipeline_heading", aside: link_to("View log →", run_path(@image.build_run)) } do %>
+    <%= render layout: "shared/card", locals: { title: "Build and checks", id: "pipeline_heading", aside: link_to("View log", run_path(@image.build_run)) } do %>
       <ul class="img-steps" role="list">
         <li><span>Build from its ISO</span> <%= image_step(@image, @image.state == "built" ? "ok" : (@image.failed? ? "failed" : nil), ok: "Built", bad: "Failed") %></li>
         <%# The CIS-aligned role runs inside the build (P3-HARDEN, roles/harden); its package list shows whether it ran. %>

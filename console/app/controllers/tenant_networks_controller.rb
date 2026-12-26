@@ -12,10 +12,11 @@ class TenantNetworksController < ApplicationController
   before_action -> { response.headers["Cache-Control"] = "no-store" }
   before_action :load_tenant, only: %i[destroy unassigned assign root]
 
-  # The posture starts at protected, or the first with room when protected has none.
+  # The posture starts at protected, or the first with room when protected has none; name and posture as a change that
+  # failed had them (MakeAgainHelper).
   def new
-    posture = [ "protected", *Tenants::POSTURES ].find { Tenant.next_free(_1) } || "protected"
-    @request = TenantRequest.new(posture:)
+    posture = params[:posture].presence_in(Tenants::POSTURES) || [ "protected", *Tenants::POSTURES ].find { Tenant.next_free(_1) } || "protected"
+    @request = TenantRequest.new(name: params[:name].to_s.first(24), posture:)
   end
 
   def create

@@ -38,7 +38,7 @@ RSpec.describe "Integrations", :signed_in, type: :request do
     expect(response).to have_http_status(:ok)
     expect(page.at_css("nav[aria-label=Main] a[aria-current=page]").text.squish).to eq("Settings")
     expect(page.css(".tn strong").map(&:text)).to eq([ "ESXi host", "ESXi host networking", "GitHub", "Cloudflare", "State bucket", "fleet-cmdb", "OPNsense", "Instance access (SSH)", "Backup bucket" ])
-    expect(page.at_css("h1 + p").text).to eq("9 integrations, 1 not working")
+    expect(page.at_css("h1 + p").text).to eq("1 of 9 set up, 1 not working")
     expect(row("cloudflare")).to eq([ "Cloudflare", "Names, tunnels and access", "example.net", "2 December", "Less than a minute", "Not working Can also write to x/y" ])
     expect(page.at_css("#integration_cloudflare time")["title"]).to eq("2 Dec 09:15 UTC")
     expect(page.at_css("#integration_cloudflare a.hit")["href"]).to eq(edit_integration_path("cloudflare"))
@@ -66,7 +66,7 @@ RSpec.describe "Integrations", :signed_in, type: :request do
     Integration.for("cloudflare").update!(last_check_run: nil, credential_expires_at: nil, credential_set_at: 1.day.ago, last_success_at: 2.minutes.ago)
     get integrations_path
     expect(row("cloudflare").last(3)).to match([ /\A(Today, \d\d:\d\d UTC|Yesterday)\z/, "1 day", "Connected" ])
-    expect(page.at_css("h1 + p").text).to eq("9 integrations")
+    expect(page.at_css("h1 + p").text).to eq("1 of 9 set up")
   end
 
   it "edits one: settings shown, the credential never, the code box, and what the test checks" do

@@ -20,6 +20,7 @@ From an isolated QA of the console on 2026-12-26, which the owner asked for: mai
 | Dialogs | Service dialogs have a colored icon in the title, the others don't | One style |
 | PostgreSQL tab with a change open | The same sentence twice, and Edit settings and Edit schedule look ready to use | Once, with the buttons off |
 | Instances, off and no longer in git; suspended with a change waiting | The row doesn't say off or suspended (from #578's review) | It does |
+| Request instance, the Volumes step at desktop width | "Name", "Size" and "Mounted at" bunch at the left | Each over its column |
 | PostgreSQL tab | 150 queries a page, 26 of them for changes; other pages have 33 to 93 | Load the changes once |
 
 **Wording** full of file names, Ansible, Terraform and codes such as "(NFR-1, ADR 0025)" is PLAIN-SCREENS' work (#363): the QA saw it in the integrations' hints, Create tenant, Delete tenant, Remove PostgreSQL and Edit backup settings.

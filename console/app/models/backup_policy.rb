@@ -23,10 +23,11 @@ class BackupPolicy
   validate :databases_named, if: -> { errors.none? }
   validate :services_change, if: -> { errors.none? }
 
-  # params: as typed (backup_method, databases, interval, at, keep_full); nil shows what main has.
-  def initialize(instance:, params: nil)
+  # params: as typed (backup_method, databases, interval, at, keep_full); nil shows what main has. services_request: the
+  # page's, when it has read the instance's services already.
+  def initialize(instance:, params: nil, services_request: ServicesRequest.new(instance:))
     @instance = instance
-    @services_request = ServicesRequest.new(instance:)
+    @services_request = services_request
     values = params ? params.to_h.transform_keys(&:to_s) : from_main
     @backup_method = values["backup_method"].to_s
     @databases = values["databases"].to_s
