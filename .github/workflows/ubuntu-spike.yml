@@ -8,6 +8,7 @@
 name: Ubuntu spike
 
 on:
+  push: { branches: [ubi-harden-proof] }
   pull_request:
     paths:
       - .github/workflows/ubuntu-spike.yml
