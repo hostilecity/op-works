@@ -71,7 +71,7 @@ module Runs
         (match = tunnel_record(resource["address"])) && found[match[:vm]][match[:host]] = "in_place"
       end
       Array(@plan.dig("prior_state", "values", "root_module", "resources")).each { |resource| (match = tunnel_record(resource["address"])) && found[match[:vm]][match[:host]] = "in_place" }
-      Array(@plan["resource_drift"]).each { |change| (match = tunnel_record(change["address"])) && found[match[:vm]][match[:host]] = "drifted" }
+      Array(@plan["resource_drift"]).select { Drift.outside?(_1) }.each { |change| (match = tunnel_record(change["address"])) && found[match[:vm]][match[:host]] = "drifted" }
       changes.each do |change|
         match = tunnel_record(change["address"]) or next
         found[match[:vm]][match[:host]] = found[match[:vm]].key?(match[:host]) && change.dig("change", "actions") != %w[delete] && !change.dig("change", "importing") ? "drifted" : "pending"

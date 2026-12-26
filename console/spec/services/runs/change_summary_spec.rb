@@ -123,6 +123,10 @@ RSpec.describe Runs::ChangeSummary do
       expect(facts["also"]).to eq([ { "address" => vm("web-1"), "root" => "fleet (Legacy)", "action" => "was changed outside Terraform", "own" => true, "changes" => [ { "name" => "memory", "was" => "4096", "value" => "8192" } ] } ])
       expect(facts["complete"]).to be(false)
       expect(summary(resize, plan_of(resized, resource_drift: [ drifted.(vm("web-1"), { "power_state" => "off" }) ]))["complete"]).to be(true)
+      unset = drifted.(vm("web-1"), { "pci_device_id" => [], "annotation" => "" }).tap { _1["change"]["before"].merge!("pci_device_id" => nil, "annotation" => nil) }
+      expect(summary(resize, plan_of(resized, resource_drift: [ unset ]))).to include("complete" => true, "also" => [])
+      unset["change"]["after"]["pci_device_id"] = [ "0000:03:00.0" ]
+      expect(summary(resize, plan_of(resized, resource_drift: [ unset ]))["also"].sole["changes"].map { _1["name"] }).to eq([ "pci_device_id" ])
       gone = summary(resize, plan_of(resized, resource_drift: [ drifted.(vm("web-1"), nil, "delete") ]))
       expect(gone["also"].sole).to include("action" => "was deleted outside Terraform", "changes" => [])
     end
