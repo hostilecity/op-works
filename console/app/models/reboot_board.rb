@@ -28,6 +28,24 @@ class RebootBoard
   # Its reboot, stop or start, or Check again.
   def reboot_on(instance) = on(instance, Reboot::JOBS.index_with(nil))
 
+  # What a stop that ends a change waits for: a run that writes on the instance, copies its data or switches its maintenance,
+  # or an apply that has its turn on the root. Not one that is parked, which writes nothing and may wait for this stop.
+  def busy_on(instance, change:)
+    types = WRITERS.keys + COPIES.keys + [ "maintenance" ]
+    runs.find do |run|
+      next if run.parked? || run.parameters["change_request"] == change
+
+      run.running? && (run.turn_roots&.include?(instance.tenant) || (types.include?(run.job_type) && place(run) == [ instance.tenant, instance.name ]))
+    end
+  end
+
+  # What such a run is, in a sentence.
+  def self.work(run)
+    return "change ##{run.parameters['change_request']}" if run.turn_roots
+
+    "the #{WRITERS.merge(COPIES)[run.job_type] || 'maintenance switch'}"
+  end
+
   # The check or read a queued reboot waits for.
   def read_before(run) = run.queued? ? runs.find { _1.id < run.id && READS.include?(_1.job_type) && place(_1) == [ run.root, run.parameters["instance"] ] } : nil
 

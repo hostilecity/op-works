@@ -342,6 +342,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_26_210000) do
     t.datetime "stopped_at"
     t.string "stopped_by_label"
     t.datetime "power_seen_at"
+    t.bigint "stop_owed_for"
     t.index ["last_plan_run_id"], name: "index_instances_on_last_plan_run_id"
     t.index ["name"], name: "index_instances_current_name", unique: true, where: "(removed_at IS NULL)"
     t.index ["tenant", "name"], name: "index_instances_on_tenant_and_name", unique: true

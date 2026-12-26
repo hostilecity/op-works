@@ -775,7 +775,32 @@ RSpec.describe Runs::ApplyJob do
         allow(Runs).to receive(:start_once!).and_call_original
         allow(Runs).to receive(:start_once!).with("power", any_args).and_raise(ActiveRecord::ConnectionTimeoutError)
         expect(apply!.state).to eq("applied")
-        expect(lines(run)).to include("Couldn't start stopping web again (ConnectionTimeoutError): stop it from its page.")
+        expect(lines(run)).to include("Couldn't start stopping web again (ConnectionTimeoutError): it is tried again in a few minutes.")
+        expect(Instance.find_by!(name: "web").stop_owed_for).to eq(change.id)
+      end
+
+      it "says that it waits while something else looks at its power, and finds it in whichever tenant it is" do
+        new_tenant!("other", root_written: true)
+        Instance.find_by!(name: "web").update!(tenant: "other")
+        look = Runs.start_once!("power", tenant: "other", name: "web", actor: operator, turn: "off", look_only: true)
+        apply!
+        expect(lines(run)).to include("web was off before this: something else is looking at its power, so it is stopped again in a few minutes.")
+        look.update_columns(state: "succeeded")
+        Runs.start_owed_stops!
+        expect(again.last).to have_attributes(root: "other", parameters: include("tenant" => "other", "turn" => "off", "change_request" => change.id))
+      end
+
+      it "is owed that from before the apply, so a worker killed during it leaves it to be done, and so does the next try" do
+        killed = Class.new(Exception) # rubocop:disable Lint/InheritException -- a kill is no StandardError
+        allow_any_instance_of(described_class).to receive(:left_off) # nothing of its code goes on
+        allow_any_instance_of(described_class).to receive(:apply_roots).and_raise(killed)
+        approve
+        expect { described_class.perform_now(change.reload.apply_run_id) }.to raise_error(killed)
+        expect(Instance.find_by!(name: "web").stop_owed_for).to eq(change.id)
+        expect(Runs.start_owed_stops!).to eq(0) # its run is taken for running yet
+        run.update_columns(state: "failed", failure_reason: "interrupted")
+        expect(Runs.start_owed_stops!).to eq(1)
+        expect(again.sole.parameters).to include("instance" => "web", "turn" => "off")
       end
     end
 

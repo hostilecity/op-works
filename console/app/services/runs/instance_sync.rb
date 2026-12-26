@@ -62,7 +62,7 @@ module Runs
     # plan, whoever started it, it isn't stopped from the console any more; nor is a new one under an old one's name.
     # While a stop is on its way it is still running for a while.
     def power_of(instance, found, appears)
-      return Instance::NOT_STOPPED.merge(power_seen_at: nil) if appears
+      return Instance::NOT_STOPPED.merge(power_seen_at: nil, stop_owed_for: nil) if appears
       return { power_state: instance.power_state_was } if instance.power_seen_at&.after?(@run.started_at)
       return {} if instance.stopped_at.nil? || found.power_state == "off" || @run.started_at < instance.stopped_at || Reboot.on([ @tenant ]).exists?([ "parameters->>'instance' = ?", found.name ])
 

@@ -12,10 +12,14 @@ module Runs
   #
   # One that is off, or on, already is done. look_only (Check again) takes 3 and 4 alone.
   #
-  # With change_request it ends that change (Runs::ApplyJob#left_off), whose apply found the instance off and turned it on: it
-  # waits for the guest to be up first, and marks nothing, so an instance that wasn't stopped from the console still isn't.
+  # With change_request it ends that change (Runs::ApplyJob#left_off), whose apply found the instance off and turned it on.
+  # Nobody is there to press again, so it waits, parked between two looks (Runs::Parked), for what would refuse a press and ends
+  # by itself: work on the instance, its guest starting, and a backup, also one that was due while it was off and starts
+  # in the first minutes. It marks nothing, so an instance that wasn't stopped from the console still isn't.
   class PowerJob < RunJob
     include GuestWork
+
+    WORK_EVERY = 30.seconds
 
     job_type "power"
     parameter :tenant, :tenant
@@ -45,7 +49,10 @@ module Runs
 
     private
 
-    def instance = @instance ||= Instance.current.find_by(tenant: @run.root, name: @name)
+    def instance = @instance ||= row
+
+    # One that ends a change goes by its name, which no other current instance has: undoing a move leaves it in the other tenant.
+    def row = @power.change? ? Instance.current.find_by(name: @name) : super
 
     # Step 1. :already when it is as asked.
     def ready!
@@ -59,9 +66,12 @@ module Runs
       not_done!("it is suspended") if state == "suspended"
       return :already if (state == "poweredOn") == @power.on?
 
-      stoppable! unless @power.on?
+      if @power.change? then work_done!
+      elsif !@power.on? then stoppable!
+      end
     rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
       say("vSphere: #{e.message}")
+      wait_for("vSphere to answer", Power::WAIT) if @power.change? && !e.is_a?(VsphereGuestinfo::Refused)
       not_done!("vSphere didn't answer")
     end
 
@@ -73,21 +83,51 @@ module Runs
     end
 
     def stoppable!
-      up = @power.change? ? waited_for_tools? : guest.tools_running?(@name)
-      not_done!("its VMware Tools isn't running, so it can't be asked to shut down") unless up
+      not_done!(NO_TOOLS) unless guest.tools_running?(@name)
       before = look(BACKUPS)
       not_done!("a backup is running on it") if before&.backup
       say("#{no_look}: going on without knowing whether a backup of its own runs.") unless before
     end
 
-    # The change's apply has only just turned it on.
-    def waited_for_tools?
-      deadline = Time.current + Power::WAIT
-      until (up = guest.tools_running?(@name)) || Time.current >= deadline
-        beat!
-        pause(LOOK_EVERY)
+    NO_TOOLS = "its VMware Tools isn't running, so it can't be asked to shut down".freeze
+
+    # The same for one that ends a change, whose apply has only just turned it on: what ends by itself is waited for.
+    def work_done!
+      if (run = RebootBoard.new.busy_on(instance, change: @run.parameters["change_request"]))
+        what = RebootBoard.work(run)
+        wait_for("#{what} to end", Power::WAIT_FOR_WORK)
+        not_done!("#{what} was still running after #{Power::WAIT_FOR_WORK.inspect}")
       end
-      up
+      unless guest.tools_running?(@name)
+        wait_for("its guest to start", Power::WAIT)
+        not_done!(NO_TOOLS)
+      end
+      seen = look(BACKUPS)
+      wait_for("it to answer over SSH", Power::WAIT) if seen.nil? && @access
+      return say("#{no_look}: going on without knowing whether a backup of its own runs.") unless seen
+
+      if seen.backup
+        wait_for("its backup to finish", Power::WAIT_FOR_WORK)
+        not_done!("a backup was still running on it after #{Power::WAIT_FOR_WORK.inspect}")
+      end
+      wait_for("a backup that may start now that it is on", Power::WAIT) if seen.uptime < Power::SETTLED && backs_up?
+    end
+
+    def backs_up? = InstanceService.for(instance)&.services.to_h.key?("backup_agent")
+
+    # Parks the run until the next look, or returns once it has waited for this for as long as limit.
+    def wait_for(what, limit)
+      waits = @power.facts["waits"].to_h
+      since = waits[what]&.then { Time.iso8601(_1) } || Time.current
+      return if Time.current >= since + limit
+
+      unless waits.key?(what)
+        @power.note!(waits: waits.merge(what => since.utc.iso8601))
+        said = "Waiting for #{what}."
+        @run.update_columns(summary: said)
+        say(said)
+      end
+      raise Runs::Parked, WORK_EVERY
     end
 
     # Step 2. A refusal from the host asked for nothing. Any other error may have come after it was asked.

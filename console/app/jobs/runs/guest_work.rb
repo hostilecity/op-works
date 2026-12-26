@@ -38,12 +38,15 @@ module Runs
     # The same rule as every sign-in's (HostKeyRule): no look while the instance's pinned key isn't under
     # its new DNS name yet, which would pin whatever answers there, and after a rename only the pinned one is taken.
     def known_key!
-      host = @access && Instance.current.find_by(tenant: @run.root, name: @name)&.dns_name or return
-      rule = HostKeyRule.for(@run.root, @name, host)
+      host = @access && row&.dns_name or return
+      rule = HostKeyRule.for(row.tenant, @name, host)
       @pinned_only = rule.pinned
       @unfinished = rule.unfinished
       @access = nil if @unfinished
     end
+
+    # The instance as the console has it now, or nil.
+    def row = Instance.current.find_by(tenant: @run.root, name: @name)
 
     # Why it wasn't looked at over SSH before it was asked.
     def no_look
@@ -67,7 +70,7 @@ module Runs
 
     # One look over SSH, or nil when it wasn't answered: Instance access not set up, no DNS name, no answer, no sign-in.
     def look(script)
-      host = @access && Instance.current.find_by(tenant: @run.root, name: @name)&.dns_name
+      host = @access && row&.dns_name
       return nil unless host && AnsibleWork::HOST_NAME.match?(host)
 
       out = File.join(@dir, "look")

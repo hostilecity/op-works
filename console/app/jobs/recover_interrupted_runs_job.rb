@@ -7,5 +7,6 @@ class RecoverInterruptedRunsJob < ApplicationJob
   def perform
     Heartbeat.beat!("worker")
     Runs.recover_interrupted!
+    Runs.start_owed_stops! # a worker killed during a change's apply started none (INSTANCE-POWER)
   end
 end

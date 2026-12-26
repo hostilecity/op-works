@@ -19,6 +19,12 @@ class Power < Reboot
   LEVELS = { DONE => :ok, NOT_STOPPED => :fail, STILL_ON => :warn, NOT_STARTED => :fail, NOT_UP => :fail, NOT_KNOWN => :fail }.freeze
   CARRIED = %w[asked_at].freeze
 
+  # How long one that ends a change waits for what is running on the instance, a backup mostly, and how long after a start
+  # a backup that was due while it was off may still begin: its timer is persistent, and starts it up to 5 minutes late
+  # (ansible/roles/backup_agent).
+  WAIT_FOR_WORK = 2.hours
+  SETTLED = 6.minutes
+
   # Its change's own runs on the instance go first, which can take long.
   STANDS_FOR_CHANGE = 6.hours
 
@@ -31,6 +37,9 @@ class Power < Reboot
   def turn = run.parameters["turn"]
 
   def on? = turn == "on"
+
+  # Ends a change, and hasn't asked yet: it waits for what is running on the instance.
+  def waits_for_work? = change? && under_way? && !asked?
 
   def change? = run.parameters.key?("change_request")
 

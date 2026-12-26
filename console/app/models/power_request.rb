@@ -21,7 +21,10 @@ class PowerRequest < RebootRequest
 
   def history = Power
 
-  def start_run(actor, **extra) = Runs.start_once!("power", tenant: instance.tenant, name: instance.name, actor:, turn:, **extra)
+  # A press says what the instance should be from now on, so a stop still owed to a change isn't any more.
+  def start_run(actor, **extra)
+    Runs.start_once!("power", tenant: instance.tenant, name: instance.name, actor:, turn:, **extra).tap { |run| instance.update_columns(stop_owed_for: nil) if run && !extra[:look_only] }
+  end
 
   def requested = ACTIONS.fetch(turn)
 

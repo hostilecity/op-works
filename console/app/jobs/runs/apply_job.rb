@@ -92,6 +92,7 @@ module Runs
           APPLY_STEP[change.kind]&.then { steps.start(_1) }
           make_volume_folders!(change, plan.new_volume_files, log)
           @found_off = plan.found_off
+          Runs.owe_stops!(change, @found_off) # kept, so a worker killed during the apply leaves none on
           volume_apply(change, run, log, workspace, plan) { apply_roots(log, workspace, change.roots) }
           services_plan_hash = request_services_plan(change, log, workspace)
           LAST_STEP[change.kind]&.then { steps.start(_1) }
@@ -119,7 +120,7 @@ module Runs
       exposures_retired(change, log)
       maintenance_ended(change, log)
     ensure
-      left_off(change, log) if @found_off.present?
+      left_off(change, log) unless @found_off.nil?
     end
 
     # A change's step once Final checks is done (CHANGE-STEPS), for a kind with one apply. A volume's Grow and Delete and a
@@ -514,14 +515,15 @@ module Runs
 
     # An instance that was off stays off (owner, 2026-12-26; INSTANCE-POWER): Terraform's provider turns on every VM it
     # reconfigures, so once the change is done with it, whatever came of it, a run of its own stops it again. It takes its
-    # turn after the runs this started on the instance, on the same key, which need it up.
+    # turn after the runs this started on the instance, on the same key, which need it up. Those an earlier apply of the
+    # change found off too. One that can't start now is started within minutes (Runs.start_owed_stops!).
     def left_off(change, log)
-      @found_off.each do |name|
-        Runs.start_once!("power", tenant: change.root, name:, actor: Audit::SYSTEM, turn: "off", change_request: change.id)
-        log.console("#{name} was off before this: it is stopped again, in a run of its own.")
+      Instance.current.where(stop_owed_for: change.id).order(:name).each do |instance|
+        run = Runs.stop_again!(instance)
+        log.console("#{instance.name} was off before this: #{run ? 'it is stopped again, in a run of its own' : "something else is looking at its power, so it is stopped again in a few minutes"}.")
       end
     rescue StandardError => e
-      log.console("Couldn't start stopping #{@found_off.to_sentence} again (#{e.class.name.demodulize}): stop it from its page.")
+      log.console("Couldn't start stopping #{@found_off.to_sentence.presence || 'what was off'} again (#{e.class.name.demodulize}): it is tried again in a few minutes.")
       Rails.error.report(e, handled: true, source: "runs")
     end
 

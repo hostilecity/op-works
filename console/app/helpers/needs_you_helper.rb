@@ -132,7 +132,7 @@ module NeedsYouHelper
   SQL
   # Failed runs not yet superseded, newest first, that no change speaks for, each once: a failed run nobody ran again since
   # is here or is its change's item, unless what it was for is gone or was made again after it. One naming a change is
-  # that change's.
+  # that change's, but for the stop after one (INSTANCE-POWER): the change is done, and its instance is on.
   # Failed drift checks of several tenants are one, as one cause mostly stops them all.
   def needs_you_failed_runs
     runs = needs_you_apart(needs_you_unanswered_runs)
@@ -146,6 +146,11 @@ module NeedsYouHelper
 
   def needs_you_run_item(run)
     title = RunTitle.new(run, change: nil, failure: nil).to_s
+    # A stop or start says itself why, and its instance's page has Retry.
+    if run.job_type == "power" && (instance = needs_you_instances.find { [ _1.tenant, _1.name ] == [ run.root, run.parameters["instance"] ] })
+      words = Power.new(run).words
+      return Item.new(level: :fail, title:, tenant: run.root, detail: words, href: instance_path(instance), action: "Look into it", brief: [ title, words, "Look into it" ])
+    end
     why = run.job_type == "alias_sync" ? OpnsenseAlias.why_failed(run) : run.failure_text
     # OPNsense's own name keeps its capitals.
     Item.new(level: :fail, title:, tenant: run.root, detail: "#{why.start_with?("OPNsense") ? why : why.downcase_first}, #{clock(run.finished_at || run.updated_at)}; not run again since", href: run_path(run), action: "Look into it",
@@ -158,7 +163,7 @@ module NeedsYouHelper
   # A run naming an instance that's gone from main, or a root no longer the console's, has nothing left to act on. One whose
   # instance was renamed since is that instance's still (INSTANCE-RENAME), and is superseded by a later run of its new name.
   def needs_you_unanswered_runs
-    Run.where(state: "failed").where.not(job_type: QUIET_JOB_TYPES).where.not("runs.parameters ? 'change_request'")
+    Run.where(state: "failed").where.not(job_type: QUIET_JOB_TYPES).where("runs.job_type = 'power' OR NOT runs.parameters ? 'change_request'")
        .where("runs.parameters->>'instance' IN (?) OR NOT #{SUPERSEDED}", needs_you_names.renames.map(&:from)).where("runs.root IS NULL OR runs.root IN (?)", [ *Tenants::Roots.tenants, *Tenants::Roots::SYSTEM ])
        .order(id: :desc).to_a.reject { |run| run.parameters.key?("instance") && needs_you_answered?(run) }
   end
@@ -172,6 +177,8 @@ module NeedsYouHelper
     now = [ run.root, needs_you_names.now(run.root, name, since: run.created_at) ]
     instance = needs_you_instances.find { [ _1.tenant, _1.name ] == now }
     return true if instance.nil? || needs_you_made[instance.instance_file]&.after?(run.created_at)
+    # A stop or start is, once the instance is as asked or another has been asked for since: as its page says it.
+    return true if run.job_type == "power" && Power.shown(instance)&.run != run
     # What ran on it since it was stopped fails only because it is off.
     return true if instance.stopped_here? && run.finished_at&.after?(instance.stopped_at)
     return false unless needs_you_names.renames.any? { _1.from == name } # SQL has looked already

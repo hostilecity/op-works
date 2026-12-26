@@ -232,6 +232,30 @@ module Runs
     end
   end
 
+  # The instances a change's apply finds off and turns on, by name: undoing a move leaves one in the other tenant. Each is
+  # owed a stop (INSTANCE-POWER; owner, 2026-12-26) until its run has started or someone presses Stop or Start.
+  def owe_stops!(change, names) = Instance.current.where(name: names).update_all(stop_owed_for: change.id)
+
+  # Starts that stop, unless one or a look at its power is queued or running. Returns the run, or nil. What becomes of it is
+  # the run's to say: one that fails is among what needs the owner.
+  def stop_again!(instance)
+    Run.transaction do
+      run = start_once!("power", tenant: instance.tenant, name: instance.name, actor: Audit::SYSTEM, turn: "off", change_request: instance.stop_owed_for)
+      instance.update_columns(stop_owed_for: nil) if run
+      run
+    end
+  end
+
+  # Every minute, after recover_interrupted!: the stops still owed whose change has no apply left, because its worker was killed or
+  # the stop couldn't start then. Returns how many it started.
+  def start_owed_stops!
+    Instance.current.where.not(stop_owed_for: nil).order(:id).to_a.count do |instance|
+      next false if Run.where(job_type: "apply", state: %w[queued running]).where("parameters->>'change_request' = ?", instance.stop_owed_for.to_s).exists?
+
+      stop_again!(instance)
+    end
+  end
+
   # Ends every running run whose worker stopped sending heartbeats as failed, with the reason interrupted (NFR-2). Runs
   # at worker start and every minute (config/recurring.yml). Another worker's live run keeps its heartbeat and is left
   # alone, so a deploy that starts the new worker before the old one finishes does not end the old one's run.

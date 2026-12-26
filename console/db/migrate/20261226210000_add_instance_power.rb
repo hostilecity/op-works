@@ -1,6 +1,7 @@
 # Stopping and starting an instance (INSTANCE-POWER): the job type power (ADR 0003), how one ends when it doesn't end as
 # asked (Run::FAILURE_REASONS), what its run saw (runs.power), and, on the instance, that it was stopped from the console
-# (stopped_at, stopped_by_label) and when a run last saw its power live (power_seen_at), which an older plan doesn't undo.
+# (stopped_at, stopped_by_label), when a run last saw its power live (power_seen_at), which an older plan doesn't undo, and the
+# change whose apply found it off, until the run that stops it again has started (stop_owed_for).
 class AddInstancePower < ActiveRecord::Migration[8.1]
   JOBS_BEFORE = %w[plan apply image_build service_check service_apply backup_apply restore_test integration_check propose fleet_preregister fleet_retire service_propose
                    alias_sync size_check backup_check restore tenant_assign tenant_unassign pull_close abandon pull_reconcile service_install postgres_read
@@ -15,12 +16,14 @@ class AddInstancePower < ActiveRecord::Migration[8.1]
     add_column :instances, :stopped_at, :datetime
     add_column :instances, :stopped_by_label, :string
     add_column :instances, :power_seen_at, :datetime
+    add_column :instances, :stop_owed_for, :bigint
     lists([ *JOBS_BEFORE, "power" ], [ *REASONS_BEFORE, *REASONS ])
   end
 
   def down
     execute("DELETE FROM runs WHERE job_type = 'power'")
     lists(JOBS_BEFORE, REASONS_BEFORE)
+    remove_column :instances, :stop_owed_for
     remove_column :instances, :power_seen_at
     remove_column :instances, :stopped_by_label
     remove_column :instances, :stopped_at

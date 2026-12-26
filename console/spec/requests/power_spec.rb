@@ -166,6 +166,25 @@ RSpec.describe "Stop and Start", :signed_in, type: :request do
     end
   end
 
+  # What stops an instance again after a change that turned it on (Runs::ApplyJob#left_off): nobody pressed anything.
+  it "is among what needs the owner when the stop after a change didn't happen, until it is off or asked for again" do
+    things = -> { (get root_path) && page.css("#needs_you a").map { |a| [ a.at_css("strong").text, a.at_css("small").text, a["href"] ] } }
+    failed = power!(outcome: "not_stopped", why: "a backup was still running on it after 2 hours")
+    failed.update_columns(parameters: failed.parameters.merge("change_request" => 987), started_by_type: "system", started_by_id: nil, started_by_label: "system")
+    item = [ "Couldn't stop web-1", "web-1 was not stopped: a backup was still running on it after 2 hours.", instance_path(web) ]
+    expect(things.call).to eq([ item ])
+    expect(page.css(".bell-item").map { _1["href"] }).to eq([ instance_path(web) ])
+    show
+    expect(line.last).to eq(%w[Details Retry]).or eq(%w[Retry])
+    web.update!(power_state: "off", stopped_at: 1.hour.ago)
+    expect(things.call).to be_empty
+    web.update!(power_state: "on", stopped_at: nil)
+    failed.update_columns(failure_reason: "interrupted", power: nil) # its worker was killed before it asked
+    expect(things.call.sole.first(2)).to eq([ "Couldn't stop web-1", "web-1 was not stopped." ])
+    power!(state: "queued", at: Time.current)
+    expect(things.call).to be_empty
+  end
+
   describe "one stopped from the console" do
     before { SizeSample.where(name: "web-1").update_all(taken_at: 5.hours.ago) }
 
