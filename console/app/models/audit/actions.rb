@@ -33,6 +33,8 @@ module Audit
     CONTAINER_LOGS_SHOWN = "container.logs_shown"
     CHANGE_PROPOSED = "change_request.proposed"
     CHANGE_APPROVED = "change_request.approved"
+    # Main had moved since the approval, and its new plan was the approved one (FR-S.2; owner, 2026-12-26).
+    CHANGE_SAME_PLAN = "change_request.same_plan"
     CHANGE_REJECTED = "change_request.rejected"
     CHANGE_SUPERSEDED = "change_request.superseded"
     # An operator said the instance a Grow's worker powered off and didn't power on again is as they want it
@@ -96,6 +98,7 @@ module Audit
       CONTAINER_LOGS_SHOWN => "Container logs shown",
       CHANGE_PROPOSED => "Change proposed",
       CHANGE_APPROVED => "Change approved",
+      CHANGE_SAME_PLAN => "Main had moved, same plan as approved",
       CHANGE_REJECTED => "Change rejected",
       CHANGE_SUPERSEDED => "Change superseded",
       CHANGE_POWER_CHECKED => "Instance's power confirmed after a grow",
