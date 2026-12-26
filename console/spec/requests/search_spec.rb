@@ -90,6 +90,16 @@ RSpec.describe "Search", :signed_in, type: :request do
     expect(resize).to be_persisted
   end
 
+  # APPLY-MAIN: a change with no file, of an instance or of its whole tenant.
+  it "finds a change that puts something back, by the words on its button and by what it is of" do
+    of = ->(name) { change!("x", title: "Put #{name || 'shop'} back as it should be", kind: "put_back", files: [ { "put_back" => { "name" => name } } ], target_path: "put_back/shop", state: "waiting_for_approval") }
+    web, shop = of.("web-1"), nil
+    expect(found("web-1")["Changes"]).to match([ [ "Put web-1 back as it should be", "shop, 23 Dec", change_request_path(web) ] ])
+    web.update_columns(state: "applied")
+    shop = of.(nil)
+    { "put back" => [ shop, web ], "Put web-1 back" => [ web ], "putting shop back" => [ shop, web ] }.each { |text, changes| expect(found(text)["Changes"].map(&:last)).to eq(changes.map { change_request_path(_1) }), text }
+  end
+
   it "finds Settings' pages, every one of which opens" do
     expect(found("opnsense")).to eq("Settings" => [ [ "OPNsense", "Networks and firewall rules", edit_integration_path("opnsense") ] ])
     expect(names("second factor")).to eq("Settings" => [ "Your account" ])
