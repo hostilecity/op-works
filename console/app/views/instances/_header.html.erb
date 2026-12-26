@@ -5,7 +5,11 @@
 <%= render layout: "shared/page_top", locals: { title: instance.name, facts: instance_place, back: [ "Instances", instances_path ], tile: page_tile(:instances, instance_tile_color(instance)) } do %>
   <%# Reboot (INSTANCE-REBOOT; mockup instance-reboot.html), or the short reason in its place. %>
   <%# While its data moves (MOUNT-MOVE), Settings alone says why there is none. %>
-  <% if reboot_in_header? && !data_moving %>
+  <%# Start in its place for one that is off (INSTANCE-POWER; mockup power-stopped.html). %>
+  <% if start_in_header? && !data_moving %>
+    <% if (stop = power_request("on").stop) %><span class="act-why" id="start_blocked"><%= blocked_why(instance, stop) %></span>
+    <% else %><%= start_button(instance, tab:, id: "start", class: "bo", form_class: "contents") do %><%= icon(:power, size: 18) %>Start<% end %><% end %>
+  <% elsif reboot_in_header? && instance.power_state != "off" && !instance_powering? && !data_moving %>
     <% if reboot_stop %><span class="act-why" id="reboot_blocked"><%= blocked_why(instance, reboot_stop) %></span>
     <% else %><%= link_to reboot_dialog_path(instance, tab:), id: "reboot_open", class: "bo" do %><%= icon(:power, size: 18) %>Reboot<% end %><% end %>
   <% end %>
@@ -16,6 +20,7 @@
     <% elsif stop.short %><span class="act-why" id="maintenance_blocked"><%= blocked_why(instance, stop) %></span><% end %>
   <% end %>
   <%= row_menu(instance.name) do %>
+    <% if !data_moving && instance.power_state != "off" && power_request("off").stop.nil? && !instance_power&.retry? %><li><%= link_to "Stop", stop_dialog_path(instance, tab:), id: "stop_open" %></li><% end %>
     <li><%= button_to "Refresh", refresh_instances_path(tenant: instance.tenant, instance_id: instance.id, tab:), form_class: "contents" %></li>
     <% if fleet_url %><li><%= link_to fleet_url, target: "_blank", rel: "noopener noreferrer" do %>Find in fleet-cmdb<span class="sr-only"> (opens in a new tab)</span><% end %></li><% end %>
   <% end %>

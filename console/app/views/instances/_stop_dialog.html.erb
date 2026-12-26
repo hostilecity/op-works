@@ -1,0 +1,30 @@
+<%# Stop (INSTANCE-POWER; mockup power-stop-dialog.html), as Reboot's dialog: what goes down with it, or why it can't be done
+    now. Nothing is typed: nothing is lost. %>
+<%# locals: (instance:, power:) %>
+<% back = instance_path(instance, tab: instance_tab) %>
+<% stopped = power.errors[:base].first || power.stop&.message %>
+<div class="svc-scrim" aria-hidden="true"></div>
+<dialog id="stop_dialog" class="svc-dialog" open aria-labelledby="stop_dialog_title" data-controller="drawer" data-drawer-close-url-value="<%= back %>"
+        data-drawer-opener-value="stop_open" data-action="cancel->drawer#cancel">
+  <%= form_with url: stop_instance_path(instance), method: :post, data: { turbo: false, second_factor: true } do %>
+    <%= hidden_field_tag :tab, instance_tab, id: nil %>
+    <div class="svc-dh">
+      <h2 id="stop_dialog_title">Stop <%= instance.name %>?</h2>
+      <%= link_to back, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %>
+    </div>
+    <div class="svc-db">
+      <% if stopped %>
+        <p class="svc-callout bad" role="alert"><%= stopped %></p>
+      <% else %>
+        <p><%= instance.name %> is offline until you start it.</p>
+        <%= render "goes_down", instance:, request: power, id: "stop" %>
+        <% if power.runner? %><p id="stop_runner">GitHub jobs wait for its runner until then.</p><% end %>
+        <% if power.asked_before? %><p class="svc-callout" id="stop_again">The first request may still stop it too.</p><% end %>
+      <% end %>
+    </div>
+    <div class="svc-df">
+      <%= link_to "Cancel", back, class: "btn-outline", data: { action: "drawer#close" } %>
+      <button type="submit" class="btn" <%= "disabled" if stopped %>>Stop</button>
+    </div>
+  <% end %>
+</dialog>

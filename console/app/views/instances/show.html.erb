@@ -18,9 +18,12 @@
   <%# How far a move of its data is (MOUNT-MOVE), as its change's page has it. %>
   <%= turbo_stream_from "change", data_moving.id, :steps if request.get? && data_moving && instance_tab.in?(%w[disks postgres]) %>
   <%= render "header", instance: @instance, tab: %>
-  <% if instance_reboot || instance_maintenance.state || @planning_run %>
+  <% owed = power_owed_words(@instance) %>
+  <% if instance_reboot || instance_power || owed || instance_maintenance.state || @planning_run %>
     <div class="under-way">
       <% if instance_reboot %><%= render "reboot_line", instance: @instance, reboot: instance_reboot %><% end %>
+      <% if instance_power %><%= render "power_line", instance: @instance, power: instance_power %><% end %>
+      <% if owed %><div class="act-line" role="status" id="power_owed"><span class="msg"><%= owed %></span></div><% end %>
       <% if instance_maintenance.state %><%= render "maintenance_line", instance: @instance, status: instance_maintenance %><% end %>
       <% if @planning_run %>
         <p id="updating" class="notice-info text-sm" role="status">Updating from vSphere: <%= link_to "#{@planning_run.job_type.humanize} ##{@planning_run.id}", run_path(@planning_run), class: "text-primary" %> is reading <%= @instance.name %> again. This page updates when it ends.</p>
@@ -61,4 +64,5 @@
 <% end %>
 <%= content_for :dialogs %>
 <% if params[:dialog] == "maintenance" %><%= render "maintenance_dialog", instance: @instance, maintenance: maintenance_request %><% end %>
+<% if params[:dialog] == "stop" %><%= render "stop_dialog", instance: @instance, power: power_request("off") %><% end %>
 <% if params[:dialog] == "reboot" %><%= render "reboot_dialog", instance: @instance, reboot: reboot_request %><% end %>

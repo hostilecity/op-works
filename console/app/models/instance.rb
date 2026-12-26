@@ -10,6 +10,10 @@ class Instance < ApplicationRecord
   validates :name, presence: true, uniqueness: { scope: :tenant }
 
   scope :current, -> { where(removed_at: nil) }
+  # Off because someone stopped it from the console (INSTANCE-POWER): nothing about that needs the owner. stopped_at is when
+  # it was asked to, so one still going down isn't yet; it is cleared once the instance is seen running, whoever started it.
+  scope :stopped_here, -> { where(power_state: "off").where.not(stopped_at: nil) }
+  NOT_STOPPED = { stopped_at: nil, stopped_by_label: nil }.freeze
   # Differs between git, state and vSphere (P1-DRIFT): settings that differ, or one of the three missing it.
   scope :drifted, -> { current.where("jsonb_array_length(drift) > 0 OR NOT in_git OR NOT in_state") }
   scope :in_tenant, ->(tenant) { tenant ? where(tenant:) : all }
@@ -34,6 +38,15 @@ class Instance < ApplicationRecord
   end
 
   def running? = power_state == "on"
+
+  def stopped_here? = power_state == "off" && stopped_at.present?
+
+  # Those a scheduled check can reach: [tenant, name] of every current instance that wasn't stopped from the console.
+  def self.checkable = current.pluck(:tenant, :name).to_set - stopped_here.pluck(:tenant, :name)
+
+  # Records what a check of an instance found, unless it was stopped from the console: then it only failed for that, and
+  # what was found before it stopped stands.
+  def self.record_check(model, tenant:, name:, **) = (model.create!(tenant:, name:, **) unless stopped_here.exists?(tenant:, name:))
 
   # The console build it was created from (FR-3.3), by its OVA, or nil.
   def image = ovf_path && Image.find_by(ova_path: ovf_path)

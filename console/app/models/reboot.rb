@@ -26,6 +26,12 @@ class Reboot
 
   CARRIED = %w[asked_at boot_id stopped_at restarted].freeze
 
+  # Its job type, and the column its run keeps what it saw in. Power has its own.
+  JOB = "reboot".freeze
+  FACTS = "reboot".freeze
+  # What turns an instance's guest off or on: each keeps an apply on its root waiting, and is the page's one status line.
+  JOBS = %w[reboot power].freeze
+
   attr_reader :run
 
   def initialize(run) = @run = run
@@ -33,9 +39,9 @@ class Reboot
   # Ends those still queued past STANDS_FOR (Runs.recover_interrupted!), so the applies on their roots go on. Returns how
   # many. A Check again that never ran leaves what it looks at unknown, as before it.
   def self.expire!(now: Time.current)
-    Run.where(job_type: "reboot", state: "queued", created_at: ...(now - STANDS_FOR)).order(:id).pluck(:id).count do |id|
+    expirable(now).count do |waiting|
       Run.transaction do
-        run = Run.lock.find(id)
+        run = Run.lock.find(waiting.id)
         next false unless run.queued?
 
         new(run).expired!(now:)
@@ -43,39 +49,45 @@ class Reboot
     end
   end
 
-  # The reboots queued or running on these roots (keys), oldest first; not Check again, which restarts nothing.
-  def self.on(roots) = Run.where(job_type: "reboot", state: %w[queued running], root: roots).where.not("parameters ? 'look_only'").order(:id)
+  def self.expirable(now) = Run.where(job_type: self::JOB, state: "queued", created_at: ...(now - STANDS_FOR)).order(:id).to_a
 
-  def self.under_way?(tenant, name) = on([ tenant ]).exists?([ "parameters->>'instance' = ?", name ])
+  # The reboots, stops and starts queued or running on these roots (keys), oldest first; not Check again, which changes nothing.
+  def self.on(roots) = Run.where(job_type: JOBS, state: %w[queued running], root: roots).where.not("parameters ? 'look_only'").order(:id)
+
+  # What one is called: "reboot", "stop" or "start".
+  def self.noun(run) = run.job_type == "power" ? { "on" => "start", "off" => "stop" }.fetch(run.parameters["turn"]) : "reboot"
 
   # The instance's runs since it was last made: never an earlier one's of the same name, or from before its rebuild,
   # or of the one that had its name before a rename gave it (INSTANCE-RENAME).
   def self.runs_of(instance)
-    runs = Run.where(job_type: "reboot", root: instance.tenant).where("parameters->>'instance' = ?", instance.name).order(:id)
+    runs = Run.where(job_type: JOBS, root: instance.tenant).where("parameters->>'instance' = ?", instance.name).order(:id)
     made = instance.instance_file && ChangeRequest.where(kind: %w[request rebuild rename], target_path: instance.instance_file).maximum(:merged_at)
     made ? runs.where(created_at: made..) : runs
   end
 
-  # What the instance's page says: its latest, until 10 minutes after it was back. Or nil.
+  # What the instance's page says: its latest, until 10 minutes after it was back, unless it was stopped or started since. Or nil.
   def self.shown(instance, now: Time.current)
-    reboot = runs_of(instance).last&.then { new(_1) }
-    reboot unless reboot&.outcome == BACK && reboot.time("back_at") < now - SHOWN_FOR
+    last = runs_of(instance).last
+    return nil unless last&.job_type == self::JOB
+
+    found = new(last)
+    found unless found.ended_well?(now)
   end
 
   # The latest that asked for a restart, which Check again looks at. Or nil.
-  def self.asked(instance) = runs_of(instance).where("reboot ->> 'asked_at' IS NOT NULL").last&.then { new(_1) }
+  def self.asked(instance) = runs_of(instance).where(job_type: self::JOB).where("#{self::FACTS} ->> 'asked_at' IS NOT NULL").last&.then { new(_1) }
 
-  def facts = run.reboot.to_h
+  def facts = run[self.class::FACTS].to_h
 
-  def note!(**facts) = run.update_columns(reboot: self.facts.merge(facts.stringify_keys).compact)
+  def note!(**facts) = run.update_columns(self.class::FACTS => self.facts.merge(facts.stringify_keys).compact)
 
   def expired?(now: Time.current) = run.created_at < now - STANDS_FOR
 
   def expired!(now:)
-    note!(outcome: NOT_REBOOTED, why: TOO_LATE) unless look_only?
+    note!(outcome: not_done, why: TOO_LATE) unless look_only?
     run.update_columns(summary: words(facts["outcome"]))
-    RunLog.new(run).console("Not started: it waited longer than #{STANDS_FOR.inspect}. Nothing was asked for.")
-    run.finish!("failed", reason: facts["outcome"] || LOST, actor: Audit::SYSTEM, now:, from: "queued")
+    RunLog.new(run).console("Not started: it waited too long. Nothing was asked for.")
+    run.finish!("failed", reason: facts["outcome"] || unknown, actor: Audit::SYSTEM, now:, from: "queued")
   end
 
   def time(name) = facts[name]&.then { Time.iso8601(_1) }
@@ -93,8 +105,15 @@ class Reboot
   def outcome
     return nil if under_way?
 
-    facts["outcome"] || (asked? ? LOST : NOT_REBOOTED)
+    facts["outcome"] || (asked? ? unknown : not_done)
   end
+
+  # How one ends that asked for nothing, and one that asked and never saw what came of it.
+  def not_done = NOT_REBOOTED
+
+  def unknown = LOST
+
+  def ended_well?(now) = outcome == BACK && time("back_at") < now - SHOWN_FOR
 
   def level = LEVELS.fetch(outcome)
 

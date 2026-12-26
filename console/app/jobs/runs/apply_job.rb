@@ -91,6 +91,8 @@ module Runs
           refuse_stuck_volumes!(change, plan.new_volume_files)
           APPLY_STEP[change.kind]&.then { steps.start(_1) }
           make_volume_folders!(change, plan.new_volume_files, log)
+          @found_off = plan.found_off
+          Runs.owe_stops!(change, @found_off) # kept, so a worker killed during the apply leaves none on
           volume_apply(change, run, log, workspace, plan) { apply_roots(log, workspace, change.roots) }
           services_plan_hash = request_services_plan(change, log, workspace)
           LAST_STEP[change.kind]&.then { steps.start(_1) }
@@ -117,6 +119,8 @@ module Runs
       tenant_egress_lost(change, log)
       exposures_retired(change, log)
       maintenance_ended(change, log)
+    ensure
+      left_off(change, log) unless @found_off.nil?
     end
 
     # A change's step once Final checks is done (CHANGE-STEPS), for a kind with one apply. A volume's Grow and Delete and a
@@ -509,6 +513,22 @@ module Runs
       %w[request rebuild].include?(change.kind) && template.file? && template.read.include?("grow-root.timer")
     end
 
+    # An instance that was off stays off (owner, 2026-12-26; INSTANCE-POWER): Terraform's provider turns on every VM it
+    # reconfigures, so once the change is done with it, whatever came of it, a run of its own stops it again. It takes its
+    # turn after the runs this started on the instance, on the same key, which need it up. Those an earlier apply of the
+    # change found off too. One that can't start now is started within minutes (Runs.start_owed_stops!).
+    def left_off(change, log)
+      Instance.current.where(stop_owed_for: change.id).order(:name).each do |instance|
+        next log.console("#{instance.name} was off before this: it is stopped again once its services are installed.") if change.kind == "rebuild"
+
+        run = Runs.stop_again!(instance)
+        log.console("#{instance.name} was off before this: #{run ? 'it is stopped again, in a run of its own' : "something else is looking at its power, so it is stopped again in a few minutes"}.")
+      end
+    rescue StandardError => e
+      log.console("Couldn't start stopping #{@found_off.to_sentence.presence || 'what was off'} again (#{e.class.name.demodulize}): it is tried again in a few minutes.")
+      Rails.error.report(e, handled: true, source: "runs")
+    end
+
     # Waits, before anything is locked, held or merged, for an earlier apply on the same root or instance to end, then for CI to pass
     # on the approved head, so an approval given while CI runs merges once it passes instead of failing (owner, 2026-12-14),
     # then for its turn on its roots, after any reboot there (take_turn!). Each look is one execution of the job: between two, the run is parked (Runs::Parked) and its job
@@ -606,7 +626,7 @@ module Runs
       when MaintenanceSwitch then ci_wait!(run, log, { "state" => "switch", "said" => "Waiting for #{first.app}'s maintenance to be turned #{first.turn} first." })
       when ->(run) { DockerRequest::JOBS.include?(run.job_type) }
         ci_wait!(run, log, { "state" => "docker", "said" => "Waiting for the #{first.job_type == 'docker_prune' ? 'image clean-up' : 'container restart'} on #{first.parameters['instance']} to end first." })
-      else ci_wait!(run, log, { "state" => "reboot", "said" => "Waiting for #{first.parameters['instance']}'s reboot to end first." })
+      else ci_wait!(run, log, { "state" => "reboot", "said" => "Waiting for #{first.parameters['instance']}'s #{Reboot.noun(first)} to end first." })
       end
     end
 
