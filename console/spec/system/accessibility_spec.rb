@@ -1,7 +1,8 @@
 require "rails_helper"
 
-# Every screen, checked by axe-core at desktop and phone width (QA-ACCESSIBILITY, FR-S.6; WCAG 2.2 AA). A new screen is
-# added to its list here. What axe can't see is below it: the keyboard's way past the menu.
+# Every screen, checked by axe-core at desktop and phone width (QA-ACCESSIBILITY, FR-S.6; WCAG 2.2 AA). It follows links, so a
+# new screen is checked by itself; one that nothing links to is added to screens. What axe can't see is at the end: the
+# keyboard's way past the menu.
 RSpec.describe "Accessibility", type: :system do
   let(:operator) { Operator.find_by!(email: "operator@example.com") }
   let(:db) { Instance.find_by!(name: "db-1") }
@@ -119,6 +120,13 @@ RSpec.describe "Accessibility", type: :system do
       find_by_id("continue").click
     end
     expect(found).to eq([])
+  end
+
+  it "measures the text under a row's own link, which axe alone skips, and a select's" do
+    visit disks_path
+    expect(accessibility_problems).to eq([])
+    page.execute_script("document.querySelector('.tn strong').style.color = '#aaa'; document.querySelector('.sel select').style.color = '#aaa'")
+    expect(accessibility_problems).to contain_exactly(a_string_matching(/color-contrast: <strong.*4\.5:1/m), a_string_matching(/color-contrast: <select.*4\.5:1/m))
   end
 
   it "lets the first Tab skip the top bar and the menu" do
