@@ -73,14 +73,18 @@ class DockerRequest
   end
 
   # The first of these runs on the instance that change is about, which change's apply lets go first.
+  # Put it back is about every instance in its tenant.
   def self.at_work(change)
+    runs = Run.where(job_type: JOBS, state: %w[queued running], started_by_type: "operator", root: change.roots).order(:id)
+    return runs.first if change.kind == "put_back"
+
     names = [ change.instance_name, change.try(:renamed_from) ].compact
     return nil unless RebootRequest::DOING.key?(change.kind)
 
-    Run.where(job_type: JOBS, state: %w[queued running], started_by_type: "operator", root: change.roots).where("parameters->>'instance' IN (?)", names).order(:id).first
+    runs.where("parameters->>'instance' IN (?)", names).first
   end
 
-  def self.about?(change, instance) = RebootRequest::DOING.key?(change.kind) && [ change.instance_name, change.try(:renamed_from) ].include?(instance.name)
+  def self.about?(change, instance) = change.kind == "put_back" || (RebootRequest::DOING.key?(change.kind) && [ change.instance_name, change.try(:renamed_from) ].include?(instance.name))
 
   def self.expired?(run, now: Time.current) = run.started_by_type == "operator" && run.created_at < now - STANDS_FOR
 

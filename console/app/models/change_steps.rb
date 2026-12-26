@@ -404,7 +404,7 @@ class ChangeSteps
 
   PLANS = {
     "retire" => [ "delete_instance", FLEET ], "volume_add" => %w[attach_volume set_up_volume], "volume_attach" => %w[attach_volume set_up_volume],
-    "access" => %w[update_firewall], "access_migrate" => %w[update_firewall], "tenant_root" => %w[delete_tenant], "tidy" => %w[tidy_up], "volume_detach" => %w[unmount_volume detach_volume], "revert" => %w[put_files_back release_hold]
+    "access" => %w[update_firewall], "access_migrate" => %w[update_firewall], "tenant_root" => %w[delete_tenant], "tidy" => %w[tidy_up], "volume_detach" => %w[unmount_volume detach_volume], "revert" => %w[put_files_back release_hold], "put_back" => %w[put_back]
   }.freeze
   TENANT_PLANS = { "create" => %w[prepare_tenant host_network firewall_network assign_interface], "assign" => %w[tenant_rules], "root" => %w[prepare_tenant], "drop" => %w[remove_tenant_rules unassign_interface],
                    "remove" => %w[delete_firewall_network delete_host_network] }.freeze
@@ -523,7 +523,7 @@ class ChangeSteps
     "uninstall_agent" => [ "Uninstall the agent" ], "stop_tunnel" => [ "Stop the tunnel" ], "remove_runner" => [ "Remove the runner" ], "check_tunnel" => [ "Check that the tunnel is connected" ],
     "update_tunnel" => [ "Update the tunnel in Cloudflare" ],
     "delete_tunnel" => [ "Delete it in Cloudflare", "delete the tunnel in Cloudflare" ], "update_firewall" => [ "Update the firewall" ], "save_list" => [ "Save the list" ],
-    FLEET => [ "Retire its host in fleet-cmdb" ], "delete_tenant" => [ "Delete the tenant" ], "tidy_up" => [ "Finish tidying up" ], "release_hold" => [ "Release the hold" ]
+    FLEET => [ "Retire its host in fleet-cmdb" ], "delete_tenant" => [ "Delete the tenant" ], "tidy_up" => [ "Finish tidying up" ], "release_hold" => [ "Release the hold" ], "put_back" => [ "Put it back" ]
   }.freeze
 
   def tenant_words(name)

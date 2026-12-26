@@ -10,7 +10,7 @@ class ChangeList
   # What a change is about. Growing a system disk is a resize by kind and a disk to who asks for it.
   TYPES = { "instances" => "Instances", "disks" => "Disks", "services" => "Services", "access" => "Access", "tenants" => "Tenants" }.freeze
   KINDS = {
-    "instances" => %w[request rename resize rebuild retire move tidy revert], "disks" => %w[volume_add volume_attach volume_grow volume_detach volume_delete], "services" => %w[services agent_version],
+    "instances" => %w[request rename resize rebuild retire move tidy revert put_back], "disks" => %w[volume_add volume_attach volume_grow volume_detach volume_delete], "services" => %w[services agent_version],
     "access" => %w[access access_migrate access_control access_list], "tenants" => %w[tenant tenant_root]
   }.freeze
   # What the list's first row offers beside All, with how many there are (NEW-LOOK); the Status select has every status.
@@ -81,5 +81,7 @@ class ChangeList
     scope.where("root = :key OR source_root = :key OR root = :network", key:, network: Tenants::Roots::NETWORK).merge(named.or(leaving))
   end
 
-  def of_name(name) = ChangeRequest.where("target_path ~ ?", "/(instance|access|access_control|import|removed)_#{Regexp.escape(name)}\\.(services\\.yml|tf)$")
+  def of_name(name)
+    ChangeRequest.where("target_path ~ ?", "/(instance|access|access_control|import|removed)_#{Regexp.escape(name)}\\.(services\\.yml|tf)$").or(ChangeRequest.where("files @> ?", [ { put_back: { name: } } ].to_json))
+  end
 end

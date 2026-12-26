@@ -156,7 +156,7 @@ class LegacyTenantDeletion
       return "Its state held #{tenant.root_resources} managed #{tenant.root_resources == 1 ? 'resource' : 'resources'} when plan ##{run.id} read it: " \
              "retire or move them out, then Check again."
     end
-    return "Its last plan (##{run.id}) showed \"#{run.summary}\", not \"No changes.\": apply main or fix its root by hand, then Check again." unless run.summary == "No changes."
+    return "Its last plan (##{run.id}) showed \"#{run.summary}\", not \"No changes.\": fix its root by hand, then Check again." unless run.summary == "No changes."
 
     nil
   end

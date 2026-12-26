@@ -234,7 +234,7 @@ module InstancesHelper
     end
     value, level, detail =
       if !instance.in_state then [ "Not created yet", :warn, "In git, created at the next apply" ]
-      elsif !instance.in_git then [ "No longer in git", :warn, instance.protected ? "Protected: never destroyed" : "Applying main would destroy it" ]
+      elsif !instance.in_git then [ "No longer in git", :warn, instance.protected ? "Protected: never destroyed" : "Its file was removed" ]
       elsif instance.drift.empty? then [ "In step", :ok, checked ]
       else [ pluralize(instance.drift.size, "difference"), :warn, checked ]
       end

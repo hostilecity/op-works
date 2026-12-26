@@ -33,21 +33,27 @@ class DataMoveHold
   # Both waits below are decided under the root's lock (Runs::ApplyJob#take_turn!), so of two at once exactly one is first.
   #
   # The change that this one's apply waits for, or nil: a move that had its turn, for a change of its instance; and the other
-  # way round.
+  # way round. Put it back is about every instance in its tenant.
   def self.at_work(change)
     return vm_change_at_work(change) if change.moves_data?
+    return Instance.current.where(tenant: change.root).order(:name).pluck(:name).lazy.filter_map { move_at_work(change.root, _1) }.first if change.puts_back?
     return unless VM_KINDS.include?(change.kind)
 
     [ change.instance_name, change.try(:renamed_from) ].compact.uniq.product([ change.root, change.source_root ].compact.uniq).each do |name, tenant|
-      move = applying(tenant, name)
-      return move if move && move.data_move["turn"] == move.apply_run_id && !move.apply_run.finished?
+      move = move_at_work(tenant, name) and return move
     end
     nil
   end
 
+  def self.move_at_work(tenant, name)
+    move = applying(tenant, name)
+    move if move && move.data_move["turn"] == move.apply_run_id && !move.apply_run.finished?
+  end
+  private_class_method :move_at_work
+
   def self.vm_change_at_work(move)
     change = RebootBoard.new.change_on(move.root)
-    change if change && VM_KINDS.include?(change.kind) && [ change.instance_name, change.try(:renamed_from) ].include?(move.instance_name)
+    change if change&.puts_back? || (change && VM_KINDS.include?(change.kind) && [ change.instance_name, change.try(:renamed_from) ].include?(move.instance_name))
   end
   private_class_method :vm_change_at_work
 end
