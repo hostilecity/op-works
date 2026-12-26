@@ -13,6 +13,7 @@ RSpec.describe "Console pages", :signed_in do
 
   areas.each do |path, title|
     it "renders #{title} with the console layout and marks it in the navigation" do
+      Heartbeat.beat!("worker")
       get path
 
       expect(response).to have_http_status(:ok)

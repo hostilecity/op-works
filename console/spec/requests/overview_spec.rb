@@ -74,13 +74,42 @@ RSpec.describe "Overview", :signed_in, type: :request do
       expect(said.call).to eq(missed)
 
       Heartbeat.beat!("worker", now: 10.minutes.ago)
-      expect(said.call).to eq([ "Nothing needs you", "The console's worker isn't running, so nothing is being checked." ])
-      Heartbeat.delete_all
-      expect(said.call.first).to eq("Nothing needs you")
+      expect(said.call).to eq([ "1 thing needs you", nil ]) # the worker, which the list has
       change!("web-1")
-      expect(said.call).to eq([ "1 thing needs you", "The console's worker isn't running, so nothing is being checked." ]) # whatever the count
+      expect(said.call).to eq([ "2 things need you", nil ])
       Heartbeat.beat!("worker")
       expect(said.call).to eq([ "1 thing needs you", missed.last ])
+    end
+
+    # QA-WORKER-DOWN: /health's limit, which a deploy never reaches.
+    it "has the worker before all else, red, after 3 minutes without it, until it beats again" do
+      freeze_time
+      overview_tenant!("shop")
+      overview_vm!("web-1", "shop")
+      down = [ "The console's worker isn't running", "Nothing runs until you start it on the console's instance", "Open", instances_path ]
+      Heartbeat.beat!("worker", now: 179.seconds.ago)
+      get root_path
+      expect([ heading.sole, bell_count ]).to eq([ "Everything is running well", nil ])
+      Heartbeat.beat!("worker", now: 3.minutes.ago)
+      get root_path
+      expect([ heading.sole, bell_count, things ]).to eq([ "1 thing needs you", "1", [ down ] ])
+
+      failed = change!("web-1", state: "failed", merge_sha: "c" * 40)
+      waiting = change!("web-2")
+      overview_tenant!("op-works", posture: "protected")
+      console = overview_vm!("console", "op-works")
+      Heartbeat.delete_all # never heard from
+      get root_path
+      expect([ heading.sole, bell_count ]).to eq([ "3 things need you", "3" ])
+      expect(things.map(&:last)).to eq([ instance_path(console), change_request_path(failed), change_request_path(waiting) ])
+      expect(page.at_css("#needs_you .q")["class"]).to eq("q bad")
+      expect(page.at_css("details.bell a.bell-item").text.squish).to eq("Failure: #{down[0]} #{down[1]} Open")
+      expect(page.at_css("details.bell .bell-group h3").text).to eq("The console (1)")
+
+      Heartbeat.beat!("worker")
+      get root_path
+      expect([ heading.sole, bell_count ]).to eq([ "2 things need you", "2" ])
+      expect(page.text).not_to include("worker isn't running")
     end
 
     it "says which checks failed the last time, which the bell leaves to the alerts" do

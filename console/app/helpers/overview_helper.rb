@@ -14,10 +14,11 @@ module OverviewHelper
     [ needs_you_rows.any? && under.nil? ? "Everything is running well" : "Nothing needs you", under ]
   end
 
+  # Nothing while the worker is down, which the list says first.
   def overview_unchecked
-    unchecked = needs_you_unchecked
-    return "The console's worker isn't running, so nothing is being checked." if unchecked == :worker
+    return if needs_you_worker_down?
 
+    unchecked = needs_you_unchecked
     failed = needs_you_failed_checks.map { |check, of| of.one? ? "The last #{check} of #{of.first} failed." : "The last #{check.pluralize} of #{needs_you_names_of(of)} failed." }
     tests = needs_you_failed_tests.map { |test| safe_join([ "The connection test of ", link_to(test.label, edit_integration_path(test)), " failed ", time_ago(test.last_checked_at), "." ]) }
     safe_join([ *tests, *failed, ("Not everything was checked lately on #{needs_you_names_of(unchecked)}." if unchecked) ].compact, " ")
