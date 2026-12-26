@@ -18,9 +18,11 @@ module Runs
   # change (main's network project applied by hand), so Plan again may plan the same pull request's head once that's
   # done (CHANGE-PR-CLEANUP).
   class Failure < Error
-    attr_reader :reason, :exit_status
+    # put_back: the root whose plan does more than the change, which Put it back puts right first (APPLY-MAIN).
+    attr_reader :reason, :exit_status, :put_back
 
-    def initialize(reason, message = reason.to_s.humanize, exit_status: nil, plan_again: false)
+    def initialize(reason, message = reason.to_s.humanize, exit_status: nil, plan_again: false, put_back: nil)
+      @put_back = put_back
       @reason = reason
       @exit_status = exit_status
       @plan_again = plan_again

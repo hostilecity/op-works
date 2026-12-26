@@ -111,7 +111,7 @@ docs/
 - A fresh second factor is a new code given for that action. It is always needed to request deleting a volume, replace a database, request removing Cloudflare Access protection, change an integration, or change the authenticator (a new phone, new recovery codes). No approval needs one. (Owner, 2026-12-22)
 - The console asks for a code in one dialog, when an action needs it. Pages and forms have no code box (owner, 2026-12-22), but for setting up a new authenticator and without JavaScript.
 - The audit log records which code an action relied on. (Owner, 2026-12-22)
-- An apply runs only from a merged commit on `main`, and only if that commit's plan is the one that was approved. If `main` moved, the plan is re-run. An identical plan no longer needs a second approval when main has moved (owner, 2026-12-26); any other is approved again.
+- An apply runs only from a merged commit on `main`, and only if that commit's plan is the one that was approved. If `main` moved, the plan is re-run. An identical plan no longer needs a second approval when main has moved (owner, 2026-12-26); any other is approved again. **Put it back** applies `main` as it is, with no pull request of its own, under the same approval (APPLY-MAIN, ADR 0001's amendment).
 
 ### FR-S.3 Operator access
 
@@ -207,7 +207,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 ### FR-1.2 Instances, imported
 
 - The console lists every VM in the Terraform root, read from git and from Terraform state, with its observed state from vSphere: power state, CPU, memory, disk, IP address, DNS name, image.
-- Each instance shows drift: a difference between git, state and vSphere is flagged with what differs.
+- Each instance shows drift: a difference between git, state and vSphere is flagged with what differs. An instance or a tenant that differs from `main` has **Put it back**: a change with no pull request, whose plan is of `main` as it is, for the whole tenant, and lists every difference. It never deletes, replaces or creates an instance or a disk, and never turns on an instance that is off. A merged change that wasn't applied is finished on its own page, and network rules aren't covered yet. (Owner, 2026-12-26; APPLY-MAIN)
 - Each instance can be marked **protected**; the console never offers to retire or shrink a protected instance, and refuses any plan that destroys one.
 - The six VMs that exist today are moved into the `vm` module and generated files in their legacy tenant's root (FR-0.4), each with a plan that shows no changes.
 

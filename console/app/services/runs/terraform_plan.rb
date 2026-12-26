@@ -363,6 +363,34 @@ module Runs
     # holds nothing, such as a new tenant's empty root (TENANT-CREATE), whose data sources aren't counted.
     def state_resources = managed_in_state.map { |_, resource| resource["address"] }
 
+    # What differs in the root outside its instances and their Cloudflare Access (Drift#elsewhere).
+    def drift_elsewhere = Drift.new(@plan).elsewhere(instances.flat_map { [ _1.address, "module.access_control_#{_1.name}" ] })
+
+    # What an apply would do that wasn't changed outside Terraform: what main has that was never applied. Each thing by its
+    # instance's name, or its address. What only the apply will know isn't one.
+    def ahead
+      outside = Array(@plan["resource_drift"]).index_by { _1["address"] }
+      managed_changes.filter_map do |change|
+        drift = outside[change["address"]]
+        next if drift && change.dig("change", "actions") != %w[update]
+
+        changed = PlanAction.new(change, root: nil).changed.reject { _1.unknown || PlanSettings.provider_only?(change["type"], _1) }.map(&:top)
+        moved = drift ? PlanAction.new(drift, root: nil).changed.map(&:top) : []
+        change["address"].to_s[ADDRESS_OF_VM, 1] || change["address"] if changed.empty? ? change.dig("change", "actions") != %w[update] : (changed - moved).any?
+      end.uniq
+    end
+
+    ADDRESS_OF_VM = /\Amodule\.([^.\[]+)\.(?:vsphere_virtual_machine|cloudflare_record)\./
+
+    # Whether an apply would do nothing at all to anything it manages.
+    def no_changes? = resource_changes.empty? && unread_changes.empty? && unfinished.nil?
+
+    # The instances an update of whose VM would turn it on: the provider starts one that isn't on once it has changed it.
+    def updated_while_off
+      off = instances.select { _1.power_state && _1.power_state != "on" }.to_h { [ _1.address, _1.name ] }
+      managed_changes.filter_map { off[_1["module_address"]] if _1["type"] == "vsphere_virtual_machine" && _1.dig("change", "actions") == %w[update] }
+    end
+
     # The managed resources the plan changes in one module instance (module.<name>), as resource_changes has them.
     def module_changes(address) = changes.select { _1["mode"] == "managed" && _1["module_address"] == address }
 

@@ -1,42 +1,22 @@
-<%# What git, state and vSphere say differently of an instance (P1-DRIFT), under its Overview's Health card, whose
-    Configuration row leads here. Only while they do: in step, that row opens the plan that read it. %>
+<%# What an instance differs in from what it should be (P1-DRIFT, APPLY-MAIN; mockup put-back.html), under its Overview's Health card,
+    whose Configuration row leads here. Only while it does: in step, that row opens the plan that read it. %>
 <%# locals: (instance:) %>
 <% aside = capture do %><% if instance.last_plan_run %>Checked <%= clock(instance.observed_at) %> by <%= link_to "plan ##{instance.last_plan_run_id}", run_path(instance.last_plan_run_id) %><% end %><% end %>
 <%= render layout: "shared/card", locals: { title: "Configuration", id: "drift_heading", aside: aside.presence, css: "stack" } do %>
     <% if !instance.in_state %>
       <p><%= status(:warn, "Not created yet: in git, not in vSphere") %></p>
-      <p class="hint">Its instance file is merged; the instance is created when main is applied.</p>
+      <p class="hint">Its change is merged and wasn't applied.</p>
     <% elsif !instance.in_git %>
       <p><%= status(:warn, "No longer in git: in vSphere, not in git") %></p>
-      <p class="hint">Its instance file was removed: applying main would destroy it.<%= " A protected instance never is (FR-1.2)." if instance.protected %></p>
+      <p class="hint">Its instance file was removed.<%= " It is protected, so no plan may remove it." if instance.protected %></p>
     <% else %>
-      <p><%= status(:warn, "Drifted: #{pluralize(instance.drift.size, "difference")}") %></p>
-      <% [ [ "outside", "Changed in vSphere, outside Terraform", "Someone changed it by hand. A plan would put it back as git says.", "In state (last apply)", "In vSphere now" ],
-           [ "unapplied", "In git, not applied yet", "A merged change waits for its apply.", "In vSphere", "In git" ] ].each do |kind, title, hint, from, to| %>
-        <% rows = instance.drift_of(kind) %>
-        <% next if rows.empty? %>
-        <h3 class="font-medium"><%= title %></h3>
-        <p class="hint"><%= hint %></p>
-        <div class="overflow-x-auto">
-          <table class="data-table table-fixed">
-            <thead><tr><th scope="col">Setting</th><th scope="col"><%= from %></th><th scope="col"><%= to %></th></tr></thead>
-            <tbody>
-              <% rows.each do |row| %>
-                <tr>
-                  <td><%= row["setting"] %><% if row["resource"] %><div class="hint font-mono text-xs break-all"><%= row["resource"] %></div><% end %></td>
-                  <% if row["names"] %>
-                    <td colspan="2" class="font-mono text-xs break-all"><%= row["names"].join(", ") %></td>
-                  <% elsif row["change"] %>
-                    <td colspan="2"><%= row["change"] %></td>
-                  <% else %>
-                    <td class="font-mono text-xs break-all"><%= row["from"] %></td><td class="font-mono text-xs break-all"><%= row["to"] %></td>
-                  <% end %>
-                </tr>
-              <% end %>
-            </tbody>
-          </table>
-        </div>
+      <% outside = instance.drift_of("outside") %>
+      <p><%= status(:warn, "#{outside.any? ? "Changed outside the console" : "Not as it should be"}: #{pluralize(instance.drift.size, "difference")}") %></p>
+      <%= render "put_back/differences", rows: instance.drift.map { [ instance.name, _1 ] } %>
+      <% if (tenant = Tenant.current.find_by(key: instance.tenant)) && TenantDifferences.of(instance).any? %>
+        <%= render "put_back/action", form: PutBackRequest.new(tenant:, instance:), path: put_back_instance_path(instance) %>
+      <% elsif outside.any? && instance.drift.all? { _1["stays"] } %>
+        <p class="hint">Main doesn't set this, so there is nothing to put back.</p>
       <% end %>
-      <p class="hint">To clear it: change git to match vSphere through a pull request, or apply main. The console never changes the instance on its own.</p>
     <% end %>
 <% end %>

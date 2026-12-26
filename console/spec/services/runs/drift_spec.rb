@@ -18,8 +18,8 @@ RSpec.describe Runs::Drift do
       "resource_changes" => [ change("vsphere_virtual_machine", vm.merge("memory" => 6144), vm.merge("memory" => 6144, "num_cpus" => 4, "disk" => [ { "size" => 60 } ])) ]
     }
     expect(described_class.new(plan).for("module.sandbox")).to eq([
-      { "kind" => "outside", "resource" => vm_at, "setting" => "Memory", "from" => "4 GB", "to" => "6 GB" },
-      { "kind" => "unapplied", "resource" => vm_at, "setting" => "CPUs", "from" => "2", "to" => "4" },
+      { "kind" => "outside", "resource" => vm_at, "setting" => "Memory", "from" => "4 GB", "to" => "6 GB", "stays" => true }, # main says 6 GB too
+      { "kind" => "unapplied", "resource" => vm_at, "setting" => "vCPU", "from" => "2", "to" => "4" },
       { "kind" => "unapplied", "resource" => vm_at, "setting" => "Disk", "from" => "40 GB", "to" => "60 GB" }
     ])
     expect(described_class.new(plan).for("module.fleet")).to eq([])
@@ -36,8 +36,26 @@ RSpec.describe Runs::Drift do
     names = ->(before, after) { drift.(change("cloudflare_record", { "tags" => before }, { "tags" => after })).flat_map { _1["names"] } }
     expect([ names.(nil, [ "by-hand" ]), names.([], [ "by-hand" ]), names.([ "ours" ], []), names.([ "ours" ], nil), names.(nil, false), names.(nil, 0) ]).to all(eq([ "tags" ]))
     expect(drift.(change("vsphere_virtual_machine", made, made.merge("pci_device_id" => [ "0000:03:00.0" ], "annotation" => ""))))
-      .to eq([ { "kind" => "outside", "resource" => vm_at, "setting" => "Other settings", "names" => [ "pci_device_id" ] } ])
+      .to eq([ { "kind" => "outside", "resource" => vm_at, "setting" => "Other settings", "names" => [ "pci_device_id" ], "stays" => true } ])
     expect(described_class.new({ "resource_changes" => [ change("cloudflare_record", { "tags" => nil }, { "tags" => [] }) ] }).for("module.sandbox").sole["names"]).to eq([ "tags" ]) # git's own is as before
+  end
+
+  # APPLY-MAIN: Put it back is offered only for what applying main puts right.
+  it "says which outside changes main leaves as they are, and what differs outside the instances" do
+    hand = change("vsphere_virtual_machine", vm.merge("annotation" => "a"), vm.merge("memory" => 6144, "annotation" => "b"))
+    back = change("vsphere_virtual_machine", vm.merge("memory" => 6144, "annotation" => "b"), vm.merge("annotation" => "b"))
+    expect(described_class.new({ "resource_drift" => [ hand ], "resource_changes" => [ back ] }).for("module.sandbox").map { _1.values_at("setting", "stays") }).to eq([ [ "Memory", nil ], [ "Other settings", true ] ])
+    gone = change("cloudflare_record", { "content" => "192.0.2.22" }, nil, actions: [ "delete" ])
+    expect(described_class.new({ "resource_drift" => [ gone ] }).for("module.sandbox").sole["stays"]).to be(true)
+    again = gone.merge("change" => { "actions" => [ "create" ], "before" => nil, "after" => {} })
+    expect(described_class.new({ "resource_drift" => [ gone ], "resource_changes" => [ again ] }).for("module.sandbox").first).not_to have_key("stays")
+
+    disk = { "module_address" => nil, "address" => "vsphere_virtual_disk.old_logs", "mode" => "managed", "type" => "vsphere_virtual_disk" }
+    grown = disk.merge("change" => { "actions" => [ "update" ], "before" => { "size" => 10 }, "after" => { "size" => 20 } })
+    back = disk.merge("change" => { "actions" => [ "update" ], "before" => { "size" => 20 }, "after" => { "size" => 10 } })
+    found = ->(json) { described_class.new({ "resource_drift" => [ grown, hand ] }.merge(json)).elsewhere([ "module.sandbox" ]) }
+    expect(found.({ "resource_changes" => [ back ] })).to eq([ { "kind" => "outside", "resource" => "vsphere_virtual_disk.old_logs", "setting" => "Other settings", "names" => [ "size" ] } ])
+    expect(found.({})).to eq([]) # nothing puts it back
   end
 
   it "names other differing attributes without their values, which may hold tokens" do
@@ -78,7 +96,7 @@ RSpec.describe Runs::Drift do
     }
     expect(described_class.new(plan).for("module.sandbox")).to eq([
       { "kind" => "outside", "resource" => vm_at, "setting" => "Memory", "from" => "4 GB", "to" => "6 GB" },
-      { "kind" => "unapplied", "resource" => vm_at, "setting" => "CPUs", "from" => "2", "to" => "4" }
+      { "kind" => "unapplied", "resource" => vm_at, "setting" => "vCPU", "from" => "2", "to" => "4" }
     ])
     git_too = { "resource_drift" => plan["resource_drift"],
                 "resource_changes" => [ change("vsphere_virtual_machine", vm.merge("memory" => 6144), vm.merge("memory" => 8192)) ] }

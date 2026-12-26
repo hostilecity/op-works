@@ -165,7 +165,7 @@ RSpec.describe "Cloudflare Access runs" do
       plan_json(json)
       Runs::ProposeJob.perform_now(Run.where(job_type: "propose").last.id)
       expect(change.reload.failure).to eq("an allow list's save only updates its Allow policies, but the plan would also create module.access_control_shadetree.cloudflare_zero_trust_access_policy.bypass[0]: " \
-                                          "apply main first, then Plan again; nothing was changed")
+                                          "put shadetree back as it should be first, then try again; nothing was changed")
     end
 
     it "refuses the list's roots' plans while a save that reached its apply is unfinished, until Plan again finishes it" do
@@ -262,7 +262,7 @@ RSpec.describe "Cloudflare Access runs" do
     plan_json(json)
     Runs::ProposeJob.perform_now(Run.find_by!(job_type: "propose").id)
     expect(change.reload.failure).to eq("this change only changes its instances' Cloudflare Access, but the plan would also update module.shadetree.vsphere_virtual_machine.this: " \
-                                        "apply main first, then Plan again; nothing was changed")
+                                        "put shadetree back as it should be first, then try again; nothing was changed")
 
     change.update!(state: "rejected")
     change = protect!

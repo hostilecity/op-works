@@ -371,7 +371,7 @@ RSpec.describe "Rebuild runs" do
     json["prior_state"]["values"]["root_module"]["child_modules"].first["resources"].pop
     json["resource_changes"] = [ resource("module.db-1.terraform_data.rebuild", "terraform_data", %w[create], nil, { "input" => "1" }, name: "rebuild") ]
     change = apply!(approved(json))
-    expect(change.failure).to include("db-1's rebuild marker isn't in Terraform's state yet, so this plan would replace nothing: apply main first, then Plan again")
+    expect(change.failure).to include("db-1's rebuild marker isn't in Terraform's state yet, so this plan would replace nothing: put the rest right by hand first, then try again")
     expect(change.plan_again?).to be(true)
   end
 
@@ -386,11 +386,11 @@ RSpec.describe "Rebuild runs" do
       plan(extra: [ resource("vsphere_virtual_disk.db-1_data", "vsphere_virtual_disk", %w[delete], { "vmdk_path" => path, "size" => 100 }, nil, module_address: nil) ]) =>
         "The plan would delete volume #{path}, which this change doesn't ask for: refused.",
       plan(extra: [ resource("module.web.vsphere_virtual_machine.this", "vsphere_virtual_machine", %w[update], { "num_cpus" => 1 }, { "num_cpus" => 2 }, module_address: "module.web") ]) =>
-        "a rebuild replaces only db-1's instance, but the plan would also update module.web.vsphere_virtual_machine.this: apply main first, then Plan again",
+        "a rebuild replaces only db-1's instance, but the plan would also update module.web.vsphere_virtual_machine.this: put the rest right by hand first, then try again",
       # Another VM's marker created for the first time is harmless (review of #359); anything else of it is not.
       plan(extra: [ resource("module.web.terraform_data.rebuild", "terraform_data", %w[create], nil, { "input" => nil }, module_address: "module.web", name: "rebuild"),
                     resource("module.web.vsphere_virtual_machine.this", "vsphere_virtual_machine", %w[update], { "num_cpus" => 1 }, { "num_cpus" => 2 }, module_address: "module.web") ]) =>
-        "the plan would also update module.web.vsphere_virtual_machine.this: apply"
+        "the plan would also update module.web.vsphere_virtual_machine.this: put"
     }.each do |json, refusal|
       ChangeRequest.where(state: %w[waiting_for_approval applying failed]).update_all(state: "rejected")
       change = apply!(approved(json))

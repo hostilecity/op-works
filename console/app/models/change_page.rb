@@ -200,7 +200,7 @@ class ChangePage
   def blocked
     return nil unless change.waiting_for_approval?
 
-    @blocked ||= change.volume_in_use || change.rebuild_unconfirmed || unreached || change.move_refusal || change.rename_refusal || change.root_deletion_refusal
+    @blocked ||= change.volume_in_use || change.rebuild_unconfirmed || unreached || change.move_refusal || change.rename_refusal || change.root_deletion_refusal || change.put_back_refusal
   end
 
   def power_off_at = change.volume_powered_off_at
@@ -216,6 +216,13 @@ class ChangePage
     return @unreached if defined?(@unreached)
 
     @unreached = change.unreached_check
+  end
+
+  # What must be put back before it can be tried again, or nil (APPLY-MAIN).
+  def put_back_first
+    return @put_back_first if defined?(@put_back_first)
+
+    @put_back_first = (PutBackFirst.for(change) if change.failed? && change.put_back_root && untouched?)
   end
 
   # Where to read how to let the console in, when that is what stopped it.
@@ -374,6 +381,8 @@ class ChangePage
   def failed_notice
     why = change.failure
     return Notice.new(tone: known_off? && !confirm_power_first? ? "bad" : "warn", now: power_sentence, why:) if power_off_at
+    return Notice.new(tone: "bad", now: put_back_first.now, why: put_back_first.why(again: try_again?)) if put_back_first
+    return Notice.new(tone: attention? ? "bad" : "info", now: failed_now, why: why.to_s.upcase_first) if change.puts_back?
     return Notice.new(tone: attention? ? "bad" : "info", now: failed_now, why:) unless change.resume?
 
     Notice.new(tone: "bad", now: move_now, why:)
@@ -390,6 +399,7 @@ class ChangePage
     return "Nothing was changed on #{@name}." if untouched? && Runs::Reach.said(change.failure)
     return nothing_done if change.replan?
     return "#{nothing_done}#{' Check and approve again from its Services tab.' unless untouched?}" if change.checks_main?
+    return nothing_done if change.puts_back?
     return "#{'Something else changed it first. ' if change.failure.to_s.include?('conflicts with main')}#{nothing_done} Make the change again." unless attention?
     return "Some hostnames may already use the new addresses. Other changes to them wait until this is finished." if change.unfinished_save?
     return "Nothing was touched.#{' Try again finds out where it stopped.' unless change.merged?}" if untouched?
@@ -463,6 +473,7 @@ class ChangePage
   def partly_changed = "It failed partway, so #{subject} may be partly changed."
 
   def subject
+    return Tenants::Roots.label(change.root) if change.puts_back?
     return "the firewall" if ChangeRequest::NETWORK_KINDS.include?(change.kind) && change.kind != "tenant"
 
     change.kind == "tenant" ? Tenants::Roots.label(change.tenant_key) : @name.presence || "it"

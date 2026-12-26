@@ -75,6 +75,8 @@ Rails.application.routes.draw do
     # Reboot (INSTANCE-REBOOT), a worker run with no change; and Check again, which only looks.
     post :reboot, on: :member
     post :check_reboot, on: :member
+    # Put it back (APPLY-MAIN): a change of its whole tenant.
+    post "put-back" => "put_back#instance", as: :put_back, on: :member
     post :check_services, on: :member
     # The Services tab's marketplace (SERVICES-MARKETPLACE): each opens a change of the VM's services file; install_services
     # retries a requested VM's first install.
@@ -141,6 +143,9 @@ Rails.application.routes.draw do
     post "delete", action: :destroy, as: :delete_legacy_tenant
     post "check", action: :check, as: :check_legacy_tenant
   end
+  # Put it back (APPLY-MAIN), for a whole tenant.
+  post "tenants/legacy/:name/put-back" => "put_back#tenant", as: :put_back_legacy_tenant, defaults: { legacy: "1" }, constraints: { name: /#{tenant_name}/ }
+  post "tenants/:name/put-back" => "put_back#tenant", as: :put_back_tenant, constraints: { name: /#{tenant_name}/ }
   get "tenants/:name" => "tenants#show", as: :tenant, constraints: { name: /#{tenant_name}/ }
   # A new tenant's own actions, under its path (ACCESS-SEGMENTS part 5): the assignment's hand step (ADR 0021 section
   # 5's fallback: the owner's identifier checked, or Try again), and its deletion (Delete, Cancel, Clear or Continue).

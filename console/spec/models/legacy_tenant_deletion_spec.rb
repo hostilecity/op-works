@@ -121,7 +121,7 @@ RSpec.describe LegacyTenantDeletion do
     expect(deletion.refusal).to start_with("Its state held 3 managed resources")
     checked!
     check_run.update!(summary: "0 to add, 1 to change, 0 to destroy.")
-    expect(deletion.refusal).to eq(%(Its last plan (##{check_run.id}) showed "0 to add, 1 to change, 0 to destroy.", not "No changes.": apply main or fix its root by hand, then Check again.))
+    expect(deletion.refusal).to eq(%(Its last plan (##{check_run.id}) showed "0 to add, 1 to change, 0 to destroy.", not "No changes.": fix its root by hand, then Check again.))
     check_run.update!(summary: "No changes.")
     checked!(files: %w[backend.tf instance_security.tf removed_cam.tf])
     expect(deletion.refusal).to eq("Its folder still held instance_security.tf and removed_cam.tf on main when plan ##{check_run.id} read it: Check again once they are gone.")

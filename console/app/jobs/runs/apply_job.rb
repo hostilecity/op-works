@@ -71,6 +71,7 @@ module Runs
         refuse_held!(change)
         recheck_removable!(change, run, log)
         refuse_taken_names!(change, log)
+        change.put_back_refusal&.then { refuse_unmerged!(change, "#{_1.delete_suffix('.')}. Nothing was done") }
         refuse_stuck_request!(change) unless change.merged?
         refuse_stuck_disk!(change, run, log) unless change.merged?
         refuse_unfinished_takeover_unmerged!(change, run, log)
@@ -82,6 +83,7 @@ module Runs
           run.update_columns(commit_sha: main)
           plan = on_main { plan_change(log, workspace, change, lock: true) }
           run.update_columns(summary: plan.summary)
+          next as_it_was(change, log) if as_it_should_be?(change, plan)
 
           if (reason = asks_again(change, plan, merged_now, main, log, workspace))
             waits_for_approval!(change, run, plan, head_sha: main, base_sha: nil, workspace:)
@@ -123,7 +125,7 @@ module Runs
     # rebuild have theirs in Runs::VolumeSequence, a move in Runs::MoveWork, and a kind whose roots are each a step in
     # roots_applied.
     APPLY_STEP = { "request" => :create_instance, "resize" => :resize_instance, "retire" => :delete_instance, "volume_add" => :attach_volume, "volume_attach" => :attach_volume, "access" => :update_firewall,
-                   "access_migrate" => :update_firewall, "tidy" => :tidy_up, "revert" => :put_files_back }.freeze
+                   "access_migrate" => :update_firewall, "tidy" => :tidy_up, "revert" => :put_files_back, "put_back" => :put_back }.freeze
     # One that is the console's own record, after the apply.
     LAST_STEP = { "revert" => :release_hold, "access_list" => :save_list }.freeze
 
@@ -131,6 +133,12 @@ module Runs
 
     # The steps this run takes, recorded beside them (Runs::StepRecorder): it never raises, and nothing waits for it.
     def steps = @steps ||= Runs::StepRecorder.new(@run)
+
+    # Put it back, when all of it was put back since the approval.
+    def as_it_was(change, log)
+      nothing_to_put_back!(change, log)
+      steps.done
+    end
 
     # A root's own step, where a change's roots are each one.
     def root_step(change, key)

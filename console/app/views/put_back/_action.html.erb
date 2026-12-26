@@ -1,0 +1,9 @@
+<%# Put it back, or why it can't be now (APPLY-MAIN; mockup put-back.html). %>
+<%# locals: (form:, path:) %>
+<% if form.offered? %>
+  <% if (stop = form.stop) %>
+    <p id="put_back_stop"><%= stop.message %><% if stop.change %> <%= link_to "Open it", change_request_path(stop.change), class: "lk" %><% end %></p>
+  <% else %>
+    <%= button_to "Put it back", path, class: "btn", id: "put_back" %>
+  <% end %>
+<% end %>

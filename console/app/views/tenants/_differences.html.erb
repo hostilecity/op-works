@@ -1,0 +1,16 @@
+<%# What differs in a tenant from what it should be, on its own page (APPLY-MAIN; mockup put-back.html, the owner's answer that a tenant
+    gets the same card and button). Nothing while it doesn't. %>
+<%# locals: (tenant:) %>
+<% differences = TenantDifferences.new(tenant) %>
+<% if differences.any? %>
+  <%= render layout: "shared/card", locals: { title: "Configuration", id: "drift_heading", css: "stack" } do %>
+    <% if differences.size.positive? %>
+      <p><%= status(:warn, "Not as it should be: #{pluralize(differences.size, "difference")}") %></p>
+      <%= render "put_back/differences", rows: differences.instances.flat_map { |instance, rows| rows.map { [ instance.name, _1 ] } } + differences.others.map { [ nil, _1 ] }, named: true %>
+    <% end %>
+    <% differences.waiting.each do |change| %>
+      <p><%= link_to ChangeTitle.new(change).now, change_request_path(change), class: "lk" %> waits until <%= tenant.label %> is put back.</p>
+    <% end %>
+    <%= render "put_back/action", form: PutBackRequest.new(tenant:), path: tenant.legacy? ? put_back_legacy_tenant_path(tenant.name) : put_back_tenant_path(tenant.name) %>
+  <% end %>
+<% end %>

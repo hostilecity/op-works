@@ -32,7 +32,7 @@ RSpec.describe "Instances", :signed_in, type: :request do
 
   describe "drift (P1-DRIFT, mockup instance.html)" do
     let(:memory) { { "kind" => "outside", "resource" => "module.fleet.vsphere_virtual_machine.this", "setting" => "Memory", "from" => "4 GB", "to" => "6 GB" } }
-    let(:cpus) { { "kind" => "unapplied", "resource" => "module.fleet.vsphere_virtual_machine.this", "setting" => "CPUs", "from" => "2", "to" => "4" } }
+    let(:cpus) { { "kind" => "unapplied", "resource" => "module.fleet.vsphere_virtual_machine.this", "setting" => "vCPU", "from" => "2", "to" => "4" } }
 
     it "tells a hand change in vSphere apart from a merged change not applied yet, with the plan that saw them" do
       run = Run.create!(job_type: "plan", parameters: { "root" => "legacy/fleet" }, root: "legacy/fleet", state: "succeeded", **Run.starter_columns(operator))
@@ -42,11 +42,11 @@ RSpec.describe "Instances", :signed_in, type: :request do
       get instance_path(drifted)
       expect(response).to have_http_status(:ok)
       tables = page.css("table").map { |t| t.css("tr").map { |tr| tr.css("th, td").map { _1.text.squish } } }
-      expect(tables[0]).to eq([ [ "Setting", "In state (last apply)", "In vSphere now" ], [ "Memorymodule.fleet.vsphere_virtual_machine.this", "4 GB", "6 GB" ],
+      expect(tables[0]).to eq([ [ "Setting", "Should be", "Is now" ], [ "Memory", "4 GB", "6 GB" ],
                                 [ "Other settingsmodule.fleet.cloudflare_record.this", "comment, tags" ],
-                                [ "Whole resourcemodule.fleet.cloudflare_record.www", "Deleted outside Terraform" ] ])
-      expect(tables[1]).to eq([ [ "Setting", "In vSphere", "In git" ], [ "CPUsmodule.fleet.vsphere_virtual_machine.this", "2", "4" ] ])
-      expect(page.text).to include("Drifted: 4 differences", "Changed in vSphere, outside Terraform", "In git, not applied yet",
+                                [ "Whole resourcemodule.fleet.cloudflare_record.www", "Deleted outside the console" ] ])
+      expect(tables[1]).to eq([ [ "Setting", "Should be", "Is now" ], [ "vCPU", "4", "2" ] ])
+      expect(page.text).to include("Changed outside the console: 4 differences", "Not applied yet",
                                    "Checked 4 Dec 14:02 UTC by plan ##{run.id}")
       expect(page.css("dl div").map { _1.css("dt, dd").map(&:text).join(" ").squish }).to include("Size 2 vCPU, 4 GB40 GB disk")
       expect(page.at_css("a[href='#{run_path(run)}']")).to be_present
@@ -60,7 +60,7 @@ RSpec.describe "Instances", :signed_in, type: :request do
       expect(page.text).to include("Not created yet: in git, not in vSphere")
       expect(page.css("dl div").map { _1.css("dt, dd").map(&:text).join(" ").squish }).to include("Size Unknown", "Address None yet", "System Unknown")
       get instance_path(instance(name: "orphan", address: "module.orphan[\"a\"]", in_git: false, protected: true))
-      expect(page.text).to include("No longer in git: in vSphere, not in git", "A protected instance never is")
+      expect(page.text).to include("No longer in git: in vSphere, not in git", "It is protected, so no plan may remove it.")
     end
 
     it "refreshes the instance's project from its page and comes back to it, and hides removed instances" do
