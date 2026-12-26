@@ -22,6 +22,15 @@ module Runs
       Iso.new(version: found[:version], sha256: found[:sha256], url: url(found[:version]))
     end
 
+    # What the test boot is told of the family, past its own defaults (tf-config/test-boot): none for Debian's.
+    def test_boot_vars = []
+
+    # Whether the test boot also checks, on the host, that its VM's user data was written over.
+    def checks_user_data? = false
+
+    # What to look at when the build VM never got an address, so nothing says how its install failed; or nil.
+    def stalled = nil
+
     # Whose list it is, as a message names it.
     def sums = "#{os_name}'s SHA256SUMS"
 
@@ -84,10 +93,19 @@ module Runs
 
       def listed = "#{sums}, whose signature was checked"
 
-      def template = "http/autoinstall/user-data.pkrtpl"
+      ARCHIVES = %w[archive.ubuntu.com:80 security.ubuntu.com:80].freeze
+
+      def template = "http/user-data.pkrtpl"
+
+      def test_boot_vars = [ "-var=guest_id=#{family.guest_id}", "-var=archives=#{ARCHIVES.to_json}" ]
+
+      def checks_user_data? = true
+
+      # The installer stops on its error, and Packer sees only that no address came.
+      def stalled = "the install didn't finish. The VM's screen showed why, until it was removed. Look first at whether its network reaches #{ARCHIVES.to_sentence}: docs/runbooks/ubuntu-image.md"
 
       def answers(name, text)
-        raise Failure.new("error", "images/#{template} would attach Ubuntu Pro to the image: it is attached per instance (ADR 0022)") if PRO.match?(text)
+        raise Failure.new("error", "the autoinstall would attach Ubuntu Pro to the image: it is attached per instance (ADR 0022)") if PRO.match?(text)
 
         { "#{name}/user-data" => text, "#{name}/meta-data" => "" }
       end

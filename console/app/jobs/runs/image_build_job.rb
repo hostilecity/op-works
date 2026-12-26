@@ -1,6 +1,6 @@
 module Runs
-  # The weekly image (P3-BUILD, FR-3.1, ADR 0005): packer build of images/ at main's current commit, for one image family
-  # (ADR 0020), from its latest point release. It records what was built on an Image. One build at a time: the queue
+  # The weekly image (P3-BUILD, FR-3.1, ADR 0005): packer build of images/, or of a family's folder there, at main's
+  # current commit, for one image family (ADR 0020), from its latest point release. It records what was built on an Image. One build at a time: the queue
   # holds the next family's until this one ends (limits_concurrency), whatever the runs queue's threads.
   #
   # - **The ISO** (Runs::ImageSource). Its SHA-256 is read from the OS's SHA256SUMS over HTTPS before the build (Ubuntu's
@@ -16,7 +16,7 @@ module Runs
   #   the log, and never stored (R93-3).
   # - **Network.** The build VM and the test boot's are on the legacy protected port group, or the one IMAGE_BUILD_NETWORK
   #   names: a tenant of their own (docs/runbooks/image-tenant.md). A named one is checked before each build, from a
-  #   throwaway VM made from an image there is already: a build that can't reach its preseed or Debian's mirror would
+  #   throwaway VM made from an image there is already: a build that can't reach its preseed or its OS's mirror would
   #   otherwise only stop when Packer has waited half an hour for it.
   # - **Output.** The OVA lands on the worker's volume (storage/images/<version>/), and its SHA-256 is checked again
   #   after packing. A failed build removes its partial output, and Packer removes the build VM (-on-error=cleanup).
@@ -55,7 +55,10 @@ module Runs
     # a mismatch counts only when no provisioning ran, so a guest's output can't pass for one (review R93-5).
     CHECKSUM_MISMATCH = "^==> [a-z0-9.-]+: .*checksums? (did not|didn't) match"
     PROVISIONED = "^==> [a-z0-9.-]+: (Provisioning with|Uploading)"
-    # The test boot (P3-GATES): its disk is bigger than the image's 10 GB, so the root filesystem must grow.
+    # Its words when the build VM's tools never told the host an address (ip_wait_timeout).
+    NO_ADDRESS_YET = "timeout waiting for IP address".freeze
+    # The test boot (P3-GATES): its disk is bigger than any image's (Debian's has 10 GB, Ubuntu's 15), so the root
+    # filesystem must grow.
     TEST_ROOT = "repo/tf-config/test-boot".freeze
     TEST_DISK_GB = 20
     TEST_TIMEOUT = 20.minutes
@@ -189,10 +192,11 @@ module Runs
     # build ends. Rendered from the template at the commit with the one value it takes: the build password's SHA-512 crypt hash.
     def with_preseed(dir, http, source)
       template = dir.join(source.template)
-      raise Runs::Failure.new("error", "the repository has no images/#{source.template}") unless template.file?
+      shown = Pathname("images").join(source.family.template).dirname.join(source.template)
+      raise Runs::Failure.new("error", "the repository has no #{shown}") unless template.file?
 
       text = template.read.gsub("${build_password_hash}") { @build_password.crypt("$6$#{SecureRandom.alphanumeric(16)}$") }
-      raise Runs::Failure.new("error", "images/#{source.template} takes only build_password_hash") if text.include?("${") || text.include?("%{")
+      raise Runs::Failure.new("error", "#{shown} takes only build_password_hash") if text.include?("${") || text.include?("%{")
 
       name = SecureRandom.hex(16)
       source.answers(name, text).each do |file, content|
@@ -205,13 +209,14 @@ module Runs
       FileUtils.rm_rf([ self.class::PRESEEDS.().join(name), self.class::PRESEEDS.().join("#{name}.cfg") ]) if name
     end
 
-    # images/ at the commit, with nothing that would set Packer variables behind the worker's back: an auto-loaded
-    # variable file outranks the environment the passwords are given in.
+    # The folder of the family's template at the commit, images/ or one in it, where Packer runs, with nothing that would
+    # set Packer variables behind the worker's back: an auto-loaded variable file outranks the environment the passwords are given in.
     def images_dir(workspace, family)
-      dir = workspace.join("repo/images")
-      raise Runs::Failure.new("error", "the repository has no images/#{family.template}") unless dir.join(family.template).file?
+      template = workspace.join("repo/images", family.template)
+      raise Runs::Failure.new("error", "the repository has no images/#{family.template}") unless template.file?
 
-      auto = dir.glob("*.auto.pkrvars.{hcl,json}").map { "images/#{_1.basename}" }
+      dir = template.dirname
+      auto = dir.glob("*.auto.pkrvars.{hcl,json}").map { _1.relative_path_from(workspace.join("repo")).to_s }
       raise Runs::Failure.new("error", "#{auto.to_sentence} would set build variables from git: values come from the worker (ADR 0012)") if auto.any?
 
       dir
@@ -232,7 +237,8 @@ module Runs
       if checksum_mismatch?(started_after)
         raise Runs::Failure.new("check_failed", "the ISO's SHA-256 didn't match #{source.sums}: the build stopped before installing anything", exit_status: status)
       end
-      raise Runs::Failure.new("exit_status", "packer build exited with status #{status}", exit_status: status)
+      why = ": #{source.stalled}" if source.stalled && @run.log_lines.where("position > ?", started_after).where("text ~* ?", NO_ADDRESS_YET).exists?
+      raise Runs::Failure.new("exit_status", "packer build exited with status #{status}#{why}", exit_status: status)
     end
 
     # The VM access user, whom the image gives passwordless sudo (tasks/sudo.yml). Unset: the template's default.
@@ -324,8 +330,22 @@ module Runs
     # whatever happened. Records each gate on the image; a failed one fails the build, naming it.
     def test_boot!(image, workspace, log)
       name = "test-#{image.version}"
-      gates, destroyed = throwaway_vm(name, image, workspace, log, title: "Test boot")
+      source = Runs::ImageSource.for(ImageFamilies.fetch(image.family))
+      gates, destroyed = throwaway_vm(name, image, workspace, log, title: "Test boot") do |reader, report|
+        next unless source.checks_user_data? && report["cloud_init"] == "ok"
+
+        report["cloud_init"] = user_data_left(reader, name)
+      end
       record_gates!(image, gates.merge("cleanup" => destroyed ? "ok" : "#{name} couldn't be removed: remove it in the ESXi host client"))
+    end
+
+    # "ok", or that the VM's user data can still be read on the host: cloud-init writes over it in the first boot (redact),
+    # as it holds what a new instance is given. Never what it says.
+    def user_data_left(reader, name)
+      left = reader.read(name, prefix: "userdata")&.values&.[]("guestinfo.userdata").to_s
+      [ "", "---" ].include?(left) ? "ok" : "the host can still read the user data it gave the instance: cloud-init didn't write over it"
+    rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
+      "couldn't check that the user data was written over: #{e.message}"
     end
 
     # What a build on IMAGE_BUILD_NETWORK needs, tried from a VM there and to it, and said plainly before Packer starts.
@@ -337,7 +357,9 @@ module Runs
 
       name = "check-#{image.version}"
       address = ssh = unread = nil
-      found, destroyed = throwaway_vm(name, from, workspace, log, title: "Network check", agent_version: image.agent_version, vars: [ "-var=check_preseed=#{http[:ip]}:#{http[:port]}" ]) do |reader|
+      found, destroyed = throwaway_vm(name, from, workspace, log, title: "Network check", agent_version: image.agent_version, vars: [ "-var=check_preseed=#{http[:ip]}:#{http[:port]}" ]) do |reader, report|
+        next unless report["reach"]
+
         address = reader.ipv4(name)
         ssh = address && ssh_opens?(address)
       rescue VsphereGuestinfo::Error, Integrations::Http::Unreachable => e
@@ -372,7 +394,7 @@ module Runs
     end
 
     # Makes a VM from the image with tf-config/test-boot, reads its report and destroys it, whatever happened. Returns
-    # [ what it reported, whether it is gone ]. The block runs once it has reported, while it is there.
+    # [ what it reported, whether it is gone ]. The block is given the report, which it may add to, while the VM is there.
     def throwaway_vm(name, image, workspace, log, title:, agent_version: image.agent_version, vars: [])
       root = workspace.join(TEST_ROOT)
       raise Runs::Failure.new("error", "the repository has no tf-config/test-boot: the image can't be test-booted") unless root.join("main.tf").file?
@@ -381,6 +403,7 @@ module Runs
       vsphere = @integrations["vsphere"].settings
       vars = [ *var_files(workspace, root), "-var=name=#{name}", "-var=image_ovf=#{image.ova_path}", "-var=disk_gb=#{self.class::TEST_DISK_GB}",
                *("-var=fleet_agent_version=#{agent_version}" if agent_version), *("-var=image_network=#{@network}" if @network), *vars,
+               *Runs::ImageSource.for(ImageFamilies.fetch(image.family)).test_boot_vars,
                "-var=vsphere_server=#{vsphere.fetch('server')}", "-var=vsphere_user=#{vsphere.fetch('user')}" ]
       env = terraform_env(workspace).compact # local state: no state bucket credential
       tool = terraform_tool(log)
@@ -389,7 +412,7 @@ module Runs
       before = @run.log_lines.unscope(:order).maximum(:position).to_i
       found = begin
         if tool.run([ "terraform", "apply", "-input=false", "-no-color", "-auto-approve", *vars ], env:, chdir: root.to_s, allow_failure: true).zero?
-          watch(name, vsphere, log, title).tap { |report| yield guest_reader(vsphere) if block_given? && report["reach"] }
+          watch(name, vsphere, log, title).tap { |report| yield guest_reader(vsphere), report if report["boots"] == "ok" }
         elsif @run.log_lines.where("position > ?", before).where("text LIKE ?", "%timeout waiting for an available IP address%").exists?
           { "boots" => NO_ADDRESS } # the vSphere provider's words: it waits five minutes for one, then fails the create
         else

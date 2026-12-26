@@ -2,6 +2,7 @@
 # Remove everything that identifies this machine, so each clone gets its own identity
 # (FR-0.1). fleet-cmdb warns when clones share a machine-id. Runs last, as root.
 set -eu
+os="$(. /etc/os-release && echo "$ID")" # debian or ubuntu (ADR 0020)
 
 # The build user's passwordless sudo was for the hardening role alone (base.sh). Its password still works for the
 # shutdown command, and the user itself is removed on each clone's first boot (below).
@@ -30,6 +31,27 @@ rm -f /etc/ssh/ssh_host_*
 
 # cloud-init must run again on the clone.
 cloud-init clean --logs --seed
+
+if [ "$os" = ubuntu ]; then
+  # The installer's network settings name this VM's MAC address, and its hook in clean.d has just deleted them: a clone
+  # would have no network. So after the clean, one file for whatever the card is called, and no hook to delete it again.
+  # Its lease goes by the MAC address, as on Debian: a DUID is made from the machine ID.
+  rm -f /etc/cloud/clean.d/99-installer /etc/netplan/*.yaml
+  cat > /etc/netplan/01-homelab.yaml <<'NETPLAN'
+network:
+  version: 2
+  ethernets:
+    homelab:
+      match:
+        name: "en*"
+      dhcp4: true
+      dhcp-identifier: mac
+NETPLAN
+  chmod 0600 /etc/netplan/01-homelab.yaml
+  # base.sh's 90-apt-sources.cfg says what the installer's file did.
+  rm -f /etc/cloud/cloud.cfg.d/curtin-preserve-sources.cfg
+  echo localhost > /etc/hostname
+fi
 
 # Logs, histories, temporary files, DHCP leases.
 find /var/log -type f -exec truncate -s 0 {} +

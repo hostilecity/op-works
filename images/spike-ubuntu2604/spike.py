@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """UBI-SPIKE (#163): builds Ubuntu 26.04 by hand on the ESXi host, deploys one clone and writes down what it finds.
-docs/runbooks/ubuntu-spike.md says how to run it.
+docs/runbooks/ubuntu-spike.md: the hand run is dropped, and ci.py uses parts of this.
 
   ./spike.py preflight   what is missing, before anything is made
   ./spike.py build       the image

@@ -1,0 +1,43 @@
+#cloud-config
+# Ubuntu's autoinstall (UBI-TEMPLATE, ADR 0020 section 3), which the installer fetches from the preseed server, beside an
+# empty meta-data. The worker fills in the hash and takes no other value (Runs::ImageBuildJob).
+autoinstall:
+  version: 1
+  locale: en_US.UTF-8
+  keyboard:
+    layout: us
+  timezone: UTC
+  refresh-installer:
+    update: no
+  # Ubuntu's own archive, never a mirror near an address: base.sh keeps the sources written here on every clone.
+  apt:
+    geoip: false
+    preserve_sources_list: false
+    mirror-selection:
+      primary:
+        - uri: http://archive.ubuntu.com/ubuntu
+          arches: [amd64]
+    fallback: abort # never packages from the ISO alone
+  kernel:
+    package: linux-generic # the GA kernel, never HWE (fleet-cmdb B2)
+  # GPT with a BIOS boot partition, then one ext4 root to the end of the disk, which grows on a clone.
+  storage:
+    swap:
+      size: 0 # the direct layout otherwise makes /swap.img
+    layout:
+      name: direct
+  identity:
+    hostname: ubuntu2604
+    username: packer
+    realname: Packer build
+    password: "${build_password_hash}"
+  ssh:
+    install-server: true
+    allow-pw: true # for the build alone: base.sh turns passwords off
+  packages:
+    - open-vm-tools # tells the host the VM's address
+  updates: security
+  late-commands:
+    # The build user's sudo, until generalize.sh.
+    - "echo 'packer ALL=(ALL) NOPASSWD: ALL' > /target/etc/sudoers.d/90-packer-build"
+    - "chmod 0440 /target/etc/sudoers.d/90-packer-build"

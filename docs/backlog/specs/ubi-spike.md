@@ -4,7 +4,9 @@ Implementation details for the GitHub issue with this key. Requirements: FR-8.2,
 
 Everything else in the milestone builds on what this finds, as VOLUMES-SPIKE does for volumes. Nothing in the console changes.
 
-**CI answers all of it but what only the ESXi host knows** ([answers](#answers), [what is left](#what-is-left-for-the-esxi-host)). The Ubuntu spike workflow (`.github/workflows/ubuntu-spike.yml`, `images/spike-ubuntu2604/ci.py`) installs from Ubuntu's signed ISO in a VM on a GitHub-hosted runner, once with the autoinstall on a CD and once over HTTP, runs `base.sh` and `generalize.sh`, starts a clone with a bigger disk, and tries the hardening role on it. It runs on a pull request that changes the spike or the scripts and role it uses, takes 12 to 16 minutes, and prints its answers in each job's log and summary. `images/spike-ubuntu2604/spike.py` is the hand run on the host ([runbook](../../runbooks/ubuntu-spike.md)), and asks the same questions.
+**CI answers all of it but what only the ESXi host knows** ([answers](#answers), [what is left](#what-is-left-for-the-esxi-host)). The Ubuntu spike workflow (`.github/workflows/ubuntu-spike.yml`, `images/spike-ubuntu2604/ci.py`) installs from Ubuntu's signed ISO in a VM on a GitHub-hosted runner, once with the autoinstall on a CD and once over HTTP, runs `base.sh` and `generalize.sh`, starts a clone with a bigger disk, and tries the hardening role on it. It runs on a pull request that changes the spike or the scripts and role it uses, takes 12 to 16 minutes, and prints its answers in each job's log and summary. `images/spike-ubuntu2604/spike.py` was the hand run on the host, and asks the same questions.
+
+**The hand run is dropped** (owner, 2026-12-25): the console's first Ubuntu build answers what is left. Since UBI-TEMPLATE, the HTTP job installs from the image's own template, `images/ubuntu2604/`.
 
 ## Answers
 
@@ -52,9 +54,11 @@ Measured in CI on 2026-12-25 with Ubuntu 26.04.1 (cloud-init 26.2, sudo-rs 0.2.1
 | The build network's way to the preseed server, and to `archive.ubuntu.com` and `security.ubuntu.com` on port 80 | **Only as a timeout.** `fallback: abort` stops the installer inside the VM, and Packer doesn't see that. It waits for an address until `ip_wait_timeout`, says "timeout waiting for IP address" and removes the VM. A wrong preseed address, a mistake in the autoinstall and a blocked mirror all look alike |
 | TCP 4460 for NTS | No: nothing reports it. One command from a VM on that network, in the runbook |
 
-**So the hand run can be dropped, once the list below is done.** Its 2.7 GB up and the image down and up again go over the VPN; the worker does the same inside the homelab. The owner decides; `spike.py` stays until then.
+**So the hand run can be dropped, once the list below is done.** Its 2.7 GB up and the image down and up again go over the VPN; the worker does the same inside the homelab. **The owner dropped it on 2026-12-25.** `spike.py` stays only because `ci.py` uses parts of it.
 
 ### What must be true first
+
+UBI-TEMPLATE (#166) did the template's part, the network check's two hosts, the guest ID and the check of the user data. For a failed install, [the runbook](../../runbooks/ubuntu-image.md) tells the owner to watch the VM's screen, and has the three looks before the first build. Below is the list as this spike left it.
 
 **In the template (UBI-TEMPLATE):**
 
@@ -65,7 +69,7 @@ Measured in CI on 2026-12-25 with Ubuntu 26.04.1 (cloud-init 26.2, sudo-rs 0.2.1
 **The network the builds are on,** `IMAGE_BUILD_NETWORK` or else Protected Network:
 
 - Rules out to `archive.ubuntu.com` and `security.ubuntu.com` on port 80. Every tenant already has one for the NTS servers above (UDP 123 and TCP 4460, `tf-config/modules/tenant`); Protected Network needs its own. The image tenant's (`docs/runbooks/image-tenant.md`) let it reach `deb.debian.org` only.
-- The network check (`tf-config/test-boot/main.tf`) tries only `deb.debian.org:80`: it needs Ubuntu's two hosts for Ubuntu. It also needs an image of the same family to make its VM from, so before the first Ubuntu build it says "isn't checked". Check by hand then ([runbook](../../runbooks/ubuntu-spike.md)).
+- The network check (`tf-config/test-boot/main.tf`) tries only `deb.debian.org:80`: it needs Ubuntu's two hosts for Ubuntu. It also needs an image of the same family to make its VM from, so before the first Ubuntu build it says "isn't checked". Check by hand then ([runbook](../../runbooks/ubuntu-image.md)).
 
 **The ESXi datastore:**
 
@@ -79,7 +83,7 @@ Measured in CI on 2026-12-25 with Ubuntu 26.04.1 (cloud-init 26.2, sudo-rs 0.2.1
 
 ### Follow-ups in other files
 
-What this found wrong elsewhere. Each is corrected by the change that builds on it, not here:
+What this found wrong elsewhere. Each is corrected by the change that builds on it, not here. UBI-TEMPLATE corrected its own rows and ADR 0020's:
 
 | File | Now | Should be |
 |---|---|---|

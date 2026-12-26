@@ -9,8 +9,11 @@ ok()  { printf 'ok    %s\n' "$1"; }
 bad() { printf 'FAIL  %s\n' "$1"; fail=1; }
 
 # Disk: one partition, root is it, grown to about the disk size.
+# Ubuntu's disk is GPT, which needs a small partition for GRUB beside it (its type is "BIOS boot").
 parts=$(lsblk -nr -o TYPE /dev/sda | grep -c part)
-[ "$parts" -eq 1 ] && ok "one partition on sda" || bad "expected one partition on sda, found $parts"
+bios=0
+if grep -q '^ID=ubuntu$' /etc/os-release; then bios=$(lsblk -nr -o PARTTYPE /dev/sda | grep -ci '^21686148-6449-6e6f-744e-656564454649$'); fi
+[ "$((parts - bios))" -eq 1 ] && [ "$bios" -le 1 ] && ok "one partition on sda" || bad "expected one partition on sda, found $((parts - bios))"
 swapparts=$(lsblk -nr -o FSTYPE /dev/sda | grep -c swap)
 [ "$swapparts" -eq 0 ] && ok "no swap partition" || bad "swap partition present"
 root_gb=$(df -BG --output=size / | tail -1 | tr -dc 0-9)

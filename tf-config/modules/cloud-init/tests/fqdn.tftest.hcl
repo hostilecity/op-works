@@ -28,3 +28,18 @@ run "takes_the_dns_name" {
     error_message = "With a DNS name, the full name is that name in its zone."
   }
 }
+
+# UBI-TEMPLATE: an apt: block in user data replaces the image's own (images/scripts/base.sh), and a first boot then writes
+# Ubuntu's default sources back.
+run "leaves_the_images_apt_sources_alone" {
+  command = plan
+
+  variables {
+    hostname = "shop-1"
+  }
+
+  assert {
+    condition     = !strcontains(nonsensitive(output.guestinfo.userdata), "\napt:") || strcontains(nonsensitive(output.guestinfo.userdata), "\n  preserve_sources_list: true\n")
+    error_message = "User data with an apt: block must say preserve_sources_list: true in it."
+  }
+}
