@@ -8,9 +8,9 @@ From an isolated QA of the console on 2026-12-26, which the owner asked for: mai
 
 ## Why
 
-Every time is in UTC. In New York, "Today" ends at 7pm, a backup "at 02:00" runs at 9pm the evening before, and Sunday's image build starts on Saturday. The audit log's From and To are whole UTC days, which only a tooltip says.
+Every time is in UTC. In New York in winter, "Today" ends at 7pm, a backup "at 02:00" runs at 9pm the evening before, and Sunday's image build starts on Saturday. The audit log's From and To are whole UTC days, which only a tooltip says.
 
 ## To do
 
-- `time_tag` keeps the exact UTC time, so a script or a screen reader still has it.
+- Each time becomes a `<time>` element that keeps the exact UTC time (many are plain text today), so a script or a screen reader still has it.
 - Decide per schedule whether it is kept in UTC, and so moves by an hour twice a year, or in the zone.

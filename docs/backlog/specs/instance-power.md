@@ -8,10 +8,10 @@ From an isolated QA of the console on 2026-12-26, which the owner asked for: mai
 
 ## Why
 
-A stopped instance's page says "stats-1 is off" and "Powered off: can't reboot", with nothing to press: only Reboot exists. Starting it means going to ESXi. An instance that is off on purpose stays a red item on the Overview and in the bell for good, which teaches people to ignore both.
+A stopped instance's page says "stats-1 is off" and "Powered off: can't reboot", with nothing to press: only Reboot exists. Starting it on its own means going to ESXi. INSTANCE-REBOOT left power off and power on out of its scope. An instance that is off on purpose stays a red item on the Overview and in the bell for good, which teaches people to ignore both.
 
 ## Questions for the owner
 
-- Should Stop need the second factor, or only a confirmation as Reboot has?
+- Should Stop need the second factor, as Reboot does, or only a confirmation?
 - Should a protected instance be stoppable?
 - Does an apply that finds it off leave it off? Reboot's and volume grow's rules apply.

@@ -13,7 +13,7 @@ From an isolated QA of the console on 2026-12-26, which the owner asked for: mai
 | A change after its approval, before anything is done | The button says "Reject" | "Cancel" |
 | A failed change with nothing to retry | "Make the change again", with no way to | A button that opens the same dialog, filled in |
 | A failed change's second line | Repeats the title | Who and when only |
-| A change's and a run's page | Centered, 820 px wide, while other pages start at the left | One rule for narrow pages |
+| A change's page | Centered, 820 px wide, while other pages start at the left | One rule for narrow pages |
 | "Activity  Change #6" above a change's title | Two words side by side | A separator, or only the way back |
 | An image | "2026-w51" in the list, "debian13-2026-w51" on its page and in Review | The short name |
 | "View log →" on an image | An arrow no other link has | "View log" |

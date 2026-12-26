@@ -8,7 +8,7 @@ From an isolated QA of the console on 2026-12-26, which the owner asked for: mai
 
 ## Why
 
-At least six refusals tell the owner to "apply main", and an instance's drift says "change git to match vSphere through a pull request, or apply main". The console has no way to apply main, so the owner is sent to a terminal exactly when something is wrong.
+At least six refusals tell the owner to "apply main", and an instance's drift says "change git to match vSphere through a pull request, or apply main". The console can't apply a root's main by itself (Check and approve does it for services only, and Plan again only for a merged change that wasn't applied), so the owner is sent to a terminal exactly when something is wrong.
 
 ## To do
 
