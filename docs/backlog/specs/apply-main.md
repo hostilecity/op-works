@@ -20,6 +20,6 @@ At least six refusals tell the owner to "apply main", and an instance's drift sa
 
 Open, from drawing [the mockups](../../mockups/console/put-back.html), which are for review:
 
-- Does Put it back act on one instance, or on everything in its tenant, as a plan of main does? Drawn with one instance changed; every difference would be listed before he approves.
+- Does Put it back on an instance act on that one, or on everything in its tenant, as a plan of main does? Drawn with one instance changed; every difference would be listed before he approves.
 - Does a merged change that was never applied get the button too, or only Try again on its own page, as today?
 - Are the network rules included, or tenants first?

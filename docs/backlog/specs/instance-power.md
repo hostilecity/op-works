@@ -18,5 +18,4 @@ A stopped instance's page says "stats-1 is off" and "Powered off: can't reboot",
 
 Open too, from drawing [the mockups](../../mockups/console/power-running.html), which are for review:
 
-- What is off on purpose: only what was stopped with Stop, or anything the owner marks so? Drawn: only with Stop, and one found off in any other way still needs him.
 - While it is stopped on purpose, do checks that fail only because it is off still need him? Drawn: no.
