@@ -46,6 +46,7 @@ RSpec.describe Runs::ImageBuildJob do
       for arg; do case "$arg" in -var=preseed_url=*) url=${arg%/}; cp -r "#{workspaces}/preseed/${url##*/}" "#{fake}/served.cfg" ;; esac; done
       [ -f "#{fake}/guest_says_checksum" ] && { echo "==> vsphere-iso.debian13: Provisioning with shell script: scripts/base.sh"; echo "==> vsphere-iso.debian13: sha256sum: WARNING: 1 computed checksums did NOT match"; echo "==> vsphere-iso.debian13: Timeout waiting for SSH."; exit 1; }
       [ -f "#{fake}/checksum_mismatch" ] && { echo "==> vsphere-iso.debian13: Checksums did not match for /cache/debian-13.2.0-amd64-netinst.iso."; exit 1; }
+      [ -f "#{fake}/no_address" ] && { echo "==> vsphere-iso.ubuntu2604: error: timeout waiting for IP address"; exit 1; }
       [ -f "#{fake}/build_fails" ] && { echo "==> vsphere-iso.debian13: Timeout waiting for SSH."; exit 1; }
       FAKE="#{fake}" ruby "#{fake}/build.rb" "$@"
       echo "Build 'vsphere-iso.debian13' finished."
@@ -120,6 +121,15 @@ RSpec.describe Runs::ImageBuildJob do
     expect(destroy["args"].grep(/\A-var/)).to eq(apply["args"].grep(/\A-var/))
     expect(apply["env"]).to include("TF_VAR_vsphere_password" => "vsphere-#{'p' * 20}", "TF_VAR_cloudflare_api_token" => "cf-token-#{'c' * 30}")
     expect(log).not_to include("cf-token-#{'c' * 30}")
+    # Debian's commands whole, with what differs per build replaced: another family's needs don't change them (UBI-TEMPLATE).
+    expect(build["args"].map { _1.sub(url, "URL") }).to eq([
+      "build", "-color=false", "-on-error=cleanup", "-var=image_version=debian13-2026-w48", "-var=debian_version=13.2.0", "-var=iso_checksum=#{iso_sha256}", "-var=output_root=#{images}",
+      "-var=insecure_connection=false", "-var=vsphere_server=esxi.lan", "-var=vsphere_user=svc-console", "-var=preseed_url=URL", *build["args"].grep(/\A-var=admin_user=/), "."
+    ])
+    expect(apply["args"].grep_v(/\A-var-file=/)).to eq([
+      "apply", "-input=false", "-no-color", "-auto-approve", "-var=name=test-debian13-2026-w48", "-var=image_ovf=#{ova}", "-var=disk_gb=20", "-var=fleet_agent_version=0.4.2",
+      "-var=vsphere_server=esxi.lan", "-var=vsphere_user=svc-console"
+    ])
     expect((build["args"] + apply["args"]).grep(/network/)).to be_empty # the template's and the test boot's own, as before IMAGE_BUILD_NETWORK
     expect(workspaces.children.map { _1.basename.to_s }).not_to include(run.id.to_s) # the workspace is gone
   end
@@ -347,7 +357,7 @@ RSpec.describe Runs::ImageBuildJob do
     expect(cache.join("debian13/current.iso")).to exist
   end
 
-  # UBI-TEMPLATE's part in the console. Its template isn't in images/ yet, so no Ubuntu build is offered (ImageFamilies::BUILDS).
+  # UBI-TEMPLATE. No Ubuntu build is offered yet (ImageFamilies::BUILDS).
   describe "Ubuntu 26.04" do
     let(:signed) { file_fixture("ubuntu_sums") }
     let(:base) { "https://releases.ubuntu.com/26.04" }
@@ -366,9 +376,9 @@ RSpec.describe Runs::ImageBuildJob do
       stub_const("ImageFamilies::BUILDS", %w[debian ubuntu])
       stub_const("Runs::ImageSource::Ubuntu::FINGERPRINT", "6DB53019418D436D0C1FE3A0EF67AF19097A0424")
       allow(ImageFamilies).to receive(:enabled_keys).and_return(%w[debian13 ubuntu2604])
-      fake.join("files/images/ubuntu2604.pkr.hcl").write("# the template\n")
-      FileUtils.mkdir_p(fake.join("files/images/http/autoinstall"))
-      fake.join("files/images/http/autoinstall/user-data.pkrtpl").write("#cloud-config\nautoinstall:\n  identity:\n    password: \"${build_password_hash}\"\n")
+      FileUtils.mkdir_p(fake.join("files/images/ubuntu2604/http"))
+      fake.join("files/images/ubuntu2604/ubuntu2604.pkr.hcl").write("# the template\n")
+      fake.join("files/images/ubuntu2604/http/user-data.pkrtpl").write("#cloud-config\nautoinstall:\n  identity:\n    password: \"${build_password_hash}\"\n")
       signed_by("signed")
     end
 
@@ -380,6 +390,10 @@ RSpec.describe Runs::ImageBuildJob do
       made = tool_calls("packer", "build").sole
       expect(made["args"]).to include("-var=os_version=26.04.10", "-var=iso_checksum=#{'9' * 64}")
       expect(made["args"].grep(/debian_version/)).to be_empty
+      expect(made["dir"]).to end_with("/repo/images/ubuntu2604")
+      booted = tool_calls("terraform", "apply").sole["args"]
+      expect(booted).to include("-var=guest_id=ubuntu64Guest", %(-var=archives=["archive.ubuntu.com:80","security.ubuntu.com:80"]))
+      expect(tool_calls("terraform", "destroy").sole["args"].grep(/\A-var/)).to eq(booted.grep(/\A-var/))
       expect(made["args"].find { _1.start_with?("-var=preseed_url=") }).to match(%r{=http://192\.168\.1\.10:8800/\h{32}/\z})
       served = fake.join("served.cfg")
       expect(served.children.map { _1.basename.to_s }).to contain_exactly("user-data", "meta-data")
@@ -424,8 +438,61 @@ RSpec.describe Runs::ImageBuildJob do
       expect(said.call).to include("has 10 GB free; Ubuntu 26.04 LTS needs 12 GB to build")
     end
 
+    it "says what to look at when the install never finished, which Packer sees only as no address" do
+      FileUtils.touch(fake.join("no_address"))
+      run = build
+      expect(run.failure_reason).to eq("exit_status")
+      expect(image.failure).to start_with("packer build exited with status 1: the install didn't finish.").and include("archive.ubuntu.com:80 and security.ubuntu.com:80", "docs/runbooks/ubuntu-image.md")
+      FileUtils.rm(fake.join("no_address"))
+      FileUtils.touch(fake.join("build_fails"))
+      build
+      expect(Image.newest_first.first.failure).to eq("packer build exited with status 1")
+    end
+
+    it "fails an image whose test boot leaves the user data readable on the host, without showing it" do
+      reads = []
+      left = "the user data"
+      allow_any_instance_of(VsphereGuestinfo).to receive(:read) do |_, name, prefix:|
+        reads << [ name, prefix ]
+        next readings_last if prefix == "opworks.test"
+        raise VsphereGuestinfo::Error, "the host answered HTTP 500" if left == :error
+        next if left == :gone
+
+        VsphereGuestinfo::Reading.new(tools_running: true, values: { "guestinfo.userdata" => left, "guestinfo.userdata.encoding" => "" })
+      end
+      run = build
+      expect(image).to have_attributes(state: "failed", failed_gate: "cloud_init", failure: include("the host can still read the user data"))
+      expect(reads.last).to eq([ "test-#{image.version}", "userdata" ])
+      expect(lines(run).join("\n")).not_to include("the user data\n")
+      expect(tool_calls("terraform", "destroy").size).to eq(1)
+      left = :error
+      build
+      expect(Image.newest_first.first.failure).to include("couldn't check that the user data was written over: the host answered HTTP 500")
+      left = :gone # no VM by that name
+      build
+      gone = Image.newest_first.first
+      expect(gone).to have_attributes(state: "failed", failed_gate: "cloud_init", failure: include("couldn't check that the user data was written over: the host has no test-#{gone.version}"))
+      left = "---"
+      build
+      expect(Image.newest_first.first).to be_built
+      reads.clear
+      described_class.perform_now(Image.build!(family: "debian13", actor: operator).id) # Debian's test boot asks what it always did
+      expect(reads.map(&:last).uniq).to eq([ "opworks.test" ])
+    end
+
+    it "refuses a file in its folder that would set the build's variables, and says which template is missing" do
+      auto = fake.join("files/images/ubuntu2604/x.auto.pkrvars.hcl")
+      auto.write(%(vsphere_server = "elsewhere"\n))
+      expect(lines(build).last).to include("images/ubuntu2604/x.auto.pkrvars.hcl would set build variables from git")
+      auto.delete
+      fake.join("files/images/ubuntu2604/http/user-data.pkrtpl").delete
+      expect(lines(build).last).to include("the repository has no images/ubuntu2604/http/user-data.pkrtpl")
+      fake.join("files/images/ubuntu2604/ubuntu2604.pkr.hcl").delete
+      expect(lines(build).last).to include("the repository has no images/ubuntu2604/ubuntu2604.pkr.hcl")
+    end
+
     it "never puts an Ubuntu Pro token in an image (ADR 0022)" do
-      fake.join("files/images/http/autoinstall/user-data.pkrtpl").write("autoinstall:\n  ubuntu-pro:\n    token: x\n")
+      fake.join("files/images/ubuntu2604/http/user-data.pkrtpl").write("autoinstall:\n  ubuntu-pro:\n    token: x\n")
       expect(lines(build).last).to include("would attach Ubuntu Pro to the image")
       expect(workspaces.join("preseed").glob("*")).to be_empty
     end

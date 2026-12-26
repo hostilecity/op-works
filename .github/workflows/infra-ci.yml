@@ -178,6 +178,19 @@ jobs:
           common="-var vsphere_server=esxi.invalid -var vsphere_user=ci -var vsphere_password=ci -var build_password=ci -var debian_version=13.2.0 -var image_version=ci-check -var iso_checksum=$(printf 'a%.0s' $(seq 64))"
           packer validate $common .
           packer validate $common -var output_root=/tmp/images -var insecure_connection=false -var preseed_url=http://192.168.1.10:8800/$(printf '0%.0s' $(seq 32)).cfg .
+      # Ubuntu's (UBI-TEMPLATE), in its own folder, as the worker runs it, and as a hand build. Then that images/ itself still
+      # builds Debian alone: Packer reads every template in a folder.
+      - name: packer validate, Ubuntu 26.04
+        working-directory: images/ubuntu2604
+        env:
+          PACKER_GITHUB_API_TOKEN: ${{ github.token }}
+        run: |
+          packer init . && packer fmt -check -diff .
+          common="-var vsphere_server=esxi.invalid -var vsphere_user=ci -var vsphere_password=ci -var build_password=ci -var os_version=26.04.1 -var image_version=ci-check -var iso_checksum=$(printf 'a%.0s' $(seq 64))"
+          packer validate $common .
+          packer validate $common -var output_root=/tmp/images -var insecure_connection=false -var preseed_url=http://192.168.1.10:8800/$(printf '0%.0s' $(seq 32))/ .
+          packer inspect .. | tee /tmp/debian.txt
+          test "$(grep -c '^ *vsphere-iso\.' /tmp/debian.txt)" = 1 && grep -q '^ *vsphere-iso\.debian13' /tmp/debian.txt
       # The Ubuntu spike's own template (UBI-SPIKE), as its spike.py runs it.
       - name: packer validate, the Ubuntu spike
         working-directory: images/spike-ubuntu2604
@@ -206,7 +219,7 @@ jobs:
           pip install "ansible-lint==$ANSIBLE_LINT_VERSION"
           # The scripts copied to a VM and run (ansible/roles/*/files): POSIX sh, checked as such.
           apt-get update -qq && apt-get install -y -qq --no-install-recommends shellcheck > /dev/null
-          shellcheck --shell=sh roles/*/files/*.sh ../images/spike-ubuntu2604/guest.sh
+          shellcheck --shell=sh roles/*/files/*.sh ../images/spike-ubuntu2604/guest.sh ../images/scripts/wait-first-boot.sh
           ansible-galaxy collection install -r requirements.yml
           ansible-lint --profile production
           python -m unittest discover -s tests -v

@@ -4,7 +4,9 @@ Implementation details for the GitHub issue with this key. Requirements: FR-8.2,
 
 Everything else in the milestone builds on what this finds, as VOLUMES-SPIKE does for volumes. Nothing in the console changes.
 
-**CI answers all of it but what only the ESXi host knows** ([answers](#answers), [what is left](#what-is-left-for-the-esxi-host)). The Ubuntu spike workflow (`.github/workflows/ubuntu-spike.yml`, `images/spike-ubuntu2604/ci.py`) installs from Ubuntu's signed ISO in a VM on a GitHub-hosted runner, once with the autoinstall on a CD and once over HTTP, runs `base.sh` and `generalize.sh`, starts a clone with a bigger disk, and tries the hardening role on it. It runs on a pull request that changes the spike or the scripts and role it uses, takes 12 to 16 minutes, and prints its answers in each job's log and summary. `images/spike-ubuntu2604/spike.py` is the hand run on the host ([runbook](../../runbooks/ubuntu-spike.md)), and asks the same questions.
+**CI answers all of it but what only the ESXi host knows** ([answers](#answers), [what is left](#what-is-left-for-the-esxi-host)). The Ubuntu spike workflow (`.github/workflows/ubuntu-spike.yml`, `images/spike-ubuntu2604/ci.py`) installs from Ubuntu's signed ISO in a VM on a GitHub-hosted runner, once with the autoinstall on a CD and once over HTTP, runs `base.sh` and `generalize.sh`, starts a clone with a bigger disk, and tries the hardening role on it. It runs on a pull request that changes the spike or the scripts and role it uses, takes 12 to 16 minutes, and prints its answers in each job's log and summary. `images/spike-ubuntu2604/spike.py` was the hand run on the host, and asks the same questions.
+
+**The hand run is dropped** (owner, 2026-12-25): the console's first Ubuntu build answers what is left. Since UBI-TEMPLATE, the HTTP job installs from the image's own template, `images/ubuntu2604/`. The answers below are from before it.
 
 ## Answers
 
@@ -16,7 +18,7 @@ Measured in CI on 2026-12-25 with Ubuntu 26.04.1 (cloud-init 26.2, sudo-rs 0.2.1
 | HTTP folder | The installer asks for `meta-data`, `user-data`, `vendor-data` and `network-config`. The last two may be missing: it tries each about ten times, then goes on |
 | Password hash | Both let the user in: `$2a$` (Packer's `bcrypt()`) and `$6$` (SHA-512 crypt, the console's worker) |
 | The live session | It has its own SSH server and VMware's tools. Before `early-commands` ran, SSH was up and answered for some seconds, but never let `packer` in; the tools had been started (and had failed, as everywhere in CI). Runs [51721018738](https://github.com/hostilecity/op-works/actions/runs/51721018738) and [51724147765](https://github.com/hostilecity/op-works/actions/runs/51724147765) show this; later runs can't, because the boot line now has `systemd.mask=open-vm-tools.service systemd.mask=ssh.service systemd.mask=ssh.socket` before the `---`, which keeps all three from starting there. They aren't masked on the installed system. The masks are a precaution: Packer's vSphere plugin 2.1.2 keeps the first address the tools report (`step_wait_for_ip.go`), and the installed system asked DHCP with the live session's client ID (a DUID) and got its address |
-| First sign-in | Packer can sign in while cloud-init is still at work: its status was `running` in about a third of the jobs and `disabled` in the others, although it ran in those too. So UBI-TEMPLATE runs `cloud-init status --wait` before `base.sh`, and checks that it does wait when the status is `disabled` |
+| First sign-in | Packer can sign in while cloud-init is still at work: its status was `running` in about a third of the jobs and `disabled` in the others, although it ran in those too. So UBI-TEMPLATE runs `cloud-init status --wait` before `base.sh`, and checks that it does wait when the status is `disabled`. It doesn't: the installer has the first boot write `/etc/cloud/cloud-init.disabled`, and from then on `--wait` returns at once. So `wait-first-boot.sh` waits for `/run/cloud-init/result.json` |
 | OQ-12 | `minisign` and `age` come from universe, `jq` from main (installed already) |
 | Kernel | `linux-generic` 7.0.0-56, no HWE package. The ISO's own 7.0.0-30 packages stay until `autoremove` in `generalize.sh` |
 | Disk | GPT: `sda1` 1 MB BIOS boot, `sda2` ext4 root, no swap and no `/swap.img` on the build VM. 3.6 GB used after `base.sh`. The clone's root grew from 15 to 30 GB. The clone has swap: `/swapfile`, which `modules/cloud-init` makes on every VM ([open question](#open-questions)) |
@@ -52,9 +54,11 @@ Measured in CI on 2026-12-25 with Ubuntu 26.04.1 (cloud-init 26.2, sudo-rs 0.2.1
 | The build network's way to the preseed server, and to `archive.ubuntu.com` and `security.ubuntu.com` on port 80 | **Only as a timeout.** `fallback: abort` stops the installer inside the VM, and Packer doesn't see that. It waits for an address until `ip_wait_timeout`, says "timeout waiting for IP address" and removes the VM. A wrong preseed address, a mistake in the autoinstall and a blocked mirror all look alike |
 | TCP 4460 for NTS | No: nothing reports it. One command from a VM on that network, in the runbook |
 
-**So the hand run can be dropped, once the list below is done.** Its 2.7 GB up and the image down and up again go over the VPN; the worker does the same inside the homelab. The owner decides; `spike.py` stays until then.
+**So the hand run can be dropped, once the list below is done.** Its 2.7 GB up and the image down and up again go over the VPN; the worker does the same inside the homelab. **The owner dropped it on 2026-12-25.** `spike.py` stays only because `ci.py` uses parts of it.
 
 ### What must be true first
+
+UBI-TEMPLATE (#166) did the template's part, the network check's two hosts, the guest ID and the check of the user data. For a failed install, [the runbook](../../runbooks/ubuntu-image.md) tells the owner to watch the VM's screen, and has the three looks before the first build. Below is the list as this spike left it.
 
 **In the template (UBI-TEMPLATE):**
 
@@ -65,11 +69,11 @@ Measured in CI on 2026-12-25 with Ubuntu 26.04.1 (cloud-init 26.2, sudo-rs 0.2.1
 **The network the builds are on,** `IMAGE_BUILD_NETWORK` or else Protected Network:
 
 - Rules out to `archive.ubuntu.com` and `security.ubuntu.com` on port 80. Every tenant already has one for the NTS servers above (UDP 123 and TCP 4460, `tf-config/modules/tenant`); Protected Network needs its own. The image tenant's (`docs/runbooks/image-tenant.md`) let it reach `deb.debian.org` only.
-- The network check (`tf-config/test-boot/main.tf`) tries only `deb.debian.org:80`: it needs Ubuntu's two hosts for Ubuntu. It also needs an image of the same family to make its VM from, so before the first Ubuntu build it says "isn't checked". Check by hand then ([runbook](../../runbooks/ubuntu-spike.md)).
+- The network check (`tf-config/test-boot/main.tf`) tries only `deb.debian.org:80`: it needs Ubuntu's two hosts for Ubuntu. It also needs an image of the same family to make its VM from, so before the first Ubuntu build it says "isn't checked". Check by hand then ([runbook](../../runbooks/ubuntu-image.md)).
 
 **The ESXi datastore:**
 
-- 25 GB free, looked at by hand before the first build. The worker checks only its own volume, and a full datastore can stop other VMs.
+- About 40 GB free (25 for this build alone), looked at by hand before the first build. The worker checks only its own volume, and a full datastore can stop other VMs.
 - Somebody deletes old ISOs. Packer leaves the ISO in `packer_cache`: it removes only a CD that it made itself. Each point release leaves 2.7 GB more.
 
 **The console:**
@@ -79,7 +83,7 @@ Measured in CI on 2026-12-25 with Ubuntu 26.04.1 (cloud-init 26.2, sudo-rs 0.2.1
 
 ### Follow-ups in other files
 
-What this found wrong elsewhere. Each is corrected by the change that builds on it, not here:
+What this found wrong elsewhere. Each is corrected by the change that builds on it, not here. UBI-TEMPLATE corrected its own rows and ADR 0020's:
 
 | File | Now | Should be |
 |---|---|---|

@@ -48,6 +48,7 @@ RSpec.describe ImageFamilies do
       { debian13: valid[:debian13].merge(os: "arch") } => "os must be one of",
       { debian13: valid[:debian13].merge(guest_id: "no spaces") } => "guest_id must be",
       { debian13: valid[:debian13].merge(template: "../x.pkr.hcl") } => "template must be",
+      { debian13: valid[:debian13].merge(template: "a/b/x.pkr.hcl") } => "template must be",
       { debian13: valid[:debian13].merge(enabled: "yes") } => "enabled must be",
       { debian13: valid[:debian13].merge(support_ends: "soon") } => "support_ends must be a date",
       { debian13: valid[:debian13].merge(fleet_agent_since: "latest") } => "fleet_agent_since must be",
@@ -64,13 +65,17 @@ RSpec.describe ImageFamilies do
     expect(described_class.fetch("debian13").support_ends).to eq(Date.new(2028, 8, 31))
   end
 
-  it "has a template in images/ for each enabled family (checked here: the console's image has no images/ folder)" do
-    described_class.enabled.each { expect(Rails.root.join("../images", _1.template)).to be_file }
+  it "has a template in images/ for each family, alone in its folder, as Packer builds every one there (checked here: the console's image has no images/ folder)" do
+    described_class.all.each_value do |family|
+      template = Rails.root.join("../images", family.template)
+      expect(template.dirname.glob("*.pkr.hcl")).to eq([ template ])
+      expect(template.read).to match(/variable "guest_id" \{[^}]*default     = "#{family.guest_id}"/)
+    end
   end
 
   it "checks at boot that no enabled family is one the worker can't build yet, and that no family in use was removed" do
     expect { described_class.check! }.not_to raise_error
-    with_families(valid.merge(ubuntu2604: valid[:debian13].merge(label: "Ubuntu 26.04 LTS", os: "ubuntu", release: "26.04", template: "ubuntu2604.pkr.hcl")))
+    with_families(valid.merge(ubuntu2604: valid[:debian13].merge(label: "Ubuntu 26.04 LTS", os: "ubuntu", release: "26.04", template: "ubuntu2604/ubuntu2604.pkr.hcl")))
     expect { described_class.check! }.to raise_error(ArgumentError, /ubuntu2604: ubuntu images can't be built yet, so it can't be enabled/)
     described_class.reset!
     allow(Rails.configuration.x).to receive(:image_families).and_call_original

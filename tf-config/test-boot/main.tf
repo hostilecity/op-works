@@ -39,11 +39,11 @@ module "placement" {
 }
 
 locals {
-  # What VMs on the network must reach, for a check of it (check_preseed): the installer's two, and the test boot's when
+  # What VMs on the network must reach, for a check of it (check_preseed): the installer's, and the test boot's when
   # there is a release to verify (modules/cloud-init's fleet-verify.sh). docs/runbooks/image-tenant.md lists the same.
   fleet       = regex("^https://(?P<host>[^/:]+)(?::(?P<port>[0-9]+))?", var.fleet_server_url)
   fleet_reach = var.fleet_agent_version == null ? [] : ["raw.githubusercontent.com:443", "${local.fleet.host}:${coalesce(local.fleet.port, "443")}"]
-  reach       = var.check_preseed == null ? [] : concat([var.check_preseed, "deb.debian.org:80"], local.fleet_reach)
+  reach       = var.check_preseed == null ? [] : concat([var.check_preseed], var.archives, local.fleet_reach)
 }
 
 module "cloud_init" {
@@ -62,6 +62,7 @@ module "vm" {
   source = "../modules/vm"
 
   name       = var.name
+  guest_id   = var.guest_id
   placement  = module.placement.placement
   network_id = var.image_network == null ? module.placement.network_ids.protected : module.placement.tenant_network_id # the build VM's
   num_cpus   = 1

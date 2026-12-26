@@ -70,7 +70,7 @@ Builds run one at a time because `Runs::ImageBuildJob` gets a concurrency limit 
 
 ### 3. Ubuntu is installed by autoinstall, served like the preseed
 
-`images/ubuntu2604.pkr.hcl` boots the live ISO in BIOS mode, like Debian. GRUB's boot line gets `autoinstall ds=nocloud;s=http://<preseed server>/<random>/`. The worker writes `user-data` and `meta-data` into a random folder on the existing `preseed` accessory (P3-BUILD), and removes them when the build ends; the worker's start-up sweep also removes any such folder left by a killed build. Hand builds use Packer's HTTP server, as for Debian.
+`images/ubuntu2604/ubuntu2604.pkr.hcl` boots the live ISO in BIOS mode, like Debian. GRUB's boot line gets `autoinstall ds=nocloud;s=http://<preseed server>/<random>/`. The worker writes `user-data` and `meta-data` into a random folder on the existing `preseed` accessory (P3-BUILD), and removes them when the build ends; the worker's start-up sweep also removes any such folder left by a killed build. Hand builds use Packer's HTTP server, as for Debian.
 
 The autoinstall pins the parts that make the image what fleet-cmdb assumes:
 
@@ -108,6 +108,7 @@ The role's README maps each task to the CIS Ubuntu Linux 26.04 LTS benchmark (v1
 `generalize.sh` checks `/etc/os-release` and also does the following on Ubuntu:
 
 - **cloud-init leftovers.** Removes the installer's cloud-init files (`99-installer.cfg`, `90-installer-network.cfg`, `subiquity-disable-cloudinit-networking.cfg`, `curtin-preserve-sources.cfg`), which would otherwise override `datasource_list: [VMware, None]`.
+  *(Measured 2026-12-25, UBI-SPIKE: on 26.04.1 `cloud-init clean` removes these itself: `99-installer.cfg`, `00-subiquity-disable-cloudinit-networking.cfg`, `20-disable-cc-dpkg-grub.cfg` and the netplan file. `curtin-preserve-sources.cfg` kept a first boot from writing the default apt sources back, so our own `90-apt-sources.cfg` with `preserve_sources_list: true` replaces it.)*
 - **Networking.** Replaces the installer's netplan file with one that matches any `en*` interface by name with DHCP. The installer's file may name the build VM's MAC address, and then a clone would come up with no network.
 
 `base.sh` and `generalize.sh` must work with Ubuntu's uutils and `sudo-rs` (`visudo -cf` is `visudo-rs`). UBI-SPIKE runs them on 26.04 before anything else is built on them.

@@ -71,7 +71,7 @@ module ImageFamilies
     bad.("the key must be 2 to 16 lowercase letters and digits, starting with a letter") unless KEY.match?(key)
     bad.("os must be one of #{OSES.join(', ')}") unless OSES.include?(values[:os].to_s)
     bad.("guest_id must be a vSphere guest ID") unless Generated::InstanceFile::GUEST_ID.match?(values[:guest_id].to_s)
-    bad.("template must be a .pkr.hcl file in images/") unless values[:template].to_s.match?(/\A[a-z0-9_-]+\.pkr\.hcl\z/)
+    bad.("template must be a .pkr.hcl file in images/, or in a folder there") unless values[:template].to_s.match?(%r{\A([a-z0-9_-]+/)?[a-z0-9_-]+\.pkr\.hcl\z})
     bad.("enabled must be true or false") unless [ true, false ].include?(values[:enabled])
     support = values[:support_ends]
     support = Date.iso8601(support.to_s) unless support.is_a?(Date)

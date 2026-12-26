@@ -2,11 +2,14 @@
 """UBI-SPIKE (#163) without the ESXi host: the same install, clone and questions as spike.py, in QEMU on a GitHub-hosted
 runner (.github/workflows/ubuntu-spike.yml). Only there: it changes the machine's network, as root.
 
-  ./ci.py cidata|http    installs with the autoinstall on a CD, or fetched over HTTP as the real template will, then answers
+  ./ci.py http      installs as the image's own template does (images/ubuntu2604): its boot command, and its autoinstall over HTTP
+  ./ci.py cidata    installs as the spike's template does, with the autoinstall on a CD
+
+Both then run the image's own scripts and answer the questions. Over HTTP it also fails when the image is wrong (WANTED).
 
 The VM has what the build VM has: BIOS, pvscsi, and vmxnet3 in PCI slot 192. It says that it is VMware's, and a stand-in
 for vmware-rpctool gives the clone its guestinfo, so cloud-init's VMware datasource runs for real and only the way to the
-host is missing. A failed answer is an answer: this fails only when a question got none."""
+host is missing. A failed answer is an answer: but for WANTED, this fails only when a question got none."""
 import base64
 import contextlib
 import http.server
@@ -25,15 +28,26 @@ from pathlib import Path
 import spike
 from spike import KIT, OUT, REPO, Stop, now, output, say, ssh
 
+IMAGE = REPO / "images/ubuntu2604"  # the image's own template (UBI-TEMPLATE)
+SCRIPTS = REPO / "images/scripts"
 GATEWAY = "192.0.2.1"  # a documentation network: it is on the runner only
 BRIDGE, TAP = "spike0", "spiketap0"
 LEASES = OUT / "leases"
 MACS = {"build": "00:50:56:00:00:01", "clone": "00:50:56:00:00:02"}
-BUILD_DISK_GB = 15  # as the template's
+BUILD_DISK_GB = 15  # as both templates'
 INSTALL_WAIT = 30 * 60
-QUESTION = ("Only asked in CI", ["installed-from", "autoinstall-asked", "packer-first-sign-in", "live-ssh-port", "live-address", "shutdown-command", "clone-test-boot", "clone-user-data", "hardened-restart", "hardened-updates", "hardened-firewall", "hardened-sources", "hardened-prompt", "hardened-unwanted", "hardened-snaps",
+QUESTION = ("Only asked in CI", ["installed-from", "autoinstall-asked", "packer-first-sign-in", "first-boot-wait", "wait-without-result", "live-ssh-port", "live-address", "shutdown-command", "clone-test-boot", "clone-user-data", "check-clone", "hardened-restart", "hardened-updates", "hardened-firewall", "hardened-sources", "hardened-prompt", "hardened-unwanted", "hardened-snaps",
                                   "hardened-needrestart", "hardened-news", "hardened-umask", "hardened-pwquality",
-                                  "sources-installer-file", "sources-no-file", "sources-preserved", "pro-attach-assume-yes", "pro-attach-options", "pro-detach-assume-yes"])
+                                  "sources-preserved", "sources-no-file", "pro-attach-assume-yes", "pro-attach-options", "pro-detach-assume-yes"])
+
+# What the image must have, in the run that installs as its template does: { answer: what it must match }.
+WANTED = {
+    "first-boot-wait": r".*after it the last stage was (active|inactive) and had written its result", "base.sh": "ran to its end", "generalize.sh": "ran to its end", "network-after-generalize": "set up by",
+    "wait-without-result": "the script waits for it", "time-after-base": r"chrony active, systemd-timesyncd (inactive|none)?$", "image-hostname": "localhost$", "image-netplan-files": r"01-homelab\.yaml$", "image-netplan-has-mac": "no$", "build-swap-img": "no$",
+    "image-cloud-files": r"(?!.*(99-installer|subiquity|curtin)).*\b90-apt-sources\.cfg\b", "kernel-hwe": "no$", "active-swap": "none$", "shutdown-command": "the build user's password", "clone-interface": "en",
+    "clone-datasource": "vmware$", "clone-boot": "cloud-init ended well", "clone-build-user": "removed", "clone-test-boot": r'\{"started":"ok","cloud_init":"ok","disk":"ok",', "clone-user-data": ".*wrote over it", "check-clone": "passes",
+    "clone-time": ".*chrony active", "sources-preserved": "as the image had them",
+}
 
 KEYS = {" ": "spc", "-": "minus", "/": "slash", ".": "dot", "=": "equal", "'": "apostrophe", ";": "semicolon", ":": "shift semicolon", "_": "shift minus"}
 KEYS |= {each: each for each in string.ascii_lowercase + string.digits}
@@ -59,12 +73,11 @@ def sudo(*command):
 
 
 def boot_command(url=None):
-    """The template's own, as (keys, seconds to wait) steps. With a URL, what the real template adds to the line."""
-    template = (KIT / "ubuntu2604-spike.pkr.hcl").read_text()
+    """The template's own, as (keys, seconds to wait) steps: the image's with a URL to fetch the autoinstall from, else the spike's."""
+    template = (IMAGE / "ubuntu2604.pkr.hcl" if url else KIT / "ubuntu2604-spike.pkr.hcl").read_text()
     lines = re.findall(r'"((?:[^"\\]|\\.)*)"', re.search(r"boot_command = \[(.*?)\n  \]", template, re.S)[1])
     typed = "".join(json.loads(f'"{line}"') for line in lines)
-    if url:
-        typed = typed.replace("'spike=a;b'", f"'spike=a;b' 'ds=nocloud;s={url}'")
+    typed = typed.replace("${local.answers}", url or "")
     steps = [(int(re.search(r'boot_wait = "(\d+)s"', template)[1]), [])]
     for special, plain in re.findall(r"<(\w+)>|(.)", typed):
         if special.startswith("wait"):
@@ -200,9 +213,10 @@ def port_open(address):
     return False
 
 
-def user_data(password, form):
+def user_data(password, way):
     import crypt  # gone in Python 3.13; the runner has 3.12
 
+    form = "bcrypt" if way == "cidata" else "sha512"  # as Packer makes it, and as the console's worker does
     salt = secrets.token_hex(11)
     hashed = crypt.crypt(password, f"$2a$10${salt}" if form == "bcrypt" else f"$6${salt[:16]}$")
     if not hashed or len(hashed) < 40:
@@ -210,7 +224,10 @@ def user_data(password, form):
     values = {"build_password_hash": hashed, "ssh_public_key": (OUT / "key.pub").read_text().strip()}
     folder = OUT / "answers"
     folder.mkdir(exist_ok=True)
-    (folder / "user-data").write_text(re.sub(r"\$\{(\w+)\}", lambda found: values[found[1]], (KIT / "cd" / "user-data.pkrtpl").read_text()))
+    template = (KIT / "cd/user-data.pkrtpl" if way == "cidata" else IMAGE / "http/user-data.pkrtpl").read_text()
+    if way == "http":  # the image's own, and this machine's key: Packer signs in with the password, which guest.sh tries too
+        template = template.replace("  ssh:\n", '  ssh:\n    authorized-keys: ["${ssh_public_key}"]\n', 1)
+    (folder / "user-data").write_text(re.sub(r"\$\{(\w+)\}", lambda found: values[found[1]], template))
     (folder / "meta-data").write_text("")
     return folder
 
@@ -230,6 +247,32 @@ def connect(run):
             return
         time.sleep(1)
     raise Stop("SSH's connection to the VM didn't stay.")
+
+
+def as_packer(run, path):
+    """Runs a script in the VM as the image's template does (its execute_command)."""
+    code, said = packer(run, f"umask 077; cat > /tmp/{path.name}", script=path)
+    return (code, said) if code else packer(run, f"sudo -S sh -eux /tmp/{path.name}", script=OUT / "password", timeout=900)
+
+
+def first_boot(run, facts):
+    """What cloud-init says at the first sign-in, and whether the image's own wait outlasts it."""
+    look = "echo \"$(sudo -n cloud-init status 2> /dev/null | head -n 1), last stage $(systemctl show -p ActiveState --value cloud-final.service), $(test -s /run/cloud-init/result.json && echo result || echo 'no result'), $(test -e /etc/cloud/cloud-init.disabled && echo 'disabled by a file' || echo 'no file disables it')\""
+    before, started = packer(run, look)[1].strip(), time.monotonic()
+    facts["build-cloud-init"] = f"{before}, when Packer can first sign in"
+    code, said = as_packer(run, SCRIPTS / "wait-first-boot.sh")
+    if code:
+        raise Stop(f"wait-first-boot.sh stopped: {said.strip()[-500:]}")
+    after = packer(run, look)[1].strip()
+    state = re.search(r"last stage (\w+), result", after)
+    facts["first-boot-wait"] = f"{round(time.monotonic() - started)} s; before it: {before}; " + (f"after it the last stage was {state[1]} and had written its result" if state else f"after it: {after}")
+    # The first boot has mostly ended by the first sign-in. So once more without its result, which comes back after ten seconds.
+    said = packer(run, """at=/run/cloud-init/result.json; sudo -n mv $at $at.kept
+        from=$(date +%s); sudo -n cloud-init status --wait > /dev/null 2>&1; alone=$(($(date +%s) - from))
+        (sleep 10; sudo -n mv $at.kept $at) > /dev/null 2>&1 &
+        from=$(date +%s); sudo -n sh /tmp/wait-first-boot.sh > /dev/null 2>&1; echo "$? $alone $(($(date +%s) - from))" """, timeout=120)[1].split()
+    code, alone, script = map(int, said) if len(said) == 3 else (1, -1, -1)
+    facts["wait-without-result"] = f"{'the script waits for it' if code == 0 and script >= 8 else 'THE SCRIPT DOES NOT WAIT'}: {script} s, and cloud-init status --wait alone {alone} s"
 
 
 def install(run, vm, facts):
@@ -259,7 +302,7 @@ def install(run, vm, facts):
 
 
 def build(run, way, password, facts):
-    folder = user_data(password, "bcrypt" if way == "cidata" else "sha512")
+    folder = user_data(password, way)
     disk, cds, answers = OUT / "disk.raw", [OUT / run["iso"]], None
     with open(disk, "wb") as made:
         made.truncate(BUILD_DISK_GB * 2**30)
@@ -279,8 +322,12 @@ def build(run, way, password, facts):
         run.save(build_minutes=install(run, vm, facts))
         facts["installed-from"] = "a CD labelled cidata" if way == "cidata" else "HTTP, with 'ds=nocloud;s=http://<address>:<port>/<folder>/' on the boot line, in single quotes"
         facts["autoinstall-asked"] = "not over HTTP" if way == "cidata" else ", ".join(answers.asked)
+        if way == "http":  # the spike's autoinstall writes these down; the image's has no such lines
+            facts["boot-line-semicolon"] = "kept: the installer fetched its answers from the address after it"
+            facts["live-ssh"] = facts["live-vmware-tools"] = "not asked: the image's template has both masked"
+        first_boot(run, facts)
         say(f"{now()}  Installed. Reading what it has, then running base.sh and generalize.sh")
-        for path in (KIT / "guest.sh", REPO / "images/scripts/base.sh", REPO / "images/scripts/generalize.sh", REPO / "images/files/99-homelab.cfg", OUT / "password"):
+        for path in (KIT / "guest.sh", SCRIPTS / "base.sh", SCRIPTS / "generalize.sh", REPO / "images/files/99-homelab.cfg", OUT / "password"):
             code, said = packer(run, f"umask 077; cat > /tmp/{path.name}", script=path)
             if code:
                 raise Stop(f"Copying {path.name} to the VM: {said.strip()}")
@@ -381,6 +428,8 @@ def clone(run, disk, settings, facts):
         left = ssh(run, "sudo cat /var/lib/spike-guestinfo/guestinfo.userdata")[1].strip()
         facts["clone-user-data"] = "cloud-init's VMware datasource read it and wrote over it" if len(left) < 10 else "still there after cloud-init"
         spike.check(run, settings, None)
+        failed = re.findall(r"^FAIL  (.*)$", (OUT / "clone.txt").read_text(), re.M)
+        facts["check-clone"] = f"fails: {'; '.join(failed)}" if failed else "passes"
         hardened(run, facts)
         sources(run, facts)
         pro(run, facts)
@@ -410,13 +459,12 @@ def hardened(run, facts):
 
 
 def sources(run, facts):
-    """Whether a first boot writes the apt sources again. The image's are set to fleet-cmdb's baseline (B3) before each."""
+    """Whether a first boot writes the apt sources again: with what base.sh put in the image, and without it. They are set to fleet-cmdb's baseline (B3) before each."""
     listed = "sed -n 's/^\\(Suites\\|Components\\): *//p' /etc/apt/sources.list.d/*.sources | tr ' ' '\\n' | sort -u | tr '\\n' ' '"
     settings = "/etc/cloud/cloud.cfg.d"
     for name, change in {
-        "sources-installer-file": f"test -f {settings}/curtin-preserve-sources.cfg",  # generalize.sh leaves it
-        "sources-no-file": f"rm {settings}/curtin-preserve-sources.cfg",  # as ADR 0020 plans
-        "sources-preserved": f"printf 'apt:\\n  preserve_sources_list: true\\n' > {settings}/90-apt-sources.cfg",
+        "sources-preserved": f"test -f {settings}/90-apt-sources.cfg",
+        "sources-no-file": f"rm {settings}/90-apt-sources.cfg",
     }.items():
         code, before = ssh(run, f"sudo sh -ec \"{change}; sed -i -e 's/ resolute-backports//' -e 's/ multiverse//' /etc/apt/sources.list.d/ubuntu.sources; cloud-init clean\"; {listed}")
         if "backports" in before or "multiverse" in before:
@@ -475,6 +523,12 @@ def questions(run, way):
     if stopped or missing:
         raise Stop(f"\nIt couldn't find out everything. {stopped or ''} Without an answer: {', '.join(missing) or 'none'}.")
     say("\nEvery question has an answer.")
+    if way == "http":
+        given = dict(re.findall(r"^  ([\w.-]+): (.*)$", answers, re.M))
+        wrong = [f"{name}: {given.get(name)}" for name, wanted in WANTED.items() if not re.match(wanted, given.get(name, ""))]
+        if wrong:
+            raise Stop("The image isn't what it should be. " + "; ".join(wrong))
+        say("The image is what it should be.")
 
 
 def main(way):
