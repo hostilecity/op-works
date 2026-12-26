@@ -1,0 +1,10 @@
+<%# Asks, in a dialog, before a disk goes past 80% of the host's total. A question, not an error, and of the size asked for: it goes
+    when that field (of: its id) is changed. problem: the error that asks, or nil; yes: the box's words. %>
+<%# locals: (form:, problem:, yes:, of:) %>
+<% if problem %>
+  <% id = "#{form.object_name}_accept_warning" %>
+  <div class="flex flex-col gap-2" id="<%= id %>_ask" data-of="<%= of %>">
+    <%= field_error(problem, id, of:, kind: :warn) %>
+    <label class="flex items-start gap-2 text-[13px]"><%= form.check_box :accept_warning, { class: "mt-0.5", autofocus: focus_first_problem, "aria-describedby": "#{id}_error" } %> <%= yes %></label>
+  </div>
+<% end %>

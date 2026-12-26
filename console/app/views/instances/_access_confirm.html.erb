@@ -3,6 +3,6 @@
 <%# locals: (name:) %>
 <% error = @confirm_name_error %>
 <div class="svc-f"><label for="confirm_name"><span>Type <span class="font-mono"><%= name %></span> to confirm</span></label>
-  <%= text_field_tag ConfirmsName::PARAM, nil, id: "confirm_name", class: "fld font-mono", autocomplete: "off", spellcheck: false, required: true, "aria-invalid": (error ? "true" : nil),
+  <%= text_field_tag ConfirmsName::PARAM, nil, id: "confirm_name", class: "fld font-mono", autocomplete: "off", spellcheck: false, required: true, **field_error_attributes(error, "confirm_name"),
         data: { confirm_name_target: "input", action: "input->confirm-name#check" } %>
-  <% if error %><div role="alert"><%= status(:fail, error) %></div><% end %></div>
+  <%= field_error(error, "confirm_name") %></div>

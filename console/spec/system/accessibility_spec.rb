@@ -22,7 +22,7 @@ RSpec.describe "Accessibility", type: :system do
     db.update!(drift: [ { "kind" => "outside", "setting" => "Memory", "from" => "4 GB", "to" => "6 GB" } ])
     Instance.find_by!(name: "web-2").update!(power_state: "off")
     SizeSample.where(name: "db-1").update_all("bytes = capacity * 0.9")
-    Volume.create!(tenant: "shop", address: "vsphere_virtual_disk.old_uploads", path: "volumes/web-old/uploads.vmdk", name: "uploads", volumes_file: "web-old", observed_at: Time.current, declared_gb: 20)
+    Volume.create!(tenant: "shop", address: "vsphere_virtual_disk.old_uploads", path: "volumes/web-old/uploads.vmdk", name: "uploads", volumes_file: "web-old", observed_at: Time.current, declared_gb: 20, recorded_gb: 20, real_gb: 20)
     HostCapacity.create!(vcpus: 64, memory_gb: 256, disk_gb: 4000, set_by_label: "jane@example.com")
     InstanceType.create!(name: "S", vcpus: 1, memory_gb: 2, disk_gb: 40)
     cloudflare_checked!("example.net")
@@ -67,8 +67,17 @@ RSpec.describe "Accessibility", type: :system do
     nil # another method's
   end
 
+  def problems_at_both_widths(where)
+    [ 1400, 390 ].flat_map do |width|
+      page.driver.browser.resize(width:, height: 900)
+      accessibility_problems.map { "#{where} at #{width}: #{_1}" }
+    end
+  ensure
+    page.driver.browser.resize(width: 1400, height: 900)
+  end
+
   it "finds nothing on any screen, at 1400 and 390 px, following every link" do
-    shown, found = {}, {}
+    shown, found = {}, []
     queue = screens
     while (path = queue.shift)
       next if (key = screen(path)).nil? || shown.key?(key)
@@ -76,14 +85,40 @@ RSpec.describe "Accessibility", type: :system do
       shown[key] = path
       visit path
       queue.concat page.evaluate_script("[...document.querySelectorAll('a[href]')].filter((a) => a.origin === location.origin).map((a) => a.pathname + a.search)")
-      [ 1400, 390 ].each do |width|
-        page.driver.browser.resize(width:, height: 900)
-        accessibility_problems.each { (found[_1] ||= []) << "#{path} at #{width}" }
-      end
-      page.driver.browser.resize(width: 1400, height: 900)
+      found += problems_at_both_widths(path)
     end
-    expect(found).to eq({})
+    expect(found).to eq([])
     expect(shown.size).to be >= 70 # every one of them was reached
+  end
+
+  it "finds nothing on a form that says what is wrong, or asks to go past 80% of the host" do
+    Integration.for("state_bucket").update!(settings: { "bucket" => "homelab-state", "prefixes" => %w[projects/ tenants/] }, credential_box: "box", credential_set_at: Time.current)
+    refused = lambda do |where, css = ".field-error", &press|
+      press.call
+      expect(page).to have_css(css), where
+      problems_at_both_widths(where)
+    end
+    found = refused.("Create tenant") { visit(new_tenant_path) && fill_in("Tenant name", with: "network") && click_on("Open change") }
+    found += refused.("Sizes") { visit(sizes_path) && click_on("Add size") }
+    found += refused.("Service secrets") { visit(service_secrets_path) && click_on("Save") }
+    found += refused.("Add inbound rule") { visit(tenant_path("shop", tab: "access", drawer: "inbound")) && click_on("Open change") }
+    found += refused.("Attach") { visit(disks_path(attach: volume.id)) && within("dialog") { click_on "Attach" } }
+    found += refused.("Grow, past 80%", ".field-error.ask") do
+      visit disks_path(grow_volume: volume.id)
+      fill_in "New size", with: "2700"
+      within("dialog") { click_on "Grow" }
+    end
+    found += refused.("Request instance") do
+      visit new_vm_request_path(tenant: "shop")
+      choose "Custom"
+      find_by_id("continue").click
+    end
+    found += refused.("Request instance, past 80%", "#vm_request_warning") do
+      fill_in "Hostname", with: "shop-2"
+      { "vCPU" => 1, "Memory" => 110, "System disk" => 40 }.each { |field, value| fill_in field, with: value }
+      find_by_id("continue").click
+    end
+    expect(found).to eq([])
   end
 
   it "lets the first Tab skip the top bar and the menu" do

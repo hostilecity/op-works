@@ -133,7 +133,8 @@ RSpec.describe "Integrations", :signed_in, type: :request do
   it "shows what to fix, keeping what was typed except the credential" do
     save(settings: { zones: "bad_zone" }, secret: "has spaces in it")
     expect(response).to have_http_status(:unprocessable_content)
-    expect(page.at_css("[role=alert]").text).to include("Nothing was saved. 2 fields to fix below.")
+    expect(page.css("main .field-error").size).to eq(2)
+    expect(page.css("[autofocus]").pluck("id")).to eq([ "integration_settings_zones" ])
     expect(page.at_css("#integration_settings_zones")).to have_attributes(attributes: include("aria-invalid"))
     expect(page.at_css("#integration_settings_zones")["value"]).to eq("bad_zone")
     expect(page.at_css("#integration_secret")["value"]).to be_nil
@@ -208,7 +209,7 @@ RSpec.describe "Integrations", :signed_in, type: :request do
     expect(page.at_css("form[action='#{test_integration_path('fleet_cmdb')}']")).to be_nil # nothing to test until it is set up
 
     save("fleet_cmdb", settings: { url: "https://fleet.lan", dashboard_url: "https://fleet.lan" }, secret: "") # the guard: never the API's name
-    expect(page.at_css("#integration_settings_url_hint").text).to eq("API address must be fleet-cmdb's private agent hostname, not its public dashboard name")
+    expect(page.at_css("#integration_settings_url_error").text).to eq("API address must be fleet-cmdb's private agent hostname, not its public dashboard name")
     expect(integration.reload.set_up?).to be(false)
     save("fleet_cmdb", settings: { url: "https://fleet.lan", dashboard_url: "https://fleet.example.com" }, secret: "") # the credential isn't typed again
     expect(integration.reload).to have_attributes(set_up?: true, settings: include("dashboard_url" => "https://fleet.example.com"))
@@ -295,8 +296,8 @@ RSpec.describe "Integrations", :signed_in, type: :request do
 x
 -----END OPENSSH PRIVATE KEY-----")
     expect(response).to have_http_status(:unprocessable_content)
-    expect(page.at_css("#integration_settings_app_id_hint").text).to include("App ID must be the app's ID, a number")
-    expect(page.at_css("#integration_secret_hint").text).to include("Private key must be the app's private key (-----BEGIN RSA PRIVATE KEY-----)")
+    expect(page.at_css("#integration_settings_app_id_error").text).to include("App ID must be the app's ID, a number")
+    expect(page.at_css("#integration_secret_error").text).to include("Private key must be the app's private key (-----BEGIN RSA PRIVATE KEY-----)")
     save("github_app", settings: { app_id: "1048213", repository: "example-org/infra" }, secret: GithubAppSupport.pem, code: "000000")
     expect(Integration.for("github_app")).not_to be_persisted # a code typed for this save, even within the window an earlier one opened
     save("github_app", settings: { app_id: "1048213", repository: "example-org/infra" }, secret: GithubAppSupport.pem)

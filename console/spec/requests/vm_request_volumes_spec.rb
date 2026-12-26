@@ -14,7 +14,7 @@ RSpec.describe "Request instance: volumes", :request_steps, :signed_in, type: :r
 
   def names = page.css(".rs-row input[name$='[name]']").map { _1["value"] }
 
-  def problems(css = ".rs-sec") = page.css("#{css} .rs-err").map { _1.text.squish }
+  def problems(css = ".rs-sec") = page.css("#{css} .field-error > span").map { _1.text.squish }
 
   def kept!(name, file, tenant: "orchard", **rest)
     Volume.create!(tenant:, address: "vsphere_virtual_disk.#{file}_#{name}", path: "volumes/#{file}/#{name}.vmdk", name:, volumes_file: file, observed_at: Time.current,
@@ -124,7 +124,7 @@ RSpec.describe "Request instance: volumes", :request_steps, :signed_in, type: :r
     naming = "Use 1 to 12 lowercase letters, digits and hyphens, starting with a letter"
     sizing = "Type a size from 1 to 65,536 GB"
     {
-      [ { name: "Data", size_gb: "1" } ] => [ naming ], [ { name: "averylongname", size_gb: "1" } ] => [ naming ], [ { name: "", size_gb: "5" } ] => [ naming ],
+      [ { name: "Data", size_gb: "1" } ] => [ naming ], [ { name: "averylongname", size_gb: "1" } ] => [ naming ], [ { name: "", size_gb: "5" } ] => [ "Enter a name" ],
       [ { name: "data", size_gb: "0" } ] => [ sizing ], [ { name: "Data 1", size_gb: "" } ] => [ naming, sizing ], [ { name: "data", size_gb: "65537" } ] => [ sizing ],
       [ { name: "data", size_gb: "1" }, { name: "data", size_gb: "2" } ] => [ "data is used twice. Choose another name" ],
       [ { name: "taken", size_gb: "1" } ] => [ "A volume taken of web-2 is there already. Choose another name" ]

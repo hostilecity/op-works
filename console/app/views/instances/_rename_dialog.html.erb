@@ -29,12 +29,11 @@
           <div class="svc-f">
             <%= f.label field, label %>
             <div class="flex items-center gap-2">
-              <%# Its own box, so that the one Rails puts around a field with an error is as wide. %>
-              <div class="min-w-0 flex-1"><%= f.text_field field, class: "fld font-mono", autocomplete: "off", autocapitalize: "none", spellcheck: false, autofocus: (true if field == (invalid || :name)), "aria-invalid": ("true" if error),
-                    "aria-describedby": ("rename_request_#{field}_error" if error), data: { rename_target: field == :name ? "name" : "label", action: "input->rename##{field == :name ? 'follow' : 'edited'}" } %></div>
+              <%= f.text_field field, class: "fld min-w-0 flex-1 font-mono", autocomplete: "off", autocapitalize: "none", spellcheck: false, autofocus: (true if field == :name && !invalid),
+                    **field_error_attributes(error, "rename_request_#{field}"), data: { rename_target: field == :name ? "name" : "label", action: "input->rename##{field == :name ? 'follow' : 'edited'}" } %>
               <% if field == :dns_label %><span class="flex-none font-mono text-[13px]">.<%= rename.zone %></span><% end %>
             </div>
-            <% if error %><span id="rename_request_<%= field %>_error" class="text-fail"><%= error %></span><% end %>
+            <%= field_error(error, "rename_request_#{field}") %>
           </div>
         <% end %>
         <p id="rename_keeps" data-rename-target="changed"<%= " hidden" unless rename.name_changes? || rename.dns_changes? %>><%= instance.name %> keeps running, with the same address, data and backups.</p>

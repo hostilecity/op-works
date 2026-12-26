@@ -47,7 +47,7 @@ RSpec.describe "Sizes and capacity", :signed_in, type: :request do
     expect(HostCapacity.count).to eq(0)
     set_totals(vcpus: 0, disk_gb: "lots")
     expect(response).to have_http_status(:unprocessable_content)
-    expect(page.text).to include("Nothing was saved. 2 fields to fix below.", "vCPU you allow to be reserved must be a whole number from 1 to 4,096",
+    expect(page.text).to include("vCPU you allow to be reserved must be a whole number from 1 to 4,096",
                                  "Disk (datastore) must be a whole number from 1 to 1,048,576")
     expect(page.at_css("#host_capacity_memory_gb")["value"]).to eq("32")
     expect(HostCapacity.count).to eq(0)

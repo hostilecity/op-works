@@ -66,7 +66,7 @@ RSpec.describe "Request instance's steps", type: :system do
     at "Services"
     fill_in "Public hostname", with: "stats.example.net"
     go_on
-    expect(page).to have_css("#card_docker .rs-err", text: "Choose where Docker keeps its files")
+    expect(page).to have_css("#card_docker .field-error > span", text: "Choose where Docker keeps its files")
     expect(page.evaluate_script("document.activeElement.id")).to eq("vm_request_services_docker_data_root_volume_system") # the first problem
     choose "vm_request_services_plausible_data_volume_row_1"
     choose "vm_request_services_docker_data_root_volume_system"
@@ -124,7 +124,7 @@ RSpec.describe "Request instance's steps", type: :system do
     at "Volumes"
     click_on "Add volume"
     find_by_id("volume_1_name").send_keys("data", :enter)
-    expect(page).to have_css(".rs-err", text: "Type a size")
+    expect(page).to have_css(".field-error > span", text: "Type a size")
     fill_in "volume_1_size_gb", with: "1"
     find_by_id("volume_1_size_gb").send_keys(:enter)
     at "Services"
@@ -169,7 +169,7 @@ RSpec.describe "Request instance's steps", type: :system do
     choose "vm_request_services_plausible_data_volume_row_1"
     go_on
     at "Services"
-    expect(page).to have_css("#card_docker .rs-err", text: "Choose where Docker keeps its files") # Docker is added after Continue
+    expect(page).to have_css("#card_docker .field-error > span", text: "Choose where Docker keeps its files") # Docker is added after Continue
     choose "vm_request_services_docker_data_root_volume_row_1"
     go_on
     at "Review"

@@ -8,15 +8,22 @@ export default class extends Controller {
   static targets = ["posture", "preview", "nameInput", "name", "root", "legacy"]
 
   connect() {
+    this.refused = this.hasNameInputTarget && this.nameInputTarget.getAttribute("aria-invalid") === "true" ? this.typed() : null
     this.update()
   }
 
   update() {
     const chosen = this.postureTargets.find((input) => input.checked)?.value
     this.previewTargets.forEach((preview) => { preview.hidden = preview.dataset.posture !== chosen })
-    const name = this.hasNameInputTarget ? this.nameInputTarget.value.trim() : ""
+    // A name that can't be one is not shown in what it would create.
+    const typed = this.hasNameInputTarget ? this.typed() : ""
+    const name = typed !== this.refused && this.nameInputTarget.validity.valid ? typed : ""
     this.nameTargets.forEach((target) => { target.textContent = `t_${name === "" ? "<name>" : name.replaceAll("-", "_")}` })
     this.rootTargets.forEach((target) => { target.textContent = name === "" ? "<name>" : name })
     this.legacyTargets.forEach((note) => { note.hidden = note.dataset.name !== name })
+  }
+
+  typed() {
+    return this.nameInputTarget.value.trim()
   }
 }
