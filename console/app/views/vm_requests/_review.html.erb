@@ -1,7 +1,7 @@
 <%# Review: the whole request, and where each service's data will live, before it is sent (mockups request-steps-review*.html).
     seen: what this page shows, so nothing else is requested. %>
 <% review = @request.review %>
-<% wrong = InstanceDraft::STEPS.select { |step| @request.problems_on(step).any? { _1.attribute != :accept_warning } } %>
+<% wrong = InstanceDraft::STEPS.select { |step| @request.problems_on(step).any? { VmRequestsHelper::QUESTIONS.exclude?(_1.attribute) } } %>
 <% bad = InstanceDraft::STEPS.select { @request.problems_on(_1).any? } %>
 <%= hidden_field_tag :seen, review.fingerprint, id: nil %>
 <% head = lambda do |step| %>

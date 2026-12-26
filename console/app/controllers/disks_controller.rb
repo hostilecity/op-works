@@ -52,7 +52,7 @@ class DisksController < ApplicationController
   # Grow an unattached volume: a larger size only. A refused one shows its dialog again, with the reason. An attached one's
   # is a form opened before it moved to the instance's tab, as an Add's above.
   def grow_volume
-    form = params[:volume_change_request].is_a?(ActionController::Parameters) ? params[:volume_change_request].permit(:size_gb) : {}
+    form = params[:volume_change_request].is_a?(ActionController::Parameters) ? params[:volume_change_request].permit(:size_gb, :accept_warning) : {}
     @volume_change = VolumeChangeRequest.new(action: "grow", volume_id: params[:id], **form.to_h.symbolize_keys)
     submit_volume_change("Growing") do
       if (instance = @volume_change.instance)

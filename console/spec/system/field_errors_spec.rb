@@ -152,6 +152,72 @@ RSpec.describe "A form's errors", type: :system do
       expect(page).to have_css("#review_instance:not(.bad) .field-error.ask")
       expect(page).to have_no_css(".rs-steps .bad")
     end
+
+    it "asks of the volumes on their step the same way" do
+      find_by_id("vm_request_domain").click
+      find(".hn-option", text: "example.net").click
+      fill_in "Hostname", with: "web-1"
+      find_by_id("continue").click
+      click_on "Add volume"
+      fill_in "Name", with: "data"
+      fill_in "Size", with: "800"
+      find_by_id("continue").click
+      expect(page).to have_css("#vm_request_warning", text: "Go ahead anyway")
+      expect(page).to have_css(".rs-steps li.now:not(.bad)", exact_text: "Volumes")
+      check "Go ahead anyway"
+      expect(page).to have_css("#vm_request_warning")
+      fill_in "Size", with: "10"
+      expect(page).to have_no_css("#vm_request_warning")
+      [ "Services", "Review" ].each do |step|
+        find_by_id("continue").click
+        expect(page).to have_css(".rs-steps [aria-current=step]", text: step)
+      end
+      review = current_path
+      find("#review_volumes button").click
+      fill_in "Size", with: "800"
+      find_by_id("continue").click
+      expect(page).to have_css("#vm_request_warning")
+      visit review
+      expect(page).to have_css(".rs-steps li.open", text: "Volumes")
+      expect(page).to have_css("#review_volumes:not(.bad) .field-error.ask")
+      expect(page).to have_no_css(".rs-steps .bad")
+    end
+  end
+
+  it "asks in a dialog before a disk goes past 80% of the host, until its size is changed" do
+    new_tenant!("shop", root_written: true)
+    kept = Volume.create!(tenant: "shop", address: "vsphere_virtual_disk.a", name: "a", path: "volumes/old-1/a.vmdk", volumes_file: "old-1", declared_gb: 10, recorded_gb: 10, real_gb: 10, observed_at: Time.current)
+    visit disks_path(grow_volume: kept.id)
+    fill_in "New size", with: "900"
+    click_on "Grow", exact: true
+    expect(page).to have_css("#volume_change_request_accept_warning_error.ask", text: "Disk would reach")
+    expect(focused).to eq("volume_change_request_accept_warning")
+    check "Grow anyway, past 80% of the host"
+    expect(page).to have_css("#volume_change_request_accept_warning_error")
+    fill_in "New size", with: "20"
+    expect(page).to have_no_css("#volume_change_request_accept_warning, #volume_change_request_accept_warning_error")
+  end
+
+  it "says over a long list of choices that one is missing, in view" do
+    sample_network!
+    exposed!(Instance.find_by!(name: "web-1"), "https", "443")
+    visit tenant_path("shop", tab: "access", drawer: "inbound")
+    click_on "Open change"
+    error = find(".field-error", text: "Choose one")
+    expect(page.evaluate_script("arguments[0].compareDocumentPosition(document.getElementById('inbound_sources')) & Node.DOCUMENT_POSITION_FOLLOWING", error)).to be_positive
+    expect(page.evaluate_script("(({ top, bottom }) => top >= 0 && bottom <= document.querySelector('.drawer-foot').getBoundingClientRect().top)(arguments[0].getBoundingClientRect())", error)).to be(true)
+  end
+
+  it "marks both parts of a credential when what is wrong is of both" do
+    visit edit_integration_path("opnsense")
+    enrol_second_factor(Operator.last).first.then do |secret|
+      fill_in "integration[settings][url]", with: "https://firewall.example.net"
+      click_on "Save and test"
+      find("#second_factor_dialog input", match: :first).set(totp_code(secret))
+    end
+    expect(page).to have_css("#integration_secret_error", text: "can't be blank")
+    expect(page).to have_css("input[type=password][aria-invalid=true][aria-describedby~=integration_secret_error]", count: 2)
+    expect(focused).to start_with("integration_secret_")
   end
 
   it "gives every select the console's arrow" do

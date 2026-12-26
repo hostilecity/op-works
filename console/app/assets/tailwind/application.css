@@ -49,6 +49,7 @@
   .field-error svg { @apply flex-none; }
   .field-error > span > span { @apply min-w-0 wrap-anywhere; }
   .field-error ~ .field-hint { @apply hidden; }
+  legend + .field-error { @apply mb-2; }
   /* The top bar's bell (TOPBAR-BELL; mockups topbar-bell.html, topbar-bell-empty.html with topbar.css): a count badge,
      and a panel listing what needs the owner. On a phone the panel is a full-width sheet under the top bar, over a dimmed
      page, scrolling with it. */

@@ -4,6 +4,7 @@
 # a catalog size has (default_disk_gb).
 module SizeFields
   extend ActiveSupport::Concern
+  include PastCapacity
 
   CUSTOM = "custom".freeze
   RANGES = { vcpus: 1..256, memory_gb: 1..4096, disk_gb: 1..65_536 }.freeze
@@ -49,13 +50,6 @@ module SizeFields
 
   # A custom size names its own disk when it is new; a resize keeps the one it has.
   def disk_required? = custom?
-
-  def warn_or_refuse(result)
-    case result&.status
-    when :unset, :refused then errors.add(:base, result.messages.join(" "))
-    when :warn then errors.add(:accept_warning, "is needed: #{result.messages.drop(1).join(' ')}") unless accept_warning
-    end
-  end
 
   def under_request_lock(&) = RequestLock.hold(self, &)
 end

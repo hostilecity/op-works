@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"/><meta content="width=device-width, initial-scale=1" name="viewport"/><title>Stop an instance</title><link href="power-put-back.css" rel="stylesheet"/></head>
+<body class="bg-white font-sans text-sm text-ink">
+<div class="flex min-h-screen flex-col">
+<header class="relative flex min-h-14 flex-wrap items-center gap-3 border-b border-line px-3 py-2">
+<a class="flex items-center gap-2.5 pr-2 pl-1 text-lg text-muted no-underline" href="overview-v2.html">
+<svg aria-hidden="true" class="shrink-0" height="32" viewbox="0 0 64 64" width="32"><rect fill="#1967d2" height="64" rx="14" width="64"></rect><path d="M14 30 32 15l18 15" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="5"></path><rect fill="#fff" height="7" rx="2" width="26" x="19" y="34"></rect><rect fill="#fff" height="7" rx="2" width="26" x="19" y="44"></rect><circle cx="40" cy="37.5" fill="#1967d2" r="1.8"></circle><circle cx="40" cy="47.5" fill="#1967d2" r="1.8"></circle></svg>
+Homelab Cloud
+</a>
+<div class="ml-auto flex items-center gap-1">
+<details class="bell">
+<summary aria-label="Needs you: nothing">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"></path><path d="M10 21h4"></path></svg>
+</summary>
+<div aria-labelledby="bell_heading" class="bell-panel" role="region">
+<div class="bell-head">
+<h2 id="bell_heading">Needs you</h2>
+<span class="bell-total">Nothing</span>
+</div>
+<div class="bell-empty">
+<svg aria-hidden="true" height="40" viewbox="0 0 24 24" width="40"><circle cx="12" cy="12" fill="var(--color-ok)" r="10"></circle><path d="M7 12.5l3 3 7-7" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.4"></path></svg>
+<h3>Nothing needs you</h3>
+<p>No change waits for approval or needs attention, no failed run is waiting to be run again, no backup has a problem and no instance needs attention.</p>
+</div>
+<div class="bell-foot">
+Read from the console's own records when this page loaded.
+<a href="activity-v3.html">All activity</a>
+</div>
+</div>
+</details>
+<details class="relative ml-1.5">
+<summary aria-label="Account: jane@example.com" class="flex size-8 cursor-pointer list-none items-center justify-center rounded-full bg-primary font-medium text-white">J</summary>
+<div class="absolute right-0 z-10 mt-2 w-64 rounded-lg border border-line bg-white py-2 shadow-md">
+<div class="px-4 py-2">
+<div class="truncate font-medium">jane@example.com</div>
+<div class="text-xs text-muted">Second factor on</div>
+</div>
+<a class="nav-link md:pl-4" href="#">Your account</a>
+<form class="button_to" method="post"><button class="nav-link w-full cursor-pointer md:pl-4" type="submit">Sign out</button></form>
+</div>
+</details>
+</div>
+</header>
+<div class="flex flex-1 flex-wrap content-start md:flex-nowrap md:content-stretch">
+<nav aria-label="Main" class="flex w-full flex-row gap-0.5 overflow-x-auto border-b border-line px-2 py-1 md:w-64 md:flex-none md:flex-col md:border-r md:border-b-0 md:px-0 md:py-2">
+<a class="nav-link" href="overview-v2.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><rect height="7" rx="1" width="7" x="3" y="3"></rect><rect height="7" rx="1" width="7" x="14" y="3"></rect><rect height="7" rx="1" width="7" x="3" y="14"></rect><rect height="7" rx="1" width="7" x="14" y="14"></rect></svg>Overview
+</a> <a aria-current="page" class="nav-link" href="instances-v3.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><rect height="7" rx="1.5" width="18" x="3" y="4"></rect><rect height="7" rx="1.5" width="18" x="3" y="13"></rect><path d="M7 7.5h.01M7 16.5h.01"></path></svg>Instances
+</a> <a class="nav-link" href="disks-v3.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><rect height="14" rx="2" width="18" x="3" y="5"></rect><path d="M3 14h18"></path><path d="M17 17h.01"></path></svg>Disks
+</a> <a class="nav-link" href="tenants-v2.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><rect height="6" rx="1.5" width="18" x="3" y="3"></rect><rect height="6" rx="1.5" width="7" x="3" y="15"></rect><rect height="6" rx="1.5" width="7" x="14" y="15"></rect><path d="M12 9v3M6.5 15v-3h11v3"></path></svg>Tenants
+</a> <a class="nav-link" href="images-v3.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><path d="M12 3l9 5-9 5-9-5 9-5z"></path><path d="M3 13l9 5 9-5"></path></svg>Images
+</a> <a class="nav-link" href="activity-v3.html">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"></path></svg>Activity
+</a> <a class="nav-link" href="#">
+<svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><circle cx="12" cy="12" r="3"></circle><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"></path></svg>Settings
+</a></nav>
+<main class="flex min-w-0 flex-[999_1_560px] flex-col gap-5 px-6 pt-4 pb-7">
+<div class="tl">
+<a class="back" href="instances-v3.html"><svg aria-hidden="true" fill="none" height="15" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="15"><path d="M9 6l6 6-6 6"></path></svg>Instances</a>
+<div class="top hv">
+<span class="ico grn big"><svg aria-hidden="true" fill="none" height="27" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="27"><rect height="7" rx="1.5" width="18" x="3" y="4"></rect><rect height="7" rx="1.5" width="18" x="3" y="13"></rect><path d="M7 7.5h.01M7 16.5h.01"></path></svg></span>
+<div>
+<h1>web-1</h1>
+<p><span id="instance_state">Running</span> in <a href="#">shop</a></p>
+</div>
+<div class="ax">
+<a class="bo" href="#" id="reboot_open"><svg aria-hidden="true" fill="none" height="18" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="18"><path d="M12 3v8M6.5 6.5a8 8 0 1 0 11 0"></path></svg>Reboot</a>
+<a class="bo" href="#" id="maintenance_open"><svg aria-hidden="true" fill="none" height="18" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="18"><path d="M14.5 6a4 4 0 0 0-5 5L4 16.5 7.5 20l5.5-5.5a4 4 0 0 0 5-5l-2.5 2.5-3-3z"></path></svg>Maintenance</a>
+<details class="mr"><summary aria-label="Actions for web-1"><svg aria-hidden="true" fill="none" height="18" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="18"><circle cx="12" cy="5" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="12" cy="19" r="1"></circle></svg></summary><ul>
+<li><form class="contents" method="post"><button type="submit">Refresh</button></form></li>
+</ul></details></div>
+</div>
+<dl class="facts">
+<div><dt>Address</dt><dd>
+<span><span>web-1.example.net</span><button aria-label="Copy web-1.example.net" class="cp" hidden="" type="button"><svg aria-hidden="true" fill="none" height="15" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="15"><rect height="12" rx="2" width="12" x="8" y="8"></rect><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"></path></svg></button><span class="sr-only" role="status"></span></span>
+<small>10.28.192.4</small>
+</dd></div>
+<div><dt>Size</dt><dd>2 vCPU, 4 GB<small>40 GB disk</small></dd></div>
+<div><dt>System</dt><dd>Debian 13 <small>This week's image</small></dd></div>
+<div><dt>Tenant</dt><dd><a href="#">shop</a><small>Public network</small></dd></div>
+</dl>
+<nav aria-label="web-1" class="tabs">
+<a aria-current="page" href="#">Overview</a><a href="#">Services</a><a href="#">Disks</a><a href="#">Settings</a>
+</nav>
+<div class="two">
+<div class="side">
+<section aria-labelledby="health_heading" class="card">
+<div class="ch"><h2 id="health_heading">Health</h2><span>Read <time datetime="2026-12-26T15:30:25Z" title="26 Dec 15:30 UTC">less than a minute ago</time></span></div>
+<ul class="hrs">
+<li class="hr" id="health_disks">
+<a aria-label="Disks" class="hit" href="#"></a>
+<span class="ico grn"><svg aria-hidden="true" fill="none" height="19" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="19"><rect height="14" rx="2" width="18" x="3" y="5"></rect><path d="M3 14h18"></path><path d="M17 17h.01"></path></svg></span>
+<span class="ht"><strong>Disks</strong><small>Enough room</small></span>
+<div class="hm">
+<span class="mb"><small>System</small><svg aria-hidden="true" class="ub"><rect height="100%" width="100%"></rect><rect class="on" height="100%" rx="4" width="40.0%"></rect></svg><small>40%</small></span>
+</div>
+<span aria-hidden="true" class="chev"><svg aria-hidden="true" fill="none" height="18" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="18"><path d="M9 6l6 6-6 6"></path></svg></span>
+</li>
+<li class="hr" id="health_services">
+<a aria-label="Services" class="hit" href="#"></a>
+<span class="ico grn"><svg aria-hidden="true" fill="none" height="19" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="19"><path d="M21 8l-9-5-9 5v8l9 5 9-5V8z"></path><path d="M3 8l9 5 9-5M12 13v8"></path></svg></span>
+<span class="ht"><strong>Services</strong><small>As they should be, checked <time datetime="2026-12-26T15:25:25Z" title="26 Dec 15:25 UTC">5 minutes ago</time></small></span>
+<div class="hm">
+</div>
+<span aria-hidden="true" class="chev"><svg aria-hidden="true" fill="none" height="18" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="18"><path d="M9 6l6 6-6 6"></path></svg></span>
+</li>
+<li class="hr" id="health_configuration">
+<a aria-label="Configuration" class="hit" href="#"></a>
+<span class="ico grn"><svg aria-hidden="true" fill="none" height="19" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="19"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></span>
+<span class="ht"><strong>Configuration</strong><small>Nothing changed outside the console</small></span>
+<div class="hm">
+</div>
+<span aria-hidden="true" class="chev"><svg aria-hidden="true" fill="none" height="18" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="18"><path d="M9 6l6 6-6 6"></path></svg></span>
+</li>
+</ul>
+</section>
+</div>
+<div class="side">
+<section aria-labelledby="network_heading" class="card">
+<div class="ch"><h2 id="network_heading">Who can reach it</h2><span><a href="#" id="expose_port">Expose a port</a></span></div>
+<ul class="pos">
+<li class="po" id="port-app">
+<span class="pt2">443</span>
+<div><strong>app</strong>
+<ul class="np-sources">
+<li><svg aria-hidden="true" fill="none" height="14" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="14"><rect height="6" rx="1.5" width="18" x="3" y="3"></rect><rect height="6" rx="1.5" width="7" x="3" y="15"></rect><rect height="6" rx="1.5" width="7" x="14" y="15"></rect><path d="M12 9v3M6.5 15v-3h11v3"></path></svg><a class="np-source" href="#">Tenant identity</a></li>
+</ul>
+</div>
+</li>
+<li class="po"><span class="pt2">22</span><div><strong>SSH</strong><small>The management network, always</small></div></li>
+</ul>
+</section>
+<section aria-labelledby="recent_heading" class="card">
+<div class="ch"><h2 id="recent_heading">Recent changes</h2><span><a aria-label="All of web-1's changes" href="#">All</a></span></div>
+<ol class="rc">
+<li><a href="#"><span aria-hidden="true" class="k ok"><svg aria-hidden="true" fill="none" height="13" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="13"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></span><span><strong>Resized web-1</strong><small><time datetime="2026-12-25T15:30:25Z" title="25 Dec 15:30 UTC">Yesterday</time>, jane@example.com</small></span></a></li>
+<li><a href="#"><span aria-hidden="true" class="k ok"><svg aria-hidden="true" fill="none" height="13" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="13"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></span><span><strong>Created web-1</strong><small><time datetime="2026-12-17T15:30:25Z" title="17 Dec 15:30 UTC">17 Dec</time>, jane@example.com</small></span></a></li>
+</ol>
+</section>
+</div>
+</div>
+</div>
+<div aria-hidden="true" class="svc-scrim"></div>
+<dialog aria-labelledby="stop_dialog_title" class="svc-dialog" id="stop_dialog" open="">
+<form accept-charset="UTF-8" method="post">
+<div class="svc-dh">
+<h2 id="stop_dialog_title">Stop web-1?</h2>
+<a aria-label="Close" class="x" href="power-running.html"><svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewbox="0 0 24 24" width="20"><path d="M6 6l12 12M18 6L6 18"></path></svg></a>
+</div>
+<div class="svc-db">
+<p>web-1 is offline until you start it.</p>
+<p id="stop_routed"><span class="font-mono break-all">shop.example.com</span> is down until then.</p>
+</div>
+<div class="svc-df">
+<a class="btn-outline" href="power-running.html">Cancel</a>
+<button class="btn" type="submit">Stop</button>
+</div>
+</form></dialog>
+</main>
+</div>
+</div>
+</body>
+</html>

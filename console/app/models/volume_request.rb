@@ -7,6 +7,7 @@
 class VolumeRequest
   include ActiveModel::Model
   include ActiveModel::Attributes
+  include PastCapacity
 
   ACTIONS = %w[add attach].freeze
 
@@ -15,12 +16,14 @@ class VolumeRequest
   attribute :name, :string
   attribute :size_gb, :integer
   attribute :volume_id, :integer
+  attribute :accept_warning, :boolean, default: false
 
   validates :action, inclusion: { in: ACTIONS }
   validate :instance_allowed
   validate :volume_allowed, if: -> { errors.none? && attach? }
   validate :name_allowed, if: -> { errors.none? }
   validate :size_allowed, if: -> { errors.none? && !attach? }
+  validate -> { warn_or_refuse(disk_result(size_gb)) }, if: -> { errors.none? && !attach? } # an attached one counts already
 
   def attach? = action == "attach"
 

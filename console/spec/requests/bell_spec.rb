@@ -8,6 +8,8 @@ RSpec.describe "The bell", :signed_in, type: :request do
 
   around { |example| travel_to(now) { example.run } }
 
+  before { Heartbeat.beat!("worker") }
+
   def page = Nokogiri::HTML(response.body)
 
   def bell = page.at_css("header details.bell")

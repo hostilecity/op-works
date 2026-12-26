@@ -17,7 +17,7 @@
     <%= request_errors(request_problems(:volumes).reject { _1.options[:kept] }, id: "vm_request_volumes_error") %>
     <% if rows.any? %>
       <div class="rs-row hd" aria-hidden="true"><span>Name</span><span>Size</span><span>Mounted at</span><span></span></div>
-      <ul class="rs-rows" aria-label="Volumes">
+      <ul class="rs-rows" id="vm_request_volumes" aria-label="Volumes">
         <% rows.each do |row| %>
           <% id = "volume_#{row['id']}" %>
           <% name = @request.row_name(row) %>
@@ -46,6 +46,7 @@
         <% end %>
       </ul>
     <% end %>
+    <%= render "past_capacity", problem: @request.errors.where(:accept_volumes).first, accepted: @request.accept_volumes, of: "vm_request_volumes" %>
     <div class="rs-add">
       <% if rows.size < VmRequest::MAX_VOLUMES %><button type="submit" name="add_volume" value="1" class="btn-outline gap-2" formnovalidate data-in-place><%= icon(:plus, size: 16) %>Add volume</button><% end %>
       <% if attachable.any? %>

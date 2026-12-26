@@ -1,13 +1,15 @@
 # Request instance's steps (REQUEST-STEPS; mockups request-steps-*.html): the indicator's marks, and where each problem shows.
 module VmRequestsHelper
   STEP_WORDS = { "instance" => "Instance", "volumes" => "Volumes", "services" => "Services", "review" => "Review" }.freeze
+  # What asks to go past 80% of the host: a question, on its step, not a problem.
+  QUESTIONS = %i[accept_warning accept_volumes].freeze
   ASKED_NUMBERS = { vcpus: "Enter how many vCPUs", memory_gb: "Enter the memory in GB", disk_gb: "Enter the disk’s size in GB" }.freeze
 
   # A step's mark in the indicator, and what it says to a screen reader: a tick, the current one's filled ring, an empty
   # ring, or ! for a problem. A question still to answer (past 80% of the host) is no problem, but the step isn't done.
   def request_step_mark(step)
     problems = @draft.tried?(step) ? @request.problems_on(step) : []
-    if problems.any? { _1.attribute != :accept_warning } then [ "bad", "has a problem" ]
+    if problems.any? { QUESTIONS.exclude?(_1.attribute) } then [ "bad", "has a problem" ]
     elsif step == @step then [ "", nil ]
     elsif problems.any? then [ "open", "has a question" ]
     elsif step == "review" then @draft.reached?(step) ? [ "open", "filled in" ] : [ "todo", "to do" ]
@@ -21,7 +23,7 @@ module VmRequestsHelper
 
   # Errors as lines, each with what puts it right. Past 80% of the host is a question, so it isn't red.
   def request_errors(errors, id:, of: id.delete_suffix("_error"))
-    asks, wrong = errors.partition { _1.attribute == :accept_warning }
+    asks, wrong = errors.partition { QUESTIONS.include?(_1.attribute) }
     safe_join([ field_error(wrong.map { request_error_words(_1) }, id.delete_suffix("_error"), of:), field_error(asks.map { request_error_words(_1) }, "#{id.delete_suffix('_error')}_ask", of:, kind: :warn) ].compact)
   end
 
@@ -45,7 +47,7 @@ module VmRequestsHelper
     ask = request_ask(error) and return ask
 
     # A name's problem may be a sentence of its own ("web-1 is already an instance"), or go on from the field's name ("must be").
-    whole = %i[volumes services capacity accept_warning image access dns_zone base].include?(error.attribute) || (error.attribute == :name && !error.message.match?(/\A(?:must|is) /))
+    whole = %i[volumes services capacity accept_warning accept_volumes image access dns_zone base].include?(error.attribute) || (error.attribute == :name && !error.message.match?(/\A(?:must|is) /))
     message = whole ? error.message : error.full_message
     text, path, otherwise = request_fix(error.options[:fix])
     return message unless text

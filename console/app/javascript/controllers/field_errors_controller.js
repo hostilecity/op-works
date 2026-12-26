@@ -7,13 +7,25 @@ import { Controller } from "@hotwired/stimulus"
 export default class extends Controller {
   static targets = ["line"]
 
+  // The server's first line is in view, not only the field that has the focus.
+  connect() {
+    requestAnimationFrame(() => this.show(this.element.querySelector(".field-error")))
+  }
+
+  show(error) {
+    error?.scrollIntoView({ block: "nearest" })
+  }
+
   // The browser asks each wrong field in turn, all before anything else runs.
   invalid(event) {
     const field = event.target
     event.preventDefault()
     if (!this.told) {
       this.told = new Set()
-      setTimeout(() => { this.told = null })
+      setTimeout(() => {
+        this.told = null
+        this.show(document.getElementById(`${field.id}_error`))
+      })
       field.focus()
     }
     const group = field.type === "radio" ? `${field.form?.id} ${field.name}` : field
@@ -39,7 +51,8 @@ export default class extends Controller {
     const set = field.type === "radio" && field.closest("fieldset")
     if (set) {
       set.id ||= `${field.id}_set`
-      set.append(error)
+      const legend = set.querySelector("legend")
+      legend ? legend.after(error) : set.prepend(error) // over the choices, which may be many
     } else {
       this.box(field).after(error)
     }

@@ -25,6 +25,7 @@
         <% if problems.any? %>
           <div class="notice-alert" role="alert" id="resize_problems"><div><% problems.each do |message| %><p><%= message %></p><% end %></div></div>
         <% end %>
+        <div class="contents" id="resize_sizing">
         <fieldset class="size-opts">
           <legend class="sr-only">Size</legend>
           <% InstanceType.by_size.each do |type| %>
@@ -46,11 +47,14 @@
             </div>
           <% end %>
         </div>
+        </div>
         <% if instance.protected %><p class="text-[13px] text-muted" id="resize_protected"><%= instance.name %> is protected, so it can only grow.</p><% end %>
         <p id="resize_restart"><%= instance.name %> turns off and on again to change size.</p>
         <% if past %>
+          <div class="contents" id="resize_ask" data-of="resize_sizing">
           <p class="svc-callout" role="alert" id="resize_past">The host would use <%= and_list(past) %>.</p>
-          <label class="flex items-start gap-2 text-[13px]"><%= f.check_box :accept_warning, { class: "mt-0.5", autofocus: true, "aria-invalid": "true", "aria-describedby": "resize_past" } %> Resize anyway</label>
+          <label class="flex items-start gap-2 text-[13px]"><%= f.check_box :accept_warning, { class: "mt-0.5", autofocus: true, "aria-describedby": "resize_past" } %> Resize anyway</label>
+          </div>
         <% end %>
         <p class="text-[13px] text-muted">Need more disk? Grow it on <%= link_to "Disks", disks_tab_path(instance), class: "text-primary" %>.</p>
       <% end %>

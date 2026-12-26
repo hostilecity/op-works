@@ -26,10 +26,6 @@
           <span class="flex items-center gap-1.5 text-ink"><%= f.number_field at.field, min: at.floor.to_i + 1, step: 1, required: true, class: "fld w-28", **told.(at.field) %> GB</span>
           <%= said.(at.field) %>
         </div>
-        <% if form.is_a?(ResizeRequest) && errors[:accept_warning].any? %>
-          <label class="flex items-start gap-2 text-[13px]"><%= f.check_box :accept_warning, { class: "mt-0.5", autofocus: true, "aria-invalid": "true", "aria-describedby": "resize_request_accept_warning_error" } %> Grow anyway, past 80% of the host</label>
-          <%= said.(:accept_warning) %>
-        <% end %>
       <% elsif form.attach? %>
         <div class="svc-f" data-controller="mount-path">
           <%= f.label :volume_id, "Volume" %>
@@ -54,6 +50,7 @@
           </div>
         </div>
       <% end %>
+      <%= render "shared/past_capacity", form: f, problem: errors[:accept_warning].first, yes: "#{at.field ? 'Grow' : 'Add it'} anyway, past 80% of the host", of: "#{at.scope}_#{at.field || :size_gb}" %>
       <% if (power = disk_power_words(form)) %><p id="disk_power"><%= power %></p><% end %>
       <% if form.is_a?(ResizeRequest) && form.moves_swap? %><p id="disk_swap"><%= SystemDisk::MOVES_SWAP %>.</p><% end %>
     </div>
