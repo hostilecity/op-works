@@ -21,15 +21,23 @@ RUNNING = "[ \"$(docker inspect --format '{{.State.Running}}' postgres)\" = true
 POWER = "echo b > /proc/sysrq-trigger"  # restarts at once: nothing is stopped, written out or unmounted
 # The script is held where it is until systemd ends it for the restart: it would be done by then otherwise.
 ORDERLY = f"systemctl kill --signal=STOP {UNIT}.service; systemctl reboot"
+# The script as it is, but that the disk takes three seconds to have the journal once it says accepted. Until then a power
+# cut undoes that, and the move goes back, as it should: nothing was written yet. Usually that lasts for some milliseconds.
+SLOW = "/usr/local/sbin/opw-postgres-move-slow"
+SYNC = "    def sync(self, path):\n"
+WAITS = f"""        if path == FOLDER and '"accepted"' in (read("{JOURNAL}") or ""):
+            time.sleep(3)
+"""
 # What to wait for, how it restarts, and where the data must be after it. The last one has moved, so it is the last.
 LATE = "PostgreSQL runs from the new place, whose disk then comes back late"
+ACCEPTED = "the new place is accepted"
 CUTS = {
     "the copy is tried": (f"grep -q stopping {JOURNAL} && docker ps --quiet --filter name=opw-postgres-move-trial | grep -q .", POWER, SYSTEM),
     "the old folder has its new name": ("[ -d {old} ]", POWER, SYSTEM),
     "PostgreSQL runs from the new place": (f"grep -q switching {JOURNAL} && {RUNNING}", POWER, SYSTEM),
     "PostgreSQL runs from the new place, told to restart": (f"grep -q switching {JOURNAL} && {RUNNING}", ORDERLY, SYSTEM),
     LATE: (f"grep -q switching {JOURNAL} && {RUNNING}", POWER, SYSTEM),
-    "the new place is accepted": (f"grep -q accepted {JOURNAL}", POWER, PLACED),
+    ACCEPTED: (f"grep -q accepted {JOURNAL}", POWER, PLACED),
 }
 
 
@@ -47,10 +55,18 @@ def prepare():
     RealMoveTest.prepare()
 
 
+def slowed():
+    text = root("cat", "/usr/local/sbin/opw-postgres-move").stdout
+    if text.count(SYNC) != 1:
+        raise AssertionError("the script has no sync() to slow down")
+    root("tee", SLOW, input=text.replace(SYNC, SYNC + WAITS))
+    root("chmod", "0700", SLOW)
+
+
 def cut(number, name):
     seen, restart, _ = CUTS[name]
     seen = seen.replace("{old}", f"{SYSTEM}.moved-{number}")
-    test().start(int(number))
+    test().start(int(number), **({"runs": SLOW, "ready": slowed} if name == ACCEPTED else {}))
     if name == LATE:
         root("sed", "-i", "s/^LABEL=opw-movetest /#&/", "/etc/fstab")
     # Ends without a restart, which the host sees, if the move ended first.

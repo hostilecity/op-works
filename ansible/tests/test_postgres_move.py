@@ -394,6 +394,26 @@ class MoveTest(unittest.TestCase):
                     self.assertEqual(self.state(), "moved")
         self.assertEqual(seen, {"as it was", "moved"})
 
+    # Killed once its journal says accepted, before the disk has that: a power cut would still undo it, and send the move back.
+    # So whatever goes on from there puts it on disk first, before PostgreSQL takes connections or anything uses it.
+    def test_killed_before_accepted_is_on_disk_it_is_put_there_before_anything_can_write(self):
+        folder = os.path.dirname(self.move.journal_path)
+        sync = self.stand.sync
+
+        def killed(path):
+            if path == folder and self.move.journal()["phase"] == "accepted":
+                raise Cut(path)
+            sync(path)
+        self.stand.sync = killed
+        with self.assertRaises(Cut):
+            self.do()
+        done = len(self.stand.log)
+        self.stand.sync = lambda path: (self.stand.log.append(f"sync {path}"), sync(path))
+        self.assertEqual(self.do("recover")["state"], "moved")
+        after = self.stand.log[done:]
+        self.assertLess(after.index(f"sync {folder}"), next(i for i, what in enumerate(after) if what.startswith(("docker compose", "docker start"))))
+        self.assertEqual(self.state(), "moved")
+
     # A first copy that is whole waits for the switch: PostgreSQL never stopped for it.
     def dropped(self):
         self.assertEqual(self.state_running(), SYSTEM)
