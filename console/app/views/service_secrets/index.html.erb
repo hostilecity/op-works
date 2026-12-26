@@ -28,18 +28,22 @@
     </ul>
   <% end %>
   <%= render layout: "shared/card", locals: { title: "Set a secret", id: "set_secret_heading", css: "add" } do %>
+    <% name_error = errors[:name].first&.then { ask_if_empty("Name #{_1}", @typed_name, "Enter a name") } %>
+    <% value_error = errors[:value].first&.then { "Value #{_1}" } %>
     <%= form_with url: service_secrets_path, method: :post, scope: :service_secret, class: "set-fields", data: { turbo: false, second_factor: true } do |f| %>
       <div class="wide">
         <%= f.label :name, "Name" %>
-        <%= f.text_field :name, value: @typed_name, required: true, maxlength: 63, spellcheck: false, autocomplete: "off", class: "field-input font-mono",
-              "aria-invalid": (errors[:name].any? ? "true" : nil), "aria-describedby": "service_secret_name_hint" %>
-        <small id="service_secret_name_hint"><%= errors[:name].any? ? status(:fail, "Name #{errors[:name].first}") : "As the services file names it, such as APP_DB_PASSWORD" %></small>
+        <%= f.text_field :name, value: @typed_name, required: true, maxlength: 63, spellcheck: false, autocomplete: "off", class: "field-input font-mono", data: { ask: "Enter a name" },
+              **field_error_attributes(name_error, "service_secret_name", hint: "service_secret_name_hint") %>
+        <%= field_error(name_error, "service_secret_name") %>
+        <small class="field-hint" id="service_secret_name_hint">As the services file names it, such as APP_DB_PASSWORD</small>
       </div>
       <div class="wide">
         <%= f.label :value, "Value" %>
-        <%= f.password_field :value, required: true, autocomplete: "new-password", class: "field-input", data: { secret: true },
-              "aria-invalid": (errors[:value].any? ? "true" : nil), "aria-describedby": "service_secret_value_hint" %>
-        <small id="service_secret_value_hint"><%= errors[:value].any? ? status(:fail, "Value #{errors[:value].first}") : "Replaces the saved one, if any" %></small>
+        <%= f.password_field :value, required: true, autocomplete: "new-password", class: "field-input", data: { secret: true, ask: "Enter a value" },
+              **field_error_attributes(value_error, "service_secret_value", hint: "service_secret_value_hint") %>
+        <%= field_error(value_error, "service_secret_value") %>
+        <small class="field-hint" id="service_secret_value_hint">Replaces the saved one, if any</small>
       </div>
       <button type="submit" class="btn">Save</button>
     <% end %>

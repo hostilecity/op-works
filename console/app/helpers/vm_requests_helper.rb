@@ -1,12 +1,17 @@
 # Request instance's steps (REQUEST-STEPS; mockups request-steps-*.html): the indicator's marks, and where each problem shows.
 module VmRequestsHelper
   STEP_WORDS = { "instance" => "Instance", "volumes" => "Volumes", "services" => "Services", "review" => "Review" }.freeze
+  # What asks to go past 80% of the host: a question, on its step, not a problem.
+  QUESTIONS = %i[accept_warning accept_volumes].freeze
+  ASKED_NUMBERS = { vcpus: "Enter how many vCPUs", memory_gb: "Enter the memory in GB", disk_gb: "Enter the disk’s size in GB" }.freeze
 
   # A step's mark in the indicator, and what it says to a screen reader: a tick, the current one's filled ring, an empty
-  # ring, or ! for a problem.
+  # ring, or ! for a problem. A question still to answer (past 80% of the host) is no problem, but the step isn't done.
   def request_step_mark(step)
-    if @draft.tried?(step) && @request.problems_on(step).any? then [ "bad", "has a problem" ]
+    problems = @draft.tried?(step) ? @request.problems_on(step) : []
+    if problems.any? { QUESTIONS.exclude?(_1.attribute) } then [ "bad", "has a problem" ]
     elsif step == @step then [ "", nil ]
+    elsif problems.any? then [ "open", "has a question" ]
     elsif step == "review" then @draft.reached?(step) ? [ "open", "filled in" ] : [ "todo", "to do" ]
     elsif @draft.reached?(InstanceDraft::STEPS[InstanceDraft::STEPS.index(step) + 1]) then [ "done", "done" ]
     else [ "todo", "to do" ]
@@ -16,11 +21,10 @@ module VmRequestsHelper
   # The errors of a field, or of a card or row: those whose options are exactly these.
   def request_problems(attribute, **where) = @request.errors.where(attribute).select { |error| error.options.slice(:row, :field, :service, :input) == where }
 
-  # Errors as lines, each with what puts it right.
-  def request_errors(errors, id: nil)
-    return if errors.empty?
-
-    tag.div(safe_join(errors.map { |error| tag.span(safe_join([ tag.svg(status_mark(:fail), width: 18, height: 18, viewBox: "0 0 24 24", "aria-hidden": "true"), tag.span(request_error_words(error)) ]), class: "rs-err") }), id:, class: "flex flex-col gap-1")
+  # Errors as lines, each with what puts it right. Past 80% of the host is a question, so it isn't red.
+  def request_errors(errors, id:, of: id.delete_suffix("_error"))
+    asks, wrong = errors.partition { QUESTIONS.include?(_1.attribute) }
+    safe_join([ field_error(wrong.map { request_error_words(_1) }, id.delete_suffix("_error"), of:), field_error(asks.map { request_error_words(_1) }, "#{id.delete_suffix('_error')}_ask", of:, kind: :warn) ].compact)
   end
 
   # What a problem's fix is called, where it is, and what else would do.
@@ -40,6 +44,8 @@ module VmRequestsHelper
 
   # A link leaves the request open in its own tab.
   def request_error_words(error)
+    ask = request_ask(error) and return ask
+
     # A name's problem may be a sentence of its own ("web-1 is already an instance"), or go on from the field's name ("must be").
     whole = %i[volumes services capacity accept_warning accept_volumes image access dns_zone base].include?(error.attribute) || (error.attribute == :name && !error.message.match?(/\A(?:must|is) /))
     message = whole ? error.message : error.full_message
@@ -49,12 +55,13 @@ module VmRequestsHelper
     safe_join([ "#{message.delete_suffix('.')}. ", link_to(text, path, target: "_blank", rel: "noopener", class: "underline"), (", #{otherwise}" if otherwise) ].compact)
   end
 
-  # aria attributes of a field with problems, or its hint's id.
-  def request_field(errors, id, hint: nil)
-    bad = errors.any?
-    { "aria-invalid": ("true" if bad), "aria-describedby": [ ("#{id}_error" if bad), hint ].compact.join(" ").presence, autofocus: (true if bad && focus_first_problem) }.compact
-  end
+  def request_field(errors, id, hint: nil) = field_error_attributes(errors, id, hint:)
 
-  # True once: the first field with a problem on the page gets the focus.
-  def focus_first_problem = !@problem_focused && (@problem_focused = true)
+  # An empty field's words, or nil.
+  def request_ask(error)
+    row = @draft.rows.find { _1["id"] == error.options[:row] } if error.options[:field] == "name"
+    return "Enter a name" if error.attribute == :name ? @request.name.blank? : row && row["name"].blank?
+
+    ASKED_NUMBERS[error.attribute] if @draft.form[error.attribute.to_s].blank?
+  end
 end

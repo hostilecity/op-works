@@ -6,19 +6,19 @@
   <p class="lead">Nobody can change or delete an entry. Secrets appear by name only.</p>
   <%= form_with url: audit_log_path, method: :get, id: "audit_filters", class: "tools", data: { turbo_action: "replace" } do %>
     <% [ [ :actor_type, "Who", [ [ "Anyone", "" ], *AuditLog::ACTOR_TYPES.map(&:reverse) ], @log.actor_type ], [ :action, "Action", [ [ "Any action", "" ], *Audit::Actions::LABELS.map(&:reverse) ], @log.action ] ].each do |name, label, choices, chosen| %>
-      <label class="sel"><span class="sr-only"><%= label %></span><%= select_tag name, options_for_select(choices, chosen) %><%= icon(:down, size: 16) %></label>
+      <label class="sel"><span class="sr-only"><%= label %></span><%= select_tag name, options_for_select(choices, chosen) %></label>
     <% end %>
     <% [ [ :actor, "Operator's email", @log.actor ], [ :target, "Target, by name or email", @log.target ] ].each do |name, label, value| %>
       <label class="find"><%= icon(:search, size: 18) %><%= search_field_tag name, value, placeholder: label, "aria-label": label, maxlength: AuditLog::MAX_TEXT %></label>
     <% end %>
     <% %i[from to].each do |name| %>
       <% error = @log.errors[name] %>
-      <label class="day"><%= name.to_s.capitalize %><%= date_field_tag name, @log.raw(name), title: "Days are UTC", "aria-invalid": ("true" if error), "aria-describedby": ("#{name}_error" if error) %></label>
+      <label class="day"><%= name.to_s.capitalize %><%= date_field_tag name, @log.raw(name), title: "Days are UTC", **field_error_attributes(error, name) %></label>
     <% end %>
     <button type="submit" class="bo">Filter</button>
     <% if @log.filtered? %><%= link_to "Clear", audit_log_path, class: "clear" %><% end %>
     <% @log.errors.each do |name, message| %>
-      <p id="<%= name %>_error" role="alert" class="basis-full"><%= status(:fail, message) %></p>
+      <%= field_error(message, name) %>
     <% end %>
   <% end %>
   <% if @log.valid? %>

@@ -16,7 +16,7 @@
   <% shown = true %><%= render layout: "access_dialog", locals: { title: "Protect a hostname on #{instance.name}", back: access_tab_path(instance), url: protect_access_control_instance_path(instance), button: "Open change", disabled: refusal.present? } do %>
     <% if refusal %><p class="svc-callout"><%= refusal %></p><% end %>
     <div class="svc-f"><label for="access_hostname">Hostname</label>
-      <%= text_field_tag "access_control[hostname]", field.(:hostname), id: "access_hostname", class: "fld font-mono", autocomplete: "off", spellcheck: false, required: true, placeholder: "app.example.com" %>
+      <%= text_field_tag "access_control[hostname]", field.(:hostname), id: "access_hostname", class: "fld font-mono", autocomplete: "off", spellcheck: false, required: true, data: { ask: "Enter a hostname" }, placeholder: "app.example.com" %>
       <span>A name served by this instance's app.</span></div>
     <div class="svc-f"><label for="access_allow">Allow</label>
       <%= select_tag "access_control[allow]", access_list_options(field.(:allow)), id: "access_allow", class: "fld font-mono" %>
@@ -44,7 +44,7 @@
     <% shown = true %><%= render layout: "access_dialog", locals: { title: "Add a bypass path: #{host.hostname}", back: access_tab_path(instance, hostname: host.hostname), url: add_access_bypass_instance_path(instance), button: "Open change" } do %>
       <%= hidden_field_tag "access_control[hostname]", host.hostname, id: nil %>
       <div class="svc-f"><label for="access_path">Path</label>
-        <%= text_field_tag "access_control[path]", field.(:path), id: "access_path", class: "fld font-mono", autocomplete: "off", spellcheck: false, required: true, placeholder: "/webhooks/*" %>
+        <%= text_field_tag "access_control[path]", field.(:path), id: "access_path", class: "fld font-mono", autocomplete: "off", spellcheck: false, required: true, data: { ask: "Enter a path" }, placeholder: "/webhooks/*" %>
         <span>Starts with /. A * matches the rest of the path. Never /, /* or *: that would open the whole site.</span></div>
       <dl class="svc-dl"><dt>Who</dt><dd>Everyone, with no sign-in</dd><dt>Checked</dt><dd>Before the allow list, with the other bypass paths, longest first</dd></dl>
       <p class="text-[12.5px] text-muted">Use it for what can't sign in, like webhooks or a health check. The app must check those requests itself, a webhook's signature for example.</p>
@@ -80,10 +80,10 @@
   <% shown = true %><%= render layout: "access_dialog", locals: { title: "New allow list", back: access_tab_path(instance), url: access_list_instance_path(instance), button: "Save", opens_change: false } do %>
     <%= hidden_field_tag :op, "new", id: nil %>
     <div class="svc-f"><label for="access_list_name">Name</label>
-      <%= text_field_tag "access_list[name]", (form.name if form.is_a?(AccessListRequest)), id: "access_list_name", class: "fld font-mono", autocomplete: "off", spellcheck: false, required: true %>
+      <%= text_field_tag "access_list[name]", (form.name if form.is_a?(AccessListRequest)), id: "access_list_name", class: "fld font-mono", autocomplete: "off", spellcheck: false, required: true, data: { ask: "Enter a name" } %>
       <span>Letters, digits and dashes. Git sees only this name.</span></div>
     <div class="svc-f"><label for="access_list_email">Email address</label>
-      <%= email_field_tag "access_list[new_email]", nil, id: "access_list_email", class: "fld font-mono", autocomplete: "off", required: true, placeholder: "name@example.com" %></div>
+      <%= email_field_tag "access_list[new_email]", nil, id: "access_list_email", class: "fld font-mono", autocomplete: "off", required: true, data: { ask: "Enter an email address" }, placeholder: "name@example.com" %></div>
     <p class="text-[12.5px] text-muted">A list is used once a hostname's policy picks it; until then nothing in Cloudflare changes.</p>
   <% end %>
 <% when "list" %>

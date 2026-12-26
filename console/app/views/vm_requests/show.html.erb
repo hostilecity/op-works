@@ -6,7 +6,7 @@
 <% turbo_exempts_page_from_cache %>
 <div class="tl">
 <%= render "shared/page_top", title: "Request instance", tile: page_tile(:instances, :blu), back: (@draft.fixed? && @request.tenant.present? ? [ Tenants::Roots.name_of(@request.tenant), tenant_page_path(@request.tenant) ] : [ "Instances", instances_path ]) %>
-<%= form_with url: vm_request_step_path(@draft, @step), id: "request_step", class: "rs", data: { turbo: false, controller: "request-step", action: "submit->request-step#send change->request-step#name" } do %>
+<%= form_with url: vm_request_step_path(@draft, @step), id: "request_step", class: "rs", data: { turbo: false, controller: "request-step", action: "submit->request-step#send change->request-step#name field-errors:cleared@document->request-step#cleared" } do %>
   <%= hidden_field_tag :revision, @draft.revision, id: nil %>
   <button type="submit" class="absolute -left-[9999px]" tabindex="-1" aria-hidden="true" formnovalidate id="enter_continues">Continue</button>
   <ol class="rs-steps" aria-label="Steps">

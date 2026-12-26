@@ -50,10 +50,10 @@
           <h3>First allow list</h3>
           <div class="svc-grid2">
             <div class="svc-f"><label for="access_control_list_name">Name</label>
-              <%= text_field_tag "access_control[list_name]", form.list_name || "owner-only", id: "access_control_list_name", class: "fld font-mono", autocomplete: "off", spellcheck: false, required: true %>
+              <%= text_field_tag "access_control[list_name]", form.list_name || "owner-only", id: "access_control_list_name", class: "fld font-mono", autocomplete: "off", spellcheck: false, required: true, data: { ask: "Enter a name" } %>
               <span>Git names the list, never its addresses.</span></div>
             <div class="svc-f"><label for="access_control_email">Email address</label>
-              <%= email_field_tag "access_control[email]", form.email, id: "access_control_email", class: "fld font-mono", autocomplete: "off", required: true, placeholder: "name@example.com" %>
+              <%= email_field_tag "access_control[email]", form.email, id: "access_control_email", class: "fld font-mono", autocomplete: "off", required: true, data: { ask: "Enter an email address" }, placeholder: "name@example.com" %>
               <span>Kept in the console, not in git. Add more on the tab.</span></div>
           </div>
         <% else %>

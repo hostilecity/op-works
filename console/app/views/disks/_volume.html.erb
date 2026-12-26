@@ -3,8 +3,7 @@
 <%# locals: (form:, filters:) %>
 <% back = disks_list_path(filters) %>
 <% errors = form.errors %>
-<% error_for = ->(field) { errors[field].any? ? tag.span(errors[field].first, id: "volume_request_#{field}_error", class: "text-xs text-fail") : nil } %>
-<% invalid = ->(field) { errors[field].any? ? { "aria-invalid": "true", "aria-describedby": "volume_request_#{field}_error" } : {} } %>
+<% error_for = ->(field, of = field) { field_error(errors[field].first, "volume_request_#{field}", of: "volume_request_#{of}") } %>
 <% volume = form.volume %>
 <div class="svc-scrim" aria-hidden="true"></div>
 <dialog id="volume_dialog" class="svc-dialog" open aria-labelledby="volume_dialog_title" data-controller="drawer" data-drawer-close-url-value="<%= back %>"
@@ -29,9 +28,9 @@
       <div class="svc-f">
         <%= f.label :instance_id, "Instance" %>
         <%= f.select :instance_id, form.instances.map { [ _1.name, _1.id ] }, { include_blank: "Choose an instance" },
-                     class: "fld", required: true, **invalid.(:instance_id) %>
+                     class: "fld", required: true, data: { ask: "Choose an instance" }, **field_error_attributes(errors[:instance_id].first, "volume_request_instance_id") %>
         <%= error_for.(:instance_id) %>
-        <%= error_for.(:name) %><span class="text-xs text-muted font-mono"><%= form.mount %></span>
+        <%= error_for.(:name, :instance_id) %><span class="text-xs text-muted font-mono"><%= form.mount %></span>
       </div>
       <%# No instance is chosen yet as it opens, so it says when, not which: the instance's own tab knows. %>
       <p id="volume_powers_off">An instance's first volume turns it off and on again, and one that is off is turned on.</p>

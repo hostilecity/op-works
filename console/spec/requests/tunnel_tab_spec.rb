@@ -331,7 +331,7 @@ RSpec.describe "Tunnel tab", :signed_in, type: :request do
     expect(response).to have_http_status(:unprocessable_content)
     expect(page.at_css("#service_dialog_title").text).to eq("Add a route to apps")
     expect(page.at_css("#tunnel_route_hostname")["value"]).to eq("shop")
-    expect(page.at_css("#service_dialog [role=alert]").text.squish).to eq("Nothing was opened. Port must be a port from 1 to 65535")
+    expect(page.at_css("#tunnel_route_port_error").text.squish).to eq("Port must be a port from 1 to 65535")
     post tunnel_route_instance_path(vm), params: { tunnel_route: { operation: "rename" } }
     expect(response).to have_http_status(:unprocessable_content)
     post tunnel_route_instance_path(vm), params: { tunnel_route: "x" }

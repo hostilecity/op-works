@@ -26,14 +26,11 @@
           <%= f.label :size_gb, "New size" %>
           <span class="flex items-center gap-1.5 text-ink">
             <%= f.number_field :size_gb, min: form.floor_gb.to_i + 1, step: 1, required: true, class: "fld w-28",
-                               "aria-invalid": ("true" if errors[:size_gb].any?), "aria-describedby": ("volume_change_request_size_gb_error" if errors[:size_gb].any?) %> GB
+                               **field_error_attributes(errors[:size_gb].first, "volume_change_request_size_gb") %> GB
           </span>
-          <% if errors[:size_gb].any? %><span id="volume_change_request_size_gb_error" class="text-xs text-fail"><%= errors[:size_gb].first %></span><% end %>
+          <%= field_error(errors[:size_gb].first, "volume_change_request_size_gb") %>
         </div>
-        <% if errors[:accept_warning].any? %>
-          <label class="flex items-start gap-2 text-[13px]"><%= f.check_box :accept_warning, { class: "mt-0.5", autofocus: true, "aria-invalid": "true", "aria-describedby": "volume_change_request_accept_warning_error" } %> Grow anyway, past 80% of the host</label>
-          <span id="volume_change_request_accept_warning_error" class="text-xs text-fail"><%= errors[:accept_warning].first %></span>
-        <% end %>
+        <%= render "shared/past_capacity", form: f, problem: errors[:accept_warning].first, yes: "Grow anyway, past 80% of the host", of: "volume_change_request_size_gb" %>
       <% else %>
         <div class="notice-alert" role="note"><p>This deletes <%= volume.name %> and everything on it, <span class="font-mono"><%= volume.path %></span>. It can't be undone.</p></div>
         <%= render "shared/confirm_name", name: volume.name, button: "Delete #{volume.name}", id: "confirm_volume_name", action: :delete_volume %>

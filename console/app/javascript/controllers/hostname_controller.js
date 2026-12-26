@@ -117,6 +117,7 @@ export default class extends Controller {
 
   choose(option) {
     this.selectTarget.value = option.dataset.value
+    this.selectTarget.dispatchEvent(new Event("change", { bubbles: true })) // its error goes
     this.show()
     this.close()
   }
