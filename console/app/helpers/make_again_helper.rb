@@ -6,7 +6,7 @@ module MakeAgainHelper
     kind = change.kind
     return [ vm_request_path(again: change.id), :post ] if kind == "request"
     return [ new_tenant_path(name: change.tenant_key, posture: Tenant.find_by(change_request: change)&.posture || change.title[/\((\w+)\)\z/, 1]), :get ] if kind == "tenant" && change.tenant_step == "create"
-    return [ tenant_page_path(change.tenant_key || change.root, tab: "access"), :get ] if kind == "access" && ChangePage.new(change).tenant
+    return ChangePage.new(change).tenant&.then { [ tenant_page_path(_1, tab: "access"), :get ] } if kind == "access"
 
     volume_again(change) || instance_again(change)
   end

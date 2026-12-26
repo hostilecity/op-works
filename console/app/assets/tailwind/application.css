@@ -1432,7 +1432,7 @@
   .pg-form:has(#restore_from_latest:checked) .pg-time-only { @apply hidden; }
 
   /* A change's page (CHANGE-PAGE; mockups change-*.html with changes.css): one column, on the white ground every screen has. */
-  .chg { @apply flex w-full max-w-narrow flex-col gap-5 pt-2 pb-6 text-[#1b1f24]; }
+  .chg { @apply ml-2 flex w-full max-w-narrow flex-col gap-5 pt-2 pb-6 text-[#1b1f24]; }
   .chg a:not(.btn, .btn-outline) { @apply text-primary; }
   .chg p { @apply m-0 leading-normal; }
   .chg-crumb { @apply flex flex-wrap gap-x-2 gap-y-1 text-[13.5px] text-muted; }
