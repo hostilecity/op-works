@@ -58,7 +58,7 @@ module Runs
     end
 
     def record!(run, state, **values)
-      ServiceCheck.create!(tenant: run.root, name: run.parameters.fetch("instance"), run:, state:, checked_at: Time.current, **values)
+      Instance.record_check(ServiceCheck, tenant: run.root, name: run.parameters.fetch("instance"), run:, state:, checked_at: Time.current, **values)
     end
   end
 end

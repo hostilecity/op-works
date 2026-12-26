@@ -7,7 +7,7 @@ class DockerReadsJob < ApplicationJob
   def perform
     return unless Integration.for("vm_access").set_up?
 
-    current = Instance.current.pluck(:tenant, :name).to_set
+    current = Instance.checkable
     InstanceService.where(state: "generated").where("jsonb_exists(services, ?)", "docker").pluck(:tenant, :name).each do |tenant, name|
       Runs.read_docker!(tenant:, name:, actor: Audit::SYSTEM) if current.include?([ tenant, name ])
     end

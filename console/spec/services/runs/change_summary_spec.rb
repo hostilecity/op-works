@@ -32,6 +32,14 @@ RSpec.describe Runs::ChangeSummary do
       expect(effects(facts)).to eq([ "web-1 restarts" ])
     end
 
+    it "says of one that is off that it is turned on for this and then off again, not that it restarts" do
+      off = planned(vm("web-1"), "update", before: old_vm("web-1", power: "off"), after: old_vm("web-1", power: "off").merge("num_cpus" => 4))
+      plan = plan_of(off, resize_of("cache-1", memory: 8192))
+      expect(plan.found_off).to eq(%w[web-1])
+      expect(Runs::CombinedPlan.new("app" => plan, "network" => plan_of).found_off).to eq(%w[web-1])
+      expect(effects(summary(resize, plan))).to eq([ "cache-1 restarts", "web-1 is off. It is turned on for this, then off again" ])
+    end
+
     it "lists another instance's change in full, and names it among those that restart" do
       facts = summary(resize, plan_of(resize_of("web-1", num_cpus: 4), resize_of("cache-1", memory: 8192)))
       expect(facts["complete"]).to be(false)

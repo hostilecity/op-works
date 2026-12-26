@@ -24,8 +24,8 @@ module ListsHelper
   # The header's tile on a page behind a row, larger than the row's.
   def page_tile(name, color) = tag.span(icon(name, size: 27), class: "ico #{color} big")
 
-  # How full something is, as a bar. An SVG, as the page's policy allows no inline style. level: :hot (nearly full), :warm
-  # or nil. The words beside it say how full, unless named says what it is of.
+  # How full something is, as a bar. An SVG, as the page's policy allows no inline style. level: :hot (nearly full), :warm,
+  # :was (as it was before its instance was stopped) or nil. The words beside it say how full, unless named says what it is of.
   def fill_bar(percent, level: nil, named: nil)
     width = "#{percent.to_f.clamp(0, 100).round(1)}%"
     spoken = named ? { role: "img", "aria-label": "#{named}: #{percent.round}% used" } : { "aria-hidden": "true" }

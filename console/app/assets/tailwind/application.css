@@ -280,6 +280,7 @@
   .tl .ub .on { fill: #1967d2; }
   .tl .ub .hot { fill: #d93025; }
   .tl .ub .warm { fill: #f9ab00; }
+  .tl .ub .was { fill: #9aa5b1; }
   .tl .nt { display: flex; gap: 4px; }
   .tl .nt i { flex: 1; max-width: 13px; height: 26px; border-radius: 3px; background: #e7ebf0; }
   .tl .nt .ok { background: #8fd0b0; }

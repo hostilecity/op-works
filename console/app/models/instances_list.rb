@@ -38,7 +38,7 @@ class InstancesList
   end
 
   def under_way(row)
-    return RowStatus.new(kind: :run, label: "Rebooting") if row.state.last == "Rebooting"
+    return RowStatus.new(kind: :run, label: row.state.last) if %w[Rebooting Stopping Starting].include?(row.state.last)
 
     change = applying(row).reject(&:held?).first or return
     return RowStatus.new(kind: :run, label: "Being created", target: change.change) if change.change.kind == "request"

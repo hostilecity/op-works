@@ -81,7 +81,7 @@ module Runs
       "tunnel_read" => Runs::TunnelReadJob, "volumes" => Runs::VolumesJob,
       "reboot" => Runs::RebootJob, "maintenance" => Runs::MaintenanceJob,
       "docker_read" => Runs::DockerReadJob, "docker_prune" => Runs::DockerPruneJob, "container_logs" => Runs::ContainerLogsJob,
-      "system_disk" => Runs::SystemDiskJob, "old_copy" => Runs::OldCopyJob
+      "system_disk" => Runs::SystemDiskJob, "old_copy" => Runs::OldCopyJob, "power" => Runs::PowerJob
     }
   end
 
@@ -209,7 +209,9 @@ module Runs
   def back_up_now!(tenant:, name:, actor:, **extra)
     Run.transaction do
       RootTurn.take([ tenant ])
-      raise Rebooting, "#{name} is rebooting: back it up when that's done." if Reboot.under_way?(tenant, name)
+      if (run = Reboot.on([ tenant ]).find { _1.parameters["instance"] == name })
+        raise Rebooting, "#{name} is #{{ 'reboot' => 'rebooting', 'stop' => 'stopping', 'start' => 'starting' }.fetch(Reboot.noun(run))}: back it up when that's done."
+      end
 
       start_once!("backup_now", tenant:, name:, actor:, **extra)
     end
@@ -234,8 +236,8 @@ module Runs
   # at worker start and every minute (config/recurring.yml). Another worker's live run keeps its heartbeat and is left
   # alone, so a deploy that starts the new worker before the old one finishes does not end the old one's run.
   #
-  # Also ends a queued run that never got its job (review R71-13), one whose job the queue lost, and a reboot or a switch
-  # of maintenance that waited too long (Reboot.expire!, MaintenanceSwitch.expire!), and a restart of containers (DockerRequest.expire!). Every apply
+  # Also ends a queued run that never got its job (review R71-13), one whose job the queue lost, and a reboot, a stop or start, or a switch
+  # of maintenance that waited too long (Reboot.expire!, Power.expire!, MaintenanceSwitch.expire!), and a restart of containers (DockerRequest.expire!). Every apply
   # on a root would wait for its reboot (INSTANCE-REBOOT), and a rename for a switch. A database restored from a backup (OPS-CONSOLE-RECOVERY) has
   # the runs queued when it was taken, with a queue that has none of their jobs: left queued, each would refuse every
   # later run like it. They end, and never start by themselves: an apply approved then may be long out of date.
@@ -257,7 +259,7 @@ module Runs
     lost = Run.where(state: "queued").where.not(queued_job_id: nil).to_a.count do |waiting|
       job_lost?(waiting.queued_job_id) && end_run(waiting.id, now:, reason: "not_queued", note: ->(_) { "Not started: its job was lost while it waited." }, &:queued?)
     end
-    ended + unqueued + lost + Reboot.expire!(now:) + MaintenanceSwitch.expire!(now:) + DockerRequest.expire!(now:)
+    ended + unqueued + lost + Reboot.expire!(now:) + Power.expire!(now:) + MaintenanceSwitch.expire!(now:) + DockerRequest.expire!(now:)
   end
 
   def interrupted_note(run)

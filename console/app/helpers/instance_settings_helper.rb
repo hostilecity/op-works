@@ -16,7 +16,7 @@ module InstanceSettingsHelper
   def setting_blocked(action, request)
     own = setting_reason(action, request)
     busy = instance_settings.under_way
-    return own || (after("reboot") if busy.nil? && instance_rebooting?) if busy.nil? || busy == action || (own&.lasting && !instance_settings.removal)
+    return own || (after(instance_rebooting? ? "reboot" : (instance_power.on? ? "start" : "stop")) if busy.nil? && (instance_rebooting? || instance_powering?)) if busy.nil? || busy == action || (own&.lasting && !instance_settings.removal)
 
     after(SETTING_WORDS.fetch(busy))
   end

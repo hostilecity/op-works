@@ -43,8 +43,8 @@ class RebootRequest
         next nil
       end
 
-      Runs.start_once!("reboot", tenant: instance.tenant, name: instance.name, actor:).tap do |run|
-        Audit.record(actor:, action: Audit::Actions::INSTANCE_REBOOT_REQUESTED, target: instance, changes: { "run" => run.id })
+      start_run(actor).tap do |run|
+        Audit.record(actor:, action: requested, target: instance, changes: { "run" => run.id })
       end
     end
   end
@@ -54,9 +54,9 @@ class RebootRequest
   def check_again!(actor:)
     Run.transaction do
       Runs::RootTurn.take([ instance.tenant ])
-      asked = Reboot.asked(instance) or next nil
-      run = Runs.start_once!("reboot", tenant: instance.tenant, name: instance.name, actor:, look_only: true) or next nil
-      Reboot.new(run).note!(**asked.facts.slice(*Reboot::CARRIED).symbolize_keys)
+      asked = history.asked(instance) or next nil
+      run = start_run(actor, look_only: true) or next nil
+      history.new(run).note!(**asked.facts.slice(*history::CARRIED).symbolize_keys)
       run
     end
   end
@@ -73,9 +73,18 @@ class RebootRequest
   def job_running? = RunnerRead.for(instance)&.busy? || false
 
   # Whether an earlier restart was asked for and never seen, so it may still come.
-  def asked_before? = Reboot.shown(instance)&.unseen? || false
+  def asked_before? = history.shown(instance)&.unseen? || false
 
   private
+
+  # What PowerRequest has its own of: the word on the button, whose runs these are, how one starts, and its audit entry.
+  def verb = "Reboot"
+
+  def history = Reboot
+
+  def start_run(actor, **extra) = Runs.start_once!("reboot", tenant: instance.tenant, name: instance.name, actor:, **extra)
+
+  def requested = Audit::Actions::INSTANCE_REBOOT_REQUESTED
 
   def stopped_by_instance
     name = instance.name
@@ -84,7 +93,7 @@ class RebootRequest
     if (retire = @board.retired?(instance) && InstanceSettings.new(instance:).removal)
       return Stop.new(message: "#{name} is being removed.", short: retire.pending? ? "[Finish the open change] first" : "[Already being removed]", target: retire, why: "it is being removed")
     end
-    return Stop.new(message: "#{name} runs this console: reboot it in ESXi.", short: "Runs this console: reboot it in ESXi", why: "it runs this console") if MoveRequest.console_vm?(instance)
+    return Stop.new(message: "#{name} runs this console: #{verb.downcase} it in ESXi.", short: "Runs this console: #{verb.downcase} it in ESXi", why: "it runs this console") if MoveRequest.console_vm?(instance)
 
     Stop.new(message: "Set up the ESXi host first.", short: "Set up the [ESXi host] first", target: :integrations, why: "the ESXi host isn't set up") unless @board.vsphere?
   end
@@ -97,7 +106,7 @@ class RebootRequest
     named = instance.name if named && change.try(:renamed_from) == instance.name # its rename's file has its new name (INSTANCE-RENAME)
     return running(noun, change, of: named) unless doing && named
 
-    running(noun, change, of: named, message: "#{named} is being #{doing}. Reboot #{named == instance.name ? 'it' : instance.name} when that's done.")
+    running(noun, change, of: named, message: "#{named} is being #{doing}. #{verb} #{named == instance.name ? 'it' : instance.name} when that's done.")
   end
 
   # Something that writes on it, copies its data, or is a reboot already.
@@ -105,7 +114,7 @@ class RebootRequest
     if (run = @board.writer_on(instance)) then written_by(run)
     elsif (run = @board.switch_on(instance)) then running("maintenance switch", run)
     elsif (run = @board.copy_on(instance)) then running(RebootBoard::COPIES.fetch(run.job_type), run)
-    elsif (run = @board.reboot_on(instance)) then running(Reboot.new(run).look_only? ? "check" : "reboot", run)
+    elsif (run = @board.reboot_on(instance)) then running(run.parameters["look_only"] ? "check" : Reboot.noun(run), run)
     end
   end
 
@@ -116,7 +125,7 @@ class RebootRequest
 
   def running(noun, target, of: nil, message: nil)
     what = of && of != instance.name ? "#{of}'s #{noun}" : "the #{noun}"
-    Stop.new(message: message || "#{what.sub(/\Athe /, 'The ')} is still running. Reboot #{instance.name} when that's done.", short: "Reboot after [#{what}]", target:, why: "#{what} is running")
+    Stop.new(message: message || "#{what.sub(/\Athe /, 'The ')} is still running. #{verb} #{instance.name} when that's done.", short: "#{verb} after [#{what}]", target:, why: "#{what} is running")
   end
 
   def stopped_by_power

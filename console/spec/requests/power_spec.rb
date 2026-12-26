@@ -1,0 +1,211 @@
+require "rails_helper"
+
+# Stop and Start on an instance's page, in Instances and on the Overview (INSTANCE-POWER, FR-2.5, FR-S.6; mockups power-*.html).
+#
+# POWER_DUMPS=<folder> saves pages as they render, for the pull request's screenshots.
+RSpec.describe "Stop and Start", :signed_in, type: :request do
+  let!(:tenant) { overview_tenant!("shop") }
+  let!(:web) { overview_vm!("web-1", "shop", ipv4: "10.28.192.4", os: "Debian 13", services: { "docker" => {} }) }
+  let!(:db) { overview_vm!("db-1", "shop", ipv4: "10.28.192.6", os: "Debian 13") }
+  let(:run) { Run.create!(job_type: "service_check", state: "succeeded", root: "shop", parameters: { "tenant" => "shop", "instance" => "web-1" }, **Run.starter_columns(Audit::SYSTEM)) }
+
+  before do
+    Heartbeat.beat!("worker")
+    Integration.transaction { Integration.for("vsphere").change!(settings: { server: "esxi.lan", user: "svc-console" }, secret: "vsphere-#{'p' * 20}", actor: operator) }
+    ServiceCheck.create!(tenant: "shop", name: "web-1", run:, state: "in_sync", checked_at: 3.hours.ago)
+    vm_access!
+    enrol_second_factor(operator)
+    OperatorSession.update_all(second_factor_valid_until: 8.hours.from_now)
+    get root_path # takes the sign-in's notice
+  end
+
+  def page = Nokogiri::HTML(response.body)
+
+  def text(css) = page.at_css(css)&.text&.squish
+
+  def show(instance = web, **) = get(instance_path(instance, **))
+
+  def dump(name) = ENV["POWER_DUMPS"] && File.write(File.join(ENV["POWER_DUMPS"], "#{name}.html"), response.body)
+
+  def header = page.css(".top .ax > a, .top .ax > form, .top .ax > .act-why").map { _1.text.squish }
+
+  def menu = page.css(".top .mr li").map { _1.text.squish }
+
+  def row_menu(instance = web) = (get instances_path) && page.css("#instance_#{instance.id} .mr li").map { _1.text.squish }
+
+  def line = [ text("#power_line .msg"), page.css("#power_line .end a, #power_line .end button").map(&:text) ]
+
+  def power!(turn: "off", state: "failed", reason: nil, look_only: nil, at: 1.minute.ago, **facts)
+    reason ||= facts[:outcome] || "interrupted" if state == "failed"
+    Run.create!(job_type: "power", root: "shop", state:, parameters: { "tenant" => "shop", "instance" => "web-1", "turn" => turn, "look_only" => look_only }.compact, failure_reason: reason, created_at: at,
+                queued_job_id: SecureRandom.uuid, heartbeat_at: at, finished_at: (at if Run::FINISHED.include?(state)), power: facts.stringify_keys.presence, **Run.starter_columns(operator))
+  end
+
+  def stopped!(at: 2.hours.ago) = web.update!(power_state: "off", ipv4: nil, stopped_at: at, stopped_by_label: operator.email)
+
+  it "has Stop in the menu of one that runs, and its dialog says what goes down until it is started" do
+    InstanceService.find_by!(name: "db-1").update!(state: "generated", services: { "cloudflare_tunnel" => { "routes" => [ { "hostname" => "shop.example.com", "vm" => "web-1", "port" => 443, "scheme" => "https" } ] } })
+    show
+    dump("running")
+    expect([ header, menu ]).to eq([ %w[Reboot Maintenance], %w[Stop Refresh] ])
+    get page.at_css("#stop_open")["href"]
+    dump("stop-dialog")
+    expect(text("#stop_dialog h2")).to eq("Stop web-1?")
+    expect(page.css("#stop_dialog .svc-db p").map { _1.text.squish }).to eq([ "web-1 is offline until you start it.", "shop.example.com is down until then." ])
+
+    show(db, dialog: "stop")
+    expect(text("#stop_tunnel")).to eq("Its tunnel carries shop.example.com. It is down until then.")
+    InstanceService.find_by!(name: "web-1").update!(services: { "github_runner" => {} })
+    show(dialog: "stop")
+    expect(text("#stop_runner")).to eq("GitHub jobs wait for its runner until then.")
+  end
+
+  it "asks for a code first, as Reboot does, and then stops it by a run of the worker's" do
+    OperatorSession.update_all(second_factor_valid_until: nil)
+    expect { [ stop_instance_path(web), start_instance_path(db.tap { _1.update!(power_state: "off") }) ].each { |path| post(path) && expect(response).to(have_http_status(:forbidden)) } }.not_to change(Run, :count)
+    OperatorSession.update_all(second_factor_valid_until: 8.hours.from_now)
+    made = { "name" => "web-1", "num_cpus" => 2, "memory_mb" => 4096, "disk_gb" => 40, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "disk_label" => "disk0", "network" => "tenant", "image_ovf" => "/rails/storage/images/a/a.ova" }
+    ChangeRequest.create!(root: "shop", title: "Request web-1", state: "applied", files: [ { "write" => made } ], merge_sha: "c" * 40, merged_at: 1.day.ago, **ChangeRequest.requested_by(operator)) # the console's, so it can be resized
+    post stop_instance_path(web), params: { tab: "settings" }
+    expect(response).to redirect_to(instance_path(web, tab: "settings"))
+    expect(Run.where(job_type: "power").sole.parameters).to include("turn" => "off")
+    show(tab: "settings")
+    expect(line).to eq([ "Stopping…", [ "Details" ] ])
+    expect(header).to eq([]) # nothing else while it goes on
+    expect(page.text).to include("After the stop") # Resize and the others wait
+    Run.where(job_type: "power").update_all(state: "running")
+    show
+    expect(text(".top p")).to eq("Stopping in shop")
+    get instances_path
+    expect(text("#instance_#{web.id} .stt")).to eq("Stopping")
+  end
+
+  it "has Start in Reboot's place on one that is off, and in its row's menu, and starts it" do
+    stopped!
+    show
+    dump("stopped")
+    expect([ header, menu ]).to eq([ %w[Start], %w[Refresh] ])
+    expect(text(".top p")).to eq("Stopped in shop")
+    expect(row_menu).to eq(%w[Start Resize Services Retire])
+    dump("instances")
+    expect(row_menu(db)).to eq(%w[Reboot Stop Resize Services Retire])
+    post start_instance_path(web)
+    expect(response).to redirect_to(instance_path(web, tab: "overview"))
+    show
+    expect(line).to eq([ "Starting…", [ "Details" ] ])
+    Run.where(job_type: "power").update_all(state: "running")
+    show
+    expect(text(".top p")).to eq("Starting in shop")
+  end
+
+  it "says why it can't be stopped or started now, in the dialog, the button's place and the answer to a form" do
+    busy = Run.create!(job_type: "services_restart", state: "running", root: "shop", parameters: { "tenant" => "shop", "instance" => "web-1" }, **Run.starter_columns(operator))
+    show
+    expect(menu).to eq(%w[Refresh])
+    post stop_instance_path(web)
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(text("#stop_dialog [role=alert]")).to eq("The services restart is still running. Stop web-1 when that's done.")
+    stopped!
+    show
+    expect(text("#start_blocked")).to eq("Start after the services restart")
+    expect(page.at_css("#start_blocked a")["href"]).to eq(run_path(busy))
+    expect(row_menu).not_to include("Start")
+    post start_instance_path(web)
+    follow_redirect!
+    expect(page.text).to include("Not started. The services restart is still running. Start web-1 when that's done.")
+  end
+
+  it "says it when something started between the look and the press" do
+    allow_any_instance_of(PowerRequest).to receive(:submit!) { |request| request.errors.add(:base, "The resize is still running.") && nil }
+    post stop_instance_path(web)
+    expect(text("#stop_dialog [role=alert]")).to eq("The resize is still running.")
+  end
+
+  it "says how it ended, with Retry or Check again" do
+    { { outcome: "not_stopped", why: "a backup is running on it" } => [ "web-1 was not stopped: a backup is running on it. Details", %w[Retry] ],
+      { outcome: "still_on", asked_at: 20.minutes.ago.utc.iso8601(6) } => [ "web-1 was asked to stop but is still running after 10 minutes. It may yet stop. Its power is never cut from here. Details", %w[Retry] ],
+      { asked_at: 20.minutes.ago.utc.iso8601(6) } => [ "web-1 was asked to stop, but the console can't tell whether it did. Details", [ "Check again" ] ] }.each do |facts, shown|
+      power!(**facts)
+      show
+      expect(line).to eq(shown)
+    end
+    post page.at_css("#power_line form")["action"]
+    expect(Run.last).to have_attributes(job_type: "power", parameters: include("look_only" => true, "turn" => "off"), power: { "asked_at" => be_present })
+    show
+    expect(line.first).to eq("Checking whether web-1 is off…")
+    Run.last.update_columns(state: "failed", failure_reason: "still_on", power: { "asked_at" => 20.minutes.ago.utc.iso8601(6), "outcome" => "still_on" })
+    show(dialog: "stop")
+    expect(text("#stop_again")).to eq("The first request may still stop it too.")
+
+    power!(state: "succeeded", outcome: "done", done_at: 1.minute.ago.utc.iso8601)
+    stopped!(at: 1.minute.ago)
+    show
+    expect(line).to eq([ "web-1 is off.", [ "Details" ] ])
+    power!(turn: "on", outcome: "not_started", why: "vSphere refused it")
+    show
+    expect(line).to eq([ "web-1 was not started: vSphere refused it. Details", %w[Retry] ])
+    expect(page.at_css("#power_line form")["action"]).to eq(start_instance_path(web))
+    Run.create!(job_type: "services_restart", state: "running", root: "shop", parameters: { "tenant" => "shop", "instance" => "web-1" }, **Run.starter_columns(operator))
+    show
+    expect([ line.last, text("#start_blocked") ]).to eq([ [ "Details" ], "Start after the services restart" ])
+  end
+
+  it "looks at a start that wasn't seen, and waits its turn behind a check" do
+    stopped!
+    power!(turn: "on", outcome: "not_up", asked_at: 20.minutes.ago.utc.iso8601(6))
+    show
+    post page.at_css("#power_line form")["action"]
+    show
+    expect(line.first).to eq("Checking whether web-1 is running…")
+    Run.where(job_type: "power").delete_all
+    Run.create!(job_type: "size_check", state: "running", root: "shop", parameters: { "tenant" => "shop", "instance" => "web-1" }, **Run.starter_columns(operator))
+    { "off" => "Stop", "on" => "Start" }.each do |turn, word|
+      power!(turn:, state: "queued")
+      show
+      expect(line.first).to eq("#{word} waits for what is running on it")
+    end
+  end
+
+  describe "one stopped from the console" do
+    before { SizeSample.where(name: "web-1").update_all(taken_at: 5.hours.ago) }
+
+    it "shows its health as it was last known, in grey, with when that was read" do
+      stopped!
+      show
+      expect(text("[aria-labelledby=health_heading] .ch span")).to eq("Last read about 3 hours ago, before it stopped")
+      expect(page.css(".hrs .ico").map { _1["class"] }.uniq).to eq([ "ico gry" ])
+      expect(page.css(".hrs .ub .was").size).to eq(1)
+      expect(text("#health_services small")).to eq("As they should be")
+      expect(page.at_css("#needs_you_banner")).to be_nil
+      ServiceCheck.delete_all
+      SizeSample.delete_all
+      show
+      expect(text("[aria-labelledby=health_heading] .ch span")).to eq("Last read about 2 hours ago, before it stopped")
+    end
+
+    it "isn't among what needs the owner, nor is what fails only because it is off; one that went off by itself still is" do
+      stopped!
+      web.update!(fleet_host_id: 7, fleet_liveness: "offline", fleet_read_at: 1.hour.ago)
+      InstanceService.find_by!(name: "web-1").update!(services: { "docker" => {}, "fleet_agent" => {} })
+      %w[docker_read size_check].each { |type| Run.create!(job_type: type, state: "failed", failure_reason: "exit_status", root: "shop", parameters: { "tenant" => "shop", "instance" => "web-1" }, finished_at: 1.hour.ago, **Run.starter_columns(Audit::SYSTEM)) }
+      SizeSample.where(name: "web-1").update_all(taken_at: 9.days.ago)
+      get root_path
+      dump("overview")
+      expect([ text("h1"), page.at_css(".bell-badge") ]).to eq([ "Everything is running well", nil ])
+      expect(page.at_css("#unchecked")).to be_nil
+      expect(page.text).to include("1 off")
+      web.update!(stopped_at: nil)
+      get root_path
+      expect(page.css("#needs_you strong").map(&:text)).to include("web-1 is off")
+    end
+
+    it "still says what was wrong before it stopped" do
+      ServiceCheck.create!(tenant: "shop", name: "web-1", run:, state: "drifted", changed_tasks: 2, checked_at: 150.minutes.ago)
+      stopped!
+      get root_path
+      expect(page.css("#needs_you strong").map(&:text)).to eq([ "web-1's services are out of step" ])
+      show
+      expect(page.at_css("#health_services .ico")["class"]).to eq("ico amb")
+    end
+  end
+end

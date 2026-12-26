@@ -172,6 +172,8 @@ module NeedsYouHelper
     now = [ run.root, needs_you_names.now(run.root, name, since: run.created_at) ]
     instance = needs_you_instances.find { [ _1.tenant, _1.name ] == now }
     return true if instance.nil? || needs_you_made[instance.instance_file]&.after?(run.created_at)
+    # What ran on it since it was stopped fails only because it is off.
+    return true if instance.stopped_here? && run.finished_at&.after?(instance.stopped_at)
     return false unless needs_you_names.renames.any? { _1.from == name } # SQL has looked already
 
     Run.where(job_type: run.job_type, root: run.root, id: (run.id + 1)..).any? do |later|
@@ -278,8 +280,9 @@ module NeedsYouHelper
   end
 
   # What a row of Instances needs attention for, but its backups, which are above.
+  # One stopped from the console is as someone wanted it (INSTANCE-POWER).
   def needs_you_row_troubles(row)
-    state = STATE_TROUBLES[row.state.last]
+    state = STATE_TROUBLES[row.state.last] unless row.instance.stopped_here?
     found = row.chips.flat_map { needs_you_signal_troubles(row, _1, state) }
     found.unshift(Found.new(kind: state, level: row.state.first, instance: row.instance, detail: nil, href: instance_path(row.instance))) if state
     read = row.instance.observed_at
@@ -308,7 +311,7 @@ module NeedsYouHelper
   # hasn't been checked on, ever or lately.
   def needs_you_unchecked
     old = ->(time, after = TenantsList::STALE_AFTER) { time.nil? || time < after.ago }
-    needs_you_rows.select do |row|
+    needs_you_rows.reject { _1.instance.stopped_here? }.select do |row|
       key = [ row.instance.tenant, row.instance.name ]
       services = needs_you_sources.services[key]
       measured = needs_you_sources.sizes.fetch(key, []).to_h { [ _1.subject, _1.latest.taken_at ] }

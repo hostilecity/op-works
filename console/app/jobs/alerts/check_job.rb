@@ -59,7 +59,9 @@ module Alerts
                             "in the last #{fs.days.round} days. At that rate it is full by #{fs.full_at.utc.to_date.iso8601}. Grow the disk or clear space. See the Disks tab on #{name}'s page.")
         key
       end
-      Alert.open.where("key LIKE 'sizes.%'").where.not(key: raised).find_each do |alert|
+      # One stopped from the console isn't measured: what was known of its disks stands.
+      stopped = Instance.current.stopped_here.pluck(:name)
+      Alert.open.where("key LIKE 'sizes.%'").where.not(key: raised).reject { stopped.include?(_1.key.split(".")[1]) }.each do |alert|
         Alerts.resolve!(key: alert.key, body: "#{alert.subject.split(':').first} is no longer expected to fill within 30 days.", now:)
       end
     end

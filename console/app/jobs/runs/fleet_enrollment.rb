@@ -262,7 +262,7 @@ module Runs
     # here never fails the run: the card says when it was last read.
     def read_liveness(log, tenant, name)
       instance = Instance.current.find_by(tenant:, name:)
-      return unless @fleet && instance&.fleet_host_id
+      return unless @fleet && instance&.fleet_host_id && !instance.stopped_here?
 
       host = @fleet.read_host(instance.fleet_host_id)
       instance.update_columns(fleet_liveness: host.liveness || host.enrollment_state, fleet_read_at: Time.current)

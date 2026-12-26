@@ -75,6 +75,10 @@ Rails.application.routes.draw do
     # Reboot (INSTANCE-REBOOT), a worker run with no change; and Check again, which only looks.
     post :reboot, on: :member
     post :check_reboot, on: :member
+    # Stop and Start (INSTANCE-POWER), as Reboot; and Check again, which only looks.
+    post :stop, on: :member
+    post :start, on: :member
+    post :check_power, on: :member
     post :check_services, on: :member
     # The Services tab's marketplace (SERVICES-MARKETPLACE): each opens a change of the VM's services file; install_services
     # retries a requested VM's first install.
