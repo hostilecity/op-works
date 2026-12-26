@@ -9,6 +9,8 @@ module RebootsHelper
 
   # The header's state, in words: the reboot's while it runs or once it isn't known, else the last plan's.
   def instance_header_state(instance)
+    return instance_power.on? ? "Starting" : "Stopping" if instance_powering? && instance_power.run.running?
+
     reboot = instance_reboot
     return "Rebooting" if instance_rebooting? && reboot.run.running?
 

@@ -17,6 +17,8 @@
   <div class="sta"><%= instance_list_status(row) %></div>
   <%= row_menu(instance.name) do %>
     <% if reboot_offered?(instance) %><li><%= link_to "Reboot", reboot_dialog_path(instance) %></li><% end %>
+    <% if instance.power_state == "off" %><% if power_offered?(instance, "on") %><li><%= start_button(instance, form_class: "contents") { "Start" } %></li><% end %>
+    <% elsif power_offered?(instance, "off") %><li><%= link_to "Stop", stop_dialog_path(instance) %></li><% end %>
     <li><%= link_to(instance.protected ? "Resize (grow only)" : "Resize", instance_path(instance, tab: "settings", anchor: "resize_heading")) %></li>
     <li><%= link_to "Services", instance_path(instance, tab: "services") %></li>
     <% if instance.in_git && !instance.protected %><li><%= link_to "Retire", instance_path(instance, tab: "settings", anchor: "retire_heading"), class: "bad" %></li><% end %>

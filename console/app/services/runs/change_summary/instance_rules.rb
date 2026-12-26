@@ -89,10 +89,10 @@ module Runs
         true
       end
 
-      def sizes(action)
+      def sizes(action, name = @name)
         changed = action.changed.map(&:key)
-        both(action, "#{@name}'s vCPU", "num_cpus") if changed.include?("num_cpus")
-        both(action, "#{@name}'s memory", "memory") { memory(_1) } if changed.include?("memory")
+        both(action, "#{name}'s vCPU", "num_cpus") if changed.include?("num_cpus")
+        both(action, "#{name}'s memory", "memory") { memory(_1) } if changed.include?("memory")
       end
 
       # A row of one setting, before and after.

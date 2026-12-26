@@ -25,7 +25,7 @@ module Runs
       change = change_request(run)
       failing_change(change, from: "proposing") do
         restore_power!(change, log) # an instance an earlier run powered off for a Grow, before anything is planned
-        next plan_main(change, run, log) if change.of_main? # an allow list's save: main as it is (ADR 0025)
+        next plan_main(change, run, log) if change.of_main? # an allow list's save, or Put it back: main as it is (ADR 0025, APPLY-MAIN)
         adopt_rename!(change, log)
         next detach_again(change, run, log) if change.detach? && change.pr_number
         next prepare_rules(change, run, log) if change.joined_from && !change.merged?
@@ -356,14 +356,28 @@ module Runs
       in_workspace(run) do |workspace|
         main = clone(log, workspace)
         run.update_columns(commit_sha: main)
+        refuse_unapplied!(change)
         plan = on_main { plan_change(log, workspace, change) }
+        next nothing_to_put_back!(change, log) if as_it_should_be?(change, plan)
+
         refuse_stuck_volumes!(change, plan.new_volume_files)
         run.update_columns(summary: plan.summary)
         next if goes_on?(change, run, plan, log)
 
         waits_for_approval!(change, run, plan, head_sha: main, base_sha: nil, workspace:)
-        log.console("#{plan.summary} #{change.of_main? ? "Main as it is, with allow list #{change.access_list['name']}'s new addresses," : 'Main, with the change merged,'} waits for approval.")
+        log.console("#{plan.summary} #{planned_main(change)} waits for approval.")
       end
+    end
+
+    def planned_main(change)
+      return "Main as it is" if change.puts_back?
+
+      change.of_main? ? "Main as it is, with allow list #{change.access_list['name']}'s new addresses," : "Main, with the change merged,"
+    end
+
+    # Put it back would do a merged change's work without its own checks and order.
+    def refuse_unapplied!(change)
+      change.put_back_refusal&.then { raise Runs::Failure.new("refused", "#{_1.delete_suffix('.')}. Nothing was planned") }
     end
 
     # A legacy tenant's deletion (LEGACY-TENANT-DELETE, ADR 0023 point 3): on main, its folder and state checked and its

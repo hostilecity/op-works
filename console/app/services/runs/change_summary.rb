@@ -29,6 +29,7 @@ module Runs
     include MoveRules
     include RenameRules
     include TenantRules
+    include PutBackRules
     include ServiceRules
 
     # plan: a TerraformPlan or a CombinedPlan, or nil for a services change with no Terraform. services: what a services
@@ -48,6 +49,7 @@ module Runs
       @also = []
       @power_off = plan ? plan.powering_off : []
       @off_already = plan ? plan.off_already : []
+      @found_off = plan ? plan.found_off : []
       @texts = Hash.new { |held, action| held[action] = [] }.compare_by_identity # what each action's rule wrote
       @said = Hash.new { |held, action| held[action] = {} }.compare_by_identity # each setting's words, by side
       @parts = {}.compare_by_identity
@@ -82,10 +84,10 @@ module Runs
 
     # Each kind's rules, by the module that has them. A kind that isn't here describes nothing.
     ABOUT = { "services" => :about_services, "move" => :about_move, "rename" => :about_rename, "tenant" => :about_tenant, "tenant_root" => :about_tenant_root,
-              "access_migrate" => :about_migration }.freeze
+              "access_migrate" => :about_migration, "put_back" => :about_put_back }.freeze
     RULES = { "request" => :request?, "resize" => :resize?, "retire" => :retire?, "volume_add" => :volume_added?, "volume_attach" => :volume_added?, "volume_grow" => :volume_grown?,
               "volume_delete" => :volume_deleted?, "volume_detach" => :volume_detached?, "services" => :tunnel?, "access" => :access?, "access_migrate" => :migrated?, "access_control" => :access_control?,
-              "access_list" => :access_list?, "tenant" => :tenant?, "move" => :move?, "rename" => :rename?, "rebuild" => :rebuild? }.freeze
+              "access_list" => :access_list?, "tenant" => :tenant?, "move" => :move?, "rename" => :rename?, "rebuild" => :rebuild?, "put_back" => :put_back? }.freeze
 
     # What the change is about besides its plan's actions.
     def about = ABOUT.key?(@change.kind) && send(ABOUT.fetch(@change.kind))
@@ -245,6 +247,8 @@ module Runs
 
     # Whether the address is one of the change's own things, so an action listed there isn't from outside the request.
     def own_thing?(address)
+      return true if @change.puts_back? # everything in its root
+
       own = [ *own_access_modules.map { "module.#{_1}." }, "module.#{@name}.", "module.tunnel_#{@name}.", "module.access_control_#{@name}.", "module.access_#{@name}.", "vsphere_virtual_disk.#{@name}_", *(@change.takes_over.keys | @change.leaves_records.keys).map { Generated::TunnelFile.record_address(_1) } ]
       own << %(module.tenant["#{@change.tenant_key}"].) << %(vsphere_host_port_group.tenant["#{@change.tenant_key}"]) if @change.kind == "tenant"
       own.any? { address.start_with?(_1) } || nil
@@ -287,9 +291,10 @@ module Runs
     # one changed on main's behalf is named too. One that is off already
     # stays off, unless it is turned on before the worker gets to it.
     def restarts
-      on = @power_off - @off_already
+      on = @power_off - @off_already - @found_off
       effect("warn", "#{on.to_sentence} #{on.one? ? 'restarts' : 'restart'}") if on.any?
-      @off_already.each { effect("note", "#{_1} is off. If it's turned on before this, it restarts") }
+      @found_off.each { effect("note", "#{_1} is off. It is turned on for this, then off again") }
+      (@off_already - @found_off).each { effect("note", "#{_1} is off. If it's turned on before this, it restarts") }
       @effects.sort_by!.with_index { |found, i| [ %w[warn bad note].index(found["level"]), i ] }
     end
 

@@ -191,7 +191,7 @@ On a throwaway instance: a clean reboot, timed; one with `open-vm-tools` stopped
 
 ## Out of scope
 
-Power off, power on, forced reset, scheduled reboots, rebooting several at once, maintenance mode.
+Power off and power on (built since by [INSTANCE-POWER](instance-power.md)), forced reset, scheduled reboots, rebooting several at once, maintenance mode.
 
 ## Acceptance criteria
 

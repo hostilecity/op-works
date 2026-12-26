@@ -59,7 +59,7 @@ RSpec.describe "Accessibility", type: :system do
 
   # Where to start: what no link leads to from here, or only for an instance with nothing open.
   def screens
-    dialogs = %w[resize rename rebuild move retire reboot].map { instance_path(settled, tab: "settings", dialog: _1) }
+    dialogs = %w[resize rename rebuild move retire reboot stop].map { instance_path(settled, tab: "settings", dialog: _1) }
     [ root_path, instance_path(db), instance_path(db, tab: "settings"), instance_path(db, tab: "disks", dialog: "grow"), *dialogs, tenant_path("shop"), legacy_tenant_path("fleet"), new_tenant_path,
       *%w[cloudflare opnsense github_app fleet_cmdb backup_bucket].map { edit_integration_path(_1) }, *request_steps ]
   end
@@ -80,7 +80,7 @@ RSpec.describe "Accessibility", type: :system do
     return if route[:format] || route[:controller] == "old_paths"
 
     asked = Rack::Utils.parse_query(uri.query)
-    asked.delete("tab") if asked["dialog"].in?(%w[reboot maintenance]) # the same over every tab
+    asked.delete("tab") if asked["dialog"].in?(%w[reboot stop maintenance]) # the same over every tab
     [ route.slice(:controller, :action, :step, :legacy), (route[:id] if route[:controller] == "integrations"), asked.slice("tab", "dialog", "drawer"), asked.keys & %w[edit remove attach grow_volume delete_volume route install] ]
   rescue ActionController::RoutingError
     nil # another method's
