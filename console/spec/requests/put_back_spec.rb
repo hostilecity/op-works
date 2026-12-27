@@ -83,10 +83,16 @@ RSpec.describe "Put it back", :signed_in, type: :request do
       expect(page.at_css("#put_back")).to be_present
     end
 
-    it "says that an instance that is off would be turned on" do
+    it "is offered for one that is off, which is stopped again after it, and not for one that is suspended" do
       db.update!(power_state: "off")
       show(instance_path(db))
-      expect(text("#put_back_stop")).to eq("db-1 is off, and this would turn it on. Start it first.")
+      expect([ page.at_css("#put_back").present?, page.at_css("#put_back_stop") ]).to eq([ true, nil ])
+      expect { post put_back_instance_path(db) }.to change(ChangeRequest, :count).by(1)
+      ChangeRequest.last.update_columns(state: "rejected")
+
+      db.update!(power_state: "suspended")
+      show(instance_path(db))
+      expect(text("#put_back_stop")).to eq("db-1 is suspended, and this would turn it on: power it on or off in ESXi first.")
       expect { post put_back_instance_path(db) }.not_to change(ChangeRequest, :count)
       db.update!(drift: [ { "kind" => "outside", "resource" => "module.db-1.cloudflare_record.this[0]", "setting" => "DNS address", "from" => "10.28.192.6", "to" => "10.28.192.9" } ])
       show(instance_path(db)) # its DNS record isn't it
