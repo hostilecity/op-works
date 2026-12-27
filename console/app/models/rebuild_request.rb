@@ -330,7 +330,9 @@ class RebuildRequest
 
   def services_change = ServicesRequest.new(instance:).pending_change
 
+  # The instance too: what it is said to run may have changed since it was read (Instance#choose_system!, UBI-REQUEST).
   def reset_checks
+    instance.reload
     %i[@generated_values @pending_change @image].each { remove_instance_variable(_1) if instance_variable_defined?(_1) }
   end
 

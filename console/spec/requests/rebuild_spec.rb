@@ -466,6 +466,17 @@ RSpec.describe "Rebuild", :signed_in, type: :request do
       expect(ChangeRequest.where(kind: "rebuild")).to be_empty
     end
 
+    it "stops a rebuild that was checked before the system was said, and opens once that was done" do
+      request = RebuildRequest.new(instance: Instance.find(instance.id))
+      allow(RequestLock).to receive(:take).and_wrap_original do |original|
+        original.call
+        instance.update_columns(family: "ubuntu2604", family_by_hand: true) # by the request it waited for
+      end
+      expect(request.submit!(actor: operator)).to be_nil
+      expect(request.errors[:base]).to eq([ "db-1 is said to run Ubuntu 26.04 LTS, but its guest ID is Debian 13's: it can't be rebuilt until they agree." ])
+      expect(ChangeRequest.where(kind: "rebuild")).to be_empty
+    end
+
     it "stops a failed rebuild that is planned again, at its approval" do
       rebuild
       change.update_columns(state: "failed", pr_number: 42, replan_head_sha: "b" * 40)
