@@ -39,6 +39,7 @@ class ServicesRequest
   validate :changeable
   validate :fixed_kept, if: -> { errors.none? && @fixed_changed }, prepend: true
   validate :services_fit_catalog, if: -> { errors.none? }
+  validate :on_its_system, if: -> { errors.none? }
   validate :console_database_kept, if: -> { errors.none? }
   validate :public_hostnames_free, if: -> { errors.none? }
   validate :secrets_named_well, if: -> { errors.none? }
@@ -532,6 +533,16 @@ class ServicesRequest
     @file = Generated::ServicesFile.new(tenant: instance.tenant, name: instance.name, services:, catalog:)
   rescue ServiceCatalog::Invalid, ArgumentError => e
     errors.add(:base, e.message.upcase_first)
+  end
+
+  # A service this change adds, or whose inputs it changes, must be one that installs on the instance's system (FR-8.7). Taking
+  # one out never needs that. The fleet agent's other reasons are agent_refusal's.
+  def on_its_system
+    services.each do |name, inputs|
+      next if current.key?(name) && current[name].to_h == inputs.to_h
+
+      why = catalog.fetch(name).family_refusal(instance.family) and errors.add(:base, name == ServiceCatalog::FLEET_AGENT ? "#{why}." : "#{catalog.fetch(name).title}: #{why.downcase_first}.")
+    end
   end
 
   # A new route, or a new public hostname of a service, that is an instance's DNS name (HOSTNAME-FIELD).

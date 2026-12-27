@@ -55,6 +55,13 @@ WANTED = {
     "hardened-time": "chrony active", "hardened-firewall": ".*policy drop;.*ufw inactive$",
 }
 
+# The services that Ubuntu instances can have (UBI-ROLES), installed on the clone by the console's own playbook.
+SERVICES = ("Services on the clone, only asked in CI", ["services-check-first", "services-install", "services-again", "services-docker", "services-postgres", "services-backup", "services-after-restart"])
+WANTED |= {
+    "services-install": r"\d+ changed.* \(exit 0\)", "services-again": r"0 changed \(exit 0\)", "services-docker": r"https://download\.docker\.com/linux/ubuntu resolute, runs, waits for the network: enabled$",
+    "services-postgres": r"PostgreSQL 17\.\d+ .*shop_production", "services-backup": r"timer active, age v?\d.*, jq-\d", "services-after-restart": r"PostgreSQL 17\.\d+ .*; failed units: none$",
+}
+
 KEYS = {" ": "spc", "-": "minus", "/": "slash", ".": "dot", "=": "equal", "'": "apostrophe", ";": "semicolon", ":": "shift semicolon", "_": "shift minus"}
 KEYS |= {each: each for each in string.ascii_lowercase + string.digits}
 
@@ -453,6 +460,7 @@ def clone(run, disk, settings, facts):
         failed = re.findall(r"^FAIL  (.*)$", (OUT / "clone.txt").read_text(), re.M)
         facts["check-clone"] = f"fails: {'; '.join(failed)}" if failed else "passes"
         hardened(run, facts)
+        services(run, facts)
         sources(run, facts)
         pro(run, facts)
     except Stop:
@@ -480,6 +488,41 @@ def hardened(run, facts):
     said = ssh(run, "sudo sh -c 'systemctl status --no-pager --lines=15 $(systemctl --failed --no-legend --plain | cut -d\" \" -f1); auditctl -s; ls /etc/ssh/sshd_config.d /etc/netplan /etc/cloud/cloud.cfg.d; ss -tulnH'")[1]
     with open(OUT / "clone.txt", "a") as record:
         record.write(f"\n### the hardened clone after a restart\n{said}\n")
+
+
+def services(run, facts):
+    """Docker, PostgreSQL and its backups, by ansible/playbook.yml as the console's worker runs it, twice, then a restart. No backup is made: that needs the bucket."""
+    ssh(run, "sudo sh -c 'mkdir -p /etc/docker; echo {\\\"registry-mirrors\\\": [\\\"https://mirror.gcr.io\\\"]} > /etc/docker/daemon.json'")  # Docker Hub refuses GitHub's runners at times
+    values = {
+        "ansible_user": "engineer", "ansible_ssh_private_key_file": str(OUT / "key"), "instance_name": "spike-ci",
+        "ansible_ssh_common_args": f"-F none -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile={OUT / 'known_hosts'}",
+        "postgres_app_user": "shop", "postgres_app_databases": ["shop_production"], "postgres_app_password": "{{ lookup('env', 'SHOP_DB_PASSWORD') }}",
+        "backup_agent_method": "pg_dump", "backup_agent_interval": "weekly", "backup_agent_at": "03:00", "backup_agent_databases": ["shop_production"],
+    }
+    listing = {**{role: {"hosts": [run["address"]]} for role in ("docker", "postgres", "backup_agent")}, "_meta": {"hostvars": {run["address"]: values}}}
+    inventory = OUT / "inventory"  # a script, the one kind that ansible/ansible.cfg takes
+    inventory.write_text(f"#!/bin/sh\ncat <<'LISTING'\n{json.dumps(listing)}\nLISTING\n")
+    inventory.chmod(0o700)
+    env = spike.clean_env(ANSIBLE_CONFIG=str(REPO / "ansible/ansible.cfg"), SHOP_DB_PASSWORD=secrets.token_hex(16), OP_WORKS_BACKUP_BUCKET="example", OP_WORKS_BACKUP_WRITER_KEY="{}", OP_WORKS_AGE_RECIPIENT="age1" + "q" * 58)
+    for name, options in (("services-check-first", ["--check"]), ("services-install", []), ("services-again", [])):
+        code, said = output("ansible-playbook", "-i", inventory, REPO / "ansible/playbook.yml", *options, timeout=1200, env=env)
+        facts[name] = f"{spike.changes(said)} (exit {code})"
+        if code:
+            say(said[-3000:])
+    asked = "sudo docker exec postgres psql -U postgres -Atc 'select version()' -c 'select datname from pg_database' | tr '\\n' ' '"
+    facts["services-docker"] = ssh(run, "echo \"$(sed -n 's/^\\(URIs\\|Suites\\): //p' /etc/apt/sources.list.d/docker.sources | tr '\\n' ' ' | sed 's/ $//'), $(sudo docker info > /dev/null 2>&1 && echo runs || echo doesn\\'t run), waits for the network: $(systemctl is-enabled systemd-networkd-wait-online.service)\"")[1].strip()
+    facts["services-postgres"] = ssh(run, asked)[1].strip()
+    facts["services-backup"] = ssh(run, 'echo "timer $(systemctl is-active op-works-backup.timer), age $(age --version), $(jq --version)"')[1].strip()
+    boot = spike.wait_ssh(run)
+    ssh(run, "sudo", "systemctl", "reboot")
+    spike.wait_ssh(run, minutes=5, boot=boot)
+    for _ in range(24):
+        code, said = ssh(run, asked)
+        if "PostgreSQL" in said:
+            break
+        time.sleep(5)
+    failed = ssh(run, "systemctl --failed --no-legend --plain | cut -d' ' -f1")[1].split()
+    facts["services-after-restart"] = f"{said.strip()}; failed units: {', '.join(failed) or 'none'}"
 
 
 def sources(run, facts):
@@ -522,6 +565,7 @@ def questions(run, way):
     run.save(id="ci", started=time.strftime("%Y-%m-%d"), network="a bridge of its own", host=f"not asked: {output('qemu-system-x86_64', '--version')[1].splitlines()[0]}",
              guest_ids=["not asked: only the ESXi host knows"])
     spike.QUESTIONS.append(QUESTION)
+    spike.QUESTIONS.append(SERVICES)
     run.save(iso="ubuntu.iso")
     found = spike.Findings()
     spike.find_iso(found, run)

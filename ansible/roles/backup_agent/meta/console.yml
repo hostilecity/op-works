@@ -7,6 +7,7 @@ title: Database backups
 version: 1
 description: Backs up the instance's PostgreSQL databases to the Backup bucket, by pg_dump on a schedule or by pgBackRest with continuous WAL.
 installed_by: ansible
+platforms: [debian13, ubuntu2604]
 category: databases
 icon: database
 part_of: postgres
