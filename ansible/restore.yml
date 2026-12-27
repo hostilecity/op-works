@@ -231,38 +231,31 @@
           changed_when: true
           when: backup_agent_method == 'pgbackrest'
 
-        # The app's user can't make an extension that only a superuser may, nor set one's comment, which every dump of an extension
-        # does (review R160-4, and of #622). So the dump's own list of what it holds is split in three, in its own
-        # order: the schemas, which an extension may be in; the extensions and their comments; and the rest. pg_restore writes the
-        # commands for each, so no name is read or quoted here.
+        # In parts, since only the superuser may make some extensions, and only an extension's owner may set its comment, which every
+        # dump does (review R160-4, and of #622). pg_restore writes the commands of each, so no name is read or quoted here.
         - name: Sort out what is in the dump
           ansible.builtin.shell:
-            cmd: |
-              docker exec --interactive --user postgres postgres bash -euo pipefail -c '
-                umask 077
-                rm -rf {{ restore_lists }}
-                mkdir {{ restore_lists }}
-                cd {{ restore_lists }}
-                pg_restore --list > all
-                touch schemas extensions rest
-                awk "{ list = \"rest\" }
-                     \$4 == \"SCHEMA\" { list = \"schemas\" }
-                     \$4 == \"EXTENSION\" || (\$4 == \"COMMENT\" && \$5 == \"-\" && \$6 == \"EXTENSION\") { list = \"extensions\" }
-                     /^[0-9]/ { print > list }" all
-              ' < {{ restore_dir }}/restore.dump
+            cmd: >-
+              docker exec --interactive --user postgres postgres bash -euo pipefail -c
+              {{ lookup('ansible.builtin.file', 'sh/restore_lists.sh') | quote }} restore_lists {{ restore_lists }}
+              < {{ restore_dir }}/restore.dump
             executable: /bin/bash
           changed_when: true
 
-        - name: Restore the schemas, the extensions as the superuser, and the rest as the app's user
+        # What is the app's is made by the app's user signed in, never by the superuser in its role (--role): a function of the app's
+        # that runs as rows load, as in a CHECK, a trigger or an index, could leave that role and be the superuser. PostgreSQL's
+        # image asks for no password inside its container.
+        - name: Restore the schemas, the extensions and the rest
           ansible.builtin.shell:
             cmd: >-
               docker exec --interactive --user postgres postgres pg_restore --no-owner {{ restore_privileges }} --exit-on-error
-              --use-list={{ restore_lists }}/{{ item.list }} {{ item.role }} --dbname={{ restore_into }} < {{ restore_dir }}/restore.dump
+              --use-list={{ restore_lists }}/{{ item.list }} --username={{ item.user }} --dbname={{ restore_into }} < {{ restore_dir }}/restore.dump
             executable: /bin/bash
           loop:
-            - {list: schemas, role: "--role={{ postgres_app_user }}"}
-            - {list: extensions, role: ''}
-            - {list: rest, role: "--role={{ postgres_app_user }}"}
+            - {list: schemas, user: "{{ postgres_app_user }}"}
+            - {list: trusted, user: "{{ postgres_app_user }}"}
+            - {list: extensions, user: postgres}
+            - {list: rest, user: "{{ postgres_app_user }}"}
           loop_control:
             label: "{{ item.list }}"
           changed_when: true
