@@ -35,12 +35,16 @@ if [ -n "$reach" ]; then
   exit 0
 fi
 
-# 0: done; 2: done with recoverable errors (warnings), which pass; 1: an error, with cloud-init's own words.
+# 0: done; 2: done with recoverable errors (warnings), which pass and are reported; 1: an error. In cloud-init's own words.
+said() { clean "$(cloud-init status --format json 2>/dev/null | python3 -c "$1" 2>/dev/null)"; }
 cloud_init=ok
+warnings=""
 cloud-init status --wait >/dev/null 2>&1
 case $? in
-  0 | 2) ;;
-  *) cloud_init="$(clean "cloud-init failed: $(cloud-init status --format json 2>/dev/null | python3 -c 'import json, sys; print("; ".join(json.load(sys.stdin).get("errors", [])) or "no error given")' 2>/dev/null)")" ;;
+  0) ;;
+  2) warnings="$(said 'import json, sys; print("; ".join(text for each in json.load(sys.stdin).get("recoverable_errors", {}).values() for text in each))')"
+    warnings="$${warnings:-it gave no reason}" ;;
+  *) cloud_init="$(clean "cloud-init failed: $(said 'import json, sys; print("; ".join(json.load(sys.stdin).get("errors", [])) or "no error given")')")" ;;
 esac
 
 # The root filesystem must have grown to the test disk, less what the partition table and the filesystem keep.
@@ -56,4 +60,18 @@ elif ! out="$(/root/fleet-verify.sh 2>&1)"; then
   agent="$(clean "$(printf '%s' "$out" | tail -n 1)")"
 fi
 
-report "{\"started\":\"ok\",\"cloud_init\":\"$cloud_init\",\"disk\":\"$disk\",\"agent\":\"$agent\"}"
+# A signature and a certificate need the right time, which a VM that can't reach its time servers doesn't have (OQ-13).
+if [ "$agent" != ok ] && [ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null)" = no ]; then
+  agent="$(clean "the clock isn't set by its time source yet, so check that first: $agent")"
+fi
+
+# The image against its family's baseline (UBI-GATES), as one line that says "ok" or what differs. Whatever becomes of it, the
+# other gates are reported.
+more=""
+if [ -n "${baseline}" ]; then
+  baseline="$(timeout -k 5 120 python3 -I /root/check-baseline.py /root/baseline.json 2>&1 | tail -n 1)"
+  more=",\"baseline\":\"$(clean "$${baseline:-the check didn't finish}")\""
+fi
+[ -z "$warnings" ] || more="$more,\"warnings\":\"$warnings\""
+
+report "{\"started\":\"ok\",\"cloud_init\":\"$cloud_init\",\"disk\":\"$disk\",\"agent\":\"$agent\"$more}"

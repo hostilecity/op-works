@@ -46,6 +46,17 @@ variable "guest_id" {
   default     = "debian11_64Guest"
 }
 
+variable "baseline" {
+  description = "The image's family (console/config/image_families.yml): the VM is compared with images/baselines/<family>.yml, the baseline gate. Null: it isn't."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.baseline == null || can(regex("^[a-z][a-z0-9]{1,15}$", var.baseline))
+    error_message = "baseline is an image family's key, such as ubuntu2604."
+  }
+}
+
 variable "archives" {
   description = "Where the family's installer and apt get their packages, as <host>:<port>, for a check of the network (check_preseed). The default is Debian's."
   type        = list(string)

@@ -70,6 +70,12 @@ variable "test_reach" {
   }
 }
 
+variable "test_baseline" {
+  description = "For the image test boot only (UBI-GATES): the script that compares the VM with its image family's baseline, and that baseline as JSON. Null: the report has no baseline gate."
+  type        = object({ script = string, expected = string })
+  default     = null
+}
+
 variable "volumes" {
   description = "The instance's volumes at creation, by name, each with its SCSI unit (VOLUME-DISKS, ADR 0017): at first boot each is formatted only when blank, mounted by label at /srv/<name> with nofail, and grown to its disk, by the script the volumes Ansible step runs later."
   type        = map(number)
@@ -93,6 +99,8 @@ locals {
     version_regex = replace(var.fleet_agent_version, ".", "\\.")
     server_url    = var.fleet_server_url
   }) : ""
+
+  baseline = local.test ? var.test_baseline : null
 }
 
 output "guestinfo" {
@@ -106,12 +114,16 @@ output "guestinfo" {
       admin_user              = var.admin_user
       ssh_keys                = var.ssh_keys
       fleet_verify_script_b64 = local.verify_script == "" ? "" : base64encode(local.verify_script)
+      # Compressed: what the host gives the guest in one value has a limit of 64 KB.
+      baseline_script_gz      = local.baseline == null ? "" : base64gzip(local.baseline.script)
+      baseline_expected_gz    = local.baseline == null ? "" : base64gzip(local.baseline.expected)
       volume_script_b64       = local.volume_script_b64
       volumes                 = [for name, unit in var.volumes : { name = name, unit = unit }]
       test_script_b64 = local.test ? base64encode(templatefile("${path.module}/templates/test-boot.sh.tftpl", {
         disk_gb       = coalesce(var.test_disk_gb, 0)
         agent_version = var.fleet_agent_version == null ? "" : var.fleet_agent_version
         reach         = join(" ", var.test_reach)
+        baseline      = local.baseline == null ? "" : "yes"
       })) : ""
     })
   }

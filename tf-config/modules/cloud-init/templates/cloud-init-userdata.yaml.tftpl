@@ -74,6 +74,17 @@ write_files:
     encoding: b64
     content: ${fleet_verify_script_b64}
 %{ endif ~}
+%{ if baseline_script_gz != "" ~}
+  # The test boot's baseline gate (UBI-GATES): what this VM is compared with, and what compares it.
+  - path: /root/check-baseline.py
+    permissions: "0700"
+    encoding: gz+b64
+    content: ${baseline_script_gz}
+  - path: /root/baseline.json
+    permissions: "0600"
+    encoding: gz+b64
+    content: ${baseline_expected_gz}
+%{ endif ~}
 %{ if test_script_b64 != "" ~}
   # The image test boot (P3-GATES, ADR 0014): once cloud-init has finished, a unit checks the gates and reports them
   # through guestinfo, which the worker reads over the vSphere API.

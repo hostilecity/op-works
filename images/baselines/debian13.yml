@@ -1,0 +1,14 @@
+# What a Debian 13 image is held to by the test boot's baseline gate (UBI-GATES, images/check-baseline.py): the same as
+# fleet-security's baseline, which its hosts are compared with once they are enrolled. Copied by hand (UBI-FLEET): when
+# fleet-security's file changes, compare the two, change this one, and set commit to the one compared with.
+fleet: server/config/baselines/debian-13.yml
+commit: 5b0c9903b968cb3c9e42fd132af300622c0ddb8b
+
+# Debian is held to its package sources only.
+apt:
+  hosts: [deb.debian.org, security.debian.org]
+  suites: [trixie, trixie-updates, trixie-security, trixie-backports]
+  components: [main, contrib, non-free, non-free-firmware]
+  vendor_repositories:
+    - { name: Docker, host: download.docker.com, suite: trixie, components: [stable] }
+    - { name: PostgreSQL PGDG, host: apt.postgresql.org, suite: trixie-pgdg, components: [main] }

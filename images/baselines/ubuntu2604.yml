@@ -1,0 +1,23 @@
+# What an Ubuntu 26.04 image is held to by the test boot's baseline gate (UBI-GATES, images/check-baseline.py): the same as
+# fleet-security's baseline, which its hosts are compared with once they are enrolled. Copied by hand (UBI-FLEET): when
+# fleet-security's file changes, compare the two, change this one, and set commit to the one compared with.
+fleet: server/config/baselines/ubuntu-26.04.yml
+commit: 5b0c9903b968cb3c9e42fd132af300622c0ddb8b
+
+apt:
+  hosts: [archive.ubuntu.com, security.ubuntu.com, ports.ubuntu.com]
+  suites: [resolute, resolute-updates, resolute-security]
+  components: [main, restricted, universe]
+  vendor_repositories:
+    - { name: Docker, host: download.docker.com, suite: resolute, components: [stable] }
+    - { name: PostgreSQL PGDG, host: apt.postgresql.org, suite: resolute-pgdg, components: [main] }
+
+# Beyond its package sources. An image is never attached to Ubuntu Pro (ADR 0022), so fleet-security's Pro sources aren't here.
+system:
+  distribution: ubuntu
+  version_id: "26.04"
+  kernel: linux-generic # and no -hwe- package
+  needrestart_mode: l
+  # Where updates may install by themselves from: never resolute-updates (owner, 2026-12-25).
+  automatic_updates: { origin: Ubuntu, suites: [resolute-security, resolute] }
+  swap: /swapfile # what modules/cloud-init makes, and no other (owner, 2026-12-25)
