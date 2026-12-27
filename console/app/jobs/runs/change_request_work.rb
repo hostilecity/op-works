@@ -358,8 +358,9 @@ module Runs
 
     # Put it back (APPLY-MAIN) applies main as it is to its whole root, so its plan is only refused what no plan may do
     # unasked. It never deletes, replaces or forgets anything, never makes an instance or a disk (one that is gone would come back
-    # empty), and never touches an instance that is off, which the provider turns on once it has changed it. The
-    # disks, the protected and the console's own instance were looked at before this.
+    # empty), and never touches one that is suspended, which the provider would wake. One that is off is turned on for it and
+    # stopped again, as by any change (INSTANCE-POWER). The disks, the protected and the console's own instance were looked at
+    # before this.
     MADE_EMPTY = %w[vsphere_virtual_machine vsphere_virtual_disk].freeze
 
     def refuse_put_back_plan!(plan, change)
@@ -370,8 +371,8 @@ module Runs
       what = "putting #{Tenants::Roots.label(change.root)} back only changes what is there"
       raise Runs::Failure.new("refused", "#{what}, but the plan would #{wrong.first(3).to_sentence}: nothing was changed") if wrong.any?
 
-      off = plan.updated_while_off
-      raise Runs::Failure.new("refused", "#{off.to_sentence} #{off.one? ? 'is' : 'are'} off, and this would turn #{off.one? ? 'it' : 'them'} on: start #{off.one? ? 'it' : 'them'} first, then put it back. Nothing was changed") if off.any?
+      asleep = plan.updated_while_suspended
+      raise Runs::Failure.new("refused", "#{TenantDifferences.asleep_words(asleep)}, then put it back. Nothing was changed") if asleep.any?
     end
 
     # Nothing left to put back: somebody did, or it never was a difference.

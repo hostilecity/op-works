@@ -24,7 +24,7 @@ Implementation details for the GitHub issue with this key. Requirements: FR-8.1,
       template: ubuntu2604.pkr.hcl
       support_ends: 2031-05-31      # standard security maintenance, main only
       enabled: false                # until UBI-GATES passes on the homelab
-      fleet_agent_since: null       # set when fleet-cmdb releases UB-AGENT-INSTALL (#381)
+      fleet_agent_since: "0.2.0"    # the first release whose installer accepts Ubuntu 26.04 (fleet-security #381)
   ```
   Each key must match `^[a-z][a-z0-9]{1,15}$`, and its template must exist in `images/`. Version prefixes are the keys.
 - **`images.family` column**, not null, with a check constraint against the known keys. The migration sets `debian13` on every existing row. `debian_version` becomes `os_version` (the point release: `13.2.0` or `26.04.1`), kept in place under a rename migration.

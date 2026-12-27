@@ -20,8 +20,15 @@ class TenantDifferences
   # The changes that can be tried again once this is put back, whatever the plans since have found.
   def waiting = (@waiting ||= ChangeRequest.where(state: "failed", put_back_root: @tenant.key).order(:id).select { _1.replan? && !PutBackFirst.done?(_1) })
 
-  # The names of the instances that are off, and whose VM would be changed, which turns it on.
-  def turned_on = instances.select { |instance, rows| instance.power_state.in?(%w[off suspended]) && rows.any? { _1["resource"].to_s.include?(".vsphere_virtual_machine.") } }.keys.map(&:name)
+  # The names of the instances that are suspended, and whose VM would be changed, which wakes it. One that is off is turned on
+  # for it and stopped again (INSTANCE-POWER).
+  def asleep = instances.select { |instance, rows| instance.power_state == "suspended" && rows.any? { _1["resource"].to_s.include?(".vsphere_virtual_machine.") } }.keys.map(&:name)
+
+  # Why they are in the way, and what to do first: the console wakes none that is suspended, and powering one off loses its saved memory.
+  def self.asleep_words(names)
+    them = names.one? ? "it" : "them"
+    "#{names.to_sentence} #{names.one? ? 'is' : 'are'} suspended, and this would turn #{them} on: power #{them} on in ESXi first"
+  end
 
   # An instance's rows that Put it back is for. One that git or vSphere doesn't have is made or removed by a change of its own.
   def self.of(instance)
