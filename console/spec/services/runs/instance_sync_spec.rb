@@ -103,6 +103,14 @@ RSpec.describe Runs::InstanceSync do
     plan = Struct.new(:instances).new([ vm.("fromimage", "/rails/storage/images/u.ova"), vm.("early", "/rails/storage/images/first.ova"), vm.("byhand", "/elsewhere/x.ova") ])
     sync(with: plan)
     expect(Instance.where(name: %w[fromimage early byhand]).pluck(:name, :family).to_h).to eq("fromimage" => "ubuntu2604", "early" => "debian13", "byhand" => nil)
+    # Kept as said by hand (UBI-REQUEST), until another one is made under its name.
+    byhand = Instance.find_by!(name: "byhand")
+    byhand.choose_system!("debian13", actor: operator)
+    sync(with: plan)
+    expect(byhand.reload.family).to eq("debian13")
+    byhand.update!(removed_at: Time.current)
+    sync(with: plan)
+    expect(byhand.reload.family).to be_nil
   end
 
   it "protects the console's own VM when it first sees it" do

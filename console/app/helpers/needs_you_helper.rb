@@ -37,7 +37,8 @@ module NeedsYouHelper
         Group.new(key: "tenant", title: "Tenant waiting for you", items: needs_you_tenants),
         Group.new(key: "apply", title: "Needs attention", items: needs_you_changes),
         Group.new(key: "runs", title: "Checks and backups that failed", items: needs_you_failed_runs),
-        *needs_you_instance_groups
+        *needs_you_instance_groups,
+        Group.new(key: "systems", title: "Support that ends", items: needs_you_systems)
       ]
       NeedsYou.new(groups: groups.reject { _1.items.empty? })
     end
@@ -81,6 +82,16 @@ module NeedsYouHelper
                detail: assign ? "OPNsense refused the assignment" : why, href: assign ? tenant_path(tenant.name, anchor: "assign") : tenant_path(tenant.name, tab: "settings", anchor: "delete"), action: assign ? "Assign" : "Open",
                brief: assign ? [ "Finish setting up #{tenant.name}", "Its network interface needs you", "Assign" ] : [ why ? "Tenant #{tenant.name}: #{step.downcase_first}" : "Tenant #{tenant.name} waits for you", why || step, "Open" ])
     end + needs_you_unprepared
+  end
+
+  # A system that instances run and whose support ends soon or has ended, once for all of them (UBI-REQUEST; owner,
+  # 2026-12-27; mockup ubi-support-overview.html).
+  def needs_you_systems
+    running = needs_you_instances.group_by { ImageFamilies[_1.family] }
+    ImageFamilies.all.values.select { running.key?(_1) && _1.support_warning }.map do |family|
+      names = running.fetch(family).map(&:name)
+      Item.new(level: family.supported? ? :warn : :fail, title: "Support for #{family.label} #{family.support_warning}", detail: needs_you_names_of(names), href: instances_path(os: family.key), action: names.one? ? "See it" : "See them")
+    end
   end
 
   # As Tenants says it: Not ready yet.

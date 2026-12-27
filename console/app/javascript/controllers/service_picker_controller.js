@@ -51,6 +51,7 @@ export default class extends Controller {
       add(card.dataset.name, card.dataset.title)
     })
     this.boxTargets.forEach((box) => {
+      if (box.closest(".gated")) return // the instance's system doesn't have it
       const name = box.closest("[data-service-picker-target=card]").dataset.name
       const chosen = box.dataset.chosen === "true"
       const by = chosen ? null : needed[name]

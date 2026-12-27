@@ -149,15 +149,11 @@ class RebuildRequest
     new(instance:).status&.then { _1.change.nil? } || false
   end
 
-  # The image it is rebuilt on: its family's promoted one ({ label:, ovf_path: }); before any is, Request instance's
-  # configured default for the family it requests; else nil.
+  # The image it is rebuilt on, as Request instance has it for its family ({ label:, ovf_path: }), or nil.
   def image
     return @image if defined?(@image)
 
-    promoted = family && Image.offered(family)
-    @image = if promoted then { label: promoted.version, ovf_path: promoted.ova_path }
-    elsif family && family == VmRequest::FAMILY then VmRequest.image.presence
-    end
+    @image = (VmRequest.image(family)&.except(:built_at) if family)
   end
 
   # Its OS family: its image's, else the one family its guest ID names.

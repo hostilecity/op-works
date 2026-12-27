@@ -74,6 +74,17 @@ class Instance < ApplicationRecord
     end
   end
 
+  # Says what it runs, for one whose image family isn't known (UBI-REQUEST), audited. A known one is never changed: false.
+  def choose_system!(family, actor:)
+    with_lock do
+      next false if ImageFamilies[self.family] || ImageFamilies[family].nil?
+
+      update!(family:)
+      Audit.record(actor:, action: Audit::Actions::INSTANCE_SYSTEM_CHOSEN, target: self, changes: { "system" => [ nil, ImageFamilies.fetch(family).label ] })
+      true
+    end
+  end
+
   # The records keyed by tenant that follow a VM moved into another tenant (ADR 0023 point 5, step 5): besides its row.
   MOVED_RECORDS = [ "InstanceService", "BackupCheck", "ServiceCheck", "SizeSample", "PostgresRead" ].freeze
 

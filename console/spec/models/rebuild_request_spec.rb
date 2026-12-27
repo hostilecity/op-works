@@ -77,7 +77,10 @@ RSpec.describe RebuildRequest do
   it "takes the family's promoted image, its configured default before any, and refuses without one" do
     expect(described_class.new(instance:).image).to eq(label: "debian13-2026-w51", ovf_path: new_image)
     Image.update_all(promoted_at: nil)
-    expect(described_class.new(instance:).image).to eq(VmRequest.image)
+    expect(described_class.new(instance:).image).to be_nil # none configured
+    allow(Rails.configuration.x.console).to receive(:[]).and_call_original
+    allow(Rails.configuration.x.console).to receive(:[]).with(:default_image).and_return({ label: "first", ovf_path: old_image })
+    expect(described_class.new(instance:).image).to eq(label: "first", ovf_path: old_image)
     instance.update!(guest_id: "otherGuest")
     expect(refusal).to eq("db-1's OS family isn't known: there is no current image to rebuild it on.")
     allow(VmRequest).to receive(:image).and_return({ label: "x", ovf_path: "relative.ova" })

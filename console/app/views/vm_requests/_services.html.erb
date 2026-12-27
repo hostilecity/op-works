@@ -8,6 +8,9 @@
 <section class="rs-panel" aria-labelledby="step_heading" data-controller="service-picker">
   <div class="rs-sec">
     <h2 id="step_heading">Services</h2>
+    <% if (dropped = @request.dropped).any? %>
+      <div class="act-line warn" role="status" id="services_dropped"><%= status(:warn, "") %><span class="msg"><%= request_dropped_words(dropped) %></span></div>
+    <% end %>
     <%= request_errors(request_problems(:services), id: "vm_request_services_error") if cards.empty? %>
     <% if cards.empty? %>
       <p class="hint" id="no_services">No services yet. <%= link_to "Refresh on Instances", instances_path, target: "_blank", rel: "noopener", class: "text-primary underline" %></p>

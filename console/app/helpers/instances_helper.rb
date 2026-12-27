@@ -90,24 +90,25 @@ module InstancesHelper
     [ [ instance.num_cpus, "vCPU" ], [ "#{instance.memory_gb} GB", "Memory" ], [ instance.disk_gb ? "#{instance.disk_gb} GB" : "—", "Disk" ] ]
   end
 
-  # What it runs, and under it how old its image is, or that its support has ended. newer: whether its family's current
+  # What it runs, and under it how old its image is, or that its support ends soon or has ended. newer: whether its family's current
   # image is a newer one, where the page knows, as its Settings tab says.
   def instance_system(instance, images, newer: false)
-    name, words, bad = instance_system_words(instance, images, newer:)
-    safe_join([ name, (tag.small(words, class: ("bad" if bad)) if words) ].compact, " ")
+    name, words, css = instance_system_words(instance, images, newer:)
+    safe_join([ name, (tag.small(words, class: css) if words) ].compact, " ")
   end
 
-  # [ its name, the words under it or nil, whether they are bad news ].
+  # [ its name, the words under it or nil, their class when they are a warning ].
   def instance_system_words(instance, images, newer: false)
     family = ImageFamilies[instance.family]
     built = images[instance.ovf_path]&.built_at
     weeks = ((Time.current - built) / 1.week).floor if built
-    return [ family.label, "Support ended", true ] if family && !family.supported?
+    return [ family.label, "Support ended", "bad" ] if family && !family.supported?
+    return [ family.label, "Support #{family.support_warning}", "ends" ] if family&.ending?
 
     words = if newer then "Update available"
     elsif weeks then weeks.zero? ? "This week's image" : "#{pluralize(weeks, 'week')} old"
     end
-    [ family&.label || "Unknown", words, false ]
+    [ family&.label || "Unknown", words, nil ]
   end
 
   # A row's status, a link when it is acted on elsewhere than at the top of the instance's page.
@@ -144,7 +145,7 @@ module InstancesHelper
   # Network card, its rules its tenant's.
   INSTANCE_TABS = { "overview" => "Overview", "services" => "Services", "disks" => "Disks", "settings" => "Settings" }.freeze
   ACTION_TABS = { "install_service" => "services", "change_backups" => "postgres", "check_backups" => "postgres", "restore" => "postgres",
-                  "resize" => "settings", "retire" => "settings", "move" => "settings", "rename" => "settings", "rebuild" => "settings" }.freeze
+                  "choose_system" => "settings", "resize" => "settings", "retire" => "settings", "move" => "settings", "rename" => "settings", "rebuild" => "settings" }.freeze
 
   # The page's marketplace, read once per request.
   def instance_marketplace(instance = @instance) = (@instance_marketplace ||= ServiceMarketplace.new(instance, request: @services_request || ServicesRequest.new(instance:)))

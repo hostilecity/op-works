@@ -1,7 +1,11 @@
 # Request instance (P2-REQUEST, FR-2.2, AC-2.1; REQUEST-STEPS, mockups request-steps-*.html): what its four steps were given
 # (InstanceDraft keeps it between them), checked, and turned into a change request with one generated file
-# (ChangeRequest.propose!). Name, tenant, size from the catalog or custom, disk, and services. The image is the default
-# (Phase 3 brings choices).
+# (ChangeRequest.propose!). Operating system, name, tenant, size from the catalog or custom, disk, and services.
+#
+# Its operating system, an image family (UBI-REQUEST, FR-8.5, ADR 0020), comes first, and none is chosen for the person
+# (OQ-14). A family that is off isn't there; one without an image, or past its support, is but can't be chosen. Nothing
+# else of the step is asked, or checked, until one is. The image is the family's default when the request is sent, and the
+# request keeps it (owner, 2026-12-27). A service the family doesn't have isn't offered, and goes when the family changes.
 #
 # Each problem belongs to one step (step_of), and check(steps) looks for those of some steps alone, so a step doesn't
 # complain of a later one. A problem says where it is: row and field for a volume; service and input for a card; fix, what
@@ -39,8 +43,6 @@ class VmRequest
   include SizeFields
 
   CUSTOM = SizeFields::CUSTOM
-  # The family requests create VMs in until the OS choice arrives (UBI-REQUEST): Debian 13, the one that builds.
-  FAMILY = "debian13".freeze
   # The most volumes an instance takes: one per SCSI unit a volume can have.
   MAX_VOLUMES = Generated::InstanceFile::VOLUME_UNITS.size
 
@@ -50,6 +52,7 @@ class VmRequest
   FIRST_ZONES = 4
   ZONES_UNSEARCHED = 5
 
+  attribute :family, :string # an image family's key, or blank until one is chosen
   attribute :tenant, :string # the new tenant's key, which is its name
   attribute :name, :string
   attribute :dns_zone, :string
@@ -64,7 +67,7 @@ class VmRequest
   attribute :not_names, default: -> { [] } # secret inputs ("role.input") given something that can't be a secret's name
 
   # Where a problem's attribute is put right. RequestLock's own refusals are on base.
-  STEP_OF = { tenant: "instance", name: "instance", dns_zone: "instance", size: "instance", vcpus: "instance", memory_gb: "instance", disk_gb: "instance", capacity: "instance",
+  STEP_OF = { family: "instance", tenant: "instance", name: "instance", dns_zone: "instance", size: "instance", vcpus: "instance", memory_gb: "instance", disk_gb: "instance", capacity: "instance",
               accept_warning: "instance", image: "instance", access: "instance", volumes: "volumes", accept_volumes: "volumes", services: "services", base: "review" }.freeze
 
   # What Review showed isn't what would be requested now: another tab's save, a new image, a changed size.
@@ -75,13 +78,13 @@ class VmRequest
     def initialize(state:, row: nil, name: nil) = super
   end
 
-  with_options if: -> { checking?("instance") } do
+  validate :image_is_set, :family_is_offered, if: -> { checking?("instance") }
+  with_options if: -> { checking?("instance") && family.present? } do
     validates :tenant, inclusion: { in: ->(_) { Tenants::Roots.tenants }, message: ->(request, _) { request.unknown_tenant } }
     validate :tenant_has_room
     validate :name_is_free
     validate :dns_zone_is_offered
     validate :size_is_known
-    validate :image_is_set
     validate :console_can_sign_in
     validate :fits_capacity
   end
@@ -104,16 +107,31 @@ class VmRequest
   # The problems found on a step.
   def problems_on(step) = errors.select { self.class.step_of(_1) == step }
 
-  # The family's promoted image (FR-3.3), else console.yml's default_image from before the first promotion, which is
-  # Debian 13's.
-  def self.image(family = FAMILY)
-    promoted = Image.offered(family)
-    return { label: promoted.version, ovf_path: promoted.ova_path } if promoted
+  # What a new VM of the family is made from ({ label:, ovf_path:, built_at: }), or nil: its promoted image (FR-3.3), else
+  # console.yml's default_image from before the first promotion. None while the family is off.
+  def self.image(family)
+    return unless ImageFamilies[family]&.enabled?
 
-    Rails.configuration.x.console[:default_image].to_h.symbolize_keys.slice(:label, :ovf_path)
+    promoted = Image.offered(family)
+    return { label: promoted.version, ovf_path: promoted.ova_path, built_at: promoted.built_at } if promoted
+    return unless family == ImageFamilies::DEFAULT_IMAGE
+
+    configured = Rails.configuration.x.console[:default_image].to_h.symbolize_keys
+    { label: configured[:label], ovf_path: configured[:ovf_path], built_at: nil } if configured[:ovf_path].to_s.match?(Generated::InstanceFile::IMAGE)
   end
 
-  def self.image_set? = image[:ovf_path].to_s.match?(Generated::InstanceFile::IMAGE)
+  # Whether a VM of any family can be made.
+  def self.image_set? = ImageFamilies.enabled.any? { family_refusal(_1.key).nil? }
+
+  # Why a VM of the family can't be requested, or nil.
+  def self.family_refusal(key)
+    family = ImageFamilies[key] or return "#{key} isn't an operating system here."
+
+    family.closed || ("#{family.label} has no image yet." unless image(key))
+  end
+
+  # Its image, or nil.
+  def image = (@image ||= self.class.image(family))
 
   # The Services step's fields: selected ({ role => "1" }), inputs ({ role => { input => text } }) and backups (method,
   # interval, at), as ServicesRequest takes them.
@@ -149,16 +167,14 @@ class VmRequest
     catalog.cards.select { _1.ansible? && !_1.tunnel? && !_1.runner? }.sort_by { [ ServiceCatalog::CATEGORIES.keys.index(_1.category) || 99, _1.title ] }
   end
 
-  # Why the step doesn't offer entry for the VM's image family, or nil (ADR 0020): the fleet agent where no agent release
-  # supports the family.
-  def self.gated(entry) = entry.family_refusal(FAMILY)
+  # Why the step doesn't offer entry for the VM's image family, or nil (ADR 0020).
+  def gated(entry) = entry.family_refusal(family.presence)
 
   # The services ticked, which Ansible installs, where the family allows them.
-  def chosen
-    return [] unless catalog
+  def chosen = ticked.reject { gated(_1) }.map(&:name)
 
-    Array(@service_selected).select { (entry = catalog.entries[_1]) && entry.card? && entry.ansible? && !entry.tunnel? && !entry.runner? && self.class.gated(entry).nil? }
-  end
+  # Those ticked that it doesn't: chosen for another system, and gone with it once Services is saved.
+  def dropped = ticked.select { gated(_1) }
 
   # The dependencies the services ticked add: { role => the titles of the services that need it }.
   def locked
@@ -201,7 +217,7 @@ class VmRequest
 
   # The fleet agent releases the step offers, the latest first (Integrations::FleetReleases, owner 2026-12-17), read once;
   # none, saying why, while fleet-cmdb isn't set up.
-  def agent_releases = (@agent_releases ||= Integrations::FleetReleases.for_install(family: FAMILY))
+  def agent_releases = (@agent_releases ||= Integrations::FleetReleases.for_install(family: family.presence))
 
   def name = super.to_s.strip.downcase
 
@@ -322,7 +338,7 @@ class VmRequest
       raise Changed unless review.fingerprint == seen && draft.request.review.fingerprint == seen
 
       values = { "name" => name, "network" => Generated::InstanceFile::TENANT, "num_cpus" => resources[:vcpus], "memory_mb" => resources[:memory_gb] * 1024, "disk_gb" => resources[:disk_gb],
-                 "guest_id" => ImageFamilies.fetch(FAMILY).guest_id, "dns_zone" => chosen_zone, "dns_name" => name, "image_ovf" => self.class.image[:ovf_path],
+                 "guest_id" => ImageFamilies.fetch(family).guest_id, "dns_zone" => chosen_zone, "dns_name" => name, "image_ovf" => image[:ovf_path],
                  "disk_label" => Generated::InstanceFile::CREATED_DISK_LABEL, # created from the image (VM-ONE-SHAPE)
                  "disk_uuid" => true, # disk.EnableUUID from the start, so a first volume needn't power it off (ADR 0017)
                  # A static MAC address of its own, which every rebuild keeps (VOLUME-REBUILD; owner, 2026-12-21).
@@ -385,6 +401,12 @@ class VmRequest
 
   private
 
+  def ticked
+    return [] unless catalog
+
+    Array(@service_selected).filter_map { catalog.entries[_1] }.select { |entry| entry.card? && entry.ansible? && !entry.tunnel? && !entry.runner? }
+  end
+
   def checking?(step) = @checking.nil? || @checking.include?(step)
 
   # A service's placeable paths on a volume, by its name, for the services file: one on the system disk is left out.
@@ -403,6 +425,7 @@ class VmRequest
   def reset_checks
     super if defined?(super)
     @tenant_record = nil
+    @image = nil
     @name_holder = nil
     @zones = nil
     @volumes_of = nil
@@ -596,6 +619,13 @@ class VmRequest
 
   def image_is_set
     errors.add(:image, "No image is set up to make an instance from", fix: :images) unless self.class.image_set?
+  end
+
+  def family_is_offered
+    return if errors.include?(:image)
+
+    refusal = self.class.family_refusal(family) if family.present?
+    errors.add(:family, refusal ? "#{refusal} Choose another" : "Choose an operating system") if family.blank? || refusal
   end
 
   def fits_capacity

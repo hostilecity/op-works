@@ -67,6 +67,8 @@ Rails.application.routes.draw do
       post "disks/:volume_id/grow" => "instance_disks#grow_volume", as: :grow_attached_volume
       post "disks/:volume_id/detach" => "instance_disks#detach", as: :detach_volume
     end
+    # What it runs, for one the console doesn't know it of (UBI-REQUEST): saved at once.
+    post :choose_system, on: :member
     # Resize and Retire (P2-RESIZE-RETIRE): each opens a change request.
     post :resize, on: :member
     post :retire, on: :member

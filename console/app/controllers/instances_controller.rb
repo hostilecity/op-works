@@ -7,8 +7,8 @@ class InstancesController < ApplicationController
   include ShowsTenantPage
 
   before_action -> { refuse_unknown_tenant(instances_path) }
-  before_action :load_instance, only: %i[show rename resize retire rebuild rebuild_volumes move reboot check_reboot stop start check_power check_services install_service edit_service remove_service install_services check_approve_services expose unexpose change_backups sizes check_backups refresh_tunnel tunnel_route maintenance test_restore restore refresh_runner restart_runner restart_services refresh_docker prune_docker container_logs]
-  before_action -> { response.headers["Cache-Control"] = "no-store" }, only: %i[show rename resize retire rebuild move restore]
+  before_action :load_instance, only: %i[show choose_system rename resize retire rebuild rebuild_volumes move reboot check_reboot stop start check_power check_services install_service edit_service remove_service install_services check_approve_services expose unexpose change_backups sizes check_backups refresh_tunnel tunnel_route maintenance test_restore restore refresh_runner restart_runner restart_services refresh_docker prune_docker container_logs]
+  before_action -> { response.headers["Cache-Control"] = "no-store" }, only: %i[show choose_system rename resize retire rebuild move restore]
   before_action :refuse_console_replace, only: :restore # before it asks for a name or a code
   before_action :refuse_restore_time, only: :restore # the same
   # Replacing a database (SERVICE-TABS-POSTGRES, FR-5.4): its name typed, checked before the code so a wrong name doesn't
@@ -297,6 +297,18 @@ class InstancesController < ApplicationController
     return render(:show, status: :unprocessable_content) unless change
 
     redirect_to change_request_path(change), notice: "#{ChangeTitle.new(change).doing}. It needs your approval once it is ready."
+  end
+
+  # Choose, on the Settings tab's System line (UBI-REQUEST; mockup ubi-unknown-choose.html): what an instance runs whose
+  # system the console doesn't know. Saved at once in the console's database, audited, with no change.
+  def choose_system
+    back = helpers.setting_card_path(@instance, :system)
+    return redirect_to(back, notice: "#{@instance.name} runs #{ImageFamilies[@instance.family]}.") if @instance.choose_system!(params[:family].to_s, actor: Current.operator)
+    return redirect_to(back, alert: "Nothing was saved: #{@instance.name} runs #{ImageFamilies[@instance.family]}.") if ImageFamilies[@instance.family]
+
+    @system_error = "Choose an operating system"
+    params[:dialog] = "system"
+    render(:show, status: :unprocessable_content)
   end
 
   # Resize (P2-RESIZE-RETIRE, FR-2.3; mockups instance.html card E, storage.html): vCPU and memory. A refused one,

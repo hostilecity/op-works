@@ -1,0 +1,19 @@
+<%# The Settings tab's System line (UBI-REQUEST; mockups ubi-settings.html, ubi-support-ends.html, ubi-unknown.html): what it
+    runs, which never changes, and until when that is supported. Choose is for one the console doesn't know it of. %>
+<%# locals: (instance:) %>
+<% family = ImageFamilies[instance.family] %>
+<div class="setting" id="system">
+  <div class="setting-row">
+    <h3 id="system_heading">System</h3>
+    <% if family %>
+      <% warning = family.support_warning %>
+      <div class="setting-state"><%= family.label %> ·
+        <% if !warning %><span>Supported until <%= family.support_ends.strftime("%B %Y") %></span>
+        <% elsif family.supported? %><span class="ends">Support <%= warning %><%= ", on #{family.support_ends.strftime('%-d %B %Y')}" unless family.support_ends.today? %></span>
+        <% else %><span class="text-fail">Support ended on <%= family.support_ends.strftime("%-d %B %Y") %></span><% end %></div>
+    <% else %>
+      <div class="setting-state"><span class="text-muted">Unknown</span></div>
+      <%= link_to "Choose", setting_dialog_path(instance, :system), id: "system_open", class: "bs setting-act" %>
+    <% end %>
+  </div>
+</div>

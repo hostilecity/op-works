@@ -349,6 +349,7 @@ RSpec.describe "Rebuild", :signed_in, type: :request do
       expect(card.at_css("#rebuild_blocked a")["href"]).to eq(images_path)
       open = ChangeRequest.create!(root: "legacy/fleet", title: "Resize db-1", kind: "resize", state: "waiting_for_approval", files: [ { "write" => values } ], **ChangeRequest.requested_by(operator))
       Image.find_by!(version: "debian13-2026-w51").update!(promoted_at: Time.current)
+      allow(VmRequest).to receive(:image).and_call_original
       settings
       expect(text("#rebuild_blocked")).to eq("After the resize")
       open.update_columns(kind: "volume_grow", volume_path: data["path"])

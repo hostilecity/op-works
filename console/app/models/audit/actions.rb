@@ -23,6 +23,8 @@ module Audit
     DEPLOY_RESUMED = "deploy.resumed"
     INSTANCE_PROTECTED = "instance.protected"
     INSTANCE_UNPROTECTED = "instance.unprotected"
+    # UBI-REQUEST: what an instance runs, where the console didn't know.
+    INSTANCE_SYSTEM_CHOSEN = "instance.system_chosen"
     # INSTANCE-REBOOT: who asked for it, beside its run's own entries.
     INSTANCE_REBOOT_REQUESTED = "instance.reboot_requested"
     # INSTANCE-POWER: the same.
@@ -94,6 +96,7 @@ module Audit
       DEPLOY_RESUMED => "Runs resumed after a deploy",
       INSTANCE_PROTECTED => "Instance protected",
       INSTANCE_UNPROTECTED => "Instance no longer protected",
+      INSTANCE_SYSTEM_CHOSEN => "Operating system chosen",
       INSTANCE_REBOOT_REQUESTED => "Reboot requested",
       INSTANCE_STOP_REQUESTED => "Stop requested",
       INSTANCE_START_REQUESTED => "Start requested",

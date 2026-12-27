@@ -15,6 +15,7 @@ RSpec.describe "Request instance's hostname", type: :system do
     cloudflare_checked!(*(1..count).map { format("d%03d.example", _1) })
     used.each_with_index { |domain, i| Instance.create!(tenant: "shop", name: "vm#{i}", address: "module.vm#{i}", in_git: true, in_state: true, dns_name: "vm#{i}.#{domain}") }
     visit new_vm_request_path(tenant: "shop")
+    choose "Debian 13"
   end
 
   def row = find_by_id("vm_request_domain")
@@ -90,7 +91,7 @@ RSpec.describe "Request instance's hostname", type: :system do
   it "goes to the row when no domain was chosen, and stays short with a hundred" do
     domains!(100)
     fill_in "Hostname", with: "web-1"
-    choose "S"
+    choose "S1 vCPU"
     find_by_id("continue").click
     expect(page).to have_css("#vm_request_dns_zone_error", text: "Choose a domain")
     expect(focused).to eq("vm_request_domain")
@@ -104,6 +105,8 @@ RSpec.describe "Request instance's hostname", type: :system do
     page.driver.browser.page.command("Emulation.setScriptExecutionDisabled", value: true)
     domains!(12)
     expect(page).to have_no_css("button#vm_request_domain")
+    choose "Debian 13"
+    find_by_id("continue").click # which opens the rest
     select ".d002.example", from: "vm_request_dns_zone"
     fill_in "Hostname", with: "web-1"
     find_by_id("continue").click

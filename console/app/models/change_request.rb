@@ -214,6 +214,12 @@ class ChangeRequest < ApplicationRecord
 
   def paths = legacy? ? [ target_path ].compact : file_operations.map { |operation, target| operation == :write ? target.path : target }
 
+  # Why a request can't be approved for its operating system, or nil (UBI-REQUEST): it was switched off, or its support
+  # ended, since it was requested. Its image is kept until then (Image.paths_in_use).
+  def system_refusal
+    ImageFamilies[Image.family_of(files.first.dig("write", "image_ovf"))]&.closed if kind == "request" && waiting_for_approval?
+  end
+
   # Why a legacy tenant's deletion can't be approved or merged now (LEGACY-TENANT-DELETE), or nil: its refusals again,
   # with this change left out of what's pending on its root. nil for any other kind.
   def root_deletion_refusal
@@ -706,7 +712,7 @@ class ChangeRequest < ApplicationRecord
       next false unless waiting_with?(plan_hash)
       next false if needs_power_off && !power_off
       next false if kind == "tidy" && !tidy_plans_empty?
-      next false if volume_in_use || rebuild_unconfirmed || unreached_check || rename_refusal || put_back_refusal
+      next false if volume_in_use || rebuild_unconfirmed || unreached_check || rename_refusal || put_back_refusal || system_refusal
       if kind == "tenant_root" # its refusals again, under the request lock (LEGACY-TENANT-DELETE)
         RequestLock.take
         next false if root_deletion_refusal
