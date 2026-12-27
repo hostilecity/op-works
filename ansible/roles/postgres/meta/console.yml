@@ -10,6 +10,7 @@ description: >-
   the system disk, or on a volume chosen at install.
 summary: A PostgreSQL 17 database, with backups.
 installed_by: ansible
+platforms: [debian13, ubuntu2604]
 category: databases
 icon: database
 depends_on: [docker]

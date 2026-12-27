@@ -10,6 +10,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import yaml
+from ansible.parsing.dataloader import DataLoader
+from ansible.plugins.loader import init_plugin_loader
+from ansible.template import Templar, trust_as_template
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import inventory  # noqa: E402
 
@@ -65,6 +70,30 @@ class LayoutTest(unittest.TestCase):
             self.assertEqual(hostvars["web-vm.hostilecity.net"]["instance_volumes"], [])
             self.assertIn(words, err.getvalue())
             self.assertEqual(hostvars["db-vm.hostilecity.net"]["instance_volumes"], [])  # every other host as it was
+
+    def test_a_service_that_isnt_for_the_hosts_system_is_refused_there_alone(self):
+        """UBI-ROLES: the host's image family is its guest ID's, and a role says which it installs on."""
+        self.vm("tenants/app", "web", "docker: {}\nplausible:\n  hostname: stats.example.net\n")
+        self.vm("tenants/app", "db", "docker: {}\n")
+        root = self.dir / "tenants/app"
+        for guest, refused in (("ubuntu64Guest", {"plausible": "Plausible isn't available on Ubuntu 26.04 LTS yet"}), ("debian11_64Guest", None), ("otherGuest", None)):
+            for name in ("web", "db"):
+                (root / f"instance_{name}.tf").write_text(f'module "{name}" {{\n  guest_id    = "{guest}"\n}}\n')
+            listing = inventory.inventory()
+            hostvars = listing["_meta"]["hostvars"]
+            self.assertEqual(hostvars["web-vm.hostilecity.net"].get("instance_services_refused"), refused, guest)
+            self.assertNotIn("instance_services_refused", hostvars["db-vm.hostilecity.net"])
+            self.assertEqual(listing.get("services_refused"), {"hosts": ["web-vm.hostilecity.net"]} if refused else None)
+            self.assertEqual(listing["plausible"]["hosts"], ["web-vm.hostilecity.net"])  # its other uses go on
+
+    def test_the_playbook_stops_before_a_refused_service_only(self):
+        play = yaml.safe_load((inventory.ANSIBLE / "playbook.yml").read_text())[0]
+        self.assertEqual((play["hosts"], play["tags"]), ("services_refused", "always"))
+        init_plugin_loader()
+        for tags, words in ((["all"], ["a", "b"]), (["docker"], []), (["docker", "plausible"], ["a"])):
+            given = {"instance_services_refused": {"plausible": "a", "github_runner": "b"}, "ansible_run_tags": tags}
+            found = Templar(loader=DataLoader(), variables=given).template(trust_as_template(play["tasks"][0]["vars"]["refused"]))
+            self.assertEqual(found, words, tags)
 
     def test_a_placement_on_a_host_whose_volumes_were_refused_fails_that_host_alone(self):
         """VOLUME-ROLES (review of #354): the role refuses it there (instance_volumes_refused); every other host is as it was."""

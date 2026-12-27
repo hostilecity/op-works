@@ -157,6 +157,10 @@ RSpec.describe ServiceCatalog do
       entry("x", "part_of" => "x") => "x: part_of must name another role",
       entry("x", "part_of" => "y") => "x is part of y, not in the catalog",
       entry("x", "removes" => "delete") => "x: removes must be one of stop_managing, uninstall",
+      entry("x", "platforms" => []) => "x: platforms must list image families: debian13, ubuntu2604",
+      entry("x", "platforms" => %w[debian13 arch]) => "x: platforms must list image families: debian13, ubuntu2604",
+      entry("x", "platforms" => %w[debian13 debian13]) => "x: platforms must list image families: debian13, ubuntu2604",
+      entry("x", "platforms" => "debian13") => "x: platforms must list image families: debian13, ubuntu2604",
       entry("x", "family_gate" => "ubuntu") => "x: family_gate must be one of fleet_agent",
       entry("x", "egress" => "anywhere") => "x: egress must list destinations in words",
       entry("x", "egress" => [ "" ]) => "x: egress must list destinations in words",
@@ -197,9 +201,22 @@ RSpec.describe ServiceCatalog do
     allow(ImageFamilies).to receive(:[]).and_call_original
     allow(ImageFamilies).to receive(:[]).with("ubuntu2604").and_return(ImageFamilies["ubuntu2604"].with(fleet_agent_since: nil))
     expect(agent.family_refusal("ubuntu2604")).to eq("No agent release supports Ubuntu 26.04 LTS yet")
-    expect(agent.family_refusal("gone")).to eq("No agent release supports gone yet")
+    expect(agent.family_refusal("gone")).to eq("Not available on gone yet")
     expect(agent.family_refusal(nil)).to be_nil
     expect(catalog.fetch("docker").family_refusal("ubuntu2604")).to be_nil
+  end
+
+  # UBI-ROLES (FR-8.7): a role lists the image families it was run on, Debian 13 alone when it lists none.
+  it "installs a role only on the families it lists" do
+    expect(catalog.entries.values.select { _1.platforms.include?("ubuntu2604") }.map(&:name)).to eq(%w[backup_agent docker fleet_agent postgres])
+    expect(catalog.entries.values.map(&:platforms)).to all(include("debian13"))
+    plausible = catalog.fetch("plausible")
+    expect([ nil, "debian13" ].map { plausible.family_refusal(_1) }).to eq([ nil, nil ])
+    expect(plausible.family_refusal("ubuntu2604")).to eq("Not available on Ubuntu 26.04 LTS yet")
+    role("a", entry("a", "platforms" => %w[ubuntu2604]))
+    expect(described_class.new(root).fetch("a").family_refusal("debian13")).to eq("Not available on Debian 13 yet")
+    role("b", entry("b", "platforms" => %w[debian13 ubuntu2604], "depends_on" => [ "a" ]))
+    expect { described_class.new(root) }.to raise_error(described_class::Invalid, "b lists debian13, which a, which it needs, doesn't")
   end
 
   it "refuses a part that isn't a dependency, or a part of a part, and defaults the icon" do

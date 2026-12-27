@@ -52,12 +52,16 @@ TF_CONFIG = ANSIBLE.parent / "tf-config"
 # The roots under tf-config/projects/ that aren't tenants: OPNsense's rules and the tenants' port groups, no VMs.
 SYSTEM_ROOTS = {"network", "host"}
 ROLES = ANSIBLE / "roles"
+# The image families (ADR 0020), and those a role that lists none installs on (UBI-ROLES), as ServiceCatalog has it.
+FAMILIES = ANSIBLE.parent / "console/config/image_families.yml"
+PLATFORMS = ["debian13"]
 # Each VM's record is <dns_name>.<dns_zone>, modules/vm's default dns_name being <name>-vm. DOMAIN is the zone of a file
 # that names none (from before VM-DNS-ZONE).
 DOMAIN = "hostilecity.net"
 
 INSTANCE = re.compile(r"\Ainstance_(?P<name>[a-z][a-z0-9-]{0,61}[a-z0-9])\.tf\Z")
 DNS_NAME = re.compile(r'^\s*dns_name\s*=\s*"(?P<dns>[a-z][a-z0-9-]{0,61}[a-z0-9])"\s*$', re.MULTILINE)
+GUEST_ID = re.compile(r'^\s*guest_id\s*=\s*"(?P<id>[A-Za-z0-9_]+)"\s*$', re.MULTILINE)
 DNS_ZONE = re.compile(r"^\s*dns_zone\s*=\s*(?P<given>.*?)\s*$", re.MULTILINE)
 ZONE = re.compile(r'\A"(?P<zone>(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63})"\Z')
 # An instance's volumes (VOLUME-DISKS, ADR 0017): its module call's volume_units, name = SCSI unit, as the console writes it.
@@ -278,6 +282,24 @@ def zone(tf, text):
     return match["zone"]
 
 
+def families():
+    """The image families a guest ID can only mean one of: guest ID => (its key, its label)."""
+    found = {}
+    for key, family in yaml.safe_load(FAMILIES.read_text())["shared"]["families"].items():
+        found.setdefault(family["guest_id"], []).append((key, family["label"]))
+    return {guest: named[0] for guest, named in found.items() if len(named) == 1}
+
+
+def unsupported(text, services, entries, known):
+    """role => why it isn't installed on this host: its catalog entry doesn't list the host's image family (UBI-ROLES). One
+    whose family isn't known, such as a VM made by hand, is refused nothing, as in the console."""
+    guest = GUEST_ID.search(text)
+    key, label = known.get(guest["id"] if guest else None, (None, None))
+    if not key:
+        return {}
+    return {role: f"{entries[role]['title']} isn't available on {label} yet" for role in services if key not in (entries[role].get("platforms") or PLATFORMS)}
+
+
 def instance_files():
     """[(tenant key, group, instance file)]: new tenants' roots, then legacy tenants', each in name order."""
     found = []
@@ -299,6 +321,7 @@ def inventory():
     # any holds anything: postgresql, not postgresql/17, so a cluster of a major version the catalog had before counts.
     folders = sorted({spec["folder"].split("/")[0] for entry in entries.values() for spec in ((entry or {}).get("inputs") or {}).values()
                       if isinstance(spec, dict) and spec.get("type") == "volume"})
+    known = families()
     groups, hostvars = {}, {}
     for key, group, tf in instance_files():
         match = INSTANCE.match(tf.name)
@@ -324,6 +347,10 @@ def inventory():
         hostvars[host] = {"instance_name": name, "instance_tenant": key, **disks, "instance_catalog_folders": folders, **found}
         for role in roles:
             groups.setdefault(role, []).append(host)
+        refused = unsupported(text, roles, entries, known)
+        if refused:  # playbook.yml's first play stops a run of any of them there
+            hostvars[host]["instance_services_refused"] = refused
+            groups.setdefault("services_refused", []).append(host)
     origins(hostvars, entries)
     listing = {group: {"hosts": hosts} for group, hosts in groups.items()}
     listing["_meta"] = {"hostvars": hostvars}

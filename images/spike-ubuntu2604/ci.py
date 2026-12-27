@@ -57,6 +57,13 @@ WANTED = {
     "hardened-time": "chrony active", "hardened-firewall": ".*policy drop;.*ufw inactive$",
 }
 
+# The services that Ubuntu instances can have (UBI-ROLES), installed on the clone by the console's own playbook.
+SERVICES = ("Services on the clone, only asked in CI", ["services-check-first", "services-install", "services-again", "services-docker", "services-postgres", "services-backup", "services-after-restart"])
+WANTED |= {
+    "services-install": r"\d+ changed.* \(exit 0\)", "services-again": r"0 changed \(exit 0\)", "services-docker": r"resolute https://download\.docker\.com/linux/ubuntu ?, active, waits for the network: enabled$",
+    "services-postgres": r"PostgreSQL 17\.\d+ .*shop_production", "services-backup": r"timer active, age v?\d.*, jq-\d", "services-after-restart": r"PostgreSQL 17\.\d+ .*, failed units: none$",
+}
+
 KEYS = {" ": "spc", "-": "minus", "/": "slash", ".": "dot", "=": "equal", "'": "apostrophe", ";": "semicolon", ":": "shift semicolon", "_": "shift minus"}
 KEYS |= {each: each for each in string.ascii_lowercase + string.digits}
 
@@ -459,6 +466,7 @@ def clone(run, disk, settings, facts):
         failed = re.findall(r"^FAIL  (.*)$", (OUT / "clone.txt").read_text(), re.M)
         facts["check-clone"] = f"fails: {'; '.join(failed)}" if failed else "passes"
         hardened(run, facts)
+        services(run, facts)
         sources(run, facts)
         pro(run, facts)
         broken(run, facts)
@@ -487,6 +495,36 @@ def hardened(run, facts):
     said = ssh(run, "sudo sh -c 'systemctl status --no-pager --lines=15 $(systemctl --failed --no-legend --plain | cut -d\" \" -f1); auditctl -s; ls /etc/ssh/sshd_config.d /etc/netplan /etc/cloud/cloud.cfg.d; ss -tulnH'")[1]
     with open(OUT / "clone.txt", "a") as record:
         record.write(f"\n### the hardened clone after a restart\n{said}\n")
+
+
+def services(run, facts):
+    """Docker, PostgreSQL and its backups, by ansible/playbook.yml as the console's worker runs it, twice, then a restart. No backup is made: that needs the bucket."""
+    ssh(run, "sudo", "sh", "-s", "mirror", script=KIT / "guest.sh")
+    values = {
+        "ansible_user": "engineer", "ansible_ssh_private_key_file": str(OUT / "key"), "instance_name": "spike-ci",
+        "ansible_ssh_common_args": f"-F none -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile={OUT / 'known_hosts'}",
+        "postgres_app_user": "shop", "postgres_app_databases": ["shop_production"], "postgres_app_password": "{{ lookup('env', 'SHOP_DB_PASSWORD') }}",
+        "backup_agent_method": "pg_dump", "backup_agent_interval": "weekly", "backup_agent_at": "03:00", "backup_agent_databases": ["shop_production"],
+    }
+    listing = {**{role: {"hosts": [run["address"]]} for role in ("docker", "postgres", "backup_agent")}, "_meta": {"hostvars": {run["address"]: values}}}
+    inventory = OUT / "inventory"  # a script, the one kind that ansible/ansible.cfg takes
+    inventory.write_text(f"#!/bin/sh\ncat <<'LISTING'\n{json.dumps(listing)}\nLISTING\n")
+    inventory.chmod(0o700)
+    env = spike.clean_env(ANSIBLE_CONFIG=str(REPO / "ansible/ansible.cfg"), SHOP_DB_PASSWORD=secrets.token_hex(16), OP_WORKS_BACKUP_BUCKET="example", OP_WORKS_BACKUP_WRITER_KEY="{}", OP_WORKS_AGE_RECIPIENT="age1" + "q" * 58)
+    for name, options in (("services-check-first", ["--check"]), ("services-install", []), ("services-again", [])):
+        code, said = output("ansible-playbook", "-i", inventory, REPO / "ansible/playbook.yml", *options, timeout=1200, env=env)
+        facts[name] = f"{spike.changes(said)} (exit {code})"
+        if code:
+            say(said[-3000:])
+
+    def asked(step):
+        facts.update(re.findall(r"^fact ([\w-]+): (.*)$", ssh(run, "sudo", "sh", "-s", step, script=KIT / "guest.sh", timeout=300)[1], re.M))
+
+    asked("services")
+    boot = spike.wait_ssh(run)
+    ssh(run, "sudo", "systemctl", "reboot")
+    spike.wait_ssh(run, minutes=5, boot=boot)
+    asked("services_restarted")
 
 
 def sources(run, facts):
@@ -538,6 +576,7 @@ def questions(run, way):
     run.save(id="ci", started=time.strftime("%Y-%m-%d"), network="a bridge of its own", host=f"not asked: {output('qemu-system-x86_64', '--version')[1].splitlines()[0]}",
              guest_ids=["not asked: only the ESXi host knows"])
     spike.QUESTIONS.append(QUESTION)
+    spike.QUESTIONS.append(SERVICES)
     run.save(iso="ubuntu.iso")
     found = spike.Findings()
     spike.find_iso(found, run)

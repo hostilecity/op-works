@@ -59,7 +59,7 @@ class ConsoleKeptTest(unittest.TestCase):
         self.plays = yaml.safe_load((ROOT / "playbook.yml").read_text())
 
     def roles(self):
-        return {r["role"]: (play, r) for play in self.plays for r in play["roles"]}
+        return {r["role"]: (play, r) for play in self.plays for r in play.get("roles", [])}
 
     def test_the_two_roles_are_skipped_by_their_own_tags(self):
         roles = self.roles()
@@ -69,7 +69,9 @@ class ConsoleKeptTest(unittest.TestCase):
 
     def test_no_play_does_anything_outside_its_roles(self):
         for play in self.plays:
-            self.assertFalse({"tasks", "pre_tasks", "post_tasks", "handlers"} & set(play), play["name"])
+            self.assertFalse({"pre_tasks", "post_tasks", "handlers"} & set(play), play["name"])
+            # Or only checks something (UBI-ROLES).
+            self.assertEqual({key for task in play.get("tasks", []) for key in task} - {"name", "ansible.builtin.assert", "vars"}, set(), play["name"])
 
     def test_nothing_else_restarts_docker_or_postgres(self):
         found = {}

@@ -442,7 +442,7 @@ class CiTest(unittest.TestCase):
         self.assertEqual(given, own)
 
     def test_it_looks_only_for_answers_that_it_asks_for(self):
-        asked = {name for _, names in [*spike.QUESTIONS, self.ci.QUESTION] for name in names}
+        asked = {name for _, names in [*spike.QUESTIONS, self.ci.QUESTION, self.ci.SERVICES] for name in names}
         self.assertEqual(set(self.ci.WANTED) - asked, set())
 
     def test_the_images_template_takes_nothing_else_from_the_spikes(self):

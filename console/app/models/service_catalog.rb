@@ -51,8 +51,11 @@ class ServiceCatalog
   # The GitHub runner (RUNNER-REGISTRATION-SCOPE): its target is chosen from the GitHub App integration's last test, so it
   # is installed from an instance's Services tab, not a request's Services step, and its apply mints its runners' tokens.
   RUNNER = "github_runner".freeze
-  FIELDS = %w[name title version description installed_by depends_on inputs ports check uninstall category icon part_of removes family_gate egress summary].freeze
+  FIELDS = %w[name title version description installed_by depends_on inputs ports check uninstall category icon part_of removes family_gate egress summary platforms].freeze
   INPUT_FIELDS = %w[label type required together_with description choices max reserved fixed default default_path folder].freeze
+  # The image families a role that lists none installs on (UBI-ROLES, ADR 0020 section 8): it was only ever run on Debian 13.
+  # ansible/inventory.py has the same.
+  PLATFORMS = %w[debian13].freeze
   # A volume input's folder on a volume, and its path on the system disk.
   FOLDER = %r{\A[a-z0-9][a-z0-9._-]{0,62}(?:/[a-z0-9][a-z0-9._-]{0,62}){0,3}\z}
   ABSOLUTE_PATH = %r{\A(?:/(?!\.\.?(?:/|\z))[A-Za-z0-9._-]+)+\z}
@@ -63,10 +66,11 @@ class ServiceCatalog
   # one is configured through: it has no card or tab of its own and is added and removed with that role.
   # removes: what Remove means (REMOVALS). family_gate: the gate an image family must pass (FAMILY_GATES), or nil. egress:
   # the destinations the service needs out of a protected or private tenant, in words, for its card and dialog. summary:
-  # what it is in one short line, for Request instance's cards; the description without one.
+  # what it is in one short line, for Request instance's cards; the description without one. platforms: the image families
+  # it was run on, which are the only ones it installs on.
   Entry = Data.define(:name, :title, :version, :description, :installed_by, :depends_on, :inputs, :ports, :check, :uninstall, :category, :icon, :part_of,
-                      :removes, :family_gate, :egress, :summary) do
-    def initialize(removes: "stop_managing", family_gate: nil, egress: [], summary: nil, **rest) = super
+                      :removes, :family_gate, :egress, :summary, :platforms) do
+    def initialize(removes: "stop_managing", family_gate: nil, egress: [], summary: nil, platforms: PLATFORMS, **rest) = super
 
     def short = summary || description
 
@@ -105,14 +109,17 @@ class ServiceCatalog
     # A tab of its own once applied: every service Ansible installs but the fleet agent, and Cloudflare Access.
     def tab? = (ansible? && !agent?) || terraform?
 
-    # Why a VM of the image family (a key, or nil when unknown) can't have it, or nil (ADR 0020): no fleet agent release
-    # supports the family yet. A VM whose family isn't known is offered it: the agent's own preflight refuses an OS it
+    # Why a VM of the image family (a key, or nil when unknown) can't have it, or nil (ADR 0020): its role doesn't list the
+    # family, or no fleet agent release supports it yet. A VM whose family isn't known is offered it: the agent's own preflight refuses an OS it
     # doesn't support, and changes nothing.
     def family_refusal(family)
-      return nil unless family_gate && family
+      return nil unless family
 
       found = ImageFamilies[family]
-      "No agent release supports #{found&.label || family} yet" if found.nil? || found.fleet_agent_since.nil?
+      return "Not available on #{found&.label || family} yet" unless platforms.include?(family)
+      return nil unless family_gate
+
+      "No agent release supports #{found.label} yet" if found.fleet_agent_since.nil?
     end
 
     def card? = part_of.nil?
@@ -142,6 +149,13 @@ class ServiceCatalog
       raise Invalid, "#{entry.name} is part of #{entry.part_of}, not in the catalog" unless parent
       raise Invalid, "#{entry.name} is part of #{entry.part_of}, which is itself part of another" if parent.part_of
       raise Invalid, "#{entry.name} is part of #{entry.part_of}, so it depends on it" unless entry.depends_on.include?(entry.part_of)
+    end
+    # What a role needs must install wherever it does.
+    @entries.each_value do |entry|
+      entry.depends_on.each do |needed|
+        missing = entry.platforms - @entries[needed].platforms
+        raise Invalid, "#{entry.name} lists #{missing.join(', ')}, which #{needed}, which it needs, doesn't" if missing.any?
+      end
     end
     # Each placeable path's folder is its own across the catalog, so services can share a volume (VOLUME-ROLES).
     folders = @entries.values.flat_map { |entry| entry.placements.map { |input, spec| [ spec["folder"], "#{entry.name}.#{input}" ] } }
@@ -211,14 +225,17 @@ class ServiceCatalog
     raise Invalid, "#{role}: part_of must name another role" if data.key?("part_of") && !(NAME.match?(data["part_of"].to_s) && data["part_of"] != role)
     raise Invalid, "#{role}: removes must be one of #{REMOVALS.join(', ')}" if data.key?("removes") && !REMOVALS.include?(data["removes"])
     raise Invalid, "#{role}: family_gate must be one of #{FAMILY_GATES.join(', ')}" if data.key?("family_gate") && !FAMILY_GATES.include?(data["family_gate"])
+    raise Invalid, "#{role}: platforms must list image families: #{ImageFamilies.keys.join(', ')}" if data.key?("platforms") && !platforms?(data["platforms"])
     raise Invalid, "#{role}: egress must list destinations in words" if data.key?("egress") && !egress?(data["egress"])
     raise Invalid, "#{role}: summary must be one line of 1 to 80 characters" if data.key?("summary") && !line?(data["summary"])
 
     Entry.new(name: role, title: data["title"], version: data["version"], description: data["description"], installed_by: data["installed_by"],
               depends_on: Array(data["depends_on"]), inputs:, ports: Array(data["ports"]), check: data["check"], uninstall: data["uninstall"],
               category: data["category"], icon: data["icon"] || "box", part_of: data["part_of"], removes: data["removes"] || "stop_managing",
-              family_gate: data["family_gate"], egress: Array(data["egress"]), summary: data["summary"])
+              family_gate: data["family_gate"], egress: Array(data["egress"]), summary: data["summary"], platforms: data["platforms"] || PLATFORMS)
   end
+
+  def platforms?(value) = value.is_a?(Array) && value.any? && value.uniq == value && (value - ImageFamilies.keys).empty?
 
   def egress?(value) = value.is_a?(Array) && value.all? { line?(_1) }
 
