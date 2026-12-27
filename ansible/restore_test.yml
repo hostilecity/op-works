@@ -175,7 +175,8 @@
                    "SELECT json_build_array((SELECT count(*) FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema')),
                     coalesce((SELECT json_object_agg(table_name, (xpath('/row/c/text()', query_to_xml(format('SELECT count(*) AS c FROM %I.%I',
                     table_schema, table_name), false, true, '')))[1]::text::bigint) FROM information_schema.tables
-                    WHERE table_type = 'BASE TABLE' AND table_schema = 'public' AND table_name = ANY(string_to_array('{{ restore_tables | join(',') }}', ','))), '{}'::json))"]
+                    WHERE table_type = 'BASE TABLE' AND table_schema = 'public'
+                    AND table_name = ANY(string_to_array('{{ restore_tables | join(',') }}', ','))), '{}'::json))"]
           loop: "{{ backup_agent_databases }}"
           register: restore_counts
           changed_when: false
