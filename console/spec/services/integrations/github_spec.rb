@@ -106,7 +106,7 @@ RSpec.describe Integrations::Github do
     checks = -> { client.checks(sha, branch: "console/change-1") }
 
     expect(Integrations::Github::REQUIRED).to eq("Infra CI" => "infra-ci.yml", "Console CI" => "console-ci.yml") # branch protection's (ops-actions-lockdown.md)
-    stub.([ run.("completed", "success"), run.("completed", "success") ])
+    stub.([ run.("completed", "success") ])
     expect(checks.()).to eq(:passed)
     expect(client.check_states(sha, branch: "console/change-1")).to eq("Infra CI" => :passed, "Console CI" => :passed)
     # A fork's run of the same commit, whatever its state, neither passes nor blocks the change (R99-1).
@@ -125,19 +125,46 @@ RSpec.describe Integrations::Github do
     expect(checks.()).to eq(:pending) # Infra CI passed, Console CI still running: GitHub would refuse the merge
     # A whole run passes only on success: skipped means nothing ran (R99-2).
     %w[failure skipped neutral action_required timed_out startup_failure].each do |conclusion|
-      stub.([ run.("completed", "success"), run.("completed", conclusion) ])
+      stub.([ run.("completed", conclusion) ])
       expect(checks.()).to eq([ :failed, [ "Infra CI" ] ])
     end
     stub.([ run.("completed", "failure") ], console: [ run.("in_progress") ])
     expect(checks.()).to eq([ :failed, [ "Infra CI" ] ]) # a failure first, whatever still runs
     stub.([ run.("completed", "failure") ], console: [ run.("completed", "cancelled") ])
     expect(checks.()).to eq([ :failed, [ "Infra CI", "Console CI" ] ])
-    stub.([ run.("completed", "success"), run.("completed", "cancelled") ])
+    stub.([ run.("completed", "cancelled") ])
     expect(checks.()).to eq([ :failed, [ "Infra CI" ], :cancelled ])
     stub.([ run.("completed", "success") ], total: 101) # more than one page: nothing is assumed (R99-4)
     expect { checks.() }.to raise_error(Runs::Failure, "GitHub has more runs of Infra CI on bbbbbbb than one page: nothing was merged")
     stub.([], 404)
     expect { checks.() }.to raise_error(Runs::Failure, "GitHub wouldn't read the checks on bbbbbbb (HTTP 404)")
+  end
+
+  it "goes by each workflow's newest run alone, in whatever order GitHub lists them" do
+    run = ->(number, status, conclusion = nil, **over) { { run_number: number, run_attempt: 1, status:, conclusion:, **over } }
+    state = lambda do |*runs|
+      [ runs, runs.reverse ].map do |listed|
+        stub_ci(ci_passed, workflows: { "infra-ci.yml" => [ listed ] })
+        client.check_states("b" * 40, branch: "console/change-1")
+      end.uniq.sole.fetch("Infra CI")
+    end
+    failed, passed = run.(9, "completed", "failure"), run.(10, "completed", "success")
+
+    expect(state.(failed, passed)).to eq(:passed)
+    expect(state.(run.(9, "completed", "cancelled"), passed)).to eq(:passed)
+    expect(state.(run.(9, "in_progress"), passed)).to eq(:passed)
+    expect(state.(failed, run.(10, "in_progress"))).to eq(:pending)
+    expect(state.(run.(9, "completed", "success"), run.(10, "queued"))).to eq(:pending)
+    expect(state.(run.(9, "completed", "success"), run.(10, "completed", "failure"))).to eq(:failed)
+    expect(state.(failed, run.(10, "completed", "cancelled"))).to eq(:cancelled)
+    # A re-run keeps its run's number, and GitHub lists it once, as it is now.
+    expect(state.(run.(9, "completed", "success", run_attempt: 2))).to eq(:passed)
+    expect(state.(failed, run.(9, "in_progress", run_attempt: 2))).to eq(:pending)
+    # A newer run that isn't the change's own neither passes nor blocks it.
+    [ { head_branch: "other" }, { event: "push" }, { head_sha: "c" * 40 }, { head_repository: { full_name: "someone/op-works" } } ].each do |over|
+      expect(state.(failed, passed.merge(over))).to eq(:failed)
+      expect(state.(run.(9, "completed", "success"), run.(10, "completed", "failure", **over))).to eq(:passed)
+    end
   end
 
   it "merges only the given head, and refuses an answer without a merge commit" do

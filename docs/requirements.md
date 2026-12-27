@@ -207,7 +207,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 ### FR-1.2 Instances, imported
 
 - The console lists every VM in the Terraform root, read from git and from Terraform state, with its observed state from vSphere: power state, CPU, memory, disk, IP address, DNS name, image.
-- Each instance shows drift: a difference between git, state and vSphere is flagged with what differs. An instance or a tenant that differs from `main` has **Put it back**: a change with no pull request, whose plan is of `main` as it is, for the whole tenant, and lists every difference. A merged change that wasn't applied is finished on its own page, and network rules aren't covered yet. (Owner, 2026-12-26; APPLY-MAIN) For safety it never deletes, replaces or creates an instance or a disk, and doesn't change an instance that is off, which would turn it on. (APPLY-MAIN's design)
+- Each instance shows drift: a difference between git, state and vSphere is flagged with what differs. An instance or a tenant that differs from `main` has **Put it back**: a change with no pull request, whose plan is of `main` as it is, for the whole tenant, and lists every difference. A merged change that wasn't applied is finished on its own page, and network rules aren't covered yet. (Owner, 2026-12-26; APPLY-MAIN) For safety it never deletes, replaces or creates an instance or a disk, and doesn't change an instance that is suspended, which would wake it. One that is off is turned on for it, then off again, as by any change. (APPLY-MAIN's design)
 - Each instance can be marked **protected**; the console never offers to retire or shrink a protected instance, and refuses any plan that destroys one.
 - The six VMs that exist today are moved into the `vm` module and generated files in their legacy tenant's root (FR-0.4), each with a plan that shows no changes.
 
@@ -278,7 +278,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 - An operator can reboot an instance from its page: a clean restart of its guest, confirmed in a dialog, with a second factor (FR-S.2), no pull request and no approval. It is refused while a change or a backup runs on it, and for the console's own instance. The page shows when it is back. (Owner, 2026-12-22)
 - A reboot and an apply on the same tenant's root never overlap: the earlier one goes first.
 - An operator can stop an instance and start it again, each with a second factor and no approval, and refused as a reboot is. A stop shuts the guest down cleanly and never cuts its power: one that doesn't shut down in time stays on, and the page says so. A protected instance can be stopped. (Owner, 2026-12-26)
-- An instance stopped from the console isn't among what needs the owner, nor are checks that fail only because it is off, until it is started by any means. One that goes off in any other way is. (Owner, 2026-12-26)
+- An instance stopped from the console isn't among what needs the owner, nor are checks that fail only because it is off, nor what its services and backup checks found before, until it is started by any means. One that goes off in any other way is. (Owner, 2026-12-26)
 - A change that finds an instance off leaves it off, a rebuild once its services are installed. The stop after it waits for a backup, and one that fails is among what needs the owner. (Owner, 2026-12-26)
 
 ### Phase 2 acceptance criteria
