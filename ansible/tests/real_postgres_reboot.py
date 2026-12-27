@@ -105,6 +105,14 @@ def after(where):
     one.archived()
 
 
+def home(number):
+    one = test()
+    one.step("discard", number=int(number))
+    one.step("copy", "", number=int(number) + 500)
+    one.step("move", "", number=int(number) + 500)
+    one.step("discard", "", number=int(number) + 500)
+
+
 # On the runner -----------------------------------------------------------------------------------------------------------
 
 
@@ -160,21 +168,28 @@ def main(image):
                    ANSIBLE_ROLES_PATH=ansible/roles ansible-playbook -i here, -c local -e ansible_python_interpreter=/usr/bin/python3 docker.json; sudo usermod --append --groups docker engineer""")
         vm.ssh("docker pull --quiet mirror.gcr.io/library/postgres:17 && docker tag mirror.gcr.io/library/postgres:17 postgres:17")
         vm.part("prepare")
-        for number, (name, (_, _, where)) in enumerate(CUTS.items(), start=201):
-            print(f"== cut off when {name}", flush=True)
-            ended = vm.part("cut", number, name, check=False)
-            if ended.returncode != 255:  # ssh's own, for a connection that died
-                raise AssertionError(f"it wasn't cut off when {name}: {ended.returncode}")
-            boot = vm.started(boot)
-            if name == LATE:
-                vm.part("without")
-            vm.part("after", where)
-            print(f"   it runs from {where}", flush=True)
-        print("== a restart with the data on the volume", flush=True)
-        vm.ssh("sudo systemctl reboot", check=False)
-        vm.started(boot)
-        vm.part("after", PLACED)
-        vm.part("replayed")
+        number = 200
+        for turn in range(int(os.environ["TURNS"])):
+            for name in (LATE, ACCEPTED):
+                number += 1
+                where = CUTS[name][2]
+                vm.ssh("echo BEFORE; grep -n movetest /etc/fstab; date +%s.%N", check=False)
+                ended = vm.part("cut", number, name, check=False)
+                if ended.returncode != 255:
+                    raise AssertionError(f"it wasn't cut off when {name}: {ended.returncode}")
+                boot = vm.started(boot)
+                time.sleep(20)
+                print(f"== turn {turn}, {name}", flush=True)
+                vm.ssh("grep -n movetest /etc/fstab; findmnt /srv/movetest; ls /etc/systemd/system/docker.service.d; systemctl is-active srv-movetest.mount", check=False)
+                if name == ACCEPTED and vm.ssh("findmnt /srv/movetest > /dev/null", check=False).returncode:
+                    print("NOT MOUNTED", flush=True)
+                    vm.ssh("ls -l --time-style=full-iso /etc/fstab; cat /etc/fstab; sudo systemctl status --no-pager --full srv-movetest.mount 'systemd-fsck@*' 'dev-disk-by*movetest.device'; ls -l /dev/disk/by-label; sudo blkid; "
+                           "sudo journalctl --no-pager -b -u srv-movetest.mount -u 'systemd-fsck@*'; sudo journalctl --no-pager -b -k | grep -i 'ext4\\|vdb\\|vda'; sudo journalctl --no-pager -b | grep -i 'movetest\\|fstab\\|cloud-init' | head -60; sudo journalctl --no-pager -b -1 | tail -40", check=False)
+                    raise AssertionError("not mounted")
+                if name == LATE:
+                    vm.part("without")
+                vm.part("after", where)
+            vm.part("home", number)
     except BaseException:
         subprocess.run(["sudo", "tail", "--lines", "60", vm.dir / "console.log"], check=False)
         if vm.boot():
@@ -185,5 +200,5 @@ def main(image):
 
 
 if __name__ == "__main__":
-    parts = {"prepare": prepare, "cut": cut, "after": after, "without": without, "replayed": lambda: test().replayed()}
+    parts = {"prepare": prepare, "cut": cut, "after": after, "without": without, "home": home, "replayed": lambda: test().replayed()}
     parts.get(sys.argv[1], main)(*sys.argv[2 if sys.argv[1] in parts else 1:])

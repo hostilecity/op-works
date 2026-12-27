@@ -1,0 +1,36 @@
+name: Reboot evidence
+
+on:
+  push:
+    branches: [reboot-test-evidence]
+
+permissions:
+  contents: read
+
+env:
+  ANSIBLE_CORE_VERSION: "2.20.7"
+
+jobs:
+  # The same move cut off by a real restart: a Debian VM on the runner, which loses its power in the middle of the switch.
+  reboot:
+    name: PostgreSQL's move cut off by a restart
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6, 7, 8]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      TURNS: 9
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install QEMU and get Debian's cloud image
+        run: |
+          sudo apt-get update && sudo apt-get install --yes --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --remote-name-all https://cloud.debian.org/images/cloud/trixie/latest/{debian-13-genericcloud-amd64.qcow2,SHA512SUMS}
+          sha512sum --check --ignore-missing --strict SHA512SUMS
+      - run: python3 ansible/tests/real_postgres_reboot.py "$RUNNER_TEMP/debian-13-genericcloud-amd64.qcow2"
+
