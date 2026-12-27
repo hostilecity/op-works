@@ -115,7 +115,7 @@ class Finder
     Setting.new(name: "Integrations", route: :integrations_path),
     Setting.new(name: "Sizes and capacity", line: "The host's totals and the sizes a request offers", route: :sizes_path, also: "host totals"),
     Setting.new(name: "Service secrets", route: :service_secrets_path),
-    Setting.new(name: "Your account", line: "Authenticator and recovery codes", route: :account_path, also: "second factor authenticator recovery codes")
+    Setting.new(name: "Your account", line: "Time zone, authenticator and recovery codes", route: :account_path, also: "time zone second factor authenticator recovery codes")
   ].freeze
 
   def settings = best(SETTINGS.select { holds?(_1.name) || holds?(_1.also) })

@@ -74,5 +74,57 @@ RSpec.describe BackupChecksJob do
       ChangeRequest.new(root: "legacy/fleet", kind: "services", title: "x", state: "applied", files: [], target_path: path, updated_at: midnight + 13.hours, **ChangeRequest.requested_by(operator)).save!(validate: false)
       expect(checks).to eq([ 6 ])
     end
+
+    # One that couldn't begin (no credential, a stopped worker) records nothing.
+    it "isn't tried again every hour when it couldn't begin" do
+      services("fleet", { "backup_agent" => policy })
+      travel_to(midnight + 6.hours + 10.minutes)
+      expect { described_class.perform_now }.to change(Run, :count).by(1)
+      Run.last.update_columns(state: "failed", failure_reason: "error", finished_at: Time.current)
+      travel_to(midnight + 7.hours + 10.minutes)
+      expect { described_class.perform_now }.not_to change(Run, :count)
+      travel_to(midnight + 30.hours + 10.minutes)
+      expect { described_class.perform_now }.to change(Run, :count).by(1)
+    end
+
+    describe "after the instance started" do
+      let(:at) { midnight + 5.hours }
+
+      def ran(job_type, parameters, **facts)
+        Run.create!(job_type:, root: "legacy/fleet", parameters:, state: "succeeded", created_at: at, started_at: at, finished_at: at, **facts, **Run.starter_columns(operator))
+      end
+
+      def changed(kind, name: "fleet", **values)
+        change = ChangeRequest.new(root: "legacy/fleet", kind:, title: "x", state: "applied", files: [], target_path: Generated::Writer.path_for("legacy/fleet", name), updated_at: at, **values, **ChangeRequest.requested_by(operator))
+        change.save!(validate: false)
+        ran("apply", { "change_request" => change.id })
+      end
+
+      before { services("fleet", { "backup_agent" => policy }) }
+
+      { "Start" => -> { ran("power", { "instance" => "fleet", "turn" => "on" }, power: { "asked_at" => at.iso8601 }) },
+        "a reboot" => -> { ran("reboot", { "instance" => "fleet" }, reboot: { "asked_at" => at.iso8601 }) },
+        "a rebuild" => -> { changed("rebuild") },
+        "a change that turned it off and on" => -> { changed("resize", needs_power_off: true) },
+        "a change of another's that did" => -> { changed("put_back", name: "web", plan_hash: "a" * 64, plan_summary: { "plan_hash" => "a" * 64, "power_off" => %w[fleet] }) } }.each do |what, start|
+        it "waits two hours after #{what}, then is made up for" do
+          instance_exec(&start)
+          expect(checks).to eq([ 7 ])
+        end
+      end
+
+      it "doesn't wait for a stop, a look, a press that asked nothing or a change that left it on" do
+        ran("power", { "instance" => "fleet", "turn" => "off" }, power: { "asked_at" => at.iso8601 })
+        ran("reboot", { "instance" => "fleet", "look_only" => true }, reboot: { "asked_at" => at.iso8601 })
+        ran("reboot", { "instance" => "fleet" }, reboot: { "outcome" => "not_rebooted" })
+        changed("access")
+        expect(checks).to eq([ 6 ])
+      end
+
+      it "holds back the first check of a policy too, not past the morning" do
+        ran("reboot", { "instance" => "fleet" }, reboot: { "asked_at" => at.iso8601 })
+        expect(checks(checked: nil)).to eq([ 7 ])
+      end
+    end
   end
 end
