@@ -222,7 +222,7 @@ module Runs
       raise ArgumentError, "Docker and PostgreSQL are only ever checked on the console's own instance" if kept && !check
 
       services = file == "playbook.yml"
-      extra_vars = Maintenance.playbook_vars.merge(extra_vars.to_h) if services && @hostvars.to_h.key?("cloudflare_tunnel_tunnel_name")
+      extra_vars = Maintenance.playbook_vars(Array(@hostvars["cloudflare_tunnel_routes"]).map { _1["vm"] }).merge(extra_vars.to_h) if services && @hostvars.to_h.key?("cloudflare_tunnel_tunnel_name")
       tags = KEPT_ON_CONSOLE if kept
       skipped = KEPT_ON_CONSOLE if services && console_host? && !kept
       extra_vars = { "backup_agent_keep_postgres" => true }.merge(extra_vars.to_h) if skipped

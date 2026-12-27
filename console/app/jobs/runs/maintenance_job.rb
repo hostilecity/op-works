@@ -6,6 +6,9 @@ module Runs
   #
   # Before the play begins, that is saved (MaintenanceSwitch): a run cut off after it is never taken for one that changed
   # nothing, nor for one that did. The play's own report says how it ended, and tunnel_read says what is so after that.
+  #
+  # What visitors get is the switch's own from the press (MAINTENANCE-JSON), and no parameter: the JSON goes to the play in
+  # base64, so nothing there reads it as a template.
   class MaintenanceJob < RunJob
     include AnsibleWork
 
@@ -33,7 +36,7 @@ module Runs
         run.update_columns(commit_sha: clone(log, workspace))
         host = ansible_host(log, workspace, tenant, name)
         @switch.note!(began: true)
-        recap = playbook(log, workspace, host, {}, check: false, file: "maintenance.yml", extra_vars: { "maintenance_app" => @switch.app, "maintenance_turn" => @switch.turn, "maintenance_renamed" => Maintenance.renamed })
+        recap = playbook(log, workspace, host, {}, check: false, file: "maintenance.yml", extra_vars: { "maintenance_app" => @switch.app, "maintenance_turn" => @switch.turn, "maintenance_answer" => @switch.answer&.to_playbook, "maintenance_renamed" => Maintenance.renamed })
         outcome, why = found(run, recap)
         ended(run, log, Instance.current.find_by!(tenant:, name:), outcome, why)
       end
@@ -75,7 +78,7 @@ module Runs
       @switch.deciding do
         @switch.note!(outcome:, why: why.to_s.first(300).presence)
         if outcome == MaintenanceSwitch::SWITCHED
-          Maintenance.switched!(@switch.app, tunnel, @switch.turn, by: run.started_by_label)
+          Maintenance.switched!(@switch.app, tunnel, @switch.turn, by: run.started_by_label, answer: @switch.answer)
           @switch.audit!
         end
       end

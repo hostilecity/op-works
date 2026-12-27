@@ -43,7 +43,7 @@ Not put to the owner:
 - **Turn on** asks what visitors get: Maintenance page (chosen) or JSON. JSON shows the HTTP code, filled with 503, and the JSON.
 - **Refused** at the field, with everything typed kept: a code that isn't allowed; JSON that is empty, invalid (with the line where reading it stopped) or over 4 KB. For 502, 504 and 520 to 530 the message says "Cloudflare would replace this code: use 503". Nothing is queued and no second factor is asked for.
 - **While on,** the status line says "get JSON with code 503", and "See the JSON" shows it as text, never as HTML. **Change** beside it, or beside "See the page", opens the same choice with what is sent now.
-- **Other places that name the maintenance page** say what is sent: the dialogs for Reboot, Retire and Add route, and the tunnel's Routes.
+- **Other places that name the maintenance page** say what is sent: the dialogs for Reboot, Stop, Retire and Add route.
 
 ## Where the answer lives
 
@@ -58,7 +58,7 @@ Not put to the owner:
 - **A route added** to an instance in maintenance gets that instance's answer.
 - **A failed switch puts the old answers back** with the old file and configuration.
 - **Turning off** removes the answer from the instance. The console keeps it for next time.
-- **An older role:** `tunnel_state.py` rebuilds the file from the keys it knows, so an older one would drop the answers and show the page. The file therefore becomes `version: 2` while it has an answer, and an older role stops, changing nothing. Without one it stays version 1. A console switch brings main's script with it, so this is for a run from an old checkout, or a console rolled back: turn JSON off before rolling back.
+- **An older role:** `tunnel_state.py` rebuilds the file from the keys it knows, so an older one would drop the answers and show the page. The file therefore becomes `version: 2` while it has an answer, and an older role stops, changing nothing. Without one it stays version 1. A console switch brings main's script with it, so this is for a run from an old checkout, or for main and the console rolled back together. Visitors then keep getting the JSON, and nothing can be switched or applied on that tunnel until the newer version is back: turn JSON off before rolling back. A console rolled back alone still runs main's script: it keeps the JSON, turns maintenance off, and only calls it the page.
 
 ## What serves it
 
@@ -77,39 +77,39 @@ Not put to the owner:
 
 ## The switch
 
-The job `maintenance` gains the answer, fixed at the press: a later edit never changes a queued switch.
+The answer is kept with the run at the press (`runs.maintenance`), not in its parameters: a later edit never changes a queued switch.
 
-1. Write the file and `answers.json`, and start the server, before the tunnel sends anything there.
+1. Start the server, and write `answers.json`. A hostname that leaves maintenance keeps its answer there until cloudflared has let go of it, so nobody gets the page in between.
 2. **Ask `127.0.0.1:20250` with each of the instance's hostnames as `Host`,** and compare code, type and body, byte for byte. `page_answers()` checks only the page and its 503 today. Another answer: put back, nothing switched.
-3. Change the configuration and restart cloudflared, as today. Skipped when only the answer changed.
-4. Ask again, and wait for `/ready`.
+3. Write the file. Change the configuration and restart cloudflared, as today. Skipped when only the answer changed.
+4. Wait for `/ready`. `tunnel_state.py read`, after every switch and every 5 minutes, asks for each hostname again.
 
-It counts as on only if all of that holds. `tunnel_read` reports, for each name, whether its answer comes back, and a digest of code and body, never the body. A digest unlike the console's is shown as "the file and the console differ" is today. These checks stop at the instance: that Cloudflare passes the answer on is for the hand test.
+It counts as on only if all of that holds. `tunnel_read` reports, for each name, whether its answer comes back, and a digest of code and body, never the body. Where either isn't what the console has, the page says "Visitors don't get what is set here for maintenance", with Change and Turn off. These checks stop at the instance: that Cloudflare passes the answer on is for the hand test.
 
 The audit log's `maintenance.turned_on` gains the page or JSON, its code and its body. A change while on is `maintenance.changed`.
 
 ## Text the build changes
 
-Proposed, for the owner's approval in the build's pull request. Not changed here.
+Proposed. In the build's pull request, each marked as waiting for the owner's approval.
 
-**ADR 0001, the maintenance exception.** Its sentence "It can only send a hostname that an approved change already routes to one fixed page on that instance, and back" becomes:
+**ADR 0001, the maintenance exception,** gains:
 
-> It can only send a hostname that an approved change already routes to a small server on that instance, and back. That server sends one fixed page, or JSON and an HTTP code typed in the console. The JSON is public data of at most 4 KB: it is kept with the names, never in git, and never run or put into a configuration.
+> That server on the tunnel's instance sends one fixed page, or JSON and an HTTP code typed in the console. The JSON is public data of at most 4 KB. It is kept with the names, on that instance and in the console's database, never in git, and it is never run or put into a configuration. Lost without the console: the JSON last used, once maintenance is off.
 
-"Lost without the console" gains: the JSON last used, once maintenance is off.
+**ADR 0003,** the job `maintenance` also changes what visitors get while it is on. **ADR 0009:** what is kept from the instance is the names in maintenance and their JSON.
 
-**ADR 0003,** the job type: `maintenance` (tenant, instance, app, turn, answer). **ADR 0009:** what is kept from the instance is the names in maintenance and their answers.
-
-**FR-6.8:** "its hostnames show a static page with a 503" becomes "its hostnames answer with a static page and a 503, or with JSON and an HTTP code set when it is turned on (owner, 2026-12-27)".
+**FR-6.8** gains what the owner answered.
 
 ## Hand test
 
-On a throwaway tunnel with two instances' hostnames, one with JSON and one with the page:
+Only the owner's real tunnel can show these. Use an instance whose app may be down for ten minutes, on a tunnel with a second hostname. `api.example.net` is its hostname, and `site.example.net` the second one.
 
-1. The `Host` that reaches the server is the public hostname. Cloudflare's [documentation of `httpHostHeader`](https://developers.cloudflare.com/tunnel/reference/origin-parameters/) doesn't say what is sent when it isn't set. If it isn't, the build sets it for each route in maintenance.
-2. 200, 404, 429, 500 and 503 arrive with the same code and JSON. A [custom error rule](https://developers.cloudflare.com/rules/custom-errors/) on the zone could replace 400 and above.
-3. HEAD, a POST with a large body, and a browser app calling from another hostname.
-4. Changing the JSON while on doesn't interrupt the other hostname.
+1. **The JSON arrives.** Turn maintenance on with JSON and code 503, then run `curl -i https://api.example.net/any/path`. It shows `503`, `content-type: application/json`, `retry-after: 300` and the JSON as typed. If the page comes instead, the public hostname didn't reach the server. [cloudflared's source](https://github.com/cloudflare/cloudflared/blob/master/ingress/origin_proxy.go) leaves it as it is while `httpHostHeader` isn't set.
+2. **Other codes arrive too.** Press Change and use 200, then 404, 429 and 500, with the same `curl` after each. A [custom error rule](https://developers.cloudflare.com/rules/custom-errors/) on the zone could replace 400 and above.
+3. **Changing it interrupts nobody.** While pressing Change, run `while sleep 1; do curl -so /dev/null -w '%{http_code}\n' https://site.example.net; done`. Its code never changes.
+4. **A browser app can read it.** On any other site, in the browser's console: `fetch("https://api.example.net/", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }).then(async (r) => console.log(r.status, await r.json()))`. It prints the code and the JSON. Behind Cloudflare Access it fails, as the sign-in comes first.
+5. **It survives a services run and a reboot.** Apply the services of the tunnel's instance, then reboot it. After each, the first `curl` shows the JSON.
+6. **The app comes back.** Turn maintenance off: the first `curl` gets the app.
 
 ## Out of scope
 
@@ -118,10 +118,10 @@ Editing the page, an answer per path or method, other headers, other content typ
 ## Acceptance criteria
 
 - [x] The owner has approved the mockups and answered the questions (2026-12-27).
-- [ ] The built screens match at 1400 and 390 px. The page is still the default, and its answer is unchanged.
-- [ ] Specs refuse each code and body above, in the console and on the instance, and keep what was typed.
-- [ ] Specs show two instances on one tunnel each with its own answer, and an unknown or missing `Host` getting the page.
-- [ ] A body with double curly brackets, quotes, `$( )`, `</script>` and non-ASCII text arrives byte for byte, and none of it is in `config.yml`, or in a command line but as base64.
-- [ ] Specs show a services run, a rename, a first route and a rebuilt tunnel keeping the answer, a failed switch putting the old one back, and an older role stopping.
-- [ ] On is shown only when each hostname's own answer comes back.
+- [x] The built screens match at 1400 and 390 px. The page is still the default, and its answer is unchanged.
+- [x] Specs refuse each code and body above, in the console and on the instance, and keep what was typed.
+- [x] Specs show two instances on one tunnel each with its own answer, and an unknown or missing `Host` getting the page.
+- [x] A body with double curly brackets, quotes, `$( )`, `</script>` and non-ASCII text arrives byte for byte, and none of it is in `config.yml`, or in a command line but as base64.
+- [x] Specs show a services run, a rename, a first route and a rebuilt tunnel keeping the answer, a failed switch putting the old one back, and an older role stopping.
+- [x] On is shown only when each hostname's own answer comes back.
 - [ ] The hand test is recorded on the issue. The ADRs and FR-6.8 have their text.

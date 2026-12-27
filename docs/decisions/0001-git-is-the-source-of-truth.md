@@ -53,6 +53,10 @@ Proposed on 2026-12-17 in [ADR 0025](0025-cloudflare-access-allow-lists.md) and 
 
 > **Exception: maintenance mode (INSTANCE-MAINTENANCE).** Which instances are in maintenance is kept in a file on the tunnel's instance, with a copy in the console's database, and never in git. Turning it on or off changes cloudflared's configuration there with no commit and no approval. It can only send a hostname that an approved change already routes to one fixed page on that instance, and back. DNS, access rules and Cloudflare are not touched. Lost without the console: who turned it on.
 
+**With JSON (MAINTENANCE-JSON, 2026-12-27; for the owner's approval).** The exception widens from one fixed page to what the console was given:
+
+> That server on the tunnel's instance sends one fixed page, or JSON and an HTTP code typed in the console. The JSON is public data of at most 4 KB. It is kept with the names, on that instance and in the console's database, never in git, and it is never run or put into a configuration. Lost without the console: the JSON last used, once maintenance is off.
+
 ## Exception: detaching a volume (VOLUME-DELETE-ATTACHED; owner, 2026-12-22, design approved 2026-12-23)
 
 The owner chose "the console detaches for you" on 2026-12-22, after a hand test showed that Terraform can't take a volume's disk off a VM created from an image ([ADR 0017](0017-persistent-volumes.md), #386). So one change to vSphere is made by the worker itself, not by applying a commit:

@@ -1,9 +1,10 @@
-"""Maintenance mode on the tunnel's instance (INSTANCE-MAINTENANCE): roles/cloudflare_tunnel's files/tunnel_state.py, which keeps
+"""Maintenance mode on the tunnel's instance (INSTANCE-MAINTENANCE, MAINTENANCE-JSON): roles/cloudflare_tunnel's files/tunnel_state.py, which keeps
 who is in maintenance and renders cloudflared's configuration, the maintenance page's server, and the plays around them.
 
 The instance is a stand-in: a folder of its own for /etc/cloudflared, a clock, a systemd and a cloudflared that has
 loaded whatever its configuration was when it last started. That is what visitors get, and what every claim is held
 against. Nothing here touches this machine."""
+import base64
 import errno
 import http.client
 import importlib.util
@@ -73,6 +74,14 @@ SHOP = route("shop.example.net", "web-2")
 ROUTES = [WWW, APP, SHOP]
 
 
+PAGE_TYPE = "text/html; charset=utf-8"
+
+
+def sent(answer):
+    """(code, body) as the playbook gives it."""
+    return {"code": answer[0], "body": base64.b64encode(answer[1].encode()).decode()}
+
+
 class Killed(BaseException):
     """The worker's connection gone: nothing of the script goes on."""
 
@@ -109,6 +118,10 @@ class Instance:
         self.state.sh = self.sh
         self.state.fetch = self.fetch
         self.state.PAGE = str(ROLE / "files/maintenance.html")
+        self.answers = Path(tempfile.mkdtemp()) / "op-works-maintenance/answers.json"  # its own folder, which the script makes
+        test.addCleanup(shutil.rmtree, self.answers.parent.parent)
+        self.state.ANSWERS = str(self.answers)
+        self.server = script("maintenance_page")
         for patched in (mock.patch.object(os, "fchown"),):
             patched.start()
             test.addCleanup(patched.stop)
@@ -146,10 +159,19 @@ class Instance:
         self.since = self.now
         self.serves = self.config
 
-    def fetch(self, url):
+    def fetch(self, url, hostname=None):
         if url == self.state.READY_URL:
-            return (200, b"") if self.serves is not None and self.connects(self.serves) else (503, b"")
-        return (503, Path(self.state.PAGE).read_bytes()) if self.page else None
+            return (200, b"", None) if self.serves is not None and self.connects(self.serves) else (503, b"", None)
+        own = self.server.own_answer(str(self.answers), {"host": [hostname or "127.0.0.1:20250"]})
+        return ((*own, "application/json") if own else (503, Path(self.state.PAGE).read_bytes(), PAGE_TYPE)) if self.page else None
+
+    def visitors(self):
+        """What each hostname's visitors get: (code, body), "page", or "app", by what cloudflared has loaded."""
+        found = {}
+        for hostname in (r["hostname"] for r in self.file["routes"]):
+            code, body, kind = self.fetch(self.state.PAGE_URL + "/", hostname) or (None, b"nothing", None)
+            found[hostname] = "app" if hostname not in self.on_page() else "page" if kind == PAGE_TYPE else (code, body.decode())
+        return found
 
     def breaks_page(self):
         """It stops, and doesn't start again."""
@@ -169,8 +191,9 @@ class Instance:
 
     # A services run, as the role makes it: plan, the page, apply, a restart when it is stale.
     # laptop: with neither the console's copy nor its renames.
-    def services(self, routes=None, copy=None, laptop=False):
-        given = {"tunnel": TUNNEL, "routes": ROUTES if routes is None else routes, "copy": None if laptop else copy, "renamed": None if laptop else self.renamed}
+    def services(self, routes=None, copy=None, laptop=False, answers=None):
+        given = {"tunnel": TUNNEL, "routes": ROUTES if routes is None else routes, "copy": None if laptop else copy, "renamed": None if laptop else self.renamed,
+                 "answers": None if laptop else {name: sent(answer) for name, answer in (answers or {}).items()}}
         planned = self.state.plan(given)
         self.page = self.page or (planned["page"] and self.page_starts)
         self.state.apply(given)
@@ -183,8 +206,8 @@ class Instance:
         return self.state.plan({"tunnel": TUNNEL, "routes": ROUTES if routes is None else routes, "copy": copy, "renamed": self.renamed})["changed"] or not self.state.loaded()
 
     # A maintenance run, as maintenance.yml makes it.
-    def turn(self, app, turn):
-        given = {"app": app, "turn": turn, "renamed": self.renamed}
+    def turn(self, app, turn, answer=None):
+        given = {"app": app, "turn": turn, "renamed": self.renamed, "answer": answer and sent(answer)}
         try:
             found = self.state.look(given)
             if "outcome" in found:
@@ -200,11 +223,11 @@ class Instance:
             self.page = False
         return found["outcome"]
 
-    def killed(self, after, app, turn):
+    def killed(self, after, app, turn, answer=None):
         """Whether the run got as far as being killed there."""
         self.steps, self.kill_after = [], after
         try:
-            self.turn(app, turn)
+            self.turn(app, turn, answer)
             return False
         except Killed:
             return True
@@ -322,7 +345,7 @@ class ServicesRunTest(unittest.TestCase):
         fresh = Instance(self)
         fresh.services()
         config = fresh.config
-        fresh.fetch = lambda url: (200, b"") if url == fresh.state.READY_URL else None
+        fresh.fetch = lambda url, hostname=None: (200, b"", None) if url == fresh.state.READY_URL else None
         fresh.state.fetch = fresh.fetch
         with self.assertRaises(fresh.state.Stop):
             fresh.state.apply({"tunnel": TUNNEL, "routes": [*ROUTES, route("api.example.net", "web-3")], "copy": ["web-3"], "renamed": []})
@@ -549,11 +572,11 @@ class MaintenanceRunTest(unittest.TestCase):
         self.assertEqual((self.on.turn("web-1", "on"), self.on.on_page(), self.on.claims("web-1")), ("put_back", set(), "off"))
         self.assertEqual(self.on.steps, ["config.yml.check"])
         self.on.valid = lambda text: True
-        for answer in (None, (200, b""), (503, b"something else"), (200, (ROLE / "files/maintenance.html").read_bytes())):
+        for answer in (None, (200, b"", PAGE_TYPE), (503, b"something else", PAGE_TYPE), (200, (ROLE / "files/maintenance.html").read_bytes(), PAGE_TYPE)):
             with self.subTest(answer=answer):
-                self.on.state.fetch = lambda url, answer=answer: self.on.fetch(url) if url == self.on.state.READY_URL else answer
+                self.on.state.fetch = lambda url, hostname=None, answer=answer: self.on.fetch(url) if url == self.on.state.READY_URL else answer
                 self.assertEqual((self.on.turn("web-1", "on"), self.on.on_page()), ("put_back", set()))
-                self.assertEqual(self.on.steps, ["config.yml.check"])
+                self.assertEqual(set(self.on.steps), {"config.yml.check"})
 
     def test_with_the_page_down_each_of_two_apps_can_be_turned_off(self):
         self.on.turn("web-1", "on")
@@ -638,7 +661,185 @@ class MaintenanceRunTest(unittest.TestCase):
 
     def test_a_read_names_no_route(self):
         self.on.turn("web-1", "on")
-        self.assertEqual(self.on.state.read(), {"file": "there", "names": ["web-1"], "renamed": "", "matches": True, "loaded": True, "ready": True, "page": True})
+        self.assertEqual(self.on.state.read(), {"file": "there", "names": ["web-1"], "renamed": "", "matches": True, "loaded": True, "ready": True, "page": True, "answers": {}, "wrong": []})
+
+
+BUSY = (503, '{\n  "error": "maintenance",\n  "message": "Zurück {{ soon }} $(id) \\"</script>"\n}')
+GONE_ON = (429, "[]")
+
+
+class AnswerTest(unittest.TestCase):
+    """JSON in the page's place (MAINTENANCE-JSON): each hostname gets its own instance's, and nothing but a maintenance run changes it."""
+
+    def setUp(self):
+        self.on = Instance(self)
+        self.on.services()
+
+    def gets(self, on=None):
+        """What app's and www's visitors get, both web-1's, and shop's."""
+        found = (on or self.on).visitors()
+        self.assertEqual(found["app.example.net"], found["www.example.net"])
+        return found["app.example.net"], found["shop.example.net"]
+
+    def test_each_instance_has_its_own_and_the_configuration_none_of_it(self):
+        self.assertEqual((self.on.turn("web-1", "on", BUSY), self.gets()), ("switched", (BUSY, "app")))
+        self.assertEqual((self.on.turn("web-2", "on"), self.gets()), ("switched", (BUSY, "page")))
+        self.assertEqual((self.on.turn("web-2", "on", GONE_ON), self.gets()), ("switched", (BUSY, GONE_ON)))
+        self.assertNotIn("soon", self.on.config)
+        self.assertEqual((self.on.answers.stat().st_mode & 0o777, self.on.answers.parent.stat().st_mode & 0o777), (0o644, 0o755))
+        self.assertEqual((self.on.folder / "op-works.json").stat().st_mode & 0o777, 0o600)
+        now = self.on.state.read()
+        self.assertEqual((now["wrong"], set(now["answers"]), now["page"]), ([], {"web-1", "web-2"}, True))
+        self.assertNotIn("soon", json.dumps(now))
+        self.assertEqual((self.on.turn("web-1", "off"), self.gets()), ("switched", ("app", GONE_ON)))
+        self.assertEqual((self.on.turn("web-2", "off"), self.gets(), self.on.answers.exists()), ("switched", ("app", "app"), False))
+
+    def test_the_digest_is_the_consoles(self):
+        self.on.turn("web-1", "on", (503, '{"a": "ü"}'))
+        # MaintenanceAnswer#digest's spec has the same one.
+        self.assertEqual(self.on.state.read()["answers"], {"web-1": "ddfd8e8e5b6022398648fccaf0c96ab658689cb3a4eedf2e66d05ee547e76d2b"})
+
+    def test_changing_it_restarts_nothing(self):
+        self.on.turn("web-1", "on")
+        since = self.on.since
+        for answer in (BUSY, GONE_ON, None, BUSY):
+            self.on.steps = []
+            self.assertEqual((self.on.turn("web-1", "on", answer), self.gets(), self.on.since), ("switched", (answer or "page", "app"), since))
+            self.assertNotIn("configuration", self.on.steps)
+
+    def test_an_older_role_stops_at_a_file_with_one_and_reads_one_without(self):
+        path = self.on.folder / "op-works.json"
+        self.assertEqual((json.loads(path.read_text())["version"], "answers" in json.loads(path.read_text())), (1, False))
+        self.on.turn("web-1", "on", BUSY)
+        self.assertEqual(json.loads(path.read_text())["version"], 2)
+        self.on.turn("web-1", "on")
+        self.assertEqual((json.loads(path.read_text())["version"], "answers" in json.loads(path.read_text())), (1, False))
+
+    def test_a_services_run_keeps_it_whatever_the_console_says(self):
+        self.on.turn("web-1", "on", BUSY)
+        more = [*ROUTES, route("new.example.net", "web-1")]
+        for copy, answers in ((None, None), ([], None), (["web-1"], {"web-1": GONE_ON}), (["web-1", "web-2"], {"web-2": GONE_ON})):
+            for routes in (ROUTES, more):
+                self.on.services(routes, copy=copy, answers=answers)
+                self.assertEqual(self.on.visitors(), {r["hostname"]: BUSY if r["vm"] == "web-1" else "app" for r in routes})
+                self.assertFalse(self.on.check(routes, copy=copy))
+        self.on.services(laptop=True)
+        self.assertEqual(self.gets(), (BUSY, "app"))
+
+    def test_a_first_route_and_a_rebuilt_tunnel_take_the_consoles(self):
+        self.on.turn("web-1", "on")
+        self.on.services([*ROUTES, route("api.example.net", "web-3")], copy=["web-1", "web-3"], answers={"web-1": BUSY, "web-3": GONE_ON, "web-9": BUSY})
+        self.assertEqual(self.on.visitors(), {"app.example.net": "page", "www.example.net": "page", "shop.example.net": "app", "api.example.net": GONE_ON})
+        rebuilt = Instance(self)
+        rebuilt.services(copy=["web-1", "web-2"], answers={"web-1": BUSY})
+        self.assertEqual(self.gets(rebuilt), (BUSY, "page"))
+
+    def test_a_route_that_goes_to_another_instance_gets_that_ones(self):
+        self.on.turn("web-1", "on", BUSY)
+        self.on.turn("web-2", "on", GONE_ON)
+        self.on.services([{**APP, "vm": "web-2"}, WWW, SHOP])
+        self.assertEqual(self.on.visitors(), {"app.example.net": GONE_ON, "www.example.net": BUSY, "shop.example.net": GONE_ON})
+
+    def test_an_answer_stays_until_cloudflared_lets_go_of_its_hostname(self):
+        self.on.turn("web-1", "on", BUSY)
+        self.on.state.apply({"tunnel": TUNNEL, "routes": [SHOP], "copy": None, "renamed": []})  # written, not restarted yet
+        self.assertEqual(self.on.fetch(self.on.state.PAGE_URL + "/", "app.example.net")[0], 503)
+        self.assertIn("application/json", self.on.fetch(self.on.state.PAGE_URL + "/", "app.example.net"))
+        self.on.restart()
+        self.on.services([SHOP])
+        self.assertFalse(self.on.answers.exists())
+
+    def test_a_rename_takes_it_along(self):
+        for turned in (False, True):
+            on = Instance(self)
+            on.services()
+            on.turn("web-1", "on", BUSY)
+            on.renamed = renames(("web-1", "store-1"), ("web-2", "web-1"))
+            if turned:
+                self.assertEqual(on.turn("web-1", "on"), "switched")  # another web-1
+            on.services(renamed(renamed(ROUTES, "web-1", "store-1"), "web-2", "web-1"))
+            self.assertEqual((self.gets(on), set(on.state.read()["answers"])), ((BUSY, "page" if turned else "app"), {"store-1"}))
+
+    def test_a_switch_put_back_puts_it_back(self):
+        self.on.turn("web-1", "on", BUSY)
+        self.on.connects = lambda text: "20250" in text
+        self.assertEqual((self.on.turn("web-1", "off"), self.gets()), ("put_back", (BUSY, "app")))
+        self.on.connects = lambda text: "shop" in text and text.count("20250") == 2
+        self.assertEqual((self.on.turn("web-2", "on", GONE_ON), self.gets(), self.on.state.read()["wrong"]), ("put_back", (BUSY, "app"), []))
+        self.assertEqual(set(json.loads(self.on.answers.read_text())), HOSTS)
+        self.on.connects = lambda text: True
+        self.on.breaks_page()
+        file, config = self.on.file, self.on.config
+        self.assertEqual(self.on.turn("web-1", "on", GONE_ON), "put_back")
+        self.assertEqual((self.on.file, self.on.config), (file, config))
+        self.on.page = True
+        self.assertEqual(self.gets(), (BUSY, "app"))
+
+    def test_nothing_is_switched_when_the_server_sends_something_else(self):
+        self.on.server.own_answer = lambda path, headers: None  # as one from before there were answers does
+        self.assertEqual((self.on.turn("web-1", "on", BUSY), self.on.on_page(), self.on.file["maintenance"]), ("put_back", set(), []))
+        self.on.server.own_answer = lambda path, headers: (503, b"{}")
+        self.assertEqual((self.on.turn("web-1", "on", BUSY), self.on.on_page()), ("put_back", set()))
+
+    def test_an_edited_answers_file_is_said_and_put_right(self):
+        self.on.turn("web-1", "on", BUSY)
+        self.on.turn("web-2", "on")
+        for text in ("{", json.dumps({"app.example.net": {"code": 200, "body": "1"}, "shop.example.net": {"code": 200, "body": "1"}})):
+            self.on.answers.write_text(text)
+            self.assertIn("web-1", self.on.state.read()["wrong"])
+            self.assertTrue(self.on.check())
+            self.on.services()
+            self.assertEqual((self.gets(), self.on.state.read()["wrong"], self.on.check()), ((BUSY, "page"), [], False))
+
+    def test_what_cant_be_sent_is_refused_and_changes_nothing(self):
+        deep, long = "[" * 3000 + "]" * 3000, json.dumps("x" * 4095)
+        given = [{"code": code, "body": "W10="} for code in (199, 201, 204, 302, 399, 502, 504, 520, 530, 600, "503", True, None)]
+        given += [sent((503, body)) for body in ("", "{", "NaN", "[Infinity]", '{"a": 1,}', deep, long)] + [{"code": 503, "body": "%"}, {"code": 503, "body": base64.b64encode(b'"\xff"').decode()}, {"code": 503}, []]
+        self.on.steps = []
+        for answer in given:
+            for command in (self.on.state.look, self.on.state.turn):
+                with self.assertRaises(self.on.state.Stop, msg=str(answer)[:60]) as stopped:
+                    command({"app": "web-1", "turn": "on", "renamed": [], "answer": answer})
+                self.assertEqual(stopped.exception.outcome, "put_back")
+        self.assertEqual((self.on.steps, self.on.answers.exists()), ([], False))
+        for code in (200, 400, 501, 503, 505, 519, 531, 599):
+            self.assertEqual(self.on.turn("web-1", "on", (code, json.dumps("x" * 4094))), "switched")
+
+    def test_a_record_with_one_that_cant_be_sent_isnt_read(self):
+        self.on.turn("web-1", "on", BUSY)
+        path = self.on.folder / "op-works.json"
+        good = json.loads(path.read_text())
+        for wrong in ({"version": 1}, {"answers": {}}, {"answers": []}, {"answers": {"web-2": good["answers"]["web-1"]}}, {"answers": {"web-1": {"code": 302, "body": "1"}}}, {"answers": {"web-1": {"code": 503, "body": "{"}}}):
+            path.write_text(json.dumps({**good, **wrong}))
+            self.assertEqual((self.on.state.read()["file"], self.on.turn("web-1", "off"), self.gets_as_loaded()), ("unreadable", "unreadable", BUSY))
+
+    def gets_as_loaded(self):
+        code, body, _ = self.on.fetch(self.on.state.PAGE_URL + "/", "app.example.net")
+        return code, body.decode()
+
+    def test_killed_after_each_step_nothing_else_than_the_old_or_the_new_is_sent_and_a_press_settles_it(self):
+        for start, answer in ((None, BUSY), (GONE_ON, BUSY), (GONE_ON, None)):  # from the app, from another, to the page
+            for after in itertools.count():
+                on = Instance(self)
+                on.services()
+                if start:
+                    on.turn("web-1", "on", start)
+                on.turn("web-2", "on")
+                killed = on.killed(after, "web-1", "on", answer)
+                self.assertIn(self.gets(on)[0], (start or "app", answer or "page"))
+                self.assertEqual(self.gets(on)[1], "page")
+                on.pass_time(5)
+                on.restart()
+                self.assertIn(self.gets(on)[0], (start or "app", answer or "page"))
+                now = on.state.read()
+                if self.gets(on)[0] != "app" and not now["wrong"]:  # what the record says is what is sent
+                    self.assertEqual("web-1" in now["answers"], self.gets(on)[0] != "page")
+                on.services()
+                self.assertEqual((on.state.read()["wrong"], on.check()), ([], False))
+                self.assertEqual((on.turn("web-1", "on", answer), self.gets(on)), ("switched", (answer or "page", "page")))
+                if not killed:
+                    break
+            self.assertGreaterEqual(after, 1)
 
 
 class ServesTest(unittest.TestCase):
@@ -705,7 +906,9 @@ class PageTest(unittest.TestCase):
     def setUp(self):
         self.page = script("maintenance_page")
         self.html = (ROLE / "files/maintenance.html").read_bytes()
-        self.head, self.whole = self.page.answer(self.html)
+        self.answer = self.page.answer(self.html)
+        self.answers = Path(tempfile.mkdtemp()) / "answers.json"
+        self.addCleanup(shutil.rmtree, self.answers.parent)
         self.page.SECONDS = 1
         self.listener = socket.create_server(("127.0.0.1", 0))
         self.addCleanup(self.listener.close)
@@ -717,7 +920,7 @@ class PageTest(unittest.TestCase):
                 client, _ = self.listener.accept()
             except OSError:
                 return
-            threading.Thread(target=self.page.serve, args=(client, self.head, self.whole), daemon=True).start()
+            threading.Thread(target=self.page.serve, args=(client, self.answer, str(self.answers)), daemon=True).start()
 
     def ask(self, method, path="/", body=None, headers=None):
         connection = http.client.HTTPConnection(*self.listener.getsockname(), timeout=5)
@@ -748,6 +951,56 @@ class PageTest(unittest.TestCase):
             client.sendall(b"GET / HTTP/1.1\r\n")
             self.assertEqual(client.recv(10), b"")
 
+    def test_each_hostname_gets_its_own_json_as_typed(self):
+        typed = '{\n  "error": "maintenance",\n  "message": "Zurück — {{ soon }} $(id) \\"</script>"\n}'
+        self.answers.write_text(json.dumps({"api.example.net": {"code": 503, "body": typed}, "v2.example.net": {"code": 200, "body": "[]"}, "old.example.net": {"code": 599, "body": "null"}}))
+        for method, path in (("GET", "/"), ("POST", "/v1/items?x=1"), ("PUT", "/"), ("DELETE", "/a"), ("OPTIONS", "/"), ("BREW", "/")):
+            answer, body = self.ask(method, path, headers={"Host": "api.example.net"})
+            self.assertEqual((answer.status, body.decode(), answer.getheader("Content-Type"), answer.getheader("Retry-After")), (503, typed, "application/json", "300"), method)
+        self.assertEqual((answer.getheader("Cache-Control"), answer.getheader("X-Content-Type-Options"), answer.getheader("Access-Control-Allow-Origin")), ("no-store", "nosniff", "*"))
+        for hostname, expected in {"V2.example.NET:443": (200, b"[]", None), "old.example.net": (599, b"null", None)}.items():
+            answer, body = self.ask("GET", headers={"Host": hostname})
+            self.assertEqual((answer.status, body, answer.getheader("Retry-After")), expected)
+        answer, body = self.ask("HEAD", headers={"Host": "api.example.net"})
+        self.assertEqual((answer.status, body, answer.getheader("Content-Length")), (503, b"", str(len(typed.encode()))))
+        # A new one restarts nothing.
+        self.answers.write_text(json.dumps({"api.example.net": {"code": 429, "body": "1"}}))
+        answer, body = self.ask("GET", headers={"Host": "api.example.net"})
+        self.assertEqual((answer.status, body, answer.getheader("Retry-After")), (429, b"1", "300"))
+
+    def test_whatever_isnt_sure_gets_the_page(self):
+        good = json.dumps({"api.example.net": {"code": 200, "body": "[]"}})
+        self.answers.write_text(good)
+        for head in ("GET / HTTP/1.0\r\n\r\n", "GET / HTTP/1.1\r\nHost: other.example.net\r\n\r\n", "GET / HTTP/1.1\r\nHost: api.example.net\r\nHost: other.example.net\r\n\r\n", "GET / HTTP/1.1\r\nHost:\r\n\r\n"):
+            with socket.create_connection(self.listener.getsockname(), timeout=5) as client:
+                client.sendall(head.encode())
+                self.assertTrue(client.makefile("rb").read().endswith(self.html), head)
+        for text in ("", "[]", "{", '{"api.example.net": 1}', '{"api.example.net": {"code": 200}}', "[" * 100000):
+            self.answers.write_text(text)
+            answer, body = self.ask("GET", headers={"Host": "api.example.net"})
+            self.assertEqual((answer.status, body), (503, self.html), text[:40])
+            self.assertIsNone(answer.getheader("Access-Control-Allow-Origin"))
+
+    def test_a_browser_may_ask_from_another_site(self):
+        self.answers.write_text(json.dumps({"api.example.net": {"code": 503, "body": "[]"}}))
+        asks = {"Host": "api.example.net", "Origin": "https://app.example.net", "Access-Control-Request-Method": "PATCH", "Access-Control-Request-Headers": "authorization, content-type"}
+        answer, body = self.ask("OPTIONS", "/v1", headers=asks)
+        self.assertEqual((answer.status, body, answer.getheader("Access-Control-Allow-Origin")), (204, b"", "*"))
+        self.assertEqual((answer.getheader("Access-Control-Allow-Methods"), answer.getheader("Access-Control-Allow-Headers")), ("PATCH", "authorization, content-type"))
+        # Not what isn't a name, and never for a hostname that has the page.
+        answer, _ = self.ask("OPTIONS", headers={**asks, "Access-Control-Request-Method": "GET; x", "Access-Control-Request-Headers": "a b"})
+        self.assertEqual((answer.status, answer.getheader("Access-Control-Allow-Methods"), answer.getheader("Access-Control-Allow-Headers")), (204, None, None))
+        self.assertEqual(self.ask("OPTIONS", headers={**asks, "Host": "app.example.net"})[0].status, 503)
+
+    def test_the_check_before_a_switch_asks_this_server_as_a_visitor(self):
+        state = script("tunnel_state")
+        state.PAGE_URL, state.PAGE = "http://127.0.0.1:%d" % self.listener.getsockname()[1], str(ROLE / "files/maintenance.html")
+        ours = {"code": 503, "body": BUSY[1]}
+        self.answers.write_text(json.dumps({"api.example.net": ours}))
+        self.assertEqual([state.sends("api.example.net", ours), state.sends("app.example.net", None), state.page_answers()], [True] * 3)
+        for hostname, answer in (("api.example.net", None), ("app.example.net", ours), ("api.example.net", {**ours, "code": 500}), ("api.example.net", {**ours, "body": ours["body"] + " "})):
+            self.assertFalse(state.sends(hostname, answer))
+
     def test_too_many_open_connections_dont_stop_it(self):
         client = mock.Mock()
         server = mock.MagicMock()
@@ -755,9 +1008,9 @@ class PageTest(unittest.TestCase):
         server.accept.side_effect = [OSError(errno.EMFILE, "Too many open files"), OSError(errno.ECONNABORTED, "gone"), (client, None), OSError(errno.EBADF, "closed")]
         with mock.patch.object(self.page.socket, "create_server", return_value=server), mock.patch.object(self.page, "serve") as serve, mock.patch.object(self.page.time, "sleep"):
             with self.assertRaises(OSError) as ended:  # one that won't pass still ends it, and systemd starts it again
-                self.page.main(str(ROLE / "files/maintenance.html"))
+                self.page.main(str(ROLE / "files/maintenance.html"), str(self.answers))
         self.assertEqual(ended.exception.errno, errno.EBADF)
-        serve.assert_called_once_with(client, self.head, self.whole)
+        serve.assert_called_once_with(client, self.answer, str(self.answers))
         self.assertIn("Restart=", (ROLE / "templates/op-works-maintenance.service.j2").read_text())
 
     def test_it_listens_on_loopback_alone(self):
@@ -805,12 +1058,12 @@ class PlaysTest(unittest.TestCase):
         defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
         for given, expected in (({}, None), ({"cloudflare_tunnel_maintenance": []}, []), ({"cloudflare_tunnel_maintenance": ["web-1"]}, ["web-1"])):
             found = {"cloudflare_tunnel_id": TUNNEL, "cloudflare_tunnel_routes": ROUTES, "cloudflare_tunnel_maintenance": defaults["cloudflare_tunnel_maintenance"],
-                     "cloudflare_tunnel_renamed": defaults["cloudflare_tunnel_renamed"], **given}
+                     "cloudflare_tunnel_renamed": defaults["cloudflare_tunnel_renamed"], "cloudflare_tunnel_maintenance_answers": defaults["cloudflare_tunnel_maintenance_answers"], **given}
             found["cloudflare_tunnel_given"] = {k: trust_as_template(v) for k, v in compare["vars"]["cloudflare_tunnel_given"].items()}
             command = Templar(loader=DataLoader(), variables=found).template(trust_as_template(compare["ansible.builtin.script"]["cmd"]))
             words = shlex.split(command)
             self.assertEqual(words[:2], ["tunnel_state.py", "plan"])
-            self.assertEqual(json.loads(words[2]), {"tunnel": TUNNEL, "routes": ROUTES, "copy": expected, "renamed": None})
+            self.assertEqual(json.loads(words[2]), {"tunnel": TUNNEL, "routes": ROUTES, "copy": expected, "answers": None, "renamed": None})
         write = next(t for t in self.role if t["name"].startswith("Write the routes"))
         self.assertEqual(write["vars"], compare["vars"])
         self.assertIn("not ansible_check_mode", write["when"])
@@ -855,7 +1108,11 @@ class PlaysTest(unittest.TestCase):
         self.assertIn("maintenance_renamed is sequence", refuse)  # never without them: the page could stay up under an old name
         for cmd, command in zip(found, ("look", "turn")):
             words = shlex.split(templated(cmd, maintenance_app="shop-1", maintenance_turn="off", maintenance_renamed=given))
-            self.assertEqual((words[1], json.loads(words[2])), (command, {"app": "shop-1", "turn": "off", "renamed": given}))
+            self.assertEqual((words[1], json.loads(words[2])), (command, {"app": "shop-1", "turn": "off", "answer": None, "renamed": given}))
+            words = shlex.split(templated(cmd, maintenance_app="shop-1", maintenance_turn="on", maintenance_renamed=[], maintenance_answer=sent((503, '{"a": "{{ b }}"}'))))
+            self.assertEqual(json.loads(words[2])["answer"], sent((503, '{"a": "{{ b }}"}')))
+        for given, right in ((None, True), (sent((503, "[]")), True), ({"code": "503", "body": "W10="}, False), ({"code": 503, "body": "{{ x }}"}, False)):
+            self.assertIs(templated("{{ " + next(t for t in refuse if "maintenance_answer" in t) + " }}", maintenance_answer=given), right)
 
     def test_the_unit_is_shut_in(self):
         unit = (ROLE / "templates/op-works-maintenance.service.j2").read_text()
@@ -888,9 +1145,11 @@ class PlaysTest(unittest.TestCase):
         found = tasks("cloudflare_tunnel_remove.yml")
         gone = next(t for t in found if t["name"] == GONE)
         # The configuration before the record, so that a run cut off between them doesn't bring the page back.
-        self.assertEqual(gone["loop"], ["/etc/cloudflared/config.yml", "/etc/systemd/system/op-works-maintenance.service", "/usr/local/share/op-works/maintenance.html", "/usr/local/lib/op-works/maintenance_page.py", "/etc/cloudflared/op-works.json"])
+        self.assertEqual(gone["loop"], ["/etc/cloudflared/config.yml", "/etc/systemd/system/op-works-maintenance.service", "/usr/local/share/op-works/maintenance.html", "/usr/local/lib/op-works/maintenance_page.py", "/etc/op-works-maintenance", "/etc/cloudflared/op-works.json"])
         defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
-        self.assertTrue({defaults["cloudflare_tunnel_page"], defaults["cloudflare_tunnel_page_server"]} <= set(gone["loop"]))
+        self.assertTrue({defaults["cloudflare_tunnel_page"], defaults["cloudflare_tunnel_page_server"], str(Path(defaults["cloudflare_tunnel_answers"]).parent)} <= set(gone["loop"]))
+        self.assertEqual(script("tunnel_state").ANSWERS, defaults["cloudflare_tunnel_answers"])
+        self.assertIn("{{ cloudflare_tunnel_page }} {{ cloudflare_tunnel_answers }}\n", (ROLE / "templates/op-works-maintenance.service.j2").read_text())
         names = [t["name"] for t in found]
         self.assertLess(names.index("Stop and disable cloudflared"), names.index("Stop the maintenance page"))
         self.assertLess(names.index("Stop the maintenance page"), names.index(GONE))

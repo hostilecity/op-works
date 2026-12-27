@@ -1,0 +1,19 @@
+<%# What visitors get in maintenance (MAINTENANCE-JSON; mockups maintenance-json.html, -chosen and -refused): the page, or JSON
+    with its HTTP code, whose fields show only while JSON is chosen. %>
+<%# locals: (maintenance:) %>
+<% json, answer = maintenance.json?, maintenance.answer %>
+<% problem = ->(field) { answer.errors[field].first } %>
+<fieldset class="flex flex-col gap-2">
+  <legend class="sr-only">What visitors get</legend>
+  <label class="svc-opt"><%= radio_button_tag "maintenance[answer]", "page", !json, id: "maintenance_answer_page" %><b>Maintenance page</b><span>For a website. <%= link_to "See the page", "/maintenance-page.html", target: "_blank", rel: "noopener", class: "text-primary underline underline-offset-2" %></span></label>
+  <label class="svc-opt"><%= radio_button_tag "maintenance[answer]", MaintenanceRequest::JSON_CHOICE, json, id: "maintenance_answer_json" %><b>JSON</b><span>For an API</span></label>
+</fieldset>
+<div class="hidden flex-col gap-3 group-has-[[value=json]:checked]:flex" id="maintenance_answer_fields">
+  <div class="svc-f"><label for="maintenance_code">HTTP code</label>
+    <%= text_field_tag "maintenance[code]", answer.code, id: "maintenance_code", class: "fld max-w-28 font-mono", inputmode: "numeric", maxlength: 3, autocomplete: "off", **field_error_attributes(problem.(:code), "maintenance_code") %>
+    <%= field_error(problem.(:code), "maintenance_code") %></div>
+  <div class="svc-f"><label for="maintenance_json">JSON</label>
+    <%= text_area_tag "maintenance[json]", answer.body, id: "maintenance_json", class: "fld h-36 py-2 font-mono", spellcheck: false, autocapitalize: "off", autocomplete: "off", **field_error_attributes(problem.(:body), "maintenance_json", hint: "maintenance_json_hint") %>
+    <%= field_error(problem.(:body), "maintenance_json") %>
+    <span class="h" id="maintenance_json_hint">Anyone can read it</span></div>
+</div>
