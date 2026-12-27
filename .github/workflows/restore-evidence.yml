@@ -1,0 +1,36 @@
+name: Restore evidence
+
+on:
+  push:
+    branches: [restore-evidence]
+
+permissions:
+  contents: read
+
+env:
+  ANSIBLE_CORE_VERSION: "2.20.7"
+
+jobs:
+  # PostgreSQL's data moved to a volume and back for real (MOUNT-MOVE): Docker, systemd and a loop device, on the runner itself.
+  postgres:
+    name: PostgreSQL moved for real
+    strategy:
+      fail-fast: false
+      matrix:
+        only: [test_1b_a_restore_to_a_time_takes_the_backup_from_before_it_or_none, test_1c_a_restore_of_a_dump_beside_the_database_and_in_its_place]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the worker's ansible-core and PostgreSQL's image
+        run: |
+          python3 -m venv /tmp/ansible
+          /tmp/ansible/bin/pip install --quiet "ansible-core==$ANSIBLE_CORE_VERSION"
+          commit=$(sed -n 's/^ARG COMMUNITY_DOCKER_COMMIT=//p' console/Dockerfile) # as ansible-lint's job does, not from Galaxy
+          /tmp/ansible/bin/ansible-galaxy collection install --no-deps "git+https://github.com/ansible-collections/community.docker.git,$commit"
+          docker pull --quiet mirror.gcr.io/library/postgres:17
+          docker tag mirror.gcr.io/library/postgres:17 postgres:17
+      - run: PATH="/tmp/ansible/bin:$PATH" python3 -u ansible/tests/real_postgres_move.py RealMoveTest.${{ matrix.only }}
+
