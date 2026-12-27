@@ -35,7 +35,7 @@ Email addresses are personal data, and the repository will become public, so the
    - The integration's check proves both permissions before Install can open a change.
    - If the build finds that the identity-provider list doesn't accept the granular read, the token uses **Access: Organizations, Identity Providers, and Groups › Read** instead.
 4. **The login method is looked up, never asked** (owner, 2026-12-17). Before each plan of a root with Access, the worker lists the account's identity providers and passes the ID of the one of type `onetimepin` as `TF_VAR_access_otp_idp_id` (not a secret).
-   - If there is none, install and plans are refused until One-time PIN is added in Zero Trust › Settings › Authentication. The worker never creates one.
+   - If there is none, install and plans are refused until One-time PIN is added in Zero Trust › Settings › Authentication (since moved by Cloudflare: Zero Trust › Integrations › Identity providers). The worker never creates one.
    - A Terraform data source would do if the pinned provider could find a provider by type. It can only look one up by name, so the worker's lookup is the simpler choice.
    - The account ID is a plain value in `shared.tfvars` (ADR 0012).
 5. **Existing applications are refused.** Before each plan that adds a hostname, the worker lists the account's Access applications. If one for that hostname isn't in the root's state, the change is refused: "Cloudflare already has an Access application for this hostname, made outside op-works. Remove it in Cloudflare first." There is no import or takeover.

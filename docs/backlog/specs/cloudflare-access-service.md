@@ -93,7 +93,7 @@ The three variables are declared, sensitive where needed, in the root's generate
 - `TF_VAR_access_allow_lists`: only the lists that root uses, as JSON;
 - `TF_VAR_access_otp_idp_id`: from `GET /accounts/{account_id}/access/identity_providers`, the entry with type `onetimepin`.
 
-If there is no One-time PIN provider, the run is refused: "Add One-time PIN under Zero Trust › Settings › Authentication first." The worker never creates one, and the install dialog says nothing about it.
+If there is no One-time PIN provider, the run is refused: "Add One-time PIN under Zero Trust › Integrations › Identity providers first." The worker never creates one, and the install dialog says nothing about it.
 
 **The token:** the Cloudflare integration (FR-S.5) gains **Account › Access: Apps and Policies › Edit** and **Account › Access: Identity Providers › Read**. Its check proves both without writing anything. The build confirms the identity-provider list accepts the granular read (Cloudflare's reference lists it); if it doesn't, the token uses **Access: Organizations, Identity Providers, and Groups › Read**.
 

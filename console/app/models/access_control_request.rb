@@ -70,8 +70,9 @@ class AccessControlRequest
   def token_refusal
     return "Test the Cloudflare integration in Settings, Integrations first: its last test didn't reach Cloudflare Access." unless check
     return "The Cloudflare integration's token lacks #{check.missing.to_sentence}. Add #{check.missing.one? ? 'that permission' : 'them'} to the token in Cloudflare, then test it again." if check.missing.any?
+    return "Cloudflare Access couldn't be listed at the last test: test Cloudflare again in Settings, Integrations." if check.unlisted
 
-    "The Cloudflare account has no One-time PIN login method. Add One-time PIN under Zero Trust › Settings › Authentication, then try again." unless check.one_time_pin
+    "The Cloudflare account has no One-time PIN login method. Add One-time PIN under #{Integrations::CloudflareAccess::LOGIN_METHODS}, then try again." unless check.one_time_pin
   end
 
   # The instance's hostnames after the operation, as its file will have them.
