@@ -591,7 +591,7 @@ RSpec.describe "Rename jobs" do
 
     def rename_error(name, dns = nil) = RenameRequest.new(instance: other, name:, dns_label: dns).tap(&:valid?).errors[:dns_label]
 
-    def request_error(name) = VmRequest.new(tenant: "shop", name:, dns_zone: "example.net").tap(&:valid?).errors[:name]
+    def request_error(name) = VmRequest.new(family: "debian13", tenant: "shop", name:, dns_zone: "example.net").tap(&:valid?).errors[:name]
 
     before { expect(change).to have_attributes(state: "applied", left_tunnels: [ %w[ci edge-1] ]) }
 
