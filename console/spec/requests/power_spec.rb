@@ -231,13 +231,56 @@ RSpec.describe "Stop and Start", :signed_in, type: :request do
       expect(page.css("#needs_you strong").map(&:text)).to include("web-1 is off")
     end
 
-    it "still says what was wrong before it stopped" do
-      ServiceCheck.create!(tenant: "shop", name: "web-1", run:, state: "drifted", changed_tasks: 2, checked_at: 150.minutes.ago)
+    # What each place says of it: the Overview's list and heading, the bell, its own row and its tenant's, its tabs and banner.
+    def said
+      get root_path
+      overview = [ page.css("#needs_you strong").map(&:text), text("h1"), page.at_css(".bell-badge")&.text ]
+      rows = [ instances_path, tenants_path, tenant_path("shop") ].map { get(_1) && page.css(".stt.bad, .stt.warn").map { |status| status.text.squish } }
+      show
+      [ *overview, *rows, page.css(".tabs a").map { _1.text.squish }.grep(/need/), text("#needs_you_banner strong") ]
+    end
+
+    it "leaves out what its services and backup checks found before it stopped, until it is started, but not on its own page" do
+      InstanceService.find_by!(name: "web-1").update!(services: { "docker" => {}, "postgres" => {}, "backup_agent" => { "backup_agent_method" => "pg_dump" } })
+      { "drifted" => 2, "failed" => 0 }.each do |state, changed_tasks|
+        [ ServiceCheck, BackupCheck ].each(&:delete_all)
+        ServiceCheck.create!(tenant: "shop", name: "web-1", run:, state:, changed_tasks:, checked_at: 150.minutes.ago)
+        BackupCheck.create!(tenant: "shop", name: "web-1", run:, kind: "status", state: state == "failed" ? "failed" : "problem", summary: "The last backup is 3 days old", checked_at: 150.minutes.ago)
+        BackupCheck.create!(tenant: "shop", name: "web-1", run:, kind: "restore_test", state: "failed", summary: "The copy couldn't be read", checked_at: 150.minutes.ago)
+        web.update!(power_state: "on", stopped_at: nil)
+        on = said
+        expect(on.first.size).to eq(3)
+        expect(on).to all(be_present)
+
+        stopped!
+        expect(said).to eq([ [], "Everything is running well", nil, [], [], [], [], nil ])
+        expect(page.css("#health_services .ico, #health_backups .ico").map { _1["class"] }).to all(match(/amb|red/))
+
+        web.update!(stopped_at: nil) # it went off by itself
+        expect(said.first).to include("web-1 is off", *on.first)
+        web.update!(power_state: "on")
+        expect(said).to eq(on)
+      end
+    end
+
+    it "leaves out a check that didn't run to its end before it stopped, too" do
+      failed = %w[service_check backup_check size_check].map { |type| Run.create!(job_type: type, state: "failed", failure_reason: "exit_status", root: "shop", parameters: { "tenant" => "shop", "instance" => "web-1" }, created_at: 4.hours.ago, finished_at: 4.hours.ago, **Run.starter_columns(Audit::SYSTEM)) }
+      SizeSample.where(name: "web-1").delete_all
+      get root_path
+      expect(text("main")).to include("The last size check of web-1 failed.")
       stopped!
       get root_path
-      expect(page.css("#needs_you strong").map(&:text)).to eq([ "web-1's services are out of step" ])
-      show
-      expect(page.at_css("#health_services .ico")["class"]).to eq("ico amb")
+      expect(text("h1")).to eq("Everything is running well")
+      expect(text("main")).not_to include("of web-1 failed")
+      expect(failed.map { _1.reload.state }.uniq).to eq([ "failed" ])
+    end
+
+    it "still says that its disk is nearly full, and that its database has no backup" do
+      InstanceService.find_by!(name: "web-1").update!(services: { "docker" => {}, "postgres" => {} })
+      SizeSample.where(name: "web-1", subject: "/").update_all(bytes: 38.gigabytes, capacity: 40.gigabytes)
+      stopped!
+      get root_path
+      expect(page.css("#needs_you strong").map(&:text)).to contain_exactly("web-1 has no backup", match(/disk/))
     end
   end
 end

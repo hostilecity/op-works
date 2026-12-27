@@ -50,7 +50,11 @@ module InstancesHelper
   # Every instance's row, its signals read for all of them at once.
   # sources: the signals' rows when the caller has read them already (the bell reads them once for its two groups).
   # One that is rebooting, stopping or starting says so in place of its state (INSTANCE-REBOOT, INSTANCE-POWER), and one in maintenance has a badge under it.
+  # What a check found on one before it was stopped from the console needs nobody until it is started (INSTANCE-POWER): only its
+  # own page still says it.
   def instance_rows(instances, planning: [], sources: instance_signal_sources(instances))
+    stopped = instances.select(&:stopped_here?).map { [ _1.tenant, _1.name ] }
+    sources = sources.with(service_checks: sources.service_checks.except(*stopped), backup_checks: sources.backup_checks.except(*stopped)) if stopped.any?
     turning = Reboot.on(instances.map(&:tenant).uniq).where(state: "running").to_h { [ [ _1.root, _1.parameters["instance"] ], { "reboot" => "Rebooting", "stop" => "Stopping", "start" => "Starting" }.fetch(Reboot.noun(_1)) ] }
     instances.map do |instance|
       signals = instance_signals(instance, planning: planning.include?(instance.tenant), sources:)
