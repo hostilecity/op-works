@@ -30,6 +30,7 @@ RSpec.describe LocalTimeHelper do
     times = Nokogiri::HTML.fragment(said).css("time")
     expect(times.map { [ _1.text, _1["datetime"] ] }).to eq([ [ "6 Dec 21:00", "2026-12-07T02:00:05Z" ], [ "31 Dec 22:00", "2027-01-01T03:00:00Z" ] ])
     expect(said).to start_with("&lt;b&gt; newest <time").and(end_with(", not 31 Feb 03:00 UTC or at 03:00 UTC."))
+    expect(helper.with_local_times("At 2026-13-45 99:00:00 UTC")).to eq("At 2026-13-45 99:00:00 UTC")
     expect([ nil, "No time", helper.with_times("At %s", helper.local_time(time)) ].map { helper.with_local_times(_1) }).to eq([ nil, "No time", helper.with_times("At %s", helper.local_time(time)) ])
   end
 
