@@ -249,7 +249,7 @@
           ansible.builtin.shell:
             cmd: >-
               docker exec --interactive --user postgres postgres pg_restore --no-owner {{ restore_privileges }} --exit-on-error
-              --use-list={{ restore_lists }}/{{ item.list }} --username={{ item.user }} --dbname={{ restore_into }} < {{ restore_dir }}/restore.dump
+              --use-list={{ restore_lists }}/{{ item.list }} --role={{ item.user }} --dbname={{ restore_into }} < {{ restore_dir }}/restore.dump
             executable: /bin/bash
           loop:
             - {list: schemas, user: "{{ postgres_app_user }}"}
