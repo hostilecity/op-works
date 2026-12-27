@@ -98,6 +98,38 @@ RSpec.describe "Backup jobs" do
       ])
     end
 
+    # LOCAL-TIME: against the last run that was due, not a day later by its age alone.
+    describe "a missed night" do
+      def newest(updated) = objects("daily", [ { name: "pgdump/daily/shadetree/shadetree_production/x.dump.age", size: "1", updated: updated.iso8601 } ])
+
+      def state(units: self.units, **vars)
+        host(pg_dump.merge(vars.transform_keys { "backup_agent_#{_1}" }))
+        play("OP_WORKS_BACKUPS", { "units" => units, "succeeded" => [] })
+        check
+        BackupCheck.last.state
+      end
+
+      it "is overdue two hours after its run was due, in UTC or a zone, however young the backup before" do
+        newest(Time.utc(2026, 12, 6, 4, 13)) # 25 h 57 min old
+        expect([ state(at: "04:09"), state(at: "04:11"), state(at: "23:10", zone: "America/New_York"), state(at: "23:12", zone: "America/New_York") ]).to eq(%w[problem ok problem ok])
+        newest(Time.utc(2026, 12, 7, 4, 9, 30))
+        expect(state(at: "04:09")).to eq("ok")
+      end
+
+      it "is overdue by its age as before where the last run was due by another schedule, or still goes on" do
+        newest(Time.utc(2026, 12, 6, 4, 11))
+        going = units.sub("ActiveState=inactive", "ActiveState=activating")
+        expect(state(at: "03:30", units: going)).to eq("ok")
+        change = ChangeRequest.new(root: "legacy/shadetree", kind: "services", title: "x", state: "failed", files: [], target_path: Generated::ServicesFile.path_for("legacy/shadetree", "shadetree"), **ChangeRequest.requested_by(operator))
+        change.save!(validate: false)
+        expect(state(at: "03:30")).to eq("problem") # it never reached main
+        change.update_columns(merge_sha: "c" * 40)
+        expect(state(at: "03:30")).to eq("ok")
+        newest(Time.utc(2026, 12, 6, 4, 9)) # 26 h 1 min
+        expect([ state(at: "03:30"), state(at: "03:30", units: going), state(at: "03:30", zone: "America/New_York") ]).to eq(%w[problem problem ok])
+      end
+    end
+
     it "reads pgBackRest's backups, its restorable window and WAL archiving's state" do
       host(pgbackrest)
       report = { "units" => units, "stanza_status" => 0, "archive_max" => "00000001000000000000002A",

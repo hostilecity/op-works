@@ -114,7 +114,7 @@ class ServicesRequest
     databases = Array(postgres.to_h["app_databases"])
     inputs = { "method" => choice["method"], "databases" => databases.grep_v(BackupPolicy::SOLID).presence || databases, "at" => choice["at"].to_s.strip }
     inputs["interval"] = choice["interval"] if choice["method"] == "pg_dump"
-    inputs
+    inputs.merge(BackupSchedule.zone_input(choice["zone"]))
   end
 
   # Why the services' secret inputs can't be used, or nil: one the worker's own settings use, or one that isn't set.
@@ -411,7 +411,7 @@ class ServicesRequest
   def operate(operation, service, backups)
     @operation = operation
     @service = service
-    @backups = BACKUP_DEFAULTS.merge(backups.to_h.transform_keys(&:to_s).slice(*BACKUP_DEFAULTS.keys).compact_blank)
+    @backups = BACKUP_DEFAULTS.merge(backups.to_h.transform_keys(&:to_s).slice(*BACKUP_DEFAULTS.keys, "zone").compact_blank)
     @services = current
     return unless entry
 

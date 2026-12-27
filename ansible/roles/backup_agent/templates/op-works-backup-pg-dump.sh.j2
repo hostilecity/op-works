@@ -45,7 +45,7 @@ backup() {
 }
 
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
-day=$((10#$(date -u +%d)))
+day=$((10#$({{ 'date -u' if backup_agent_zone == 'UTC' else 'TZ=' ~ backup_agent_zone ~ ' date' }} +%d)))
 periods=("$INTERVAL")
 # The month's first run also goes to monthly/, which the lifecycle rules keep longest: a weekly backup's first run of
 # the month falls on day 1 to 7.

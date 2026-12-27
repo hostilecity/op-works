@@ -139,7 +139,7 @@ RSpec.describe ServiceCatalog do
       entry("x", "inputs" => { "Bad" => input }) => "x.Bad: input names are lowercase identifiers",
       entry("x", "inputs" => { "a" => "b" }) => "x.a: must be a mapping",
       entry("x", "inputs" => { "a" => input.merge("shell" => true) }) => "x.a: unknown fields shell",
-      entry("x", "inputs" => { "a" => input.merge("type" => "string") }) => "x.a: type must be one of identifier, identifiers, labels, label, repository, subnet24, secret, choice, time, count, routes, release, runner_target, unix_user, volume, hostname",
+      entry("x", "inputs" => { "a" => input.merge("type" => "string") }) => "x.a: type must be one of identifier, identifiers, labels, label, repository, subnet24, secret, choice, time, count, routes, release, runner_target, unix_user, volume, hostname, time_zone",
       entry("x", "inputs" => { "a" => input.merge("max" => 3) }) => "x.a: max is for a count, a whole number from 1 to 3650",
       entry("x", "inputs" => { "a" => input.merge("type" => "count", "max" => 4000) }) => "x.a: max is for a count, a whole number from 1 to 3650",
       entry("x", "inputs" => { "a" => input.merge("reserved" => [ "root" ]) }) => "x.a: reserved is for a unix_user, a list of user names",

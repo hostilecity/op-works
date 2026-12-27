@@ -45,35 +45,6 @@ module PostgresHelper
     "#{hours} h#{" #{minutes} min" if minutes.positive?}"
   end
 
-  # The next scheduled backup by the policy's timer, in UTC: [time, what].
-  def pg_next_backup(inputs, now: Time.current)
-    hour, minute = inputs["at"].to_s.split(":").map(&:to_i)
-    day = now.utc.change(hour: hour.to_i, min: minute.to_i)
-    day += 1.day while day <= now.utc || !pg_backup_day?(inputs, day)
-    what = inputs["method"] == "pgbackrest" ? (day.sunday? ? "full" : "differential") : "pg_dump"
-    [ day, what ]
-  end
-
-  def pg_backup_day?(inputs, day)
-    return true if inputs["method"] == "pgbackrest"
-
-    case inputs["interval"]
-    when "weekly" then day.sunday?
-    when "monthly" then day.day == 1
-    else true
-    end
-  end
-
-  # "today 02:00 UTC", "tomorrow 02:00 UTC", "Sun 14 Dec 02:00 UTC".
-  def pg_day(time, now: Time.current)
-    time = time.utc
-    return "today #{time.strftime('%H:%M')} UTC" if time.to_date == now.utc.to_date
-    return "tomorrow #{time.strftime('%H:%M')} UTC" if time.to_date == now.utc.to_date + 1
-    return "yesterday #{time.strftime('%H:%M')} UTC" if time.to_date == now.utc.to_date - 1
-
-    time.strftime("%a %-d %b %H:%M UTC")
-  end
-
   # Where the policy's backups go in the Backup bucket.
   def pg_repository(inputs, instance)
     bucket = Integration.for("backup_bucket").settings.to_h["bucket"].presence || "BUCKET"

@@ -18,6 +18,16 @@ class BackupCheck < ApplicationRecord
       .order(:tenant, :name, checked_at: :desc, id: :desc).index_by { [ _1.tenant, _1.name ] }
   end
 
+  # How a problem says that a backup is overdue (Runs::BackupCheckJob).
+  OVERDUE = /: overdue(?: for a \w+ backup)?\.\z/
+
+  # Whether all it found is a backup overdue.
+  def only_overdue? = state == "problem" && problems.any? && problems.all? { _1.match?(OVERDUE) }
+
+  # Whether that is on an instance that has been stopped or started since: none was due while it was off, and no check runs
+  # then that would say so.
+  def overtaken?(instance) = only_overdue? && (instance.stopped_here? || InstanceStarts.names_since(checked_at).include?(name))
+
   # The first moment that pgBackRest can restore to, to the minute, or nil when it isn't known: the oldest backup kept must have
   # ended before it, or pgBackRest would take the newest one instead. A check from before that end was recorded says when that
   # backup began (restore_from), which counts only with how long it took.
