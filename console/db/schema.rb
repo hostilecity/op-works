@@ -142,6 +142,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_27_000000) do
     t.jsonb "detach_facts"
     t.boolean "moves_swap", default: false, null: false
     t.string "plan_exact_hash", limit: 64
+    t.string "put_back_root", limit: 64
     t.index ["apply_run_id"], name: "index_change_requests_on_apply_run_id"
     t.index ["fleet_run_id"], name: "index_change_requests_on_fleet_run_id"
     t.index ["move_change_request_id"], name: "index_change_requests_on_move_change_request_id"
@@ -156,7 +157,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_27_000000) do
     t.check_constraint "detach_step IS NULL OR (detach_step::text = ANY (ARRAY['unmounting'::character varying, 'unmounted'::character varying, 'merging'::character varying, 'detaching'::character varying, 'detached'::character varying]::text[]))", name: "change_requests_detach_step_known"
     t.check_constraint "fleet_state IS NULL OR (fleet_state::text = ANY (ARRAY['registering'::character varying::text, 'registered'::character varying::text, 'register_failed'::character varying::text, 'retiring'::character varying::text, 'retired'::character varying::text, 'absent'::character varying::text, 'by_hand'::character varying::text, 'unchecked'::character varying::text, 'retire_failed'::character varying::text]))", name: "change_requests_fleet_state_known"
     t.check_constraint "jsonb_typeof(files) = 'array'::text", name: "change_requests_files_is_array"
-    t.check_constraint "kind::text = ANY (ARRAY['request'::character varying, 'resize'::character varying, 'retire'::character varying, 'agent_version'::character varying, 'services'::character varying, 'access'::character varying, 'tenant'::character varying, 'move'::character varying, 'tidy'::character varying, 'revert'::character varying, 'tenant_root'::character varying, 'access_migrate'::character varying, 'access_control'::character varying, 'access_list'::character varying, 'volume_add'::character varying, 'volume_attach'::character varying, 'volume_grow'::character varying, 'volume_delete'::character varying, 'rebuild'::character varying, 'rename'::character varying, 'volume_detach'::character varying]::text[])", name: "change_requests_kind"
+    t.check_constraint "kind::text = ANY (ARRAY['request'::character varying, 'resize'::character varying, 'retire'::character varying, 'agent_version'::character varying, 'services'::character varying, 'access'::character varying, 'tenant'::character varying, 'move'::character varying, 'tidy'::character varying, 'revert'::character varying, 'tenant_root'::character varying, 'access_migrate'::character varying, 'access_control'::character varying, 'access_list'::character varying, 'volume_add'::character varying, 'volume_attach'::character varying, 'volume_grow'::character varying, 'volume_delete'::character varying, 'rebuild'::character varying, 'rename'::character varying, 'volume_detach'::character varying, 'put_back'::character varying]::text[])", name: "change_requests_kind"
     t.check_constraint "move_step IS NULL OR (move_step::text = ANY (ARRAY['target_applied'::character varying, 'forgotten'::character varying, 'network_applied'::character varying, 'restarted'::character varying, 'addressed'::character varying, 'dns'::character varying, 'done'::character varying]::text[]))", name: "change_requests_move_step_known"
     t.check_constraint "move_target_state IS NULL OR jsonb_typeof(move_target_state) = 'array'::text", name: "change_requests_move_target_state_is_array"
     t.check_constraint "plan_summary IS NULL OR jsonb_typeof(plan_summary) = 'object'::text", name: "change_requests_plan_summary_is_object"
@@ -339,6 +340,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_27_000000) do
     t.string "console_key", limit: 64
     t.jsonb "system_disk"
     t.jsonb "old_copies", default: [], null: false
+    t.datetime "first_in_state_at"
+    t.datetime "stopped_at"
+    t.string "stopped_by_label"
+    t.datetime "power_seen_at"
+    t.bigint "stop_owed_for"
     t.index ["last_plan_run_id"], name: "index_instances_on_last_plan_run_id"
     t.index ["name"], name: "index_instances_current_name", unique: true, where: "(removed_at IS NULL)"
     t.index ["tenant", "name"], name: "index_instances_on_tenant_and_name", unique: true
@@ -545,14 +551,15 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_27_000000) do
     t.jsonb "reboot"
     t.string "turn_roots", array: true
     t.jsonb "maintenance"
+    t.jsonb "power"
     t.index ["job_type", "id"], name: "index_runs_failed_by_job_type", where: "((state)::text = 'failed'::text)"
     t.index ["created_at", "id"], name: "index_runs_newest_first", order: :desc
     t.index ["job_type", "created_at"], name: "index_runs_on_job_type_and_created_at"
     t.index ["root", "created_at"], name: "index_runs_on_root_and_created_at"
     t.index ["state", "heartbeat_at"], name: "index_runs_running_by_heartbeat", where: "((state)::text = 'running'::text)"
     t.check_constraint "(started_by_type::text = 'system'::text) = (started_by_id IS NULL)", name: "runs_started_by_id_matches_type"
-    t.check_constraint "failure_reason IS NULL OR (failure_reason::text = ANY (ARRAY['interrupted'::character varying::text, 'not_queued'::character varying::text, 'exit_status'::character varying::text, 'error'::character varying::text, 'locked'::character varying::text, 'check_failed'::character varying::text, 'needs_approval'::character varying::text, 'refused'::character varying::text, 'rejected'::character varying::text, 'not_rebooted'::character varying::text, 'still_running'::character varying::text, 'no_sign_in'::character varying::text, 'not_known'::character varying::text, 'not_back'::character varying::text, 'lost'::character varying::text, 'not_switched'::character varying::text, 'switch_not_known'::character varying::text, 'tunnel_down'::character varying::text]))", name: "runs_failure_reason_known"
-    t.check_constraint "job_type::text = ANY (ARRAY['plan'::character varying, 'apply'::character varying, 'image_build'::character varying, 'service_check'::character varying, 'service_apply'::character varying, 'backup_apply'::character varying, 'restore_test'::character varying, 'integration_check'::character varying, 'propose'::character varying, 'fleet_preregister'::character varying, 'fleet_retire'::character varying, 'service_propose'::character varying, 'alias_sync'::character varying, 'size_check'::character varying, 'backup_check'::character varying, 'restore'::character varying, 'tenant_assign'::character varying, 'tenant_unassign'::character varying, 'pull_close'::character varying, 'abandon'::character varying, 'pull_reconcile'::character varying, 'service_install'::character varying, 'postgres_read'::character varying, 'postgres_maintenance'::character varying, 'postgres_upgrade'::character varying, 'backup_now'::character varying, 'runner_read'::character varying, 'runner_restart'::character varying, 'services_restart'::character varying, 'tunnel_read'::character varying, 'volumes'::character varying, 'reboot'::character varying, 'maintenance'::character varying, 'docker_read'::character varying, 'docker_prune'::character varying, 'container_logs'::character varying, 'system_disk'::character varying, 'old_copy'::character varying]::text[])", name: "runs_job_type_listed"
+    t.check_constraint "failure_reason IS NULL OR (failure_reason::text = ANY (ARRAY['interrupted'::character varying::text, 'not_queued'::character varying::text, 'exit_status'::character varying::text, 'error'::character varying::text, 'locked'::character varying::text, 'check_failed'::character varying::text, 'needs_approval'::character varying::text, 'refused'::character varying::text, 'rejected'::character varying::text, 'not_rebooted'::character varying::text, 'still_running'::character varying::text, 'no_sign_in'::character varying::text, 'not_known'::character varying::text, 'not_back'::character varying::text, 'lost'::character varying::text, 'not_switched'::character varying::text, 'switch_not_known'::character varying::text, 'tunnel_down'::character varying::text, 'not_stopped'::character varying::text, 'still_on'::character varying::text, 'not_started'::character varying::text, 'not_up'::character varying::text, 'power_not_known'::character varying::text]))", name: "runs_failure_reason_known"
+    t.check_constraint "job_type::text = ANY (ARRAY['plan'::character varying, 'apply'::character varying, 'image_build'::character varying, 'service_check'::character varying, 'service_apply'::character varying, 'backup_apply'::character varying, 'restore_test'::character varying, 'integration_check'::character varying, 'propose'::character varying, 'fleet_preregister'::character varying, 'fleet_retire'::character varying, 'service_propose'::character varying, 'alias_sync'::character varying, 'size_check'::character varying, 'backup_check'::character varying, 'restore'::character varying, 'tenant_assign'::character varying, 'tenant_unassign'::character varying, 'pull_close'::character varying, 'abandon'::character varying, 'pull_reconcile'::character varying, 'service_install'::character varying, 'postgres_read'::character varying, 'postgres_maintenance'::character varying, 'postgres_upgrade'::character varying, 'backup_now'::character varying, 'runner_read'::character varying, 'runner_restart'::character varying, 'services_restart'::character varying, 'tunnel_read'::character varying, 'volumes'::character varying, 'reboot'::character varying, 'maintenance'::character varying, 'docker_read'::character varying, 'docker_prune'::character varying, 'container_logs'::character varying, 'system_disk'::character varying, 'old_copy'::character varying, 'power'::character varying]::text[])", name: "runs_job_type_listed"
     t.check_constraint "jsonb_typeof(parameters) = 'object'::text", name: "runs_parameters_is_object"
     t.check_constraint "started_by_type::text = ANY (ARRAY['operator'::character varying::text, 'system'::character varying::text])", name: "runs_started_by_type_valid"
     t.check_constraint "state::text <> 'failed'::text OR failure_reason IS NOT NULL", name: "runs_failed_has_reason"
@@ -658,6 +665,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_27_000000) do
     t.jsonb "root_files"
     t.jsonb "root_port_groups"
     t.bigint "root_check_run_id"
+    t.jsonb "drift", default: [], null: false
     t.index ["assign_change_request_id"], name: "index_tenants_on_assign_change_request_id"
     t.index ["change_request_id"], name: "index_tenants_on_change_request_id"
     t.index ["delete_change_request_id"], name: "index_tenants_on_delete_change_request_id"
@@ -667,6 +675,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_27_000000) do
     t.index ["subnet"], name: "index_tenants_on_subnet", unique: true
     t.index ["vlan_id"], name: "index_tenants_on_vlan_id", unique: true
     t.check_constraint "deleted_at IS NULL OR legacy", name: "tenants_deleted_only_legacy"
+    t.check_constraint "jsonb_typeof(drift) = 'array'::text", name: "tenants_drift_is_array"
     t.check_constraint "key::text =\nCASE\n    WHEN legacy THEN ('legacy/'::text || name::text)::character varying\n    ELSE name\nEND::text", name: "tenants_key_from_name"
     t.check_constraint "name::text ~ '^[a-z][a-z0-9-]{0,23}$'::text", name: "tenants_name_shape"
     t.check_constraint "\nCASE\n    WHEN legacy THEN posture IS NULL AND vlan_id IS NULL AND subnet IS NULL AND state IS NULL AND vlan_device IS NULL AND interface_identifier IS NULL\n    ELSE posture IS NOT NULL AND vlan_id IS NOT NULL AND subnet IS NOT NULL AND state IS NOT NULL\nEND", name: "tenants_network_only_new"

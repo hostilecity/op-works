@@ -111,7 +111,7 @@ docs/
 - A fresh second factor is a new code given for that action. It is always needed to request deleting a volume, replace a database, request removing Cloudflare Access protection, change an integration, or change the authenticator (a new phone, new recovery codes). No approval needs one. (Owner, 2026-12-22)
 - The console asks for a code in one dialog, when an action needs it. Pages and forms have no code box (owner, 2026-12-22), but for setting up a new authenticator and without JavaScript.
 - The audit log records which code an action relied on. (Owner, 2026-12-22)
-- An apply runs only from a merged commit on `main`, and only if that commit's plan is the one that was approved. If `main` moved, the plan is re-run. An identical plan no longer needs a second approval when main has moved (owner, 2026-12-26); any other is approved again.
+- An apply runs only from a merged commit on `main`, and only if that commit's plan is the one that was approved. If `main` moved, the plan is re-run. An identical plan no longer needs a second approval when main has moved (owner, 2026-12-26); any other is approved again. **Put it back** applies `main` as it is, with no pull request of its own, under the same approval (APPLY-MAIN, ADR 0001's amendment).
 
 ### FR-S.3 Operator access
 
@@ -207,7 +207,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 ### FR-1.2 Instances, imported
 
 - The console lists every VM in the Terraform root, read from git and from Terraform state, with its observed state from vSphere: power state, CPU, memory, disk, IP address, DNS name, image.
-- Each instance shows drift: a difference between git, state and vSphere is flagged with what differs.
+- Each instance shows drift: a difference between git, state and vSphere is flagged with what differs. An instance or a tenant that differs from `main` has **Put it back**: a change with no pull request, whose plan is of `main` as it is, for the whole tenant, and lists every difference. A merged change that wasn't applied is finished on its own page, and network rules aren't covered yet. (Owner, 2026-12-26; APPLY-MAIN) For safety it never deletes, replaces or creates an instance or a disk, and doesn't change an instance that is off, which would turn it on. (APPLY-MAIN's design)
 - Each instance can be marked **protected**; the console never offers to retire or shrink a protected instance, and refuses any plan that destroys one.
 - The six VMs that exist today are moved into the `vm` module and generated files in their legacy tenant's root (FR-0.4), each with a plan that shows no changes.
 
@@ -273,10 +273,13 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 - Generated files carry a header saying so and a checksum of their content. If a generated file was edited by hand, the console refuses to overwrite it and shows the difference.
 - The console never edits a file it did not generate. Besides instance files, it generates a new tenant's `backend.tf`, `providers.tf` and `variables.tf`, and a move's `import_<name>.tf` and `removed_<name>.tf`. It deletes an emptied legacy tenant's whole root, hand-written files included, only when that root's state is empty and through a pull request the owner approves, and nothing else it didn't write (DEC-23).
 
-### FR-2.5 Reboot
+### FR-2.5 Reboot, stop and start
 
 - An operator can reboot an instance from its page: a clean restart of its guest, confirmed in a dialog, with a second factor (FR-S.2), no pull request and no approval. It is refused while a change or a backup runs on it, and for the console's own instance. The page shows when it is back. (Owner, 2026-12-22)
 - A reboot and an apply on the same tenant's root never overlap: the earlier one goes first.
+- An operator can stop an instance and start it again, each with a second factor and no approval, and refused as a reboot is. A stop shuts the guest down cleanly and never cuts its power: one that doesn't shut down in time stays on, and the page says so. A protected instance can be stopped. (Owner, 2026-12-26)
+- An instance stopped from the console isn't among what needs the owner, nor are checks that fail only because it is off, until it is started by any means. One that goes off in any other way is. (Owner, 2026-12-26)
+- A change that finds an instance off leaves it off, a rebuild once its services are installed. The stop after it waits for a backup, and one that fails is among what needs the owner. (Owner, 2026-12-26)
 
 ### Phase 2 acceptance criteria
 

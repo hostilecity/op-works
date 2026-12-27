@@ -8,7 +8,6 @@
 <% back = instance_path(instance, tab: "postgres", anchor: { "vacuum" => "hygiene", "reindex" => "hygiene", "terminate" => "hygiene" }.fetch(dialog, "backups")) %>
 <% run = Run.where(root: instance.tenant).where("parameters->>'instance' = ?", instance.name).find_by(id: params[:run]) if params[:run].present? %>
 <% pgbackrest = inputs&.dig("method") == "pgbackrest" %>
-<% ico = capture do %><span class="svc-ico sm svc-ico-database" aria-hidden="true"><%= icon(:services, size: 16) %></span><% end %>
 <% title = nil %>
 <% body = nil %>
 <% foot = nil %>
@@ -129,7 +128,7 @@
   <% form_url = restore_instance_path(instance) %>
   <% form_data = { controller: "confirm-name", confirm_name_expected_value: chosen, second_factor: true } %>
 <% when "backup_settings" %>
-  <% policy = @backup_policy || BackupPolicy.new(instance:) %>
+  <% policy = @backup_policy || BackupPolicy.new(instance:, services_request: instance_marketplace.request) %>
   <% refusal = policy.refusal %>
   <% title = "Edit backup settings" %>
   <% body = capture do %>
@@ -227,7 +226,7 @@
   <div class="svc-scrim" aria-hidden="true"></div>
   <dialog id="pg_dialog" class="svc-dialog" open aria-labelledby="pg_dialog_title" data-controller="drawer" data-drawer-close-url-value="<%= back %>" data-action="cancel->drawer#cancel">
     <% inner = capture do %>
-      <div class="svc-dh"><%= ico %><h2 id="pg_dialog_title"><%= title %></h2><%= link_to back, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %></div>
+      <div class="svc-dh"><h2 id="pg_dialog_title"><%= title %></h2><%= link_to back, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %></div>
       <div class="svc-db"><%= body %></div>
       <div class="svc-df"><%= foot %></div>
     <% end %>

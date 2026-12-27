@@ -18,6 +18,8 @@
   --color-warn: #f9ab00;
   --color-warn-text: #8a5300;
   --color-fail: #d93025;
+  /* A page or form that isn't a list: one width, from the left. */
+  --container-narrow: 860px;
 }
 
 @layer components {
@@ -263,7 +265,7 @@
   .tl .top.hv p a, .tl .lk { color: #1967d2; text-decoration: none; }
   .tl .top.hv p a:hover, .tl .lk:hover { text-decoration: underline; }
   .tl .ico.big { width: 58px; height: 58px; border-radius: 14px; }
-  .tl .tabs em { margin-left: 7px; padding: 1px 6px; border-radius: 9px; background: #1967d2; color: #fff; font-style: normal; font-size: 12px; font-weight: 500; }
+  .tl .tabs em { display: inline-block; width: 7px; height: 7px; margin-left: 6px; border-radius: 50%; background: #1967d2; vertical-align: 1px; }
   .tl .ask { display: flex; align-items: center; gap: 14px; margin-bottom: 20px; padding: 13px 18px; border-radius: 12px; background: #eef4fe; color: #202124; text-decoration: none; }
   .tl .ask.bad { background: #fdf0ef; }
   .tl .ask.warn { background: #fef7e6; }
@@ -294,6 +296,7 @@
   .tl .ub .on { fill: #1967d2; }
   .tl .ub .hot { fill: #d93025; }
   .tl .ub .warm { fill: #f9ab00; }
+  .tl .ub .was { fill: #9aa5b1; }
   .tl .nt { display: flex; gap: 4px; }
   .tl .nt i { flex: 1; max-width: 13px; height: 26px; border-radius: 3px; background: #e7ebf0; }
   .tl .nt .ok { background: #8fd0b0; }
@@ -314,7 +317,7 @@
   }
 
   /* An instance's Settings tab (SETTINGS-TAB, NEW-LOOK): its lines in cards. The dialogs keep their own look. */
-  .tl .settings { display: grid; gap: 20px; max-width: 860px; }
+  .tl .settings { display: grid; gap: 20px; max-width: var(--container-narrow); }
   .tl .settings .card { padding: 4px 20px; }
   .tl .settings .card:has(.det) { padding: 14px 20px; }
   .tl .settings .gone { border-color: #f0c2c2; }
@@ -494,6 +497,20 @@
   .tl .run-part { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 20px; padding-top: 14px; padding-bottom: 14px; }
   .tl .run-said { white-space: pre-wrap; overflow-wrap: anywhere; }
   .tl .run-said strong { font-weight: 500; }
+  /* A new console's setup steps (FIRST-RUN; mockup first-run.html). */
+  .tl .sus { max-width: 860px; margin: 0; padding: 0; list-style: none; border: 1px solid #dde2e8; border-radius: 12px; }
+  .tl .su { position: relative; display: flex; align-items: center; gap: 16px; box-sizing: border-box; min-height: 68px; padding: 12px 20px; }
+  .tl .su + .su { border-top: 1px solid #e9edf1; }
+  .tl .su > div { flex: 1; min-width: 0; }
+  .tl .su strong { font-size: 16px; font-weight: 500; }
+  .tl .su :is(small, div .stt) { display: flex; }
+  .tl .su .hit { position: absolute; inset: 0; }
+  .tl .su .hit:focus-visible { outline: 2px solid #1967d2; outline-offset: -3px; border-radius: 10px; }
+  .tl .su:has(.hit):hover { background: #f8fafd; }
+  .tl .su .no { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: #eef1f4; color: #5f6b78; font-size: 13px; font-weight: 500; }
+  .tl .su.ok .no { background: #e3f3ea; color: #137a4a; }
+  .tl .su.nx .no { background: #1967d2; color: #fff; }
+
   .tl .img-steps { margin-bottom: 10px; }
   .tl .img-steps li { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 4px 16px; padding: 10px 0; border-top: 1px solid #e9edf1; }
   .tl .img-steps li:first-child { border-top: 0; padding-top: 0; }
@@ -505,7 +522,7 @@
   .tl .run-log ol:not(:has(li)) { display: none; } /* until a line comes */
   .tl .run-log > .none { padding: 0 24px 16px; }
   .tl .card.flex > .ch { margin-bottom: 2px; }
-  .tl .form-side { max-width: 860px; }
+  .tl .form-side { max-width: var(--container-narrow); }
   @media (max-width: 480px) {
     .tl .kv dd.only { grid-column: 1; }
     .tl .ask-row .btn, .tl .lead-card form { width: 100%; justify-content: center; }
@@ -616,9 +633,9 @@
   .tl .list + .lh, .tl section + section > .lh { margin-top: 26px; }
   .tl .blank.low { padding: 26px 20px; }
   .tl .sync-failed { display: flex; gap: 6px; margin-top: 12px; font-size: 13px; overflow-wrap: anywhere; }
-  .tl .aside-note { max-width: 860px; margin-top: 14px; color: #3c4043; }
+  .tl .aside-note { max-width: var(--container-narrow); margin-top: 14px; color: #3c4043; }
   .tl .aside-note strong { font-weight: 500; }
-  .tl .facts-tab { max-width: 860px; }
+  .tl .facts-tab { max-width: var(--container-narrow); }
   .tl .card.gone { border-color: #f0c2c2; }
   @media (max-width: 1160px) {
     .tl .sum { grid-template-columns: minmax(0, 1fr); gap: 14px; }
@@ -1009,9 +1026,9 @@
   .tl .asof > span { flex: 1 1 200px; }
   .tl .asof .bs { display: inline-flex; align-items: center; gap: 7px; font-size: 14px; }
   .tl .bs:disabled { cursor: not-allowed; opacity: .55; }
-  .tl .hd { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-bottom: 10px; min-height: 32px; }
-  .tl .hd h2 { font-size: 15.5px; font-weight: 500; }
-  .tl .hd > :last-child:not(small, h2) { margin-left: auto; }
+  .tl .hd:not(.rs-row) { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-bottom: 10px; min-height: 32px; }
+  .tl .hd:not(.rs-row) h2 { font-size: 15.5px; font-weight: 500; }
+  .tl .hd:not(.rs-row) > :last-child:not(small, h2) { margin-left: auto; }
   /* A few figures side by side, each with its name over it and a line under it. */
   .tl .figs { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); border: 1px solid #dde2e8; border-radius: 12px; }
   .tl .figs > div { padding: 14px 20px; }
@@ -1128,6 +1145,34 @@
     .setting-foot { @apply mx-4; }
   }
   /* An instance's quick actions (INSTANCE-REBOOT; mockups instance-actions.css): one status line under its header. */
+  /* The top bar's search (FIND-ANYTHING; mockups search-*.html). On a phone it is behind a button. */
+  .find-any { position: relative; flex: 1 1 0; min-width: 0; max-width: 460px; margin-left: 76px; }
+  .find-any label { display: flex; align-items: center; gap: 10px; box-sizing: border-box; height: 40px; padding: 0 12px; background: #fff; border: 1px solid #d3d9e0; border-radius: 8px; color: #5f6368; }
+  .find-any label:focus-within { border-color: #1967d2; box-shadow: 0 0 0 3px #d2e3fc; }
+  .find-any input { flex: 1; min-width: 0; border: 0; outline: 0; font: inherit; color: #202124; background: none; appearance: none; }
+  .find-any input::placeholder { color: #5f6368; opacity: 1; }
+  .find-any input::-webkit-search-cancel-button { appearance: none; }
+  .find-pop { position: absolute; z-index: 30; top: 46px; left: 0; right: 0; max-height: calc(100vh - 80px); overflow-y: auto; padding: 8px 0; background: #fff; border: 1px solid #dde2e8; border-radius: 10px; box-shadow: 0 8px 28px rgba(27, 31, 36, .16); }
+  .find-list h2 { padding: 8px 16px 4px; font-size: 12.5px; font-weight: 400; color: #5f6368; }
+  .find-list a { display: flex; align-items: center; gap: 14px; box-sizing: border-box; min-height: 48px; padding: 6px 16px; color: #5f6368; text-decoration: none; }
+  .find-list a svg { flex: none; }
+  .find-list a:hover, .find-list a:focus-visible, .find-pop:not(:focus-within) .find-list h2:first-child + ul li:first-child a { background: #f1f5fb; }
+  .find-list a:focus-visible { outline: 2px solid #1967d2; outline-offset: -2px; }
+  .find-list span { min-width: 0; overflow-wrap: anywhere; }
+  .find-list strong { display: block; font-weight: 500; color: #202124; }
+  .find-list small { display: block; font-size: 12.5px; }
+  .find-list p { padding: 14px 16px; color: #5f6368; }
+  .find-page { max-width: 860px; padding: 8px 0; border: 1px solid #dde2e8; border-radius: 12px; }
+  .find-open { display: none; width: 40px; height: 40px; place-items: center; border-radius: 50%; color: #3c4043; }
+  .find-open svg:last-child, .finding .find-open svg:first-child { display: none; }
+  .finding .find-open svg:last-child { display: block; }
+  @media (max-width: 767px) {
+    .find-any { display: none; }
+    .find-open { display: grid; }
+    .finding .find-any { display: block; order: 3; flex: 1 1 100%; max-width: none; margin: 0; }
+    .find-any input { font-size: 16px; } /* iOS zooms in on a smaller one */
+  }
+
   .act-why { @apply text-[13px] leading-[1.4] text-muted; }
   .act-why a, a.act-why { @apply text-primary underline underline-offset-2; }
   .act-line { @apply flex flex-wrap items-center gap-x-3 gap-y-2 rounded-[10px] border border-line bg-white px-4 py-[11px] leading-[1.45]; }
@@ -1188,7 +1233,10 @@
   .svc-scrim { @apply absolute inset-0 z-30 hidden bg-[rgba(27,31,36,.42)]; }
   .svc-scrim:has(+ dialog[open]:not(:modal)) { @apply block; }
   .svc-dialog { @apply absolute inset-x-0 top-[84px] z-40 mx-auto box-border w-[560px] max-w-[calc(100%-16px)] rounded-xl border-0 bg-white p-0 text-[14px] text-ink shadow-[0_12px_40px_rgba(27,31,36,.28)] max-sm:top-[72px]; }
-  .svc-dialog:modal { @apply fixed max-h-[calc(100dvh-110px)] overflow-y-auto; }
+  .svc-dialog:modal { @apply fixed max-h-[calc(100dvh-110px)] scroll-py-16 overflow-y-auto; }
+  /* A tall one scrolls between its title and its buttons. */
+  .svc-dialog:modal .svc-dh { @apply sticky top-0 z-10 bg-white; }
+  .svc-dialog:modal .svc-df { @apply sticky bottom-0 z-10; }
   .svc-dialog:not([open]) { @apply hidden; }
   .svc-dialog::backdrop { background: rgba(27, 31, 36, .42); }
   /* The dialog that asks for a code (CODE-DIALOG): narrower, and lower, so a dialog under it still shows. */
@@ -1256,7 +1304,7 @@
   .pk-x .svc-f { @apply text-xs; }
 
   /* Request instance's steps (REQUEST-STEPS; mockups request-steps-*.html with request-steps.css). */
-  .rs { @apply flex max-w-[820px] flex-col gap-5; }
+  .rs { @apply flex max-w-narrow flex-col gap-5; }
   .rs-steps { @apply flex; }
   .rs-steps li { @apply relative flex min-w-0 flex-1 items-center last:flex-none; }
   .rs-steps li:not(:last-child)::after { content: ""; @apply mx-3 h-0.5 flex-1 bg-line; }
@@ -1432,10 +1480,10 @@
   .pg-form:has(#restore_from_latest:checked) .pg-time-only { @apply hidden; }
 
   /* A change's page (CHANGE-PAGE; mockups change-*.html with changes.css): one column, on the white ground every screen has. */
-  .chg { @apply mx-auto flex w-full max-w-[820px] flex-col gap-5 pt-2 pb-6 text-[#1b1f24]; }
+  .chg { @apply ml-2 flex w-full max-w-narrow flex-col gap-5 pt-2 pb-6 text-[#1b1f24]; }
   .chg a:not(.btn, .btn-outline) { @apply text-primary; }
   .chg p { @apply m-0 leading-normal; }
-  .chg-crumb { @apply flex flex-wrap gap-x-3 gap-y-1 text-[13.5px] text-muted; }
+  .chg-crumb { @apply flex flex-wrap gap-x-2 gap-y-1 text-[13.5px] text-muted; }
   .chg-crumb a { @apply -ml-1 inline-flex items-center gap-[3px]; }
   .chg-crumb svg { @apply rotate-180; }
   .chg .chg-crumb a, .chg .chg-meta a { @apply text-muted underline hover:text-primary; }
@@ -1573,6 +1621,6 @@
 }
 
 /* A link inside text is underlined: its color alone doesn't tell it apart (QA-ACCESSIBILITY). Outside the layers, over each screen's own links. */
-:is(p, dd, li, small, .hint, .msg, .note, .svc-callout, .svc-f > span) > a:is(.lk, .text-primary), .tl .top.hv p a { text-decoration: underline; text-underline-offset: 2px; }
+:is(p, dd, li, small, .hint, .msg, .note, .svc-callout, .svc-f > span, li > span) > a:is(.lk, .text-primary), .tl .top.hv p a { text-decoration: underline; text-underline-offset: 2px; }
 /* Every select has the console's arrow, not the browser's (QA-FORMS). Outside the layers, so no field's own padding covers it. */
 select { appearance: none; padding-right: 32px; text-overflow: ellipsis; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%235f6368' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 10px center; background-size: 16px; }

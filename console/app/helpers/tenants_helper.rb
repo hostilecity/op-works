@@ -4,13 +4,14 @@ module TenantsHelper
 
   # A tenant's name as every page shows it (ADR 0023 point 7): the name, and for a legacy tenant a Legacy tag (.pill.off),
   # read by a screen reader as "(Legacy)" once. tenant: a Tenant or a key (a run's or change's root, which may be a system
-  # root: network, host). link: true links the name to the tenant's page, the tag outside the link, as the mockups do.
+  # root: network, host). link: true links the name to the tenant's page, the tag outside the link, as the mockups do;
+  # not one whose page went with it (a deleted new tenant's, which a change or run still names).
   def tenant_label(tenant, link: false, **link_options)
     key = tenant.is_a?(Tenant) ? tenant.key : tenant.to_s
     name = Tenants::Roots.system?(key) ? key : Tenants::Roots.name_of(key)
     legacy = Tenants::Roots.legacy?(key)
     text = legacy ? safe_join([ name, tag.span(" (Legacy)", class: "sr-only") ]) : name
-    text = link_to(text, tenant_page_path(key), **link_options) if link && !Tenants::Roots.system?(key)
+    text = link_to(text, tenant_page_path(key), **link_options) if link && !Tenants::Roots.system?(key) && (tenant.is_a?(Tenant) || Tenant.exists?(key:))
     legacy ? safe_join([ text, " ", tag.span("Legacy", class: "pill off", "aria-hidden": "true") ]) : text
   end
 

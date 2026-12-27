@@ -203,12 +203,12 @@ module InstanceDisksHelper
 
   # Whether the change turns the instance off or on, or nil when it does neither. The worker shuts a running instance down
   # to grow a volume, and leaves one that is off as it is (Runs::VolumeSequence). Any change of the VM itself (its system
-  # disk, a volume added or attached) ends with Terraform's provider turning it on, whatever it was before.
+  # disk, a volume added or attached) ends with Terraform's provider turning it on, and the worker stops one that was off again.
   def disk_power_words(form)
     name = @instance.name
     off = @instance.power_state == "off"
     return off ? "The new space is there once #{name} is on." : "#{name} turns off and on again." if form.is_a?(VolumeChangeRequest)
-    return "#{name} is off. This turns it on." if off
+    return "#{name} is off. This turns it on, then off again." if off
 
     "#{name} turns off and on again." if form.is_a?(VolumeRequest) && form.powers_off?
   end

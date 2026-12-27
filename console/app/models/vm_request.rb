@@ -76,7 +76,7 @@ class VmRequest
   end
 
   with_options if: -> { checking?("instance") } do
-    validates :tenant, inclusion: { in: ->(_) { Tenants::Roots.tenants }, message: ->(request, _) { request.tenant.present? ? "isn't a tenant" : "is required" } }
+    validates :tenant, inclusion: { in: ->(_) { Tenants::Roots.tenants }, message: ->(request, _) { request.unknown_tenant } }
     validate :tenant_has_room
     validate :name_is_free
     validate :dns_zone_is_offered
@@ -359,6 +359,13 @@ class VmRequest
                     elsif tenant.full? then "full"
                     end ]
     end
+  end
+
+  # Why the tenant asked for isn't one: a request can be begun, or made again, before its tenant is deleted.
+  def unknown_tenant
+    return "is required" if tenant.blank?
+
+    Tenants::Roots::KEY.match?(tenant) ? "#{Tenants::Roots.label(tenant)} was deleted. Choose another tenant" : "isn't a tenant"
   end
 
   # The tenant the VM is made in.

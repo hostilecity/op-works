@@ -127,7 +127,7 @@ RSpec.describe "Instance page", :signed_in, type: :request do
     expect(page.at_css("#health_disks .ub rect.hot")["width"]).to eq("90.0%")
     expect(page.at_css("#drift_heading")).to be_present
     expect(banner).to eq([ "bad", "Almost out of disk", "90% used. 2 more things to look at", instance_path(fleet, tab: "disks") ])
-    expect(tabs.map(&:first)).to eq([ "Overview1, 1 needs you", "Services1, 1 needs you", "Disks1, 1 needs you", "Settings" ])
+    expect(tabs.map(&:first)).to eq([ "Overview, 1 needs you", "Services, 1 needs you", "Disks, 1 needs you", "Settings" ])
     # The list says the same.
     get instances_path
     expect(page.at_css("#instance_#{fleet.id} .stt").text.squish).to eq("Almost out of disk 90% used; 2 more")
@@ -278,7 +278,7 @@ RSpec.describe "Instance page", :signed_in, type: :request do
     services("docker" => {})
     get instance_path(fleet)
     expect(health[:configuration].first(2)).to eq([ :warn, "No longer in git (needs attention)" ])
-    expect(page.at_css("[aria-labelledby=drift_heading]").text).to include("applying main would destroy it. A protected instance never is")
+    expect(page.at_css("[aria-labelledby=drift_heading]").text).to include("Its instance file was removed. It is protected, so no plan may remove it.")
     fleet.update!(protected: false, in_git: true, in_state: false)
     InstanceService.for(fleet).update!(state: "edited", problem: "edited by hand")
     get instance_path(fleet)

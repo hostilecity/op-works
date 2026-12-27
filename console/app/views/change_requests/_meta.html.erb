@@ -1,7 +1,7 @@
-<%# Who and when, the tenant, and the change this one follows. %>
+<%# Who and when, the tenant, and the change this one follows. Its title only where the headline doesn't have it. %>
 <%# locals: (change:, page:) %>
 <% parts = [] %>
-<% parts << page.title.now if page.retitled? %>
+<% parts << page.title.now if page.retitled? && page.headline.exclude?(page.title.now) %>
 <% if change.approved_by_label %>
   <% parts << "#{parts.any? ? "approved" : "Approved"} by #{change.approved_by_label}, #{clock(change.approved_at)}" %>
   <% parts << "requested by #{change.requested_by_label}" unless change.requested_by_label == change.approved_by_label %>

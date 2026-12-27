@@ -59,8 +59,8 @@ module Runs
     end
 
     def record!(run, state, method, **values)
-      BackupCheck.create!(tenant: run.root, name: run.parameters.fetch("instance"), kind: "restore_test", run:, state:, backup_method: method,
-                          checked_at: Time.current, **values)
+      Instance.record_check(BackupCheck, tenant: run.root, name: run.parameters.fetch("instance"), kind: "restore_test", run:, state:, backup_method: method,
+                            checked_at: Time.current, **values)
     end
   end
 end
