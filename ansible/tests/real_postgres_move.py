@@ -287,20 +287,24 @@ class RealMoveTest(unittest.TestCase):
         self.replayed()
         self.assertTrue(there(f"{SYSTEM}.before-volume/pgdata/PG_VERSION"))
 
-    def restore(self, time_, mode="new"):
+    def restore(self, time_, mode="new", database="app"):
         """The console's restore run, to a moment."""
-        return self.play("restore.yml", {**AGENT, "postgres_app_user": "app"}, check=False, ANSIBLE_VERBOSITY="1", OP_WORKS_RESTORE_DATABASE="app", OP_WORKS_RESTORE_INTO="app_restored", OP_WORKS_RESTORE_MODE=mode,
-                         OP_WORKS_RESTORE_TIME=time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(time_)), OP_WORKS_RESTORE_KEEP="app_before", OP_WORKS_RESTORE_DEADLINE=str(int(time.time()) + 30000))
+        return self.play("restore.yml", {**AGENT, "postgres_app_user": "app"}, check=False, ANSIBLE_VERBOSITY="1", OP_WORKS_RESTORE_DATABASE=database, OP_WORKS_RESTORE_INTO=f"{database}_restored", OP_WORKS_RESTORE_MODE=mode,
+                         OP_WORKS_RESTORE_TIME=time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(time_)), OP_WORKS_RESTORE_KEEP=f"{database}_before", OP_WORKS_RESTORE_DEADLINE=str(int(time.time()) + 30000))
 
     def test_1b_a_restore_to_a_time_takes_the_backup_from_before_it_or_none(self):
         listed = lambda: json.loads(self.pgbackrest("info", "--output=json"))[0]["backup"]
         newest = lambda database="app": int(self.psql("SELECT max(n) FROM rows", database))
         databases = lambda: self.psql("SELECT string_agg(datname || ' ' || datconnlimit, ', ' ORDER BY datname) FROM pg_database")
+        # Replaced at the end: the app's own must keep every row, for the tests after this.
+        self.psql("CREATE DATABASE spare OWNER app")
+        self.psql("CREATE EXTENSION pgcrypto; CREATE TABLE kept (n int); INSERT INTO kept VALUES (1)", "spare")
         before, was = newest(), databases()
         time.sleep(2)
         between = int(time.time())
         time.sleep(2)
         after = newest()
+        self.psql("INSERT INTO kept VALUES (2)", "spare")
         self.play("backup_now.yml", AGENT)
         backups = listed()
         self.assertGreater(backups[-1]["timestamp"]["start"], between)
@@ -323,6 +327,14 @@ class RealMoveTest(unittest.TestCase):
         self.assertGreaterEqual(newest("app_restored"), before)
         self.assertLessEqual(newest("app_restored"), after)
         self.psql("DROP DATABASE app_restored", "postgres")
+
+        done = self.restore(between, "replace", "spare")
+        self.assertEqual(done.returncode, 0, done.stdout[-6000:] + done.stderr[-3000:])
+        self.assertIn(f"--set={chosen}", done.stdout)
+        self.assertEqual([self.psql("SELECT string_agg(n::text, ',' ORDER BY n) FROM kept", one) for one in ("spare", "spare_before")], ["1", "1,2"])
+        self.assertEqual(listed()[-1]["type"], "full", "it was backed up before it was replaced")
+        self.psql("DROP DATABASE spare; DROP DATABASE spare_before", "postgres")
+        self.assertGreater(newest(), after, "the app wrote all the while")
 
     def test_2_the_volume_is_in_use_until_its_old_copy_is_discarded(self):
         unmount = ("/bin/sh", ANSIBLE / "roles/volumes/files/opw-volume-unmount.sh", VOLUME, "postgresql")

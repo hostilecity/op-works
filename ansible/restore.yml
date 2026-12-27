@@ -249,17 +249,18 @@
         # makes the ones the source has first, and the dump's CREATE EXTENSION IF NOT EXISTS then passes (review R160-4).
         - name: Make the source's extensions in the new database
           ansible.builtin.shell:
-            cmd: >-
-              set -euo pipefail;
+            # Not folded: a folded line that is indented further keeps its line break, which cut these commands in two.
+            cmd: |
+              set -euo pipefail
               if [ {{ backup_agent_method }} = pgbackrest ]; then
-                docker exec --user postgres {{ restore_container }} psql --host=127.0.0.1 --no-align --tuples-only
-                --dbname={{ restore_database }} --command "SELECT extname FROM pg_extension WHERE extname <> 'plpgsql'";
+                docker exec --user postgres {{ restore_container }} psql --host=127.0.0.1 --no-align --tuples-only \
+                  --dbname={{ restore_database }} --command "SELECT extname FROM pg_extension WHERE extname <> 'plpgsql'"
               else
-                docker exec --interactive --user postgres postgres pg_restore --list < {{ restore_dir }}/restore.dump
-                | awk '$4 == "EXTENSION" { print $6 }';
+                docker exec --interactive --user postgres postgres pg_restore --list < {{ restore_dir }}/restore.dump |
+                  awk '$4 == "EXTENSION" { print $6 }'
               fi | while read -r extension; do
-                [[ "$extension" =~ ^[a-z0-9_]+$ ]] || continue;
-                docker exec --user postgres postgres psql --dbname={{ restore_into }} --command "CREATE EXTENSION IF NOT EXISTS \"$extension\"";
+                [[ "$extension" =~ ^[a-z0-9_]+$ ]] || continue
+                docker exec --user postgres postgres psql --dbname={{ restore_into }} --command "CREATE EXTENSION IF NOT EXISTS \"$extension\""
               done
             executable: /bin/bash
           changed_when: true
