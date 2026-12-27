@@ -31,11 +31,12 @@ stops() {
   said=$1; shift
   if try "$@" || ! grep -qF "$said" /tmp/role.log; then cat /tmp/role.log; echo "It didn't stop with: $said"; exit 1; fi
 }
-# What the test boot's baseline gate (UBI-GATES) says here.
+# What the test boot's baseline gate (UBI-GATES) finds here, one a line.
 baseline() {
-  python3 -c 'import json, sys, yaml; json.dump(yaml.safe_load(open(sys.argv[1])), open("/tmp/baseline.json", "w"))' "/images/baselines/$1.yml"
-  said=$(python3 -I /images/check-baseline.py /tmp/baseline.json) || true
-  echo "Baseline gate, $1: $said"
+  said=$(python3 -c 'import runpy, sys, yaml
+check = runpy.run_path("/images/check-baseline.py")
+print("\n".join(check["differences"](check["Machine"](), yaml.safe_load(open(sys.argv[1])))))' "/images/baselines/$1.yml")
+  printf 'Baseline gate, %s:\n%s\n' "$1" "${said:-ok}"
 }
 installed() { dpkg-query -W -f='${db:Status-Status} ${Package}\n' "$@" 2> /dev/null | sed -n 's/^installed //p'; }
 unwanted='snapd lxd-installer ufw multipath-tools open-iscsi apport landscape-common'
@@ -57,7 +58,9 @@ if grep -q '^ID=ubuntu$' /etc/os-release; then
   # shellcheck disable=SC2086
   echo "Installed as by the installer: $(installed ubuntu-server $unwanted $kept | tr '\n' ' ')"
   baseline ubuntu2604
-  case $said in 'snapd installed; '*"needrestart's mode is u, from its apt hook"*) ;; *) echo "The baseline gate didn't say what is wrong before the role: $said"; exit 1 ;; esac
+  for wrong in 'snapd installed' 'linux-generic not installed' "needrestart's mode is u, from its apt hook" 'source resolute multiverse from archive.ubuntu.com' 'source resolute-backports from archive.ubuntu.com'; do
+    printf '%s\n' "$said" | grep -qxF "$wrong" || { echo "It didn't say: $wrong"; exit 1; }
+  done
   stops 'would also remove ubuntu-server. Nothing was removed.' -e '{"harden_ubuntu_kept_packages": ["ubuntu-server"]}'
   [ -n "$(installed snapd)" ] || { echo "It removed something before it stopped."; exit 1; }
   stops 'with no -hwe- package: neither is installed'
@@ -80,14 +83,16 @@ got=$(apt-config dump | sed -n 's/^Unattended-Upgrade::\(Origins-Pattern\|Allowe
 echo "$PRETTY_NAME: applied, unchanged the second time, updates from $got"
 baseline "$ID$(echo "$VERSION_ID" | tr -d .)"
 if [ "$ID" = debian ]; then
-  [ "$said" = ok ] || exit 1
+  [ -z "$said" ] || exit 1
   echo 'deb http://deb.debian.org/debian sid main' > /etc/apt/sources.list.d/other.list
   baseline debian13
   [ "$said" = 'source sid from deb.debian.org' ] || exit 1
   exit 0
 fi
-# Here that is only what a container hasn't: a running systemd, a swap file of its own and AppArmor.
-case $said in *source* | *snap* | *needrestart* | *linux* | *"updates from"* | *Pro* | *"couldn't read"*) exit 1 ;; esac
+apt-config dump | grep '^APT::Periodic' || true
+# What is left is what a container hasn't: a first start, a running systemd, a swap file and AppArmor.
+left=$(printf '%s\n' "$said" | grep -vE '^(no /var/lib/ubuntu-advantage/status\.json|apt-daily(-upgrade)?\.timer is enabled|swap on|/swapfile |AppArmor |apparmor\.service )' || true)
+[ -z "$left" ] || { echo "The role leaves: $left"; exit 1; }
 
 # What only Ubuntu has (tasks/ubuntu.yml), as fleet-security reads it.
 is() { [ "$2" = "$3" ] || { printf '%s:\n%s\nwanted:\n%s\n' "$1" "$2" "$3"; exit 1; }; echo "$1: $(printf '%s' "$2" | tr '\n' ' ')"; }
