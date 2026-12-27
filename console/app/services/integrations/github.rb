@@ -46,11 +46,11 @@ module Integrations
       end
     end
 
-    # Each required workflow's state on the change's own pull request at sha, by name: :passed, :failed or :cancelled
-    # once its runs finished, :pending while one hasn't, or :missing when it has none yet (a pull request just opened,
-    # before GitHub starts them). Runs from forks or other branches on the same commit don't count, so nobody else can
-    # block a change (review R99-1). A re-run replaces its run's result; another run on sha that failed or was cancelled
-    # still blocks (review R99-5).
+    # Each required workflow's state on the change's own pull request at sha, by name: that of its newest run (run_state),
+    # :passed, :failed or :cancelled once it finished, :pending until then, or :missing when it has none yet (a pull
+    # request just opened, before GitHub starts them). Runs from forks or other branches on the same commit don't count, so
+    # nobody else can block a change (review R99-1), nor pass it. A re-run replaces its run's result; a newer run, as when
+    # the pull request is closed and opened again, takes the place of every one before it, whatever they were.
     def check_states(sha, branch:)
       using(GithubApp::CI) do
         REQUIRED.to_h do |name, file|
@@ -262,14 +262,13 @@ module Integrations
         "url" => job["html_url"].to_s.start_with?("https://github.com/") ? job["html_url"].to_s.first(300) : nil }
     end
 
+    # The state of one workflow's newest run: the highest run number, which a re-run keeps, then its latest attempt.
     def run_state(runs)
-      return :missing if runs.empty?
-      return :pending if runs.any? { _1["status"] != "completed" }
+      newest = runs.max_by { [ _1["run_number"].to_i, _1["run_attempt"].to_i ] } or return :missing
+      return :pending if newest["status"] != "completed"
+      return :passed if WORKFLOW_PASSING.include?(newest["conclusion"])
 
-      failing = runs.reject { WORKFLOW_PASSING.include?(_1["conclusion"]) }
-      return :passed if failing.empty?
-
-      failing.all? { _1["conclusion"] == "cancelled" } ? :cancelled : :failed
+      newest["conclusion"] == "cancelled" ? :cancelled : :failed
     end
 
     def pull(number)
