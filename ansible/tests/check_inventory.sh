@@ -3,8 +3,10 @@
 # leaves a file that the inventory refuses. This checkout is thrown away.
 set -eu
 ./inventory.py > /dev/null
-# shellcheck disable=SC2046 # file names of ours
-ansible-playbook --syntax-check $(ls -- *.yml | grep -vx requirements.yml)
+for playbook in *.yml; do
+  [ "$playbook" = requirements.yml ] || set -- "$@" "$playbook"
+done
+ansible-playbook --syntax-check "$@"
 # A services file edited by hand fails the run, not a run against no hosts (R116-4).
 # A VM of the step's own, in a tenant root it makes: main may have no VMs at all once every one is retired.
 python tests/edited_services_fixture.py ../tf-config/tenants/ci-edited
