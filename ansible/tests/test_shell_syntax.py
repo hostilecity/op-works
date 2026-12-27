@@ -83,12 +83,12 @@ class ShellSyntaxTest(unittest.TestCase):
                 self.assertIsNone(cut, plain(command))
 
     def test_every_script_template_parses(self):
-        scripts = sorted(ANSIBLE.glob("roles/*/templates/*.sh.j2"))
+        scripts = sorted([*ANSIBLE.glob("roles/*/templates/*.sh.j2"), *ANSIBLE.glob("sh/*.sh")])
         self.assertGreater(len(scripts), 2)
         for file in scripts:
             with self.subTest(str(file.relative_to(ANSIBLE))):
                 text = file.read_text()
-                shell = "bash" if "bash" in text.split("\n")[0] else "sh"
+                shell = "bash" if "bash" in text.split("\n")[0] or file.suffix == ".sh" else "sh"
                 parsed = subprocess.run([shell, "-n"], input=plain(text), capture_output=True, text=True)
                 self.assertEqual((parsed.returncode, parsed.stderr), (0, ""), plain(text))
 
