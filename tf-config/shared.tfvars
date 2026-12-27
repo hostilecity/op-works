@@ -11,9 +11,9 @@ admin_ssh_public_keys = [
 ]
 
 # The Cloudflare account Cloudflare Access's applications and policies are in (CLOUDFLARE-ACCESS-SERVICE, ADR 0025): read
-# by the roots with an access_control_<vm>.tf, and by the console's worker for its Access reads. Not a secret. Set it to
-# the account the Cloudflare integration's test names before the first install:
-# cloudflare_account_id = "<32 hexadecimal characters>"
+# by the roots with an access_control_<vm>.tf, and by the console's worker for its Access reads. Not a secret. It
+# must be the account the Cloudflare integration's test names.
+cloudflare_account_id = "b07afea83c5cd1c128f11e7f93542e52"
 
 # The fleet agent release is chosen when the agent is installed, the latest fleet-cmdb serves by default (owner,
 # 2026-12-17): no file here pins it.
