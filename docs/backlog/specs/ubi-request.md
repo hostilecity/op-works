@@ -1,6 +1,34 @@
 # UBI-REQUEST: choose the operating system when creating a VM
 
-Implementation details for the GitHub issue with this key. Requirements: FR-8.5, FR-8.6. Uses UBI-ROLES' `platforms`. Decision: [ADR 0020](../../decisions/0020-image-families-ubuntu-2604.md). Screens: UBI-MOCKUPS (`request.html`, `instances.html`, `instance.html`).
+Implementation details for the GitHub issue with this key. Requirements: FR-8.5, FR-8.6. Uses UBI-ROLES' `platforms`. Decision: [ADR 0020](../../decisions/0020-image-families-ubuntu-2604.md). Screens: [ubi-request-choose.html](../../mockups/console/ubi-request-choose.html) and the others beside it (2026-12-27, not approved yet), which replace UBI-MOCKUPS' `request.html` and `instance.html` for this.
+
+## Drawn on 2026-12-27, for the owner's approval
+
+The console changed since UBI-MOCKUPS: Request instance has steps, and NEW-LOOK changed the lists and pages. Drawn again only where something is missing.
+
+| Page | What is new |
+|---|---|
+| `ubi-request-choose.html` | The Instance step starts with the operating system, none chosen. The rest can't be filled in yet. |
+| `ubi-request.html` | Ubuntu chosen |
+| `ubi-request-refused.html` | Continue without one: "Choose an operating system". A family with no image can't be chosen: "No image yet". |
+| `ubi-request-services.html` | A service that Ubuntu doesn't have yet, and what a change of system removed |
+| `ubi-request-not-offered.html` | A waiting request whose family was turned off: it can't be approved |
+| `ubi-settings.html` | A System line in the instance's Settings, with its support's end |
+| `ubi-support-ends.html` | From 90 days before that, in the header too. An image that was retired since says so. |
+| `ubi-unknown.html`, `ubi-unknown-choose.html` | An instance whose system isn't known, and saying what it runs |
+| `ubi-resize.html` | The system, read-only, in Resize |
+
+**Built already, so not drawn:** Instances' System column and its filter, with Unknown; the System fact in an instance's header, red once support ended; the image's version in Settings; the system and image on a request's Review and on its change's page; Images' card for each family.
+
+**Out of date below:** the fleet agent's checkbox. Its release is chosen at install (FR-1.5), and Ubuntu gets it from release 0.2.0 (pull request #625), so it isn't drawn as unavailable. A family without a first release keeps today's "Not offered" on the agent's card. The console has no API for requests, so the points about one don't apply.
+
+**Open questions, with what is proposed:**
+
+1. **Which image does a request get?** Below: the newest default when it is approved. Built since: the image is fixed when it is requested, and the approval is for exactly that plan. *Proposed: keep it as built.*
+2. **Is a family that is off shown in the request?** Below and FR-8.5 say both "each enabled family" and that a disabled one says why. *Proposed: leave it out; Images says that it isn't offered.*
+3. **Does Resize need the line with the system?** The page behind it says so twice. *Proposed: leave it out.*
+4. **Where else does support ending soon show?** Below: only the instance's page. *Proposed: on Instances in place of the image's age, and in "Needs you" once per system, not per instance.*
+5. **Can a system that was chosen by hand be corrected?** *Proposed: yes, Choose becomes Change, only for one chosen by hand.*
 
 ## Scope
 

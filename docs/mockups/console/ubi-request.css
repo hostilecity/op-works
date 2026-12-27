@@ -688,6 +688,6 @@ select{appearance:none;text-overflow:ellipsis;background-image:url("data:image/s
 .rs-oses { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .rs-oses b { font-weight: 600; }
 .rs-later { display: contents; }
-.rs-later > * { opacity: .45; }
+.rs-later > *, .rs-later legend { opacity: .45; }
 .setting-state .ends, .tl .facts small.ends { color: #8a5a00; }
 @media (max-width: 480px) { .rs-oses { grid-template-columns: 1fr; } }
