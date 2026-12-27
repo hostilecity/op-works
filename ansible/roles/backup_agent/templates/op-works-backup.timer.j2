@@ -1,9 +1,11 @@
-# Written by the console's backup_agent role (ADR 0018): {{ backup_agent_interval }} at {{ backup_agent_at }} UTC.
+# Written by the console's backup_agent role (ADR 0018): {{ backup_agent_interval }} at {{ backup_agent_at }} {{ backup_agent_zone }}.
 [Unit]
 Description=op-works database backup, {{ backup_agent_interval }}
 
 [Timer]
-OnCalendar={{ {'daily': '*-*-*', 'weekly': 'Sun *-*-*', 'monthly': '*-*-01'}[backup_agent_interval] }} {{ backup_agent_at }}:00 UTC
+{% for when in backup_agent_at | backup_on_calendar(backup_agent_interval, backup_agent_zone) %}
+OnCalendar={{ when }}
+{% endfor %}
 Persistent=true
 RandomizedDelaySec=300
 

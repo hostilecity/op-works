@@ -110,6 +110,7 @@ RSpec.describe "Search", :signed_in, type: :request do
   it "finds Settings' pages, every one of which opens" do
     expect(found("opnsense")).to eq("Settings" => [ [ "OPNsense", "Networks and firewall rules", edit_integration_path("opnsense") ] ])
     expect(names("second factor")).to eq("Settings" => [ "Your account" ])
+    expect(names("time zone")).to eq("Settings" => [ "Your account" ])
     helper = Class.new { include Rails.application.routes.url_helpers }.new
     Finder::SETTINGS.each do |setting|
       get helper.public_send(setting.route, *setting.argument)

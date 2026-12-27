@@ -8,7 +8,7 @@
 <%= turbo_stream_from :runs if request.get? && (reading || (restarting && !restarting.finished?)) %>
 <%= render layout: "instances/asof", locals: { id: "runner_asof", url: refresh_runner_instance_path(instance), button_id: "refresh_runner", reading: reading.present? } do %>
   <% if read %>
-    As of <%= clock(read.read_at) %>: status from the instance, jobs from GitHub<% if read.run_id %>, read by <%= link_to "run ##{read.run_id}", run_path(read.run_id), class: "lk", id: "runner_read_run" %><% end %>.<% if read.stale? %> <b class="late">Older than <%= RunnerRead::STALE_AFTER.in_minutes.to_i %> minutes.</b><% end %>
+    As of <%= local_time(read.read_at) %>: status from the instance, jobs from GitHub<% if read.run_id %>, read by <%= link_to "run ##{read.run_id}", run_path(read.run_id), class: "lk", id: "runner_read_run" %><% end %>.<% if read.stale? %> <b class="late">Older than <%= RunnerRead::STALE_AFTER.in_minutes.to_i %> minutes.</b><% end %>
     <% if read.unreachable? %><b class="late">The instance couldn't be reached.</b><% elsif read.failed? %><b class="late">The last read failed.</b><% end %>
   <% else %>
     Not read yet.

@@ -99,7 +99,7 @@ One job type:
 
 > `maintenance` (tenant, instance, app, turn): Ansible limited to the tunnel's instance. Turns the maintenance page on or off for one app's instance (`app`) there. It applies nothing from main but the page and its unit.
 
-With MAINTENANCE-JSON (approved by the owner on 2026-12-27) it also changes what visitors get while it is on. The JSON and its code are kept with the run from the press, and aren't parameters.
+With MAINTENANCE-JSON (the owner approved keeping the JSON out of git on 2026-12-27; the wording is the build's) it also changes what visitors get while it is on. The JSON and its code are kept with the run from the press, and aren't parameters.
 
 ## Amendment: the Docker tab (SERVICE-TABS-DOCKER, 2026-12-23; for the owner's approval)
 

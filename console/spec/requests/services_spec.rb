@@ -236,7 +236,7 @@ RSpec.describe "Services", :signed_in, type: :request do
       vm_access!
       bucket!
       BackupCheck.create!(tenant: "legacy/fleet", name: "fleet", kind: "status", state: "ok", summary: "Backups are current.", details: { "oldest_ended" => "2026-11-01T02:40:00Z" }, checked_at: Time.current)
-      post restore_instance_path(fleet), params: { restore: { database: "cmdb_production", into: "cmdb_copy", time: "2026-12-01 10:00:00" } }
+      post restore_instance_path(fleet), params: { restore: { database: "cmdb_production", into: "cmdb_copy", time: "2026-12-01 10:00:00", zone: "UTC" } }
       run = Run.last
       expect(response).to redirect_to(run_path(run))
       expect(run.parameters).to eq("tenant" => "legacy/fleet", "instance" => "fleet", "database" => "cmdb_production", "into" => "cmdb_copy", "time" => "2026-12-01 10:00:00")

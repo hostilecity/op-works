@@ -101,7 +101,7 @@ module NeedsYouHelper
 
   def needs_you_waiting_item(change)
     page = ChangePage.new(change)
-    needs_you_change_item(change, page:, level: :wait, detail: "ready since #{clock(needs_you_plan_ready_at(change))}", action: "Review", brief: [ page.title.now, change_place(page), "Review" ])
+    needs_you_change_item(change, page:, level: :wait, detail: with_times("ready since %s", local_time(needs_you_plan_ready_at(change))), action: "Review", brief: [ page.title.now, change_place(page), "Review" ])
   end
 
   # A change under its page's title and tenant (ChangePage).
@@ -115,8 +115,8 @@ module NeedsYouHelper
   def needs_you_changes
     ChangePage.needing_attention.reject { needs_you_assignment?(_1.change.tenant_key) && _1.stopped }.map do |page|
       change = page.change
-      detail, action = if change.failed? then [ change.failure.to_s.truncate(160), change.resume? ? "Resume" : "Try again" ] else [ page.trouble, "Look into it" ] end
-      needs_you_change_item(change, page:, level: :fail, detail: "#{clock(page.troubled_at)}: #{detail}", action:, brief: [ page.trouble, change_place(page), "Look into it" ])
+      detail, action = if change.failed? then [ cut_sentence(change.failure, 160), change.resume? ? "Resume" : "Try again" ] else [ page.trouble, "Look into it" ] end
+      needs_you_change_item(change, page:, level: :fail, detail: with_times("%s: %s", local_time(page.troubled_at), with_local_times(detail)), action:, brief: [ page.trouble, change_place(page), "Look into it" ])
     end
   end
 
@@ -153,7 +153,7 @@ module NeedsYouHelper
     end
     why = run.job_type == "alias_sync" ? OpnsenseAlias.why_failed(run) : run.failure_text
     # OPNsense's own name keeps its capitals.
-    Item.new(level: :fail, title:, tenant: run.root, detail: "#{why.start_with?("OPNsense") ? why : why.downcase_first}, #{clock(run.finished_at || run.updated_at)}; not run again since", href: run_path(run), action: "Look into it",
+    Item.new(level: :fail, title:, tenant: run.root, detail: with_times("%s, %s; not run again since", with_local_times(why.start_with?("OPNsense") ? why : why.downcase_first), local_time(run.finished_at || run.updated_at)), href: run_path(run), action: "Look into it",
              brief: [ title, why.upcase_first, "Look into it" ])
   end
 
@@ -281,7 +281,8 @@ module NeedsYouHelper
       next [] if instance.stopped_here? || !row&.backup_policy?
 
       check, test = needs_you_sources.backup_checks[key], tests[key]
-      said = ->(of) { [ of.summary.presence&.delete_suffix("."), clock(of.checked_at) ].compact.join(", ") }
+      check = nil if check&.checked_again_soon?(instance)
+      said = ->(of) { safe_join([ with_local_times(of.summary.presence&.delete_suffix(".")), local_time(of.checked_at) ].compact, ", ") }
       [ (found.(BACKUP_TROUBLES.fetch(check.state), BackupsHelper::KINDS.fetch(check.state), said.(check)) if BACKUP_TROUBLES.key?(check&.state)),
         (found.(:restore_failed, :fail, said.(test)) if test&.state == "failed") ].compact
     end

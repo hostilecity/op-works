@@ -23,15 +23,13 @@ module PostgresHelper
   end
 
   # "Today 11:20", "Yesterday 23:05", "6 days ago", or "Never" for a time the read gave in seconds.
-  def pg_when(epoch, now: Time.current)
-    return "Never" unless epoch
+  def pg_when(epoch, capital: true)
+    return capital ? "Never" : "never" unless epoch
 
-    time = Time.zone.at(epoch.to_i).utc
-    today = now.utc.to_date
-    return "Today #{time.strftime('%H:%M')}" if time.to_date == today
-    return "Yesterday #{time.strftime('%H:%M')}" if time.to_date == today - 1
+    time = Time.zone.at(epoch.to_i)
+    return local_time(time, :near, capital: capital) if days_ago(time).in?([ 0, 1 ])
 
-    "#{time_ago_in_words(time)} ago"
+    time_ago(time)
   end
 
   def pg_duration(seconds)
@@ -45,33 +43,10 @@ module PostgresHelper
     "#{hours} h#{" #{minutes} min" if minutes.positive?}"
   end
 
-  # The next scheduled backup by the policy's timer, in UTC: [time, what].
-  def pg_next_backup(inputs, now: Time.current)
-    hour, minute = inputs["at"].to_s.split(":").map(&:to_i)
-    day = now.utc.change(hour: hour.to_i, min: minute.to_i)
-    day += 1.day while day <= now.utc || !pg_backup_day?(inputs, day)
-    what = inputs["method"] == "pgbackrest" ? (day.sunday? ? "full" : "differential") : "pg_dump"
-    [ day, what ]
-  end
-
-  def pg_backup_day?(inputs, day)
-    return true if inputs["method"] == "pgbackrest"
-
-    case inputs["interval"]
-    when "weekly" then day.sunday?
-    when "monthly" then day.day == 1
-    else true
-    end
-  end
-
-  # "today 02:00 UTC", "tomorrow 02:00 UTC", "Sun 14 Dec 02:00 UTC".
-  def pg_day(time, now: Time.current)
-    time = time.utc
-    return "today #{time.strftime('%H:%M')} UTC" if time.to_date == now.utc.to_date
-    return "tomorrow #{time.strftime('%H:%M')} UTC" if time.to_date == now.utc.to_date + 1
-    return "yesterday #{time.strftime('%H:%M')} UTC" if time.to_date == now.utc.to_date - 1
-
-    time.strftime("%a %-d %b %H:%M UTC")
+  # The restore dialog's time: as typed, or the moment that the confirmation carries back, in the zone the field is in.
+  def restore_time_field(text)
+    moment = RestoreTime.exact(text)
+    moment ? RestoreTime.field(moment, Current.zone) : text
   end
 
   # Where the policy's backups go in the Backup bucket.
@@ -132,8 +107,8 @@ module PostgresHelper
         tag.text(pg_bytes(limit), x: left - 6, y: top + 4, "text-anchor": "end"),
         tag.polyline(points: points.join(" "), fill: "none", stroke: "var(--color-primary)", "stroke-width": 2),
         tag.text(pg_bytes(database.latest.bytes), x: width - 10, y: y.(database.latest.bytes) - 6, "text-anchor": "end", fill: "var(--color-primary)"),
-        tag.text(database.first.taken_at.utc.strftime("%-d %b"), x: left, y: height - 4),
-        tag.text(database.latest.taken_at.utc.strftime("%-d %b"), x: width - 10, y: height - 4, "text-anchor": "end")
+        tag.text(local_time_words(database.first.taken_at, :date), x: left, y: height - 4),
+        tag.text(local_time_words(database.latest.taken_at, :date), x: width - 10, y: height - 4, "text-anchor": "end")
       ])
     end
   end

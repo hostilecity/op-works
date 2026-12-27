@@ -17,7 +17,7 @@
 <div class="tl in tab" id="tunnel_tab">
   <%= render layout: "instances/asof", locals: { id: "tunnel_asof", url: refresh_tunnel_instance_path(instance), button_id: "refresh_tunnel", reading: reading.present? } do %>
     <% if read&.read? %>
-      As of <%= clock(read.read_at) %>: connections and version from the instance<% if read.run_id %>, read by <%= link_to "run ##{read.run_id}", run_path(read.run_id), class: "lk" %><% end %><% if read.dns_run_id %>, DNS from <%= link_to "plan ##{read.dns_run_id}", run_path(read.dns_run_id), class: "lk" %><% end %>.<% if read.stale? %> <b class="late">Older than <%= TunnelRead::STALE_AFTER.in_minutes.to_i %> minutes.</b><% end %>
+      As of <%= local_time(read.read_at) %>: connections and version from the instance<% if read.run_id %>, read by <%= link_to "run ##{read.run_id}", run_path(read.run_id), class: "lk" %><% end %><% if read.dns_run_id %>, DNS from <%= link_to "plan ##{read.dns_run_id}", run_path(read.dns_run_id), class: "lk" %><% end %>.<% if read.stale? %> <b class="late">Older than <%= TunnelRead::STALE_AFTER.in_minutes.to_i %> minutes.</b><% end %>
     <% else %>
       Not read yet<% if read&.dns_run_id %>; DNS from <%= link_to "plan ##{read.dns_run_id}", run_path(read.dns_run_id), class: "lk" %><% end %>.
     <% end %>
@@ -93,7 +93,7 @@
         <dl class="kvs">
           <dt>Name</dt><dd><%= tunnel_file&.fetch("tunnel_name", nil) || marketplace.current.dig(entry.name, "tunnel_name") %></dd>
           <dt>DNS zone</dt><dd><%= tunnel_file&.fetch("dns_zone", nil) || "—" %></dd>
-          <dt>Created by</dt><dd><% if created %>Terraform, <%= created.merged_at.utc.strftime("%-d %b") %> · <%= link_to "change ##{created.id}", change_request_path(created), class: "lk" %><% else %>Terraform<% end %></dd>
+          <dt>Created by</dt><dd><% if created %>Terraform, <%= local_time(created.merged_at, :date) %> · <%= link_to "change ##{created.id}", change_request_path(created), class: "lk" %><% else %>Terraform<% end %></dd>
         </dl>
         <%= render layout: "shared/setting", locals: { title: "Remove", id: "about_heading", state: "Stops cloudflared, and Terraform destroys the tunnel, in one change" } do %>
           <% if routes.any? %><span class="act-why" id="tunnel_kept">Remove its routes first</span>
@@ -108,7 +108,7 @@
             <dt>Credential</dt><dd>On the instance only<small>0600 root, given to the service by systemd; not in git, logs or Activity</small></dd>
             <dt>Service</dt><dd><span class="mono"><%= entry.name %></span>, version <%= entry.version %></dd>
             <dt>Package</dt><dd>cloudflared<%= " #{vm['version']}" if vm["version"] %>, from Cloudflare's apt repository, key pinned</dd>
-            <dt>Ansible check</dt><dd><%= service_check_status(check) %><% if check %> <small><%= link_to clock(check.checked_at), run_path(check.run), class: "lk" %></small><% end %></dd>
+            <dt>Ansible check</dt><dd><%= service_check_status(check) %><% if check %> <small><%= link_to local_time(check.checked_at), run_path(check.run), class: "lk" %></small><% end %></dd>
           </dl>
         <% end %>
       </section>
@@ -119,7 +119,7 @@
           <ul>
             <% changes.each do |page| %>
               <% change, (kind, words) = page.change, change_row_status(page) %>
-              <li class="it"><%= service_change_tile(kind) %><div><strong><%= link_to change.title, change_request_path(change), class: "lk" %></strong> <small><%= words %> · by <%= change.requested_by_label %> · <%= clock(change.updated_at) %></small></div></li>
+              <li class="it"><%= service_change_tile(kind) %><div><strong><%= link_to change.title, change_request_path(change), class: "lk" %></strong> <small><%= words %> · by <%= change.requested_by_label %> · <%= local_time(change.updated_at) %></small></div></li>
             <% end %>
           </ul>
         <% else %>

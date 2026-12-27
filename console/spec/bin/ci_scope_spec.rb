@@ -220,6 +220,15 @@ RSpec.describe "bin/ci-scope" do
       end
     end
 
+    it "runs what reads an image's baseline: the test boot's user data, the image's own jobs and the check's tests" do
+      ran(commit("README.md"), *every_job)
+      { "images/check-baseline.py" => %w[terraform packer ansible], "images/baselines/ubuntu2604.yml" => %w[terraform packer ansible], "console/config/image_families.yml" => %w[ansible] }.each do |file, areas|
+        commit(file)
+        expect(scope("infra-ci.yml")).to eq(needs(*areas)), file
+        git("reset", "-q", "--hard", "HEAD^")
+      end
+    end
+
     it "runs only the jobs whose files changed, each since it last passed" do
       ran(commit("images/debian13.pkr.hcl"), *every_job)
       commit("tf-config/a.tf")

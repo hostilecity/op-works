@@ -14,7 +14,8 @@ module Runs
       method = @hostvars["backup_agent_method"]
       raise Runs::Failure.new("refused", "#{@hostvars['instance_name']} has no backup policy on main") unless method
 
-      { "method" => method, "databases" => Array(@hostvars["backup_agent_databases"]), "interval" => @hostvars["backup_agent_interval"] }
+      { "method" => method, "databases" => Array(@hostvars["backup_agent_databases"]), "interval" => @hostvars["backup_agent_interval"],
+        "at" => @hostvars["backup_agent_at"], "zone" => @hostvars["backup_agent_zone"] }
     end
 
     def bucket_reader(log)

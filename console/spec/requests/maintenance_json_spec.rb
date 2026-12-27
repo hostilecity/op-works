@@ -107,6 +107,44 @@ RSpec.describe "Maintenance with JSON", :signed_in, type: :request do
     expect(line.first).to eq("What visitors get changes after tunnel-1's running change")
   end
 
+  # A form left open while someone else turned it off.
+  it "never turns it on again with a Change, once it is off or on its way" do
+    sending!(at: 10.minutes.ago)
+    show(dialog: "maintenance", turn: "on")
+    expect(page.at_css("#maintenance_dialog input[name=change]")["value"]).to eq("1")
+    change = -> { post(maintenance_instance_path(web), params: { turn: "on", change: "1", maintenance: { answer: "json", code: "200", json: "[]" } }) }
+    said = -> { [ response.status, text("#maintenance_dialog h2"), text("#maintenance_dialog [role=alert]"), page.at_css("#maintenance_dialog .btn").key?("disabled") ] }
+    refused = [ 422, "What visitors get", "Maintenance was turned off meanwhile. Nothing was changed.", true ]
+    off = switch!("off", state: "queued", at: Time.current)
+    change.()
+    expect(said.()).to eq(refused)
+    off.update!(state: "succeeded", finished_at: Time.current, maintenance: off.maintenance.merge("outcome" => "switched"))
+    Maintenance.sole.update!(on: false, tunnels: [], answer: nil)
+    change.()
+    expect(said.()).to eq(refused)
+    expect([ switches.count, Maintenance.sole.on ]).to eq([ 1, false ])
+    show(dialog: "maintenance", turn: "on")
+    expect(page.at_css("#maintenance_dialog input[name=change]")).to be_nil
+    turn("on", answer: "page")
+    expect(switches.count).to eq(2) # turned on by its own form
+  end
+
+  it "looks again under the switch's lock, and says so when it is no longer known to be on" do
+    sending!(at: 10.minutes.ago)
+    asked = MaintenanceRequest.new(name: "web-1", turn: "on", change: true, sends: { choice: "json", code: "200", body: "[]" })
+    expect(asked.stop).to be_nil
+    Maintenance.sole.update!(on: false, tunnels: [], answer: nil) # between the look and the press
+    found!(tunnel, [])
+    expect(asked.submit!(actor: operator)).to be_nil
+    expect(asked.errors[:base]).to eq([ "Maintenance was turned off meanwhile. Nothing was changed." ])
+    Maintenance.sole.update!(on: true, tunnels: [ tunnel.id ], answer: busy)
+    [ { page: false }, { ready: false }, { loaded: false } ].each do |holds| # no answer, the tunnel down, and not known
+      found!(tunnel, [ "web-1" ], answers: { "web-1" => digest }, **holds)
+      expect(MaintenanceRequest.new(name: "web-1", turn: "on", change: true).stop.message).to eq("Maintenance changed meanwhile. Nothing was changed: look at it again.")
+    end
+    expect(switches).to be_empty
+  end
+
   it "says when a change didn't work, and starts Retry from what was asked" do
     sending!(at: 5.minutes.ago)
     switch!("on", outcome: "put_back", before: "on", sent: digest, change: true, answer: { "code" => 200, "body" => "[]" })

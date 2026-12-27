@@ -43,6 +43,7 @@ Not put to the owner:
 ## The screens
 
 - **Turn on** asks what visitors get: Maintenance page (chosen) or JSON. JSON shows the HTTP code, filled with 503, and the JSON.
+- **A Change is refused once maintenance is off,** or being turned off: a form left open never turns it on again.
 - **Refused** at the field, with everything typed kept: a code that isn't allowed; JSON that is empty, invalid (with the line where reading it stopped) or over 4 KB. For 502, 504 and 520 to 530 the message says "Cloudflare would replace this code: use 503". Nothing is queued and no second factor is asked for.
 - **While on,** the status line says "get JSON with code 503", and "See the JSON" shows it as text, never as HTML. **Change** beside it, or beside "See the page", opens the same choice with what is sent now.
 - **Other places that name the maintenance page** say what is sent: the dialogs for Reboot, Stop, Retire and Add route.

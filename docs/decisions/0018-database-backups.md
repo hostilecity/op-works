@@ -43,3 +43,14 @@ Rejected:
 - **pgBackRest's passphrase is derived from the folder's name,** so the repository stays readable and no new full backup is needed.
 - **No other instance takes that name while its backups go there:** a new one's would go to the same folder.
 - Turning the backups off and on again starts a new folder, under the name the instance has then.
+
+## Amendment: a schedule in a time zone (LOCAL-TIME; owner, 2026-12-26)
+
+The owner decided that a schedule keeps its local time all year, and that on the night when the clocks skip its hour it runs once, an hour later. How that is done is design, which he approved on 2026-12-27:
+
+- **The services file holds the zone** (`backup_agent`'s `zone`, an IANA name). Without one the time is in UTC, so a schedule from before keeps its timer as it was, until its dialog's choice of UTC or one's own zone is changed (approved with it).
+- **The timer names the zone, and each night it would miss has a line of its own.** systemd runs a time that comes twice once, at the first, but skips a night that hasn't that time, and with it a weekly timer's week. The role writes those nights in UTC, to 2050, from the zone's rules. CI has the systemd of Debian 13 and Ubuntu 26.04 read them.
+- **The month's first pg_dump,** which also goes to `monthly/`, is by the day in the schedule's zone.
+- **A backup is overdue once the last run that was due has had two hours,** and the newest backup is from before it, unless that run still goes on. The limits by age stay beside it (26 hours for a daily one, an hour more in a zone, for the night when the clocks go back). Backups are checked at 06:10 UTC as before, and also after each run, but not in the two hours after the console started the instance, whose missed backup may only then be on its way. Where the services changed since that run, only the limits by age count until the next one.
+- **A restore's time is typed in one's own zone,** or in UTC with UTC after it, and is that one moment from then on (approved with it). A time that the clocks skip or repeat is refused.
+- **Known:** on the night when the clocks go back, a backup can run twice, an hour apart, when its time comes twice and its timer started after that hour began again: one due in its last five minutes, by the random delay, or one started late. Nothing is lost.

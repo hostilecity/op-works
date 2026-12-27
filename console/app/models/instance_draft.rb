@@ -10,7 +10,7 @@
 #   volumes_accepted_for: the same for its disk with its volumes
 #   rows: [{ "id", "name", "size_gb" }] a new volume, or [{ "id", "name", "volume_id" }] an attached one
 #   gone: the names of volumes a request made again had and that are no more, until Volumes is saved
-#   selected: [role]. inputs: { role => { input => text } }. backups: { "choice", "at" }
+#   selected: [role]. inputs: { role => { input => text } }. backups: { "choice", "at", "zone" }
 #   disks: { role => { input => { "on" => "system" } or { "on" => "row", "row" => id } or { "on" => "gone", "name" => name } } }
 #
 # A row's id is given once and never again, also after the row is removed, and a disk choice is kept by it: a renamed
@@ -95,7 +95,8 @@ class InstanceDraft < ApplicationRecord
 
   def self.backups_of(services)
     agent = hash_of(services[ServicesRequest::BACKUP_ROLE])
-    { "choice" => [ agent["method"], (agent["interval"] if agent["method"] == "pg_dump") ].compact.join(":").presence || "none", "at" => agent["at"].to_s }
+    { "choice" => [ agent["method"], (agent["interval"] if agent["method"] == "pg_dump") ].compact.join(":").presence || "none", "at" => agent["at"].to_s,
+      "zone" => (BackupSchedule.new(agent).zone_name if agent["at"]) }.compact
   end
   private_class_method :typed, :backups_of
 
@@ -211,7 +212,7 @@ class InstanceDraft < ApplicationRecord
 
     inputs, not_names = take_inputs(entries, self.class.hash_of(given["inputs"]))
     { "selected" => ticked & entries.keys, "inputs" => inputs, "not_names" => not_names,
-      "disks" => take_disks(entries, self.class.hash_of(given["disks"])), "backups" => self.class.hash_of(given["backups"]).slice("choice", "at").transform_values { text(_1) } }
+      "disks" => take_disks(entries, self.class.hash_of(given["disks"])), "backups" => self.class.hash_of(given["backups"]).slice("choice", "at", "zone").transform_values { text(_1) } }
   end
 
   def take_inputs(entries, given)

@@ -11,7 +11,7 @@
   <section class="card flex flex-col gap-3" aria-labelledby="replace_heading">
     <div class="ch"><h2 id="replace_heading">Get a new key</h2></div>
     <p>After a code from your current app and a fresh Google sign-in you get a new key to scan; the old app stops working as soon as the new one is checked, and you get 10 new recovery codes.</p>
-    <% if @factor.locked? %><div role="alert"><%= status(:fail, "Too many wrong codes. Try again at #{clock(@factor.locked_until)}.") %></div><% end %>
+    <% if @factor.locked? %><div role="alert"><%= status(:fail, with_times("Too many wrong codes. Try again at %s.", local_time(@factor.locked_until))) %></div><% end %>
     <%= form_with url: verify_second_factor_path, method: :post, class: "flex flex-col gap-3", data: { turbo: false, second_factor: true } do %>
       <div class="flex gap-2"><button class="btn" type="submit">Continue</button><%= link_to "Cancel", account_path, class: "bo" %></div>
     <% end %>

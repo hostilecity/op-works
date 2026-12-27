@@ -14,6 +14,7 @@
     <%= hidden_field_tag :tab, instance_tab, id: nil %>
     <%= hidden_field_tag :turn, maintenance.turn, id: nil %>
     <%= hidden_field_tag :app, maintenance.name, id: nil %>
+    <% if change %><%= hidden_field_tag :change, 1, id: nil %><% end %>
     <div class="svc-dh">
       <h2 id="maintenance_dialog_title"><% if change %>What visitors get<% else %>Turn <%= on ? "on" : "off" %> maintenance for <%= maintenance.name %>?<% end %></h2>
       <%= link_to back, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %>

@@ -14,7 +14,7 @@
       <li class="it">
         <%= list_tile(:warning, :amb) %>
         <div><strong><span class="mono"><%= t["table"] %></span> is <%= pg_pct(pg_dead_pct(t["live"], t["dead"])) %> dead rows</strong>
-          <small><%= t["database"] %> · autovacuum last finished <%= pg_when(t["autovacuum"]).then { _1 == "Never" ? "never, since the statistics began" : _1.downcase_first } %>.</small></div>
+          <small><%= t["database"] %> · autovacuum last finished <%= t["autovacuum"] ? pg_when(t["autovacuum"], capital: false) : "never, since the statistics began" %>.</small></div>
         <%= act.("VACUUM ANALYZE", "vacuum", database: t["database"], schema: t["schema"], table: t["table"]) %>
       </li>
     <% end %>

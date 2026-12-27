@@ -5,7 +5,7 @@
 <% restarting = docker_working?("services_restart") %>
 <div class="tl in tab" id="docker_tab">
   <%= turbo_stream_from :runs if request.get? && docker_under_way? && params[:dialog] != "logs" %>
-  <%= render layout: "instances/asof", locals: { id: "docker_asof", url: refresh_docker_instance_path(instance), button_id: "refresh_docker", reading: docker_reading.present? } do %><%= read&.found_at ? "Read #{docker_when(read.found_at)}" : "Not read yet" %><% end %>
+  <%= render layout: "instances/asof", locals: { id: "docker_asof", url: refresh_docker_instance_path(instance), button_id: "refresh_docker", reading: docker_reading.present? } do %><%= read&.found_at ? with_times("Read %s", docker_when(read.found_at)) : "Not read yet" %><% end %>
   <% [ [ "restart", docker_restart_line ], [ "read", docker_read_line ] ].each do |name, line| %>
     <% if line %><%= render "docker_line", instance:, line:, id: "docker_#{name}_line", blocked: blocked || restarting %><% end %>
   <% end %>

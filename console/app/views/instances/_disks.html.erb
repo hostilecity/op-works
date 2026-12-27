@@ -3,7 +3,7 @@
 <%# locals: (instance:) %>
 <div class="disk-cards">
   <div class="disk-cards-head">
-    <small><%= instance_disks.measured_at ? "Measured #{clock(instance_disks.measured_at)}" : "Not measured yet" %></small>
+    <small><%= instance_disks.measured_at ? with_times("Measured %s", local_time(instance_disks.measured_at)) : "Not measured yet" %></small>
     <%# A move of its data says so on the data's own line. %>
     <% if data_moving %>
     <% elsif (blocked = disks_blocked || volumes_blocked) %>

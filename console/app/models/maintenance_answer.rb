@@ -26,6 +26,9 @@ class MaintenanceAnswer
 
   def to_h = { "code" => code.to_i, "body" => body }
 
+  # A command that has some, without their bodies in base64, which say nothing to a reader of a run's log.
+  def self.brief(text) = text.gsub(/("code":\d{3},"body":")[A-Za-z0-9+\/=]+(?=")/, '\1…')
+
   # What stands for it where a tunnel says what it has (tunnel_state.py, digest).
   def digest = Digest::SHA256.hexdigest("#{code.to_i}\n#{body}")
 

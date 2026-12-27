@@ -57,9 +57,9 @@ module RunnerHelper
   end
 
   def runner_finished(job)
-    return "Started #{clock(Time.zone.parse(job['started_at'].to_s))}" if job["status"] == "in_progress"
+    return with_times("Started %s", local_time(Time.zone.parse(job["started_at"].to_s))) if job["status"] == "in_progress"
 
-    clock(Time.zone.parse(job["completed_at"].to_s)) || "—"
+    local_time(Time.zone.parse(job["completed_at"].to_s)) || "—"
   end
 
 

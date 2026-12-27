@@ -11,7 +11,7 @@ RSpec.describe ImageFamilies do
 
   let(:valid) do
     { debian13: { label: "Debian 13", os: "debian", release: "13", guest_id: "debian11_64Guest", template: "debian13.pkr.hcl", support_ends: Date.new(2028, 8, 31),
-                  enabled: true, fleet_agent_since: "0.1.0", free_needed_gb: 8 } }
+                  enabled: true, fleet_agent_since: "0.1.0", free_needed_gb: 8, baseline_gate: false } }
   end
 
   it "reads the committed file: Debian 13 builds, Ubuntu 26.04 waits for its gates" do
@@ -26,6 +26,7 @@ RSpec.describe ImageFamilies do
     expect(described_class["nope"]).to be_nil
     expect { described_class.fetch("nope") }.to raise_error(ArgumentError, /unknown image family "nope"/)
     expect(described_class.by_guest_id).to eq("debian11_64Guest" => "debian13", "ubuntu64Guest" => "ubuntu2604")
+    expect(described_class.all.transform_values(&:baseline_gate?)).to eq("debian13" => false, "ubuntu2604" => true) # Debian's weekly builds can't fail it yet (UBI-GATES)
   end
 
   it "knows support ends and which fleet agent releases install on a family (FR-8.6)" do
@@ -57,6 +58,7 @@ RSpec.describe ImageFamilies do
       { debian13: valid[:debian13].merge(fleet_agent_since: "latest") } => "fleet_agent_since must be",
       { debian13: valid[:debian13].merge(free_needed_gb: "8 GB") } => "free_needed_gb must be",
       { debian13: valid[:debian13].except(:free_needed_gb) } => "free_needed_gb must be",
+      { debian13: valid[:debian13].except(:baseline_gate) } => "baseline_gate must be true or false",
       { debian13: valid[:debian13].merge(label: " ") } => "label and release are required"
     }.each do |families, message|
       with_families(families)

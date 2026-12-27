@@ -39,6 +39,7 @@ class ServicesRequest
   validate :changeable
   validate :fixed_kept, if: -> { errors.none? && @fixed_changed }, prepend: true
   validate :services_fit_catalog, if: -> { errors.none? }
+  validate :on_its_system, if: -> { errors.none? }
   validate :console_database_kept, if: -> { errors.none? }
   validate :public_hostnames_free, if: -> { errors.none? }
   validate :secrets_named_well, if: -> { errors.none? }
@@ -114,7 +115,7 @@ class ServicesRequest
     databases = Array(postgres.to_h["app_databases"])
     inputs = { "method" => choice["method"], "databases" => databases.grep_v(BackupPolicy::SOLID).presence || databases, "at" => choice["at"].to_s.strip }
     inputs["interval"] = choice["interval"] if choice["method"] == "pg_dump"
-    inputs
+    inputs.merge(BackupSchedule.zone_input(choice["zone"]))
   end
 
   # Why the services' secret inputs can't be used, or nil: one the worker's own settings use, or one that isn't set.
@@ -411,7 +412,7 @@ class ServicesRequest
   def operate(operation, service, backups)
     @operation = operation
     @service = service
-    @backups = BACKUP_DEFAULTS.merge(backups.to_h.transform_keys(&:to_s).slice(*BACKUP_DEFAULTS.keys).compact_blank)
+    @backups = BACKUP_DEFAULTS.merge(backups.to_h.transform_keys(&:to_s).slice(*BACKUP_DEFAULTS.keys, "zone").compact_blank)
     @services = current
     return unless entry
 
@@ -534,6 +535,16 @@ class ServicesRequest
     @file = Generated::ServicesFile.new(tenant: instance.tenant, name: instance.name, services:, catalog:)
   rescue ServiceCatalog::Invalid, ArgumentError => e
     errors.add(:base, e.message.upcase_first)
+  end
+
+  # A service this change adds, or whose inputs it changes, must be one that installs on the instance's system (FR-8.7). Taking
+  # one out never needs that. The fleet agent's other reasons are agent_refusal's.
+  def on_its_system
+    services.each do |name, inputs|
+      next if current.key?(name) && current[name].to_h == inputs.to_h
+
+      why = catalog.fetch(name).family_refusal(instance.family) and errors.add(:base, name == ServiceCatalog::FLEET_AGENT ? "#{why}." : "#{catalog.fetch(name).title}: #{why.downcase_first}.")
+    end
   end
 
   # A new route, or a new public hostname of a service, that is an instance's DNS name (HOSTNAME-FIELD).

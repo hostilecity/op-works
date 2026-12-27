@@ -88,11 +88,13 @@ module Runs
     #
     # into: a String its standard output is added to, for output that may be kept nowhere (a container's logs): not in the
     # log, and in no file. Its errors are dropped. Past INTO_MAX the tool is stopped.
+    #
+    # shown: the command as the log has it, where that is shorter.
     INTO_MAX = 8.megabytes
-    def run(argv, env: {}, chdir:, allow_failure: false, stdout_to: nil, quiet: false, into: nil)
+    def run(argv, env: {}, chdir:, allow_failure: false, stdout_to: nil, quiet: false, into: nil, shown: argv)
       quiet ||= !into.nil?
       check!(argv, env)
-      @log.console("$ #{argv.join(' ')}#{' (output kept for the run, not shown)' if stdout_to}") unless quiet
+      @log.console("$ #{shown.join(' ')}#{' (output kept for the run, not shown)' if stdout_to}") unless quiet
       status = spawn(argv, BASE_ENV.merge("HOME" => chdir).merge(env), chdir, stdout_to, quiet, into)
       @log.console(status.zero? ? "Finished." : "Exited with status #{status}.") unless quiet
       raise Runs::Failure.new("interrupted", "the worker stopped #{argv.first}", exit_status: status) if @interrupted

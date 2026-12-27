@@ -15,6 +15,13 @@ class SecondFactorsController < ApplicationController
     @last_recovery_use = @codes.filter_map(&:used_at).max
   end
 
+  # The time zone they see times in (LOCAL-TIME).
+  def change_time_zone
+    return redirect_to(account_path, notice: "Times are now shown in #{TimeZones.label(current_operator.time_zone)}.") if current_operator.update(time_zone: params[:time_zone].to_s)
+
+    redirect_to account_path(dialog: "time_zone"), alert: "The time zone wasn't changed: choose one of the list."
+  end
+
   # Step by step: the current code (moving to a new phone), the Google sign-in, then the key. Showing the key
   # again makes a new one, so a key is shown only once.
   def setup

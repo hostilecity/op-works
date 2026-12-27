@@ -39,7 +39,7 @@
       <% if entry.depends_on.any? %><dt>Needs</dt><dd><%= entry.depends_on.map { marketplace.catalog.fetch(_1).title }.to_sentence %></dd><% end %>
       <%# While a check is on its way, Checking and its run, as on the Services tab and the rail. %>
       <% running = service_check_run(instance) %>
-      <dt>Ansible check</dt><dd><%= service_check_status(check, running:) %><% if running %><small><%= link_to run_path(running), class: "lk", id: "about_check_run" do %>started <%= time_ago(running.started_at || running.created_at) %><% end %></small><% elsif check %><small><%= link_to clock(check.checked_at), run_path(check.run), class: "lk", id: "about_check_run" %></small><% end %></dd>
+      <dt>Ansible check</dt><dd><%= service_check_status(check, running:) %><% if running %><small><%= link_to run_path(running), class: "lk", id: "about_check_run" do %>started <%= time_ago(running.started_at || running.created_at) %><% end %></small><% elsif check %><small><%= link_to local_time(check.checked_at), run_path(check.run), class: "lk", id: "about_check_run" %></small><% end %></dd>
     </dl>
     <p class="note"><%= entry.description %></p>
     <p class="note"><%= entry.check %></p>

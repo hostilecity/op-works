@@ -14,13 +14,15 @@ class MaintenanceRequest
   attr_reader :name, :turn
 
   # name: the instance's, which may be retired. from: the tunnel's instance whose Routes it was asked on, or nil.
-  # sends: what the form was sent with, { choice, code, body }, or nil.
-  def initialize(name:, turn:, from: nil, sends: nil, board: MaintenanceBoard.new)
+  # sends: what the form was sent with, { choice, code, body }, or nil. change: the form was a Change, so it never turns
+  # maintenance on again that was turned off since it was opened.
+  def initialize(name:, turn:, from: nil, sends: nil, change: false, board: MaintenanceBoard.new)
     @name = name
     @from = from
     @turn = turn.presence_in(%w[on off])
     @board = board
     @sends = sends
+    @change = change
     super()
   end
 
@@ -31,7 +33,7 @@ class MaintenanceRequest
   def answer = @answer ||= (MaintenanceAnswer.new(code: @sends[:code], body: @sends[:body]) if @sends && json?) || current || status.last_json || MaintenanceAnswer.load(MaintenanceAnswer::FIRST)
 
   # Whether it only changes what visitors get.
-  def change? = turn == "on" && status.changes?
+  def change? = turn == "on" && (@change || status.changes?)
 
   # Whether a field was sent wrong, which then says so. Turning it off has none.
   def mistyped? = turn == "on" && @sends.present? && json? && (answer.errors.any? || answer.invalid?)
@@ -43,6 +45,7 @@ class MaintenanceRequest
     return Stop.new(message: "Choose on or off.", short: nil, target: nil) unless turn
     return Stop.new(message: "#{@from.name}'s tunnel has nothing of #{name} now.", short: nil, target: nil) if @from && !carried?
     return off_stop || access_stop if turn == "off"
+    return change_stop if @change && !status.changes?
     return Stop.new(message: "No tunnel of the console's sends a hostname to #{name}.", short: nil, target: nil) unless status.routed? && instance
 
     console_stop || access_stop
@@ -111,6 +114,12 @@ class MaintenanceRequest
   end
 
   def off_stop = (Stop.new(message: "#{name} isn't in maintenance.", short: nil, target: nil) unless status.turn_off?)
+
+  # What a Change was opened on isn't so any more.
+  def change_stop
+    off = status.state == :turning_off || !Maintenance.of(name).exists?(on: true)
+    Stop.new(message: off ? "Maintenance was turned off meanwhile. Nothing was changed." : "Maintenance changed meanwhile. Nothing was changed: look at it again.", short: nil, target: nil)
+  end
 
   # Its page would hide the button that turns it off.
   def console_stop = (Stop.new(message: "#{name} runs this console: no maintenance.", short: "Runs this console: no maintenance", target: nil) if MoveRequest.console_vm?(instance))

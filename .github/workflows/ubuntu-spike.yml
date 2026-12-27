@@ -13,11 +13,17 @@ on:
     paths:
       - .github/workflows/ubuntu-spike.yml
       - images/spike-ubuntu2604/**
+      - ansible/playbook.yml
+      - ansible/roles/backup_agent/**
+      - ansible/roles/docker/**
+      - ansible/roles/postgres/**
       - images/ubuntu2604/**
       - images/scripts/**
       - images/files/**
       - images/roles/**
       - images/check-clone.sh
+      - images/check-baseline.py
+      - images/baselines/ubuntu2604.yml
       - images/keys/ubuntu-cdimage.gpg
       - tf-config/modules/cloud-init/**
   workflow_dispatch:
@@ -57,6 +63,8 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/ansible"
           "$RUNNER_TEMP/ansible/bin/pip" install --quiet "ansible-core==$ANSIBLE_CORE_VERSION"
           echo "$RUNNER_TEMP/ansible/bin" >> "$GITHUB_PATH"
+          commit=$(sed -n 's/^ARG COMMUNITY_DOCKER_COMMIT=//p' console/Dockerfile) # as infra-ci.yml does, not from Galaxy
+          "$RUNNER_TEMP/ansible/bin/ansible-galaxy" collection install --no-deps "git+https://github.com/ansible-collections/community.docker.git,$commit"
       # It downloads the ISO each time: that is quicker than a cache's 2.7 GB.
       - name: Install, clone and ask
         run: images/spike-ubuntu2604/ci.py "$AUTOINSTALL"

@@ -1,6 +1,24 @@
 // Configure your import map in config/importmap.rb. Read more: https://github.com/rails/importmap-rails
-import "@hotwired/turbo-rails"
+import { Turbo } from "@hotwired/turbo-rails"
 import "controllers"
+
+// A part of the page that the worker says has changed (LivePart): the page fetches it itself, as only it knows whose it is
+// and so which time zone its times are in. The rest of the page, and what is typed in it, stays.
+Turbo.StreamActions.reload_part = function () {
+  for (const part of this.targetElements) part.src ? part.reload() : (part.src = part.dataset.src)
+}
+// Signed out meanwhile, the answer is another page: go there, as a refresh would.
+document.addEventListener("turbo:frame-missing", (event) => {
+  if (!event.target.dataset.src) return
+  event.preventDefault()
+  event.detail.visit(event.detail.response)
+})
+
+// The person's time zone, asked for by a page that doesn't know it yet (LOCAL-TIME): the next request takes it.
+document.addEventListener("turbo:load", () => {
+  const zone = document.querySelector("meta[name=time-zone][content='']") && Intl.DateTimeFormat().resolvedOptions().timeZone
+  if (zone) document.cookie = `time_zone=${encodeURIComponent(zone)}; path=/; max-age=3600; samesite=lax${location.protocol === "https:" ? "; secure" : ""}`
+})
 
 // Forms that are typed into submit outside Turbo (data-turbo="false"): after a deploy changes a tracked asset, Turbo
 // reloads the page instead of showing the answer, so what to fix, or that it saved, is lost. Turbo also stops a second

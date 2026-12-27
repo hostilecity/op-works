@@ -63,9 +63,9 @@ class RunList
     span.before ? named.where(created_at: ..span.before.at) : named
   end
 
-  # [how many runs that belong to no change were started today (UTC), how many of them failed], for the foot of Changes.
+  # [how many runs that belong to no change were started today, the reader's day, how many of them failed], for the foot of Changes.
   def self.today(tenant: nil)
-    runs = Run.listed.apart.where(created_at: Time.current.utc.beginning_of_day..)
+    runs = Run.listed.apart.where(created_at: Time.current.in_time_zone(Current.zone).beginning_of_day..)
     runs = runs.where(root: tenant) if tenant
     runs.pick(Arel.sql("COUNT(*)"), Arel.sql("COUNT(*) FILTER (WHERE runs.state = 'failed')"))
   end

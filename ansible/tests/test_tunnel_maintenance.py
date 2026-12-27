@@ -912,6 +912,7 @@ class PageTest(unittest.TestCase):
         self.page.SECONDS = 1
         self.listener = socket.create_server(("127.0.0.1", 0))
         self.addCleanup(self.listener.close)
+        self.addCleanup(self.listener.shutdown, socket.SHUT_RDWR)  # before it: closing alone leaves accept() waiting on its number, which another test's file may get
         threading.Thread(target=self.accept, daemon=True).start()
 
     def accept(self):

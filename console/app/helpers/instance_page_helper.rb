@@ -19,7 +19,7 @@ module InstancePageHelper
   # The banner: the most urgent thing here that needs the owner, as shared/_banner's locals, or nil.
   def instance_banner
     status = instance_row.status
-    own = { kind: status.kind, title: status.label, detail: [ status.detail, ("#{status.others} more #{'thing'.pluralize(status.others)} to look at" if status.others.positive?) ].compact.join(". ").presence, path: instance_status_path(instance_row), go: status.kind == :wait ? "Review" : "Look into it" } if status.needs_you?
+    own = { kind: status.kind, title: status.label, detail: safe_join([ status.detail, ("#{status.others} more #{'thing'.pluralize(status.others)} to look at" if status.others.positive?) ].compact, ". ").presence, path: instance_status_path(instance_row), go: status.kind == :wait ? "Review" : "Look into it" } if status.needs_you?
     others = instance_troubles.select { _1.kind.in?(ONLY_IN_BELL) }.map do |found|
       { kind: found.level == :fail && found.kind != :stopped ? :bad : :warn, title: format(NeedsYouHelper::TROUBLES.fetch(found.kind).one, @instance.name), detail: found.detail,
         path: (found.href unless found.kind == :stopped), go: "Look into it" }
@@ -96,7 +96,7 @@ module InstancePageHelper
   end
 
   # The last 14 nights' backups, from what the console recorded.
-  def instance_backup_nights = (@instance_backup_nights ||= BackupNights.new(@instance))
+  def instance_backup_nights = (@instance_backup_nights ||= BackupNights.new(@instance, zone: Current.zone))
 
   # Each disk that is watched: [ its name, how full in percent or nil, its fill's level ].
   def instance_fills
@@ -145,6 +145,8 @@ module InstancePageHelper
     return make.("Not checked yet", :none) unless check
 
     ago = time_ago(check.last_backup_at) if check.last_backup_at
+    return make.(safe_join([ "Last one", ago ].compact, " "), :none) if check.checked_again_soon?(@instance)
+
     value, level = InstancesHelper::BACKUP_REASONS[check.state]
     return make.(ago ? safe_join([ value, ", last one ", ago ]) : value, level) if value
     return make.("Restore test failed", :fail) if BackupCheck.latest(*instance_key, "restore_test")&.state == "failed"
@@ -155,7 +157,7 @@ module InstancePageHelper
   def disks_health(signal)
     soonest = instance_disk_series.values.compact.filter_map(&:full_at).min
     words = case signal.level
-    when :ok then soonest&.before?(1.year.from_now) ? "Not full before #{soonest.utc.strftime('%B %Y')}" : "Enough room"
+    when :ok then soonest&.before?(1.year.from_now) ? "Not full before #{local_time_words(soonest, :month)}" : "Enough room"
     when :none then signal.subject ? signal.detail : "Not measured yet"
     else [ signal.words, (signal.detail.downcase_first if signal.level == :fail) ].compact.join(", ")
     end

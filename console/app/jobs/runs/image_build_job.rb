@@ -33,6 +33,9 @@ module Runs
   #   agent release fleet-cmdb serves (Integrations::FleetReleases, read when the build starts; owner, 2026-12-17)
   #   without enrolling (when the releases can't be read, the agent check is skipped, SKIPPED, and said so in the log); it reports through guestinfo, read over the vSphere API. Only an image that
   #   passes every gate is built; one that fails is failed with the gate named, and Alerts::CheckJob raises an alert.
+  # - **The baseline gate** (UBI-GATES, ADR 0020 section 6). The test VM is also compared with its family's baseline,
+  #   images/baselines/<family>.yml, by images/check-baseline.py: only for a family that has it on (baseline_gate). The
+  #   test VM of any other is given nothing of it.
   class ImageBuildJob < RunJob
     include TerraformWork
 
@@ -74,7 +77,7 @@ module Runs
     # The agent gate's result when the build had no release to verify (fleet-cmdb's releases couldn't be read).
     SKIPPED = "skipped".freeze
     GATES = { "boots" => "Boots", "cloud_init" => "cloud-init completes", "disk" => "Disk grows", "agent" => "Agent release verifies",
-              "cleanup" => "Test instance removed" }.freeze
+              "baseline" => "Baseline", "cleanup" => "Test instance removed" }.freeze
 
     # Whether the run builds one of the families that Sunday's schedule does.
     def self.weekly?(run_id) = ImageFamilies.enabled_keys.include?(Run.find(run_id).parameters["image"])
@@ -357,12 +360,14 @@ module Runs
     # whatever happened. Records each gate on the image; a failed one fails the build, naming it.
     def test_boot!(image, workspace, log)
       name = "test-#{image.version}"
-      source = Runs::ImageSource.for(ImageFamilies.fetch(image.family))
-      gates, destroyed = throwaway_vm(name, image, workspace, log, title: "Test boot") do |reader, report|
-        next unless source.checks_user_data? && report["cloud_init"] == "ok"
+      family = ImageFamilies.fetch(image.family)
+      vars = family.baseline_gate? ? [ "-var=baseline=#{family.key}" ] : []
+      gates, destroyed = throwaway_vm(name, image, workspace, log, title: "Test boot", vars:) do |reader, report|
+        next unless Runs::ImageSource.for(family).checks_user_data? && report["cloud_init"] == "ok"
 
         report["cloud_init"] = user_data_left(reader, name)
       end
+      log.console("Test boot: cloud-init finished with warnings: #{gates['warnings']}.") if gates["warnings"]
       record_gates!(image, gates.merge("cleanup" => destroyed ? "ok" : "#{name} couldn't be removed: remove it in the ESXi host client"))
     end
 
@@ -515,16 +520,26 @@ module Runs
       raise JSON::ParserError unless report.is_a?(Hash)
       return { "started" => "ok" } unless report.key?("cloud_init") || report.keys.intersect?(GATES.keys)
 
-      [ "cloud_init", "disk", "agent", *("reach" if report.key?("reach")) ].index_with { report[_1].is_a?(String) ? report[_1].first(200) : "not reported" }
+      [ "cloud_init", "disk", "agent", *(%w[baseline warnings reach] & report.keys) ].index_with { told(report[_1]) }
     rescue JSON::ParserError
       { "cloud_init" => "the VM's report wasn't JSON" }
     end
 
+    # What the VM says of one gate, on one line of plain characters, as it goes to the log, the page and the alert. Only
+    # "ok" as it stands passes.
+    def told(said)
+      return said if said == "ok"
+
+      text = said.is_a?(String) ? said.scrub.gsub(/[^[:print:]]|\p{Cf}/, " ").squish.first(200) : ""
+      [ "", "ok" ].include?(text) ? "not reported" : text
+    end
+
     def record_gates!(image, gates)
-      results = GATES.keys.index_with { gates[_1] || "not reached" }
+      results = image.gate_labels.keys.index_with { gates[_1] || "not reached" }
+      results["baseline"] = "not reported" if results["baseline"] == "not reached" && results["cloud_init"] == "ok" # the VM reports it with the others
       results["agent"] = SKIPPED if image.agent_version.nil? && results["boots"] == "ok" # no release to verify: skipped, not failed
       failed = results.find { |_, result| ![ "ok", SKIPPED ].include?(result) }&.first
-      image.update!(gates: results, failed_gate: failed)
+      image.update!(gates: results.merge(gates.slice("warnings")), failed_gate: failed)
       return unless failed
 
       left = results["cleanup"] == "ok" || failed == "cleanup" ? "" : " And #{results['cleanup']}."

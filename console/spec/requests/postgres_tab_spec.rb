@@ -115,7 +115,7 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
                                                          "Size 19.9 GB 4 databases · +1.93 GB in 90 days", "Data checksums Off Set when the cluster was made" ])
 
     backups = words(page.at_css("section#backups"))
-    expect(backups).to include("Up to date. Can restore to any moment since Sun 22 Nov 02:42 UTC.", "WAL last archived about 8 hours ago.", "Last backup Differential, today 02:06 UTC 1.68 GB, took 6 min 12 s",
+    expect(backups).to include("Up to date. Can restore to any moment since Sun 22 Nov 02:42 UTC .", "WAL last archived about 8 hours ago.", "Last backup Differential, today 02:06 UTC 1.68 GB, took 6 min 12 s",
                                "Last full Sun 13 Dec 02:41 UTC 16.7 GB, took 41 min", "Next Tomorrow 02:00 UTC Differential", "Restore test Passed Mon 14 Dec 06:52",
                                "jobs, invoices, users counted", "Method pgBackRest", "Kept 4 full backups, about 4 weeks", "gs://hostilecity-backups/pgbackrest/shadetree",
                                "Encryption Encrypted (AES-256, pgBackRest)")
@@ -390,16 +390,16 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
 
       vm_access!
       bucket!
-      post restore_instance_path(vm), params: { restore: { database: "shadetree_production", from: "time", time: "2026-12-16 13:50:00", mode: "replace", into: "ignored" } }
+      post restore_instance_path(vm), params: { restore: { database: "shadetree_production", from: "time", time: "2026-12-16 13:50:00", zone: "UTC", mode: "replace", into: "ignored" } }
       expect(response).to have_http_status(:ok)
       dump("postgres-restore-step2")
       expect(Run.where(job_type: "restore")).to be_empty
       expect(dialog.at_css("h2").text).to eq("Replace shadetree_production?")
-      expect(words(dialog)).to include("Restored to 2026-12-16 13:50:00 UTC", "Downtime About 43 min", "Type shadetree_production to confirm")
+      expect(words(dialog)).to include("Restored to 16 Dec 2026 13:50:00 UTC", "Downtime About 43 min", "Type shadetree_production to confirm")
       expect(dialog.at_css("form")["data-confirm-name-expected-value"]).to eq("shadetree_production")
-      expect(dialog.at_css(".svc-df a")["href"]).to eq(instance_path(vm, tab: "postgres", dialog: "restore", database: "shadetree_production", restore_mode: "replace", restore_time: "2026-12-16 13:50:00"))
+      expect(dialog.at_css(".svc-df a")["href"]).to eq(instance_path(vm, tab: "postgres", dialog: "restore", database: "shadetree_production", restore_mode: "replace", restore_time: "2026-12-16T13:50:00Z"))
 
-      confirm = { restore: { database: "shadetree_production", time: "2026-12-16 13:50:00", mode: "replace", step: "confirm" } }
+      confirm = { restore: { database: "shadetree_production", time: "2026-12-16T13:50:00Z", zone: "UTC", mode: "replace", step: "confirm" } }
       SecondFactors.step_up(operator_session: OperatorSession.sole, code: totp_code(totp_secret, offset: -1), purpose: "approve") # which doesn't count for this
       expect_second_factor_form(dialog.at_css("form"), "replace database shadetree_production on shadetree", fill: { "confirm_name" => "shadetree_production" })
       post restore_instance_path(vm), params: confirm.merge(confirm_name: "shadetree", second_factor_code: totp_code(totp_secret))
@@ -414,7 +414,7 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
       expect(run).to have_attributes(job_type: "restore", parameters: { "tenant" => "shadetree", "instance" => "shadetree", "database" => "shadetree_production",
                                                                         "time" => "2026-12-16 13:50:00", "mode" => "replace" })
       expect(response).to redirect_to(run_path(run))
-      expect(flash[:notice]).to eq("Replacing shadetree_production on shadetree with its backup.")
+      expect(flash[:notice]).to eq("Replacing shadetree_production on shadetree with its backup as at 16 Dec 2026 13:50:00 UTC.")
       post restore_instance_path(vm), params: confirm.merge(confirm_name: "shadetree_production", second_factor_code: totp_code(totp_secret, offset: 1))
       expect(flash[:alert]).to eq("Nothing was replaced: a restore on shadetree is already on its way.")
       expect(Run.where(job_type: "restore").count).to eq(1)
@@ -441,7 +441,7 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
       expect(Run.last.parameters).to eq("tenant" => "shadetree", "instance" => "shadetree", "database" => "shadetree_production")
       expect(flash[:notice]).to eq("Restoring shadetree_production into shadetree_production_restored on shadetree.")
       post restore_instance_path(vm), params: { restore: { database: "shadetree_production", time: "yesterday", mode: "replace" } }
-      expect(flash[:alert]).to eq("Nothing was restored: time must be a UTC time as YYYY-MM-DD HH:MM:SS.")
+      expect(flash[:alert]).to eq("Nothing was restored: the time must be as YYYY-MM-DD HH:MM:SS.")
     end
 
     it "asks for the time of a point in time, into a new database and for Replace, in both steps" do
@@ -450,14 +450,14 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
       chosen = -> { [ response.status, dialog.at_css("#restore_time_error")&.text, dialog.at_css("#restore_time[aria-invalid=true]").present?, dialog.css("input[type=radio][checked]").map { _1["id"] }, dialog.at_css("#restore_into")&.[]("value") ] }
       [ [ "new", {} ], [ "replace", {} ], [ "replace", { step: "confirm" } ] ].each do |mode, step|
         { "" => "Enter a time", " " => "Enter a time", "2026-11-22 02:41:59" => "This is before the oldest backup" }.each do |time, words|
-          post restore_instance_path(vm), params: { restore: { database: "shadetree_production", from: "time", time:, mode:, into: "copy", **step } }
+          post restore_instance_path(vm), params: { restore: { database: "shadetree_production", from: "time", time: step.any? && time.present? ? time.sub(" ", "T") + "Z" : time, zone: "UTC", mode:, into: "copy", **step } }
           expect(chosen.call).to eq([ 422, words, true, [ "restore_from_time", "restore_mode_#{mode}" ], "copy" ])
         end
       end
       dump("postgres-restore-no-time")
       expect(Run.where(job_type: "restore")).to be_empty
 
-      post restore_instance_path(vm), params: { restore: { database: "shadetree_production", from: "time", time: "2026-11-22 02:42:00", mode: "new" } }
+      post restore_instance_path(vm), params: { restore: { database: "shadetree_production", from: "time", time: "2026-11-22 02:42:00", zone: "UTC", mode: "new" } }
       expect(Run.last.parameters).to include("time" => "2026-11-22 02:42:00")
     end
 
@@ -470,10 +470,20 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
         get instance_path(vm, tab: "postgres", dialog: "restore")
         expect(words(dialog)).to include("A point in time Check backups first")
         expect(page.at_css("section#backups").text).not_to include("any moment since")
-        post restore_instance_path(vm), params: { restore: { database: "shadetree_production", from: "time", time: "2026-12-16 13:50:00", mode: "new" } }
+        post restore_instance_path(vm), params: { restore: { database: "shadetree_production", from: "time", time: "2026-12-16 13:50:00", zone: "UTC", mode: "new" } }
         expect([ response.status, dialog.at_css("#restore_time_error").text ]).to eq([ 422, "The oldest backup isn't known. Check backups first" ])
       end
       expect(Run.where(job_type: "restore")).to be_empty
+    end
+
+    it "goes by the last check that finished when the newest couldn't" do
+      vm_access!
+      bucket!
+      BackupCheck.create!(tenant: vm.tenant, name: vm.name, kind: "status", state: "failed", summary: "The backup check couldn't finish.", checked_at: Time.current)
+      get instance_path(vm, tab: "postgres", dialog: "restore")
+      expect(words(dialog)).to include("A point in time Since Sun 22 Nov 02:42 UTC")
+      post restore_instance_path(vm), params: { restore: { database: "shadetree_production", from: "time", time: "2026-12-16 13:50:00", zone: "UTC", mode: "new" } }
+      expect(Run.where(job_type: "restore").sole.parameters["time"]).to eq("2026-12-16 13:50:00")
     end
 
     it "says the newest backup in Replace's second step when it was chosen, whatever time was typed before, and asks for no time" do

@@ -2,6 +2,21 @@
 # Every service on the hosts that have it (P4-ROLES, ADR 0009). The inventory (inventory.py) groups hosts by service,
 # from each instance's services file. The worker runs one service on one host:
 #   ansible-playbook playbook.yml --limit <host> --tags <service> [--check --diff]
+- name: Services that aren't for this system
+  hosts: services_refused # the inventory's: usually none
+  gather_facts: false
+  tags: always
+  tasks:
+    - name: Stop before one that its catalog entry doesn't list the instance's system for (UBI-ROLES)
+      ansible.builtin.assert:
+        that: refused | length == 0
+        fail_msg: "{{ refused | join('. ') }}. Nothing was changed."
+        quiet: true
+      vars:
+        refused: >-
+          {{ instance_services_refused | dict2items | selectattr('key', 'in', instance_services_refused if 'all' in ansible_run_tags else ansible_run_tags)
+             | map(attribute='value') | list }}
+
 - name: Docker
   hosts: docker
   remote_user: engineer

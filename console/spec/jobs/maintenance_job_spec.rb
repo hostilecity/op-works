@@ -95,6 +95,9 @@ RSpec.describe Runs::MaintenanceJob do
       given = JSON.parse(calls("ansible-playbook").sole[4])
       expect(given["maintenance_answer"]).to eq("code" => 503, "body" => Base64.strict_encode64(busy["body"]))
       expect(calls("ansible-playbook").to_json).not_to include("soon")
+      logged = run.log_lines.pluck(:text).join
+      expect(logged).to include(%("maintenance_answer":{"code":503,"body":"…"}))
+      expect(logged).not_to include(given["maintenance_answer"]["body"])
       expect(run.parameters.keys).to match_array(%w[tenant instance app turn])
       expect(copy).to have_attributes(on: true, answer: busy, last_json: busy)
       expect(status).to have_attributes(state: :on, json?: true)

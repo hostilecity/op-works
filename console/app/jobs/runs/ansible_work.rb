@@ -229,7 +229,7 @@ module Runs
       argv = [ "ansible-playbook", file, "--limit", host, *([ "--tags", tags.join(",") ] if tags), *([ "--skip-tags", skipped.join(",") ] if skipped), *([ "--extra-vars", extra_vars.to_json ] if extra_vars),
                "--extra-vars", "@#{connection_vars(workspace)}", *("--check" if check) ]
       after = @run.log_lines.maximum(:position) || 0
-      status = ansible(log).run(argv, env: env.merge(ansible_env(workspace)), chdir: workspace.join("repo/ansible").to_s, allow_failure: true)
+      status = ansible(log).run(argv, env: env.merge(ansible_env(workspace)), chdir: workspace.join("repo/ansible").to_s, allow_failure: true, shown: argv.map { MaintenanceAnswer.brief(_1) })
       @reach_problem = Runs::Reach.problem(@run, after:)
       recap(host, after:, status:) || (NOTHING_LEFT if file == "playbook.yml" && @nothing_listed && status.to_i.zero? && no_hosts_left?(after))
     end
