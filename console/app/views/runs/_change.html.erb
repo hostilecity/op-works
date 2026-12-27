@@ -1,4 +1,4 @@
-<%# The change a run is part of, with its status as its own page says it (ChangePage), replaced live with the header
+<%# The change a run is part of, with its status as its own page says it (ChangePage), fetched again with the header
     (Run#broadcast_state), since that is when the change moves on. Outside the header's live region. %>
 <% change = run.part_of %>
 <div id="run_<%= run.id %>_change"<%= " hidden" unless change %>>

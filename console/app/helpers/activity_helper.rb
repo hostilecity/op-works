@@ -19,7 +19,7 @@ module ActivityHelper
     return "Today" if day == today
     return "Yesterday" if day == today - 1
 
-    day.strftime(day.year == today.year ? "%A, %-d %B" : "%A, %-d %B %Y")
+    "#{Date::DAYNAMES[day.wday]}, #{day.day} #{Date::MONTHNAMES[day.month]}#{" #{day.year}" unless day.year == today.year}"
   end
 
   # The time of day under its heading; whole on hover.

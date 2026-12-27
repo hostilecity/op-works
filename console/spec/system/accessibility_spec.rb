@@ -45,6 +45,8 @@ RSpec.describe "Accessibility", type: :system do
     declared!(db, "volumes" => [ data ])
     Volume.create!(tenant: "shop", address: "module.db-1.data", path: data["path"], name: "data", instance_name: "db-1", attached_to: "db-1", observed_at: Time.current, declared_gb: 100, recorded_gb: 100, real_gb: 100)
     SizeSample.create!(tenant: "shop", name: "db-1", kind: "filesystem", subject: "/srv/data", bytes: 5.gigabytes, capacity: 100.gigabytes, taken_at: Time.current)
+    Run.create!(job_type: "restore", root: "shop", parameters: { "tenant" => "shop", "instance" => "db-1", "database" => "shop_production", "into" => "shop_copy", "time" => "2026-12-20 07:00:00" }, state: "succeeded",
+                summary: "Restored shop_production into shop_copy on db-1 as at 2026-12-20 07:00:00 UTC. Check it, then point the app at it or copy what you need.", started_at: 1.hour.ago, finished_at: Time.current, **Run.starter_columns(operator))
     { "waiting_for_approval" => "web-1", "failed" => "queue-1", "applied" => "cache-1" }.each do |state, name|
       tenant = Instance.find_by!(name:).tenant
       ChangeRequest.new(root: tenant, title: "Retire #{name}", kind: "retire", state:, files: [ { "delete" => "tf-config/tenants/#{tenant}/instance_#{name}.tf" } ], target_path: "tf-config/tenants/#{tenant}/instance_#{name}.tf", **ChangeRequest.requested_by(operator)).save!(validate: false)
@@ -61,7 +63,7 @@ RSpec.describe "Accessibility", type: :system do
   # Where to start: what no link leads to from here, or only for an instance with nothing open.
   def screens
     dialogs = %w[resize rename rebuild move retire reboot stop].map { instance_path(settled, tab: "settings", dialog: _1) }
-    [ root_path, instance_path(db), instance_path(db, tab: "settings"), instance_path(db, tab: "disks", dialog: "grow"), *dialogs, tenant_path("shop"), legacy_tenant_path("fleet"), new_tenant_path,
+    [ root_path, instance_path(db), instance_path(db, tab: "settings"), instance_path(db, tab: "disks", dialog: "grow"), *dialogs, run_path(Run.find_by!(job_type: "restore")), tenant_path("shop"), legacy_tenant_path("fleet"), new_tenant_path,
       *%w[cloudflare opnsense github_app fleet_cmdb backup_bucket].map { edit_integration_path(_1) }, *request_steps ]
   end
 
@@ -82,7 +84,7 @@ RSpec.describe "Accessibility", type: :system do
 
     asked = Rack::Utils.parse_query(uri.query)
     asked.delete("tab") if asked["dialog"].in?(%w[reboot stop maintenance]) # the same over every tab
-    [ route.slice(:controller, :action, :step, :legacy), (route[:id] if route[:controller] == "integrations"), asked.slice("tab", "dialog", "drawer"), asked.keys & %w[edit remove attach grow_volume delete_volume route install] ]
+    [ route.slice(:controller, :action, :step, :legacy), (route[:id] if route[:controller].in?(%w[integrations runs])), asked.slice("tab", "dialog", "drawer"), asked.keys & %w[edit remove attach grow_volume delete_volume route install] ]
   rescue ActionController::RoutingError
     nil # another method's
   end

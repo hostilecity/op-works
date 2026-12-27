@@ -10,12 +10,13 @@ class InstancesController < ApplicationController
   before_action :load_instance, only: %i[show rename resize retire rebuild rebuild_volumes move reboot check_reboot stop start check_power check_services install_service edit_service remove_service install_services check_approve_services expose unexpose change_backups sizes check_backups refresh_tunnel tunnel_route maintenance test_restore restore refresh_runner restart_runner restart_services refresh_docker prune_docker container_logs]
   before_action -> { response.headers["Cache-Control"] = "no-store" }, only: %i[show rename resize retire rebuild move restore]
   before_action :refuse_console_replace, only: :restore # before it asks for a name or a code
+  before_action :read_restore_time, only: :restore # the same: what is confirmed is a moment
   # Replacing a database (SERVICE-TABS-POSTGRES, FR-5.4): its name typed, checked before the code so a wrong name doesn't
   # spend one, then a new code.
   before_action :confirm_replaced_name, only: :restore, if: :replace_confirmed?
   require_second_factor "replace_database", only: :restore, if: :replace_confirmed?, words: -> { "replace database #{restore_form['database'].to_s.strip} on #{@instance.name}" },
                         button: -> { "Replace #{restore_form['database'].to_s.strip}" }, back: -> { instance_path(@instance, tab: "postgres", anchor: "backups") },
-                        carry: [ ConfirmsName::PARAM, restore: %i[database time mode step] ]
+                        carry: [ ConfirmsName::PARAM, restore: %i[database time zone mode step] ]
   # Rebuild (VOLUME-REBUILD): skipping the instance's backup takes a second factor and is audited (ADR 0017).
   require_second_factor "skip_rebuild_backup", only: :rebuild, if: :skip_rebuild_backup?, words: -> { "rebuild #{@instance.name} without a backup" }, button: "Rebuild",
                         back: -> { instance_path(@instance, tab: "settings", anchor: "rebuild_heading") }, carry: [ ConfirmsName::PARAM, :skip_backup, confirmed_data: [] ]
@@ -152,7 +153,7 @@ class InstancesController < ApplicationController
   def restore
     form = restore_form
     parameters = { tenant: @instance.tenant, instance: @instance.name, database: form["database"].to_s.strip, into: form["into"].to_s.strip.presence,
-                   time: RestoreTime.utc(form["time"], Current.zone), mode: ("replace" if form["mode"] == "replace") }.compact
+                   time: @restore_to&.utc&.strftime(RestoreTime::FORMAT), mode: ("replace" if form["mode"] == "replace") }.compact
     parameters.delete(:into) if parameters[:mode]
     return redirect_to(instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "Set up Instance access and the Backup bucket in Settings, Integrations first.") unless Integration.for("vm_access").set_up? && Integration.for("backup_bucket").set_up?
 
@@ -171,7 +172,7 @@ class InstancesController < ApplicationController
       _, errors = Runs::RestoreJob.parameter_schema.validate(parameters)
       raise Runs::Refused, errors if errors.any?
 
-      return show_restore_step(form.merge("time" => parameters[:time] && Current.zone.name != TimeZones::UTC ? "#{parameters[:time]} UTC" : parameters[:time]))
+      return show_restore_step(form.merge("time" => @restore_to && RestoreTime.exact_text(@restore_to)))
     end
 
     run = if parameters[:mode] then Runs.replace_database!(name: @instance.name, actor: Current.operator, **parameters.except(:instance))
@@ -179,9 +180,8 @@ class InstancesController < ApplicationController
     end
     return redirect_to(instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "Nothing was replaced: a restore on #{@instance.name} is already on its way.") unless run
 
-    redirect_to run_path(run), notice: parameters[:mode] ? "Replacing #{parameters[:database]} on #{@instance.name} with its backup." : "Restoring #{parameters[:database]} into #{parameters[:into] || "#{parameters[:database]}_restored"} on #{@instance.name}."
-  rescue RestoreTime::Refused => e
-    redirect_to instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "Nothing was restored: #{e.message}."
+    as_at = " as at #{helpers.exact_moment_words(@restore_to, zone: TimeZones[form['zone']] || Current.zone)}" if @restore_to
+    redirect_to run_path(run), notice: parameters[:mode] ? "Replacing #{parameters[:database]} on #{@instance.name} with its backup#{as_at}." : "Restoring #{parameters[:database]} into #{parameters[:into] || "#{parameters[:database]}_restored"} on #{@instance.name}#{as_at}."
   rescue Runs::Refused => e
     redirect_to instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "Nothing was restored: #{e.errors.map { |field, message| "#{field} #{message}" }.to_sentence}."
   end
@@ -430,6 +430,16 @@ class InstancesController < ApplicationController
     redirect_to(instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "Nothing was replaced: #{refusal}") if refusal
   end
 
+  # The moment the form's time is, once (RestoreTime). Replace's second step carries that moment: digits are never read there.
+  def read_restore_time
+    form = restore_form
+    carried = form["step"] == "confirm" && form["time"].present?
+    @restore_to = carried ? RestoreTime.exact(form["time"]) : RestoreTime.read(form["time"], form["zone"])
+    raise RestoreTime::Refused, "the page didn't say which moment to go back to. Start again" if carried && @restore_to.nil?
+  rescue RestoreTime::Refused => e
+    redirect_to instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "Nothing was restored: #{e.message}."
+  end
+
   # The dialog again, with why.
   def show_stopped_reboot
     params[:dialog] = "reboot"
@@ -489,7 +499,7 @@ class InstancesController < ApplicationController
 
   # The restore dialog's fields; "from latest" leaves out a time typed before it was chosen.
   def restore_form
-    form = params[:restore].is_a?(ActionController::Parameters) ? params[:restore].permit(:database, :into, :time, :mode, :step, :from).to_h : {}
+    form = params[:restore].is_a?(ActionController::Parameters) ? params[:restore].permit(:database, :into, :time, :zone, :mode, :step, :from).to_h : {}
     form["from"] == "latest" ? form.except("time") : form
   end
 

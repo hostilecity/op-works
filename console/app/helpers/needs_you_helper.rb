@@ -115,7 +115,7 @@ module NeedsYouHelper
   def needs_you_changes
     ChangePage.needing_attention.reject { needs_you_assignment?(_1.change.tenant_key) && _1.stopped }.map do |page|
       change = page.change
-      detail, action = if change.failed? then [ change.failure.to_s.truncate(160), change.resume? ? "Resume" : "Try again" ] else [ page.trouble, "Look into it" ] end
+      detail, action = if change.failed? then [ cut_sentence(change.failure, 160), change.resume? ? "Resume" : "Try again" ] else [ page.trouble, "Look into it" ] end
       needs_you_change_item(change, page:, level: :fail, detail: with_times("%s: %s", local_time(page.troubled_at), with_local_times(detail)), action:, brief: [ page.trouble, change_place(page), "Look into it" ])
     end
   end
@@ -280,7 +280,7 @@ module NeedsYouHelper
       next [] unless row&.backup_policy?
 
       check, test = needs_you_sources.backup_checks[key], tests[key]
-      check = nil if instance.running? && check&.overtaken?(instance) # it is looked at again once it has run for a while
+      check = nil if check&.checked_again_soon?(instance)
       said = ->(of) { safe_join([ with_local_times(of.summary.presence&.delete_suffix(".")), local_time(of.checked_at) ].compact, ", ") }
       [ (found.(BACKUP_TROUBLES.fetch(check.state), BackupsHelper::KINDS.fetch(check.state), said.(check)) if BACKUP_TROUBLES.key?(check&.state)),
         (found.(:restore_failed, :fail, said.(test)) if test&.state == "failed") ].compact

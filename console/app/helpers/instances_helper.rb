@@ -282,7 +282,7 @@ module InstancesHelper
   # The Services signal's reasons at warning or failure, in its tie order. Each is a whole signal, so a new reason is one
   # more method here.
   def service_reasons(instance, row, check, backup_check)
-    [ service_check_reason(check), backup_reason(row, backup_check), agent_reason(instance, row) ].compact
+    [ service_check_reason(check), backup_reason(instance, row, backup_check), agent_reason(instance, row) ].compact
   end
 
   def service_check_reason(check)
@@ -293,9 +293,9 @@ module InstancesHelper
     InstanceSignal.new(label: "Services", value:, detail: checked_ago(check), level:, tab: "services", cause: :check, at: check.checked_at, words:, more: drifted ? value : checked_ago(check))
   end
 
-  def backup_reason(row, check)
+  def backup_reason(instance, row, check)
     value, level = BACKUP_REASONS[check&.state]
-    return unless value && row.backup_policy?
+    return if value.nil? || !row.backup_policy? || check.checked_again_soon?(instance)
 
     InstanceSignal.new(label: "Services", value:, detail: checked_ago(check), level:, tab: "postgres", anchor: "backups", cause: :backups, more: checked_ago(check))
   end

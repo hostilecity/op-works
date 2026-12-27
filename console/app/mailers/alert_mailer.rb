@@ -19,6 +19,6 @@ class AlertMailer < ApplicationMailer
     time = WrittenTimes.parse(words)
     return words if time.nil? || zone.nil? || zone.name == TimeZones::UTC
 
-    "#{time.in_time_zone(zone).strftime('%-d %b %H:%M')} #{TimeZones.label(zone.name)} time (#{words})"
+    "#{time.in_time_zone(zone).strftime(words.count(':') == 2 ? '%-d %b %H:%M:%S' : '%-d %b %H:%M')} #{TimeZones.label(zone.name)} time (#{words})"
   end
 end

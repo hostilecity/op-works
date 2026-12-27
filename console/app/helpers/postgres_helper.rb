@@ -43,6 +43,12 @@ module PostgresHelper
     "#{hours} h#{" #{minutes} min" if minutes.positive?}"
   end
 
+  # The restore dialog's time: as typed, or the moment that the confirmation carries back, in the zone the field is in.
+  def restore_time_field(text)
+    moment = RestoreTime.exact(text)
+    moment ? RestoreTime.field(moment, Current.zone) : text
+  end
+
   # Where the policy's backups go in the Backup bucket.
   def pg_repository(inputs, instance)
     bucket = Integration.for("backup_bucket").settings.to_h["bucket"].presence || "BUCKET"

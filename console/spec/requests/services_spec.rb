@@ -235,7 +235,7 @@ RSpec.describe "Services", :signed_in, type: :request do
       expect(flash[:alert]).to eq("Set up Instance access and the Backup bucket in Settings, Integrations first.")
       vm_access!
       bucket!
-      post restore_instance_path(fleet), params: { restore: { database: "cmdb_production", into: "cmdb_copy", time: "2026-12-01 10:00:00" } }
+      post restore_instance_path(fleet), params: { restore: { database: "cmdb_production", into: "cmdb_copy", time: "2026-12-01 10:00:00", zone: "UTC" } }
       run = Run.last
       expect(response).to redirect_to(run_path(run))
       expect(run.parameters).to eq("tenant" => "legacy/fleet", "instance" => "fleet", "database" => "cmdb_production", "into" => "cmdb_copy", "time" => "2026-12-01 10:00:00")

@@ -49,11 +49,10 @@ module IntegrationsHelper
 
   # The words for that: the time today, else the day; whole on hover. Days are the reader's.
   def integration_day_time(time)
-    at = local(time)
     words = case days_ago(time)
     when 0 then "Today, #{local_time_words(time, :clock)}"
     when 1 then "Yesterday"
-    else at.strftime(at.year == local(Time.current).year ? "%-d %B" : "%-d %B %Y")
+    else local_time_words(time, local(time).year == local(Time.current).year ? :day_month : :dated)
     end
     time_element(time, words)
   end

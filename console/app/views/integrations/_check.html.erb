@@ -1,4 +1,4 @@
-<%# The last connection test (NEW-LOOK), replaced live when the worker ends one (Runs::IntegrationCheckJob). %>
+<%# The last connection test (NEW-LOOK), fetched again when the worker ends one (Runs::IntegrationCheckJob). %>
 <%# locals: (integration:) %>
 <section id="<%= dom_id(integration, :check) %>" class="card flex flex-col gap-3" aria-labelledby="check_heading" aria-live="polite">
   <% run = integration.last_check_run %>

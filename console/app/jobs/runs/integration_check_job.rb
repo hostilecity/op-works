@@ -13,7 +13,7 @@ module Runs
       super
     ensure
       integration = @integration || (@run && Integration.find_by(provider: @run.parameters["integration"]))
-      integration&.reload&.then { Turbo::StreamsChannel.broadcast_replace_to(_1, :check, target: ActionView::RecordIdentifier.dom_id(_1, :check), partial: "integrations/check", locals: { integration: _1 }) }
+      LivePart.reload(integration, :check, ActionView::RecordIdentifier.dom_id(integration, :check_frame)) if integration
     end
 
     def secrets_for(run)

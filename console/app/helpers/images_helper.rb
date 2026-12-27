@@ -10,7 +10,7 @@ module ImagesHelper
   def image_row_status(image, default:)
     case image.state
     when "building" then return [ :run, "Being built", nil ]
-    when "failed" then return [ :bad, "Failed", image.failure.to_s.truncate(120).upcase_first ]
+    when "failed" then return [ :bad, "Failed", cut_sentence(image.failure, 120).upcase_first ]
     end
     return [ :ok, "In use for new instances", nil ] if default&.id == image.id
     return [ :off, "Retired", nil ] if image.retired?
@@ -23,12 +23,11 @@ module ImagesHelper
   # The day of a build: Today, Yesterday, its weekday within a week, else the date; whole on hover. Days are the reader's.
   # inline: within a sentence.
   def image_day(time, inline: false)
-    day = local(time)
     words = case days_ago(time)
     when 0 then inline ? "today" : "Today"
     when 1 then inline ? "yesterday" : "Yesterday"
-    when 2..6 then day.strftime("%A")
-    else day.strftime(day.year == local(Time.current).year ? "%-d %B" : "%-d %B %Y")
+    when 2..6 then local_time_words(time, :weekday_name)
+    else local_time_words(time, local(time).year == local(Time.current).year ? :day_month : :dated)
     end
     time_element(time, words)
   end

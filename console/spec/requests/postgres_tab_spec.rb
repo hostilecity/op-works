@@ -390,16 +390,16 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
 
       vm_access!
       bucket!
-      post restore_instance_path(vm), params: { restore: { database: "shadetree_production", from: "time", time: "2026-12-16 13:50:00", mode: "replace", into: "ignored" } }
+      post restore_instance_path(vm), params: { restore: { database: "shadetree_production", from: "time", time: "2026-12-16 13:50:00", zone: "UTC", mode: "replace", into: "ignored" } }
       expect(response).to have_http_status(:ok)
       dump("postgres-restore-step2")
       expect(Run.where(job_type: "restore")).to be_empty
       expect(dialog.at_css("h2").text).to eq("Replace shadetree_production?")
       expect(words(dialog)).to include("Restored to 16 Dec 2026 13:50:00 UTC", "Downtime About 43 min", "Type shadetree_production to confirm")
       expect(dialog.at_css("form")["data-confirm-name-expected-value"]).to eq("shadetree_production")
-      expect(dialog.at_css(".svc-df a")["href"]).to eq(instance_path(vm, tab: "postgres", dialog: "restore", database: "shadetree_production", restore_mode: "replace", restore_time: "2026-12-16 13:50:00"))
+      expect(dialog.at_css(".svc-df a")["href"]).to eq(instance_path(vm, tab: "postgres", dialog: "restore", database: "shadetree_production", restore_mode: "replace", restore_time: "2026-12-16T13:50:00Z"))
 
-      confirm = { restore: { database: "shadetree_production", time: "2026-12-16 13:50:00", mode: "replace", step: "confirm" } }
+      confirm = { restore: { database: "shadetree_production", time: "2026-12-16T13:50:00Z", zone: "UTC", mode: "replace", step: "confirm" } }
       SecondFactors.step_up(operator_session: OperatorSession.sole, code: totp_code(totp_secret, offset: -1), purpose: "approve") # which doesn't count for this
       expect_second_factor_form(dialog.at_css("form"), "replace database shadetree_production on shadetree", fill: { "confirm_name" => "shadetree_production" })
       post restore_instance_path(vm), params: confirm.merge(confirm_name: "shadetree", second_factor_code: totp_code(totp_secret))
@@ -414,7 +414,7 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
       expect(run).to have_attributes(job_type: "restore", parameters: { "tenant" => "shadetree", "instance" => "shadetree", "database" => "shadetree_production",
                                                                         "time" => "2026-12-16 13:50:00", "mode" => "replace" })
       expect(response).to redirect_to(run_path(run))
-      expect(flash[:notice]).to eq("Replacing shadetree_production on shadetree with its backup.")
+      expect(flash[:notice]).to eq("Replacing shadetree_production on shadetree with its backup as at 16 Dec 2026 13:50:00 UTC.")
       post restore_instance_path(vm), params: confirm.merge(confirm_name: "shadetree_production", second_factor_code: totp_code(totp_secret, offset: 1))
       expect(flash[:alert]).to eq("Nothing was replaced: a restore on shadetree is already on its way.")
       expect(Run.where(job_type: "restore").count).to eq(1)
@@ -441,7 +441,7 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
       expect(Run.last.parameters).to eq("tenant" => "shadetree", "instance" => "shadetree", "database" => "shadetree_production")
       expect(flash[:notice]).to eq("Restoring shadetree_production into shadetree_production_restored on shadetree.")
       post restore_instance_path(vm), params: { restore: { database: "shadetree_production", time: "yesterday", mode: "replace" } }
-      expect(flash[:alert]).to eq("Nothing was restored: time must be a UTC time as YYYY-MM-DD HH:MM:SS.")
+      expect(flash[:alert]).to eq("Nothing was restored: the time must be as YYYY-MM-DD HH:MM:SS.")
     end
 
     it "shows the restore test's counted rows, and a pg_dump VM's latest dump with no point in time" do

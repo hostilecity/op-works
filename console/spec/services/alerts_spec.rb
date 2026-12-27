@@ -21,9 +21,9 @@ RSpec.describe Alerts do
     end
     expect(raised.()).to include("from 2026-12-02 02:00:05 UTC: overdue")
     create(:operator, email: "jane@example.com", time_zone: "America/New_York")
-    expect(raised.()).to include("from 1 Dec 21:00 New York time (2026-12-02 02:00:05 UTC): overdue. Due on Sundays at 03:00 UTC.")
+    expect(raised.()).to include("from 1 Dec 21:00:05 New York time (2026-12-02 02:00:05 UTC): overdue. Due on Sundays at 03:00 UTC.")
     create(:operator, email: "ops@example.com", time_zone: "Asia/Tokyo")
-    expect(raised.()).to include("from 2 Dec 11:00 Tokyo time (")
+    expect(raised.()).to include("from 2 Dec 11:00:05 Tokyo time (")
     Operator.latest_for_email("ops@example.com").update!(time_zone: nil)
     create(:operator, email: "joe@example.com", time_zone: "Europe/London")
     expect(raised.()).to include("from 2026-12-02 02:00:05 UTC: overdue")

@@ -5,21 +5,22 @@
 <% content_for :own_header, "1" %>
 <div hidden><%= turbo_stream_from @run, :state %><%= turbo_stream_from @run, :log %></div>
 <div class="tl">
-  <%# The header is replaced as the run changes state; the region around it stays, so the change is announced. %>
-  <div aria-live="polite"><%= render "runs/header", run: @run %></div>
-  <%= render "runs/change", run: @run %>
+  <%# The header is fetched again as the run changes state; the region around it stays, so the change is announced. %>
+  <div aria-live="polite"><%= live_part "run_#{@run.id}_header_frame", run_path(@run) do %><%= render "runs/header", run: @run %><% end %></div>
+  <%= live_part "run_#{@run.id}_change_frame", run_path(@run) do %><%= render "runs/change", run: @run %><% end %>
   <%# A failed restart of an instance's services (MOVE-RESTARTS-SERVICES), or volumes step (VOLUME-DISKS), is tried again
       from here: the same run again, which formats nothing that has data. %>
   <% retry_instance = services_restart_retry(@run) %>
   <% retry_volumes = volumes_retry(@run) %>
   <% retry_disk = system_disk_retry(@run) %>
+  <% exact = @run.job_type == "restore" %>
   <% said = @run.summary.presence unless @run.failed? && @run.summary == title.failure %>
   <% if said || retry_instance || retry_volumes || retry_disk %>
     <section class="card run-result" id="run_result" aria-labelledby="result_heading">
       <% if said %>
         <div class="ch"><h2 id="result_heading">Result</h2></div>
         <% big, rest = run_result(said) %>
-        <% if big %><p class="run-said"><strong><%= with_local_times(big) %></strong><% if rest %> <small><%= with_local_times(rest) %></small><% end %></p><% else %><p class="run-said"><%= with_local_times(said) %></p><% end %>
+        <% if big %><p class="run-said"><strong><%= with_local_times(big, exact:) %></strong><% if rest %> <small><%= with_local_times(rest, exact:) %></small><% end %></p><% else %><p class="run-said"><%= with_local_times(said, exact:) %></p><% end %>
       <% else %><h2 class="sr-only" id="result_heading">Result</h2><% end %>
       <% if retry_instance %>
         <div class="ask-row">
@@ -53,7 +54,8 @@
         <% @run.parameters.except("ask").each do |name, value| %>
           <dt><%= name.humanize %></dt>
           <dd class="mono"><%= { "plan_run" => -> { link_to("##{value}", run_path(value)) }, "change_request" => -> { link_to("Change ##{value}", change_request_path(value)) },
-                 "tenant" => -> { tenant_label(value) }, "root" => -> { tenant_label(value) } }.fetch(name, -> { value }).call %></dd>
+                 "tenant" => -> { tenant_label(value) }, "root" => -> { tenant_label(value) },
+                 "time" => -> { exact_moment(WrittenTimes.parse("#{value} UTC")) } }.fetch(name, -> { value }).call %></dd>
         <% end %>
         <% if @run.secret_names.any? %><dt>Secrets, by name</dt><dd><%= safe_join(@run.secret_names.map { |n| tag.span(n, class: "chip") }, " ") %></dd><% end %>
         <% if @run.failed? %><dt>Failed with</dt><dd><%= with_local_times(@run.failure_text) %><%= " (exit status #{@run.exit_status})" if @run.exit_status %></dd><% end %>

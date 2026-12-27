@@ -1,7 +1,7 @@
 require "rails_helper"
 
 # Approving a change in the browser: its page stays, with its steps (CHANGE-STEPS). The apply run's page, opened from it,
-# stays open when the run fails (owner, 2026-12-14), its header replaced live (Run#broadcast_state) with why and the way back to the change, named for what it waits for.
+# stays open when the run fails (owner, 2026-12-14), its header fetched again (Run#broadcast_state) with why and the way back to the change, named for what it waits for.
 RSpec.describe "The run after approving a change", type: :system do
   include_context "terraform stand-ins" # the integrations an apply opens, set up
   let(:change) do
@@ -19,14 +19,7 @@ RSpec.describe "The run after approving a change", type: :system do
     stub_ci([ { status: "completed", conclusion: "failure" } ], workflows: { "console-ci.yml" => [ ci_passed ] })
   end
 
-  # What Run#broadcast_state delivers to the run's page: its header and its change's card, replaced.
-  def broadcast_state(run)
-    %w[header change].each do |part|
-      html = ApplicationController.render(partial: "runs/#{part}", locals: { run: })
-      stream = %(<turbo-stream action="replace" target="run_#{run.id}_#{part}"><template>#{html}</template></turbo-stream>)
-      page.execute_script("document.body.insertAdjacentHTML('beforeend', arguments[0])", stream)
-    end
-  end
+  def broadcast_state(run) = expect(page).to(have_css("turbo-cable-stream-source[connected]", visible: :all)).then { run.reload.broadcast_state }
 
   it "stays on the change, and keeps the apply run open when the apply is refused (CI failed), with why and the way back to approve again" do
     visit change_request_path(change)

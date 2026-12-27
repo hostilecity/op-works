@@ -28,5 +28,8 @@ class BackupCheck < ApplicationRecord
   # then that would say so.
   def overtaken?(instance) = only_overdue? && (instance.stopped_here? || InstanceStarts.names_since(checked_at).include?(name))
 
+  # Whether that instance runs again: it is checked once it has for a while (BackupChecksJob), and until then this says nothing.
+  def checked_again_soon?(instance) = instance.running? && overtaken?(instance)
+
   def ok? = state == "ok"
 end

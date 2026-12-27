@@ -81,7 +81,7 @@
         <% end %>
         <% if disk %>
           <% if disk.full_at && disk.full_at < Time.current + SizeSample::ALERT_WITHIN %>
-            <p class="mt-3"><%= list_status(:bad, "#{disk.subject} is expected to fill by #{local(disk.full_at).to_date.to_fs(:long)} at the last 90 days' rate") %></p>
+            <p class="mt-3"><%= list_status(:bad, "#{disk.subject} is expected to fill by #{local_time_words(disk.full_at, :dated)} at the last 90 days' rate") %></p>
           <% end %>
           <% if disk.latest.capacity.to_i.positive? %>
             <% full = 100.0 * disk.latest.bytes / disk.latest.capacity %>
@@ -95,7 +95,7 @@
           <%= render layout: "shared/details", locals: { title: "Daily sizes of #{main.subject}", id: "pg_daily_sizes" } do %>
             <table class="data-table">
               <thead><tr><th scope="col">Day</th><th scope="col" class="text-right">Size</th></tr></thead>
-              <tbody><% main.samples.reverse_each do |sample| %><tr><td><%= local(sample.taken_at).to_date.iso8601 %></td><td class="text-right"><%= pg_bytes(sample.bytes) %></td></tr><% end %></tbody>
+              <tbody><% main.samples.reverse_each do |sample| %><tr><td><%= local_time_words(sample.taken_at, :iso) %></td><td class="text-right"><%= pg_bytes(sample.bytes) %></td></tr><% end %></tbody>
             </table>
           <% end %>
         <% end %>

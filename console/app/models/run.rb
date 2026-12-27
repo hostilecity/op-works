@@ -185,10 +185,10 @@ class Run < ApplicationRecord
   # What a failed run said about its failure (RunJob's "Failed: " line), or nil.
   def failure_said = RunLogLine.failures([ id ])[id]
 
-  # The run's header and its change's card on open pages (runs/_header, runs/_change), replaced live by the worker.
+  # The run's header and its change's card on open pages (runs/_header, runs/_change), which each page fetches again: only it
+  # knows whose time zone its times are in.
   def broadcast_state
-    Turbo::StreamsChannel.broadcast_replace_to(self, :state, target: "run_#{id}_header", partial: "runs/header", locals: { run: self })
-    Turbo::StreamsChannel.broadcast_replace_to(self, :state, target: "run_#{id}_change", partial: "runs/change", locals: { run: self })
+    ActiveRecord.after_all_transactions_commit { LivePart.reload(self, :state, "run_#{id}_header_frame", "run_#{id}_change_frame") }
     refresh_lists
   end
 

@@ -5,27 +5,45 @@
 module LocalTimeHelper
   UTC_WORDS = "%-d %b %H:%M UTC".freeze
 
+  # What a time is written as: its hour, and what goes before it. Then the days and months, which have none.
+  HOURS = { moment: "%-d %b", weekday: "%a %-d %b", near: "%a %-d %b", clock: nil, seconds: nil, stamp: "%-d %b", exact: "%-d %b %Y" }.freeze
+  DAYS = { day: "%A, %-d %B", date: "%-d %b", full_date: "%-d %b %Y", weekday_name: "%A", day_month: "%-d %B", dated: "%-d %B %Y", month: "%B %Y", iso: "%Y-%m-%d" }.freeze
+  WITH_SECONDS = %i[seconds stamp exact].freeze
+
   # as: :moment "26 Dec 09:12"; :weekday "Sat 26 Dec 09:12"; :near "today 09:12", else with its weekday; :clock "09:12";
-  # :seconds "09:12:05"; :exact "26 Dec 2026 09:12:05"; :day "Saturday, 26 December"; :date "26 Dec"; :full_date "26 Dec 2026".
+  # :seconds "09:12:05"; :stamp "26 Dec 09:12:05"; :exact "26 Dec 2026 09:12:05"; :day "Saturday, 26 December"; :date
+  # "26 Dec"; :full_date "26 Dec 2026"; and the rest of DAYS.
   def local_time(time, as = :moment, capital: false)
     return if time.nil?
 
     words = local_time_words(time, as)
-    time_element(time, capital ? words.upcase_first : words, exact: as.in?(%i[seconds exact]))
+    time_element(time, capital ? words.upcase_first : words, exact: as.in?(WITH_SECONDS))
   end
 
-  # The same as text alone, for an answer that isn't a page.
-  def local_time_words(time, as = :moment)
-    at = local(time)
-    case as
-    when :day then at.strftime("%A, %-d %B")
-    when :date then at.strftime("%-d %b")
-    when :full_date then at.strftime("%-d %b %Y")
-    else
-      near = { 1 => "yesterday", 0 => "today", -1 => "tomorrow" }[days_ago(time)] if as == :near
-      day = near || { moment: at.strftime("%-d %b"), clock: nil, seconds: nil, exact: at.strftime("%-d %b %Y") }.fetch(as) { at.strftime("%a %-d %b") }
-      [ day, at.strftime(as.in?(%i[seconds exact]) ? "%H:%M:%S" : "%H:%M"), zone_mark ].compact.join(" ")
-    end
+  # The same as text alone, for an answer that isn't a page, and for a day or month in a sentence.
+  def local_time_words(time, as = :moment, zone: Current.zone)
+    at = time.in_time_zone(zone)
+    return at.strftime(DAYS.fetch(as)) if DAYS.key?(as)
+
+    near = { 1 => "yesterday", 0 => "today", -1 => "tomorrow" }[days_ago(time)] if as == :near
+    day = near || HOURS.fetch(as)&.then { at.strftime(_1) }
+    [ day, at.strftime(as.in?(WITH_SECONDS) ? "%H:%M:%S" : "%H:%M"), ("UTC" if zone.name == TimeZones::UTC) ].compact.join(" ")
+  end
+
+  # A moment that something is done to, so nobody takes it for another: with its zone's name, and in UTC beside it. zone:
+  # the one it was typed in, else the reader's.
+  def exact_moment(time, zone: Current.zone)
+    words = exact_moment_words(time, zone:)
+    return time_element(time, words, exact: true) if zone.name == TimeZones::UTC
+
+    there, utc = words.match(/\A(.+) \((.+)\)\z/).captures
+    safe_join([ time_element(time, there, exact: true), " (", time_element(time, utc, exact: true), ")" ])
+  end
+
+  # The same as text alone: "26 Dec 2026 03:00:00 New York time (26 Dec 2026 08:00:00 UTC)".
+  def exact_moment_words(time, zone: Current.zone)
+    utc = local_time_words(time, :exact, zone: TimeZones[TimeZones::UTC])
+    zone.name == TimeZones::UTC ? utc : "#{local_time_words(time, :exact, zone:)} #{TimeZones.label(zone.name)} time (#{utc})"
   end
 
   # Other words for a time, with the exact one kept: "Yesterday", "5 minutes ago".
@@ -48,15 +66,29 @@ module LocalTimeHelper
   # A sentence with times in it, or any other element: with_times("ready since %s", local_time(at)). What isn't safe is escaped.
   def with_times(words, *) = words.html_safe % [ * ]
 
-  # A job's or a model's sentence with its UTC times in the reader's zone. One made here already has them.
-  def with_local_times(text)
+  # A job's or a model's sentence with its UTC times in the reader's zone, to the second where it had them. One made here
+  # already has them. exact: each as exact_moment.
+  def with_local_times(text, exact: false)
     return text if text.nil? || text.html_safe? || !text.match?(WrittenTimes::PATTERN)
 
-    found = text.scan(WrittenTimes::PATTERN).map { local_time(WrittenTimes.parse(_1)) || _1 }
+    found = text.scan(WrittenTimes::PATTERN).map { |words| written_time(words, exact:) || words }
     safe_join(text.split(WrittenTimes::PATTERN, -1).zip(found).flatten.compact)
+  end
+
+  # A sentence cut to so many characters, never in the middle of a time, which would lose whose it is.
+  def cut_sentence(text, length)
+    text = text.to_s
+    return text if text.length <= length
+
+    keep = length - 3
+    text.to_enum(:scan, WrittenTimes::PATTERN).each { Regexp.last_match.then { |time| keep = time.begin(0) if time.begin(0) < keep && time.end(0) > keep } }
+    "#{text[0, keep].rstrip}..."
   end
 
   private
 
-  def zone_mark = ("UTC" if Current.zone.name == TimeZones::UTC)
+  def written_time(words, exact:)
+    time = WrittenTimes.parse(words) or return
+    exact ? exact_moment(time) : local_time(time, words.count(":") == 2 ? :stamp : :moment)
+  end
 end

@@ -73,7 +73,7 @@
           <label class="svc-opt"><%= radio_button_tag "restore[from]", "time", params[:restore_time].present?, id: "restore_from_time" %><b>A point in time</b><span><%= from ? with_times("Since %s", local_time(Time.zone.parse(from), :weekday)) : "Within the backups kept" %></span></label>
           <label class="svc-opt"><%= radio_button_tag "restore[from]", "latest", params[:restore_time].blank?, id: "restore_from_latest" %><b>Latest</b><span><%= (archived = check&.details&.dig("last_archived_at")) ? "WAL archived #{time_ago_in_words(Time.zone.parse(archived))} ago" : "The newest backup and WAL" %></span></label>
         </div>
-        <div class="svc-f pg-time-only"><label for="restore_time">Time (<%= TimeZones.label(Current.zone.name) %>)</label><%= text_field_tag "restore[time]", params[:restore_time], id: "restore_time", class: "fld font-mono", placeholder: "YYYY-MM-DD HH:MM:SS", autocomplete: "off" %></div>
+        <div class="svc-f pg-time-only"><label for="restore_time">Time (<%= TimeZones.label(Current.zone.name) %>)</label><%= text_field_tag "restore[time]", restore_time_field(params[:restore_time]), id: "restore_time", class: "fld font-mono", placeholder: "YYYY-MM-DD HH:MM:SS", autocomplete: "off" %><%= hidden_field_tag "restore[zone]", Current.zone.name, id: nil %></div>
       <% else %>
         <% dump = check&.details.to_h[chosen] %>
         <p>From the latest dump<% if dump.is_a?(Hash) && dump["at"] %>: <b><%= local_time(Time.zone.parse(dump["at"]), :near) %></b>, <%= pg_bytes(dump["bytes"]) %><% end %>. pg_dump has no point in time.</p>
@@ -101,17 +101,20 @@
   <% form_url = restore_instance_path(instance) %>
 <% when "restore_confirm" %>
   <% chosen = @restore.to_h["database"].to_s %>
+  <% restore_to = RestoreTime.exact(@restore["time"]) %>
   <% full = Array(BackupCheck.latest(instance.tenant, instance.name, "status")&.details&.dig("backups")).reverse.find { _1["type"] == "full" && _1["seconds"] } %>
   <% title = "Replace #{chosen}?" %>
   <% body = capture do %>
     <%= hidden_field_tag "restore[database]", chosen, id: nil %>
-    <%= hidden_field_tag "restore[time]", @restore["time"], id: nil %>
+    <%# The moment itself, never its digits: the zone is only what it is said in. %>
+    <%= hidden_field_tag "restore[time]", restore_to && RestoreTime.exact_text(restore_to), id: nil %>
+    <%= hidden_field_tag "restore[zone]", @restore["zone"], id: nil if restore_to %>
     <%= hidden_field_tag "restore[mode]", "replace", id: nil %>
     <%= hidden_field_tag "restore[step]", "confirm", id: nil %>
     <div class="pg-steps" aria-hidden="true"><span class="done"><i>✓</i>Choose</span><span>›</span><span class="on"><i>2</i>Confirm</span></div>
     <dl class="pg-dlg-kv">
       <dt>Database</dt><dd class="font-mono"><%= chosen %></dd>
-      <dt>Restored to</dt><dd><%= @restore["time"].present? ? local_time(WrittenTimes.parse("#{@restore['time'].delete_suffix(' UTC')} UTC"), :exact) : "The newest backup" %></dd>
+      <dt>Restored to</dt><dd><%= restore_to ? exact_moment(restore_to, zone: TimeZones[@restore["zone"]] || Current.zone) : "The newest backup" %></dd>
       <dt>Before it</dt><dd>Refuses connections to it (the app is down), full backup of the current database</dd>
       <dt>Downtime</dt><dd><%= full ? "About #{pg_duration(full['seconds'] + 120)}" : "As long as a full backup takes, and a minute" %></dd>
       <dt>Kept</dt><dd>The original, as <span class="font-mono"><%= chosen.first(43) %>_before_&lt;time&gt;</span>, refusing connections</dd>
