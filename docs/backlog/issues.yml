@@ -1403,7 +1403,7 @@
   spec: specs/maintenance-json.md
   goal: "Turning on maintenance offers the page or JSON with an HTTP code, so an API's clients get an answer they can read."
   done:
-  - "The owner has approved the maintenance-json* mockups and answered the spec's questions; the built screens match at 1400 and 390 px, and an invalid code or body is refused."
+  - "The built screens match the maintenance-json* mockups, which the owner approved on 2026-12-27, at 1400 and 390 px, and an invalid code or body is refused."
   - "Each hostname gets its own instance's answer, exactly as typed, and services runs, renames and a failed switch keep it."
   - "The hand test through Cloudflare is recorded, and ADR 0001, 0003, 0009 and FR-6.8 have the text the spec proposes, once the owner approves it."
   blocked_by: [INSTANCE-MAINTENANCE]

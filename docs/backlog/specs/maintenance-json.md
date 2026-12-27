@@ -8,27 +8,41 @@ Implementation details for the GitHub issue with this key. Requirements: FR-6.8,
 
 **Decided earlier, and kept:** the maintenance page can't be edited in the console, and all of an instance's hostnames switch together (2026-12-22).
 
-Everything else here is design, not his wording. The mockups and the questions below wait for him.
+**The mockups:** "mockups approved, yes to picks" (2026-12-27), to the five picks under [Answered](#answered). The Change button and its dialog were drawn after that, from his answer.
+
+Everything else here is design, not his wording. The ADR 0001 exception is still for him to approve.
 
 ## Mockups
 
-In `docs/mockups/console/`: `maintenance-json.html` (the dialog, the page chosen as now), `maintenance-json-chosen.html` (JSON chosen), `maintenance-json-refused.html` (a code and JSON refused), `maintenance-json-on.html` (on), `maintenance-json-see.html` (what is sent). They follow the recommendations for questions 1 to 3 below. Question 6 would add a Change button, not drawn yet; the others change nothing drawn.
+In `docs/mockups/console/`: `maintenance-json.html` (the dialog, the page chosen as now), `maintenance-json-chosen.html` (JSON chosen), `maintenance-json-refused.html` (a code and JSON refused), `maintenance-json-on.html` (on), `maintenance-json-see.html` (what is sent), `maintenance-json-change.html` (changing it while on).
 
-## Questions for the owner
+## Answered
 
-1. **For the whole instance, or per hostname?** Recommended: the whole instance, as for the page. If one instance serves a site and an API, both get the same answer; per hostname can be added later.
-2. **Or both, by what the client asks for (its `Accept` header)?** Recommended: no. Many API clients send `*/*` or nothing, so they would get the page.
-3. **Which codes?** Recommended: 200, and 400 to 599 without 502, 504 and 520 to 530. Cloudflare [puts its own page in place of a 502 or 504](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-5xx-errors/error-502-504/), and 520 to 530 are its own errors. No code without a body (204, 205, 304), as there would be no JSON, and no redirects, as they need an address. With 200, clients and uptime checks take maintenance for a normal answer.
-4. **Does `Retry-After` stay?** Recommended: with 503 and 429, at 5 minutes as now, and with no other code.
-5. **Is the last JSON remembered?** Recommended: yes, per instance, filled in when JSON is chosen again. The page stays the default choice.
-6. **Can it be changed while maintenance is on?** Recommended: yes. "See the JSON", or "See the page", gets a Change button that opens the same choice, under the same second factor. Other sites don't drop, as the tunnel doesn't restart.
-7. **May web pages on other sites read the JSON (CORS)?** It matters when a browser app on one hostname calls an API on another: without it the app sees a network error, not the code or the JSON. Recommended: yes, for JSON only: `Access-Control-Allow-Origin: *`, and OPTIONS preflights answered 204, allowing the method and headers asked for. The JSON is public anyway. A browser app that sends cookies with its calls still can't read it.
+By the owner, 2026-12-27:
+
+1. **One choice for the whole instance,** not per hostname.
+2. **The codes are 200 and most of 400 to 599.** Not 502 or 504, as Cloudflare [puts its own page in place of them](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-5xx-errors/error-502-504/). No redirects.
+3. **The last JSON is remembered** for next time.
+4. **It can be changed while maintenance is on,** with a Change button.
+5. **Browser apps on other hostnames may read it** (CORS).
+
+## Chosen while designing
+
+Not put to the owner:
+
+- **The `Accept` header isn't looked at.** Many API clients send `*/*` or nothing, so they would get the page.
+- **`Retry-After` goes with 503 and 429,** at 5 minutes as for the page, and with no other code.
+- **520 to 530 are refused too,** as they are Cloudflare's own errors.
+- **The JSON is at most 4 KB.**
+- **The page stays the default choice** each time maintenance is turned on, with the last JSON filled in behind the other.
+- **CORS is for JSON only:** `Access-Control-Allow-Origin: *`, and a browser's preflight (OPTIONS with `Access-Control-Request-Method`) is answered 204, allowing the method and headers it asks for. A browser app that sends cookies with its calls still can't read it.
+- **A change while on needs the same second factor** as turning on. Other sites don't drop, as the tunnel doesn't restart.
 
 ## The screens
 
 - **Turn on** asks what visitors get: Maintenance page (chosen) or JSON. JSON shows the HTTP code, filled with 503, and the JSON.
 - **Refused** at the field, with everything typed kept: a code that isn't allowed; JSON that is empty, invalid (with the line where reading it stopped) or over 4 KB. For 502, 504 and 520 to 530 the message says "Cloudflare would replace this code: use 503". Nothing is queued and no second factor is asked for.
-- **While on,** the status line says "get JSON with code 503", and "See the JSON" shows it as text, never as HTML.
+- **While on,** the status line says "get JSON with code 503", and "See the JSON" shows it as text, never as HTML. **Change** beside it, or beside "See the page", opens the same choice with what is sent now.
 - **Other places that name the maintenance page** say what is sent: the dialogs for Reboot, Retire and Add route, and the tunnel's Routes.
 
 ## Where the answer lives
@@ -43,7 +57,7 @@ In `docs/mockups/console/`: `maintenance-json.html` (the dialog, the page chosen
 - **A rename moves the answer with the name** (`with_renames`). A new instance that takes a retired one's name starts with none, remembered JSON included.
 - **A route added** to an instance in maintenance gets that instance's answer.
 - **A failed switch puts the old answers back** with the old file and configuration.
-- **Turning off** removes the answer from the instance. The console keeps it if question 5 is yes.
+- **Turning off** removes the answer from the instance. The console keeps it for next time.
 - **An older role:** `tunnel_state.py` rebuilds the file from the keys it knows, so an older one would drop the answers and show the page. The file therefore becomes `version: 2` while it has an answer, and an older role stops, changing nothing. Without one it stays version 1. A console switch brings main's script with it, so this is for a run from an old checkout, or a console rolled back: turn JSON off before rolling back.
 
 ## What serves it
@@ -51,7 +65,7 @@ In `docs/mockups/console/`: `maintenance-json.html` (the dialog, the page chosen
 `maintenance_page.py`, on `127.0.0.1:20250` as now, reading `answers.json` at each request, so a change restarts nothing.
 
 - **Told apart by `Host`,** compared in lower case without its port. No `Host`, two of them, an unknown one, or a file that can't be read: the page with 503. An answer never goes to another instance's hostname.
-- **JSON for every path and method,** with the code, `Content-Type: application/json`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff` and the right length. HEAD gets the same without a body. OPTIONS and CORS are question 7.
+- **JSON for every path and method,** with the code, `Content-Type: application/json`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff` and the right length. HEAD gets the same without a body. Preflights and CORS are as above.
 - **The page's answer doesn't change** by a byte.
 - **Behind Cloudflare Access,** a client that isn't signed in gets Cloudflare's sign-in, not the JSON, unless its path is bypassed.
 
@@ -103,7 +117,7 @@ Editing the page, an answer per path or method, other headers, other content typ
 
 ## Acceptance criteria
 
-- [ ] The owner has approved the mockups and answered the questions.
+- [x] The owner has approved the mockups and answered the questions (2026-12-27).
 - [ ] The built screens match at 1400 and 390 px. The page is still the default, and its answer is unchanged.
 - [ ] Specs refuse each code and body above, in the console and on the instance, and keep what was typed.
 - [ ] Specs show two instances on one tunnel each with its own answer, and an unknown or missing `Host` getting the page.
