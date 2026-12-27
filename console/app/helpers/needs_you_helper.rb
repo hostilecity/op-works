@@ -280,6 +280,7 @@ module NeedsYouHelper
       next [] unless row&.backup_policy?
 
       check, test = needs_you_sources.backup_checks[key], tests[key]
+      check = nil if instance.running? && check&.overtaken?(instance) # it is looked at again once it has run for a while
       said = ->(of) { safe_join([ with_local_times(of.summary.presence&.delete_suffix(".")), local_time(of.checked_at) ].compact, ", ") }
       [ (found.(BACKUP_TROUBLES.fetch(check.state), BackupsHelper::KINDS.fetch(check.state), said.(check)) if BACKUP_TROUBLES.key?(check&.state)),
         (found.(:restore_failed, :fail, said.(test)) if test&.state == "failed") ].compact

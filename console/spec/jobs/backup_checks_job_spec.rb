@@ -4,7 +4,7 @@ require "rails_helper"
 RSpec.describe BackupChecksJob do
   let(:operator) { create(:operator) }
 
-  def services(name, services) = InstanceService.create!(tenant: "legacy/fleet", name:, state: "generated", services:, commit_sha: "a" * 40, synced_at: Time.current)
+  def services(name, services) = InstanceService.create!(tenant: "legacy/fleet", name:, state: "generated", services:, commit_sha: "a" * 40, synced_at: Time.current, created_at: 1.month.ago)
 
   def instance(name) = Instance.create!(tenant: "legacy/fleet", name:, address: "module.#{name}", in_git: true, in_state: true)
 
@@ -63,16 +63,19 @@ RSpec.describe BackupChecksJob do
       expect(checks).to eq([ 6 ]) # a Tuesday
     end
 
-    it "is the daily one alone for a policy changed since its run, and for one never checked, the first after 06:10 that its instance has it" do
+    it "is the daily one alone for a policy changed since its run, and for one never checked waits until its instance has it" do
       services("fleet", { "backup_agent" => policy.merge("at" => "12:00") })
       path = Generated::ServicesFile.path_for("legacy/fleet", "fleet")
       ChangeRequest.new(root: "legacy/fleet", kind: "services", title: "x", state: "applied", files: [], target_path: path, updated_at: midnight + 13.hours, **ChangeRequest.requested_by(operator)).save!(validate: false)
       expect(checks).to eq([ 6 ])
 
       BackupCheck.delete_all
-      expect(checks(checked: nil)).to eq([ 6 ])
+      expect(checks(checked: nil)).to eq([]) # its first run is due tomorrow
       BackupCheck.delete_all
       change = ChangeRequest.last
+      change.update_columns(updated_at: midnight - 1.day)
+      expect(checks(checked: nil)).to eq([ 0, 6, 14 ])
+      BackupCheck.delete_all
       change.update_columns(state: "failed", merge_sha: "c" * 40)
       expect(checks(checked: nil)).to eq([])
     end
@@ -97,7 +100,7 @@ RSpec.describe BackupChecksJob do
       end
 
       def changed(kind, name: "fleet", **values)
-        change = ChangeRequest.new(root: "legacy/fleet", kind:, title: "x", state: "applied", files: [], target_path: Generated::Writer.path_for("legacy/fleet", name), updated_at: at, **values, **ChangeRequest.requested_by(operator))
+        change = ChangeRequest.new(root: "legacy/fleet", kind:, title: "x", state: "applied", files: [], target_path: Generated::Writer.path_for("legacy/fleet", name), updated_at: at, touched_at: at, **values, **ChangeRequest.requested_by(operator))
         change.save!(validate: false)
         ran("apply", { "change_request" => change.id })
       end
@@ -121,7 +124,16 @@ RSpec.describe BackupChecksJob do
         ran("reboot", { "instance" => "fleet", "look_only" => true }, reboot: { "asked_at" => at.iso8601 })
         ran("reboot", { "instance" => "fleet" }, reboot: { "outcome" => "not_rebooted" })
         changed("access")
+        changed("resize", needs_power_off: true, state: "failed", touched_at: nil) # refused before its merge
         expect(checks).to eq([ 6 ])
+      end
+
+      it "looks again two hours later at a backup it had found overdue, once" do
+        row = InstanceService.sole
+        row.update!(created_at: midnight - 1.month)
+        BackupCheck.create!(tenant: "legacy/fleet", name: "fleet", kind: "status", state: "problem", problems: [ "The newest pgBackRest backup is from 2026-12-21 03:31:00 UTC: overdue." ], checked_at: midnight + 6.hours + 11.minutes)
+        ran("reboot", { "instance" => "fleet" }, reboot: { "asked_at" => at.iso8601 }, started_at: midnight + 6.hours + 20.minutes, finished_at: midnight + 6.hours + 22.minutes)
+        expect(checks(checked: nil)).to eq([ 9 ])
       end
 
       it "waits while a change still owes it a stop" do
@@ -133,6 +145,17 @@ RSpec.describe BackupChecksJob do
         ran("reboot", { "instance" => "fleet" }, reboot: { "asked_at" => at.iso8601 }, finished_at: midnight + 6.5.hours)
         expect(checks(checked: nil)).to eq([ 9 ])
       end
+    end
+
+    it "looks at a new policy first after its first run, or at the next 06:10, whichever comes first" do
+      row = services("fleet", { "backup_agent" => policy.merge("at" => "16:00") })
+      row.update!(created_at: midnight + 14.hours)
+      expect(checks(checked: nil)).to eq([ 18 ])
+      BackupCheck.delete_all
+      row.update!(services: { "backup_agent" => policy })
+      expect(checks(checked: nil)).to eq([]) # 03:30 the next night
+      row.update!(created_at: midnight - 10.hours)
+      expect(checks(checked: nil).first).to eq(6)
     end
   end
 end
