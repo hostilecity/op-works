@@ -343,7 +343,7 @@ module Runs
     def shut_down!(change, guest, vm, log)
       state = power_state!(guest, vm)
       return false if state == "poweredOff"
-      raise Runs::Failure.new("refused", "#{vm} is #{state}: power it on or off first. Nothing was applied") unless state == "poweredOn"
+      raise Runs::Failure.new("refused", "#{vm} is #{state}: power it on in ESXi first. Nothing was applied") unless state == "poweredOn"
       # The Disks screen refuses this already; the worker checks too, as a shutdown would stop the worker itself.
       raise Runs::Failure.new("refused", "#{vm} runs the console: the #{power_purpose(change)} would power it off mid-apply. Nothing was applied") if console_vm?(change, vm)
 

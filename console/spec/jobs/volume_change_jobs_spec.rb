@@ -274,7 +274,7 @@ RSpec.describe "Volume Grow and Delete runs" do
       change = grow_attached
       esxi.sizes = [ 100 ]
       esxi.state = "suspended"
-      expect(apply!(change).failure).to eq("db-1 is suspended: power it on or off first. Nothing was applied")
+      expect(apply!(change).failure).to eq("db-1 is suspended: power it on in ESXi first. Nothing was applied")
       esxi.state = nil
       expect(again!(change).failure).to eq("vSphere has no VM called db-1: nothing was applied")
       esxi.state = "poweredOn"

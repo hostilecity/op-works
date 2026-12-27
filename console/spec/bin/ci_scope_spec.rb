@@ -183,17 +183,61 @@ RSpec.describe "bin/ci-scope" do
   end
 
   describe "Infra CI" do
-    let(:every_job) { [ "Terraform fmt and validate", "Providers without a network", "Packer validate", "Hardening role in containers", "ansible-lint", "Volume scripts on real mounts", "PostgreSQL moved for real" ] }
+    let(:every_job) { [ "Terraform fmt and validate", "Providers without a network", "Packer validate", "Hardening role in containers", "Instance files in the inventory", "ansible-lint", "Volume scripts on real mounts", "PostgreSQL moved for real", "PostgreSQL's move cut off by a restart" ] }
+
+    def needs(*areas) = %w[terraform packer inventory ansible real].index_with { areas.include?(_1).to_s }
+
+    # The owner's, 2026-12-27: 23 minutes of PostgreSQL for a route.
+    it "runs no real machines for a change to an instance's services and tunnel files" do
+      ran(commit("README.md"), *every_job)
+      [ %w[tf-config/tenants/platform/.terraform.lock.hcl tf-config/tenants/platform/instance_tunnel.services.yml tf-config/tenants/platform/instance_tunnel.tunnel.tf], # pull request 628
+        %w[tf-config/tenants/platform/instance_tunnel.services.yml tf-config/tenants/platform/instance_tunnel.tunnel.tf] ].each do |files| # and 633
+        commit(*files)
+        expect(scope("infra-ci.yml")).to eq(needs("terraform", "inventory"))
+        git("reset", "-q", "--hard", "HEAD^")
+      end
+    end
+
+    it "counts no run as passing the real machines without each of them, nor the short check as ansible-lint's" do
+      real = every_job.last(3)
+      ran(commit("README.md"), *every_job)
+      ran(commit("ansible/roles/postgres/tasks/main.yml"), *(every_job - [ real.last ])) # the restart's was skipped
+      expect(scope("infra-ci.yml")).to eq(needs("real"))
+      ran(commit("tf-config/tenants/web/instance_web.services.yml"), "Terraform fmt and validate", "Providers without a network", "Instance files in the inventory", *real)
+      commit("docs/a.md")
+      expect(scope("infra-ci.yml")).to eq(needs)
+      commit("ansible/inventory.py")
+      ran(git("rev-parse", "HEAD"), "Instance files in the inventory", *real)
+      expect(scope("infra-ci.yml")).to eq(needs("ansible"))
+    end
+
+    it "runs the real machines for all of ansible/ and the collection's pin" do
+      ran(commit("README.md"), *every_job)
+      %w[ansible/roles/system_disk/files/opw-system-disk.py ansible/restore.yml ansible/tests/real_postgres_move.py ansible/ansible.cfg console/Dockerfile].each do |file|
+        commit(file)
+        expect(scope("infra-ci.yml")).to eq(needs("ansible", "real")), file
+        git("reset", "-q", "--hard", "HEAD^")
+      end
+    end
+
+    it "runs what reads an image's baseline: the test boot's user data, the image's own jobs and the check's tests" do
+      ran(commit("README.md"), *every_job)
+      { "images/check-baseline.py" => %w[terraform packer ansible], "images/baselines/ubuntu2604.yml" => %w[terraform packer ansible], "console/config/image_families.yml" => %w[ansible] }.each do |file, areas|
+        commit(file)
+        expect(scope("infra-ci.yml")).to eq(needs(*areas)), file
+        git("reset", "-q", "--hard", "HEAD^")
+      end
+    end
 
     it "runs only the jobs whose files changed, each since it last passed" do
       ran(commit("images/debian13.pkr.hcl"), *every_job)
       commit("tf-config/a.tf")
-      expect(scope("infra-ci.yml")).to eq("terraform" => "true", "packer" => "false", "ansible" => "false")
+      expect(scope("infra-ci.yml")).to eq(needs("terraform"))
       ran(git("rev-parse", "HEAD"), *every_job.first(2))
       commit("ansible/roles/docker/tasks/main.yml")
-      expect(scope("infra-ci.yml")).to eq("terraform" => "false", "packer" => "false", "ansible" => "true")
+      expect(scope("infra-ci.yml")).to eq(needs("ansible", "real"))
       commit("tf-config/tenants/web/instance_web.services.yml")
-      expect(scope("infra-ci.yml")).to eq("terraform" => "true", "packer" => "false", "ansible" => "true")
+      expect(scope("infra-ci.yml")).to eq(needs("terraform", "inventory", "ansible", "real"))
       commit(".github/workflows/infra-ci.yml")
       expect(scope("infra-ci.yml").values).to all(eq("true"))
     end
@@ -202,16 +246,16 @@ RSpec.describe "bin/ci-scope" do
       ran(commit("README.md"), *every_job)
       commit("console/app/a.rb")
       expect(scope("infra-ci.yml").values).to all(eq("false"))
-      ran(commit("ansible/roles/volumes/files/opw-volume.sh"), *every_job.last(3))
-      expect(scope("infra-ci.yml")).to eq("terraform" => "true", "packer" => "false", "ansible" => "false")
+      ran(commit("ansible/roles/volumes/files/opw-volume.sh"), *every_job.last(4))
+      expect(scope("infra-ci.yml")).to eq(needs("terraform"))
       ran(git("rev-parse", "HEAD"), *every_job)
       commit("images/scripts/base.sh")
-      expect(scope("infra-ci.yml")).to eq("terraform" => "false", "packer" => "true", "ansible" => "true")
+      expect(scope("infra-ci.yml")).to eq(needs("packer", "ansible"))
       ran(git("rev-parse", "HEAD"), *every_job)
       commit("docs/runbooks/firewall-cleanup.md")
       expect(scope("infra-ci.yml").values).to all(eq("false"))
       commit("docs/runbooks/firewall-cleanup/inventory.py")
-      expect(scope("infra-ci.yml")).to eq("terraform" => "false", "packer" => "false", "ansible" => "true")
+      expect(scope("infra-ci.yml")).to eq(needs("ansible"))
     end
   end
 

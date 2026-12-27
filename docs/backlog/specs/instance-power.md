@@ -30,7 +30,7 @@ One job type, `power`, built on Reboot's: `PowerRequest` and `Power` in `console
 
 **Stopped from the console** is `instances.stopped_at`, saved when the guest is asked. A start clears it. So does the first plan that sees the instance running, which the hourly plan does for one started in ESXi. One started and stopped again in ESXi between two plans stays marked.
 
-**While it is off** its services, backups and sizes aren't checked, and its last readings are grey with "Last read 2 hours ago, before it stopped". A disk warning from before stays. Backups that were due while it was off don't alert.
+**While it is off** its services, backups and sizes aren't checked, and its last readings are grey with "Last read 2 hours ago, before it stopped". What a services or backup check, or a restore test, found before the stop needs nobody until it is started: only its own page still shows it. A disk warning from before stays. Backups that were due while it was off don't alert.
 
 **A change that finds it off:** by the vSphere provider's source, a plan doesn't compare the power and every update ends with turning the instance on. After such an apply, whatever came of it, the worker stops it again, in a run of its own, once the change's other runs are done. The approval says "web-1 is off. It is turned on for this, then off again."
 

@@ -79,5 +79,5 @@ How it is built, which is design and not his decision:
 
 - **Why it is needed:** the decision above has every change begin with a commit. This one begins with a difference: something was changed outside the console, or `main` was edited and never applied. Until now that meant a `terraform apply` from a laptop, with none of the console's checks.
 - **The approval binds to the plan.** The apply plans `main` again and applies only the approved plan (FR-S.2).
-- **Safety refusals:** it never deletes, replaces or forgets anything; never creates an instance or a disk, which would come back empty; and doesn't change an instance that is off, which the provider would turn on.
+- **Safety refusals:** it never deletes, replaces or forgets anything; never creates an instance or a disk, which would come back empty; and doesn't change an instance that is suspended, which the provider would wake. One that is off is turned on by the provider and stopped again by the worker, as after any change ("Exception: stopping and starting an instance").
 - **`main` ahead of what was applied:** when no change of the console's is responsible, the plan includes it, and the change's page says so.

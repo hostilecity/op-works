@@ -25,4 +25,4 @@ shared:
       support_ends: 2031-05-31 # standard security maintenance, main only
       baseline_gate: true
       enabled: false # until UBI-GATES passes on the homelab; Build now works while it is off
-      fleet_agent_since: # set when fleet-cmdb releases its Ubuntu installer (#381)
+      fleet_agent_since: "0.2.0" # the first release whose installer accepts Ubuntu 26.04 (fleet-security #381)
