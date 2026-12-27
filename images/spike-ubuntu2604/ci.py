@@ -58,7 +58,7 @@ WANTED = {
 # The services that Ubuntu instances can have (UBI-ROLES), installed on the clone by the console's own playbook.
 SERVICES = ("Services on the clone, only asked in CI", ["services-check-first", "services-install", "services-again", "services-docker", "services-postgres", "services-backup", "services-after-restart"])
 WANTED |= {
-    "services-install": r"\d+ changed.* \(exit 0\)", "services-again": r"0 changed \(exit 0\)", "services-docker": r"https://download\.docker\.com/linux/ubuntu resolute ?, active, waits for the network: enabled$",
+    "services-install": r"\d+ changed.* \(exit 0\)", "services-again": r"0 changed \(exit 0\)", "services-docker": r"resolute https://download\.docker\.com/linux/ubuntu ?, active, waits for the network: enabled$",
     "services-postgres": r"PostgreSQL 17\.\d+ .*shop_production", "services-backup": r"timer active, age v?\d.*, jq-\d", "services-after-restart": r"PostgreSQL 17\.\d+ .*, failed units: none$",
 }
 

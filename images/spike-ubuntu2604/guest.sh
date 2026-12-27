@@ -242,9 +242,10 @@ services() {
   fact services-backup "timer $(systemctl is-active op-works-backup.timer), age $(age --version), $(jq --version)"
 }
 
+# open-vm-tools has no host here to talk to.
 services_restarted() {
   for _ in $(seq 24); do if postgres | grep -q '^PostgreSQL'; then break; fi; sleep 5; done
-  fact services-after-restart "$(postgres), failed units: $(systemctl --failed --no-legend --plain | cut -d' ' -f1 | grep . || echo none)"
+  fact services-after-restart "$(postgres), failed units: $(systemctl --failed --no-legend --plain | cut -d' ' -f1 | grep -v '^open-vm-tools' || echo none)"
 }
 
 case ${1:-} in
