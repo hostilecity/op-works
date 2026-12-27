@@ -23,15 +23,15 @@ class BackupChecksJob < ApplicationJob
   private
 
   # By the last try, also one that couldn't begin and so found nothing, or it would be tried again every hour. A policy never
-  # checked waits for the daily check, as its instance may still be being set up, and for the hours that an instance's start
-  # can hold that one back.
+  # checked waits for the day's check, or for the first hour after it that its instance has it and has run for a while.
   def check_due?(row, now: Time.current.utc)
     return false if @started.include?(row.name)
 
     daily = now.change(hour: 6, min: 10)
-    tried_at = last_try(row) or return now >= daily && now < daily + 3.hours
+    deadline = BackupDeadline.new(tenant: row.tenant, name: row.name, inputs: row.services["backup_agent"].to_h, now:)
+    tried_at = last_try(row) or return now >= daily && !deadline.unsettled?
     daily -= 1.day if daily > now
-    tried_at < daily || BackupDeadline.new(tenant: row.tenant, name: row.name, inputs: row.services["backup_agent"].to_h, now:).unchecked?(tried_at)
+    tried_at < daily || deadline.unchecked?(tried_at)
   end
 
   def last_try(row)

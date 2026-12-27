@@ -24,10 +24,12 @@ class BackupDeadline
   # Whether a check from checked_at was too early to say anything of that run.
   def unchecked?(checked_at) = due.present? && checked_at < due + MARGIN
 
+  # Whether main has services that the instance hasn't got yet.
+  def unsettled? = changes.pending.where.not(merge_sha: nil).exists?
+
   private
 
-  def changed_since?(time)
-    changes = ChangeRequest.where(kind: "services", target_path: Generated::ServicesFile.path_for(@tenant, @name))
-    changes.pending.where.not(merge_sha: nil).exists? || changes.where(state: "applied").exists?(updated_at: time..)
-  end
+  def changes = ChangeRequest.where(kind: "services", target_path: Generated::ServicesFile.path_for(@tenant, @name))
+
+  def changed_since?(time) = unsettled? || changes.where(state: "applied").exists?(updated_at: time..)
 end

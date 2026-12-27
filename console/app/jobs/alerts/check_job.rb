@@ -71,10 +71,12 @@ module Alerts
     def check_backups(now)
       raised = []
       InstanceService.where(state: "generated").where("services ? 'backup_agent'").pluck(:tenant, :name).each do |tenant, name|
-        next unless Instance.current.exists?(tenant:, name:)
+        next unless (instance = Instance.current.find_by(tenant:, name:))
 
         status = BackupCheck.latest(tenant, name, "status")
-        if status && status.state.in?(%w[problem failed])
+        if status&.overtaken?(instance)
+          Alerts.resolve!(key: "backups.#{name}", body: "#{name} #{instance.running? ? 'was started' : 'is stopped'}. Its backups are checked again once it has run for #{BackupDeadline::MARGIN.inspect}.", now:)
+        elsif status && status.state.in?(%w[problem failed])
           raised << key = "backups.#{name}"
           Alerts.raise!(key:, now:, subject: "#{name}: backups need attention", body: "#{status.summary}\n\n#{status.problems.map { "- #{_1}" }.join("\n")}\n\nSee #{name}'s Backups card.".squeeze("\n"))
         end

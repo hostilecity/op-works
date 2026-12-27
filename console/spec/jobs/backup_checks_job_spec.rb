@@ -63,16 +63,18 @@ RSpec.describe BackupChecksJob do
       expect(checks).to eq([ 6 ]) # a Tuesday
     end
 
-    it "is the daily one alone for a policy never checked, or changed since its run" do
+    it "is the daily one alone for a policy changed since its run, and for one never checked, the first after 06:10 that its instance has it" do
       services("fleet", { "backup_agent" => policy.merge("at" => "12:00") })
-      travel_to(midnight + 15.hours)
-      allow(Runs).to receive(:check_backups!)
-      described_class.perform_now
-      expect(Runs).not_to have_received(:check_backups!)
-
       path = Generated::ServicesFile.path_for("legacy/fleet", "fleet")
       ChangeRequest.new(root: "legacy/fleet", kind: "services", title: "x", state: "applied", files: [], target_path: path, updated_at: midnight + 13.hours, **ChangeRequest.requested_by(operator)).save!(validate: false)
       expect(checks).to eq([ 6 ])
+
+      BackupCheck.delete_all
+      expect(checks(checked: nil)).to eq([ 6 ])
+      BackupCheck.delete_all
+      change = ChangeRequest.last
+      change.update_columns(state: "failed", merge_sha: "c" * 40)
+      expect(checks(checked: nil)).to eq([])
     end
 
     # One that couldn't begin (no credential, a stopped worker) records nothing.
@@ -104,6 +106,7 @@ RSpec.describe BackupChecksJob do
 
       { "Start" => -> { ran("power", { "instance" => "fleet", "turn" => "on" }, power: { "asked_at" => at.iso8601 }) },
         "a reboot" => -> { ran("reboot", { "instance" => "fleet" }, reboot: { "asked_at" => at.iso8601 }) },
+        "a change that turned it on and stops it again" => -> { ran("power", { "instance" => "fleet", "turn" => "off", "change_request" => 1 }) },
         "a rebuild" => -> { changed("rebuild") },
         "a change that turned it off and on" => -> { changed("resize", needs_power_off: true) },
         "a change of another's that did" => -> { changed("put_back", name: "web", plan_hash: "a" * 64, plan_summary: { "plan_hash" => "a" * 64, "power_off" => %w[fleet] }) } }.each do |what, start|
@@ -121,9 +124,14 @@ RSpec.describe BackupChecksJob do
         expect(checks).to eq([ 6 ])
       end
 
-      it "holds back the first check of a policy too, not past the morning" do
-        ran("reboot", { "instance" => "fleet" }, reboot: { "asked_at" => at.iso8601 })
-        expect(checks(checked: nil)).to eq([ 7 ])
+      it "waits while a change still owes it a stop" do
+        Instance.sole.update!(stop_owed_for: 1)
+        expect(checks).to eq([])
+      end
+
+      it "holds back the first check of a policy too, whenever it ended" do
+        ran("reboot", { "instance" => "fleet" }, reboot: { "asked_at" => at.iso8601 }, finished_at: midnight + 6.5.hours)
+        expect(checks(checked: nil)).to eq([ 9 ])
       end
     end
   end
