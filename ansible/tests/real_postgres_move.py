@@ -615,10 +615,10 @@ class RealMoveTest(unittest.TestCase):
 
 
 def main(part=None):
-    """The part's tests, or all of them. A part that isn't one stops here: no tests at all would pass."""
+    """The part's tests, or all of them. A part that isn't one stops here. No tests at all, or one left out, isn't a pass."""
     names = PARTS[part] if part else unittest.TestLoader().getTestCaseNames(RealMoveTest)
     done = unittest.TextTestRunner(verbosity=2).run(unittest.TestSuite(RealMoveTest(name) for name in names))
-    return 0 if done.wasSuccessful() and done.testsRun == len(names) else 1
+    return 0 if names and done.wasSuccessful() and not done.skipped and done.testsRun == len(names) else 1
 
 
 if __name__ == "__main__":

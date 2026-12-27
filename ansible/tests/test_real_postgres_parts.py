@@ -14,6 +14,10 @@ TESTS = unittest.TestLoader().getTestCaseNames(real.RealMoveTest)
 
 
 class PartsTest(unittest.TestCase):
+    def test_its_tests_are_all_in_one_class(self):
+        classes = [name for name, found in vars(real).items() if isinstance(found, type) and issubclass(found, unittest.TestCase)]
+        self.assertEqual(classes, ["RealMoveTest"])  # main runs no other
+
     def test_every_test_is_in_a_part_and_in_the_classs_order(self):
         self.assertEqual(sorted({name for part in real.PARTS.values() for name in part}), sorted(TESTS))
         for part, names in real.PARTS.items():
@@ -40,6 +44,12 @@ class PartsTest(unittest.TestCase):
             self.assertEqual((real.main(), ran), (0, TESTS))
             self.assertRaises(KeyError, real.main, "kills")
             with mock.patch.object(real.RealMoveTest, real.PARTS["size and waiting"][-1], lambda one: one.fail("no")):
+                self.assertEqual(real.main("size and waiting"), 1)
+            with mock.patch.object(real.RealMoveTest, real.PARTS["size and waiting"][-1], lambda one: one.skipTest("no")):
+                self.assertEqual(real.main("size and waiting"), 1)
+            with mock.patch.object(real.RealMoveTest, "setUpClass", mock.Mock(side_effect=unittest.SkipTest("no"))):
+                self.assertEqual(real.main("size and waiting"), 1)
+            with mock.patch.dict(real.PARTS, {"size and waiting": []}):
                 self.assertEqual(real.main("size and waiting"), 1)
 
 
