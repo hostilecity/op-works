@@ -119,7 +119,7 @@ class ServiceCatalog
       return "Not available on #{found&.label || family} yet" unless platforms.include?(family)
       return nil unless family_gate
 
-      "No agent release supports #{found&.label || family} yet" if found.nil? || found.fleet_agent_since.nil?
+      "No agent release supports #{found.label} yet" if found.fleet_agent_since.nil?
     end
 
     def card? = part_of.nil?

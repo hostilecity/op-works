@@ -554,7 +554,7 @@ RSpec.describe "Request instance", :request_steps, :signed_in, type: :request do
       stub_const("VmRequest::FAMILY", "ubuntu2604")
       show_services!
       expect(page.at_css("#vm_request_services_fleet_agent")["disabled"]).to eq("disabled")
-      expect(page.at_css(".pk.gated").text.squish).to include("Not offered", "No agent release supports Ubuntu 26.04 LTS yet.")
+      expect(page.css(".pk.gated").map { _1.text.squish }).to include(a_string_including("Not offered", "No agent release supports Ubuntu 26.04 LTS yet."), a_string_including("Plausible", "Not available on Ubuntu 26.04 LTS yet."))
       ask(services: cards("fleet_agent", "docker"))
       expect(ChangeRequest.sole.services_file["services"]).to eq("docker" => {}) # never chosen
     end

@@ -227,6 +227,26 @@ hardened() {
   fact hardened-time "chrony $(systemctl is-active chrony 2> /dev/null), systemd-timesyncd $(systemctl is-active systemd-timesyncd 2> /dev/null)"
 }
 
+# Docker Hub refuses GitHub's runners at times. Before Docker is installed: it reads this at its first start.
+mirror() {
+  mkdir -p /etc/docker
+  echo '{"registry-mirrors": ["https://mirror.gcr.io"]}' > /etc/docker/daemon.json
+}
+
+postgres() { docker exec postgres psql -U postgres -Atc 'select version()' -c 'select datname from pg_database' 2>&1; }
+
+# Once the console's own playbook has installed them (UBI-ROLES).
+services() {
+  fact services-docker "$(sed -n 's/^\(URIs\|Suites\): *//p' /etc/apt/sources.list.d/docker.sources | tr '\n' ' '), $(systemctl is-active docker), waits for the network: $(systemctl is-enabled systemd-networkd-wait-online.service)"
+  fact services-postgres "$(postgres)"
+  fact services-backup "timer $(systemctl is-active op-works-backup.timer), age $(age --version), $(jq --version)"
+}
+
+services_restarted() {
+  for _ in $(seq 24); do if postgres | grep -q '^PostgreSQL'; then break; fi; sleep 5; done
+  fact services-after-restart "$(postgres), failed units: $(systemctl --failed --no-legend --plain | cut -d' ' -f1 | grep . || echo none)"
+}
+
 case ${1:-} in
   findings) findings > "$DIR/findings.txt" 2>&1; chmod 0644 "$DIR/findings.txt" ;;
   scripts) { base; generalize; } > "$DIR/scripts.txt" 2>&1; chmod 0644 "$DIR/scripts.txt" ;;
@@ -234,5 +254,8 @@ case ${1:-} in
   generalize) generalize >> "$DIR/scripts.txt" 2>&1 ;;
   clone) clone ;;
   hardened) hardened ;;
-  *) echo "Usage: guest.sh findings|scripts|base|generalize|clone|hardened" >&2; exit 2 ;;
+  mirror) mirror ;;
+  services) services ;;
+  services_restarted) services_restarted ;;
+  *) echo "Usage: guest.sh findings|scripts|base|generalize|clone|hardened|mirror|services|services_restarted" >&2; exit 2 ;;
 esac
