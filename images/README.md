@@ -55,7 +55,7 @@ The console records the build's facts on its Images page: the Debian release, th
 
 **A worker stopped mid-build** (killed, or the host went down) leaves its build VM on the host, named after the image version (`debian13-<year>-w<week>`). Delete it in the ESXi host client. The console fails that build's image, and removes its partial output when the worker starts again.
 
-**The test boot** (P3-GATES, ADR 0014): after the build, the worker makes a throwaway VM, `test-<image version>`, from the OVA with `tf-config/test-boot`, reads the gates it reports through guestinfo, and destroys it. A worker stopped during the test, or the network check, leaves that VM: delete it in the ESXi host client too. A build whose test VM couldn't be destroyed fails, saying so.
+**The test boot** (P3-GATES, ADR 0014): after the build, the worker makes a throwaway VM, `test-<image version>`, from the OVA with `tf-config/test-boot`, reads the gates it reports through guestinfo, and destroys it. That includes the baseline gate (UBI-GATES): `check-baseline.py` compares the VM with `baselines/<family>.yml`, a copy of fleet-security's baseline, and `baseline_gate` in `console/config/image_families.yml` says whether a difference fails the build. Neither file is in an image. A worker stopped during the test, or the network check, leaves that VM: delete it in the ESXi host client too. A build whose test VM couldn't be destroyed fails, saying so.
 
 ## Ubuntu 26.04 (UBI-TEMPLATE)
 

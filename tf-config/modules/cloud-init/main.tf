@@ -100,6 +100,7 @@ locals {
     server_url    = var.fleet_server_url
   }) : ""
 
+  # Compressed below: what the host gives the guest in one value has a limit of 64 KB.
   baseline = local.test ? var.test_baseline : null
 }
 
@@ -114,7 +115,6 @@ output "guestinfo" {
       admin_user              = var.admin_user
       ssh_keys                = var.ssh_keys
       fleet_verify_script_b64 = local.verify_script == "" ? "" : base64encode(local.verify_script)
-      # Compressed: what the host gives the guest in one value has a limit of 64 KB.
       baseline_script_gz      = local.baseline == null ? "" : base64gzip(local.baseline.script)
       baseline_expected_gz    = local.baseline == null ? "" : base64gzip(local.baseline.expected)
       volume_script_b64       = local.volume_script_b64

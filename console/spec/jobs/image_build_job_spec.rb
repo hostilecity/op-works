@@ -111,7 +111,7 @@ RSpec.describe Runs::ImageBuildJob do
     expect(log).not_to include("vsphere-#{'p' * 20}", build["env"]["PKR_VAR_build_password"])
     expect(log).to include("Building debian13-2026-w48.", "Debian 13.2.0:", "Packed debian13-2026-w48:", "Test boot: creating test-debian13-2026-w48",
                            "Test boot: test-debian13-2026-w48 removed.", "Built debian13-2026-w48: it passed every gate.")
-    expect(image).to have_attributes(gates: Runs::ImageBuildJob::GATES.keys.index_with { "ok" }, failed_gate: nil)
+    expect(image).to have_attributes(gates: Runs::ImageBuildJob::GATES.except("baseline").keys.index_with { "ok" }, failed_gate: nil)
     expect(log).not_to include("couldn't read") # every read answered
     apply, destroy = tool_calls("terraform", "apply").sole, tool_calls("terraform", "destroy").sole
     expect(apply["dir"]).to end_with("/repo/tf-config/test-boot")
@@ -384,6 +384,8 @@ RSpec.describe Runs::ImageBuildJob do
     end
 
     def build = Image.build!(family: "ubuntu2604", actor: operator).tap { described_class.perform_now(_1.id) }.reload
+
+    let(:passing) { %({"started":"ok","cloud_init":"ok","disk":"ok","agent":"ok","baseline":"ok"}) }
 
     before do
       stub_const("Runs::ImageSource::Ubuntu::FINGERPRINT", "6DB53019418D436D0C1FE3A0EF67AF19097A0424")
@@ -814,6 +816,60 @@ RSpec.describe Runs::ImageBuildJob do
       described_class.perform_now(run.id)
       expect(image.failed_gate).to eq("cleanup")
       expect(lines(run).join("\n")).to include("Test boot: terraform destroy stopped (Failure).")
+    end
+
+    describe "the baseline gate (UBI-GATES)" do
+      let(:said) { "snapd installed; source resolute-backports from archive.ubuntu.com" }
+      let(:passing) { { started: "ok", cloud_init: "ok", disk: "ok", agent: "ok", baseline: said }.to_json }
+
+      before do
+        FileUtils.mkdir_p(fake.join("files/images/baselines"))
+        fake.join("files/images/baselines/debian13.yml").write("# the baseline\n")
+      end
+
+      it "never fails a family that has it off: the log says what differs, and the image has no such gate" do
+        described_class.perform_now(run.id)
+        expect(run.reload.state).to eq("succeeded")
+        expect(image).to have_attributes(state: "built", failed_gate: nil, gates: { "boots" => "ok", "cloud_init" => "ok", "disk" => "ok", "agent" => "ok", "cleanup" => "ok" })
+        expect(lines(run)).to include("Test boot: Debian 13's baseline: #{said}. This check can't fail a Debian 13 build yet.")
+        expect(tool_calls("terraform", "apply").sole["args"]).to include("-var=baseline=debian13")
+      end
+
+      it "leaves such a family alone when the check broke, or main has no baseline for it" do
+        allow_any_instance_of(VsphereGuestinfo).to receive(:read).and_return(VsphereGuestinfo::Reading.new(tools_running: true, values: { "guestinfo.opworks.test" => passing.sub(/"baseline":"[^"]*"/, '"baseline":7') }))
+        fake.join("files/images/baselines/debian13.yml").delete
+        described_class.perform_now(run.id)
+        expect(image.state).to eq("built")
+        expect(tool_calls("terraform", "apply").sole["args"].grep(/baseline/)).to be_empty
+      end
+
+      context "with it on" do
+        before { allow(ImageFamilies).to receive(:all).and_return("debian13" => ImageFamilies.fetch("debian13").with(baseline_gate: true)) }
+
+        it "fails an image that differs, naming what was found" do
+          described_class.perform_now(run.id)
+          expect(image).to have_attributes(state: "failed", failed_gate: "baseline", failed_gate_label: "Baseline", failure: "failed the Baseline gate: #{said}.")
+          expect(image.gates).to include("agent" => "ok", "baseline" => said, "cleanup" => "ok")
+        end
+
+        it "fails one whose test boot says nothing of it, and passes one that matches" do
+          allow_any_instance_of(VsphereGuestinfo).to receive(:read).and_return(VsphereGuestinfo::Reading.new(tools_running: true, values: { "guestinfo.opworks.test" => %({"cloud_init":"ok","disk":"ok","agent":"ok"}) }))
+          described_class.perform_now(run.id)
+          expect(image.failure).to eq("failed the Baseline gate: not reported.")
+          Image.delete_all
+          allow_any_instance_of(VsphereGuestinfo).to receive(:read).and_return(VsphereGuestinfo::Reading.new(tools_running: true, values: { "guestinfo.opworks.test" => passing.sub(said, "ok") }))
+          described_class.perform_now(Image.build!(family: "debian13", actor: operator).id)
+          expect(Image.sole).to have_attributes(state: "built", gates: include("baseline" => "ok"))
+        end
+      end
+    end
+
+    it "passes an image whose cloud-init finished with warnings, and records them" do
+      warned = %({"started":"ok","cloud_init":"ok","disk":"ok","agent":"ok","warnings":"a key is deprecated"})
+      allow_any_instance_of(VsphereGuestinfo).to receive(:read).and_return(VsphereGuestinfo::Reading.new(tools_running: true, values: { "guestinfo.opworks.test" => warned }))
+      described_class.perform_now(run.id)
+      expect(image).to have_attributes(state: "built", gates: include("cloud_init" => "ok", "warnings" => "a key is deprecated"))
+      expect(lines(run)).to include("Test boot: cloud-init finished with warnings: a key is deprecated.")
     end
 
     it "refuses a repository without the test boot root" do

@@ -31,6 +31,12 @@ stops() {
   said=$1; shift
   if try "$@" || ! grep -qF "$said" /tmp/role.log; then cat /tmp/role.log; echo "It didn't stop with: $said"; exit 1; fi
 }
+# What the test boot's baseline gate (UBI-GATES) says here.
+baseline() {
+  python3 -c 'import json, sys, yaml; json.dump(yaml.safe_load(open(sys.argv[1])), open("/tmp/baseline.json", "w"))' "/images/baselines/$1.yml"
+  said=$(python3 -I /images/check-baseline.py /tmp/baseline.json) || true
+  echo "Baseline gate, $1: $said"
+}
 installed() { dpkg-query -W -f='${db:Status-Status} ${Package}\n' "$@" 2> /dev/null | sed -n 's/^installed //p'; }
 unwanted='snapd lxd-installer ufw multipath-tools open-iscsi apport landscape-common'
 kept='apparmor chrony cloud-init curl minisign needrestart netplan.io openssh-server sudo ubuntu-pro-client unattended-upgrades'
@@ -50,6 +56,8 @@ if grep -q '^ID=ubuntu$' /etc/os-release; then
   dpkg-deb --build /tmp/kernel /tmp/kernel.deb > /dev/null
   # shellcheck disable=SC2086
   echo "Installed as by the installer: $(installed ubuntu-server $unwanted $kept | tr '\n' ' ')"
+  baseline ubuntu2604
+  case $said in 'snapd installed; '*"needrestart's mode is u, from its apt hook"*) ;; *) echo "The baseline gate didn't say what is wrong before the role: $said"; exit 1 ;; esac
   stops 'would also remove ubuntu-server. Nothing was removed.' -e '{"harden_ubuntu_kept_packages": ["ubuntu-server"]}'
   [ -n "$(installed snapd)" ] || { echo "It removed something before it stopped."; exit 1; }
   stops 'with no -hwe- package: neither is installed'
@@ -70,7 +78,16 @@ esac
 got=$(apt-config dump | sed -n 's/^Unattended-Upgrade::\(Origins-Pattern\|Allowed-Origins\):: "\(.*\)";$/\2/p')
 [ "$got" = "$want" ] || { echo "Updates would come from: $got"; exit 1; }
 echo "$PRETTY_NAME: applied, unchanged the second time, updates from $got"
-[ "$ID" = ubuntu ] || exit 0
+baseline "$ID$(echo "$VERSION_ID" | tr -d .)"
+if [ "$ID" = debian ]; then
+  [ "$said" = ok ] || exit 1
+  echo 'deb http://deb.debian.org/debian sid main' > /etc/apt/sources.list.d/other.list
+  baseline debian13
+  [ "$said" = 'source sid from deb.debian.org' ] || exit 1
+  exit 0
+fi
+# Here that is only what a container hasn't: a running systemd, a swap file of its own and AppArmor.
+case $said in *source* | *snap* | *needrestart* | *linux* | *"updates from"* | *Pro* | *"couldn't read"*) exit 1 ;; esac
 
 # What only Ubuntu has (tasks/ubuntu.yml), as fleet-security reads it.
 is() { [ "$2" = "$3" ] || { printf '%s:\n%s\nwanted:\n%s\n' "$1" "$2" "$3"; exit 1; }; echo "$1: $(printf '%s' "$2" | tr '\n' ' ')"; }

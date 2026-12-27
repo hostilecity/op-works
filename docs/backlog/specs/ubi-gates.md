@@ -20,14 +20,26 @@ Implementation details for the GitHub issue with this key. Requirements: FR-8.4,
   - **Debian:** its package sources match fleet-cmdb's `debian-13.yml` (the suites, the components, and the hosts Debian's archive and the two vendor repositories use).
 
   Each failure names the check and what it found: "snapd installed", or "source resolute-backports".
+  What isn't read as it must be, such as a sources file with a line it doesn't know, is a difference too.
 - **`check-clone.sh`** branches on `os-release` for the checks that differ by distribution: the build user's removal unit, and the netplan file instead of `/etc/network/interfaces`.
 - **The Images page** shows the baseline gate with the other gates (UBI-MOCKUPS).
+
+## Where it is
+
+- `images/check-baseline.py` is the check, and `images/baselines/<family>.yml` what it compares with: fleet-cmdb's values, and under `system:` those it has beside its package sources, with this repository's own (swap, where updates install from).
+- `baseline_gate` in `console/config/image_families.yml` turns the gate on: true for Ubuntu, false for Debian. Off, the check still runs and the build's log says what it found, so one weekly build shows whether Debian can have it on.
+- Infra CI runs the check in a Debian and an Ubuntu container, before and after the hardening role. The Ubuntu spike's workflow runs it on a clone of an image built from the template, and again once snapd and backports are put back.
+
+## What only the ESXi host can prove
+
+- That the user data, now about a third larger, reaches the VM through the host's guestinfo.
+- The recorded builds under Test notes.
 
 ## Edge cases
 
 - **`cloud-init status`.** On 26.04 it may report `degraded done` for deprecation warnings. The `cloud_init` gate passes on `done` and fails on `error`. `degraded` passes with its warnings recorded on the image, so a real failure is never hidden as a warning; UBI-SPIKE says which warnings to expect.
 - **NTS without egress.** If chrony can't reach its sources, the clock may be wrong when the agent gate checks a signature. The gate's failure message says to check the time source (OQ-13).
-- **The baseline copy.** The gate's copy of fleet-cmdb's baseline is a file here (`images/baselines/<family>.yml`), synchronised by hand with fleet-cmdb's file (UBI-FLEET). A test asserts that each family's file names fleet-cmdb's file and the commit it was last compared with.
+- **The baseline copy.** The gate's copy of fleet-cmdb's baseline is a file here (`images/baselines/<family>.yml`), synchronised by hand with fleet-cmdb's file (UBI-FLEET). A test asserts that each family has one, and that it names fleet-cmdb's file and the commit it was last compared with.
 - **A Debian image that fails the new gate.** Its current build fails the gate if its sources differ from fleet-cmdb's file. That is found, and fixed in UBI-HARDEN, before the gate is turned on for Debian. The gate is turned on per family by a flag in `config/image_families.yml`, so Debian's weekly builds never fail on the day it lands.
 
 ## Test notes

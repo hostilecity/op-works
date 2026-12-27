@@ -8,9 +8,12 @@ module ImageFamilies
   BUILDS = %w[debian ubuntu].freeze
   VERSION_NUMBER = /\A\d+\.\d+\.\d+\z/
 
-  Family = Data.define(:key, :label, :os, :release, :guest_id, :template, :support_ends, :enabled, :fleet_agent_since, :free_needed_gb) do
+  Family = Data.define(:key, :label, :os, :release, :guest_id, :template, :support_ends, :enabled, :fleet_agent_since, :free_needed_gb, :baseline_gate) do
     # On: built every Sunday, watched by the alerts, and its images can be promoted and used.
     def enabled? = enabled
+
+    # Whether an image that differs from the family's baseline fails its build (UBI-GATES). Off, the build's log says what differs.
+    def baseline_gate? = baseline_gate
 
     # What the worker can build when asked, on or off.
     def buildable? = BUILDS.include?(os)
@@ -79,6 +82,7 @@ module ImageFamilies
     bad.("guest_id must be a vSphere guest ID") unless Generated::InstanceFile::GUEST_ID.match?(values[:guest_id].to_s)
     bad.("template must be a .pkr.hcl file in images/, or in a folder there") unless values[:template].to_s.match?(%r{\A([a-z0-9_-]+/)?[a-z0-9_-]+\.pkr\.hcl\z})
     bad.("enabled must be true or false") unless [ true, false ].include?(values[:enabled])
+    bad.("baseline_gate must be true or false") unless [ true, false ].include?(values[:baseline_gate])
     support = values[:support_ends]
     support = Date.iso8601(support.to_s) unless support.is_a?(Date)
     since = values[:fleet_agent_since]
@@ -87,7 +91,7 @@ module ImageFamilies
     bad.("label and release are required") if values[:label].to_s.strip.empty? || values[:release].to_s.strip.empty?
 
     Family.new(key:, label: values[:label].to_s, os: values[:os].to_s, release: values[:release].to_s, guest_id: values[:guest_id].to_s,
-               template: values[:template].to_s, support_ends: support, enabled: values[:enabled], fleet_agent_since: since&.to_s, free_needed_gb: values[:free_needed_gb])
+               template: values[:template].to_s, support_ends: support, enabled: values[:enabled], fleet_agent_since: since&.to_s, free_needed_gb: values[:free_needed_gb], baseline_gate: values[:baseline_gate])
   rescue Date::Error
     raise ArgumentError, "config/image_families.yml #{key}: support_ends must be a date (YYYY-MM-DD)"
   end

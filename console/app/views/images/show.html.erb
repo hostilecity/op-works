@@ -30,7 +30,7 @@
         <%# The CIS-aligned role runs inside the build (P3-HARDEN, roles/harden); its package list shows whether it ran. %>
         <li><span>Harden <small>CIS-aligned role</small></span> <%= @image.built? && !@image.hardened? ? tag.span("Not in this build", class: "none") : image_step(@image, ("ok" if @image.hardened?), ok: "Applied") %></li>
         <%# No scan step: hardening and vulnerability results are fleet-cmdb's, for the VMs it tracks (owner, 2026-12-06; FR-3.2). %>
-        <% Runs::ImageBuildJob::GATES.each do |key, label| %>
+        <% @image.gate_labels.each do |key, label| %>
           <li><span><%= label %></span> <%= image_step(@image, @image.gates[key]) %></li>
         <% end %>
       </ul>

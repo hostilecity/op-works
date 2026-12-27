@@ -84,6 +84,19 @@ RSpec.describe "Images", :signed_in, type: :request do
     expect(page.text).not_to include("Applied")
   end
 
+  it "shows the baseline gate with the others, only for a family that has it (UBI-GATES)" do
+    checks = ->(image) { get(image_path(image)) && page.css(".img-steps li").map { _1.text.squish } }
+    built, ubuntu = %w[debian13 ubuntu2604].map do |family|
+      Image.create!(family:, version: "#{family}-2026-w47", state: "building", build_run: Image.build!(family:, actor: operator))
+    end
+    expect(checks.call(built).grep(/Baseline/)).to be_empty
+    expect(checks.call(ubuntu)[-2..]).to eq([ "Baseline With the build", "Test instance removed With the build" ])
+    ubuntu.update!(state: "failed", failed_gate: "baseline", failure: "failed the Baseline gate: snapd installed.", gates: Runs::ImageBuildJob::GATES.keys.index_with { "ok" }.merge("baseline" => "snapd installed"))
+    expect(checks.call(ubuntu)[-2..]).to eq([ "Baseline Failed snapd installed", "Test instance removed Passed" ])
+    get images_path(family: "ubuntu2604")
+    expect(page.text.squish).to include("Failed the Baseline gate: snapd installed.")
+  end
+
   it "shows a card per family, each with its own Build now and state (ADR 0020)" do
     ubuntu = ImageFamilies.fetch("ubuntu2604")
     allow(ImageFamilies).to receive(:all).and_return(ImageFamilies.all.merge("ubuntu2604" => ubuntu.with(enabled: true)))
