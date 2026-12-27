@@ -168,6 +168,13 @@ class Image < ApplicationRecord
   # nftables, and the list is taken after it. Builds from before the role have neither (review R94-5).
   def hardened? = built? && %w[auditd nftables].all? { |name| package_list.any? { _1.start_with?("#{name} ") } }
 
+  # The gates it is held to, by their names on the page. The baseline gate is only for a family that has it on, and stays on
+  # the page of an image it was recorded on.
+  def gate_labels
+    held = gates.key?("baseline") || (gates.empty? && ImageFamilies[family]&.baseline_gate?)
+    held ? Runs::ImageBuildJob::GATES : Runs::ImageBuildJob::GATES.except("baseline")
+  end
+
   # The gate that failed, by its name on the page, or nil.
   def failed_gate_label = failed_gate && Runs::ImageBuildJob::GATES[failed_gate]
 

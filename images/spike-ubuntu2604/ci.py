@@ -36,7 +36,7 @@ LEASES = OUT / "leases"
 MACS = {"build": "00:50:56:00:00:01", "clone": "00:50:56:00:00:02"}
 BUILD_DISK_GB = 15  # as both templates'
 INSTALL_WAIT = 30 * 60
-QUESTION = ("Only asked in CI", ["installed-from", "autoinstall-asked", "packer-first-sign-in", "first-boot-wait", "wait-without-result", "live-ssh-port", "live-address", "shutdown-command", "clone-test-boot", "clone-user-data", "check-clone", "build-hardening", "hardened-restart", "hardened-updates", "hardened-firewall", "hardened-sources", "hardened-prompt", "hardened-unwanted", "hardened-snaps",
+QUESTION = ("Only asked in CI", ["installed-from", "autoinstall-asked", "packer-first-sign-in", "first-boot-wait", "wait-without-result", "live-ssh-port", "live-address", "shutdown-command", "clone-test-boot", "clone-baseline", "broken-baseline", "clone-user-data", "check-clone", "build-hardening", "hardened-restart", "hardened-updates", "hardened-firewall", "hardened-sources", "hardened-prompt", "hardened-unwanted", "hardened-snaps",
                                   "hardened-needrestart", "hardened-news", "hardened-umask", "hardened-pwquality", "hardened-kept", "hardened-time", "hardened-again",
                                   "sources-preserved", "sources-no-file", "pro-attach-assume-yes", "pro-attach-options", "pro-detach-assume-yes"])
 
@@ -45,7 +45,9 @@ WANTED = {
     "first-boot-wait": r".*after it the last stage was (active|inactive) and had written its result", "base.sh": "ran to its end", "generalize.sh": "ran to its end", "network-after-generalize": "set up by",
     "wait-without-result": "the script waits for it", "time-after-base": r"chrony active, systemd-timesyncd (inactive|none)?$", "image-hostname": "localhost$", "image-netplan-files": r"01-homelab\.yaml$", "image-netplan-has-mac": "no$", "build-swap-img": "no$",
     "image-cloud-files": r"(?!.*(99-installer|subiquity|curtin)).*\b90-apt-sources\.cfg\b", "kernel-hwe": "no$", "active-swap": "none$", "shutdown-command": "the build user's password", "clone-interface": "en",
-    "clone-datasource": "vmware$", "clone-boot": "cloud-init ended well", "clone-build-user": "removed", "clone-test-boot": r'\{"started":"ok","cloud_init":"ok","disk":"ok",', "clone-user-data": ".*wrote over it", "check-clone": "passes",
+    "clone-datasource": "vmware$", "clone-boot": "cloud-init ended well", "clone-build-user": "removed", "clone-test-boot": r'\{"started":"ok","cloud_init":"ok","disk":"ok",', "clone-user-data": ".*wrote over it",
+    # The baseline gate (UBI-GATES), as the test boot reports it, and once somebody has put back what it is there to find.
+    "clone-baseline": "ok$", "broken-baseline": r"snapd installed; .*source resolute-backports from archive\.ubuntu\.com", "check-clone": "passes",
     "clone-time": ".*chrony active", "sources-preserved": "as the image had them",
     # Hardened as it is built (UBI-HARDEN): on its clone the role finds nothing to change, at first and after a restart.
     "build-hardening": "ran to its end", "purge-takes-needed": "none$", "hardening": r"0 tasks failed, 0 changed \(exit 0\)", "hardened-again": r"0 changed \(exit 0\)", "hardened-restart": "it came back",
@@ -380,7 +382,9 @@ def guestinfo():
     """What a new VM gets, from the console's own module, in the image test boot's mode (ADR 0014)."""
     root = OUT / "guestinfo"
     root.mkdir(exist_ok=True)
-    module = {"source": "../../../../tf-config/modules/cloud-init", "hostname": "spike-ci", "ssh_keys": [(OUT / "key.pub").read_text().strip()], "test_disk_gb": spike.CLONE_DISK_GB}
+    module = {"source": "../../../../tf-config/modules/cloud-init", "hostname": "spike-ci", "ssh_keys": [(OUT / "key.pub").read_text().strip()], "test_disk_gb": spike.CLONE_DISK_GB,
+              # As tf-config/test-boot gives them.
+              "test_baseline": {"script": "${file(\"%s\")}" % (REPO / "images/check-baseline.py"), "expected": "${jsonencode(yamldecode(file(\"%s\")))}" % (REPO / "images/baselines/ubuntu2604.yml")}}
     (root / "main.tf.json").write_text(json.dumps({"module": {"cloud_init": module}, "output": {"guestinfo": {"value": "${module.cloud_init.guestinfo}", "sensitive": True}}}))
     for command in (["init", "-input=false"], ["apply", "-auto-approve", "-input=false"]):
         code, said = output("terraform", f"-chdir={root}", *command, "-no-color", timeout=120)
@@ -447,6 +451,8 @@ def clone(run, disk, settings, facts):
             if "cloud_init" in facts["clone-test-boot"]:
                 break
             time.sleep(5)
+        with contextlib.suppress(ValueError):
+            facts["clone-baseline"] = json.loads(facts["clone-test-boot"]).get("baseline", "not in the report")
         left = ssh(run, "sudo cat /var/lib/spike-guestinfo/guestinfo.userdata")[1].strip()
         facts["clone-user-data"] = "cloud-init's VMware datasource read it and wrote over it" if len(left) < 10 else "still there after cloud-init"
         spike.check(run, settings, None)
@@ -455,6 +461,7 @@ def clone(run, disk, settings, facts):
         hardened(run, facts)
         sources(run, facts)
         pro(run, facts)
+        broken(run, facts)
     except Stop:
         show(vm)
         raise
@@ -512,6 +519,15 @@ def pro(run, facts):
     facts["pro-attach-assume-yes"] = ssh(run, "pro attach --assume-yes 2>&1 | tail -n 1")[1].strip()
     facts["pro-detach-assume-yes"] = ssh(run, "pro detach --assume-yes 2>&1 | tail -n 1")[1].strip()
     facts["pro-attach-options"] = " ".join(re.findall(r"--[a-z-]+", ssh(run, "pro attach --help 2>&1")[1]))
+
+
+def broken(run, facts):
+    """What the baseline gate says of an image that has snapd and Ubuntu's backports. Last: the clone is of no use after it."""
+    code, said = ssh(run, "sudo sh -ec 'rm -f /etc/apt/preferences.d/90-homelab-no-snapd; sed -i \"0,/^Suites:.*/s//& resolute-backports/\" /etc/apt/sources.list.d/ubuntu.sources; "
+                          "apt-get update -qq; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends snapd > /dev/null 2>&1; echo done'", timeout=600)
+    if code or "done" not in said:
+        raise Stop(f"snapd couldn't be installed on the clone (exit {code}): {said.strip()[-300:]}")
+    facts["broken-baseline"] = ssh(run, "sudo python3 -I /root/check-baseline.py /root/baseline.json", timeout=120)[1].strip()
 
 
 def questions(run, way):
