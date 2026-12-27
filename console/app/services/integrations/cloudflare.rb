@@ -61,6 +61,8 @@ module Integrations
         "The Cloudflare token lacks Account › Cloudflare Tunnel › Edit (Settings, Integrations shows it as not available): add it to the token, then test Cloudflare again."
       elsif found.any? { _1.start_with?(Checks::Cloudflare::NO_ONE_ACCOUNT) }
         "Cloudflare Tunnel needs every zone in Settings, Integrations to be in one Cloudflare account, and the last test couldn't tell which: check the zones, then test Cloudflare again."
+      elsif found.any? { _1.start_with?(Checks::Cloudflare::NOT_LISTED) }
+        "Cloudflare's tunnels couldn't be listed at the last test: test it again in Settings, Integrations."
       else
         "Cloudflare's last test didn't look for tunnels: test it again in Settings, Integrations."
       end

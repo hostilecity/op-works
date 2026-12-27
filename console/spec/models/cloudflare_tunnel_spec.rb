@@ -81,6 +81,8 @@ RSpec.describe "Cloudflare Tunnel" do
       expect(found.("Optional: can't list Access applications (no): give the token Access: Apps and Policies Edit, for Cloudflare Access"))
         .to eq([ "Cloudflare's last test didn't look for tunnels: test it again in Settings, Integrations." ])
 
+      expect(found.("#{Integrations::Checks::Cloudflare::NOT_LISTED}: HTTP 503: test again"))
+        .to eq([ "Cloudflare's tunnels couldn't be listed at the last test: test it again in Settings, Integrations." ])
       # A test from before Cloudflare Tunnel (2026-12-17) passed, and says nothing of it.
       integration.update_columns(check_results: passed)
       expect(install.()).to eq([ "Cloudflare's last test didn't look for tunnels: test it again in Settings, Integrations." ])
