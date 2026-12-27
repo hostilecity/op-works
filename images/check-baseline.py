@@ -53,16 +53,22 @@ class Machine:
 # Package sources
 
 
+def unsigned(options):
+    """Whether a source's options, by name, let apt take its packages without a signature."""
+    return any(options.get(name, "no").lower() not in NO for name in ("trusted", "allow-insecure"))
+
+
 def one_line(path, text):
     """/etc/apt/sources.list's form: deb [options] URI SUITE [COMPONENT...]."""
     for number, line in enumerate(text.splitlines(), 1):
         line = line.split("#")[0].strip()
         if not line or line.startswith("deb-src"):
             continue
-        found = re.fullmatch(r"deb\s+(?:\[[^\]]*\]\s*)?(\S*\[[^\]]*\]\S*|\S+)\s+(\S+)((?:\s+\S+)*)", line)
+        found = re.fullmatch(r"deb\s+(?:\[([^\]]*)\]\s*)?(\S*\[[^\]]*\]\S*|\S+)\s+(\S+)((?:\s+\S+)*)", line)
         if not found:
             raise Unread(f"{path} line {number}")
-        yield found[1], found[2], found[3].split()
+        options = dict(option.lower().partition("=")[::2] for option in (found[1] or "").split())
+        yield found[2], found[3], found[4].split(), unsigned(options)
 
 
 def deb822(path, text):
@@ -79,41 +85,49 @@ def deb822(path, text):
         if "deb" in fields["types"]:
             for uri in fields["uris"]:
                 for suite in fields["suites"]:
-                    yield uri, suite, fields.get("components", [])
+                    yield uri, suite, fields.get("components", []), unsigned({name: value[0] for name, value in fields.items() if value})
 
 
-def host(uri):
-    """The archive's host, or for a source that has none, its method (cdrom:, file:). Never a password in it."""
+def place(uri):
+    """The archive's host and its path there, or for a source that has no host, its method (cdrom:, file:). Never a password."""
     try:
-        return urlsplit(uri).hostname or f"{uri.split(':')[0]}:"
+        parts = urlsplit(uri)
+        return (parts.hostname, parts.path.strip("/")) if parts.hostname else (f"{uri.split(':')[0]}:", "")
     except ValueError:
-        return "an address that can't be read"
+        return "an address that can't be read", ""
 
 
 def sources(machine):
-    """Every enabled source of binary packages, from apt's files and from apt itself: {(host, suite): components}."""
-    found = {}
+    """Every enabled source of binary packages, from apt's files and from apt itself: {(host, path, suite): components}, and those whose signature apt doesn't ask for."""
+    found, trusted = {}, set()
     files = ["/etc/apt/sources.list"] + [f"/etc/apt/sources.list.d/{name}" for name in machine.names("/etc/apt/sources.list.d") if re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(list|sources)", name)]
     for path in files:
-        for uri, suite, components in (deb822 if path.endswith(".sources") else one_line)(path, machine.text(path) or ""):
-            found.setdefault((host(uri), suite), set()).update(components)
+        for uri, suite, components, without in (deb822 if path.endswith(".sources") else one_line)(path, machine.text(path) or ""):
+            found.setdefault((*place(uri), suite), set()).update(components)
+            if without:
+                trusted.add((*place(uri), suite))
     for line in machine.run("apt-get", "indextargets", "--format", "$(SITE)|$(RELEASE)|$(COMPONENT)", "Created-By: Packages").splitlines():
         uri, suite, component = line.split("|")
-        found.setdefault((host(uri), suite), set()).update({component} - {""})
-    return found
+        found.setdefault((*place(uri), suite), set()).update({component} - {""})
+    return found, trusted
 
 
 def package_sources(machine, baseline):
     apt = baseline["apt"]
-    allowed = {(name, suite): set(apt["components"]) for name in apt["hosts"] for suite in apt["suites"]}
-    allowed |= {(vendor["host"], vendor["suite"]): set(vendor["components"]) for vendor in apt["vendor_repositories"]}
-    found = sources(machine)
-    for (name, suite), components in sorted(found.items()):
-        if (name, suite) not in allowed:
-            yield f"source {suite} from {name}"
-        elif components - allowed[name, suite]:
-            yield f"source {suite} {' '.join(sorted(components - allowed[name, suite]))} from {name}"
-    if not any(suite.endswith("-security") and "main" in components for (_, suite), components in found.items()):
+    allowed = {(name, path, suite): set(apt["components"]) for name in apt["hosts"] for path in apt["paths"] for suite in apt["suites"]}
+    allowed |= {(vendor["host"], vendor["path"], vendor["suite"]): set(vendor["components"]) for vendor in apt["vendor_repositories"]}
+    known = {(name, path) for name, path, _ in allowed}
+    found, trusted = sources(machine)
+    for (name, path, suite), components in sorted(found.items()):
+        at = f"{name}/{path}" if name in {known_host for known_host, _ in known} and (name, path) not in known else name
+        if (name, path, suite) not in allowed:
+            yield f"source {suite} from {at}"
+            continue
+        if components - allowed[name, path, suite]:
+            yield f"source {suite} {' '.join(sorted(components - allowed[name, path, suite]))} from {at}"
+        if (name, path, suite) in trusted:
+            yield f"source {suite} from {at} needs no signature"
+    if not any(suite.endswith("-security") and "main" in components for (_, _, suite), components in found.items()):
         yield "no source of security updates"
 
 

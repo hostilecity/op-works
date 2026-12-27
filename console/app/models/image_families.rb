@@ -12,7 +12,7 @@ module ImageFamilies
     # On: built every Sunday, watched by the alerts, and its images can be promoted and used.
     def enabled? = enabled
 
-    # Whether an image that differs from the family's baseline fails its build (UBI-GATES). Off, the build's log says what differs.
+    # Whether an image that differs from the family's baseline fails its build (UBI-GATES). Off, it isn't compared.
     def baseline_gate? = baseline_gate
 
     # What the worker can build when asked, on or off.

@@ -6,11 +6,12 @@ commit: 5b0c9903b968cb3c9e42fd132af300622c0ddb8b
 
 apt:
   hosts: [archive.ubuntu.com, security.ubuntu.com, ports.ubuntu.com]
+  paths: [ubuntu, ubuntu-ports] # on those hosts: this repository's own, as fleet-security doesn't compare them
   suites: [resolute, resolute-updates, resolute-security]
   components: [main, restricted, universe]
   vendor_repositories:
-    - { name: Docker, host: download.docker.com, suite: resolute, components: [stable] }
-    - { name: PostgreSQL PGDG, host: apt.postgresql.org, suite: resolute-pgdg, components: [main] }
+    - { name: Docker, host: download.docker.com, path: linux/ubuntu, suite: resolute, components: [stable] }
+    - { name: PostgreSQL PGDG, host: apt.postgresql.org, path: pub/repos/apt, suite: resolute-pgdg, components: [main] }
 
 # Beyond its package sources. An image is never attached to Ubuntu Pro (ADR 0022), so fleet-security's Pro sources aren't here.
 system:

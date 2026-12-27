@@ -69,8 +69,14 @@ fi
 # other gates are reported.
 more=""
 if [ -n "${baseline}" ]; then
-  baseline="$(timeout -k 5 120 python3 -I /root/check-baseline.py /root/baseline.json 2>&1 | tail -n 1)"
-  more=",\"baseline\":\"$(clean "$${baseline:-the check didn't finish}")\""
+  baseline="$(timeout -k 5 120 python3 -I /root/check-baseline.py /root/baseline.json 2>&1)"
+  ended=$?
+  # Only a check that ended well and said "ok" and nothing else has found nothing.
+  if [ "$ended" -ne 0 ] || [ "$baseline" != ok ]; then
+    last="$(printf '%s' "$baseline" | tail -n 1)"
+    case "$last" in "" | ok) baseline="the check ended with status $ended, and said: $${baseline:-nothing}" ;; *) baseline="$last" ;; esac
+  fi
+  more=",\"baseline\":\"$(clean "$baseline")\""
 fi
 [ -z "$warnings" ] || more="$more,\"warnings\":\"$warnings\""
 

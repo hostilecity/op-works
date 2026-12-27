@@ -40,7 +40,9 @@ RSpec.describe "the test boot's script" do
   it "reports what differs from the baseline, and the other gates whatever becomes of that check" do
     expect(reported(baseline: %(print("first"); print('snapd installed; "x"'); exit(1)))).to include("disk" => "ok", "baseline" => "snapd installed; x")
     expect(reported(baseline: "raise KeyError('apt')")).to include("agent" => "ok", "baseline" => "KeyError: 'apt'")
-    expect(reported(baseline: "pass")).to include("agent" => "ok", "baseline" => "the check didn't finish")
+    expect(reported(baseline: "pass")).to include("agent" => "ok", "baseline" => "the check ended with status 0, and said: nothing")
+    expect(reported(baseline: "print('ok'); exit(3)")).to include("baseline" => "the check ended with status 3, and said: ok")
+    expect(reported(baseline: "print('snapd installed'); print('ok')")).to include("baseline" => "the check ended with status 0, and said: snapd installed ok")
   end
 
   it "passes cloud-init's warnings on, and fails its errors" do

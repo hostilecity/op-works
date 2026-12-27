@@ -34,8 +34,8 @@ module Runs
   #   without enrolling (when the releases can't be read, the agent check is skipped, SKIPPED, and said so in the log); it reports through guestinfo, read over the vSphere API. Only an image that
   #   passes every gate is built; one that fails is failed with the gate named, and Alerts::CheckJob raises an alert.
   # - **The baseline gate** (UBI-GATES, ADR 0020 section 6). The test VM is also compared with its family's baseline,
-  #   images/baselines/<family>.yml, by images/check-baseline.py. It fails a build only where the family's file turns it on
-  #   (baseline_gate); elsewhere what it found goes to the log.
+  #   images/baselines/<family>.yml, by images/check-baseline.py: only for a family that has it on (baseline_gate). The
+  #   test VM of any other is given nothing of it.
   class ImageBuildJob < RunJob
     include TerraformWork
 
@@ -361,17 +361,13 @@ module Runs
     def test_boot!(image, workspace, log)
       name = "test-#{image.version}"
       family = ImageFamilies.fetch(image.family)
-      vars = [ ("-var=baseline=#{family.key}" if workspace.join("repo/images/baselines/#{family.key}.yml").file?) ].compact
+      vars = family.baseline_gate? ? [ "-var=baseline=#{family.key}" ] : []
       gates, destroyed = throwaway_vm(name, image, workspace, log, title: "Test boot", vars:) do |reader, report|
         next unless Runs::ImageSource.for(family).checks_user_data? && report["cloud_init"] == "ok"
 
         report["cloud_init"] = user_data_left(reader, name)
       end
       log.console("Test boot: cloud-init finished with warnings: #{gates['warnings']}.") if gates["warnings"]
-      unless family.baseline_gate?
-        found = gates.delete("baseline")
-        log.console("Test boot: #{family.label}'s baseline: #{found == 'ok' ? 'it matches' : found}. This check can't fail a #{family.label} build yet.") if found
-      end
       record_gates!(image, gates.merge("cleanup" => destroyed ? "ok" : "#{name} couldn't be removed: remove it in the ESXi host client"))
     end
 
@@ -524,9 +520,18 @@ module Runs
       raise JSON::ParserError unless report.is_a?(Hash)
       return { "started" => "ok" } unless report.key?("cloud_init") || report.keys.intersect?(GATES.keys)
 
-      [ "cloud_init", "disk", "agent", *(%w[baseline warnings reach] & report.keys) ].index_with { report[_1].is_a?(String) ? report[_1].first(200) : "not reported" }
+      [ "cloud_init", "disk", "agent", *(%w[baseline warnings reach] & report.keys) ].index_with { told(report[_1]) }
     rescue JSON::ParserError
       { "cloud_init" => "the VM's report wasn't JSON" }
+    end
+
+    # What the VM says of one gate, on one line of plain characters, as it goes to the log, the page and the alert. Only
+    # "ok" as it stands passes.
+    def told(said)
+      return said if said == "ok"
+
+      text = said.is_a?(String) ? said.scrub.gsub(/[^[:print:]]|\p{Cf}/, " ").squish.first(200) : ""
+      [ "", "ok" ].include?(text) ? "not reported" : text
     end
 
     def record_gates!(image, gates)

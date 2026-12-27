@@ -121,7 +121,7 @@ The test boot runs for every family, with the same gates. It gains one more, **B
 - **Ubuntu:** the `os-release`, the kernel metapackage, the apt sources, no snapd, needrestart's mode, Pro unattached, AppArmor on, and unattended-upgrades on.
 - **Debian:** its package sources only, against fleet-cmdb's `debian-13.yml`.
 
-*(2026-12-27, UBI-GATES: it is on for Ubuntu. For Debian it is off, `baseline_gate: false`: the weekly build's log says whether the image matches, and once one does, the flag is turned on.)*
+*(2026-12-27, UBI-GATES: it is on for Ubuntu. For Debian it is off, `baseline_gate: false`: its test VMs aren't compared, so its weekly builds are as they were. Once the check passes on an instance of its newest image, the flag is turned on.)*
 
 A build that drifts from fleet-cmdb's baseline then fails before promotion, instead of being found as a deviation on the first real host.
 

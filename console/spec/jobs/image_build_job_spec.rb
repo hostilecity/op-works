@@ -822,24 +822,10 @@ RSpec.describe Runs::ImageBuildJob do
       let(:said) { "snapd installed; source resolute-backports from archive.ubuntu.com" }
       let(:passing) { { started: "ok", cloud_init: "ok", disk: "ok", agent: "ok", baseline: said }.to_json }
 
-      before do
-        FileUtils.mkdir_p(fake.join("files/images/baselines"))
-        fake.join("files/images/baselines/debian13.yml").write("# the baseline\n")
-      end
-
-      it "never fails a family that has it off: the log says what differs, and the image has no such gate" do
+      it "is nothing to a family that has it off: its test VM is given no check, and the image has no such gate" do
         described_class.perform_now(run.id)
         expect(run.reload.state).to eq("succeeded")
         expect(image).to have_attributes(state: "built", failed_gate: nil, gates: { "boots" => "ok", "cloud_init" => "ok", "disk" => "ok", "agent" => "ok", "cleanup" => "ok" })
-        expect(lines(run)).to include("Test boot: Debian 13's baseline: #{said}. This check can't fail a Debian 13 build yet.")
-        expect(tool_calls("terraform", "apply").sole["args"]).to include("-var=baseline=debian13")
-      end
-
-      it "leaves such a family alone when the check broke, or main has no baseline for it" do
-        allow_any_instance_of(VsphereGuestinfo).to receive(:read).and_return(VsphereGuestinfo::Reading.new(tools_running: true, values: { "guestinfo.opworks.test" => passing.sub(/"baseline":"[^"]*"/, '"baseline":7') }))
-        fake.join("files/images/baselines/debian13.yml").delete
-        described_class.perform_now(run.id)
-        expect(image.state).to eq("built")
         expect(tool_calls("terraform", "apply").sole["args"].grep(/baseline/)).to be_empty
       end
 
@@ -850,6 +836,16 @@ RSpec.describe Runs::ImageBuildJob do
           described_class.perform_now(run.id)
           expect(image).to have_attributes(state: "failed", failed_gate: "baseline", failed_gate_label: "Baseline", failure: "failed the Baseline gate: #{said}.")
           expect(image.gates).to include("agent" => "ok", "baseline" => said, "cleanup" => "ok")
+          expect(tool_calls("terraform", "apply").sole["args"]).to include("-var=baseline=debian13")
+        end
+
+        it "takes only a plain ok, and one line of plain characters, from the VM" do
+          { "ok\n" => "not reported", "snapd\r\n installed\e[31m\u202E" => "snapd installed [31m", 7 => "not reported" }.each do |given, recorded|
+            Image.delete_all
+            allow_any_instance_of(VsphereGuestinfo).to receive(:read).and_return(VsphereGuestinfo::Reading.new(tools_running: true, values: { "guestinfo.opworks.test" => { cloud_init: "ok", disk: "ok", agent: "ok", baseline: given }.to_json }))
+            described_class.perform_now(Image.build!(family: "debian13", actor: operator).id)
+            expect(Image.sole.failure).to eq("failed the Baseline gate: #{recorded}.")
+          end
         end
 
         it "fails one whose test boot says nothing of it, and passes one that matches" do

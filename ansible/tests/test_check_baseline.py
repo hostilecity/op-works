@@ -139,6 +139,13 @@ class CheckBaseline(unittest.TestCase):
         # The two vendor repositories that fleet-security allows.
         self.finds(files={"/etc/apt/sources.list.d/docker.list": "deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu resolute stable\n"})
 
+    def test_a_source_at_another_path_or_without_a_signature(self):
+        self.finds("source resolute from archive.ubuntu.com/other", files={"/etc/apt/sources.list": "deb http://archive.ubuntu.com/other resolute main\n"})
+        for options in ("trusted=yes", "arch=amd64 Allow-Insecure=1"):
+            self.finds("source resolute from archive.ubuntu.com needs no signature", files={"/etc/apt/sources.list": f"deb [{options}] http://archive.ubuntu.com/ubuntu resolute main\n"})
+        self.finds("source resolute from archive.ubuntu.com needs no signature", "source resolute-updates from archive.ubuntu.com needs no signature", files={SOURCES: UBUNTU_SOURCES.replace("Types: deb\nURIs: http://archive", "Trusted: yes\nTypes: deb\nURIs: http://archive")})
+        self.finds(files={"/etc/apt/sources.list": "deb [trusted=no] http://archive.ubuntu.com/ubuntu/ resolute main\n"})
+
     def test_a_source_that_only_apt_knows(self):
         self.finds("source resolute-proposed from archive.ubuntu.com", targets="http://archive.ubuntu.com/ubuntu|resolute|main\nhttp://archive.ubuntu.com/ubuntu|resolute-proposed|main\n")
 
@@ -243,7 +250,9 @@ class Baselines(unittest.TestCase):
                 named = baseline(key)
                 self.assertEqual(named["fleet"], f"server/config/baselines/{family['os']}-{family['release']}.yml")
                 self.assertRegex(named["commit"], r"\A[0-9a-f]{40}\Z")
-                self.assertEqual(set(named["apt"]), {"hosts", "suites", "components", "vendor_repositories"})
+                self.assertEqual(set(named["apt"]), {"hosts", "paths", "suites", "components", "vendor_repositories"})
+                # Without it, seven of Ubuntu's eight checks would go without a word.
+                self.assertEqual(set(named.get("system", {})), {"distribution", "version_id", "kernel", "needrestart_mode", "automatic_updates", "swap"} if family["os"] == "ubuntu" else set())
                 if "system" in named:
                     self.assertEqual((named["system"]["distribution"], named["system"]["version_id"]), (family["os"], family["release"]))
 

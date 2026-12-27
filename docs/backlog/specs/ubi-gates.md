@@ -27,8 +27,8 @@ Implementation details for the GitHub issue with this key. Requirements: FR-8.4,
 ## Where it is
 
 - `images/check-baseline.py` is the check, and `images/baselines/<family>.yml` what it compares with: fleet-cmdb's values, and under `system:` those it has beside its package sources, with this repository's own (swap, where updates install from).
-- `baseline_gate` in `console/config/image_families.yml` turns the gate on: true for Ubuntu, false for Debian. Off, the check still runs and the build's log says what it found, so one weekly build shows whether Debian can have it on.
-- Infra CI runs the check in a Debian and an Ubuntu container, before and after the hardening role. The Ubuntu spike's workflow runs it on a clone of an image built from the template, and again once snapd and backports are put back.
+- `baseline_gate` in `console/config/image_families.yml` turns the gate on: true for Ubuntu, false for Debian. Off, the test VM is given neither the check nor the baseline. Before Debian has it on, the check is run by hand on an instance of its newest image.
+- Infra CI runs the check in a Debian and an Ubuntu container, after the hardening role, and in Ubuntu's before it. The Ubuntu spike's workflow runs it on a clone of an image built from the template, and again once snapd and backports are put back.
 
 ## What only the ESXi host can prove
 

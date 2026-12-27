@@ -7,8 +7,9 @@ commit: 5b0c9903b968cb3c9e42fd132af300622c0ddb8b
 # Debian is held to its package sources only.
 apt:
   hosts: [deb.debian.org, security.debian.org]
+  paths: [debian, debian-security] # on those hosts: this repository's own, as fleet-security doesn't compare them
   suites: [trixie, trixie-updates, trixie-security, trixie-backports]
   components: [main, contrib, non-free, non-free-firmware]
   vendor_repositories:
-    - { name: Docker, host: download.docker.com, suite: trixie, components: [stable] }
-    - { name: PostgreSQL PGDG, host: apt.postgresql.org, suite: trixie-pgdg, components: [main] }
+    - { name: Docker, host: download.docker.com, path: linux/debian, suite: trixie, components: [stable] }
+    - { name: PostgreSQL PGDG, host: apt.postgresql.org, path: pub/repos/apt, suite: trixie-pgdg, components: [main] }
