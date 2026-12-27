@@ -18,6 +18,7 @@ RSpec.describe "Scheduled checks of a stopped instance" do # rubocop:disable RSp
   before { allow(Integration).to receive(:for).and_wrap_original { |found, *args| found.call(*args).tap { |integration| allow(integration).to receive(:set_up?).and_return(true) } } }
 
   it "leaves it out of every one, and only it" do
+    travel_to(Time.current.utc.change(hour: 6, min: 10)) # when backups are checked
     made!("db-1", power_state: "off") # off some other way
     made!("cache-1", power_state: "on", stopped_at: 1.minute.ago) # asked to stop, still on
     allow(Integrations::GithubApp).to receive(:integration).and_return(instance_double(Integration, set_up?: true))
