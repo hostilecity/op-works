@@ -15,6 +15,7 @@
     <% else %>
       <div class="setting-state"><span class="text-muted">Unknown</span></div>
     <% end %>
-    <% if instance.system_choosable? %><%= link_to family ? "Change" : "Choose", setting_dialog_path(instance, :system), id: "system_open", class: "bs setting-act" %><% end %>
+    <% if instance.system_choosable? && (blocked = system_blocked) %><span class="setting-why setting-act" id="system_blocked"><%= blocked_why(instance, blocked) %></span>
+    <% elsif instance.system_choosable? %><%= link_to family ? "Change" : "Choose", setting_dialog_path(instance, :system), id: "system_open", class: "bs setting-act" %><% end %>
   </div>
 </div>

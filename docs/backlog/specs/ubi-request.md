@@ -42,7 +42,7 @@ The console changed since UBI-MOCKUPS: Request instance has steps, and NEW-LOOK 
 - A service that a change of system takes away is said on Services and on Review. It comes back with the system, until Services is saved.
 - `ChangeRequest#system_refusal` stops the approval of a request whose family was switched off or whose support ended.
 - `Instance#choose_system!` says what an instance runs, and corrects it (`family_by_hand`), audited with before and after. Once a plan finds an image that the console knows, that image's system takes its place. Another instance made later under its name starts as unknown again.
-- A rebuild is refused while what was said differs from the instance's image or guest ID. Correcting it ends that.
+- A rebuild is refused while what was said differs from the instance's image or guest ID. Correcting it ends that. It can't be said or corrected while a rebuild is being backed up, waits or runs, and a rebuild that waits is checked again at approval and before its merge.
 - After support ended, "Needs you" keeps the system, in red.
 
 **To turn Ubuntu on:** build it once on the ESXi host with Build now, while it is off. That build has to pass every gate, and settles whether the host takes `ubuntu64Guest` (OQ-11). Then set `enabled: true` for `ubuntu2604` in `console/config/image_families.yml` and deploy: from then on it builds every Sunday and its alerts are on. Then approve its build on Images. Until then a request shows it as "No image yet". UBI-ACCEPT is the recorded run.

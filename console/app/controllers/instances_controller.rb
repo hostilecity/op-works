@@ -305,6 +305,7 @@ class InstancesController < ApplicationController
     back = helpers.setting_card_path(@instance, :system)
     return redirect_to(back, notice: "#{@instance.name} runs #{ImageFamilies[@instance.family]}.") if @instance.choose_system!(params[:family].to_s, actor: Current.operator)
     return redirect_to(back, alert: "Nothing was saved: #{@instance.name} runs #{ImageFamilies[@instance.family]}.") unless @instance.system_choosable?
+    return redirect_to(back, alert: "Nothing was saved: #{@instance.name} is being rebuilt. Try again after the rebuild.") if RebuildRequest.rebuild_refusal(@instance)
 
     @system_error = "Choose an operating system"
     params[:dialog] = "system"
