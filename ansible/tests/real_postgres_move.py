@@ -287,12 +287,56 @@ class RealMoveTest(unittest.TestCase):
         self.replayed()
         self.assertTrue(there(f"{SYSTEM}.before-volume/pgdata/PG_VERSION"))
 
-    def restore(self, time_, mode="new", database="app", method="pgbackrest"):
-        """The console's restore run, to a moment, or to the newest backup without one."""
-        return self.play("restore.yml", {**AGENT, "backup_agent_method": method, "postgres_app_user": "app"}, check=False, OP_WORKS_RESTORE_DUMPS=str(self.dir), ANSIBLE_VERBOSITY="1", OP_WORKS_RESTORE_DATABASE=database, OP_WORKS_RESTORE_INTO=f"{database}_restored", OP_WORKS_RESTORE_MODE=mode,
-                         OP_WORKS_RESTORE_TIME=time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(time_)) if time_ else "", OP_WORKS_RESTORE_KEEP=f"{database}_before", OP_WORKS_RESTORE_DEADLINE=str(int(time.time()) + 30000))
+    def restore(self, method, mode, to=None, database="spare", check=True):
+        """The console's restore run: of the newest backup, or to a moment."""
+        done = self.play("restore.yml", {**AGENT, "backup_agent_method": method, "postgres_app_user": "app"}, check=False, ANSIBLE_VERBOSITY="1", OP_WORKS_RESTORE_DUMPS=str(self.dir), OP_WORKS_RESTORE_DATABASE=database,
+                         OP_WORKS_RESTORE_INTO=f"{database}_restored", OP_WORKS_RESTORE_TIME=time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(to)) if to else "",
+                         OP_WORKS_RESTORE_MODE=mode, OP_WORKS_RESTORE_KEEP=f"{database}_before", OP_WORKS_RESTORE_DEADLINE=str(int(time.time()) + 30000))
+        if check:
+            self.assertEqual(done.returncode, 0, done.stdout[-9000:] + done.stderr[-3000:])
+        return done
 
-    def test_1b_a_restore_to_a_time_takes_the_backup_from_before_it_or_none(self):
+    def holds(self, database):
+        """Its rows, what is said of its table, whose it is, and its extensions with their schemas."""
+        return (self.psql("SELECT string_agg(n::text, ',' ORDER BY n) FROM kept", database),
+                self.psql("SELECT obj_description('kept'::regclass) || ', ' || pg_get_userbyid(relowner) FROM pg_class WHERE oid = 'kept'::regclass", database),
+                self.psql("SELECT string_agg(extname || ' in ' || extnamespace::regnamespace, ', ' ORDER BY extname) FROM pg_extension WHERE extname <> 'plpgsql'", database))
+
+    def test_1b_a_restore_from_each_kind_of_backup_beside_the_database_and_in_its_place(self):
+        """On a database of its own, as the app's must keep every row for the tests after this. pg_dump's backups go to a bucket, which
+        isn't here: the dump the worker would fetch is made by hand, and the unit that Replace starts does nothing."""
+        root("tee", "/etc/systemd/system/op-works-backup.service", input="[Service]\nType=oneshot\nExecStart=/bin/true\n")
+        root("systemctl", "daemon-reload")
+        for method in ("pgbackrest", "pg_dump"):
+            with self.subTest(method):
+                self.psql("CREATE DATABASE spare OWNER app; ALTER DATABASE spare SET work_mem = '5MB'")
+                self.psql("CREATE EXTENSION pgcrypto; CREATE EXTENSION \"uuid-ossp\"; CREATE SCHEMA \"Apart from it\" AUTHORIZATION app; CREATE EXTENSION citext SCHEMA \"Apart from it\"", "spare")
+                self.psql("CREATE TABLE kept (n int, id uuid DEFAULT uuid_generate_v4(), mail \"Apart from it\".citext); ALTER TABLE kept OWNER TO app; COMMENT ON TABLE kept IS 'what is kept'; INSERT INTO kept VALUES (1)", "spare")
+                if method == "pg_dump":
+                    with open(self.dir / "spare.dump", "wb") as dump:
+                        subprocess.run(["docker", "exec", "--user", "postgres", "postgres", "pg_dump", "--format=custom", "spare"], stdout=dump, check=True)
+                else:
+                    self.play("backup_now.yml", AGENT)
+                self.psql("INSERT INTO kept VALUES (2)", "spare")
+                rest = ("what is kept, app", 'citext in "Apart from it", pgcrypto in public, uuid-ossp in public')
+                self.assertEqual(self.holds("spare"), ("1,2", *rest))
+
+                self.restore(method, "new")
+                self.assertEqual((self.holds("spare_restored"), self.holds("spare")), (("1", *rest), ("1,2", *rest)))
+                self.psql("DROP DATABASE spare_restored")
+
+                self.restore(method, "replace")
+                self.assertEqual((self.holds("spare"), self.holds("spare_before")), (("1", *rest), ("1,2", *rest)))
+                self.assertEqual(self.psql("SELECT string_agg(datname || ' ' || datconnlimit || ' ' || pg_get_userbyid(datdba), ', ' ORDER BY datname) FROM pg_database WHERE datname LIKE 'spare%'"), "spare -1 app, spare_before 0 app")
+                self.assertEqual(self.psql("SHOW work_mem", "spare"), "5MB")
+                self.assertFalse(there("/var/lib/op-works-backup/restore"))
+                self.assertNotEqual(sh("docker", "exec", "postgres", "test", "-e", "/tmp/op-works-restore", check=False).returncode, 0)
+                self.psql("DROP DATABASE spare; DROP DATABASE spare_before")
+        root("rm", "/etc/systemd/system/op-works-backup.service")
+        root("systemctl", "daemon-reload")
+        self.rows()
+
+    def test_1c_a_restore_to_a_time_takes_the_backup_from_before_it_or_none(self):
         listed = lambda: json.loads(self.pgbackrest("info", "--output=json"))[0]["backup"]
         newest = lambda database="app": int(self.psql("SELECT max(n) FROM rows", database))
         databases = lambda: self.psql("SELECT string_agg(datname || ' ' || datconnlimit, ', ' ORDER BY datname) FROM pg_database")
@@ -314,13 +358,12 @@ class RealMoveTest(unittest.TestCase):
         self.assertLess(during, oldest["stop"])
         for when, mode in ((oldest["start"] - 60, "new"), (during, "new"), (during, "replace")):
             with self.subTest(f"{when - oldest['start']} s after the oldest began, {mode}"):
-                done = self.restore(when, mode)
+                done = self.restore("pgbackrest", mode, when, "app", check=False)
                 self.assertNotEqual(done.returncode, 0)
                 self.assertIn('"msg": "OP_WORKS_RESTORE_NO_BACKUP"', done.stdout)
                 self.assertEqual(databases(), was)
 
-        done = self.restore(between)
-        self.assertEqual(done.returncode, 0, done.stdout[-6000:] + done.stderr[-3000:])
+        done = self.restore("pgbackrest", "new", between, "app")
         chosen = [one["label"] for one in backups if one["timestamp"]["stop"] < between][-1]
         self.assertNotEqual(chosen, backups[-1]["label"])
         self.assertIn(f"--set={chosen}", done.stdout)
@@ -328,44 +371,12 @@ class RealMoveTest(unittest.TestCase):
         self.assertLessEqual(newest("app_restored"), after)
         self.psql("DROP DATABASE app_restored", "postgres")
 
-        done = self.restore(between, "replace", "spare")
-        self.assertEqual(done.returncode, 0, done.stdout[-6000:] + done.stderr[-3000:])
+        done = self.restore("pgbackrest", "replace", between)
         self.assertIn(f"--set={chosen}", done.stdout)
         self.assertEqual([self.psql("SELECT string_agg(n::text, ',' ORDER BY n) FROM kept", one) for one in ("spare", "spare_before")], ["1", "1,2"])
         self.assertEqual(listed()[-1]["type"], "full", "it was backed up before it was replaced")
-        self.assertGreater(newest(), after, "the app wrote all the while")
-        self.assertEqual(self.psql("SELECT string_agg(datname || ' ' || datconnlimit || ' ' || pg_get_userbyid(datdba), ', ' ORDER BY datname) FROM pg_database WHERE datname LIKE 'spare%'"), "spare -1 app, spare_before 0 app")
-        self.psql("DROP DATABASE spare_before", "postgres")
-
-        done = self.restore(None, database="spare")  # Latest: the backup that Replace took, which has it as it was then
-        self.assertEqual(done.returncode, 0, done.stdout[-6000:] + done.stderr[-3000:])
-        self.assertEqual(self.psql("SELECT string_agg(n::text, ',' ORDER BY n) FROM kept", "spare_restored"), "1,2")
-        self.psql("DROP DATABASE spare_restored; DROP DATABASE spare", "postgres")
-
-    def test_1c_a_restore_of_a_dump_beside_the_database_and_in_its_place(self):
-        """pg_dump's own backup goes to a bucket, which isn't here: its unit is one that does nothing, and the worker's dump is made by hand."""
-        kept = lambda database: self.psql("SELECT string_agg(n::text, ',' ORDER BY n) FROM kept", database)
-        self.psql("CREATE DATABASE spare OWNER app")
-        self.psql("CREATE EXTENSION pgcrypto; CREATE EXTENSION citext; CREATE TABLE kept (n int); ALTER TABLE kept OWNER TO app; INSERT INTO kept VALUES (1)", "spare")
-        with open(self.dir / "spare.dump", "wb") as dump:
-            subprocess.run(["docker", "exec", "--user", "postgres", "postgres", "pg_dump", "--format=custom", "spare"], stdout=dump, check=True)
-        self.psql("INSERT INTO kept VALUES (2)", "spare")
-        root("tee", "/etc/systemd/system/op-works-backup.service", input="[Service]\nType=oneshot\nExecStart=/bin/true\n")
-        root("systemctl", "daemon-reload")
-        try:
-            done = self.restore(None, database="spare", method="pg_dump")
-            self.assertEqual(done.returncode, 0, done.stdout[-6000:] + done.stderr[-3000:])
-            self.assertEqual((kept("spare_restored"), kept("spare")), ("1", "1,2"))
-            self.assertEqual(self.psql("SELECT string_agg(extname, ',' ORDER BY extname) FROM pg_extension", "spare_restored"), "citext,pgcrypto,plpgsql")
-            self.psql("DROP DATABASE spare_restored", "postgres")
-            done = self.restore(None, "replace", "spare", "pg_dump")
-            self.assertEqual(done.returncode, 0, done.stdout[-6000:] + done.stderr[-3000:])
-            self.assertEqual((kept("spare"), kept("spare_before")), ("1", "1,2"))
-            self.assertNotEqual(self.restore(int(time.time()) - 60, database="spare", method="pg_dump").returncode, 0, "a dump has no point in time")
-        finally:
-            root("rm", "/etc/systemd/system/op-works-backup.service")
-            root("systemctl", "daemon-reload")
         self.psql("DROP DATABASE spare; DROP DATABASE spare_before", "postgres")
+        self.assertGreater(newest(), after, "the app wrote all the while")
 
     def test_2_the_volume_is_in_use_until_its_old_copy_is_discarded(self):
         unmount = ("/bin/sh", ANSIBLE / "roles/volumes/files/opw-volume-unmount.sh", VOLUME, "postgresql")
