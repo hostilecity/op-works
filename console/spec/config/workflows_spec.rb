@@ -312,6 +312,12 @@ RSpec.describe "GitHub workflows" do
     expect(services["steps"].first).to include("with" => { "persist-credentials" => false })
     expect(services["steps"].last).to include("run" => "bundle exec rspec $SPECS", "env" => { "SPECS" => "${{ needs.changes.outputs.specs }}" })
     expect(jobs.values.flat_map { [ _1, *_1["steps"] ] }.select { _1.key?("continue-on-error") }).to be_empty
+    # Its gems: any run may take main's, for its own lockfile and nothing near it, and only main's runs may leave some.
+    take, keep = %w[restore save].map { |what| services["steps"].find { _1["uses"].to_s.start_with?("actions/cache/#{what}@") } }
+    expect(take["with"].keys).to eq(%w[path key])
+    expect(take.dig("with", "key")).to include("hashFiles('console/.ruby-version', 'console/Gemfile.lock')")
+    expect(keep["if"]).to start_with("github.event_name == 'push' && ")
+    expect(WORKFLOWS.values.flat_map { _1["jobs"].values }.flat_map { Array(_1["steps"]) }.count { _1["uses"].to_s.start_with?("actions/cache") }).to eq(2)
 
     result = jobs.fetch("result")
     expect(result.values_at("name", "if")).to eq([ "Console CI", "always()" ])

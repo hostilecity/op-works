@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Runs "terraform validate" or "terraform test" in each folder given, four at a time (Infra CI). What a folder says is
+# printed together, once it is done, and every folder that fails is named at the end, not only the first.
+#
+#   tf-config/bin/ci-each validate|test FOLDER...
+#
+# Each folder gets its providers for itself: Terraform's shared plugin cache isn't safe for more than one init at once.
+set -uo pipefail
+case ${1:-} in validate | test) export WHAT=$1 ;; *) echo "usage: ci-each validate|test FOLDER..." >&2; exit 2 ;; esac
+shift
+[ $# -gt 0 ] || { echo "ci-each: no folder to $WHAT" >&2; exit 2; } # a glob that matched nothing isn't a pass
+unset TF_PLUGIN_CACHE_DIR
+export TF_IN_AUTOMATION=1
+OUT=$(mktemp -d)
+export OUT
+trap 'rm -rf "$OUT"' EXIT
+
+one() {
+  said=$(mktemp "$OUT/said.XXXXXX")
+  how=ok
+  # What init says is kept only when it is what failed.
+  if ! terraform -chdir="$1" init -backend=false -input=false > "$said" 2>&1 || ! terraform -chdir="$1" "$WHAT" > "$said" 2>&1; then
+    how=FAILED
+    echo "$1" >> "$OUT/failed"
+  fi
+  { flock 9; echo "== $1 $how"; cat "$said"; } 9> "$OUT/lock"
+  echo "$1" >> "$OUT/done"
+}
+export -f one
+
+touch "$OUT/failed" "$OUT/done"
+# shellcheck disable=SC2016 # for the inner shell to expand
+printf '%s\0' "$@" | xargs -0 -n 1 -P 4 bash -c 'one "$1"' _
+if [ -s "$OUT/failed" ] || [ "$(wc -l < "$OUT/done")" -ne $# ]; then
+  echo "::error::terraform $WHAT failed in: $(sort "$OUT/failed" | tr '\n' ' ')($(wc -l < "$OUT/done") of $# folders finished)"
+  exit 1
+fi
+echo "terraform $WHAT passed in all $# folders."

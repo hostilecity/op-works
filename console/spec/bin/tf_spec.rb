@@ -38,4 +38,41 @@ RSpec.describe "tf-config/bin/tf" do
     expect(tf("../etc", "plan")[1]).to eq("no such root: ../etc (a name in ./projects/, or tenants/<name>)\n")
     expect(tf("nowhere", "plan")[1]).to eq("no such root: nowhere (./projects/nowhere)\n")
   end
+
+  # Infra CI's validate and test of every folder, four at a time.
+  describe "ci-each" do
+    before do
+      @dir.join("fake/terraform").write(<<~SH)
+        #!/bin/sh
+        folder=${1#-chdir=}
+        echo "$folder $2 ${TF_PLUGIN_CACHE_DIR-none}" >> "#{@dir}/calls"
+        case "$2-$folder" in init-*noinit) echo "$folder: no provider" >&2; exit 1 ;; esac
+        echo "$folder $2 one"; sleep 0.05; echo "$folder $2 two" >&2
+        case "$2-$folder" in validate-*bad*) exit 255 ;; esac
+      SH
+    end
+
+    def each_of(*args) = Open3.capture2e({ "PATH" => "#{@dir.join('fake')}:/usr/bin:/bin", "TF_PLUGIN_CACHE_DIR" => "/shared" }, @dir.join("bin/ci-each").to_s, *args).then { |out, status| [ out.lines(chomp: true), status.exitstatus ] }
+
+    it "keeps each folder's output together, and never shares a provider cache between them" do
+      folders = (1..9).map { "root #{_1}" }
+      out, code = each_of("validate", *folders)
+      expect([ code, out.last ]).to eq([ 0, "terraform validate passed in all 9 folders." ])
+      expect(out[..-2].each_slice(3).sort).to eq(folders.map { [ "== #{_1} ok", "#{_1} validate one", "#{_1} validate two" ] })
+      expect(@dir.join("calls").readlines(chomp: true)).to match_array(folders.flat_map { [ "#{_1} init none", "#{_1} validate none" ] })
+    end
+
+    it "goes on after a failure, whatever its status, and names every folder that failed" do
+      out, code = each_of("validate", "bad-1", "a", "noinit", "b", "c", "d", "bad-2", "e")
+      expect([ code, out.last ]).to eq([ 1, "::error::terraform validate failed in: bad-1 bad-2 noinit (8 of 8 folders finished)" ])
+      expect(out).to include("== noinit FAILED", "noinit: no provider", "== bad-2 FAILED", "bad-2 validate two", "== e ok")
+    end
+
+    it "refuses no folders and any other command, and fails when Terraform isn't there" do
+      expect(each_of("test")).to eq([ [ "ci-each: no folder to test" ], 2 ])
+      expect(each_of("apply", "a").last).to eq(2)
+      @dir.join("fake/terraform").delete
+      expect(each_of("test", "a").last).to eq(1)
+    end
+  end
 end
