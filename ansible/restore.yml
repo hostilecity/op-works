@@ -20,6 +20,7 @@
   become: true
   vars:
     restore_dir: /var/lib/op-works-backup/restore
+    restore_lists: /tmp/op-works-restore # in PostgreSQL's own container
     restore_container: op-works-restore
     restore_database: "{{ lookup('env', 'OP_WORKS_RESTORE_DATABASE') }}"
     restore_into: "{{ lookup('env', 'OP_WORKS_RESTORE_INTO') }}"
@@ -95,7 +96,8 @@
             msg: A database named {{ restore_into }}{{ ' or ' ~ restore_keep if restore_mode == 'replace' else '' }} exists. Nothing was made or changed.
 
     # Room for the scratch copy of the cluster (pgBackRest) or the dump, and for the new database where production keeps
-    # its data, with 10% and 5 GB to spare on each filesystem: twice over when they're the same one (review R160-10).
+    # its data, with 10% and 5 GB to spare on each filesystem: twice over when they're the same one (review R160-10). The
+    # copy's own dump is beside it, and no bigger than the database.
     - name: Read the sizes
       ansible.builtin.command:
         argv: "{{ restore_psql + ['--set=db=' ~ restore_database] }}"
@@ -115,7 +117,8 @@
         restore_one: "{{ restore_sizes.stdout | trim | split('|') | last | int }}"
         restore_scratch: "{{ restore_room.stdout_lines[1].split() }}"
         restore_data: "{{ restore_room.stdout_lines[2].split() }}"
-        restore_copy: "{{ ((restore_cluster if backup_agent_method == 'pgbackrest' else restore_one) | float) * 1.1 + 5368709120 }}"
+        restore_whole: "{{ restore_cluster | int if backup_agent_method == 'pgbackrest' else 0 }}"
+        restore_copy: "{{ ((restore_whole | int) + (restore_one | int)) * 1.1 + 5368709120 }}"
         restore_new: "{{ (restore_one | float) * 1.1 + 5368709120 }}"
       ansible.builtin.assert:
         that: >-
@@ -219,46 +222,43 @@
             mode: '0600'
           when: backup_agent_method == 'pg_dump'
 
-        # pg_restore runs as the app's user (--role), which can't create extensions only a superuser may; the superuser
-        # makes the ones the source has first, and the dump's CREATE EXTENSION IF NOT EXISTS then passes (review R160-4).
-        # A literal block: folded, the indented lines keep their breaks, which cut these commands in two (tests/test_shell_syntax.py).
-        - name: Make the source's extensions in the new database
+        # Into a file, as pg_dump's own is, since what it holds is read before it is restored. Only root can read it, and it goes
+        # with the folder.
+        - name: Dump the database from the restored server
           ansible.builtin.shell:
-            cmd: |
-              set -euo pipefail
-              if [ {{ backup_agent_method }} = pgbackrest ]; then
-                docker exec --user postgres {{ restore_container }} psql --host=127.0.0.1 --no-align --tuples-only \
-                  --dbname={{ restore_database }} --command "SELECT extname FROM pg_extension WHERE extname <> 'plpgsql'"
-              else
-                docker exec --interactive --user postgres postgres pg_restore --list < {{ restore_dir }}/restore.dump |
-                  awk '$4 == "EXTENSION" { print $6 }'
-              fi | while read -r extension; do
-                [[ "$extension" =~ ^[a-z0-9_]+$ ]] || continue
-                docker exec --user postgres postgres psql --dbname={{ restore_into }} --command "CREATE EXTENSION IF NOT EXISTS \"$extension\"" < /dev/null
-              done
-            executable: /bin/bash
-          changed_when: true
-
-        - name: Copy the database from the restored server into the new one
-          ansible.builtin.shell:
-            cmd: >-
-              set -euo pipefail;
-              docker exec --user postgres {{ restore_container }} pg_dump --format=custom {{ restore_database }} |
-              docker exec --interactive --user postgres postgres pg_restore --no-owner {{ restore_privileges }} --exit-on-error
-              --role={{ postgres_app_user }} --dbname={{ restore_into }}
+            cmd: umask 077; docker exec --user postgres {{ restore_container }} pg_dump --format=custom {{ restore_database }} > {{ restore_dir }}/restore.dump
             executable: /bin/bash
           changed_when: true
           when: backup_agent_method == 'pgbackrest'
 
-        - name: Restore the dump into the new one
+        # In parts, since only the superuser may make some extensions, and only an extension's owner may set its comment, which every
+        # dump does (review R160-4, and of #622). pg_restore writes the commands of each, so no name is read or quoted here.
+        - name: Sort out what is in the dump
           ansible.builtin.shell:
             cmd: >-
-              set -euo pipefail;
-              docker exec --interactive --user postgres postgres pg_restore --no-owner {{ restore_privileges }} --exit-on-error
-              --role={{ postgres_app_user }} --dbname={{ restore_into }} < {{ restore_dir }}/restore.dump
+              docker exec --interactive --user postgres postgres bash -euo pipefail -c
+              {{ lookup('ansible.builtin.file', 'sh/restore_lists.sh') | quote }} restore_lists {{ restore_lists }}
+              < {{ restore_dir }}/restore.dump
             executable: /bin/bash
           changed_when: true
-          when: backup_agent_method == 'pg_dump'
+
+        # What is the app's is made by the app's user signed in, never by the superuser in its role (--role): a function of the app's
+        # that runs as rows load, as in a CHECK, a trigger or an index, could leave that role and be the superuser. PostgreSQL's
+        # image asks for no password inside its container.
+        - name: Restore the schemas, the extensions and the rest
+          ansible.builtin.shell:
+            cmd: >-
+              docker exec --interactive --user postgres postgres pg_restore --no-owner {{ restore_privileges }} --exit-on-error
+              --use-list={{ restore_lists }}/{{ item.list }} --username={{ item.user }} --dbname={{ restore_into }} < {{ restore_dir }}/restore.dump
+            executable: /bin/bash
+          loop:
+            - {list: schemas, user: "{{ postgres_app_user }}"}
+            - {list: trusted, user: "{{ postgres_app_user }}"}
+            - {list: extensions, user: postgres}
+            - {list: rest, user: "{{ postgres_app_user }}"}
+          loop_control:
+            label: "{{ item.list }}"
+          changed_when: true
       rescue:
         - name: Drop the half-restored database
           ansible.builtin.command:
@@ -276,6 +276,12 @@
         - name: Remove the scratch server
           ansible.builtin.command:
             argv: [docker, rm, --force, --volumes, "{{ restore_container }}"]
+          changed_when: true
+          failed_when: false
+
+        - name: Remove the lists of what was in the dump
+          ansible.builtin.command:
+            argv: [docker, exec, --user, postgres, postgres, rm, -rf, "{{ restore_lists }}"]
           changed_when: true
           failed_when: false
 
