@@ -57,8 +57,8 @@ class PutBackRequest
     return Stop.new(message: self.class.unapplied_words(@tenant.key), change: self.class.unapplied(@tenant.key).first) if self.class.unapplied(@tenant.key).any?
 
     hold = RootHold.on([ @tenant.key ]) and return Stop.new(message: "#{hold.refusal}.", change: hold.change_request)
-    off = differences.turned_on
-    return Stop.new(message: "#{off.to_sentence} #{off.one? ? 'is' : 'are'} off, and this would turn #{off.one? ? 'it' : 'them'} on. Start #{off.one? ? 'it' : 'them'} first.", change: nil) if off.any?
+    asleep = differences.asleep
+    return Stop.new(message: "#{TenantDifferences.asleep_words(asleep)}.", change: nil) if asleep.any?
 
     Stop.new(message: "Nothing differs in #{@tenant.label} now.", change: nil) unless offered?
   end

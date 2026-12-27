@@ -391,10 +391,11 @@ module Runs
     # Whether an apply would do nothing at all to anything it manages.
     def no_changes? = resource_changes.empty? && unread_changes.empty? && unfinished.nil?
 
-    # The instances an update of whose VM would turn it on: the provider starts one that isn't on once it has changed it.
-    def updated_while_off
-      off = instances.select { _1.power_state && _1.power_state != "on" }.to_h { [ _1.address, _1.name ] }
-      managed_changes.filter_map { off[_1["module_address"]] if _1["type"] == "vsphere_virtual_machine" && _1.dig("change", "actions") == %w[update] }
+    # The instances an update of whose VM would wake: the provider starts one that isn't on once it has changed it, and only
+    # one that was off is stopped again (found_off).
+    def updated_while_suspended
+      suspended = instances.select { _1.power_state && %w[on off].exclude?(_1.power_state) }.to_h { [ _1.address, _1.name ] }
+      managed_changes.filter_map { suspended[_1["module_address"]] if _1["type"] == "vsphere_virtual_machine" && _1.dig("change", "actions") == %w[update] }
     end
 
     # The managed resources the plan changes in one module instance (module.<name>), as resource_changes has them.
