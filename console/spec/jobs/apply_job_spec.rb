@@ -219,6 +219,19 @@ RSpec.describe Runs::ApplyJob do
     expect(change.reload).to have_attributes(state: "applied", merge_sha:)
   end
 
+  it "merges once a newer CI run on the same commit passed, whatever the one before it said" do
+    failed = { status: "completed", conclusion: "failure", run_number: 9 }
+    stub_ci([ failed ])
+    approve
+    described_class.perform_now(run.id)
+    expect(change.reload).to have_attributes(state: "waiting_for_approval", failure: start_with("Infra CI and Console CI failed on pull request #42"))
+
+    stub_ci([ { status: "in_progress", run_number: 10 }, failed ], [ { status: "completed", conclusion: "success", run_number: 10 }, failed ])
+    approve
+    expect(until_unparked(described_class, change.reload.apply_run)).to eq(1)
+    expect(change.reload).to have_attributes(state: "applied", merge_sha:)
+  end
+
   it "refuses the merge when CI runs again by then (a re-run started just after it passed), or GitHub won't merge" do
     stub_ci(ci_passed, [ { status: "in_progress" } ])
     approve
