@@ -286,6 +286,17 @@ RSpec.describe "Backup jobs" do
                                           "OP_WORKS_RESTORE_MODE" => "new", "OP_WORKS_RESTORE_KEEP" => "")
     end
 
+    it "says that no backup is from before the time, or that they couldn't be listed, for a new database and for Replace" do
+      host(pgbackrest.merge("postgres_app_user" => "shadetree"))
+      { "OP_WORKS_RESTORE_NO_BACKUP" => "There is no backup from before 2026-12-07 05:50:00 UTC.", "OP_WORKS_RESTORE_UNLISTED" => "pgBackRest's list of backups couldn't be read." }.each do |marker, words|
+        play(marker, marker, recap: "ok=2 changed=0 unreachable=0 failed=1")
+        [ {}, { into: nil, mode: "replace" } ].each do |more|
+          run = restore(time: "2026-12-07 05:50:00", **more)
+          expect([ run.state, lines(run).last ]).to eq([ "failed", "Failed: #{words} Nothing was made or changed." ])
+        end
+      end
+    end
+
     it "fetches and decrypts pg_dump's newest dump for the play, and refuses a point in time for pg_dump" do
       host(pg_dump)
       fake.join("out").write("PLAY RECAP ****\nshadetree-vm.hostilecity.net : ok=9 changed=4 unreachable=0 failed=0\n")
