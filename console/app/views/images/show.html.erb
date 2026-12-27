@@ -26,7 +26,7 @@
   <div class="two">
     <%= render layout: "shared/card", locals: { title: "Build and checks", id: "pipeline_heading", aside: link_to("View log", run_path(@image.build_run)) } do %>
       <ul class="img-steps" role="list">
-        <li><span>Build from its ISO</span> <%= image_step(@image, @image.state == "built" ? "ok" : (@image.failed? ? "failed" : nil), ok: "Built", bad: "Failed") %></li>
+        <li><span>Build from its ISO</span> <%= image_step(@image, @image.built? || @image.gates.any? ? "ok" : (@image.failed? ? "failed" : nil), ok: "Built", bad: "Failed") %></li>
         <%# The CIS-aligned role runs inside the build (P3-HARDEN, roles/harden); its package list shows whether it ran. %>
         <li><span>Harden <small>CIS-aligned role</small></span> <%= @image.built? && !@image.hardened? ? tag.span("Not in this build", class: "none") : image_step(@image, ("ok" if @image.hardened?), ok: "Applied") %></li>
         <%# No scan step: hardening and vulnerability results are fleet-cmdb's, for the VMs it tracks (owner, 2026-12-06; FR-3.2). %>

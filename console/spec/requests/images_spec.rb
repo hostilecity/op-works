@@ -93,6 +93,7 @@ RSpec.describe "Images", :signed_in, type: :request do
     expect(checks.call(ubuntu)[-2..]).to eq([ "Baseline With the build", "Test instance removed With the build" ])
     ubuntu.update!(state: "failed", failed_gate: "baseline", failure: "failed the Baseline gate: snapd installed.", gates: Runs::ImageBuildJob::GATES.keys.index_with { "ok" }.merge("baseline" => "snapd installed"))
     expect(checks.call(ubuntu)[-2..]).to eq([ "Baseline Failed snapd installed", "Test instance removed Passed" ])
+    expect(checks.call(ubuntu).first).to eq("Build from its ISO Built") # a check failed, not the install before it
     get images_path(family: "ubuntu2604")
     expect(page.text.squish).to include("Failed the Baseline gate: snapd installed.")
   end
