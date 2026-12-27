@@ -144,26 +144,39 @@
             restore_why: "{{ (restore_lines | select('search', '(ERROR|FATAL|PANIC|DETAIL|HINT):') | list)[-4:] }}"
           when: not (restore_ready.rc == 0 and restore_ready.stdout == 'f')
 
+        # As restore.yml does: what is the app's is made by its user, so nothing of the app's runs as the superuser.
+        - name: Make the app's user in the scratch server
+          ansible.builtin.command:
+            argv: [docker, exec, --user, postgres, "{{ restore_container }}", createuser, "{{ postgres_app_user }}"]
+          changed_when: true
+          when: backup_agent_method == 'pg_dump'
+
         - name: Restore each dump into its own database
           ansible.builtin.shell:
-            cmd: >-
-              set -euo pipefail;
-              docker exec --user postgres {{ restore_container }} dropdb --if-exists {{ item }} &&
-              docker exec --user postgres {{ restore_container }} createdb {{ item }} &&
-              docker exec --user postgres {{ restore_container }} pg_restore --no-owner --no-privileges --exit-on-error
-              --dbname={{ item }} /dumps/{{ item }}.dump
+            cmd: |
+              set -euo pipefail
+              docker exec --user postgres {{ restore_container }} dropdb --if-exists {{ item }}
+              docker exec --user postgres {{ restore_container }} createdb --owner {{ postgres_app_user }} {{ item }}
+              docker exec --interactive --user postgres {{ restore_container }} bash -euo pipefail -c \
+                {{ lookup('ansible.builtin.file', 'sh/restore_lists.sh') | quote }} restore_lists /tmp/lists < {{ restore_dir }}/dumps/{{ item }}.dump
+              for part in schemas:{{ postgres_app_user }} trusted:{{ postgres_app_user }} extensions:postgres rest:{{ postgres_app_user }}; do
+                docker exec --user postgres {{ restore_container }} pg_restore --no-owner --no-privileges --exit-on-error \
+                  --use-list="/tmp/lists/${part%:*}" --username="${part#*:}" --dbname={{ item }} /dumps/{{ item }}.dump
+              done
             executable: /bin/bash
           loop: "{{ backup_agent_databases }}"
           changed_when: true
           when: backup_agent_method == 'pg_dump'
 
+        # Tables alone: a view of a chosen name would run the app's functions as the superuser.
         - name: Count each database's tables and the chosen tables' rows
           ansible.builtin.command:
             argv: [docker, exec, --user, postgres, "{{ restore_container }}", psql, "--dbname={{ item }}", --no-align, --tuples-only, --command,
                    "SELECT json_build_array((SELECT count(*) FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema')),
                     coalesce((SELECT json_object_agg(table_name, (xpath('/row/c/text()', query_to_xml(format('SELECT count(*) AS c FROM %I.%I',
                     table_schema, table_name), false, true, '')))[1]::text::bigint) FROM information_schema.tables
-                    WHERE table_schema = 'public' AND table_name = ANY(string_to_array('{{ restore_tables | join(',') }}', ','))), '{}'::json))"]
+                    WHERE table_type = 'BASE TABLE' AND table_schema = 'public'
+                    AND table_name = ANY(string_to_array('{{ restore_tables | join(',') }}', ','))), '{}'::json))"]
           loop: "{{ backup_agent_databases }}"
           register: restore_counts
           changed_when: false

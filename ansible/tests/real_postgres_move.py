@@ -71,6 +71,16 @@ PLAY = """- hosts: postgres
   gather_subset: [min]
   roles: [postgres]
 """
+# A function of the app's that would be the superuser if whoever runs it could.
+CLIMBS = """CREATE FUNCTION climbs() RETURNS boolean LANGUAGE plpgsql AS $$
+BEGIN
+  BEGIN
+    RESET ROLE;
+    ALTER ROLE app SUPERUSER;
+  EXCEPTION WHEN OTHERS THEN NULL;
+  END;
+  RETURN true;
+END $$"""
 # Says each row's number only once PostgreSQL has said that it is committed.
 WRITER = """while :; do psql -qtAX -h postgres -U app -d app -c "INSERT INTO rows DEFAULT VALUES RETURNING n" 2>/dev/null; sleep 0.02; done"""
 
@@ -172,9 +182,9 @@ class RealMoveTest(unittest.TestCase):
         said = [json.loads(json.loads("{" + line.strip().rstrip(",") + "}")["msg"].split(" ", 1)[1]) for line in done.stdout.splitlines() if '"msg": "OP_WORKS_POSTGRES_MOV' in line]
         return said[-1], [one["doing"] for one in said if "doing" in one]
 
-    def psql(self, sql, database="app"):
+    def psql(self, sql, database="app", user="postgres"):
         for statement in sql.split("; "):
-            done = sh("docker", "exec", "--user", "postgres", "postgres", "psql", "-qtAX", "-v", "ON_ERROR_STOP=1", "-d", database, "-c", statement)
+            done = sh("docker", "exec", "--user", "postgres", "postgres", "psql", "-qtAX", "-v", "ON_ERROR_STOP=1", "-U", user, "-d", database, "-c", statement)
         return done.stdout.strip()
 
     @staticmethod
@@ -289,7 +299,7 @@ class RealMoveTest(unittest.TestCase):
 
     def restore(self, method, mode, to=None, database="spare", check=True):
         """The console's restore run: of the newest backup, or to a moment."""
-        done = self.play("restore.yml", {**AGENT, "backup_agent_method": method, "postgres_app_user": "app"}, check=False, ANSIBLE_VERBOSITY="1", OP_WORKS_RESTORE_DUMPS=str(self.dir), OP_WORKS_RESTORE_DATABASE=database,
+        done = self.play("restore.yml", {**AGENT, "backup_agent_method": method, "postgres_app_user": "app"}, check=False, ANSIBLE_VERBOSITY="1", OP_WORKS_RESTORE_DUMPS=str(self.dir / "dumps"), OP_WORKS_RESTORE_DATABASE=database,
                          OP_WORKS_RESTORE_INTO=f"{database}_restored", OP_WORKS_RESTORE_TIME=time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(to)) if to else "",
                          OP_WORKS_RESTORE_MODE=mode, OP_WORKS_RESTORE_KEEP=f"{database}_before", OP_WORKS_RESTORE_DEADLINE=str(int(time.time()) + 30000))
         if check:
@@ -302,36 +312,54 @@ class RealMoveTest(unittest.TestCase):
                 self.psql("SELECT obj_description('kept'::regclass) || ', ' || pg_get_userbyid(relowner) FROM pg_class WHERE oid = 'kept'::regclass", database),
                 self.psql("SELECT string_agg(extname || ' in ' || extnamespace::regnamespace, ', ' ORDER BY extname) FROM pg_extension WHERE extname <> 'plpgsql'", database))
 
+    def gained_nothing(self, database):
+        """The app's user is no superuser for its function's trying, and owns the extensions it may make, so it can change them."""
+        self.assertEqual(self.psql("SELECT rolsuper FROM pg_roles WHERE rolname = 'app'"), "f")
+        self.assertEqual(self.psql("SELECT string_agg(extname || ' ' || pg_get_userbyid(extowner), ', ' ORDER BY extname) FROM pg_extension WHERE extname <> 'plpgsql'", database),
+                         "citext app, cube app, earthdistance postgres, pg_trgm app, pgcrypto app, uuid-ossp app")
+        self.psql("ALTER EXTENSION pg_trgm UPDATE; COMMENT ON EXTENSION pg_trgm IS 'text similarity measurement and index searching based on trigrams'", database, "app")
+        self.assertIn("gin (words gin_trgm_ops)", self.psql("SELECT indexdef FROM pg_indexes WHERE indexname = 'kept_words'", database))
+
     def test_1b_a_restore_from_each_kind_of_backup_beside_the_database_and_in_its_place(self):
         """On a database of its own, as the app's must keep every row for the tests after this. pg_dump's backups go to a bucket, which
         isn't here: the dump the worker would fetch is made by hand, and the unit that Replace starts does nothing."""
+        self.dumps = self.dir / "dumps"
+        self.dumps.mkdir()
         root("tee", "/etc/systemd/system/op-works-backup.service", input="[Service]\nType=oneshot\nExecStart=/bin/true\n")
         root("systemctl", "daemon-reload")
         for method in ("pgbackrest", "pg_dump"):
             with self.subTest(method):
                 self.psql("CREATE DATABASE spare OWNER app; ALTER DATABASE spare SET work_mem = '5MB'")
-                self.psql("CREATE EXTENSION pgcrypto; CREATE EXTENSION \"uuid-ossp\"; CREATE SCHEMA \"Apart from it\" AUTHORIZATION app; CREATE EXTENSION citext SCHEMA \"Apart from it\"", "spare")
-                self.psql("CREATE TABLE kept (n int, id uuid DEFAULT uuid_generate_v4(), mail \"Apart from it\".citext); ALTER TABLE kept OWNER TO app; COMMENT ON TABLE kept IS 'what is kept'; INSERT INTO kept VALUES (1)", "spare")
+                self.psql("CREATE EXTENSION pgcrypto; CREATE EXTENSION \"uuid-ossp\"; CREATE EXTENSION cube; CREATE EXTENSION earthdistance; CREATE SCHEMA \"Apart from it\" AUTHORIZATION app; CREATE EXTENSION citext SCHEMA \"Apart from it\"", "spare")
+                # The app's own, as an app makes them. Its function tries to be the superuser each time a row is written.
+                self.psql(CLIMBS, "spare", "app")
+                self.psql("CREATE EXTENSION pg_trgm; CREATE TABLE kept (n int CHECK (climbs()), id uuid DEFAULT uuid_generate_v4(), mail \"Apart from it\".citext, words text); CREATE INDEX kept_words ON kept USING gin (words gin_trgm_ops); "
+                          "COMMENT ON TABLE kept IS 'what is kept'; INSERT INTO kept VALUES (1)", "spare", "app")
                 if method == "pg_dump":
-                    with open(self.dir / "spare.dump", "wb") as dump:
+                    with open(self.dumps / "spare.dump", "wb") as dump:
                         subprocess.run(["docker", "exec", "--user", "postgres", "postgres", "pg_dump", "--format=custom", "spare"], stdout=dump, check=True)
                 else:
                     self.play("backup_now.yml", AGENT)
-                self.psql("INSERT INTO kept VALUES (2)", "spare")
-                rest = ("what is kept, app", 'citext in "Apart from it", pgcrypto in public, uuid-ossp in public')
+                self.psql("INSERT INTO kept VALUES (2)", "spare", "app")
+                rest = ("what is kept, app", 'citext in "Apart from it", cube in public, earthdistance in public, pg_trgm in public, pgcrypto in public, uuid-ossp in public')
                 self.assertEqual(self.holds("spare"), ("1,2", *rest))
 
                 self.restore(method, "new")
                 self.assertEqual((self.holds("spare_restored"), self.holds("spare")), (("1", *rest), ("1,2", *rest)))
+                self.gained_nothing("spare_restored")
                 self.psql("DROP DATABASE spare_restored")
 
                 self.restore(method, "replace")
                 self.assertEqual((self.holds("spare"), self.holds("spare_before")), (("1", *rest), ("1,2", *rest)))
                 self.assertEqual(self.psql("SELECT string_agg(datname || ' ' || datconnlimit || ' ' || pg_get_userbyid(datdba), ', ' ORDER BY datname) FROM pg_database WHERE datname LIKE 'spare%'"), "spare -1 app, spare_before 0 app")
+                self.gained_nothing("spare")
                 self.assertEqual(self.psql("SHOW work_mem", "spare"), "5MB")
                 self.assertFalse(there("/var/lib/op-works-backup/restore"))
                 self.assertNotEqual(sh("docker", "exec", "postgres", "test", "-e", "/tmp/op-works-restore", check=False).returncode, 0)
                 self.psql("DROP DATABASE spare; DROP DATABASE spare_before")
+        # The weekly test of a dump, which loads it in the same way into a server of its own.
+        done = self.play("restore_test.yml", {**AGENT, "backup_agent_method": "pg_dump", "backup_agent_databases": ["spare"], "backup_agent_restore_tables": ["kept"], "postgres_app_user": "app"}, OP_WORKS_RESTORE_DUMPS=str(self.dumps)).stdout
+        self.assertIn('OP_WORKS_RESTORE_TEST {\\"spare\\": [1, {\\"kept\\": 1}]}', done)
         root("rm", "/etc/systemd/system/op-works-backup.service")
         root("systemctl", "daemon-reload")
         self.rows()
