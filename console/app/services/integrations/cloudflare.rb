@@ -49,6 +49,23 @@ module Integrations
       integration.check_results.filter_map { _1.dig("account", "id") if _1["ok"] }.first
     end
 
+    # Why Cloudflare Tunnel can't be installed while there is no account_id, or nil: the connection itself, or what the last
+    # test found of the tunnels' account (Checks::Cloudflare#tunnel_access).
+    def tunnel_refusal(integration = Integration.for("cloudflare"))
+      return nil if account_id(integration)
+      return "Cloudflare isn't set up: set it up in Settings, Integrations." unless integration.set_up?
+      return refusal(integration) unless checked?(integration)
+
+      found = integration.check_results.filter_map { _1["text"].to_s unless _1["ok"] }
+      if found.any? { _1.start_with?(Checks::Cloudflare::NO_TUNNELS) }
+        "The Cloudflare token lacks Account › Cloudflare Tunnel › Edit (Settings, Integrations shows it as not available): add it to the token, then test Cloudflare again."
+      elsif found.any? { _1.start_with?(Checks::Cloudflare::NO_ONE_ACCOUNT) }
+        "Cloudflare Tunnel needs every zone in Settings, Integrations to be in one Cloudflare account, and the last test couldn't tell which: check the zones, then test Cloudflare again."
+      else
+        "Cloudflare's last test didn't look for tunnels: test it again in Settings, Integrations."
+      end
+    end
+
     # Its last check passed, after the token now saved was set (a test running now doesn't hide it).
     def checked?(integration)
       return false unless integration.set_up? && integration.last_check_state == "passed"
@@ -59,7 +76,8 @@ module Integrations
     # Why no zone can be offered, for Request VM, or nil when zones can be.
     def refusal(integration = Integration.for("cloudflare"))
       return nil if checked?(integration)
-      return "Cloudflare's last connection test failed: fix it in Settings, Integrations, and test again." if integration.last_check_state == "failed"
+      tested = integration.last_checked_at && !(integration.credential_set_at&.after?(integration.last_checked_at)) # the token saved now
+      return "Cloudflare's last connection test failed: fix it in Settings, Integrations, and test again." if tested && integration.last_check_state == "failed"
 
       "Cloudflare isn't checked yet: run its connection test in Settings, Integrations."
     end

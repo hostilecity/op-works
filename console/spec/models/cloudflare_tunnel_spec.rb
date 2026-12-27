@@ -64,10 +64,42 @@ RSpec.describe "Cloudflare Tunnel" do
       expect(change.file_operations.last.last).to be_a(Generated::TunnelFile)
     end
 
-    it "refuses an install without the check's account, or with the instance's zone outside the token's" do
-      cloudflare_checked!("hostilecity.net")
-      install = -> { ServicesRequest.install(instance:, service: ServiceCatalog::TUNNEL, inputs: { ServiceCatalog::TUNNEL => { "tunnel_name" => "apps" } }).tap(&:validate).errors.full_messages }
-      expect(install.()).to eq([ "The Cloudflare token lacks Account › Cloudflare Tunnel › Edit (Settings, Integrations shows it as not available): add it to the token, then test Cloudflare again." ])
+    let(:install) { -> { ServicesRequest.install(instance:, service: ServiceCatalog::TUNNEL, inputs: { ServiceCatalog::TUNNEL => { "tunnel_name" => "apps" } }).tap(&:validate).errors.full_messages } }
+
+    it "refuses an install without the check's account, saying which of the reasons it is" do
+      integration = cloudflare_checked!("hostilecity.net")
+      passed = integration.check_results
+      found = lambda do |text|
+        integration.update_columns(check_results: [ *passed, { "ok" => false, "optional" => true, "text" => text } ])
+        install.()
+      end
+      # In the check's own words (spec/services/integrations has it write them).
+      expect(found.("#{Integrations::Checks::Cloudflare::NO_TUNNELS}: Authentication error: give the token Account, Cloudflare Tunnel, Edit, for Cloudflare Tunnel"))
+        .to eq([ "The Cloudflare token lacks Account › Cloudflare Tunnel › Edit (Settings, Integrations shows it as not available): add it to the token, then test Cloudflare again." ])
+      expect(found.("#{Integrations::Checks::Cloudflare::NO_ONE_ACCOUNT}: Cloudflare Tunnel needs it"))
+        .to eq([ "Cloudflare Tunnel needs every zone in Settings, Integrations to be in one Cloudflare account, and the last test couldn't tell which: check the zones, then test Cloudflare again." ])
+      expect(found.("Optional: can't list Access applications (no): give the token Access: Apps and Policies Edit, for Cloudflare Access"))
+        .to eq([ "Cloudflare's last test didn't look for tunnels: test it again in Settings, Integrations." ])
+
+      # A test from before Cloudflare Tunnel (2026-12-17) passed, and says nothing of it.
+      integration.update_columns(check_results: passed)
+      expect(install.()).to eq([ "Cloudflare's last test didn't look for tunnels: test it again in Settings, Integrations." ])
+
+      untested = [ "Cloudflare isn't checked yet: run its connection test in Settings, Integrations." ]
+      failed = [ "Cloudflare's last connection test failed: fix it in Settings, Integrations, and test again." ]
+      integration.update_columns(last_check_state: "failed")
+      expect(install.()).to eq(failed)
+      integration.update_columns(credential_set_at: 1.minute.from_now) # another token saved since that test
+      expect(install.()).to eq(untested)
+      integration.update_columns(last_check_state: "passed")
+      expect(install.()).to eq(untested)
+      integration.update_columns(last_check_state: nil, last_checked_at: nil)
+      expect(install.()).to eq(untested)
+      integration.destroy!
+      expect(install.()).to eq([ "Cloudflare isn't set up: set it up in Settings, Integrations." ])
+    end
+
+    it "refuses an install with the instance's zone outside the token's" do
       cloudflare_checked!("example.org", account:)
       expect(install.()).to eq([ "cloudflared's record is in hostilecity.net, which the Cloudflare token can't edit: its routes go in that zone." ])
       instance.update!(dns_name: nil, file_values: { "dns_zone" => "example.org" })
