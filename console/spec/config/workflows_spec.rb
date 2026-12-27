@@ -316,6 +316,9 @@ RSpec.describe "GitHub workflows" do
     take, keep = %w[restore save].map { |what| services["steps"].find { _1["uses"].to_s.start_with?("actions/cache/#{what}@") } }
     expect(take["with"].keys).to eq(%w[path key])
     expect(take.dig("with", "key")).to include("hashFiles('console/.ruby-version', 'console/Gemfile.lock')")
+    expect(take.dig("with", "key")).to include("-debian-${{ steps.image.outputs.debian }}-")
+    expect(services["steps"].find { _1["id"] == "image" }["run"]).to eq('echo "debian=$(cat /etc/debian_version)" >> "$GITHUB_OUTPUT"')
+    expect(keep.dig("with", "key")).to eq("${{ steps.gems.outputs.cache-primary-key }}")
     expect(keep["if"]).to start_with("github.event_name == 'push' && ")
     expect(WORKFLOWS.values.flat_map { _1["jobs"].values }.flat_map { Array(_1["steps"]) }.count { _1["uses"].to_s.start_with?("actions/cache") }).to eq(2)
 

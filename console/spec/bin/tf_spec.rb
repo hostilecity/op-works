@@ -64,8 +64,28 @@ RSpec.describe "tf-config/bin/tf" do
 
     it "goes on after a failure, whatever its status, and names every folder that failed" do
       out, code = each_of("validate", "bad-1", "a", "noinit", "b", "c", "d", "bad-2", "e")
-      expect([ code, out.last ]).to eq([ 1, "::error::terraform validate failed in: bad-1 bad-2 noinit (8 of 8 folders finished)" ])
+      expect([ code, out.last ]).to eq([ 1, "::error::terraform validate passed in 5 of 8 folders. Failed: bad-1 bad-2 noinit " ])
       expect(out).to include("== noinit FAILED", "noinit: no provider", "== bad-2 FAILED", "bad-2 validate two", "== e ok")
+    end
+
+    # It said that all had passed, with Terraform never run (review of #636).
+    it "passes only when every folder is known to have, whatever keeps that from being written down" do
+      tool = ->(name, body) { @dir.join("fake/#{name}").write("#!/bin/sh\n#{body}\n").then { FileUtils.chmod(0o755, @dir.join("fake/#{name}")) } }
+      tool.("mktemp", "exit 1")
+      expect(each_of("validate", "a", "b")).to eq([ [ "::error::ci-each: no temporary folder, so nothing was checked" ], 1 ])
+      tool.("mktemp", %([ "$1" = -d ] && exec /usr/bin/mktemp "$@"; exit 1)) # a folder's own output has nowhere to go
+      expect(each_of("validate", "a", "b").then { |out, code| [ out.last, code ] }).to eq([ "::error::terraform validate passed in 0 of 2 folders. Failed: a b ", 1 ])
+      expect(@dir.join("calls")).not_to exist
+      @dir.join("fake/mktemp").delete
+      tool.("xargs", "exit 0") # none was started
+      expect(each_of("validate", "a").then { |out, code| [ out.last, code ] }).to eq([ "::error::terraform validate passed in 0 of 1 folders. Failed: ", 1 ])
+      tool.("xargs", %(/usr/bin/xargs "$@"; rm -f "$OUT"/passed)) # nor is a count that is gone
+      expect(each_of("validate", "a").last).to eq(1)
+      @dir.join("fake/xargs").delete
+      tool.("grep", "exit 2")
+      expect(each_of("validate", "a").last).to eq(1)
+      @dir.join("fake/grep").delete
+      expect(each_of("validate", "a").last).to eq(0)
     end
 
     it "refuses no folders and any other command, and fails when Terraform isn't there" do
