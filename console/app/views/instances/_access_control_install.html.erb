@@ -19,7 +19,9 @@
       <% if form.errors.any? %>
         <div class="notice-alert" role="alert"><div>Nothing was opened. <%= form.errors.full_messages.to_sentence %></div></div>
       <% end %>
-      <% if check.nil? || check.missing.any? %>
+      <% if check && check.missing.empty? && check.unlisted %>
+        <p id="access_not_listed">Cloudflare Access couldn’t be listed at the last test. Test Cloudflare again in Settings, Integrations.</p>
+      <% elsif check.nil? || check.missing.any? %>
         <div class="svc-dep" id="access_token_check">
           <%= service_icon(AccessControl::ENTRY, size: 16, small: true) %>
           <div class="t">
@@ -63,7 +65,7 @@
     <div class="svc-df">
       <span class="mr-auto inline-flex items-center gap-1 text-[12.5px] text-muted max-sm:basis-full"><%= icon(:activity, size: 14) %> Opens a change for you to approve</span>
       <%= link_to "Cancel", back, class: "btn-outline", data: { action: "drawer#close" } %>
-      <% if check.nil? || check.missing.any? %><%= link_to "Check again", edit_integration_path("cloudflare"), class: "btn-outline" %><% end %>
+      <% if check.nil? || check.missing.any? || check.unlisted %><%= link_to "Check again", edit_integration_path("cloudflare"), class: "btn-outline" %><% end %>
       <button type="submit" class="btn"<%= " disabled" if refusal %>>Open change</button>
     </div>
   <% end %>

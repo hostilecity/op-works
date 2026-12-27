@@ -20,7 +20,6 @@ module Integrations
       NO_ONE_ACCOUNT = "Optional: can't tell which one account the zones are in".freeze
       NO_TUNNELS = "Optional: can't list Cloudflare Tunnels in the zones' account".freeze
       NOT_LISTED = "Optional: couldn't list Cloudflare Tunnels".freeze
-      REFUSED = [ 401, 403 ].freeze
 
       private
 
@@ -82,7 +81,10 @@ module Integrations
       def access_read(permission, fallback: nil)
         yield
       rescue CloudflareAccess::Refused => e
-        optional_failed("Optional: can't list #{permission.start_with?('Access: Apps') ? 'Access applications' : 'identity providers'} (#{e.message}): give the token #{permission}" \
+        what = permission.start_with?("Access: Apps") ? "Access applications" : "identity providers"
+        return optional_failed("Optional: couldn't list #{what}: #{e.message}: test again") unless e.permission?
+
+        optional_failed("Optional: can't list #{what} (#{e.message}): give the token #{permission}" \
                         "#{" (or, if Cloudflare refuses that for this list, #{fallback})" if fallback}, for Cloudflare Access")
       end
 
@@ -108,7 +110,7 @@ module Integrations
         optional_failed("#{NO_TUNNELS}: #{said(tunnels, 'errors', 0, 'message')}: give the token Account, Cloudflare Tunnel, Edit, for Cloudflare Tunnel")
       end
 
-      def unanswered?(response) = !response.ok? && REFUSED.exclude?(response.status)
+      def unanswered?(response) = !response.ok? && CloudflareAccess::REFUSED.exclude?(response.status)
 
       def not_listed(response) = optional_failed("#{NOT_LISTED}: #{said(response, 'errors', 0, 'message')}: test again")
 

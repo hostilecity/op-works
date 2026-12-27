@@ -342,7 +342,8 @@ module Runs
     def access_read
       yield
     rescue Integrations::CloudflareAccess::Refused, Integrations::Http::Unreachable => e
-      raise Runs::Failure.new("error", "Cloudflare refused an Access read (#{e.message}): test the Cloudflare integration in Settings, Integrations")
+      refused = e.is_a?(Integrations::CloudflareAccess::Refused) && e.permission?
+      raise Runs::Failure.new("error", "Cloudflare #{refused ? 'refused' : "didn't answer"} an Access read (#{e.message}): test the Cloudflare integration in Settings, Integrations")
     end
 
     # Plans made inside the block are of main's head: they record the network project's tenant settings.

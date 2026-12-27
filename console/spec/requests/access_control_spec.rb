@@ -32,12 +32,14 @@ RSpec.describe "Cloudflare Access", :signed_in, type: :request do
   def tab_path(**query) = instance_path(vm, tab: AccessControl::SERVICE, **query)
 
   # The Cloudflare integration's last test, as the worker records it (Integrations::Checks::Cloudflare).
-  def checked!(missing: [], one_time_pin: true, apps: [])
+  def checked!(missing: [], out: [], one_time_pin: true, apps: [])
     results = [ { "ok" => true, "text" => "The token is active" }, { "ok" => true, "text" => "The zones are in account hostilecity", "access_account" => { "id" => account, "name" => "hostilecity" } } ]
-    results << if missing.include?(:apps) then { "ok" => false, "optional" => true, "text" => "Optional: can't list Access applications (HTTP 403): give the token Access: Apps and Policies › Edit, for Cloudflare Access" }
+    results << if out.include?(:apps) then { "ok" => false, "optional" => true, "text" => "Optional: couldn't list Access applications: HTTP 503: Unavailable: test again" }
+    elsif missing.include?(:apps) then { "ok" => false, "optional" => true, "text" => "Optional: can't list Access applications (HTTP 403): give the token Access: Apps and Policies › Edit, for Cloudflare Access" }
     else { "ok" => true, "text" => "Lists Access applications (Access: Apps and Policies › Edit)", "access_apps" => { "domains" => apps.join(",") } }
     end
-    results << if missing.include?(:idp) then { "ok" => false, "optional" => true, "text" => "Optional: can't list identity providers (HTTP 403): give the token Access: Identity Providers › Read, for Cloudflare Access" }
+    results << if out.include?(:idp) then { "ok" => false, "optional" => true, "text" => "Optional: couldn't list identity providers: HTTP 503: Unavailable: test again" }
+    elsif missing.include?(:idp) then { "ok" => false, "optional" => true, "text" => "Optional: can't list identity providers (HTTP 403): give the token Access: Identity Providers › Read, for Cloudflare Access" }
     else { "ok" => true, "text" => "Lists identity providers (Access: Identity Providers › Read)", "access_login" => { "onetimepin" => one_time_pin ? "yes" : "no" } }
     end
     run = Run.create!(job_type: "integration_check", parameters: { "integration" => "cloudflare" }, state: "succeeded", finished_at: Time.current, **Run.starter_columns(Audit::SYSTEM))
@@ -57,6 +59,26 @@ RSpec.describe "Cloudflare Access", :signed_in, type: :request do
   end
 
   describe "the marketplace card and Install" do
+    it "says Cloudflare Access couldn't be listed when Cloudflare only didn't answer, never that a permission or One-time PIN is missing" do
+      [ [ :apps ], [ :idp ], %i[apps idp] ].each do |out|
+        checked!(out:)
+        get instance_path(vm, tab: "services", install: "cloudflare_access")
+        dump("access-install-not-listed")
+        expect(dialog.at_css("#access_not_listed").text).to eq("Cloudflare Access couldn’t be listed at the last test. Test Cloudflare again in Settings, Integrations.")
+        expect(dialog.text).not_to match(/lacks|Missing|no One-time PIN|isn't checked/)
+        expect(dialog.css("a").map { _1.text.strip }).to include("Check again")
+        expect(dialog.at_css("button[type=submit]")["disabled"]).not_to be_nil
+        expect { post install_access_control_instance_path(vm), params: { access_control: { list_name: "owner-only", email: "owner@example.com" } } }.not_to change(ChangeRequest, :count)
+        expect(alert).to include("Cloudflare Access couldn't be listed at the last test: test Cloudflare again in Settings, Integrations.")
+        expect(Integrations::Cloudflare.access).to have_attributes(ready?: false, missing: [], account: { "id" => account, "name" => "hostilecity" })
+      end
+
+      checked!(missing: [ :apps ], out: [ :idp ]) # the refusal is named, and only it
+      get instance_path(vm, tab: "services", install: "cloudflare_access")
+      expect(dialog.at_css("#access_token_check").text.squish).to include("token lacks Access: Apps and Policies › Edit.")
+      expect(dialog.text).not_to include("One-time PIN", "Identity Providers › Read")
+    end
+
     it "offers Install on a new tenant's instance, refusing it until the token is checked, has both permissions and the account has One-time PIN" do
       get instance_path(vm, tab: "services")
       card = page.css("li.c-sv").find { _1.at_css("strong").text == "Cloudflare Access" }

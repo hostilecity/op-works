@@ -152,6 +152,25 @@ RSpec.describe Integrations::Check do
       expect(results.last).to eq([ false, "Can also see example.org: limit the token to the instances' zones (NFR-1)" ]) # no zone of its own: no account to ask
     end
 
+    it "names an Access permission only when Cloudflare refused the read, each read apart" do
+      zones("homealert.app", "hostilecity.com")
+      kinds = { %r{/access/apps} => "Access applications", %r{/access/identity_providers} => "identity providers" }
+      kinds.each do |url, what|
+        read = -> { outcome.tap { |found| expect(Integration.passed?(found.results)).to be(true) }.results.select { _1["text"].include?(what) }.sole }
+        [ [ 429, "Rate limited" ], [ 500, nil ], [ 503, "Unavailable" ] ].each do |status, message|
+          stub_request(:get, url).to_return(json({ errors: [ { message: } ] }, status:))
+          expect(read.()).to include("ok" => false, "optional" => true, "text" => "Optional: couldn't list #{what}: #{[ "HTTP #{status}", message ].compact.join(': ')}: test again")
+        end
+        stub_request(:get, url).to_return(status: 502, body: "<html>Bad gateway</html>")
+        expect(read.()["text"]).to eq("Optional: couldn't list #{what}: HTTP 502: test again")
+        [ 401, 403 ].each do |status|
+          stub_request(:get, url).to_return(json({ errors: [ { message: "No" } ] }, status:))
+          expect(read.()["text"]).to start_with("Optional: can't list #{what} (HTTP #{status}: No): give the token Access: ")
+        end
+        stub_request(:get, url).to_return(json({ result: [] }))
+      end
+    end
+
     it "says nothing of the token's permission, or of the zones' accounts, when Cloudflare only didn't answer" do
       zones("homealert.app", "hostilecity.com")
       tunnels = "#{api}/accounts/#{account}/cfd_tunnel?per_page=1&is_deleted=false"

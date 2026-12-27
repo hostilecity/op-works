@@ -86,6 +86,11 @@ RSpec.describe "Integrations", :signed_in, type: :request do
     # Neither permission: a token that was never meant for Access, which is nothing to say for good.
     neither = { "ok" => false, "optional" => true, "text" => "Optional: can't list identity providers (HTTP 403): give the token #{Integrations::CloudflareAccess::IDP_PERMISSION}, for Cloudflare Access" }
     expect(shown.(zone, *access.first(2), neither, tunnels)).to eq("Connected")
+    # An outage says nothing of the token, alone or beside a refusal (which could then be of both).
+    apps_out, idp_out = [ "Access applications", "identity providers" ].map { { "ok" => false, "optional" => true, "text" => "Optional: couldn't list #{_1}: HTTP 503: test again" } }
+    expect(shown.(zone, access.first, apps_out, access.last, tunnels)).to eq("Connected")
+    expect(shown.(zone, access.first, apps_out, idp_out, tunnels)).to eq("Connected")
+    expect(shown.(zone, *access.first(2), idp_out, tunnels)).to eq("Connected")
     integration.update_columns(last_check_state: "failed")
     expect(shown.(zone, no_tunnels)).to start_with("Not working")
   end

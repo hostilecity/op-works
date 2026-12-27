@@ -26,7 +26,8 @@ module IntegrationsHelper
   def integration_not_available(integration)
     return unless integration.provider == "cloudflare"
 
-    missing = [ ("Tunnels" if Integrations::Cloudflare.tunnel_refusal(integration)), ("Access" if Integrations::Cloudflare.access(integration)&.missing&.one?) ].compact
+    access = Integrations::Cloudflare.access(integration)
+    missing = [ ("Tunnels" if Integrations::Cloudflare.tunnel_refusal(integration)), ("Access" if access && access.missing.one? && !access.unlisted) ].compact
     "#{missing.to_sentence} not available" if missing.any?
   end
 

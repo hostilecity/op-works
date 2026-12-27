@@ -9,9 +9,10 @@ module Integrations
     end
     # What the last check found for Cloudflare Access (CLOUDFLARE-ACCESS-SERVICE): when, the account, the Access
     # permissions it lacked, whether there is a One-time PIN login method, and the hostnames of the account's Access
-    # applications. Read from the integration row, never from Cloudflare.
-    Access = Data.define(:checked_at, :account, :missing, :one_time_pin, :app_domains) do
-      def ready? = missing.empty? && one_time_pin
+    # applications. unlisted: whether Cloudflare gave another answer than a refusal to either read, so what is there and
+    # what the token lacks isn't all known. Read from the integration row, never from Cloudflare.
+    Access = Data.define(:checked_at, :account, :missing, :unlisted, :one_time_pin, :app_domains) do
+      def ready? = missing.empty? && !unlisted && one_time_pin
     end
 
     module_function
@@ -32,11 +33,12 @@ module Integrations
 
       results = Array(integration.check_results)
       account = results.find { _1["access_account"] }&.fetch("access_account")
-      reads = results.select { _1["text"].to_s.match?(/\A(?:Optional: can't list|Lists) (?:Access applications|identity providers)/) }
+      reads = results.select { _1["text"].to_s.match?(/\A(?:Optional: can't list|Optional: couldn't list|Lists) (?:Access applications|identity providers)/) }
       return nil unless account && reads.size == 2
 
       missing = [ Integrations::CloudflareAccess::APPS_PERMISSION, Integrations::CloudflareAccess::IDP_PERMISSION ].select { |permission| reads.any? { !_1["ok"] && _1["text"].include?(permission) } }
-      Access.new(checked_at: integration.last_checked_at, account:, missing:, one_time_pin: results.any? { _1.dig("access_login", "onetimepin") == "yes" },
+      Access.new(checked_at: integration.last_checked_at, account:, missing:, unlisted: reads.any? { _1["text"].start_with?("Optional: couldn't list") },
+                 one_time_pin: results.any? { _1.dig("access_login", "onetimepin") == "yes" },
                  app_domains: results.filter_map { _1.dig("access_apps", "domains") }.flat_map { _1.split(",") })
     end
 
