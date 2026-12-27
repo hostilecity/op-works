@@ -56,6 +56,10 @@ module "cloud_init" {
   fleet_server_url    = var.fleet_server_url
   test_disk_gb        = var.disk_gb
   test_reach          = local.reach
+  test_baseline = var.baseline == null ? null : {
+    script   = file("${path.module}/../../images/check-baseline.py")
+    expected = jsonencode(yamldecode(file("${path.module}/../../images/baselines/${var.baseline}.yml")))
+  }
 }
 
 module "vm" {

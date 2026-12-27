@@ -65,8 +65,34 @@ RSpec.describe "Integrations", :signed_in, type: :request do
     expect(row("cloudflare").last).to start_with("Testing")
     Integration.for("cloudflare").update!(last_check_run: nil, credential_expires_at: nil, credential_set_at: 1.day.ago, last_success_at: 2.minutes.ago)
     get integrations_path
-    expect(row("cloudflare").last(3)).to match([ /\A(Today, \d\d:\d\d UTC|Yesterday)\z/, "1 day", "Connected" ])
+    expect(row("cloudflare").last(3)).to match([ /\A(Today, \d\d:\d\d UTC|Yesterday)\z/, "1 day", "Connected Tunnels not available" ]) # nothing in that test's results about them
     expect(page.at_css("h1 + p").text).to eq("1 of 9 set up")
+  end
+
+  it "says in the list what a Cloudflare token that passes can't be used for (CLOUDFLARE-TUNNEL-SERVICE, CLOUDFLARE-ACCESS-SERVICE)" do
+    account = "fedcba9876543210fedcba9876543210"
+    integration = cloudflare_checked!("example.net", account:)
+    shown = ->(*results) { integration.update_columns(check_results: results) && get(integrations_path) && row("cloudflare").last }
+    zone = integration.check_results.first
+    tunnels = { "ok" => true, "text" => "Lists Cloudflare Tunnels in the zones' account", "account" => { "id" => account } }
+    no_tunnels = { "ok" => false, "optional" => true, "text" => "#{Integrations::Checks::Cloudflare::NO_TUNNELS}: HTTP 403" }
+    access = [ { "ok" => true, "text" => "The zones are in account example", "access_account" => { "id" => account, "name" => "example" } },
+               { "ok" => false, "optional" => true, "text" => "Optional: can't list Access applications (HTTP 403): give the token #{Integrations::CloudflareAccess::APPS_PERMISSION}, for Cloudflare Access" },
+               { "ok" => true, "text" => "Lists identity providers (x): no One-time PIN login method", "access_login" => { "onetimepin" => "no" } } ]
+    expect(shown.(zone, tunnels)).to eq("Connected")
+    expect(shown.(zone, no_tunnels)).to eq("Connected Tunnels not available")
+    expect(shown.(zone, *access, tunnels)).to eq("Connected Access not available")
+    expect(shown.(zone, *access, no_tunnels)).to eq("Connected Tunnels and Access not available")
+    # Neither permission: a token that was never meant for Access, which is nothing to say for good.
+    neither = { "ok" => false, "optional" => true, "text" => "Optional: can't list identity providers (HTTP 403): give the token #{Integrations::CloudflareAccess::IDP_PERMISSION}, for Cloudflare Access" }
+    expect(shown.(zone, *access.first(2), neither, tunnels)).to eq("Connected")
+    # An outage says nothing of the token, alone or beside a refusal (which could then be of both).
+    apps_out, idp_out = [ "Access applications", "identity providers" ].map { { "ok" => false, "optional" => true, "text" => "Optional: couldn't list #{_1}: HTTP 503: test again" } }
+    expect(shown.(zone, access.first, apps_out, access.last, tunnels)).to eq("Connected")
+    expect(shown.(zone, access.first, apps_out, idp_out, tunnels)).to eq("Connected")
+    expect(shown.(zone, *access.first(2), idp_out, tunnels)).to eq("Connected")
+    integration.update_columns(last_check_state: "failed")
+    expect(shown.(zone, no_tunnels)).to start_with("Not working")
   end
 
   it "edits one: settings shown, the credential never, the code box, and what the test checks" do

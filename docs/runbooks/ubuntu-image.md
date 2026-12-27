@@ -2,7 +2,7 @@
 
 What to check before the console's first Ubuntu build (UBI-TEMPLATE, #166), and what to do if it stops. **Nobody has built one on the ESXi host yet.** In CI the same template installs, and its clone starts, on every pull request that changes it.
 
-**An Ubuntu image can't be promoted or used yet.** That waits for UBI-HARDEN and UBI-GATES.
+**An Ubuntu image can't be promoted or used yet.** Its family is off until a build here has passed every gate (UBI-ACCEPT).
 
 ## Before the first build
 
@@ -43,6 +43,8 @@ If the screen shows an error or asks something, save a picture of it and post it
 | "configSpec.guestId" | ESXi refuses the guest ID. Nothing was installed |
 | "it got no address" in the test boot | The image's network settings are for cards named `en…`, such as `ens192`. A card named `eth0` gets no network |
 | "couldn't check that the user data was written over" | The build's log. The image isn't kept: build again |
+| "failed the Baseline gate" | What it names, such as "snapd installed" or "source resolute-backports". The image differs from `images/baselines/ubuntu2604.yml`: post it on #168 |
+| "the clock isn't set by its time source yet" | Whether the network reaches Ubuntu's time servers on port 4460 (step 3 above) |
 | "The first boot didn't end within 10 minutes" | The build's log, just below it |
 | "the host can still read the user data" | Post it on #166. Don't use the image |
 

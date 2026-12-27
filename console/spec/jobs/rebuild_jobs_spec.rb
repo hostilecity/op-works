@@ -69,7 +69,7 @@ RSpec.describe "Rebuild runs" do
   # The plan of Plan again after an apply that updated the marker and stopped: state holds the change's own marker, and
   # the VM is gone (vm: nil) or is the new one (vm: an id), with only its create and the record left.
   def finishing(vm: nil, record: %w[update], create: true)
-    json = plan(marker: (ChangeRequest.maximum(:id).to_i + 1).to_s)
+    json = plan(marker: coming_id.to_s)
     child = json.dig("prior_state", "values", "root_module", "child_modules").first
     vm ? child["resources"].first["values"]["id"] = vm : child["resources"].shift
     json["resource_changes"] = [
@@ -82,12 +82,17 @@ RSpec.describe "Rebuild runs" do
   # What the earlier apply recorded of the VM it replaced.
   def recorded = { "id" => "old-uuid", "mac_address" => mac, "disks" => disks, "recorded_at" => 1.hour.ago.utc.iso8601 }
 
+  # The next change's id (ChangeIds), which its marker names before it is made.
+  def coming_id = @coming_id ||= next_change_id
+
   def approved(json, lost: nil)
+    id = coming_id
+    @coming_id = nil
     plan_json(json)
     fingerprint = Runs::TerraformPlan.new(json).fingerprint
-    change = ChangeRequest.create!(id: ChangeRequest.maximum(:id).to_i + 1, root: "legacy/fleet", title: "Rebuild db-1", state: "waiting_for_approval", plan_hash: fingerprint,
+    change = ChangeRequest.create!(id:, root: "legacy/fleet", title: "Rebuild db-1", state: "waiting_for_approval", plan_hash: fingerprint,
                                    head_sha: "b" * 40, base_sha: main_sha, pr_number: 42, branch: "console/change-1", kind: "rebuild",
-                                   files: [ { "write" => values.merge("rebuild" => (ChangeRequest.maximum(:id).to_i + 1).to_s, "mac_address" => assigned) } ], rebuild_data_lost: lost,
+                                   files: [ { "write" => values.merge("rebuild" => id.to_s, "mac_address" => assigned) } ], rebuild_data_lost: lost,
                                    **ChangeRequest.requested_by(operator))
     expect(change.approve!(actor: operator, plan_hash: fingerprint)).to be(true)
     change

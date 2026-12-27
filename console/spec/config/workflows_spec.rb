@@ -246,7 +246,7 @@ RSpec.describe "GitHub workflows" do
   # console's suite, on a pull request or on main. console/bin/ci-scope decides (spec/bin/ci_scope_spec.rb); "Console CI"
   # reports either way, for branch protection, the console and Deploy.
   it "decides both CI workflows' jobs with bin/ci-scope, on every event, reading only the repository and its runs" do
-    { "console-ci.yml" => %w[console specs], "infra-ci.yml" => %w[terraform packer ansible] }.each do |name, outputs|
+    { "console-ci.yml" => %w[console specs], "infra-ci.yml" => %w[terraform packer inventory ansible real] }.each do |name, outputs|
       workflow = WORKFLOWS.fetch(name)
       expect(triggers(workflow)).to contain_exactly("pull_request", "push")
       changes = workflow.dig("jobs", "changes")
@@ -266,8 +266,8 @@ RSpec.describe "GitHub workflows" do
 
   it "is green for Infra CI only when each job it needed passed" do
     jobs = WORKFLOWS.dig("infra-ci.yml", "jobs")
-    checks = %w[terraform packer ansible]
-    needing = checks.index_with { [ _1 ] }.merge("terraform" => %w[terraform providers], "packer" => %w[packer harden], "ansible" => %w[ansible volumes postgres reboot]) # each output's jobs
+    checks = %w[terraform packer inventory ansible real]
+    needing = checks.index_with { [ _1 ] }.merge("terraform" => %w[terraform providers], "packer" => %w[packer harden], "real" => %w[volumes postgres reboot]) # each output's jobs
     expect(jobs.keys).to match_array(%w[changes wording result] + needing.values.flatten)
     needing.each { |output, names| names.each { expect(jobs.dig(_1, "if")).to eq("needs.changes.outputs.#{output} == 'true'") } }
     expect(jobs["wording"]).not_to include("if", "needs")
@@ -282,7 +282,7 @@ RSpec.describe "GitHub workflows" do
       condition(result["steps"].first["if"], needs)
     end
     expect(fails.()).to be(false) # nothing it checks changed
-    expect(fails.(needed: { terraform: "true", packer: "true", ansible: "true" }, terraform: "success", providers: "success", packer: "success", harden: "success", ansible: "success", volumes: "success", postgres: "success", reboot: "success")).to be(false)
+    expect(fails.(needed: checks.to_h { [ _1.to_sym, "true" ] }, terraform: "success", providers: "success", packer: "success", harden: "success", inventory: "success", ansible: "success", volumes: "success", postgres: "success", reboot: "success")).to be(false)
     needing.each do |output, names|
       passed = names.to_h { [ _1.to_sym, "success" ] }
       expect(fails.(needed: { output.to_sym => "true" }, **passed)).to be(false), output
@@ -312,6 +312,15 @@ RSpec.describe "GitHub workflows" do
     expect(services["steps"].first).to include("with" => { "persist-credentials" => false })
     expect(services["steps"].last).to include("run" => "bundle exec rspec $SPECS", "env" => { "SPECS" => "${{ needs.changes.outputs.specs }}" })
     expect(jobs.values.flat_map { [ _1, *_1["steps"] ] }.select { _1.key?("continue-on-error") }).to be_empty
+    # Its gems: any run may take main's, for its own lockfile and nothing near it, and only main's runs may leave some.
+    take, keep = %w[restore save].map { |what| services["steps"].find { _1["uses"].to_s.start_with?("actions/cache/#{what}@") } }
+    expect(take["with"].keys).to eq(%w[path key])
+    expect(take.dig("with", "key")).to include("hashFiles('console/.ruby-version', 'console/Gemfile.lock')")
+    expect(take.dig("with", "key")).to include("-debian-${{ steps.image.outputs.debian }}-")
+    expect(services["steps"].find { _1["id"] == "image" }["run"]).to eq('echo "debian=$(cat /etc/debian_version)" >> "$GITHUB_OUTPUT"')
+    expect(keep.dig("with", "key")).to eq("${{ steps.gems.outputs.cache-primary-key }}")
+    expect(keep["if"]).to start_with("github.event_name == 'push' && ")
+    expect(WORKFLOWS.values.flat_map { _1["jobs"].values }.flat_map { Array(_1["steps"]) }.count { _1["uses"].to_s.start_with?("actions/cache") }).to eq(2)
 
     result = jobs.fetch("result")
     expect(result.values_at("name", "if")).to eq([ "Console CI", "always()" ])

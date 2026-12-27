@@ -325,7 +325,7 @@ module Runs
     # The account's One-time PIN login method's ID, looked up once per run (ADR 0025 point 4): never asked, never created.
     def access_otp_idp_id(workspace)
       @access_otp_idp_id ||= access_read { cloudflare_access(workspace).otp_idp_id } ||
-                             raise(Runs::Failure.new("refused", "Add One-time PIN under Zero Trust › Settings › Authentication first: the Cloudflare account has no One-time PIN login method"))
+                             raise(Runs::Failure.new("refused", "Add One-time PIN under #{Integrations::CloudflareAccess::LOGIN_METHODS} first: the Cloudflare account has no One-time PIN login method"))
     end
 
     # The Access reads, in the account tf-config/shared.tfvars names (cloudflare_account_id, ADR 0012).
@@ -342,7 +342,8 @@ module Runs
     def access_read
       yield
     rescue Integrations::CloudflareAccess::Refused, Integrations::Http::Unreachable => e
-      raise Runs::Failure.new("error", "Cloudflare refused an Access read (#{e.message}): test the Cloudflare integration in Settings, Integrations")
+      refused = e.is_a?(Integrations::CloudflareAccess::Refused) && e.permission?
+      raise Runs::Failure.new("error", "Cloudflare #{refused ? 'refused' : "didn't answer"} an Access read (#{e.message}): test the Cloudflare integration in Settings, Integrations")
     end
 
     # Plans made inside the block are of main's head: they record the network project's tenant settings.

@@ -31,6 +31,13 @@ stops() {
   said=$1; shift
   if try "$@" || ! grep -qF "$said" /tmp/role.log; then cat /tmp/role.log; echo "It didn't stop with: $said"; exit 1; fi
 }
+# What the test boot's baseline gate (UBI-GATES) finds here, one a line.
+baseline() {
+  said=$(python3 -c 'import runpy, sys, yaml
+check = runpy.run_path("/images/check-baseline.py")
+print("\n".join(check["differences"](check["Machine"](), yaml.safe_load(open(sys.argv[1])))))' "/images/baselines/$1.yml")
+  printf 'Baseline gate, %s:\n%s\n' "$1" "${said:-ok}"
+}
 installed() { dpkg-query -W -f='${db:Status-Status} ${Package}\n' "$@" 2> /dev/null | sed -n 's/^installed //p'; }
 unwanted='snapd lxd-installer ufw multipath-tools open-iscsi apport landscape-common'
 kept='apparmor chrony cloud-init curl minisign needrestart netplan.io openssh-server sudo ubuntu-pro-client unattended-upgrades'
@@ -38,6 +45,11 @@ kept='apparmor chrony cloud-init curl minisign needrestart netplan.io openssh-se
 # As Ubuntu's installer leaves a server: its metapackage and what comes with it, and every source it turns on.
 if grep -q '^ID=ubuntu$' /etc/os-release; then
   sed -i -e 's/^Suites: resolute resolute-updates.*/& resolute-backports/' -e 's/^Components:.*/Components: main restricted universe multiverse/' /etc/apt/sources.list.d/ubuntu.sources
+  # The container's own image turns updates by themselves off, which no installed system does.
+  off=$(grep -rl 'APT::Periodic::Enable' /etc/apt/apt.conf.d || true)
+  echo "Turned off by the container's image: ${off:-nothing}, of $(dpkg-query -S $off 2> /dev/null || echo no package)"
+  # shellcheck disable=SC2086 # file names of apt's, without blanks
+  rm -f $off
   apt-get update -qq
   # shellcheck disable=SC2086 # lists of names
   apt-get install -y -qq --no-install-recommends ubuntu-server $kept $unwanted > /dev/null
@@ -50,6 +62,10 @@ if grep -q '^ID=ubuntu$' /etc/os-release; then
   dpkg-deb --build /tmp/kernel /tmp/kernel.deb > /dev/null
   # shellcheck disable=SC2086
   echo "Installed as by the installer: $(installed ubuntu-server $unwanted $kept | tr '\n' ' ')"
+  baseline ubuntu2604
+  for wrong in 'snapd installed' 'linux-generic not installed' "needrestart's mode is u, from its apt hook" 'source resolute multiverse from archive.ubuntu.com' 'source resolute-backports from archive.ubuntu.com'; do
+    printf '%s\n' "$said" | grep -qxF "$wrong" || { echo "It didn't say: $wrong"; exit 1; }
+  done
   stops 'would also remove ubuntu-server. Nothing was removed.' -e '{"harden_ubuntu_kept_packages": ["ubuntu-server"]}'
   [ -n "$(installed snapd)" ] || { echo "It removed something before it stopped."; exit 1; }
   stops 'with no -hwe- package: neither is installed'
@@ -70,7 +86,18 @@ esac
 got=$(apt-config dump | sed -n 's/^Unattended-Upgrade::\(Origins-Pattern\|Allowed-Origins\):: "\(.*\)";$/\2/p')
 [ "$got" = "$want" ] || { echo "Updates would come from: $got"; exit 1; }
 echo "$PRETTY_NAME: applied, unchanged the second time, updates from $got"
-[ "$ID" = ubuntu ] || exit 0
+baseline "$ID$(echo "$VERSION_ID" | tr -d .)"
+if [ "$ID" = debian ]; then
+  [ -z "$said" ] || exit 1
+  echo 'deb http://deb.debian.org/debian sid main' > /etc/apt/sources.list.d/other.list
+  baseline debian13
+  [ "$said" = 'source sid from deb.debian.org' ] || exit 1
+  exit 0
+fi
+apt-config dump | grep '^APT::Periodic' || true
+# What is left is what a container hasn't: a first start, a running systemd, a swap file and AppArmor.
+left=$(printf '%s\n' "$said" | grep -vE '^(no /var/lib/ubuntu-advantage/status\.json|apt-daily(-upgrade)?\.timer is enabled|swap on|/swapfile |AppArmor |apparmor\.service )' || true)
+[ -z "$left" ] || { echo "The role leaves: $left"; exit 1; }
 
 # What only Ubuntu has (tasks/ubuntu.yml), as fleet-security reads it.
 is() { [ "$2" = "$3" ] || { printf '%s:\n%s\nwanted:\n%s\n' "$1" "$2" "$3"; exit 1; }; echo "$1: $(printf '%s' "$2" | tr '\n' ' ')"; }

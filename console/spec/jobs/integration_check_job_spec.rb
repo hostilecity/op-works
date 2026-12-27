@@ -115,4 +115,60 @@ RSpec.describe Runs::IntegrationCheckJob do
     expect { described_class.perform_now(run.id) }.to have_broadcasted_to(Turbo::StreamsChannel.send(:stream_name_from, [ integration, :check ]))
     expect(a_request(:any, //)).not_to have_been_made
   end
+
+  # CLOUDFLARE-TUNNEL-SERVICE: the page's lines and the install read the same saved results, so "Lists Cloudflare Tunnels" in
+  # green and a refusal of the tunnel's install can't both be there: not with the account's ID in the token either, as
+  # only the whole token is masked, nor once another token is saved, whose own test the page then waits for.
+  describe "of Cloudflare, and the tunnel's install", type: :request do
+    let(:api) { "https://api.cloudflare.com/client/v4" }
+    let(:account) { "fedcba9876543210fedcba9876543210" }
+    let(:cloudflare) { Integration.for("cloudflare") }
+
+    def json(body, status: 200) = { status:, body: body.to_json, headers: { "Content-Type" => "application/json" } }
+
+    def save!(token)
+      Integration.transaction { cloudflare.change!(settings: { zones: "example.net" }, secret: token, actor: operator) && start_cloudflare }
+    end
+
+    def start_cloudflare = Runs.start!(job_type: "integration_check", parameters: { integration: "cloudflare" }, actor: operator).tap { cloudflare.update!(last_check_run: _1) }
+
+    def shown
+      sign_in_operator
+      get edit_integration_path("cloudflare")
+      Nokogiri::HTML(response.body).css("section[aria-labelledby=check_heading] li").map { _1.text.squish }
+    end
+
+    before do
+      stub_request(:get, "#{api}/user/tokens/verify").to_return(json({ result: { status: "active" } }))
+      stub_request(:get, %r{/zones\?}).to_return(json({ result: [ { name: "example.net", id: "zone-1", account: { id: account, name: "example" } } ], result_info: { total_pages: 1 } }))
+      stub_request(:get, %r{/dns_records}).to_return(json({ result: [] }))
+      stub_request(:get, "#{api}/zones/zone-1").to_return(json({ result: { account: { id: account } } }))
+      stub_request(:get, %r{/access/}).to_return(json({ result: [] }))
+      stub_request(:get, %r{/cfd_tunnel}).to_return(json({ result: [] }))
+    end
+
+    it "agree: listed in green, it is not refused, and refused, it isn't" do
+      described_class.perform_now(save!("cf-#{account}-token").id)
+      expect(cloudflare.reload).to have_attributes(status: :passed)
+      expect(Integrations::Cloudflare.account_id).to eq(account)
+      expect(Integrations::Cloudflare.tunnel_refusal).to be_nil
+      expect(shown).to include("Lists Cloudflare Tunnels in the zones' account")
+
+      stub_request(:get, %r{/cfd_tunnel}).to_return(json({ errors: [ { message: "Authentication error" } ] }, status: 403))
+      described_class.perform_now(start_cloudflare.id)
+      expect(cloudflare.reload).to have_attributes(status: :passed) # the whole test still passes
+      expect(shown.last).to start_with("Optional: can't list Cloudflare Tunnels")
+      expect(Integrations::Cloudflare.tunnel_refusal).to start_with("The Cloudflare token lacks Account › Cloudflare Tunnel › Edit")
+
+      stub_request(:get, %r{/cfd_tunnel}).to_return(json({ result: [] }))
+      described_class.perform_now(start_cloudflare.id)
+      travel 1.minute
+      waiting = save!("cf-another-token-#{'d' * 20}")
+      expect(shown).to be_empty # its own test hasn't run
+      expect(Integrations::Cloudflare.tunnel_refusal).to eq("Cloudflare isn't checked yet: run its connection test in Settings, Integrations.")
+      waiting.update_columns(state: "failed", failure_reason: "interrupted", finished_at: Time.current)
+      cloudflare.reload
+      expect(shown).to be_empty
+    end
+  end
 end
