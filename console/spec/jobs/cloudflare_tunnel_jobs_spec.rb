@@ -1019,13 +1019,15 @@ written = fake.join("files/#{root}/instance_cloudflared.tunnel.tf") # what main 
     end
 
     # INSTANCE-MAINTENANCE: the role uses them only for an instance's first route here, or with no record of its own.
+    # MAINTENANCE-JSON: and what those it routes to send.
     it "gives the role who is in maintenance, in the check and in the apply, and reads the tunnel again after it" do
-      Instance.create!(tenant: "legacy/shadetree", name: "prod-shadetree", address: "module.x", in_git: true, in_state: true).then { Maintenance.create!(instance: _1, on: true) }
-      answer("inventory.json", { "_meta" => { "hostvars" => { "cloudflared-vm.hostilecity.net" => { "instance_tenant" => "apps", "instance_name" => "cloudflared", "cloudflare_tunnel_tunnel_name" => "apps" } } } }.to_json)
+      Instance.create!(tenant: "legacy/shadetree", name: "prod-shadetree", address: "module.x", in_git: true, in_state: true).then { Maintenance.create!(instance: _1, on: true, answer: { "code" => 503, "body" => "{}" }) }
+      sent = { "prod-shadetree" => { "code" => 503, "body" => "e30=" } }
+      answer("inventory.json", { "_meta" => { "hostvars" => { "cloudflared-vm.hostilecity.net" => { "instance_tenant" => "apps", "instance_name" => "cloudflared", "cloudflare_tunnel_tunnel_name" => "apps", "cloudflare_tunnel_routes" => [ { "hostname" => "app.example.net", "vm" => "prod-shadetree" } ] } } } }.to_json)
       main_has("#{root}/instance_cloudflared.services.yml", services_file.content)
       given = ->(play) { play["args"].each_cons(2).filter_map { |flag, value| JSON.parse(value) if flag == "--extra-vars" && !value.start_with?("@") } }
       applied(approved([ services, { "tunnel" => tunnel.merge("routes" => [], "install" => true) } ], content: services_file.content, plan: tunnel_plan))
-      expect(given.(tool_calls("ansible-playbook").sole)).to eq([ { "cloudflare_tunnel_maintenance" => [ "prod-shadetree" ], "cloudflare_tunnel_renamed" => [] } ])
+      expect(given.(tool_calls("ansible-playbook").sole)).to eq([ { "cloudflare_tunnel_maintenance" => [ "prod-shadetree" ], "cloudflare_tunnel_maintenance_answers" => sent, "cloudflare_tunnel_renamed" => [] } ])
       expect(Run.where(job_type: "tunnel_read").sole).to have_attributes(state: "queued", parameters: { "tenant" => "apps", "instance" => "cloudflared" })
       run = Run.where(job_type: "service_check").sole # it follows the apply
       stub_const("Runs::ServiceCheckJob::WORKSPACES", -> { workspaces })
@@ -1033,7 +1035,7 @@ written = fake.join("files/#{root}/instance_cloudflared.tunnel.tf") # what main 
       Runs::ServiceCheckJob.perform_now(run.id)
       check = tool_calls("ansible-playbook").last
       expect(check["args"]).to include("--check")
-      expect(given.(check).first).to include("cloudflare_tunnel_maintenance" => [ "prod-shadetree" ])
+      expect(given.(check).first).to include("cloudflare_tunnel_maintenance" => [ "prod-shadetree" ], "cloudflare_tunnel_maintenance_answers" => sent)
     end
 
     it "records the tunnel's steps (CHANGE-STEPS)", :records_steps do
