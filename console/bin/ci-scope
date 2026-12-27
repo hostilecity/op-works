@@ -37,10 +37,15 @@ module CiScope
       "terraform" => Area.new([ "Terraform fmt and validate", "Providers without a network" ],
                               [ "tf-config/**/*", "ansible/roles/volumes/files/opw-volume.sh", "images/spike-ubuntu2604/clone/*", "console/bin/provider-mirror-check", "console/app/services/runs/terraform_providers.rb" ]),
       "packer" => Area.new([ "Packer validate", "Hardening role in containers" ], [ "images/**/*", "console/config/ansible-requirements.txt" ]),
-      # The inventory reads the instance files, tests/test_services_restart.py and tests/test_image_scripts.py the image's scripts, and
-      # tests/test_firewall_inventory.py and tests/test_ubuntu_spike.py the scripts they test, and
-      # tests/test_harden_role.py the image's role.
-      "ansible" => Area.new([ "ansible-lint", "Volume scripts on real mounts", "PostgreSQL moved for real" ], [ "ansible/**/*", "tf-config/{projects,tenants}/*/instance_*", "images/ansible.cfg", "images/harden.yml", "images/roles/**/*", "images/scripts/*", "images/ubuntu2604/**/*", "docs/runbooks/firewall-cleanup/*.py", "images/spike-ubuntu2604/*", "images/check-clone.sh" ])
+      # What a change to an instance alone needs (owner, 2026-12-27: Infra CI's checks held such changes up for half an hour).
+      "inventory" => Area.new([ "Instance files in the inventory" ], [ "tf-config/{projects,tenants}/*/instance_*" ]),
+      # Its job reads main's instance files too, but nothing in it depends on which they are except what "inventory" checks.
+      # tests/test_services_restart.py and tests/test_image_scripts.py read the image's scripts, tests/test_firewall_inventory.py
+      # and tests/test_ubuntu_spike.py the scripts they test, tests/test_harden_role.py the image's role, and
+      # tests/test_tunnel_maintenance.py the approved maintenance page. The Dockerfile pins the collection it installs.
+      "ansible" => Area.new([ "ansible-lint" ], [ "ansible/**/*", "console/Dockerfile", "images/ansible.cfg", "images/harden.yml", "images/roles/**/*", "images/scripts/*", "images/ubuntu2604/**/*", "docs/runbooks/firewall-cleanup/*.py", "docs/mockups/console/maintenance-page.html", "images/spike-ubuntu2604/*", "images/check-clone.sh" ]),
+      # The roles and playbooks on real mounts, disks and databases, with an inventory of their own and the same collection.
+      "real" => Area.new([ "Volume scripts on real mounts", "PostgreSQL moved for real", "PostgreSQL's move cut off by a restart" ], [ "ansible/**/*", "console/Dockerfile" ])
     }
   }.freeze
   # A change to how a workflow decides or runs needs all of it.
