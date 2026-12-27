@@ -29,6 +29,7 @@ RSpec.describe "Accessibility", type: :system do
     InstanceType.create!(name: "S", vcpus: 1, memory_gb: 2, disk_gb: 40)
     cloudflare_checked!("example.net")
     sign_in_in_browser
+    operator.update!(time_zone: "America/New_York")
     infrastructure_app!("example/infra", actor: operator)
     vm_access!
     ServiceSecret.put!(name: "SHOP_DB_PASSWORD", value: "a long enough value", actor: operator)
@@ -44,6 +45,8 @@ RSpec.describe "Accessibility", type: :system do
     declared!(db, "volumes" => [ data ])
     Volume.create!(tenant: "shop", address: "module.db-1.data", path: data["path"], name: "data", instance_name: "db-1", attached_to: "db-1", observed_at: Time.current, declared_gb: 100, recorded_gb: 100, real_gb: 100)
     SizeSample.create!(tenant: "shop", name: "db-1", kind: "filesystem", subject: "/srv/data", bytes: 5.gigabytes, capacity: 100.gigabytes, taken_at: Time.current)
+    Run.create!(job_type: "restore", root: "shop", parameters: { "tenant" => "shop", "instance" => "db-1", "database" => "shop_production", "into" => "shop_copy", "time" => "2026-12-20 07:00:00" }, state: "succeeded",
+                summary: "Restored shop_production into shop_copy on db-1 as at 2026-12-20 07:00:00 UTC. Check it, then point the app at it or copy what you need.", started_at: 1.hour.ago, finished_at: Time.current, **Run.starter_columns(operator))
     { "waiting_for_approval" => "web-1", "failed" => "queue-1", "applied" => "cache-1" }.each do |state, name|
       tenant = Instance.find_by!(name:).tenant
       ChangeRequest.new(root: tenant, title: "Retire #{name}", kind: "retire", state:, files: [ { "delete" => "tf-config/tenants/#{tenant}/instance_#{name}.tf" } ], target_path: "tf-config/tenants/#{tenant}/instance_#{name}.tf", **ChangeRequest.requested_by(operator)).save!(validate: false)
@@ -60,7 +63,7 @@ RSpec.describe "Accessibility", type: :system do
   # Where to start: what no link leads to from here, or only for an instance with nothing open.
   def screens
     dialogs = %w[resize rename rebuild move retire reboot stop].map { instance_path(settled, tab: "settings", dialog: _1) }
-    [ root_path, instance_path(db), instance_path(db, tab: "settings"), instance_path(db, tab: "disks", dialog: "grow"), *dialogs, tenant_path("shop"), legacy_tenant_path("fleet"), new_tenant_path,
+    [ root_path, instance_path(db), instance_path(db, tab: "settings"), instance_path(db, tab: "disks", dialog: "grow"), *dialogs, run_path(Run.find_by!(job_type: "restore")), tenant_path("shop"), legacy_tenant_path("fleet"), new_tenant_path,
       *%w[cloudflare opnsense github_app fleet_cmdb backup_bucket].map { edit_integration_path(_1) }, *request_steps ]
   end
 
@@ -82,7 +85,7 @@ RSpec.describe "Accessibility", type: :system do
 
     asked = Rack::Utils.parse_query(uri.query)
     asked.delete("tab") if asked["dialog"].in?(%w[reboot stop maintenance]) # the same over every tab
-    [ route.slice(:controller, :action, :step, :legacy), (route[:id] if route[:controller] == "integrations"), asked.slice("tab", "dialog", "drawer"), asked.keys & %w[edit remove attach grow_volume delete_volume route install] ]
+    [ route.slice(:controller, :action, :step, :legacy), (route[:id] if route[:controller].in?(%w[integrations runs])), asked.slice("tab", "dialog", "drawer"), asked.keys & %w[edit remove attach grow_volume delete_volume route install] ]
   rescue ActionController::RoutingError
     nil # another method's
   end
@@ -102,6 +105,26 @@ RSpec.describe "Accessibility", type: :system do
     page.driver.browser.resize(width: 1400, height: 900)
   end
 
+  # The text with a clock time, or UTC, that isn't in a <time> (LOCAL-TIME: in the reader's zone, with UTC kept), a schedule's
+  # own words (LocalTimeHelper#schedule_time), a log or code. And a <time> that was escaped, which shows its tag.
+  def plain_times
+    page.evaluate_script(<<~'JS')
+      (() => {
+        const found = [], walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+        while (walker.nextNode()) {
+          const text = walker.currentNode.textContent
+          if (!/\b([01]?\d|2[0-3]):[0-5]\d\b|\bUTC\b|<time /.test(text)) continue
+          if (walker.currentNode.parentElement.closest("time, [data-schedule], pre, code, script, style, template, option, textarea")) continue
+          found.push(text.trim().slice(0, 160))
+        }
+        for (const element of document.querySelectorAll("[aria-label], [title]:not(time)")) {
+          for (const name of ["aria-label", "title"]) if (/\bUTC\b|<time /.test(element.getAttribute(name))) found.push(`${name}: ${element.getAttribute(name)}`)
+        }
+        return found
+      })()
+    JS
+  end
+
   it "finds nothing on any screen, at 1400 and 390 px, following every link" do
     shown, found = {}, []
     queue = screens
@@ -112,7 +135,7 @@ RSpec.describe "Accessibility", type: :system do
       visit path
       expect(page).to have_css("dialog:modal"), "#{path} opens no dialog" if dialog?(path)
       queue.concat page.evaluate_script("[...document.querySelectorAll('a[href]')].filter((a) => a.origin === location.origin).map((a) => a.pathname + a.search)")
-      found += problems_at_both_widths(path)
+      found += problems_at_both_widths(path) + plain_times.map { "#{path} writes a time without local_time: #{_1}" }
     end
     expect(found).to eq([])
     expect(shown.size).to be >= 70 # every one of them was reached

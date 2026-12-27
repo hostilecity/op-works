@@ -14,7 +14,7 @@ module IntegrationsHelper
       if integration.last_checked_at.nil? then [ :warn, "Not tested yet" ]
       else [ :warn, "Not tested", integration.test_unfinished? ? "Its last test didn't finish" : "It changed since its last test" ]
       end
-    when :expiring then [ :warn, "Expires #{integration_day(integration.credential_expires_at)}" ]
+    when :expiring then [ :warn, with_times("Expires %s", integration_day(integration.credential_expires_at)) ]
     when :checking then [ :run, "Testing" ]
     else [ :off, "Not set up", integration_missing(integration) ]
     end
@@ -46,9 +46,9 @@ module IntegrationsHelper
     "Add the #{missing.map { _1.label.downcase }.to_sentence}, which it was saved without. The saved credential is kept."
   end
 
-  def integration_check_time(time) = time ? time.utc.strftime("%-d %b %H:%M UTC") : "never"
+  def integration_check_time(time) = local_time(time) || "never"
 
-  def integration_day(time) = time.utc.to_date == Time.current.utc.to_date ? "today" : time.utc.strftime("%-d %b %Y")
+  def integration_day(time) = time_element(time, days_ago(time).zero? ? "today" : local_time_words(time, :full_date))
 
   # When a test of it last passed. The test of instance access opens its key and signs in nowhere, so that says nothing.
   def integration_last_worked(integration)
@@ -57,15 +57,14 @@ module IntegrationsHelper
     integration.last_success_at ? integration_day_time(integration.last_success_at) : tag.span("Never", class: "none")
   end
 
-  # The words for that: the time today, else the day; whole on hover. Days are UTC, as every time is.
+  # The words for that: the time today, else the day; whole on hover. Days are the reader's.
   def integration_day_time(time)
-    at, today = time.utc, Time.current.utc.to_date
-    words = case today - at.to_date
-    when 0 then at.strftime("Today, %H:%M UTC")
+    words = case days_ago(time)
+    when 0 then "Today, #{local_time_words(time, :clock)}"
     when 1 then "Yesterday"
-    else at.strftime(at.year == today.year ? "%-d %B" : "%-d %B %Y")
+    else local_time_words(time, local(time).year == local(Time.current).year ? :day_month : :dated)
     end
-    tag.time(words, datetime: at.iso8601, title: clock(at))
+    time_element(time, words)
   end
 
   # How old its credential is, in words; nil before one is saved. Never the value.

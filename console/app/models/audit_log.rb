@@ -1,6 +1,6 @@
 # The audit log page (FR-S.4, P1-AUDIT; mockup audit.html), adapted from fleet-cmdb. Built from query parameters so every
 # view can be bookmarked: actor_type (operator or system), actor (part of an operator's email), action, target (part of
-# the target's name as recorded), from and to (whole UTC days, both included), and one keyset cursor, before or after.
+# the target's name as recorded), from and to (whole days of zone, the reader's, both included), and one keyset cursor, before or after.
 #
 # Read-only: this only ever reads AuditEvent. Pages are keyset ranges on (occurred_at, id), newest first (Keyset).
 class AuditLog
@@ -12,7 +12,8 @@ class AuditLog
 
   attr_reader :actor_type, :actor, :action, :target, :from, :to, :errors
 
-  def initialize(params = {})
+  def initialize(params = {}, zone: Current.zone)
+    @zone = zone
     @actor_type = ACTOR_TYPES.key?(params[:actor_type]) ? params[:actor_type] : nil
     @actor = text(params[:actor]) unless @actor_type == "system" # the system has no email to match
     @action = Audit::Actions::ALL.include?(params[:action]) ? params[:action] : nil
@@ -45,8 +46,8 @@ class AuditLog
     scope = filter_actor(AuditEvent.all)
     scope = scope.where(action:) if action
     scope = scope.where("audit_events.target_label ILIKE ?", like(target)) if target
-    scope = scope.where(occurred_at: from.in_time_zone("UTC")..) if from # whole UTC days, whatever Time.zone is
-    scope = scope.where(occurred_at: ...(to + 1).in_time_zone("UTC")) if to
+    scope = scope.where(occurred_at: from.in_time_zone(@zone)..) if from
+    scope = scope.where(occurred_at: ...(to + 1).in_time_zone(@zone)) if to
     scope
   end
 

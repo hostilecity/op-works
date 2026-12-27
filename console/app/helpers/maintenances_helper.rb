@@ -84,7 +84,7 @@ module MaintenancesHelper
 
   def maintenance_on_words(status)
     shown = status.hostnames.any? ? safe_join([ "Visitors to ", hostname_list(status.hostnames), " see the maintenance page." ]) : "Maintenance is on, but no tunnel sends a hostname here now."
-    safe_join([ shown, (" On since #{clock(status.since)}, by #{status.by}." if status.since) ].compact)
+    safe_join([ shown, (with_times(" On since %s, by %s.", local_time(status.since), status.by) if status.since) ].compact)
   end
 
   def partly_words(status)

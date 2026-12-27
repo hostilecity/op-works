@@ -90,7 +90,7 @@
     <% end %>
   </div>
   <div class="side">
-    <%= render "integrations/check", integration: @integration %>
+    <%= live_part dom_id(@integration, :check_frame), edit_integration_path(@integration.provider) do %><%= render "integrations/check", integration: @integration %><% end %>
   </div>
 </div>
 </div>

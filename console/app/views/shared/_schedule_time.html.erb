@@ -16,5 +16,5 @@
   <% else %>
     <%= hidden_field_tag "#{scope}[zone]", zone, id: nil %>
   <% end %>
-  <% if zones != [ TimeZones::UTC ] %><%= tag.span "Stays at #{at} when the clocks change", id: "#{id}_clocks", class: "h", hidden: utc, data: { schedule_time_target: "clocks" } %><% end %>
+  <% if zones != [ TimeZones::UTC ] %><%= tag.span "Stays at #{at} when the clocks change", id: "#{id}_clocks", class: "h", hidden: utc, data: { schedule_time_target: "clocks", schedule: true } %><% end %>
 <% end %>

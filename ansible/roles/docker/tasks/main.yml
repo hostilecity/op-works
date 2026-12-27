@@ -1,5 +1,5 @@
 ---
-# Docker Engine from Docker's Debian repository (P4-ROLES, FR-4.1; was tasks/docker.yml), its data root on a volume
+# Docker Engine from Docker's repository for the distribution, Debian or Ubuntu (UBI-ROLES) (P4-ROLES, FR-4.1; was tasks/docker.yml), its data root on a volume
 # when docker_data_root_volume places it there (VOLUME-ROLES).
 # Idempotent: a run on a host that has it changes nothing, so --check shows drift only (FR-4.2).
 - name: Install Docker Engine
@@ -18,13 +18,13 @@
         name: docker
         types: deb
         uris:
-          - https://download.docker.com/linux/debian
+          - "{{ docker_repository_url }}"
         suites: "{{ ansible_facts['distribution_release'] }}"
         components:
           - stable
         architectures:
           - amd64
-        signed_by: https://download.docker.com/linux/debian/gpg
+        signed_by: "{{ docker_repository_url }}/gpg"
         state: present
       register: docker_repository
       notify: Restart Docker
@@ -207,7 +207,8 @@
     # ifupdown-wait-online.service, but only for "auto" interfaces: the Debian installer writes "allow-hotplug <nic>",
     # which it doesn't wait for. So a slow DHCP lease at boot left containers resolving through nothing
     # (MOVE-RESTARTS-SERVICES, 2026-12-15). Only the cards configured for DHCP (an "iface <nic> inet dhcp" stanza) change,
-    # never lo. The image's scripts/base.sh makes the same change for new VMs.
+    # never lo. The image's scripts/base.sh makes the same change for new VMs. Ubuntu has no such file: netplan sets up its
+    # cards, and systemd-networkd-wait-online.service waits for them.
     - name: Read the network interfaces file
       ansible.builtin.slurp:
         src: /etc/network/interfaces

@@ -1,5 +1,5 @@
-<%# What the run did, its state, who or what started it and when, and why it failed (NEW-LOOK); replaced live by the worker
-    (Run#broadcast_state). %>
+<%# What the run did, its state, who or what started it and when, and why it failed (NEW-LOOK); fetched again when the worker
+    says so (Run#broadcast_state). %>
 <% title = RunTitle.new(run) %>
 <% change = title.change %>
 <% kind = ActivityHelper::RUN_MARKS.fetch(run.state) %>
@@ -9,5 +9,5 @@
         facts: safe_join([ run_started(run, title), ("took #{run_duration(run)}" if run.finished_at && run.started_at), run_place(run) ].compact, " · ") } do %>
     <%= list_status kind, run_row_status(run).second %>
   <% end %>
-  <% if run.failed? %><%= render "shared/banner", kind: :bad, title: title.failure, id: "run_failure" %><% end %>
+  <% if run.failed? %><%= render "shared/banner", kind: :bad, title: with_local_times(title.failure, exact: run.job_type == "restore"), id: "run_failure" %><% end %>
 </header>

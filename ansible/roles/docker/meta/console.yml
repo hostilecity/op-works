@@ -2,9 +2,10 @@
 name: docker
 title: Docker
 version: 1
-description: Docker Engine and its compose plugin, from Docker's Debian repository.
+description: Docker Engine and its compose plugin, from Docker's own repository.
 summary: For apps you run in containers.
 installed_by: ansible
+platforms: [debian13, ubuntu2604]
 category: runtime
 icon: container
 depends_on: []

@@ -205,6 +205,19 @@ RSpec.describe ServicesRequest do
       expect(described_class.backup_inputs({ "method" => "none" }, nil)).to be_nil
     end
 
+    # UBI-ROLES (FR-8.7): the fleet agent's words stay its own.
+    it "refuses to install or change a service whose role doesn't list the instance's system, and lets it be removed" do
+      instance.update!(family: "ubuntu2604")
+      problem = ->(request) { request.tap(&:validate).errors.full_messages }
+      expect(problem.call(described_class.edit(instance:, service: "postgres", inputs: { "postgres" => postgres.merge("app_databases" => "shop_production") }))).to eq([])
+      expect(problem.call(described_class.install(instance:, service: "plausible", inputs: { "plausible" => { "hostname" => "stats.example.net" } }))).to eq([ "Plausible: not available on Ubuntu 26.04 LTS yet." ])
+      allow(ImageFamilies).to receive(:[]).with("ubuntu2604").and_return(ImageFamilies.fetch("ubuntu2604").with(fleet_agent_since: nil))
+      expect(problem.call(described_class.install(instance:, service: "fleet_agent"))).to eq([ "No agent release supports Ubuntu 26.04 LTS yet." ])
+      InstanceService.sole.update!(services: { "docker" => {}, "plausible" => { "hostname" => "stats.example.net" } })
+      expect(problem.call(described_class.edit(instance:, service: "plausible", inputs: { "plausible" => { "hostname" => "other.example.net" } }))).to eq([ "Plausible: not available on Ubuntu 26.04 LTS yet." ])
+      expect(problem.call(described_class.remove(instance:, service: "plausible"))).to eq([])
+    end
+
     it "has no title or entry for an unknown operation's service" do
       request = described_class.install(instance:, service: "nope")
       expect([ request.entry, request.operation_title, request.added_dependencies ]).to eq([ nil, nil, [] ])

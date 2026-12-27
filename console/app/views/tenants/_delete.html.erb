@@ -35,7 +35,7 @@
     <% end %>
   <% end %>
   <% if tenant.root_resources.to_i.positive? %>
-    <p class="hint" id="root_state">Its root's state held <%= pluralize(tenant.root_resources, "resource") %> when the worker last checked it (<%= clock(tenant.root_checked_at) %>): retire or move them out, then <%= verb.downcase %> it again.</p>
+    <p class="hint" id="root_state">Its root's state held <%= pluralize(tenant.root_resources, "resource") %> when the worker last checked it (<%= local_time(tenant.root_checked_at) %>): retire or move them out, then <%= verb.downcase %> it again.</p>
   <% end %>
   <% if (refusal = deletion.refusal) %>
     <p><%= status(:warn, "Can't #{verb.downcase} now") %></p>

@@ -19,7 +19,7 @@
           <div class="who"><%= list_tile :key, secret ? (users ? :grn : :gry) : :red %><span><strong><%= name %></strong></span></div>
           <div class="ce"><span class="lab">Used by </span><%= users&.to_sentence || tag.span("No instance's services", class: "none") %></div>
           <div class="sta">
-            <% if secret %><%= list_status :ok, "Set", detail: "#{clock(secret.set_at)}, by #{secret.set_by_label}" %>
+            <% if secret %><%= list_status :ok, "Set", detail: with_times("%s, by %s", local_time(secret.set_at), secret.set_by_label) %>
             <% else %><%= list_status :bad, "Not set", detail: "Runs of #{users.to_sentence} are refused" %><% end %>
           </div>
           <div class="act"><% if secret %><%= link_to "Remove", service_secrets_path(remove: name), id: "remove_secret_#{name}", class: "bs bad", "aria-label": "Remove #{name}", data: { turbo_prefetch: false } %><% end %></div>

@@ -28,7 +28,7 @@
     <p class="chg-small" id="move_held">Held until it's done: <span class="font-mono"><%= change.roots.map { Tenants::Roots.path(_1) }.join(", ") %></span></p>
   <% end %>
   <% if change.move_checked_at %>
-    <p class="chg-small" id="move_state"><%= change.target_label %>'s state, read <%= clock(change.move_checked_at) %>, holds
+    <p class="chg-small" id="move_state"><%= change.target_label %>'s state, read <%= local_time(change.move_checked_at) %>, holds
       <% if change.move_target_state.present? %><span class="font-mono"><%= change.move_target_state.join(", ") %></span>. Abandon removes exactly these.<% else %><%= change.move_target_state.nil? ? "what couldn't be read" : "nothing of #{name}" %>.<% end %></p>
   <% end %>
 </section>

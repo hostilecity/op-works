@@ -71,3 +71,7 @@ The owner asked on 2026-12-22 for Plausible as a marketplace service (spec `docs
 ## Amendment: maintenance mode (INSTANCE-MAINTENANCE, 2026-12-22; for the owner's approval)
 
 > What Ansible applies is main's services file and roles, with one thing kept from the instance itself: the names in maintenance, whose hostnames go to the maintenance page. They aren't part of what an approval binds to, since a services change neither adds nor removes one, but for an instance in maintenance that it gives its first route on that tunnel: its name goes in with the route.
+
+## Amendment: the systems a role installs on (UBI-ROLES, 2026-12-27; ADR 0020 section 8)
+
+- **`platforms`:** the image families a role was run on, checked by `ServiceCatalog` against `config/image_families.yml`. A role that lists none is Debian 13's. The console refuses to install a service on an instance of another family, or to change its settings there, and `ansible/inventory.py` refuses its run on that host.

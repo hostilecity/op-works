@@ -414,6 +414,14 @@ RSpec.describe "The bell", :signed_in, type: :request do
     Run.create!(job_type: "reboot", root: "legacy/fleet", parameters: { "tenant" => "legacy/fleet", "instance" => "kilo" }, reboot: { "asked_at" => now.iso8601 }, state: "succeeded", started_at: now, finished_at: now, **Run.starter_columns(operator))
     load
     expect(groups).to eq({})
+    vm = Instance.find_by!(name: "kilo")
+    # Every page says the same: the lists' rows, and the instance's banner and its Backups line.
+    get instances_path
+    expect(page.text).to include("kilo")
+    expect(page.text).not_to include("Backup problem")
+    get instance_path(vm)
+    expect(page.text).not_to include("Backup problem")
+    expect(page.at_css("#health_backups small").text).to eq("Last one")
     check.update!(problems: [ *check.problems, "The last op-works-backup-full.service run failed (exit-code)." ])
     load
     expect(groups.keys).to eq([ "Backups (1)" ])

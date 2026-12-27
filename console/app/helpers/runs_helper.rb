@@ -25,19 +25,19 @@ module RunsHelper
   STATUSES = { "queued" => [ "run", "Queued" ], "running" => [ "run", "Running" ], "waiting_for_approval" => [ "", "Waiting for approval" ], "succeeded" => [ "ok", "Done" ],
                "failed" => [ "bad", "Failed" ], "cancelled" => [ "off", "Cancelled" ] }.freeze
 
-  # A time in a list: the time today, Yesterday, or the day; whole on hover. Days are UTC, as every time is.
+  # A time in a list: the time today, Yesterday, or the day; whole on hover. Days are the reader's.
   def day_time(time)
-    at = time.utc
-    days = (Time.current.utc.to_date - at.to_date).to_i
-    words = if days < 1 then at.strftime("%H:%M UTC") elsif days == 1 then "Yesterday" elsif at.year == Time.current.utc.year then at.strftime("%-d %b") else at.strftime("%-d %b %Y") end
-    tag.time(words, datetime: at.iso8601, title: clock(at))
+    case days_ago(time)
+    when ..0 then local_time(time, :clock)
+    when 1 then time_element(time, "Yesterday")
+    else local_time(time, local(time).year == local(Time.current).year ? :date : :full_date)
+    end
   end
 
-  # "On schedule, 21 Dec 06:10 UTC", or by whom; when it started, else when it was queued.
+  # "On schedule, 21 Dec 06:10", or by whom; when it started, else when it was queued.
   def run_started(run, title)
-    at = clock(run.started_at || run.created_at)
     words = { "Schedule" => "On schedule", "Automatic" => "Started automatically" }.fetch(title.starter) { "Started by #{title.starter}" }
-    "#{run.queued? ? words.sub('Started', 'Asked for') : words}, #{at}"
+    with_times("%s, %s", run.queued? ? words.sub("Started", "Asked for") : words, local_time(run.started_at || run.created_at))
   end
 
   # A short result as [its words, what it has in brackets]: "Backups are current", "pg_dump, newest today". nil for one
