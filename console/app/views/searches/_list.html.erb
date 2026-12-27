@@ -1,0 +1,12 @@
+<%# What a search found, by kind (FIND-ANYTHING; mockups search-results.html, search-none.html): links to pages, never an action. %>
+<%# locals: (finder:) %>
+<% groups = finder.groups %>
+<div class="find-list" data-count="<%= groups.sum { |_, found| found.size } %>">
+  <% groups.each do |kind, found| %>
+    <h2><%= kind.to_s.humanize %></h2>
+    <ul role="list">
+      <% found.each do |record| %><li><%= found_link(kind, record, finder) %></li><% end %>
+    </ul>
+  <% end %>
+  <% if groups.empty? && finder.asked? %><p>Nothing found</p><% end %>
+</div>

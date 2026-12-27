@@ -1,0 +1,7 @@
+<%# Search, as a page (FIND-ANYTHING): what the box in the top bar lists while typing, for a browser without script. %>
+<% content_for :title, "Search" %>
+<% content_for :own_header, "1" %>
+<div class="tl">
+  <%= render "shared/page_top", title: "Search", facts: ("For #{@finder.text}" if @finder.asked?) %>
+  <% if @finder.asked? %><div class="find-page"><%= render "list", finder: @finder %></div><% end %>
+</div>

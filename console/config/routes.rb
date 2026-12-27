@@ -32,6 +32,9 @@ Rails.application.routes.draw do
   end
 
   root "pages#overview"
+  # The top bar's search (FIND-ANYTHING, FR-S.6; mockups search-*.html): a page of its own, and the list under the box.
+  get "search" => "searches#show", as: :search
+  get "search/found" => "searches#found", as: :found
   # Instances (P1-IMPORT, FR-1.2): every VM in each tenant's root, as its latest plan saw it. Refresh starts the plans.
   # Request instance (P2-REQUEST; REQUEST-STEPS, mockups request-steps-*.html), before instances/:id so "request" is never
   # read as an id. Each request has its address, and each step a page. The first post is a page's from before the steps.

@@ -25,12 +25,13 @@ RSpec.describe "Console pages", :signed_in do
     end
   end
 
-  it "has no tenant chooser in the top bar: the logo, the bell and the account menu, and plain navigation links (PROJECT-PAGES)" do
+  it "has no tenant chooser in the top bar: the logo, the search, the bell and the account menu, and plain navigation links (PROJECT-PAGES)" do
     get "/images", params: { tenant: "legacy/shadetree" }
 
     page = Nokogiri::HTML(response.body)
     header = page.at_css("body > div > header")
-    expect(header.css("select, form[method=get]")).to be_empty
+    expect(header.css("select")).to be_empty
+    expect(header.css("form[method=get]").map { _1["action"] }).to eq([ search_path ])
     expect(header.at_css("a")["href"]).to eq("/")
     expect(header.at_css("details.bell")).to be_present
     nav = page.at_css("nav[aria-label=Main]")
