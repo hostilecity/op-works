@@ -17,7 +17,7 @@
 #              "production" profile, with a syntax check, and applied in a Debian and an Ubuntu container. A change to instances'
 #              files alone needs only the inventory and the syntax check.
 # On GitHub's hosted runners, free for a public repository (owner, 2026-12-06). Each toolchain is in a
-# container, pinned the same way on any runner; no credentials or secrets are used. Actions are pinned to commit SHAs and tools to versions; the container images
+# container, pinned the same way on any runner, but Terraform's, one pinned program that needs none; no credentials or secrets are used. Actions are pinned to commit SHAs and tools to versions; the container images
 # are tags (python:3.12), so their patch releases arrive on their own. They come through Google's Docker Hub mirror
 # (mirror.gcr.io), which needs no login: Docker Hub refused GitHub's runners on 2026-12-16 and blocked CI.
 # Dependabot proposes updates (.github/dependabot.yml).
@@ -80,8 +80,6 @@ jobs:
     if: needs.changes.outputs.terraform == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    container:
-      image: mirror.gcr.io/library/python:3.12 # Debian with git, curl and unzip, which the setup actions need
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -96,20 +94,19 @@ jobs:
           terraform -chdir=images/spike-ubuntu2604/clone fmt -check -diff
       - name: terraform validate (every root, legacy tenants' and system in projects/, new tenants' in tenants/, a generated tenant root's, instance file's, tenant access file's, tunnel file's and access-control file's fixtures, the image test boot's and the spikes')
         run: |
+          folders=()
           for root in tf-config/projects/*/ tf-config/tenants/*/ tf-config/test-tenant-root/*/ tf-config/test-instance-file/*/ tf-config/test-tenant-access/*/ tf-config/test-tunnel/*/ tf-config/test-access-control/*/ tf-config/test-boot/ tf-config/test-volumes/ tf-config/test-tenants/*/ tf-config/test-moves/*/ tf-config/test-rename/*/ images/spike-ubuntu2604/clone/; do
             [ -d "$root" ] || continue # an unmatched glob: tf-config/tenants/ has no roots until the console creates the first tenant
-            echo "== $root"
-            terraform -chdir="$root" init -backend=false -input=false >/dev/null
-            terraform -chdir="$root" validate
+            folders+=("$root")
           done
+          tf-config/bin/ci-each validate "${folders[@]}"
       - name: terraform test (modules with tests)
         run: |
+          folders=()
           for module in tf-config/modules/*/; do
-            [ -d "$module/tests" ] || continue
-            echo "== $module"
-            terraform -chdir="$module" init -backend=false -input=false >/dev/null
-            terraform -chdir="$module" test
+            [ ! -d "$module/tests" ] || folders+=("$module")
           done
+          tf-config/bin/ci-each test "${folders[@]}"
 
   # What the console's worker does when it can't reach a provider's registry (TERRAFORM-PROVIDER-MIRROR): fetch each locked
   # provider once, then init the same roots in a network namespace that has no way out.
