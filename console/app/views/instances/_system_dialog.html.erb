@@ -1,4 +1,4 @@
-<%# Choose what an instance runs (UBI-REQUEST; mockup ubi-unknown-choose.html): every system the console knows, one that is
+<%# Choose what an instance runs (UBI-REQUEST; mockups ubi-unknown-choose.html, ubi-system-change.html): every system the console knows, one that is
     off too, since it may run it all the same. %>
 <%# locals: (instance:, error: nil) %>
 <% back = setting_card_path(instance, :system) %>
@@ -14,7 +14,7 @@
       <fieldset class="size-opts" id="system_family" <%= tag.attributes("aria-describedby": "system_family_error") if error %>>
         <legend class="sr-only">Operating system</legend>
         <% ImageFamilies.all.each_value do |family| %>
-          <label class="svc-opt"><%= radio_button_tag :family, family.key, false, id: "system_family_#{family.key}" %><b><%= family.label %></b></label>
+          <label class="svc-opt"><%= radio_button_tag :family, family.key, instance.family == family.key, id: "system_family_#{family.key}" %><b><%= family.label %></b></label>
         <% end %>
       </fieldset>
       <%= field_error(error, "system_family") %>

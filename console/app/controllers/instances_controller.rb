@@ -299,12 +299,12 @@ class InstancesController < ApplicationController
     redirect_to change_request_path(change), notice: "#{ChangeTitle.new(change).doing}. It needs your approval once it is ready."
   end
 
-  # Choose, on the Settings tab's System line (UBI-REQUEST; mockup ubi-unknown-choose.html): what an instance runs whose
-  # system the console doesn't know. Saved at once in the console's database, audited, with no change.
+  # Choose, or Change where it was said by hand, on the Settings tab's System line (UBI-REQUEST; mockups
+  # ubi-unknown-choose.html, ubi-system-change.html): what an instance runs, where the console doesn't know it. Saved at once in the console's database, audited, with no change.
   def choose_system
     back = helpers.setting_card_path(@instance, :system)
     return redirect_to(back, notice: "#{@instance.name} runs #{ImageFamilies[@instance.family]}.") if @instance.choose_system!(params[:family].to_s, actor: Current.operator)
-    return redirect_to(back, alert: "Nothing was saved: #{@instance.name} runs #{ImageFamilies[@instance.family]}.") if ImageFamilies[@instance.family]
+    return redirect_to(back, alert: "Nothing was saved: #{@instance.name} runs #{ImageFamilies[@instance.family]}.") unless @instance.system_choosable?
 
     @system_error = "Choose an operating system"
     params[:dialog] = "system"

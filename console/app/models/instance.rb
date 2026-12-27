@@ -74,13 +74,19 @@ class Instance < ApplicationRecord
     end
   end
 
-  # Says what it runs, for one whose image family isn't known (UBI-REQUEST), audited. A known one is never changed: false.
+  # Whether a person may say what it runs (UBI-REQUEST): where the console doesn't know, or to correct what was said by
+  # hand (owner, 2026-12-27). Never where its image tells.
+  def system_choosable? = ImageFamilies[family].nil? || (family_by_hand && Image.family_of(ovf_path).nil?)
+
+  # Says it, audited. False, with nothing changed, where it may not be said or isn't a family.
   def choose_system!(family, actor:)
     with_lock do
-      next false if ImageFamilies[self.family] || ImageFamilies[family].nil?
+      next false unless system_choosable? && ImageFamilies[family]
+      next true if self.family == family
 
-      update!(family:)
-      Audit.record(actor:, action: Audit::Actions::INSTANCE_SYSTEM_CHOSEN, target: self, changes: { "system" => [ nil, ImageFamilies.fetch(family).label ] })
+      before = ImageFamilies[self.family]&.label
+      update!(family:, family_by_hand: true)
+      Audit.record(actor:, action: Audit::Actions::INSTANCE_SYSTEM_CHOSEN, target: self, changes: { "system" => [ before, ImageFamilies.fetch(family).label ] })
       true
     end
   end

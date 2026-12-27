@@ -53,7 +53,7 @@
   <% when "rename" %>
     <% if setting_dialog?(:rename, @rename) %><%= render "rename_dialog", instance: @instance, rename: @rename %><% end %>
   <% when "system" %>
-    <% unless ImageFamilies[@instance.family] %><%= render "system_dialog", instance: @instance, error: @system_error %><% end %>
+    <% if @instance.system_choosable? %><%= render "system_dialog", instance: @instance, error: @system_error %><% end %>
   <% when "resize" %>
     <% if setting_dialog?(:resize, @resize) %><%= render "resize_dialog", instance: @instance, resize: @resize %><% end %>
   <% when "rebuild" %>

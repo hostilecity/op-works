@@ -46,8 +46,10 @@ module Runs
       instance.assign_attributes(power_of(instance, found, appears))
       instance.assign_attributes(FLEET_HOST_CLEARED) if instance.removed_at_was # seen again: a new VM, whatever an old row kept
       instance.os ||= console.fetch(:imported_os) if instance.new_record? && imported?(found.name)
-      instance.family = nil if instance.removed_at_was # the same: it may run another system
-      instance.family ||= family_of(instance)
+      family = family_of(instance)
+      # What was said by hand holds until its image tells, or another VM takes the name, which may run another system.
+      instance.assign_attributes(family: nil, family_by_hand: false) if instance.removed_at_was || (instance.family_by_hand && family)
+      instance.family ||= family
       # A VM first seen here, or seen again under a retired one's name: whether it grows its disk by itself, from the
       # request that created it, when the console did, and with which of the console's keys (ApplyJob records them too, on a
       # row that exists by then).

@@ -19,6 +19,7 @@ The console changed since UBI-MOCKUPS: Request instance has steps, and NEW-LOOK 
 | `ubi-unknown.html`, `ubi-unknown-choose.html` | An instance whose system isn't known, and saying what it runs |
 | `ubi-support-instances.html` | Instances: support that ends soon, in place of the image's age |
 | `ubi-support-overview.html` | The Overview: the same in "Needs you", once for the system |
+| `ubi-system-change.html` | Correcting a system that was chosen by hand |
 | `ubi-resize.html` | Resize, without the system |
 
 **Built already, so not drawn:** Instances' System column and its filter, with Unknown; the System fact in an instance's header, red once support ended; the image's version in Settings; the system and image on a request's Review and on its change's page; Images' card for each family.
@@ -32,7 +33,7 @@ The console changed since UBI-MOCKUPS: Request instance has steps, and NEW-LOOK 
 3. **Resize doesn't show the system.** It keeps it all the same.
 4. **Support about to end is also said on Instances and in "Needs you".** From 90 days before: on Instances in place of the image's age, and in "Needs you", so on the Overview and in the bell, once per system that an instance runs.
 
-**Open:** can a system that was chosen by hand be corrected? Until it is decided it can be chosen once, while it is unknown.
+5. **A system that was chosen by hand can be corrected.** Change on its System line opens the same dialog, with the present choice selected. One that the console knows from the image never can be.
 
 ## Where it is
 
@@ -40,7 +41,8 @@ The console changed since UBI-MOCKUPS: Request instance has steps, and NEW-LOOK 
 - `VmRequest` has the family. Its image, its guest ID and the services it offers come from it. Without JavaScript the rest of the step opens after Continue.
 - A service that a change of system takes away is said on Services and on Review. It comes back with the system, until Services is saved.
 - `ChangeRequest#system_refusal` stops the approval of a request whose family was switched off or whose support ended.
-- `Instance#choose_system!` says what an instance runs, once, audited. Another instance made later under its name starts as unknown again.
+- `Instance#choose_system!` says what an instance runs, and corrects it (`family_by_hand`), audited with before and after. Once a plan finds an image that the console knows, that image's system takes its place. Another instance made later under its name starts as unknown again.
+- A rebuild is refused while what was said differs from the instance's image or guest ID. Correcting it ends that.
 - After support ended, "Needs you" keeps the system, in red.
 
 **To turn Ubuntu on:** build it once on the ESXi host with Build now, while it is off. That build has to pass every gate, and settles whether the host takes `ubuntu64Guest` (OQ-11). Then set `enabled: true` for `ubuntu2604` in `console/config/image_families.yml` and deploy: from then on it builds every Sunday and its alerts are on. Then approve its build on Images. Until then a request shows it as "No image yet". UBI-ACCEPT is the recorded run.

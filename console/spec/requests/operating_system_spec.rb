@@ -1,7 +1,7 @@
 require "rails_helper"
 
 # The operating system of an instance (UBI-REQUEST, FR-8.5; mockups ubi-*.html): chosen first in a request, shown on its
-# Settings and Instances, said once by hand where it isn't known, and warned about from 90 days before its support ends.
+# Settings and Instances, said by hand where it isn't known, and warned about from 90 days before its support ends.
 RSpec.describe "An instance's operating system", :request_steps, :signed_in, type: :request do
   let!(:small) { InstanceType.create!(name: "S", vcpus: 1, memory_gb: 2, disk_gb: 40) }
   let(:defaults) { { family: "ubuntu2604", tenant: "shop", name: "web-1", size: small.id.to_s } }
@@ -204,7 +204,7 @@ RSpec.describe "An instance's operating system", :request_steps, :signed_in, typ
       expect(system_fact.at_css("small.bad").text).to eq("Support ended")
     end
 
-    it "is chosen once where it isn't known, audited, and never changed after" do
+    it "is chosen by hand where it isn't known, and changed only then, each audited" do
       vm = overview_vm!("app-1", "shop")
       settings.(vm)
       expect(text("#system .setting-state")).to eq("Unknown")
@@ -221,12 +221,28 @@ RSpec.describe "An instance's operating system", :request_steps, :signed_in, typ
       expect(response).to redirect_to(instance_path(vm, tab: "settings", anchor: "system_heading"))
       expect(flash[:notice]).to eq("app-1 runs Ubuntu 26.04 LTS.")
       expect(vm.reload.family).to eq("ubuntu2604")
-      expect(AuditEvent.where(action: "instance.system_chosen").sole).to have_attributes(actor_label: operator.email, target_label: "app-1 in shop")
+      chosen = AuditEvent.where(action: "instance.system_chosen").order(:id)
+      expect(chosen.sole).to have_attributes(actor_label: operator.email, target_label: "app-1 in shop")
+
+      settings.(vm, dialog: "system") # picked the wrong one (owner, 2026-12-27)
+      expect(text("#system_open")).to eq("Change")
+      expect(page.css("#system_dialog input[checked]").pluck("value")).to eq(%w[ubuntu2604])
+      post choose_system_instance_path(vm), params: { family: "ubuntu2604" } # the same: nothing to note
+      expect(chosen.count).to eq(1)
       post choose_system_instance_path(vm), params: { family: "debian13" }
-      expect(flash[:alert]).to eq("Nothing was saved: app-1 runs Ubuntu 26.04 LTS.")
-      expect(vm.reload.family).to eq("ubuntu2604")
-      settings.(vm, dialog: "system")
-      expect(page.at_css("#system_dialog, #system_open")).to be_nil
+      expect(vm.reload.family).to eq("debian13")
+      expect(chosen.reload.map(&:changeset)).to eq([ { "system" => [ nil, "Ubuntu 26.04 LTS" ] }, { "system" => [ "Ubuntu 26.04 LTS", "Debian 13" ] } ])
+
+      # Known from its image: never, whoever said what before.
+      vm.update!(ovf_path: family_image!("debian13").ova_path)
+      [ true, false ].each do |family_by_hand|
+        vm.update!(family_by_hand:)
+        settings.(vm, dialog: "system")
+        expect(page.at_css("#system_dialog, #system_open")).to be_nil
+        post choose_system_instance_path(vm), params: { family: "ubuntu2604" }
+        expect(flash[:alert]).to eq("Nothing was saved: app-1 runs Debian 13.")
+      end
+      expect(vm.reload.family).to eq("debian13")
     end
 
     it "is kept by a resize, which doesn't name it" do

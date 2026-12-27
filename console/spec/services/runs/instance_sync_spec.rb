@@ -110,7 +110,12 @@ RSpec.describe Runs::InstanceSync do
     expect(byhand.reload.family).to eq("debian13")
     byhand.update!(removed_at: Time.current)
     sync(with: plan)
-    expect(byhand.reload.family).to be_nil
+    expect(byhand.reload).to have_attributes(family: nil, family_by_hand: false)
+    # Its image tells better, once the console knows it.
+    byhand.choose_system!("debian13", actor: operator)
+    Image.create!(family: "ubuntu2604", version: "ubuntu2604-2026-w51", build_run: build, ova_path: "/elsewhere/x.ova")
+    sync(with: plan)
+    expect(byhand.reload).to have_attributes(family: "ubuntu2604", family_by_hand: false)
   end
 
   it "protects the console's own VM when it first sees it" do
