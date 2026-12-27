@@ -52,7 +52,7 @@
     <section class="part" aria-label="Commits">
       <dl class="kv">
         <% if (url = pull_request_url(change)) %>
-          <dt>Pull request</dt><dd><%= link_to url, target: "_blank", rel: "noopener noreferrer" do %>#<%= change.pr_number %> on GitHub <span aria-hidden="true">↗</span><span class="sr-only"> (opens in a new tab)</span><% end %><%= ", merged #{clock(change.merged_at)}" if change.merged_at %></dd>
+          <dt>Pull request</dt><dd><%= link_to url, target: "_blank", rel: "noopener noreferrer" do %>#<%= change.pr_number %> on GitHub <span aria-hidden="true">↗</span><span class="sr-only"> (opens in a new tab)</span><% end %><%= with_times(", merged %s", local_time(change.merged_at)) if change.merged_at %></dd>
         <% end %>
         <% if change.plan_run && change.kind == "tenant_root" && change.base_sha %>
           <dt>Planned commit</dt><dd><span class="font-mono"><%= change.base_sha.first(7) %></span> on main, the pull request's parent</dd>
@@ -62,7 +62,7 @@
         <% end %>
         <% if change.merge_sha %><dt>Merged as</dt><dd><span class="font-mono"><%= change.merge_sha.first(7) %></span></dd><% end %>
         <% unless change.legacy? %><dt><%= "Folder".pluralize(change.roots.size) %></dt><dd class="font-mono"><%= change.roots.map { Tenants::Roots.path(_1) }.join(", ") %></dd><% end %>
-        <dt>Requested by</dt><dd><%= change.requested_by_label %>, <%= clock(change.created_at) %></dd>
+        <dt>Requested by</dt><dd><%= change.requested_by_label %>, <%= local_time(change.created_at) %></dd>
       </dl>
     </section>
     <% if change.kind == "move" %><%= render "move_record", change:, page: %><% end %>

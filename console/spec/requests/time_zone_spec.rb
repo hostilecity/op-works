@@ -102,4 +102,140 @@ RSpec.describe "Your time zone", :signed_in, type: :request do
       expect(field.at_css("input[type=hidden]")["value"]).to eq("UTC")
     end
   end
+
+  describe "days" do
+    before do
+      travel_to(Time.utc(2026, 12, 27, 3)) # 22:00 on the 26th in New York
+      operator.update!(time_zone: "America/New_York")
+    end
+
+    it "on Activity are the reader's" do
+      [ 1.hour, 23.hours ].each { |ago| Run.create!(job_type: "plan", state: "succeeded", parameters: { "root" => "legacy/fleet" }, root: "legacy/fleet", created_at: ago.ago, finished_at: ago.ago, **Run.starter_columns(operator)) }
+      get other_activity_path
+      expect(page.css("time").map { [ _1.text, _1["title"] ] }).to include([ "21:00", "27 Dec 02:00 UTC" ], [ "23:00", "26 Dec 04:00 UTC" ])
+      expect(page.text).to include("Today", "Yesterday")
+      get activity_path
+      expect(page.at_css("#other_activity_today").text).to eq("Checks and backups: 1 today")
+    end
+
+    it "in the audit log's From and To are the reader's" do
+      found = ->(day) { AuditLog.new({ from: day, to: day }, zone: TimeZones["America/New_York"]).scope.to_sql }
+      expect(found.("2026-12-26")).to include("2026-12-26 05:00:00", "2026-12-27 05:00:00")
+      expect(found.("2027-03-14")).to include("2027-03-14 05:00:00", "2027-03-15 04:00:00") # 23 hours
+      get audit_log_path
+      expect(page.at_css("label.day input")["title"]).to be_nil
+    end
+  end
+
+  describe "a restore's time" do
+    let(:zone) { TimeZones["America/New_York"] }
+
+    def read(typed, name = "America/New_York") = RestoreTime.read(typed, name)&.then { RestoreTime.exact_text(_1) }
+
+    it "is read in the zone its form showed, or in UTC with UTC after it" do
+      expect([ " 2026-12-20 02:00:00 ", "2026-12-20 07:00:00 UTC", "2026-12-20 07:00:00UTC", "2026-12-20T07:00:00Z" ].map { read(_1) }.uniq).to eq([ "2026-12-20T07:00:00Z" ])
+      expect(read("2026-12-20 02:00:00", "UTC")).to eq("2026-12-20T02:00:00Z")
+      expect([ nil, " " ].map { read(_1, nil) }).to eq([ nil, nil ])
+      expect(read("2026-12-20 02:00:00 UTC", nil)).to eq("2026-12-20T02:00:00Z")
+    end
+
+    it "is refused without a zone it knows, when it isn't a time, or isn't one moment" do
+      [ nil, "", "/", "New York" ].each { |name| expect { read("2026-12-20 02:00:00", name) }.to raise_error(RestoreTime::Refused, /didn't say which time zone/) }
+      [ "yesterday", "2026-02-31 00:00:00", "2026-12-20 24:00:00", "2026-12-20 23:59:60", "2026-12-20 02:00" ].each do |typed|
+        [ typed, "#{typed} UTC" ].each { |text| expect { read(text) }.to raise_error(RestoreTime::Refused, "the time must be as YYYY-MM-DD HH:MM:SS") }
+      end
+      expect { read("2026-11-01 01:30:00") }.to raise_error(RestoreTime::Refused, "2026-11-01 01:30:00 came twice in New York, as the clocks changed. Type it in UTC, with UTC after it")
+      expect { read("2026-03-08 02:30:00") }.to raise_error(RestoreTime::Refused, /didn't come in New York/)
+    end
+
+    it "is what a page carries only as the moment itself, and goes back into the field in its zone" do
+      moment = Time.utc(2026, 11, 1, 6, 30)
+      expect(RestoreTime.exact("2026-11-01T06:30:00Z")).to eq(moment)
+      expect([ nil, "2026-11-01 06:30:00", "2026-11-01T99:30:00Z", "2026-11-01 06:30:00Z" ].map { RestoreTime.exact(_1) }).to eq([ nil, nil, nil, nil ])
+      expect([ RestoreTime.field(moment, zone), RestoreTime.field(moment + 6.hours, zone) ]).to eq([ "2026-11-01 06:30:00 UTC", "2026-11-01 07:30:00" ])
+    end
+
+    describe "on its way to a run" do
+      let(:db) { Instance.create!(tenant: "legacy/fleet", name: "db-1", address: "module.db-1", in_git: true, in_state: true, power_state: "on", observed_at: Time.current) }
+      let(:form) { { database: "shop", from: "time", time: "2026-12-26 03:00:00", zone: "America/New_York" } }
+
+      before do
+        travel_to(Time.utc(2026, 12, 26, 15))
+        operator.update!(time_zone: "America/New_York")
+        allow_any_instance_of(Integration).to receive(:set_up?).and_return(true)
+        StoredCatalog.record!(catalog: ServiceCatalog.new(Rails.root.join("..")), commit_sha: "a" * 40)
+        InstanceService.create!(tenant: db.tenant, name: "db-1", state: "generated", commit_sha: "a" * 40, synced_at: Time.current,
+                                services: { "docker" => {}, "postgres" => { "app_databases" => %w[shop] }, "backup_agent" => { "method" => "pgbackrest", "databases" => %w[shop], "at" => "02:00" } })
+        BackupCheck.create!(tenant: db.tenant, name: "db-1", kind: "status", state: "ok", summary: "Backups are current.", details: { "oldest_ended" => "2026-01-01T02:40:00Z" }, checked_at: Time.current)
+      end
+
+      def restore(**more) = post(restore_instance_path(db), params: { restore: { **form, **more } })
+
+      def started = Run.where(job_type: "restore").order(:id).last&.parameters&.fetch("time", nil)
+
+      def carried = page.at_css("dialog form").css("input[type=hidden]").to_h { [ _1["name"], _1["value"] ] }.except("authenticity_token")
+
+      it "sends the zone it showed, and is read in that one though theirs changed since" do
+        get instance_path(db, tab: "postgres", dialog: "restore")
+        expect(page.at_css("label[for=restore_time]").text).to eq("Time (New York)")
+        expect(page.at_css("input[name='restore[zone]']")["value"]).to eq("America/New_York")
+        operator.update!(time_zone: "Asia/Tokyo")
+        restore(mode: "new")
+        expect(started).to eq("2026-12-26 08:00:00")
+        expect(flash[:notice]).to eq("Restoring shop into shop_restored on db-1 as at 26 Dec 2026 03:00:00 New York time (26 Dec 2026 08:00:00 UTC).")
+      end
+
+      it "starts nothing without the zone, as from a form open since before it was sent" do
+        restore(mode: "new", zone: nil)
+        expect(flash[:alert]).to eq("Nothing was restored: the page didn't say which time zone the time is in. Type it again.")
+        restore(mode: "new", zone: "Mars/Olympus")
+        expect(flash[:alert]).to include("didn't say which time zone")
+        expect(started).to be_nil
+        restore(mode: "new", zone: nil, time: "2026-12-26 08:00:00 UTC")
+        expect(started).to eq("2026-12-26 08:00:00")
+      end
+
+      it "is on the run's page as it was confirmed: what came of it, why it failed, and Technical details" do
+        restore(mode: "new")
+        run = Run.where(job_type: "restore").sole
+        said = "26 Dec 2026 03:00:00 New York time (26 Dec 2026 08:00:00 UTC)"
+        run.update_columns(state: "succeeded", finished_at: Time.current, summary: "Restored shop into shop_restored on db-1 as at 2026-12-26 08:00:00 UTC. Check it, then point the app at it or copy what you need.")
+        get run_path(run)
+        expect(page.at_css(".run-said").text).to include("as at #{said}. Check it")
+        expect(page.at_css("#run_details").text).to include(said)
+        run.update_columns(state: "failed", failure_reason: "refused", summary: nil)
+        RunLog.new(run).console("Failed: 2026-12-26 08:00:00 UTC is after the newest archived WAL")
+        get run_path(run)
+        expect(page.at_css("#run_failure").text).to include("#{said} is after the newest")
+      end
+
+      # The whole second press, by someone in UTC whose zone changes between the two.
+      it "is the same moment at Replace's second step, whatever their zone is by then" do
+        operator.update!(time_zone: "UTC")
+        restore(mode: "replace", zone: "UTC")
+        expect(page.css(".pg-dlg-kv dd time").map(&:text)).to eq([ "26 Dec 2026 03:00:00 UTC" ])
+        fields = carried
+        expect(fields).to include("restore[time]" => "2026-12-26T03:00:00Z", "restore[zone]" => "UTC")
+        operator.update!(time_zone: "America/New_York")
+        secret, = enrol_second_factor(operator)
+        post restore_instance_path(db), params: Rack::Utils.parse_nested_query(fields.to_query).merge(confirm_name: "wrong", second_factor_code: totp_code(secret))
+        expect(carried).to eq(fields)
+        expect(page.css(".pg-dlg-kv dd time").map(&:text)).to eq([ "26 Dec 2026 03:00:00 UTC" ])
+        back = page.css(".svc-df a").find { _1.text == "Back" }["href"]
+        post restore_instance_path(db), params: Rack::Utils.parse_nested_query(fields.to_query).merge(confirm_name: "shop", second_factor_code: totp_code(secret))
+        expect(started).to eq("2026-12-26 03:00:00")
+        expect(flash[:notice]).to eq("Replacing shop on db-1 with its backup as at 26 Dec 2026 03:00:00 UTC.")
+        get back
+        expect(page.at_css("#restore_time")["value"]).to eq("2026-12-25 22:00:00") # the same moment, in the zone the field has now
+      end
+
+      it "names the zone it was typed in at the second step, and refuses digits there" do
+        restore(mode: "replace")
+        expect(page.at_css(".pg-dlg-kv").text.squish).to include("Restored to26 Dec 2026 03:00:00 New York time (26 Dec 2026 08:00:00 UTC)")
+        restore(mode: "replace", step: "confirm")
+        expect(flash[:alert]).to eq("Nothing was restored: the page didn't say which moment to go back to. Start again.")
+        expect(started).to be_nil
+      end
+    end
+  end
 end

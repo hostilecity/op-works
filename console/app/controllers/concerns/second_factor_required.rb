@@ -72,7 +72,7 @@ module SecondFactorRequired
     case second_factor_result&.status
     when :wrong then "That code didn't match. #{helpers.pluralize(second_factor_result.attempts_left, 'try', plural: 'tries')} left."
     when :reused then "That code was already used. Wait for the next one."
-    when :locked then "Too many wrong codes. Try again at #{helpers.clock(second_factor_result.locked_until)}."
+    when :locked then "Too many wrong codes. Try again at #{helpers.local_time_words(second_factor_result.locked_until)}."
     end
   end
 

@@ -27,7 +27,7 @@
           <div class="t">
             <% if check %>
               <b>Cloudflare</b> integration's token lacks <span class="font-mono"><%= check.missing.to_sentence %></span>.<br>
-              <span class="text-[12.5px] text-muted">Checked <%= clock(check.checked_at) %>. Add <%= check.missing.one? ? "that permission" : "them" %> to the token in Cloudflare, then check again.</span>
+              <span class="text-[12.5px] text-muted">Checked <%= local_time(check.checked_at) %>. Add <%= check.missing.one? ? "that permission" : "them" %> to the token in Cloudflare, then check again.</span>
             <% else %>
               <b>Cloudflare</b> integration's token isn't checked for Cloudflare Access yet.<br>
               <span class="text-[12.5px] text-muted">Test it in Settings, Integrations.</span>
@@ -42,7 +42,7 @@
         <div class="svc-dep" id="access_token_check">
           <%= service_icon(AccessControl::ENTRY, size: 16, small: true) %>
           <div class="t"><b>Cloudflare</b> integration's token has <span class="font-mono"><%= Integrations::CloudflareAccess::APPS_PERMISSION %></span> and <span class="font-mono"><%= Integrations::CloudflareAccess::IDP_PERMISSION %></span>.<br>
-            <span class="text-[12.5px] text-muted">Checked <%= clock(check.checked_at) %> by the worker. Terraform gets it from the worker; the web app never sees it.</span></div>
+            <span class="text-[12.5px] text-muted">Checked <%= local_time(check.checked_at) %> by the worker. Terraform gets it from the worker; the web app never sees it.</span></div>
           <span class="svc-pill">Checked</span>
         </div>
         <% if refusal %>

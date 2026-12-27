@@ -3,13 +3,13 @@
 <% parts = [] %>
 <% parts << page.title.now if page.retitled? && page.headline.exclude?(page.title.now) %>
 <% if change.approved_by_label %>
-  <% parts << "#{parts.any? ? "approved" : "Approved"} by #{change.approved_by_label}, #{clock(change.approved_at)}" %>
+  <% parts << with_times("%s by %s, %s", parts.any? ? "approved" : "Approved", change.approved_by_label, local_time(change.approved_at)) %>
   <% parts << "requested by #{change.requested_by_label}" unless change.requested_by_label == change.approved_by_label %>
 <% else %>
-  <% parts << "#{parts.any? ? "requested" : "Requested"} by #{change.requested_by_label}, #{clock(change.created_at)}" %>
+  <% parts << with_times("%s by %s, %s", parts.any? ? "requested" : "Requested", change.requested_by_label, local_time(change.created_at)) %>
 <% end %>
 <% finished = page.steps.finished_at || change.apply_run&.finished_at if change.applied? && !page.following? && !page.stopped && !page.ungrown? %>
-<% parts << "finished #{clock(finished)}" if finished %>
+<% parts << with_times("finished %s", local_time(finished)) if finished %>
 <% if change.kind == "move" %>
   <% parts << safe_join([ "from tenant ", tenant_label(change.source_root, link: true), " to ", tenant_label(change.root, link: true) ]) %>
 <% elsif change.moves_data? %>

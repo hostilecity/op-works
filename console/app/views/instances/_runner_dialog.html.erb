@@ -44,7 +44,7 @@
           <label for="runner_account">Account</label>
           <%= select_tag "#{name}[target][account]", options_for_select(accounts.map { [ "#{_1.login} · #{_1.org? ? 'Organization' : 'User'}", _1.login, { data: { type: _1.type } } ] }, account&.login),
                          id: "runner_account", class: "fld", data: { runner_target_target: "account", action: "runner-target#account" } %>
-          <span class="h" id="runner_account_hint">As of the last test, <%= integration.last_checked_at.utc.strftime("%H:%M UTC") %></span>
+          <span class="h" id="runner_account_hint">As of the last test, <%= local_time(integration.last_checked_at, :near) %></span>
         </div>
         <fieldset class="svc-f">
           <legend class="mb-1">Registered to</legend>

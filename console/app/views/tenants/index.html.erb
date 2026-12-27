@@ -38,7 +38,7 @@
       <% else %>
         <ul class="flex flex-col gap-1">
           <% @deleted.each do |tenant| %>
-            <li><%= tenant_label(tenant, link: true, class: "font-medium text-primary") %> <span class="hint">· deleted <%= clock(tenant.deleted_at) %><% if (change = tenant.delete_change_request) %> by <%= link_to "change ##{change.id}", change_request_path(change), class: "text-primary" %><% end %></span></li>
+            <li><%= tenant_label(tenant, link: true, class: "font-medium text-primary") %> <span class="hint">· deleted <%= local_time(tenant.deleted_at) %><% if (change = tenant.delete_change_request) %> by <%= link_to "change ##{change.id}", change_request_path(change), class: "text-primary" %><% end %></span></li>
           <% end %>
         </ul>
       <% end %>

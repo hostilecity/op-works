@@ -65,7 +65,7 @@ module AuditHelper
     if value.is_a?(Array) && value.size == 2
       safe_join([ "#{label}: ", audit_value(value[0]), " → ", audit_value(value[1]) ])
     elsif TIMES.key?(key) && (time = audit_time(value))
-      "#{TIMES[key]} #{time.utc.strftime('%H:%M')} UTC"
+      with_times("#{TIMES[key]} %s", local_time(time, :clock))
     else
       "#{label}: #{value.is_a?(String) ? value : value.to_json}"
     end

@@ -48,14 +48,14 @@ module DockerHelper
   # What the last read says when it isn't Docker's state now.
   def docker_read_line
     read = docker_read or return
-    from = " This is from #{docker_when(read.found_at)}." if read.found_at
-    if read.unreachable? then Line.new(level: :fail, words: "#{@instance.name} can't be reached.#{from}", run: read.run, refresh: true)
-    elsif read.failed? then Line.new(level: :fail, words: "The last read failed.#{from}", run: read.run, refresh: true)
+    from = with_times(" This is from %s.", docker_when(read.found_at)) if read.found_at
+    if read.unreachable? then Line.new(level: :fail, words: safe_join([ "#{@instance.name} can't be reached.", from ].compact), run: read.run, refresh: true)
+    elsif read.failed? then Line.new(level: :fail, words: safe_join([ "The last read failed.", from ].compact), run: read.run, refresh: true)
     elsif read.down? then Line.new(level: :fail, words: "Docker isn't running on #{@instance.name}.", run: read.run, again: ({ dialog: "restart" } unless docker_request.console?))
     end
   end
 
-  def docker_when(time) = time.utc.to_date == Time.current.utc.to_date ? "today #{time.utc.strftime('%H:%M UTC')}" : clock(time)
+  def docker_when(time) = local_time(time, days_ago(time).zero? ? :near : :moment)
 
   def docker_containers(count) = count.zero? ? "Docker" : pluralize(count, "container")
 
@@ -154,7 +154,7 @@ module DockerHelper
     "#{what} starts after the running #{noun}" if noun
   end
 
-  def docker_done(run) = (Line.new(level: :ok, words: run.summary, run:) if run.finished_at > DockerRequest::SHOWN_FOR.ago)
+  def docker_done(run) = (Line.new(level: :ok, words: with_local_times(run.summary), run:) if run.finished_at > DockerRequest::SHOWN_FOR.ago)
 
   def docker_unknown?(run) = Runs::ServicesRestartJob.unknown?(run)
 

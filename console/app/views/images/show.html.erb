@@ -39,12 +39,12 @@
     <%= render layout: "shared/card", locals: { title: "About it", id: "recorded_heading" } do %>
       <dl class="kv">
         <%= kv.("System", [ @image.family_label, @image.os_version ].compact.join(", ")) %>
-        <%= kv.("Built", @image.built_at && clock(@image.built_at)) %>
-        <% if @image.promoted_at %><%= kv.("Approved", "#{clock(@image.promoted_at)}, by #{@image.promoted_by_label}") %><% end %>
-        <% if @image.retired? %><%= kv.("Retired", "#{clock(@image.retired_at)}: nothing used it, so its file was deleted") %><% end %>
+        <%= kv.("Built", local_time(@image.built_at)) %>
+        <% if @image.promoted_at %><%= kv.("Approved", with_times("%s, by %s", local_time(@image.promoted_at), @image.promoted_by_label)) %><% end %>
+        <% if @image.retired? %><%= kv.("Retired", with_times("%s: nothing used it, so its file was deleted", local_time(@image.retired_at))) %><% end %>
         <%= kv.("Used by", (pluralize(@image.instance_count, "instance") if @image.built?)) %>
         <%= kv.("Fleet agent", @image.agent_version ? "fleet-agent #{@image.agent_version}" : ("Not recorded" if @image.built?)) %>
-        <% if @image.offered? %><%= kv.("Schedule", "Sundays at 03:00 UTC, one build at a time") %><% end %>
+        <% if @image.offered? %><%= kv.("Schedule", safe_join([ "Sundays at ", schedule_time("03:00 UTC"), ", one build at a time" ])) %><% end %>
         <%= kv.("Kept", "While an instance or new instances use it, else for #{pluralize(Image.retention.in_weeks.to_i, 'week')}") %>
       </dl>
       <%= render layout: "shared/details", locals: { title: "Files and checksums", id: "image_files" } do %>

@@ -2,7 +2,7 @@
 # shows as it does: a disk's use and the services with data on it.
 module DisksHelper
   # The day a disk fills. Said only of one that fills within weeks (SizeSample::ALERT_WITHIN), so without its year.
-  def fills_on(time) = time.past? ? "today" : time.utc.strftime("%-d %B")
+  def fills_on(time) = time.past? ? "today" : local_time_words(time, :day_month)
 
   # The waiting state's pill (mockup disks-states.html, "Changes waiting").
   VOLUME_STATES = { "adding" => "Adding", "attaching" => "Attaching", "growing" => "Growing", "detaching" => "Detaching", "deleting" => "Deleting" }.freeze
@@ -61,7 +61,7 @@ module DisksHelper
     at = row.filesystem.full_at
     return "Not soon" if at.nil? || at > 1.year.from_now
 
-    row.filling? ? fills_on(at) : at.utc.strftime("%B %Y")
+    row.filling? ? fills_on(at) : local_time_words(at, :month)
   end
 
   # The Disks screen with these filters and changes.

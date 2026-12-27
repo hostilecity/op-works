@@ -19,7 +19,7 @@
     <dl class="kv">
       <dt>Root</dt><dd><span class="mono"><%= tenant.root %></span><%= " (not written yet)" unless tenant.root_written? %></dd>
       <dt>State</dt><dd class="mono"><%= tenant.state_prefix %></dd>
-      <% if change %><dt><%= tenant.ready? ? "Made by" : "Change" %></dt><dd><%= link_to "Change ##{change.id}", change_request_path(change), class: "lk" %>, <%= tenant.ready? ? (change.merged_at || change.created_at).utc.strftime("%-d %b %Y") : "opened #{clock(change.created_at)}" %></dd><% end %>
+      <% if change %><dt><%= tenant.ready? ? "Made by" : "Change" %></dt><dd><%= link_to "Change ##{change.id}", change_request_path(change), class: "lk" %>, <%= tenant.ready? ? local_time(change.merged_at || change.created_at, :full_date) : with_times("opened %s", local_time(change.created_at)) %></dd><% end %>
     </dl>
   <% end %>
   <%= render tenant.legacy? ? "tenants/legacy_delete" : "tenants/delete", tenant:, deletion: @deletion %>

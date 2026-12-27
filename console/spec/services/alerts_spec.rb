@@ -13,6 +13,22 @@ RSpec.describe Alerts do
     ENV["ALERT_EMAIL"] = saved
   end
 
+  # LOCAL-TIME: the body is written in UTC, and a mail has no hover.
+  it "says its times in the zone of whoever it goes to, with UTC after them" do
+    raised = lambda do
+      described_class.raise!(key: SecureRandom.hex(4), subject: "Backups", body: "The newest dump is from 2026-12-02 02:00:05 UTC: overdue. Due on Sundays at 03:00 UTC.")
+      ActionMailer::Base.deliveries.last.body.to_s
+    end
+    expect(raised.()).to include("from 2026-12-02 02:00:05 UTC: overdue")
+    create(:operator, email: "jane@example.com", time_zone: "America/New_York")
+    expect(raised.()).to include("from 1 Dec 21:00:05 New York time (2026-12-02 02:00:05 UTC): overdue. Due on Sundays at 03:00 UTC.")
+    create(:operator, email: "ops@example.com", time_zone: "Asia/Tokyo")
+    expect(raised.()).to include("from 2 Dec 11:00:05 Tokyo time (")
+    Operator.latest_for_email("ops@example.com").update!(time_zone: nil)
+    create(:operator, email: "joe@example.com", time_zone: "Europe/London")
+    expect(raised.()).to include("from 2026-12-02 02:00:05 UTC: overdue")
+  end
+
   it "mails when raised, again only after a day while it holds, and once when it clears" do
     freeze_time do
       expect { expect(described_class.raise!(key: "k", subject: "Something broke", body: "Details")).to be(true) }.to change { ActionMailer::Base.deliveries.size }.by(1)

@@ -17,7 +17,7 @@ module ListsHelper
     when :off then tag.span(class: "dt", "aria-hidden": "true")
     else icon(STATUS_ICONS.fetch(kind), size: 15)
     end
-    text = safe_join([ mark, tag.span(safe_join([ label, (tag.small(detail) if detail.present?) ].compact, " ")) ])
+    text = safe_join([ mark, tag.span(safe_join([ label, (tag.small(with_local_times(detail)) if detail.present?) ].compact, " ")) ])
     path ? link_to(text, path, class: "stt #{kind}") : tag.span(text, class: "stt #{kind}")
   end
 

@@ -10,7 +10,7 @@ RSpec.describe PostgresHelper do
   it "says rows, durations and days as the tab shows them" do
     expect([ 48, 48_112, 642_000, 1_240_000, 3_000_000 ].map { helper.pg_rows(_1) }).to eq([ "48", "48 k", "642 k", "1.24 M", "3 M" ])
     expect([ 40, 60, 372, 2460, 3600, 4380 ].map { helper.pg_duration(_1) }).to eq([ "40 s", "1 min", "6 min 12 s", "41 min", "1 h", "1 h 13 min" ])
-    travel_to(now) { expect([ (now - 1.day).to_i, nil ].map { helper.pg_when(_1, now:) }).to eq([ "Yesterday 14:02", "Never" ]) }
+    travel_to(now) { expect([ (now - 1.day).to_i, nil ].map { ActionController::Base.helpers.strip_tags(helper.pg_when(_1)) }).to eq([ "Yesterday 14:02 UTC", "Never" ]) }
     expect(helper.pg_dead_pct(0, 0)).to eq(0.0)
   end
 
