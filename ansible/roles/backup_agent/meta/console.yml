@@ -30,9 +30,14 @@ inputs:
     required: false
     description: Needed for pg_dump. For pgBackRest, a full backup runs on Sundays and a differential on the other days.
   at:
-    label: At (UTC)
+    label: At
     type: time
     required: true
+  # Without one, at is in UTC (LOCAL-TIME).
+  zone:
+    label: Time zone
+    type: time_zone
+    required: false
   restore_tables:
     label: Tables to count (restore test)
     type: identifiers

@@ -119,7 +119,15 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
     expect(page.text).to include("Postgres.app_user is required")
     expect(page.at_css("#services_request_backups_method_none")["checked"]).to eq("checked")
 
+    post install_service_instance_path(sandbox), params: { services_request: { service: "postgres", inputs: { postgres: typed }, backups: { at: "02:00", zone: "/" } } }
+    expect(response).to have_http_status(:unprocessable_content)
+
     bucket!
+    post install_service_instance_path(sandbox), params: { services_request: { service: "postgres", inputs: { postgres: typed }, backups: { at: "02:00", zone: "/" } } }
+    expect(page.text).to include("Backup_agent.zone isn't a valid time_zone")
+    # The zone it was typed in goes with the time (LOCAL-TIME).
+    zoned = ServicesRequest.install(instance: sandbox, service: "postgres", inputs: { "postgres" => typed.transform_keys(&:to_s) }, backups: { "at" => "02:00", "zone" => "America/New_York" })
+    expect(zoned.services["backup_agent"]).to include("at" => "02:00", "zone" => "America/New_York")
     post install_service_instance_path(sandbox), params: { services_request: { service: "postgres", inputs: { postgres: typed } } }
     change = ChangeRequest.last
     expect(response).to redirect_to(change_request_path(change))

@@ -50,7 +50,7 @@
         <% errors = on.("backups") %>
         <div class="rs-g2" id="vm_request_backups">
           <div class="svc-f"><%= label_tag :vm_request_backups_choice, "Backups" %><%= select_tag "vm_request[backups][choice]", options_for_select(VmRequest::BACKUP_CHOICES.map { |value, words| [ words, value ] }, @request.backup_choice), id: "vm_request_backups_choice", class: "fld", **request_field(errors, "vm_request_backups") %></div>
-          <div class="svc-f"><%= label_tag :vm_request_backups_at, "At (UTC)" %><%= text_field_tag "vm_request[backups][at]", @request.backups["at"], id: "vm_request_backups_at", class: "fld font-mono", placeholder: "HH:MM", autocomplete: "off" %></div>
+          <%= render "shared/schedule_time", scope: "vm_request[backups]", at: @request.backups["at"], zone: @request.backups["zone"] %>
         </div>
         <%= request_errors(errors, id: "vm_request_backups_error") %>
       <% end %>

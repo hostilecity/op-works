@@ -2,6 +2,12 @@
 import "@hotwired/turbo-rails"
 import "controllers"
 
+// The person's time zone, asked for by a page that doesn't know it yet (LOCAL-TIME): the next request takes it.
+document.addEventListener("turbo:load", () => {
+  const zone = document.querySelector("meta[name=time-zone][content='']") && Intl.DateTimeFormat().resolvedOptions().timeZone
+  if (zone) document.cookie = `time_zone=${encodeURIComponent(zone)}; path=/; max-age=3600; samesite=lax${location.protocol === "https:" ? "; secure" : ""}`
+})
+
 // Forms that are typed into submit outside Turbo (data-turbo="false"): after a deploy changes a tracked asset, Turbo
 // reloads the page instead of showing the answer, so what to fix, or that it saved, is lost. Turbo also stops a second
 // submit while the first is on its way, so this does it for them: a double click on Approve would otherwise show the

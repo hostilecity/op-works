@@ -446,6 +446,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_27_210000) do
     t.datetime "last_signed_in_at"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.string "time_zone", limit: 64
     t.index ["email"], name: "index_operators_on_email"
     t.index ["google_uid"], name: "index_operators_on_google_uid", unique: true
   end

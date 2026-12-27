@@ -91,7 +91,10 @@ RSpec.describe "Making a failed change again", :signed_in, type: :request do
     expect(draft.rows.map { _1.slice("name", "size_gb", "volume_id") }).to eq([ { "name" => "data", "size_gb" => "30" }, { "name" => "uploads", "volume_id" => kept.id } ])
     expect(draft.form["inputs"]["postgres"]).to include("app_user" => "shop", "app_databases" => "shop, shop_queue", "app_password" => "SHOP_DB_PASSWORD")
     expect(draft.form["disks"]["postgres"]).to eq("data_volume" => { "on" => "row", "row" => draft.rows.first["id"] })
-    expect(draft.form["backups"]).to eq("choice" => "pg_dump:weekly", "at" => "03:00")
+    # Its zone too, UTC for one without (LOCAL-TIME): it doesn't become the zone of whoever makes it again.
+    expect(draft.form["backups"]).to eq("choice" => "pg_dump:weekly", "at" => "03:00", "zone" => "UTC")
+    zoned = change.files.deep_dup.tap { |files| files.find { _1.key?("services") }["services"]["services"]["backup_agent"]["zone"] = "America/New_York" }
+    expect(InstanceDraft.asked_by(change.tap { _1.files = zoned }).dig("services", "backups", "zone")).to eq("America/New_York")
 
     get response.location
     expect(page.at_css("#review_gone")).to be_nil

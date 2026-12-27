@@ -1,0 +1,21 @@
+<%# The time zone a person sees times in (LOCAL-TIME; mockup local-time-dialog.html). %>
+<div class="svc-scrim" aria-hidden="true"></div>
+<dialog id="time_zone_dialog" class="svc-dialog" open aria-labelledby="time_zone_title" data-controller="drawer" data-drawer-close-url-value="<%= account_path %>"
+        data-drawer-opener-value="time_zone_open" data-action="cancel->drawer#cancel">
+  <%= form_with url: time_zone_path, method: :patch, data: { turbo: false } do %>
+    <div class="svc-dh">
+      <h2 id="time_zone_title">Time zone</h2>
+      <%= link_to account_path, class: "x", "aria-label": "Close", data: { action: "drawer#close" } do %><%= icon(:close, size: 20) %><% end %>
+    </div>
+    <div class="svc-db">
+      <div class="svc-f">
+        <%= label_tag :time_zone, "Show times in" %>
+        <%= select_tag :time_zone, options_for_select(TimeZones.names.map { [ TimeZones.label(_1), _1 ] }, Current.zone.name), class: "fld" %>
+      </div>
+    </div>
+    <div class="svc-df">
+      <%= link_to "Cancel", account_path, class: "btn-outline", data: { action: "drawer#close" } %>
+      <button type="submit" class="btn">Save</button>
+    </div>
+  <% end %>
+</dialog>

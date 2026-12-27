@@ -78,7 +78,7 @@ class RequestReview
     return "No backups" if @request.backup_choice == "none"
 
     how = @request.backup_choice == "pgbackrest" ? "continuously (pgBackRest)" : VmRequest::BACKUP_CHOICES.fetch(@request.backup_choice).downcase
-    "Backed up #{how} at #{@request.backups['at']} UTC"
+    "Backed up #{how} at #{BackupSchedule.new(@request.backups).words}"
   end
 
   def disk(role, input)
