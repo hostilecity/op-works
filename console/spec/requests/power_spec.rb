@@ -185,6 +185,22 @@ RSpec.describe "Stop and Start", :signed_in, type: :request do
     expect(things.call).to be_empty
   end
 
+  it "is among what needs the owner when one stopped from the console didn't start, until it is on or asked for again" do
+    things = -> { (get root_path) && [ page.css("#needs_you a").map { |a| [ a.at_css("strong").text, a.at_css("small").text, a["href"] ] }, page.css(".bell-item").map { _1["href"] } ] }
+    stopped!
+    power!(state: "succeeded", outcome: "done", at: 2.hours.ago, done_at: 2.hours.ago.utc.iso8601)
+    expect(things.call).to eq([ [], [] ])
+    power!(turn: "on", outcome: "not_started", why: "vSphere refused it")
+    shown = [ [ [ "Couldn't start web-1", "web-1 was not started: vSphere refused it.", instance_path(web) ] ], [ instance_path(web) ] ]
+    expect(things.call).to eq(shown)
+    web.update!(power_state: "on", stopped_at: nil)
+    expect(things.call).to eq([ [], [] ])
+    stopped!
+    expect(things.call).to eq(shown)
+    power!(turn: "on", state: "queued", at: Time.current)
+    expect(things.call).to eq([ [], [] ])
+  end
+
   it "says on its page that a change has it on, until it is stopped again" do
     change = ChangeRequest.new(root: "shop", title: "Rebuild web-1", kind: "rebuild", state: "applied", files: [], target_path: "tf-config/tenants/shop/instance_web-1.tf", **ChangeRequest.requested_by(operator)).tap { _1.save!(validate: false) }
     web.update!(stop_owed_for: change.id)

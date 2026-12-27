@@ -179,8 +179,8 @@ module NeedsYouHelper
     return true if instance.nil? || needs_you_made[instance.instance_file]&.after?(run.created_at)
     # A stop or start is, once the instance is as asked or another has been asked for since: as its page says it.
     return true if run.job_type == "power" && Power.shown(instance)&.run != run
-    # What ran on it since it was stopped fails only because it is off.
-    return true if instance.stopped_here? && run.finished_at&.after?(instance.stopped_at)
+    # What ran on it since it was stopped fails only because it is off, but for a start: someone wants it on.
+    return true if run.job_type != "power" && instance.stopped_here? && run.finished_at&.after?(instance.stopped_at)
     return false unless needs_you_names.renames.any? { _1.from == name } # SQL has looked already
 
     Run.where(job_type: run.job_type, root: run.root, id: (run.id + 1)..).any? do |later|
