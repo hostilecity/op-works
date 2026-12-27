@@ -404,6 +404,21 @@ RSpec.describe "The bell", :signed_in, type: :request do
     expect(item("golf is off")["href"]).to eq(instance_path(stopped))
   end
 
+  # LOCAL-TIME: as its alert, until it is checked again after the start (BackupChecksJob).
+  it "leaves out a backup found overdue once its instance was started since, and no other problem" do
+    backed_up("kilo", status: "problem", power_state: "on")
+    check = BackupCheck.find_by!(name: "kilo", kind: "status")
+    check.update!(problems: [ "The newest pgBackRest backup is from 2026-12-10 03:31:00 UTC: overdue." ])
+    load
+    expect(groups.keys).to eq([ "Backups (1)" ])
+    Run.create!(job_type: "reboot", root: "legacy/fleet", parameters: { "tenant" => "legacy/fleet", "instance" => "kilo" }, reboot: { "asked_at" => now.iso8601 }, state: "succeeded", started_at: now, finished_at: now, **Run.starter_columns(operator))
+    load
+    expect(groups).to eq({})
+    check.update!(problems: [ *check.problems, "The last op-works-backup-full.service run failed (exit-code)." ])
+    load
+    expect(groups.keys).to eq([ "Backups (1)" ])
+  end
+
   it "keeps a Services chip's other reasons when it leaves out the backup failure the Backups group lists" do
     vm = backed_up("india", status: "failed")
     run = Run.create!(job_type: "service_check", parameters: {}, root: "legacy/fleet", state: "succeeded", **Run.starter_columns(Audit::SYSTEM))

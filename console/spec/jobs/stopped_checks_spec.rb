@@ -9,7 +9,7 @@ RSpec.describe "Scheduled checks of a stopped instance" do # rubocop:disable RSp
 
   def made!(name, **)
     services = { "docker" => {}, "postgres" => {}, "backup_agent" => { "method" => "pg_dump" }, "github_runner" => {}, ServiceCatalog::TUNNEL => { "routes" => [] } }
-    InstanceService.create!(tenant: "legacy/fleet", name:, state: "generated", services:, commit_sha: "a" * 40, synced_at: Time.current)
+    InstanceService.create!(tenant: "legacy/fleet", name:, state: "generated", services:, commit_sha: "a" * 40, synced_at: Time.current, created_at: 1.month.ago)
     Instance.create!(tenant: "legacy/fleet", name:, address: "module.#{name}", in_git: true, in_state: true, **)
   end
 

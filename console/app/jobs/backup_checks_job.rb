@@ -22,20 +22,18 @@ class BackupChecksJob < ApplicationJob
 
   private
 
-  # By the last try, also one that couldn't begin and so found nothing, or it would be tried again every hour. A policy never
-  # checked waits for the day's check, or for the first hour after it that its instance has it and has run for a while.
+  # By the last try, also one that couldn't begin and so found nothing, or it would be tried again every hour. A start since
+  # it may have made what it found wrong (BackupCheck#overtaken?), so it is looked at again.
   def check_due?(row, now: Time.current.utc)
     return false if @started.include?(row.name)
 
     daily = now.change(hour: 6, min: 10)
-    deadline = BackupDeadline.new(tenant: row.tenant, name: row.name, inputs: row.services["backup_agent"].to_h, now:)
-    tried_at = last_try(row) or return now >= daily && !deadline.unsettled?
     daily -= 1.day if daily > now
-    tried_at < daily || deadline.unchecked?(tried_at)
+    deadline = BackupDeadline.new(tenant: row.tenant, name: row.name, inputs: row.services["backup_agent"].to_h, now:)
+    last = BackupCheck.latest(row.tenant, row.name, "status")
+    tried_at = [ last_run_at(row), last&.checked_at ].compact.max or return deadline.first_check?(row.created_at, daily)
+    tried_at < daily || deadline.unchecked?(tried_at) || (last&.only_overdue? && InstanceStarts.names_since(tried_at).include?(row.name))
   end
 
-  def last_try(row)
-    run = Run.where(job_type: "backup_check", root: row.tenant).where("parameters->>'instance' = ?", row.name).maximum(:created_at)
-    [ run, BackupCheck.latest(row.tenant, row.name, "status")&.checked_at ].compact.max
-  end
+  def last_run_at(row) = Run.where(job_type: "backup_check", root: row.tenant).where("parameters->>'instance' = ?", row.name).maximum(:created_at)
 end

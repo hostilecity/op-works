@@ -21,11 +21,12 @@ class BackupCheck < ApplicationRecord
   # How a problem says that a backup is overdue (Runs::BackupCheckJob).
   OVERDUE = /: overdue(?: for a \w+ backup)?\.\z/
 
-  # Whether all it found is a backup overdue on an instance that has been stopped or started since: none was due while it
-  # was off, and no check runs then that would say so.
-  def overtaken?(instance)
-    state == "problem" && problems.any? && problems.all? { _1.match?(OVERDUE) } && (instance.stopped_here? || InstanceStarts.names_since(checked_at).include?(name))
-  end
+  # Whether all it found is a backup overdue.
+  def only_overdue? = state == "problem" && problems.any? && problems.all? { _1.match?(OVERDUE) }
+
+  # Whether that is on an instance that has been stopped or started since: none was due while it was off, and no check runs
+  # then that would say so.
+  def overtaken?(instance) = only_overdue? && (instance.stopped_here? || InstanceStarts.names_since(checked_at).include?(name))
 
   def ok? = state == "ok"
 end
