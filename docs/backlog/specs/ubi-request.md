@@ -34,6 +34,17 @@ The console changed since UBI-MOCKUPS: Request instance has steps, and NEW-LOOK 
 
 **Open:** can a system that was chosen by hand be corrected? Until it is decided it can be chosen once, while it is unknown.
 
+## Where it is
+
+- `ImageFamilies` has what is said of support (`support_warning`, from 90 days before) and why no instance may be made on a family (`closed`). `VmRequest.family_refusal` adds "no image yet".
+- `VmRequest` has the family. Its image, its guest ID and the services it offers come from it. Without JavaScript the rest of the step opens after Continue.
+- A service that a change of system takes away is said on Services and on Review. It comes back with the system, until Services is saved.
+- `ChangeRequest#system_refusal` stops the approval of a request whose family was switched off or whose support ended.
+- `Instance#choose_system!` says what an instance runs, once, audited. Another instance made later under its name starts as unknown again.
+- After support ended, "Needs you" keeps the system, in red.
+
+**To turn Ubuntu on:** build it once on the ESXi host with Build now, while it is off. That build has to pass every gate, and settles whether the host takes `ubuntu64Guest` (OQ-11). Then set `enabled: true` for `ubuntu2604` in `console/config/image_families.yml` and deploy: from then on it builds every Sunday and its alerts are on. Then approve its build on Images. Until then a request shows it as "No image yet". UBI-ACCEPT is the recorded run.
+
 ## Scope
 
 - **The request form gains an "Operating system" choice** before size and services: one card per enabled family in `config/image_families.yml` order, showing the family's name, the current default image's version and age, and its support end. No family is preselected (OQ-14): the requester picks one, and the rest of the form stays disabled until they do.
