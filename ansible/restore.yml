@@ -143,7 +143,8 @@
         restore_one: "{{ restore_sizes.stdout | trim | split('|') | last | int }}"
         restore_scratch: "{{ restore_room.stdout_lines[1].split() }}"
         restore_data: "{{ restore_room.stdout_lines[2].split() }}"
-        restore_copy: "{{ (((restore_cluster | int) + (restore_one | int) if backup_agent_method == 'pgbackrest' else restore_one) | float) * 1.1 + 5368709120 }}"
+        restore_whole: "{{ restore_cluster | int if backup_agent_method == 'pgbackrest' else 0 }}"
+        restore_copy: "{{ ((restore_whole | int) + (restore_one | int)) * 1.1 + 5368709120 }}"
         restore_new: "{{ (restore_one | float) * 1.1 + 5368709120 }}"
       ansible.builtin.assert:
         that: >-
