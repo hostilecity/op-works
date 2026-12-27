@@ -45,6 +45,8 @@ kept='apparmor chrony cloud-init curl minisign needrestart netplan.io openssh-se
 # As Ubuntu's installer leaves a server: its metapackage and what comes with it, and every source it turns on.
 if grep -q '^ID=ubuntu$' /etc/os-release; then
   sed -i -e 's/^Suites: resolute resolute-updates.*/& resolute-backports/' -e 's/^Components:.*/Components: main restricted universe multiverse/' /etc/apt/sources.list.d/ubuntu.sources
+  # The container's own image turns updates by themselves off, which no installed system does.
+  grep -rl 'APT::Periodic::Enable' /etc/apt/apt.conf.d | xargs -r rm
   apt-get update -qq
   # shellcheck disable=SC2086 # lists of names
   apt-get install -y -qq --no-install-recommends ubuntu-server $kept $unwanted > /dev/null
