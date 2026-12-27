@@ -110,22 +110,32 @@ RSpec.describe "Put it back's runs" do
     expect(propose!(put_back!)).to have_attributes(state: "failed", failure: include("db-1"))
   end
 
-  # The provider starts an instance that isn't on once it has changed it (#589: one may be off on purpose).
-  it "never turns on an instance that is off, when it is planned and again after the approval" do
-    plan!(resized(power: "off"))
-    expect(propose!(put_back!).failure).to eq("db-1 is off, and this would turn it on: start it first, then put it back. Nothing was changed")
-    plan!(resized("db-1", power: "suspended"), resized("web-1", power: "off"))
-    expect(propose!(put_back!).failure).to start_with("db-1 and web-1 are off, and this would turn them on: start them first")
+  # The provider starts an instance that isn't on once it has changed it (#589: one may be off on purpose). The worker stops it
+  # again (INSTANCE-POWER).
+  it "puts back an instance that is off, says that it is turned on for this, and stops each again" do
+    Instance.update_all(power_state: "off")
+    plan!(resized(power: "off"), resized("web-1", power: "off"))
+    expect(propose!.plan_facts["effects"].map { _1["text"] }).to eq([ "db-1 is off. It is turned on for this, then off again", "web-1 is off. It is turned on for this, then off again" ])
+    expect(apply!.state).to eq("applied")
+    expect(Run.where(job_type: "power").order(:id).map(&:parameters)).to eq(%w[db-1 web-1].map { { "tenant" => "shop", "instance" => _1, "turn" => "off", "change_request" => change.id } })
+    expect(lines(change.apply_run)).to include("db-1 was off before this: it is stopped again, in a run of its own.")
+  end
+
+  it "never wakes an instance that is suspended, when it is planned and again after the approval" do
+    plan!(resized(power: "suspended"), resized("web-1", power: "off"))
+    expect(propose!(put_back!).failure).to eq("db-1 is suspended, and this would turn it on: power it on in ESXi first, then put it back. Nothing was changed")
+    plan!(resized(power: "suspended"), resized("web-1", power: "suspended"))
+    expect(propose!(put_back!).failure).to start_with("db-1 and web-1 are suspended, and this would turn them on: power them on in ESXi first")
     # Its DNS record alone doesn't touch the VM.
-    plan!(planned("module.db-1.cloudflare_record.this[0]", "update", before: record("db-1", content: "192.0.2.99"), after: record("db-1")), held: { vm => old_vm("db-1", power: "off") })
+    plan!(planned("module.db-1.cloudflare_record.this[0]", "update", before: record("db-1", content: "192.0.2.99"), after: record("db-1")), held: { vm => old_vm("db-1", power: "suspended") })
     expect(propose!(put_back!).state).to eq("waiting_for_approval")
     ChangeRequest.last.reject!(actor: operator)
 
     plan!(resized)
     change
     propose!
-    plan!(resized(power: "off"))
-    expect(apply!).to have_attributes(state: "failed", failure: start_with("db-1 is off"), touched_at: nil)
+    plan!(resized(power: "suspended"))
+    expect(apply!).to have_attributes(state: "failed", failure: start_with("db-1 is suspended"), touched_at: nil)
     expect(tool_calls("terraform", "apply")).to be_empty
   end
 
