@@ -11,12 +11,13 @@ class InstancesController < ApplicationController
   before_action -> { response.headers["Cache-Control"] = "no-store" }, only: %i[show rename resize retire rebuild move restore]
   before_action :refuse_console_replace, only: :restore # before it asks for a name or a code
   before_action :read_restore_time, only: :restore # the same: what is confirmed is a moment
+  before_action :refuse_restore_time, only: :restore # the same
   # Replacing a database (SERVICE-TABS-POSTGRES, FR-5.4): its name typed, checked before the code so a wrong name doesn't
   # spend one, then a new code.
   before_action :confirm_replaced_name, only: :restore, if: :replace_confirmed?
   require_second_factor "replace_database", only: :restore, if: :replace_confirmed?, words: -> { "replace database #{restore_form['database'].to_s.strip} on #{@instance.name}" },
                         button: -> { "Replace #{restore_form['database'].to_s.strip}" }, back: -> { instance_path(@instance, tab: "postgres", anchor: "backups") },
-                        carry: [ ConfirmsName::PARAM, restore: %i[database time zone mode step] ]
+                        carry: [ ConfirmsName::PARAM, restore: %i[database from time zone mode step] ]
   # Rebuild (VOLUME-REBUILD): skipping the instance's backup takes a second factor and is audited (ADR 0017).
   require_second_factor "skip_rebuild_backup", only: :rebuild, if: :skip_rebuild_backup?, words: -> { "rebuild #{@instance.name} without a backup" }, button: "Rebuild",
                         back: -> { instance_path(@instance, tab: "settings", anchor: "rebuild_heading") }, carry: [ ConfirmsName::PARAM, :skip_backup, confirmed_data: [] ]
@@ -438,6 +439,23 @@ class InstancesController < ApplicationController
     raise RestoreTime::Refused, "the page didn't say which moment to go back to. Start again" if carried && @restore_to.nil?
   rescue RestoreTime::Refused => e
     redirect_to instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "Nothing was restored: #{e.message}."
+  end
+
+  # "A point in time" without one is never the newest backup, nor is one before the oldest, for which pgBackRest would take
+  # the newest: Restore's dialog again, with why at its field.
+  def refuse_restore_time
+    form = restore_form
+    @restore_time_error = restore_time_problem(form) or return
+
+    params.merge!(tab: "postgres", dialog: "restore", database: form["database"], restore_time: @restore_to ? RestoreTime.exact_text(@restore_to) : form["time"], restore_mode: form["mode"], restore_into: form["into"])
+    render :show, status: :unprocessable_content
+  end
+
+  def restore_time_problem(form)
+    return ("Enter a time" if form["from"] == "time") unless @restore_to
+
+    oldest = BackupCheck.latest(@instance.tenant, @instance.name, "status")&.details&.dig("restore_from")
+    "This is before the oldest backup" if oldest && @restore_to < Time.zone.parse(oldest)
   end
 
   # The dialog again, with why.
