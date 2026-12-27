@@ -85,7 +85,7 @@ RSpec.describe "Cloudflare Access runs" do
     stub_request(:get, "#{access}/identity_providers?per_page=50&page=1").to_return(json([ { id: "idp-gh", type: "github" } ]))
     change = protect!
     Runs::ProposeJob.perform_now(Run.find_by!(job_type: "propose").id)
-    expect(change.reload.failure).to eq("Add One-time PIN under Zero Trust › Settings › Authentication first: the Cloudflare account has no One-time PIN login method")
+    expect(change.reload.failure).to eq("Add One-time PIN under Zero Trust › Integrations › Identity providers first: the Cloudflare account has no One-time PIN login method")
     expect(tool_calls("terraform", "plan")).to be_empty
 
     main!([], account_line: "# no account yet\n")
@@ -100,6 +100,12 @@ RSpec.describe "Cloudflare Access runs" do
     change = protect!
     Runs::ProposeJob.perform_now(Run.where(job_type: "propose").last.id)
     expect(change.reload.failure).to eq("Cloudflare refused an Access read (HTTP 403): test the Cloudflare integration in Settings, Integrations")
+
+    stub_request(:get, "#{access}/identity_providers?per_page=50&page=1").to_return(json([], status: 503)) # an outage isn't a refusal
+    change.update!(state: "rejected")
+    change = protect!
+    Runs::ProposeJob.perform_now(Run.where(job_type: "propose").last.id)
+    expect(change.reload.failure).to eq("Cloudflare didn't answer an Access read (HTTP 503): test the Cloudflare integration in Settings, Integrations")
 
     list.members.delete_all
     change.update!(state: "rejected")

@@ -6,6 +6,8 @@ module Integrations
   class CloudflareAccess
     API = "https://api.cloudflare.com/client/v4".freeze
     ONE_TIME_PIN = "onetimepin".freeze
+    # Where One-time PIN is added in Cloudflare's dashboard.
+    LOGIN_METHODS = "Zero Trust › Integrations › Identity providers".freeze
     MAX_PAGES = 10
     APPS_PERMISSION = "Access: Apps and Policies › Edit".freeze
     IDP_PERMISSION = "Access: Identity Providers › Read".freeze
@@ -13,14 +15,21 @@ module Integrations
     IDP_FALLBACK = "Access: Organizations, Identity Providers, and Groups › Read".freeze
     ACCOUNT = /\A[0-9a-f]{32}\z/
 
-    # A read Cloudflare refused: the permission the token needs for it, and Cloudflare's own words.
+    # What Cloudflare answers for want of a permission. Anything else (429, 503) says nothing of the token.
+    REFUSED = [ 401, 403 ].freeze
+
+    # A read that didn't give its list: the permission the token needs for it, and Cloudflare's own words.
     class Refused < StandardError
       attr_reader :permission
 
-      def initialize(permission, message)
+      def initialize(permission, message, status:)
         @permission = permission
+        @status = status
         super(message)
       end
+
+      # Whether it was for want of that permission.
+      def permission? = REFUSED.include?(@status)
     end
 
     def initialize(token:, account_id:, beat: -> { })
@@ -50,7 +59,7 @@ module Integrations
           rescue Http::Unreachable
             ""
           end
-          raise Refused.new(permission, [ "HTTP #{response.status}", said.presence ].compact.join(": "))
+          raise Refused.new(permission, [ "HTTP #{response.status}", said.presence ].compact.join(": "), status: response.status)
         end
 
         found.concat(Array(response.json["result"]))

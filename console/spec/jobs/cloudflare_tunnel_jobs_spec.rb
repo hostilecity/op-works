@@ -1198,7 +1198,7 @@ written = fake.join("files/#{root}/instance_cloudflared.tunnel.tf") # what main 
     let(:content) { services_file([ route ]).content }
     let(:rebuild) do
       write = { "name" => "cloudflared", "network" => "tenant", "num_cpus" => 1, "memory_mb" => 1024, "disk_gb" => 20, "guest_id" => "debian11_64Guest", "dns_zone" => "hostilecity.net",
-                "image_ovf" => "/rails/storage/images/debian13-2026-w51/debian13-2026-w51.ova", "disk_label" => "disk0", "rebuild" => (ChangeRequest.maximum(:id).to_i + 1).to_s }
+                "image_ovf" => "/rails/storage/images/debian13-2026-w51/debian13-2026-w51.ova", "disk_label" => "disk0", "rebuild" => next_change_id.to_s }
       ChangeRequest.create!(id: write["rebuild"].to_i, root: "apps", title: "Rebuild cloudflared", kind: "rebuild", state: "applied", files: [ { "write" => write } ],
                             services_plan_hash: Runs::ServicesPlan.for(content, main_sha, nil).fingerprint, **ChangeRequest.requested_by(operator))
     end

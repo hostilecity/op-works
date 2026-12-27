@@ -152,6 +152,47 @@ RSpec.describe Integrations::Check do
       expect(results.last).to eq([ false, "Can also see example.org: limit the token to the instances' zones (NFR-1)" ]) # no zone of its own: no account to ask
     end
 
+    it "names an Access permission only when Cloudflare refused the read, each read apart" do
+      zones("homealert.app", "hostilecity.com")
+      kinds = { %r{/access/apps} => "Access applications", %r{/access/identity_providers} => "identity providers" }
+      kinds.each do |url, what|
+        read = -> { outcome.tap { |found| expect(Integration.passed?(found.results)).to be(true) }.results.select { _1["text"].include?(what) }.sole }
+        [ [ 429, "Rate limited" ], [ 500, nil ], [ 503, "Unavailable" ] ].each do |status, message|
+          stub_request(:get, url).to_return(json({ errors: [ { message: } ] }, status:))
+          expect(read.()).to include("ok" => false, "optional" => true, "text" => "Optional: couldn't list #{what}: #{[ "HTTP #{status}", message ].compact.join(': ')}: test again")
+        end
+        stub_request(:get, url).to_return(status: 502, body: "<html>Bad gateway</html>")
+        expect(read.()["text"]).to eq("Optional: couldn't list #{what}: HTTP 502: test again")
+        [ 401, 403 ].each do |status|
+          stub_request(:get, url).to_return(json({ errors: [ { message: "No" } ] }, status:))
+          expect(read.()["text"]).to start_with("Optional: can't list #{what} (HTTP #{status}: No): give the token Access: ")
+        end
+        stub_request(:get, url).to_return(json({ result: [] }))
+      end
+    end
+
+    it "says nothing of the token's permission, or of the zones' accounts, when Cloudflare only didn't answer" do
+      zones("homealert.app", "hostilecity.com")
+      tunnels = "#{api}/accounts/#{account}/cfd_tunnel?per_page=1&is_deleted=false"
+      [ [ 429, "Rate limited" ], [ 500, nil ], [ 503, "Unavailable" ] ].each do |status, message|
+        stub_request(:get, tunnels).to_return(json({ errors: [ { message: } ] }, status:))
+        found = outcome
+        expect(found.results.last).to include("ok" => false, "optional" => true, "text" => "Optional: couldn't list Cloudflare Tunnels: #{[ "HTTP #{status}", message ].compact.join(': ')}: test again")
+        expect(Integration.passed?(found.results)).to be(true)
+      end
+      stub_request(:get, tunnels).to_return(status: 502, body: "<html>Bad gateway</html>")
+      expect(results.last).to eq([ false, "Optional: couldn't list Cloudflare Tunnels: HTTP 502: test again" ])
+      stub_request(:get, tunnels).to_return(json({ errors: [ { message: "Bad token" } ] }, status: 401)) # that is a refusal
+      expect(results.last.last).to start_with("Optional: can't list Cloudflare Tunnels in the zones' account: HTTP 401: Bad token: give the token")
+
+      stub_request(:get, tunnels).to_return(json({ result: [] }))
+      stub_request(:get, %r{/zones/id-[a-z.]+\z}).to_return(json({ errors: [ { message: "Unavailable" } ] }, status: 503))
+      expect(results.last).to eq([ false, "Optional: couldn't list Cloudflare Tunnels: HTTP 503: Unavailable: test again" ])
+      # One that did answer is enough to tell the account by, as before.
+      stub_request(:get, "#{api}/zones/id-homealert.app").to_return(json({ result: { account: { id: account } } }))
+      expect(results.last).to eq([ true, "Lists Cloudflare Tunnels in the zones' account" ])
+    end
+
     it "stops at an inactive token, and at zones it can't list" do
       zones_refused = stub_request(:get, %r{/zones\?}).to_return(json({ errors: [ { message: "Forbidden" } ] }, status: 403))
       expect(results.last).to eq([ false, "Couldn't list zones: HTTP 403: Forbidden: give the token Zone Read" ])
