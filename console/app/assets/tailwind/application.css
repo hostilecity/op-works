@@ -1379,7 +1379,8 @@
   .rs-oses { @apply grid grid-cols-2 gap-2.5; }
   .rs-oses b { @apply font-semibold; }
   .rs-later { @apply contents; }
-  .rs-later:disabled > :not(.contents), .rs-later:disabled > .contents > * { @apply opacity-45; }
+  /* The size cards are grey by themselves (.svc-opt). */
+  .rs-later:disabled > :not(.contents), .rs-later:disabled > .contents > :not(.rs-set), .rs-later:disabled .rs-set legend { @apply opacity-45; }
   .rs-sizes b { @apply font-semibold; }
   .rs-nums { @apply flex flex-wrap gap-4; }
   .rs-num { @apply flex flex-col gap-[5px]; }

@@ -88,6 +88,22 @@ RSpec.describe RebuildRequest do
     expect(refusal).to eq("x isn't a console image: rebuild once one is promoted.")
   end
 
+  # UBI-REQUEST: what a person said never picks the image.
+  it "is refused when the system said by hand isn't its image's, or its guest ID's" do
+    instance.choose_system!("debian13", actor: operator)
+    expect(refusal).to be_nil
+    instance.update!(family: "ubuntu2604")
+    expect(described_class.new(instance:).family).to eq("debian13")
+    expect(refusal).to eq("db-1 is said to run Ubuntu 26.04 LTS, but its guest ID is Debian 13's: it can't be rebuilt until they agree.")
+    expect(described_class.new(instance:).submit!(actor: operator)).to be_nil
+    image!("debian13-2026-w47")
+    expect(refusal).to include("but its image is Debian 13's")
+    expect(described_class.new(instance:).blocked.short).to eq("Said to run Ubuntu 26.04 LTS, but its image is Debian 13's")
+    expect(ChangeRequest.where(kind: "rebuild")).to be_empty
+    instance.update!(family: nil)
+    expect(refusal).to be_nil
+  end
+
   it "is refused for an instance it can't rebuild, saying why" do
     expect(refusal).to be_nil
     instance.update!(in_state: false)
