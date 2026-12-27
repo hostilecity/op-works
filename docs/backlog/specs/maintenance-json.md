@@ -58,7 +58,7 @@ In `docs/mockups/console/`: `maintenance-json.html` (the dialog, the page chosen
 ## It is data
 
 - **Valid JSON in UTF-8, up to 4 KB,** any JSON value, without `NaN` or `Infinity`. Checked in the console, and again by `tunnel_state.py` with the code. Sent exactly as typed, never reformatted.
-- **Never in `config.yml`, a unit, a shell command or a template.** Today the playbook's values go into the script's command line, and Ansible evaluates `{{ }}` in the values it is given. So the body goes to the playbook in base64, and only Python decodes it.
+- **Never in `config.yml`, a unit, a shell command or a template.** Today the playbook's values go into the script's command line, and Ansible evaluates double curly brackets in the values it is given. So the body goes to the playbook in base64, and only Python decodes it.
 - **No secrets:** anyone can read it, and the dialog says so. It isn't masked in the run or the audit log.
 
 ## The switch
@@ -107,7 +107,7 @@ Editing the page, an answer per path or method, other headers, other content typ
 - [ ] The built screens match at 1400 and 390 px. The page is still the default, and its answer is unchanged.
 - [ ] Specs refuse each code and body above, in the console and on the instance, and keep what was typed.
 - [ ] Specs show two instances on one tunnel each with its own answer, and an unknown or missing `Host` getting the page.
-- [ ] A body with `{{ }}`, quotes, `$( )`, `</script>` and non-ASCII text arrives byte for byte, and none of it is in `config.yml`, or in a command line but as base64.
+- [ ] A body with double curly brackets, quotes, `$( )`, `</script>` and non-ASCII text arrives byte for byte, and none of it is in `config.yml`, or in a command line but as base64.
 - [ ] Specs show a services run, a rename, a first route and a rebuilt tunnel keeping the answer, a failed switch putting the old one back, and an older role stopping.
 - [ ] On is shown only when each hostname's own answer comes back.
 - [ ] The hand test is recorded on the issue. The ADRs and FR-6.8 have their text.
