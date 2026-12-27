@@ -14,7 +14,8 @@
 #   Packer:    init and validate -syntax-only on images/ (no vSphere connection).
 #   Ansible:   ansible/ at the "production" profile now its tasks are roles (P4-ROLES), the inventory script's tests, and a
 #              syntax check with the generated inventory. The image's hardening role (images/roles/harden) at the
-#              "production" profile, with a syntax check, and applied in a Debian and an Ubuntu container.
+#              "production" profile, with a syntax check, and applied in a Debian and an Ubuntu container. A change to instances'
+#              files alone needs only the inventory and the syntax check.
 # On GitHub's hosted runners, free for a public repository (owner, 2026-12-06). Each toolchain is in a
 # container, pinned the same way on any runner; no credentials or secrets are used. Actions are pinned to commit SHAs and tools to versions; the container images
 # are tags (python:3.12), so their patch releases arrive on their own. They come through Google's Docker Hub mirror
@@ -58,7 +59,9 @@ jobs:
     outputs:
       terraform: ${{ steps.scope.outputs.terraform }}
       packer: ${{ steps.scope.outputs.packer }}
+      inventory: ${{ steps.scope.outputs.inventory }}
       ansible: ${{ steps.scope.outputs.ansible }}
+      real: ${{ steps.scope.outputs.real }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -201,6 +204,29 @@ jobs:
             -var iso_path=/tmp/spike-ci.iso -var iso_checksum=$(printf 'a%.0s' $(seq 64)) -var "ssh_public_key=$(cat /tmp/spike-key.pub)" -var ssh_private_key_file=/tmp/spike-key \
             -var output_dir=/tmp/spike-image -var findings_dir=/tmp .
 
+  # All that an instance's files can break in Ansible, for a change to them alone: that the inventory reads them, and the
+  # playbooks with it. ansible-lint's job does the same for a change to ansible/.
+  inventory:
+    name: Instance files in the inventory
+    needs: changes
+    if: needs.changes.outputs.inventory == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    container:
+      image: mirror.gcr.io/library/python:3.12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: inventory tests and syntax check, ansible/
+        working-directory: ansible
+        run: |
+          pip install --quiet "ansible-core==$ANSIBLE_CORE_VERSION"
+          commit=$(sed -n 's/^ARG COMMUNITY_DOCKER_COMMIT=//p' ../console/Dockerfile) # as ansible-lint's job does, not from Galaxy
+          ansible-galaxy collection install --no-deps "git+https://github.com/ansible-collections/community.docker.git,$commit"
+          python -m unittest tests.test_inventory
+          sh -eu tests/check_inventory.sh
+
   ansible:
     name: ansible-lint
     needs: changes
@@ -226,12 +252,7 @@ jobs:
           ansible-galaxy collection install --no-deps "git+https://github.com/ansible-collections/community.docker.git,$commit"
           ansible-lint --offline --profile production # offline: it would install requirements.yml's from Galaxy
           python -m unittest discover -s tests -v
-          ./inventory.py > /dev/null
-          ansible-playbook --syntax-check playbook.yml first_boot.yml sizes.yml backups.yml restore_test.yml restore.yml postgres_read.yml postgres_maintenance.yml backup_now.yml runner_read.yml runner_restart.yml services_restart.yml docker_read.yml docker_prune.yml fleet_agent_remove.yml github_runner_remove.yml tunnel_read.yml cloudflare_tunnel_remove.yml maintenance.yml volumes.yml system_disk.yml hostname.yml tunnel_ready.yml postgres_move.yml
-          # A services file edited by hand fails the run, not a run against no hosts (R116-4). This checkout is thrown away.
-          # A VM of the step's own, in a tenant root it makes: main may have no VMs at all once every one is retired.
-          python tests/edited_services_fixture.py ../tf-config/tenants/ci-edited
-          if ansible-playbook --syntax-check playbook.yml; then echo "an edited services file was accepted"; exit 1; fi
+          sh -eu tests/check_inventory.sh
       # The image's CIS-aligned hardening role (P3-HARDEN), at the strictest profile: it is new and uses only
       # ansible.builtin. A syntax check too, as Packer's provisioner runs it.
       - name: ansible-lint (production profile) and syntax check, images/harden.yml
@@ -264,7 +285,7 @@ jobs:
   volumes:
     name: Volume scripts on real mounts
     needs: changes
-    if: needs.changes.outputs.ansible == 'true'
+    if: needs.changes.outputs.real == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -280,7 +301,7 @@ jobs:
   postgres:
     name: PostgreSQL moved for real
     needs: changes
-    if: needs.changes.outputs.ansible == 'true'
+    if: needs.changes.outputs.real == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -301,7 +322,7 @@ jobs:
   reboot:
     name: PostgreSQL's move cut off by a restart
     needs: changes
-    if: needs.changes.outputs.ansible == 'true'
+    if: needs.changes.outputs.real == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -335,7 +356,7 @@ jobs:
 
   result:
     name: Infra CI
-    needs: [changes, terraform, providers, packer, harden, ansible, volumes, postgres, reboot, wording]
+    needs: [changes, terraform, providers, packer, harden, inventory, ansible, volumes, postgres, reboot, wording]
     if: always()
     runs-on: ubuntu-24.04
     steps:
@@ -345,7 +366,9 @@ jobs:
           needs.changes.result != 'success' || needs.wording.result != 'success' ||
           (needs.changes.outputs.terraform != 'false' && (needs.terraform.result != 'success' || needs.providers.result != 'success')) ||
           (needs.changes.outputs.packer != 'false' && (needs.packer.result != 'success' || needs.harden.result != 'success')) ||
-          (needs.changes.outputs.ansible != 'false' && (needs.ansible.result != 'success' || needs.volumes.result != 'success' || needs.postgres.result != 'success' || needs.reboot.result != 'success')) ||
+          (needs.changes.outputs.inventory != 'false' && needs.inventory.result != 'success') ||
+          (needs.changes.outputs.ansible != 'false' && needs.ansible.result != 'success') ||
+          (needs.changes.outputs.real != 'false' && (needs.volumes.result != 'success' || needs.postgres.result != 'success' || needs.reboot.result != 'success')) ||
           contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
         run: exit 1
       - run: echo "Infra CI passed (or nothing it checks changed)."
