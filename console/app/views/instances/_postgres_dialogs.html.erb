@@ -68,12 +68,14 @@
       <div class="svc-f"><label for="restore_database">Database</label><%= select_tag "restore[database]", options_for_select(databases, chosen), id: "restore_database", class: "fld font-mono" %></div>
       <% if pgbackrest %>
         <h3>From</h3>
-        <% from = check&.details&.dig("restore_from") %>
+        <% from = check&.restores_from %>
         <div class="svc-grid2">
-          <label class="svc-opt"><%= radio_button_tag "restore[from]", "time", params[:restore_time].present?, id: "restore_from_time" %><b>A point in time</b><span><%= from ? "Since #{Time.zone.parse(from).utc.strftime('%a %-d %b %H:%M UTC')}" : "Within the backups kept" %></span></label>
-          <label class="svc-opt"><%= radio_button_tag "restore[from]", "latest", params[:restore_time].blank?, id: "restore_from_latest" %><b>Latest</b><span><%= (archived = check&.details&.dig("last_archived_at")) ? "WAL archived #{time_ago_in_words(Time.zone.parse(archived))} ago" : "The newest backup and WAL" %></span></label>
+          <label class="svc-opt"><%= radio_button_tag "restore[from]", "time", params[:restore_time].present? || @restore_time_error.present?, id: "restore_from_time", data: { restore_time_target: "choice" } %><b>A point in time</b><span><%= from ? "Since #{from.utc.strftime('%a %-d %b %H:%M UTC')}" : "Check backups first" %></span></label>
+          <label class="svc-opt"><%= radio_button_tag "restore[from]", "latest", params[:restore_time].blank? && @restore_time_error.blank?, id: "restore_from_latest" %><b>Latest</b><span><%= (archived = check&.details&.dig("last_archived_at")) ? "WAL archived #{time_ago_in_words(Time.zone.parse(archived))} ago" : "The newest backup and WAL" %></span></label>
         </div>
-        <div class="svc-f pg-time-only"><label for="restore_time">Time (UTC)</label><%= text_field_tag "restore[time]", params[:restore_time], id: "restore_time", class: "fld font-mono", placeholder: "YYYY-MM-DD HH:MM:SS", autocomplete: "off" %></div>
+        <div class="svc-f pg-time-only"><label for="restore_time">Time (UTC)</label><%= text_field_tag "restore[time]", params[:restore_time], id: "restore_time", class: "fld font-mono", placeholder: "YYYY-MM-DD HH:MM:SS", autocomplete: "off",
+              data: { restore_time_target: "field", ask: "Enter a time" }, **field_error_attributes(@restore_time_error, "restore_time") %>
+          <%= field_error(@restore_time_error, "restore_time") %></div>
       <% else %>
         <% dump = check&.details.to_h[chosen] %>
         <p>From the latest dump<% if dump.is_a?(Hash) && dump["at"] %>: <b><%= pg_day(Time.zone.parse(dump["at"])) %></b>, <%= pg_bytes(dump["bytes"]) %><% end %>. pg_dump has no point in time.</p>
@@ -99,6 +101,7 @@
   <% foot = safe_join([ link_to("Cancel", back, class: "btn-outline", data: { action: "drawer#close" }),
                         (tag.button(safe_join([ tag.span("Restore", class: "pg-new-only"), tag.span("Next", class: "pg-replace-only") ]), type: "submit", class: "btn") if databases.any?) ].compact) %>
   <% form_url = restore_instance_path(instance) %>
+  <% form_data = { controller: "restore-time", action: "change->restore-time#toggle" } if pgbackrest && databases.any? %>
 <% when "restore_confirm" %>
   <% chosen = @restore.to_h["database"].to_s %>
   <% full = Array(BackupCheck.latest(instance.tenant, instance.name, "status")&.details&.dig("backups")).reverse.find { _1["type"] == "full" && _1["seconds"] } %>
@@ -106,6 +109,7 @@
   <% body = capture do %>
     <%= hidden_field_tag "restore[database]", chosen, id: nil %>
     <%= hidden_field_tag "restore[time]", @restore["time"], id: nil %>
+    <%= hidden_field_tag "restore[from]", @restore["from"], id: nil %>
     <%= hidden_field_tag "restore[mode]", "replace", id: nil %>
     <%= hidden_field_tag "restore[step]", "confirm", id: nil %>
     <div class="pg-steps" aria-hidden="true"><span class="done"><i>✓</i>Choose</span><span>›</span><span class="on"><i>2</i>Confirm</span></div>

@@ -85,7 +85,7 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
                         summary: "Backups are current (pgbackrest, newest 2026-12-16 02:06:12 UTC).", last_backup_at: Time.utc(2026, 12, 16, 2, 6, 12),
                         details: { "backups" => [ { "at" => "2026-12-13T02:41:00Z", "type" => "full", "bytes" => 17_900_000_000, "error" => false, "seconds" => 2460 },
                                                   { "at" => "2026-12-16T02:06:12Z", "type" => "diff", "bytes" => 1_800_000_000, "error" => false, "seconds" => 372 } ],
-                                   "restore_from" => "2026-11-22T02:00:00Z", "last_archived_at" => "2026-12-16T06:09:20Z" })
+                                   "oldest_ended" => "2026-11-22T02:41:07Z", "last_archived_at" => "2026-12-16T06:09:20Z" })
     BackupCheck.create!(tenant: "shadetree", name: "shadetree", kind: "restore_test", state: "ok", backup_method: "pgbackrest", checked_at: Time.utc(2026, 12, 14, 6, 52),
                         run: run!("restore_test", "succeeded", at: Time.utc(2026, 12, 14, 6, 40)), summary: "Restored 1 database (pgbackrest).",
                         details: { "shadetree_production" => [ 61, { "jobs" => 1_238_904, "invoices" => 641_877, "users" => 48_112 } ] })
@@ -115,7 +115,7 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
                                                          "Size 19.9 GB 4 databases · +1.93 GB in 90 days", "Data checksums Off Set when the cluster was made" ])
 
     backups = words(page.at_css("section#backups"))
-    expect(backups).to include("Up to date. Can restore to any moment since Sun 22 Nov 02:00 UTC.", "WAL last archived about 8 hours ago.", "Last backup Differential, today 02:06 UTC 1.68 GB, took 6 min 12 s",
+    expect(backups).to include("Up to date. Can restore to any moment since Sun 22 Nov 02:42 UTC.", "WAL last archived about 8 hours ago.", "Last backup Differential, today 02:06 UTC 1.68 GB, took 6 min 12 s",
                                "Last full Sun 13 Dec 02:41 UTC 16.7 GB, took 41 min", "Next Tomorrow 02:00 UTC Differential", "Restore test Passed Mon 14 Dec 06:52",
                                "jobs, invoices, users counted", "Method pgBackRest", "Kept 4 full backups, about 4 weeks", "gs://hostilecity-backups/pgbackrest/shadetree",
                                "Encryption Encrypted (AES-256, pgBackRest)")
@@ -381,7 +381,7 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
       form = dialog.at_css("form")
       expect(form["action"]).to eq(restore_instance_path(vm))
       expect(form.at_css("#restore_mode_new")["checked"]).to eq("checked")
-      expect(words(dialog)).to include("A point in time Since Sun 22 Nov 02:00 UTC", "What it overwrites")
+      expect(words(dialog)).to include("A point in time Since Sun 22 Nov 02:42 UTC", "What it overwrites")
       expect(dialog.text.squish).to include("shadetree_production: 17.1 GB, 61 tables, at the last read",
                                             "a full backup of it is taken (the last took 41 min)", "kept as shadetree_production_before_<time>")
       get instance_path(vm, tab: "postgres", dialog: "restore", restore_mode: "replace", restore_time: "2026-12-16 13:50:00")
@@ -442,6 +442,49 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
       expect(flash[:notice]).to eq("Restoring shadetree_production into shadetree_production_restored on shadetree.")
       post restore_instance_path(vm), params: { restore: { database: "shadetree_production", time: "yesterday", mode: "replace" } }
       expect(flash[:alert]).to eq("Nothing was restored: time must be a UTC time as YYYY-MM-DD HH:MM:SS.")
+    end
+
+    it "asks for the time of a point in time, into a new database and for Replace, in both steps" do
+      vm_access!
+      bucket!
+      chosen = -> { [ response.status, dialog.at_css("#restore_time_error")&.text, dialog.at_css("#restore_time[aria-invalid=true]").present?, dialog.css("input[type=radio][checked]").map { _1["id"] }, dialog.at_css("#restore_into")&.[]("value") ] }
+      [ [ "new", {} ], [ "replace", {} ], [ "replace", { step: "confirm" } ] ].each do |mode, step|
+        { "" => "Enter a time", " " => "Enter a time", "2026-11-22 02:41:59" => "This is before the oldest backup" }.each do |time, words|
+          post restore_instance_path(vm), params: { restore: { database: "shadetree_production", from: "time", time:, mode:, into: "copy", **step } }
+          expect(chosen.call).to eq([ 422, words, true, [ "restore_from_time", "restore_mode_#{mode}" ], "copy" ])
+        end
+      end
+      dump("postgres-restore-no-time")
+      expect(Run.where(job_type: "restore")).to be_empty
+
+      post restore_instance_path(vm), params: { restore: { database: "shadetree_production", from: "time", time: "2026-11-22 02:42:00", mode: "new" } }
+      expect(Run.last.parameters).to include("time" => "2026-11-22 02:42:00")
+    end
+
+    it "takes no point in time while it isn't known when the oldest backup ended, and says so in place of since when" do
+      vm_access!
+      bucket!
+      check = BackupCheck.find_by!(kind: "status")
+      [ -> { check.update!(details: check.details.except("oldest_ended").merge("restore_from" => "2026-11-22T02:00:00Z")) }, -> { check.destroy! } ].each do |unknown|
+        unknown.call
+        get instance_path(vm, tab: "postgres", dialog: "restore")
+        expect(words(dialog)).to include("A point in time Check backups first")
+        expect(page.at_css("section#backups").text).not_to include("any moment since")
+        post restore_instance_path(vm), params: { restore: { database: "shadetree_production", from: "time", time: "2026-12-16 13:50:00", mode: "new" } }
+        expect([ response.status, dialog.at_css("#restore_time_error").text ]).to eq([ 422, "The oldest backup isn't known. Check backups first" ])
+      end
+      expect(Run.where(job_type: "restore")).to be_empty
+    end
+
+    it "says the newest backup in Replace's second step when it was chosen, whatever time was typed before, and asks for no time" do
+      vm_access!
+      bucket!
+      post restore_instance_path(vm), params: { restore: { database: "shadetree_production", from: "latest", time: "2026-12-16 13:50:00", mode: "replace" } }
+      expect(words(dialog)).to include("Restored to The newest backup")
+      fields = dialog.css("form input[name^='restore[']").to_h { [ _1["name"][/\[(.+)\]/, 1], _1["value"].to_s ] }
+      expect(fields).to include("from" => "latest", "time" => "")
+      post restore_instance_path(vm), params: { restore: fields, confirm_name: "shadetree_production", second_factor_code: totp_code(totp_secret) }
+      expect(Run.last).to have_attributes(job_type: "restore", parameters: { "tenant" => "shadetree", "instance" => "shadetree", "database" => "shadetree_production", "mode" => "replace" })
     end
 
     it "shows the restore test's counted rows, and a pg_dump VM's latest dump with no point in time" do
