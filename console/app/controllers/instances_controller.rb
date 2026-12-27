@@ -429,8 +429,8 @@ class InstancesController < ApplicationController
     redirect_to(instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "Nothing was replaced: #{refusal}") if refusal
   end
 
-  # "A point in time" without one is never the newest backup, nor is one before the oldest, for which pgBackRest would take
-  # the newest: Restore's dialog again, with why at its field.
+  # "A point in time" without one is never the newest backup, nor is one that no backup had ended before, for which pgBackRest
+  # would take the newest (BackupCheck#restores_from): Restore's dialog again, with why at its field.
   def refuse_restore_time
     form = restore_form
     @restore_time_error = restore_time_problem(form) or return
@@ -443,8 +443,12 @@ class InstancesController < ApplicationController
     time = form["time"].to_s.strip
     return ("Enter a time" if form["from"] == "time") if time.empty?
 
-    oldest = BackupCheck.latest(@instance.tenant, @instance.name, "status")&.details&.dig("restore_from")
-    "This is before the oldest backup" if oldest && time.match?(Runs::Parameters::UTC_TIME) && time < Time.zone.parse(oldest).utc.strftime("%Y-%m-%d %H:%M:%S")
+    return unless time.match?(Runs::Parameters::UTC_TIME) # which the run's own check says
+
+    from = BackupCheck.latest(@instance.tenant, @instance.name, "status")&.restores_from
+    return "The oldest backup isn't known. Check backups first" unless from
+
+    "This is before the oldest backup" if time < from.utc.strftime("%Y-%m-%d %H:%M:%S")
   end
 
   # The dialog again, with why.

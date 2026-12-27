@@ -1,7 +1,8 @@
 ---
 # A backup host's state, read-only (P5-RUNS, FR-5.4): the console's backup_check run, limited to one host. Prints one
 # line the worker reads back: OP_WORKS_BACKUPS {"timers": {...}, "results": {...}, "succeeded": [...], "pgbackrest":
-# {...}, "archiver": [...]}. starts: when each of the last backups began, for its duration.
+# {...}, "archiver": [...]}. starts: when each of the last backups began, for its duration. oldest_stop: when the oldest one
+# kept, always a full one, had ended: nothing before that can be restored.
 - name: Backups
   hosts: backup_agent
   remote_user: engineer
@@ -60,7 +61,7 @@
               backups_last | map(attribute='type'), backups_last | map(attribute='info') | map(attribute='repository') | map(attribute='delta'),
               backups_last | map(attribute='error', default=false)) | list,
             'starts': backups_last | map(attribute='timestamp') | map(attribute='start') | list,
-            'oldest_start': (backups_stanza.backup | default([{}]) | first).timestamp.start | default(None),
+            'oldest_stop': (backups_stanza.backup | default([{}]) | first).timestamp.stop | default(None),
             'archiver': (backups_archiver.stdout | default('')).split(',') if (backups_archiver.rc | default(1)) == 0 else [],
             'errors': {
               'info': (backups_info.stderr | default('') | truncate(300)) if (backups_info.rc | default(0)) != 0 else None,
