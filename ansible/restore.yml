@@ -247,9 +247,9 @@
 
         # pg_restore runs as the app's user (--role), which can't create extensions only a superuser may; the superuser
         # makes the ones the source has first, and the dump's CREATE EXTENSION IF NOT EXISTS then passes (review R160-4).
+        # A literal block: folded, the indented lines keep their breaks, which cut these commands in two (tests/test_shell_syntax.py).
         - name: Make the source's extensions in the new database
           ansible.builtin.shell:
-            # Not folded: a folded line that is indented further keeps its line break, which cut these commands in two.
             cmd: |
               set -euo pipefail
               if [ {{ backup_agent_method }} = pgbackrest ]; then
@@ -260,7 +260,7 @@
                   awk '$4 == "EXTENSION" { print $6 }'
               fi | while read -r extension; do
                 [[ "$extension" =~ ^[a-z0-9_]+$ ]] || continue
-                docker exec --user postgres postgres psql --dbname={{ restore_into }} --command "CREATE EXTENSION IF NOT EXISTS \"$extension\""
+                docker exec --user postgres postgres psql --dbname={{ restore_into }} --command "CREATE EXTENSION IF NOT EXISTS \"$extension\"" < /dev/null
               done
             executable: /bin/bash
           changed_when: true
