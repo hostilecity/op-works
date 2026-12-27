@@ -143,10 +143,10 @@ class RealMoveTest(unittest.TestCase):
         root("systemctl", "daemon-reload")
 
     # As the worker runs them, but for the connection.
-    def play(self, file, variables, check=True):
+    def play(self, file, variables, check=True, **more):
         inventory = self.dir / "hosts.json"
         inventory.write_text(json.dumps({group: {"hosts": {"here": {"ansible_connection": "local", "ansible_python_interpreter": "/usr/bin/python3"}}} for group in ("postgres", "backup_agent")}))
-        env = dict(os.environ, ANSIBLE_CONFIG=str(self.dir / "ansible.cfg"), ANSIBLE_ROLES_PATH=str(ANSIBLE / "roles"), ANSIBLE_CALLBACK_RESULT_FORMAT="json", ANSIBLE_NOCOLOR="1", OP_WORKS_PGBACKREST_PASSPHRASE="only-for-this-test-" * 2)
+        env = dict(os.environ, ANSIBLE_CONFIG=str(self.dir / "ansible.cfg"), ANSIBLE_ROLES_PATH=str(ANSIBLE / "roles"), ANSIBLE_CALLBACK_RESULT_FORMAT="json", ANSIBLE_NOCOLOR="1", OP_WORKS_PGBACKREST_PASSPHRASE="only-for-this-test-" * 2, **more)
         (self.dir / "ansible.cfg").write_text("")
         try:
             done = sh("ansible-playbook", "-i", inventory, "--limit", "here", "--extra-vars", json.dumps(variables), file, check=False, cwd=ANSIBLE, env=env, timeout=780)
@@ -286,6 +286,52 @@ class RealMoveTest(unittest.TestCase):
             self.backed_up()
         self.replayed()
         self.assertTrue(there(f"{SYSTEM}.before-volume/pgdata/PG_VERSION"))
+
+    def restore(self, method, mode):
+        """The console's restore run of the spare database's newest backup."""
+        done = self.play("restore.yml", {**AGENT, "backup_agent_method": method, "postgres_app_user": "app"}, check=False, ANSIBLE_VERBOSITY="1", OP_WORKS_RESTORE_DUMPS=str(self.dir), OP_WORKS_RESTORE_DATABASE="spare",
+                         OP_WORKS_RESTORE_INTO="spare_restored", OP_WORKS_RESTORE_MODE=mode, OP_WORKS_RESTORE_KEEP="spare_before", OP_WORKS_RESTORE_DEADLINE=str(int(time.time()) + 30000))
+        self.assertEqual(done.returncode, 0, done.stdout[-9000:] + done.stderr[-3000:])
+
+    def holds(self, database):
+        """Its rows, what is said of its table, whose it is, and its extensions with their schemas."""
+        return (self.psql("SELECT string_agg(n::text, ',' ORDER BY n) FROM kept", database),
+                self.psql("SELECT obj_description('kept'::regclass) || ', ' || pg_get_userbyid(relowner) FROM pg_class WHERE oid = 'kept'::regclass", database),
+                self.psql("SELECT string_agg(extname || ' in ' || extnamespace::regnamespace, ', ' ORDER BY extname) FROM pg_extension WHERE extname <> 'plpgsql'", database))
+
+    def test_1b_a_restore_from_each_kind_of_backup_beside_the_database_and_in_its_place(self):
+        """On a database of its own, as the app's must keep every row for the tests after this. pg_dump's backups go to a bucket, which
+        isn't here: the dump the worker would fetch is made by hand, and the unit that Replace starts does nothing."""
+        root("tee", "/etc/systemd/system/op-works-backup.service", input="[Service]\nType=oneshot\nExecStart=/bin/true\n")
+        root("systemctl", "daemon-reload")
+        for method in ("pgbackrest", "pg_dump"):
+            with self.subTest(method):
+                self.psql("CREATE DATABASE spare OWNER app; ALTER DATABASE spare SET work_mem = '5MB'")
+                self.psql("CREATE EXTENSION pgcrypto; CREATE EXTENSION \"uuid-ossp\"; CREATE SCHEMA \"Apart from it\" AUTHORIZATION app; CREATE EXTENSION citext SCHEMA \"Apart from it\"", "spare")
+                self.psql("CREATE TABLE kept (n int, id uuid DEFAULT uuid_generate_v4(), mail \"Apart from it\".citext); ALTER TABLE kept OWNER TO app; COMMENT ON TABLE kept IS 'what is kept'; INSERT INTO kept VALUES (1)", "spare")
+                if method == "pg_dump":
+                    with open(self.dir / "spare.dump", "wb") as dump:
+                        subprocess.run(["docker", "exec", "--user", "postgres", "postgres", "pg_dump", "--format=custom", "spare"], stdout=dump, check=True)
+                else:
+                    self.play("backup_now.yml", AGENT)
+                self.psql("INSERT INTO kept VALUES (2)", "spare")
+                rest = ("what is kept, app", 'citext in "Apart from it", pgcrypto in public, uuid-ossp in public')
+                self.assertEqual(self.holds("spare"), ("1,2", *rest))
+
+                self.restore(method, "new")
+                self.assertEqual((self.holds("spare_restored"), self.holds("spare")), (("1", *rest), ("1,2", *rest)))
+                self.psql("DROP DATABASE spare_restored")
+
+                self.restore(method, "replace")
+                self.assertEqual((self.holds("spare"), self.holds("spare_before")), (("1", *rest), ("1,2", *rest)))
+                self.assertEqual(self.psql("SELECT string_agg(datname || ' ' || datconnlimit || ' ' || pg_get_userbyid(datdba), ', ' ORDER BY datname) FROM pg_database WHERE datname LIKE 'spare%'"), "spare -1 app, spare_before 0 app")
+                self.assertEqual(self.psql("SHOW work_mem", "spare"), "5MB")
+                self.assertFalse(there("/var/lib/op-works-backup/restore"))
+                self.assertNotEqual(sh("docker", "exec", "postgres", "test", "-e", "/tmp/op-works-restore", check=False).returncode, 0)
+                self.psql("DROP DATABASE spare; DROP DATABASE spare_before")
+        root("rm", "/etc/systemd/system/op-works-backup.service")
+        root("systemctl", "daemon-reload")
+        self.rows()
 
     def test_2_the_volume_is_in_use_until_its_old_copy_is_discarded(self):
         unmount = ("/bin/sh", ANSIBLE / "roles/volumes/files/opw-volume-unmount.sh", VOLUME, "postgresql")
