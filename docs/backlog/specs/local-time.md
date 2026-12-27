@@ -25,3 +25,4 @@ Every time is in UTC. In New York in winter, "Today" ends at 7pm, a backup "at 0
 
 - **How the timers keep it, and when a backup counts as missed:** [ADR 0018](../../decisions/0018-database-backups.md)'s amendment. The zone is in the services file. A backup is missed two hours after it was due, or, when its instance was started meanwhile, once that has been up for two hours.
 - **A schedule from before stays in UTC.** When it is edited, a choice of UTC or one's own zone is beside its time, with UTC chosen. It isn't in the mockups.
+- **A restore's time is typed in one's own zone,** which its form names, or in UTC with "UTC" after it. Its confirmation, result and record name the zone and say the exact UTC time too. It isn't in the mockups.

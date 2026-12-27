@@ -68,7 +68,7 @@
       <div class="svc-f"><label for="restore_database">Database</label><%= select_tag "restore[database]", options_for_select(databases, chosen), id: "restore_database", class: "fld font-mono" %></div>
       <% if pgbackrest %>
         <h3>From</h3>
-        <% from = check&.restores_from %>
+        <% from = BackupCheck.restores_from(instance.tenant, instance.name) %>
         <div class="svc-grid2">
           <label class="svc-opt"><%= radio_button_tag "restore[from]", "time", params[:restore_time].present? || @restore_time_error.present?, id: "restore_from_time", data: { restore_time_target: "choice" } %><b>A point in time</b><span><%= from ? with_times("Since %s", local_time(from, :weekday)) : "Check backups first" %></span></label>
           <label class="svc-opt"><%= radio_button_tag "restore[from]", "latest", params[:restore_time].blank? && @restore_time_error.blank?, id: "restore_from_latest" %><b>Latest</b><span><%= (archived = check&.details&.dig("last_archived_at")) ? "WAL archived #{time_ago_in_words(Time.zone.parse(archived))} ago" : "The newest backup and WAL" %></span></label>

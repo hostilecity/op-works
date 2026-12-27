@@ -18,6 +18,10 @@ class BackupCheck < ApplicationRecord
       .order(:tenant, :name, checked_at: :desc, id: :desc).index_by { [ _1.tenant, _1.name ] }
   end
 
+  # The first moment that an instance's database can go back to (restores_from), by the last check that could finish: one that
+  # couldn't, as the instance didn't answer, knows nothing of its backups. The restore itself reads pgBackRest's own list.
+  def self.restores_from(tenant, name) = where(tenant:, name:, kind: "status").where.not(state: "failed").order(:checked_at, :id).last&.restores_from
+
   # How a problem says that a backup is overdue (Runs::BackupCheckJob).
   OVERDUE = /: overdue(?: for a \w+ backup)?\.\z/
 

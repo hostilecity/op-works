@@ -454,7 +454,7 @@ class InstancesController < ApplicationController
   def restore_time_problem(form)
     return ("Enter a time" if form["from"] == "time") unless @restore_to
 
-    from = BackupCheck.latest(@instance.tenant, @instance.name, "status")&.restores_from
+    from = BackupCheck.restores_from(@instance.tenant, @instance.name)
     return "The oldest backup isn't known. Check backups first" unless from
 
     "This is before the oldest backup" if @restore_to < from

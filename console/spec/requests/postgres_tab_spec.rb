@@ -476,6 +476,16 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
       expect(Run.where(job_type: "restore")).to be_empty
     end
 
+    it "goes by the last check that finished when the newest couldn't" do
+      vm_access!
+      bucket!
+      BackupCheck.create!(tenant: vm.tenant, name: vm.name, kind: "status", state: "failed", summary: "The backup check couldn't finish.", checked_at: Time.current)
+      get instance_path(vm, tab: "postgres", dialog: "restore")
+      expect(words(dialog)).to include("A point in time Since Sun 22 Nov 02:42 UTC")
+      post restore_instance_path(vm), params: { restore: { database: "shadetree_production", from: "time", time: "2026-12-16 13:50:00", zone: "UTC", mode: "new" } }
+      expect(Run.where(job_type: "restore").sole.parameters["time"]).to eq("2026-12-16 13:50:00")
+    end
+
     it "says the newest backup in Replace's second step when it was chosen, whatever time was typed before, and asks for no time" do
       vm_access!
       bucket!
