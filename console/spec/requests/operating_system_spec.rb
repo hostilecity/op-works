@@ -182,6 +182,11 @@ RSpec.describe "An instance's operating system", :request_steps, :signed_in, typ
       expect(text("#system .setting-state")).to eq("Debian 13 · Supported until August 2028")
       expect(page.at_css("#system a, #system button")).to be_nil # it never changes
       expect(text("#rebuild .setting-state")).to eq("debian13-2026-w46 Up to date")
+      family!("debian13", support_ends: Date.new(2028, 8, 1)) # a day, the same in every zone
+      operator.update!(time_zone: "America/New_York")
+      settings.(vm)
+      expect(text("#system .setting-state")).to eq("Debian 13 · Supported until August 2028")
+      operator.update!(time_zone: "UTC")
       old.update!(retired_at: Time.current)
       settings.(vm)
       expect(text("#rebuild .setting-state")).to end_with("Retired")

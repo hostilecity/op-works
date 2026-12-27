@@ -9,9 +9,9 @@
     <% if family %>
       <% warning = family.support_warning %>
       <div class="setting-state"><%= family.label %> ·
-        <% if !warning %><span>Supported until <%= family.support_ends.strftime("%B %Y") %></span>
-        <% elsif family.supported? %><span class="ends">Support <%= warning %><%= ", on #{family.support_ends.strftime('%-d %B %Y')}" unless family.support_ends.today? %></span>
-        <% else %><span class="text-fail">Support ended on <%= family.support_ends.strftime("%-d %B %Y") %></span><% end %></div>
+        <% if !warning %><span>Supported until <%= local_time_words(family.support_ends, :month) %></span>
+        <% elsif family.supported? %><span class="ends">Support <%= warning %><%= ", on #{local_time_words(family.support_ends, :dated)}" unless family.support_ends.today? %></span>
+        <% else %><span class="text-fail">Support ended on <%= local_time_words(family.support_ends, :dated) %></span><% end %></div>
     <% else %>
       <div class="setting-state"><span class="text-muted">Unknown</span></div>
     <% end %>

@@ -21,7 +21,7 @@ module VmRequestsHelper
   # Under an operating system's name on its card: its image and how old that is, or why it can't be chosen, and its support.
   def request_system_lines(family)
     warning = family.support_warning
-    support = warning ? tag.span("Support #{warning}", class: ("ends" if family.supported?)) : tag.span("Supported until #{family.support_ends.strftime('%B %Y')}")
+    support = warning ? tag.span("Support #{warning}", class: ("ends" if family.supported?)) : tag.span("Supported until #{local_time_words(family.support_ends, :month)}")
     image = VmRequest.image(family.key)
     version = image && (image[:label].presence || File.basename(image[:ovf_path])).delete_prefix("#{family.key}-")
     safe_join([ tag.span(image ? [ version, image_age(image[:built_at]) ].compact.join(", ") : "No image yet"), support ])
