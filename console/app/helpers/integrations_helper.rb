@@ -8,7 +8,7 @@ module IntegrationsHelper
   # credential that is due for replacement says so, whatever its status.
   def integration_row_status(integration)
     kind, words, why = case integration.status
-    when :passed then [ :ok, integration.provider == "vm_access" ? "Key is ready" : "Connected" ]
+    when :passed then [ :ok, integration.provider == "vm_access" ? "Key is ready" : "Connected", integration_not_available(integration) ]
     when :failed then [ :bad, "Not working", integration.check_results.find { !_1["ok"] && !_1["optional"] }&.fetch("text") ]
     when :untested
       if integration.last_checked_at.nil? then [ :warn, "Not tested yet" ]
@@ -19,6 +19,16 @@ module IntegrationsHelper
     else [ :off, "Not set up", integration_missing(integration) ]
     end
     [ kind, words, [ why, ("Time to replace its key" if integration.rotate?) ].compact.join(". ").presence ]
+  end
+
+  # What a Cloudflare token that passes its test can't be used for, as its last test found: "Tunnels not available", or nil.
+  # Access only when it has one of its two permissions: with neither, nobody asked it to.
+  def integration_not_available(integration)
+    return unless integration.provider == "cloudflare"
+
+    access = Integrations::Cloudflare.access(integration)
+    missing = [ ("Tunnels" if Integrations::Cloudflare.tunnel_refusal(integration)), ("Access" if access && access.missing.one? && !access.unlisted) ].compact
+    "#{missing.to_sentence} not available" if missing.any?
   end
 
   # "9 integrations, 1 not working".

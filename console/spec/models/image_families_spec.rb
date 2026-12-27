@@ -11,10 +11,10 @@ RSpec.describe ImageFamilies do
 
   let(:valid) do
     { debian13: { label: "Debian 13", os: "debian", release: "13", guest_id: "debian11_64Guest", template: "debian13.pkr.hcl", support_ends: Date.new(2028, 8, 31),
-                  enabled: true, fleet_agent_since: "0.1.0", free_needed_gb: 8 } }
+                  enabled: true, fleet_agent_since: "0.1.0", free_needed_gb: 8, baseline_gate: false } }
   end
 
-  it "reads the committed file: Debian 13 builds, Ubuntu 26.04 waits for its gates and the fleet agent" do
+  it "reads the committed file: Debian 13 builds, Ubuntu 26.04 waits for its gates" do
     expect(described_class.keys).to eq(%w[debian13 ubuntu2604])
     expect(described_class.enabled_keys).to eq(%w[debian13])
     expect(described_class.buildable_keys).to eq(%w[debian13 ubuntu2604]) # Ubuntu only when asked
@@ -22,10 +22,11 @@ RSpec.describe ImageFamilies do
     expect(debian).to have_attributes(label: "Debian 13", os: "debian", guest_id: "debian11_64Guest", template: "debian13.pkr.hcl", support_ends: Date.new(2028, 8, 31))
     expect(debian.to_s).to eq("Debian 13")
     ubuntu = described_class[:ubuntu2604]
-    expect(ubuntu).to have_attributes(enabled?: false, fleet_agent_since: nil, guest_id: "ubuntu64Guest")
+    expect(ubuntu).to have_attributes(enabled?: false, fleet_agent_since: "0.2.0", guest_id: "ubuntu64Guest")
     expect(described_class["nope"]).to be_nil
     expect { described_class.fetch("nope") }.to raise_error(ArgumentError, /unknown image family "nope"/)
     expect(described_class.by_guest_id).to eq("debian11_64Guest" => "debian13", "ubuntu64Guest" => "ubuntu2604")
+    expect(described_class.all.transform_values(&:baseline_gate?)).to eq("debian13" => false, "ubuntu2604" => true) # Debian's weekly builds can't fail it yet (UBI-GATES)
   end
 
   it "knows support ends and which fleet agent releases install on a family (FR-8.6)" do
@@ -35,7 +36,9 @@ RSpec.describe ImageFamilies do
     expect(debian.fleet_agent?("0.4.2")).to be(true)
     expect(debian.fleet_agent?("0.0.9")).to be(false)
     expect(debian.fleet_agent?(nil)).to be(false)
-    expect(described_class.fetch("ubuntu2604").fleet_agent?("9.9.9")).to be(false)
+    ubuntu = described_class.fetch("ubuntu2604")
+    expect(%w[0.1.1 0.2.0 0.2.1 0.10.0].map { ubuntu.fleet_agent?(_1) }).to eq([ false, true, true, true ])
+    expect(ubuntu.with(fleet_agent_since: nil).fleet_agent?("9.9.9")).to be(false)
   end
 
   it "leaves a guest ID two families share out of the lookup" do
@@ -55,6 +58,7 @@ RSpec.describe ImageFamilies do
       { debian13: valid[:debian13].merge(fleet_agent_since: "latest") } => "fleet_agent_since must be",
       { debian13: valid[:debian13].merge(free_needed_gb: "8 GB") } => "free_needed_gb must be",
       { debian13: valid[:debian13].except(:free_needed_gb) } => "free_needed_gb must be",
+      { debian13: valid[:debian13].except(:baseline_gate) } => "baseline_gate must be true or false",
       { debian13: valid[:debian13].merge(label: " ") } => "label and release are required"
     }.each do |families, message|
       with_families(families)

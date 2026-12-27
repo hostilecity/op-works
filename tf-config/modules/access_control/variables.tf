@@ -12,7 +12,7 @@ variable "otp_idp_id" {
   type        = string
   validation {
     condition     = length(var.otp_idp_id) > 0
-    error_message = "The One-time PIN login method's ID is passed by the console's worker: add One-time PIN under Zero Trust, Settings, Authentication first."
+    error_message = "The One-time PIN login method's ID is passed by the console's worker: add One-time PIN under Zero Trust, Integrations, Identity providers first."
   }
 }
 

@@ -677,6 +677,10 @@ RSpec.describe "Services marketplace", :signed_in, type: :request do
 
       sandbox.update!(family: "ubuntu2604")
       get instance_path(sandbox, tab: "services")
+      expect(card("Fleet agent")[1]).not_to eq("Not offered") # since 0.2.0
+      allow(ImageFamilies).to receive(:[]).and_call_original
+      allow(ImageFamilies).to receive(:[]).with("ubuntu2604").and_return(ImageFamilies["ubuntu2604"].with(fleet_agent_since: nil))
+      get instance_path(sandbox, tab: "services")
       dump("fleet-agent-not-offered")
       expect(card("Fleet agent")).to eq([ "Fleet agent", "Not offered", "No agent release supports Ubuntu 26.04 LTS yet" ])
       expect(agent_card.at_css("a")).to be_nil

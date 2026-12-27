@@ -193,6 +193,9 @@ RSpec.describe ServiceCatalog do
   it "gates a role on the image family" do
     agent = catalog.fetch("fleet_agent")
     expect(agent.family_refusal("debian13")).to be_nil
+    expect(agent.family_refusal("ubuntu2604")).to be_nil
+    allow(ImageFamilies).to receive(:[]).and_call_original
+    allow(ImageFamilies).to receive(:[]).with("ubuntu2604").and_return(ImageFamilies["ubuntu2604"].with(fleet_agent_since: nil))
     expect(agent.family_refusal("ubuntu2604")).to eq("No agent release supports Ubuntu 26.04 LTS yet")
     expect(agent.family_refusal("gone")).to eq("No agent release supports gone yet")
     expect(agent.family_refusal(nil)).to be_nil

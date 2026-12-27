@@ -12,6 +12,7 @@ shared:
       template: debian13.pkr.hcl
       free_needed_gb: 8 # on the worker's volume: an ISO under 1 GB, the build's disk and its OVA
       support_ends: 2028-08-31 # Debian 13's security support; LTS runs to 2030
+      baseline_gate: false # on: an image that differs from images/baselines fails its build. Before turning it on, run the check on an instance of its newest image
       enabled: true
       fleet_agent_since: "0.1.0" # every fleet agent release supports Debian 13
     ubuntu2604:
@@ -22,5 +23,6 @@ shared:
       template: ubuntu2604/ubuntu2604.pkr.hcl # in a folder of its own: Packer reads every template in the one it runs in
       free_needed_gb: 12 # its ISO is about 2.7 GB
       support_ends: 2031-05-31 # standard security maintenance, main only
+      baseline_gate: true
       enabled: false # until UBI-GATES passes on the homelab; Build now works while it is off
-      fleet_agent_since: # set when fleet-cmdb releases its Ubuntu installer (#381)
+      fleet_agent_since: "0.2.0" # the first release whose installer accepts Ubuntu 26.04 (fleet-security #381)

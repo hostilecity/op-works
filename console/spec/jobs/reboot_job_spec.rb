@@ -385,8 +385,9 @@ RSpec.describe Runs::RebootJob do
     web.update!(address: "module.web-1")
     self.tools = ->(_) { false }
     reboot
-    ChangeRequest.create!(id: 9_001, root: "app", kind: "rebuild", title: "Rebuild web-1", state: "applied", merge_sha: "c" * 40, merged_at: 1.minute.from_now, **ChangeRequest.requested_by(operator),
-                          files: [ { "write" => { "name" => "web-1", "rebuild" => "9001", "image_ovf" => "/rails/storage/images/a/a.ova", "num_cpus" => 1, "memory_mb" => 1024, "disk_gb" => 20, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "network" => "tenant" } } ])
+    id = next_change_id
+    ChangeRequest.create!(id:, root: "app", kind: "rebuild", title: "Rebuild web-1", state: "applied", merge_sha: "c" * 40, merged_at: 1.minute.from_now, **ChangeRequest.requested_by(operator),
+                          files: [ { "write" => { "name" => "web-1", "rebuild" => id.to_s, "image_ovf" => "/rails/storage/images/a/a.ova", "num_cpus" => 1, "memory_mb" => 1024, "disk_gb" => 20, "guest_id" => "debian11_64Guest", "dns_zone" => "example.net", "network" => "tenant" } } ])
     expect(Reboot.shown(web)).to be_nil
   end
 

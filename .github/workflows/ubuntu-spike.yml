@@ -18,6 +18,8 @@ on:
       - images/files/**
       - images/roles/**
       - images/check-clone.sh
+      - images/check-baseline.py
+      - images/baselines/ubuntu2604.yml
       - images/keys/ubuntu-cdimage.gpg
       - tf-config/modules/cloud-init/**
   workflow_dispatch:
