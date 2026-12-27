@@ -444,6 +444,34 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
       expect(flash[:alert]).to eq("Nothing was restored: time must be a UTC time as YYYY-MM-DD HH:MM:SS.")
     end
 
+    it "asks for the time of a point in time, into a new database and for Replace, in both steps" do
+      vm_access!
+      bucket!
+      chosen = -> { [ response.status, dialog.at_css("#restore_time_error")&.text, dialog.at_css("#restore_time[aria-invalid=true]").present?, dialog.css("input[type=radio][checked]").map { _1["id"] }, dialog.at_css("#restore_into")&.[]("value") ] }
+      [ [ "new", {} ], [ "replace", {} ], [ "replace", { step: "confirm" } ] ].each do |mode, step|
+        { "" => "Enter a time", " " => "Enter a time", "2026-11-22 01:59:59" => "This is before the oldest backup" }.each do |time, words|
+          post restore_instance_path(vm), params: { restore: { database: "shadetree_production", from: "time", time:, mode:, into: "copy", **step } }
+          expect(chosen.call).to eq([ 422, words, true, [ "restore_from_time", "restore_mode_#{mode}" ], "copy" ])
+        end
+      end
+      dump("postgres-restore-no-time")
+      expect(Run.where(job_type: "restore")).to be_empty
+
+      post restore_instance_path(vm), params: { restore: { database: "shadetree_production", from: "time", time: "2026-11-22 02:00:00", mode: "new" } }
+      expect(Run.last.parameters).to include("time" => "2026-11-22 02:00:00")
+    end
+
+    it "says the newest backup in Replace's second step when it was chosen, whatever time was typed before, and asks for no time" do
+      vm_access!
+      bucket!
+      post restore_instance_path(vm), params: { restore: { database: "shadetree_production", from: "latest", time: "2026-12-16 13:50:00", mode: "replace" } }
+      expect(words(dialog)).to include("Restored to The newest backup")
+      fields = dialog.css("form input[name^='restore[']").to_h { [ _1["name"][/\[(.+)\]/, 1], _1["value"].to_s ] }
+      expect(fields).to include("from" => "latest", "time" => "")
+      post restore_instance_path(vm), params: { restore: fields, confirm_name: "shadetree_production", second_factor_code: totp_code(totp_secret) }
+      expect(Run.last).to have_attributes(job_type: "restore", parameters: { "tenant" => "shadetree", "instance" => "shadetree", "database" => "shadetree_production", "mode" => "replace" })
+    end
+
     it "shows the restore test's counted rows, and a pg_dump VM's latest dump with no point in time" do
       get instance_path(vm, tab: "postgres", dialog: "restore_test")
       dump("postgres-restore-test")
