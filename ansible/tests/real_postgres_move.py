@@ -143,10 +143,10 @@ class RealMoveTest(unittest.TestCase):
         root("systemctl", "daemon-reload")
 
     # As the worker runs them, but for the connection.
-    def play(self, file, variables, check=True):
+    def play(self, file, variables, check=True, **more):
         inventory = self.dir / "hosts.json"
         inventory.write_text(json.dumps({group: {"hosts": {"here": {"ansible_connection": "local", "ansible_python_interpreter": "/usr/bin/python3"}}} for group in ("postgres", "backup_agent")}))
-        env = dict(os.environ, ANSIBLE_CONFIG=str(self.dir / "ansible.cfg"), ANSIBLE_ROLES_PATH=str(ANSIBLE / "roles"), ANSIBLE_CALLBACK_RESULT_FORMAT="json", ANSIBLE_NOCOLOR="1", OP_WORKS_PGBACKREST_PASSPHRASE="only-for-this-test-" * 2)
+        env = dict(os.environ, ANSIBLE_CONFIG=str(self.dir / "ansible.cfg"), ANSIBLE_ROLES_PATH=str(ANSIBLE / "roles"), ANSIBLE_CALLBACK_RESULT_FORMAT="json", ANSIBLE_NOCOLOR="1", OP_WORKS_PGBACKREST_PASSPHRASE="only-for-this-test-" * 2, **more)
         (self.dir / "ansible.cfg").write_text("")
         try:
             done = sh("ansible-playbook", "-i", inventory, "--limit", "here", "--extra-vars", json.dumps(variables), file, check=False, cwd=ANSIBLE, env=env, timeout=780)
@@ -286,6 +286,43 @@ class RealMoveTest(unittest.TestCase):
             self.backed_up()
         self.replayed()
         self.assertTrue(there(f"{SYSTEM}.before-volume/pgdata/PG_VERSION"))
+
+    def restore(self, time_, mode="new"):
+        """The console's restore run, to a moment."""
+        return self.play("restore.yml", {**AGENT, "postgres_app_user": "app"}, check=False, ANSIBLE_VERBOSITY="1", OP_WORKS_RESTORE_DATABASE="app", OP_WORKS_RESTORE_INTO="app_restored", OP_WORKS_RESTORE_MODE=mode,
+                         OP_WORKS_RESTORE_TIME=time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(time_)), OP_WORKS_RESTORE_KEEP="app_before", OP_WORKS_RESTORE_DEADLINE=str(int(time.time()) + 30000))
+
+    def test_1b_a_restore_to_a_time_takes_the_backup_from_before_it_or_none(self):
+        listed = lambda: json.loads(self.pgbackrest("info", "--output=json"))[0]["backup"]
+        newest = lambda database="app": int(self.psql("SELECT max(n) FROM rows", database))
+        databases = lambda: self.psql("SELECT string_agg(datname || ' ' || datconnlimit, ', ' ORDER BY datname) FROM pg_database")
+        before, was = newest(), databases()
+        time.sleep(2)
+        between = int(time.time())
+        time.sleep(2)
+        after = newest()
+        self.play("backup_now.yml", AGENT)
+        backups = listed()
+        self.assertGreater(backups[-1]["timestamp"]["start"], between)
+
+        oldest = backups[0]["timestamp"]
+        during = (oldest["start"] + oldest["stop"]) // 2
+        self.assertLess(during, oldest["stop"])
+        for when, mode in ((oldest["start"] - 60, "new"), (during, "new"), (during, "replace")):
+            with self.subTest(f"{when - oldest['start']} s after the oldest began, {mode}"):
+                done = self.restore(when, mode)
+                self.assertNotEqual(done.returncode, 0)
+                self.assertIn('"msg": "OP_WORKS_RESTORE_NO_BACKUP"', done.stdout)
+                self.assertEqual(databases(), was)
+
+        done = self.restore(between)
+        self.assertEqual(done.returncode, 0, done.stdout[-6000:] + done.stderr[-3000:])
+        chosen = [one["label"] for one in backups if one["timestamp"]["stop"] < between][-1]
+        self.assertNotEqual(chosen, backups[-1]["label"])
+        self.assertIn(f"--set={chosen}", done.stdout)
+        self.assertGreaterEqual(newest("app_restored"), before)
+        self.assertLessEqual(newest("app_restored"), after)
+        self.psql("DROP DATABASE app_restored", "postgres")
 
     def test_2_the_volume_is_in_use_until_its_old_copy_is_discarded(self):
         unmount = ("/bin/sh", ANSIBLE / "roles/volumes/files/opw-volume-unmount.sh", VOLUME, "postgresql")

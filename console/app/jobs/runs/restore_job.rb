@@ -25,6 +25,8 @@ module Runs
 
       { "into" => "must differ from the database restored" } if values["into"] == values["database"]
     end
+    NO_BACKUP = "OP_WORKS_RESTORE_NO_BACKUP".freeze
+    UNLISTED = "OP_WORKS_RESTORE_UNLISTED".freeze
     EXISTS = "OP_WORKS_RESTORE_EXISTS".freeze
     DROPPED = "OP_WORKS_RESTORE_DROPPED".freeze
     STOPPED = "OP_WORKS_RESTORE_STOPPED".freeze
@@ -70,7 +72,7 @@ module Runs
         env["OP_WORKS_RESTORE_DEADLINE"] = (Time.current + REPLACE_TIMEOUT).to_i.to_s if replace
         recap = playbook(log, workspace, host, env, check: false, file: "restore.yml")
         refuse_for_room!(run) unless recap&.finished?
-        raise Runs::Failure.new("check_failed", unfinished(run, recap, name, into, database, keep)) unless recap&.finished?
+        raise Runs::Failure.new("check_failed", unfinished(run, recap, name, into, database, keep, time)) unless recap&.finished?
 
         from = time ? " as at #{time} UTC" : " from its newest backup"
         summary = "Restored #{database} into #{into} on #{name}#{from}. Check it, then point the app at it or copy what you need."
@@ -96,7 +98,10 @@ module Runs
     end
 
     # What the play's markers say happened to the new database: it existed already, was dropped, or may be left.
-    def unfinished(run, recap, name, into, database, keep)
+    def unfinished(run, recap, name, into, database, keep, time)
+      return "There is no backup from before #{time} UTC. Nothing was made or changed." if play_messages(run, NO_BACKUP).any?
+      return "pgBackRest's list of backups couldn't be read. Nothing was made or changed." if play_messages(run, UNLISTED).any?
+
       reached = recap ? ": #{recap.unreachable} unreachable, #{recap.failed} failed" : ""
       if (busy = play_messages(run, BUSY).last)
         unit, since = JSON.parse(busy.delete_prefix(BUSY))

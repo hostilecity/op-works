@@ -4,7 +4,9 @@
 # its repository into a scratch server, to the newest backup or a chosen time, and the database is copied from there;
 # pg_dump restores the dump the worker fetched and decrypted (OP_WORKS_RESTORE_DUMPS). The new database belongs to the
 # app's user. The scratch server and every copy are removed whatever happened. Takes restore_database, restore_into and
-# restore_time (UTC, pgBackRest only) as environment variables, which the worker checked.
+# restore_time (UTC, pgBackRest only) as environment variables, which the worker checked. For a time, it takes the newest
+# backup that had ended before it, by name, and stops before anything is made without one: left to choose, pgBackRest would
+# take the newest backup there is, and say so nowhere.
 #
 # Replace (restore_mode replace, after a typed name and a fresh second factor in the console): the copy is made the same
 # way under restore_into, beside the original, while the app runs, and given the original's owner, connection limit,
@@ -42,6 +44,11 @@
     restore_privileges: "{{ '' if restore_mode == 'replace' else '--no-privileges' }}"
     restore_psql: [docker, exec, --interactive, --user, postgres, postgres, psql, --no-psqlrc, --no-align, --tuples-only, --quiet, --set=ON_ERROR_STOP=1,
                    --dbname=postgres]
+    restore_stanza: "{{ (restore_info.stdout | from_json | first | default({})) if restore_info.rc == 0 else {} }}"
+    restore_target: "{{ ((restore_time ~ ' +0000') | to_datetime('%Y-%m-%d %H:%M:%S %z')).timestamp() }}"
+    restore_set: >-
+      {{ restore_stanza.backup | default([]) | selectattr('timestamp.stop', 'lt', restore_target | float)
+         | sort(attribute='timestamp.stop') | map(attribute='label') | list | last | default('') }}
   tasks:
     - name: Check what to restore
       ansible.builtin.assert:
@@ -56,6 +63,25 @@
           - restore_mode == 'new' or (restore_keep is match('^[a-z_][a-z0-9_]{0,62}\Z') and restore_keep not in [restore_database, restore_into])
           - restore_mode == 'new' or restore_deadline is match('^[1-9][0-9]{9}\Z')
         quiet: true
+
+    - name: Read pgBackRest's own list of backups
+      ansible.builtin.command:
+        argv: [docker, exec, --user, postgres, postgres, pgbackrest, --stanza=main, info, --output=json]
+      register: restore_info
+      changed_when: false
+      failed_when: false
+      when: restore_time != ''
+
+    # The worker reads this line to say why. pgBackRest answers 0, or 2 without a valid backup, when it could read its list.
+    - name: Stop unless a backup had ended before the time
+      when: restore_time != '' and restore_set == ''
+      block:
+        - name: Report there is none
+          ansible.builtin.debug:
+            msg: "{{ 'OP_WORKS_RESTORE_NO_BACKUP' if (restore_stanza.status | default({})).code | default(-1) in [0, 2] else 'OP_WORKS_RESTORE_UNLISTED' }}"
+        - name: Stop
+          ansible.builtin.fail:
+            msg: No backup from before {{ restore_time }} UTC was found. Nothing was made or changed.
 
     # Any backup unit running: Replace takes its own full backup, and waits for none.
     - name: Look for a backup that runs
@@ -157,7 +183,7 @@
             argv: "{{ ['docker', 'run', '--rm', '--user', 'postgres', '--volume', '/etc/op-works-backup/pgbackrest:/etc/pgbackrest:ro',
                      '--volume', restore_dir ~ '/data:/var/lib/postgresql/data', 'op-works/postgres-pgbackrest:17', 'pgbackrest',
                      '--stanza=main', '--archive-mode=off', '--target-action=promote']
-                    + (['--type=time', '--target=' ~ restore_time ~ '+00'] if restore_time else ['--type=immediate']) + ['restore'] }}"
+                    + (['--set=' ~ restore_set, '--type=time', '--target=' ~ restore_time ~ '+00'] if restore_time else ['--type=immediate']) + ['restore'] }}"
           changed_when: true
           when: backup_agent_method == 'pgbackrest'
 
