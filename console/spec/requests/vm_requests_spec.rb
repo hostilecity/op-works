@@ -552,6 +552,8 @@ RSpec.describe "Request instance", :request_steps, :signed_in, type: :request do
     it "doesn't offer the fleet agent where no release supports the family (ADR 0020)" do
       StoredCatalog.record!(catalog:, commit_sha: "c" * 40)
       stub_const("VmRequest::FAMILY", "ubuntu2604")
+      allow(ImageFamilies).to receive(:[]).and_call_original
+      allow(ImageFamilies).to receive(:[]).with("ubuntu2604").and_return(ImageFamilies["ubuntu2604"].with(fleet_agent_since: nil))
       show_services!
       expect(page.at_css("#vm_request_services_fleet_agent")["disabled"]).to eq("disabled")
       expect(page.css(".pk.gated").map { _1.text.squish }).to include(a_string_including("Not offered", "No agent release supports Ubuntu 26.04 LTS yet."), a_string_including("Plausible", "Not available on Ubuntu 26.04 LTS yet."))

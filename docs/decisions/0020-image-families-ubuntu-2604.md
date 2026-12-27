@@ -121,11 +121,13 @@ The test boot runs for every family, with the same gates. It gains one more, **B
 - **Ubuntu:** the `os-release`, the kernel metapackage, the apt sources, no snapd, needrestart's mode, Pro unattached, AppArmor on, and unattended-upgrades on.
 - **Debian:** its package sources only, against fleet-cmdb's `debian-13.yml`.
 
+*(2026-12-27, UBI-GATES: it is on for Ubuntu. For Debian it is off, `baseline_gate: false`: its test VMs aren't compared, so its weekly builds are as they were. Once the check passes on an instance of its newest image, the flag is turned on.)*
+
 A build that drifts from fleet-cmdb's baseline then fails before promotion, instead of being found as a deviation on the first real host.
 
 ### 7. The fleet agent per family, and fleet-cmdb's baseline file follows each image change
 
-- **Enrollment waits for the agent.** Opting into the fleet agent is offered only on a family whose first supporting agent release is set and no newer than the release op-works pins (`tf-config/generated/fleet_agent.tfvars`, ADR 0013). *(Owner, 2026-12-17: no release is pinned any more. The install offers only the releases fleet-cmdb serves that are no older than the family's first supporting release, the latest by default; ADR 0008 as amended.)* Until fleet-cmdb ships its Ubuntu installer (its UB-AGENT-INSTALL, #381), Ubuntu VMs are requested without the agent, and the request page says why. The test boot's agent gate (the release downloads and its signature verifies) runs on every family regardless, since it installs nothing.
+- **Enrollment waits for the agent.** Opting into the fleet agent is offered only on a family whose first supporting agent release is set and no newer than the release op-works pins (`tf-config/generated/fleet_agent.tfvars`, ADR 0013). *(Owner, 2026-12-17: no release is pinned any more. The install offers only the releases fleet-cmdb serves that are no older than the family's first supporting release, the latest by default; ADR 0008 as amended.)* Until fleet-cmdb ships its Ubuntu installer (its UB-AGENT-INSTALL, #381), Ubuntu VMs are requested without the agent, and the request page says why. *(It did in release 0.2.0, 2026-12-22, which is Ubuntu 26.04's first.)* The test boot's agent gate (the release downloads and its signature verifies) runs on every family regardless, since it installs nothing.
 - **Baseline changes are paired.** fleet-cmdb's baseline files (`server/config/baselines/ubuntu-26.04.yml`, `debian-13.yml`) are its own. A pull request here that changes what an image's baseline covers links the matching fleet-cmdb pull request (fleet-cmdb's decision 14). CI asks for the link, or for "no baseline change", on pull requests that touch `images/`, `ansible/roles/` or `config/image_families.yml`.
 - **Vendor repositories.** Docker's and PostgreSQL PGDG's are the only vendor repositories, on both families (fleet-cmdb's decision 13). Catalog roles keep to that list.
 

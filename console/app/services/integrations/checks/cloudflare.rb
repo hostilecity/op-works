@@ -15,6 +15,11 @@ module Integrations
     class Cloudflare < Check
       API = "https://api.cloudflare.com/client/v4".freeze
       MAX_PAGES = 5
+      # How the ways Cloudflare Tunnel is missing begin (Integrations::Cloudflare.tunnel_refusal). NOT_LISTED: Cloudflare gave
+      # another answer than a refusal, which says nothing of the token or its zones.
+      NO_ONE_ACCOUNT = "Optional: can't tell which one account the zones are in".freeze
+      NO_TUNNELS = "Optional: can't list Cloudflare Tunnels in the zones' account".freeze
+      NOT_LISTED = "Optional: couldn't list Cloudflare Tunnels".freeze
 
       private
 
@@ -76,7 +81,10 @@ module Integrations
       def access_read(permission, fallback: nil)
         yield
       rescue CloudflareAccess::Refused => e
-        optional_failed("Optional: can't list #{permission.start_with?('Access: Apps') ? 'Access applications' : 'identity providers'} (#{e.message}): give the token #{permission}" \
+        what = permission.start_with?("Access: Apps") ? "Access applications" : "identity providers"
+        return optional_failed("Optional: couldn't list #{what}: #{e.message}: test again") unless e.permission?
+
+        optional_failed("Optional: can't list #{what} (#{e.message}): give the token #{permission}" \
                         "#{" (or, if Cloudflare refuses that for this list, #{fallback})" if fallback}, for Cloudflare Access")
       end
 
@@ -88,14 +96,23 @@ module Integrations
       def tunnel_access(zone_ids)
         return if zone_ids.empty?
 
-        accounts = zone_ids.filter_map { get("/zones/#{_1}").then { |zone| zone.json.dig("result", "account", "id") if zone.ok? } }.uniq
-        return optional_failed("Optional: can't tell which one account the zones are in: Cloudflare Tunnel needs it") unless accounts.one? && accounts.first.to_s.match?(/\A\h{32}\z/)
+        zones = zone_ids.map { get("/zones/#{_1}") }
+        accounts = zones.select(&:ok?).filter_map { _1.json.dig("result", "account", "id") }.uniq
+        unanswered = zones.find { unanswered?(_1) } if accounts.empty?
+        return not_listed(unanswered) if unanswered
+        return optional_failed("#{NO_ONE_ACCOUNT}: Cloudflare Tunnel needs it") unless accounts.one? && accounts.first.to_s.match?(/\A\h{32}\z/)
 
         tunnels = get("/accounts/#{accounts.first}/cfd_tunnel?per_page=1&is_deleted=false")
         return passed("Lists Cloudflare Tunnels in the zones' account", "account" => { "id" => accounts.first }) if tunnels.ok?
 
-        optional_failed("Optional: can't list Cloudflare Tunnels in the zones' account: #{said(tunnels, 'errors', 0, 'message')}: give the token Account, Cloudflare Tunnel, Edit, for Cloudflare Tunnel")
+        return not_listed(tunnels) if unanswered?(tunnels)
+
+        optional_failed("#{NO_TUNNELS}: #{said(tunnels, 'errors', 0, 'message')}: give the token Account, Cloudflare Tunnel, Edit, for Cloudflare Tunnel")
       end
+
+      def unanswered?(response) = !response.ok? && CloudflareAccess::REFUSED.exclude?(response.status)
+
+      def not_listed(response) = optional_failed("#{NOT_LISTED}: #{said(response, 'errors', 0, 'message')}: test again")
 
       def visible_zones
         @accounts = {}
