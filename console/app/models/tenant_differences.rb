@@ -24,10 +24,10 @@ class TenantDifferences
   # for it and stopped again (INSTANCE-POWER).
   def asleep = instances.select { |instance, rows| instance.power_state == "suspended" && rows.any? { _1["resource"].to_s.include?(".vsphere_virtual_machine.") } }.keys.map(&:name)
 
-  # Why they are in the way, and what to do first: the console neither wakes nor stops one that is suspended.
+  # Why they are in the way, and what to do first: the console wakes none that is suspended, and powering one off loses its saved memory.
   def self.asleep_words(names)
     them = names.one? ? "it" : "them"
-    "#{names.to_sentence} #{names.one? ? 'is' : 'are'} suspended, and this would turn #{them} on: power #{them} on or off in ESXi first"
+    "#{names.to_sentence} #{names.one? ? 'is' : 'are'} suspended, and this would turn #{them} on: power #{them} on in ESXi first"
   end
 
   # An instance's rows that Put it back is for. One that git or vSphere doesn't have is made or removed by a change of its own.

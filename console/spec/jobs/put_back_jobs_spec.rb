@@ -123,9 +123,9 @@ RSpec.describe "Put it back's runs" do
 
   it "never wakes an instance that is suspended, when it is planned and again after the approval" do
     plan!(resized(power: "suspended"), resized("web-1", power: "off"))
-    expect(propose!(put_back!).failure).to eq("db-1 is suspended, and this would turn it on: power it on or off in ESXi first, then put it back. Nothing was changed")
+    expect(propose!(put_back!).failure).to eq("db-1 is suspended, and this would turn it on: power it on in ESXi first, then put it back. Nothing was changed")
     plan!(resized(power: "suspended"), resized("web-1", power: "suspended"))
-    expect(propose!(put_back!).failure).to start_with("db-1 and web-1 are suspended, and this would turn them on: power them on or off in ESXi first")
+    expect(propose!(put_back!).failure).to start_with("db-1 and web-1 are suspended, and this would turn them on: power them on in ESXi first")
     # Its DNS record alone doesn't touch the VM.
     plan!(planned("module.db-1.cloudflare_record.this[0]", "update", before: record("db-1", content: "192.0.2.99"), after: record("db-1")), held: { vm => old_vm("db-1", power: "suspended") })
     expect(propose!(put_back!).state).to eq("waiting_for_approval")
