@@ -18,5 +18,14 @@ class BackupCheck < ApplicationRecord
       .order(:tenant, :name, checked_at: :desc, id: :desc).index_by { [ _1.tenant, _1.name ] }
   end
 
+  # How a problem says that a backup is overdue (Runs::BackupCheckJob).
+  OVERDUE = /: overdue(?: for a \w+ backup)?\.\z/
+
+  # Whether all it found is a backup overdue on an instance that has been stopped or started since: none was due while it
+  # was off, and no check runs then that would say so.
+  def overtaken?(instance)
+    state == "problem" && problems.any? && problems.all? { _1.match?(OVERDUE) } && (instance.stopped_here? || InstanceStarts.names_since(checked_at).include?(name))
+  end
+
   def ok? = state == "ok"
 end

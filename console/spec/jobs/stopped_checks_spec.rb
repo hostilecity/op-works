@@ -44,4 +44,29 @@ RSpec.describe "Scheduled checks of a stopped instance" do # rubocop:disable RSp
     Alerts::CheckJob.perform_now
     expect(Alert.open.pluck(:key)).to eq([ "sizes.web-1.#{mount}" ])
   end
+
+  # LOCAL-TIME: no check runs while it is off, so an overdue backup found before would be said for as long as it is.
+  it "clears an alert that is only of an overdue backup, and keeps one of anything else" do
+    made!("db-1", power_state: "on")
+    overdue = "shop's newest dump is from 2026-12-01 02:00:05 UTC: overdue for a daily backup."
+    found = ->(name, *problems) { BackupCheck.create!(tenant: "legacy/fleet", name:, kind: "status", state: "problem", summary: "1 problem.", problems:, checked_at: 1.hour.ago) }
+    alerts = lambda do
+      Alerts::CheckJob.perform_now
+      Alert.open.where("key LIKE 'backups.%'").order(:key).pluck(:key)
+    end
+    found.("web-1", overdue)
+    found.("db-1", overdue)
+    web.update!(power_state: "on", stopped_at: nil)
+    expect(alerts.()).to eq(%w[backups.db-1 backups.web-1])
+    web.update!(power_state: "off", stopped_at: Time.current)
+    expect(alerts.()).to eq(%w[backups.db-1])
+    web.update!(power_state: "on", stopped_at: nil)
+    ran = ->(name, turn, **more) { Run.create!(job_type: "power", root: "legacy/fleet", parameters: { "instance" => name, "turn" => turn, **more }, power: { "asked_at" => Time.current.iso8601 }, state: "succeeded", started_at: Time.current, finished_at: Time.current, **Run.starter_columns(operator)) }
+    ran.("web-1", "on")
+    ran.("db-1", "off", "change_request" => 1)
+    expect(alerts.()).to eq([]) # until the next check
+    found.("web-1", overdue, "The last op-works-backup.service run failed (exit-code).")
+    web.update!(power_state: "off", stopped_at: Time.current)
+    expect(alerts.()).to eq(%w[backups.web-1])
+  end
 end
