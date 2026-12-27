@@ -1,9 +1,10 @@
 """A real PostgreSQL moved to a volume and back (MOUNT-MOVE), as the console's worker does it: the postgres role and
 postgres_move.yml with a local connection, on a loop device with a volume's label, with rows written all the while. Run as a
 user with sudo, on a machine that is thrown away: it installs, mounts and writes /opt/postgres, /srv, /etc and ~/docker-compose.
-CI does (Infra CI, "PostgreSQL moved for real"); the name keeps it out of unittest's discovery.
+CI does (Infra CI, "PostgreSQL moved for real"), a job for each of PARTS, all at once; the name keeps it out of unittest's discovery.
 
-    python3 ansible/tests/real_postgres_move.py
+    python3 ansible/tests/real_postgres_move.py                   # every test, one after another
+    python3 ansible/tests/real_postgres_move.py "kills and cancels"  # one part's
 
 It is backed up by pgBackRest as the backup_agent role sets it up, from that role's own files, with one difference: the
 repository is a folder here, not a bucket. real_postgres_reboot.py runs the rest of this file in a VM, a part at a time."""
@@ -11,6 +12,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -82,6 +84,35 @@ BEGIN
   END;
   RETURN true;
 END $$"""
+# What each of CI's jobs runs, on a machine of its own, after the same setup: PostgreSQL on the system disk, and nothing of it on
+# the volume. In a part, each test starts from where the one before it ended, in the class's order. test_7 is in every part: that
+# it still moves after what that part did, and that the first backup and the WAL since give every row again.
+PARTS = {
+    "moves and restores": [
+        "test_1_to_the_volume_and_back_with_rows_written_all_the_while",
+        "test_1b_a_restore_from_each_kind_of_backup_beside_the_database_and_in_its_place",
+        "test_1c_a_restore_to_a_time_takes_the_backup_from_before_it_or_none",
+        "test_2_the_volume_is_in_use_until_its_old_copy_is_discarded",
+        "test_7_after_all_that_it_still_moves",
+    ],
+    "kills and cancels": [
+        "test_3_killed_as_it_stops_postgresql_it_runs_from_the_old_place",
+        "test_4_killed_as_it_switches_it_runs_from_the_old_place",
+        "test_5_cut_off_by_a_restart_as_it_switches_the_next_boot_runs_it_from_the_old_place",
+        "test_5b_whether_a_stopped_app_shows_as_running",
+        "test_5c_a_new_move_waits_for_the_last_ones_recovery",
+        "test_6_without_room_nothing_stops",
+        "test_6b_a_cancel_with_the_data_on_the_old_disk_touches_nothing",
+        "test_6c_a_cancel_stops_nothing_and_drops_the_first_copy_that_was_left",
+        "test_7_after_all_that_it_still_moves",
+    ],
+    "size and waiting": [
+        "test_7_after_all_that_it_still_moves",
+        "test_7b_a_cancel_with_the_data_on_the_new_disk_says_so_and_touches_nothing",
+        "test_8_the_stop_goes_with_what_changed_and_not_with_how_much_there_is",
+        "test_9_a_container_that_removes_itself_is_waited_for_and_never_stopped",
+    ],
+}
 # Says each row's number only once PostgreSQL has said that it is committed.
 WRITER = """while :; do psql -qtAX -h postgres -U app -d app -c "INSERT INTO rows DEFAULT VALUES RETURNING n" 2>/dev/null; sleep 0.02; done"""
 
@@ -547,7 +578,6 @@ class RealMoveTest(unittest.TestCase):
         self.archived()
         self.replayed()
 
-
     def test_7b_a_cancel_with_the_data_on_the_new_disk_says_so_and_touches_nothing(self):
         self.assertEqual(self.where(), PLACED)
         said = self.cancelled({"check": "ready", "copy": "elsewhere", "move": "elsewhere"})
@@ -584,5 +614,12 @@ class RealMoveTest(unittest.TestCase):
         self.settled(PLACED)
 
 
+def main(part=None):
+    """The part's tests, or all of them. A part that isn't one stops here: no tests at all would pass."""
+    names = PARTS[part] if part else unittest.TestLoader().getTestCaseNames(RealMoveTest)
+    done = unittest.TextTestRunner(verbosity=2).run(unittest.TestSuite(RealMoveTest(name) for name in names))
+    return 0 if done.wasSuccessful() and done.testsRun == len(names) else 1
+
+
 if __name__ == "__main__":
-    unittest.main(verbosity=2)
+    sys.exit(main(*sys.argv[1:]))

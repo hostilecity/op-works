@@ -298,11 +298,16 @@ jobs:
 
   # PostgreSQL's data moved to a volume and back for real (MOUNT-MOVE): Docker, systemd and a loop device, on the runner itself.
   postgres:
-    name: PostgreSQL moved for real
+    name: PostgreSQL moved for real, ${{ matrix.part }}
     needs: changes
     if: needs.changes.outputs.real == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    # Which tests each part has is in the script (PARTS). ansible/tests/test_real_postgres_parts.py holds that every test has one.
+    strategy:
+      fail-fast: false # so a run shows every failure
+      matrix:
+        part: [moves and restores, kills and cancels, size and waiting]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -315,7 +320,10 @@ jobs:
           /tmp/ansible/bin/ansible-galaxy collection install --no-deps "git+https://github.com/ansible-collections/community.docker.git,$commit"
           docker pull --quiet mirror.gcr.io/library/postgres:17
           docker tag mirror.gcr.io/library/postgres:17 postgres:17
-      - run: PATH="/tmp/ansible/bin:$PATH" python3 -u ansible/tests/real_postgres_move.py
+      - name: Run the part's tests
+        env:
+          PART: ${{ matrix.part }}
+        run: PATH="/tmp/ansible/bin:$PATH" python3 -u ansible/tests/real_postgres_move.py "$PART"
 
   # The same move cut off by a real restart: a Debian VM on the runner, which loses its power in the middle of the switch.
   reboot:
