@@ -20,17 +20,17 @@ module ImagesHelper
     default.nil? || image.built_at > default.built_at ? [ :wait, "Ready to approve", nil ] : [ :off, "Not approved", nil ]
   end
 
-  # The day of a build: Today, Yesterday, its weekday within a week, else the date; whole on hover. Days are UTC.
+  # The day of a build: Today, Yesterday, its weekday within a week, else the date; whole on hover. Days are the reader's.
   # inline: within a sentence.
   def image_day(time, inline: false)
-    day, today = time.utc.to_date, Time.current.utc.to_date
-    words = case today - day
+    day = local(time)
+    words = case days_ago(time)
     when 0 then inline ? "today" : "Today"
     when 1 then inline ? "yesterday" : "Yesterday"
     when 2..6 then day.strftime("%A")
-    else day.strftime(day.year == today.year ? "%-d %B" : "%-d %B %Y")
+    else day.strftime(day.year == local(Time.current).year ? "%-d %B" : "%-d %B %Y")
     end
-    tag.time(words, datetime: time.utc.iso8601, title: clock(time))
+    time_element(time, words)
   end
 
   # How one step of its build went, on its page: result is "ok", "skipped", what went wrong, or nothing before it is reached.

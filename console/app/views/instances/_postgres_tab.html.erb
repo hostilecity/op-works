@@ -21,7 +21,7 @@
   <% end %>
   <%= render layout: "instances/asof", locals: { id: "pg_asof", url: refresh_postgres_instance_path(instance), button_id: "refresh_postgres" } do %>
     <% if read %>
-      As of <%= read.read_at.utc.strftime("%H:%M UTC") %><%= ", #{read.read_at.utc.strftime('%-d %b')}" unless read.read_at.utc.to_date == Time.current.utc.to_date %>, read by <%= link_to "run ##{read.run_id}", run_path(read.run_id), class: "lk" if read.run_id %>.
+      As of <%= local_time(read.read_at, days_ago(read.read_at).zero? ? :clock : :moment) %>, read by <%= link_to "run ##{read.run_id}", run_path(read.run_id), class: "lk" if read.run_id %>.
       Refreshed hourly; sizes daily.<% if read.stale? %> <%= list_status(:warn, "Older than two hours: the hourly read isn't getting through") %><% end %>
     <% else %>
       Not read yet: PostgreSQL is read hourly over SSH once Instance access is set up.
@@ -34,7 +34,7 @@
       <div><dt>Version</dt><dd><%= read.version || "Unknown" %>
         <small><% if (newer = read.newer_version) %><%= newer %> is out · <% if data_moving %>Upgrade after the move<% elsif data_move_stopped %><%= data_move_stopped %><% elsif MoveRequest.console_vm?(instance) %><span id="pg_upgrade_blocked">Runs this console: can't be upgraded</span><% else %><%= link_to "Upgrade", instance_path(instance, tab: "postgres", dialog: "upgrade"), id: "pg_upgrade", class: "lk" %><% end %>
           <% elsif read.data["latest_version"] %>The newest 17 minor<% else %>Couldn't ask the registry<% end %></small></dd></div>
-      <div><dt>Up for</dt><dd><%= read.started_at ? distance_of_time_in_words(read.started_at, read.read_at) : "Unknown" %> <small><%= "Since #{read.started_at.utc.strftime('%-d %b %H:%M UTC')}" if read.started_at %></small></dd></div>
+      <div><dt>Up for</dt><dd><%= read.started_at ? distance_of_time_in_words(read.started_at, read.read_at) : "Unknown" %> <small><%= with_times("Since %s", local_time(read.started_at)) if read.started_at %></small></dd></div>
       <div><dt>Connections</dt><dd><%= read.server["connections"] %> of <%= read.server["max_connections"] %> <small>At the last read</small></dd></div>
       <div><dt>Size</dt><dd><%= pg_bytes(read.total_bytes) %> <small><%= pluralize(read.databases.size, "database") %><%= " · #{size_change(growth)} in 90 days" if databases.any? %></small></dd></div>
       <div><dt>Data checksums</dt><dd><%= read.server["data_checksums"].to_s == "on" ? "On" : "Off" %> <small>Set when the cluster was made</small></dd></div>
@@ -81,7 +81,7 @@
         <% end %>
         <% if disk %>
           <% if disk.full_at && disk.full_at < Time.current + SizeSample::ALERT_WITHIN %>
-            <p class="mt-3"><%= list_status(:bad, "#{disk.subject} is expected to fill by #{disk.full_at.utc.to_date.to_fs(:long)} (UTC) at the last 90 days' rate") %></p>
+            <p class="mt-3"><%= list_status(:bad, "#{disk.subject} is expected to fill by #{local(disk.full_at).to_date.to_fs(:long)} at the last 90 days' rate") %></p>
           <% end %>
           <% if disk.latest.capacity.to_i.positive? %>
             <% full = 100.0 * disk.latest.bytes / disk.latest.capacity %>
@@ -94,8 +94,8 @@
         <% if main && main.samples.size > 1 && disk&.latest&.capacity %>
           <%= render layout: "shared/details", locals: { title: "Daily sizes of #{main.subject}", id: "pg_daily_sizes" } do %>
             <table class="data-table">
-              <thead><tr><th scope="col">Day (UTC)</th><th scope="col" class="text-right">Size</th></tr></thead>
-              <tbody><% main.samples.reverse_each do |sample| %><tr><td><%= sample.taken_at.utc.to_date.iso8601 %></td><td class="text-right"><%= pg_bytes(sample.bytes) %></td></tr><% end %></tbody>
+              <thead><tr><th scope="col">Day</th><th scope="col" class="text-right">Size</th></tr></thead>
+              <tbody><% main.samples.reverse_each do |sample| %><tr><td><%= local(sample.taken_at).to_date.iso8601 %></td><td class="text-right"><%= pg_bytes(sample.bytes) %></td></tr><% end %></tbody>
             </table>
           <% end %>
         <% end %>
@@ -141,7 +141,7 @@
           <ul>
             <% runs.each do |run| %>
               <li class="it"><%= service_run_tile(run) %>
-                <div><strong><%= pg_run_title(run) %></strong> <small><%= link_to "run ##{run.id}", run_path(run), class: "lk" %> · <%= run_row_status(run).second.downcase_first %><%= " · by #{run.started_by_label}" if run.started_by_type == "operator" %> · <%= pg_when(run.created_at.to_i).downcase_first %></small></div></li>
+                <div><strong><%= pg_run_title(run) %></strong> <small><%= link_to "run ##{run.id}", run_path(run), class: "lk" %> · <%= run_row_status(run).second.downcase_first %><%= " · by #{run.started_by_label}" if run.started_by_type == "operator" %> · <%= pg_when(run.created_at.to_i, capital: false) %></small></div></li>
             <% end %>
           </ul>
         <% end %>

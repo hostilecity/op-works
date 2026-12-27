@@ -23,15 +23,13 @@ module PostgresHelper
   end
 
   # "Today 11:20", "Yesterday 23:05", "6 days ago", or "Never" for a time the read gave in seconds.
-  def pg_when(epoch, now: Time.current)
-    return "Never" unless epoch
+  def pg_when(epoch, capital: true)
+    return capital ? "Never" : "never" unless epoch
 
-    time = Time.zone.at(epoch.to_i).utc
-    today = now.utc.to_date
-    return "Today #{time.strftime('%H:%M')}" if time.to_date == today
-    return "Yesterday #{time.strftime('%H:%M')}" if time.to_date == today - 1
+    time = Time.zone.at(epoch.to_i)
+    return local_time(time, :near, capital: capital) if days_ago(time).in?([ 0, 1 ])
 
-    "#{time_ago_in_words(time)} ago"
+    time_ago(time)
   end
 
   def pg_duration(seconds)
@@ -103,8 +101,8 @@ module PostgresHelper
         tag.text(pg_bytes(limit), x: left - 6, y: top + 4, "text-anchor": "end"),
         tag.polyline(points: points.join(" "), fill: "none", stroke: "var(--color-primary)", "stroke-width": 2),
         tag.text(pg_bytes(database.latest.bytes), x: width - 10, y: y.(database.latest.bytes) - 6, "text-anchor": "end", fill: "var(--color-primary)"),
-        tag.text(database.first.taken_at.utc.strftime("%-d %b"), x: left, y: height - 4),
-        tag.text(database.latest.taken_at.utc.strftime("%-d %b"), x: width - 10, y: height - 4, "text-anchor": "end")
+        tag.text(local_time_words(database.first.taken_at, :date), x: left, y: height - 4),
+        tag.text(local_time_words(database.latest.taken_at, :date), x: width - 10, y: height - 4, "text-anchor": "end")
       ])
     end
   end

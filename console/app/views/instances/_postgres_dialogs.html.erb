@@ -48,7 +48,7 @@
         <p class="pg-small">No tables chosen to count: set them in Edit settings.</p>
       <% end %>
     <% else %>
-      <div class="pg-callout bad"><%= status(:fail, "") %><div><%= test.summary.presence || "The restore test stopped on an error." %></div></div>
+      <div class="pg-callout bad"><%= status(:fail, "") %><div><%= with_local_times(test.summary.presence) || "The restore test stopped on an error." %></div></div>
       <% if test.summary.to_s.include?("free disk") %><p class="pg-small">Free disk space on the instance, or grow its disk on the Disks tab, then test again.</p><% end %>
     <% end %>
   <% end %>
@@ -70,10 +70,10 @@
         <h3>From</h3>
         <% from = check&.details&.dig("restore_from") %>
         <div class="svc-grid2">
-          <label class="svc-opt"><%= radio_button_tag "restore[from]", "time", params[:restore_time].present?, id: "restore_from_time" %><b>A point in time</b><span><%= from ? "Since #{Time.zone.parse(from).utc.strftime('%a %-d %b %H:%M UTC')}" : "Within the backups kept" %></span></label>
+          <label class="svc-opt"><%= radio_button_tag "restore[from]", "time", params[:restore_time].present?, id: "restore_from_time" %><b>A point in time</b><span><%= from ? with_times("Since %s", local_time(Time.zone.parse(from), :weekday)) : "Within the backups kept" %></span></label>
           <label class="svc-opt"><%= radio_button_tag "restore[from]", "latest", params[:restore_time].blank?, id: "restore_from_latest" %><b>Latest</b><span><%= (archived = check&.details&.dig("last_archived_at")) ? "WAL archived #{time_ago_in_words(Time.zone.parse(archived))} ago" : "The newest backup and WAL" %></span></label>
         </div>
-        <div class="svc-f pg-time-only"><label for="restore_time">Time (UTC)</label><%= text_field_tag "restore[time]", params[:restore_time], id: "restore_time", class: "fld font-mono", placeholder: "YYYY-MM-DD HH:MM:SS", autocomplete: "off" %></div>
+        <div class="svc-f pg-time-only"><label for="restore_time">Time (<%= TimeZones.label(Current.zone.name) %>)</label><%= text_field_tag "restore[time]", params[:restore_time], id: "restore_time", class: "fld font-mono", placeholder: "YYYY-MM-DD HH:MM:SS", autocomplete: "off" %></div>
       <% else %>
         <% dump = check&.details.to_h[chosen] %>
         <p>From the latest dump<% if dump.is_a?(Hash) && dump["at"] %>: <b><%= local_time(Time.zone.parse(dump["at"]), :near) %></b>, <%= pg_bytes(dump["bytes"]) %><% end %>. pg_dump has no point in time.</p>
@@ -111,7 +111,7 @@
     <div class="pg-steps" aria-hidden="true"><span class="done"><i>✓</i>Choose</span><span>›</span><span class="on"><i>2</i>Confirm</span></div>
     <dl class="pg-dlg-kv">
       <dt>Database</dt><dd class="font-mono"><%= chosen %></dd>
-      <dt>Restored to</dt><dd><%= @restore["time"].present? ? "#{@restore['time']} UTC" : "The newest backup" %></dd>
+      <dt>Restored to</dt><dd><%= @restore["time"].present? ? with_local_times("#{@restore['time'].delete_suffix(' UTC')} UTC") : "The newest backup" %></dd>
       <dt>Before it</dt><dd>Refuses connections to it (the app is down), full backup of the current database</dd>
       <dt>Downtime</dt><dd><%= full ? "About #{pg_duration(full['seconds'] + 120)}" : "As long as a full backup takes, and a minute" %></dd>
       <dt>Kept</dt><dd>The original, as <span class="font-mono"><%= chosen.first(43) %>_before_&lt;time&gt;</span>, refusing connections</dd>
@@ -164,7 +164,7 @@
   <% body = capture do %>
     <%= hidden_field_tag "maintenance[action]", dialog, id: nil %>
     <% if refusal %>
-      <p class="svc-callout bad"><%= refusal %></p>
+      <p class="svc-callout bad"><%= with_local_times(refusal) %></p>
     <% elsif dialog == "vacuum" %>
       <% t = values["table"] && read.table(values["database"], values["schema"], values["table"]) %>
       <%= hidden_field_tag "maintenance[database]", values["database"], id: nil %><%= hidden_field_tag "maintenance[schema]", values["schema"], id: nil %><%= hidden_field_tag "maintenance[table]", values["table"], id: nil %>
@@ -196,7 +196,7 @@
   <% refusal = Runs::PostgresUpgradeJob.refusal(instance) %>
   <% title = "Upgrade PostgreSQL to #{read&.newer_version || 'a newer minor version'}?" %>
   <% body = capture do %>
-    <% if refusal %><p class="svc-callout bad"><%= refusal %></p><% end %>
+    <% if refusal %><p class="svc-callout bad"><%= with_local_times(refusal) %></p><% end %>
     <p>Pulls <span class="font-mono">postgres:17</span><%= safe_join([ ", rebuilds ", tag.span("op-works/postgres-pgbackrest:17", class: "font-mono") ]) if pgbackrest %>, and recreates the container. Data and settings stay.</p>
     <div class="pg-callout mb-0!"><%= status(:warn, "") %><div><%= instance.name %>'s app can't reach its database for about 30 s.<%= " Backups go on; WAL archiving resumes when it is back." if pgbackrest %></div></div>
     <p class="pg-small">An Ansible apply outside a change: the services file doesn't change, only the image.</p>
@@ -211,9 +211,9 @@
     <% title = run.finished? ? "#{label} #{run.state == 'succeeded' ? 'finished' : 'failed'}" : "#{label} started" %>
     <% body = capture do %>
       <% if run.state == "succeeded" %>
-        <div class="pg-callout ok"><%= status(:ok, "") %><div><%= run.summary %> Run #<%= run.id %><%= " took #{pg_duration(run.finished_at - run.started_at)}" if run.finished_at && run.started_at %>.</div></div>
+        <div class="pg-callout ok"><%= status(:ok, "") %><div><%= with_local_times(run.summary) %> Run #<%= run.id %><%= " took #{pg_duration(run.finished_at - run.started_at)}" if run.finished_at && run.started_at %>.</div></div>
       <% elsif run.finished? %>
-        <div class="pg-callout bad"><%= status(:fail, "") %><div><%= run.summary.presence || "It ended #{run.state}#{" (#{run.failure_reason.humanize(capitalize: false)})" if run.failure_reason}" %>: the log says why.</div></div>
+        <div class="pg-callout bad"><%= status(:fail, "") %><div><%= with_local_times(run.summary.presence) || "It ended #{run.state}#{" (#{run.failure_reason.humanize(capitalize: false)})" if run.failure_reason}" %>: the log says why.</div></div>
       <% else %>
         <p>Run #<%= run.id %> is <%= run.state %> on the worker. This dialog updates when it ends.</p>
         <%= turbo_stream_from :runs %>

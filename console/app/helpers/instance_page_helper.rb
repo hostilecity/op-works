@@ -96,7 +96,7 @@ module InstancePageHelper
   end
 
   # The last 14 nights' backups, from what the console recorded.
-  def instance_backup_nights = (@instance_backup_nights ||= BackupNights.new(@instance))
+  def instance_backup_nights = (@instance_backup_nights ||= BackupNights.new(@instance, zone: Current.zone))
 
   # Each disk that is watched: [ its name, how full in percent or nil, its fill's level ].
   def instance_fills
@@ -155,7 +155,7 @@ module InstancePageHelper
   def disks_health(signal)
     soonest = instance_disk_series.values.compact.filter_map(&:full_at).min
     words = case signal.level
-    when :ok then soonest&.before?(1.year.from_now) ? "Not full before #{soonest.utc.strftime('%B %Y')}" : "Enough room"
+    when :ok then soonest&.before?(1.year.from_now) ? "Not full before #{local(soonest).strftime('%B %Y')}" : "Enough room"
     when :none then signal.subject ? signal.detail : "Not measured yet"
     else [ signal.words, (signal.detail.downcase_first if signal.level == :fail) ].compact.join(", ")
     end

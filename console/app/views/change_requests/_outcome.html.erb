@@ -37,7 +37,7 @@
       <% ended = Tenant.find_by(key: change.tenant_key)&.delete_change_request %>
       <p>Its tenant's deletion<% if ended %>, <%= link_to "change ##{ended.id}", change_request_path(ended) %>,<% end %> took its place.</p>
     <% end %>
-    <% if change.failure.present? %><p class="chg-small"><%= change.failure %></p><% end %>
+    <% if change.failure.present? %><p class="chg-small"><%= with_local_times(change.failure) %></p><% end %>
   </section>
 <% elsif page.following? || page.stopped || page.past? %>
   <%# What follows the apply isn't finished: its steps say how far it is, and the notice what stopped. %>

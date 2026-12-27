@@ -13,7 +13,7 @@
     <% end %>
     <% %i[from to].each do |name| %>
       <% error = @log.errors[name] %>
-      <label class="day"><%= name.to_s.capitalize %><%= date_field_tag name, @log.raw(name), title: "Days are UTC", **field_error_attributes(error, name) %></label>
+      <label class="day"><%= name.to_s.capitalize %><%= date_field_tag name, @log.raw(name), **field_error_attributes(error, name) %></label>
     <% end %>
     <button type="submit" class="bo">Filter</button>
     <% if @log.filtered? %><%= link_to "Clear", audit_log_path, class: "clear" %><% end %>
@@ -30,7 +30,7 @@
             <div class="who"><span><strong><%= event.label %></strong><small class="tg"><%= audit_target(event) %></small></span></div>
             <div class="ce dt"><%= audit_details(event) %></div>
             <div class="by"><span class="lab">By </span><span class="an"><%= audit_actor(event) %></span></div>
-            <div class="tm"><%= tag.time(event.occurred_at.utc.strftime("%H:%M:%S UTC"), datetime: event.occurred_at.utc.iso8601, title: event.occurred_at.utc.strftime("%-d %b %Y %H:%M:%S UTC")) %></div>
+            <div class="tm"><%= local_time(event.occurred_at, :seconds) %></div>
           </li>
         <% end %>
       </ul>

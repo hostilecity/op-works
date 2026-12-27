@@ -42,7 +42,7 @@
           <dt>Application</dt><dd><%= host.hostname %><% if created %><small>Created by <%= link_to "change ##{created.id}", change_request_path(created), class: "lk" %></small><% end %></dd>
           <dt>Bypass apps</dt><dd><%= host.bypass.any? ? "#{host.bypass.size}, one per path" : "None" %></dd>
           <dt>Policy</dt><dd>op-works: <%= host.allow %> (reusable)</dd>
-          <dt>Terraform</dt><dd><%= row.drift.any? ? list_status(:warn, "Drifted") : list_status(:ok, "In step") %><% if plan %><small>Hourly plan #<%= plan.id %>, <%= clock(instance.observed_at) %></small><% end %></dd>
+          <dt>Terraform</dt><dd><%= row.drift.any? ? list_status(:warn, "Drifted") : list_status(:ok, "In step") %><% if plan %><small>Hourly plan #<%= plan.id %>, <%= local_time(instance.observed_at) %></small><% end %></dd>
         </dl>
         <% if (account = Integrations::Cloudflare.access&.account) %>
           <p class="note"><%= link_to "Open in Cloudflare", "https://one.dash.cloudflare.com/#{account['id']}/access/apps", class: "lk", target: "_blank", rel: "noopener noreferrer" %></p>

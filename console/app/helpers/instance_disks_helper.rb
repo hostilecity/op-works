@@ -169,7 +169,7 @@ module InstanceDisksHelper
   def old_copy_place(copy) = "#{DataMovePage.disk(copy.change.data_move['from'])}, from before the move on #{old_copy_date(copy)}"
 
   def old_copy_date(copy)
-    copy.kept_at.utc.strftime("%-d %B")
+    local(copy.kept_at).strftime("%-d %B")
   end
 
   # A status line's words while a disk's change is under way.

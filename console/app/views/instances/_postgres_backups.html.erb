@@ -26,8 +26,8 @@
             <% if (archived = check.details&.dig("last_archived_at")) %>WAL last archived <%= time_ago_in_words(Time.zone.parse(archived)) %> ago.<% end %>
           </small>
         <% else %>
-          <strong><%= check.summary.to_s.split(/(?<=\.) /).first %></strong>
-          <% if check.problems.present? %><ul class="say"><% check.problems.each do |problem| %><li><%= problem %></li><% end %></ul><% end %>
+          <strong><%= with_local_times(check.summary.to_s.split(/(?<=\.) /).first) %></strong>
+          <% if check.problems.present? %><ul class="say"><% check.problems.each do |problem| %><li><%= with_local_times(problem) %></li><% end %></ul><% end %>
         <% end %>
       </div>
       <% if instance_backup_nights.states.any? %><%= nights(instance_backup_nights.states, words: instance_backup_nights.words) %><% end %>
@@ -56,7 +56,7 @@
     <%= render layout: "shared/setting", locals: { title: "Checked", state: checked } do %><%= button_to "Check backups now", check_backups_instance_path(instance), class: "bs" unless data_moving %><% end %>
     <% kept = (inputs["keep_full"].presence || 4).to_i %>
     <%= render layout: "shared/setting", locals: { title: "Schedule",
-          state: pgbackrest ? "Daily at #{schedule.words}, full on Sundays, kept about #{pluralize(kept, 'week')}" : "#{(inputs['interval'] || 'daily').capitalize} at #{schedule.words}" } do %>
+          state: pgbackrest ? with_times("Daily at %s, full on Sundays, kept about %s", schedule_time(schedule.words), pluralize(kept, "week")) : with_times("%s at %s", (inputs["interval"] || "daily").capitalize, schedule_time(schedule.words)) } do %>
       <%= edit.("Edit schedule") %>
     <% end %>
     <%= render layout: "shared/setting", locals: { title: "Restore", state: "To a new database, or over one that is there" } do %>

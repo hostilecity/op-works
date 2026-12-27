@@ -12,10 +12,10 @@ module ActivityHelper
   # The list with its filters and these.
   def activity_list_path(list, **changes) = filtered_path(url_for(only_path: true), list.filter_params.merge(changes))
 
-  # Records by day, in the order given: [[the day's words, its records]]. Days are UTC, as every time is.
-  def by_day(records) = records.group_by { yield(_1).utc.to_date }.map { |day, all| [ day_heading(day), all ] }
+  # Records by day, in the order given: [[the day's words, its records]]. Days are the reader's.
+  def by_day(records) = records.group_by { local(yield(_1)).to_date }.map { |day, all| [ day_heading(day), all ] }
 
-  def day_heading(day, today = Time.current.utc.to_date)
+  def day_heading(day, today = local(Time.current).to_date)
     return "Today" if day == today
     return "Yesterday" if day == today - 1
 
@@ -23,7 +23,7 @@ module ActivityHelper
   end
 
   # The time of day under its heading; whole on hover.
-  def time_of_day(time) = tag.time(time.utc.strftime("%H:%M UTC"), datetime: time.utc.iso8601, title: clock(time))
+  def time_of_day(time) = local_time(time, :clock)
 
   # Who asked, without the mail address's domain; whole on hover.
   def person(label)

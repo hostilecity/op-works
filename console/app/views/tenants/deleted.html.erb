@@ -13,7 +13,7 @@
 <section class="card stack" aria-labelledby="deleted_heading">
   <h2 id="deleted_heading"><%= tenant.label %> is deleted</h2>
   <dl class="kv">
-    <dt>Deleted</dt><dd><%= clock(tenant.deleted_at) %></dd>
+    <dt>Deleted</dt><dd><%= local_time(tenant.deleted_at) %></dd>
     <dt>By</dt><dd><% if change %><%= link_to "Change ##{change.id}", change_request_path(change), class: "lk" %>, <%= change.title %><% else %>A change no longer recorded<% end %></dd>
     <dt>Terraform root</dt><dd class="mono"><%= tenant.root %>/ (gone from main)</dd>
     <dt>State</dt><dd class="mono"><%= bucket ? "gs://#{bucket}/" : "" %><%= tenant.state_prefix %>/default.tfstate</dd>

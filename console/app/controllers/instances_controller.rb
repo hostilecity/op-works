@@ -152,7 +152,7 @@ class InstancesController < ApplicationController
   def restore
     form = restore_form
     parameters = { tenant: @instance.tenant, instance: @instance.name, database: form["database"].to_s.strip, into: form["into"].to_s.strip.presence,
-                   time: form["time"].to_s.strip.presence, mode: ("replace" if form["mode"] == "replace") }.compact
+                   time: RestoreTime.utc(form["time"], Current.zone), mode: ("replace" if form["mode"] == "replace") }.compact
     parameters.delete(:into) if parameters[:mode]
     return redirect_to(instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "Set up Instance access and the Backup bucket in Settings, Integrations first.") unless Integration.for("vm_access").set_up? && Integration.for("backup_bucket").set_up?
 
@@ -171,7 +171,7 @@ class InstancesController < ApplicationController
       _, errors = Runs::RestoreJob.parameter_schema.validate(parameters)
       raise Runs::Refused, errors if errors.any?
 
-      return show_restore_step(form)
+      return show_restore_step(form.merge("time" => parameters[:time] && Current.zone.name != TimeZones::UTC ? "#{parameters[:time]} UTC" : parameters[:time]))
     end
 
     run = if parameters[:mode] then Runs.replace_database!(name: @instance.name, actor: Current.operator, **parameters.except(:instance))
@@ -180,6 +180,8 @@ class InstancesController < ApplicationController
     return redirect_to(instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "Nothing was replaced: a restore on #{@instance.name} is already on its way.") unless run
 
     redirect_to run_path(run), notice: parameters[:mode] ? "Replacing #{parameters[:database]} on #{@instance.name} with its backup." : "Restoring #{parameters[:database]} into #{parameters[:into] || "#{parameters[:database]}_restored"} on #{@instance.name}."
+  rescue RestoreTime::Refused => e
+    redirect_to instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "Nothing was restored: #{e.message}."
   rescue Runs::Refused => e
     redirect_to instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "Nothing was restored: #{e.errors.map { |field, message| "#{field} #{message}" }.to_sentence}."
   end

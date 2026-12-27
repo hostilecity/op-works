@@ -3,6 +3,6 @@
 <%# locals: (kind:, title:, detail: nil, path: nil, go: nil, id: nil) %>
 <%= content_tag path ? :a : :div, { href: path, class: "ask #{kind}", id: }.compact do %>
   <span class="q" aria-hidden="true"><%= icon(ListsHelper::STATUS_ICONS.fetch(kind), size: 17) %></span>
-  <span><strong><%= title %></strong><% if detail %> <small><%= detail %></small><% end %></span>
+  <span><strong><%= with_local_times(title) %></strong><% if detail %> <small><%= with_local_times(detail) %></small><% end %></span>
   <% if path && go %><b><%= go %></b><% end %>
 <% end %>

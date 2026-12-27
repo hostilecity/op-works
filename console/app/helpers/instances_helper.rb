@@ -229,7 +229,7 @@ module InstancesHelper
 
   def configuration_signal(instance, planning)
     checked = if planning then "Planning now"
-    elsif instance.observed_at then "Checked #{clock(instance.observed_at)}"
+    elsif instance.observed_at then with_times("Checked %s", local_time(instance.observed_at))
     else "Not checked yet"
     end
     value, level, detail =

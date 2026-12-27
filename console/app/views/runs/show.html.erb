@@ -19,7 +19,7 @@
       <% if said %>
         <div class="ch"><h2 id="result_heading">Result</h2></div>
         <% big, rest = run_result(said) %>
-        <% if big %><p class="run-said"><strong><%= big %></strong><% if rest %> <small><%= rest %></small><% end %></p><% else %><p class="run-said"><%= said %></p><% end %>
+        <% if big %><p class="run-said"><strong><%= with_local_times(big) %></strong><% if rest %> <small><%= with_local_times(rest) %></small><% end %></p><% else %><p class="run-said"><%= with_local_times(said) %></p><% end %>
       <% else %><h2 class="sr-only" id="result_heading">Result</h2><% end %>
       <% if retry_instance %>
         <div class="ask-row">
@@ -56,10 +56,10 @@
                  "tenant" => -> { tenant_label(value) }, "root" => -> { tenant_label(value) } }.fetch(name, -> { value }).call %></dd>
         <% end %>
         <% if @run.secret_names.any? %><dt>Secrets, by name</dt><dd><%= safe_join(@run.secret_names.map { |n| tag.span(n, class: "chip") }, " ") %></dd><% end %>
-        <% if @run.failed? %><dt>Failed with</dt><dd><%= @run.failure_text %><%= " (exit status #{@run.exit_status})" if @run.exit_status %></dd><% end %>
+        <% if @run.failed? %><dt>Failed with</dt><dd><%= with_local_times(@run.failure_text) %><%= " (exit status #{@run.exit_status})" if @run.exit_status %></dd><% end %>
         <dt>Commit</dt><dd class="mono"><%= @run.commit_sha&.first(12) || "—" %></dd>
-        <dt>Queued</dt><dd><%= clock(@run.created_at) %></dd>
-        <% if @run.finished_at %><dt>Finished</dt><dd><%= clock(@run.finished_at) %></dd><% end %>
+        <dt>Queued</dt><dd><%= local_time(@run.created_at) %></dd>
+        <% if @run.finished_at %><dt>Finished</dt><dd><%= local_time(@run.finished_at) %></dd><% end %>
         <dt>Worker</dt><dd class="mono"><%= @run.worker || "—" %></dd>
       </dl>
     <% end %>
