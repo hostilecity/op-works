@@ -134,11 +134,11 @@ RSpec.describe "Backup jobs" do
       host(pgbackrest)
       report = { "units" => units, "stanza_status" => 0, "archive_max" => "00000001000000000000002A",
                  "backups" => [ [ now.to_i - 86_400, "full", 9_000, false ], [ now.to_i - 3_600, "diff", 100, false ] ],
-                 "oldest_start" => now.to_i - 604_800, "archiver" => [ "on", (now.to_i - 30).to_s, "0", "0", now.to_i.to_s ] }
+                 "oldest_stop" => now.to_i - 604_800, "archiver" => [ "on", (now.to_i - 30).to_s, "0", "0", now.to_i.to_s ] }
       play("OP_WORKS_BACKUPS", report)
       check
       expect(BackupCheck.last).to have_attributes(state: "ok", last_backup_at: now - 1.hour)
-      expect(BackupCheck.last.details).to include("restore_from" => (now - 7.days).iso8601, "last_archived_at" => (now - 30.seconds).iso8601)
+      expect(BackupCheck.last.details).to include("oldest_ended" => (now - 7.days).iso8601, "last_archived_at" => (now - 30.seconds).iso8601)
 
       play("OP_WORKS_BACKUPS", report.merge("stanza_status" => 1, "backups" => [ [ now.to_i - 200_000, "diff", 1, true ] ],
                                             "archiver" => [ "off", "100", "200", "3", now.to_i.to_s ]))

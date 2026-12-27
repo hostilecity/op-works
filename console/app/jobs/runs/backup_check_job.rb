@@ -119,7 +119,7 @@ module Runs
         problems << "WAL archiving is behind: the last segment archived was #{archived_wal}, #{((now.to_i - archived.to_i) / 3600.0).round(1)} hours ago, and #{current_wal} is current."
       end
       details = { "backups" => timed(report).last(5).map { |(stop, type, bytes, error), start| backup_detail(stop, type, bytes, error, start) },
-                  "restore_from" => report["oldest_start"] && Time.zone.at(report["oldest_start"].to_i).utc.iso8601,
+                  "oldest_ended" => report["oldest_stop"] && Time.zone.at(report["oldest_stop"].to_i).utc.iso8601,
                   "last_archived_at" => (Time.zone.at(archived.to_i).utc.iso8601 if archived.to_i.positive?), "archive_max" => report["archive_max"] }
       { problems:, details:, last: }
     end

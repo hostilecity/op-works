@@ -441,8 +441,8 @@ class InstancesController < ApplicationController
     redirect_to instance_path(@instance, tab: "postgres", anchor: "backups"), alert: "Nothing was restored: #{e.message}."
   end
 
-  # "A point in time" without one is never the newest backup, nor is one before the oldest, for which pgBackRest would take
-  # the newest: Restore's dialog again, with why at its field.
+  # "A point in time" without one is never the newest backup, nor is one that no backup had ended before, for which pgBackRest
+  # would take the newest (BackupCheck#restores_from): Restore's dialog again, with why at its field.
   def refuse_restore_time
     form = restore_form
     @restore_time_error = restore_time_problem(form) or return
@@ -454,8 +454,10 @@ class InstancesController < ApplicationController
   def restore_time_problem(form)
     return ("Enter a time" if form["from"] == "time") unless @restore_to
 
-    oldest = BackupCheck.latest(@instance.tenant, @instance.name, "status")&.details&.dig("restore_from")
-    "This is before the oldest backup" if oldest && @restore_to < Time.zone.parse(oldest)
+    from = BackupCheck.latest(@instance.tenant, @instance.name, "status")&.restores_from
+    return "The oldest backup isn't known. Check backups first" unless from
+
+    "This is before the oldest backup" if @restore_to < from
   end
 
   # The dialog again, with why.

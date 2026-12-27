@@ -166,6 +166,7 @@ RSpec.describe "Your time zone", :signed_in, type: :request do
         StoredCatalog.record!(catalog: ServiceCatalog.new(Rails.root.join("..")), commit_sha: "a" * 40)
         InstanceService.create!(tenant: db.tenant, name: "db-1", state: "generated", commit_sha: "a" * 40, synced_at: Time.current,
                                 services: { "docker" => {}, "postgres" => { "app_databases" => %w[shop] }, "backup_agent" => { "method" => "pgbackrest", "databases" => %w[shop], "at" => "02:00" } })
+        BackupCheck.create!(tenant: db.tenant, name: "db-1", kind: "status", state: "ok", summary: "Backups are current.", details: { "oldest_ended" => "2026-01-01T02:40:00Z" }, checked_at: Time.current)
       end
 
       def restore(**more) = post(restore_instance_path(db), params: { restore: { **form, **more } })
