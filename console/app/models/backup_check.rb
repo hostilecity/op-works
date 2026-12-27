@@ -28,5 +28,20 @@ class BackupCheck < ApplicationRecord
   # then that would say so.
   def overtaken?(instance) = only_overdue? && (instance.stopped_here? || InstanceStarts.names_since(checked_at).include?(name))
 
+  # The first moment that pgBackRest can restore to, to the minute, or nil when it isn't known: the oldest backup kept must have
+  # ended before it, or pgBackRest would take the newest one instead. A check from before that end was recorded says when that
+  # backup began (restore_from), which counts only with how long it took.
+  def restores_from
+    ended = details.to_h["oldest_ended"]&.then { Time.zone.parse(_1) } || first_ended
+    ended && ended.change(sec: 0) + 1.minute
+  end
+
   def ok? = state == "ok"
+
+  private
+
+  def first_ended
+    began = details.to_h["restore_from"]&.then { Time.zone.parse(_1) } or return
+    Array(details["backups"]).find { _1["seconds"] && Time.zone.parse(_1["at"]) - _1["seconds"] == began }&.then { Time.zone.parse(_1["at"]) }
+  end
 end

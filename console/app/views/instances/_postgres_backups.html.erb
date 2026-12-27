@@ -22,7 +22,7 @@
         <% elsif check.state == "ok" %>
           <strong>Up to date.</strong>
           <small>
-            <% if (from = check.details&.dig("restore_from")) %>Can restore to any moment since <%= local_time(Time.zone.parse(from), :weekday) %>.<% end %>
+            <% if pgbackrest && (from = check.restores_from) %>Can restore to any moment since <%= local_time(from, :weekday) %>.<% end %>
             <% if (archived = check.details&.dig("last_archived_at")) %>WAL last archived <%= time_ago_in_words(Time.zone.parse(archived)) %> ago.<% end %>
           </small>
         <% else %>

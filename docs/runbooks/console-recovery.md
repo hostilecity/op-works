@@ -307,7 +307,7 @@ The order matters. If Deploy runs first, it fills the database with empty tables
 2. Restore it:
 
    ```sh
-   ssh engineer@$CONSOLE 'docker exec -i -u postgres postgres pg_restore --no-owner --exit-on-error --role=console --dbname=console_production' < "$SAFE/console.dump"
+   ssh engineer@$CONSOLE 'docker exec -i -u postgres postgres pg_restore --no-owner --exit-on-error --username=console --dbname=console_production' < "$SAFE/console.dump"
    ```
 
    **You see** nothing: it prints only errors.

@@ -89,6 +89,7 @@ def without():
     time.sleep(35)  # it has tried again, and still waits
     one.assertTrue(there(JOURNAL))
     root("sed", "-i", "s/^#LABEL=opw-movetest /LABEL=opw-movetest /", "/etc/fstab")
+    root("sync")  # the next cut must not take this back
     root("systemctl", "daemon-reload")
     root("mount", "/srv/movetest")
 
@@ -178,6 +179,9 @@ def main(image):
     except BaseException:
         subprocess.run(["sudo", "tail", "--lines", "60", vm.dir / "console.log"], check=False)
         if vm.boot():
+            # A boot left the volume unmounted once (2026-12-27), and nothing here said why.
+            vm.ssh("cat /etc/fstab; findmnt /srv/movetest; ls -l /dev/disk/by-label; sudo systemctl status --no-pager --full srv-movetest.mount 'systemd-fsck@*' 'dev-disk-by*movetest.device'; "
+                   "sudo journalctl --no-pager --boot --unit srv-movetest.mount --unit 'systemd-fsck@*'; sudo journalctl --no-pager --boot --dmesg --grep 'vdb|EXT4'", check=False)
             vm.ssh(f"sudo journalctl --no-pager --lines 150 --unit opw-postgres-move --unit {BOOT} --unit docker; sudo cat {JOURNAL}; docker ps --all; sudo ls -l /opt/postgres /srv/movetest/postgresql", check=False)
         raise
     finally:
