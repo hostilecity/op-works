@@ -65,7 +65,7 @@ RSpec.describe "GitHub runner registration", :signed_in, type: :request do
     expect(dialog.at_css("#service_dialog_title").text).to eq("Install GitHub Actions runner on runner")
     expect(dialog.css("#runner_account option").map { [ _1.text, _1["value"], _1["data-type"] ] }).to eq([ [ "example-org · Organization", "example-org", "Organization" ],
                                                                                                          [ "jane-doe · User", "jane-doe", "User" ] ])
-    expect(dialog.at_css("#runner_account_hint").text).to eq("As of the last test, #{Integration.for('github_app').last_checked_at.utc.strftime('%H:%M UTC')}")
+    expect(dialog.at_css("#runner_account_hint").text).to eq("As of the last test, today #{Integration.for('github_app').last_checked_at.utc.strftime('%H:%M UTC')}")
     expect(dialog.at_css("#runner_scope_org")["checked"]).to eq("checked")
     expect(dialog.at_css("[data-runner-target-target=orgWords]").text).to eq("Any of example-org's repositories can use it.")
     expect(dialog.at_css("[data-runner-target-target=repositoryField]").key?("hidden")).to be(true)

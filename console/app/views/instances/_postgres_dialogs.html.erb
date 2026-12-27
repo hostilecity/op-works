@@ -111,7 +111,7 @@
     <div class="pg-steps" aria-hidden="true"><span class="done"><i>✓</i>Choose</span><span>›</span><span class="on"><i>2</i>Confirm</span></div>
     <dl class="pg-dlg-kv">
       <dt>Database</dt><dd class="font-mono"><%= chosen %></dd>
-      <dt>Restored to</dt><dd><%= @restore["time"].present? ? with_local_times("#{@restore['time'].delete_suffix(' UTC')} UTC") : "The newest backup" %></dd>
+      <dt>Restored to</dt><dd><%= @restore["time"].present? ? local_time(WrittenTimes.parse("#{@restore['time'].delete_suffix(' UTC')} UTC"), :exact) : "The newest backup" %></dd>
       <dt>Before it</dt><dd>Refuses connections to it (the app is down), full backup of the current database</dd>
       <dt>Downtime</dt><dd><%= full ? "About #{pg_duration(full['seconds'] + 120)}" : "As long as a full backup takes, and a minute" %></dd>
       <dt>Kept</dt><dd>The original, as <span class="font-mono"><%= chosen.first(43) %>_before_&lt;time&gt;</span>, refusing connections</dd>

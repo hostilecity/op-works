@@ -11,7 +11,7 @@ class RestoreTime
 
     local = DateTime.strptime(typed, "%Y-%m-%d %H:%M:%S").to_time.utc
     found = zone.tzinfo.periods_for_local(local).map { local - _1.observed_utc_offset }
-    raise Refused, "time #{typed} #{found.empty? ? 'was skipped by' : 'came twice as'} the clocks changed: type it in UTC, with UTC after it" unless found.one?
+    raise Refused, "time #{typed} #{found.empty? ? "didn't come" : 'came twice'} as the clocks changed: type it in UTC, with UTC after it" unless found.one?
 
     found.sole.utc.strftime("%Y-%m-%d %H:%M:%S")
   rescue Date::Error

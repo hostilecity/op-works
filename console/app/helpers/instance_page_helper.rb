@@ -19,7 +19,7 @@ module InstancePageHelper
   # The banner: the most urgent thing here that needs the owner, as shared/_banner's locals, or nil.
   def instance_banner
     status = instance_row.status
-    own = { kind: status.kind, title: status.label, detail: [ status.detail, ("#{status.others} more #{'thing'.pluralize(status.others)} to look at" if status.others.positive?) ].compact.join(". ").presence, path: instance_status_path(instance_row), go: status.kind == :wait ? "Review" : "Look into it" } if status.needs_you?
+    own = { kind: status.kind, title: status.label, detail: safe_join([ status.detail, ("#{status.others} more #{'thing'.pluralize(status.others)} to look at" if status.others.positive?) ].compact, ". ").presence, path: instance_status_path(instance_row), go: status.kind == :wait ? "Review" : "Look into it" } if status.needs_you?
     others = instance_troubles.select { _1.kind.in?(ONLY_IN_BELL) }.map do |found|
       { kind: found.level == :fail && found.kind != :stopped ? :bad : :warn, title: format(NeedsYouHelper::TROUBLES.fetch(found.kind).one, @instance.name), detail: found.detail,
         path: (found.href unless found.kind == :stopped), go: "Look into it" }

@@ -102,4 +102,65 @@ RSpec.describe "Your time zone", :signed_in, type: :request do
       expect(field.at_css("input[type=hidden]")["value"]).to eq("UTC")
     end
   end
+
+  describe "days" do
+    before do
+      travel_to(Time.utc(2026, 12, 27, 3)) # 22:00 on the 26th in New York
+      operator.update!(time_zone: "America/New_York")
+    end
+
+    it "on Activity are the reader's" do
+      [ 1.hour, 23.hours ].each { |ago| Run.create!(job_type: "plan", state: "succeeded", parameters: { "root" => "legacy/fleet" }, root: "legacy/fleet", created_at: ago.ago, finished_at: ago.ago, **Run.starter_columns(operator)) }
+      get other_activity_path
+      expect(page.css("time").map { [ _1.text, _1["title"] ] }).to include([ "21:00", "27 Dec 02:00 UTC" ], [ "23:00", "26 Dec 04:00 UTC" ])
+      expect(page.text).to include("Today", "Yesterday")
+      get activity_path
+      expect(page.at_css("#other_activity_today").text).to eq("Checks and backups: 1 today")
+    end
+
+    it "in the audit log's From and To are the reader's" do
+      found = ->(day) { AuditLog.new({ from: day, to: day }, zone: TimeZones["America/New_York"]).scope.to_sql }
+      expect(found.("2026-12-26")).to include("2026-12-26 05:00:00", "2026-12-27 05:00:00")
+      expect(found.("2027-03-14")).to include("2027-03-14 05:00:00", "2027-03-15 04:00:00") # 23 hours
+      get audit_log_path
+      expect(page.at_css("label.day input")["title"]).to be_nil
+    end
+  end
+
+  describe "a restore's time" do
+    let(:zone) { TimeZones["America/New_York"] }
+
+    it "is typed in the reader's zone, or in UTC with UTC after it" do
+      expect(RestoreTime.utc(" 2026-12-20 02:00:00 ", zone)).to eq("2026-12-20 07:00:00")
+      expect([ "2026-12-20 07:00:00 UTC", "2026-12-20 07:00:00UTC" ].map { RestoreTime.utc(_1, zone) }.uniq).to eq([ "2026-12-20 07:00:00" ])
+      expect(RestoreTime.utc("2026-12-20 02:00:00", TimeZones["UTC"])).to eq("2026-12-20 02:00:00")
+      expect([ nil, "", "yesterday", "2026-02-31 00:00:00" ].map { RestoreTime.utc(_1, zone) }).to eq([ nil, nil, "yesterday", "2026-02-31 00:00:00" ])
+    end
+
+    it "is refused when it isn't one moment" do
+      expect { RestoreTime.utc("2026-11-01 01:30:00", zone) }.to raise_error(RestoreTime::Refused, "time 2026-11-01 01:30:00 came twice as the clocks changed: type it in UTC, with UTC after it")
+      expect { RestoreTime.utc("2026-03-08 02:30:00", zone) }.to raise_error(RestoreTime::Refused, /didn't come as the clocks changed/)
+    end
+
+    it "is confirmed in the reader's zone and started in UTC" do
+      travel_to(Time.utc(2026, 12, 26, 15))
+      operator.update!(time_zone: "America/New_York")
+      allow_any_instance_of(Integration).to receive(:set_up?).and_return(true)
+      StoredCatalog.record!(catalog: ServiceCatalog.new(Rails.root.join("..")), commit_sha: "a" * 40)
+      db = Instance.create!(tenant: "legacy/fleet", name: "db-1", address: "module.db-1", in_git: true, in_state: true, power_state: "on", observed_at: Time.current)
+      InstanceService.create!(tenant: db.tenant, name: "db-1", state: "generated", commit_sha: "a" * 40, synced_at: Time.current,
+                              services: { "docker" => {}, "postgres" => { "app_databases" => %w[shop] }, "backup_agent" => { "method" => "pgbackrest", "databases" => %w[shop], "at" => "02:00" } })
+      get instance_path(db, tab: "postgres", dialog: "restore")
+      expect(page.at_css("label[for=restore_time]").text).to eq("Time (New York)")
+      form = { database: "shop", from: "time", time: "2026-12-26 03:00:00" }
+      post restore_instance_path(db), params: { restore: { **form, mode: "replace" } }
+      expect(page.at_css(".pg-dlg-kv time").to_h).to include("title" => "26 Dec 2026 08:00:00 UTC")
+      expect(page.at_css(".pg-dlg-kv time").text).to eq("26 Dec 2026 03:00:00")
+      expect(page.at_css("input[name='restore[time]']")["value"]).to eq("2026-12-26 08:00:00 UTC")
+      post restore_instance_path(db), params: { restore: { **form, mode: "new" } }
+      expect(Run.where(job_type: "restore").sole.parameters["time"]).to eq("2026-12-26 08:00:00")
+      post restore_instance_path(db), params: { restore: { **form, time: "2026-11-01 01:30:00" } }
+      expect(flash[:alert]).to start_with("Nothing was restored: time 2026-11-01 01:30:00 came twice")
+    end
+  end
 end

@@ -170,7 +170,7 @@ RSpec.describe "Cloudflare Access", :signed_in, type: :request do
                            [ "app.shadetree.example.com owner-only · 30 minutes · 0 bypass paths", "Drifted Plan ##{plan.id} found 2 differences · Configuration", tab_path(hostname: "app.shadetree.example.com") ],
                            [ "admin.shadetree.example.com", "Pending Change ##{pending.id}, being opened", change_request_path(pending) ] ])
       expect(page.css("#access_tiles > div").map { |tile| [ tile.at_css("dt").text, tile.at_css("dd").xpath("node()[not(self::small)]").text, tile.at_css("dd > small").text ].map(&:squish) }).to eq([
-        [ "Protected", "2", "1 pending" ], [ "Configuration", "Drifted", "Hourly plan ##{plan.id}, #{Time.current.utc.strftime('%H:%M')}" ],
+        [ "Protected", "2", "1 pending" ], [ "Configuration", "Drifted", "Hourly plan ##{plan.id}, #{Time.current.utc.strftime('%H:%M UTC')}" ],
         [ "Allow lists", "1", "owner-only, 1 address" ], [ "Login method", "One-time PIN", "A code by email" ]
       ])
       expect(page.at_css("#access_lists").text.squish).to include("owner-only 1 address · used by 2 hostnames", "Addresses are kept in the console, not in git")

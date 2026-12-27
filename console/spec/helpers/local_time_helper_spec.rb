@@ -22,4 +22,23 @@ RSpec.describe LocalTimeHelper do
     expect([ nil, Operator.new, Operator.new(time_zone: "UTC") ].map { Current.operator = _1; shown.text }.uniq).to eq([ "27 Dec 02:05 UTC" ])
     expect(helper.local_time(nil)).to be_nil
   end
+
+  it "says a job's sentence in the reader's zone, as it is when it has no time or was made for a page" do
+    Current.operator = Operator.new(time_zone: "America/New_York")
+    said = helper.with_local_times("<b> newest 2026-12-07 02:00:05 UTC, read 1 Jan 03:00 UTC, not 31 Feb 03:00 UTC or at 03:00 UTC.")
+    expect(said).to be_html_safe
+    times = Nokogiri::HTML.fragment(said).css("time")
+    expect(times.map { [ _1.text, _1["datetime"] ] }).to eq([ [ "6 Dec 21:00", "2026-12-07T02:00:05Z" ], [ "31 Dec 22:00", "2027-01-01T03:00:00Z" ] ])
+    expect(said).to start_with("&lt;b&gt; newest <time").and(end_with(", not 31 Feb 03:00 UTC or at 03:00 UTC."))
+    expect([ nil, "No time", helper.with_times("At %s", helper.local_time(time)) ].map { helper.with_local_times(_1) }).to eq([ nil, "No time", helper.with_times("At %s", helper.local_time(time)) ])
+  end
+
+  it "keeps the seconds and the year where they are shown, in the hover too" do
+    Current.operator = Operator.new(time_zone: "America/New_York")
+    expect(%i[seconds exact].map { [ shown(_1).text, shown(_1)["title"] ] }).to eq([ [ "21:05:00", "27 Dec 2026 02:05:00 UTC" ], [ "26 Dec 2026 21:05:00", "27 Dec 2026 02:05:00 UTC" ] ])
+  end
+
+  it "escapes what goes into a sentence" do
+    expect(helper.with_times("%s by %s", helper.local_time(time), "<i>")).to end_with("</time> by &lt;i&gt;")
+  end
 end

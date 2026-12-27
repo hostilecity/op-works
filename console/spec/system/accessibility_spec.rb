@@ -29,6 +29,7 @@ RSpec.describe "Accessibility", type: :system do
     InstanceType.create!(name: "S", vcpus: 1, memory_gb: 2, disk_gb: 40)
     cloudflare_checked!("example.net")
     sign_in_in_browser
+    operator.update!(time_zone: "America/New_York")
     infrastructure_app!("example/infra", actor: operator)
     vm_access!
     ServiceSecret.put!(name: "SHOP_DB_PASSWORD", value: "a long enough value", actor: operator)
@@ -101,6 +102,26 @@ RSpec.describe "Accessibility", type: :system do
     page.driver.browser.resize(width: 1400, height: 900)
   end
 
+  # The text with a clock time, or UTC, that isn't in a <time> (LOCAL-TIME: in the reader's zone, with UTC kept), a schedule's
+  # own words (LocalTimeHelper#schedule_time), a log or code. And a <time> that was escaped, which shows its tag.
+  def plain_times
+    page.evaluate_script(<<~'JS')
+      (() => {
+        const found = [], walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+        while (walker.nextNode()) {
+          const text = walker.currentNode.textContent
+          if (!/\b([01]?\d|2[0-3]):[0-5]\d\b|\bUTC\b|<time /.test(text)) continue
+          if (walker.currentNode.parentElement.closest("time, [data-schedule], pre, code, script, style, template, option, textarea")) continue
+          found.push(text.trim().slice(0, 160))
+        }
+        for (const element of document.querySelectorAll("[aria-label], [title]:not(time)")) {
+          for (const name of ["aria-label", "title"]) if (/\bUTC\b|<time /.test(element.getAttribute(name))) found.push(`${name}: ${element.getAttribute(name)}`)
+        }
+        return found
+      })()
+    JS
+  end
+
   it "finds nothing on any screen, at 1400 and 390 px, following every link" do
     shown, found = {}, []
     queue = screens
@@ -111,7 +132,7 @@ RSpec.describe "Accessibility", type: :system do
       visit path
       expect(page).to have_css("dialog:modal"), "#{path} opens no dialog" if dialog?(path)
       queue.concat page.evaluate_script("[...document.querySelectorAll('a[href]')].filter((a) => a.origin === location.origin).map((a) => a.pathname + a.search)")
-      found += problems_at_both_widths(path)
+      found += problems_at_both_widths(path) + plain_times.map { "#{path} writes a time without local_time: #{_1}" }
     end
     expect(found).to eq([])
     expect(shown.size).to be >= 70 # every one of them was reached

@@ -6,12 +6,12 @@ module LocalTimeHelper
   UTC_WORDS = "%-d %b %H:%M UTC".freeze
 
   # as: :moment "26 Dec 09:12"; :weekday "Sat 26 Dec 09:12"; :near "today 09:12", else with its weekday; :clock "09:12";
-  # :seconds "09:12:05"; :day "Saturday, 26 December"; :date "26 Dec"; :full_date "26 Dec 2026".
+  # :seconds "09:12:05"; :exact "26 Dec 2026 09:12:05"; :day "Saturday, 26 December"; :date "26 Dec"; :full_date "26 Dec 2026".
   def local_time(time, as = :moment, capital: false)
     return if time.nil?
 
     words = local_time_words(time, as)
-    time_element(time, capital ? words.upcase_first : words)
+    time_element(time, capital ? words.upcase_first : words, exact: as.in?(%i[seconds exact]))
   end
 
   # The same as text alone, for an answer that isn't a page.
@@ -23,13 +23,16 @@ module LocalTimeHelper
     when :full_date then at.strftime("%-d %b %Y")
     else
       near = { 1 => "yesterday", 0 => "today", -1 => "tomorrow" }[days_ago(time)] if as == :near
-      day = near || { moment: at.strftime("%-d %b"), clock: nil, seconds: nil }.fetch(as) { at.strftime("%a %-d %b") }
-      [ day, at.strftime(as == :seconds ? "%H:%M:%S" : "%H:%M"), zone_mark ].compact.join(" ")
+      day = near || { moment: at.strftime("%-d %b"), clock: nil, seconds: nil, exact: at.strftime("%-d %b %Y") }.fetch(as) { at.strftime("%a %-d %b") }
+      [ day, at.strftime(as.in?(%i[seconds exact]) ? "%H:%M:%S" : "%H:%M"), zone_mark ].compact.join(" ")
     end
   end
 
   # Other words for a time, with the exact one kept: "Yesterday", "5 minutes ago".
-  def time_element(time, words) = tag.time(words, datetime: time.utc.iso8601, title: time.utc.strftime(UTC_WORDS))
+  # exact: with its year and seconds.
+  def time_element(time, words, exact: false)
+    tag.time(words, datetime: time.utc.iso8601, title: time.utc.strftime(exact ? "%-d %b %Y %H:%M:%S UTC" : UTC_WORDS))
+  end
 
   # A time as "N ago", easy to read at a glance.
   def time_ago(time) = time_element(time, "#{time_ago_in_words(time)} ago")
@@ -45,9 +48,9 @@ module LocalTimeHelper
   # A sentence with times in it, or any other element: with_times("ready since %s", local_time(at)). What isn't safe is escaped.
   def with_times(words, *) = words.html_safe % [ * ]
 
-  # A job's or a model's sentence with its UTC times in the reader's zone.
+  # A job's or a model's sentence with its UTC times in the reader's zone. One made here already has them.
   def with_local_times(text)
-    return text unless text.is_a?(String) && text.match?(WrittenTimes::PATTERN)
+    return text if text.nil? || text.html_safe? || !text.match?(WrittenTimes::PATTERN)
 
     found = text.scan(WrittenTimes::PATTERN).map { local_time(WrittenTimes.parse(_1)) || _1 }
     safe_join(text.split(WrittenTimes::PATTERN, -1).zip(found).flatten.compact)

@@ -29,4 +29,14 @@ RSpec.describe BackupNights do
     check!("failed", on(23), kind: "restore_test")
     expect(nights.states).to eq([ nil ] * 14)
   end
+
+  it "takes its days from the reader's zone (LOCAL-TIME)" do
+    now = Time.utc(2026, 12, 27, 3)
+    instance = Instance.create!(tenant: "legacy/fleet", name: "zoned", address: "module.zoned")
+    BackupCheck.create!(tenant: "legacy/fleet", name: "zoned", kind: "status", state: "ok", checked_at: now - 1.hour, last_backup_at: now - 2.hours) # 26 December, 20:00
+    BackupCheck.create!(tenant: "legacy/fleet", name: "zoned", kind: "status", state: "ok", checked_at: now - 26.hours, last_backup_at: Time.utc(2026, 12, 26, 1)) # the 25th
+    expect(described_class.new(instance, zone: TimeZones["America/New_York"], now:).states.last(3)).to eq([ nil, :ok, :ok ])
+    expect(described_class.new(instance, zone: TimeZones["UTC"], now:).states.last(3)).to eq([ nil, :ok, :ok ])
+    expect(described_class.new(instance, zone: TimeZones["Asia/Tokyo"], now: now - 24.hours).states.last(2)).to eq([ nil, :ok ])
+  end
 end

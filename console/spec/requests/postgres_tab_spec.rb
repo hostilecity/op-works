@@ -395,7 +395,7 @@ RSpec.describe "PostgreSQL tab", :signed_in, type: :request do
       dump("postgres-restore-step2")
       expect(Run.where(job_type: "restore")).to be_empty
       expect(dialog.at_css("h2").text).to eq("Replace shadetree_production?")
-      expect(words(dialog)).to include("Restored to 2026-12-16 13:50:00 UTC", "Downtime About 43 min", "Type shadetree_production to confirm")
+      expect(words(dialog)).to include("Restored to 16 Dec 2026 13:50:00 UTC", "Downtime About 43 min", "Type shadetree_production to confirm")
       expect(dialog.at_css("form")["data-confirm-name-expected-value"]).to eq("shadetree_production")
       expect(dialog.at_css(".svc-df a")["href"]).to eq(instance_path(vm, tab: "postgres", dialog: "restore", database: "shadetree_production", restore_mode: "replace", restore_time: "2026-12-16 13:50:00"))
 

@@ -276,7 +276,7 @@ module InstancesHelper
     return unless worst
 
     more = reasons.size - 1
-    worst.with(detail: more.positive? ? "#{worst.detail}; #{more} more" : worst.detail, reasons:)
+    worst.with(detail: more.positive? ? with_times("%s; %s more", worst.detail, more) : worst.detail, reasons:)
   end
 
   # The Services signal's reasons at warning or failure, in its tie order. Each is a whole signal, so a new reason is one
