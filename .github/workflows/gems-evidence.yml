@@ -37,13 +37,16 @@ jobs:
       run: test "ruby-$(ruby -e 'print RUBY_VERSION')" = "$(cat .ruby-version)"
     - name: Install age and gpgv
       run: apt-get update -qq && apt-get install --no-install-recommends -y age gpgv
+    - name: Read the image's Debian version
+      id: image
+      run: echo "debian=$(cat /etc/debian_version)" >> "$GITHUB_OUTPUT"
     - name: Take main's gems
       id: gems
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
         path: "/usr/local/bundle"
-        key: evidence-gems-${{ runner.arch }}-${{ hashFiles('console/.ruby-version',
-          'console/Gemfile.lock') }}
+        key: evidence-gems-${{ runner.arch }}-debian-${{ steps.image.outputs.debian
+          }}-${{ hashFiles('console/.ruby-version', 'console/Gemfile.lock') }}
     - name: Install the gems
       run: bundle install --jobs 4
     - name: Keep them for the next run
@@ -89,13 +92,16 @@ jobs:
       run: test "ruby-$(ruby -e 'print RUBY_VERSION')" = "$(cat .ruby-version)"
     - name: Install age and gpgv
       run: apt-get update -qq && apt-get install --no-install-recommends -y age gpgv
+    - name: Read the image's Debian version
+      id: image
+      run: echo "debian=$(cat /etc/debian_version)" >> "$GITHUB_OUTPUT"
     - name: Take main's gems
       id: gems
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
         path: "/usr/local/bundle"
-        key: evidence-gems-${{ runner.arch }}-${{ hashFiles('console/.ruby-version',
-          'console/Gemfile.lock') }}
+        key: evidence-gems-${{ runner.arch }}-debian-${{ steps.image.outputs.debian
+          }}-${{ hashFiles('console/.ruby-version', 'console/Gemfile.lock') }}
     - name: Install the gems
       run: bundle install --jobs 4
     - name: Keep them for the next run
