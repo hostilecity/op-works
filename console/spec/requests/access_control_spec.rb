@@ -83,7 +83,7 @@ RSpec.describe "Cloudflare Access", :signed_in, type: :request do
       checked!(one_time_pin: false)
       get instance_path(vm, tab: "services", install: "cloudflare_access")
       dump("access-install-no-otp")
-      expect(dialog.at_css("#access_no_otp").text).to include("no One-time PIN login method", "Zero Trust › Settings › Authentication")
+      expect(dialog.at_css("#access_no_otp").text).to include("no One-time PIN login method", "Zero Trust › Integrations › Identity providers")
 
       checked!
       get instance_path(vm, tab: "services", install: "cloudflare_access")

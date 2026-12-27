@@ -6,6 +6,8 @@ module Integrations
   class CloudflareAccess
     API = "https://api.cloudflare.com/client/v4".freeze
     ONE_TIME_PIN = "onetimepin".freeze
+    # Where One-time PIN is added in Cloudflare's dashboard.
+    LOGIN_METHODS = "Zero Trust › Integrations › Identity providers".freeze
     MAX_PAGES = 10
     APPS_PERMISSION = "Access: Apps and Policies › Edit".freeze
     IDP_PERMISSION = "Access: Identity Providers › Read".freeze

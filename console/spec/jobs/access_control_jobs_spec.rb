@@ -85,7 +85,7 @@ RSpec.describe "Cloudflare Access runs" do
     stub_request(:get, "#{access}/identity_providers?per_page=50&page=1").to_return(json([ { id: "idp-gh", type: "github" } ]))
     change = protect!
     Runs::ProposeJob.perform_now(Run.find_by!(job_type: "propose").id)
-    expect(change.reload.failure).to eq("Add One-time PIN under Zero Trust › Settings › Authentication first: the Cloudflare account has no One-time PIN login method")
+    expect(change.reload.failure).to eq("Add One-time PIN under Zero Trust › Integrations › Identity providers first: the Cloudflare account has no One-time PIN login method")
     expect(tool_calls("terraform", "plan")).to be_empty
 
     main!([], account_line: "# no account yet\n")

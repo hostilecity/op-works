@@ -22,10 +22,11 @@ module IntegrationsHelper
   end
 
   # What a Cloudflare token that passes its test can't be used for, as its last test found: "Tunnels not available", or nil.
+  # Access only when it has one of its two permissions: with neither, nobody asked it to.
   def integration_not_available(integration)
     return unless integration.provider == "cloudflare"
 
-    missing = [ ("Tunnels" if Integrations::Cloudflare.tunnel_refusal(integration)), ("Access" if Integrations::Cloudflare.access(integration)&.missing&.any?) ].compact
+    missing = [ ("Tunnels" if Integrations::Cloudflare.tunnel_refusal(integration)), ("Access" if Integrations::Cloudflare.access(integration)&.missing&.one?) ].compact
     "#{missing.to_sentence} not available" if missing.any?
   end
 

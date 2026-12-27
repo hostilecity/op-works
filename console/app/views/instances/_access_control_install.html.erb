@@ -35,7 +35,7 @@
         </div>
         <p class="text-[12.5px] text-muted">Nothing else is asked until the token has it.</p>
       <% elsif !check.one_time_pin %>
-        <p id="access_no_otp">The Cloudflare account has no One-time PIN login method. Add One-time PIN under Zero Trust › Settings › Authentication, then try again.</p>
+        <p id="access_no_otp">The Cloudflare account has no One-time PIN login method. Add One-time PIN under <%= Integrations::CloudflareAccess::LOGIN_METHODS %>, then try again.</p>
       <% else %>
         <div class="svc-dep" id="access_token_check">
           <%= service_icon(AccessControl::ENTRY, size: 16, small: true) %>

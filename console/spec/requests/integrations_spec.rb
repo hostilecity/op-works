@@ -83,6 +83,9 @@ RSpec.describe "Integrations", :signed_in, type: :request do
     expect(shown.(zone, no_tunnels)).to eq("Connected Tunnels not available")
     expect(shown.(zone, *access, tunnels)).to eq("Connected Access not available")
     expect(shown.(zone, *access, no_tunnels)).to eq("Connected Tunnels and Access not available")
+    # Neither permission: a token that was never meant for Access, which is nothing to say for good.
+    neither = { "ok" => false, "optional" => true, "text" => "Optional: can't list identity providers (HTTP 403): give the token #{Integrations::CloudflareAccess::IDP_PERMISSION}, for Cloudflare Access" }
+    expect(shown.(zone, *access.first(2), neither, tunnels)).to eq("Connected")
     integration.update_columns(last_check_state: "failed")
     expect(shown.(zone, no_tunnels)).to start_with("Not working")
   end
