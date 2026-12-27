@@ -179,8 +179,8 @@ module NeedsYouHelper
     return true if instance.nil? || needs_you_made[instance.instance_file]&.after?(run.created_at)
     # A stop or start is, once the instance is as asked or another has been asked for since: as its page says it.
     return true if run.job_type == "power" && Power.shown(instance)&.run != run
-    # What ran on it since it was stopped fails only because it is off.
-    return true if instance.stopped_here? && run.finished_at&.after?(instance.stopped_at)
+    # What ran on it since it was stopped fails only because it is off, but for a start: someone wants it on.
+    return true if run.job_type != "power" && instance.stopped_here? && run.finished_at&.after?(instance.stopped_at)
     return false unless needs_you_names.renames.any? { _1.from == name } # SQL has looked already
 
     Run.where(job_type: run.job_type, root: run.root, id: (run.id + 1)..).any? do |later|
@@ -269,7 +269,8 @@ module NeedsYouHelper
 
   def needs_you_list_path(list) = { all: instances_path, disks: disks_path(show: "full") }.fetch(list) { instances_path(show: list) }
 
-  # Each instance's backups: a policy's latest check and restore test, or a database that has no policy.
+  # Each instance's backups: a policy's latest check and restore test, or a database that has no policy. Of one stopped from
+  # the console only the last: what was found before it stopped waits until it is started (INSTANCE-POWER).
   def needs_you_backups
     tests = BackupCheck.latest_by_instance("restore_test", tenants: needs_you_instances.map(&:tenant).uniq, names: needs_you_instances.map(&:name).uniq)
     needs_you_instances.flat_map do |instance|
@@ -277,7 +278,7 @@ module NeedsYouHelper
       row = needs_you_sources.services[key]
       found = ->(kind, level, detail) { Found.new(kind:, level:, instance:, detail:, href: instance_path(instance, tab: "postgres", anchor: "backups")) }
       next [ found.(:backup_none, :warn, "Its database isn't copied anywhere") ] if row&.unprotected_database?
-      next [] unless row&.backup_policy?
+      next [] if instance.stopped_here? || !row&.backup_policy?
 
       check, test = needs_you_sources.backup_checks[key], tests[key]
       said = ->(of) { [ of.summary.presence&.delete_suffix("."), clock(of.checked_at) ].compact.join(", ") }
@@ -352,6 +353,7 @@ module NeedsYouHelper
     return if needs_you_answered?(run)
 
     name = needs_you_names.now(run.root, run.parameters["instance"], since: run.created_at)
+    return if needs_you_instances.any? { [ _1.tenant, _1.name ] == [ run.root, name ] && _1.stopped_here? } # none runs until it is started
     return if needs_you_read_at(run.job_type, [ run.root, name ])&.after?(run.created_at)
 
     services = needs_you_sources.services[[ run.root, name ]]

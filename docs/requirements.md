@@ -278,7 +278,7 @@ Phase 0 builds nothing in Rails. It settles the riskiest unknowns by hand, in th
 - An operator can reboot an instance from its page: a clean restart of its guest, confirmed in a dialog, with a second factor (FR-S.2), no pull request and no approval. It is refused while a change or a backup runs on it, and for the console's own instance. The page shows when it is back. (Owner, 2026-12-22)
 - A reboot and an apply on the same tenant's root never overlap: the earlier one goes first.
 - An operator can stop an instance and start it again, each with a second factor and no approval, and refused as a reboot is. A stop shuts the guest down cleanly and never cuts its power: one that doesn't shut down in time stays on, and the page says so. A protected instance can be stopped. (Owner, 2026-12-26)
-- An instance stopped from the console isn't among what needs the owner, nor are checks that fail only because it is off, until it is started by any means. One that goes off in any other way is. (Owner, 2026-12-26)
+- An instance stopped from the console isn't among what needs the owner, nor are checks that fail only because it is off, nor what its services and backup checks found before, until it is started by any means. One that goes off in any other way is. (Owner, 2026-12-26)
 - A change that finds an instance off leaves it off, a rebuild once its services are installed. The stop after it waits for a backup, and one that fails is among what needs the owner. (Owner, 2026-12-26)
 
 ### Phase 2 acceptance criteria
