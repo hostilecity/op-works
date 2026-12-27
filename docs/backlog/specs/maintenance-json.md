@@ -10,7 +10,9 @@ Implementation details for the GitHub issue with this key. Requirements: FR-6.8,
 
 **The mockups:** "mockups approved, yes to picks" (2026-12-27), to the five picks under [Answered](#answered). The Change button and its dialog were drawn after that, from his answer.
 
-Everything else here is design, not his wording. The ADR 0001 exception is still for him to approve.
+**Out of git:** asked "Keep the maintenance JSON out of git, stored on the tunnel's instance and in the console?", he answered "yes to all 3" (2026-12-27).
+
+Everything else here is design, not his wording.
 
 ## Mockups
 
@@ -90,7 +92,7 @@ The audit log's `maintenance.turned_on` gains the page or JSON, its code and its
 
 ## Text the build changes
 
-Proposed. In the build's pull request, each marked as waiting for the owner's approval.
+In the build's pull request. The owner approved keeping the JSON out of git on 2026-12-27; the wording is the build's.
 
 **ADR 0001, the maintenance exception,** gains:
 
