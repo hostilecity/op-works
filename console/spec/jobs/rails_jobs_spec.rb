@@ -127,6 +127,17 @@ RSpec.describe "Rails' jobs" do
     end
   end
 
+  it "opens the ports already exposed when a rail comes later, in a rules file of its own if there was none" do
+    tenant = railed_tenant!("shop", "public", "protected", ready: %w[protected])
+    web = on_rail!(tenant, "web-1", "protected", ipv4: "10.27.192.2")
+    PortExposure.create!(instance: web, name: "https", ports: [ "443" ], protocol: "TCP")
+    tenant.assigned!(device: "vlan01", identifier: "opt31", rail: tenant.all_rails.first)
+    change = propose(tenant.propose_assigned!(actor: operator))
+    expect(change).to have_attributes(state: "waiting_for_approval", failure: nil)
+    expect(change.file_operations.map { _1.last.path }).to eq([ Generated::TenantsFile::PATH, "tf-config/projects/network/access_tenant_shop.tf" ])
+    expect(change.opens.size).to eq(1)
+  end
+
   it "deletes one with all its rails: their rules, their interfaces one after another, then their networks" do
     tenant = railed_tenant!("shop", "public", "protected", interfaces: { "public" => "opt31", "protected" => "opt32" })
     ChangeRequest.create!(root: "network", title: "x", kind: "tenant", state: "applied", merge_sha: "d" * 40, merged_at: 1.day.ago,
