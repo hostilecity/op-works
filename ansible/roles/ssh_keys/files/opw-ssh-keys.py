@@ -5,12 +5,15 @@ authorized_keys, and takes that back by itself unless the console signs in again
     put    reads {"user", "keys": [line]} on stdin. Adds each key that is missing, as one plain line. Every other line stays
            as it is. Before it changes anything it keeps the old file and sets the undo: in 2 minutes, and at the next start.
     keep   the console signed in anew and names the change (its token): the undo is called off.
-    undo   puts the old file back, when a change is still waiting to be kept. systemd runs it.
+    undo   puts the old file back, when a change is still waiting to be kept. systemd runs it. From a file that someone edited
+           since, it only takes out what the console added.
     read   USER: only says every key the user can sign in with. It changes nothing, and needs nothing on the instance.
 
 One file says that a change waits: pending.json, written before the change and removed by keep or undo, whichever takes the
 lock first. The other then finds nothing to do. A key is told by its type and body, never by its comment. put, keep and read print
-one line, OP_WORKS_SSH_KEYS {...}: whether it changed, the change's token, and every key the user can sign in with.
+one line, OP_WORKS_SSH_KEYS {...}: whether it changed, the change's token, and every key the user can sign in with, and whether
+options limit it (from=, command=). Where those are many, it is several such lines, each with some of the keys and its place
+among them: the console cuts a long line of its log.
 """
 import base64
 import binascii
@@ -24,11 +27,11 @@ import secrets
 import stat
 import subprocess
 import sys
-import time
 
 STATE = "/var/lib/op-works/ssh-keys"
 UNDO = "opw-ssh-keys-undo"
 MARKER = "OP_WORKS_SSH_KEYS "
+LONGEST = 3000 # of a report's line as the log has it, quoted twice; the console keeps 4,000 characters
 TYPES = ("ssh-ed25519", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521", "ssh-rsa", "sk-ssh-ed25519@openssh.com",
          "sk-ecdsa-sha2-nistp256@openssh.com", "ssh-dss")
 
@@ -76,19 +79,40 @@ def fingerprint(key):
     return "SHA256:" + base64.b64encode(hashlib.sha256(body).digest()).decode().rstrip("=")
 
 
+def lines_of(text):
+    """The file's lines as sshd has them: only a line feed ends one. A carriage return stays on its line, and a comment may hold
+    any other character that Python would split at."""
+    lines = text.split("\n")
+    return lines[:-1] if lines[-1] == "" else lines
+
+
+def text_of(lines):
+    return "".join(f"{line}\n" for line in lines)
+
+
 def with_keys(text, wanted):
     """text with every wanted key on one plain line. A line with a wanted key and options makes way: it could be refused, or
     run something else. All other lines stay, in their order."""
     missing = {key_of(line)[0]: line for line in wanted}
     lines = []
-    for line in text.splitlines():
+    for line in lines_of(text):
         found = key_of(line)
         if found and found[0] in {key_of(w)[0] for w in wanted}:
             if found[2] or found[0] not in missing:
                 continue
             del missing[found[0]]
         lines.append(line)
-    return "".join(f"{line}\n" for line in [*lines, *missing.values()])
+    return text_of([*lines, *missing.values()])
+
+
+def taken_back(now, before, after):
+    """now, a file that someone edited since the console's change from before to after: without the lines the console added, and
+    with those that made way for them. What was edited stays."""
+    old, new, lines = lines_of(before), lines_of(after), lines_of(now)
+    for line in new:
+        if line not in old and line in lines:
+            lines.remove(line)
+    return text_of([*lines, *(line for line in old if line not in new and line not in lines)])
 
 
 class Account:
@@ -124,7 +148,7 @@ class Account:
             raise Stop(f"{self.folder} isn't a folder") from None
         if not stat.S_ISREG(found.st_mode):
             raise Stop(f"{path} isn't a plain file")
-        with open(path, encoding="utf-8", errors="surrogateescape") as file:
+        with open(path, encoding="utf-8", errors="surrogateescape", newline="") as file:
             return file.read()
 
     def write(self, text, mode=0o600):
@@ -145,22 +169,23 @@ class Account:
         """Every key that lets someone in as the user, from each file sshd reads."""
         found = {}
         for path in self.read_by_sshd:
-            for line in (self.read(path) or "").splitlines():
+            for line in lines_of(self.read(path) or ""):
                 key = key_of(line)
                 if key and fingerprint(key[0]):
-                    found.setdefault(key[0], {"fingerprint": fingerprint(key[0]), "comment": printable(key[1])})
+                    one = found.setdefault(key[0], {"fingerprint": fingerprint(key[0]), "comment": printable(key[1]), "limited": True})
+                    one["limited"] = one["limited"] and key[2] # a plain line beside it lets the key do anything
         return list(found.values())
 
 
 def printable(text):
-    return "".join(letter for letter in text if letter.isprintable())[:255]
+    return "".join(letter for letter in text if letter.isprintable())[:100]
 
 
 def atomic(path, text, mode, uid=0, gid=0):
     temporary = f"{path}.{secrets.token_hex(6)}"
     fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8", errors="surrogateescape") as file:
+        with os.fdopen(fd, "w", encoding="utf-8", errors="surrogateescape", newline="") as file:
             file.write(text)
             file.flush()
             os.fchown(file.fileno(), uid, gid)
@@ -176,6 +201,14 @@ def atomic(path, text, mode, uid=0, gid=0):
         os.fsync(folder) # so a change never outlasts, over a power cut, the note that says how to undo it
     finally:
         os.close(folder)
+
+
+def encoded(text):
+    return base64.b64encode(text.encode("utf-8", "surrogateescape")).decode()
+
+
+def decoded(text):
+    return base64.b64decode(text).decode("utf-8", "surrogateescape")
 
 
 def digest(text):
@@ -224,18 +257,25 @@ def put_back(change):
     account.folder = os.path.join(account.entry.pw_dir, ".ssh")
     account.path = os.path.join(account.folder, "authorized_keys")
     now = account.read()
+    before = None if change["before"] is None else decoded(change["before"])
     if now is not None and digest(now) != change["written"]:
-        atomic(os.path.join(STATE, f"replaced-{int(time.time())}"), now, 0o600) # someone edited it since: kept, not lost
-    if change["before"] is None:
+        account.write(taken_back(now, before or "", decoded(change["after"])), account.mode())
+    elif before is None:
         with contextlib.suppress(FileNotFoundError):
             os.unlink(account.path)
     else:
-        account.write(base64.b64decode(change["before"]).decode("utf-8", "surrogateescape"), change["mode"])
+        account.write(before, change["mode"])
     call_off()
 
 
 def say(account, changed, token=None):
-    print(MARKER + json.dumps({"changed": changed, "token": token, "keys": account.keys()}))
+    parts = [[]]
+    for key in account.keys():
+        if len(json.dumps(json.dumps([*parts[-1], key]))) > LONGEST:
+            parts.append([])
+        parts[-1].append(key)
+    for i, keys in enumerate(parts):
+        print(MARKER + json.dumps({"changed": changed, "token": token, "part": i + 1, "parts": len(parts), "keys": keys}))
 
 
 def put(asked):
@@ -251,8 +291,8 @@ def put(asked):
         if after == before:
             return say(account, False)
         token = secrets.token_hex(16)
-        note = {"token": token, "user": asked["user"], "mode": account.mode(), "written": digest(after),
-                "before": None if before is None else base64.b64encode(before.encode("utf-8", "surrogateescape")).decode()}
+        note = {"token": token, "user": asked["user"], "mode": account.mode(), "written": digest(after), "after": encoded(after),
+                "before": None if before is None else encoded(before)}
         atomic(pending_file(), json.dumps(note), 0o600)
         set_undo()
         if account.read() != before:
@@ -269,7 +309,7 @@ def keep(token):
             raise Stop("the change was undone already")
         account = Account(change["user"])
         if digest(account.read()) != change["written"]:
-            raise Stop("authorized_keys isn't as it was written, so it is put back")
+            raise Stop("authorized_keys was changed since, so what was added is taken out again")
         call_off()
         return say(account, True, token)
 

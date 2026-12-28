@@ -9,6 +9,6 @@
     <% else %><span class="hint">None recorded: created before the console, or not created yet</span><% end %>
   </dd>
   <% if instance.guest_id %><dt>vSphere guest ID</dt><dd class="mono"><%= instance.guest_id %></dd><% end %>
-  <% if instance.ssh_keys %><dt>SSH keys</dt><dd><%= link_to ssh_keys_line(instance), ssh_keys_path, class: "lk" %></dd><% end %>
+  <% if instance.ssh_keys %><dt>SSH keys</dt><dd><%= link_to ssh_keys_line(instance), ssh_keys_path, class: "lk" %><% if instance.ssh_keys_unknown %> <span class="hint"><%= ssh_keys_last_read(instance) %></span><% end %></dd><% end %>
   <dt>File</dt><dd class="mono"><%= instance.instance_file || instance.address %></dd>
 </dl>

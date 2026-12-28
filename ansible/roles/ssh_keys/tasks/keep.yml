@@ -8,4 +8,7 @@
 
 - name: Report the keys that stay
   ansible.builtin.debug:
-    msg: "{{ ssh_keys_kept.stdout }}"
+    msg: "{{ item }}"
+  loop: "{{ ssh_keys_kept.stdout_lines }}"
+  loop_control:
+    label: a part of the report

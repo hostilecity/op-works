@@ -6,6 +6,8 @@ RSpec.describe "SSH keys", :signed_in, type: :request do
 
   def rows = page.css(".tn.c-key").map { |row| [ row.at_css("strong").text, row.at_css(".stt").text.squish ] }
 
+  def unread = page.css("#keys_unread li").map { _1.text.squish }
+
   def key!(name, fingerprint, kind: "personal", **) = SshKey.create!(kind:, name:, fingerprint:, public_key:, **)
 
   def instance!(name, *fingerprints, tenant: "shop", read_at: Time.current, **)
@@ -50,15 +52,10 @@ RSpec.describe "SSH keys", :signed_in, type: :request do
     instance!("web-1", console_key, deploy)
     instance!("db-1", ssh_keys_unread: "It's off")
     get ssh_keys_path
-    expect(rows).to eq([ [ "laptop", "Not on web-1 On 0 of 2" ], [ "Console", "On 1 of 2 db-1: it's off" ], [ "payments", "No instances" ], [ "shop", "On 1 of 2 db-1: it's off" ] ])
-    Instance.find_by!(name: "db-1").update!(ssh_keys_unread: nil)
-    get ssh_keys_path
-    expect(rows.second).to eq([ "Console", "On 1 of 2 Not known for db-1" ])
-    Instance.find_by!(name: "db-1").update!(ssh_keys_unread: "Can't reach db-1")
-    get ssh_keys_path
-    expect(rows.second).to eq([ "Console", "On 1 of 2 Can't reach db-1" ])
+    expect(rows).to eq([ [ "laptop", "Not on web-1 On 0 of 2" ], [ "Console", "On 1 of 2 Not known for db-1" ], [ "payments", "No instances" ], [ "shop", "On 1 of 2 Not known for db-1" ] ])
+    expect(unread).to eq([ "Not known for db-1 It's off. Never read" ])
     Instance.find_by!(name: "web-1").update!(tenant: "payments")
-    Instance.find_by!(name: "db-1").update!(ssh_keys: [ { "fingerprint" => deploy } ], ssh_keys_read_at: nil)
+    Instance.find_by!(name: "db-1").update!(ssh_keys: [ { "fingerprint" => deploy } ], ssh_keys_read_at: nil, ssh_keys_unread: nil)
     get ssh_keys_path
     expect(rows.last(2)).to eq([ [ "payments", "Not on web-1 On 0 of 1" ], [ "shop", "Also on web-1 Not shop's" ] ])
     get instance_path(Instance.find_by!(name: "web-1"), tab: "settings")
@@ -71,6 +68,44 @@ RSpec.describe "SSH keys", :signed_in, type: :request do
     Instance.where.not(name: "app-3").destroy_all
     get ssh_keys_path
     expect(rows.first).to eq([ "laptop", "On app-3" ])
+  end
+
+  it "never counts a reading that failed since, or an old one, and says why and when it last read" do
+    vm_access!
+    key!("laptop", laptop)
+    key!("shop", deploy, kind: "deploy", tenant: "shop", main_at: Time.current, used_at: Time.current)
+    web = instance!("web-1", laptop, console_key, deploy)
+    db = instance!("db-1", laptop, console_key, deploy, read_at: Time.utc(2026, 11, 18, 5, 35))
+    get ssh_keys_path
+    expect(rows).to all(satisfy { _1.last == "On 1 of 2 Not known for db-1" })
+    expect(unread).to eq([ "Not known for db-1 Not read lately. Last read 18 Nov 05:35 UTC" ])
+    expect(page.at_css("#keys_read").text.squish).to eq("Read 28 Dec 09:30 UTC Read again")
+    db.update!(ssh_keys_read_at: Time.utc(2026, 12, 28, 5, 35), ssh_keys_unread: "Can't reach db-1")
+    get ssh_keys_path
+    expect(rows.first).to eq([ "laptop", "On 1 of 2 Not known for db-1" ])
+    expect(unread).to eq([ "Not known for db-1 Can't reach db-1. Last read 28 Dec 05:35 UTC" ])
+    get instance_path(db, tab: "settings")
+    expect(page.at_css("#instance_details dd:has(a[href='#{ssh_keys_path}'])").text.squish).to eq("3 Last read 28 Dec 05:35 UTC")
+    get tenant_path("shop", tab: "settings")
+    expect(page.at_css("#deploy_key").parent.parent.text.squish).to include("On web-1 Not known for db-1 Can't reach db-1. Last read 28 Dec 05:35 UTC")
+    db.update!(ssh_keys_unread: nil, power_state: "off", ssh_keys_read_at: Time.utc(2026, 11, 18, 5, 35))
+    get ssh_keys_path
+    expect(unread).to eq([ "Not known for db-1 It's off. Last read 18 Nov 05:35 UTC" ])
+    web.destroy!
+    instance!("new-1")
+    get ssh_keys_path
+    expect(unread.last).to eq("Not known for new-1 Not read yet")
+  end
+
+  it "says which keys options limit" do
+    vm_access!
+    key!("laptop", laptop)
+    web = instance!("web-1", laptop, console_key, other)
+    web.update!(ssh_keys: web.ssh_keys.map { _1["fingerprint"] == console_key ? _1 : _1.merge("limited" => true) })
+    instance!("db-1", laptop, console_key)
+    get ssh_keys_path
+    expect(rows).to eq([ [ "laptop", "On all 2 Limited on web-1" ], [ "Console", "On all 2" ] ])
+    expect(page.at_css("#keys_by_hand dd").text.squish).to eq("old-desktop SHA256:HHHHHHHH…, limited")
   end
 
   it "reads them when asked, says so meanwhile, and asks for Instance access first" do

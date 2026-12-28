@@ -21,9 +21,10 @@ RSpec.describe Runs::SshKeysJob do
 
   def listed(*keys) = keys.map { |line| { fingerprint: Integrations::InstanceAccess.fingerprint(line), comment: line.split(" ", 3)[2].to_s } }
 
-  # What a step's play prints for a host. said: its report, or nil for none.
+  # What a step's play prints for a host. said: its report, the parts of one, or nil for none.
   def answer(host, step, said, recap: "ok=6 changed=1 unreachable=0 failed=0", error: nil)
-    message = said && "ok: [#{host}.example.net] => {\n    \"msg\": #{"OP_WORKS_SSH_KEYS #{said.is_a?(String) ? said : said.to_json}".to_json}\n}\n"
+    parts = said.is_a?(Array) ? said : [ said.is_a?(Hash) ? { part: 1, parts: 1, **said } : said ].compact
+    message = parts.map { |part| "ok: [#{host}.example.net] => (item=a part of the report) => {\n    \"msg\": #{"OP_WORKS_SSH_KEYS #{part.is_a?(String) ? part : part.to_json}".to_json}\n}\n" }.join
     fake.join("play_#{host}.example.net_#{step}").write("#{message}#{error}PLAY RECAP ****\n#{host}.example.net : #{recap}\n")
   end
 
@@ -94,6 +95,28 @@ RSpec.describe Runs::SshKeysJob do
     answer("web-1", "put", { changed: false, token: nil, keys: listed("#{public_key(:second)} x") })
     expect(run!.state).to eq("succeeded")
     expect(plays.size).to eq(1)
+  end
+
+  it "puts a report of many keys together, and believes none that has a part missing" do
+    web = instance!("web-1")
+    first = { changed: false, token: nil, part: 1, parts: 2, keys: listed(laptop) }
+    answer("web-1", "put", [ first, first.merge(part: 2, keys: listed("#{public_key(:second)} x")) ])
+    expect(run!.state).to eq("succeeded")
+    expect(web.reload.ssh_keys.map { _1["name"] }).to eq(%w[laptop shop])
+    web.update!(ssh_keys: nil)
+    answer("web-1", "put", [ first ])
+    expect(run!.state).to eq("failed")
+    expect(web.reload.ssh_keys_note).to eq("The play's report isn't the shape ssh_keys.yml prints")
+  end
+
+  it "puts a key that changed meanwhile on no more instances" do
+    db, web = instance!("db-1"), instance!("web-1")
+    %w[db-1 web-1].each { good(_1) }
+    allow_any_instance_of(described_class).to receive(:put).and_wrap_original do |put, *given|
+      put.call(*given).tap { key.update!(everywhere_at: 1.minute.from_now) }
+    end
+    expect(lines(run!).last).to include("shop's deploy key was changed while it was being added: it went on no more instances")
+    expect([ db, web ].map { _1.reload.ssh_keys.present? }).to eq([ true, false ])
   end
 
   it "goes on past one it can't get into and one that is off, says why of each, and tries them again when that may help" do
@@ -191,6 +214,15 @@ RSpec.describe Runs::SshKeysJob do
       expect(web.reload.ssh_keys.size).to eq(1)
       web.update!(removed_at: Time.current)
       expect(read!).to have_attributes(state: "succeeded", summary: "The tenant has no instances.")
+    end
+
+    it "takes its turn with the run that adds keys, by tenant, and says which keys options limit" do
+      adds, reads = Runs.put_keys!(tenant: "shop", actor: operator), Runs.read_ssh_keys!(tenant: "shop", actor: operator)
+      expect(described_class.new(reads.id).concurrency_key).to eq(Runs::SshKeysJob.new(adds.id).concurrency_key)
+      web = instance!("web-1")
+      answer("web-1", "read", { changed: false, token: nil, keys: [ *listed(laptop).map { _1.merge(limited: true) }, *listed("#{public_key} x").map { _1.merge(limited: false) } ] })
+      described_class.perform_now(reads.id)
+      expect(web.reload.ssh_keys.map { _1["limited"] }).to eq([ true, nil ])
     end
 
     it "runs daily for each tenant with an instance that wasn't stopped, once at a time" do

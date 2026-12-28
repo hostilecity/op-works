@@ -19,7 +19,7 @@ module Runs
     parameter :tenant, :tenant
     # The change that approved it, whose step this is.
     parameter :change_request, :change_request, state: %w[applied], optional: true
-    limits_concurrency to: 1, key: ->(run_id) { "ssh_keys:#{Run.find(run_id).parameters['tenant']}" }, duration: 4.hours
+    limits_concurrency to: 1, key: ->(run_id) { "ssh_keys:#{Run.find(run_id).parameters['tenant']}" }, group: "ssh_keys", duration: 4.hours
 
     TOKEN = /\A\h{32}\z/
     UNDONE = "The console couldn't sign in to %s again, so it puts its old keys back by itself within 2 minutes".freeze
@@ -33,7 +33,10 @@ module Runs
         wanted = wanted_keys(tenant, workspace, key)
         off, on = key.missing.partition { _1.power_state == "off" }
         off.each { _1.update_columns(ssh_keys_note: OFF) }
-        done, failed = on.partition { |instance| put(instance, wanted, key, log, workspace) }
+        done, failed = on.partition do |instance|
+          still!(key)
+          put(instance, wanted, key, log, workspace)
+        end
         said = summary(done, off, failed)
         run.update_columns(summary: said)
         raise Runs::Failure.new("check_failed", said) if failed.any?
@@ -52,6 +55,13 @@ module Runs
       return key if main == key.public_key
 
       raise Runs::Failure.new("refused", "main has #{main ? "another deploy key for #{tenant} than the one approved here" : "no deploy key for #{tenant}"}: nothing was changed")
+    end
+
+    # Asked again before each instance: the run may be long, and the key another by now.
+    def still!(key)
+      return if SshKey.exists?(id: key.id, fingerprint: key.fingerprint, everywhere_at: key.everywhere_at)
+
+      raise Runs::Failure.new("refused", "#{key.tenant}'s deploy key was changed while it was being added: it went on no more instances")
     end
 
     # As a new instance's first boot has them: what main lists, then the console's own and the tenant's.

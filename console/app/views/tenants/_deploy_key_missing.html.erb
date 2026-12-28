@@ -4,7 +4,7 @@
 <% missing = key.missing %>
 <% names = missing.map(&:name).to_sentence %>
 <% if missing.any? %>
-  <% if (run = Run.where(job_type: "ssh_keys", root: tenant.key, state: %w[queued running]).last) %>
+  <% if (run = key.adding) %>
     <p id="deploy_key_adding"><%= list_status :run, "Adding it to #{names}", path: run_path(run) %></p>
   <% elsif key.everywhere_at %>
     <ul id="deploy_key_missing" class="dk-missing">
