@@ -183,7 +183,7 @@ RSpec.describe "bin/ci-scope" do
   end
 
   describe "Infra CI" do
-    let(:every_job) { [ "Terraform fmt and validate", "Providers without a network", "Packer validate", "Hardening role in containers", "Instance files in the inventory", "ansible-lint", "Volume scripts on real mounts", "PostgreSQL moved for real", "PostgreSQL's move cut off by a restart" ] }
+    let(:every_job) { [ "Terraform fmt and validate", "Providers without a network", "Packer validate", "Hardening role in containers", "Instance files in the inventory", "ansible-lint", "Volume scripts on real mounts", "PostgreSQL moved for real, moves and restores", "PostgreSQL moved for real, kills and cancels", "PostgreSQL moved for real, size and waiting", "PostgreSQL's move cut off by a restart" ] }
 
     def needs(*areas) = %w[terraform packer inventory ansible real].index_with { areas.include?(_1).to_s }
 
@@ -199,7 +199,7 @@ RSpec.describe "bin/ci-scope" do
     end
 
     it "counts no run as passing the real machines without each of them, nor the short check as ansible-lint's" do
-      real = every_job.last(3)
+      real = every_job.last(5)
       ran(commit("README.md"), *every_job)
       ran(commit("ansible/roles/postgres/tasks/main.yml"), *(every_job - [ real.last ])) # the restart's was skipped
       expect(scope("infra-ci.yml")).to eq(needs("real"))
@@ -246,7 +246,7 @@ RSpec.describe "bin/ci-scope" do
       ran(commit("README.md"), *every_job)
       commit("console/app/a.rb")
       expect(scope("infra-ci.yml").values).to all(eq("false"))
-      ran(commit("ansible/roles/volumes/files/opw-volume.sh"), *every_job.last(4))
+      ran(commit("ansible/roles/volumes/files/opw-volume.sh"), *every_job.last(6))
       expect(scope("infra-ci.yml")).to eq(needs("terraform"))
       ran(git("rev-parse", "HEAD"), *every_job)
       commit("images/scripts/base.sh")
@@ -267,9 +267,19 @@ RSpec.describe "bin/ci-scope" do
 
   it "names the jobs as the workflows do, so a renamed job isn't one that never passed" do
     lists.fetch("areas").each do |workflow, areas|
-      jobs = YAML.safe_load_file(Rails.root.join("../.github/workflows", workflow))["jobs"].values.map { _1["name"] }
-      areas.each_value { |area| expect(jobs).to include(*area.fetch("jobs")) }
+      jobs = YAML.safe_load_file(Rails.root.join("../.github/workflows", workflow))["jobs"].values
+      areas.each_value { |area| expect(jobs.flat_map { names(_1) }).to include(*area.fetch("jobs")) }
+      next unless workflow == "infra-ci.yml"
+
+      # And every one an area starts, so that none can be skipped and its area count as passed.
+      areas.each { |name, area| expect(jobs.select { _1["if"] == "needs.changes.outputs.#{name} == 'true'" }.flat_map { names(_1) }).to match_array(area.fetch("jobs")) }
     end
+  end
+
+  # A job's name on GitHub, or one for each of its matrix's values.
+  def names(job)
+    key, values = job.dig("strategy", "matrix")&.first
+    key ? values.map { job["name"].sub("${{ matrix.#{key} }}", _1) } : [ job["name"] ]
   end
 
   # The files a spec reads outside console/, where its source doesn't name them in full: a folder it reads from or copies,
