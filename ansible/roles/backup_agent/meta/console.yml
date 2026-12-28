@@ -12,6 +12,25 @@ category: databases
 icon: database
 part_of: postgres
 depends_on: [docker, postgres]
+# What it must reach out of its tenant (SERVICE-REACH; console/app/models/service_destination.rb).
+reach:
+  - to: {debian13: Debian, ubuntu2604: Ubuntu}
+    why: For the packages backups need
+    hosts: {debian13: [deb.debian.org], ubuntu2604: [archive.ubuntu.com, security.ubuntu.com]}
+    port: 80
+    aliases: {debian13: [Debian], ubuntu2604: [Ubuntu, Canonical_Hosts]}
+  - to: Google storage
+    why: For backups
+    hosts: [oauth2.googleapis.com, storage.googleapis.com]
+    port: 443
+    aliases: [Google_APIS, Google_IPv4_Ranges]
+  # pgBackRest's image is built on the instance, from PostgreSQL's, which is Debian whatever the instance runs.
+  - to: Debian
+    why: To build pgBackRest's image
+    hosts: [deb.debian.org]
+    port: 80
+    aliases: [Debian]
+    when: {method: pgbackrest}
 inputs:
   method:
     label: Method

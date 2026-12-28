@@ -14,10 +14,24 @@ installed_by: ansible
 category: networking
 icon: tunnel
 removes: uninstall
-egress:
-  - "Cloudflare: 7844 tcp and udp, 443"
-  - pkg.cloudflare.com
-  - the Debian mirrors
+# What it must reach out of its tenant (SERVICE-REACH; console/app/models/service_destination.rb).
+reach:
+  - to: Cloudflare
+    why: The tunnel's connections
+    hosts: [region1.v2.argotunnel.com, region2.v2.argotunnel.com]
+    port: 7844
+    protocol: TCP/UDP
+    aliases: [Cloudflare]
+  - to: Cloudflare's API
+    why: Its packages come from there too
+    hosts: [api.cloudflare.com, pkg.cloudflare.com]
+    port: 443
+    aliases: [Cloudflare, pkg_cloudflare_com]
+  - to: Debian
+    why: For the packages it needs
+    hosts: [deb.debian.org]
+    port: 80
+    aliases: [Debian]
 depends_on: []
 inputs:
   tunnel_name:

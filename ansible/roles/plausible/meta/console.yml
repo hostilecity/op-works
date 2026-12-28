@@ -7,9 +7,30 @@ summary: Web analytics for your sites. Needs 2 GB of memory.
 installed_by: ansible
 category: monitoring
 icon: monitor
-egress:
-  - ghcr.io and pkg-containers.githubusercontent.com
-  - "Docker Hub: registry-1.docker.io, auth.docker.io and its CDN"
+# What it must reach out of its tenant (SERVICE-REACH; console/app/models/service_destination.rb).
+reach:
+  - to: GitHub's images
+    why: To find Plausible's image
+    hosts: [ghcr.io]
+    port: 443
+    aliases: [GHCR]
+  - to: GitHub's downloads
+    why: For Plausible's image
+    hosts: [pkg-containers.githubusercontent.com]
+    port: 443
+    aliases: [GitHub_content]
+  - to: Docker Hub
+    why: To find its databases' images
+    hosts: [registry-1.docker.io, auth.docker.io]
+    port: 443
+    aliases: [Docker_Hub]
+  # Its content network answers each lookup with other addresses, so an alias of the name doesn't hold what an instance gets: one
+  # of the network's ranges does.
+  - to: Docker Hub's downloads
+    why: Also opens other sites on CloudFront
+    hosts: [production.cloudfront.docker.com]
+    port: 443
+    aliases: [CloudFront]
 depends_on: [docker]
 inputs:
   hostname:
