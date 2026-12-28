@@ -208,11 +208,6 @@ class Tenant < ApplicationRecord
     instances.select { placed?(_1, last: last[_1.instance_file]) }
   end
 
-  # Free VLAN IDs left in each posture's range.
-  def self.room
-    Tenants.postures.transform_values { |s| s.vlans.count - where(vlan_id: s.vlans).count }
-  end
-
   # The name, with (Legacy) for a legacy tenant: how it shows in words wherever a tag can't (titles, the audit log).
   def label = Tenants::Roots.label(key)
 

@@ -76,7 +76,7 @@ class TenantRequest
     settings = Tenants.posture_for(posture)
     others = (Tenants::POSTURES - [ posture ]).join(" or ")
     taken = Tenant.vlan_free?(settings) ? "every /28 in #{settings.pool}/#{settings.pool.prefix}" : "every VLAN ID in #{settings.vlans.first}–#{settings.vlans.last}"
-    "#{posture.capitalize} is full: #{taken} is taken. Drop or delete one first, or choose #{others}."
+    "#{posture.capitalize} is full: #{taken} is taken. Delete a tenant first, or choose #{others}."
   end
 
   # The current legacy tenant with this name, if any: allowed, and the form says so.
