@@ -15,16 +15,17 @@ New instances have it from the merge on.
 **Nothing shows as wrong in between.** The hourly plans see the difference, but a record's time to live isn't one that the console shows (`Runs::Drift::IGNORED`): no "Changed outside", no "Not as it should be". So nothing offers to put it right either, and one command asks for it instead:
 
 ```sh
-ssh <user>@<the console> 'docker exec -e ACTOR=<your sign-in email> $(docker ps -qf label=role=web | head -1) bin/rails tenants:apply_main'
+ssh <user>@<the console> 'docker exec -e ACTOR=<your sign-in email> $(docker ps -qf label=service=console -f label=role=web | head -1) bin/rails tenants:apply_main'
 ```
 
-It opens one change for each tenant with instances, a **Put it back** as its button would, and prints their numbers. Each is approved on its page, which says for every instance:
+It opens one change for each tenant with instances, a **Put it back** as its button would. It prints each one's number, and how many other differences the tenant has, which the same change puts back. On 2026-12-28 that is **eight**: seven tenants and the old `platform` root, with eleven instances between them. Each is approved on its page, which says for every instance:
 
 > web-1.example.net's DNS record is remembered for: 1 hour → 5 minutes
 
-and that the instance "has changes on main that were never applied, and gets them too", which is this. Anything else on the page was different before.
+and that the instance "has changes on main that were never applied, and gets them too", which is this. Anything else on the page is one of those other differences.
 
-- **A tenant that can't have one now** is named with the reason, such as a change that is merged and not applied. Finish that, then run the command again. With `-e SINCE=<when you first ran it>` it leaves out the tenants that are done.
+- **It needs `ACTOR`,** since they are that operator's changes.
+- **A tenant that can't have one now** is named with the reason, such as a change that is merged and not applied. Finish that, then run the command again. With `-e SINCE=<when you first ran it>` it leaves out the tenants that are done. The time is UTC unless it names a zone: `2026-12-28T18:00`, or `2026-12-28T13:00-05:00`.
 - **Do it soon after the merge.** Until a tenant's is applied:
   - its next change of one instance, such as a resize, takes the other instances' records along and lists them by address, `ttl 3600 → 300`;
   - growing, deleting or detaching a volume, a rebuild, a rename, a move and Cloudflare Access are refused, since each may only change its own thing. Where the console can put that right, the page says so and offers Put it back, which is this change.
